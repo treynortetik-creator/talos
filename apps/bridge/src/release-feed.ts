@@ -3,7 +3,7 @@
 // A relay that runs from the release image says its release (`/healthz` `release`, a strict X.Y.Z). The releases are
 // squashed snapshots on the public release repo, tagged `mac-v<X.Y.Z>`, so the only way to say "N behind" is to count them:
 // this reads the repo's GitHub releases list, caches it in the Talos home, and compares. One anonymous request at most every
-// 6 hours (GitHub allows 60 an hour per address); a failed one keeps using a cache up to 7 days old; none ever blocks a
+// 50 minutes (GitHub allows 60 an hour per address); a failed one keeps using a cache up to 7 days old; none ever blocks a
 // command for longer than its 10 second limit.
 import { join } from 'node:path'
 import { createGuardedFetch, type GuardedFetch } from '@talos-app/protocol/guarded-fetch'
@@ -11,7 +11,7 @@ import { readJsonFile, writeJsonAtomic } from './fsutil.ts'
 
 /** The public release repo (the same one the Mac app updates from), as GitHub's releases API names it. */
 export const RELEASE_FEED_URL = 'https://api.github.com/repos/treynortetik-creator/talos/releases?per_page=100'
-export const FEED_FRESH_MS = 6 * 3_600_000
+export const FEED_FRESH_MS = 50 * 60_000
 export const FEED_STALE_MAX_MS = 7 * 86_400_000
 export const FEED_TIMEOUT_MS = 10_000
 export const FEED_MAX_BYTES = 2 * 1024 * 1024
@@ -30,20 +30,33 @@ export function compareSemver(a: string, b: string): number {
 
 /** The published versions in a GitHub releases list: `mac-v<X.Y.Z>` tags, no drafts or prereleases, sorted, once each. */
 export function parseReleaseFeed(body: unknown): string[] {
-  if (!Array.isArray(body)) return []
-  const out = new Set<string>()
+  return releases(body).versions
+}
+
+function releases(body: unknown) {
+  if (!Array.isArray(body)) return { versions: [] }
+  const out = new Map<string, unknown>()
   for (const r of body) {
     if (typeof r !== 'object' || r === null) continue
-    const { tag_name, draft, prerelease } = r as { tag_name?: unknown; draft?: unknown; prerelease?: unknown }
+    const { tag_name, draft, prerelease, updated_at } = r as Record<string, unknown>
     if (typeof tag_name !== 'string' || draft === true || prerelease === true) continue
     const v = TAG.exec(tag_name)?.[1]
-    if (v !== undefined && SEMVER.test(v)) out.add(v)
+    if (v !== undefined && SEMVER.test(v)) out.set(v, updated_at)
   }
-  return [...out].sort(compareSemver)
+  const versions = [...out.keys()].sort(compareSemver)
+  const date = out.get(versions[versions.length - 1])
+  const updated_at = typeof date === 'string' ? Date.parse(date) : NaN
+  return { versions, updated_at: Number.isFinite(updated_at) ? updated_at : undefined }
 }
 
 /** What is kept in release-feed.json: the last good list, and the last failure (so a failure is not asked again at once). */
-type Cache = { fetched_at: number; versions: string[]; failed_at?: number; failure?: FeedFailure }
+type Cache = {
+  fetched_at: number
+  versions: string[]
+  updated_at?: number // GitHub keeps published_at from the candidate when it becomes a full release.
+  failed_at?: number
+  failure?: FeedFailure
+}
 
 /** Why no list could be had: no network (or any other answer), GitHub's rate limit, or a list with no release in it. */
 export type FeedFailure = 'offline' | 'rate-limited' | 'empty'
@@ -81,6 +94,7 @@ function readCache(file: string): Cache | undefined {
   const out: Cache = {
     fetched_at: typeof c.fetched_at === 'number' ? c.fetched_at : Number.NEGATIVE_INFINITY,
     versions: versions.sort(compareSemver),
+    updated_at: Number.isFinite(c.updated_at) ? c.updated_at : undefined,
   }
   if (typeof c.failed_at === 'number' && typeof c.failure === 'string' && FAILURES.includes(c.failure)) {
     out.failed_at = c.failed_at
@@ -121,22 +135,28 @@ class FeedError extends Error {
  * A failure is remembered for 15 minutes; inside that time (and after a fetch that fails) a cache up to 7 days old is still used.
  * With `url` set (tests) nothing is read from or written to the real cache.
  */
-export async function loadReleases(
-  d: ReleaseFeedDeps,
-): Promise<{ versions: string[] | undefined; failure?: FeedFailure; fetched_at?: number; from?: 'cache' | 'fetch' }> {
+export async function loadReleases(d: ReleaseFeedDeps): Promise<{
+  versions: string[] | undefined
+  failure?: FeedFailure
+  fetched_at?: number
+  updated_at?: number
+  from?: 'cache' | 'fetch'
+}> {
   const file = d.url ? undefined : join(d.home, 'release-feed.json')
   const cache = file ? readCache(file) : undefined
   const now = d.now()
   const age = cache ? now - cache.fetched_at : Number.POSITIVE_INFINITY
-  if (cache && age >= 0 && age < FEED_FRESH_MS)
-    return { versions: cache.versions, fetched_at: cache.fetched_at, from: 'cache' }
-  const stale = cache && age >= 0 && age <= FEED_STALE_MAX_MS && cache.versions.length > 0 ? cache.versions : undefined
+  const cached = cache && {
+    versions: cache.versions,
+    fetched_at: cache.fetched_at,
+    updated_at: cache.updated_at,
+    from: 'cache' as const,
+  }
+  if (cached && age >= 0 && age < FEED_FRESH_MS) return cached
+  const stale = cached && age >= 0 && age <= FEED_STALE_MAX_MS && cached.versions.length > 0 ? cached : undefined
   if (cache?.failed_at !== undefined && cache.failure) {
     const since = now - cache.failed_at
-    if (since >= 0 && since < FEED_FAILURE_MEMORY_MS)
-      return stale
-        ? { versions: stale, fetched_at: cache.fetched_at, from: 'cache' }
-        : { versions: undefined, failure: cache.failure }
+    if (since >= 0 && since < FEED_FAILURE_MEMORY_MS) return stale ?? { versions: undefined, failure: cache.failure }
   }
   const timeoutMs = d.timeoutMs ?? FEED_TIMEOUT_MS
   try {
@@ -158,15 +178,15 @@ export async function loadReleases(
         `the releases list answered ${res.status}`,
         res.status === 403 || res.status === 429 ? 'rate-limited' : 'offline',
       )
-    const versions = parseReleaseFeed(JSON.parse(await readCapped(res, FEED_MAX_BYTES)))
-    if (versions.length === 0) throw new FeedError('the releases list has no release in it', 'empty')
+    const list = releases(JSON.parse(await readCapped(res, FEED_MAX_BYTES)))
+    if (list.versions.length === 0) throw new FeedError('the releases list has no release in it', 'empty')
     if (file && !d.readOnly)
       try {
-        writeJsonAtomic(file, { fetched_at: now, versions } satisfies Cache, 0o600)
+        writeJsonAtomic(file, { fetched_at: now, ...list } satisfies Cache, 0o600)
       } catch {
         // a cache that cannot be written only costs the next call another request
       }
-    return { versions, fetched_at: now, from: 'fetch' }
+    return { ...list, fetched_at: now, from: 'fetch' }
   } catch (e) {
     const failure: FeedFailure = e instanceof FeedError ? e.why : 'offline'
     if (file && !d.readOnly)
@@ -177,6 +197,7 @@ export async function loadReleases(
           {
             fetched_at: cache?.fetched_at ?? 0,
             versions: cache?.versions ?? [],
+            updated_at: cache?.updated_at,
             failed_at: now,
             failure,
           } satisfies Cache,
@@ -185,9 +206,7 @@ export async function loadReleases(
       } catch {
         // see above
       }
-    return stale
-      ? { versions: stale, fetched_at: cache?.fetched_at ?? 0, from: 'cache' }
-      : { versions: undefined, failure }
+    return stale ?? { versions: undefined, failure }
   }
 }
 

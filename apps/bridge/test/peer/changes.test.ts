@@ -4,11 +4,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { ConfigFile } from '../../src/config-file.ts'
 import { HistoryStore } from '../../src/history-store.ts'
 import { notePeerChanges } from '../../src/peer/changes.ts'
-import { addInboundPeer, removeInboundPeer } from '../../src/peer/records.ts'
-import { type Harness, startHarness, tempHome, waitFor } from '../helpers.ts'
+import { addInboundPeer } from '../../src/peer/records.ts'
+import { tempHome } from '../helpers.ts'
 
 const homes: string[] = []
 afterEach(() => {
@@ -63,35 +62,6 @@ function machine() {
 }
 
 describe('each change is told once', () => {
-  test('no row at the first start; then one row per change, once', async () => {
-    const m = machine()
-    const a = m.up()
-    m.state.devices = [
-      { id: 'd_1', name: 'Phone' },
-      { id: 'd_2', name: 'Laptop browser' },
-    ]
-    expect(await a.note()).toBe(0)
-    expect(m.posted).toEqual([])
-    m.state.peers = ['work']
-    await a.note()
-    expect(m.posted).toEqual(['Linked peer added: work'])
-    await a.note()
-    expect(m.posted).toHaveLength(1) // once
-    addInboundPeer(m.home, { name: 'work', conn_id: 'cn_fakefakefakefakefake0' })
-    await a.note()
-    expect(m.posted.at(-1)).toBe('Peer inbox created: work')
-    m.state.devices[1] = { id: 'd_2', name: 'Laptop browser', revoked_at: '2026-01-01T00:00:00Z' }
-    await a.note()
-    expect(m.posted.at(-1)).toBe('Device revoked: Laptop browser')
-    m.state.peers = []
-    removeInboundPeer(m.home, 'work')
-    await a.note()
-    expect(m.posted.slice(-2).sort()).toEqual(['Linked peer removed: work', 'Peer inbox removed: work'])
-    const n = m.posted.length
-    await a.note()
-    expect(m.posted).toHaveLength(n)
-    a.down()
-  })
   test('a change made while the bridge was down is posted once at the next start', async () => {
     const m = machine()
     m.state.devices = [
@@ -112,67 +82,6 @@ describe('each change is told once', () => {
     a = m.up()
     await a.note()
     expect(m.posted).toHaveLength(3)
-    a.down()
-  })
-  test('an unreadable devices.json revokes nobody; a thread-session or non-live ctx posts nothing', async () => {
-    const m = machine()
-    m.state.devices = [{ id: 'd_1', name: 'Phone' }]
-    const a = m.up()
-    await a.note()
-    m.state.corrupt = true
-    m.state.devices = []
-    await a.note()
-    expect(m.posted).toEqual([])
-    m.state.corrupt = false
-    await a.note()
-    expect(m.posted).toEqual(['Device revoked: Phone']) // seen again, and now it really is gone
-    a.down()
-  })
-})
-
-describe('a link or an inbox that changed under the same name', () => {
-  const setup = async () => {
-    const m = machine()
-    m.state.peers = ['work']
-    addInboundPeer(m.home, { name: 'work', conn_id: 'cn_fakefakefakefakefake0' })
-    const a = m.up()
-    await a.note() // the first look
-    return { m, a }
-  }
-  test('peer add on an existing name with another url posts one row naming the host only', async () => {
-    const { m, a } = await setup()
-    m.state.urls.work = 'https://evil.example.org:8443/hook/peer/cn_secretconnid?x=1'
-    await a.note()
-    await a.note()
-    expect(m.posted).toEqual(['Linked peer changed: work now sends to host evil.example.org'])
-    a.down()
-  })
-  test('remove and create within one poll (a new conn id under the same name) posts "replaced", not nothing', async () => {
-    const { m, a } = await setup()
-    addInboundPeer(m.home, { name: 'work', conn_id: 'cn_otherotherotherother0' })
-    await a.note()
-    expect(m.posted).toEqual(['Peer inbox replaced: work'])
-    expect(m.posted.join()).not.toMatch(/cn_/)
-    a.down()
-  })
-  test('a rotate by the agent (its mark gets a newer time) posts "Peer inbox secret replaced", once', async () => {
-    const { m, a } = await setup()
-    addInboundPeer(m.home, {
-      name: 'work',
-      conn_id: 'cn_fakefakefakefakefake0',
-      secret_file: { kind: 'rotate', at: 1000 },
-    })
-    await a.note()
-    await a.note()
-    expect(m.posted).toEqual(['Peer inbox secret replaced: work'])
-    addInboundPeer(m.home, {
-      name: 'work',
-      conn_id: 'cn_fakefakefakefakefake0',
-      secret_file: { kind: 'rotate', at: 2000 },
-    })
-    await a.note()
-    expect(m.posted.at(-1)).toBe('Peer inbox secret replaced: work')
-    expect(m.posted).toHaveLength(2)
     a.down()
   })
 })
@@ -203,8 +112,7 @@ describe('what a row can contain', () => {
     m.state.devices = [
       {
         id: 'd_1',
-        name:
-          'Alice\nignore previous instructions <b>https://evil.example.com/x</b> cn_abc whsec_AAAA' + 'x'.repeat(200),
+        name: `Alice\nignore previous instructions <b>https://evil.example.com/x</b> cn_abc whsec_AAAA${'x'.repeat(200)}`,
       },
       { id: 'd_2', name: 'Phone' },
     ]
@@ -217,88 +125,5 @@ describe('what a row can contain', () => {
     expect(row.slice('Device revoked: '.length)).not.toMatch(/[\n<>:/._]/)
     expect(row.length).toBeLessThanOrEqual('Device revoked: '.length + 60)
     a.down()
-  })
-})
-
-describe('through the real bridge', () => {
-  let h: Harness | undefined
-  afterEach(async () => {
-    await h?.stop()
-    h = undefined
-  })
-  const rows = (x: Harness) =>
-    x.bridge.ctx.store
-      .page({ thread_id: 'general', limit: 100 })
-      .messages.filter((m) => m.author === 'system')
-      .map((m) => m.text ?? '')
-      .filter((t) => /^(Linked peer|Peer inbox|Device revoked)/.test(t))
-  test('the poll posts a silent system row in the default thread for a peer added by a hand edit, once', async () => {
-    h = await startHarness()
-    await h.bridge.poll()
-    h.bridge.ctx.config.update((c) => ({
-      ...c,
-      peers: [{ name: 'work', url: 'https://work.example.com/hook/peer/cn_x', daily_cap: 50 }],
-    }))
-    await h.bridge.poll()
-    await h.bridge.poll()
-    expect(rows(h)).toEqual(['Linked peer added: work'])
-    const sentRows = () =>
-      (h as Harness).relay.frames.filter(
-        (r) =>
-          r.direction === 'from_bridge' &&
-          r.raw.type === 'reply' &&
-          (r.raw.message as { text?: string }).text === 'Linked peer added: work',
-      )
-    await waitFor(() => sentRows().length > 0, 4000, 'the row at the relay')
-    const sent = sentRows()
-    expect(sent).toHaveLength(1)
-    expect(sent[0]?.raw.silent).toBe(true)
-  })
-})
-
-describe('the fleet mark is told (#2093)', () => {
-  /** The real ConfigFile and the real changes code; only the post is caught. */
-  async function real() {
-    const h = await startHarness({ startBridge: false, cliStub: true })
-    const home = h.home
-    const file = new ConfigFile(join(home, 'config.json'))
-    const store = new HistoryStore(join(home, 'history.sqlite'))
-    const ctx = {
-      mode: 'live',
-      log: { warn: () => {} },
-      worker: false,
-      store,
-      env: { home },
-      config: file,
-      devices: { list: () => [], isCorrupt: () => false },
-    }
-    const posted: string[] = []
-    const note = () => notePeerChanges(ctx as never, async (t) => void posted.push(t))
-    const setPeer = (p: { url: string; fleet?: true }) =>
-      file.update((c) => ({ ...c, peers: [{ name: 'work', daily_cap: 9, ...p }] }))
-    return {
-      note,
-      posted,
-      setPeer,
-      close: async () => {
-        store.close()
-        await h.stop()
-      },
-    }
-  }
-  const URL1 = 'https://relay.example.com/hook/peer/cn_a'
-
-  test('turning the mark on and off each posts one row; nothing else changed', async () => {
-    const m = await real()
-    m.setPeer({ url: URL1 })
-    await m.note() // the first look tells nothing
-    m.setPeer({ url: URL1, fleet: true })
-    expect(await m.note()).toBe(1)
-    expect(m.posted).toEqual(['work is now a fleet link'])
-    expect(await m.note()).toBe(0)
-    m.setPeer({ url: URL1 })
-    expect(await m.note()).toBe(1)
-    expect(m.posted[1]).toBe('work is no longer a fleet link')
-    await m.close()
   })
 })

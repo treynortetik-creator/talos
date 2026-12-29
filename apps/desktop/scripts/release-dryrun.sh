@@ -23,6 +23,34 @@ if [ -z "$OUT" ]; then OUT="$(mktemp -d "${TMPDIR:-/tmp}/talos-release-dryrun-XX
 [ "$OWN" = 0 ] || trap 'rm -rf "$OUT"' EXIT
 APP="$OUT/Talos.app"
 die() { echo "release-dryrun: $*" >&2; exit 1; }
+# A retry may reuse an Apple ticket only for the same bytes.
+(
+  d="$(mktemp -d)"
+  trap 'rm -rf "$d"' EXIT
+  cat >"$d/xcrun" <<'STUB'
+#!/bin/bash
+case "$2" in
+  submit) printf '{"id":"%s"}' "$(cat "$3")" ;;
+  wait) if [ "$3" = changed ]; then echo '{"status":"Invalid"}'; else echo '{"status":"Accepted"}'; fi ;;
+  log) echo '{"reason":"bad signature"}' ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$d/xcrun"
+  batch() {
+    PATH="$d:$PATH" ASC_KEY_PATH=/dev/null ASC_KEY_ID=test ASC_ISSUER_ID=test \
+      bash scripts/release-notarize.sh "$d/notary" disk-image "$d/arm64.dmg" "$d/universal.dmg"
+  }
+  echo arm64 >"$d/arm64.dmg"
+  echo universal >"$d/universal.dmg"
+  batch
+  mkdir "$d/work" && touch "$d/work/signed"
+  echo changed >"$d/arm64.dmg"
+  if batch 2>"$d/error"; then die "Apple's approval was reused for a different image"; fi
+  grep -q 'arm64.dmg.*Apple did not accept' "$d/error" || die "the rejected image was not named"
+  grep -q 'bad signature' "$d/notary/arm64.dmg.apple.json" || die "Apple's log was not saved"
+  [ ! -e "$d/notary/arm64.dmg.sent" ] && [ ! -e "$d/work/signed" ] || die "the rejected build would be reused"
+)
 t0=$(date +%s)
 TALOS_SIGN_ID=- bash scripts/build-app.sh --release --universal --also-arm64 --bundle-tools --no-checkout-stamp --out "$OUT" || die "the universal build failed"
 [ -d "$APP" ] || die "the build finished but $APP is not there"

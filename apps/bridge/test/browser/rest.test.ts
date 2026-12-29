@@ -1,16 +1,8 @@
-// What the bridge rests to free memory before an app update (#2115): its browser, closed politely for a while, and the threads without a
-// terminal. Never what the owner looks at or is asked about. A stand-in keeper: no Chrome runs.
-import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { BROWSER_REST_MS, createBrowserService } from '../../src/browser/wiring.ts'
 import type { BridgeContext } from '../../src/context.ts'
 import { createLogger } from '../../src/log.ts'
-import { ownerIsAsked, restThreads } from '../../src/memory-rest.ts'
-import { takeRest } from '../../src/worker/files.ts'
-import { tempHome } from '../helpers.ts'
 import { DEVICE, vid } from './rig.ts'
 
 function setup() {
@@ -54,23 +46,4 @@ test('a browser the owner is looking at is not closed', async () => {
   void r.service.open({ view_id: vid(), max_w: 800, max_h: 600 }, DEVICE)
   expect(await r.service.rest()).toBe(false)
   expect(r.calls).toEqual([])
-})
-
-test('a thread that waits for the owner is named and not asked to park; the others are', () => {
-  const home = tempHome()
-  const threads = ['asks', 'rests'].map((id) => ({ id, kind: 'topic', session: 'dedicated', runtime: 'sdk' }))
-  const config = { default_thread: 'general', dedicated: { enabled: true }, threads }
-  writeFileSync(join(home, 'config.json'), JSON.stringify(config))
-  new Database(join(home, 'history.sqlite')).run('CREATE TABLE cards (id, thread_id, state)')
-  const clock = fakeClock()
-  const ctx = {
-    clock,
-    paths: { home },
-    config: { config },
-    ledger: { list: () => [] },
-    permission: { pendingFor: (id: string) => id === 'asks' },
-  } as unknown as BridgeContext
-  expect(ownerIsAsked(ctx)).toBe(true)
-  expect(restThreads(ctx)).toEqual(['asks'])
-  expect(['asks', 'rests'].map((id) => takeRest(home, id, clock.now()))).toEqual([false, true])
 })

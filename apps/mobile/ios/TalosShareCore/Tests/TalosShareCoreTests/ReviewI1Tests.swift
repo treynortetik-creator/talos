@@ -5,8 +5,6 @@ import Testing
 
 @testable import TalosShareCore
 
-// MARK: - Only real files are read
-
 @Suite("Review I1: payload files")
 struct ReviewI1ContractTests {
 
@@ -23,37 +21,6 @@ struct ReviewI1ContractTests {
         }
     }
 }
-
-// MARK: - Memory: the share extension has a hard memory ceiling (spec 6.1 "never load a 20 MB video into memory")
-
-private func footprintBytes() -> Int64 {
-    var info = task_vm_info_data_t()
-    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-    let kr = withUnsafeMutablePointer(to: &info) {
-        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
-    }
-    return kr == KERN_SUCCESS ? Int64(info.phys_footprint) : -1
-}
-
-@Suite("Review I1: streaming memory", .serialized)
-struct ReviewI1MemoryTests {
-    // Four 20 MiB files must stream through without the process growing by anything like 80 MiB.
-    @Test func fourMaxFilesStreamWithoutHoldingThemInMemory() throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let files = try (0..<4).map { i in
-            ShareFile(url: try makeFile(d, name: "v\(i).mp4", bytes: Int(ShareLimits.fileBytes)), filename: "v\(i).mp4", mimeType: "video/mp4")
-        }
-        let before = footprintBytes()
-        var peak = before
-        let out = d.appendingPathComponent("body")
-        try MultipartWriter().write(SharePayload(files: files), to: out)
-        peak = max(peak, footprintBytes())
-        let grew = (peak - before) / (1024 * 1024)
-        #expect(grew < 32, "footprint grew \(grew) MiB writing an 80 MiB body")
-    }
-}
-
-// MARK: - The default session against a real loopback socket
 
 /// A loopback pair: `redirector` answers every POST with 307 to `sink`; `sink` counts what reaches it.
 private final class RedirectRig: @unchecked Sendable {

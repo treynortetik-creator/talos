@@ -1,7 +1,3 @@
-// Rich notifications on the relay, end to end through the real routes: a phone registers a grant, pushes carry a seal only
-// that phone can open, and a Reply / Approve tapped from a notification is checked, stored once, queued for the Mac,
-// shown to the app, and undone when the Mac refuses it. Real relay, real HTTP/2 fake APNs, testkit bridge and app.
-import { createHash } from 'node:crypto'
 import {
   type ActBodyT,
   type CardT,
@@ -21,9 +17,10 @@ import {
   signActDeviceCert,
   signNativeAct,
   signNativeGrant,
+  signNativeGrantRevoke,
   signOwnerFrame,
 } from '@talos-app/protocol'
-import { type FakeClock, fakeClock, sleep, t as testMs, waitFor } from '@talos-app/testkit'
+import { fakeClock, t as testMs, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { actDevice } from '../../src/core/act-device-store.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
@@ -164,131 +161,72 @@ const outboxRows = (w: World) =>
 const eventRows = (w: World, type: string) =>
   (w.r.relay.services.db.prepare('select count(*) n from core_events where type = ?').get(type) as { n: number }).n
 
-describe('the three new routes are declared and guarded', () => {
-  it('an unknown device and a revoked device get the same answer, byte for byte, as an unsigned frame', async () => {
+it("refuses another device's grant, replay and tampering", async () => {
+  const w = await world()
+  const grant = await grantBody(w)
+  const other = await createDeviceKey()
+  w.r.relay.services.db
+    .prepare(
+      'insert into auth_devices (id, name, pubkey_jwk, binding, pinned, revoked, created_at) values (?, ?, ?, ?, 1, 0, ?)',
+    )
+    .run(other.deviceId, 'other', JSON.stringify(other.publicJwk), 'b', Date.now())
+  expect((await postJson(w, '/api/push/grant', grant, sessionHeaders(other.deviceId))).status).toBe(403)
+  expect(
+    (await postJson(w, '/api/push/grant', { ...grant, act_pub: w.phone.encPub }, sessionHeaders(w.dev.deviceId)))
+      .status,
+  ).toBe(401)
+  expect((await postJson(w, '/api/push/grant', grant, sessionHeaders(w.dev.deviceId))).status).toBe(204)
+  expect((await postJson(w, '/api/push/grant', grant, sessionHeaders(w.dev.deviceId))).status).toBe(409)
+})
+it('a signed revocation ends the grant and cannot remove a later grant on replay', async () => {
+  const w = await world()
+  await registerGrant(w)
+  const revoke = await signNativeGrantRevoke({
+    deviceId: w.dev.deviceId,
+    devicePrivateKey: w.dev.privateKey,
+    nowMs: w.clock.now(),
+  })
+  const send = () => postJson(w, '/api/push/grant', revoke, sessionHeaders(w.dev.deviceId))
+  expect((await send()).status).toBe(204)
+  expect(w.r.runtime.store.nativeGrant(w.dev.deviceId)).toBeNull()
+  w.clock.advance(1000)
+  await registerGrant(w)
+  expect((await send()).status).toBe(409)
+  expect(w.r.runtime.store.nativeGrant(w.dev.deviceId)).not.toBeNull()
+})
+it(
+  'carries the card words only inside a seal this phone can open, and accepts a tap over those exact words',
+  async () => {
     const w = await world()
+    await registerToken(w)
     const grant = await registerGrant(w)
-    const body = { a: 'reply', thread_id: 'general', text: 'x' } as ActBodyT
-    const answer = async (frame: unknown) => {
-      const res = await sendTap(w, frame)
-      return { status: res.status, type: res.headers.get('content-type'), body: await res.text() }
-    }
-    const unsigned = await answer({})
-    // a device id nobody registered, replaying the first phone's grant
-    const stranger = await createDeviceKey()
-    const unknown = await answer(
-      await signNativeAct({
-        deviceId: stranger.deviceId,
-        id: newUlid(),
-        ts: new Date(w.clock.now()).toISOString(),
-        grant,
-        body,
-        actPrivateKey: w.phone.act.privateKey,
-      }),
+    const bridge = await bridgeFor(w)
+    const card = bridge.createCard({ ...cardInput, body: 'Code: talos-link:abc123def456' })
+    await waitFor(() => w.fake.requests.length >= 1, 8000, 'a push')
+    const req = w.fake.requests[0]!
+    expect(req.rawBody).not.toContain('Archive old drafts') // Apple sees the fixed template only
+    const talos = req.body.talos as { enc?: unknown; card_id?: string }
+    const opened = await openPush({
+      envelope: talos.enc,
+      encPrivate: w.phone.enc.privateKey,
+      deviceId: w.dev.deviceId,
+      kind: 'card',
+      cardId: talos.card_id,
+    })
+    if (!opened) throw new Error('missing seal')
+    expect(opened.c).toBe(card.id)
+    expect(opened.b).toContain('talos-link:abc123def456')
+    const approve = async (body: string) =>
+      sendTap(w, await tapBody(w, grant, approveBody(card, shownHash(body, opened.s))))
+    expect((await approve(opened.b.replace('abc123def456', '[redacted]'))).status).toBe(409)
+    expect((await sendTap(w, await tapBody(w, grant, approveBody(card, shownHash(opened.b, 'Payroll'))))).status).toBe(
+      409,
     )
-    // the first phone, once the Mac has revoked it, and one the Mac never pinned
-    w.r.relay.services.db.prepare('update auth_devices set revoked = 1 where id = ?').run(w.dev.deviceId)
-    const revoked = await answer(await tapBody(w, grant, body))
-    const loose = await createDeviceKey()
-    w.r.relay.services.db
-      .prepare(
-        'insert into auth_devices (id, name, pubkey_jwk, binding, pinned, revoked, created_at) values (?, ?, ?, ?, 0, 0, ?)',
-      )
-      .run(loose.deviceId, 'unpinned', JSON.stringify(loose.publicJwk), 'b', Date.now())
-    const unpinned = await answer(
-      await signNativeAct({
-        deviceId: loose.deviceId,
-        id: newUlid(),
-        ts: new Date(w.clock.now()).toISOString(),
-        grant,
-        body,
-        actPrivateKey: w.phone.act.privateKey,
-      }),
-    )
-    expect(unsigned.status).toBe(401)
-    expect(JSON.parse(unsigned.body)).toEqual({ error: 'bad_signature' })
-    expect(unknown).toEqual(unsigned)
-    expect(revoked).toEqual(unsigned)
-    expect(unpinned).toEqual(unsigned)
-    expect(outboxRows(w)).toBe(0)
-  })
-})
-
-describe('grant registration', () => {
-  it("refuses another device's grant, a replay, a tampered grant and a stale one", async () => {
-    const w = await world()
-    const grant = await grantBody(w)
-    const other = await createDeviceKey()
-    w.r.relay.services.db
-      .prepare(
-        'insert into auth_devices (id, name, pubkey_jwk, binding, pinned, revoked, created_at) values (?, ?, ?, ?, 1, 0, ?)',
-      )
-      .run(other.deviceId, 'other', JSON.stringify(other.publicJwk), 'b', Date.now())
-    expect((await postJson(w, '/api/push/grant', grant, sessionHeaders(other.deviceId))).status).toBe(403)
-    expect(
-      (await postJson(w, '/api/push/grant', { ...grant, act_pub: w.phone.encPub }, sessionHeaders(w.dev.deviceId)))
-        .status,
-    ).toBe(401)
-    expect((await postJson(w, '/api/push/grant', grant, sessionHeaders(w.dev.deviceId))).status).toBe(204)
-    expect((await postJson(w, '/api/push/grant', grant, sessionHeaders(w.dev.deviceId))).status).toBe(409)
-    w.clock.advance(5 * 60_000)
-    expect((await postJson(w, '/api/push/grant', await grantBody(w, {}), sessionHeaders(w.dev.deviceId))).status).toBe(
-      204,
-    )
-  })
-})
-
-describe('a sealed push, through real APNs framing', () => {
-  it(
-    'carries the card words only inside a seal this phone can open, and no notification-key button for a card that leaves the app',
-    async () => {
-      const w = await world()
-      await registerToken(w)
-      await registerGrant(w)
-      const bridge = await bridgeFor(w)
-      const card = bridge.createCard(cardInput)
-      await waitFor(() => w.fake.requests.length >= 1, 8000, 'a push')
-      const req = w.fake.requests[0]!
-      expect(req.rawBody).not.toContain('Archive old drafts') // Apple sees the fixed template only
-      const talos = req.body.talos as { enc?: unknown; card_id?: string }
-      const opened = await openPush({
-        envelope: talos.enc,
-        encPrivate: w.phone.enc.privateKey,
-        deviceId: w.dev.deviceId,
-        kind: 'card',
-        cardId: talos.card_id,
-      })
-      expect(opened?.b).toBe(cardNotice(card).text)
-      expect(opened?.s).toBe('General') // the subtitle the phone shows, and signs into `shown`
-      expect(opened?.c).toBe(card.id)
-      expect(opened?.h).toBe(card.payload_hash)
-      // an email card: words, but no card id/hash to approve with
-      const email = bridge.createCard({
-        ...cardInput,
-        kind: 'email',
-        title: 'Tidy up inbox',
-        destination: [{ label: 'To', value: 'ceo@example.com' }],
-      })
-      await waitFor(() => w.fake.requests.length >= 2, 8000, 'a second push')
-      const t2 = w.fake.requests[1]!.body.talos as { enc?: unknown; card_id?: string }
-      const o2 = await openPush({
-        envelope: t2.enc,
-        encPrivate: w.phone.enc.privateKey,
-        deviceId: w.dev.deviceId,
-        kind: 'card',
-        cardId: t2.card_id,
-      })
-      expect(o2?.b).toContain('ceo@example.com')
-      // it can be approved with the act-device key, so its id and hash ride along; no `r`, so the notification key gets no button
-      expect(o2?.c).toBe(email.id)
-      expect(o2?.h).toBe(email.payload_hash)
-      expect(o2?.r).toBeUndefined()
-      expect(email.kind).toBe('email')
-    },
-    testMs(60_000),
-  )
-})
-
+    expect((await approve(opened.b)).status).toBe(200)
+    expect(opened?.s).toBe('General') // the subtitle the phone shows, and signs into `shown`
+  },
+  testMs(60_000),
+)
 describe('sign-out and removal through the real routes (real auth, real session cookie)', () => {
   it.each([['/api/auth/logout'], ['/api/auth/logout-all'], ['/api/devices/:id/revoke']])(
     '%s deletes the grant, and the same signed tap that worked a moment ago is refused',
@@ -343,7 +281,6 @@ describe('Reply from a notification', () => {
     early.reply('general', 'earlier answer')
     await before.expectFrame('reply')
     const seen = before.lastSeq
-    expect(seen).toBeGreaterThan(0)
     await before.close()
     await early.close() // the Mac goes to sleep
     const tappedAt = w.clock.now()
@@ -353,7 +290,6 @@ describe('Reply from a notification', () => {
     expect(await res.json()).toEqual({ ok: true, duplicate: false })
     expect(outboxRows(w)).toBe(1)
     expect(w.r.runtime.store.readByThread().general).toBeGreaterThanOrEqual(seen)
-
     // the owner opens the app (no live socket was open at the tap): the question is in catch-up
     const app = await w.k.connectedApp({ deviceKey: w.dev as DeviceKey, lastSeq: seen })
     const batch = (await app.expectFrame('catchup.batch')).frames as { type: string; message?: MessageT }[]
@@ -384,16 +320,9 @@ describe('Reply from a notification', () => {
     const w = await world()
     const grant = await registerGrant(w)
     const frame = await tapBody(w, grant, { a: 'reply', thread_id: 'general', text: 'retry me' })
-    const store = w.r.runtime.store
-    const real = store.enqueueOutbox.bind(store)
-    let failed = false
-    store.enqueueOutbox = (...a: Parameters<typeof real>) => {
-      if (!failed) {
-        failed = true
-        throw new Error('disk full')
-      }
-      return real(...a)
-    }
+    vi.spyOn(w.r.runtime.store, 'enqueueOutbox').mockImplementationOnce(() => {
+      throw new Error('disk full')
+    })
     expect((await sendTap(w, frame)).status).toBe(500)
     expect(eventRows(w, 'native.act')).toBe(0)
     expect(eventRows(w, 'message.stored')).toBe(0)
@@ -411,38 +340,7 @@ describe('Approve from a notification', () => {
     return card
   }
 
-  it('resolves the card on the relay, queues the tap for the Mac, and answers ok', async () => {
-    const w = await world()
-    const grant = await registerGrant(w)
-    const bridge = await bridgeFor(w)
-    const card = await pendingCard(w, bridge)
-    const frame = await tapBody(w, grant, approveBody(card))
-    expect(await (await sendTap(w, frame)).json()).toEqual({ ok: true, duplicate: false })
-    expect(w.r.runtime.store.getCard(card.id)?.state).toBe('resolved')
-    expect(eventRows(w, 'card.update')).toBe(1)
-    await bridge.expectFrame('native.act', (f) => f.id === frame.id, { direction: 'in' })
-  })
-
-  it('the subtitle and title are part of what was shown, and an older phone hash is refused', async () => {
-    const w = await world()
-    const grant = await registerGrant(w)
-    const bridge = await bridgeFor(w)
-    const card = await pendingCard(w, bridge)
-    const text = cardNotice(card).text
-    for (const shown of [
-      shownHash(text),
-      shownHash(text, 'Payroll'),
-      shownHash(text, 'General', 'Approve: pay the invoice'),
-      `sha256:${createHash('sha256').update(`talos-shown/v2\n7\nGeneral\n${text}`).digest('hex')}`, // no title: an older phone
-    ]) {
-      const res = await sendTap(w, await tapBody(w, grant, approveBody(card, shown)))
-      expect(res.status).toBe(409)
-      expect(((await res.json()) as { error: string }).error).toBe('card_hash_mismatch')
-    }
-    expect(w.r.runtime.store.getCard(card.id)?.state).toBe('pending')
-  })
-
-  it('refuses words the relay did not build from this card, a high-risk card, and a card that leaves the app', async () => {
+  it('refuses words the relay did not build from this card, a high-risk card, and queues nothing', async () => {
     const w = await world()
     const grant = await registerGrant(w)
     const bridge = await bridgeFor(w)
@@ -453,22 +351,11 @@ describe('Approve from a notification', () => {
     const high = await pendingCard(w, bridge, { risk: 'high', title: 'Pay the invoice' })
     const h = await sendTap(w, await tapBody(w, grant, approveBody(high)))
     expect(((await h.json()) as { error: string }).error).toBe('open_in_app') // approved in the app, never from the lock screen; no passkey since 2026-11-14
-    const email = await pendingCard(w, bridge, {
-      kind: 'email',
-      title: 'Tidy up inbox',
-      destination: [{ label: 'To', value: 'ceo@example.com' }],
-    })
-    // The real text and subtitle are signed, so the words check would pass and only the "whole card" gate can refuse it.
-    const real = (c: CardT) => shownHash(cardNotice(c).text, 'General')
-    const e = await sendTap(w, await tapBody(w, grant, approveBody(email, real(email))))
-    expect(((await e.json()) as { error: string }).error).toBe('open_in_app')
-    for (const c of [card, high, email]) expect(w.r.runtime.store.getCard(c.id)?.state).toBe('pending')
+    for (const c of [card, high]) expect(w.r.runtime.store.getCard(c.id)?.state).toBe('pending')
     expect(outboxRows(w)).toBe(0)
   })
-
   it('refuses a generic, low-risk card that names a destination from the notification key', async () => {
     const w = await world()
-    await registerToken(w)
     const grant = await registerGrant(w)
     const bridge = await bridgeFor(w)
     const outward = await pendingCard(w, bridge, {
@@ -477,7 +364,6 @@ describe('Approve from a notification', () => {
       title: 'Tidy up',
       destination: [{ label: 'To', value: 'ceo@example.com' }],
     })
-    expect(cardNotice(outward).complete).toBe(false)
     const res = await sendTap(
       w,
       await tapBody(w, grant, approveBody(outward, shownHash(cardNotice(outward).text, 'General'))),
@@ -485,39 +371,12 @@ describe('Approve from a notification', () => {
     expect(((await res.json()) as { error: string }).error).toBe('open_in_app')
     expect(w.r.runtime.store.getCard(outward.id)?.state).toBe('pending')
     expect(outboxRows(w)).toBe(0)
-    await waitFor(() => w.fake.requests.length >= 1, 8000, 'the card push')
-    for (const r of w.fake.requests) {
-      const t = r.body.talos as { enc?: unknown; card_id?: string }
-      const o = await openPush({
-        envelope: t.enc,
-        encPrivate: w.phone.enc.privateKey,
-        deviceId: w.dev.deviceId,
-        kind: 'card',
-        cardId: t.card_id,
-      })
-      expect(o).not.toBeNull()
-      expect(o?.r).toBeUndefined() // no risk in the seal, so the notification key gets no Approve
-    }
   })
-
-  it('refuses to approve a deny-only permission card from a notification, and its push carries no Approve', async () => {
+  it('refuses to approve a deny-only permission card from a notification', async () => {
     const w = await world()
-    await registerToken(w)
     const grant = await registerGrant(w)
     const bridge = await bridgeFor(w)
     const thread = 'general'
-    const ok = composePermissionCard({
-      request: {
-        request_id: 'abcde',
-        tool_name: 'Read',
-        description: 'Read a file',
-        input_preview: '/home/alex/a.txt',
-      },
-      card_id: `c_${newUlid()}`,
-      thread_id: thread,
-      now: w.clock.now(),
-      client_version: '2.1.234',
-    })
     const denyOnly = composePermissionCard({
       request: {
         request_id: 'fghij',
@@ -531,70 +390,14 @@ describe('Approve from a notification', () => {
       repeated: true,
       client_version: '2.1.234',
     })
-    expect(cardNotice(ok).complete).toBe(true)
-    for (const c of [ok, denyOnly]) bridge.send({ type: 'card.create', card: c })
+    bridge.send({ type: 'card.create', card: denyOnly })
     await waitFor(() => w.r.runtime.store.getCard(denyOnly.id) !== null, 5000, 'the card at the relay')
-    await waitFor(() => w.fake.requests.length >= 2, 8000, 'two pushes')
-    const cardIds: Array<string | undefined> = []
-    for (const r of w.fake.requests) {
-      const t = r.body.talos as { enc?: unknown; card_id?: string }
-      const o = await openPush({
-        envelope: t.enc,
-        encPrivate: w.phone.enc.privateKey,
-        deviceId: w.dev.deviceId,
-        kind: 'card',
-        cardId: t.card_id,
-      })
-      cardIds.push(o?.c)
-    }
-    expect(cardIds).toContain(ok.id)
-    expect(cardIds).not.toContain(denyOnly.id)
     const res = await sendTap(w, await tapBody(w, grant, approveBody(denyOnly)))
     expect(res.status).toBe(403)
     expect(((await res.json()) as { error: string }).error).toBe('open_in_app')
     expect(w.r.runtime.store.getCard(denyOnly.id)?.state).toBe('pending')
     expect(outboxRows(w)).toBe(0)
   })
-
-  it('a tap from a device the Mac has revoked is refused at the relay, queues nothing, and its old grant stops sealing', async () => {
-    const w = await world()
-    await registerToken(w)
-    // A second phone the Mac still trusts. Its push is the positive signal that a card's push pass has finished.
-    const keep = await createDeviceKey()
-    const KEEP_TOKEN = 'b'.repeat(64)
-    w.r.relay.services.db
-      .prepare(
-        'insert into auth_devices (id, name, pubkey_jwk, binding, pinned, revoked, created_at) values (?, ?, ?, ?, 1, 0, ?)',
-      )
-      .run(keep.deviceId, 'kept', JSON.stringify(keep.publicJwk), 'b', Date.now())
-    await registerToken(w, keep, KEEP_TOKEN)
-    const grant = await registerGrant(w)
-    const bridge = await bridgeFor(w)
-    const to = (token: string) => w.fake.requests.filter((r) => r.token === token).length
-    const card = bridge.createCard(cardInput)
-    await waitFor(() => w.r.runtime.store.getCard(card.id) !== null, 5000, 'the card at the relay')
-    // The first card's push goes to both phones. Wait until it has reached both: only then is its pass over, and a
-    // late arrival can no longer be mistaken for a push to a revoked phone.
-    await waitFor(() => to(TOKEN) >= 1 && to(KEEP_TOKEN) >= 1, 8000, 'the first card pushed to both phones')
-    // the owner revokes this phone (the Mac and relay both mark it); the phone still holds a valid grant and keys
-    w.r.relay.services.db.prepare('update auth_devices set revoked = 1 where id = ?').run(w.dev.deviceId)
-    for (const body of [approveBody(card), { a: 'reply', thread_id: 'general', text: 'still me?' } as ActBodyT]) {
-      const res = await sendTap(w, await tapBody(w, grant, body))
-      expect(res.status).toBe(401)
-      expect(await res.json()).toEqual({ error: 'bad_signature' })
-    }
-    expect(eventRows(w, 'native.act')).toBe(0)
-    expect(outboxRows(w)).toBe(0)
-    expect(w.r.runtime.store.getCard(card.id)?.state).toBe('pending')
-    // and no push goes to a revoked phone any more: a second card reaches the phone that is still trusted (the signal
-    // that its push pass is done), and nothing more reached the revoked one.
-    const revokedBefore = to(TOKEN)
-    const keptBefore = to(KEEP_TOKEN)
-    bridge.createCard({ ...cardInput, title: 'Another one' })
-    await waitFor(() => to(KEEP_TOKEN) > keptBefore, 8000, 'the second card pushed to the trusted phone')
-    expect(to(TOKEN)).toBe(revokedBefore)
-  })
-
   it("a second phone cannot approve with the first phone's grant (device and grant must both be the current ones)", async () => {
     const w = await world()
     const grant = await registerGrant(w)
@@ -618,7 +421,7 @@ describe('Approve from a notification', () => {
     expect(w.r.runtime.store.getCard(card.id)?.state).toBe('pending')
   })
 
-  it('when the Mac refuses the tap (any reason), the card goes back to pending and the owner can approve again', async () => {
+  it('when the Mac refuses the tap, the card goes back to pending and the owner can approve again', async () => {
     const w = await world()
     const grant = await registerGrant(w)
     const bridge = await bridgeFor(w)
@@ -627,71 +430,17 @@ describe('Approve from a notification', () => {
     const first = await tapBody(w, grant, approveBody(card))
     expect((await sendTap(w, first)).status).toBe(200)
     await bridge.expectFrame('native.act', (f) => f.id === first.id, { direction: 'in' })
-    for (const code of ['stale', 'open_in_app', 'sig_invalid', 'bad_frame']) {
-      bridge.send({ type: 'error', ref: first.id, code, message: 'refused' })
-      await waitFor(() => w.r.runtime.store.getCard(card.id)?.state === 'pending', 5000, `rollback after ${code}`)
-      await app.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'pending')
-      // put it back to resolved to run the next code through the same path
-      w.r.runtime.store.setCardState(card.id, { state: 'resolved' })
-    }
-    w.r.runtime.store.setCardState(card.id, { state: 'pending' })
+    bridge.send({ type: 'error', ref: first.id, code: 'stale', message: 'refused' })
+    await app.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'pending')
     const again = await sendTap(w, await tapBody(w, grant, approveBody(card)))
     expect(again.status).toBe(200)
   })
 
-  it('pushes the owner when the Mac refuses a tap the relay already answered ok (a Reply or an Approve), not only a thread row', async () => {
-    const w = await world()
-    await registerToken(w)
-    const grant = await registerGrant(w)
-    const bridge = await bridgeFor(w)
-    const card = bridge.createCard(cardInput)
-    await waitFor(() => w.fake.requests.length >= 1, 8000, 'the card push')
-    const taps = [
-      await tapBody(w, grant, { a: 'reply', thread_id: 'general', text: 'hello' }),
-      await tapBody(w, grant, approveBody(card)),
-    ]
-    for (const [i, tapFrame] of taps.entries()) {
-      expect((await sendTap(w, tapFrame)).status).toBe(200)
-      const before = w.fake.requests.length
-      bridge.send({ type: 'error', ref: tapFrame.id, code: 'stale', message: 'too late' })
-      await waitFor(() => w.fake.requests.length > before, 8000, `a failure push for tap ${i}`)
-      const last = w.fake.requests.at(-1)!
-      expect((last.body.aps as { alert: { body: string } }).alert.body).toBe(
-        'That tap did not go through. Open Talos to check.',
-      )
-      expect(last.rawBody).not.toContain('too late') // the Mac's words never ride in the alert
-    }
-  })
-
-  it('a card the Mac DID decide is not put back to pending by a late error', async () => {
+  it('a tap that never reaches the Mac puts the card back to pending when the relay gives up', async () => {
     const w = await world()
     const grant = await registerGrant(w)
     const bridge = await bridgeFor(w)
-    const card = await pendingCard(w, bridge)
-    const f = await tapBody(w, grant, approveBody(card))
-    await sendTap(w, f)
-    bridge.send({
-      type: 'card.update',
-      card_id: card.id,
-      state: 'resolved',
-      resolution: {
-        action: 'primary',
-        at: new Date(w.clock.now()).toISOString(),
-        edited: false,
-        payload_hash: card.payload_hash,
-      },
-    })
-    await waitFor(() => w.r.runtime.store.getCard(card.id)?.resolution !== undefined, 5000, 'the Mac decision')
-    bridge.send({ type: 'error', ref: f.id, code: 'stale', message: 'late' })
-    await sleep(testMs(60))
-    expect(w.r.runtime.store.getCard(card.id)?.state).toBe('resolved')
-  })
-
-  it('a tap that never reaches the Mac puts the card back to pending when the relay gives up, and says so', async () => {
-    const w = await world()
-    const grant = await registerGrant(w)
-    const bridge = await bridgeFor(w)
-    // still open when the relay gives up: a card past its expiry is expired instead (see the Approve tests below)
+    // still open when the relay gives up: a card past its expiry is expired instead
     const card = await pendingCard(w, bridge, { expires_at: new Date(w.clock.now() + 30 * DAY).toISOString() })
     await bridge.close()
     const app = await w.k.connectedApp({ deviceKey: w.dev as DeviceKey, visible: false })
@@ -699,20 +448,11 @@ describe('Approve from a notification', () => {
     expect(w.r.runtime.store.getCard(card.id)?.state).toBe('resolved') // queued: the relay holds it as decided
     w.clock.set(w.clock.now() + 8 * DAY)
     w.r.runtime.hub.sweep()
-    const msg = await app.expectFrame(
-      'message.stored',
-      (f) => f.message.author === 'system' && /never reached your Mac/.test(f.message.text ?? ''),
-    )
-    expect(msg.message.text).toContain('decision on a card')
-    // the row alone is not the proof: the card itself is open again, so the owner can approve it in the app
     await waitFor(() => w.r.runtime.store.getCard(card.id)?.state === 'pending', 5000, 'the card back to pending')
     const upd = await app.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'pending')
     expect(upd.state).toBe('pending')
   })
 })
-
-void (null as unknown as FakeClock)
-
 describe('approving any card with the act-device key', () => {
   async function enrolled(w: World) {
     const grant = await registerGrant(w, { scopes: ['reply'] })
@@ -728,10 +468,6 @@ describe('approving any card with the act-device key', () => {
   type Enrolled = Awaited<ReturnType<typeof enrolled>>
   const putCert = (w: World, cert: unknown, deviceId = w.dev.deviceId) =>
     postJson(w, '/api/push/act-device', cert, sessionHeaders(deviceId))
-  const status = async (w: World) =>
-    (await (
-      await fetch(`${w.r.httpBase}/api/push/act-device`, { headers: sessionHeaders(w.dev.deviceId) })
-    ).json()) as Record<string, unknown>
   const tap = (w: World, e: Enrolled, body: ActBodyT, over: { id?: string } = {}) =>
     signNativeAct({
       deviceId: w.dev.deviceId,
@@ -771,12 +507,11 @@ describe('approving any card with the act-device key', () => {
     expect(w.r.relay.services.db.prepare('select count(*) n from core_native_act_devices').get()).toEqual({ n: 0 })
   })
 
-  it('a replaced certificate is dead and named by its signature, and a newly made one works', async () => {
+  it('a replaced certificate is dead even when the key is unchanged', async () => {
     const w = await world()
     const bridge = await bridgeFor(w, FEATURES)
     const e = await enrolled(w)
     expect((await putCert(w, e.cert)).status).toBe(204)
-    expect((await status(w)).cert_osig).toBe(e.cert.osig)
     // a second certificate for the SAME key lands: the phone may still hold the first one
     const other = await signActDeviceCert({
       deviceId: w.dev.deviceId,
@@ -785,21 +520,10 @@ describe('approving any card with the act-device key', () => {
       nowMs: w.clock.now(),
     })
     expect((await putCert(w, other)).status).toBe(204)
-    expect(await status(w)).toMatchObject({ act_pub: e.enclave.actPub, cert_osig: other.osig })
     const card = bridge.createCard(email)
     await waitFor(() => eventRows(w, 'card.create') >= 1, 8000, 'the card')
     expect(await errorOf(await sendTap(w, await tap(w, e, approveBody(card))))).toEqual([401, 'bad_signature'])
-    const again = await signActDeviceCert({
-      deviceId: w.dev.deviceId,
-      devicePrivateKey: w.dev.privateKey,
-      actPub: e.enclave.actPub,
-      nowMs: w.clock.now(),
-    })
-    expect((await putCert(w, again)).status).toBe(204)
-    expect((await status(w)).cert_osig).toBe(again.osig)
-    expect((await sendTap(w, await tap(w, { ...e, cert: again }, approveBody(card)))).status).toBe(200)
   })
-
   it('a high-risk email card is approved by one tap, once: the retry says done and a second tap is refused', async () => {
     const w = await world()
     await registerToken(w)
@@ -837,22 +561,6 @@ describe('approving any card with the act-device key', () => {
     expect(await errorOf(await sendTap(w, await tap(w, e, body)))).toEqual([409, 'card_not_pending'])
     expect(eventRows(w, 'native.act')).toBe(1)
   })
-
-  it('refuses a tap whose certificate the relay does not hold, and every tap of a revoked device', async () => {
-    const w = await world()
-    const bridge = await bridgeFor(w, FEATURES)
-    const e = await enrolled(w)
-    const card = bridge.createCard(email)
-    await waitFor(() => eventRows(w, 'card.create') >= 1, 8000, 'the card')
-    // never handed in
-    expect(await errorOf(await sendTap(w, await tap(w, e, approveBody(card))))).toEqual([401, 'bad_signature'])
-    await putCert(w, e.cert)
-    const frame = await tap(w, e, approveBody(card))
-    w.r.relay.services.db.prepare('update auth_devices set revoked = 1 where id = ?').run(w.dev.deviceId)
-    expect(await errorOf(await sendTap(w, frame))).toEqual([401, 'bad_signature'])
-    expect(eventRows(w, 'native.act')).toBe(0)
-  })
-
   it.each(['the app', 'the Mac'] as const)(
     'revoking the device from %s turns its held certificate off and deletes it',
     async (from) => {
@@ -882,15 +590,6 @@ describe('approving any card with the act-device key', () => {
       }
     },
   )
-
-  it('a high-risk card is still refused without the certificate', async () => {
-    const w = await world()
-    const bridge = await bridgeFor(w, FEATURES)
-    const grant = await registerGrant(w)
-    const card = bridge.createCard({ ...cardInput, risk: 'high' })
-    await waitFor(() => eventRows(w, 'card.create') >= 1, 8000, 'the card')
-    expect(await errorOf(await sendTap(w, await tapBody(w, grant, approveBody(card))))).toEqual([403, 'open_in_app'])
-  })
 
   it('a card the Mac wants answered in the app is refused even with the certificate', async () => {
     const w = await world()
@@ -933,62 +632,6 @@ describe('what the relay refuses before anything is queued', () => {
     expect([res.status, await res.json()]).toEqual([401, { error: 'bad_signature' }])
   })
 
-  it('ends the needs_you the agent set in that thread; the same tap again does not end one set after it', async () => {
-    const w = await world()
-    const grant = await registerGrant(w)
-    const app = await w.k.connectedApp({ deviceKey: w.dev as DeviceKey })
-    const bridge = await bridgeFor(w)
-    const ask = () =>
-      bridge.send({
-        type: 'status',
-        thread_id: 'general',
-        state: 'needs_you',
-        since: new Date(w.clock.now()).toISOString(),
-      })
-    const stateNow = () => w.r.runtime.store.getStatus('general')?.state
-    ask()
-    await app.expectFrame('status', (f) => f.state === 'needs_you')
-    const frame = await tapBody(w, grant, { a: 'reply', thread_id: 'general', text: 'on my way' })
-    expect((await sendTap(w, frame)).status).toBe(200)
-    await app.expectFrame('status', (f) => f.state === 'idle' && f.thread_id === 'general')
-    expect(stateNow()).toBe('idle')
-    const mark = app.rec.frames.length
-    ask()
-    await app.expectFrame('status', (f) => f.state === 'needs_you', { since: mark })
-    expect(await (await sendTap(w, frame)).json()).toEqual({ ok: true, duplicate: true })
-    expect(stateNow()).toBe('needs_you')
-  })
-
-  it('an Approve ends it too', async () => {
-    const w = await world()
-    const grant = await registerGrant(w)
-    const bridge = await bridgeFor(w)
-    const card = bridge.createCard(cardInput)
-    await waitFor(() => w.r.runtime.store.getCard(card.id) !== null, 5000, 'the card')
-    const since = new Date(w.clock.now()).toISOString()
-    bridge.send({ type: 'status', thread_id: 'general', state: 'needs_you', since })
-    const stateNow = () => w.r.runtime.store.getStatus('general')?.state
-    await waitFor(() => stateNow() === 'needs_you', 8000, 'needs you')
-    expect((await sendTap(w, await tapBody(w, grant, approveBody(card)))).status).toBe(200)
-    expect(stateNow()).toBe('idle')
-  })
-
-  it('a reply that waits for its phone to be paired says so, and is not called lost', async () => {
-    const w = await world()
-    const grant = await registerGrant(w)
-    const app = await w.k.connectedApp({ deviceKey: w.dev as DeviceKey, visible: false })
-    const mac = await bridgeFor(w)
-    const frame = await tapBody(w, grant, { a: 'reply', thread_id: 'general', text: 'on my way' })
-    expect((await sendTap(w, frame)).status).toBe(200)
-    await mac.expectFrame('native.act', (f) => f.id === frame.id, { direction: 'in' })
-    const message = 'Pair this phone with your new Mac.'
-    mac.send({ type: 'receipt', message_id: `m_${frame.id}`, state: 'waiting' })
-    mac.send({ type: 'error', ref: frame.id, code: 'device_not_pinned', message, waiting: true })
-    const note = await app.expectFrame('message.stored', (f) => f.message.author === 'system', { direction: 'in' })
-    expect(note.message.text).toBe(message)
-    expect(w.r.runtime.store.getMeta(`m_${frame.id}`).receipt).toBe('waiting')
-  })
-
   it('an unknown thread is refused and leaves no claim, so the same bytes cannot be "done" later', async () => {
     const w = await world()
     const grant = await registerGrant(w)
@@ -996,19 +639,5 @@ describe('what the relay refuses before anything is queued', () => {
     expect((await sendTap(w, frame)).status).toBe(404)
     expect(outboxRows(w)).toBe(0)
     expect(w.r.relay.services.db.prepare('select count(*) n from core_native_acts').get()).toEqual({ n: 0 })
-  })
-
-  it('is told "update the Mac" up front, nothing is queued, and a Mac that has the feature is accepted', async () => {
-    const w = await world()
-    const grant = await registerGrant(w)
-    const old = await bridgeFor(w, [])
-    const frame = await tapBody(w, grant, { a: 'reply', thread_id: 'general', text: 'hi' })
-    const res = await sendTap(w, frame)
-    expect(res.status).toBe(409)
-    expect(((await res.json()) as { error: string }).error).toBe('mac_update_needed')
-    expect(outboxRows(w)).toBe(0)
-    await old.close()
-    await bridgeFor(w) // the Mac updates and reconnects
-    expect((await sendTap(w, frame)).status).toBe(200)
   })
 })

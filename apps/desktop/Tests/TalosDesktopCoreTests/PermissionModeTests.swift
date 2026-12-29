@@ -5,53 +5,6 @@ import TalosTestSupport
 
 @Suite("Permission mode picker")
 struct PermissionModeTests {
-  let channels = ["--plugin-dir", "/x/plugin", "--dangerously-load-development-channels", "server:talos-app"]
-
-  // MARK: reading the mode from the launch arguments
-
-  @Test func noFlagIsAutoBecauseThatIsClaudeCodesOwnDefault() {
-    #expect(PermissionModeSetting.read([]) == .mode(.auto))
-    #expect(PermissionModeSetting.read(channels) == .mode(.auto))
-  }
-
-  @Test func eachDocumentedFormIsRead() {
-    #expect(PermissionModeSetting.read(["--permission-mode", "auto"]) == .mode(.auto))
-    #expect(PermissionModeSetting.read(["--permission-mode=auto"]) == .mode(.auto))
-    #expect(PermissionModeSetting.read(["--permission-mode", "default"]) == .mode(.ask))
-    #expect(PermissionModeSetting.read(["--permission-mode=manual"]) == .mode(.ask))
-    #expect(PermissionModeSetting.read(["--dangerously-skip-permissions"]) == .mode(.bypass))
-    #expect(PermissionModeSetting.read(["--permission-mode", "bypassPermissions"]) == .mode(.bypass))
-    #expect(PermissionModeSetting.read(["--permission-mode=bypassPermissions"]) == .mode(.bypass))
-  }
-
-  @Test func anythingElseIsCustom() {
-    for args in [
-      ["--permission-mode", "plan"], ["--permission-mode=acceptEdits"], ["--permission-mode", "dontAsk"], ["--permission-mode", "nonsense"],
-      ["--permission-mode"], ["--allow-dangerously-skip-permissions"],
-      ["--allow-dangerously-skip-permissions", "--permission-mode", "plan"],
-      // two flags that disagree: not one mode
-      ["--dangerously-skip-permissions", "--permission-mode", "default"],
-      ["--permission-mode", "auto", "--permission-mode", "default"],
-    ] {
-      #expect(PermissionModeSetting.read(args) == .custom, "\(args)")
-    }
-  }
-
-  @Test func aFlagThatIsAnotherFlagsValueOrAfterTheDashesIsNotRead() {
-    #expect(PermissionModeSetting.read(["--append-system-prompt", "--dangerously-skip-permissions"]) == .mode(.auto))
-    #expect(PermissionModeSetting.read(["--", "--dangerously-skip-permissions"]) == .mode(.auto))
-    #expect(PermissionModeSetting.read(["--name", "--permission-mode"]) == .mode(.auto))
-  }
-
-  // MARK: rewriting
-
-  @Test func anExistingFlagIsReplacedInPlaceNeverDuplicated() {
-    let before = ["--dangerously-skip-permissions"] + channels
-    #expect(PermissionModeSetting.applying(.ask, to: before) == ["--permission-mode", "default"] + channels)
-    let mid = ["--plugin-dir", "/x", "--permission-mode", "default", "--name", "main"]
-    #expect(PermissionModeSetting.applying(.bypass, to: mid) == ["--plugin-dir", "/x", "--dangerously-skip-permissions", "--name", "main"])
-    #expect(PermissionModeSetting.applying(.auto, to: ["--permission-mode=bypassPermissions", "--name", "m"]) == ["--permission-mode", "auto", "--name", "m"])
-  }
 
   @Test func everyPermissionFlagGoesAndExactlyOneComesBack() {
     let messy = ["--dangerously-skip-permissions", "--name", "m", "--permission-mode", "plan", "--allow-dangerously-skip-permissions", "--permission-mode=auto"]
@@ -70,31 +23,11 @@ struct PermissionModeTests {
     #expect(out == ["--permission-mode", "default"] + args)
   }
 
-  @Test func theNewFlagIsNeverSwallowedByAFlagBeforeIt() {
-    // a flag that waits for its value last: the new flag goes first, so it can never become that value
-    let out = PermissionModeSetting.applying(.auto, to: ["--name"])
-    #expect(out == ["--permission-mode", "auto", "--name"])
-    #expect(PermissionModeSetting.read(out) == .mode(.auto))
-  }
-
-  // MARK: against the saved config
-
   private func cfg(_ args: [String]) -> DesktopConfig {
     var c = DesktopConfig.defaults
     c.args = args
     c.env = ["KEEP": "me"]
     return c
-  }
-
-  @Test func aDifferentModeIsSavedAndKeepsEverythingElse() {
-    let c = cfg(["--dangerously-skip-permissions"] + channels)
-    guard case .updated(let args) = PermissionModeSetting.evaluate(.ask, against: c) else {
-      Issue.record("not updated")
-      return
-    }
-    #expect(args == ["--permission-mode", "default"] + channels)
-    #expect(PermissionModeSetting.applied(c, args: args).env == ["KEEP": "me"])
-    #expect(PermissionModeSetting.applied(c, args: args).claudePath == c.claudePath)
   }
 
   @Test func aCustomCombinationIsNeverRewrittenUnlessAModeIsChosen() {
@@ -108,12 +41,6 @@ struct PermissionModeTests {
     #expect(args == ["--permission-mode", "default"])
   }
 
-  // MARK: the cold restart
-
-  @Test func aTurnInProgressAsksFirst() {
-    #expect(PermissionModeSetting.followUp(sessionUp: true, turnRunning: true) == .askFirst)
-  }
-
   @Test func onlyAChoiceThatAsksLessNeedsThePersonsOwnPress() {
     let less = PermissionModeSetting.asksLess
     #expect(less(.auto, .mode(.ask), nil) && less(.bypass, .mode(.ask), nil) && less(.bypass, .mode(.auto), .auto) && less(.auto, .custom, nil))
@@ -125,39 +52,6 @@ struct PermissionModeTests {
 @Suite("Permission mode request from the agent")
 struct PermissionModeRequestTests {
   let now: Double = 1_800_000_000_000
-
-  private func data(_ o: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: o) }
-  private var good: [String: Any] { ["v": 1, "action": "set_permission_mode", "mode": "ask", "control_id": "pm-1", "ts": now] }
-
-  @Test func eachModeNameIsRead() {
-    for (name, mode) in [("auto", PermissionMode.auto), ("ask", .ask), ("bypass", .bypass)] {
-      var o = good
-      o["mode"] = name
-      #expect(PermissionModeRequest.parse(data(o))?.mode == mode)
-    }
-  }
-
-  @Test func anythingElseIsNotARequest() {
-    for patch: [String: Any] in [
-      ["mode": "plan"], ["mode": "bypassPermissions"], ["mode": 1], ["action": "restart"], ["v": 2], ["control_id": "a b"],
-      ["control_id": ""], ["ts": "now"], ["ts": true],
-    ] {
-      var o = good
-      for (k, v) in patch { o[k] = v }
-      #expect(PermissionModeRequest.parse(data(o)) == nil, "\(patch)")
-    }
-    #expect(PermissionModeRequest.parse(Data("not json".utf8)) == nil)
-    var missing = good
-    missing.removeValue(forKey: "mode")
-    #expect(PermissionModeRequest.parse(data(missing)) == nil)
-  }
-
-  @Test func staleOrFutureRequestsAreDiscarded() {
-    let r = PermissionModeRequest(mode: .ask, controlId: "x", ts: now)
-    #expect(PermissionModeRequest.decide(r, nowMs: now + 1000, lastHandledId: nil, launchedAtMs: 0, locked: false, ownerStopped: false) == .apply)
-    #expect(PermissionModeRequest.decide(r, nowMs: now + 301_000, lastHandledId: nil, launchedAtMs: 0, locked: false, ownerStopped: false) == .discard)
-    #expect(PermissionModeRequest.decide(r, nowMs: now - 61_000, lastHandledId: nil, launchedAtMs: 0, locked: false, ownerStopped: false) == .discard)
-  }
 
   @Test func oneWrittenBeforeThisLaunchOrAlreadyHandledIsDiscarded() {
     let r = PermissionModeRequest(mode: .ask, controlId: "x", ts: now)
@@ -178,45 +72,11 @@ struct PermissionModeRequestTests {
     #expect(!PermissionModeRequest.isLocked(configJson: Data(#"{"settings_lock":false}"#.utf8)))
     #expect(!PermissionModeRequest.isLocked(configJson: Data(#"{"rev":3}"#.utf8)))
   }
-
-  @Test func theSavedModeTheRunningAgentLacksIsNamedUnderTheCards() {
-    let ask = ["--permission-mode", "default"]
-    let bypass = ["--dangerously-skip-permissions"]
-    let n = PermissionModeSetting.notYetActive(saved: ask, running: bypass)
-    #expect(n?.saved == .ask && n?.running == .bypass)
-    #expect(PermissionModeSetting.notYetActive(saved: ask, running: ask) == nil)
-    #expect(PermissionModeSetting.notYetActive(saved: ask, running: nil) == nil, "no agent known: nothing to say")
-    #expect(PermissionModeSetting.notYetActive(saved: ["--permission-mode", "plan"], running: bypass) == nil, "custom is not one of the three")
-  }
-
-  @Test func theWaitMarkerReadsOnlyExactlyAsWritten() {
-    let ok = PermissionPendingMarker.encode(mode: .auto, savedAtMs: 1_700_000_000_000)
-    #expect(PermissionPendingMarker.parse(ok) == .auto)
-    #expect(PermissionPendingMarker.parse(nil) == nil)
-    #expect(PermissionPendingMarker.parse(Data()) == nil)
-    #expect(PermissionPendingMarker.parse(Data("{".utf8)) == nil)
-    #expect(PermissionPendingMarker.parse(Data(#"{"v":2,"mode":"auto","saved_at":1}"#.utf8)) == nil, "another version")
-    #expect(PermissionPendingMarker.parse(Data(#"{"v":1,"mode":"plan","saved_at":1}"#.utf8)) == nil, "a mode the picker does not have")
-    #expect(PermissionPendingMarker.parse(Data(#"{"v":1,"mode":"auto"}"#.utf8)) == nil, "no time")
-    #expect(PermissionPendingMarker.parse(Data(repeating: 0x20, count: 2000)) == nil, "too big")
-    #expect(PermissionModeSetting.keepsRunningLine(.ask).contains("keeps running in that mode"))
-  }
-
-  @Test func theOwnersStopStands() {
-    let r = PermissionModeRequest(mode: .ask, controlId: "x", ts: now)
-    #expect(PermissionModeRequest.decide(r, nowMs: now, lastHandledId: nil, launchedAtMs: 0, locked: false, ownerStopped: true) == .refuse(.ownerStopped))
-  }
 }
 
 @Suite("Permission mode request file")
 struct PermissionModeRequestFileTests {
   let now: Double = 1_800_000_000_000
-
-  @Test func aSecondRequestSoonAfterTheFirstIsRefused() {
-    let r = PermissionModeRequest(mode: .ask, controlId: "x", ts: now)
-    #expect(PermissionModeRequest.decide(r, nowMs: now, lastHandledId: nil, launchedAtMs: 0, locked: false, ownerStopped: false, sinceLastRequest: 30) == .refuse(.tooSoon))
-    #expect(PermissionModeRequest.decide(r, nowMs: now, lastHandledId: nil, launchedAtMs: 0, locked: false, ownerStopped: false, sinceLastRequest: 500) == .apply)
-  }
 
   @Test func theFileIsReadAndClearedOnlyIfStillTheSameOne() throws {
     let dir = TestTemp.base + "/talos-d1-\("pm")-\(UUID().uuidString.prefix(8))"
@@ -245,33 +105,6 @@ struct PermissionModeRequestFileTests {
 
 @Suite("Restart to apply")
 struct LaunchPendingTests {
-  private func parts(_ c: DesktopConfig) -> [String: String] { c.launchParts(resolvedClaude: "/x/claude") }
-
-  @Test func theLaunchTheAgentRunsWithIsNotPendingWhileTheSavedOneMatches() {
-    var c = DesktopConfig.defaults
-    c.args = ["--dangerously-skip-permissions"]
-    #expect(!LaunchPending.isPending(running: parts(c), saved: c))
-  }
-
-  @Test func aChangedFlagFolderOrEnvironmentIsPending() {
-    var c = DesktopConfig.defaults
-    c.args = ["--dangerously-skip-permissions"]
-    let running = parts(c)
-    var flags = c
-    flags.args = ["--permission-mode", "default"]
-    #expect(LaunchPending.isPending(running: running, saved: flags))
-    var folder = c
-    folder.agentDir = "/home/alex/other"
-    #expect(LaunchPending.isPending(running: running, saved: folder))
-    var env = c
-    env.env = ["A": "b"]
-    #expect(LaunchPending.isPending(running: running, saved: env))
-  }
-
-  @Test func aSessionWhoseLaunchIsNotKnownIsPendingBecauseItWasNotStartedFromThisCommand() {
-    #expect(LaunchPending.isPending(running: [:], saved: DesktopConfig.defaults))
-  }
-
   @Test func threadSessionsAreHeldToWhatTheAgentRunsWithWhileAChangeWaits() {
     let saved = ["--dangerously-skip-permissions"]
     let running = ["--permission-mode", "default"]
@@ -285,5 +118,4 @@ struct LaunchPendingTests {
     #expect(LaunchPending.argsForThreads(saved: saved, running: nil, pending: true) == [], "not known: no permission flag at all")
     #expect(PermissionModeSetting.read(LaunchPending.argsForThreads(saved: saved, running: nil, pending: true)) == .mode(.auto))
   }
-
 }

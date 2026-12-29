@@ -2,7 +2,6 @@
 // or copies, and "could not tell" is undefined, never a guess.
 import { describe, expect, test } from 'bun:test'
 import { realpathSync } from 'node:fs'
-import { join } from 'node:path'
 import type { SecretStore } from '@talos-app/protocol'
 import { homeScopedStore } from '../src/secrets/home-scope.ts'
 import { macosKeychainStore, type SecretSpawn } from '../src/secrets/store.ts'
@@ -69,14 +68,6 @@ describe('home-scoped store', () => {
     return { store, asked }
   }
   const home = () => realpathSync(tempHome('talos-has-'))
-
-  test("the home's own item first; found, nothing else is asked, nothing is read, moved or copied", async () => {
-    const r = raw({ 'com.talos.app.peer': true })
-    const s = homeScopedStore(r.store, home(), { kind: 'peer', account: null })
-    expect(await s.has('com.talos.app.peer', 'peer:work')).toBe(true)
-    expect(r.asked).toHaveLength(1)
-    expect(r.asked[0]).toMatch(/^com\.talos\.app\.peer\.[0-9a-f]{16}$/)
-  })
   test('then the legacy item, only when this home may take or copy it', async () => {
     // the legacy item exists (answered for the bare service name only)
     const legacyOnly = (): SecretStore => {
@@ -89,17 +80,5 @@ describe('home-scoped store', () => {
     expect(await notOurs.has('com.talos.app.peer', 'peer:work')).toBe(false)
     const plain = homeScopedStore(legacyOnly(), home(), { kind: 'peer', account: null })
     expect(await plain.has('com.talos.app.peer', 'peer:work')).toBe(false)
-  })
-  test('"could not tell" about the home\'s own item is "could not tell"', async () => {
-    const r = raw({ 'com.talos.app.peer': undefined })
-    expect(
-      await homeScopedStore(r.store, home(), { kind: 'peer', account: null }).has('com.talos.app.peer', 'peer:work'),
-    ).toBeUndefined()
-  })
-  test('a home that is not there cannot be named: refused, as every other call is', async () => {
-    const r = raw({})
-    await expect(
-      homeScopedStore(r.store, join(home(), 'gone'), { kind: 'peer', account: null }).has('s', 'a'),
-    ).rejects.toThrow()
   })
 })

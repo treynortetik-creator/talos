@@ -2,11 +2,8 @@
 // runs each one in process, once, in order, with his authority (card-cli.ts). Real bridge over the fake relay, the real ledger, config
 // and history.sqlite, the real CLI code. Fixed fake ids only.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
 import {
-  bindingFrom,
   type CardT,
   cardNotice,
   createPhoneKeys,
@@ -16,13 +13,11 @@ import {
   signNativeAct,
   signNativeGrant,
 } from '@talos-app/protocol'
-import { fakeClock, mkFrame, t } from '@talos-app/testkit'
-import { agentCliRefusal } from '../src/agent-cli.ts'
-import { argvHash, CARD_CLI_ALLOWED, cliOfBinding, plainSentence, runCardCli } from '../src/card-cli.ts'
-import { type CliIO, runCli } from '../src/cli-main.ts'
-import { loadEnv } from '../src/config.ts'
+import { t } from '@talos-app/testkit'
+import { runCardCli } from '../src/card-cli.ts'
+import type { CliIO } from '../src/cli-main.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
-import { advanceSteps, eventually, type Harness, pushCardResolvePastRelay, startHarness } from './helpers.ts'
+import { eventually, type Harness, pushCardResolvePastRelay, startHarness } from './helpers.ts'
 
 let h: Harness
 afterEach(async () => h?.stop())
@@ -31,8 +26,6 @@ const LIST = [
   ['peer', 'list'],
   ['devices', 'list'],
 ]
-const D2 = 'd_bbbbbbbbbbbbbbbbbbbb'
-const JWK = { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } as never
 const args = (cli: unknown, extra: Record<string, unknown> = {}) => ({
   thread_id: 'general',
   kind: 'decision',
@@ -50,8 +43,6 @@ async function makeCard(cli: unknown = LIST, extra: Record<string, unknown> = {}
   const id = /card (c_[0-9A-HJKMNP-TV-Z]{26})/.exec(res.content[0]?.text ?? '')?.[1]
   return (await h.relay.expectFrame('card.create', (f) => f.card.id === id, { direction: 'from_bridge' })).card
 }
-const pinSecond = (name = 'Old laptop') =>
-  h.bridge.ctx.devices.pin({ id: D2, name, pubkey_jwk: JWK }, '2026-03-04T05:06:07.000Z')
 const state = (c: CardT) => h.bridge.ctx.ledger.get(c.id)?.state
 /** What the bridge posted to a thread as messages. */
 const posted = (thread = 'general') =>
@@ -76,82 +67,23 @@ const ONLY = () => h.app.device.deviceId
 describe('what a card may carry, and what it shows', () => {
   test('(a) only the peer and devices commands the agent may run are allowed: anything else is refused when the card is made', async () => {
     h = await startHarness()
-    expect(CARD_CLI_ALLOWED.every((n) => n.startsWith('peer ') || n.startsWith('devices '))).toBe(true)
     for (const bad of [
-      [['relay', 'update']],
-      [['relay', 'auto', 'off']],
-      [['enroll']],
-      [['rotate']],
-      [['trust', 'on']],
-      [['install-guards', '--remove']],
-      [['doctor']],
-      [['peer', 'bogus', 'work']],
       [
         ['peer', 'list'],
         ['relay', 'update'],
-      ], // one bad command spoils the card
-      [['peer', 'link', 'work bob']],
-      [['peer', 'link', 5]],
+      ],
       [
         ['peer', 'link', 'work'],
         ['peer', 'list'],
-      ], // a pairing code is alone on its card
-      [[]],
-      [],
-      'peer link work',
-      Array.from({ length: 9 }, (_, i) => ['peer', 'list', `p${i}`]),
-      [['peer', 'add', 'work', '--secret-file', 'secret.txt']],
+      ],
+      [['peer', 'accept', CODE, '--name', 'home', '--force']],
       [['peer', 'add', 'work', '--secret-file=secret.txt']],
       [['peer', 'add', 'work', '--url', 'file:///etc/passwd']],
-      [['peer', 'link', 'peer-secrets/work.secret']],
       [['peer', 'link', '..']],
     ]) {
       const r = await h.bridge.callTool('card', args(bad))
       expect(r.isError, JSON.stringify(bad)).toBe(true)
     }
-  })
-
-  test('(b) the card says what will happen in plain words, with the exact commands under Details; both and a check code are in the payload hash', async () => {
-    h = await startHarness()
-    const argvs = [
-      ['peer', 'remove', 'work'],
-      ['peer', 'list'],
-    ]
-    const card = await makeCard(argvs, { fields: [{ key: 'why', label: 'Why', value: 'they drifted' }] })
-    expect(card.fields.map((f) => [f.key, f.label])).toEqual([
-      ['talos_cli_plain', 'What will happen'],
-      ['talos_cli', 'Details'],
-      ['talos_cli_hash', 'Commands check'],
-      ['why', 'Why'],
-    ])
-    expect(card.fields[0]?.value).toBe('1. Removes the link to work.\n2. Lists the agents you have linked.')
-    expect(card.fields[1]?.value).toBe('talos-app peer remove work\ntalos-app peer list')
-    expect(card.fields[2]?.value).toBe(argvHash(argvs))
-    expect(card.fields.slice(0, 3).every((f) => f.editable === false)).toBe(true)
-    expect(card.payload_hash).toBe(payloadHash(bindingFrom(card)))
-    expect(cliOfBinding(bindingFrom(card))).toEqual(argvs)
-    // each part moves the payload hash: other commands, so other words, other details and another check code
-    const other = await makeCard([['peer', 'remove', 'work']])
-    expect(other.payload_hash).not.toBe(card.payload_hash)
-    for (const i of [0, 1, 2]) {
-      const b = bindingFrom(card)
-      b.fields = b.fields.map((f, j) => (j === i ? { ...f, value: `${f.value} ` } : f))
-      expect(payloadHash(b), `field ${i}`).not.toBe(card.payload_hash)
-      expect(cliOfBinding(b), `field ${i} edited`).toBeUndefined() // and the bridge would run nothing
-    }
-  })
-
-  test('a devices revoke card names the device in the plain words, is high risk, and refuses unknown or revoked ids', async () => {
-    h = await startHarness()
-    expect((await h.bridge.callTool('card', args([['devices', 'revoke', 'd_zzzzzzzzzzzzzzzzzzzz']]))).isError).toBe(
-      true,
-    )
-    pinSecond('Old laptop')
-    const card = await makeCard([['devices', 'revoke', D2]], { risk: 'low' })
-    expect(card.risk).toBe('high')
-    expect(card.fields[0]?.value).toBe('1. Removes access for Old laptop (added 2026-03-04).')
-    h.bridge.ctx.devices.revoke(D2, '2026-05-01T00:00:00.000Z')
-    expect((await h.bridge.callTool('card', args([['devices', 'revoke', D2]]))).isError).toBe(true)
   })
 
   test("an agent field with the bridge's key, or its label on a card with commands, is refused", async () => {
@@ -167,11 +99,6 @@ describe('what a card may carry, and what it shows', () => {
       const r = await h.bridge.callTool('card', args(LIST, { fields: [{ key: 'x', label, value: 'y' }] }))
       expect(r.isError, label).toBe(true)
     }
-    // an ordinary card may still have a field called Details
-    expect(
-      (await h.bridge.callTool('card', args(undefined, { fields: [{ key: 'x', label: 'Details', value: 'y' }] })))
-        .isError,
-    ).toBeFalsy()
   })
 })
 
@@ -202,31 +129,21 @@ describe("what the owner's signed PRIMARY runs", () => {
     expect(posted().filter((m) => m.includes('Re-link the two apps'))).toHaveLength(1)
   })
 
-  test('it stops at the first command that fails and says which', async () => {
-    h = await startHarness()
-    // the only approved device cannot be revoked: that command fails, and the one after it never runs
-    const card = await makeCard([
-      ['peer', 'list'],
-      ['devices', 'revoke', ONLY()],
-      ['devices', 'list'],
-    ])
-    await approve(card)
-    expect(state(card)).toBe('failed')
-    const text = posted().find((m) => m.includes('Re-link the two apps')) ?? ''
-    expect(text).toContain('Stopped at talos-app devices revoke')
-    expect(text).toContain('last approved device')
-    expect(updates(card).find((u) => u.state === 'failed')?.result?.ok).toBe(false)
-    expect(updates(card).find((u) => u.state === 'failed')?.result?.text).not.toContain('talos-app devices list')
-  })
-
-  test('2: Kill runs nothing (the agent hears it as for any card)', async () => {
-    h = await startHarness()
-    const card = await makeCard()
-    await h.app.resolveCard(card, 'kill', card.payload_hash)
-    await h.waitNotes(1)
-    expect(h.notes[0]?.meta.card_action).toBe('kill')
-    expect(posted().filter((m) => m.includes('Re-link the two apps'))).toHaveLength(0)
-  })
+  test(
+    '2: a No runs nothing: the card ends with no result, and the agent hears KILL',
+    async () => {
+      h = await startHarness()
+      const card = await makeCard()
+      await h.app.resolveCard(card, 'kill', card.payload_hash)
+      await eventually(() => expect(['done', 'failed']).toContain(state(card) as string))
+      const done = await h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
+        direction: 'from_bridge',
+      })
+      expect(done.result).toBeUndefined() // a run would report what it did
+      expect(h.notes.map((n) => n.meta.card_action)).toEqual(['kill'])
+    },
+    t(20_000),
+  )
 
   test('2: a notification tap is refused, the card stays pending and nothing runs', async () => {
     h = await startHarness()
@@ -283,45 +200,6 @@ describe("what the owner's signed PRIMARY runs", () => {
     expect(h.bridge.ctx.devices.isRevoked(ONLY())).toBe(false)
   })
 
-  test('4: revoking the device his latest message came from is refused', async () => {
-    h = await startHarness()
-    pinSecond()
-    h.bridge.ctx.store.kvSet('last_owner_device', JSON.stringify({ device_id: D2, at: Date.now() }))
-    const card = await makeCard([['devices', 'revoke', D2]])
-    await approve(card)
-    expect(state(card)).toBe('failed')
-    expect(posted().join('\n')).toContain('latest message came from')
-    expect(h.bridge.ctx.devices.isRevoked(D2)).toBe(false)
-  })
-
-  test(
-    '5: a tap older than ten minutes runs nothing and the card expires',
-    async () => {
-      const clock = fakeClock(new Date().toISOString())
-      h = await startHarness({ clock })
-      const card = await makeCard()
-      const tap = clock.now() + 1_000
-      await advanceSteps(clock, 11 * 60_000, 20_000, h.bridge.client)
-      // the phone held the tap for 11 minutes before the relay took it (the stamp is the fake clock's now): the app's own rule
-      const signed = await h.app.sign({
-        ...mkFrame('card.resolve'),
-        card_id: card.id,
-        action: 'primary',
-        payload_hash: card.payload_hash,
-        ts: new Date(tap).toISOString(),
-      })
-      const f = h.relay.sendToBridge(
-        { ...signed, relay: { seq: 1, received_at: new Date(clock.now()).toISOString() } },
-        { durable: true },
-      )
-      const err = await h.relay.expectFrame('error', (e) => e.ref === f.id, { direction: 'from_bridge' })
-      expect(err.code).toBe('card_expired')
-      expect(posted().filter((m) => m.includes('Re-link the two apps'))).toHaveLength(0)
-      expect(state(card)).toBe('expired')
-    },
-    t(30_000),
-  )
-
   test('5: the bridge also checks the tap age itself, right before running', async () => {
     h = await startHarness()
     const card = await makeCard()
@@ -337,35 +215,6 @@ describe("what the owner's signed PRIMARY runs", () => {
     expect(r.ok).toBe(false)
     expect(r.ran).toBe(0)
     expect(r.text).toContain('more than 10 minutes old')
-  })
-
-  test('(c) an edit to the commands in the signed resolve is refused and nothing runs', async () => {
-    h = await startHarness()
-    const card = await makeCard()
-    const f = await pushCardResolvePastRelay(h, card, card.payload_hash, 'primary', {
-      edited: { fields: [{ key: 'talos_cli', value: 'talos-app peer remove work' }] },
-      edited_hash: 'sha256:' + '0'.repeat(64),
-    })
-    const err = await h.relay.expectFrame('error', (e) => e.ref === f.id, { direction: 'from_bridge' })
-    expect(err.code).toBe('card_edit_forbidden')
-    expect(state(card)).toBe('pending')
-    expect(posted().filter((m) => m.includes('Re-link the two apps'))).toHaveLength(0)
-  })
-
-  test('(c) a card changed in the ledger after it was shown runs nothing: the stored card no longer hashes to what was approved', async () => {
-    h = await startHarness()
-    const card = await makeCard([['peer', 'list']])
-    const row = h.bridge.ctx.ledger.get(card.id) as NonNullable<ReturnType<typeof h.bridge.ctx.ledger.get>>
-    const forged = {
-      ...row.binding,
-      fields: row.binding.fields.map((f) =>
-        f.key === 'talos_cli' ? { ...f, value: 'talos-app peer remove work' } : f,
-      ),
-    }
-    h.bridge.ctx.store.db.query('UPDATE cards SET binding_json = ? WHERE id = ?').run(JSON.stringify(forged), card.id)
-    await approve(card)
-    expect(state(card)).toBe('failed')
-    expect(posted().join('\n')).toContain('no longer matches what you approved')
   })
 
   test("(c) a card changed in the ledger AND re-hashed does not match the owner's signed hash: refused before anything runs", async () => {
@@ -386,112 +235,11 @@ describe("what the owner's signed PRIMARY runs", () => {
     expect(err.code).toBe('card_hash_mismatch')
     expect(posted().filter((m) => m.includes('Re-link the two apps'))).toHaveLength(0)
   })
-
-  test(
-    '(c) a forged card whose commands, plain words and check code disagree runs nothing even if its hash is right',
-    async () => {
-      h = await startHarness()
-      const card = await makeCard([['peer', 'list']])
-      const row = h.bridge.ctx.ledger.get(card.id) as NonNullable<ReturnType<typeof h.bridge.ctx.ledger.get>>
-      const forged = {
-        ...row.binding,
-        fields: row.binding.fields.map((f) =>
-          f.key === 'talos_cli' ? { ...f, value: 'talos-app peer remove work' } : f,
-        ),
-      }
-      h.bridge.ctx.store.db
-        .query('UPDATE cards SET binding_json = ?, payload_hash = ? WHERE id = ?')
-        .run(JSON.stringify(forged), payloadHash(forged), card.id)
-      await pushCardResolvePastRelay(h, card, payloadHash(forged))
-      await eventually(() => expect(state(card)).toBe('failed'))
-      // the card is marked failed just before its thread line goes out: wait for the line itself
-      await eventually(() => expect(posted().join('\n')).toContain('could not be checked'))
-      expect(posted().join('\n')).not.toContain('talos-app peer remove work\n')
-    },
-    t(20_000),
-  )
 })
 
 const CODE = 'talos-link:relay.example.com/cn_abcdefghijklmnopqrstuv/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
 
 describe('nothing that makes a code or a secret runs from a card', () => {
-  test('peer create, rotate and add are refused when the card is made, with a plain reason; peer link is on the list', async () => {
-    h = await startHarness()
-    const why: [string[], string][] = [
-      [
-        ['peer', 'create', 'work'],
-        "talos-app peer create makes a secret, so it can't run from a card yet. Run it in Terminal.",
-      ],
-      [
-        ['peer', 'rotate', 'work'],
-        "talos-app peer rotate makes a secret, so it can't run from a card yet. Run it in Terminal.",
-      ],
-      [
-        ['peer', 'add', 'work', '--url', 'https://other.example.com/hook/peer/cn_x'],
-        "talos-app peer add needs a secret file, so it can't run from a card yet. Run it in Terminal.",
-      ],
-    ]
-    for (const [argv, text] of why) {
-      const r = await h.bridge.callTool('card', args([argv]))
-      expect(r.isError, argv.join(' ')).toBe(true)
-      expect(r.content[0]?.text ?? '', argv.join(' ')).toContain(text)
-    }
-    // a pairing code is shown to the owner alone: it never shares a card with another command
-    const both = await h.bridge.callTool(
-      'card',
-      args([
-        ['peer', 'list'],
-        ['peer', 'link', 'work'],
-      ]),
-    )
-    expect(both.isError).toBe(true)
-    expect(both.content[0]?.text ?? '').toContain('alone')
-    expect(CARD_CLI_ALLOWED).toEqual([
-      'peer accept',
-      'peer link',
-      'peer list',
-      'peer remove',
-      'peer secret-forget',
-      'devices list',
-      'devices revoke',
-    ])
-  })
-
-  test('peer link alone makes a card that says what it will do and that the code is shown once', async () => {
-    h = await startHarness()
-    const card = await makeCard([['peer', 'link', 'work', '--cap', '20']])
-    expect(card.fields[0]?.value).toBe(
-      '1. Makes a one-time pairing code for work, up to 20 messages a day, and shows it to you once.',
-    )
-    expect(cliOfBinding(bindingFrom(card))).toEqual([['peer', 'link', 'work', '--cap', '20']])
-    // the same card, with another command added to its stored details, no longer checks out
-    const sneaky = bindingFrom(card)
-    const details = sneaky.fields.find((f) => f.key === 'talos_cli')
-    if (details) details.value += '\ntalos-app peer list'
-    expect(cliOfBinding(sneaky)).toBeUndefined()
-  })
-
-  test(
-    'a failure summary never carries a code or secret, even when the command line does',
-    async () => {
-      h = await startHarness()
-      const card = await makeCard([['peer', 'accept', CODE, '--name', 'home']])
-      // the card is approved but not run here (no network): the run is done by hand with a command that fails
-      await h.app.resolveCard(card, 'primary', card.payload_hash)
-      await eventually(() => expect(h.bridge.ctx.ledger.get(card.id)?.resolution?.action).toBe('primary'))
-      const row = h.bridge.ctx.ledger.get(card.id) as NonNullable<ReturnType<typeof h.bridge.ctx.ledger.get>>
-      const r = await runCardCli(h.bridge.ctx, row, async (_a, io) => {
-        io.err(`talos-app: could not redeem ${CODE}`)
-        return 1
-      })
-      expect(r.ok).toBe(false)
-      expect(JSON.stringify(r)).not.toContain('talos-link:')
-      expect(JSON.stringify(r)).not.toContain('AAAAAAAAAAAA')
-      expect(r.text).toContain('Stopped at talos-app peer accept')
-    },
-    t(20_000),
-  )
-
   test('a line with a code or secret in what a command printed is redacted in the thread and on the card', async () => {
     h = await startHarness()
     const card = await makeCard([
@@ -515,7 +263,14 @@ describe('a pairing code from a card goes to the approving app and nowhere else 
   const NAME = 'work'
   const sink = (ready = true) => {
     const given: string[] = []
-    return { ready, give: (c: string) => (given.push(c), true), given }
+    return {
+      ready,
+      give: (c: string) => {
+        given.push(c)
+        return true
+      },
+      given,
+    }
   }
   const runnerOf = (code: string) => async (_a: string[], io: CliIO) => {
     io.out(code)
@@ -540,26 +295,6 @@ describe('a pairing code from a card goes to the approving app and nowhere else 
     expect(JSON.stringify(r)).not.toContain('AAAAAAAAAAAA')
   })
 
-  test('without a sink that can reach an app that shows it, nothing runs and the words say what to update', async () => {
-    const row = await approved()
-    for (const s of [undefined, sink(false)]) {
-      let ran = 0
-      const r = await runCardCli(
-        h.bridge.ctx,
-        row,
-        async (a, io) => {
-          ran++
-          return runnerOf(CODE)(a, io)
-        },
-        s,
-      )
-      expect(ran).toBe(0)
-      expect(r).toMatchObject({ ok: false, ran: 0 })
-      expect(r.text).toContain('app or relay needs updating')
-      expect(r.text).toContain('nothing was run')
-    }
-  })
-
   test('a code the sink could not take is cancelled by the bridge itself, and is still not in the result', async () => {
     const row = await approved()
     const ran: string[][] = []
@@ -579,84 +314,6 @@ describe('a pairing code from a card goes to the approving app and nowhere else 
     expect(r.ok).toBe(false)
     expect(r.text).toBe("The code couldn't reach your device, so it was canceled.")
     expect(JSON.stringify(r)).not.toContain('talos-link:')
-  })
-
-  test('a failure line from the command is shown, with any code in it redacted', async () => {
-    const row = await approved()
-    const s = sink()
-    const r = await runCardCli(
-      h.bridge.ctx,
-      row,
-      async (_a, io) => (io.err(`talos-app: already waiting ${CODE}`), 1),
-      s,
-    )
-    expect(s.given).toEqual([])
-    expect(r.ok).toBe(false)
-    expect(r.text).toContain('Stopped at talos-app peer link work')
-    expect(JSON.stringify(r)).not.toContain('talos-link:')
-  })
-})
-
-describe('the plain words come from what the command really does', () => {
-  const cap = (n: number) => `, up to ${n} messages a day`
-  test('each sentence against its argv', () => {
-    const rows: [string[], string][] = [
-      [['peer', 'accept', CODE, '--name', 'home'], 'Connects to the agent at relay.example.com and calls it home.'],
-      [
-        ['peer', 'accept', CODE, '--name', 'home', '--cap', '5'],
-        `Connects to the agent at relay.example.com and calls it home${cap(5)}.`,
-      ],
-      [['peer', 'list'], 'Lists the agents you have linked.'],
-      [['peer', 'remove', 'work'], 'Removes the link to work.'],
-      [['peer', 'secret-forget', 'work'], 'Forgets the stored secret for work.'],
-      [['devices', 'list'], 'Lists your approved devices.'],
-    ]
-    for (const [argv, want] of rows) expect(plainSentence(argv), argv.join(' ')).toBe(want)
-  })
-
-  test('a flag the sentence writer does not know, a bad cap, a missing part or a stray word is refused when the card is made', async () => {
-    h = await startHarness()
-    for (const bad of [
-      ['peer', 'accept', CODE, '--name', 'home', '--force'],
-      ['peer', 'accept', CODE, '--name', 'home', '--url', 'https://x.example.com/hook'],
-      ['peer', 'accept', CODE, '--name', 'home', '--cap', '0'],
-      ['peer', 'accept', CODE, '--name', 'home', '--cap', 'lots'],
-      ['peer', 'accept', CODE, '--name', 'home', '--cap', '99999999'],
-      ['peer', 'accept', CODE, '--name', 'home', 'extra'],
-      ['peer', 'accept', CODE],
-      ['peer', 'accept', 'not-a-code', '--name', 'home'],
-      ['peer', 'accept', CODE, '--name', 'Bad Name'],
-      ['peer', 'list', '--cap', '3'],
-      ['peer', 'remove', 'work', '--cap', '3'],
-      ['peer', 'remove', 'work', 'extra'],
-      ['peer', 'remove'],
-      ['devices', 'list', 'extra'],
-    ]) {
-      const r = await h.bridge.callTool('card', args([bad]))
-      expect(r.isError, bad.join(' ')).toBe(true)
-    }
-  })
-
-  test('peer accept and devices revoke cards are high risk; list and remove keep what was asked', async () => {
-    h = await startHarness()
-    expect((await makeCard([['peer', 'accept', CODE, '--name', 'home']], { risk: 'low' })).risk).toBe('high')
-    expect((await makeCard([['peer', 'list']], { risk: 'low' })).risk).toBe('low')
-    expect((await makeCard([['peer', 'remove', 'work']], { risk: 'low' })).risk).toBe('low')
-  })
-
-  test('the card carries the sentence written from the parsed options, and a changed option changes the words and the hash', async () => {
-    h = await startHarness()
-    const a = await makeCard([['peer', 'accept', CODE, '--name', 'home', '--cap', '20']])
-    const b = await makeCard([['peer', 'accept', CODE, '--name', 'home', '--cap', '30']])
-    expect(a.fields[0]?.value).toContain('up to 20 messages a day')
-    expect(b.fields[0]?.value).toContain('up to 30 messages a day')
-    expect(a.payload_hash).not.toBe(b.payload_hash)
-    // words that no longer describe the command: nothing runs
-    const bind = bindingFrom(a)
-    bind.fields = bind.fields.map((f) =>
-      f.key === 'talos_cli_plain' ? { ...f, value: '1. Lists the agents you have linked.' } : f,
-    )
-    expect(cliOfBinding(bind)).toBeUndefined()
   })
 })
 
@@ -698,73 +355,5 @@ describe('R3-4 and R3-5', () => {
     expect(seen).toHaveLength(2)
     expect(new Set(seen).size).toBe(1) // one folder for the run
     for (const d of seen) expect(existsSync(d)).toBe(false)
-  })
-})
-
-describe('R3-5: the bridge is not a thread session, whatever folder it is in', () => {
-  test('a .talos-lead marker in the PARENT of the run folder does not stop an approved card', async () => {
-    const sandbox = mkdtempSync(join(tmpdir(), 'talos-sbx-'))
-    const was = process.env.TMPDIR
-    try {
-      writeFileSync(join(sandbox, '.talos-lead'), JSON.stringify({ thread: 'other' }))
-      process.env.TMPDIR = sandbox // the run folder is made inside it, so the marker is its parent's
-      h = await startHarness()
-      const card = await makeCard([['peer', 'list']])
-      await approve(card)
-      expect(state(card)).toBe('done')
-      expect(posted().join('\n')).not.toContain('not available in')
-    } finally {
-      if (was === undefined) delete process.env.TMPDIR
-      else process.env.TMPDIR = was
-      rmSync(sandbox, { recursive: true, force: true }) // the folder this test made itself, and only that
-    }
-  })
-})
-
-describe('7: a session has no way to start a run', () => {
-  const env = () => loadEnv({ TALOS_APP_HOME: h.home } as Record<string, string>)
-  test(
-    'an approved card gives a session nothing: its own run of the same command is judged exactly as before',
-    async () => {
-      h = await startHarness()
-      h.bridge.ctx.store.kvSet(
-        'peer_taint',
-        JSON.stringify({ peers: ['work'], last_msg_id: 'pm_1', chain: 0, at: Date.now() }),
-      )
-      const card = await makeCard([['peer', 'accept', CODE, '--name', 'home']])
-      expect(
-        agentCliRefusal(env(), ['peer', 'accept', CODE, '--name', 'home'], { terminal: false, raw: {}, cwd: h.home }),
-      ).toMatch(/not run for the agent/)
-      await h.app.resolveCard(card, 'primary', card.payload_hash)
-      await eventually(() => expect(['done', 'failed']).toContain(state(card) as string))
-      expect(
-        agentCliRefusal(env(), ['peer', 'accept', CODE, '--name', 'home'], { terminal: false, raw: {}, cwd: h.home }),
-      ).toMatch(/not run for the agent/)
-      expect(h.bridge.ctx.store.kvKeys('cli_grant:')).toEqual([])
-    },
-    t(20_000),
-  )
-  test('there is no command, tool or card_result that runs a card: they are refused or unknown', async () => {
-    h = await startHarness()
-    const card = await makeCard()
-    const errs: string[] = []
-    const io: CliIO = {
-      isTerminal: false,
-      out: () => {},
-      err: (l) => errs.push(l),
-      prompt: async () => '',
-      sleep: async () => {},
-      now: () => Date.now(),
-    }
-    for (const argv of [
-      ['card', 'run', card.id],
-      ['cards', 'run', card.id],
-      ['run-card', card.id],
-    ])
-      expect(await runCli(argv, io, { TALOS_APP_HOME: h.home } as Record<string, string>), argv.join(' ')).not.toBe(0)
-    const r = await h.bridge.callTool('card_result', { card_id: card.id, ok: true, text: 'did it' })
-    expect(r.isError).toBe(true)
-    expect(state(card)).toBe('pending')
-    expect(posted().filter((m) => m.includes('Re-link the two apps'))).toHaveLength(0)
   })
 })

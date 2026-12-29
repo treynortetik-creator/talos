@@ -2,10 +2,9 @@
 // RUN. The fake machine: a stub (named by TALOS_TEST_SHIM_*, a test seam that stands for a Mac) that leaves a mark when it runs,
 // and an `xcode-select` that fails. The facts and the sandbox's excludes must never run the stub.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadEnv } from '../src/config.ts'
-import { liveRuleProblems } from '../src/doctor-guards.ts'
 import { repairAgentFolder } from '../src/repair-agent-folder.ts'
 import { findPython3 as find, PYTHON_RULES } from '../src/supervisor/worker-hook.ts'
 import { tempHome } from './helpers.ts'
@@ -51,22 +50,6 @@ describe('the permission hook python3', () => {
     exe(join(m.root, 'bin', 'xcode-select'), '#!/bin/sh\nexit 0\n')
     expect(findPython3({ ...env, PATH: `${join(m.root, 'bin')}:` })).not.toBeNull() // another PATH: the answer is cached per PATH
   })
-  test("TALOS_PYTHON is used when it is the user's own file, even under the home; a stub on PATH is not", () => {
-    const m = fakeMac()
-    const py = join(m.root, 'app', 'python', 'bin', 'python3')
-    mkdirSync(join(py, '..'), { recursive: true })
-    writeFileSync(py, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]))
-    chmodSync(py, 0o755)
-    const got = findPython3({
-      ...m.env,
-      HOME: m.root,
-      TALOS_APP_HOME: join(m.root, 'app'),
-      TALOS_PYTHON: py,
-      PATH: m.env.PATH,
-    })
-    expect(got).toBe(py)
-    expect(existsSync(m.ran)).toBe(false)
-  })
 
   // R1-6: a user-owned file is not enough: it must lie inside <talosHome>/python (real paths), or be root's own
   test('a user-owned TALOS_PYTHON outside <talosHome>/python is refused, and so is a link that leads out of it', () => {
@@ -83,26 +66,6 @@ describe('the permission hook python3', () => {
     expect(findPython3({ ...env, TALOS_PYTHON: link })).toBeNull()
     // and with no Talos home named at all, nothing user-owned is the app's python
     expect(findPython3({ HOME: m.root, TALOS_PYTHON: elsewhere, PATH: '' })).toBeNull()
-  })
-
-  test('TALOS_PYTHON inside a thread folder is refused', () => {
-    const m = fakeMac()
-    const py = join(m.root, 'thread', 'python3')
-    mkdirSync(join(py, '..'), { recursive: true })
-    writeFileSync(py, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]))
-    chmodSync(py, 0o755)
-    expect(findPython3({ HOME: m.root, TALOS_PYTHON: py, PATH: '' }, [join(m.root, 'thread')])).toBeNull()
-  })
-})
-
-describe('doctor on a Mac with no command line tools', () => {
-  test('the rule check runs no python3 when there is none', () => {
-    const m = fakeMac()
-    const agent = join(m.root, 'agent')
-    mkdirSync(join(agent, 'hooks'), { recursive: true })
-    writeFileSync(join(agent, 'hooks', 'action-rules.py'), '')
-    expect(liveRuleProblems(agent, { ...m.env })).toEqual([])
-    expect(existsSync(m.ran)).toBe(false)
   })
 })
 

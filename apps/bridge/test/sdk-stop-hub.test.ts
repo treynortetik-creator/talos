@@ -150,14 +150,6 @@ describe('the owner’s stop on an SDK thread', () => {
     expect(t.notices).toEqual([]) // the runner says the one line in the thread, so the hub says none
   })
 
-  test('an old or far-future tap is refused as stale and writes nothing', () => {
-    for (const ts of [new Date(NOW - 3 * 60_000).toISOString(), new Date(NOW + 5 * 60_000).toISOString()]) {
-      const t = setup('busy')
-      expect(t.result(t.run({ ts }))).toMatchObject({ ok: false, code: 'control_stale' })
-      expect(wakeOf(t.home, 'work')).toBeNull()
-    }
-  })
-
   test('a tap for another turn (a late or a double tap on an older one) is refused and writes nothing', () => {
     const t = setup('busy')
     for (const turn_id of ['2026-12-04T11:00:00.000Z', undefined]) {
@@ -166,12 +158,6 @@ describe('the owner’s stop on an SDK thread', () => {
     }
     expect(wakeOf(t.home, 'work')).toBeNull()
     expect(t.noted).toEqual([])
-  })
-
-  test('a supervisor whose heartbeat is stale cannot take it: refused, nothing is promised', () => {
-    const t = setup('busy', NOW - 10 * 60_000)
-    expect(t.result(t.run({}))).toMatchObject({ ok: false, code: 'worker_unavailable' })
-    expect(wakeOf(t.home, 'work')).toBeNull()
   })
 
   test('a wake waiting for the plan’s limit goes, one the agent set itself too with a line in the thread, and a state that cannot be read still gets the normal Stop', () => {

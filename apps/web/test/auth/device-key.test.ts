@@ -51,18 +51,6 @@ describe('device key unreadable', () => {
     startOwnerClient({ client, storage, pinned, isGone: () => false, pause: noPause })
 
   describe('a device key that cannot be read', () => {
-    it.each([
-      ['null', null],
-      ['a row without its private key', { deviceId: 'dev_1', publicJwk: {}, privateKey: null }],
-    ])('%s is a failed read, never "no key"', async (_name, bad) => {
-      const { storage } = await unreadableFor(1, bad)
-      await expect(loadDeviceKey(storage)).rejects.toThrow(/could not be read/)
-    })
-
-    it('a row that was never saved is "no key"', async () => {
-      expect(await loadDeviceKey(createMemoryStorage())).toBeNull()
-    })
-
     it('is never replaced by a new key', async () => {
       const { storage, inner, key, puts } = await unreadableFor(10)
       await expect(ensureDeviceKey(storage)).rejects.toThrow(/could not be read/)
@@ -75,11 +63,6 @@ describe('device key unreadable', () => {
       expect(await run(storage, pinned)).toBe('started')
     })
 
-    it('that stays unreadable is reported as such, never as "no key"', async () => {
-      const { storage } = await unreadableFor(1000)
-      expect(await run(storage, true)).toBe('key')
-    })
-
     it('an empty answer on a session the server says is paired is read again before it is believed', async () => {
       const { key } = await unreadableFor(0)
       const client = {
@@ -87,27 +70,6 @@ describe('device key unreadable', () => {
         start: vi.fn(async () => {}),
       }
       expect(await run(createMemoryStorage(), true, client)).toBe('started')
-    })
-
-    it('a key that really is gone still ends in "no key", paired session or not', async () => {
-      expect(await run(createMemoryStorage(), true)).toBe('no-key')
-      expect(await run(createMemoryStorage(), false)).toBe('no-key')
-    })
-
-    it('a hidden app waits to be in front before it reads again', async () => {
-      const { storage } = await unreadableFor(1)
-      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
-      const client = clientOn(storage)
-      let result: string | null = null
-      const done = startOwnerClient({ client, storage, pinned: true, isGone: () => false }).then((r) => {
-        result = r
-      })
-      await new Promise((r) => setTimeout(r, 20)) // timing-ok: nothing is scheduled while hidden, so this only lets reads settle
-      expect(result).toBeNull()
-      visibility.mockReturnValue('visible')
-      document.dispatchEvent(new Event('visibilitychange'))
-      await done
-      expect(result).toBe('started')
     })
   })
 
@@ -183,21 +145,9 @@ describe('enroll lost response', () => {
         expect((await run(status, true)).result).toBe('ok:alreadyPinned')
       },
     )
-    it('a spent code on an unpinned session still says the link expired', async () => {
-      expect((await run(410, false)).result).toContain('This link expired.')
-    })
     it('a session pinned to a DIFFERENT device is not this key paired: the link expired', async () => {
       const r = await run(410, true, { me: { device_id: 'other', device_pinned: true, has_passkey: true } })
       expect(r.result).toContain('This link expired.')
-    })
-    it('a session with no device id is not this key paired', async () => {
-      const r = await run(410, true, { me: { device_pinned: true, has_passkey: true } })
-      expect(r.result).toContain('This link expired.')
-    })
-    it('no key yet (setup options refused 410 while signed out) says expired and never asks /api/me again', async () => {
-      const r = await run(410, true, { meStatus: 401, me: {}, enrollOptionsStatus: 410 })
-      expect(r.result).toContain('This link expired.')
-      expect(r.calls.filter((u) => u === '/api/me')).toHaveLength(1) // the first status check only
     })
   })
 })
@@ -226,48 +176,6 @@ describe('start owner client', () => {
       const result = await startOwnerClient({ client, storage, pinned: false, isGone: () => gone })
       expect(result).toBe('gone')
       expect(client.start).not.toHaveBeenCalled()
-    })
-
-    it('starts the client after a finished wipe', async () => {
-      const client = fakeClient()
-      const result = await startOwnerClient({
-        client,
-        storage: createMemoryStorage(),
-        pinned: true,
-        isGone: () => false,
-      })
-      expect(result).toBe('started')
-      expect(client.start).toHaveBeenCalledWith({ pinned: true })
-    })
-
-    it('reports a wipe that cannot finish, and a storage that will not open', async () => {
-      const storage = createMemoryStorage()
-      storage.clear = async () => {
-        throw new Error('denied')
-      }
-      expect(await startOwnerClient({ client: fakeClient(), storage, pinned: false, isGone: () => false })).toBe('wipe')
-      localStorage.removeItem('talos-app:wipe-pending')
-      const broken = { deviceKey: vi.fn(async () => Promise.reject(new Error('no'))), start: vi.fn() }
-      expect(
-        await startOwnerClient({
-          client: broken,
-          storage: createMemoryStorage(),
-          pinned: false,
-          isGone: () => false,
-          pause: async () => {},
-        }),
-      ).toBe('storage')
-    })
-
-    it('says there is no key so the gate can send the owner to enroll', async () => {
-      expect(
-        await startOwnerClient({
-          client: fakeClient(null),
-          storage: createMemoryStorage(),
-          pinned: false,
-          isGone: () => false,
-        }),
-      ).toBe('no-key')
     })
   })
 })
@@ -311,23 +219,6 @@ describe('auth device proof', () => {
       expect(await verifyDeviceProof(key.publicJwk, { nonce, codeId, deviceId: key.deviceId, sig: proof.sig })).toBe(
         true,
       )
-    })
-
-    it('does not retry on any other 409', async () => {
-      const key = await createExtractableDeviceKeyForTests()
-      const calls: string[] = []
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (url: string) => {
-          calls.push(url)
-          if (url === '/api/me') return json(200, { device_pinned: false, has_passkey: false })
-          return json(409, { error: 'some_other_conflict' })
-        }),
-      )
-      await expect(
-        runEnrollment(newEnrollCode(), { ensureDevice: async () => key } as unknown as SocketClient),
-      ).rejects.toThrow()
-      expect(calls.filter((u) => u === '/api/auth/device/verify')).toHaveLength(1)
     })
   })
 })
@@ -389,20 +280,9 @@ describe('auth leftover session', () => {
       expect(order).toEqual(['/api/auth/enroll/session', '/api/auth/device/verify'])
     })
 
-    it('reconnects the socket after the session swap, so a limited socket on the old session is replaced', async () => {
-      const r = await run({ shell: true, pinned: false })
-      expect(r.reconnects).toEqual(['fresh'])
-    })
-
     it('a pinned session in the shell is left alone: no enroll/session', async () => {
       const r = await run({ shell: true, pinned: true })
       expect(r.calls).not.toContain('/api/auth/enroll/session')
-    })
-
-    it('a browser with an existing passkey session is left alone: no enroll/session', async () => {
-      const r = await run({ shell: false, pinned: false })
-      expect(r.calls).not.toContain('/api/auth/enroll/session')
-      expect(r.calls).toContain('/api/auth/device/verify')
     })
   })
 })

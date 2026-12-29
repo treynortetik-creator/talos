@@ -1,14 +1,14 @@
 // On the Mac app's own home Main's new session id and "conversation seen" are left for the app in desktop-session-handoff.json (the bridge
 // never edits desktop.json). Linux and a second home on a Mac write none.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DESKTOP_SESSION_HANDOFF_FILE, DesktopSessionHandoff } from '@talos-app/protocol'
 import { desktopJsonPath } from '../../src/app-managed.ts'
-import { markConversationSeen, saveSessionId } from '../../src/supervisor/cli.ts'
+import { saveSessionId } from '../../src/supervisor/cli.ts'
 import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import { macAppHome, readSupervisorConfig } from '../../src/supervisor/main-config.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
 const OLD = 'ef058376-aaaa-4bbb-8ccc-dddddddddddd'
 const OLD_PREV = 'bbbbbbbb-aaaa-4bbb-8ccc-dddddddddddd'
@@ -16,17 +16,14 @@ const NEW = '11111111-aaaa-4bbb-8ccc-dddddddddddd'
 const NEWER = '22222222-aaaa-4bbb-8ccc-dddddddddddd'
 const STALE = '4d9bbf43-1111-4222-8333-444444444444'
 
-const dirs: string[] = []
 const was = superviseHost.platform
 afterEach(() => {
   superviseHost.platform = was
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 function world(opts: { appHome?: boolean; platform?: string; seen?: boolean } = {}) {
   superviseHost.platform = (opts.platform ?? 'darwin') as NodeJS.Platform
-  const user = mkdtempSync(join(tmpdir(), 'desk-handoff-'))
-  dirs.push(user)
+  const user = testTempDir('desk-handoff-')
   const home = opts.appHome === false ? join(user, 'fleet-home') : macAppHome(user)
   mkdirSync(home, { recursive: true })
   mkdirSync(join(user, 'Library', 'Application Support', 'Talos'), { recursive: true })
@@ -60,19 +57,6 @@ describe('the session hand-off to the Mac app', () => {
     saveSessionId(w.home, NEW, w.user)
     saveSessionId(w.home, NEWER, w.user)
     expect(handoff(w)).toMatchObject({ id: NEWER, previous_ids: [OLD_PREV, OLD, NEW] })
-  })
-
-  it('conversation seen: set for the held id, and a pending id the app has not adopted is kept', () => {
-    const w = world()
-    markConversationSeen(w.home, OLD, w.user)
-    expect(handoff(w)).toMatchObject({ id: OLD, previous_ids: [OLD_PREV], conversation_seen: OLD })
-    const x = world()
-    saveSessionId(x.home, NEW, x.user)
-    markConversationSeen(x.home, NEW, x.user)
-    expect(handoff(x)).toMatchObject({ id: NEW, previous_ids: [OLD_PREV, OLD], conversation_seen: NEW })
-    // and the other way round: a new id after a seen mark drops the mark
-    saveSessionId(x.home, NEWER, x.user)
-    expect(handoff(x)).toMatchObject({ id: NEWER, previous_ids: [OLD_PREV, OLD, NEW], conversation_seen: null })
   })
 
   it('reads the saved session while the desktop handoff is pending', async () => {

@@ -17,13 +17,9 @@ private struct Picked: RegionPicking {
   func pick() async -> RegionPick { answer }
 }
 
-/// The screenshot hotkey against a real web view: the page is handed `capture_drop` through `talosNative.receive` and answers
-/// `capture_ack` through the real message handler. The picker and the permission are fakes, no window is shown and no alert is
-/// raised. Needs TALOS_GUI_TESTS=1.
 @MainActor
 @Suite("Screenshot hotkey in the window", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct CaptureHotkeyGuiTests {
-  /// A 1×1 PNG.
   static let pixel = Data(
     base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
 

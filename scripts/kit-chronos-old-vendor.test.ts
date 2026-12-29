@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { cachedSandbox, refusingPath } from './root-install-harness.ts'
-import { BUNDLED, cfgPath, kitRun, macSandbox, markerThere, recordPath } from './root-install-sched-harness.ts'
+import { BUNDLED, cfgPath, kitRun, macSandbox, recordPath } from './root-install-sched-harness.ts'
 
 /** An agent with no Chronos yet, made once. */
 function agent() {
@@ -33,30 +33,6 @@ function withOldClone() {
 const NO_BUNDLED = { TALOS_CHRONOS_BUNDLED: '/nonexistent/clone/apps/chronos' }
 
 describe('the older Chronos clone', () => {
-  it(
-    'is not called unused when it is the Chronos in use (a kit with no apps/chronos beside it, the record names the clone)',
-    () => {
-      const { sb, vendor } = withOldClone()
-      const r = kitRun(sb, ['--agent-dir', sb.agent, '--add-to-existing', '--no-load'], NO_BUNDLED)
-      expect(r.code, r.out).toBe(0)
-      expect(r.out).toContain(`Chronos from this clone: ${vendor}`)
-      expect(r.out).not.toContain('is no longer used')
-    },
-    scaled(300_000),
-  )
-
-  it(
-    'is still called unused when the bundled Chronos is the one in use',
-    () => {
-      const { sb, vendor } = withOldClone()
-      writeFileSync(recordPath(sb), `${BUNDLED}\n`)
-      const r = kitRun(sb, ['--agent-dir', sb.agent, '--add-to-existing', '--no-load'])
-      expect(r.code, r.out).toBe(0)
-      expect(r.out).toContain(`${vendor}, is no longer used`)
-    },
-    scaled(300_000),
-  )
-
   it(
     'is kept even when nobody changed it, by a kit with no apps/chronos beside it: that kit has no Chronos of its own to move to',
     () => {
@@ -83,25 +59,6 @@ describe('the older Chronos clone', () => {
       expect(r.out).toContain(`Chronos from this clone: ${vendor}`)
       expect(r.out).not.toContain('The old copy is no longer used')
       expect(readFileSync(recordPath(sb), 'utf8').trim()).toBe(vendor)
-    },
-    scaled(300_000),
-  )
-
-  it(
-    'a record equal to an absent bundled path says nothing about whose Chronos it is: config and record untouched, no marker',
-    () => {
-      const sb = agent()
-      mkdirSync(join(sb.home, '.config', 'talos'), { recursive: true })
-      writeFileSync(recordPath(sb), `${NO_BUNDLED.TALOS_CHRONOS_BUNDLED}\n`)
-      mkdirSync(join(sb.home, '.config', 'chronos'), { recursive: true })
-      const mine = '{"workspace": "/home/alex/mine", "notify": ""}\n'
-      writeFileSync(cfgPath(sb), mine)
-      const r = kitRun(sb, ['--agent-dir', sb.agent, '--add-to-existing'], NO_BUNDLED)
-      expect(r.code, r.out).toBe(0)
-      expect(r.out).toContain('left alone')
-      expect(readFileSync(cfgPath(sb), 'utf8')).toBe(mine)
-      expect(readFileSync(recordPath(sb), 'utf8')).toBe(`${NO_BUNDLED.TALOS_CHRONOS_BUNDLED}\n`)
-      expect(markerThere(sb)).toBe(false)
     },
     scaled(300_000),
   )

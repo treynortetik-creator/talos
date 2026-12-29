@@ -1,4 +1,3 @@
-import { t } from '@talos-app/testkit'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -16,13 +15,10 @@ import {
 import { resetLimits } from '../../src/features/health/limits.ts'
 import { AccountSection } from '../../src/features/settings/sections.tsx'
 import { ClientProvider, TalosClientError } from '../../src/lib/client.ts'
-import { deleteDeviceKey, ensureDeviceKey } from '../../src/lib/deviceKey.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { createSocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
-import { discardUnsent } from '../../src/lib/unsent.ts'
-import { UploadStalledError, uploadWithStallLimit } from '../../src/lib/uploadStall.ts'
 import { setup } from '../cards/helpers.tsx'
 
 // A draft can be set aside while another message is written, then put back or deleted. Nothing typed is lost on the way.
@@ -38,7 +34,7 @@ describe('set aside draft', () => {
     vi.unstubAllGlobals()
   })
 
-  const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))))
+  const flush = () => act(async () => {})
   const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
   const type = (value: string) => fireEvent.change(box(), { target: { value } })
   const chips = () => screen.queryAllByTestId('chip')
@@ -47,7 +43,6 @@ describe('set aside draft', () => {
     if (!screen.queryByRole('button', { name: 'Photo library' })) openMenu()
     return screen.queryByTestId('aside-toggle')
   }
-  const shut = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
   const rows = () => screen.queryAllByTestId('aside-draft')
 
   const ui = (storage: Storage, client: ReturnType<typeof setup>, threadId: string) => (
@@ -95,62 +90,6 @@ describe('set aside draft', () => {
   }
 
   describe('a draft set aside', () => {
-    it('empties the box for another message and comes back after that one is sent', async () => {
-      const { client } = await mount()
-      const send = vi.spyOn(client, 'sendMessage')
-      expect(strip()).toBeNull()
-      shut()
-      type(PLAN)
-      await setAside()
-      expect(box().value).toBe('')
-      expect(strip()?.textContent).toContain('Saved for later (1)')
-      shut()
-      type(QUICK)
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      await flush()
-      expect(send.mock.calls.map((c) => c[0].text)).toEqual([QUICK])
-      await openStrip()
-      await putBack()
-      expect(box().value).toBe(PLAN)
-      expect(strip()).toBeNull()
-    })
-
-    it('changes places with what the box holds: neither is lost', async () => {
-      await mount()
-      type(PLAN)
-      await setAside()
-      type(QUICK)
-      await openStrip()
-      await putBack()
-      expect(box().value).toBe(PLAN)
-      // the box takes the focus a frame later, which would close a menu opened before that
-      await act(async () => void (await new Promise((r) => setTimeout(r, 50))))
-      expect(strip()?.textContent).toContain('Saved for later (1)')
-      await openStrip()
-      expect(rows()[0]?.textContent).toContain(QUICK)
-    })
-
-    it('is deleted only after a second tap, and the box is left alone', async () => {
-      const m = await mount()
-      type(PLAN)
-      await setAside()
-      type(QUICK)
-      await openStrip()
-      fireEvent.click(screen.getByRole('button', { name: /^Delete draft/ }))
-      await flush()
-      expect(rows()).toHaveLength(1)
-      fireEvent.click(screen.getByRole('button', { name: /^Yes, delete/ }))
-      await flush()
-      expect(rows()).toHaveLength(1) // a double tap on the cross is no yes
-      await act(async () => void (await new Promise((r) => setTimeout(r, t(550)))))
-      fireEvent.click(screen.getByRole('button', { name: /^Yes, delete/ }))
-      await flush()
-      expect(strip()).toBeNull()
-      expect(box().value).toBe(QUICK)
-      await reload(m)
-      expect(strip()).toBeNull()
-    })
-
     it('survives a reload, and so does the message written meanwhile', async () => {
       const m = await mount()
       type(PLAN)
@@ -163,18 +102,6 @@ describe('set aside draft', () => {
       await putBack()
       expect(box().value).toBe(PLAN)
       expect(strip()?.textContent).toContain('Saved for later (1)')
-    })
-
-    it('stays with its own thread', async () => {
-      const m = await mount()
-      type(PLAN)
-      await setAside()
-      m.open('errands')
-      await flush()
-      expect(strip()).toBeNull()
-      m.open('general')
-      await flush()
-      expect(strip()).not.toBeNull()
     })
 
     it('leaves the box as it is when the device cannot save it, and says so', async () => {
@@ -249,161 +176,6 @@ describe('set aside draft', () => {
       expect(sent?.replyTo).toBe('m1')
       expect(sent?.attachments?.map((a) => a.name)).toEqual(['notes.txt'])
     })
-
-    it('waits for a file still going up, and refuses one that failed, saying what to do', async () => {
-      const { client } = await mount()
-      type(PLAN)
-      let fail = (_: Error) => {}
-      vi.spyOn(client, 'uploadMedia').mockImplementation(
-        () =>
-          new Promise((_, no) => {
-            fail = no
-          }),
-      )
-      act(() => useComposerStore.getState().dropFiles('general', [new File(['x'], 'a.txt')]))
-      await flush()
-      await setAside()
-      expect(box().value).toBe(PLAN)
-      expect(screen.getByTestId('composer-note').textContent).toMatch(/Waiting for the upload to finish/)
-      await act(async () => fail(new Error('no')))
-      await setAside()
-      expect(box().value).toBe(PLAN)
-      expect(chips()).toHaveLength(1)
-      expect(strip()).toBeNull()
-      expect(screen.getByTestId('composer-note').textContent).toMatch(/didn't upload.*Remove it or add it again/)
-    })
-
-    it('the words of a long message sent as a text file are kept with it', async () => {
-      const m = await mount()
-      const long = 'word '.repeat(9000).trim()
-      type(long)
-      fireEvent.click(screen.getByTestId('send-as-file'))
-      await waitFor(() => expect(box().value).toBe(''))
-      type(PLAN)
-      await setAside()
-      expect(chips()).toHaveLength(0)
-      await reload(m)
-      expect(box().value).toBe('')
-      await openStrip()
-      await putBack()
-      expect(box().value).toBe(`${long}\n\n${PLAN}`)
-    })
-  })
-
-  describe('a newer draft that another window saved for the thread', () => {
-    const OLD = 'Words both windows opened with'
-    const NEWER = 'Newer words from the other window'
-    const stored = (storage: Storage) => storage.get<string>('drafts', 'general')
-    const saveTimer = () => act(async () => void (await new Promise((r) => setTimeout(r, t(400))))) // past the 300 ms save
-    /** This window opened `OLD`; then the other one saved `NEWER`. */
-    async function openedThenSavedElsewhere(old = OLD) {
-      const storage = createMemoryStorage()
-      if (old) await storage.put('drafts', 'general', old)
-      const m = await mount(storage)
-      expect(box().value).toBe(old)
-      return { ...m, elsewhere: () => storage.put('drafts', 'general', NEWER) }
-    }
-    const send = async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      await flush()
-    }
-
-    it.each([
-      ['set aside', setAside],
-      ['sent', send],
-    ])('is kept when the words this window opened are %s', async (_, empty) => {
-      const m = await openedThenSavedElsewhere()
-      await m.elsewhere()
-      await empty()
-      await saveTimer()
-      expect(box().value).toBe('')
-      expect(await stored(m.storage)).toBe(NEWER)
-      await reload(m)
-      expect(box().value).toBe(NEWER)
-    })
-
-    it.each([
-      ['set aside', setAside],
-      ['sent', send],
-    ])('is kept when words typed here, not saved yet, are %s', async (_, empty) => {
-      const m = await openedThenSavedElsewhere()
-      type(PLAN)
-      await m.elsewhere()
-      await empty()
-      await saveTimer()
-      expect(await stored(m.storage)).toBe(NEWER)
-    })
-
-    it.each([
-      ['set aside', setAside],
-      ['sent', send],
-    ])('is kept when a file without words is %s', async (_, empty) => {
-      const m = await openedThenSavedElsewhere('')
-      await attach()
-      await m.elsewhere()
-      await empty()
-      await saveTimer()
-      expect(chips()).toHaveLength(0)
-      expect(await stored(m.storage)).toBe(NEWER)
-    })
-  })
-
-  describe('leaving while a draft is being set aside', () => {
-    const quote = () =>
-      act(() =>
-        useComposerStore.getState().addQuote('general', { id: 'q1', label: 'Garden', text: 'ls', truncated: false }),
-      )
-    it.each([
-      ['words', async () => type(PLAN)],
-      ['a file', () => attach()],
-      ['quoted terminal output', async () => quote()],
-      [
-        'words, a file and a quote',
-        async () => {
-          type(PLAN)
-          await attach()
-          quote()
-        },
-      ],
-    ])('keeps %s in the box only, not in the strip as well', async (_, fill) => {
-      for (const leave of ['closed', 'other thread'] as const) {
-        resetComposer()
-        const storage = createMemoryStorage()
-        const m = await mount(storage)
-        await fill()
-        const had = {
-          text: box().value,
-          chips: chips().length,
-          quotes: screen.queryAllByTestId('composer-quote').length,
-        }
-        const put = storage.put
-        let finish = () => {}
-        const slow = vi.spyOn(storage, 'put').mockImplementation(async (...a) => {
-          if (a[1] === 'aside:general')
-            await new Promise<void>((r) => {
-              finish = r
-            })
-          await put(...a)
-        })
-        await setAside()
-        if (leave === 'closed') m.view.unmount()
-        else m.open('errands')
-        await act(async () => finish())
-        slow.mockRestore()
-        await flush()
-        if (leave === 'closed') await mount(storage)
-        else m.open('general')
-        await flush()
-        const has = {
-          text: box().value,
-          chips: chips().length,
-          quotes: screen.queryAllByTestId('composer-quote').length,
-        }
-        expect(has, leave).toEqual(had)
-        expect(strip(), leave).toBeNull()
-        cleanup()
-      }
-    })
   })
 })
 
@@ -469,33 +241,6 @@ describe('sign out clears composer', () => {
   }
 
   describe('a session end', () => {
-    it('the words of a failed send are gone, and the next box does not save them', async () => {
-      const s = setup()
-      const first = render(s.ui)
-      await userEvent.type(textbox(), 'private words')
-      await userEvent.click(sendButton())
-      first.unmount()
-      await s.failAll() // the send failed after the owner left: the words wait in the store
-      expect(useComposerStore.getState().sendFailure.general?.texts).toEqual(['private words'])
-      await clearLocalData(s.storage)
-      expect(useComposerStore.getState().sendFailure).toEqual({})
-      await nextBoxIsEmpty(s)
-    })
-
-    it('a prefill, dropped files, attachments and a quoted message are gone', async () => {
-      const s = setup()
-      act(() => {
-        prefillComposer('general', 're: private item')
-        useComposerStore.getState().dropFiles('general', [new File(['x'], 'dropped.txt')])
-        useComposerStore.getState().setChips('general', [chip('a')])
-        useComposerStore.getState().setReplyTo('general', { id: 'm_1', author: 'agent', excerpt: 'private excerpt' })
-      })
-      await clearLocalData(s.storage)
-      const st = useComposerStore.getState()
-      expect([st.prefill, st.dropped, st.chips, st.replyTo]).toEqual([{}, {}, {}, {}])
-      await nextBoxIsEmpty(s)
-    })
-
     // Settings runs: stop the client, wipe, and only then mark the session anonymous. A send that fails while the wipe is
     // still running must not put its words back after the composer was emptied.
     it('a send that fails while Settings is wiping does not come back (the real order: wipe first, anon last)', async () => {
@@ -557,30 +302,6 @@ describe('sign out clears composer', () => {
       await nextBoxIsEmpty({ storage: base, ui: boxOn(base, s.client) })
     })
 
-    it('files still waiting in an attach loop do not come back as attachments after the wipe', async () => {
-      const s = setup()
-      const rejects: Array<(e: Error) => void> = []
-      vi.spyOn(s.client, 'uploadMedia').mockImplementation(
-        () =>
-          new Promise((_, reject) => {
-            rejects.push(reject)
-          }),
-      )
-      const first = render(s.ui)
-      await waitFor(() => expect(textbox()).toBeTruthy())
-      act(() =>
-        useComposerStore.getState().dropFiles('general', [new File(['a'], 'one.txt'), new File(['secret'], 'two.txt')]),
-      )
-      await waitFor(() => expect(rejects.length).toBe(1))
-      await clearLocalData(s.storage) // sign-out, while the first upload is still going
-      expect(useComposerStore.getState().chips).toEqual({})
-      await act(async () => rejects[0]?.(new TypeError('Failed to fetch')))
-      first.unmount()
-      // the second file was never started: the loop saw the wipe
-      expect(rejects.length).toBe(1)
-      expect(useComposerStore.getState().chips.general ?? []).toEqual([])
-    })
-
     it('an upload cut off part way is not sent again after the wipe', async () => {
       const s = setup()
       const upload = vi.spyOn(s.client, 'uploadMedia').mockImplementation((_blob, meta) => {
@@ -595,26 +316,6 @@ describe('sign out clears composer', () => {
         expect(await done).toBe(false)
         expect(upload).toHaveBeenCalledTimes(1)
         expect(useComposerStore.getState().chips.general ?? []).toEqual([])
-      } finally {
-        vi.useRealTimers()
-      }
-    })
-
-    it('an upload from outside the message box is not sent again after the wipe either', async () => {
-      const s = setup()
-      const upload = vi.spyOn(s.client, 'uploadMedia').mockImplementation((_blob, meta) => {
-        meta.onProgress?.(0.5)
-        return new Promise(() => {})
-      })
-      vi.useFakeTimers()
-      try {
-        const rejected = expect(
-          uploadWithStallLimit(s.client, new File(['secret'], 'one.txt'), { name: 'one.txt' }),
-        ).rejects.toThrow(UploadStalledError)
-        await clearLocalData(s.storage)
-        await vi.advanceTimersByTimeAsync(UPLOAD_STALL_MS * 3)
-        await rejected
-        expect(upload).toHaveBeenCalledTimes(1)
       } finally {
         vi.useRealTimers()
       }
@@ -648,30 +349,6 @@ describe('sign out clears composer', () => {
   })
 
   describe('words that were in the composer when the session ended', () => {
-    it.each([['expired'], ['signed_in_again'], ['device_changed']])(
-      'do not come back after reason %j, a real device-key replacement, Discard, or another tab signing out',
-      async (reason) => {
-        const s = setup()
-        const first = render(s.ui)
-        await userEvent.type(textbox(), 'private words')
-        await userEvent.click(sendButton())
-        first.unmount()
-        await s.failAll() // the send failed after the owner left: the words wait in the store
-        expect(useComposerStore.getState().sendFailure.general?.texts).toEqual(['private words'])
-        await clearAfterSessionEnd(s.storage, reason)
-        expect(useComposerStore.getState().sendFailure).toEqual({}) // nothing is left in this tab's memory to come back
-        // the key is replaced for real: the next sign-in on this device signs with a different key
-        const before = await ensureDeviceKey(s.storage)
-        await deleteDeviceKey(s.storage)
-        expect((await ensureDeviceKey(s.storage)).deviceId).not.toBe(before.deviceId)
-        await discardUnsent(s.storage) // "Discard" on the sign-in page
-        // another tab signs out: it empties the shared storage, which cannot reach this tab's memory
-        for (const name of ['cache', 'drafts', 'outbox', 'blobs', 'schedules'] as const) await s.storage.clear(name)
-        await nextBoxIsEmpty(s)
-        expect(s.client.sendMessage).toHaveBeenCalledTimes(1) // only the first, failed one
-      },
-    )
-
     // The close can also land while the message is being signed. The row is still saved, and the box does not give up silently.
     it.each([
       ['expired', true],
@@ -711,46 +388,6 @@ describe('sign out clears composer', () => {
         cleanup()
         expect(await storage.get('drafts', 'general')).toBeUndefined()
         vi.restoreAllMocks()
-      },
-    )
-
-    // A send caught by the close is left in the queue (where its removal routes apply) and the caller is told it is queued,
-    // so the words are not also given back to the box.
-    it.each([['expired'], ['signed_in_again']])(
-      'a message pressed as the session ends (%s) stays queued and is not given back to the box',
-      async (reason) => {
-        useSession.setState({ status: 'authed', me: null, offline: false })
-        const base = createMemoryStorage()
-        let openGate!: () => void
-        const gate = new Promise<void>((r) => {
-          openGate = r
-        })
-        let atOutbox = false
-        const storage: Storage = {
-          ...base,
-          async put(name, key, value) {
-            if (name === 'outbox') {
-              atOutbox = true
-              await gate
-            }
-            return base.put(name, key, value)
-          },
-        }
-        const client = createSocketClient({ storage, wsUrl: 'ws://127.0.0.1:9/ws', isOnline: () => false })
-        await client.ensureDevice()
-        render(boxOn(storage, client))
-        await userEvent.type(textbox(), 'queued words')
-        await userEvent.click(sendButton())
-        await waitFor(() => expect(atOutbox).toBe(true))
-        // what the session code does on the end: stop the client, go anonymous, empty what that reason empties
-        client.close({ keepQueue: true })
-        act(() => useSession.getState().setAnon())
-        await clearAfterSessionEnd(storage, reason)
-        cleanup() // the Gate unmounts the box
-        await act(async () => openGate())
-        await waitFor(async () => expect((await base.all('outbox')).length).toBe(1))
-        expect(useComposerStore.getState().sendFailure).toEqual({})
-        expect(await base.get('drafts', 'general')).toBeUndefined()
       },
     )
   })

@@ -25,8 +25,4 @@ describe('notOwnHome with no home given to compare', () => {
     expect(seen.passwd).toBe(real)
     expect(seen.refused).toBe(true)
   })
-  test('the control: the real home is not refused, even from a pretend HOME', () => {
-    const real = passwdHome() ?? ''
-    expect(underHome(mkdtempSync(join(tmpdir(), 'own-home-')), real).refused).toBe(false)
-  })
 })

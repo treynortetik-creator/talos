@@ -15,8 +15,6 @@ export class FakeWs {
   static readonly CLOSED = 3
   static all: FakeWs[] = []
   readyState = 0
-  /** When set, `send` throws on an open socket (a socket that broke under the page). */
-  throwOnSend = false
   /** Bytes the browser still holds to write (a slow uplink): a test sets it, the fake never drains it. */
   bufferedAmount = 0
   /** How many times the client called `close()` on this socket. */
@@ -32,7 +30,6 @@ export class FakeWs {
   send(data: string) {
     if (this.readyState === 0) throw new DOMException('still connecting', 'InvalidStateError')
     if (this.readyState !== 1) return
-    if (this.throwOnSend) throw new DOMException('broken', 'InvalidStateError')
     this.sent.push(JSON.parse(data) as SentFrame)
   }
   /** Like a browser, `close()` starts the closing handshake: the close event comes later, when the test sends it (`fail`). */
@@ -55,6 +52,11 @@ export class FakeWs {
   up(pingMs?: number) {
     this.open()
     this.ready(pingMs)
+  }
+  /** A fresh account has no unread messages or outstanding approvals. */
+  upEmpty() {
+    this.open()
+    this.onmessage?.({ data: JSON.stringify({ ...readyFixture, open_cards: [], unread: {}, server_seq: 0 }) })
   }
   /** The relay sends a frame (through the real parser). */
   deliver(type: string, fields: Record<string, unknown> = {}) {
@@ -81,5 +83,3 @@ export function resetFakeSockets(): FakeWs[] {
   FakeWs.all.length = 0
   return FakeWs.all
 }
-/** One frame type sent over every socket, oldest first. */
-export const sentOn = (type: string) => FakeWs.all.flatMap((s) => s.of(type))

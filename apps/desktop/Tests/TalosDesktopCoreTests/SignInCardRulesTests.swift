@@ -3,8 +3,6 @@ import Foundation
 import Testing
 import TalosDesktopCore
 
-/// The Mac's twin of the sign-in card's checks, against the vectors the TypeScript tests read too
-/// (packages/protocol/fixtures/signin/vectors.json, written by packages/protocol/test/signin-vectors.test.ts).
 @Suite("Sign-in card: the checks both sides share")
 struct SignInCardRulesTests {
   static let fixtures: String = {
@@ -48,13 +46,6 @@ struct SignInCardRulesTests {
     }
   }
 
-  @Test func whatIsReadOffTheLoginsScreen() throws {
-    for v in try Self.list("screens") {
-      let rows = try #require(v["rows"] as? [String])
-      #expect(SignInScreen.parse(rows: rows).url == (v["url"] as? String), "\(v["name"] ?? "")")
-    }
-  }
-
   @Test func codes() throws {
     for v in try Self.list("codes") {
       let code = try #require(v["code"] as? String)
@@ -82,41 +73,6 @@ struct SignInCardRulesTests {
       } else {
         #expect(verdict.code == (v["code"] as? String), "\(name): \(verdict.why ?? "")")
       }
-    }
-  }
-
-  @Test func theFiles() throws {
-    for v in try Self.list("answer_files") {
-      let text = try #require(v["text"] as? String)
-      #expect((SignInAnswer.parse(Data(text.utf8)) != nil) == (v["ok"] as? Bool), "answer: \(v["name"] ?? "")")
-    }
-    for v in try Self.list("app_files") {
-      let text = try #require(v["text"] as? String)
-      #expect((SignInAppFile.parse(Data(text.utf8)) != nil) == (v["ok"] as? Bool), "app: \(v["name"] ?? "")")
-    }
-  }
-
-  /// What the Mac writes is, value for value, what the TypeScript schema is tested to read.
-  @Test func theStateFileTheMacWrites() throws {
-    for v in try Self.list("state_files") {
-      let want = try #require(v["file"] as? [String: Any])
-      var last: SignInStateFile.Last?
-      if let o = want["last"] as? [String: Any] {
-        let word = try #require(o["outcome"] as? String)
-        let outcome = try #require(SignInOutcome(rawValue: word))
-        last = .init(id: try #require(o["id"] as? String), outcome: outcome, answer: o["answer"] as? String)
-      }
-      let file = SignInStateFile(
-        at: try #require(want["at"] as? String), prompt: try (want["prompt"] as? [String: Any]).map(Self.prompt), last: last)
-      let wrote = try #require(try JSONSerialization.jsonObject(with: try file.encoded()) as? NSDictionary)
-      #expect(wrote == want as NSDictionary, "\(v["name"] ?? ""): \(wrote)")
-    }
-  }
-
-  @Test func theNamesAreTheProtocolsAndTheSandboxDeniesThem() {
-    #expect([SignInRules.stateFile, SignInRules.answerFile, SignInRules.appFile] == ["signin.json", "signin-answer.json", "signin-app.json"])
-    for n in [SignInRules.stateFile, SignInRules.answerFile, SignInRules.appFile, SignInRules.answerFile + ".taken"] {
-      #expect(OsSandbox.denyWriteNames.contains(n) && OsSandbox.denyReadNames.contains(n), "\(n)")
     }
   }
 

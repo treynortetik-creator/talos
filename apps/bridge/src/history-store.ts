@@ -94,10 +94,8 @@ CREATE INDEX IF NOT EXISTS app_requests_view ON app_requests(view_id);
 `
 
 /**
- * What a message write did, told to `onWrite` listeners after its statement ran. A write on its own
- * has committed by then. One made inside a caller's transaction (a post and its outbox row, transport.ts) has not: the listener
- * runs inside that transaction, and what it writes to this database is kept or rolled back with the message. The search index
- * listens; a listener can never fail or roll back the write. `setSeq` is not forwarded: seq isn't indexed.
+ * Listeners run after the statement, before commit for imports and other transactions. Listener errors are caught,
+ * but SQLite can roll back the whole transaction on a full disk. `setSeq` is not forwarded because seq isn't indexed.
  */
 export type HistoryWrite =
   | { op: 'upsert'; ord: number; msg: MessageT }
@@ -275,19 +273,19 @@ export class HistoryStore {
     const add = this.db.query(
       'INSERT INTO messages (id, thread_id, seq, created_at, author, json, copied_at) VALUES (?, ?, NULL, ?, ?, ?, ?)',
     )
-    let cleared = 0
     this.db
       .transaction(() => {
+        let cleared = 0
         for (const id of new Set(rows.map((m) => m.thread_id))) cleared += clear.run(id).changes
         for (const m of rows) add.run(m.id, m.thread_id, m.created_at, m.author, JSON.stringify(m), copiedAt)
+        if (!this.listeners.length) return
+        if (cleared > 0) this.told({ op: 'prune', before_iso: new Date(0).toISOString() })
+        for (const msg of rows) {
+          const ord = this.ordOf(msg.id)
+          if (ord !== undefined) this.told({ op: 'upsert', ord, msg })
+        }
       })
       .immediate()
-    if (!this.listeners.length) return
-    if (cleared > 0) this.told({ op: 'prune', before_iso: new Date(0).toISOString() })
-    for (const msg of rows) {
-      const ord = this.ordOf(msg.id)
-      if (ord !== undefined) this.told({ op: 'upsert', ord, msg })
-    }
   }
 
   /** One stored message by id, or undefined (never stored, or aged out). */
@@ -349,14 +347,15 @@ export class HistoryStore {
    */
   noticesBefore(threadId: string, messageId: string): string[] {
     return this.db
-      .query<{ value: string }, [string, string]>(
-        `SELECT k.value FROM kv k JOIN messages n ON n.id = substr(k.key, 13) JOIN messages me ON me.id = ?
-         WHERE k.key >= 'agent_later:' AND k.key < 'agent_later;' AND n.thread_id = ? AND n.ord < me.ord AND NOT EXISTS (
-           SELECT 1 FROM messages o WHERE o.thread_id = n.thread_id AND o.ord > n.ord AND o.ord < me.ord AND o.author = 'owner'
-             AND o.copied_at IS NULL AND COALESCE(json_extract(o.json, '$.via'), 'app') != 'share')
+      .query<{ value: string }, [string, string, string]>(
+        `SELECT k.value FROM messages me JOIN messages n ON n.ord < me.ord JOIN kv k ON k.key = 'agent_later:' || n.id
+         WHERE me.id = ? AND n.thread_id = ? AND n.ord >= COALESCE((
+           SELECT ord FROM messages WHERE thread_id = ? AND ord < me.ord AND author = 'owner' AND copied_at IS NULL
+             AND CASE WHEN json_valid(json) THEN COALESCE(json_extract(json, '$.via'), 'app') END != 'share'
+           ORDER BY ord DESC LIMIT 1), 0)
          ORDER BY n.ord`,
       )
-      .all(messageId, threadId)
+      .all(messageId, threadId, threadId)
       .map((r) => r.value)
   }
 

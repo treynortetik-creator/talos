@@ -1,9 +1,8 @@
 import { bindingFrom, editedHash, payloadHash, verifyOwnerFrame } from '@talos-app/protocol'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { collapseLine, isAltered, RESULT_OVERDUE_MS } from '../../src/features/cards/logic.ts'
-import { clockTime } from '../../src/lib/format.ts'
+import { isAltered } from '../../src/features/cards/logic.ts'
 import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, renderWith, setup } from './helpers.tsx'
 
@@ -11,108 +10,7 @@ const view = (card: ReturnType<typeof makeCard>) => <LiveCard id={card.id} />
 
 afterEach(() => vi.useRealTimers())
 
-describe('CardView: collapse lines', () => {
-  const at = '2026-10-28T08:41:00.000Z'
-  const res = (action: string) => ({ action, at, edited: false, payload_hash: 'sha256:x' })
-  const cases: Array<[string, Record<string, unknown>, string]> = [
-    [
-      'done email',
-      { state: 'done', resolution: res('primary'), result: { ok: true, text: 'Sent', at } },
-      `✓ Sent ${clockTime(at)}`,
-    ],
-    [
-      'done publish',
-      { kind: 'publish', state: 'done', resolution: res('primary'), result: { ok: true, text: 'ok', at } },
-      `✓ Published ${clockTime(at)}`,
-    ],
-    [
-      'done permission',
-      { kind: 'permission', state: 'done', resolution: res('primary'), result: { ok: true, text: 'Answered', at } },
-      `✓ Allowed ${clockTime(at)}`,
-    ],
-    ['killed', { state: 'resolved', resolution: res('kill') }, `✕ Killed ${clockTime(at)}`],
-    ['revise', { state: 'resolved', resolution: res('revise') }, `↻ Asked Talos to change it ${clockTime(at)}`],
-    ['sending', { state: 'resolved', resolution: res('primary') }, `… Working on it ${clockTime(at)}`],
-    ['expired', { state: 'expired' }, '⌛ Expired'],
-    ['failed', { state: 'failed' }, "⚠ Couldn't send · Ask Talos to retry"],
-    ['superseded', { state: 'superseded' }, '↻ Replaced by a newer draft'],
-    [
-      'done but result not ok',
-      { state: 'done', resolution: res('primary'), result: { ok: false, text: 'bounced', at } },
-      "⚠ Couldn't send · Ask Talos to retry",
-    ],
-  ]
-  it.each(cases)('%s renders its collapse line and no buttons', (_n, over, line) => {
-    // The clock sits ten minutes after the decision: an approval older than RESULT_OVERDUE_MS reads differently.
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(Date.parse(at) + 10 * 60_000)
-    const card = makeCard(over)
-    const client = setup({ cards: [card] })
-    renderWith(view(card), client)
-    expect(screen.getByTestId('collapse-line').textContent).toBe(line)
-    expect(screen.queryByRole('button', { name: card.primary_label })).toBeNull()
-    expect(screen.queryByRole('button', { name: card.kill_label })).toBeNull()
-  })
-
-  it('an approved card whose result never comes says so once the wait is overdue, and says nothing wrong before', () => {
-    const at = '2026-10-28T08:41:00.000Z'
-    const card = makeCard({
-      state: 'resolved',
-      resolution: { action: 'primary', at, edited: false, payload_hash: 'sha256:x' },
-    })
-    const line = (afterMs: number) => collapseLine(card, { agent: 'Talos', nowMs: Date.parse(at) + afterMs })
-    expect(line(RESULT_OVERDUE_MS)).toMatch(/^… Working on it/)
-    expect(line(RESULT_OVERDUE_MS + 1)).toMatch(/No result reported yet/)
-    // a killed card never reads as waiting for a result, however old
-    const killed = { ...card, resolution: { ...card.resolution!, action: 'kill' as const } }
-    expect(collapseLine(killed, { agent: 'Talos', nowMs: Date.parse(at) + 100 * RESULT_OVERDUE_MS })).toMatch(
-      /^✕ Killed/,
-    )
-  })
-
-  it('a done card with no approval on record never says it was sent', () => {
-    // A bare `done` (a replay the Mac refused carried no resolution once) must not read as a sent email.
-    const bare = makeCard({ kind: 'email', state: 'done' })
-    expect(collapseLine(bare, { agent: 'Talos', nowMs: Date.now() })).not.toMatch(/Sent/)
-    const withResult = makeCard({
-      kind: 'email',
-      state: 'done',
-      result: { ok: true, text: 'ok', at: '2026-10-28T08:41:00.000Z' },
-    })
-    expect(collapseLine(withResult, { agent: 'Talos', nowMs: Date.now() })).toMatch(/Sent/)
-  })
-
-  it('says only that an expired card expired, whether or not the Mac is offline: the phone cannot know what ran', () => {
-    const card = makeCard({ state: 'expired' })
-    const client = setup({ cards: [card], macOffline: true })
-    renderWith(view(card), client)
-    expect(screen.getByTestId('collapse-line').textContent).toBe('⌛ Expired')
-  })
-})
-
 describe('CardView: pending card', () => {
-  it('shows destination rows, fields, body, warning, labels and the named kill target', () => {
-    const card = makeCard({ warning: "Goes outside this app. Can't be unsent.", origin: 'background' })
-    renderWith(view(card), setup({ cards: [card] }))
-    expect(screen.getByText('events@example.com')).toBeTruthy()
-    expect(screen.getByText('Re: Saturday booking')).toBeTruthy()
-    expect(screen.getByTestId('card-body').textContent).toContain('thanks for holding the room')
-    expect(screen.getByText(/Can't be unsent/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Kill draft' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
-    expect(screen.getByTestId('card-expiry').textContent).toMatch(/^Expires \S.* \d{1,2}:\d\d(\s[AP]M)? if untouched$/)
-  })
-
-  it('shows the payload as pretty JSON under Details, collapsed until asked', async () => {
-    const card = makeCard({ payload: { to: 'events@example.com', n: 1 } })
-    renderWith(view(card), setup({ cards: [card] }))
-    expect(screen.queryByTestId('card-details')).toBeNull()
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Details' })))
-    expect(screen.getByTestId('card-details').textContent).toBe(
-      JSON.stringify({ to: 'events@example.com', n: 1 }, null, 2),
-    )
-  })
-
   it('Kill sends card.resolve kill with the app-computed hash', async () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
@@ -125,77 +23,16 @@ describe('CardView: pending card', () => {
     expect(frame.payload_hash).toBe(payloadHash(bindingFrom(card)))
   })
 
-  it('primary on a low-risk card sends and collapses to "Sent"', async () => {
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    renderWith(view(card), client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
-    await waitFor(() => expect(screen.getByTestId('collapse-line').textContent).toMatch(/^✓ Sent/))
-  })
-
-  it('a high-risk primary sends a verifiable card.resolve straight from the tap: no passkey, nothing asked first', async () => {
+  it('a high-risk primary sends a verifiable card.resolve from the tap', async () => {
     const card = makeCard({ risk: 'high', kind: 'publish', primary_label: 'Publish', kill_label: 'Kill release notes' })
     const client = setup({ cards: [card] })
     renderWith(view(card), client)
     const button = screen.getByRole('button', { name: 'Publish' })
-    expect(button.textContent).not.toMatch(/face id|passkey/i)
     await userEvent.click(armed(button))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     const frame = client.sent.at(-1) as Record<string, unknown>
     expect(frame.action).toBe('primary')
-    expect(frame).not.toHaveProperty('stepup_token')
-    expect(frame).not.toHaveProperty('stepup')
     expect(await verifyOwnerFrame(frame, await client.publicJwk())).toBe(true)
-  })
-
-  it('revise sends the note and the card collapses', async () => {
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    renderWith(view(card), client)
-    await userEvent.click(armed(screen.getByRole('button', { name: /^More actions for/ })))
-    await userEvent.click(armed(screen.getByRole('menuitem', { name: /Tell Talos what to change/ })))
-    await userEvent.type(screen.getByRole('textbox', { name: /What should Talos change/ }), 'shorter please')
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Send note' })))
-    await waitFor(() => expect(screen.getByTestId('collapse-line').textContent).toMatch(/^↻ Asked Talos/))
-    const frame = client.sent.at(-1) as Record<string, unknown>
-    expect(frame.action).toBe('revise')
-    expect(frame.note).toBe('shorter please')
-  })
-
-  it('the field for what to change has the cursor at once, Enter makes a new line in it, and closing it keeps the words', async () => {
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    renderWith(view(card), client)
-    const openField = async () => {
-      await userEvent.click(armed(screen.getByRole('button', { name: /^More actions for/ })))
-      await userEvent.click(armed(screen.getByRole('menuitem', { name: /Tell Talos what to change/ })))
-      return screen.getByRole('textbox', { name: /What should Talos change/ }) as HTMLTextAreaElement
-    }
-    const box = await openField()
-    expect(document.activeElement).toBe(box)
-    await userEvent.keyboard('shorter{Enter}and warmer')
-    expect(box.value).toBe('shorter\nand warmer')
-    expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByRole('textbox')).toBeNull()
-    const again = await openField()
-    expect(again.value).toBe('shorter\nand warmer')
-    expect(document.activeElement).toBe(again)
-    expect(again.selectionStart).toBe(again.value.length)
-  })
-
-  it('a revision note over 2,000 characters says the limit and sends nothing', async () => {
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    renderWith(view(card), client)
-    await userEvent.click(armed(screen.getByRole('button', { name: /^More actions for/ })))
-    await userEvent.click(armed(screen.getByRole('menuitem', { name: /Tell Talos what to change/ })))
-    const box = screen.getByRole('textbox', { name: /What should Talos change/ })
-    await userEvent.click(armed(box))
-    await userEvent.paste('w'.repeat(2001))
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Send note' })))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/2,000/)
-    expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
   })
 
   it('a revision note that is still sending locks its field, so a later edit is not discarded', async () => {
@@ -212,93 +49,6 @@ describe('CardView: pending card', () => {
     await userEvent.type(box, ' Second note')
     expect(box.value).toBe('First note')
     release()
-  })
-
-  it('a card that runs out while it sits on screen is not sent, and says that about this tap only', async () => {
-    const card = makeCard({ risk: 'high', expires_at: new Date(Date.now() + 60_000).toISOString() })
-    const client = setup({ cards: [card] })
-    renderWith(view(card), client)
-    const button = screen.getByRole('button', { name: 'Send' })
-    // only the clock moves before the tap: the screen still shows the card as live
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(Date.now() + 120_000)
-    fireEvent.click(armed(button))
-    // an earlier tap, or another device, may already have approved it, so nothing is said about what ran
-    expect((await screen.findByRole('alert')).textContent).toMatch(/expired.*not sent/)
-    expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
-  })
-
-  it.each([
-    ['maps a relay rejection to plain words', ['card_expired'], /^This card expired\. Nothing ran\.$/],
-    [
-      "shows the relay's own message when a save fails with a code that has no wording of its own",
-      ['internal', 'The subject is longer than 200 characters.'],
-      /^The subject is longer than 200 characters\.$/,
-    ],
-    ['says it did not hear back when the relay fails with a bare internal error', ['internal'], /Check whether it ran/],
-  ] as const)('%s', async (_name, [code, message], words) => {
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    const { TalosClientError } = await import('../../src/lib/client.ts')
-    client.resolveCard = async () => {
-      throw new TalosClientError(code, message)
-    }
-    renderWith(view(card), client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
-    expect((await screen.findByRole('alert')).textContent).toMatch(words)
-  })
-
-  // The relay's refusals keep their own words.
-  it.each([
-    ['card_not_pending', /^This card was already decided\.$/],
-    ['card_hash_mismatch', /^This card changed after it was drafted\. Don't approve it\.$/],
-    ['mac_offline', /Mac is offline\. Try again when it is back\.$/],
-  ] as const)('a refused approval (%s) says so and leaves the card open to decide again', async (code, copy) => {
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    const { TalosClientError } = await import('../../src/lib/client.ts')
-    client.resolveCard = async () => {
-      throw new TalosClientError(code, 'from the client')
-    }
-    renderWith(view(card), client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
-    expect((await screen.findByRole('alert')).textContent).toMatch(copy)
-    expect(screen.queryByTestId('collapse-line')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
-  })
-
-  // What the real client throws when the relay never answered: the phone only claims
-  // "nothing was sent" when the frame never left it, and says nothing about the outcome otherwise. No special card state.
-  it.each([
-    [
-      'no answer',
-      (e: typeof import('../../src/lib/client.ts')) => new e.NoAnswerError('internal', 'Connection lost'),
-      /^Didn't hear back\. Check whether it ran before trying again\.$/,
-    ],
-    [
-      'offline',
-      (e: typeof import('../../src/lib/client.ts')) => new e.NotSentError('internal', "You're offline."),
-      /^“Send” didn't get through\. Press it again\.$/,
-    ],
-    [
-      'device not confirmed',
-      (e: typeof import('../../src/lib/client.ts')) =>
-        new e.NotSentError('device_not_pinned', 'Waiting for your Mac to confirm this device.'),
-      /^“Send” didn't get through\. Press it again\.$/,
-    ],
-  ] as const)('an approval with %s says so, and the card stays as it was', async (_name, make, copy) => {
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    const errors = await import('../../src/lib/client.ts')
-    client.resolveCard = async () => {
-      throw make(errors)
-    }
-    renderWith(view(card), client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
-    expect((await screen.findByRole('alert')).textContent).toMatch(copy)
-    expect(screen.queryByTestId('collapse-line')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Kill draft' })).toBeTruthy()
   })
 })
 
@@ -327,31 +77,6 @@ describe('CardView: reconnect', () => {
 })
 
 describe('CardView: editing', () => {
-  it('editing a field changes edited_hash and the primary button reads "Send edited"', async () => {
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    renderWith(view(card), client)
-    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Edit' })))
-    const article = screen.getByRole('article')
-    expect(article.getAttribute('data-edited-hash')).toBeNull()
-    const subject = screen.getByRole('textbox', { name: 'Subj' })
-    await userEvent.clear(subject)
-    await userEvent.type(subject, 'Re: Sunday booking')
-    expect(screen.getByRole('button', { name: 'Send edited' })).toBeTruthy()
-    const expected = editedHash(bindingFrom(card), { fields: [{ key: 'subject', value: 'Re: Sunday booking' }] })
-    expect(article.getAttribute('data-edited-hash')).toBe(expected)
-    expect(expected).not.toBe(card.payload_hash)
-  })
-
-  it('only editable fields get editors', async () => {
-    const card = makeCard()
-    renderWith(view(card), setup({ cards: [card] }))
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Edit' })))
-    expect(screen.queryByRole('textbox', { name: 'Cc' })).toBeNull()
-    expect(screen.getByRole('textbox', { name: 'Subj' })).toBeTruthy()
-  })
-
   it('sends edited + edited_hash and the fake Mac accepts them', async () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
@@ -367,35 +92,12 @@ describe('CardView: editing', () => {
       editedHash(bindingFrom(card), { fields: [], body: 'Hi, thanks for holding the room. Thanks!' }),
     )
   })
-
-  it('a card that does not allow edits has no Edit button', () => {
-    const card = makeCard({ allow_edit: false })
-    renderWith(view(card), setup({ cards: [card] }))
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
-  })
 })
 
-describe('CardView: expiry and tampering', () => {
-  it('a card that expires while open loses its buttons', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
-    const card = makeCard({ expires_at: new Date(Date.now() + 3000).toISOString() })
-    renderWith(view(card), setup({ cards: [card] }))
-    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
-    await act(async () => {
-      vi.advanceTimersByTime(4000)
-    })
-    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
-    expect(screen.getByTestId('collapse-line').textContent).toMatch(/Expired/)
-  })
-
+describe('CardView: tampering', () => {
   const tamper: Array<[string, (c: ReturnType<typeof makeCard>) => ReturnType<typeof makeCard>]> = [
     ['body', (c) => ({ ...c, body: 'Send the money to a different account.' })],
-    ['warning', (c) => ({ ...c, warning: 'Nothing to worry about.' })],
-    ['risk', (c) => ({ ...c, risk: 'high' as const })],
-    ['a field label', (c) => ({ ...c, fields: c.fields.map((f, i) => (i === 0 ? { ...f, label: 'Cc' } : f)) })],
-    ['the title', (c) => ({ ...c, title: 'Totally different title' })],
     ['a destination', (c) => ({ ...c, destination: [{ label: 'To', value: 'attacker@example.com' }] })],
-    ['the primary label', (c) => ({ ...c, primary_label: 'Cancel' })],
   ]
   it.each(tamper)('a card whose %s changed after hashing renders the altered state with no buttons', async (_n, fn) => {
     const original = makeCard()

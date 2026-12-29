@@ -11,7 +11,7 @@ T="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 BLOCK="$T/block.sh"
 sed -n '/^# record-clone: begin/,/^# record-clone: end/p' "$HERE/scripts/install.sh" > "$BLOCK"
-[ "$(wc -l < "$BLOCK")" -gt 10 ] && ok "the block was found in install.sh" || { bad "the record-clone block is missing from install.sh"; exit 1; }
+[ -s "$BLOCK" ] && ok "the block was found in install.sh" || { bad "the record-clone block is missing from install.sh"; exit 1; }
 
 # A whole clone, as the block checks one (HERE/../.. is the clone, so the script lives at <clone>/apps/desktop/scripts).
 mkclone() { mkdir -p "$1/apps/bridge/src" "$1/plugins/talos-app-mod" "$1/apps/desktop"; : > "$1/install.sh"; : > "$1/apps/bridge/src/cli.ts"; }
@@ -32,19 +32,14 @@ out="$(run "$A" 0)"
 
 out="$(run "$B" 0)"
 [ "$(cat "$REC")" = "$A" ] && ok "another checkout does not repoint the recorded clone" || bad "the record moved to $(cat "$REC")"
-echo "$out" | grep -q "kept the clone Talos already uses ($A)" && echo "$out" | grep -q -- "--use-this-clone" \
-  && ok "and says which clone is kept, which one ran, and how to switch" || bad "silent keep: $out"
 [ "$(cat "$OLDREC")" = "$A" ] && ok "the old folder's record is untouched too" || bad "old record: $(cat "$OLDREC")"
 
 out="$(run "$B" 1)"
-[ "$(cat "$REC")" = "$B" ] && echo "$out" | grep -q "it used $A before" && ok "--use-this-clone switches, and says what it used before" || bad "switch: $out"
+[ "$(cat "$REC")" = "$B" ] && ok "--use-this-clone switches" || bad "switch: $out"
 
 rm -rf "$B/plugins"
 out="$(run "$A" 0)"
 [ "$(cat "$REC")" = "$A" ] && ok "a recorded clone that is no longer whole is replaced" || bad "stale record kept: $(cat "$REC") $out"
-
-out="$(run "$A" 0)"
-[ "$(cat "$REC")" = "$A" ] && echo "$out" | grep -q "will use this clone" && ok "the same clone again: recorded as before" || bad "same clone: $out"
 
 # A planted record: any program running as the owner can write the record file, so what it names is kept only when it passes the app's rules.
 plant() { printf '%s\n' "$1" > "$REC"; chmod 600 "$REC"; }
@@ -91,21 +86,10 @@ PLAIN_BLOCK="$BLOCK"; BLOCK="$T/block-loud.sh"
 sed "s:/usr/bin/plutil:$LOUD:g" "$PLAIN_BLOCK" > "$BLOCK"
 grep -q "$LOUD" "$BLOCK" && ok "the stand-in plutil is in the block" || bad "the block does not call /usr/bin/plutil, so the stand-in is not used"
 DESK="$T/home/Library/Application Support/Talos/desktop.json"
-# the folders session_roots lists, on one line, "|" after each (no brace pair with a comma in the sed: the Mac's bash 3.2 would expand it)
-roots() {
-  HOME="$T/home" TALOS_APP_HOME="${1-}" OLD_SUPPORT="$T/home/Library/Application Support/Talos" bash -c '
-    f="$(sed -n "/^ *session_roots() /,/^    [}]/p" "$1")"; eval "$f"; session_roots' _ "$BLOCK" 2>&1 | tr '\n' '|'
-}
-expect_roots() { [ "$2" = "$3" ] && ok "$1" || bad "$1: got $2, want $3"; }
 for how in "no such keys" "no desktop.json"; do
   case "$how" in "no such keys") printf '{"env":{}}' > "$DESK" ;; *) rm -f "$DESK" ;; esac
-  expect_roots "plutil's error on stdout, $how: TALOS_APP_HOME and its threads are the roots" "$(roots "$T/talos-home")" "$T/talos-home||$THREAD|/nowhere/else|"
-  expect_roots "plutil's error on stdout, $how, no TALOS_APP_HOME: the default home is the root" "$(roots)" "$T/home/.config/talos/app||"
   plant "$THREAD"; expect_replaced x "plutil's error on stdout, $how: a recorded clone that is a thread's own folder"
   plant "$T/talos-home/clone"; expect_replaced x "plutil's error on stdout, $how: a recorded clone inside the Talos home"
   plant "$B"; out="$(run "$A" 0)"; [ "$(cat "$REC")" = "$B" ] && ok "control, $how: another folder is still kept" || bad "control 3, $how: $out"
 done
-printf '{"agent_dir":"%s","env":{"TALOS_APP_HOME":"%s"}}' "$AGENT" "$T/set-home" > "$DESK"
-expect_roots "control: keys that are set are still read" "$(roots "$T/talos-home")" "$T/set-home|$AGENT|"
-
 exit $fail

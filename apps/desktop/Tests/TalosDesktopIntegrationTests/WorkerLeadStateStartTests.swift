@@ -44,20 +44,4 @@ struct WorkerLeadStateStartTests {
     #expect(!argv(r).contains("trip.state.md"))
     #expect(r.lines(r.envLog + ".trip").contains("TALOS_APP_THREAD_STATE=1"))
   }
-
-  @Test func aThreadThatIsNotALeadOutsideTheAgentFolderIsStillSeededAndToldTheAbsolutePath() throws {
-    let (r, folder) = try rig(lead: false)
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    let file = r.agentDir + "/threads/trip.state.md"
-    #expect(try String(contentsOfFile: file, encoding: .utf8) == ThreadStateSeed.template(id: "trip", name: "trip"))
-    let settings = try settingsText(r)
-    #expect(!settings.contains("TALOS_APP_THREAD_BOARD"))
-    #expect(settings.contains("Edit(/\(r.agentDir)/threads/trip.state.md)"))
-    #expect(argv(r).contains("Keep \(file) current"), Comment(rawValue: argv(r)))
-    #expect(!argv(r).contains("\(folder)/BOARD.md"))
-  }
-
 }

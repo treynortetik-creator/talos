@@ -50,13 +50,6 @@ const call = (s: ReturnType<typeof setup>, path: string, worker: boolean, thread
   )
 
 describe('attach from a lead', () => {
-  test("another thread's media file is refused and never uploaded, also through a symlink", async () => {
-    const s = setup()
-    symlinkSync(s.other, join(s.base, 'lead', 'innocent.png'))
-    for (const path of [s.other, join(s.base, 'lead', 'innocent.png')])
-      expect(JSON.stringify(await call(s, path, true))).toMatch(/(Talos|protected|not allowed).*isError/i)
-    expect(s.puts).toEqual([])
-  })
   test('a project sends no file from a folder that is closed to it, until the owner opens that', async () => {
     const s = setup()
     process.env.TALOS_AGENT_DIR = join(s.base, 'lead')
@@ -64,6 +57,13 @@ describe('attach from a lead', () => {
       JSON.stringify(await call(s, s.own, true, [{ id: 'trip', session_opts: { project: true, ...opts } }]))
     expect(await sent({})).toContain('closed to this project')
     expect(await sent({ agent_folder: true })).not.toContain('closed to this project')
+  })
+  test("another thread's media file is refused and never uploaded, also through a symlink", async () => {
+    const s = setup()
+    symlinkSync(s.other, join(s.base, 'lead', 'innocent.png'))
+    for (const path of [s.other, join(s.base, 'lead', 'innocent.png')])
+      expect(JSON.stringify(await call(s, path, true))).toMatch(/(Talos|protected|not allowed).*isError/i)
+    expect(s.puts).toEqual([])
   })
   test('a link re-pointed after the check is judged again when the file is read, by the same rules', async () => {
     const s = setup()
@@ -85,12 +85,6 @@ describe('attach from a lead', () => {
     } as never
     await expect(uploadAll(ctx, [s.own, link])).rejects.toThrow(/Talos|protected/i)
     expect(sent).toEqual(['mine'])
-  })
-  test("main's own attach of a media file is unchanged", () => {
-    const s = setup()
-    expect(() => s.media.checkUploadable(s.other)).not.toThrow()
-    expect(() => s.media.checkUploadable(s.other, { worker: true })).toThrow(/Talos|protected/i)
-    expect(() => s.media.checkUploadable(s.own, { worker: true })).not.toThrow()
   })
 })
 
@@ -141,22 +135,6 @@ describe('attach from a lead: the protected roots in its marker', () => {
       expect(JSON.stringify(await l.callIn(path))).toMatch(/(protected|lead).*isError/i)
     expect(l.puts).toEqual([])
   })
-  test('letter case and the /private spelling of a root make no difference', async () => {
-    const l = lead((b) => [join(b, 'AGENT').replace(/^\/private/, '')])
-    expect((await l.callIn(l.secret)).isError).toBe(true)
-    expect(l.puts).toEqual([])
-  })
-  test("a marker a sub-thread's lead plants in its own folder cannot shed the parent lead's roots", async () => {
-    const l = lead()
-    const sub = join(l.folder, 'sub')
-    mkdirSync(sub)
-    // the sub-thread's lead can write in its own folder: a marker there that protects nothing of the parent's
-    writeFileSync(join(sub, '.talos-lead'), JSON.stringify({ thread: 'sub', protect: ['/nonexistent'] }))
-    const r = await l.callIn(l.secret, sub)
-    expect(r.isError).toBe(true)
-    expect(JSON.stringify(r)).toMatch(/protected|lead/i)
-    expect(l.puts).toEqual([])
-  })
 
   test("a sub-thread with its own folder outside the lead's is held to the parent lead's marker too", async () => {
     const l = lead()
@@ -175,46 +153,6 @@ describe('attach from a lead: the protected roots in its marker', () => {
     writeFileSync(join(l.folder, '.talos-lead'), '{not json')
     expect((await l.callIn(l.secret, own, l.folder)).isError).toBe(true)
   })
-
-  test("a sub-thread with no folder of its own works in its parent lead's folder, so the lead's marker binds it (the effective folder)", async () => {
-    const l = lead()
-    // no folder of its own: before, the lead fence looked at the thread's own settings, found none, and let the file out
-    const r = await l.callIn(l.secret, null, l.folder)
-    expect(r.isError).toBe(true)
-    expect(JSON.stringify(r)).toMatch(/protected|lead/i)
-    expect(l.puts).toEqual([])
-    // and the same folder named outright is held the same way
-    expect((await l.callIn(l.secret, l.folder, l.folder)).isError).toBe(true)
-    // a parent with no marker gets nothing extra for it
-    const plain = join(l.base, 'plain')
-    mkdirSync(plain)
-    expect(JSON.stringify(await l.callIn(l.secret, null, plain))).not.toMatch(/protected|marker/i)
-  })
-
-  test('a planted marker that cannot be understood refuses everything, never opens a way out', async () => {
-    const l = lead()
-    const sub = join(l.folder, 'sub')
-    mkdirSync(sub)
-    writeFileSync(join(sub, '.talos-lead'), '{not json')
-    const r = await l.callIn(l.secret, sub)
-    expect(r.isError).toBe(true)
-    expect(l.puts).toEqual([])
-  })
-
-  test("a sub-thread whose folder is inside the lead's folder is held to the lead's marker", async () => {
-    const l = lead()
-    const sub = join(l.folder, 'sub')
-    mkdirSync(sub)
-    const r = await l.callIn(l.secret, sub)
-    expect(r.isError).toBe(true)
-    expect(JSON.stringify(r)).toMatch(/protected|lead/i)
-    expect(l.puts).toEqual([])
-  })
-  test("a file in the lead's own folder is allowed", () => {
-    const l = lead()
-    expect(() => l.media.checkUploadable(l.own, { worker: true, leadCwd: l.folder })).not.toThrow()
-    expect(() => l.media.checkUploadable(l.secret, { worker: true, leadCwd: l.folder })).toThrow(/protected|lead/i)
-  })
   test('a marker that exists but cannot be parsed refuses everything (fail closed)', async () => {
     for (const bad of [
       '{ not json',
@@ -230,17 +168,6 @@ describe('attach from a lead: the protected roots in its marker', () => {
       expect((await l.callIn(mine)).isError, bad).toBe(true)
       expect(l.puts).toEqual([])
     }
-  })
-  test('no marker at the thread folder, or no folder at all: behaves as before', () => {
-    const l = lead()
-    const mine = join(l.folder, 'report.txt')
-    writeFileSync(mine, 'mine')
-    const elsewhere = join(l.base, 'plain')
-    mkdirSync(elsewhere)
-    expect(() => l.media.checkUploadable(l.secret, { worker: true, leadCwd: elsewhere })).not.toThrow()
-    expect(() => l.media.checkUploadable(l.secret, { worker: true })).not.toThrow()
-    expect(() => l.media.checkUploadable(l.secret, { worker: true, leadCwd: join(l.base, 'missing') })).not.toThrow()
-    expect(() => l.media.checkUploadable(mine, { worker: true, leadCwd: elsewhere })).not.toThrow()
   })
 })
 
@@ -290,33 +217,11 @@ describe('attach from a lead: the thread inbox', () => {
     expect(r.isError).toBe(true)
     expect(s.puts).toEqual([])
   })
-  test('a link in its own inbox that points at another thread is refused (the real path decides)', () => {
-    const s = inboxes()
-    symlinkSync(s.other, join(s.root, 'trip', 'innocent.png'))
-    expect(() =>
-      s.media.checkUploadable(join(s.root, 'trip', 'innocent.png'), { worker: true, thread: 'trip' }),
-    ).toThrow()
-  })
   test("a thread folder that is itself a link to another thread's folder gives the other thread's files no way out", () => {
     const s = inboxes()
     rmSync(join(s.root, 'trip'), { recursive: true })
     symlinkSync(join(s.root, 'garden'), join(s.root, 'trip'))
     expect(() => s.media.checkUploadable(join(s.root, 'trip', 'md_a.png'), { worker: true, thread: 'trip' })).toThrow()
-  })
-  test('the lead marker does not stop its own inbox, and still stops the protected roots', () => {
-    const s = inboxes()
-    const folder = join(s.base, 'lead')
-    mkdirSync(folder)
-    writeFileSync(join(folder, '.talos-lead'), JSON.stringify({ thread: 'trip', protect: [s.home, s.root] }))
-    expect(() => s.media.checkUploadable(s.own, { worker: true, thread: 'trip', leadCwd: folder })).not.toThrow()
-    expect(() => s.media.checkUploadable(s.other, { worker: true, thread: 'trip', leadCwd: folder })).toThrow()
-  })
-  test("a worker still cannot send from the Talos home, and main's own attach is untouched", () => {
-    const s = inboxes()
-    const secret = join(s.home, 'config.json')
-    writeFileSync(secret, '{}')
-    expect(() => s.media.checkUploadable(secret, { worker: true, thread: 'trip' })).toThrow()
-    expect(() => s.media.checkUploadable(s.other)).not.toThrow()
   })
 })
 

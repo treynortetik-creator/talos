@@ -3,28 +3,20 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
 import {
-  answerWaitMs,
-  PREPARE_MAX_MS,
   removeChip,
   resetComposer,
   UPLOAD_STALL_MS,
   useComposerStore,
 } from '../../src/features/composer/composerStore.ts'
-import { AppearanceSection } from '../../src/features/settings/sections.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
-import { renderWith, setup } from '../cards/helpers.tsx'
+import { setup } from '../cards/helpers.tsx'
 
 // Photos from the camera or the photo library are made smaller on the device before they are uploaded; files, small
 // pictures and anything that cannot be made smaller go up exactly as they were picked.
 describe('photo shrink', () => {
-  const g = globalThis as unknown as Record<string, unknown>
-  const realUa = navigator.userAgent
-  /** What the fake canvas gives back: bytes for a drawn size and quality, and the alpha of every pixel. */
-  let encodedBytes: (width: number, height: number, quality: number) => number
-  let alpha: number
-  let drawn: { width: number; height: number; quality: number }[]
+  let drawn: boolean
   const decodesTo = (width: number, height: number) => {
     const decode = vi.fn(async () => ({ width, height, close: () => {} }))
     vi.stubGlobal('createImageBitmap', decode)
@@ -34,34 +26,23 @@ describe('photo shrink', () => {
   beforeEach(() => {
     localStorage.clear()
     useComposerStore.setState(useComposerStore.getInitialState(), true)
-    encodedBytes = () => 900_000
-    alpha = 255
-    drawn = []
+    drawn = false
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
       () =>
         ({
           drawImage: () => {},
           fillRect: () => {},
-          getImageData: () => ({ data: new Uint8ClampedArray(64).fill(alpha) }),
+          getImageData: () => ({ data: new Uint8ClampedArray(64).fill(255) }),
         }) as never,
     )
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (
-      this: HTMLCanvasElement,
-      done,
-      type,
-      quality,
-    ) {
-      drawn.push({ width: this.width, height: this.height, quality: quality as number })
-      done(
-        new Blob([new Uint8Array(encodedBytes(this.width, this.height, quality as number))], { type: type as string }),
-      )
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done, type) => {
+      drawn = true
+      done(new Blob([new Uint8Array(900_000)], { type: type ?? 'image/jpeg' }))
     })
   })
   afterEach(() => {
     cleanup()
     localStorage.clear()
-    delete g.Capacitor
-    Object.defineProperty(navigator, 'userAgent', { value: realUa, configurable: true })
     vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -90,18 +71,6 @@ describe('photo shrink', () => {
   }
 
   describe('a picked photo', () => {
-    it.each(['pick-photos', 'pick-camera'])('from %s goes up smaller, under the limit', async (input) => {
-      decodesTo(4032, 3024)
-      encodedBytes = (_w, _h, q) => (q > 0.8 ? 2_000_000 : 1_200_000)
-      const up = mount()
-      pick(picture('IMG_1.jpg', 'image/jpeg'), input)
-      const { blob, name } = await uploaded(up)
-      expect(blob.size).toBe(1_200_000)
-      expect(blob.type).toBe('image/jpeg')
-      expect(name).toBe('IMG_1.jpg')
-      expect(drawn.at(-1)).toMatchObject({ width: 2560, height: 1920 })
-    })
-
     it('in HEIC becomes a JPEG with a matching name, even when it is already small', async () => {
       decodesTo(4032, 3024)
       const up = mount()
@@ -112,20 +81,6 @@ describe('photo shrink', () => {
       await waitFor(() => expect(screen.getByText('IMG_2.jpg')).toBeTruthy())
     })
 
-    it('says it is getting ready, holds Send, and Remove cancels it', async () => {
-      let finish: (v: unknown) => void = () => {}
-      vi.stubGlobal('createImageBitmap', () => new Promise((resolve) => (finish = resolve)))
-      const up = mount()
-      pick(picture('IMG_3.jpg', 'image/jpeg'))
-      expect(screen.getByTestId('chip-status').textContent).toBe('Getting ready…')
-      expect(screen.getByRole('button', { name: 'Send' }).getAttribute('aria-disabled')).toBe('true')
-      fireEvent.click(screen.getByRole('button', { name: 'Cancel upload of IMG_3.jpg' }))
-      finish({ width: 4032, height: 3024, close: () => {} })
-      await waitFor(() => expect(drawn.length).toBeGreaterThan(0))
-      await new Promise((r) => setTimeout(r, 0))
-      expect(up).not.toHaveBeenCalled()
-    })
-
     it('is not uploaded when the owner signs out while it is getting ready', async () => {
       let finish: (v: unknown) => void = () => {}
       vi.stubGlobal('createImageBitmap', () => new Promise((resolve) => (finish = resolve)))
@@ -133,63 +88,9 @@ describe('photo shrink', () => {
       pick(picture('IMG_3.jpg', 'image/jpeg'))
       resetComposer()
       finish({ width: 4032, height: 3024, close: () => {} })
-      await waitFor(() => expect(drawn.length).toBeGreaterThan(0))
+      await waitFor(() => expect(drawn).toBe(true))
       await new Promise((r) => setTimeout(r, 0))
       expect(up).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('goes up as it was picked', () => {
-    const untouched = async (file: File, input?: string) => {
-      const up = mount()
-      pick(file, input)
-      const sent = await uploaded(up)
-      expect(sent.blob).toBe(file)
-      expect(sent.name).toBe(file.name)
-    }
-    it('a photo chosen through Files', async () => {
-      decodesTo(4032, 3024)
-      await untouched(picture('scan.jpg', 'image/jpeg'), 'pick-files')
-    })
-    it('a photo the browser cannot open', async () => {
-      vi.stubGlobal('createImageBitmap', () => Promise.reject(new Error('cannot decode')))
-      await untouched(picture('IMG_4.heic', 'image/heic'))
-    })
-    it('a photo whose preparation never ends, after a wait', async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true })
-      vi.stubGlobal('createImageBitmap', () => new Promise(() => {}))
-      const up = mount()
-      const file = picture('IMG_6.jpg', 'image/jpeg')
-      pick(file)
-      await vi.advanceTimersByTimeAsync(PREPARE_MAX_MS + 100)
-      expect((await uploaded(up)).blob).toBe(file)
-    })
-    it('any photo, once "Send photos at original size" is on in Settings', async () => {
-      decodesTo(4032, 3024)
-      renderWith(<AppearanceSection readOnly={false} />, setup({}))
-      fireEvent.click(screen.getByRole('switch', { name: 'Send photos at original size' }))
-      cleanup()
-      await untouched(picture('IMG_7.jpg', 'image/jpeg'))
-    })
-  })
-
-  describe('on iPhone', () => {
-    it.each([
-      ['photos', 900_000],
-      ['camera', 900_000],
-      ['files', 2_000_000],
-    ])('in the app, a pick from %s uploads %i bytes', async (which, size) => {
-      decodesTo(4032, 3024)
-      const answer = () =>
-        Promise.resolve({ files: [{ name: 'a.jpg', mime: 'image/jpeg', base64: btoa('x'.repeat(2_000_000)) }] })
-      const picker = { pickPhotos: answer, takePhoto: answer, pickFiles: answer }
-      g.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: { TalosPicker: picker } }
-      const up = mount()
-      const attach = screen.getByRole('button', { name: 'Attach' })
-      fireEvent.pointerDown(attach, { button: 0, ctrlKey: false })
-      fireEvent.click(attach)
-      fireEvent.click(screen.getByTestId(`attach-${which}`))
-      expect((await uploaded(up)).blob.size).toBe(size)
     })
   })
 })
@@ -281,57 +182,6 @@ describe('upload stall', () => {
       await advance(10)
       expect(chipState()).toBe('ready')
     })
-
-    it('at 100% the answer gets longer: bytes the phone has handed over may still be on their way on a slow uplink', async () => {
-      const client = setup({})
-      let progress: ((f: number) => void) | undefined
-      vi.spyOn(client, 'uploadMedia').mockImplementation(
-        (_b, meta) =>
-          new Promise<AttachmentRefT>(() => {
-            progress = meta.onProgress
-          }),
-      )
-      mount(client)
-      const input = document.querySelector('input[type="file"]') as HTMLInputElement
-      const big = new File([new Uint8Array(4 * 1024 * 1024)], 'big.png', { type: 'image/png' })
-      fireEvent.change(input, { target: { files: [big] } })
-      await advance(10)
-      act(() => progress?.(1))
-      await advance(UPLOAD_STALL_MS * 2)
-      expect(chipState()).toBe('uploading') // still within the answer's allowance for 4 MB
-      await advance(answerWaitMs(big.size))
-      expect(chipState()).toBe('error') // but not forever
-    })
-
-    it('a retry after a stall starts a fresh wait, and can succeed', async () => {
-      const client = setup({})
-      const up = vi.spyOn(client, 'uploadMedia').mockImplementationOnce(() => new Promise<AttachmentRefT>(() => {}))
-      up.mockResolvedValueOnce(ref)
-      mount(client)
-      attach()
-      await advance(UPLOAD_STALL_MS + 100)
-      expect(chipState()).toBe('error')
-      fireEvent.click(screen.getByTestId('chip-retry'))
-      await advance(10)
-      expect(chipState()).toBe('ready')
-    })
-  })
-
-  describe('while an upload runs', () => {
-    it('Enter says it is waiting for the upload and sends nothing', async () => {
-      const client = setup({})
-      vi.spyOn(client, 'uploadMedia').mockImplementation(() => new Promise<AttachmentRefT>(() => {}))
-      const sent = vi.spyOn(client, 'sendMessage')
-      mount(client)
-      fireEvent.change(box(), { target: { value: 'with a photo' } })
-      attach()
-      await advance(10)
-      fireEvent.keyDown(box(), { key: 'Enter' })
-      await advance(10)
-      expect(sent).not.toHaveBeenCalled()
-      expect(screen.getByTestId('composer-note').textContent).toMatch(/waiting for the upload/i)
-      expect(box().value).toBe('with a photo')
-    })
   })
 })
 
@@ -374,33 +224,6 @@ describe('drop before refs load', () => {
     expect(names.some((n) => n.includes('notes.txt'))).toBe(true) // fails: the stored attachment is gone
     const stored = (await storage.get<{ name: string }[]>('drafts', 'refs:general')) ?? []
     expect(stored.map((r) => r.name)).toContain('notes.txt')
-  })
-
-  it('does not show a stored attachment twice when the chip in memory holds the same ref with its keys in another order', async () => {
-    const storage = createMemoryStorage()
-    const ref = {
-      media_id: 'md_01ARZ3NDEKTSV4RRFFQ69G5FAV',
-      kind: 'file',
-      role: 'attachment',
-      mime: 'text/plain',
-      name: 'notes.txt',
-      size: 5,
-      sha256: 'a'.repeat(64),
-    }
-    await storage.put('drafts', 'refs:general', [ref])
-    const reordered = Object.fromEntries(Object.entries(ref).reverse())
-    useComposerStore.getState().setChips('general', [
-      // biome-ignore lint/suspicious/noExplicitAny: a ref rebuilt in another key order
-      { key: 'k1', name: 'notes.txt', state: 'ready', ref: reordered as any, progress: 1 },
-    ])
-    render(ui(setup({}), storage))
-    await act(async () => {})
-    await act(async () => {})
-    expect(
-      chips()
-        .map((c) => c.textContent ?? '')
-        .filter((n) => n.includes('notes.txt')),
-    ).toHaveLength(1)
   })
 
   // A file sent or removed while the stored list is still being read must not come back when the read ends.

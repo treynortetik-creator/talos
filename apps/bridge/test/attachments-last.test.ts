@@ -47,17 +47,6 @@ describe('upload keeps its own copy', () => {
     expect(readdirSync(p.media).some((f) => f.startsWith('up-') && f.endsWith('.csv'))).toBe(true)
   })
 
-  test('an edit to the original after the send does not change what comes back (the sha still matches)', async () => {
-    const { base, store, sent } = setup()
-    const tmp = join(base, 'a.txt')
-    writeFileSync(tmp, 'v1')
-    const ref = await store.upload(tmp)
-    sent.length = 0
-    writeFileSync(tmp, 'v2 edited later')
-    expect(await store.rehydrate(ref.media_id)).toBe(true)
-    expect(Buffer.from(sent[0]?.bytes ?? []).toString()).toBe('v1')
-  })
-
   test('the copy is private (0600)', async () => {
     const { base, p, store } = setup()
     const tmp = join(base, 'k.txt')

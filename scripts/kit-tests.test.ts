@@ -16,7 +16,11 @@ const KIT_SCRIPTS = join(ROOT, 'kit/scripts')
 const TIMEOUT_MS = 300_000
 
 /** Script name -> its own time cap (scaled by the time factor below), for the two that run many parts side by side and nothing else gets done. */
-const SLOW_MS: Record<string, number> = { 'test-update.sh': 600_000, 'test-install.sh': 600_000 }
+const SLOW_MS: Record<string, number> = {
+  'test-update.sh': 600_000,
+  'test-install.sh': 600_000,
+  'test-plugin.sh': TIMEOUT_MS,
+}
 
 /** Script name -> the platform it needs and why. Empty today: every kit test fakes `say`, `afplay` and `launchctl`, so all run anywhere. */
 const PLATFORM_ONLY: Record<string, { platform: NodeJS.Platform; reason: string }> = {}

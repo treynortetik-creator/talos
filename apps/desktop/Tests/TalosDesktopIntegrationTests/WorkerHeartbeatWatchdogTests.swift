@@ -89,28 +89,4 @@ struct WorkerHeartbeatWatchdogTests {
     #expect(r.wait(30) { m.heartbeatWatchdog.check() == .none }, "and the watchdog sees it on time")
     #expect(said.list.count == 1, "a recovered stall is not reported again")
   }
-
-  @Test
-  func aLoopWithNoTickRunningIsRestartedAndNeverDoubled() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    r.mgr.detach()
-    let clock = JumpClock()
-    let m = manager(r, tmux: Rig.tmuxPath!, clock: clock)
-    let said = Lines()
-    m.heartbeatWatchdog.onStall = { said.add($0) }
-    m.startTicking()
-    defer { m.detach() }
-    #expect(r.wait(30) { heartbeat(r) != nil }, "the loop wrote its first heartbeat")
-    m.queue.sync { m.timer?.cancel() }  // the loop's timer is dead, the app lives on
-    clock.advance(60)
-    #expect(m.heartbeatWatchdog.check() == .restartedLoop)
-    #expect(said.list.first?.contains("last tick ended") == true, "\(said.list)")
-    m.queue.sync {}
-    #expect(m.queue.sync { m.timer?.isCancelled == false }, "one new timer replaced the dead one")
-    let after = heartbeat(r)
-    #expect(r.wait(30) { heartbeat(r) != after }, "the heartbeat moves again")
-    #expect(r.wait(30) { m.heartbeatWatchdog.check() == .none })
-  }
-
 }

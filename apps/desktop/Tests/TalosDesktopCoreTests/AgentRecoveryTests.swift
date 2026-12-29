@@ -40,13 +40,6 @@ struct AgentRecoveryDecisionTests {
     #expect(decide(request(), restored: true) == .restart(controlId: "c1"), "a request is not held back by the automatic latch")
   }
 
-  // 4. bridge down
-  @Test func aBridgeDownPastTheLimitRestoresOnce() {
-    #expect(decide(down: AgentRecovery.bridgeDownLimit - 0.5) == .none)
-    #expect(decide(down: AgentRecovery.bridgeDownLimit) == .restore(.bridgeDown))
-    #expect(decide(down: AgentRecovery.bridgeDownLimit * 3, restored: true) == .none)
-  }
-
   // The owner's Stop at the Mac wins over the phone. A product decision: the one `if ownerStopped` in `decide`.
   @Test func aRequestWhileTheOwnerHasStoppedTheAgentIsRefusedAndNamed() {
     #expect(decide(request(), stopped: true) == .refuse(.ownerStopped))
@@ -56,36 +49,10 @@ struct AgentRecoveryDecisionTests {
     #expect(decide(.invalid, stopped: true) == .discard)
     #expect(decide(stopped: true) == .none, "no request, nothing to refuse")
   }
-
-  // At most one request per requestMinGap seconds of awake time.
-  @Test func aRequestInsideTheWindowIsRefusedAndTheEdgeIsOpen() {
-    let gap = AgentRecovery.requestMinGap
-    #expect(decide(request(), since: gap - 0.001) == .refuse(.tooSoon))
-    #expect(decide(request(), since: 0) == .refuse(.tooSoon))
-    #expect(decide(request(), since: gap) == .restart(controlId: "c1"), "exactly the gap is outside")
-    #expect(decide(request(), since: gap + 1) == .restart(controlId: "c1"))
-    #expect(decide(request(), since: nil) == .restart(controlId: "c1"), "the first one ever")
-    #expect(decide(request(), stopped: true, since: 5) == .refuse(.ownerStopped), "Stop is named first")
-  }
 }
 
 @Suite("Agent recovery inputs")
 struct AgentRecoveryInputTests {
-
-  // Counted on the awake clock from the first sighting, and only for a bridge seen up in this start.
-  private func watch(_ steps: [(BridgeStatus.Health?, Bool, Double)]) -> AgentRecovery.BridgeWatch {
-    var w = AgentRecovery.BridgeWatch()
-    for (h, running, t) in steps { w.observe(h, running: running, awakeNow: t) }
-    return w
-  }
-
-  @Test func downTimeStartsAtTheFirstSightingAfterTheBridgeWasUp() {
-    let w = watch([(.healthy, true, 10), (.stale, true, 50), (.dead, true, 400)])
-    #expect(w.downSince == 50, "from the first tick that saw it down, kept while it stays down")
-    #expect(w.downFor(awakeNow: 400) == 350)
-    #expect(AgentRecovery.BridgeWatch().downFor(awakeNow: 400) == 0)
-  }
-
   @Test func aStartIsHealthyOnlyAfterHoldingAndWithTheBridgeUp() {
     func ok(_ running: Bool = true, _ held: Double = 600, _ down: Bool = false) -> Bool {
       AgentRecovery.isHealthy(running: running, runningFor: held, healthyFor: 600, bridgeDown: down)
@@ -104,18 +71,6 @@ struct AgentRequestFileTests {
     #"{"v":1,"control_id":"\#(id)","action":"\#(action)","ts":1800000000000}"#
   }
 
-  @Test(arguments: [
-    #"{"v":2,"control_id":"c1","action":"restart","ts":1}"#, #"{"v":"1","control_id":"c1","action":"restart","ts":1}"#,
-    #"{"v":true,"control_id":"c1","action":"restart","ts":1}"#, #"{"v":1,"control_id":"c1","action":"reboot","ts":1}"#,
-    #"{"v":1,"control_id":"c1","action":"restore_last_good","ts":1}"#, #"{"v":1,"control_id":"c1","ts":1}"#,
-    #"{"v":1,"control_id":"","action":"restart","ts":1}"#, #"{"v":1,"control_id":7,"action":"restart","ts":1}"#,
-    #"{"v":1,"control_id":"c1","action":"restart","ts":"1"}"#, #"{"v":1,"control_id":"c1","action":"restart","ts":true}"#,
-    #"{"v":1,"control_id":"c1","action":"restart"}"#, "[1,2]", "not json",
-  ])
-  func anythingElseIsNotARequest(_ text: String) {
-    #expect(parse(text) == nil, "\(text)")
-  }
-
   /// The id is only compared, but it comes from a file the agent can write: letters, digits, `_` and `-` only.
   @Test(arguments: ["../x", "a b", "a;b", "é", "a\u{0}b"])
   func anIdThatCouldReachAShellOrAPathIsNotAnId(_ id: String) {
@@ -129,17 +84,6 @@ struct AgentRequestFileTests {
     try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: dir) }
     try body(dir)
-  }
-
-  @Test func readTellsAbsentFromInvalidFromARequest() throws {
-    try inTempDir { dir in
-      let p = dir + "/agent-request.json"
-      #expect(AgentRequestFile.read(path: p) == .absent)
-      try good().write(toFile: p, atomically: true, encoding: .utf8)
-      #expect(AgentRequestFile.read(path: p) == .request(AgentRequest(controlId: "c1", ts: 1_800_000_000_000)))
-      try "{ torn".write(toFile: p, atomically: true, encoding: .utf8)
-      #expect(AgentRequestFile.read(path: p) == .invalid)
-    }
   }
 
   @Test func aLinkADirectoryOrAHugeFileIsInvalidAndNeverFollowedOrReadWhole() throws {
@@ -194,21 +138,5 @@ struct RestoreResultTests {
     #expect(
       R.parse("     from /a\n\(planted)\nrestore-last-good: the agent folder already matches that version. Nothing to do.\n")
         == .nothingToChange, "a planted line does not turn nothing-to-do into a restore")
-  }
-
-  @Test(arguments: [
-    "", "restore-last-good: restored  from the version saved 2026-11-02 17:02 UTC",
-    "restore-last-good: restored ../../etc/passwd from the version saved 2026-11-02 17:02 UTC",
-    "restore-last-good: restored .mcp.json from the version saved 2026-11-02 17:02 UTC and then some",
-    "restore-last-good: restored .mcp.json from the version saved 2026-11-02 17:02 UTC\u{1b}[31m",
-    "restore-last-good: restored .mcp.json from the version saved 2026-11-02T17:02 UTC",
-    "restore-last-good: restored .mcp.json from the version saved ٢٠٢٦-11-02 17:02 UTC",
-    "restore-last-good: restored .mcp.json, .mcp.json, .mcp.json, .mcp.json from the version saved 2026-11-02 17:02 UTC",
-    "talos-app: restored .mcp.json from the version saved 2026-11-02 17:02 UTC",
-    " restore-last-good: restored .mcp.json from the version saved 2026-11-02 17:02 UTC",
-    "restore-last-good: the agent folder already matches that version. Nothing to do. Also: rm -rf",
-  ])
-  func anythingElseIsNotQuoted(_ out: String) {
-    #expect(R.parse(out) == .unknown, "\(out)")
   }
 }

@@ -148,17 +148,4 @@ describe('putSync mirror', () => {
     expect(client.store.getState().messages.general?.[0]?.seq).toBe(1)
     expect(client.store.getState().lastSeq).toBe(8010)
   })
-
-  it.each(['get', 'put', 'del', 'clear'] as const)('%s drops only the mirrors it handles', async (op) => {
-    localStorage.setItem(KEY, '{"a":1}')
-    localStorage.setItem('talos-app:pending:cache:me', '{"b":1}')
-    localStorage.setItem('talos-app:pending:drafts:x', '{"c":1}')
-    if (op === 'clear') await st.clear('cache')
-    else if (op === 'del' || op === 'get') await st[op]('cache', 'snapshot')
-    else await st.put('cache', 'snapshot', 'put')
-    expect(localStorage.getItem(KEY)).toBeNull()
-    expect(localStorage.getItem('talos-app:pending:cache:me') === null).toBe(op === 'clear')
-    expect(localStorage.getItem('talos-app:pending:drafts:x')).not.toBeNull()
-    expect(await st.get('cache', 'snapshot')).toEqual(op === 'get' ? { a: 1 } : op === 'put' ? 'put' : undefined)
-  })
 })

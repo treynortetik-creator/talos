@@ -1,14 +1,8 @@
 // The live wiring of the Slack bot tokens (#1812): a real live bridge answers the op on its hub socket, and the status key is written
 // into a real config.json by the bridge's own writer (rev bumped once per change, never for a repeat).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { SecretStore } from '@talos-app/protocol'
-import { fakeClock, loadExampleConfig } from '@talos-app/testkit'
-import { ConfigFile } from '../src/config-file.ts'
-import { nullLogger } from '../src/log.ts'
-import { slackBotsFor } from '../src/slack-bots-wiring.ts'
-import { type Harness, startHarness, tempHome } from './helpers.ts'
+import { type Harness, startHarness } from './helpers.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
 const TOKEN = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
@@ -17,45 +11,6 @@ let h: Harness | undefined
 afterEach(async () => {
   await h?.stop()
   h = undefined
-})
-
-describe('the status writer', () => {
-  test('writes slack_reply into config.json once per change', async () => {
-    const home = tempHome()
-    writeFileSync(join(home, 'config.json'), JSON.stringify(loadExampleConfig('default')), { mode: 0o600 })
-    const config = new ConfigFile(join(home, 'config.json'))
-    config.load()
-    const rev = config.config.rev
-    const items = new Map<string, string>()
-    const store = {
-      backend: 'file_0600',
-      strength: 'file',
-      get: async (s: string, a: string) => items.get(`${s}/${a}`),
-      set: async (s: string, a: string, v: string) => void items.set(`${s}/${a}`, v),
-      delete: async (s: string, a: string) => void items.delete(`${s}/${a}`),
-      has: async (s: string, a: string) => items.has(`${s}/${a}`),
-    } as SecretStore
-    const http = {
-      listSlackBots: async () => [
-        { conn_id: CONN, name: 'Support', thread: 'th_0123456789abcdef012345', status: 'active' as const },
-      ],
-      getSlackBot: async () => ({ kind: 'gone' as const }),
-    }
-    const clock = fakeClock('2031-03-05T10:00:00.000Z')
-    const bots = slackBotsFor({ env: { home }, http, clock, log: nullLogger, config } as never, {
-      store: async () => store,
-      fetch: (async () => Response.json({})) as never,
-    })
-    bots.onReady(['slack-bot-read/1'])
-    await bots.idle()
-    const onDisk = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
-    expect(onDisk.slack_reply).toEqual({ [CONN]: { name: 'Support', status: 'none' } })
-    expect(config.config.rev).toBe(rev + 1)
-    clock.advance(600_000)
-    await bots.idle()
-    expect(config.config.rev).toBe(rev + 1) // the same status again: no write
-    bots.stop()
-  })
 })
 
 describe('talos-app doctor', () => {

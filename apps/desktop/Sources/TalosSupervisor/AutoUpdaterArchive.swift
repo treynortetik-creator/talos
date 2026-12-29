@@ -80,9 +80,7 @@ extension AutoUpdater {
 
   /// The check of a release for a downloaded copy, after the zip's size and sha256 passed. nil: refused or put off, and said.
   func archivePlan(_ m: ReleaseManifest, zip: String, folder: String, quiet: Bool) -> ArchivePlan? {
-    func drop() { try? FileManager.default.removeItem(atPath: folder) }
     func no(_ why: AutoUpdate.Failure, space: String? = nil) -> ArchivePlan? {
-      drop()
       refuse(m, why, space: space)
       return nil
     }
@@ -112,7 +110,6 @@ extension AutoUpdater {
     switch fetchSource(sha256: sum, tag: tag, folder: folder) {
     case nil: return ArchivePlan(tarball: folder + "/source.tar.gz", sha256: sum, tag: tag)
     case .fetch?:
-      drop()
       audit("download_failed", ["version": m.version, "what": "source"])
       if quiet { clearAndRetrySoon() } else { fail(AutoUpdate.downloadFailedLine) }
       return nil

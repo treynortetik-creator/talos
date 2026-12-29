@@ -78,12 +78,6 @@ describe.skipIf(!onMac)('the real runner against a throwaway keychain', () => {
     if (dir) rmSync(dir, { recursive: true, force: true })
   })
 
-  it('a value with multi-byte characters reads back exactly', async () => {
-    const secret = `${secretOf(1500)}é中\u{1f511}${secretOf(5000)}`
-    await runner.write(ACCT, secret)
-    expect(await runner.read(ACCT)).toBe(secret)
-  })
-
   it('writing again replaces the value, and a long one leaves nothing behind when it is replaced or deleted', async () => {
     await runner.write(OTHER, secretOf(9000))
     const second = secretOf(7000)

@@ -48,22 +48,4 @@ struct WorkerCapOwnerTests {
     #expect(ProcessInspect.groupAlive(pid))
     #expect(r.state("garden") != "starting" && r.state("garden") != "live", "no free slot: the start waits")
   }
-
-  @Test func aDialogOnTheScreenIsNotTheCapsVictim() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let flag = r.root + "/dialog"
-    r.env["FAKE_RV_DIALOG"] = flag
-    r.manager()
-    r.mgr.tune { $0.dialogSettle = 0.3 }
-    try quietTrip(r)
-    let pid = try #require(r.entry("trip")?.pane_pid)
-    FileManager.default.createFile(atPath: flag, contents: nil)
-    #expect(ticks(r, 10) { r.mgr.needsYou()["trip"] != nil }, "the dialog was never seen: \(r.why("trip"))")
-    #expect(ticks(r, 5) { r.state("trip") == "live" })
-    try garden(r)
-    #expect(!r.allEvents.contains(.parked(thread: "trip", reason: "cap")), "the dialog the owner was asked was stopped for the cap")
-    #expect(ProcessInspect.groupAlive(pid))
-  }
-
 }

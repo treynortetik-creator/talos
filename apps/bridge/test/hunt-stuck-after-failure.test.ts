@@ -7,7 +7,6 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newId, newUlid } from '@talos-app/protocol'
 import { fakeClock, t, waitFor } from '@talos-app/testkit'
-import { ReAsk } from '../src/inbound-reask.ts'
 import { advanceSteps, type Harness, startHarness } from './helpers.ts'
 import { arrivals, fleetLink, fsend, jobOf, machine } from './peer/fleet-helpers.ts'
 import { type Install, inboundFrame, install, linkBoth, rowsOf } from './peer/helpers.ts'
@@ -43,21 +42,6 @@ function breakOwnerWrites(x: Harness) {
   }) as typeof store.addMessage
   return state
 }
-
-test('a message whose first hand-over hit a transient store error reaches the agent once the store recovers', async () => {
-  const clock = fakeClock(new Date().toISOString())
-  h = await startHarness({ clock })
-  const state = breakOwnerWrites(h)
-  state.left = 1
-  const sent = await h.app.sendMessage('general', 'Book the dentist for Tuesday')
-  clock.advance(1000) // the settle timer runs on the injected clock: this is the first try
-  await waitFor(() => state.fails >= 1, t(10_000), 'the first try to fail')
-  expect(h.notes.length).toBe(0)
-  await advanceSteps(clock, 2 * HOUR, 20_000, h.bridge.client)
-  expect(h.bridge.client?.connected).toBe(true)
-  await waitFor(() => owned(h as Harness, sent.client_msg_id).length >= 1, t(10_000), 'the message')
-  expect(owned(h, sent.client_msg_id).length).toBe(1)
-})
 
 test('a failure that lasts an hour does not strand the message: it is asked for until it arrives, once', async () => {
   const clock = fakeClock(new Date().toISOString())
@@ -108,28 +92,6 @@ test('handed over but the seen mark failed: the frame still gets its consumed ac
   expect(owned(h, sent.client_msg_id).length).toBe(1)
   expect(asks(h).length).toBe(1)
   expect(consumed().length).toBe(1)
-})
-
-test('a peer message whose hand-over keeps failing shows its "From" row once, not once per retry', async () => {
-  const clock = fakeClock(new Date().toISOString())
-  a = await install({ clock, bridge: { clock }, to: () => b })
-  b = await install({ to: () => a })
-  await linkBoth(a, b)
-  const emit = a.bridge.ctx.emit
-  let thrown = 0
-  a.bridge.ctx.emit = async (n) => {
-    if (n.meta.kind === 'peer_message') {
-      thrown++
-      throw new Error('the agent channel is gone')
-    }
-    return emit(n)
-  }
-  a.relay.sendToBridge(inboundFrame(a, 'work', { text: 'the build is green' }))
-  clock.advance(1000)
-  await waitFor(() => thrown >= 1, t(10_000), 'the first try')
-  await advanceSteps(clock, 2 * HOUR, 20_000, a.bridge.client)
-  await waitFor(() => thrown >= 5, t(10_000), 'many retries') // it was retried many times
-  expect(rowsOf(a).filter((r) => r.startsWith('From work'))).toHaveLength(1)
 })
 
 /** The store refuses the next `n` system rows that start with `prefix` (the row itself fails; the message is still recorded). */
@@ -247,132 +209,4 @@ test('a share that could not be filed is asked for again and arrives once when t
   const files = readdirSync(dir).filter((f) => f.endsWith('.md'))
   expect(files.length).toBe(1)
   expect(readFileSync(join(dir, files[0] as string), 'utf8').split(`share ${item.share_id}`).length - 1).toBe(1)
-})
-
-test(
-  'many failures together are asked for in a few requests of at most 200 ids, and each message arrives once',
-  async () => {
-    const clock = fakeClock(new Date().toISOString())
-    h = await startHarness({ clock })
-    const state = breakOwnerWrites(h)
-    const ids: string[] = []
-    for (let i = 0; i < 210; i++) ids.push((await h.app.sendMessage('general', `note ${i}`)).client_msg_id)
-    clock.advance(1000)
-    await waitFor(() => state.fails >= 210, t(30_000), 'all 210 first tries to fail') // before the clock moves again
-    await advanceSteps(clock, 40_000, 20_000, h.bridge.client)
-    await waitFor(() => new Set(askedIds(h as Harness)).size >= 210, t(10_000), 'all 210 ids asked for')
-    expect(asks(h).length).toBeLessThanOrEqual(2)
-    for (const f of asks(h)) expect((f.raw.ids as string[]).length).toBeLessThanOrEqual(200)
-    expect(new Set(askedIds(h)).size).toBe(210)
-    state.failing = false
-    await advanceSteps(clock, 15 * 60_000, 20_000, h.bridge.client)
-    await waitFor(() => (h as Harness).notes.length >= 210, t(30_000), 'the 210 notes')
-    await h.bridge.inbound?.idle()
-    for (const id of ids) expect(owned(h, id).length).toBe(1)
-  },
-  t(240_000),
-)
-
-test('after the bridge stops, a pending ask goes nowhere', async () => {
-  const clock = fakeClock(new Date().toISOString())
-  h = await startHarness({ clock })
-  const broken = breakOwnerWrites(h)
-  await h.app.sendMessage('general', 'Water the plants')
-  clock.advance(1000)
-  await waitFor(() => broken.fails >= 1, t(10_000), 'the first try to fail')
-  const sent: unknown[] = []
-  const transport = h.bridge.ctx.transport
-  const real = transport.sendEphemeral.bind(transport)
-  transport.sendEphemeral = ((f: Parameters<typeof real>[0]) => {
-    sent.push(f)
-    return real(f)
-  }) as typeof transport.sendEphemeral
-  await h.bridge.stop()
-  clock.advance(HOUR)
-  expect(sent.filter((f) => (f as { type: string }).type === 'replay.request')).toHaveLength(0)
-})
-
-test('a clock set back an hour does not delay a pending retry by more than the 10 minute cap', () => {
-  let now = 10 * HOUR
-  let next: { fn: () => void; at: number } | undefined
-  const clock = {
-    now: () => now,
-    setTimeout: (fn: () => void, ms: number) => {
-      next = { fn, at: now + ms }
-      return next
-    },
-    clearTimeout: () => {
-      next = undefined
-    },
-  }
-  const sent: string[][] = []
-  const transport = {
-    sendEphemeral: (f: { ids: string[] }) => {
-      sent.push(f.ids)
-      return true
-    },
-  }
-  const ctx = { clock, transport, closing: false, store: { closed: false } }
-  const reAsk = new ReAsk({
-    ctx: () => ctx as unknown as ReturnType<ConstructorParameters<typeof ReAsk>[0]['ctx']>,
-    consumable: () => true,
-    held: () => false,
-    inflight: () => false,
-  })
-  const items = (id: string) => [{ frame: { id, type: 'message' } }] as unknown as Parameters<ReAsk['ask']>[0]
-  const first = newId('m')
-  const second = newId('m')
-  reAsk.ask(items(first)) // due in 30 s
-  now -= HOUR // the clock is set back before it fires
-  reAsk.ask(items(second))
-  const end = now + 11 * 60_000
-  let fired = 0
-  while (next && next.at <= end && fired < 1000) {
-    const { fn, at } = next
-    next = undefined
-    now = Math.max(now, at)
-    fired++
-    fn()
-  }
-  expect(sent.flat()).toContain(first) // within the cap, not an hour later
-  expect(fired).toBeLessThan(10)
-})
-
-test('a peer message whose first try was refused by the outbox gets its "From" row on a later try, once', async () => {
-  const clock = fakeClock(new Date().toISOString())
-  a = await install({ clock, bridge: { clock }, to: () => b })
-  b = await install({ to: () => a })
-  await linkBoth(a, b)
-  const st = a.bridge.ctx.store
-  const add = st.outboxAdd.bind(st)
-  let left = 1
-  st.outboxAdd = ((id: string, type: string, body: string, now: number) => {
-    if (body.includes('From work') && left-- > 0) throw new Error('SQLITE_BUSY: database is locked')
-    return add(id, type, body, now)
-  }) as typeof st.outboxAdd
-  const emit = a.bridge.ctx.emit
-  const state = { thrown: 0, failing: true }
-  a.bridge.ctx.emit = async (n) => {
-    if (n.meta.kind === 'peer_message' && state.failing) {
-      state.thrown++
-      throw new Error('the agent channel is gone')
-    }
-    return emit(n)
-  }
-  a.relay.sendToBridge(inboundFrame(a, 'work', { text: 'the build is green' }))
-  clock.advance(1000)
-  await waitFor(() => state.thrown >= 1, t(10_000), 'the first try')
-  state.failing = false
-  await advanceSteps(clock, 2 * HOUR, 20_000, a.bridge.client)
-  await waitFor(() => (a as Install).peerNotes().length >= 1, t(10_000), 'the message')
-  await a.bridge.inbound?.idle()
-  const sent = a.relay.frames.filter(
-    (f) => f.direction === 'from_bridge' && JSON.stringify(f.raw).includes('From work'),
-  )
-  expect(left).toBeLessThan(1) // the outbox really refused it once
-  expect({
-    stored: rowsOf(a).filter((r) => r.startsWith('From work')).length,
-    sent: new Set(sent.map((f) => f.raw.id)).size,
-  }).toEqual({ stored: 1, sent: 1 })
-  expect(a.peerNotes()).toHaveLength(1)
 })

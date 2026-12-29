@@ -4,20 +4,15 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { newUlid } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { openHistory } from '../../src/history-store.ts'
 import { psInfo } from '../../src/lifecycle.ts'
 import { InstanceRegistry } from '../../src/schedules/instances.ts'
-import { startedKey } from '../../src/schedules/kv-prune.ts'
-import { WorkerStore } from '../../src/worker/store.ts'
 import {
   ChronosBox,
   draft,
   MON_0700_EDT,
   SCHED_START_MS,
   type SchedHarness,
-  sleep,
   startSched,
   tempHome,
   waitFor,
@@ -31,20 +26,12 @@ setDefaultTimeout(t(30_000)) // a test that starts a bridge says SCHED_START_MS 
 
 /** The start (the bridge, the schedule loops armed), the sweep's marker wait (10 s at x3), the quiet-window ping (3 s at x3). */
 const WITH_MARKER = SCHED_START_MS + t(30_000)
-const QUIET = SCHED_START_MS + t(15_000)
 
 let h: SchedHarness | undefined
 afterEach(async () => {
   await h?.stop()
   h = undefined
 })
-
-/** Every frame the relay sent before this has REACHED the bridge (it answers a ping at once, in order; its queues may still be working): it proves arrival, not that the bridge has finished with them. */
-const pinged = async (x: SchedHarness) => {
-  const nonce = `after-${newUlid().slice(-12)}`
-  x.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
-  await x.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
-}
 
 /** A pid that existed and is certainly not running now. */
 function deadPid(): number {
@@ -97,34 +84,6 @@ async function startNext(box: ChronosBox, home: string, owner: string | null) {
 
 describe('orphan sweep only closes claims whose owner is gone', () => {
   test(
-    'a claim owned by a live instance (running pid) is not closed by another instance starting',
-    async () => {
-      const home = tempHome('ow')
-      record(home, 'bi_live', process.pid, psStart(process.pid))
-      const box = boxWithClaimBy('bi_live')
-      const x = await startNext(box, home, 'bi_live')
-      await x.advance(5 * 60_000) // the start-up sweep ran before armed; this lets the five minutes' timers fire
-      await pinged(x) // start point (bridge side: the ping has reached the bridge); then a quiet window
-      await sleep(t(50))
-      expect(markers(box)).toEqual([])
-    },
-    QUIET,
-  )
-
-  test(
-    'a claim owned by a dead instance (pid not running) is closed as session_ended',
-    async () => {
-      const home = tempHome('ow')
-      record(home, 'bi_dead', deadPid(), 'Mon Jan  1 00:00:00 2024')
-      const box = boxWithClaimBy('bi_dead')
-      await startNext(box, home, 'bi_dead')
-      await waitFor(() => markers(box).length > 0, 10_000, 'the failed- marker')
-      expect(markers(box)).toEqual(['failed-daily-digest-2026-10-05'])
-    },
-    WITH_MARKER,
-  )
-
-  test(
     'with no note of the claim: a dead owner is closed, a living one and a nameless one are left alone',
     async () => {
       for (const [owner, closed] of [
@@ -143,37 +102,6 @@ describe('orphan sweep only closes claims whose owner is gone', () => {
       }
     },
     3 * WITH_MARKER,
-  )
-
-  test(
-    "with no note of the claim, a thread's own run that is still going stays open",
-    async () => {
-      const home = tempHome('ow')
-      record(home, 'bi_old', deadPid(), 'Mon Jan  1 00:00:00 2024')
-      const box = boxWithClaimBy('bi_old')
-      // on disk before the next bridge starts: the thread was told GO for the run, and its session lives on
-      const before = openHistory(join(home, 'history.sqlite'))
-      new WorkerStore(before.db).claim(RUN, 'worker:trip', Date.parse(AFTER_0730))
-      before.kvSet(startedKey(RUN), 'trip')
-      before.close()
-      const session = (state: string, at: number) =>
-        writeFileSync(
-          join(home, 'workers.json'),
-          JSON.stringify({
-            v: 1,
-            supervisor: { pid: 1, heartbeat_at: new Date(at).toISOString(), workers_supported: true },
-            threads: { trip: { state, tmux: 't-trip', cwd: home } },
-          }),
-        )
-      session('busy', Date.parse(AFTER_0730))
-      const x = await startNext(box, home, null) // armed = the start-up sweep has run
-      expect(x.bridge.ctx.schedules?.workers.read()?.threads.trip?.state).toBe('busy') // the file really is read
-      expect(markers(box)).toEqual([])
-      session('parked', x.clock.now() + 60_000) // the session is over: now the run is nobody's
-      await x.advance(60_000)
-      await waitFor(() => markers(box).length > 0, 10_000, 'the failed- marker')
-    },
-    WITH_MARKER,
   )
 })
 

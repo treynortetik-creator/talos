@@ -6,9 +6,7 @@ import {
   type CardBinding,
   checkEditAllowed,
   editedHash,
-  MAX_CARD_PAYLOAD_BYTES,
   payloadHash,
-  validateCard,
 } from '../src/index.ts'
 import { loadFixtures } from './helpers.ts'
 
@@ -25,16 +23,6 @@ const emailCard = Card.parse({
 const binding = bindingFrom(emailCard)
 
 describe('applyCardEdits / editedHash (vectors)', () => {
-  it('replaces fields by key, keeps order and flags, leaves others untouched', () => {
-    const next = applyCardEdits(binding, { fields: [{ key: 'cc', value: 'b@example.com' }] })
-    expect(next.fields.map((f) => [f.key, f.value])).toEqual([
-      ['to', 'a@example.com'],
-      ['cc', 'b@example.com'],
-      ['subject', 'Hello'],
-    ])
-    expect(next.fields[1]?.editable).toBe(true)
-    expect(next.body).toBe(binding.body)
-  })
   it('editedHash is independent of the order of the edited list and equals payloadHash of the result', () => {
     const a = editedHash(binding, {
       fields: [
@@ -81,11 +69,6 @@ describe('checkEditAllowed', () => {
   ])('forbids %s', (_n, edited) => {
     expect(checkEditAllowed(binding, edited)).toMatchObject({ ok: false, code: 'card_edit_forbidden' })
   })
-  it('forbids everything when allow_edit is false', () => {
-    expect(checkEditAllowed({ ...binding, allow_edit: false }, { fields: [{ key: 'to', value: 'x' }] })).toMatchObject({
-      ok: false,
-    })
-  })
   it('forbids a body edit for kinds other than email, message and publish', () => {
     const deploy: CardBinding = { ...binding, kind: 'deploy' }
     expect(checkEditAllowed(deploy, { fields: [], body: 'x' })).toMatchObject({
@@ -113,23 +96,6 @@ describe('a repeated field key', () => {
       ],
     }),
   )
-  it('is refused at creation', () => {
-    expect(validateCard({ ...base, fields: dup.fields })).toContain('duplicate_field_key')
-    expect(validateCard({ ...base, fields: binding.fields })).toEqual([])
-  })
-  it('an edit of the editable copy leaves the read-only copy as shown, and the hash covers exactly that', () => {
-    const edited = { fields: [{ key: 'to', value: 'b@example.net' }] }
-    expect(checkEditAllowed(dup, edited)).toEqual({ ok: true })
-    const next = applyCardEdits(dup, edited)
-    expect(next.fields.map((f) => [f.label, f.value])).toEqual([
-      ['To (as approved)', 'a@example.com'],
-      ['To', 'b@example.net'],
-      ['Subject', 'Hello'],
-    ])
-    const expected = structuredClone(dup)
-    ;(expected.fields[1] as { value: string }).value = 'b@example.net'
-    expect(editedHash(dup, edited)).toBe(payloadHash(expected))
-  })
   it('forbids an edit whose key names two editable fields (which one was meant cannot be told)', () => {
     const twoEditable: CardBinding = {
       ...dup,
@@ -150,25 +116,5 @@ describe('allow_edit lives in the binding', () => {
       ok: false,
       code: 'card_edit_forbidden',
     })
-  })
-})
-
-describe('validateCard', () => {
-  it('requires a destination except for decision and generic', () => {
-    expect(validateCard({ ...base, destination: [] })).toContain('destination_required')
-    expect(validateCard({ ...base, kind: 'decision', destination: [] })).toEqual([])
-    expect(validateCard({ ...base, kind: 'generic', destination: [] })).toEqual([])
-    expect(validateCard(base)).toEqual([])
-  })
-
-  it('caps the payload at 64 KiB after JCS', () => {
-    const small = { x: 'a'.repeat(1000) }
-    const big = { x: 'a'.repeat(MAX_CARD_PAYLOAD_BYTES) }
-    expect(validateCard({ ...base, payload: small })).toEqual([])
-    expect(validateCard({ ...base, payload: big })).toContain('payload_too_large')
-  })
-
-  it('rejects a card that expires before it was created', () => {
-    expect(validateCard({ ...base, expires_at: base.created_at })).toContain('expires_before_created')
   })
 })

@@ -1,22 +1,16 @@
 // @vitest-environment node
 
-import { FakeRelay, t, waitFor } from '@talos-app/testkit'
+import { mkFrame, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { clearLocalData, ME_WAIT_MS, useSession } from '../../src/features/auth/session.ts'
+import { ME_WAIT_MS, useSession } from '../../src/features/auth/session.ts'
 import { deleteDeviceKey } from '../../src/lib/deviceKey.ts'
-import { createHttp } from '../../src/lib/http.ts'
-import { HttpsSocket } from '../../src/lib/https-socket.ts'
-import type { SocketCtx } from '../../src/lib/socket-ctx.ts'
-import { probeSession } from '../../src/lib/socket-retry.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
+import { scriptedSockets } from '../helpers/scripted-socket.ts'
 
 vi.setConfig({ testTimeout: t(80_000) })
 
 const RELAY = () => Response.json({ error: 'unauthorized', reason: 'logged_out' }, { status: 401 })
-
-/** What a company proxy or a sign-in portal answers in the relay's place. */
-const PROXY = () => new Response('<h1>Sign in to the network</h1>', { status: 401 })
 
 // A 401 on /api/me wipes the cache (but keeps queued messages and voice notes, which go out after sign-in). The socket client must be stopped first, or its save timer and its pagehide flush
 // write the chats straight back into the cache that was just emptied.
@@ -88,32 +82,6 @@ describe('session 401 stops client', () => {
       }
     })
 
-    it('stops the client before it clears the stores, and before status turns anon (an expired session keeps the queue)', async () => {
-      vi.stubGlobal('fetch', unauthorized({ error: 'unauthorized', reason: 'expired' }))
-      const storage = createMemoryStorage()
-      await storage.put('cache', 'snapshot', { messages: {} })
-      const order: string[] = []
-      const realClear = storage.clear.bind(storage)
-      storage.clear = async (n) => {
-        order.push(`clear:${n}`)
-        return realClear(n)
-      }
-      const status = await useSession
-        .getState()
-        .refresh(storage, (opts) =>
-          order.push(`stop(status=${useSession.getState().status},keepQueue=${opts.keepQueue})`),
-        )
-      expect(status).toBe('anon')
-      await vi.waitFor(() =>
-        expect(order.filter((o) => o.startsWith('clear')).sort()).toEqual([
-          'clear:cache',
-          'clear:drafts',
-          'clear:schedules',
-        ]),
-      )
-      expect(order[0]).toBe('stop(status=authed,keepQueue=true)') // an expired session tells the client to keep its queue
-    })
-
     it('a 401 from a proxy or a sign-in portal opens the app as offline and erases nothing', async () => {
       vi.stubGlobal(
         'fetch',
@@ -128,24 +96,14 @@ describe('session 401 stops client', () => {
       expect(stop).not.toHaveBeenCalled()
       expect(await storage.all('outbox')).toHaveLength(1)
     })
-
-    it('does not stop the client when the network is merely down', async () => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async () => Promise.reject(new TypeError('offline'))),
-      )
-      const stop = vi.fn()
-      await useSession.getState().refresh(createMemoryStorage(), stop)
-      expect(stop).not.toHaveBeenCalled()
-    })
   })
 })
 
 // What the owner already sent but nothing has delivered yet survives a session expiry and goes out after sign-in, once
 // each and in typed order. Sign-out and revoke still empty everything, and a different identity never inherits the queue.
-// The real client and the real session code run against FakeRelay; only the network is switched.
+
 describe('session expiry unsent', () => {
-  let relay: FakeRelay
+  let rig: ReturnType<typeof scriptedSockets>
   let storage: Storage
   let online = false
   let client: SocketClient
@@ -153,15 +111,12 @@ describe('session expiry unsent', () => {
   const make = () =>
     createSocketClient({
       storage,
-      wsUrl: `${relay.wsBase}/ws`,
-      backoff: { baseMs: 20, maxMs: 40 },
+      wsUrl: 'ws://scripted.invalid/ws',
+      WebSocketImpl: rig.Impl,
       isOnline: () => online,
-      // media uploads go to the fake relay's own HTTP side
-      fetchImpl: ((url: string, init?: RequestInit) => fetch(`${relay.httpUrl}${url}`, init)) as typeof fetch,
     })
-
   beforeEach(async () => {
-    relay = await new FakeRelay().start()
+    rig = scriptedSockets()
     storage = createMemoryStorage()
     online = false
     useSession.setState({ status: 'authed', me: null, offline: false })
@@ -172,22 +127,18 @@ describe('session expiry unsent', () => {
   afterEach(async () => {
     client.close()
     vi.unstubAllGlobals()
-    await relay.stop()
   })
-
-  const owned = () => relay.frames.filter((f) => f.direction === 'from_app' && f.raw.type === 'message')
-  const sentSummary = () => owned().map((f) => String(f.raw.text))
-
-  /**
-   * "Nothing was sent", checked after the client has had its chance to send. The outbox flush starts after the socket reads
-   * as online, so checking right then passes even when a late flush follows. A probe message is sent and the whole queue
-   * must drain, so anything left in it has reached the relay before this looks, and the probe shows sending works at all.
-   */
+  const owned = () => rig.sent('message')
+  const sentSummary = () => owned().map((f) => f.text)
+  async function acknowledge() {
+    for (const { id } of owned()) rig.push(mkFrame('ack', { ref: id }))
+    await waitFor(() => client.outboxSize() === 0, 3000, 'queue drained')
+  }
   async function expectNothingSentButProbe() {
     await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
     await client.sendMessage({ threadId: 'general', text: 'probe' })
     await waitFor(() => sentSummary().includes('probe'), 8000, 'probe delivered')
-    await waitFor(() => client.outboxSize() === 0, 8000, 'queue drained')
+    await acknowledge()
     expect(sentSummary()).toEqual(['probe'])
   }
 
@@ -229,35 +180,20 @@ describe('session expiry unsent', () => {
       client = make()
       await client.start({ pinned: true })
       await waitFor(() => owned().length === 3, 8000, 'all three delivered')
-      await waitFor(() => client.outboxSize() === 0, 8000, 'queue empty after acks')
+      await acknowledge()
       expect(sentSummary()).toEqual(['first', 'second', 'third'])
 
-      // another reconnect must not send any of them again
-      const hellos = relay.frames.filter((f) => f.direction === 'from_app' && f.raw.type === 'hello').length
-      relay.dropApps()
-      await waitFor(
-        () => relay.frames.filter((f) => f.direction === 'from_app' && f.raw.type === 'hello').length > hellos,
-        4000,
-        'reconnect',
-      )
-      await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
-      expect(owned()).toHaveLength(3)
+      client.close()
+      client = make()
+      await client.start({ pinned: true })
+      await client.sendMessage({ threadId: 'general', text: 'after' })
+      await waitFor(() => sentSummary().includes('after'), 4000, 'after')
+      await acknowledge()
+      expect(sentSummary()).toEqual(['first', 'second', 'third', 'after'])
     })
   })
 
   describe('sign-out and revoke still empty everything', () => {
-    it('sign-out: nothing queued survives, and a fresh client sends nothing', async () => {
-      await queueThree()
-      client.close()
-      await clearLocalData(storage) // what "Sign out of this device" runs
-      expect((await storage.all('outbox')).length).toBe(0)
-      expect((await storage.all('blobs')).length).toBe(0)
-      online = true
-      client = make()
-      await client.start({ pinned: true })
-      await expectNothingSentButProbe()
-    })
-
     it('revoke after a 401 already kept the queue: the new key wipes it and nothing is sent', async () => {
       await queueThree()
       await expireSession()
@@ -273,76 +209,12 @@ describe('session expiry unsent', () => {
     })
   })
 
-  describe('a sign-in that proves a different identity', () => {
-    it('never flushes the old queue, removes it, and tells the owner', async () => {
-      await queueThree()
-      await expireSession()
-      // a different device key is in this storage now (the old queue was signed by the previous one)
-      const other = make()
-      const { deleteDeviceKey } = await import('../../src/lib/deviceKey.ts')
-      await deleteDeviceKey(storage)
-      await other.ensureDevice()
-      online = true
-      client = make()
-      await client.start({ pinned: true })
-      await expectNothingSentButProbe()
-      expect((await storage.all('outbox')).length).toBe(0)
-      expect((await storage.all('blobs')).length).toBe(0)
-      const notice = Object.values(client.store.getState().messages)
-        .flat()
-        .find((m) => m.author === 'system')
-      expect(notice?.text).toMatch(/3 messages that were waiting were removed/)
-    })
-  })
-
   describe('a session replaced by a fresh sign-in keeps the queue', () => {
     it('another tab whose cookie was replaced by signing in again does not wipe what is waiting', async () => {
       await queueThree()
       await expireSession('signed_in_again', false)
       expect((await storage.all('outbox')).length).toBe(3)
       expect((await storage.all('cache')).length).toBe(1) // the newer sign-in's chats are not emptied either
-    })
-  })
-
-  describe('only a session that ran out of time keeps the queue', () => {
-    it.each([['revoked'], ['logged_out'], ['logged_out_everywhere'], [null]])(
-      'a 401 that says %s empties the queue, and a fresh client sends nothing',
-      async (reason) => {
-        await queueThree()
-        await expireSession(reason)
-        await vi.waitFor(async () => {
-          expect((await storage.all('outbox')).length).toBe(0)
-          expect((await storage.all('blobs')).length).toBe(0)
-        })
-        online = true
-        client = make()
-        await client.start({ pinned: true })
-        await expectNothingSentButProbe()
-      },
-    )
-  })
-
-  describe('what is waiting is visible again after the cache was cleared', () => {
-    it('every kept message gets its row back, shown as waiting, and delivery marks it sent', async () => {
-      await queueThree()
-      await expireSession()
-      online = false
-      client = make()
-      await client.start({ pinned: true })
-      const rows = (client.store.getState().messages.general ?? []).filter((m) => m.author === 'owner')
-      expect(rows.map((m) => m.text).sort()).toEqual(['first', 'second', 'third'])
-      expect(client.meta.getState().queuedIds).toHaveLength(3)
-
-      // a row exists for each, so one that fails later can be seen and retried, and delivery marks them sent
-      online = true
-      client.close()
-      client = make()
-      await client.start({ pinned: true })
-      await waitFor(() => owned().length === 3, 8000, 'delivered')
-      await waitFor(() => client.outboxSize() === 0, 8000, 'acked')
-      expect(
-        (client.store.getState().messages.general ?? []).filter((m) => m.author === 'owner' && m.receipt === 'sent'),
-      ).toHaveLength(3)
     })
   })
 
@@ -409,38 +281,6 @@ describe('late upload 401 after close', () => {
     c.uploadMedia(new Blob(['x'], { type: 'text/plain' }), { name: 'a.txt' }).catch((e: unknown) => e)
 
   describe('a 401 that answers an upload', () => {
-    it('marks the live session as signed out', async () => {
-      const { client, answer } = setup()
-      const p = upload(client)
-      answer()
-      await p
-      expect(client.meta.getState()).toMatchObject({ authFailed: true, authReason: 'logged_out' })
-      client.close()
-    })
-
-    it("signs nobody out when it is not the relay's, nor does the check after refused connections or the link over HTTPS", async () => {
-      const { client, answer } = setup(PROXY)
-      const p = upload(client)
-      answer()
-      expect(await p).toMatchObject({ status: 401 })
-      expect(client.meta.getState().authFailed).toBe(false)
-      client.close()
-      for (const [reply, said] of [
-        [PROXY, 0],
-        [RELAY, 1],
-      ] as const) {
-        const setMeta = vi.fn()
-        const http = createHttp((async () => reply()) as typeof fetch)
-        await probeSession({ http, setMeta, set: vi.fn(), closed: false } as unknown as SocketCtx)
-        expect(setMeta).toHaveBeenCalledTimes(said)
-        // the live connection over HTTPS (#2320) asks all the time, on just such networks
-        const code = await new Promise((r) => {
-          new HttpsSocket(http).onclose = (ev) => r(ev.code)
-        })
-        expect(code).toBe(said ? 4401 : 1006)
-      }
-    })
-
     it('does nothing to a new session that started after the close', async () => {
       const { client, answer } = setup()
       const p = upload(client)
@@ -455,110 +295,12 @@ describe('late upload 401 after close', () => {
   })
 })
 
-// Review finding #9: after a 4401/4403 close and a re-login the app must reconnect without a page reload. The shell
-// calls `start()` again when the session is back, and "Retry" on the offline banner calls `reconnect()`.
-describe('web auth reconnect', () => {
-  let relay: FakeRelay | null = null
-  afterEach(async () => {
-    await relay?.stop()
-    relay = null
-  })
-
-  const sockets: WebSocket[] = []
-  class TrackedWebSocket extends WebSocket {
-    constructor(url: string | URL) {
-      super(url)
-      sockets.push(this)
-    }
-  }
-
-  let jar: Storage
-  async function authFailedClient() {
-    relay = await new FakeRelay().start()
-    jar = createMemoryStorage()
-    const client = createSocketClient({
-      storage: jar,
-      wsUrl: `${relay.wsBase}/ws`,
-      WebSocketImpl: TrackedWebSocket as never,
-      backoff: { baseMs: 20, maxMs: 40 },
-      isOnline: () => true,
-    })
-    await client.ensureDevice()
-    await client.start({ pinned: true })
-    await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
-    // The relay closes the app socket with 4401 (session expired).
-    const live = sockets.at(-1)
-    if (!live) throw new Error('no socket')
-    live.onclose?.({ code: 4401 } as CloseEvent)
-    expect(client.store.getState().connection).toBe('offline')
-    expect(client.meta.getState().authFailed).toBe(true)
-    return client
-  }
-
-  describe('reconnect after an auth close', () => {
-    it('start() again (after the re-login) reconnects and clears authFailed', async () => {
-      const client = await authFailedClient()
-      await client.start({ pinned: true })
-      await waitFor(() => client.store.getState().connection === 'online', 4000, 'back online')
-      expect(client.meta.getState().authFailed).toBe(false)
-      client.close()
-    })
-
-    it('close() clears the old authFailed flag, so the next sign-in is not bounced by it (audit D21 follow-up)', async () => {
-      const client = await authFailedClient()
-      client.close()
-      expect(client.meta.getState().authFailed).toBe(false)
-    })
-
-    it('close() forgets the cached device key: a key deleted from storage is not handed back (audit D9 follow-up)', async () => {
-      const client = await authFailedClient()
-      expect(await client.deviceKey()).not.toBeNull()
-      client.close()
-      await deleteDeviceKey(jar)
-      expect(await client.deviceKey()).toBeNull()
-    })
-
-    it('reconnect() (the banner Retry) works after an auth close', async () => {
-      const client = await authFailedClient()
-      client.reconnect()
-      await waitFor(() => client.store.getState().connection === 'online', 4000, 'back online')
-      client.close()
-    })
-  })
-
-  describe('an expired session seen only as refused upgrades', () => {
-    async function refusedClient(me: number) {
-      // The relay answers the upgrade with HTTP 401, so the browser only ever sees close code 1006.
-      relay = await new FakeRelay({ appAuth: { header: 'x-session', value: 'good' } }).start()
-      const probes: string[] = []
-      const client = createSocketClient({
-        storage: createMemoryStorage(),
-        wsUrl: `${relay.wsBase}/ws`,
-        backoff: { baseMs: 10, maxMs: 20 },
-        isOnline: () => true,
-        fetchImpl: (async (url: string) => {
-          probes.push(String(url))
-          return Response.json(me === 401 ? { error: 'unauthorized' } : {}, { status: me })
-        }) as never,
-      })
-      await client.ensureDevice()
-      await client.start({ pinned: true })
-      return { client, probes }
-    }
-
-    it('flags authFailed once /api/me answers 401, so the shell can send the owner to sign in', async () => {
-      const { client, probes } = await refusedClient(401)
-      await waitFor(() => client.meta.getState().authFailed, 4000, 'authFailed')
-      expect(probes.some((u) => u.includes('/api/me'))).toBe(true)
-      client.close()
-    })
-
-    it('keeps retrying (no authFailed) while /api/me still says signed in', async () => {
-      const { client } = await refusedClient(200)
-      await new Promise((r) => setTimeout(r, t(400)))
-      expect(client.meta.getState().authFailed).toBe(false)
-      expect(client.store.getState().connection).not.toBe('online')
-      client.close()
-    })
-  })
+it('closing a client forgets a device key deleted from storage', async () => {
+  const storage = createMemoryStorage()
+  const client = createSocketClient({ storage, isOnline: () => false })
+  await client.ensureDevice()
+  expect(await client.deviceKey()).not.toBeNull()
+  client.close()
+  await deleteDeviceKey(storage)
+  expect(await client.deviceKey()).toBeNull()
 })

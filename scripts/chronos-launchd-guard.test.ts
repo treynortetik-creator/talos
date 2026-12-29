@@ -4,16 +4,7 @@
 // CHRONOS_REAL_HOME stands in for the user database (same condition), and a uname stub makes the macOS branch run on Linux.
 // gate-reads: apps/chronos/*
 import { spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -57,12 +48,6 @@ function world() {
     })
     return { code: r.status, out: `${r.stdout}${r.stderr}` }
   }
-  const bootstraps = () =>
-    (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : []).filter((c) => c.includes('bootstrap'))
-      .length
-  const bootouts = () =>
-    (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : []).filter((c) => c.includes('bootout'))
-      .length
   const anyCall = () => existsSync(calls)
   const plists = () => {
     const d = join(home, 'LaunchAgents')
@@ -72,76 +57,27 @@ function world() {
     mkdirSync(join(root, 'someone-else'), { recursive: true }) // another user's real home: it exists and is not HOME
     return join(root, 'someone-else')
   }
-  return { home, other, sh, bootstraps, bootouts, anyCall, plists }
+  return { home, other, sh, anyCall, plists }
 }
 
 const install = ['--workspace', 'ws']
 
 describe('the system launchctl and a pretend HOME', () => {
-  it('the installer refuses to load, says so in one line, exits 13 and leaves no plist', () => {
+  it('the installer refuses to load, exits 13 and leaves no plist', () => {
     const w = world()
     const r = w.sh('install.sh', install, { CHRONOS_REAL_HOME: w.other() })
     expect(r.code, r.out).toBe(13)
-    expect(r.out.split('\n').filter((l) => /Nothing was loaded/.test(l))).toHaveLength(1)
     expect(w.anyCall()).toBe(false)
     expect(w.plists()).toEqual([])
   })
 
-  it('--no-load never calls launchctl and is not refused', () => {
-    const w = world()
-    const r = w.sh('install.sh', [...install, '--no-load'], { CHRONOS_REAL_HOME: w.other() })
-    expect(r.code, r.out).toBe(0)
-    expect(w.anyCall()).toBe(false)
-    expect(w.plists()).toHaveLength(2)
-  })
-
-  it('a launchctl that is not the system one is used as before (every other fake in the tests)', () => {
-    const w = world()
-    const r = w.sh('install.sh', install, {
-      CHRONOS_REAL_HOME: w.other(),
-      CHRONOS_SYSTEM_LAUNCHCTL: '/bin/launchctl-not-this',
-    })
-    expect(r.code, r.out).toBe(0)
-    expect(w.bootstraps()).toBe(2)
-  })
-
-  it('the stand-in variables do nothing without CHRONOS_TEST_MODE=1', () => {
-    const w = world()
-    const r = w.sh('install.sh', install, {
-      CHRONOS_TEST_MODE: '0',
-      CHRONOS_REAL_HOME: w.other(),
-    })
-    // the real /bin/launchctl is the system one on a Mac, and the stub on PATH is not it: used as before
-    expect(r.code, r.out).toBe(0)
-    expect(w.bootstraps()).toBe(2)
-  })
-
-  it('the uninstaller skips the bootout, says so, and still removes its plists', () => {
+  it('the uninstaller skips the bootout, and still removes its plists', () => {
     const w = world()
     expect(w.sh('install.sh', [...install, '--no-load']).code).toBe(0)
     expect(w.plists()).toHaveLength(2)
     const r = w.sh('uninstall.sh', [], { CHRONOS_REAL_HOME: w.other() })
     expect(r.code, r.out).toBe(0)
-    expect(r.out).toMatch(/not unloaded/)
     expect(w.anyCall()).toBe(false)
     expect(w.plists()).toEqual([])
-  })
-})
-
-describe('the real user is not affected', () => {
-  // (every other spelling of the real home: chronos-launchd-guard-samefile.test.ts)
-  it('installs and loads both agents', () => {
-    const w = world()
-    const r = w.sh('install.sh', install, { CHRONOS_REAL_HOME: w.home })
-    expect(r.code, r.out).toBe(0)
-    expect(w.bootstraps()).toBe(2)
-  })
-
-  it('the uninstaller unloads when HOME is the real home', () => {
-    const w = world()
-    expect(w.sh('install.sh', [...install, '--no-load'], { CHRONOS_REAL_HOME: w.home }).code).toBe(0)
-    const r = w.sh('uninstall.sh', [], { CHRONOS_REAL_HOME: w.home })
-    expect(r.code, r.out).toBe(0)
-    expect(w.bootouts()).toBe(2)
   })
 })

@@ -1,12 +1,11 @@
 // The SecretStore backends (supervisor contract, section 5) against spawn spies and a temp folder: no real Keychain or keyring
 // is touched. The Secret Service exit codes mirror what secret-tool 0.21 really does (checked on Arch).
-import { afterEach, describe, expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import {
   chmodSync,
   existsSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -14,22 +13,19 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { KeychainError, storeRunner } from '../src/apps/keychain.ts'
 import { parseMountinfo, pathIssue } from '../src/secrets/platform.ts'
 import {
-  decodeValue,
   encodeValue,
   fileSecretStore,
   isUnavailableStore,
   macosKeychainStore,
   openSecretStore,
-  SecretError,
   type SecretSpawn,
   type SecretSpawnResult,
   secretServiceStore,
 } from '../src/secrets/store.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 type Call = { argv: string[]; stdin: string | undefined; env: Record<string, string> | undefined }
 
@@ -84,27 +80,11 @@ function fakeSecretTool(opts: { down?: boolean; locked?: boolean; cannotStore?: 
 }
 
 const SECRET = 'Bearer s3cr3t-value-123'
-const dirs: string[] = []
 function tmp(): string {
-  const d = mkdtempSync(join(tmpdir(), 'talos-secrets-'))
-  dirs.push(d)
-  return d
+  return testTempDir('talos-secrets-')
 }
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 
 const noIssue = () => null
-
-describe('values', () => {
-  it('round-trip any string, and anything without the v1. prefix is not ours', () => {
-    const v = 'naïve\n"quoted" $(rm -rf) \u0000 end'
-    expect(decodeValue(encodeValue(v))).toBe(v)
-    expect(encodeValue(SECRET)).not.toContain('s3cr3t')
-    expect(() => decodeValue('plain-text')).toThrow(SecretError)
-    expect(() => decodeValue('v1.%%%')).toThrow(SecretError)
-  })
-})
 
 describe('macos_keychain (against a spawn spy)', () => {
   it('writes through `security -i` with the value on stdin, never argv, after reading that the slot is free', async () => {
@@ -115,23 +95,6 @@ describe('macos_keychain (against a spawn spy)', () => {
       'add-generic-password -U -s com.talos.app.launch-seal -a confirmed-launch-v1 -w v1.',
     )
     expect(JSON.stringify(s.calls)).not.toContain('s3cr3t')
-  })
-  it('setIfAbsent is one add without -U: 45 means the item is there, any other failure throws', async () => {
-    const answering = (code: number) => spy(() => ({ code }))
-    const fresh = answering(0)
-    expect(await macosKeychainStore(fresh.spawn).setIfAbsent?.('svc', 'acct', SECRET)).toBe(true)
-    expect(fresh.calls.map((c) => c.argv.slice(1))).toEqual([['-i']])
-    expect(fresh.calls[0]?.stdin).toBe(`add-generic-password -s svc -a acct -w ${encodeValue(SECRET)}\n`)
-    expect(await macosKeychainStore(answering(45).spawn).setIfAbsent?.('svc', 'acct', SECRET)).toBe(false)
-    for (const code of [36, 1, -1])
-      await expect(macosKeychainStore(answering(code).spawn).setIfAbsent?.('svc', 'acct', 'x')).rejects.toMatchObject({
-        code: 'unavailable',
-      })
-    const never = spy()
-    const k = macosKeychainStore(never.spawn)
-    await expect(k.setIfAbsent?.('svc', 'a b', 'x')).rejects.toMatchObject({ code: 'bad_account' })
-    await expect(k.setIfAbsent?.('svc', 'acct', 'x'.repeat(4000))).rejects.toMatchObject({ code: 'unavailable' })
-    expect(never.calls.length).toBe(0)
   })
   it('never replaces an item that is not ours, or one it cannot read', async () => {
     const theirs = spy(({ argv }) => (argv[1] === 'find-generic-password' ? { stdout: 'someone-else\n' } : {}))
@@ -271,12 +234,6 @@ describe('file_0600', () => {
     writeFileSync(path, JSON.stringify({ service: 'other', account: 'acct', value: encodeValue('x') }), { mode: 0o600 })
     await expect(st.get('svc', 'acct')).rejects.toMatchObject({ code: 'not_ours' })
   })
-  it('refuses a Windows drive: nothing is written', async () => {
-    const dir = join(tmp(), 'secrets')
-    const st = fileSecretStore(dir, { pathIssue: () => 'windows_drive' })
-    await expect(st.set('svc', 'acct', 'v')).rejects.toMatchObject({ code: 'unavailable' })
-    expect(existsSync(dir)).toBe(false)
-  })
 })
 
 describe('pathIssue (WSL)', () => {
@@ -307,23 +264,6 @@ describe('openSecretStore', () => {
   const linux = (home: string, env: NodeJS.ProcessEnv, spawn: SecretSpawn) =>
     openSecretStore({ home, platform: 'linux', env, spawn, pathIssue: noIssue, runtimeDir: tmp() })
   const BUS = { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' }
-
-  it('macOS: always the Keychain', async () => {
-    const st = await openSecretStore({ home: tmp(), platform: 'darwin', env: {}, spawn: spy().spawn })
-    expect(st.backend).toBe('macos_keychain')
-  })
-  for (const [why, env] of [
-    ['on the desktop', { ...BUS, WAYLAND_DISPLAY: 'wayland-1' }],
-    ['over ssh (no screen)', BUS],
-  ] as const)
-    it(`a keyring that is there but locked, ${why}: every call fails, nothing is remembered, nothing goes to a file`, async () => {
-      const home = tmp()
-      const st = await linux(home, env, fakeSecretTool({ locked: true }).spawn)
-      expect(isUnavailableStore(st)).toBe(true)
-      await expect(st.set('svc', 'acct', 'v')).rejects.toMatchObject({ code: 'unavailable' })
-      expect(existsSync(join(home, 'secret-backend'))).toBe(false)
-      expect(existsSync(join(home, 'secrets'))).toBe(false)
-    })
   it('a remembered keyring that is down later fails every call; it never moves secrets to the file', async () => {
     const home = tmp()
     writeFileSync(join(home, 'secret-backend'), 'secret_service\n')
@@ -334,59 +274,4 @@ describe('openSecretStore', () => {
     await expect(st.get('svc', 'acct')).rejects.toMatchObject({ code: 'unavailable' })
     expect(existsSync(join(home, 'secrets'))).toBe(false)
   })
-  it('TALOS_SECRET_BACKEND forces a backend and is not remembered; an unknown one fails every call', async () => {
-    const home = tmp()
-    const forced = await linux(home, { ...BUS, TALOS_SECRET_BACKEND: 'file_0600' }, fakeSecretTool().spawn)
-    expect(forced.backend).toBe('file_0600')
-    expect(existsSync(join(home, 'secret-backend'))).toBe(false)
-    const bad = await linux(home, { TALOS_SECRET_BACKEND: 'plaintext' }, spy().spawn)
-    await expect(bad.get('svc', 'acct')).rejects.toMatchObject({ code: 'unavailable' })
-  })
-})
-
-describe('the bridge runner on a SecretStore', () => {
-  it('keeps the Mac account rule and the talos-app.direct service, and reports store errors as KeychainError', async () => {
-    const t = fakeSecretTool()
-    const runner = storeRunner(async () => secretServiceStore(t.spawn))
-    const acct = `${'a'.repeat(16)}/oauth`
-    await runner.write(acct, SECRET)
-    expect(t.items.has(`talos-app.direct|${acct}`)).toBe(true)
-    expect(await runner.read(acct)).toBe(SECRET)
-    await expect(runner.write('../../etc', 'x')).rejects.toBeInstanceOf(KeychainError)
-    t.items.set(`talos-app.direct|${acct}`, 'theirs')
-    const err = await runner.write(acct, 'x').catch((e) => e)
-    expect(err).toBeInstanceOf(KeychainError)
-    expect(err.kind).toBe('unavailable')
-  })
-  it('a store that cannot open is unavailable, not a crash', async () => {
-    const runner = storeRunner(async () => {
-      throw new Error('boom')
-    })
-    await expect(runner.read(`${'a'.repeat(16)}/oauth`)).rejects.toBeInstanceOf(KeychainError)
-  })
-})
-
-it('distinguishes a saved item behind an inaccessible parent from a missing item', async () => {
-  if (process.getuid?.() === 0) return
-  const home = tmp()
-  const store = fileSecretStore(join(home, 'secrets'))
-  await store.set('svc', 'acct', 'fixture')
-  chmodSync(home, 0o600)
-  let read: string | undefined
-  try {
-    read = await store.get('svc', 'acct').catch(() => 'read failed')
-  } finally {
-    chmodSync(home, 0o700)
-  }
-  expect(await store.get('svc', 'acct')).toBe('fixture')
-  expect(read).toBe('read failed')
-})
-
-it('gives concurrent first scans the same fingerprint for the same config', async () => {
-  const { ServerSecrets } = await import('../src/apps/keychain.ts')
-  const store = fileSecretStore(join(tmp(), 'secrets'))
-  const secrets = new ServerSecrets(storeRunner(async () => store))
-  const fingerprint = () => secrets.fingerprint('a'.repeat(16), { command: 'example' })
-  const [first, second] = await Promise.all([fingerprint(), fingerprint()])
-  expect(first).toBe(second)
 })

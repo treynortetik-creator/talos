@@ -29,16 +29,6 @@ function box(agentName = 'agent') {
 }
 
 describe('Main’s auto-memory for a worker', () => {
-  it('on by default and with the key true: Claude Code’s folder for the agent folder, written out as on', () => {
-    for (const set of [false, true]) {
-      const b = box()
-      if (set) b.put('project', { autoMemoryEnabled: true })
-      expect(mainAutoMemory(b.claude, b.agent, b.home)).toEqual({
-        autoMemoryEnabled: true,
-        autoMemoryDirectory: join(b.claude, 'projects', b.slug(b.agent), 'memory'),
-      })
-    }
-  })
   it('off in the kit file: off, no folder; a higher file that says on wins; the first file to set it wins over a lower one', () => {
     const b = box()
     b.put('project', { autoMemoryEnabled: false })

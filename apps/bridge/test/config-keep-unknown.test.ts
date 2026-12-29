@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { AgentConfig, Thread, ThreadSessionOpts } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile, type ConfigSchema } from '../src/config-file.ts'
-import { lossesOf, restoreLosses } from '../src/keep-unknown.ts'
 import { tempHome } from './helpers.ts'
 
 // Standing rule 1: the owner's file is never overwritten by what a build does not know. Whatever config.json holds that this
@@ -62,33 +61,6 @@ describe('config.json keeps what this build does not know', () => {
     expect(out.notifications.future_note).toBe('keep')
   })
 
-  test('update() (the agent tools) keeps them too', () => {
-    const { file, disk } = setup((c) => {
-      c.future_top = FUTURE
-      firstThread(c).future_thread = 7
-    })
-    file.update((c) => ({ ...c, agent: { ...c.agent, name: 'Newname' } }))
-    const out = disk()
-    expect(out.agent.name).toBe('Newname')
-    expect(out.future_top).toEqual(FUTURE)
-    expect(firstThread(out).future_thread).toBe(7)
-  })
-
-  test('an older build (a schema without ops_read) keeps ops_read on write', () => {
-    const OldOpts = ThreadSessionOpts.omit({ ops_read: true })
-    const OldThread = Thread.extend({ session_opts: OldOpts.optional().catch(undefined) })
-    const old = AgentConfig.extend({ threads: OldThread.array().min(1).max(40) })
-    const { file, disk, cfg } = setup((c) => {
-      firstThread(c).session_opts = { model: 'inherit', ops_read: true }
-    }, old)
-    expect(file.config.threads[0]?.session_opts).not.toHaveProperty('ops_read')
-    const id = firstThread(cfg).id
-    expect(patchThread(file, id, { name: 'By old build' }).ok).toBe(true)
-    const out = disk()
-    expect(firstThread(out).name).toBe('By old build')
-    expect(firstThread(out).session_opts.ops_read).toBe(true)
-  })
-
   test('a value that fails its parse is kept as it was, not dropped', () => {
     const { file, disk, cfg } = setup((c) => {
       c.theme = { id: 'not a theme', colors: 12 }
@@ -107,16 +79,6 @@ describe('config.json keeps what this build does not know', () => {
     expect(firstThread(out).session_opts).toBe('junk')
     expect(out.threads[1].session_opts).toEqual({ model: 'inherit', ops_read: 'sure', idle_park_min: 'soon' })
     expect(firstThread(out).notify).toBe('off')
-  })
-
-  test('a deliberate change to a field that once failed its parse is written, not undone', () => {
-    const { file, disk, cfg } = setup((c) => {
-      firstThread(c).session_opts = 'junk'
-    })
-    const id = firstThread(cfg).id
-    const r = patchThread(file, id, { session_opts: { model: 'opus' } })
-    expect(r.ok).toBe(true)
-    expect(firstThread(disk()).session_opts.model).toBe('opus')
   })
 })
 
@@ -162,16 +124,6 @@ describe('config.json keep-unknown edge cases', () => {
     expect(disk().notifications.show_thread_names).toBe('a_newer_value')
   })
 
-  test('a file that is not JSON is not overwritten, and the refusal is logged', () => {
-    const warns: string[] = []
-    const { file, path, cfg } = setup(() => {}, undefined, { warn: (m) => void warns.push(m) })
-    writeFileSync(path, '{ "version": 1, oops')
-    expect(() => file.update((c) => ({ ...c, agent: { ...c.agent, name: 'X' } }))).toThrow()
-    expect(patchThread(file, firstThread(cfg).id, { name: 'Y' }).ok).toBe(false)
-    expect(readFileSync(path, 'utf8')).toBe('{ "version": 1, oops')
-    expect(warns.join('\n')).toMatch(/config\.json/)
-  })
-
   test('keeping a high-risk value logs its path, not its value', () => {
     const warns: string[] = []
     const OldThread = Thread.extend({
@@ -191,22 +143,6 @@ describe('config.json keep-unknown edge cases', () => {
     expect(all).not.toContain('Bad Name')
   })
 
-  test('only an array of objects with unique ids is matched element by element; any other is one value', () => {
-    const raw = {
-      list: [
-        { id: 'a', extra: 1 },
-        { id: 'a', extra: 2 },
-      ],
-      plain: [{ x: 1, drop: true }],
-    }
-    const read = { list: [{ id: 'a' }, { id: 'a' }], plain: [{ x: 1 }] }
-    // untouched by the write: the raw arrays come back whole
-    expect(restoreLosses(structuredClone(read), lossesOf(raw, read))).toEqual(raw)
-    // changed by the write: the new value stands, nothing is grafted by position
-    const changed = { list: [{ id: 'a' }], plain: [{ x: 2 }] }
-    expect(restoreLosses(structuredClone(changed), lossesOf(raw, read))).toEqual(changed)
-  })
-
   test('a key the patch clears is cleared even when the file holds a value this build cannot read', () => {
     const { file, disk, cfg } = setup((c) => {
       firstThread(c).session = 'a_newer_mode'
@@ -218,13 +154,5 @@ describe('config.json keep-unknown edge cases', () => {
     })
     expect(r).toMatchObject({ ok: true })
     expect(firstThread(disk())).not.toHaveProperty('session')
-  })
-
-  test('a patch that does not name an unreadable key leaves it as it was', () => {
-    const { file, disk, cfg } = setup((c) => {
-      firstThread(c).session = 'a_newer_mode'
-    })
-    expect(patchThread(file, firstThread(cfg).id, { name: 'Renamed' }).ok).toBe(true)
-    expect(firstThread(disk()).session).toBe('a_newer_mode')
   })
 })

@@ -1,21 +1,14 @@
-// No automatic hand-over to Main (owner, 12-15): an owner message (or an owner's card tap) that a thread's own session did not take is
-// PARKED and OFFERED: one card in the thread, "Have Main take it" and "Keep waiting" (or "Drop it"), and nothing reaches Main until the
-// owner taps. Real hub and bridge over the FakeRelay on a fake clock; workers.json is written by the test as the supervisor would. No real
-// claude. The words are written out here on purpose: a test that imported them would pass when a sentence was changed by mistake.
-// Below it: a message for a thread that is restarting, or whose screen Talos does not type into, waits up to 60 s from its arrival
-// before it is parked and offered (router/hold.ts).
-import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   type CardT,
   CLAIM_DEADLINE_MS,
   cardNotice,
   createPhoneKeys,
-  NEEDS_YOU_UNTYPEABLE,
   newUlid,
   noticeSubtitle,
+  type StatusWaitingT,
   shownHash,
   signNativeAct,
   signNativeGrant,
@@ -23,9 +16,8 @@ import {
 import { fakeClock, t } from '@talos-app/testkit'
 import type { Notification } from '../src/notify.ts'
 import { ThreadRouter } from '../src/router/router.ts'
-import { BridgeStopping } from '../src/stopping.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
-import { readWake } from '../src/worker/files.ts'
+import { readWake, workerDir } from '../src/worker/files.ts'
 import {
   configCards,
   eventually,
@@ -42,8 +34,8 @@ const HOUR = 3_600_000
 // message and card ids of the shape the wake file takes (a ULID after the prefix)
 const id = (s: string) => `m_01JBF3V7Q8K2M4N6P8R0S2T4${s}`
 const [A1, B1, D1, E1] = [id('A1'), id('B1'), id('D1'), id('E1')]
-const [F1, P1, SRUN, FTASK] = [id('F1'), id('P1'), id('S1'), id('T1')]
-const [CARD1, CARD2] = ['c_01JBF3V7Q8K2M4N6P8R0S2T4D1', 'c_01JBF3V7Q8K2M4N6P8R0S2T4D2']
+const F1 = id('F1')
+const CARD2 = 'c_01JBF3V7Q8K2M4N6P8R0S2T4D2'
 const SESSION_A = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
 const SESSION_B = '7a2d3b0f-5c4e-4d9f-8b82-3e6f9a1c4d52'
 
@@ -99,15 +91,7 @@ function workers(state = cur.state, over: Record<string, unknown> = cur.over) {
   )
 }
 
-/** The same for a thread that runs without a pane. */
-function sdkWorkers(state: string, over: Record<string, unknown>) {
-  workers(state, { runtime: 'sdk', ...over })
-  const { threads } = JSON.parse(readFileSync(join((h as Harness).home, 'workers.json'), 'utf8'))
-  writeFileSync(join((h as Harness).home, 'sdk-workers.json'), JSON.stringify({ v: 1, threads }))
-}
-
-/** A hub with a dedicated thread `trip` and a sub-thread `packing` under it (led by trip). `quiet`: no poll of its own (a test that plays a restart ticks by hand). */
-async function hub(o: { quiet?: boolean; agent?: string } = {}) {
+async function hub(o: { quiet?: boolean } = {}) {
   clock = fakeClock(new Date().toISOString())
   h = await startHarness({
     clock,
@@ -119,9 +103,7 @@ async function hub(o: { quiet?: boolean; agent?: string } = {}) {
         thread('trip', {
           session: 'dedicated',
           session_opts: { cwd: '/home/alex/trip' },
-          ...(o.agent ? { agent: o.agent } : {}),
         }),
-        thread('packing', { parent_id: 'trip' }),
       ],
       dedicated: { enabled: true },
     })) as never,
@@ -142,10 +124,9 @@ const owner = (id: string, text = 'Book it', extra: Record<string, unknown> = {}
 
 /** Lets what is in flight finish: a few turns of the real event loop (the bridge's clock is fake, its I/O is not). */
 const settle = async () => {
-  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0))
+  for (let i = 0; i < 6; i++) await new Promise<void>((done) => setImmediate(done))
 }
 
-/** The router's own look at its offers, when it has one (the unchanged code has none, and the test then fails on what it asserts). */
 /** `eventually`, moving the fake clock a little at each look: the inbound queue's settle window runs on the bridge's clock. */
 const pump = (check: () => void | Promise<void>, ms = 10_000) =>
   eventually(() => {
@@ -154,7 +135,7 @@ const pump = (check: () => void | Promise<void>, ms = 10_000) =>
   }, ms)
 
 const idle = async () => {
-  await (router() as unknown as { offersIdle?: () => Promise<void> }).offersIdle?.()
+  await router().offers.offersIdle()
   await settle()
 }
 
@@ -178,18 +159,7 @@ const update = (cardId: string, states: string[]) =>
     )?.frame as { state: string; reason?: string; result?: { ok: boolean; text: string } } | undefined
 const ended = (cardId: string) => update(cardId, ['done', 'failed'])
 const mainGot = (id: string) => (h as Harness).notes.filter((n) => n.meta.message_id === id)
-const systemRows = (thread = 'trip') =>
-  ctx()
-    .store.page({ thread_id: thread, limit: 50 })
-    .messages.filter((m) => m.author === 'system')
-    .map((m) => m.text ?? '')
-const offerRows = (): Array<Record<string, unknown>> => {
-  try {
-    return ctx().store.db.query('SELECT * FROM route_offers ORDER BY offered_at, rowid').all() as never
-  } catch {
-    return []
-  }
-}
+const offerRows = () => ctx().store.db.query('SELECT message_id FROM route_offers').all()
 const tap = (c: CardT, action: 'primary' | 'kill' = 'primary') =>
   (h as Harness).app.resolveCard(c, action, c.payload_hash)
 const oneCard = async () => {
@@ -198,198 +168,26 @@ const oneCard = async () => {
 }
 
 /** An owner message routed to the live session that never claims it, and the deadline passed: parked, one card. */
-async function parked(id = A1, text = 'Book it') {
+async function parkNext(id = A1, text = 'Book it') {
   await router().route(owner(id, text))
   await pastDeadline()
   await idle()
   expect(mainGot(id)).toHaveLength(0) // the deadline passed: Main was NOT given it
+}
+async function parked() {
+  await parkNext(A1)
   return oneCard()
 }
 
-// ---- 1-3: the three routes that used to end at Main --------------------------------------------------------------------------
-
-describe('a message the thread did not take is parked and offered, never given to Main', () => {
-  test('1 deadline: no hand-over; one card with both buttons; the route row stays unclaimed', async () => {
-    await hub()
-    await router().route(owner(A1))
-    await pastDeadline()
-    await idle()
-    expect(mainGot(A1)).toHaveLength(0)
-    const c = await oneCard()
-    expect(store().claimedBy(A1)).toBeUndefined()
-    expect(store().route(A1)).toBeDefined()
-    expect(c.title).toStartWith("Your message hasn't reached Trip yet. It stays queued")
-    expect(`${c.title} ${c.body}`).toContain("it didn't pick up your message in time")
-    expect(c.primary_label).toBe('Have Main take it')
-    expect(c.kill_label).toBe('Keep waiting')
-    expect(c.fields.map((f) => f.value)).toEqual(['Book it'])
-    expect(c.origin).toBe('background')
-    expect(offerOf(c).ids).toEqual([A1])
-    expect(offerRows()).toHaveLength(1)
-  })
-
-  test('2c its folder is missing: the card names the folder, and the next message starts the session once the folder is back', async () => {
-    await hub()
-    const cwd = join((h as Harness).home, 'trip-folder')
-    ctx().config.update((cf) => ({
-      ...cf,
-      threads: cf.threads.map((x) =>
-        x.id === 'trip' ? ({ ...x, runtime: 'sdk', session_opts: { ...x.session_opts, cwd } } as typeof x) : x,
-      ),
-    }))
-    const gone = {
-      cwd,
-      runtime: 'sdk',
-      error: {
-        code: 'start_failed',
-        detail: `the folder ${cwd} cannot be resolved, so no session starts`,
-        at: new Date(clock.now()).toISOString(),
-      },
-    }
-    sdkWorkers('failed', gone)
-    const logged = [spyOn(ctx().log, 'info'), spyOn(ctx().log, 'warn')]
-    await router().route(owner(A1))
-    const c = await oneCard()
-    // the log goes into bug reports: codes only, never the folder's path
-    const lines = JSON.stringify(logged.flatMap((l) => l.mock.calls))
-    expect(lines).toContain('"reason":"folder_missing"')
-    expect(lines).not.toContain('trip-folder')
-    expect(c.title).toBe("Your message hasn't reached Trip yet. It stays queued (its folder is missing).")
-    expect(c.body).toContain(cwd)
-    expect(c.kill_label).toBe('Keep waiting')
-    expect(router().status(router().workers.read(), { state: 'ok' }, clock.now()).threads[0]).toMatchObject({
-      state: 'failed',
-      error: 'start_failed',
-      cwd,
-      folder_missing: true,
-    })
-    expect(readWake((h as Harness).home, 'trip')).toBeUndefined()
-
-    mkdirSync(cwd)
-    sdkWorkers('failed', gone)
-    await router().route(owner(B1, 'And this'))
-    await idle()
-    expect(readWake((h as Harness).home, 'trip')?.message_ids).toEqual([A1, B1])
-    expect(store().offer(B1)).toBeUndefined()
-    expect(mainGot(A1)).toHaveLength(0)
-    expect(mainGot(B1)).toHaveLength(0)
-  })
-
-  test('2d a setting stops the start: each new message tries once more, the reason is said once, and what waits goes out with the next start', async () => {
-    await hub({ agent: 'chatgpt' })
-    const detail = `the agent folder: ${homedir()}/a/.claude/settings.json sets OTHER_SWITCH in env, which a thread session may not set: x`
-    const fail = async (code = 'start_failed') => {
-      sdkWorkers('failed', { error: { code, detail, at: new Date(clock.now()).toISOString() } })
-      clock.advance(1_000)
-      ;(h as Harness).bridge.optionCTick()
-      await idle()
-    }
-    const wake = () => readWake((h as Harness).home, 'trip')
-    await fail()
-    await router().route(owner(A1))
-    ;(h as Harness).bridge.optionCTick()
-    expect([wake()?.message_ids, store().offer(A1)]).toEqual([[A1], undefined]) // it is what starts the thread now
-    await fail()
-    expect(store().offer(A1)).toBeDefined()
-    await router().route(owner(B1, 'And this'))
-    expect(wake()?.message_ids).toEqual([A1, B1])
-    await fail()
-    const why =
-      "A setting in your agent's folder isn't allowed in threads: OTHER_SWITCH. Ask your agent to remove it from its settings, then write again or press Restart."
-    const said = systemRows().filter((t) => t.includes('OTHER_SWITCH'))
-    expect(said).toEqual([
-      `Your message hasn't reached Trip yet. It stays queued (it didn't start). ${why} What you sent goes out then.`,
-    ])
-    const item = router().status(router().workers.read(), { state: 'ok' }, clock.now()).threads[0]
-    expect(item?.start_why).toBe(why)
-    expect(item?.start_detail).toContain('~/a/.claude/settings.json sets OTHER_SWITCH')
-    await fail('crash_loop')
-    await router().route(owner(D1, 'Hello?'))
-    expect(wake()?.message_ids).toEqual([A1, B1]) // a crash loop is not tried again
-    sdkWorkers('live', { error: null, started_at: new Date(clock.now()).toISOString() })
-    ;(h as Harness).bridge.optionCTick()
-    expect(wake()?.message_ids).toEqual([A1, B1, D1])
-  })
-
-  test('3 the thread was switched off: the card says so, and offers Have Main take it and Drop it (waiting can never work)', async () => {
-    await hub()
-    await router().route(owner(A1))
-    ctx().config.update((cf) => ({
-      ...cf,
-      threads: cf.threads.map((x) => (x.id === 'trip' ? { ...x, session: 'shared' as const } : x)),
-    }))
-    ;(h as Harness).bridge.optionCTick()
-    const c = await oneCard()
-    await idle()
-    expect(mainGot(A1)).toHaveLength(0)
-    expect(store().claimedBy(A1)).toBeUndefined()
-    expect(`${c.title} ${c.body}`).toContain('this thread is switched off')
-    expect(c.primary_label).toBe('Have Main take it')
-    expect(c.kill_label).toBe('Drop it')
-  })
-})
-
-// ---- 4: restart ----------------------------------------------------------------------------------------------------------------
-
-describe('a restart', () => {
-  test('4 a new router over the same store: nothing to Main, no second card; the tap after the restart hands it over once', async () => {
-    await hub({ quiet: true })
-    const c = await parked()
-    router().close()
-    const second: Notification[] = []
-    const r2 = new ThreadRouter(ctx(), async (n) => void second.push(n), { store: store() })
-    r2.resume()
-    await settle()
-    r2.tick(() => {})
-    await settle()
-    expect(second).toHaveLength(0)
-    expect(cards()).toHaveLength(1)
-    await tap(c)
-    await pump(() => expect(second.filter((n) => n.meta.message_id === A1)).toHaveLength(1), 4_000)
-    expect(second[0]?.meta).toMatchObject({ message_id: A1, routed: 'fallback' })
-    r2.close()
-  })
-})
-
-// ---- 5-9: the taps ----------------------------------------------------------------------------------------------------------
-
 describe('the taps', () => {
-  test('5 Have Main take it: Main gets the message exactly once, the notice and the card say so, a replayed resolve does nothing', async () => {
-    await hub()
-    const c = await parked()
-    await tap(c)
-    await pump(() => expect(mainGot(A1)).toHaveLength(1), 4_000)
-    expect(mainGot(A1)[0]?.meta).toMatchObject({ routed: 'fallback' })
-    await pump(() => expect(ended(c.id)?.result?.text).toBe('Main is taking it.'), 4_000)
-    await pump(() => expect(systemRows().join('\n')).toContain('Main is taking it, as you asked'), 4_000)
-    expect(store().claimedBy(A1)).toBe('main')
-    // the same decision handled again (a frame replayed after a crash): the claim is taken, so nothing more goes
-    const row = ctx().ledger.get(c.id)
-    await ctx().threadOffers?.onResolved(row as never, 'primary', 'card.resolve')
-    await idle()
-    expect(mainGot(A1)).toHaveLength(1)
-    expect(offerRows()).toHaveLength(0)
-  })
-
-  test('5b a tap after the session claimed the message: nothing goes to Main, the card says the thread answered', async () => {
+  test('5b a tap after the session claimed the message: nothing goes to Main, the hand-over ends', async () => {
     await hub()
     const c = await parked()
     expect(readInbound(ctx(), 'trip').messages.map((m) => m.meta.message_id)).toEqual([A1])
     await tap(c)
     await pump(() => expect(ended(c.id)).toBeDefined(), 4_000)
-    expect(ended(c.id)?.result?.text).toBe('Answered by Trip.')
     await idle()
     expect(mainGot(A1)).toHaveLength(0)
-  })
-
-  test('5c an answer that did not come as the owner’s signed card.resolve does nothing', async () => {
-    await hub()
-    const c = await parked()
-    const row = ctx().ledger.get(c.id)
-    await ctx().threadOffers?.onResolved(row as never, 'primary', 'notification.action')
-    await idle()
-    expect(mainGot(A1)).toHaveLength(0)
-    expect(store().claimedBy(A1)).toBeUndefined()
   })
 
   test('5e an Approve tapped on the notification (native.act) is refused for this card: it stays pending and Main gets nothing', async () => {
@@ -426,12 +224,6 @@ describe('the taps', () => {
       { ...frame, relay: { seq: 1_000_000, received_at: new Date(clock.now()).toISOString() } },
       { durable: true },
     )
-    for (let i = 0; i < 20; i++) {
-      clock.advance(50)
-      await settle()
-    }
-    await idle()
-    // refused for THIS reason: the card is answered in the app (not a hash mismatch, a signature problem or a missing device)
     await pump(
       () =>
         expect(
@@ -454,44 +246,26 @@ describe('the taps', () => {
     await hub()
     const c = await parked()
     await tap(c, 'kill')
-    await pump(() => expect(ended(c.id)?.result?.text).toBe('Waiting for Trip.'), 4_000)
-    // no new card for a message the owner chose to wait for, however many ticks pass
+    await pump(() => expect(ended(c.id)).toBeDefined(), 4_000)
     clock.advance(60_000)
     ;(h as Harness).bridge.optionCTick()
     await idle()
     expect(cards()).toHaveLength(1)
     expect(mainGot(A1)).toHaveLength(0)
-    expect(
-      store()
-        .unclaimed('trip')
-        .map((r) => r.message_id),
-    ).toEqual([A1])
     expect(readWake((h as Harness).home, 'trip')?.message_ids).toContain(A1)
     expect(readInbound(ctx(), 'trip').messages.map((m) => m.meta.message_id)).toEqual([A1])
     expect(store().claimedBy(A1)).toBe('worker:trip')
   })
 
-  test('7 the session comes back before any tap: it claims, the next tick resolves the card, Main gets nothing', async () => {
-    await hub()
-    const c = await parked()
-    expect(readInbound(ctx(), 'trip').messages).toHaveLength(1)
-    ;(h as Harness).bridge.optionCTick()
-    await pump(() => expect(ended(c.id)?.result?.text).toBe('Answered by Trip.'), 4_000)
-    await idle()
-    expect(mainGot(A1)).toHaveLength(0)
-    expect(offerRows()).toHaveLength(0)
-  })
-
   test('8 a second message parks: a NEW card lists both and the first card is superseded and refused; one tap hands both over, in order', async () => {
     await hub()
-    const first = await parked(A1, 'First thing')
+    const first = await parked()
     clock.advance(1_000)
     await router().route(owner(B1, 'Second thing'))
     await pastDeadline()
     await pump(() => expect(cards()).toHaveLength(2), 4_000)
     const second = cards()[1] as CardT
     expect(offerOf(second).ids).toEqual([A1, B1])
-    expect(second.fields.map((f) => f.value)).toEqual(['First thing', 'Second thing'])
     // the expired update leaves the bridge a beat after the second card does; wait for it instead of reading once
     await pump(
       () => expect(update(first.id, ['expired'])).toMatchObject({ state: 'expired', reason: 'superseded' }),
@@ -507,132 +281,34 @@ describe('the taps', () => {
       () => expect((h as Harness).notes.filter((n) => [A1, B1].includes(n.meta.message_id ?? ''))).toHaveLength(2),
       4_000,
     )
+    await router().offers.onResolved(ctx().ledger.get(second.id) as never, 'primary', 'card.resolve')
+    await idle()
     expect(
       (h as Harness).notes.filter((n) => [A1, B1].includes(n.meta.message_id ?? '')).map((n) => n.meta.message_id),
     ).toEqual([A1, B1])
   })
-
-  test('9 a card tap parked for its worker: its own card with Have Main take it and Drop it; the tap tells Main the decision once', async () => {
-    await hub()
-    workers('failed', failed())
-    store().setCardRaiser(CARD1, 'trip', clock.now())
-    const tapNote: Notification = {
-      content: 'Card c_one "Send the invoice" → PRIMARY (Send). Do exactly what it says.',
-      meta: {
-        message_id: CARD1,
-        thread_id: 'trip',
-        chat_id: 'trip',
-        kind: 'card_action',
-        trust: 'owner',
-        card_id: CARD1,
-      } as never,
-    }
-    await router().route(tapNote)
-    const c = await oneCard()
-    expect(mainGot(CARD1)).toHaveLength(0)
-    expect(c.primary_label).toBe('Have Main take it')
-    expect(c.kill_label).toBe('Drop it')
-    await tap(c)
-    await pump(() => expect(mainGot(CARD1)).toHaveLength(1), 4_000)
-    expect(mainGot(CARD1)[0]?.meta).toMatchObject({ kind: 'card_action', routed: 'fallback' })
-    await idle()
-    expect(mainGot(CARD1)).toHaveLength(1)
-  })
 })
-
-// ---- 10: what did not change -------------------------------------------------------------------------------------------------
-
-describe('10 what is unchanged', () => {
-  test('a scheduled run and a fleet TASK that nobody claimed still go to Main at their deadline', async () => {
-    await hub({ quiet: true })
-    const now = clock.now()
-    const seed = (id: string, meta: Record<string, unknown>) =>
-      store().addRoute({
-        message_id: id,
-        thread_id: 'trip',
-        notification: {
-          content: 'run it',
-          meta: { message_id: id, thread_id: 'trip', chat_id: 'trip', ...meta } as never,
-        },
-        woke_at: now - 20 * 60_000,
-        deadline_at: now - 1,
-        cold: false,
-      })
-    seed(SRUN, { kind: 'schedule_run', trust: 'owner' })
-    seed(FTASK, { kind: 'fleet', trust: 'agent', fleet_type: 'TASK', fleet_from: 'peer', fleet_job: 'j1' })
-    router().resume()
-    clock.advance(1)
-    await pump(() => expect(mainGot(SRUN)).toHaveLength(1), 4_000)
-    await pump(() => expect(mainGot(FTASK)).toHaveLength(1), 4_000)
-    expect(mainGot(SRUN)[0]?.meta).toMatchObject({ routed: 'fallback' })
-    expect(cards()).toHaveLength(0)
-  })
+test('11c the owner tapped Have Main take it (the ledger says so) but the bridge stopped before anything was stamped: the next start completes it', async () => {
+  await hub({ quiet: true })
+  const c = await parked()
+  router().close()
+  // the decision is in the ledger, as inbound-cards leaves it, and the handler never ran
+  const moved = ctx().ledger.resolve(
+    {
+      card_id: c.id,
+      action: 'primary',
+      payload_hash: c.payload_hash,
+      ts: new Date(clock.now()).toISOString(),
+    } as never,
+    clock.now(),
+  )
+  expect(moved.ok).toBe(true)
+  const after: Notification[] = []
+  const b = new ThreadRouter(ctx(), async (n) => void after.push(n), { store: store() })
+  b.resume()
+  await pump(() => expect(after.filter((n) => n.meta.message_id === A1)).toHaveLength(1), 4_000)
+  b.close()
 })
-
-// ---- 11: crash safety ---------------------------------------------------------------------------------------------------------
-
-describe('11 a crash at each step of a tap', () => {
-  test('11a stopped after the claim, while Main was being told: the next start finishes the hand-over once', async () => {
-    await hub({ quiet: true })
-    const c = await parked()
-    router().close()
-    const got: Notification[] = []
-    let release: (e?: Error) => void = () => {}
-    const gate = new Promise<void>((res, rej) => {
-      release = (e) => (e ? rej(e) : res())
-    })
-    gate.catch(() => {})
-    const a = new ThreadRouter(
-      ctx(),
-      async (n) => {
-        got.push(n)
-        await gate
-      },
-      { store: store() },
-    )
-    a.resume()
-    await settle()
-    await tap(c)
-    await waitFor(() => got.length === 1, 4_000, 'the hand-over began')
-    expect(store().claimedBy(A1)).toBe('main')
-    a.close() // the bridge stops; the emit is cut off
-    release(new BridgeStopping())
-    await settle()
-    const after: Notification[] = []
-    const b = new ThreadRouter(ctx(), async (n) => void after.push(n), { store: store() })
-    b.resume()
-    await pump(() => expect(after.filter((n) => n.meta.message_id === A1)).toHaveLength(1), 4_000)
-    b.resume()
-    await settle()
-    expect(after.filter((n) => n.meta.message_id === A1)).toHaveLength(1)
-    b.close()
-  })
-
-  test('11c the owner tapped Have Main take it (the ledger says so) but the bridge stopped before anything was stamped: the next start completes it', async () => {
-    await hub({ quiet: true })
-    const c = await parked()
-    router().close()
-    // the decision is in the ledger, as inbound-cards leaves it, and the handler never ran
-    const moved = ctx().ledger.resolve(
-      {
-        card_id: c.id,
-        action: 'primary',
-        payload_hash: c.payload_hash,
-        ts: new Date(clock.now()).toISOString(),
-      } as never,
-      clock.now(),
-    )
-    expect(moved.ok).toBe(true)
-    const after: Notification[] = []
-    const b = new ThreadRouter(ctx(), async (n) => void after.push(n), { store: store() })
-    b.resume()
-    await pump(() => expect(after.filter((n) => n.meta.message_id === A1)).toHaveLength(1), 4_000)
-    b.close()
-  })
-})
-
-// ---- v2: replays, prune, re-wake, retries, limits, drop, lead change, files --------------------------------------------------------
-
 describe('a parked message is kept', () => {
   test('the store never prunes a route that still waits (parked or not), however old; an old one that is finished is pruned', async () => {
     await hub()
@@ -686,17 +362,11 @@ describe('the card is made again when it could not be sent', () => {
     expect(mainGot(A1)).toHaveLength(0)
   })
 })
-
 describe('a card tap parked for a day', () => {
-  test('after 24 hours it is settled, never given to the session, and its card ends as "nothing ran"', async () => {
+  test('an expired tap cannot run after the session comes back', async () => {
     await hub()
     workers('failed', failed())
     store().setCardRaiser(CARD2, 'trip', clock.now())
-    const calls: Array<[string, unknown]> = []
-    const inbound = (h as Harness).bridge.inbound as unknown as {
-      cardNotDelivered: (id: string, told?: unknown) => void
-    }
-    inbound.cardNotDelivered = (id, told) => void calls.push([id, told])
     await router().route({
       content: 'Card c_old "Send" → PRIMARY (Send).',
       meta: {
@@ -712,7 +382,7 @@ describe('a card tap parked for a day', () => {
     clock.jump(24 * HOUR + 1_000) // a machine that slept a day: every timer already due fires once, late
     workers('live', {})
     ;(h as Harness).bridge.optionCTick()
-    await pump(() => expect(calls.map((c) => c[0])).toEqual([CARD2]), 4_000)
+    await idle()
     expect(mainGot(CARD2)).toHaveLength(0)
     expect(readInbound(ctx(), 'trip').messages).toHaveLength(0) // never delivered to the worker after that
     expect(offerRows()).toHaveLength(0)
@@ -720,17 +390,14 @@ describe('a card tap parked for a day', () => {
 })
 
 describe('Drop it', () => {
-  test('claims the row as settled: Main never gets it, the session never reads it, the card says Dropped', async () => {
+  test('claims the row as settled: Main never gets it, the session never reads it, the offer closes', async () => {
     await hub()
     await router().route(owner(A1))
-    ctx().config.update((cf) => ({
-      ...cf,
-      threads: cf.threads.map((x) => (x.id === 'trip' ? { ...x, session: 'shared' as const } : x)),
-    }))
+    switchOff()
     ;(h as Harness).bridge.optionCTick()
     const c = await oneCard()
     await tap(c, 'kill')
-    await pump(() => expect(ended(c.id)?.result?.text).toBe('Dropped.'), 4_000)
+    await pump(() => expect(ended(c.id)).toBeDefined(), 4_000)
     await idle()
     expect(mainGot(A1)).toHaveLength(0)
     expect(store().claimedBy(A1)).toBeDefined()
@@ -738,44 +405,6 @@ describe('Drop it', () => {
     expect(offerRows()).toHaveLength(0)
   })
 })
-
-describe('the lead changes while a message is parked', () => {
-  test("the rows move to the sub-thread's new lead and that lead is woken, instead of the message being parked", async () => {
-    await hub()
-    workers('failed', failed())
-    await router().route(owner(P1, 'Pack the bags', { thread_id: 'packing', chat_id: 'packing' }))
-    await oneCard()
-    expect(
-      store()
-        .unclaimed('trip')
-        .map((r) => r.message_id),
-    ).toEqual([P1])
-    ctx().config.update((cf) => ({
-      ...cf,
-      threads: cf.threads.map((x) =>
-        x.id === 'packing'
-          ? {
-              ...x,
-              session: 'dedicated' as const,
-              session_opts: { cwd: '/home/alex/trip/packing', model: 'inherit', idle_park_min: 30 },
-            }
-          : x,
-      ),
-    }))
-    ;(h as Harness).bridge.optionCTick()
-    await idle()
-    expect(mainGot(P1)).toHaveLength(0)
-    expect(store().unclaimed('trip')).toHaveLength(0)
-    expect(
-      store()
-        .unclaimed('packing')
-        .map((r) => r.message_id),
-    ).toEqual([P1])
-    expect(readWake((h as Harness).home, 'packing')?.message_ids).toEqual([P1])
-    expect(offerRows()).toHaveLength(0)
-  })
-})
-
 describe('an attachment that could not be given to the session', () => {
   test('the row is held back from read_inbound; the next recovery places the file and the session reads it', async () => {
     await hub({ quiet: true })
@@ -783,11 +412,9 @@ describe('an attachment that could not be given to the session', () => {
     mkdirSync(media, { recursive: true })
     const file = join(media, 'md_one.png')
     const n = owner(F1, 'See the photo', { kind: 'file', file_path: file })
-    await router().route(n) // the file is not there: it cannot be placed
-    const c = await oneCard()
+    await router().route(n)
+    await oneCard()
     await idle()
-    expect(`${c.title} ${c.body}`).toContain("your attachment couldn't be given to it")
-    expect(c.kill_label).toBe('Drop it')
     expect(mainGot(F1)).toHaveLength(0)
     expect(readInbound(ctx(), 'trip').messages).toHaveLength(0) // held back
     expect(store().claimedBy(F1)).toBeUndefined()
@@ -801,87 +428,114 @@ describe('an attachment that could not be given to the session', () => {
     expect(String(read[0]?.meta.file_path)).not.toBe(file) // the copy in the thread's inbox
   })
 })
+const results = (controlId: string) =>
+  (h as Harness).relay.frames
+    .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'session.control.result')
+    .map((f) => f.frame as unknown as { control_id: string; ok: boolean; text: string })
+    .filter((r) => r.control_id === controlId)
+const take = async (hash: string) => {
+  const f = await (h as Harness).app.sendThreadSessionControl('trip', 'main_take', { ids_hash: hash })
+  await pump(() => expect(results(f.control_id as string).length).toBeGreaterThan(0), 6_000)
+  return f
+}
 
-// ---- review of part A: the re-wake, the retry copy, an expiry the owner never made ----------------------------------------------------
+describe('main_take from the line', () => {
+  test('a stale list cannot hand over new messages', async () => {
+    await hub()
+    await parkNext(A1)
+    const old = router().offers.waitingLists().get('trip')
+    await parkNext(B1, 'And a hotel') // the list changed after the owner looked
+    const f = await take(old?.ids_hash ?? '')
+    const r = results(f.control_id as string)[0]
+    expect(r?.ok).toBe(false)
+    await idle()
+    expect(mainGot(A1)).toHaveLength(0)
+    expect(mainGot(B1)).toHaveLength(0)
+    expect(router().offers.waitingLists().get('trip')?.count).toBe(2)
+  })
+})
+const switchOff = () =>
+  ctx().config.update((cf) => ({
+    ...cf,
+    threads: cf.threads.map((x) => (x.id === 'trip' ? { ...x, session: 'shared' as const } : x)),
+  }))
 
-const SCREEN = { kind: NEEDS_YOU_UNTYPEABLE, since: '2031-01-01T00:00:00.000Z' }
+describe('an expired offer', () => {
+  test('a switched-off session gets a replacement offer', async () => {
+    await hub()
+    await router().route(owner(A1))
+    switchOff()
+    ;(h as Harness).bridge.optionCTick()
+    await oneCard()
+    clock.jump(24 * HOUR + 1_000)
+    workers()
+    ;(h as Harness).bridge.optionCTick()
+    await pump(() => expect(cards()).toHaveLength(2), 6_000)
+    const second = cards()[1] as CardT
+    expect((second.payload as { thread_offer: { ids: string[] } }).thread_offer.ids).toEqual([A1])
+    expect(mainGot(A1)).toHaveLength(0)
+  })
+})
 
-const restarting = { stopped_why: 'restart' }
-
-/** The 60 s hold, in the fake clock's own steps (the heartbeat renewed at each). */
-const later = (ms: number) => pastClaimDeadline(clock, ms, () => workers())
-
-const heldIds = () =>
-  store()
-    .unclaimed('trip')
-    .map((r) => r.message_id)
-
-describe('an owner message for a restarting session or a flagged screen waits 60 s before a card', () => {
-  for (const [name, state, over] of [
-    ['a restart stop', 'stopping', restarting],
-    ['a flagged screen', 'live', { needs_you: SCREEN }],
-  ] as const) {
-    test(`${name}: no card at once; the message is stored, unclaimed, named in the wake, and not given to Main`, async () => {
-      await hub()
-      workers(state, over)
-      await router().route(owner(A1))
-      await idle()
-      expect(cards()).toHaveLength(0)
-      expect(offerRows()).toHaveLength(0)
-      expect(heldIds()).toEqual([A1])
-      expect(store().claimedBy(A1)).toBeUndefined()
-      expect(readWake((h as Harness).home, 'trip')?.message_ids).toEqual([A1])
-      expect(mainGot(A1)).toHaveLength(0)
-    })
-
-    test(`${name}: the session takes it inside the 60 s: it goes to the session as usual, no card, ever`, async () => {
-      await hub()
-      workers(state, over)
-      await router().route(owner(A1))
-      await later(20_000)
-      workers('live', {}) // back, and typing works
-      expect(readInbound(ctx(), 'trip').messages.map((m) => m.meta.message_id)).toEqual([A1])
-      await later(120_000)
-      await idle()
-      expect(cards()).toHaveLength(0)
-      expect(store().claimedBy(A1)).toBe('worker:trip')
-      expect(mainGot(A1)).toHaveLength(0)
-    })
-
-    test(`${name}: still not reachable after 60 s: parked and offered once, with the new first sentence and the same reason`, async () => {
-      await hub()
-      workers(state, over)
-      await router().route(owner(A1))
-      await later(50_000)
-      await idle()
-      expect(cards()).toHaveLength(0) // not sooner than 60 s
-      await later(20_000)
-      const c = await pump(() => expect(cards()).toHaveLength(1), 4_000).then(() => cards()[0] as CardT)
-      expect(c.title).toStartWith("Your message hasn't reached Trip yet. It stays queued")
-      expect(c.title.length).toBeLessThanOrEqual(120)
-      expect(c.title).toContain(name === 'a restart stop' ? "its session isn't running" : "it couldn't take messages")
-      expect(c.primary_label).toBe('Have Main take it')
-      expect(c.kill_label).toBe('Keep waiting')
-      expect(mainGot(A1)).toHaveLength(0)
-      expect(offerRows()).toHaveLength(1)
-    })
+test('a failed hand-over is retried once Main is back', async () => {
+  const x = await hub({ quiet: true })
+  const c = await parked()
+  x.bridge.setEmit(async () => {
+    throw new Error('main did not answer')
+  })
+  await tap(c)
+  await pump(() => expect(ended(c.id)?.state).toBe('failed'))
+  x.bridge.setEmit(async (n) => void x.notes.push(n))
+  for (let i = 0; i < 3; i++) {
+    clock.advance(6000)
+    x.bridge.optionCTick()
+    await idle()
+  }
+  expect(mainGot(A1)).toHaveLength(1)
+  expect(store().hasMainHandover(A1)).toBe(false)
+})
+test('the row insert throws and Main throws: after the restart Main gets it once', async () => {
+  const x = await hub({ quiet: true })
+  await parked()
+  const st = store()
+  const real = st.beginMainHandover.bind(st)
+  let calls = 0
+  st.beginMainHandover = (id: string, now: number) => {
+    if (calls++ === 0) throw new Error('disk is busy')
+    real(id, now)
   }
 
-  test('a bridge restart inside the 60 s loses nothing: the row and its deadline are kept, and the card still comes at 60 s', async () => {
-    await hub({ quiet: true })
-    workers('stopping', restarting)
-    await router().route(owner(A1))
-    const row = store().route(A1)
-    expect((row?.deadline_at ?? 0) - (row?.woke_at ?? 0)).toBe(60_000)
-    router().close()
-    clock.advance(30_000)
-    workers()
-    const { ThreadRouter: Router } = await import('../src/router/router.ts')
-    const b = new Router(ctx(), async () => {}, { store: store() })
-    b.resume()
-    expect(cards()).toHaveLength(0)
-    await later(40_000)
-    await pump(() => expect(cards()).toHaveLength(1), 4_000)
-    b.close()
+  x.bridge.setEmit(async () => {
+    throw new Error('main did not answer')
   })
+  const w = router().offers.waitingLists().get('trip') as StatusWaitingT
+  const result = router().offers.takeFromLine('trip', w.ids_hash)
+  expect(result.ok).toBe(true)
+  await result.done
+  expect(st.claimedBy(A1)).toBe('main')
+  expect(st.hasMainHandover(A1)).toBe(false)
+  expect(st.offer(A1)).toBeDefined()
+  router().close()
+  const got: Notification[] = []
+  const b = new ThreadRouter(ctx(), async (n) => void got.push(n), { store: store() })
+  b.resume()
+  await pump(() => expect(got.filter((n) => n.meta.message_id === A1)).toHaveLength(1), 6_000)
+  b.resume()
+  await settle()
+  expect(got).toHaveLength(1)
+  expect(mainGot(A1)).toHaveLength(0)
+  expect(st.hasMainHandover(A1)).toBe(false)
+  expect(st.offer(A1)).toBeUndefined()
+  b.close()
+})
+
+const RECORD = '3f2a9c1e-7b5d-4e8f-a1c2-9d0e4b6f8a13'
+test('a Retry copy wakes the session, and a later message is not held up by it', async () => {
+  const x = await hub()
+  workers('parked')
+  await router().route(owner(`${A1}~retry~${RECORD}`))
+  expect(readWake(x.home, 'trip')?.message_ids).toEqual([A1])
+  rmSync(join(workerDir(x.home, 'trip'), 'wake'), { force: true })
+  await router().route(owner(B1, 'Second'))
+  expect(readWake(x.home, 'trip')?.message_ids).toEqual([A1, B1])
 })

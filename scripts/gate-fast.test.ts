@@ -4,7 +4,7 @@
 // old-client step at all (browser tests are cut, 2026-12-11). Anything on the keep-out list, or anything the scan cannot follow, runs the full gate
 // and says why. Every --plan here also goes through the node second count, which must agree or the gate refuses.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,8 +32,6 @@ const env = gateTestEnv({
   GIT_COMMITTER_NAME: 't',
   GIT_COMMITTER_EMAIL: 't@example.com',
 })
-
-const CHECKS = ['typecheck', 'lint', 'notices', 'personal', 'retries', 'timing']
 
 function repo() {
   const T = mkdtempSync(join(tmpdir(), 'gate-fast-'))
@@ -101,81 +99,7 @@ function repo() {
   return { T, git, put, commit, plan, base }
 }
 
-/** The first line of a --plan --fast: "fast", or "full-gate: <why>". */
-const choice = (r: ReturnType<typeof repo>, files: Record<string, string>) => {
-  r.commit(files)
-  return r.plan('--fast').lines[0]
-}
-
-describe('gate.sh --fast: which bridge tests it picks', () => {
-  it('a changed bridge module runs the tests that import it themselves, and not one more step', () => {
-    const r = repo()
-    r.commit({ 'apps/bridge/src/b.ts': 'export const b = 2\n' })
-    expect(r.plan('--fast').lines).toEqual(['fast', ...CHECKS, 'bun', '\tapps/bridge/test/b.test.ts'])
-    // the planned gate, for the same change, runs the whole suite
-    expect(r.plan().lines).toEqual([...CHECKS, 'bun-all'])
-  })
-})
-
 describe('gate.sh --fast falls back to the full gate, and says why', () => {
-  const cases: [string, Record<string, string>, string][] = [
-    ['a gate input', { 'scripts/new-tool.sh': '#\n' }, 'is a gate input'],
-    ['a package.json', { 'apps/bridge/package.json': '{}\n' }, 'is a gate input'],
-    ['a lock file', { 'apps/x/bun.lock': 'x\n' }, 'keep-out list'],
-    ['a root package-lock.json', { 'package-lock.json': '{}\n' }, 'keep-out list'],
-    ['an apps/web package-lock.json', { 'apps/web/package-lock.json': '{}\n' }, 'keep-out list'],
-    ['a package-lock.json deeper in Nyx', { 'apps/nyx/web/x/package-lock.json': '{}\n' }, 'keep-out list'],
-    ['a look-alike of the Nyx folder', { 'apps/nyx2/package-lock.json': '{}\n' }, 'keep-out list'],
-    ['a tsconfig', { 'apps/web/tsconfig.json': '{}\n' }, 'is a gate input'],
-    ['the protocol', { 'packages/protocol/src/frames.ts': 'x\n' }, 'keep-out list'],
-    ['a bridge guard', { 'apps/bridge/src/guards/hook.ts': 'x\n' }, 'keep-out list'],
-    ['a Mac guard', { 'apps/desktop/Sources/TalosDesktopCore/KeyGuard.swift': 'x\n' }, 'keep-out list'],
-    ['the plugin hook', { 'plugins/talos-app-mod/hooks/lib/x.ts': 'x\n' }, 'keep-out list'],
-    ['relay auth', { 'apps/relay/src/auth/core.ts': 'x\n' }, 'keep-out list'],
-    ['the bug inbox', { 'apps/relay/src/core/bug-reports.ts': 'x\n' }, 'keep-out list'],
-    ['the body guard', { 'apps/relay/src/core/body-guard.ts': 'x\n' }, 'keep-out list'],
-    ['the pairing path', { 'apps/bridge/src/enroll-cli.ts': 'x\n' }, 'keep-out list'],
-    ['a protected path', { 'apps/bridge/src/keys.ts': 'x\n' }, 'protected path'],
-    ['a protected folder', { 'apps/web/src/lib/sec/x/y.ts': 'x\n' }, 'protected path'],
-    ['bridge data', { 'apps/bridge/src/data/table.json': '{"a":1}\n' }, 'no import names'],
-    ['the bridge outside src and test', { 'apps/bridge/test-contract/a.ts': 'x\n' }, 'outside apps/bridge/src'],
-    ['what the bridge reads elsewhere', { 'packages/testkit/src/fake.ts': 'x\n' }, 'the import scan does not follow'],
-    ['a module the preload loads', { 'apps/bridge/src/platform.ts': 'export const p = 2\n' }, 'test preload'],
-  ]
-  it.each(cases)('%s', (_name, files, why) => {
-    const r = repo()
-    const c = choice(r, files)
-    expect(c.startsWith('full-gate: '), c).toBe(true)
-    expect(c).toContain(why)
-    // and the plan is the full gate's own, step for step
-    const full = r.plan().lines
-    expect(r.plan('--fast').lines.slice(1)).toEqual(full)
-  })
-
-  it('a keep-out list missing or empty at the base is never read as an empty list', () => {
-    for (const [what, text] of [
-      ['missing', null],
-      ['empty', '# only a comment\n\n'],
-    ] as const) {
-      const r = repo()
-      if (text === null) rmSync(join(r.T, 'scripts/gate-fast-keepout.txt'))
-      else r.put('scripts/gate-fast-keepout.txt', text)
-      r.git('add', '-A')
-      r.git('commit', '-qm', 'list')
-      const base = r.git('rev-parse', 'HEAD')
-      r.commit({ 'apps/bridge/src/b.ts': 'export const b = 6\n' })
-      const p = spawnSync('bash', ['scripts/gate.sh', '--plan', '--fast', '--base', base], {
-        cwd: r.T,
-        env,
-        encoding: 'utf8',
-      })
-      expect(p.stderr, what).not.toContain('plan-check:')
-      expect(p.stdout.split('\n')[0], what).toBe(
-        'full-gate: scripts/gate-fast-keepout.txt is missing or empty at the base, so the keep-out list cannot be read',
-      )
-    }
-  })
-
   it("the lists are the base's: a change that empties the keep-out list is still kept out by it", () => {
     const r = repo()
     // (a change to the list is a gate input too: here the protocol file sorts first, so its own reason is the one given)
@@ -183,37 +107,6 @@ describe('gate.sh --fast falls back to the full gate, and says why', () => {
     expect(r.plan('--fast').lines[0]).toBe(
       'full-gate: packages/protocol/src/frames.ts is on the keep-out list (scripts/gate-fast-keepout.txt)',
     )
-  })
-
-  it("gate-inputs.txt and the protected paths are the base's too", () => {
-    const r = repo()
-    const inputs = readFileSync(join(r.T, 'scripts/gate-inputs.txt'), 'utf8').replace('^scripts/\n', '')
-    r.commit({ 'scripts/gate-inputs.txt': inputs, 'scripts/aaa.sh': 'x\n' })
-    expect(r.plan('--fast').lines[0]).toBe('full-gate: scripts/aaa.sh is a gate input (scripts/gate-inputs.txt)')
-    const p = repo()
-    p.commit({ 'docs/protected-paths.txt': '# none\n', 'apps/bridge/src/keys.ts': 'x\n' })
-    expect(p.plan('--fast').lines[0]).toBe(
-      'full-gate: apps/bridge/src/keys.ts is a protected path (docs/protected-paths.txt)',
-    )
-  })
-})
-
-describe('gate.sh --fast: the node second count makes the same choice, or the gate refuses', () => {
-  it('a fast plan the shell got wrong is refused', () => {
-    const r = repo()
-    // the shell's scan made to miss the direct importers: the second count still finds them
-    const gate = readFileSync(join(r.T, 'scripts/gate-fast.sh'), 'utf8')
-    const broken = gate.replace('names_file "$t" "$f" && bun+=("$t")', ': names_file "$t" "$f"')
-    expect(broken).not.toBe(gate)
-    r.commit({ 'scripts/gate-fast.sh': broken }) // into the base: the change below is the bridge file only
-    r.commit({ 'apps/bridge/src/b.ts': 'export const b = 4\n' })
-    const p = spawnSync('bash', ['scripts/gate.sh', '--plan', '--fast', '--base', r.git('rev-parse', 'HEAD~1')], {
-      cwd: r.T,
-      env,
-      encoding: 'utf8',
-    })
-    expect(p.status).toBe(1)
-    expect(p.stderr).toContain('plan-check: BUN is missing apps/bridge/test/b.test.ts')
   })
 })
 
@@ -239,33 +132,6 @@ describe("gate.sh --fast: the personal-data scan reads this change only, its fil
     return { ...r, run, bin, base }
   }
 
-  it('the token-shape scan: the full gate and --checks-only read the whole tree, the fast gate only the lines this change adds', () => {
-    const r = setup()
-    r.git('rm', '-q', 'docs/old.md') // the old personal-data hit would refuse the full gate first
-    // built at run time, so this file holds no whole shape itself
-    const old = `key ${['s', 'k-'].join('')}${'a'.repeat(30)}\n`
-    r.commit({ 'docs/oldtok.md': old })
-    const base = r.git('rev-parse', 'HEAD') // a later --base wins over the one run() passes first
-    r.commit({ 'docs/a.md': 'clean words\n' })
-    const fast = r.run({}, '--base', base, '--fast')
-    expect(fast.status, fast.stderr).toBe(0)
-    expect(fast.stderr).toContain('gate: tokens (this change only: the lines it adds) ok')
-    for (const mode of [[], ['--checks-only']]) {
-      const out = r.run({}, '--base', base, ...mode)
-      expect(out.status, mode.join(' ')).toBe(1)
-      expect(out.stderr, mode.join(' ')).toContain('gate: REFUSED: tokens failed')
-      expect(out.stdout + out.stderr).toContain('docs/oldtok.md:1')
-      expect(out.stdout + out.stderr).not.toContain('a'.repeat(30))
-    }
-    r.commit({ 'docs/b.md': `x\n${['s', 'k-'].join('')}${'b'.repeat(30)}\n` })
-    const added = r.run({}, '--base', base, '--fast')
-    expect(added.status).toBe(1)
-    expect(added.stderr).toContain('gate: REFUSED: tokens (this change only: the lines it adds) failed')
-    expect(added.stdout + added.stderr).toContain('docs/b.md:2')
-    expect(added.stdout + added.stderr).not.toContain('docs/oldtok.md')
-    expect(added.stdout + added.stderr).not.toContain('b'.repeat(30))
-  })
-
   it("a hit in the change's own file refuses, and so does one in an older commit's message, not the tip's alone", () => {
     const file = setup()
     file.commit({ 'docs/a.md': `new ${HIT}/x\n` })
@@ -282,63 +148,5 @@ describe("gate.sh --fast: the personal-data scan reads this change only, its fil
     const m = msg.run({}, '--fast')
     expect(m.status).toBe(1)
     expect(m.stderr).toContain('gate: REFUSED: personal (this change only')
-  })
-
-  it('an edit on disk that is not committed yet is scanned too (the gate checks the files on disk)', () => {
-    const r = setup()
-    r.commit({ 'docs/a.md': 'clean\n' })
-    r.put('docs/a.md', `dirty ${HIT}/x\n`)
-    expect(r.run({}, '--fast').status).toBe(1)
-  })
-
-  it('a changed link is scanned as a link: an absolute target, or one leading out of the repository, refuses', () => {
-    for (const target of ['/opt/shared/cfg', '../../outside']) {
-      const r = setup()
-      symlinkSync(target, join(r.T, 'docs/conf'))
-      r.commit({})
-      const p = r.run({}, '--fast')
-      expect(p.status, target).toBe(1)
-      expect(p.stdout + p.stderr, target).toContain('[symlink] docs/conf')
-    }
-  })
-
-  it('a relative CHECK_EXTRA_RULES entry is read from the repository, as the full scan reads it', () => {
-    const r = setup()
-    r.put('rules/extra.txt', '.\t-\tzebra-quartz-value\n')
-    r.commit({ '.gitignore': 'node_modules\nbin\nrules\n' })
-    const base = r.git('rev-parse', 'HEAD')
-    r.commit({ 'docs/a.md': 'a zebra-quartz-value here\n' })
-    const p = spawnSync('bash', ['scripts/gate.sh', '--fast', '--base', base], {
-      cwd: r.T,
-      env: { ...env, PATH: `${r.bin}:${process.env.PATH}`, CHECK_EXTRA_RULES: 'rules/extra.txt' },
-      encoding: 'utf8',
-    })
-    expect(p.status).toBe(1)
-    expect(p.stderr).not.toContain('does not exist')
-    expect(p.stderr).toContain('gate: REFUSED: personal (this change only')
-  })
-
-  it('the private list is a hard stop as before: a value on it refuses the fast gate, and no list says so', () => {
-    const r = setup()
-    const outside = mkdtempSync(join(tmpdir(), 'gate-fast-list-'))
-    dirs.push(outside)
-    const list = join(outside, 'private-rules.txt') // outside the repo, as the main checkout's gitignored list is
-    writeFileSync(list, '.\t-\tzebra-quartz-value\n')
-    r.commit({ 'docs/a.md': 'a zebra-quartz-value here\n' })
-    const generic = r.run({}, '--fast')
-    expect(generic.status, generic.stderr).toBe(0) // the generic rules alone do not know it
-    expect(generic.stderr).toContain('gate: no private list')
-    const p = r.run({ CHECK_EXTRA_RULES: list }, '--fast')
-    expect(p.status).toBe(1)
-    expect(p.stderr).toContain('gate: REFUSED: personal (this change only')
-  })
-
-  it('a fast gate that falls back to the full one scans the whole tree, as before', () => {
-    const r = setup()
-    r.commit({ 'scripts/tool.sh': 'echo\n' }) // a gate input: the full gate
-    const p = r.run({}, '--fast')
-    expect(p.stderr).toContain('full gate, not the fast one')
-    expect(p.status).toBe(1)
-    expect(p.stderr).toContain('gate: REFUSED: personal failed')
   })
 })

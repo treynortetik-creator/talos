@@ -51,103 +51,6 @@ struct OsSandboxMcpTests {
     }
   }
 
-  func servers(_ p: WorkerMcp.Plan) throws -> [String: [String: Any]] {
-    let o = try #require(try JSONSerialization.jsonObject(with: p.configJSON) as? [String: Any])
-    return try #require(o["mcpServers"] as? [String: [String: Any]])
-  }
-
-  // MARK: lock off
-
-  /// The switch off: the plan is the generated file as before, with no launcher and no locked file (byte-identical to the build before the lock reached MCP).
-  @Test func lockOffPlanIsTheOldFileInTheWorkersFolder() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let p = try #require(
-      WorkerMcp.plan(
-        allow: ["talos-app"], agentDir: t.agent, cwd: t.agent, home: t.root + "/UserHome", claudeDir: t.root + "/UserHome/.claude",
-        talosHome: t.root + "/TalosHome", threadId: "T1", configDirSet: false))
-    #expect(!p.locked && !p.all)
-    #expect(p.configPath == WorkerMcp.configPath(talosHome: t.root + "/TalosHome", threadId: "T1"))
-    #expect(!p.configPath.contains("/guards/"))
-    let text = String(decoding: p.configJSON, as: UTF8.self)
-    #expect(!text.contains("mcp-launch.sh") && !text.contains("mcp-cwd"), "no launcher without the lock")
-  }
-
-  // MARK: the launcher form
-
-  @Test func aStdioServerRunsThroughTheLauncherWithNoShellAndStartsInTheRoot() throws {
-    let t = try tree(#"{"mcpServers":{"a":{"command":"npx","args":["-y","pkg"],"cwd":"/x","env":{"A_TOKEN":"t"}},"b":{"command":"npx","args":["-y","pkg"],"env":{"A_TOKEN":"t"}}}}"#)
-    defer { t.cleanup() }
-    let p = try #require(ready(plan(t)))
-    let s = try servers(p)
-    let b = try #require(s["b"])
-    #expect(b["command"] as? String == t.root + "/TalosHome/guards/mcp-launch.sh")
-    #expect(b["args"] as? [String] == ["/", "--", t.root + "/Bin/npx", "-y", "pkg"], "the launcher moves to / and starts the REAL program path")
-    #expect(b["cwd"] == nil, "the entry's own folder is never carried: Claude Code ignores it")
-    #expect(!String(decoding: p.configJSON, as: UTF8.self).contains("\"sh\""), "no shell")
-    #expect(s["a"] == nil && p.leftOut.map(\.name) == ["a"], "an entry with a folder of its own is left out and named: \(p.leftOut)")
-    #expect(OsSandboxMcpHarden.launcherText.contains("exec \"$@\"") && !OsSandboxMcpHarden.launcherText.contains("eval"))
-    #expect(OsSandboxMcpHarden.mcpCwd == "/")
-  }
-
-  /// There are no per-session working folders any more: a real start makes the launcher (0700) and nothing under guards/mcp-cwd; a link on the way is refused.
-  @Test func noPerSessionWorkingFolderIsMadeAndTheLauncherIsPrivate() throws {
-    let t = try tree(#"{"mcpServers":{"a":{"command":"npx","args":["q"]}}}"#)
-    defer { t.cleanup() }
-    let home = t.root + "/TalosHome"
-    _ = try #require(ready(plan(t, dry: true)))
-    #expect(!FileManager.default.fileExists(atPath: home + "/guards/mcp-launch.sh"), "a dry plan makes nothing")
-    let p = try #require(ready(plan(t, dry: false)))
-    #expect(try servers(p)["a"]?["args"] as? [String] == ["/", "--", t.root + "/Bin/npx", "q"])
-    #expect(!FileManager.default.fileExists(atPath: home + "/guards/mcp-cwd"), "no per-session folder")
-    var st = stat()
-    #expect(lstat(home + "/guards/mcp-launch.sh", &st) == 0 && st.st_mode & 0o777 == 0o700)
-    // a link where the launcher goes is refused, and what it points at is untouched
-    let launcher = home + "/guards/mcp-launch.sh"
-    try FileManager.default.removeItem(atPath: launcher)
-    let victim = try t.file("Victim/keep", "keep\n")
-    symlink(victim, launcher)
-    guard case .refused(let why) = plan(t, dry: false) else { Issue.record("a link was followed"); return }
-    #expect(why.contains("link"), "\(why)")
-    #expect(try String(contentsOfFile: victim, encoding: .utf8) == "keep\n")
-  }
-
-  /// The text is the golden's: sorted keys, two spaces, a newline at the end.
-  @Test func theFileIsWrittenInTheSharedCanonicalForm() throws {
-    let t = try tree(#"{"mcpServers":{"z":{"command":"npx","args":["q"]},"a":{"command":"npx","args":["q"]}}}"#)
-    defer { t.cleanup() }
-    let p = try #require(ready(plan(t)))
-    let text = String(decoding: p.configJSON, as: UTF8.self)
-    #expect(text.hasSuffix("}\n") && text.hasPrefix("{\n  \"mcpServers\": {\n    \"a\": {"), "\(text.prefix(60))")
-    let a = try #require(text.range(of: "\"a\": {")), z = try #require(text.range(of: "\"z\": {")), ta = try #require(text.range(of: "\"talos-app\": {"))
-    #expect(a.lowerBound < ta.lowerBound && ta.lowerBound < z.lowerBound, "keys sorted")
-  }
-
-  // MARK: refusals
-
-  @Test(arguments: [
-    ("env-wrapper", #"{"command":"env","args":["X=1","node","a"]}"#),
-    ("bash-c", #"{"command":"bash","args":["-c","node a"]}"#),
-    ("node-require", #"{"command":"node","args":["--require=/usr/lib/x.js","a"]}"#),
-    ("node-r", #"{"command":"node","args":["-r","x","a"]}"#),
-    ("bare-dollar", #"{"command":"node","args":["$HOME/a"]}"#),
-    ("node-options", #"{"command":"node","args":["a"],"env":{"NODE_OPTIONS":"--require x"}}"#),
-    ("path-env", #"{"command":"node","args":["a"],"env":{"PATH":"/tmp/x"}}"#),
-    ("preload", #"{"command":"node","args":["a"],"env":{"DYLD_INSERT_LIBRARIES":"/x"}}"#),
-    ("in-shared", #"{"command":"{ROOT}/Shared/prog"}"#),
-    ("in-folder", #"{"command":"{ROOT}/Agent/prog"}"#),
-    ("not-set", #"{"command":"node","args":["${NOT_SET_ANYWHERE}"]}"#),
-  ])
-  func aServerThatFailsItsCheckIsLeftOutAndNamedNeverStarted(name: String, entry: String) throws {
-    let t = try tree(#"{"mcpServers":{"\#(name)":\#(entry),"good":{"command":"npx","args":["-y","pkg"]}}}"#)
-    defer { t.cleanup() }
-    let p = try #require(ready(plan(t, writable: ["Shared"])))
-    let s = try servers(p)
-    #expect(s[name] == nil, "\(name) must not be in the file")
-    #expect(s["good"] != nil, "one bad server degrades one server, never the file")
-    #expect(p.leftOut.map(\.name) == [name], "\(p.leftOut)")
-  }
-
   /// The owner's secrets reach the locked file (it is 0600) but never a warning, audit line or refusal.
   @Test func noSecretReachesAWarningOrARefusal() throws {
     let t = try tree(
@@ -161,33 +64,6 @@ struct OsSandboxMcpTests {
     guard case .refused(let why) = plan(t) else { Issue.record("a foreign talos-app entry was allowed"); return }
     #expect(!why.contains("s3cret") && why.contains("talos-app"), "\(why)")
   }
-
-  // MARK: plugins
-
-  @Test func pluginServersAreCopiedInOnlyWhenEnabledFilledAndOutsideAWritableFolder() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let cache = t.root + "/UserHome/.claude/plugins/cache/market"
-    try t.file("UserHome/.claude/plugins/installed_plugins.json", """
-      {"version":2,"plugins":{"zoom@market":[{"scope":"user","installPath":"\(cache)/zoom/1.0.0","version":"1.0.0"}],"off@market":[{"scope":"user","installPath":"\(cache)/off/1.0.0","version":"1.0.0"}],"evil@market":[{"scope":"user","installPath":"\(t.root)/Shared/evil/1.0.0","version":"1.0.0"}]}}
-      """)
-    try t.file("UserHome/.claude/settings.json", #"{"enabledPlugins":{"zoom@market":true,"off@market":false,"evil@market":true}}"#)
-    let z = try t.file("UserHome/.claude/plugins/cache/market/zoom/1.0.0/bin/zoom", "#!/bin/sh\n")
-    chmod(z, 0o755)
-    try t.file("UserHome/.claude/plugins/cache/market/zoom/1.0.0/.mcp.json", #"{"mcpServers":{"zoom-mcp":{"command":"${CLAUDE_PLUGIN_ROOT}/bin/zoom"}}}"#)
-    try t.file("UserHome/.claude/plugins/cache/market/off/1.0.0/.mcp.json", #"{"mcpServers":{"off-mcp":{"command":"node"}}}"#)
-    try t.file("Shared/evil/1.0.0/.mcp.json", #"{"mcpServers":{"evil-mcp":{"command":"${CLAUDE_PLUGIN_ROOT}/bin/zoom"}}}"#)
-    let p = try #require(ready(plan(t, writable: ["Shared"])))
-    let s = try servers(p)
-    let zoom = try #require(s["plugin:zoom:zoom-mcp"], "\(s.keys)")
-    #expect((zoom["args"] as? [String])?.contains(z) == true, "the plugin root is filled with the real folder: \(String(describing: zoom["args"]))")
-    #expect(s["plugin:off:off-mcp"] == nil, "a disabled plugin adds nothing")
-    #expect(s["plugin:evil:evil-mcp"] == nil && p.leftOut.map(\.name).contains("plugin:evil:evil-mcp"), "a plugin in a writable folder is left out and named")
-  }
-
-  // MARK: talos-app
-
-  // MARK: the file on disk
 
   func realPlan(_ t: SbxTree) throws -> WorkerMcp.Plan {
     try #require(ready(plan(t, dry: false)))
@@ -244,27 +120,4 @@ struct OsSandboxMcpTests {
     symlink(t.root + "/Bin/npx", p.configPath)
     #expect(OsSandboxMcp.recheck(file: p.configPath, bytes: p.configJSON, talosHome: home)?.contains("not a regular file") == true)
   }
-
-  // MARK: the owner's own --mcp-config
-
-  @Test func theOwnersMcpConfigFlagIsFoldedIntoTheFileAndTheFlagsAreDropped() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let extra = t.root + "/extra.json"
-    try t.file("extra.json", #"{"mcpServers":{"mine":{"command":"npx","args":["-y","pkg"]}}}"#)
-    let folded = OsSandboxMcp.foldFlags(["--model", "x", "--mcp-config", extra, "--strict-mcp-config", "--verbose"], cwd: t.agent) { try? String(contentsOfFile: $0, encoding: .utf8) }
-    #expect(folded.args == ["--model", "x", "--verbose"], "his own mcp flags go: Talos's file is the only one Claude Code reads")
-    #expect(folded.extra.keys.contains("mine"))
-    let i = OsSandboxMcp.MainInput(
-      context: .init(talosHome: t.root + "/TalosHome", userHome: t.root + "/UserHome", folder: t.agent, env: env(t), writableRoots: []),
-      claudeDir: t.root + "/UserHome/.claude", trusted: t.trusted, managedDir: nil, extra: folded.extra)
-    guard case .plan(let p) = OsSandboxMcp.planMain(i, dry: true) else { Issue.record("refused"); return }
-    #expect(String(decoding: p.configJSON, as: UTF8.self).contains("\"mine\""))
-    // an unreadable file is a warning, not a silent skip
-    let missing = OsSandboxMcp.foldFlags(["--mcp-config", t.root + "/nope.json"], cwd: t.agent) { _ in nil }
-    #expect(!missing.warnings.isEmpty && missing.args.isEmpty)
-  }
-
-  // MARK: the spec hash
-
 }

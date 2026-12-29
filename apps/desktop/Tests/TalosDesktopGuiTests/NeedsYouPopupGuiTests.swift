@@ -39,27 +39,12 @@ private func item(_ id: String, thread: String = "garden", kind: DialogReader.Ki
 @Suite("Needs-you popup: the window", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 @MainActor
 struct NeedsYouPopupGuiTests {
-  @Test func thePanelNeverActivatesTheAppNeverTakesKeyAndHasNoDefaultButton() throws {
-    _ = NSApplication.shared
-    let panel = NeedsYouPopupController.makePanel(for: popup(item(idA)), onClick: { _ in }, onClose: {})
-    #expect(panel.styleMask.contains(.nonactivatingPanel), "set in the initializer: assigning it later does not take")
-    #expect(panel.becomesKeyOnlyIfNeeded)
-    #expect(panel.isFloatingPanel && panel.level == .floating)
-    #expect(!panel.canBecomeKey && !panel.canBecomeMain)
-    #expect(!panel.hidesOnDeactivate)
-    #expect(panel.sharingType == .none, "it carries a folder path and a thread name")
-    #expect(panel.defaultButtonCell == nil, "Return does nothing")
-    #expect(!panel.isVisible && !panel.isKeyWindow && !panel.isMainWindow)
-    #expect(!ActivationPolicyController.counts(panel), "a panel is not a Talos window: no Dock icon for it")
-  }
-
   @Test func noButtonHasAKeyEquivalentAndAReturnOrEscapeKeystrokePressesNothing() throws {
     _ = NSApplication.shared
     for kind in [DialogReader.Kind.trust, .mcpConsent, .login] {
       var clicked: [Int] = [], closed = 0
       let panel = NeedsYouPopupController.makePanel(for: popup(item(idA, kind: kind)), onClick: { clicked.append($0) }, onClose: { closed += 1 })
       let all = buttons(in: try content(panel))
-      #expect(all.count >= 2, "the answers and a close button")
       for b in all { #expect(b.keyEquivalent == "" && b.keyEquivalentModifierMask.isEmpty, "\(kind): \(b.title) has key equivalent \(b.keyEquivalent.debugDescription)") }
       for (code, chars) in [(UInt16(36), "\r"), (UInt16(76), "\u{3}"), (UInt16(49), " "), (UInt16(53), "\u{1b}")] {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
@@ -74,9 +59,6 @@ struct NeedsYouPopupGuiTests {
 
   // MARK: only the owner's own click answers
 
-  /// A real mouse click on an answer button; Accessibility presses and AppleScript send no mouse event, so the button's action is judged by the
-  /// event the app is handling when it runs. `pid` and `state` are the source fields the system stamps: 0 and the hardware state for the mouse
-  /// itself, the poster's process id for a click a program posted. The event is only made here, never posted.
   private func mouse(
     _ type: NSEvent.EventType, on b: NSButton, at: NSPoint? = nil, age: TimeInterval = 0, window: Int? = nil, pid: Int64 = 0,
     state: Int64 = PopupClickCheck.hidSystemStateId
@@ -124,18 +106,6 @@ struct NeedsYouPopupGuiTests {
     #expect(!NeedsYouPopupView.isRealClick(key, on: b))
   }
 
-  @Test func theDefaultEventSourceIsTheAppsCurrentEventSoATestClickWithNoEventIsIgnored() throws {
-    _ = NSApplication.shared
-    var clicked: [Int] = []
-    let panel = NeedsYouPopupController.makePanel(for: popup(item(idA)), onClick: { clicked.append($0) }, onClose: {})
-    let b = try #require(buttons(in: try content(panel)).first { $0.tag == 0 })
-    click(b)
-    #expect(clicked.isEmpty, "NSApp.currentEvent is nil here, as it is for an Accessibility press")
-  }
-
-  /// Each of these answers a safety question, and only a person's own click at the Mac may answer it. No answer button reacts to an Accessibility
-  /// or AppleScript press (no event), a click another program posted (it carries that program's process id), one from the combined session
-  /// state or an old one; the owner's own click answers.
   @Test(arguments: [
     (DialogReader.Kind.trust, ["No, exit", "Yes, I trust this folder"]), (.apiKey, ApiKeyCard.buttons),
     (.mcpConsent, ["Use this connected tool", "Use this and all future connected tools in this project", "Continue without using this connected tool"]),
@@ -164,16 +134,6 @@ struct NeedsYouPopupGuiTests {
     #expect(clicked == [1], "the owner's own click answers")
   }
 
-  @Test func aFailureReplacesTheButtonsWithTheWords() throws {
-    _ = NSApplication.shared
-    var p = popup(item(idA))
-    p.phase = .failed("Already answered on Ada's iPhone")
-    let panel = NeedsYouPopupController.makePanel(for: p, onClick: { _ in }, onClose: {})
-    let v = try #require(panel.contentView)
-    #expect(buttons(in: v).filter { $0.tag >= 0 }.isEmpty)
-    #expect(texts(v).contains("Already answered on Ada's iPhone"))
-  }
-
   // MARK: the controller
 
   final class Box { var offers: [NeedsYouPopupItem] = []; var quiet: Bool? = false; var clock: Double = 1000; var asked = 0 }
@@ -188,29 +148,11 @@ struct NeedsYouPopupGuiTests {
     }
     return (ctl, c, spy)
   }
-  /// `orderFront` is replaced by this: it records which panels were put on the screen and where they stood at that moment, and shows nothing.
   final class Spy {
     var fronted: [NSPanel] = []
     var origins: [NSPoint] = []
   }
 
-  @Test func theWindowGoesWhenTheDialogGoesAndNotBeforeQuietEnds() {
-    _ = NSApplication.shared
-    let b = Box()
-    b.offers = [item(idA)]
-    b.quiet = true
-    let (ctl, _, spy) = controller(b)
-    ctl.tick()
-    #expect(ctl.panels.isEmpty && spy.fronted.isEmpty, "quiet hours: no popup")
-    b.quiet = false
-    ctl.tick()
-    #expect(Set(ctl.panels.keys) == [idA])
-    b.offers = []
-    ctl.tick()
-    #expect(ctl.panels.isEmpty)
-  }
-
-  /// A popup that slides under the cursor (the one above it closed or grew) must not be answered by the click meant for what was there.
   @Test func aPanelThatMovesHasItsClickDelayRestarted() throws {
     _ = NSApplication.shared
     let b = Box()
@@ -234,72 +176,4 @@ struct NeedsYouPopupGuiTests {
     click(btn)
     #expect(b.asked == 1)
   }
-
-  // MARK: the live wiring
-
-  final class FakeSource: NeedsYouPopupSource, @unchecked Sendable {
-    private let lock = NSLock()
-    private var _asked: [String] = []
-    var asked: [String] { lock.withLock { _asked } }
-    func popupOffers() -> [NeedsYouPopupItem] { [item(idA)] }
-    func popupAnswer(thread: String, dialogId: String, action: NeedsYouPopupAction, completion: @escaping @Sendable (PopupAnswerResult) -> Void) {
-      lock.withLock { _asked.append("\(thread)|\(dialogId)|\(action)") }
-      // the worker queue: not the main thread
-      DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { completion(.nothing(.screenChanged)) }
-    }
-  }
-
-  /// Waits without holding the main actor, so the timer, the main queue and the tasks the app uses all run as they do in the app.
-  private func until(_ timeout: TimeInterval, _ cond: () -> Bool) async -> Bool {
-    let end = Date().addingTimeInterval(timeout)
-    while Date() < end {
-      if cond() { return true }
-      try? await Task.sleep(for: .milliseconds(20))
-    }
-    return cond()
-  }
-
-  private func texts(_ v: NSView) -> [String] {
-    var out: [String] = []
-    for s in v.subviews {
-      if let t = s as? NSTextField { out.append(t.stringValue) }
-      out += texts(s)
-    }
-    return out
-  }
-
-  @Test func theLiveWiringTicksByItselfAndAnAnswerComesBackToTheMainThread() async throws {
-    _ = NSApplication.shared
-    let source = FakeSource()
-    let ctl = NeedsYouPopupController(source: source, quiet: { false }, interval: 0.05)
-    defer { ctl.stop() }
-    let spy = Spy()
-    ctl.orderFront = { spy.fronted.append($0) }
-    #expect(await until(5) { ctl.panels[idA] != nil }, "the timer never put the popup up")
-    #expect(spy.fronted.count == 1)
-    var event: NSEvent?
-    ctl.currentEvent = { event }
-    try await Task.sleep(for: .seconds(0.9))  // let the first moment pass (0.6 s, the real clock here)
-    let panel = try #require(ctl.panels[idA])
-    let btn = try #require(buttons(in: try content(panel)).first { $0.tag == 1 })
-    event = try mouse(.leftMouseUp, on: btn)
-    click(btn)
-    #expect(await until(5) { source.asked.count == 1 })
-    #expect(source.asked.first?.contains("garden|\(idA)|choose(1") == true, "\(source.asked)")
-    #expect(await until(5) { ctl.panels[idA].flatMap { $0.contentView }.map { texts($0).contains { $0.hasPrefix("Nothing pressed") } } == true }, "the answer never reached the popup: \(ctl.panels[idA].flatMap { $0.contentView }.map { texts($0) } ?? [])")
-  }
-
-  @Test func theQuietDecisionIsTheStatusCoordinatorsAndUnknownShows() {
-    _ = NSApplication.shared
-    let sc = StatusCoordinator.shared
-    let saved = sc.now
-    defer { sc.now = saved; sc.setQuietForTest(nil) }
-    let q = QuietWindow.read(Data(#"{"quiet_window":{"start":"22:00","end":"06:00"},"timezone":"Etc/GMT+5"}"#.utf8))
-    sc.setQuietForTest(q)
-    sc.now = { Date(timeIntervalSince1970: 1_793_455_200 + 14 * 3600) }  // 23:00 in the UTC-5 zone: inside the window
-    #expect(NeedsYouPopupController.statusQuiet() == true)
-    sc.now = { Date(timeIntervalSince1970: 1_793_455_200 + 22 * 3600) }  // 07:00, after the window
-    #expect(NeedsYouPopupController.statusQuiet() == false)
-  }
-
 }

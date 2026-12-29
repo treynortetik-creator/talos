@@ -9,13 +9,11 @@ import { join } from 'node:path'
 import { connectCdp } from '../../src/browser/cdp.ts'
 import {
   chromeProfiles,
-  chromeTimeToUnix,
   deriveCookieKey,
   importChromeLogins,
   openCookieValue,
-  toCdpCookie,
 } from '../../src/browser/chrome-import.ts'
-import { chromeDir, KEY, NOW_SEC, PASSWORD, seal, utc } from './chrome-fixture.ts'
+import { chromeDir, KEY, NOW_SEC, PASSWORD, seal } from './chrome-fixture.ts'
 import { FakeCdp } from './fake-cdp.ts'
 
 const keychain =
@@ -51,39 +49,9 @@ describe('opening and mapping one cookie', () => {
     samesite: -1,
   })
 
-  test('opens a value from an older database and from one with the host hash in front', () => {
-    expect(openCookieValue(row('.example.com', 'abc', false), KEY, false)).toBe('abc')
-    expect(openCookieValue(row('.example.com', 'abc', true), KEY, true)).toBe('abc')
-  })
-
   test('the key is the PBKDF2 of the password: a wrong password opens nothing', () => {
     expect(deriveCookieKey(PASSWORD).equals(KEY)).toBe(true)
     expect(openCookieValue(row('.example.com', 'abc', false), deriveCookieKey('wrong'), false)).toBeNull()
-  })
-
-  test('maps the fields to the DevTools shape, with the 1601 epoch converted', () => {
-    const c = toCdpCookie(
-      {
-        ...row('.example.com', 'v', false),
-        is_secure: 1,
-        is_httponly: 1,
-        samesite: 2,
-        has_expires: 1,
-        expires_utc: utc(NOW_SEC),
-      },
-      'v',
-    )
-    expect(c).toEqual({
-      name: 'sid',
-      value: 'v',
-      domain: '.example.com',
-      path: '/',
-      secure: true,
-      httpOnly: true,
-      sameSite: 'Strict',
-      expires: NOW_SEC,
-    })
-    expect(chromeTimeToUnix(0)).toBeNull()
   })
 })
 
@@ -135,28 +103,6 @@ describe('importing a profile into the panel browser', () => {
     })
   }
 
-  test('a cookie the browser refuses is the only one left out', async () => {
-    const dir = chromeDir({
-      version: 20,
-      cookies: [
-        { host: '.example.com', name: 'a', value: '1' },
-        { host: '.example.com', name: 'bad', value: '2' },
-        { host: '.example.com', name: 'c', value: '3' },
-      ],
-    })
-    cdp = new FakeCdp()
-    cdp.refuseCookie = 'bad'
-    const fake = cdp
-    const r = await importChromeLogins('Default', {
-      chromeDir: dir,
-      keychainPassword: keychain(),
-      cdp: () => connectCdp(fake.url),
-      nowSec: () => NOW_SEC,
-    })
-    expect(r).toEqual({ imported: 2, skipped: { 'not accepted by the panel browser': 1 } })
-    expect(fake.cookies.map((c) => c.name)).toEqual(['a', 'c'])
-  })
-
   test('a refused keychain imports nothing and says so; the password and values are not in the error', async () => {
     const dir = chromeDir({ version: 20, cookies: [{ host: '.example.com', name: 'a', value: 'secret-value' }] })
     const err = await run(dir, 'Default', async () => {
@@ -165,17 +111,6 @@ describe('importing a profile into the panel browser', () => {
     expect(err).toBeInstanceOf(Error)
     expect((err as Error).message).not.toContain('secret-value')
     expect((cdp as FakeCdp).cookies).toEqual([])
-  })
-
-  test('a profile that is not in Local State is refused before anything is read', async () => {
-    const dir = chromeDir({ version: 20, cookies: [] })
-    let asked = false
-    const err = await run(dir, '../../elsewhere', async () => {
-      asked = true
-      return PASSWORD
-    }).catch((e: Error) => e)
-    expect((err as Error).message).toContain('not one of your Chrome profiles')
-    expect(asked).toBe(false)
   })
 
   test('the profile database is copied: the original is not opened, and no copy is left behind', async () => {

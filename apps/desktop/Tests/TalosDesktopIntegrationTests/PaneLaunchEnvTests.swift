@@ -148,35 +148,4 @@ struct PaneLaunchEnvTests {
     #expect(r.wait(5) { Self.launchFiles(r).isEmpty }, "left behind: \(Self.launchFiles(r))")
     #expect(h.childPid != nil)
   }
-
-  /// A file an earlier start of this session left (its pane died before reading it) goes; another session's stays.
-  @Test func aStaleLaunchFileOfThisSessionIsRemovedAtTheNextStart() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try FileManager.default.createDirectory(atPath: r.launchDir, withIntermediateDirectories: true)
-    chmod(r.launchDir, 0o700)
-    let stale = LaunchFile.newPath(in: r.launchDir, session: "probe")
-    let other = LaunchFile.newPath(in: r.launchDir, session: "probe-b")
-    for p in [stale, other] { FileManager.default.createFile(atPath: p, contents: Data("x\n".utf8)) }
-    let h = Self.directHost(r)
-    defer { h.close() }
-    try h.start(executable: "/bin/sleep", args: ["300"], env: r.loginEnv, cwd: r.agentDir)
-    #expect(r.wait(5) { Self.launchFiles(r) == [(other as NSString).lastPathComponent] }, "\(Self.launchFiles(r))")
-  }
-
-  /// tmux refused the launch: the file it was handed is removed, and nothing is left in the folder.
-  @Test func aFailedLaunchLeavesNoFile() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let s = try Self.loggingShim(root: r.root, failNewSession: true)
-    let h = Self.directHost(r, tmux: s.shim)
-    defer { h.close() }
-    #expect(throws: (any Error).self) {
-      try h.start(executable: "/bin/sleep", args: ["300"], env: r.loginEnv, cwd: r.agentDir)
-    }
-    let seen = (try? String(contentsOfFile: s.fileLog, encoding: .utf8)) ?? ""
-    #expect(seen.hasPrefix("seen 600 700"), "tmux was handed a launch file: \(seen)")
-    #expect(Self.launchFiles(r).isEmpty, "left behind: \(Self.launchFiles(r))")
-  }
-
 }

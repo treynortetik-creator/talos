@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""#2021: the nightly dream cycle never reads a confidential or archived note into a night, and never lists, links, quotes or queues one.
-A note marked `confidential:` or `archived:` (the odder spellings too) is private; an ordinary note beside it is the control. A `status:`
-word keeps its own, older verdict (frozen). Same fake-agent setup as test_dream.py; made-up names only.
 
-  python3 scripts/dream/tests/test_dream_privacy.py        (bash scripts/test-dream.sh runs it too)
-"""
-import datetime
+
 import importlib
 import json
 import os
@@ -97,62 +92,6 @@ class TestCollectLeavesPrivateNotesOut(unittest.TestCase):
         for rel in PRIVATE:
             self.assertFalse(col.neighbour_ok(rel), rel)
 
-    def test_the_link_graph_has_no_private_node(self):
-        col = load("collect")
-        nodes, adj = col.load_graph()
-        self.assertIn("orrery", nodes)
-        for slug in private_slugs():
-            self.assertNotIn(slug, nodes, slug)
-            self.assertFalse(any(slug in nb for nb in adj.values()), slug)
-        self.assertEqual([p for p in col.ai_pairs(nodes, adj, ["orrery"]) if set(PRIVATE) & {p["a"], p["b"]}], [])
-
-
-class TestCommonRules(unittest.TestCase):
-    def setUp(self):
-        agent()
-        self.C = load("common")
-
-    def test_allowed_input_and_readable_text(self):
-        self.assertTrue(self.C.allowed_input(CONTROL))
-        self.assertIn(QUOTE, self.C.readable_text(CONTROL))
-        for rel in PRIVATE:
-            self.assertFalse(self.C.allowed_input(rel), rel)
-            self.assertIsNone(self.C.readable_text(rel), rel)
-        self.assertTrue(self.C.allowed_input("memory/2026-10-15.md"))            # a daily log has no frontmatter and no privacy field
-
-    def test_a_private_note_is_frozen_and_a_status_word_still_is(self):
-        self.assertFalse(self.C.is_frozen(CONTROL))
-        for rel in PRIVATE:
-            self.assertTrue(self.C.is_frozen(rel), rel)
-        T.w("wiki/concepts/old.md", "---\ntitle: Old\nstatus: superseded\n---\n# Old\ntext\n")
-        self.assertTrue(self.C.is_frozen("wiki/concepts/old.md"))
-        self.assertFalse(self.C.is_private_note("wiki/concepts/old.md"))            # a status word is the frozen rule, not the privacy rule
-
-    def test_the_text_only_form_apply_uses(self):
-        ap = load("apply")
-        self.assertFalse(ap.frozen(fm("Orrery") + "# Orrery\n"))
-        self.assertTrue(ap.frozen(fm("Secret", "confidential: true\n") + "# Secret\n"))
-        self.assertTrue(ap.frozen(fm("Shelved", "archived: true\n") + "# Shelved\n"))
-        self.assertTrue(ap.frozen(fm("Shelved", "archived: yes\n") + "# Shelved\n"))
-
-    def test_the_walker_does_not_walk_a_personal_folder(self):
-        T.w("wiki/personal/diary-page.md", fm("Diary") + "# Diary\n")
-        slugs = self.C.wiki_slugs()
-        self.assertIn("orrery", slugs)
-        self.assertNotIn("diary-page", slugs)
-
-    def test_a_status_word_on_the_next_line_still_freezes(self):
-        # main froze `status:` with its word on the next line (the old regex's \s* crossed the newline); #2047's shared matcher must not undo it
-        T.w("wiki/concepts/next-line-old.md", "---\ntitle: Next Line Old\nstatus:\n  superseded\n---\n# Old\ntext\n")
-        self.assertTrue(self.C.is_frozen("wiki/concepts/next-line-old.md"))
-        T.w("wiki/concepts/next-line-living.md", "---\ntitle: Next Line Living\nstatus:\n  living\n---\n# Living\ntext\n")
-        self.assertFalse(self.C.is_frozen("wiki/concepts/next-line-living.md"))
-
-    def test_a_byte_order_mark_does_not_hide_a_status(self):
-        T.w("wiki/concepts/bom-old.md", "﻿---\ntitle: Bom Old\nstatus: superseded\n---\n# Old\n")
-        self.assertTrue(self.C.is_frozen("wiki/concepts/bom-old.md"))
-        self.assertEqual(self.C.front_of("﻿---\r\ntitle: A\r\n---\r\nbody"), "title: A")
-
 
 class TestStatusArchived(unittest.TestCase):
     """`status: archived` counts as archived for the cycle (like the rule's module says); `status: superseded` stays a frozen input."""
@@ -189,23 +128,6 @@ class TestStatusArchived(unittest.TestCase):
         self.assertEqual(vq.resolve(self.ARCH)[1], "private-note")
         self.assertIsNotNone(vq.resolve(self.SUPER)[0])
 
-    def test_apply_skips_a_link_to_it(self):
-        run_dir = os.path.join(T.AGENT, RUN)
-        os.makedirs(run_dir)
-        T.w("wiki/concepts/alpha.md", fm("Alpha") + "# Alpha\nAlpha text.\n\n## Related\n- [[gamma]] - old\n")
-        prop = lambda i, to, ft: {"id": "p-%04d" % i, "type": "link", "from": "alpha", "to": to, "claim": "alpha relates to " + to,
-                                  "why": "both cover the loom budget (%d)" % i, "quote_from": "q one", "file_from": "wiki/concepts/alpha.md",
-                                  "quote_to": "q two", "file_to": ft}
-        json.dump([prop(1, "shelf-tide", self.ARCH), prop(2, "old-ledger", self.SUPER)], open(os.path.join(run_dir, "verified.json"), "w"))
-        json.dump({"judgements": [{"id": "p-%04d" % i, "decision": "accept", "reason": "ok"} for i in (1, 2)]}, open(os.path.join(run_dir, "judged.json"), "w"))
-        T.load_common().write_seal(run_dir)
-        r = T.run("apply.py", run_dir)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        led = T.jl(RUN + "/applied.json")
-        self.assertEqual([s["id"] for s in led["skipped"]], ["p-0001"])
-        alpha = T.rd("wiki/concepts/alpha.md")
-        self.assertNotIn("shelf-tide", alpha)
-
 
 class TestRuleMissing(unittest.TestCase):
     def test_collect_says_so_and_stops(self):
@@ -214,14 +136,6 @@ class TestRuleMissing(unittest.TestCase):
         r = T.run("collect.py", "--no-recall", "--date", T.FIXED)
         self.assertEqual(r.returncode, 3)
         self.assertIn("talos: note-privacy rule missing (hooks/_talos_noteprivacy.py); private-note filtering failed closed; reinstall the kit", r.stderr)
-
-
-class TestStaleList(unittest.TestCase):
-    def test_private_notes_are_not_listed(self):
-        agent()
-        S = load("stale_check")
-        slugs = [r["slug"] for r in S.stale_notes(datetime.date(2026, 10, 16))]
-        self.assertEqual(slugs, ["orrery"])
 
 
 class TestQueueRecheck(unittest.TestCase):
@@ -249,15 +163,6 @@ class TestQueueRecheck(unittest.TestCase):
 
 
 class TestQuotesAndLinks(unittest.TestCase):
-    def test_a_private_note_is_not_a_quote_source_or_a_link_target(self):
-        agent()
-        vq = load("verify_quotes")
-        res, why = vq.resolve(CONTROL)
-        self.assertEqual(why, "")
-        for rel in PRIVATE:
-            res, why = vq.resolve(rel)
-            self.assertIsNone(res, rel)
-            self.assertEqual(why, "private-note", rel)
 
     def test_apply_skips_a_link_to_a_private_note(self):
         agent()

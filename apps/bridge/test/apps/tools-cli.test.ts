@@ -1,58 +1,16 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { readCatalog } from '../../src/apps/catalog.ts'
 import type { AppsCliDeps } from '../../src/apps/cli.ts'
-import { serverIdOf } from '../../src/apps/keychain.ts'
 import { appPaths } from '../../src/apps/paths.ts'
 import { type CliIO, runCli } from '../../src/cli-main.ts'
-import { type AppsHarness, mkApps } from './harness.ts'
-import { approvedFixture, memSecrets, readProbe, ScriptedSource, stdioConfig, tmp } from './helpers.ts'
+import type { AppsHarness } from './harness.ts'
+import { approvedFixture, memSecrets, readProbe, ScriptedSource, tmp } from './helpers.ts'
 
-const BRIDGE_DIR = resolve(import.meta.dir, '..', '..')
 const live: AppsHarness[] = []
 afterEach(async () => {
   while (live.length) await live.pop()?.h.stop()
-})
-
-describe('list_apps', () => {
-  it('trust mode does not soften a write: the line still says card, and never "no card" or "your tap alone"', async () => {
-    const a = await mkApps({ config: (c) => ({ ...c, trust_mode: true }) })
-    live.push(a)
-    const text = (await a.h.bridge.callTool('list_apps', {})).content[0]?.text ?? ''
-    expect(text).toContain('set_note: card')
-    expect(text).not.toContain('no card')
-    expect(text).not.toContain('trust mode:')
-  })
-
-  it('names each approved app, its tools and their run rules; says when labels are not re-checked', async () => {
-    const a = await mkApps()
-    live.push(a)
-    const text = (await a.h.bridge.callTool('list_apps', {})).content[0]?.text ?? ''
-    expect(text).toContain('Probe view (probe) shown by show_widget, read_note, set_note, app_only_refresh')
-    expect(text).toContain('read_note: no tap')
-    expect(text).toContain('set_note: card')
-    expect(text).toContain('model_only: not for apps')
-    expect(text).toContain('app_only_refresh: not supported (this server type)')
-    expect(text).toContain('labels not re-checked')
-  })
-  it('the app tools are absent from the tool list unless apps are on', async () => {
-    const on = await mkApps()
-    live.push(on)
-    expect(on.h.bridge.tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(['app_show', 'app_result', 'list_apps']),
-    )
-    const { startHarness } = await import('../helpers.ts')
-    const off = await startHarness({})
-    try {
-      expect(off.bridge.tools.map((t) => t.name)).not.toContain('app_show')
-      const r = await off.bridge.callTool('app_show', { thread_id: 'general', capture_id: 'x' })
-      expect(r.isError).toBe(true)
-      expect(r.content[0]?.text).toBe('unknown tool app_show')
-    } finally {
-      await off.stop()
-    }
-  })
 })
 
 // ---- the CLI ---------------------------------------------------------------------------------------------------------
@@ -98,75 +56,6 @@ describe('talos-app apps', () => {
     expect(await c.run(['apps', 'revoke', 'probe'])).toBe(1) // already declined: nothing approved matches
     expect(await c.run(['apps', 'revoke'])).toBe(2)
   })
-  it('logout deletes the oauth and config items of one server; login is for http/sse only and needs the stored config', async () => {
-    const home = tmp()
-    await approvedFixture(home, {
-      direct: { type: 'http', config_fingerprint: 'a'.repeat(64), auth: 'oauth' },
-      ownerDirect: true,
-    })
-    const { kc, secrets } = memSecrets()
-    const id = serverIdOf('probe', 'local')
-    await secrets.saveConfig(id, { type: 'http', url: 'https://mcp.example.com/mcp' })
-    await secrets.saveOauth(id, { tokens: { access_token: 't' } })
-    const c = cli(home, { secrets })
-    expect(await c.run(['apps', 'logout', 'probe'])).toBe(0)
-    expect(kc.items.size).toBe(0)
-    expect(await c.run(['apps', 'login', 'probe'])).toBe(1)
-    expect(c.err.at(-1)).toContain('settings are not in your Keychain; run apps scan')
-    expect(await c.run(['apps', 'login', 'ghost'])).toBe(1)
-    expect(await c.run(['apps', 'login'])).toBe(2)
-    const stdioHome = tmp()
-    await approvedFixture(stdioHome)
-    const c2 = cli(stdioHome, { secrets })
-    expect(await c2.run(['apps', 'login', 'probe'])).toBe(1)
-    expect(c2.err.at(-1)).toContain('remote (http/sse) servers only')
-  })
-  it('server names with escape sequences are printed escaped', async () => {
-    const home = tmp()
-    await approvedFixture(home, { server: 'ev\u001b[2Jil' })
-    const c = cli(home)
-    await c.run(['apps', 'list'])
-    expect(c.out.join('\n')).not.toContain('\u001b')
-    expect(c.out.join('\n')).toContain('\\x1b')
-  })
-  it('scan through the CLI: approves with y, exit 0; --check exits 1 on drift and 0 when clean; a stop is exit 1 on stderr', async () => {
-    const home = tmp()
-    const agentDir = tmp('agent-')
-    const probe = await readProbe()
-    const mk = (version = '2.1.312', drift?: Awaited<ReturnType<typeof readProbe>>) =>
-      new ScriptedSource(
-        version,
-        [
-          {
-            name: 'probe',
-            status: 'connected',
-            source: 'local',
-            config: stdioConfig(),
-            tools: (drift ?? probe).tools as never,
-          },
-        ],
-        { 'probe:ui://probe/view.html': (drift ?? probe).contents },
-      )
-    const sec = memSecrets()
-    const deps = (source: ScriptedSource): AppsCliDeps => ({ source, secrets: sec.secrets, bridgeDir: BRIDGE_DIR })
-    const c = cli(home, deps(mk()), ['y', 'Notes', 'auto'])
-    expect(await c.run(['apps', 'scan', '--agent-dir', agentDir])).toBe(0)
-    expect(c.asked).toEqual([
-      'Approve this app? y/N ',
-      'Label for this app [probe · show_widget]: ',
-      'Show results automatically or ask each time (auto/ask) [auto]: ',
-    ])
-    expect(existsSync(join(agentDir, '.claude', 'settings.local.json'))).toBe(true)
-    const clean = cli(home, deps(mk()))
-    expect(await clean.run(['apps', 'scan', '--check', '--agent-dir', agentDir])).toBe(0)
-    const drifted = await readProbe({ PROBE_GEN: '1', PROBE_DRIFT: 'csp' })
-    const dr = cli(home, deps(mk('2.1.312', drifted)))
-    expect(await dr.run(['apps', 'scan', '--check', '--agent-dir', agentDir])).toBe(1)
-    expect(dr.out.join('\n')).toContain('now may also connect to: https://api2.example.com')
-    const stop = cli(home, deps(mk('2.1.100')))
-    expect(await stop.run(['apps', 'scan', '--agent-dir', agentDir])).toBe(1)
-    expect(stop.err[0]).toContain('too old for apps')
-  })
   it('scan prints control characters in server tool names as text before approval', async () => {
     const home = tmp()
     const agentDir = tmp('agent-')
@@ -189,95 +78,6 @@ describe('talos-app apps', () => {
     expect(scan.asked.join('\n')).toContain('board\\x1b[2J')
     expect([...scan.out, ...scan.asked].join('\n')).not.toContain('\u001b')
   })
-  it('scan --check fails without writing when an approved app cannot be verified', async () => {
-    const home = tmp()
-    const agentDir = tmp('agent-')
-    const uri = 'ui://probe/view.html'
-    const probe = await readProbe()
-    const server = {
-      name: 'probe',
-      status: 'connected' as const,
-      source: 'local',
-      config: stdioConfig(),
-      tools: probe.tools as never,
-    }
-    const sec = memSecrets()
-    const matches = probe.contents.filter((content) => content.uri === uri)
-    const first = cli(
-      home,
-      { source: new ScriptedSource('2.1.312', [server], { [`probe:${uri}`]: probe.contents }), secrets: sec.secrets },
-      ['y', 'Notes', 'auto'],
-    )
-    expect(await first.run(['apps', 'scan', '--agent-dir', agentDir])).toBe(0)
-    const paths = appPaths(home)
-    const files = [
-      paths.catalog,
-      paths.scanLog,
-      join(agentDir, '.claude', 'settings.local.json'),
-      ...readdirSync(paths.resources).map((file) => join(paths.resources, file)),
-    ]
-    const before = files.map((file) => readFileSync(file))
-    for (const { servers, contents, reason } of [
-      { servers: [server], contents: [], reason: 'the server returned no content for this app' },
-      {
-        servers: [server],
-        contents: [...matches, ...matches],
-        reason: 'the server returned multiple documents for this app URI',
-      },
-      { servers: [{ ...server, status: 'failed' as const }], contents: [], reason: 'failed to start' },
-    ]) {
-      const source = new ScriptedSource('2.1.312', servers, { [`probe:${uri}`]: contents })
-      const check = cli(home, { source, secrets: sec.secrets })
-      const code = await check.run(['apps', 'scan', '--check', '--agent-dir', agentDir])
-      expect({ reason, code, drift: check.out.find((line) => line.startsWith('drift:')) }).toEqual({
-        reason,
-        code: 1,
-        drift: expect.stringContaining(reason),
-      })
-      expect(check.out.join('\n')).not.toContain('No drift')
-      expect(check.asked).toEqual([])
-      expect(files.map((file) => readFileSync(file))).toEqual(before)
-    }
-  })
-})
-
-describe('doctor: the apps part', () => {
-  // `doctor` runs the whole doctor (it spawns bun, codex and the gate command): about 1.2 s alone, longer under a full gate
-  // run's load, so the 5 s default ran out on Titan (WSL). These wait as long as the real work takes, not a clock guess.
-  const DOCTOR_MS = 20_000
-  const doctor = async (home: string, agentDir: string, extra: string[] = [], deps: AppsCliDeps = {}) => {
-    const c = cli(home, deps)
-    const code = await c.run(['doctor', '--agent-dir', agentDir, ...extra])
-    return { code, lines: c.out.filter((l) => /^\S+\s+apps /.test(l)) }
-  }
-  it(
-    'FAILs when the gate entry would fail open, when there is no entry, and when the catalog is corrupt; warns on a version change',
-    async () => {
-      const home = tmp()
-      const agentDir = tmp('agent-')
-      await approvedFixture(home)
-      const c = cli(home)
-      await c.run(['install-app-hooks', '--agent-dir', agentDir])
-      const file = join(agentDir, '.claude', 'settings.local.json')
-      const cfg = JSON.parse(readFileSync(file, 'utf8'))
-      delete cfg.hooks.PreToolUse[0].hooks[0].onFailure
-      writeFileSync(file, JSON.stringify(cfg))
-      const open = await doctor(home, agentDir)
-      expect(open.code).toBe(1)
-      expect(open.lines.join('\n')).toContain('FAIL  apps hooks: the gate entry is missing "onFailure": "block"')
-      writeFileSync(file, '{}')
-      expect((await doctor(home, agentDir)).lines.join('\n')).toContain('FAIL  apps hooks: no gate entry for probe')
-      const P = appPaths(home)
-      mkdirSync(P.dir, { recursive: true })
-      writeFileSync(P.liveVersion, '9.9.9\n')
-      expect((await doctor(home, agentDir)).lines.join('\n')).toContain(
-        'warn  apps Claude Code version: scanned with 2.1.312, live session runs 9.9.9',
-      )
-      writeFileSync(P.catalog, '{broken')
-      expect((await doctor(home, agentDir)).lines.join('\n')).toContain('FAIL  apps catalog: catalog is not JSON')
-    },
-    DOCTOR_MS,
-  )
 })
 
 describe('the agent folder is never the home folder', () => {

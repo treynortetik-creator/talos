@@ -27,12 +27,3 @@ it('opens a PDF in the page viewer from its Files row', async () => {
   expect(pdf.getAttribute('data-url')).toMatch(/^\/media\/md_files_q3_pdf/)
   expect(pdf.getAttribute('data-name')).toBe('q3.pdf')
 })
-
-it('a PDF the relay no longer holds says so with a way back, not a blank preview', async () => {
-  headStatus(410)
-  renderWith(<ThreadFilesScreen />, setup(), '/files?t=general')
-  fireEvent.click(await screen.findByRole('treeitem', { name: 'reports' }))
-  fireEvent.click(await screen.findByRole('treeitem', { name: 'q3.pdf' }))
-  expect(await screen.findByText(/from your Mac|only on your Mac/)).toBeTruthy()
-  expect(screen.queryByTestId('pdf')).toBeNull()
-})

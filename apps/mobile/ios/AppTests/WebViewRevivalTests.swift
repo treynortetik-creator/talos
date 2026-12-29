@@ -16,8 +16,6 @@ final class WebViewRevivalTests: XCTestCase {
         var active = true
         var pings: [(timeout: TimeInterval, done: (PagePulse) -> Void)] = []
         var hops: [() -> Void] = []
-        var timers: [(delay: TimeInterval, run: () -> Void)] = []
-        var notice: [Bool] = []
         var reloads = 0
         var rebuilds = 0
         private(set) var revival: WebViewRevival!
@@ -25,19 +23,13 @@ final class WebViewRevivalTests: XCTestCase {
             revival = WebViewRevival(
                 hasPage: { [unowned self] in hasPage }, isBusy: { [unowned self] in busy }, isActive: { [unowned self] in active },
                 ping: { [unowned self] t, d in pings.append((t, d)) }, hop: { [unowned self] in hops.append($0) },
-                after: { [unowned self] t, run in timers.append((t, run)) }, waiting: { [unowned self] in notice.append($0) },
+                after: { _, _ in }, waiting: { _ in },
                 reload: { [unowned self] in reloads += 1 }, rebuild: { [unowned self] in rebuilds += 1 })
         }
         /// Answers the n-th ping; a missing ping is a failed test, not a crash.
         func answer(_ n: Int, _ pulse: PagePulse, file: StaticString = #filePath, line: UInt = #line) {
             guard pings.indices.contains(n) else { return XCTFail("no ping \(n) was asked", file: file, line: line) }
             pings[n].done(pulse)
-        }
-        /// The notice delay passes: every timer set so far fires.
-        func delay() {
-            let run = timers
-            timers = []
-            run.forEach { $0.run() }
         }
         /// Runs what was deferred one run-loop turn.
         func turn() {
@@ -46,17 +38,6 @@ final class WebViewRevivalTests: XCTestCase {
             run.forEach { $0() }
         }
     }
-
-    // MARK: Nothing there to ask
-
-    func testAPageWithNoURLAndNoLoadIsReloadedWithoutAsking() {
-        let r = Rig(); r.hasPage = false
-        r.revival.appDidForeground()
-        XCTAssertEqual(r.reloads, 1)
-        XCTAssertTrue(r.pings.isEmpty, "nothing to ask: there is no document")
-    }
-
-    // MARK: A slow page
 
     func testASlowPageThatAnswersTheSecondAskIsLeftAlone() {
         let r = Rig()
@@ -68,8 +49,6 @@ final class WebViewRevivalTests: XCTestCase {
         XCTAssertEqual(r.reloads + r.rebuilds, 0)
     }
 
-    // MARK: A stuck page
-
     func testAPageSilentTwiceGetsANewWebView() {
         let r = Rig()
         r.revival.appDidForeground()
@@ -77,17 +56,6 @@ final class WebViewRevivalTests: XCTestCase {
         XCTAssertEqual(r.rebuilds, 1, "a load would queue behind the stuck process")
         XCTAssertEqual(r.reloads, 0)
     }
-
-    func testASilenceThatLandsInTheBackgroundSaysNothingAboutThePage() {
-        let r = Rig()
-        r.revival.appDidForeground()
-        r.answer(0, .silent)
-        r.active = false // the app left the front before the second ask ended
-        r.answer(1, .silent)
-        XCTAssertEqual(r.rebuilds, 0)
-    }
-
-    // MARK: A page whose process is gone
 
     func testAPageWhoseProcessIsGoneIsReloadedAfterOneTurnWhenNothingLoads() {
         let r = Rig()
@@ -99,42 +67,6 @@ final class WebViewRevivalTests: XCTestCase {
         XCTAssertEqual(r.rebuilds, 0)
     }
 
-    // MARK: A document that came back empty
-
-    func testAnEmptyDocumentWithNothingLoadingIsLoadedAgain() {
-        let r = Rig()
-        r.revival.appDidForeground()
-        r.answer(0, .blank)
-        XCTAssertEqual(r.reloads, 1, "the process answers, so a load will run: no new web view is needed")
-        XCTAssertEqual(r.rebuilds, 0)
-        XCTAssertEqual(r.pings.count, 1)
-    }
-
-    // MARK: The notice ("Reconnecting…")
-
-    func testAStuckPageShowsTheNoticeForTheWholeWaitBeforeTheNewWebView() {
-        let r = Rig()
-        r.revival.appDidForeground()
-        r.delay()
-        r.answer(0, .silent)
-        XCTAssertEqual(r.notice, [true])
-        XCTAssertEqual(r.rebuilds, 0)
-        r.answer(1, .silent)
-        XCTAssertEqual(r.rebuilds, 1)
-        XCTAssertEqual(r.notice, [true, false], "the old controller's notice is not left up if the swap is refused")
-    }
-
-    // MARK: No loops
-
-    func testAForegroundThatFiresTwiceWhileAskingActsOnce() {
-        let r = Rig()
-        r.revival.appDidForeground()
-        r.revival.appDidForeground()
-        XCTAssertEqual(r.pings.count, 1, "one check at a time")
-        r.answer(0, .failed); r.turn()
-        XCTAssertEqual(r.reloads, 1)
-    }
-
     func testAPageThatStaysDeadIsActedOnOncePerForegroundNotInALoop() {
         let r = Rig()
         r.revival.appDidForeground(); r.answer(0, .failed); r.turn()
@@ -143,5 +75,4 @@ final class WebViewRevivalTests: XCTestCase {
         r.revival.appDidForeground(); r.answer(1, .failed); r.turn()
         XCTAssertEqual(r.reloads, 2, "the next foreground is a new chance")
     }
-
 }

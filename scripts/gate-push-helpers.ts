@@ -1,7 +1,6 @@
-// Shared by gate-push.lease.test.ts, gate-push.handoff.test.ts, gate-push.rebase.test.ts, gate-push.rest.test.ts: their helpers and fixtures.
+// Shared by gate-push.lease.test.ts, gate-push.handoff.test.ts, gate-push.rest.test.ts: their helpers and fixtures.
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -70,19 +69,6 @@ export function setup() {
     join(bin, 'pnpm'),
     `echo "pnpm $*" >> "$CALLS"
 if [ "$*" = "-s typecheck" ] && [ -n "$ON_TYPECHECK" ] && [ ! -e "$CALLS.once" ]; then : > "$CALLS.once"; sh -c "$ON_TYPECHECK"; fi
-if [ "$*" = "-s typecheck" ] && [ -n "$ON_EVERY_TYPECHECK" ]; then sh -c "$ON_EVERY_TYPECHECK"; fi
-if [ "$*" = "-s typecheck" ] && [ -n "$WAIT_FOR_MARK" ] && [ -e "$CALLS.once" ] && [ -e "$CALLS.first" ]; then n=0; while [ ! -e "$WAIT_FOR_MARK" ] && [ $n -lt 800 ]; do sleep 0.05; n=$((n+1)); done; fi
-if [ "$*" = "-s typecheck" ]; then : > "$CALLS.first"; fi
-if [ "$*" = "-s typecheck" ] && [ -n "$LEASE_PROBE" ]; then git ls-remote origin refs/locks/push | wc -l | tr -d ' ' >> "$CALLS.lease"; fi
-[ -n "$HEAVY_LOCK_JUMP" ] && echo "jump $*" >> "$CALLS"
-[ -n "$HEAVY_LOCK_PUSH" ] && echo "pnpm $*" >> "$CALLS.push"
-[ -n "$FAIL" ] && [ "$*" = "-s typecheck" ] && exit 1
-case "$*" in
-  "exec vitest related"*) [ -n "$VITEST_OUT" ] && { printf '%s\\n' "$VITEST_OUT"; exit 1; } ;;
-  "exec vitest run") [ -n "$VALL_OUT" ] && { printf '%s\\n' "$VALL_OUT"; exit 1; } ;;
-  "exec vitest run "*"--project web"*) [ -n "$VPROJ_OUT" ] && { printf '%s\\n' "$VPROJ_OUT"; exit 1; } ;;
-  "exec vitest run "[!-]*) [ -n "$READERS_FAIL" ] && case "$*" in *"$READERS_FAIL"*) printf 'FAIL %s\\n' "$READERS_FAIL"; exit 1 ;; esac ;;
-esac
 exit 0`,
   )
   const put = (dir: string, file: string, text = 'x\n') => {
@@ -138,13 +124,9 @@ exit 0`,
     ok(dir, 'add', '-A')
     ok(dir, 'commit', '-qm', 'change')
   }
-  /** A commit from the other machine, pushed to origin: a shell line for ON_TYPECHECK. */
-  const otherPushes = (file: string) =>
-    `cd '${other}' && git pull -q && mkdir -p '${dirname(file)}' && echo 'from the other machine' > '${file}' && git add -A && git commit -qm other && git push -q origin HEAD:main`
   const gatePush = (e: Record<string, string> = {}, args: string[] = []) => {
     rmSync(log, { force: true })
     rmSync(`${log}.once`, { force: true })
-    rmSync(`${log}.first`, { force: true })
     // a run that hangs fails here in minutes, naming itself (groupLimited, gate-test-env.ts)
     const r = spawnSync(...groupLimited(scaled(240_000) / 1000, ['bash', 'scripts/gate.sh', '--push', ...args]), {
       cwd: clone,
@@ -154,24 +136,5 @@ exit 0`,
     return { code: r.status, err: r.stderr }
   }
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [])
-  const lease = () => ok(clone, 'ls-remote', 'origin', 'refs/locks/push')
-  /** A lease on origin held by another machine until `until` (seconds since 1970). */
-  const leaseHeld = (machine: string, until: number) => {
-    const sha = ok(
-      clone,
-      'commit-tree',
-      ok(clone, 'hash-object', '-t', 'tree', '/dev/null'),
-      '-m',
-      `talos push lease\n\nmachine=${machine}\nuntil=${until}\nuntil_iso=2026-11-12T00:00:00Z\npid=1`,
-    )
-    ok(clone, 'push', '-q', 'origin', `${sha}:refs/locks/push`)
-  }
-  return { T, clone, other, origin, env, git, ok, change, otherPushes, gatePush, calls, lease, leaseHeld }
-}
-
-/** The stamp's gate value: one sha over scripts/gate.sh, then every file under scripts/gate/ in byte order. */
-export const gateSum = (repo: string) => {
-  const h = createHash('sha256').update(readFileSync(join(repo, 'scripts/gate.sh')))
-  for (const f of readdirSync(join(repo, 'scripts/gate')).sort()) h.update(readFileSync(join(repo, 'scripts/gate', f)))
-  return h.digest('hex')
+  return { T, clone, other, origin, env, git, ok, change, gatePush, calls }
 }

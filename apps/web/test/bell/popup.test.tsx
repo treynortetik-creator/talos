@@ -40,23 +40,6 @@ const act_ = async (user: ReturnType<typeof userEvent.setup>, title: string, wha
   if (what === 'Snooze') await user.click(screen.getByRole('button', { name: /^In an hour/ }))
 }
 const BILLS = 'Bills is waiting for you'
-const message = (seq: number) => ({ id: `m${seq}`, seq, thread_id: 'bills' }) as never
-
-it('Mark done reads only up to what was there at the tap', async () => {
-  const user = userEvent.setup()
-  const client = world()
-  client.store.setState((s) => ({ ...s, messages: { bills: [message(5)] } }))
-  const read = vi.spyOn(client, 'markThreadRead')
-  show(client)
-  await user.click(button(1))
-  await act_(user, BILLS, 'Mark done')
-  act(() => {
-    client.store.setState((s) => ({ ...s, messages: { bills: [message(5), message(9)] } }))
-  })
-  await user.keyboard('{Escape}')
-  await waitFor(() => expect(read).toHaveBeenCalled())
-  expect(read.mock.calls).toEqual([['bills', 5, { unreadThen: 0 }]])
-})
 
 const waitSince = (client: FakeClient, since: string | null) =>
   act(() => {

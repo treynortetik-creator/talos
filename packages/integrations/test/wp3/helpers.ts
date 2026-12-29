@@ -39,10 +39,3 @@ export function signedReq(
     now,
   }
 }
-
-/** Replaces random ids so normalizer output can be snapshotted. */
-export function stable<T extends { id: string; connection: string }>(
-  events: T[],
-): Array<Omit<T, 'id'> & { id: string }> {
-  return events.map((e) => ({ ...e, id: '<event id>' }))
-}

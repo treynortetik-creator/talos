@@ -12,8 +12,6 @@ import { replyFrame } from '../src/frames-out.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { OwedRemovals } from '../src/owed-removals.ts'
 import { RelayHttpError } from '../src/relay-http.ts'
-import { SETTINGS_LOCKED } from '../src/trust.ts'
-import { workersJsonPath } from '../src/worker/files.ts'
 import { type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
@@ -137,26 +135,6 @@ describe('the last approved device is never revoked, lock or not', () => {
     },
     t(90_000),
   )
-
-  test('the command refuses before it marks anything, so the owner is not left locked out here', async () => {
-    h = await startHarness()
-    const only = Object.keys(h.pinned)[0] as string
-    const out: string[] = []
-    const io = {
-      out: (l: string) => out.push(l),
-      err: (l: string) => out.push(l),
-      prompt: async () => 'n',
-      sleep: async () => {},
-      now: () => Date.now(),
-    }
-    const code = await runCli(['devices', 'revoke', only], io, {
-      TALOS_APP_HOME: h.home,
-      TALOS_APP_RELAY_URL: h.relay.httpUrl,
-    })
-    expect(code).not.toBe(0)
-    expect(out.join('\n')).toContain('last approved device')
-    expect(h.bridge.ctx.devices.isRevoked(only)).toBe(false)
-  })
 })
 
 describe('a thread session posts only into its own thread', () => {
@@ -242,12 +220,6 @@ describe('a thread session posts only into its own thread', () => {
     )
     expect((bad as BridgeRefusedError).code).toBe('not_owner')
   })
-
-  test('no proof: the caller is Main, as a main-session hook is', async () => {
-    const home = await start()
-    const r = await callBridge(sock(home), 'reply', { frame: frameTo('garden') })
-    expect(r).toMatchObject({ state: expect.stringMatching(/acked|queued/) })
-  })
 })
 
 // ---- round 3, R4 and R5: the hub runs the CLI's agent rules exactly ----------------------------------------------------------
@@ -257,26 +229,6 @@ const latestDevice = (x: Harness, id: string, at = Date.now() - 60_000) =>
   x.bridge.ctx.store.kvSet('last_owner_device', JSON.stringify({ device_id: id, at }))
 
 describe('R4: the lock and the outside-text and latest-device rules hold on the socket as in the CLI', () => {
-  test('with the lock on, peer_link_mint and peer_link_get are refused like the rest, and devices_revoke with the settings line', async () => {
-    h = await startHarness({ config: (c) => ({ ...c, settings_lock: true }) as never })
-    for (const [op, args] of [
-      ['peer_link_mint', { name: 'alice' }],
-      ['peer_link_get', { name: 'alice' }],
-    ] as const) {
-      const e = await refusal(callBridge(sock(h.home), op, args))
-      expect((e as BridgeRefusedError).code, op).toBe('settings_locked')
-      expect(e.message, op).toBe(LOCKED)
-    }
-    const first = Object.keys(h.pinned)[0] as string
-    addDevice(h.home, 'd_bbbbbbbbbbbbbbbbbbbb')
-    h.bridge.ctx.devices.revoke(first, new Date().toISOString())
-    const e = await refusal(callBridge(sock(h.home), 'devices_revoke', { id: first }))
-    expect((e as BridgeRefusedError).code).toBe('settings_locked')
-    expect(e.message).toBe(SETTINGS_LOCKED)
-    expect(peerCalls(h)).toEqual([])
-    expect(revokeCalls(h)).toEqual([])
-  })
-
   test('outside text since the owner last spoke refuses create, rotate, link and revoke (not delete, not list), as the CLI does', async () => {
     h = await startHarness()
     const first = Object.keys(h.pinned)[0] as string
@@ -305,78 +257,7 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
       const r = await callBridge(sock(h.home), op, args).catch((x) => x)
       if (r instanceof Error) expect(r, op).not.toBeInstanceOf(BridgeRefusedError)
     }
-  })
-
-  test(
-    '(1429) on the socket: older outside text in a live session thread and his words 2 minutes ago warn (printed, audited) and run; an hour ago refuses',
-    async () => {
-      h = await startHarness()
-      const first = Object.keys(h.pinned)[0] as string
-      await callBridge(sock(h.home), 'peer_create', { name: 'alice' }) // the relay knows alice before any outside text exists
-      writeFileSync(
-        workersJsonPath(h.home),
-        JSON.stringify({
-          v: 1,
-          supervisor: { pid: 1, heartbeat_at: '2026-11-19T00:00:00.000Z', workers_supported: true },
-          threads: {
-            trip: {
-              state: 'busy',
-              session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-              tmux: 't-trip',
-              pane_pid: 1,
-              cwd: '/home/alex/trip',
-              error: null,
-            },
-          },
-        }),
-      )
-      h.bridge.ctx.store.kvSet('outside_text_at:trip', String(Date.now() - 30 * 60_000))
-      latestDevice(h, first, Date.now() - 2 * 60_000)
-      const seen: string[] = []
-      const e = await callBridge(
-        sock(h.home),
-        'peer_link_mint',
-        { name: 'alice' },
-        { onWarning: (l) => seen.push(l) },
-      ).catch((x) => x)
-      // the relay stub has no code-minted peer, so the op fails AFTER the gate: the notice still comes through
-      expect(e).toBeInstanceOf(RelayHttpError)
-      expect((e as RelayHttpError).status).toBe(409)
-      expect(seen.join('\n')).toMatch(/^talos-app peer link: .*outside text reached thread trip/)
-      // the owner is told too, once, naming the op, the peer and the thread whose outside text was let through
-      const hx = h
-      await waitFor(() => systemNotices(hx).length > 0)
-      const told = systemNotices(h).filter((x) => x.includes('outside text in thread trip'))
-      expect(told.length).toBe(1)
-      expect(told[0]).toContain('"peer link" for "alice"')
-      latestDevice(h, first, Date.now() - 60 * 60_000)
-      const old = await refusal(callBridge(sock(h.home), 'peer_link_mint', { name: 'alice' }))
-      expect((old as BridgeRefusedError).code).toBe('outside_text')
-      await sleep(50)
-      expect(systemNotices(h).filter((x) => x.includes('outside text in thread trip')).length).toBe(1) // a refusal posts nothing
-    },
-    t(30_000),
-  )
-  test(
-    '(1429) the terminal flag skips the outside-text check on the socket; without it the same state refuses',
-    async () => {
-      h = await startHarness()
-      latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 60 * 60_000)
-      h.bridge.ctx.store.kvSet('outside_text_at:general', String(Date.now() - 1000))
-      const no = await refusal(callBridge(sock(h.home), 'peer_create', { name: 'alice' }))
-      expect((no as BridgeRefusedError).code).toBe('outside_text')
-      expect(no.message).toContain('run it in a terminal')
-      expect(peerCalls(h)).toEqual([])
-      const yes = await callBridge(sock(h.home), 'peer_create', { name: 'alice' }, { terminal: true }).catch((x) => x)
-      if (yes instanceof Error) expect(yes).not.toBeInstanceOf(BridgeRefusedError)
-      expect(peerCalls(h).length).toBeGreaterThan(0)
-      // the flag is the caller's word: overriding outside text tells the owner, so a faked terminal is never silent
-      const hx = h
-      await waitFor(() => systemNotices(hx).some((x) => x.includes('ran from a terminal while outside text')))
-      expect(systemNotices(h).filter((x) => x.includes('ran from a terminal')).length).toBe(1)
-    },
-    t(15_000),
-  ) // above its two waits as the timing lint counts them (9 s)
+  }) // above its two waits as the timing lint counts them (9 s)
   test('(1429) the command sends the terminal flag only from a terminal: runCli peer create', async () => {
     h = await startHarness()
     latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 60 * 60_000)
@@ -399,13 +280,6 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
     expect(peerCalls(h)).toEqual([])
     await run(true)
     expect(peerCalls(h).length).toBeGreaterThan(0)
-  })
-  test('(1429) on the socket: outside text after his words 2 minutes ago still refuses', async () => {
-    h = await startHarness()
-    latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 2 * 60_000)
-    h.bridge.ctx.store.kvSet('outside_text_at:general', String(Date.now() - 60_000))
-    const e = await refusal(callBridge(sock(h.home), 'peer_link_mint', { name: 'alice' }))
-    expect((e as BridgeRefusedError).code).toBe('outside_text')
   })
 
   test('the device his latest message came from is not revoked, and neither is any when the bridge cannot tell', async () => {

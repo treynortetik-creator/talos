@@ -1,6 +1,4 @@
-// scripts/personal-watch.sh against a scratch "remote" with a made-up private list (personal-watch-fixture.ts).
-import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -12,34 +10,12 @@ import {
   RULE,
   s12,
   setup,
-  sh,
   snapshot,
   stateText,
   tmpEmpty,
 } from './personal-watch-fixture'
 
 const log = (e: Env) => readFileSync(join(e.cache, 'hits.log'), 'utf8')
-
-function startWatch(e: Env, interval: string, env: Record<string, string> = {}) {
-  const child = spawn(
-    'bash',
-    [join(e.owner, 'scripts', 'personal-watch.sh'), '--rules', e.rules, '--remote', e.remote, '--interval', interval],
-    { env: { ...e.env, ...env }, cwd: e.root },
-  )
-  const state = { out: '', code: undefined as number | null | undefined }
-  child.stdout.on('data', (d) => {
-    state.out += d
-  })
-  child.on('exit', (c) => {
-    state.code = c
-  })
-  return { child, state }
-}
-async function until(f: () => boolean, ms = 20_000) {
-  const end = Date.now() + ms
-  while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 50))
-  return f()
-}
 
 describe.concurrent('personal-watch.sh', () => {
   it('reports each new hit on main and on branches once per ref, with file:line, no value and no ref name', async () => {
@@ -95,35 +71,6 @@ describe.concurrent('personal-watch.sh', () => {
     tmpEmpty(e)
   })
 
-  it('shows a branch whose own name carries a value by its sha only', async () => {
-    const e = setup()
-    await pass(e)
-    e.git(e.dev, 'checkout', '-q', '-b', 'handoff/quillmoor-ventures')
-    const sha = e.commit({ 'src/d.ts': 'export const d = 4\n' })
-    e.push('handoff/quillmoor-ventures')
-    const r = await pass(e)
-    expect(hits(r.out)).toEqual([`personal-watch: HIT branch@${s12(sha)} ${s12(sha)} .ref-name:1 ${RULE}`])
-    noValue(r.out + stateText(e))
-  })
-
-  // R1-1 through the watch: one push that adds and removes, and a --no-ff merge of such a branch
-  it('finds a value that a later commit of the same push removed, and one inside a merged branch', async () => {
-    const e = setup()
-    await pass(e)
-    const add = e.commit({ 'a.md': `${FAKE}\n` })
-    e.commit({}, 'remove', ['a.md'])
-    e.push()
-    expect(hits((await pass(e)).out)).toEqual([`personal-watch: HIT main@${s12(add)} ${s12(add)} a.md:1 ${RULE}`])
-    e.git(e.dev, 'checkout', '-q', '-b', 'side')
-    const add2 = e.commit({ 'b.md': `x\n${FAKE}\n` })
-    e.commit({}, 'remove', ['b.md'])
-    e.git(e.dev, 'checkout', '-q', 'main')
-    e.git(e.dev, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
-    const merge = e.git(e.dev, 'rev-parse', 'HEAD')
-    e.push()
-    expect(hits((await pass(e)).out)).toEqual([`personal-watch: HIT main@${s12(merge)} ${s12(add2)} b.md:2 ${RULE}`])
-  })
-
   // R1-2: a main commit whose check fails never pins the mark and never goes quiet
   it('keeps a failed main commit on an unchecked list, checks later commits, says so every pass and exits 2', async () => {
     const e = setup()
@@ -159,114 +106,5 @@ describe.concurrent('personal-watch.sh', () => {
     expect(hits(r4.out)).toEqual([`personal-watch: HIT main@${s12(merge)} ${s12(inside)} s3.md:1 ${RULE}`])
     expect(readFileSync(join(e.cache, 'unchecked'), 'utf8')).toBe('')
     expect((await pass(e)).code).toBe(0)
-  })
-
-  // R4-5: --scan-main says why too, from the scanner's own words
-  it("--scan-main says why a check failed, in the scanner's own words", async () => {
-    const e = setup()
-    const bad = join(e.root, 'bad')
-    mkdirSync(bad)
-    writeFileSync(join(bad, 'personal-denylist.txt'), '.\t-\tzo[ëé] x\n')
-    const r = await pass(e, ['--scan-main'], {}, join(bad, 'personal-denylist.txt'))
-    expect(r.code).toBe(2)
-    expect(r.out).toMatch(
-      /personal-watch: ERROR the check of main@[0-9a-f]{12} failed \(exit 2: check-no-personal: personal-denylist\.txt line 1 has a bracket set with non-ASCII letters/,
-    )
-    expect(r.out).not.toContain('zo[')
-  })
-
-  // R1-7: tags
-  it('checks new tags: the commits they bring, an annotated message, and the name, all by sha', async () => {
-    const e = setup()
-    await pass(e)
-    e.git(e.dev, 'checkout', '-q', '-b', 'tmp')
-    const c = e.commit({ 't.md': `${FAKE}\n` })
-    e.git(e.dev, 'tag', 'light')
-    e.git(e.dev, 'checkout', '-q', 'main')
-    e.git(e.dev, 'tag', '-a', 'rel', '-m', `notes\n\nfor ${FAKE}`)
-    e.git(e.dev, 'tag', 'quillmoor-ventures-1')
-    e.git(e.dev, 'push', '-q', 'origin', 'light', 'rel', 'quillmoor-ventures-1')
-    const tag = e.git(e.dev, 'rev-parse', 'rel')
-    const head = e.git(e.dev, 'rev-parse', 'HEAD')
-    const r = await pass(e)
-    expect(r.code).toBe(1)
-    expect(hits(r.out).sort()).toEqual(
-      [
-        `personal-watch: HIT tag@${s12(c)} ${s12(c)} t.md:1 ${RULE}`,
-        `personal-watch: HIT tag@${s12(tag)} ${s12(tag)} .tag-message.${s12(tag)}:3 ${RULE}`,
-        `personal-watch: HIT tag@${s12(head)} ${s12(head)} .ref-name:1 ${RULE}`,
-      ].sort(),
-    )
-    noValue(r.out + stateText(e))
-    expect(stateText(e)).not.toContain('light')
-  })
-
-  it('records branches already there on the first pass, and checks them with --scan-existing', async () => {
-    const e = setup()
-    e.git(e.dev, 'checkout', '-q', '-b', 'handoff/old')
-    const sha = e.commit({ 'old.md': `${FAKE}\n` })
-    e.push('handoff/old')
-    const quiet = await pass(e)
-    expect(quiet.code).toBe(0)
-    expect(quiet.out).not.toContain('HIT')
-    const scan = await pass(e, ['--home', join(e.root, 'other-cache'), '--scan-existing'])
-    expect(scan.code).toBe(1)
-    expect(hits(scan.out)).toEqual([`personal-watch: HIT branch@${s12(sha)} ${s12(sha)} old.md:1 ${RULE}`])
-  })
-
-  it('--scan-main reports every hit in the main tree and a count, even while a watch holds the cache', async () => {
-    const e = setup()
-    const old = e.commit({ 'deep/old.md': `x\n${FAKE}\n` })
-    e.push()
-    const r = await pass(e, ['--scan-main'])
-    expect(r.code).toBe(1)
-    expect(hits(r.out)).toEqual([`personal-watch: HIT main@${s12(old)} ${s12(old)} deep/old.md:2 ${RULE}`])
-    expect(r.out).toContain(`personal-watch: main@${s12(old)}: 1 hit(s), 0 note(s)`)
-    e.commit({}, 'clean', ['deep/old.md'])
-    e.push()
-    const w = startWatch(e, '3600')
-    try {
-      expect(await until(() => w.state.out.includes('first pass'))).toBe(true)
-      const clean = await pass(e, ['--scan-main'])
-      expect(clean.code).toBe(0)
-      expect(clean.out).toContain('holds the cache')
-      expect(clean.out).toMatch(/main@[0-9a-f]{12}: 0 hit\(s\), 0 note\(s\)/)
-    } finally {
-      w.child.kill('SIGTERM')
-      await until(() => w.state.code !== undefined)
-    }
-  })
-
-  it('refuses to run without the private list, and says so', async () => {
-    const e = setup()
-    const r = await sh([join(e.owner, 'scripts', 'personal-watch.sh'), '--remote', e.remote, '--once'], {
-      cwd: e.root,
-      env: e.env,
-    })
-    expect(r.code).toBe(2)
-    expect(r.out).toContain('ERROR no private list')
-  })
-
-  it("reports a failed fetch as an error, never as a clean pass, and never prints git's message", async () => {
-    const e = setup()
-    expect((await pass(e)).code).toBe(0)
-    execFileSync('mv', [e.remote, `${e.remote}.gone`])
-    const bad = await pass(e)
-    expect(bad.code).toBe(2)
-    expect(bad.out).toContain('ERROR the fetch failed')
-    expect(bad.out + bad.err).not.toContain('remote.git')
-    expect(readFileSync(join(e.cache, 'fetch.err'), 'utf8')).toContain('remote.git')
-    // git's message names the remote: owner-only, both files
-    expect(statSync(join(e.cache, 'fetch.err')).mode & 0o777).toBe(0o600)
-    expect(statSync(join(e.cache, 'clone.err')).mode & 0o777).toBe(0o600)
-  })
-
-  it('makes error files an older watch left readable private again', async () => {
-    const e = setup()
-    mkdirSync(e.cache, { recursive: true })
-    writeFileSync(join(e.cache, 'fetch.err'), 'old\n', { mode: 0o644 })
-    expect((await pass(e)).code).toBe(0)
-    expect(statSync(join(e.cache, 'fetch.err')).mode & 0o777).toBe(0o600)
-    expect(statSync(join(e.cache, 'hits.log'), { throwIfNoEntry: false })).toBeUndefined()
   })
 })

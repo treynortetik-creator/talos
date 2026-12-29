@@ -1,63 +1,84 @@
 // @vitest-environment node
 import { verifyOwnerFrame } from '@talos-app/protocol'
-import { expect, it } from 'vitest'
-import { createSocketCtx } from '../../src/lib/socket-ctx.ts'
-import { createOutboxEnqueue } from '../../src/lib/socket-outbox-enqueue.ts'
-import { createOutboxFlush } from '../../src/lib/socket-outbox-flush.ts'
-import { createOutboxQueue } from '../../src/lib/socket-outbox-queue.ts'
-import { createOutboxSend } from '../../src/lib/socket-outbox-send.ts'
-import { createSocketState } from '../../src/lib/socket-state.ts'
-import { createSocketUpload } from '../../src/lib/socket-upload.ts'
+import { expect, it, onTestFinished } from 'vitest'
 import { createSocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { keepFile } from '../../src/lib/waitingFiles.ts'
+import { scriptedSockets } from '../helpers/scripted-socket.ts'
 
-it('restores a file and keeps later texts in order without delaying other threads', async () => {
+const cases = ['resume', 'evicted', 'wrong hash', 'old relay', 'offline', 'discard', 'sign out']
+it.each(cases)('retry after photo six fails: %s', async (mode) => {
   const storage = createMemoryStorage()
   const phone = createSocketClient({ storage, isOnline: () => false })
   const key = await phone.ensureDevice()
-  const file = new File(['list'], 'list.txt')
-  const { ref } = await keepFile(storage, 'draft', file, 0, new AbortController().signal)
-  const waitingFiles = { [ref.media_id]: file }
-  const queued = await phone.sendMessage({ threadId: 'general', text: 'first', attachments: [ref], waitingFiles })
+  const photos = await Promise.all(
+    Array.from({ length: 6 }, (_, i) => {
+      const file = new File([String(i)], `${i}.jpg`, { type: 'image/jpeg' })
+      return keepFile(storage, file.name, file, 0, new AbortController().signal)
+    }),
+  )
+  const attachments = photos.map((p) => p.ref)
+  const waitingFiles = Object.fromEntries(photos.map((p) => [p.ref.media_id, p.file]))
+  const ids = Object.keys(waitingFiles)
+  const { clientMsgId } = await phone.sendMessage({ threadId: 'general', text: 'first', attachments, waitingFiles })
   await phone.sendMessage({ threadId: 'general', text: 'next' })
   await phone.sendMessage({ threadId: 'other', text: 'independent' })
-  phone.close({ keepQueue: true })
-  const sent: string[] = [],
+  const rig = scriptedSockets()
+  const sent = () => rig.sent('message').map((f) => f.text)
+  const heads: string[] = [],
     uploads: string[] = []
-  const c = createSocketCtx({
+  const client = createSocketClient({
     storage,
+    wsUrl: 'ws://scripted.invalid/ws',
+    WebSocketImpl: rig.Impl,
     isOnline: () => true,
-    fetchImpl: async (_, init) => {
-      uploads.push(new Headers(init?.headers).get('X-Talos-Upload-Id') ?? '')
-      if (uploads.length === 1) throw new TypeError()
-      return Response.json({ ...ref, mime: 'text/plain' })
+    fetchImpl: async (url, init) => {
+      if (init?.method === 'HEAD') {
+        const id = String(url).split('?')[0].split('/').pop() ?? ''
+        heads.push(id)
+        if (mode === 'discard') await phone.discardMessage(clientMsgId)
+        if (mode === 'sign out') client.close()
+        if (mode === 'offline') throw new TypeError()
+        if (mode === 'old relay') return new Response(null, { headers: { 'Content-Length': '1' } })
+        if (id === ids[0] && ['evicted', 'discard'].includes(mode)) return new Response(null, { status: 410 })
+        const ref = attachments[id === ids[0] && mode === 'wrong hash' ? 1 : ids.indexOf(id)]
+        return new Response(null, { headers: { ETag: `"${ref.sha256}"`, 'Content-Length': String(ref.size) } })
+      }
+      const id = new Headers(init?.headers).get('X-Talos-Upload-Id') ?? ''
+      if (uploads.push(id) === 6) throw new TypeError()
+      return Response.json({ ...attachments[ids.indexOf(id)], name: 'stored.jpg' })
     },
   })
-  createSocketState(c)
-  createOutboxQueue(c)
-  createOutboxEnqueue(c)
-  createOutboxSend(c)
-  createOutboxFlush(c)
-  createSocketUpload(c)
-  c.key = key
-  c.canSend = () => true
-  c.noteOwnerSend = () => {}
-  c.ws = { send: (s: string) => sent.push(s) } as unknown as WebSocket
-  await c.loadOutbox(key.deviceId)
-  expect(c.store.getState().waitingFiles?.[queued.clientMsgId]).toEqual(waitingFiles)
-  await c.flushOutbox()
+  onTestFinished(() => {
+    client.close()
+    phone.close()
+  })
+  await client.start({ pinned: false })
+  await expect.poll(() => client.store.getState().connection).toBe('online')
+  expect(client.store.getState().waitingFiles?.[clientMsgId]).toEqual(waitingFiles)
   expect(uploads).toEqual([])
-  c.set(() => ({ devicePinned: true }))
-  await c.flushOutbox()
-  expect(sent.map((s) => JSON.parse(s).text)).toEqual(['independent'])
-  if (c.flushRetryTimer) clearTimeout(c.flushRetryTimer)
-  await c.flushOutbox()
-  expect(uploads).toEqual([ref.media_id, ref.media_id])
-  expect(sent.map((s) => JSON.parse(s).text)).toEqual(['independent', 'first', 'next'])
-  const first = JSON.parse(sent[1] ?? '{}')
-  expect(first.attachments).toEqual([{ ...ref, mime: 'text/plain' }])
+  client.setPinned(true)
+  await expect.poll(sent).toEqual(['independent'])
+  expect(heads).toEqual([])
+  expect(uploads).toEqual(ids)
+  client.retryMessage(clientMsgId)
+  if (mode === 'sign out') {
+    await expect.poll(() => client.outboxSize()).toBe(0)
+    expect(uploads).toEqual(ids)
+    await client.start({ pinned: true })
+  }
+  if (mode === 'discard') {
+    await expect.poll(sent).toEqual(['independent', 'next'])
+    expect(heads).toEqual([ids[0]])
+    return expect(uploads).toEqual(ids)
+  }
+  const order = ['independent', 'first', 'next']
+  if (mode === 'sign out') order.push('independent')
+  await expect.poll(sent).toEqual(order)
+  expect(heads).toEqual(ids.slice(0, mode === 'sign out' ? 1 : 5))
+  const retry = ['evicted', 'wrong hash'].includes(mode) ? [ids[0], ids[5]] : ids
+  expect(uploads.slice(6)).toEqual(mode === 'resume' ? [ids[5]] : retry)
+  const first = rig.sent('message')[1]
+  expect(first.attachments).toEqual(attachments.map((a) => ({ ...a, name: 'stored.jpg' })))
   expect(await verifyOwnerFrame(first, key.publicJwk)).toBe(true)
-  for (const e of c.outbox) await c.dropFromOutbox(e.id)
-  if (c.saveTimer) clearTimeout(c.saveTimer)
 })

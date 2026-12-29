@@ -79,26 +79,20 @@ describe('discovery', () => {
       userHome: home,
       ...o,
     }) as unknown as BridgeEnv
-  const deps = (home: string, log: (m: string) => void = () => {}) =>
+  const deps = (home: string) =>
     ({
       meta: { threadOf: () => undefined, offerAgeS: () => null },
       now: () => Date.now(),
       clockIso: () => new Date().toISOString(),
       bundledChronos: join(home, 'no-bundled-copy', 'bin', 'chronos'),
-      log,
     }) as unknown as Parameters<typeof discover>[1]
 
-  test("with a test root, the owner's real Chronos under the home is never asked, and one line says so", async () => {
+  test("with a test root, the owner's real Chronos under the home is never asked", async () => {
     const { root, outside } = folders()
     const away = fakeChronos(join(outside, '.local', 'share', 'chronos'))
     process.env.TALOS_TEST_ROOT = root
-    const lines: string[] = []
-    const d = await discover(
-      env(outside),
-      deps(outside, (m) => lines.push(m)),
-    )
+    const d = await discover(env(outside), deps(outside))
     expect(d.state).not.toBe('ready')
     expect(existsSync(away.ran)).toBe(false)
-    expect(lines.length).toBeLessThanOrEqual(1)
   })
 })

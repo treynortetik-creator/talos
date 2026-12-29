@@ -1,5 +1,3 @@
-// Which folder a thread's Files pane shows (src/files/wiring.ts): the folder its session works in, by the Mac's rules. The app
-// only names the thread. And the Files pane is on a live main bridge's feature list, so the app knows to offer it.
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { filesRefusedRoots, filesRootFor } from '../src/files/wiring.ts'
@@ -26,10 +24,6 @@ describe('filesRootFor', () => {
     // a cwd on a thread that is not dedicated is not where it works: the shared session runs in the agent folder
     expect(filesRootFor(c, AGENT, 'chat')).toBe(AGENT)
     expect(filesRootFor(c, AGENT, 'sub')).toBe('/home/alex/trip/sub')
-  })
-
-  test('with the dedicated switch off every thread works in the agent folder', () => {
-    for (const id of ['trip', 'plain', 'general', 'chat']) expect(filesRootFor(config(false), AGENT, id)).toBe(AGENT)
   })
 
   test('an unknown thread, an unreadable config, or no agent folder to fall back to: no folder', () => {

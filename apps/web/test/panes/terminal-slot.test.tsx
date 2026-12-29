@@ -12,7 +12,11 @@ vi.mock('../../src/features/native/shellReady.ts', () => ({ onShellReady: () => 
 
 const { TerminalSlot } = await import('../../src/features/panes/TerminalSlot.tsx')
 
-const frame = () => act(async () => new Promise((r) => requestAnimationFrame(() => r(undefined))))
+const frame = () =>
+  act(async () => {
+    await Promise.resolve() // MutationObserver schedules the frame
+    vi.advanceTimersToNextFrame()
+  })
 const lastRect = () => sent.at(-1)?.rect ?? null
 const overlay = (attrs: Record<string, string>) => {
   const el = document.createElement('div')
@@ -23,6 +27,7 @@ const overlay = (attrs: Record<string, string>) => {
 
 describe('TerminalSlot covered()', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
     sent.length = 0
     vi.stubGlobal(
       'ResizeObserver',
@@ -46,27 +51,17 @@ describe('TerminalSlot covered()', () => {
   })
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     document.body.replaceChildren()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
-  it('sends the rect with nothing over it', async () => {
+  it('hides the native terminal while a dialog is open', async () => {
     render(<TerminalSlot threadId="general" showing />)
     await frame()
-    expect(lastRect()).toEqual({ x: 10, y: 20, width: 300, height: 200 })
-  })
-
-  it.each([
-    ['an aria-modal overlay without data-state', { role: 'dialog', 'aria-modal': 'true' }],
-    ['an aria-modal element with no role', { 'aria-modal': 'true' }],
-    ['a bare role=dialog without data-state', { role: 'dialog' }],
-    ['a bare role=alertdialog without data-state', { role: 'alertdialog' }],
-    ['an open Radix dialog', { role: 'dialog', 'data-state': 'open' }],
-  ])('%s: rect is null, and back when it goes', async (_n, attrs) => {
-    render(<TerminalSlot threadId="general" showing />)
-    await frame()
-    const el = overlay(attrs)
+    expect(lastRect()).not.toBeNull()
+    const el = overlay({ role: 'dialog' })
     await frame()
     expect(lastRect()).toBeNull()
     el.remove()

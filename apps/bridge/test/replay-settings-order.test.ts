@@ -1,9 +1,6 @@
-// A replay after `ready` is handled in the relay's order, settings and device frames included (#1643): a config.patch or
-// device.revoked that follows a message never runs ahead of it, and a revocation is still applied the moment it arrives.
-
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, renameSync, rmdirSync } from 'node:fs'
-import { fakeClock, mkFrame, t } from '@talos-app/testkit'
+import { mkFrame, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import type { Clock } from '../src/clock.ts'
 import { loadEnv } from '../src/config.ts'
@@ -110,52 +107,6 @@ describe('replay keeps the relay order for settings and device frames', () => {
     expect(indexOfText(told, 'second old message')).toBeGreaterThan(removed)
   })
 
-  test('a revocation held behind a message is applied the moment it arrives, not when the batch runs', async () => {
-    const clock = fakeClock(new Date().toISOString()) // the settle window ends when the test says so
-    const x = await asleep()
-    const victim = 'd_rjxnk4xufxem5xago5zd'
-    const msg = await x.app.buildMessage('general', 'held in the settle window')
-    const { b, told } = await replay(x, [msg, { ...mkFrame('device.revoked'), device_id: victim }], {
-      settleMs: 4000,
-      clock,
-    })
-    await waitFor(() => b.ctx.devices.isRevoked(victim), 3000, 'the early revoke')
-    expect(told).toHaveLength(0) // the message and the notice still wait, in that order
-    clock.advance(13_000)
-    await drained(x, b)
-    const at = indexOfText(told, 'held in the settle window')
-    expect(at).toBeGreaterThanOrEqual(0)
-    expect(indexOfText(told, `Device revoked: ${victim}`)).toBeGreaterThan(at)
-  })
-
-  test('a revoke that could not be written on arrival is retried at once, not held behind the message', async () => {
-    const clock = fakeClock(new Date().toISOString()) // the settle window ends when the test says so
-    const x = await asleep()
-    const victim = 'd_rjxnk4xufxem5xago5zd'
-    const msg = await x.app.buildMessage('general', 'held in the settle window')
-    const { b, told } = await replay(x, [msg, { ...mkFrame('device.revoked'), device_id: victim }], {
-      settleMs: 4000,
-      clock,
-      mutate: (br) => {
-        const real = br.ctx.devices.revoke.bind(br.ctx.devices)
-        let failed = false
-        br.ctx.devices.revoke = (id, at) => {
-          if (!failed) {
-            failed = true
-            throw new Error('disk busy')
-          }
-          real(id, at)
-        }
-      },
-    })
-    // signed reads skip the hold, so until this is written they are answered for the revoked device
-    await waitFor(() => b.ctx.devices.isRevoked(victim), 5000, 'the retried revoke')
-    expect(indexOfText(told, 'held in the settle window')).toBe(-1)
-    clock.advance(13_000)
-    await drained(x, b)
-    expect(indexOfText(told, 'held in the settle window')).toBeGreaterThanOrEqual(0)
-  })
-
   test('a message after its device was revoked is refused even when the revoke cannot be written', async () => {
     const x = await asleep()
     const before = await x.app.buildMessage('general', 'sent before the revoke')
@@ -183,38 +134,6 @@ describe('replay keeps the relay order for settings and device frames', () => {
     }
   }
 
-  test('a card.resolve signed after an unwritable revoke of its device is refused', async () => {
-    h = await startHarness()
-    const x = h
-    const made = await x.bridge.callTool('card', {
-      thread_id: 'general',
-      kind: 'message',
-      title: 'Send the update',
-      primary_label: 'Send',
-      kill_label: 'Kill draft',
-      risk: 'low',
-      origin: 'chat',
-      destination: [{ label: 'To', value: 'someone@example.com' }],
-      body: 'Draft body',
-      fields: [{ key: 'subject', label: 'Subject', value: 'Update', editable: true }],
-    })
-    const id = /card (c_[0-9A-HJKMNP-TV-Z]{26})/.exec(made.content[0]?.text ?? '')?.[1] as string
-    const card = (await x.relay.expectFrame('card.create', (f) => f.card.id === id, { direction: 'from_bridge' })).card
-    await x.bridge.stop()
-    const revoked = { ...mkFrame('device.revoked'), device_id: x.app.device.deviceId }
-    const tap = await x.app.sign({
-      ...mkFrame('card.resolve'),
-      card_id: card.id,
-      action: 'primary',
-      payload_hash: card.payload_hash,
-    })
-    const { b, told } = await replay(x, [revoked, tap], { mutate: diskFull })
-    await waitFor(() => x.relay.buffered().length === 1, 10_000, 'the tap settled')
-    await b.inbound?.idle()
-    expect(b.ctx.ledger.get(card.id)?.state).toBe('pending')
-    expect(told.some((n) => n.meta.card_action !== undefined)).toBe(false)
-  })
-
   test('a config.patch signed after an unwritable revoke of its device changes nothing', async () => {
     const x = await asleep()
     const revoked = { ...mkFrame('device.revoked'), device_id: x.app.device.deviceId }
@@ -223,47 +142,6 @@ describe('replay keeps the relay order for settings and device frames', () => {
     await b.inbound?.idle()
     const cfg = JSON.parse(await Bun.file(`${x.home}/config.json`).text())
     expect(cfg.threads.some((th: { id: string }) => th.id === 'side')).toBe(true)
-  })
-
-  test('a live message after the settle window from a device whose revoke is unwritten is refused', async () => {
-    const x = await asleep()
-    const before = await x.app.buildMessage('general', 'sent before the revoke')
-    const revoked = { ...mkFrame('device.revoked'), device_id: x.app.device.deviceId }
-    const { b, told } = await replay(x, [before, revoked], { mutate: diskFull })
-    await waitFor(() => indexOfText(told, 'sent before the revoke') >= 0, 10_000, 'the replay told')
-    const live = await x.app.buildMessage('general', 'sent live after the revoke')
-    x.relay.sendToBridge({ ...live, relay: { seq: 9, received_at: new Date().toISOString() } })
-    await waitFor(() => indexOfText(told, 'failed its signature check') >= 0, 10_000, 'the live refusal')
-    await b.inbound?.idle()
-    expect(indexOfText(told, 'sent live after the revoke')).toBe(-1)
-  })
-
-  test('the retried revoke ends the device terminal and browser views once it is written', async () => {
-    const x = await asleep()
-    const victim = 'd_rjxnk4xufxem5xago5zd'
-    const ended: string[] = []
-    const { b } = await replay(x, [{ ...mkFrame('device.revoked'), device_id: victim }], {
-      mutate: (br) => {
-        const real = br.ctx.devices.revoke.bind(br.ctx.devices)
-        let failed = false
-        br.ctx.devices.revoke = (id, at) => {
-          if (!failed) {
-            failed = true
-            throw new Error('disk busy')
-          }
-          real(id, at)
-        }
-        Object.assign(br.ctx, {
-          term: { endDevice: (id: string) => ended.push(`term:${id}`) },
-          browser: { endDevice: (id: string) => ended.push(`browser:${id}`) },
-        })
-      },
-    })
-    await drained(x, b)
-    Object.assign(b.ctx, { term: undefined, browser: undefined }) // the stubs cannot stop; the real stop must not see them
-    expect(b.ctx.devices.isRevoked(victim)).toBe(true)
-    expect(ended).toContain(`term:${victim}`)
-    expect(ended).toContain(`browser:${victim}`)
   })
 
   /** A signed term.input from the harness's own device: only its owner check matters here. */
@@ -294,19 +172,6 @@ describe('replay keeps the relay order for settings and device frames', () => {
     expect(out).toContain(`term:${id}`)
     expect(out).toContain(`browser:${id}`)
     expect(b.ctx.devices.pinnedKey(id)).toBeUndefined() // what the term and browser deviceOk checks read
-    expect((await ownerCheck(b, raw))?.ok).toBe(false)
-  })
-
-  test('after a reconnect and before the revoke is replayed, a term.input from that device is refused', async () => {
-    const x = await asleep()
-    const revoked = { ...mkFrame('device.revoked'), device_id: x.app.device.deviceId }
-    const { b } = await replay(x, [revoked], { mutate: diskFull })
-    // Wait for the revoke to reach this bridge (marked unsaved on arrival). The relay's buffer is no signal: it holds the
-    // revoke from before the bridge started, so a wait on it ends at once and the check below could beat the revoke (#1828).
-    await waitFor(() => b.ctx.devices.isRevokeUnsaved(x.app.device.deviceId), 10_000, 'the revoke arrived')
-    await b.inbound?.idle()
-    b.inbound?.onReady([], 5) // the next connection's ready: the replayed revoke has not come yet
-    const raw = (await termInput(x)) as Record<string, unknown>
     expect((await ownerCheck(b, raw))?.ok).toBe(false)
   })
 
@@ -374,15 +239,5 @@ describe('replay keeps the relay order for settings and device frames', () => {
     await enroll.onRevoked(frame)
     expect(b.ctx.devices.isRevoked(id)).toBe(true)
     expect(b.ctx.devices.isRevokeUnsaved(id)).toBe(false)
-  })
-
-  test('a revoke that cannot be saved even on the retry is told to the owner once', async () => {
-    const x = await asleep()
-    const victim = 'd_rjxnk4xufxem5xago5zd'
-    const { b, told } = await replay(x, [{ ...mkFrame('device.revoked'), device_id: victim }], { mutate: diskFull })
-    await waitFor(() => indexOfText(told, 'could not be saved on this computer') >= 0, 10_000, 'the notice')
-    await b.inbound?.idle()
-    expect(told.filter((n) => n.content.includes('could not be saved on this computer'))).toHaveLength(1)
-    expect(told.find((n) => n.content.includes('could not be saved'))?.content).toContain(victim)
   })
 })

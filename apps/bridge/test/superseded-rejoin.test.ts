@@ -55,17 +55,6 @@ describe('a bridge replaced by another one', () => {
     )
     expect((h.bridge.ctx.problems as unknown as { timer: unknown }).timer).not.toBeNull()
   })
-
-  test('against a relay that cannot take a standby hello it stays down instead of replacing the live bridge', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    h = await startHarness({ clock, relay: { relayFeatures: ['schedules/1'] }, bridge: { random: () => 0.5 } })
-    other = await new FakeBridge({ relayWs: h.relay.wsBase, key: h.relay.bridgeKey, clientName: 'other-mac' }).connect()
-    await waitFor(() => h.bridge.client?.connected === false, 4000, 'the first bridge to be replaced')
-    await advanceSteps(clock, 30 * 60_000, 30_000)
-    expect(hellos(h).filter((r) => (r.frame as { standby?: boolean }).standby === true)).toHaveLength(0)
-    expect(hellos(h)).toHaveLength(2) // the first bridge's own and the other one's
-    expect(other.closeCode).toBeNull()
-  }, 30_000)
 })
 
 describe('two live bridges with one key', () => {

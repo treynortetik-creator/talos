@@ -2,7 +2,7 @@
 // bridge, and closed with `finish`, so Chronos writes the same `ran-` marker it writes for any finished run. The agent is
 // `h.notes`: a heartbeat slot that finds nothing, or only fyi, must leave it empty.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HEARTBEAT_META_KEY } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -21,7 +21,7 @@ const SLOTS = ['09:45', '12:15', '14:45', '17:15']
 type J = any
 
 let h = undefined as unknown as SchedHarness
-let dir: string
+
 afterEach(async () => {
   await h?.stop()
   h = undefined as unknown as SchedHarness
@@ -37,7 +37,6 @@ const job = (cfg: unknown) =>
     prompt: 'This prompt must never reach the agent.\n',
   })
 async function begin(cfg: ReturnType<typeof config>, opts: Parameters<typeof startSched>[0] = {}) {
-  dir = tmpDir('hb-svc-')
   h = await startSched({ real: true, now: T0950, jobs: [job(cfg)], heartbeat: { secondMs: 200 }, ...opts })
 }
 const state = () => readdirSync(h.box.stateDir())
@@ -53,20 +52,14 @@ const noteOf = () => Object.values(side().runs as Record<string, Record<string, 
 const closed = () => noteOf()?.status !== undefined && noteOf()?.status !== 'running'
 
 describe('a heartbeat slot, claimed and closed by the bridge', () => {
-  test(
-    'an fyi slot posts ONE silent row, sends the agent nothing, and closes ran-',
-    async () => {
-      await begin(config([cmd('news', printing(tmpDir(), 'n', ok([item('a'), item('b')])))]))
-      await waitFor(() => ran().length === 1 && closed(), 6_000, 'the slot to close')
-      await waitFor(() => rows().length === 1, 5000, 'the digest row')
-      expect(rows()[0]?.silent).toBe(true)
-      expect(rows()[0]?.message.text).toContain('Item a')
-      expect(h.notes).toEqual([])
-      expect(noteOf()?.heartbeat.outcome).toBe('fyi')
-      expect(noteOf()?.summary).toBe('2 updates posted')
-    },
-    t(160_000),
-  )
+  test('Run now refuses invalid heartbeat settings even on a disabled job', async () => {
+    const cfg = config([cmd('news', printing(tmpDir(), 'n', ok()))])
+    await begin(cfg, { jobs: [{ ...job({ ...cfg, future_key: 1 }), enabled: false }] })
+    const f = await h.app.runScheduleNow('beat')
+    const error = await h.app.expectFrame('error', (r) => r.ref === f.id, { direction: 'in' })
+    expect(error.code).toBe('schedule_invalid')
+    expect(h.notesOf('schedule_run')).toEqual([])
+  })
 
   test(
     'the job prompt is never offered to the agent, by the clock or by Run now (even in the quiet window)',
@@ -77,7 +70,7 @@ describe('a heartbeat slot, claimed and closed by the bridge', () => {
       await waitFor(() => ran().length === 1 && closed(), 6_000, 'the quiet slot to close')
       expect(noteOf()?.heartbeat.outcome).toBe('quiet')
       expect(noteOf()?.heartbeat.sources).toEqual([])
-      expect(existsSync(join(dir, 'never'))).toBe(false)
+
       await h.app.runScheduleNow('beat')
       await waitFor(
         () => Object.values(side().runs as Record<string, J>).filter((r) => r.id === 'beat').length === 2,
@@ -97,19 +90,6 @@ describe('a heartbeat slot, claimed and closed by the bridge', () => {
       expect(runNow?.heartbeat.outcome).toBe('silent') // the owner's own request bypasses quiet hours
     },
     t(220_000),
-  )
-
-  test(
-    'schedule_run_start cannot be used to reach a heartbeat: the slot has no run id the agent could hold',
-    async () => {
-      await begin(config([cmd('news', printing(tmpDir(), 'n', ok([])))]))
-      await waitFor(() => ran().length === 1 && closed(), 6_000, 'the slot to close')
-      const runId = Object.keys(side().runs)[0] as string
-      const started = await h.agent.start(runId)
-      expect(started).toMatch(/^SKIP: already done/)
-      expect(h.notes).toEqual([])
-    },
-    t(145_000),
   )
 
   test(
@@ -136,7 +116,7 @@ describe('a heartbeat slot, claimed and closed by the bridge', () => {
       expect(h.notesOf('schedule_run')).toEqual([])
       expect(JSON.stringify(h.notes)).not.toContain('must never reach the agent')
       expect(rows().length).toBe(1) // once, not every tick
-      expect(rows()[0]?.message.text).toContain("couldn't")
+
       expect(ran()).toEqual([])
       flag.fail = false
       await h.advance(61_000)

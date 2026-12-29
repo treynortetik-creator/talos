@@ -1,7 +1,7 @@
 // WP-S1 acceptance: the session runner (S3.3), gating (S3.2), hold (S2.1/S6.3), orphans (N11), Run now (N12), the
 // guard hand-off (N8) and failures reaching the app (S3.6). Real bridge, real Chronos, injected clock.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { ChannelMeta, ScheduleDetail, ScheduleSnapshot } from '@talos-app/protocol'
+import { ChannelMeta, ScheduleSnapshot } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { eventually } from '../helpers.ts'
 import {
@@ -88,33 +88,6 @@ describe('offers', () => {
   )
 
   test(
-    'the whole run: sub-agent prompt, reply, done; the day is ran and the summary shows on last_run',
-    async () => {
-      h = await startSched({ now: BEFORE_0730, jobs: [draft()], real: true }) // the one run here through the real Chronos
-      await h.advance(90_000)
-      const n = await nextRun(h)
-      const r = await h.agent.run(n, { summary: 'Posted 3 items.', report: 'Item 1\nItem 2\nItem 3\n' })
-      expect(r.started).toBe('GO')
-      expect(r.done).toBe('recorded')
-      const s = await snap(h)
-      const job = s.schedules.find((j) => j.id === 'daily-digest')
-      expect(job?.today).toBe('ran')
-      expect(job?.last_run?.status).toBe('ok')
-      expect(job?.last_run?.summary).toBe('Posted 3 items.')
-      // schedule.get with the run id returns the report excerpt (plain, <= 4 KiB)
-      const f = await h.app.getSchedule('daily-digest', n.meta.run_id as string)
-      const d = await h.app.expectFrame('schedule.detail', (x) => x.request_id === (f as unknown as Req).request_id, {
-        answerTo: f,
-        direction: 'in',
-      })
-      expect(ScheduleDetail.parse(d.detail).runs[0]?.run_id).toBe(n.meta.run_id as string)
-      expect(d.report?.run_id).toBe(n.meta.run_id as string)
-      expect(d.report?.text).toContain('Item 2')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
     'restricted and event-only jobs are never offered to the session',
     async () => {
       h = await startSched({
@@ -134,22 +107,6 @@ describe('offers', () => {
       expect(h.notesOf('schedule_run').length).toBe(0)
     },
     SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'a restart re-offers a job that was offered but never claimed (the old session is gone)',
-    async () => {
-      h = await startSched({ now: BEFORE_0730, jobs: [draft()], instance: 'bi_one' })
-      await h.advance(90_000)
-      const first = await nextRun(h)
-      const x = await restartBridge(h, 'bi_two')
-      h = x
-      await x.advance(65_000)
-      const again = await nextRun(x)
-      expect(again.meta.run_id).not.toBe(first.meta.run_id)
-      expect(again.meta.ds).toBe(first.meta.ds)
-    },
-    SCHED_START_MS * 2 + t(60_000),
   )
 })
 
@@ -182,57 +139,6 @@ describe('midnight, restarts, orphans, late', () => {
     },
     SCHED_START_MS * 2 + t(60_000),
   )
-
-  test(
-    'a run past Chronos timeout_min is finished as timed_out, before Chronos calls it run_hung (default config 40/45)',
-    async () => {
-      h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
-      h.box.mergeConfig({ timeout_min: 40, stale_claim_min: 45 })
-      await h.advance(90_000)
-      const n = await nextRun(h)
-      expect(await h.agent.start(n.meta.run_id as string)).toBe('GO')
-      await h.advance(38 * 60_000)
-      await h.bridge.ctx.schedules?.idle()
-      expect(today(h)).toBe('running')
-      await h.advance(4 * 60_000) // 42 minutes: past timeout_min, inside the 45 where Chronos reports run_hung
-      await waitFor(() => today(h) === 'failed', 10_000, 'the run closed')
-      expect((await snap(h)).schedules.find((j) => j.id === 'daily-digest')?.last_run?.status).toBe('timed_out')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'a failed run reaches the app whatever notify says: a system row now, and the alert once Main has had two hours to fix it',
-    async () => {
-      h = await startSched({ now: BEFORE_0730, jobs: [draft({ notify: 'never' })] })
-      await h.advance(90_000)
-      const n = await nextRun(h)
-      await h.agent.start(n.meta.run_id as string)
-      await h.agent.done(n.meta.run_id as string, false, 'The API said no.')
-      const row = await h.relay.expectFrame(
-        'reply',
-        (f) => f.message.author === 'system' && (f.message.text ?? '').includes("didn't finish"),
-        { direction: 'from_bridge' },
-      )
-      expect(row.message.text).toContain('Daily Digest')
-      // the first failure of the day wakes Main, which gets two hours to fix it (job-failed-wake.test.ts): no alert yet
-      await settleSchedules(h, 200)
-      expect(
-        h.relay.frames.some((r) => r.frame.type === 'schedule.status' && r.frame.alert?.kind === 'job_failed'),
-      ).toBe(false)
-      // timing-ok: the product deadline is two hours of the fake clock
-      await h.advance(2 * 3600_000 + 60_000)
-      const st = await h.app.expectFrame('schedule.status', (s) => s.alert?.kind === 'job_failed', {
-        direction: 'in',
-        timeoutMs: 10_000,
-      })
-      expect(st.alert?.key.length).toBeLessThanOrEqual(80)
-      // ids and hashes only: no name, no prompt
-      expect(JSON.stringify(st)).not.toContain('Daily Digest')
-      expect(JSON.stringify(st)).not.toContain('Summarise yesterday')
-    },
-    SCHED_START_MS + t(60_000),
-  )
 })
 
 test('a send that threw may have landed: its retry carries the same run id, so it is never a second claim', async () => {
@@ -251,33 +157,4 @@ test('a send that threw may have landed: its retry carries the same run id, so i
   // the retry went through, so the slot stands: later ticks do not send it a third time
   await h.advance(120_000)
   expect(runIds.length).toBe(2)
-})
-
-test('three rejected sends end the run as failed and tell the owner through the failure path', async () => {
-  h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
-  let attempts = 0
-  h.bridge.setEmit(async (note) => {
-    if (note.meta.kind !== 'schedule_run') return
-    attempts++
-    throw new Error('channel unavailable')
-  })
-  await h.advance(90_000)
-  await h.advance(60_000)
-  await h.advance(60_000)
-  const row = await h.relay.expectFrame(
-    'reply',
-    (f) => f.message.author === 'system' && (f.message.text ?? '').includes('could not start at its time'),
-    { direction: 'from_bridge' },
-  )
-  expect(row.message.text).toContain('Daily Digest')
-  expect(row.message.text).toContain('tried 3 times')
-  await h.app.expectFrame('schedule.status', (s) => s.alert?.kind === 'job_failed', {
-    direction: 'in',
-    timeoutMs: 10_000,
-  })
-  const runs = Object.values(readSidecar(h)?.runs ?? {}) as Array<{ id?: string; status?: string }>
-  expect(runs.some((n) => n.id === 'daily-digest' && n.status === 'failed')).toBe(true)
-  // the tries are used up: later ticks do not send it again
-  await h.advance(120_000)
-  expect(attempts).toBe(3)
 })

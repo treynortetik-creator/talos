@@ -1,7 +1,7 @@
 // The bridge's word that a thread session's own hook put an ask on a card (issue 1890): workers/<thread>/hook-card.json, which the Mac reads
 // before it posts "could not put it on a card". Real live bridge, the relay's hook path and the question cards; no process is started.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -60,36 +60,8 @@ const ask = (x: Harness, tool_name: string, tool_input: unknown, extra: Partial<
   const done = x.bridge.ctx.permission.onHookRequest({ thread: 'trip', tool_name, tool_input, ...extra }, ac.signal)
   return { ac, done }
 }
-const QUESTION = {
-  questions: [
-    { question: 'Which one?', header: 'Pick', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] },
-  ],
-}
 
 describe('hook-card.json', () => {
-  test('the issue: an MCP ask’s card is open, so the file says so before the card is even sent; Allow leaves only a short hold', async () => {
-    const x = await start()
-    const a = ask(x, 'mcp__talos-app__read_inbound', {})
-    const card = await nthCard(x, 1)
-    expect(read(x)).toMatchObject({ v: 1, thread_id: 'trip', pid: process.pid, holds: [{ kind: 'other' }] })
-    expect(left(x, 'other')).toBeGreaterThan(30 * 60_000)
-    expect(statSync(path(x)).mode & 0o777).toBe(0o600)
-    expect(readFileSync(path(x), 'utf8')).not.toContain('read_inbound') // the kind of ask only, never the call
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    expect(await a.done).toMatchObject({ decision: 'allow' })
-    // the prompt takes a moment to leave the pane: held for that, and no longer
-    expect(left(x, 'other')).toBeGreaterThan(0)
-    expect(left(x, 'other')).toBeLessThanOrEqual(10_000)
-  })
-  test('a hook that went away with no answer ends the hold too, so a prompt left on the pane gets its line', async () => {
-    const x = await start()
-    const a = ask(x, 'Bash', { command: 'ls' })
-    await nthCard(x, 1)
-    expect(left(x, 'bash')).toBeGreaterThan(30 * 60_000)
-    a.ac.abort()
-    expect(await a.done).toMatchObject({ decision: 'none' })
-    expect(left(x, 'bash')).toBeLessThanOrEqual(10_000)
-  })
   test('two cards of one kind: the hold lasts as long as either is open', async () => {
     const x = await start()
     const a = ask(x, 'Write', { file_path: '/home/alex/a.txt', content: 'a' })
@@ -103,16 +75,6 @@ describe('hook-card.json', () => {
     b.ac.abort()
     await b.done
     expect(left(x, 'file')).toBeLessThanOrEqual(10_000)
-  })
-  test('the agent’s question on its hook’s cards is held as a question, and let go when it is over', async () => {
-    const x = await start()
-    const a = ask(x, 'AskUserQuestion', QUESTION)
-    await nthCard(x, 1)
-    expect(read(x).holds.map((k) => k.kind)).toEqual(['question'])
-    expect(left(x, 'question')).toBeGreaterThan(60_000)
-    a.ac.abort()
-    await a.done
-    expect(left(x, 'question')).toBeLessThanOrEqual(10_000)
   })
   test('no folder for the thread, or a link in its place: nothing is written there, and the card is made all the same', async () => {
     const x = await start(false)

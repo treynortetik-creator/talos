@@ -107,6 +107,27 @@ export const requestOrigin = (c: Context<AppEnv>) => {
 }
 export const requestRP = (c: Context<AppEnv>) => phoneName(c) ?? c.get('services').env.RP_ID
 
+export function socketServer() {
+  return new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_FRAME_BYTES, // counted after unpacking too
+    // each frame is packed on its own, so its length says nothing about an earlier one's text
+    perMessageDeflate: { serverNoContextTakeover: true, clientNoContextTakeover: true },
+  })
+}
+
+export function servePhone(app: Hono<AppEnv>, name: string, live: () => boolean, requestTimeout: number) {
+  const wss = socketServer()
+  const http = serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    websocket: { server: wss },
+    serverOptions: { requestTimeout },
+    fetch: phoneListener(app, name, live),
+  }) as Server
+  return { http, wss }
+}
+
 export function watchPhone(
   services: RelayServices,
   app: Hono<AppEnv>,
@@ -134,15 +155,8 @@ export function watchPhone(
   async function start(name: string, bin: string, run: Run): Promise<Status> {
     // The server itself owns this ephemeral port. Never forward to a saved port or ask Serve to ignore a bad certificate.
     const sockets = new Set<Socket>()
-    const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES })
     let live = false
-    const http = serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      websocket: { server: wss },
-      serverOptions: { requestTimeout },
-      fetch: phoneListener(app, name, () => live),
-    }) as Server
+    const { http, wss } = servePhone(app, name, () => live, requestTimeout)
     http.on('connection', (socket) => {
       sockets.add(socket)
       socket.on('error', () => {})

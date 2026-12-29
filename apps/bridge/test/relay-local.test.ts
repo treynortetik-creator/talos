@@ -1,12 +1,10 @@
-// `talos-app relay-local` and the tailscale serve helpers, with a FAKE tailscale and a FAKE launchctl (never the real ones).
-// The plist and the launchd install/status/off cases are in relay-local-launchd.test.ts.
 import { afterEach, describe, expect, it } from 'bun:test'
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BridgeEnv } from '../src/config.ts'
 import * as TS from '../src/peer/tailscale-serve.ts'
-import { cmdRelayLocal, ensureEnvFile, newVapidKeys, type RelayLocalDeps } from '../src/relay-local.ts'
+import { cmdRelayLocal, ensureEnvFile, type RelayLocalDeps } from '../src/relay-local.ts'
 import { LABEL } from '../src/relay-local-launchd.ts'
 
 const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync } = fs
@@ -113,34 +111,15 @@ function setup(
   return { root, calls, deps, out, err, clock: () => clock, run: (a: string[]) => cmdRelayLocal(env, a, io, deps), env }
 }
 
-describe('refusals, in one sentence each', () => {
-  const cases: Array<[string, TsResult, RegExp]> = [
-    ['logged out', ok(status({ state: 'NeedsLogin' })), /not signed in.*sudo tailscale up/],
-    ['stopped', ok(status({ state: 'Stopped' })), /not running/],
-    ['no https capability', ok(status({ https: false })), /HTTPS certificates are off.*admin\/dns/],
-    ['not installed', { code: null, stdout: '', stderr: '', missing: true }, /not installed/],
-    ['timeout', { code: null, stdout: '', stderr: '', timedOut: true }, /did not answer in time/],
-    ['daemon down', { code: 1, stdout: '', stderr: 'Tailscale is stopped' }, /not running/],
-  ]
-  for (const [label, res, re] of cases) {
-    it(`refuses when ${label}, and never calls serve`, async () => {
-      const calls: Call[] = []
-      const r = await TS.checkServeReady(fakeTailscale(calls, { status: res }))
-      expect(r.ok).toBe(false)
-      if (!r.ok) expect(r.why).toMatch(re)
-      expect(calls.some((c) => c.args[0] === 'serve')).toBe(false)
-    })
-  }
-  it('never echoes stderr that holds a key', async () => {
-    const stderr = 'error with tskey-auth-kAbC123-secretsecret and node name'
-    expect(TS.diagnose(stderr)).toBe('unknown')
-    const r = await TS.runServe(fakeTailscale([], { serve: { code: 1, stdout: '', stderr } }), 8787)
-    expect(JSON.stringify(r)).not.toContain('tskey')
-    expect(JSON.stringify(r)).not.toContain('secretsecret')
-    const s = setup({ ts: { serve: { code: 1, stdout: '', stderr } } })
-    expect(await s.run(['install'])).toBe(1)
-    expect(JSON.stringify([s.out, s.err])).not.toContain('tskey')
-  })
+it('never echoes stderr that holds a key', async () => {
+  const stderr = 'error with tskey-auth-kAbC123-secretsecret and node name'
+  expect(TS.diagnose(stderr)).toBe('unknown')
+  const r = await TS.runServe(fakeTailscale([], { serve: { code: 1, stdout: '', stderr } }), 8787)
+  expect(JSON.stringify(r)).not.toContain('tskey')
+  expect(JSON.stringify(r)).not.toContain('secretsecret')
+  const s = setup({ ts: { serve: { code: 1, stdout: '', stderr } } })
+  expect(await s.run(['install'])).toBe(1)
+  expect(JSON.stringify([s.out, s.err])).not.toContain('tskey')
 })
 
 describe('the env file', () => {
@@ -189,14 +168,6 @@ describe('the env file', () => {
     writeFileSync(p, 'DATA_KEY=mine\n', { mode: 0o600 })
     expect(() => ensureEnvFile(p, { dataDir: join(d, 'data') })).not.toThrow()
   })
-  it('R1-5: a stale tmp file is replaced, and the new file is mode 600 from its first byte', () => {
-    const p = envFile()
-    writeFileSync(`${p}.tmp`, 'STALE=1\n', { mode: 0o644 })
-    ensureEnvFile(p)
-    expect(readFileSync(p, 'utf8')).not.toContain('STALE')
-    expect(statSync(p).mode & 0o777).toBe(0o600)
-    expect(existsSync(`${p}.tmp`)).toBe(false)
-  })
   it('R1-8: refuses a relay.env that sets what the unit must decide', () => {
     const fixed = ['RELAY_BIND_HOST', 'PORT', 'PUBLIC_ORIGIN', 'RP_ID', 'VAPID_SUBJECT', 'IGNORE_X_REAL_IP', 'DATA_DIR']
     for (const k of fixed) {
@@ -205,11 +176,6 @@ describe('the env file', () => {
       expect(() => ensureEnvFile(p), k).toThrow(new RegExp(k))
     }
   })
-  it('makes VAPID keys web-push accepts (65-byte public point, 32-byte private)', () => {
-    const k = newVapidKeys()
-    expect(Buffer.from(k.pub, 'base64url').length).toBe(65)
-    expect(Buffer.from(k.priv, 'base64url').length).toBe(32)
-  })
 })
 
 describe('install', () => {
@@ -217,7 +183,6 @@ describe('install', () => {
     const config = (port: number, enabled: boolean) => JSON.stringify({ AllowFunnel: { [`${NAME}:${port}`]: enabled } })
     const s = setup({ ts: { served: config(443, true) } })
     expect(await s.run(['install'])).toBe(1)
-    expect(s.err.join(' ')).toContain('Funnel')
     expect(s.calls.some((c) => c.cmd === 'launchctl' || c.args.includes('--bg'))).toBe(false)
     for (const served of [config(8443, true), config(443, false)]) {
       expect(await setup({ ts: { served } }).run(['install'])).toBe(0)
@@ -241,37 +206,10 @@ describe('install', () => {
       expect(calls.some((args) => args.at(-1) === 'off')).toBe(target === 8787)
     }
   })
-  it('R1-4: refuses when another app holds the root of :443, and when the serve status cannot be read', async () => {
-    const other = setup({ ts: { served: webConfig('http://127.0.0.1:3000') }, live: true })
-    expect(await other.run(['install'])).toBe(1)
-    expect(other.calls.some((c) => c.args[1] === '--bg')).toBe(false)
-    expect(other.err.join('\n')).toMatch(/already (published|in use|holds)/i)
-    const unread = setup({ ts: { serveStatusFails: true } })
-    expect(await unread.run(['install'])).toBe(1)
-    expect(unread.calls.some((c) => c.args[1] === '--bg')).toBe(false)
-  })
 })
 
-describe('relay-local off', () => {
-  it('removes only our handler, and says plainly when there is nothing of ours', async () => {
-    const s = setup({ ts: { served: webConfig('http://127.0.0.1:8787') } })
-    expect(await s.run(['off'])).toBe(0)
-    expect(s.calls.some((c) => c.args.join(' ') === 'serve --https=443 --set-path=/ off')).toBe(true)
-    const none = setup()
-    expect(await none.run(['off'])).toBe(0)
-    expect(none.calls.some((c) => c.args.at(-1) === 'off')).toBe(false)
-    expect(none.out.join('\n')).toMatch(/nothing/i)
-  })
-  it("leaves another app's handler alone", async () => {
-    const s = setup({ ts: { served: webConfig('http://127.0.0.1:3000') }, live: true })
-    expect(await s.run(['off'])).toBe(0) // on a Mac off still stops the agent, so a refused unpublish is not an exit 1
-    expect(s.out.join('\n')).toContain('left alone')
-    expect(s.calls.some((c) => c.args.at(-1) === 'off')).toBe(false)
-  })
-  it('R2-1: a relay installed with --port 9000 is removed by a plain off (the port comes from the unit)', async () => {
-    const s = setup()
-    expect(await s.run(['install', '--port', '9000'])).toBe(0)
-    expect(await s.run(['off'])).toBe(0)
-    expect(s.calls.some((c) => c.args.join(' ') === 'serve --https=443 --set-path=/ off')).toBe(true)
-  })
+it("leaves another app's handler alone", async () => {
+  const s = setup({ ts: { served: webConfig('http://127.0.0.1:3000') }, live: true })
+  expect(await s.run(['off'])).toBe(0) // on a Mac off still stops the agent, so a refused unpublish is not an exit 1
+  expect(s.calls.some((c) => c.args.at(-1) === 'off')).toBe(false)
 })

@@ -1,8 +1,4 @@
-// PR #7 (WP5 bridge) adversarial review: failing tests.
-// Copy to apps/bridge/test/pr7-review.test.ts and run `bun test test/pr7-review.test.ts` from apps/bridge.
-// NOTE: on Bun 1.3.11 (then the spec minimum, and a typical Mac) every FakeRelay test hangs in afterEach unless
-// packages/testkit/src/fake-relay.ts stop() stops awaiting server.close() (otherwise teardown never returns). Apply that patch first.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,7 +13,7 @@ import {
   newEnrollCode,
   newId,
 } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
+import { mkFrame, t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { EnrollFiles } from '../src/enroll-files.ts'
@@ -25,7 +21,9 @@ import { writeJsonAtomic } from '../src/fsutil.ts'
 import { loadKeyFile, newStoredKey } from '../src/keys.ts'
 import { MediaStore } from '../src/media.ts'
 import { RelayHttp } from '../src/relay-http.ts'
-import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { type Harness, startHarness, waitFor } from './helpers.ts'
+
+setDefaultTimeout(t(30_000))
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -56,7 +54,7 @@ async function enrolledFrame(code: string, codeId: string, name: string) {
   }
 }
 
-describe('PR7 review: enrollment', () => {
+describe('device enrollment', () => {
   test('F2: a yes for device A never pins device B that re-used the same code before the bridge acted on the answer', async () => {
     h = await startHarness()
     const files = new EnrollFiles(paths(h.home).enrollPending)
@@ -72,8 +70,7 @@ describe('PR7 review: enrollment', () => {
     // before the bridge's poll runs, a second device.enrolled for the same code arrives (leaked link + relay that
     // accepts a second use, or a compromised relay replaying the code use with a second phone)
     const b = await enrolledFrame(code, codeId, 'iPhone (Home Screen)')
-    h.relay.sendToBridge(b.frame)
-    await sleep(200)
+    await h.bridge.enrollment.onEnrolled({ ...mkFrame('device.enrolled'), ...b.frame, type: 'device.enrolled' })
     await h.bridge.enrollment.poll()
 
     expect(h.bridge.ctx.devices.pinnedKey(b.dev.deviceId), 'B was never shown to the owner').toBeUndefined()
@@ -153,64 +150,60 @@ describe('PR7 review: enrollment', () => {
   )
 })
 
-describe('PR7 review: media', () => {
-  test('F4: a download stops reading once the relay sends more bytes than the signed size', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'pr7-media-'))
-    const keyPath = join(home, 'bridge.key')
-    writeJsonAtomic(keyPath, await newStoredKey(), 0o600)
-    const key = await loadKeyFile(keyPath)
-    if (!key) throw new Error('no key')
-    let pulled = 0
-    const CHUNK = 1024 * 1024
-    const fetchFn = async () => {
-      let sent = 0
-      const body = new ReadableStream<Uint8Array>({
-        pull(c) {
-          if (sent >= 200 * CHUNK) return c.close()
-          sent += CHUNK
-          pulled += CHUNK
-          c.enqueue(new Uint8Array(CHUNK))
-        },
-      })
-      return new Response(body, { status: 200 })
-    }
-    const media = new MediaStore(paths(home), new RelayHttp('http://127.0.0.1:9', () => key, fetchFn))
-    const ref: AttachmentRefT = {
-      media_id: newId('md'),
-      kind: 'image',
-      role: 'attachment',
-      mime: 'image/png',
-      name: 'a.png',
-      size: 1024,
-      sha256: '0'.repeat(64),
-    }
-    await expect(media.download(ref)).rejects.toThrow()
-    // a compromised relay must not be able to make the Mac buffer 200 MB for a 1 KiB attachment
-    expect(pulled).toBeLessThanOrEqual(ref.size + 2 * CHUNK)
-  })
+test('F4: a download stops reading once the relay sends more bytes than the signed size', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'pr7-media-'))
+  const keyPath = join(home, 'bridge.key')
+  writeJsonAtomic(keyPath, await newStoredKey(), 0o600)
+  const key = await loadKeyFile(keyPath)
+  if (!key) throw new Error('no key')
+  let pulled = 0
+  const CHUNK = 1024 * 1024
+  const fetchFn = async () => {
+    let sent = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (sent >= 200 * CHUNK) return c.close()
+        sent += CHUNK
+        pulled += CHUNK
+        c.enqueue(new Uint8Array(CHUNK))
+      },
+    })
+    return new Response(body, { status: 200 })
+  }
+  const media = new MediaStore(paths(home), new RelayHttp('http://127.0.0.1:9', () => key, fetchFn))
+  const ref: AttachmentRefT = {
+    media_id: newId('md'),
+    kind: 'image',
+    role: 'attachment',
+    mime: 'image/png',
+    name: 'a.png',
+    size: 1024,
+    sha256: '0'.repeat(64),
+  }
+  await expect(media.download(ref)).rejects.toThrow()
+  // a compromised relay must not be able to make the Mac buffer 200 MB for a 1 KiB attachment
+  expect(pulled).toBeLessThanOrEqual(ref.size + 2 * CHUNK)
 })
 
-describe('PR7 review: cards', () => {
-  test('F6: a revise is refused when the card says allow_revise=false (the Mac is the authority)', async () => {
-    h = await startHarness()
-    const res = await h.bridge.callTool('card', {
-      thread_id: 'general',
-      kind: 'deploy',
-      title: 'Deploy v2',
-      primary_label: 'Deploy',
-      kill_label: 'Kill deploy',
-      risk: 'high',
-      origin: 'chat',
-      destination: [{ label: 'Env', value: 'prod' }],
-      allow_revise: false,
-    })
-    expect(res.isError, res.content[0]?.text).toBeFalsy()
-    const id = /card (c_[0-9A-HJKMNP-TV-Z]{26})/.exec(res.content[0]?.text ?? '')?.[1]
-    const card = (await h.relay.expectFrame('card.create', (f) => f.card.id === id, { direction: 'from_bridge' })).card
-    expect(card.allow_revise).toBe(false)
-    const sent = await h.app.resolveCard(card, 'revise', card.payload_hash, { note: 'do it anyway' })
-    const err = await h.relay.expectFrame('error', (f) => f.ref === sent.id, { direction: 'from_bridge' })
-    expect(err.code).toBe('card_edit_forbidden')
-    expect(h.notes.some((n) => n.meta.kind === 'card_action')).toBe(false)
+test('F6: a revise is refused when the card says allow_revise=false (the Mac is the authority)', async () => {
+  h = await startHarness()
+  const res = await h.bridge.callTool('card', {
+    thread_id: 'general',
+    kind: 'deploy',
+    title: 'Deploy v2',
+    primary_label: 'Deploy',
+    kill_label: 'Kill deploy',
+    risk: 'high',
+    origin: 'chat',
+    destination: [{ label: 'Env', value: 'prod' }],
+    allow_revise: false,
   })
+  expect(res.isError, res.content[0]?.text).toBeFalsy()
+  const id = /card (c_[0-9A-HJKMNP-TV-Z]{26})/.exec(res.content[0]?.text ?? '')?.[1]
+  const card = (await h.relay.expectFrame('card.create', (f) => f.card.id === id, { direction: 'from_bridge' })).card
+  expect(card.allow_revise).toBe(false)
+  const sent = await h.app.resolveCard(card, 'revise', card.payload_hash, { note: 'do it anyway' })
+  const err = await h.relay.expectFrame('error', (f) => f.ref === sent.id, { direction: 'from_bridge' })
+  expect(err.code).toBe('card_edit_forbidden')
+  expect(h.notes.some((n) => n.meta.kind === 'card_action')).toBe(false)
 })

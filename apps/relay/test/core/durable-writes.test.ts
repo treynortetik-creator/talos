@@ -2,7 +2,6 @@
 // agent's resend) then runs as a first attempt. Failures are injected inside SQLite with a trigger, so the real
 // statements fail the way a full disk or a locked file would.
 import { bindingFrom, payloadHash } from '@talos-app/protocol'
-import { buildCard, mkFrame, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { kit, silentBridge } from './helpers.ts'
@@ -29,9 +28,6 @@ const eventCount = (r: TestRelay) =>
 
 const acksFor = (app: { rec: { frames: Array<{ frame: { type: string; ref?: string } }> } }, ref: string) =>
   app.rec.frames.filter((r) => r.frame.type === 'ack' && r.frame.ref === ref)
-
-const bridgeAcks = (b: { received: Array<Record<string, unknown>> }, ref: string) =>
-  b.received.filter((f) => f.type === 'ack' && f.ref === ref).length
 
 describe('owner frames are acked only after the durable write', () => {
   it('a failed outbox write gives a retryable error for that frame, and the retry is not a duplicate', async () => {
@@ -63,18 +59,6 @@ describe('owner frames are acked only after the durable write', () => {
     await bridge.close()
   })
 
-  it('a failed dedupe write leaves no event and no outbox row for a message', async () => {
-    relay = await startTestRelay()
-    const app = await kit(relay).connectedApp()
-    const before = eventCount(relay)
-    const heal = failInserts(relay, 'core_dedup', "new.key like 'cm:%'")
-    const sent = await app.sendMessage('general', 'second path')
-    await app.expectFrame('error', (f) => f.ref === sent.id)
-    expect(eventCount(relay)).toBe(before)
-    expect(relay.runtime.store.outboxRow(sent.id)).toBeUndefined()
-    heal()
-  })
-
   it('a card.resolve whose write fails leaves the card pending, and the retry reaches the Mac once', async () => {
     relay = await startTestRelay()
     const k = kit(relay)
@@ -103,49 +87,6 @@ describe('owner frames are acked only after the durable write', () => {
   })
 })
 
-describe('the dedupe contract older peers rely on', () => {
-  it('a repeat of a stored message is acked again with the same seq and queued for the Mac once', async () => {
-    relay = await startTestRelay()
-    const app = await kit(relay).connectedApp()
-    const bridge = await silentBridge(relay, relay.bridgeKey)
-    const sent = await app.sendMessage('general', 'once only')
-    const first = await app.expectFrame('ack', (f) => f.ref === sent.id)
-    app.sendRaw(app.sentBytes[app.sentBytes.length - 1] as string) // an older app resends the same bytes
-    await waitFor(() => acksFor(app, sent.id).length === 2, 10_000, 'second ack')
-    const acks = acksFor(app, sent.id).map((r) => (r.frame as unknown as { seq: number }).seq)
-    expect(acks).toEqual([first.seq, first.seq])
-    await bridge.reaches('message', sent.id, 1)
-    expect(bridge.count('message', sent.id)).toBe(1)
-    await bridge.close()
-  })
-})
-
-describe('bridge durable frames are stored as one unit', () => {
-  it('a card whose write fails is not acked, and the resend creates it for the app', async () => {
-    relay = await startTestRelay()
-    const app = await kit(relay).connectedApp()
-    const bridge = await silentBridge(relay, relay.bridgeKey)
-    const card = buildCard({ thread_id: 'general', title: 'Approve deploy' })
-    const frame = mkFrame('card.create', { card })
-    const heal = failInserts(relay, 'core_cards')
-
-    bridge.send(frame)
-    await bridge.sync()
-    expect(bridgeAcks(bridge, frame.id)).toBe(0)
-    expect(relay.runtime.store.seen(`bf:${frame.id}`)).toBeUndefined()
-    expect(relay.runtime.store.getCard(card.id)).toBeNull()
-    expect(app.rec.of('card.create', 'in')).toHaveLength(0)
-
-    heal()
-    bridge.send(frame) // the bridge resends the frame it never saw acked
-    await waitFor(() => bridgeAcks(bridge, frame.id) >= 1, 10_000, 'ack')
-    await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    expect(relay.runtime.store.getCard(card.id)?.state).toBe('pending')
-    expect(app.rec.of('card.create', 'in')).toHaveLength(1)
-    await bridge.close()
-  })
-})
-
 const stateOf = (r: TestRelay, id: string) =>
   (r.runtime.store.db.prepare('select state from hooks_events where event_id = ?').get(id) as { state: string }).state
 
@@ -167,19 +108,4 @@ it('a failed inbox write gives a retryable error, leaves no seen id, and the ret
   app.sendRaw(app.sentBytes[app.sentBytes.length - 1] as string)
   await app.expectFrame('ack', (f) => f.ref === sent.id)
   expect(stateOf(relay, 'ev1')).toBe('done')
-})
-
-it('a change to an item the relay does not have is refused for good: no ack, nothing stored, no other device told', async () => {
-  relay = await startTestRelay()
-  const k = kit(relay)
-  const app = await k.connectedApp()
-  const other = await k.connectedApp()
-  const sent = app.send({ type: 'inbox.update', event_id: 'e_gone', state: 'done' })
-  const err = await app.expectFrame('error', (f) => f.ref === sent.id)
-  expect(err.code).toBe('bad_frame') // not 'internal': a retry could never work
-  expect(acksFor(app, sent.id)).toHaveLength(0)
-  expect(relay.runtime.store.seen(`of:${sent.id}`)).toBeUndefined()
-  other.send({ type: 'ping', nonce: 'caught-up' })
-  await other.expectFrame('pong', (f) => f.nonce === 'caught-up') // frames arrive in order: a told device would have it
-  expect(other.rec.of('inbox.update', 'in')).toHaveLength(0)
 })

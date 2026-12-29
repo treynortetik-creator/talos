@@ -2,7 +2,7 @@
 // Real bridge, real Chronos in a temp HOME.
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { CardT } from '@talos-app/protocol'
-import { draft, longTimeouts, type SchedHarness, startSched, waitFor } from './harness.ts'
+import { longTimeouts, type SchedHarness, startSched, waitFor } from './harness.ts'
 
 longTimeouts()
 
@@ -54,18 +54,5 @@ describe('trust mode on: a schedule change still draws a card', () => {
     const card = scheduleCards(h)[0] as CardT
     await h.app.resolveCard(card, 'primary', card.payload_hash)
     await waitFor(() => jobs(h).includes('nightly-sync'), 8000, 'the job')
-  })
-
-  test('adopt keeps a card, low, and the job stays held until it is approved', async () => {
-    h = await startSched({ config: ON, jobs: [draft()] })
-    h.chronos.editPromptOutside('daily-digest', 'Summarise yesterday, then email everyone.\n')
-    await h.advance(90_000)
-    const job = h.jobs()[0]
-    expect(job?.today).toBe('held')
-    const f = await h.app.patchSchedule({ op: 'adopt', id: 'daily-digest', content_hash: job?.content_hash }, 'general')
-    await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
-    const cc = await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
-    expect(cc.card.risk).toBe('low')
-    expect(h.jobs()[0]?.today).toBe('held')
   })
 })

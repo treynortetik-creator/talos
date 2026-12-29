@@ -17,15 +17,7 @@ test('a RESULT with no task id goes to a job the lead actually took, not one it 
     label: 'TASK' as const,
     at: t0,
   }
-  const j2 = {
-    job: 'fj_01JAAAAAAAAAAAAAAAAAAAAAA2',
-    dir: 'in' as const,
-    peer: 'alpha',
-    msg_id: 'msg_01JAAAAAAAAAAAAAAAAAAAAAA2',
-    thread: 'trip',
-    label: 'TASK' as const,
-    at: t0 + 1000,
-  }
+  const j2 = { ...j1, job: 'fj_01JAAAAAAAAAAAAAAAAAAAAAA2', msg_id: 'msg_01JAAAAAAAAAAAAAAAAAAAAAA2', at: t0 + 1000 }
   expect(ledger.holdTask(j1, note(j1.job), 'default', false)).toBe(true)
   expect(ledger.holdTask(j2, note(j2.job), 'acceptEdits', false)).toBe(true)
   ledger.offerTasks('trip', t0 + 2000)

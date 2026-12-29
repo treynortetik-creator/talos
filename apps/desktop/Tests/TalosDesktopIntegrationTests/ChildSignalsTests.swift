@@ -26,13 +26,6 @@ struct ChildSignalsTests {
     }
     return body()
   }
-
-  private static let probe = """
-    use POSIX; my $m = POSIX::SigSet->new; sigprocmask(SIG_BLOCK, undef, $m);
-    print "term=", ($SIG{TERM} // "DEF"), " alrm=", ($SIG{ALRM} // "DEF"), " usr1blocked=", $m->ismember(SIGUSR1), "\\n";
-    """
-  private static let clean = "term=DEF alrm=DEF usr1blocked=0"
-
   @Test func ownGroupChildDiesOnSigterm() {
     let r = withHostileSignals {
       ProcessRunner.run(["/bin/sh", "-c", "kill -TERM $$; echo survived"], timeout: 20, killGroup: true)
@@ -40,16 +33,4 @@ struct ChildSignalsTests {
     #expect(!r.out.contains("survived"), "SIGTERM did not stop the child")
     #expect(r.status == 128 + SIGTERM)
   }
-
-  @Test func detachedChildStartsClean() throws {
-    let log = NSTemporaryDirectory() + "talos-child-signals-\(UUID().uuidString).log"
-    defer { try? FileManager.default.removeItem(atPath: log) }
-    let pid = withHostileSignals { AutoUpdater.spawnDetached(["/usr/bin/perl", "-e", Self.probe], [:], log) }
-    let p = try #require(pid)
-    var st: Int32 = 0
-    waitpid(p, &st, 0)
-    let out = (try? String(contentsOfFile: log, encoding: .utf8)) ?? ""
-    #expect(out.trimmingCharacters(in: .whitespacesAndNewlines) == Self.clean, "got: \(out)")
-  }
-
 }

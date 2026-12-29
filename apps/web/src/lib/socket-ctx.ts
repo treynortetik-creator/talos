@@ -100,6 +100,7 @@ export type SocketCtx = {
   queueKeptAt: Map<number, boolean>
   entryLocks: Map<string, Promise<unknown>>
   discarding: Set<string>
+  uploaded: Map<string, Map<string, AttachmentRefT>>
   writtenOn: Map<string, number>
   wipeListeners: Set<() => void>
   /**
@@ -398,7 +399,7 @@ export type SocketCtx = {
     timeoutMs?: number,
   ) => Promise<Record<string, unknown>>
   // socket-upload.ts
-  uploadMediaNow: (blob: Blob, m: UploadMeta) => Promise<AttachmentRefT>
+  uploadMediaNow: (blob: Blob, m: UploadMeta, confirmed?: AttachmentRefT) => Promise<AttachmentRefT>
   // socket-lifecycle.ts
   onOnline: () => void
   onOffline: () => void
@@ -460,6 +461,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     queueKeptAt: new Map(),
     entryLocks: new Map(),
     discarding: new Set(),
+    uploaded: new Map(),
     writtenOn: new Map(),
     wipeListeners: new Set(),
     inboxInFlight: new Map(),

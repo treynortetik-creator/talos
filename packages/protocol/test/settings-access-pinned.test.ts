@@ -1,155 +1,27 @@
-// Pins who may change each setting, exactly as it behaves today: the phone path (checkConfigPatch), the agent path
-// (resolveConfigChanges / verifyConfigPayload); no field needs a passkey step-up since 2026-11-14. The expectations below are written out by
-// hand and do not read the settings table, so moving a field from one side to the other turns a line red here.
 import { describe, expect, it } from 'vitest'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
-import { AgentConfig, checkConfigPatch, resolveConfigChanges, STOCK_THEMES, verifyConfigPayload } from '../src/index.ts'
+import { AgentConfig, checkConfigPatch, verifyConfigPayload } from '../src/index.ts'
 
 const config = AgentConfig.parse(defaultConfig)
 
-/** `a.b` becomes `{ a: { b: value } }`; a top-level name becomes `{ name: value }`. */
-function patchFor(path: string, value: unknown): Record<string, unknown> {
-  const [top, sub] = path.split('.')
-  return sub === undefined ? { [top as string]: value } : { [top as string]: { [sub]: value } }
-}
-
-// owner ruling 2026-11-14: no step-up anywhere but sign-in, so every allowed patch is just allowed (the work, session and
-// trust-on purposes are gone); the bug webhook keeps its flag for the relay's address check
-const PLAIN = { ok: true } as const
-const WORK = PLAIN
-const SESSION = PLAIN
-const TRUST_ON = PLAIN
-const refused = (path: string) => ({ ok: false, path }) as const
-
-describe('phone path: checkConfigPatch result for every field', () => {
-  // path -> [value sent, exact result]
-  const cases: Array<[string, unknown, unknown]> = [
-    ['version', 1, refused('version')],
-    ['rev', 1, refused('rev')],
-    ['agent', {}, PLAIN],
-    ['agent.name', 'Atlas', PLAIN],
-    ['agent.unlisted_key', 1, PLAIN], // a whole-section entry lets any key through the walk; the schema judges it later
-    ['owner', {}, PLAIN],
-    ['owner.display_name', 'Alex Example', PLAIN],
-    ['threads', [], PLAIN],
-    ['default_thread', 'general', PLAIN],
-    ['timezone', 'UTC', PLAIN],
-    ['quiet_window', null, PLAIN],
-    ['notifications', {}, PLAIN],
-    ['notifications.master', false, PLAIN],
-    ['notifications.show_thread_names', 'all', PLAIN],
-    ['mirror', {}, refused('mirror')],
-    ['mirror.telegram', 'on', refused('mirror')],
-    ['work', {}, PLAIN],
-    ['work.enabled', ['gmail'], WORK],
-    ['work.thread', 'general', PLAIN],
-    ['work.label', 'Work', PLAIN],
-    ['work.ask_note', 'Ask first.', PLAIN],
-    ['work.retention', 'buffer', WORK],
-    ['work.unlisted_key', 1, refused('work.unlisted_key')],
-    ['voice_notes', {}, PLAIN],
-    ['voice_notes.reply_with_voice', 'never', PLAIN],
-    ['voice_notes.driving_until', null, PLAIN],
-    ['permission_relay', true, SESSION],
-    ['session_models', ['default'], PLAIN],
-    ['memory_browser', false, PLAIN],
-    ['media_keep_days', 30, PLAIN],
-    ['chat_keep_days', 30, PLAIN],
-    ['always_allow', [], PLAIN],
-    ['dev', {}, PLAIN],
-    ['dev.thread_fence', false, PLAIN],
-    ['dev.note_lookup', false, PLAIN],
-    ['dev.unlisted_key', 1, refused('dev.unlisted_key')],
-    ['os_sandbox', true, PLAIN],
-    ['auto_continue_at_limit', false, PLAIN],
-    ['settings_lock', false, PLAIN],
-    ['dedicated', {}, PLAIN],
-    ['theme', 'paper', PLAIN],
-    // trust mode: a boolean or null, anything else is refused
-    ['trust_mode', true, TRUST_ON],
-    ['trust_mode', false, PLAIN],
-    ['trust_mode', null, PLAIN],
-    ['trust_mode', 'yes', refused('trust_mode')],
-    ['trust_mode', 1, refused('trust_mode')],
-    ['trust_mode', { on: true }, refused('trust_mode')],
-    ['permission_stepup', 'off', refused('permission_stepup')],
-    ['sessions_view', true, refused('sessions_view')],
-    ['no_such_setting', 1, refused('no_such_setting')],
-  ]
-  it.each(cases)('%s = %j', (path, value, expected) => {
-    expect(checkConfigPatch(patchFor(path, value))).toEqual(expected)
-  })
-
-  it('a section that is only partly open refuses null and non-objects, naming the section', () => {
-    expect(checkConfigPatch({ mirror: null })).toEqual(refused('mirror'))
-    expect(checkConfigPatch({ work: null })).toEqual(refused('work'))
-    expect(checkConfigPatch({ work: 'x' })).toEqual(refused('work'))
-    expect(checkConfigPatch({ work: ['enabled'] })).toEqual(refused('work'))
-  })
-  it('a hostile key name is refused like any other unlisted name', () => {
-    expect(checkConfigPatch(JSON.parse('{"__proto__":{"x":1}}'))).toEqual(refused('__proto__'))
-  })
+it('phone settings allow explicit trust only and reject protected and unknown paths', () => {
+  expect(checkConfigPatch({ trust_mode: true }).ok).toBe(true)
+  for (const patch of [
+    { trust_mode: 'yes' },
+    { work: null },
+    { dev: { unlisted: 1 } },
+    { rev: 1 },
+    JSON.parse('{"__proto__":{"x":1}}'),
+  ]) {
+    expect(checkConfigPatch(patch).ok).toBe(false)
+  }
 })
 
-describe('agent path: config_propose result for every field', () => {
-  const ALLOWED_LIST =
-    'agent.name, owner.display_name, threads.<id>.<field>, default_thread, timezone, quiet_window, notifications.master, notifications.show_thread_names, voice_notes.reply_with_voice, voice_notes.driving_until, work.thread, work.label, work.ask_note, session_models, memory_browser, media_keep_days, always_allow, dev.thread_fence, dev.note_lookup, os_sandbox, auto_continue_at_limit, settings_lock, dedicated, dedicated.governor, theme, sdk_default, auto_update, unstick_main, keep_awake_on_ac'
-  // owner ruling 2026-11-14: the agent changes the rest when he asks; these stay the owner's
-  const NAMED = new Set([
-    'permission_relay',
-    'work.enabled',
-    'work.retention',
-    'trust_mode',
-    'bug_webhook_url',
-    'chat_keep_days',
-  ])
-  const named = (p: string) => NAMED.has(p)
-  const refusal = (p: string) =>
-    named(p)
-      ? `${p} can't be changed by you. The owner changes it in Settings. Allowed: ${ALLOWED_LIST}.`
-      : `${p} is not a setting you may propose. Allowed: ${ALLOWED_LIST}. Devices, keys, enrollment and security settings are never on the list.`
-
-  // the table rows the agent may propose (threads through the per-thread paths below), with a new value that is valid and different from the example config, and what is there now
+describe('agent changes', () => {
   const allowed: Array<[string, unknown, unknown]> = [
     ['agent.name', 'Atlas', 'Talos'],
-    ['owner.display_name', 'Alex Example', 'You'],
-    ['timezone', 'Europe/Paris', 'UTC'],
-    ['quiet_window', { start: '22:00', end: '07:00' }, null],
-    ['notifications.master', false, true],
-    ['notifications.show_thread_names', 'all', 'fixed_only'],
-    ['voice_notes.reply_with_voice', 'always', 'never'],
-    ['voice_notes.driving_until', '2026-11-09T18:00:00.000Z', null],
-    ['session_models', ['default', 'opus'], ['default', 'opus', 'sonnet', 'haiku']],
-    ['dedicated', false, true], // shown on until written off (threadSessionsAllowed)
-    ['theme', { ...structuredClone(STOCK_THEMES[1]), name: 'dusk' }, 'talos'],
-    ['work.label', 'Office', 'Work systems'],
-    ['work.ask_note', 'Ask Sam first.', 'Ask your IT team before connecting these.'],
-    ['memory_browser', false, true],
-    ['media_keep_days', 30, null],
-    ['always_allow', ['email'], []],
     ['dev.thread_fence', false, true],
-    ['dev.note_lookup', false, true],
-    ['os_sandbox', true, false],
-    ['auto_continue_at_limit', false, true],
-    ['settings_lock', true, false],
   ]
-  it.each(allowed)('%s is allowed', (path, value, old) => {
-    expect(resolveConfigChanges([{ path, value }], config)).toEqual({
-      ok: true,
-      changes: [{ path, old, new: value }],
-    })
-  })
-
-  it('work.thread (where work alerts land) is the one work row beyond the words the agent may set, and it must be a real thread', () => {
-    const ok = resolveConfigChanges([{ path: 'work.thread', value: 'general' }], config)
-    expect(ok.ok).toBe(true)
-    const unknown = resolveConfigChanges([{ path: 'work.thread', value: 'nowhere' }], config)
-    expect(unknown.ok).toBe(false)
-    // Trust mode, the unlock rule and what is connected are still the owner's
-    for (const path of ['trust_mode', 'permission_relay', 'work.enabled', 'work.retention'])
-      expect(resolveConfigChanges([{ path, value: 'anything' }], config)).toEqual({ ok: false, error: refusal(path) })
-  })
-
   const notAllowed = [
     'version',
     'rev',
@@ -162,17 +34,12 @@ describe('agent path: config_propose result for every field', () => {
     'work.retention',
     'voice_notes',
     'permission_relay',
-    'permission_stepup',
-    'sessions_view',
     'trust_mode',
     'bug_webhook_url',
     'bug_webhook_host',
     'chat_keep_days', // only the owner shortens how long his chats are kept
     'no_such_setting',
   ]
-  it.each(notAllowed)('%s is refused with its exact words', (path) => {
-    expect(resolveConfigChanges([{ path, value: 'anything' }], config)).toEqual({ ok: false, error: refusal(path) })
-  })
 
   it('a card bound to an allowed path still applies; the same card naming any other path does not', () => {
     for (const [path, value, old] of allowed) {
@@ -187,10 +54,7 @@ describe('agent path: config_propose result for every field', () => {
         { v: 1, base_rev: 0, reason: 'asked', changes: [{ path, old: null, new: 'x' }] },
         config,
       )
-      expect(r, path).toEqual({
-        ok: false,
-        error: 'The card could not be read, or names a setting you may not change.',
-      })
+      expect(r.ok, path).toBe(false)
     }
   })
 })

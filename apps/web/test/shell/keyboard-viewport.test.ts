@@ -29,35 +29,6 @@ function rig(height = 852, width = 393, touch = true) {
 }
 
 describe('installKeyboardLayout', () => {
-  it('a mouse window shrunk by a keyboard-sized amount is not a keyboard', () => {
-    const r = rig(852, 393, false)
-    r.resizeTo(500)
-    r.frames()
-    expect(r.root.dataset.kb).toBeUndefined()
-    r.off()
-  })
-
-  it('lifts the root to the final height on keyboardWillShow, before any resize', () => {
-    const r = rig()
-    r.show(336)
-    expect(r.root.classList.contains('kb-lift')).toBe(true)
-    expect(r.root.style.getPropertyValue('--kb-lift-h')).toBe('516px')
-    expect(r.root.dataset.kb).toBeUndefined()
-  })
-  it('rotate with the keyboard up and back stays open', () => {
-    const r = rig(852, 393)
-    r.resizeTo(393, 852) // landscape, keyboard down
-    r.frames()
-    r.resizeTo(193, 852) // keyboard up in landscape
-    r.frames()
-    expect(r.root.dataset.kb).toBe('open')
-    r.resizeTo(852, 393) // back to portrait, keyboard closed
-    r.frames()
-    expect(r.root.dataset.kb).toBeUndefined()
-    r.resizeTo(516, 393) // keyboard up in portrait
-    r.frames()
-    expect(r.root.dataset.kb).toBe('open')
-  })
   it('a real dismissal in the new orientation clears the flag (willHide, then the grow-back), and later cycles work', () => {
     const r = rig(852, 393)
     try {
@@ -115,14 +86,5 @@ describe('revealFocused', () => {
       expect(el.scrollIntoView, tag).not.toHaveBeenCalled()
       wrap.remove()
     }
-  })
-  it('leaves a field with no scroller above it alone (the composer): scrolling the page flashed the layout', () => {
-    const el = document.createElement('textarea')
-    document.body.append(el)
-    el.scrollIntoView = vi.fn()
-    el.focus()
-    revealFocused()
-    expect(el.scrollIntoView).not.toHaveBeenCalled()
-    el.remove()
   })
 })

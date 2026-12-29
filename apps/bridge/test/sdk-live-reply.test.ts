@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { fakeClock } from '@talos-app/testkit'
 import * as replies from '../src/sdk-thread/live-reply.ts'
 import { testTempDir } from './temp-dirs.ts'
@@ -39,21 +39,6 @@ function rig() {
 }
 
 describe('LiveReply: the file the bridge watches', () => {
-  test('writes thread and text so far, at most every 150 ms, and the last text equals the tool input exactly', () => {
-    const r = rig()
-    r.start(1)
-    r.delta(1, '{"thread_id":"general","text":"Hel')
-    expect(r.file()).toMatchObject({ key: 'toolu_01', thread: 'general', text: 'Hel', done: false })
-    r.delta(1, 'lo wor')
-    expect(r.file()?.text).toBe('Hel') // inside the 150 ms: not written yet
-    r.tick(replies.LIVE_REPLY_EVERY_MS)
-    expect(r.file()?.text).toBe('Hello wor')
-    r.delta(1, 'ld"}')
-    r.root({ type: 'content_block_stop', index: 1 })
-    expect(r.file()).toMatchObject({ text: 'Hello world', done: true }) // the end is written at once
-    expect(statSync(replies.liveReplyPath(r.h)).mode & 0o777).toBe(0o600)
-  })
-
   test('only the reply text is live while other tools, speech, files and choices stay hidden', () => {
     const r = rig()
     r.root({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })

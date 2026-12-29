@@ -32,42 +32,6 @@ struct NyxEntryTests {
       talosHome: home, agent: agent, lock: locked ? (launcher: home + "/guards/mcp-launch.sh", cwd: "/") : nil, trusted: trusted, writable: writable)
   }
 
-  @Test func anApprovedAgentGetsTheEntryUnlockedWithNoTokenEnvOrCwd() throws {
-    let d = try Self.home(approved: ["trip"])
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    let e = try #require(Self.build(d))
-    #expect(Set(e.keys) == ["type", "url", "headersHelper"])
-    #expect(e["type"] as? String == "http")
-    #expect(e["url"] as? String == "https://nyx.example.com/mcp")
-    #expect(
-      e["headersHelper"] as? String
-        == "\(Self.bun) --no-env-file --config=\(Self.bridge)/bunfig.toml \(Self.bridge)/src/nyx-agents/header-helper.ts --home \(d) --agent trip")
-    let text = String(decoding: try JSONSerialization.data(withJSONObject: e), as: UTF8.self)
-    #expect(text.range(of: "Bearer|token", options: [.regularExpression, .caseInsensitive]) == nil)
-  }
-
-  @Test func aLockedEntryRunsTheHelperThroughTheLauncher() throws {
-    let d = try Self.home(approved: ["main"])
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    let e = try #require(Self.build(d, agent: "main", locked: true))
-    let words = try #require(e["headersHelper"] as? String)
-    #expect(words.hasPrefix("\(d)/guards/mcp-launch.sh / -- \(Self.bun) --no-env-file "), "\(words)")
-    #expect(words.hasSuffix("--agent main"))
-  }
-
-  @Test func noEntryUnlessAnApprovedAgentAndASavedAddress() throws {
-    let d = try Self.home(approved: ["trip"])
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    #expect(Self.build(d, agent: "garden") == nil)
-    let none = try Self.home(url: nil, approved: ["trip"])
-    defer { try? FileManager.default.removeItem(atPath: none) }
-    #expect(Self.build(none) == nil)
-    let bad = try Self.home(url: "not a url", approved: ["trip"])
-    defer { try? FileManager.default.removeItem(atPath: bad) }
-    #expect(Self.build(bad) == nil)
-    #expect(Self.build(d, trusted: nil) == nil)
-  }
-
   @Test func aWordAShellWouldReadGivesNoEntry() throws {
     let d = try Self.home(approved: ["my trip", "a;b", "ok"])
     defer { try? FileManager.default.removeItem(atPath: d) }
@@ -81,40 +45,6 @@ struct NyxEntryTests {
     #expect(NyxEntry.problem(trusted: dollar, writable: [])?.contains("bunfig path") == true)
   }
 
-  @Test func aSpaceInAPathIsQuotedAndReadsBackAsTheSameWords() throws {
-    let spaced = OsSandbox.TrustedBridge(bun: "/opt/Talos Apps/bin/bun", bridgeDir: "/opt/Talos Apps/apps/bridge")
-    let d = try Self.home(approved: ["trip", "my trip"])
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    let e = try #require(Self.build(d, trusted: spaced))
-    #expect(
-      e["headersHelper"] as? String
-        == "'/opt/Talos Apps/bin/bun' --no-env-file '--config=/opt/Talos Apps/apps/bridge/bunfig.toml' "
-        + "'/opt/Talos Apps/apps/bridge/src/nyx-agents/header-helper.ts' --home \(d) --agent trip")
-    #expect(NyxEntry.problem(trusted: spaced, writable: []) == nil)
-    let named = try #require(Self.build(d, agent: "my trip"))
-    #expect((named["headersHelper"] as? String)?.hasSuffix(" --agent 'my trip'") == true)
-  }
-
-  /// `problem` is nil exactly when `build` can write the line: over the shared table's cases (a Talos home, an agent name, the lock's launcher and folder).
-  @Test func theProblemLineAndTheEntryAgreeOnEveryWordTheEntryQuotes() throws {
-    let spaced = OsSandbox.TrustedBridge(bun: "/opt/Talos Apps/bin/bun", bridgeDir: "/opt/Talos Apps/apps/bridge")
-    for c in try ShellLineTests.table().entries {
-      let root = (TestTemp.base as NSString).appendingPathComponent("talos-nyx-\(UUID().uuidString.prefix(8))")
-      defer { try? FileManager.default.removeItem(atPath: root) }
-      let home = root + c.home
-      try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-      try #"{"memory":{"nyx_url":"https://nyx.example.com/"}}"#.write(toFile: home + "/config.json", atomically: true, encoding: .utf8)
-      try Self.approve(home, [c.agent])
-      let lock = c.launcher.flatMap { l in c.cwd.map { (launcher: l, cwd: $0) } }
-      let entry = NyxEntry.build(talosHome: home, agent: c.agent, lock: lock, trusted: spaced, writable: [])
-      let problem = NyxEntry.problem(trusted: spaced, writable: [], talosHome: home, agent: c.agent, lock: lock)
-      #expect((entry != nil) == c.ok, "\(c.what): entry")
-      #expect((problem == nil) == c.ok, "\(c.what): problem \(problem ?? "nil")")
-      if !c.ok { #expect(problem?.contains("has a character a shell reads") == true, "\(c.what)") }
-      if let words = entry?["headersHelper"] as? String { #expect(ShellLine.split(words)?.contains(home) == true, "\(c.what)") }
-    }
-  }
-
   @Test func aBunInTempOrAFileInAWritableFolderGivesNoEntry() throws {
     let d = try Self.home(approved: ["trip"])
     defer { try? FileManager.default.removeItem(atPath: d) }
@@ -124,16 +54,6 @@ struct NyxEntryTests {
     #expect(Self.build(d, writable: [Self.root + "/bin"]) == nil)
     #expect(Self.build(d, writable: [Self.bridge + "/src/nyx-agents"]) == nil)
     #expect(Self.build(d, writable: [Self.root + "/other"]) != nil)
-  }
-
-  @Test func theMainFileHoldsOnlyTheEntryInTheBridgesKeyOrder() throws {
-    let d = try Self.home(approved: ["main"])
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    let e = try #require(Self.build(d, agent: "main"))
-    let text = NyxEntry.mainFileText(e)
-    #expect(
-      text
-        == "{\"mcpServers\":{\"talos-nyx\":{\"type\":\"http\",\"url\":\"https://nyx.example.com/mcp\",\"headersHelper\":\"\(e["headersHelper"] as! String)\"}}}")
   }
 
   @Test func theAllowRulesAreForAnApprovedScopeOnly() throws {

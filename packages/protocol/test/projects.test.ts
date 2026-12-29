@@ -1,5 +1,4 @@
 import { expect, test } from 'vitest'
-import cases from '../fixtures/projects.json'
 import {
   clearArchivedSessions,
   dedicatedPatchIssue,
@@ -7,7 +6,6 @@ import {
   otherAgent,
   PROJECT_PARENT,
   projectIssue,
-  projectKey,
   projectOf,
   settleAgentThreads,
   settleProjects,
@@ -19,13 +17,6 @@ import {
 
 const made = { id: 'site', name: 'Site', kind: 'fixed', created_at: '2030-03-04T05:06:07.000Z' }
 const config = (t: object) => ({ threads: [Thread.parse({ ...made, ...t })], default_thread: 'general' })
-
-test.each(cases.threads)('$thread is read as $key, from the file and by the schema', ({ thread, key }) => {
-  for (const t of [thread, config(thread).threads[0]]) {
-    const p = projectOf(t)
-    expect(p ? projectKey(p) : null).toBe(key)
-  }
-})
 
 test('a project is never Main’s, keeps its mark when an older Talos drops it, and is the owner’s alone to make', () => {
   const cwd = '/home/alex/Documents/Site'

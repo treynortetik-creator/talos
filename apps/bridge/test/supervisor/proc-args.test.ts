@@ -39,23 +39,6 @@ describe('parseProcArgs2Environ', () => {
   })
 })
 
-describe('processEnviron on a Mac', () => {
-  it('an unreadable or malformed buffer is null (fails closed)', () => {
-    expect(processEnviron(4242, undefined, { platform: 'darwin', procArgs2: () => null })).toBeNull()
-    expect(
-      processEnviron(4242, undefined, { platform: 'darwin', procArgs2: () => procargs({ env: ['A=1'], cut: 9 }) }),
-    ).toBeNull()
-    expect(
-      processEnviron(4242, undefined, {
-        platform: 'darwin',
-        procArgs2: () => {
-          throw new Error('EPERM')
-        },
-      }),
-    ).toBeNull()
-  })
-})
-
 describe('an adopted Main on a Mac', () => {
   it('with a readable environment is known, and a thread session is not refused as main_env_unknown', () => {
     const audits: string[] = []

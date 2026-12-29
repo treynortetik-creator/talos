@@ -22,10 +22,10 @@
 #     this job reported", as the push run the release run cancels leaves it), which is ignored. A release run is
 #     never dispatched twice for one sha (ci-local.sh does not rerun a sha whose first run failed): quarantine, new sha.
 #     The desktop job of a release is a full run (it runs the integration tests), so its green status is the integration record.
-#  3. the public snapshot (publish-public.sh --parent), its commit with the notes, the tag; only the tag is pushed.
-#  4. release-app.sh (sign, notarize), release-sign-manifest.sh, release-publish.sh --rc (a prerelease that is not the latest, with
+#  3. prepare the snapshot and sign and notarize its apps alongside step 2. Only after both pass, push the tag.
+#  4. release-sign-manifest.sh, release-publish.sh --rc (a prerelease that is not the latest, with
 #     latest.json and its .sig on it: the feed stays on the old version until promote), the relay image check; then the feed and public
-#     main are unmoved, the downloaded zip and both images (including both fixed names) match the builds, Gatekeeper accepts them, and the
+#     main are unmoved, the downloaded zip and both images match the builds, Gatekeeper accepts them, and the
 #     unpacked app starts and passes its own --selftest. That writes the verify marker.
 #  5. promote: only with the verify marker for this sha: the release is made the latest and its title loses "(release candidate)", the relay :stable digest equals :<version>, and
 #     public main is fast-forwarded to the tag commit (no force; a non-fast-forward refuses).
@@ -78,8 +78,9 @@ mfile() { echo "$SD/step-$1.done"; }
 mhas() { [ -f "$(mfile "$1")" ] && [ "$(head -1 "$(mfile "$1")")" = "$SHA" ]; }
 mval() { sed -n "s/^$2=//p" "$(mfile "$1")" | head -1; }
 mwrite() { # <name> [key=value ...]: name is a step number or e.g. 2.run
-  local f="$SD/step-$1.done"; [ "$1" = "${1%.*}" ] || f="$SD/step-$1"; shift
-  [ ! -L "$f" ] && [ ! -L "$f.tmp" ] && [ -d "$SD" ] && printf '%s\n' "$SHA" "$@" > "$f.tmp" && mv "$f.tmp" "$f" || refuse "could not write the marker $f"
+  local f="$SD/step-$1.done"; [ "$1" = "${1%.*}" ] || f="$SD/step-$1"
+  local tmp="$SD/.step-$1.tmp"; shift
+  [ ! -L "$f" ] && [ ! -L "$tmp" ] && [ -d "$SD" ] && printf '%s\n' "$SHA" "$@" > "$tmp" && mv "$tmp" "$f" || refuse "could not write the marker $f"
 }
 node_json() { node -e "$1" "${@:2}"; } # node_json '<code reading d = stdin JSON>' args...: used for gh's JSON, never for secrets
 feed_version() {
@@ -92,7 +93,7 @@ ci_repo() {
   echo "$r"
 }
 # why release-app.sh failed, in one line: its own last line, and when that says "(see the line above)", the (up to four) lines the failed
-# step printed since release-app.sh last spoke. The log itself is deleted when this script ends.
+# step printed since release-app.sh last spoke. The log has already been scrubbed.
 app_why() { # <log>
   local last above
   last="$(tail -1 "$1")"
@@ -129,14 +130,15 @@ HAVE="$(node -p 'require(process.argv[1]).version' "$REL/package.json" 2>/dev/nu
 [ "$HAVE" = "$VER" ] || refuse "package.json says version '${HAVE:-nothing}', not $VER: land the version commit first"
 case "$WORK_BASE" in /?*) ;; *) refuse "RELEASE_CUT_WORK_BASE '$WORK_BASE' is not an absolute folder" ;; esac
 guard_dirs
-if [ -d "$SD" ]; then
+check_markers() {
   for f in "$SD"/step-*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     { [ ! -L "$f" ] && [ -f "$f" ]; } || refuse "marker $(basename "$f") is a symlink or not a plain file"
     old="$(head -1 "$f")"
     [ "$old" = "$SHA" ] || refuse "marker $(basename "$f") is for ${old:0:7}, this checkout is ${SHA:0:7}"
   done
-fi
+}
+check_markers
 CIREPO="$(ci_repo)" || refuse "could not tell which repo holds the CI statuses (PUBLISH_CI_REPO=OWNER/NAME)"
 command -v gh >/dev/null || refuse "gh is needed"
 if [ "$CMD" = cut ]; then
@@ -150,7 +152,6 @@ if [ "$CMD" = cut ]; then
 fi
 LOGIN="$(gh api user --jq .login </dev/null 2>/dev/null)" || refuse "gh is not signed in"
 [ "$LOGIN" = "$OWNER_LOGIN" ] || refuse "gh is signed in as ${LOGIN:-nobody}, not $OWNER_LOGIN"
-# asked here because the CI run and the public tag come before the build that needs it
 if [ "$CMD" = cut ] && ! mhas 4 && [ ! -f "$SD/step-4.published" ]; then
   bash "$REL/apps/desktop/scripts/make-dmg.sh" --check </dev/null >"$SCR/finder.log" 2>&1 || refuse "this Mac cannot make the disk image: $(tail -1 "$SCR/finder.log" | sed 's/^make-dmg: //')"
 fi
@@ -158,6 +159,10 @@ fi
 if [ "$CMD" = cut ]; then
   (umask 077 && mkdir -p -m 700 -- "$WORK_BASE" "$STATE_BASE" "$SD") || refuse "could not create the private folders under $WORK_BASE"
   guard_dirs
+  # A killed shell can leave its workers alive. Their inherited lock keeps a retry out until they stop.
+  [ ! -L "$STATE_BASE/cut.lock" ] && exec 8>>"$STATE_BASE/cut.lock" || refuse "could not open the cut lock"
+  perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or exit 1; flock($f, LOCK_EX|LOCK_NB) or exit 1' || refuse "another release cut is still running"
+  check_markers
 fi
 
 # ---- step 5: promote ----
@@ -275,7 +280,7 @@ pick() { node_json 'const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
   process.stdout.write(d.filter((r) => f(r, t0, sha)).map((r) => [r.databaseId, r.status, r.conclusion || "-", r.createdAt].join(" ")).join("\n"))' "${2:-}" "$SHA" "$1"; }
 ACTIVE='["queued","in_progress","waiting","pending"].includes(r.status)'
 RELRUN='r.event === "workflow_dispatch" && r.headBranch === "main" && r.displayTitle === "CI runner release"'
-statuses() { gh api --paginate "repos/$CIREPO/commits/$SHA/statuses?per_page=100" --jq '.[] | [.context, .state, .description, .created_at] | @tsv' </dev/null 2>/dev/null; }
+statuses() { gh api --paginate "repos/$CIREPO/commits/$SHA/statuses?per_page=100" --jq '.[] | [.context, .state, .description, .created_at, .creator.login, .target_url] | @tsv' </dev/null 2>/dev/null; }
 REQ="$(cd "$REL" && bash scripts/ci-local.sh --print-jobs --full "$SHA" 2>/dev/null)" || refuse "ci-local.sh --print-jobs failed: no required job list"
 [ -n "$REQ" ] || refuse "ci-local.sh --print-jobs printed no jobs"
 # nyx follows the tree, not this shell's environment: a tree with apps/nyx needs local-ci/nyx, whoever runs the cut
@@ -320,6 +325,10 @@ if [ -z "$RUNID" ]; then
   RUNID="${FOUND%% *}"
   mwrite 2.run "dispatched=$T0" "run=$RUNID"
 fi
+. "$REL/scripts/ci-runner/green.sh"
+. "$REL/scripts/release-jobs.sh"
+ci_pass() {
+  local repo="$CIREPO"
 # the push run of the sha would post "skipped" over the release run's statuses: cancel it whenever it is found, and never read
 # statuses while it is still active
 deadline=$((SECONDS + ${RELEASE_CUT_WAIT_MAX_S:-28800}))
@@ -329,7 +338,7 @@ while :; do
     gh run cancel "$id" --repo "$CIREPO" </dev/null >/dev/null 2>&1 || refuse "could not cancel the push run $id of ${SHA:0:7}"
     say "cancelled the push run $id of ${SHA:0:7}"
   done
-  ME="$(pick "r.databaseId === Number(t0)" "$RUNID" <<<"$ALL")"
+  ME="$(pick "$RELRUN && r.databaseId === Number(t0)" "$RUNID" <<<"$ALL")"
   [ -n "$ME" ] || refuse "the release run $RUNID is not in the run list any more"
   PUSHING="$(pick "r.event === \"push\" && r.headSha === sha && $ACTIVE" <<<"$ALL")"
   case " $ME " in *" completed "*) [ -n "$PUSHING" ] || break ;; esac
@@ -337,18 +346,26 @@ while :; do
   sleep "$POLL"
 done
 read -r _ _ CONC RUNSTART <<<"$ME"
-[ "$CONC" = success ] || refuse "the release run $RUNID ended $CONC. A sha is never rerun (ci-local.sh will not): quarantine the flake, new sha"
+[ -f "$SD/step-4.build" ] || : >"$SCR/recheck"
+if [ "$CONC" != success ]; then
+  : >"$SCR/ci-red"
+  refuse "the release run $RUNID ended $CONC. A sha is never rerun (ci-local.sh will not): quarantine the flake, new sha"
+fi
 ROWS="$(statuses)" || refuse "could not read the CI statuses of ${SHA:0:7}"
+: >"$SCR/ci-red"
 for job in $(tr ',' ' ' <<<"$RUNJOBS"); do
   row="$(awk -F'\t' -v c="local-ci/$job" '$1 == c { print; exit }' <<<"$ROWS")"
   [ -n "$row" ] || refuse "local-ci/$job has no status on ${SHA:0:7} (required: $(echo $REQ | tr ' ' ,)). Quarantine the flake, new sha"
-  state="$(cut -f2 <<<"$row")" desc="$(cut -f3 <<<"$row")" at="$(cut -f4 <<<"$row")"
+  IFS=$'\t' read -r _ state desc at creator url <<<"$row"
   case "$desc" in *[Ss]kipped*) refuse "local-ci/$job on ${SHA:0:7} says \"$desc\": a release skips nothing (#2068). Quarantine the flake, new sha" ;; esac
   [ "$state" = success ] || refuse "local-ci/$job on ${SHA:0:7} is $state, not success. Quarantine the flake, new sha"
   case "$desc" in "passed on "*) ;; *) refuse "local-ci/$job on ${SHA:0:7} says \"$desc\", not \"passed on ...\"" ;; esac
   if [ "$job" = check ]; then case "$desc" in *" (release)"*) ;; *) refuse "local-ci/check on ${SHA:0:7} has no \"(release)\" mark: it is not the release run's" ;; esac; fi
   # the newest status must be the release run's own, not an older pass (a push run's) with nothing newer
   [[ "$at" > "$RUNSTART" || "$at" == "$RUNSTART" ]] || refuse "local-ci/$job on ${SHA:0:7} was last posted $at, before the release run started ($RUNSTART): it is not that run's answer"
+  # A dispatch's headSha is the tip of main, even for an older ref. Tie the exact commit's statuses to this run.
+  [ "$creator" = 'github-actions[bot]' ] && [ "$(ci_green_run_id "$url")" = "$RUNID" ] ||
+    refuse "local-ci/$job on ${SHA:0:7} is not from release run $RUNID"
 done
 # any other local-ci/* context on the sha (newest of each) must be a plain pass too
 SEEN=""
@@ -361,27 +378,83 @@ while IFS=$'\t' read -r ctx state desc _; do
   if [ "$state" = error ]; then case "$desc" in "not tested: run cancelled before this job reported"*) continue ;; esac; fi
   { [ "$state" = success ] && case "$desc" in "passed on "*) true ;; *) false ;; esac; } || refuse "$ctx on ${SHA:0:7} is $state (\"$desc\"), not a pass: every local-ci/* context of a release sha must pass"
 done <<<"$ROWS"
+rm -f "$SCR/ci-red"
 mwrite 2 ${CARRY:+"carried=$(tr '\n' ';' <<<"$CARRY")"}
 say "ok: $RUNJOBS passed on ${SHA:0:7}${CARRIED:+, carried over: $(echo $CARRIED | tr ' ' ,)}"
+}
 
-# ---- step 3: the public snapshot ----
-STEP=3
-if mhas 3; then say "done before (marker), skipped"; else
+prepare() {
+  STEP=3
   PARENT="$(git ls-remote --tags --refs "$PUBURL" 'refs/tags/mac-v*' | sed 's#.*refs/tags/##' | grep -E '^mac-v[0-9]+\.[0-9]+\.[0-9]+$' | { cat; echo "$TAG"; } | sort -uV | awk -v t="$TAG" '$0 == t { print prev; exit } { prev = $0 }')"
   PUB="$(sed -n 's/^public=//p' "$SD/step-3.pending" 2>/dev/null | head -1)"
   if [ -z "$PUB" ]; then
     guard_dirs
     [ -e "$WORK" ] || mkdir -m 700 -- "$WORK" || refuse "could not create $WORK"
     guard_dirs
-    bash "$REL/scripts/publish-public.sh" ${PARENT:+--parent "$PARENT"} "$PUBURL" "$WORK" </dev/null >"$SCR/pp.log" 2>&1 || refuse "publish-public.sh refused: $(tail -1 "$SCR/pp.log")"
+    # Preflight required an empty folder. A killed export has no snapshot marker.
+    rm -rf -- "$WORK/public" "$WORK/export" "$WORK/rules"
+    logged bash "$REL/scripts/publish-public.sh" --prepare "$SHA" ${PARENT:+--parent "$PARENT"} "$PUBURL" "$WORK" </dev/null >"$SCR/pp.log" 2>&1 || refuse "publish-public.sh refused: $(tail -1 "$SCR/pp.log")"
     git -C "$WORK/public" commit -q -F "$NOTES" || refuse "could not commit the public snapshot"
     PUB="$(git -C "$WORK/public" rev-parse HEAD)"
-    git -C "$WORK/public" tag "$TAG" "$PUB" || refuse "could not tag $TAG"
+    [[ "$PUB" =~ ^[0-9a-f]{40}$ ]] || refuse "could not read the snapshot commit"
     mwrite 3.pending "public=$PUB"
   fi
-  REMOTE_TAG="$(git ls-remote "$PUBURL" "refs/tags/$TAG" | cut -f1)"
+  STEP=4
+  guard_dirs
+  if [ ! -f "$SD/step-4.started" ]; then
+    rm -rf -- "$OUT"
+    [ ! -e "$OUT" ] && [ ! -L "$OUT" ] || refuse "$OUT is still there after removing it"
+    mkdir -m 700 -- "$OUT" || refuse "could not create $OUT"
+    mwrite 4.started "public=$PUB"
+  fi
+  grep -qxF "public=$PUB" "$SD/step-4.started" || refuse "this build belongs to a different snapshot"
+  TALOS_PUBLIC_COMMIT="$PUB" bash "$REL/apps/desktop/scripts/release-app.sh" --out "$OUT" --snapshot "$WORK/public" || exit 1
+  mwrite 4.build "public=$PUB"
+}
+logged() { "$@" 2>&1 | release_log; }
+ci_failed() {
+  if [ -f "$SCR/ci-red" ] && [ -f "$SD/step-4.started" ] && [ ! -f "$SD/step-4.published" ]; then
+    guard_dirs
+    rm -rf -- "$OUT" "$SD/step-4.started" "$SD/step-4.build" "$SD/step-2.done"
+  fi
+  why="$(tail -1 "$SD/ci.log")"
+  case "$why" in "release-cut: step 2: "*) echo "$why" >&2; exit 1 ;; esac
+  refuse "the CI check stopped"
+}
+for log in "$SD/ci.log" "$SD/build.log"; do [ ! -L "$log" ] || refuse "$log is a symlink"; done
+job_start "$SD/ci.log" logged ci_pass
+CI_PID="$JOB_PID"
+if ! mhas 4 && [ ! -f "$SD/step-4.published" ] && [ ! -f "$SD/step-4.build" ]; then
+  job_start "$SD/build.log" logged prepare
+fi
+if ! release_wait; then
+  [ "$JOB_PID" != "$CI_PID" ] || ci_failed
+  why="$(app_why "$SD/build.log")"
+  case "$why" in "release-cut: step "*) echo "$why" >&2; exit 1 ;; esac
+  STEP=4
+  refuse "release-app.sh failed: ${why:-the build stopped}"
+fi
+# CI may have finished first. Never push on a stale result.
+if [ -f "$SCR/recheck" ]; then logged ci_pass >>"$SD/ci.log" || ci_failed; fi
+cat "$SD/ci.log"
+[ "$(g rev-parse HEAD)" = "$SHA" ] && dirty="$(g status --porcelain)" && [ -z "$dirty" ] || refuse "the checkout moved or changed during the cut"
+
+# ---- step 3: the public tag ----
+STEP=3
+if mhas 3; then say "done before (marker), skipped"; else
+  PUB="$(sed -n 's/^public=//p' "$SD/step-3.pending")"
+  [[ "$PUB" =~ ^[0-9a-f]{40}$ ]] && [ "$(git -C "$WORK/public" rev-parse HEAD)" = "$PUB" ] &&
+    grep -qxF "public=$PUB" "$SD/step-4.build" || refuse "the snapshot and build do not match"
+  logged bash "$REL/scripts/publish-public.sh" --check "$SHA" "$PUBURL" "$WORK" </dev/null >"$SCR/pp.log" 2>&1 || {
+    if [ "$?" = 3 ] && REMOTE_TAG="$(git ls-remote "$PUBURL" "refs/tags/$TAG")" && [ -z "$REMOTE_TAG" ]; then
+      rm -f "$SD/step-4.build" "$SD/step-4.started" "$SD/step-3.pending"
+    fi
+    refuse "publish-public.sh refused: $(tail -1 "$SCR/pp.log")"
+  }
+  [ "$(pub_main)" = "$PUBMAIN0" ] || refuse "PUBLIC MAIN MOVED during the snapshot: it was ${PUBMAIN0:0:7}"
+  REMOTE_TAG="$(git ls-remote "$PUBURL" "refs/tags/$TAG" | cut -f1)" || refuse "could not check the public tag"
   if [ -z "$REMOTE_TAG" ]; then
-    git -C "$WORK/public" push -q "$PUBURL" "refs/tags/$TAG" </dev/null 2>/dev/null || refuse "could not push the tag $TAG"
+    git -C "$WORK/public" push -q "$PUBURL" "$PUB:refs/tags/$TAG" </dev/null 2>/dev/null || refuse "could not push the tag $TAG"
   elif [ "$REMOTE_TAG" != "$PUB" ]; then refuse "tag $TAG on the public repo is ${REMOTE_TAG:0:7}, not the commit this script made (${PUB:0:7})"; fi
   [ "$(pub_main)" = "$PUBMAIN0" ] || refuse "PUBLIC MAIN MOVED during the snapshot: it was ${PUBMAIN0:0:7}"
   mwrite 3 "public=$PUB"
@@ -389,21 +462,18 @@ if mhas 3; then say "done before (marker), skipped"; else
 fi
 PUB="$(mval 3 public)"
 
-# ---- step 4: build, release candidate, checks ----
+# ---- step 4: release candidate, checks ----
 STEP=4
 if mhas 4; then say "done before (marker), skipped"; else
   if [ ! -f "$SD/step-4.published" ]; then
     guard_dirs
-    rm -rf -- "$OUT"
-    [ ! -e "$OUT" ] && [ ! -L "$OUT" ] || refuse "$OUT is still there after removing it"
-    mkdir -m 700 -- "$OUT" || refuse "could not create $OUT"
-    guard_dirs
-    TALOS_PUBLIC_COMMIT="$PUB" bash "$REL/apps/desktop/scripts/release-app.sh" --out "$OUT" </dev/null >"$SCR/app.log" 2>&1 || refuse "release-app.sh failed: $(app_why "$SCR/app.log")"
-    bash "$REL/apps/desktop/scripts/release-sign-manifest.sh" --tag "$TAG" --dir "$OUT" </dev/null >"$SCR/sign.log" 2>&1 || refuse "release-sign-manifest.sh failed: $(tail -1 "$SCR/sign.log")"
+    logged bash "$REL/apps/desktop/scripts/release-sign-manifest.sh" --tag "$TAG" --dir "$OUT" </dev/null >"$SCR/sign.log" 2>&1 || refuse "release-sign-manifest.sh failed: $(tail -1 "$SCR/sign.log")"
+    [ "$(node -p 'require(process.argv[1]).git_sha' "$OUT/latest.json" 2>/dev/null)" = "$PUB" ] ||
+      refuse "the update manifest names a different snapshot than the signed app"
     PUBARGS=("$TAG" --rc --dir "$OUT" --ci-repo "$CIREPO" --repo "$PUBREPO")
     [ -z "${RELEASE_SUMMARY_FILE:-}" ] || PUBARGS+=(--summary-file "$RELEASE_SUMMARY_FILE")
-    bash "$REL/apps/desktop/scripts/release-publish.sh" "${PUBARGS[@]}" --dry-run </dev/null >"$SCR/dry.log" 2>&1 || refuse "release-publish.sh --rc --dry-run refused: $(tail -1 "$SCR/dry.log")"
-    bash "$REL/apps/desktop/scripts/release-publish.sh" "${PUBARGS[@]}" </dev/null >"$SCR/rc.log" 2>&1 || refuse "release-publish.sh --rc refused: $(tail -1 "$SCR/rc.log")"
+    logged bash "$REL/apps/desktop/scripts/release-publish.sh" "${PUBARGS[@]}" --dry-run </dev/null >"$SCR/dry.log" 2>&1 || refuse "release-publish.sh --rc --dry-run refused: $(tail -1 "$SCR/dry.log")"
+    logged bash "$REL/apps/desktop/scripts/release-publish.sh" "${PUBARGS[@]}" </dev/null >"$SCR/rc.log" 2>&1 || refuse "release-publish.sh --rc refused: $(tail -1 "$SCR/rc.log")"
     mwrite 4.published
     say "release candidate $TAG published (prerelease, not the latest)"
     case "$(tail -1 "$SCR/rc.log")" in *"(no highlights: "*) say "$(tail -1 "$SCR/rc.log")" ;; esac
@@ -417,7 +487,7 @@ if mhas 4; then say "done before (marker), skipped"; else
   BAD="$(node_json 'const r = JSON.parse(require("fs").readFileSync(0, "utf8")); const n = (r.assets || []).map((a) => a.name)
     const base = "Talos-" + process.argv[1]
     const need = ["latest.json", "latest.json.sig", "Talos.dmg", "Talos-Intel.dmg", base+"-universal.zip",
-      base+"-universal.dmg", base+"-universal.dmg.sha256", base+"-arm64.dmg", base+"-arm64.dmg.sha256"]
+      "Talos-Intel.dmg.sha256", "Talos.dmg.sha256", base+"-universal.dmg", base+"-universal.dmg.sha256"]
     const miss = need.filter((x) => !n.includes(x))
     process.stdout.write(r.isPrerelease !== true ? "it is not a prerelease" : miss.length ? "missing " + miss.join(", ") : "")' "$VER" <<<"$VIEW")" || refuse "could not read the release assets"
   [ -z "$BAD" ] || refuse "the release $TAG is wrong: $BAD"
@@ -435,10 +505,8 @@ if mhas 4; then say "done before (marker), skipped"; else
   check_image() {
     local name="Talos-$VER-$1.dmg" stable="$2"
     [ -f "$OUT/$name" ] || refuse "no built $name in $OUT"
-    curl -fsSL -o "$SCR/t.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/$name" 2>/dev/null || refuse "could not download $name"
-    cmp -s "$SCR/t.dmg" "$OUT/$name" || refuse "the downloaded disk image is not the disk image that was built ($name)"
-    curl -fsSL -o "$SCR/stable.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/$stable" 2>/dev/null || refuse "could not download $stable"
-    cmp -s "$SCR/stable.dmg" "$OUT/$name" || refuse "the downloaded $stable is not the disk image that was built ($name)"
+    curl -fsSL -o "$SCR/t.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/$stable" 2>/dev/null || refuse "could not download $stable"
+    cmp -s "$SCR/t.dmg" "$OUT/$name" || refuse "the downloaded $stable is not the disk image that was built ($name)"
     spctl -a -vv -t open --context context:primary-signature "$SCR/t.dmg" >"$SCR/spctl.log" 2>&1 || refuse "Gatekeeper does not accept $name: $(head -1 "$SCR/spctl.log")"
   }
   check_image universal Talos-Intel.dmg

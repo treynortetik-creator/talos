@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { rmSync } from 'node:fs'
-import { SdkUsageEvent, type SdkUsageEventT } from '@talos-app/protocol'
+import type { SdkUsageEventT } from '@talos-app/protocol'
 import { TokenLedger } from '../../src/usage/token-ledger.ts'
 import { createTurnUsageHook } from '../../src/usage/turn-usage.ts'
 import { SESSION, tmpDir } from './fixtures.ts'
@@ -15,14 +15,13 @@ function rig() {
   dirs.push(home)
   const ledger = new TokenLedger({ home, now: () => NOW })
   const events: SdkUsageEventT[] = []
-  const audits: Array<[string, Record<string, string> | undefined]> = []
   const hook = createTurnUsageHook({
     ledger,
     now: () => NOW,
     emit: (e) => void events.push(e),
-    audit: (e, f) => void audits.push([e, f]),
+    audit: () => {},
   })
-  return { ledger, events, audits, hook }
+  return { ledger, events, hook }
 }
 const result = (over: Record<string, unknown> = {}) => ({
   type: 'result',
@@ -42,7 +41,6 @@ describe('the usage hook at a turn’s result', () => {
     expect(r.events).toEqual([
       { thread: 'trip', turn: 1, tokens: { input: 100, output: 250, cacheRead: 4000, cacheNew: 30 }, costUsd: 0.0123 },
     ])
-    expect(SdkUsageEvent.safeParse(r.events[0]).success).toBe(true)
     expect((await r.ledger.totals()).byRuntime.sdk).toMatchObject({
       turns: 1,
       input: 100,

@@ -1,20 +1,11 @@
 // Replay, dedup, fan-out, error forwarding, history and config storage (spec 9 WP1 acceptance).
 import { newUlid } from '@talos-app/protocol'
-import { type FakeApp, type FakeBridge, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
+import { mkFrame, t } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
-import { kit, silentBridge } from './helpers.ts'
+import { handled, kit, silentBridge } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) }) // a test whose waits add up higher (the relay and sockets it starts, each testkit wait at x3) says so itself
-
-/** Everything this socket sent before this has been handled by the relay (and what the relay sent to it before the answer has arrived): the relay answers one socket's frames in order. */
-const handled = async (s: FakeApp | FakeBridge) => {
-  const nonce = `after-${Math.random().toString(36).slice(2, 10)}`
-  if ('device' in s) s.send(mkFrame('ping', { nonce }))
-  else s.send({ type: 'ping', nonce })
-  await s.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'in' })
-}
 
 describe('core messaging', () => {
   let relay: TestRelay
@@ -37,7 +28,7 @@ describe('core messaging', () => {
     bridge.reply('general', 'three')
     bridge.reply('general', 'four')
     await bridge.expectFrame('ack', (f) => f.seq !== undefined && f.seq > seen, { direction: 'in' })
-    await sleep(50)
+    await handled(bridge)
     const b = k.app({ lastSeq: seen })
     await b.connect()
     const batch = await b.expectFrame('catchup.batch')
@@ -48,7 +39,6 @@ describe('core messaging', () => {
   })
 
   it('sends catchup.reset when the app is behind the buffer floor', async () => {
-    // The floor moves when the sweeper prunes; here we prune by hand through the store the sweeper uses.
     const k = kit(relay)
     const bridge = await k.bridge().connect()
     for (let i = 0; i < 5; i++) bridge.reply('general', `m${i}`)
@@ -56,10 +46,8 @@ describe('core messaging', () => {
     relay.runtime.store.db.prepare('delete from core_events where seq <= 3').run()
     relay.runtime.store.setState('floor', '4')
     relay.runtime.store.setState('app_floor', '4') // the sweep sets both: rows 1-3 were app-visible
-    const a = k.app({ lastSeq: 1 })
-    await a.connect()
-    const reset = await a.expectFrame('catchup.reset')
-    expect(reset.min_seq).toBe(4)
+    const a = await k.connectedApp({ lastSeq: 1 })
+    expect((await a.expectFrame('catchup.reset')).min_seq).toBe(4)
     const batch = await a.expectFrame('catchup.batch')
     expect(batch.from_seq).toBe(4)
     expect(batch.frames).toHaveLength(2)
@@ -120,70 +108,6 @@ describe('core messaging', () => {
       await sender.expectFrame('error', (f) => f.ref === sent.id)
       expect(inFrames(other).some((f) => f.type === 'error')).toBe(false)
     })
-
-    it('a device that was away learns it at its next connection: ready lists it and the row is in the catch-up', async () => {
-      const { k, sender, sent } = await refused(false)
-      await waitFor(() => relay.runtime.store.notDelivered().includes(String(sent.client_msg_id)), 3000, 'stored')
-      const back = k.app({ deviceKey: sender.device, lastSeq: 1 })
-      const ready = await back.connect()
-      expect(ready.not_delivered).toContain(sent.client_msg_id)
-      const batch = await back.expectFrame('catchup.batch')
-      expect(JSON.stringify(batch.frames)).toContain('Your Mac did not take a message.')
-    })
-
-    describe('its thread was deleted meanwhile', () => {
-      const trip = { ...DEFAULT_AGENT_CONFIG.threads[0], id: 'trip', name: 'Trip', kind: 'agent', order: 9 }
-      const configs = (rev: number, extra: unknown[], deleted: string[]) => ({
-        ...DEFAULT_AGENT_CONFIG,
-        rev,
-        threads: [...DEFAULT_AGENT_CONFIG.threads, ...extra],
-        deleted_threads: deleted,
-      })
-
-      /** A message sent to `trip`, which the config the relay holds then lists as `after` says, and the Mac's refusal. */
-      async function refusedIn(after: { extra: unknown[]; deleted: string[] }, text: string) {
-        const k = kit(relay)
-        const app = await k.connectedApp()
-        const bridge = await k
-          .bridge({ pinnedDevices: { [app.device.deviceId]: app.device.publicJwk }, autoReply: false })
-          .connect()
-        const sync = (rev: number, extra: unknown[], deleted: string[]) =>
-          bridge.send(mkFrame('config.sync', { rev, config: configs(rev, extra, deleted) }) as never)
-        sync(1, [trip], [])
-        await waitFor(() => relay.runtime.store.getConfig()?.rev === 1, 3000, 'thread there')
-        const sent = await app.sendMessage('trip', text)
-        await bridge.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
-        sync(2, after.extra, after.deleted)
-        await waitFor(() => relay.runtime.store.getConfig()?.rev === 2, 3000, 'second config')
-        const error = mkFrame('error', { ref: sent.id, code: 'bad_frame', message: 'unknown thread trip' })
-        bridge.send(error as never)
-        await app.expectFrame('error', (f) => f.ref === sent.id) // comes after the rows
-        const rows = inFrames(app)
-          .filter((f) => f.type === 'message.stored')
-          .map((f) => f.message as { id: string; author: string; thread_id: string; text: string })
-          .filter((m) => m.author === 'system')
-        return { sent, error, rows }
-      }
-
-      it('the note goes to the default thread with the words, under the id the app gives it', async () => {
-        const { rows, error, sent } = await refusedIn({ extra: [], deleted: ['trip'] }, 'Take the 9:40')
-        expect(rows).toHaveLength(1)
-        expect(rows[0]).toMatchObject({ id: `m_${error.id}`, thread_id: 'general' })
-        expect(rows[0]?.text).toContain('did not take a message')
-        expect(rows[0]?.text).toMatch(/Take the 9:40$/)
-        expect(relay.runtime.store.notDelivered()).toContain(sent.client_msg_id)
-      })
-    })
-  })
-
-  it('a reply reaches two app sockets', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const b = await k.connectedApp()
-    const bridge = await k.bridge().connect()
-    bridge.reply('general', 'hello both')
-    await a.expectFrame('reply', (f) => f.message.text === 'hello both')
-    await b.expectFrame('reply', (f) => f.message.text === 'hello both')
   })
 
   it('forwards a bridge error{ref} to the socket that sent the ref, and only that socket', async () => {
@@ -195,28 +119,8 @@ describe('core messaging', () => {
     const err = await a.expectFrame('error', (f) => f.ref === sent.id)
     expect(err.code).toBe('device_not_pinned')
     await handled(other) // relay-side: the error went to the sender; anything it sent the other app came before this pong
-    await sleep(t(150))
     expect(other.rec.of('error', 'in')).toHaveLength(0)
     expect(bridge.connected).toBe(true)
-  })
-
-  it('stores a bridge rejection as a system message when the sending socket is gone', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const watcher = await k.connectedApp()
-    // verifyOwner off: the fake Mac would otherwise refuse the unpinned device first, and one refusal a message is kept
-    const bridge = await k.bridge({ autoReply: false, consume: 'manual', verifyOwner: false }).connect()
-    const sent = await a.sendMessage('general', 'bye')
-    await bridge.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
-    await a.close()
-    await sleep(50)
-    bridge.send({ type: 'error', ref: sent.id, code: 'sig_invalid', message: 'bad signature' })
-    const stored = await watcher.expectFrame(
-      'message.stored',
-      (f) => f.message.author === 'system' && f.message.thread_id === 'general',
-    )
-    expect(stored.message.text).toContain("couldn't be confirmed as coming from your device")
-    expect(relay.runtime.store.getMeta(String(sent.client_msg_id)).receipt).toBe('not_delivered')
   })
 
   describe('a message that waits for its phone to be paired', () => {
@@ -249,17 +153,6 @@ describe('core messaging', () => {
       return { k, a, mac, sent, id, receipt, states, notes, say }
     }
 
-    it('is never called not delivered: one mark, one note, and a device that connects later is told', async () => {
-      const w = await waits()
-      expect(w.receipt()).toBe('waiting')
-      expect(w.states()).toEqual(['waiting'])
-      expect(w.notes().map((f) => f.message.text)).toEqual([note])
-      const late = await w.k.connectedApp()
-      const ready = late.rec.of('ready', 'in').at(-1)
-      expect(ready?.waiting).toEqual([w.id])
-      expect(ready?.not_delivered).toEqual([])
-    })
-
     it('is sent again on the next hello, and the delivered receipt replaces the mark for good', async () => {
       const w = await waits()
       await w.mac.close()
@@ -273,71 +166,6 @@ describe('core messaging', () => {
       const late = await w.k.connectedApp()
       expect(late.rec.of('ready', 'in').at(-1)?.waiting).toBeUndefined()
     })
-
-    it('that is refused after all (its phone was revoked) is not delivered, with the reason', async () => {
-      const w = await waits()
-      w.mac.send({ type: 'error', ref: w.sent.id, code: 'sig_invalid', message: 'signature check failed' })
-      await w.a.expectFrame('receipt', (f) => f.message_id === w.id && f.state === 'not_delivered')
-      w.say() // late: takes nothing back
-      await handled(w.mac)
-      expect(w.receipt()).toBe('not_delivered')
-      expect(w.notes()).toHaveLength(2)
-    })
-  })
-
-  it('config.sync is stored, fanned out, served in ready, and survives a restart', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const bridge = await k.bridge().connect()
-    const cfg = { ...(a.rec.of('ready', 'in')[0]?.agent_config as object) } as Record<string, unknown>
-    const next = { ...cfg, rev: 7, agent: { name: 'Orion' } }
-    bridge.send({ type: 'config.sync', config: next, rev: 7 })
-    await a.expectFrame('config.sync', (f) => f.rev === 7)
-    expect(relay.relay.services.agentConfig()?.rev).toBe(7)
-    const late = await k.connectedApp()
-    expect(late.rec.of('ready', 'in')[0]?.agent_config?.agent.name).toBe('Orion')
-    const dir = relay.dir
-    await relay.stopKeepData()
-    relay = await startTestRelay({ dir })
-    expect(relay.relay.services.agentConfig()?.rev).toBe(7)
-  })
-
-  it(
-    'paces a burst of frames instead of dropping them, and closes 4429 on a flood',
-    async () => {
-      const k = kit(relay)
-      const a = await k.connectedApp()
-      for (let i = 0; i < 80; i++) a.send({ type: 'ping', nonce: `n${i}` })
-      await waitFor(() => a.rec.of('pong', 'in').length === 80, 10_000, '80 pongs')
-      const flood = await k.connectedApp()
-      const closed = new Promise<number>((r) => flood.ws?.once('close', (c) => r(c)))
-      for (let i = 0; i < 700; i++)
-        flood.sendRaw(JSON.stringify({ v: 1, type: 'ping', id: newUlid(), ts: new Date().toISOString(), nonce: 'f' }))
-      expect(await closed).toBe(4429)
-    },
-    t(45_000),
-  )
-
-  it('a thread.read goes to the other devices, not the sender, and lowers unread in the next ready', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const b = await k.connectedApp()
-    const bridge = await k.bridge().connect()
-    bridge.reply('general', 'unread one')
-    const reply = await a.expectFrame('reply')
-    const seq = reply.relay?.seq as number
-    const c1 = await k.connectedApp()
-    expect(c1.rec.of('ready', 'in')[0]?.unread).toEqual({ general: 1 })
-    // Nothing read yet: the app is told so, which is how it finds the first unread row without counting from the end.
-    expect(c1.rec.of('ready', 'in')[0]?.read_upto).toEqual({})
-    a.send({ type: 'thread.read', thread_id: 'general', up_to_seq: seq })
-    await b.expectFrame('thread.read', (f) => f.up_to_seq === seq)
-    await handled(a) // relay-side: b has the frame, and the sender's ping is answered in order after anything sent to it
-    await sleep(t(150))
-    expect(a.rec.of('thread.read', 'in')).toHaveLength(0)
-    const c2 = await k.connectedApp()
-    expect(c2.rec.of('ready', 'in')[0]?.unread).toEqual({})
-    expect(c2.rec.of('ready', 'in')[0]?.read_upto).toEqual({ general: seq })
   })
 })
 

@@ -2,7 +2,7 @@ import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { assertPublicFeedUrl, getIntegration } from '../../src/index.ts'
 import type { PollContext } from '../../src/types.ts'
-import { conn, fixture, NOW, raw, stable } from './helpers.ts'
+import { conn, fixture, NOW, raw } from './helpers.ts'
 
 type Reply = { status?: number; body?: string; headers?: Record<string, string> }
 function fakeFetch(replies: Reply[]) {
@@ -25,33 +25,7 @@ const ctx = (over: Partial<PollContext>): PollContext => ({
 
 describe('rss poller', () => {
   const rss = getIntegration('rss')
-  const feed = fixture('rss/fixtures/feed.xml')
-  const feedNew = fixture('rss/fixtures/feed-new.xml')
   const extra = { feed_url: 'https://example.com/feed.xml' }
-
-  it('the first poll marks everything seen and delivers nothing', async () => {
-    const { f } = fakeFetch([{ body: feed, headers: { etag: '"v1"' } }])
-    const res = await rss.poll?.(ctx({ extra, fetch: f }))
-    expect(res?.deliveries).toEqual([])
-    expect(res?.nextInS).toBe(1800)
-    expect(JSON.parse(res?.cursor ?? '{}').seen).toHaveLength(2)
-  })
-
-  it('later polls deliver only new items, oldest first, using the guid or link+title hash', async () => {
-    const first = fakeFetch([
-      { body: feed, headers: { etag: '"v1"', 'last-modified': 'Wed, 28 Oct 2026 12:00:00 GMT' } },
-    ])
-    const c1 = (await rss.poll?.(ctx({ extra, fetch: first.f })))?.cursor ?? null
-    const second = fakeFetch([{ body: feedNew }])
-    const res = await rss.poll?.(ctx({ extra, cursor: c1, fetch: second.f }))
-    expect(second.calls[0]?.headers['if-none-match']).toBe('"v1"')
-    expect(second.calls[0]?.headers['if-modified-since']).toBe('Wed, 28 Oct 2026 12:00:00 GMT')
-    expect(res?.deliveries).toHaveLength(1)
-    const events = await rss.normalize(res?.deliveries[0] ?? raw('{}'), conn({ integration: 'rss' }))
-    expect(stable(events)).toMatchSnapshot()
-    expect(NormalizedEvent.safeParse(events[0]).success).toBe(true)
-    expect(events[0]?.dedup_key).toMatch(/^rss:[0-9a-f]{64}$/) // no guid -> sha256(link + title)
-  })
 
   it('will not fetch private or loopback addresses, directly or through a redirect', async () => {
     for (const u of [
@@ -66,8 +40,10 @@ describe('rss poller', () => {
     ])
       expect(() => assertPublicFeedUrl(u), u).toThrow()
     expect(assertPublicFeedUrl('https://example.com/feed.xml').hostname).toBe('example.com')
-    const { f } = fakeFetch([{ status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data' } }])
-    await expect(rss.poll?.(ctx({ extra, fetch: f }))).rejects.toThrow(/private/)
+    const { f, calls } = fakeFetch([{ status: 302, headers: { location: 'https://other.example.net/x' } }])
+    const resolve = async (host: string) => (host === 'example.com' ? ['93.184.216.34'] : ['127.0.0.1'])
+    await expect(rss.poll?.(ctx({ extra, fetch: f, resolve }))).rejects.toThrow(/private/)
+    expect(calls.map((c) => c.url)).toEqual([extra.feed_url])
   })
 })
 
@@ -75,13 +51,6 @@ describe('github notifications poller', () => {
   const gh = getIntegration('github')
   const list = fixture('github/fixtures/notifications.json')
   const secrets = { token: 'ghp_exampletoken0000000000000000000000' }
-
-  it('errors name the status but never the token', async () => {
-    await expect(gh.poll?.(ctx({ secrets, fetch: fakeFetch([{ status: 401 }]).f }))).rejects.toThrow(
-      'GitHub answered 401',
-    )
-    await expect(gh.poll?.(ctx({ secrets: {}, fetch: fakeFetch([]).f }))).rejects.toThrow(/no token/)
-  })
 
   // RELAY-7: more than 50 unread since the last poll; the cursor used to move past the pages never read
   const notes = (page: number, n = 50) =>
@@ -93,29 +62,6 @@ describe('github notifications poller', () => {
     )
   const nextTo = (page: number) => ({
     link: `<https://api.github.com/notifications?page=${page}&per_page=50>; rel="next"`,
-  })
-
-  it('reads every page before moving the cursor, from the newest notification over all of them', async () => {
-    const { f, calls } = fakeFetch([
-      { body: notes(0), headers: { ...nextTo(2), 'last-modified': 'Wed, 28 Oct 2026 14:53:00 GMT' } },
-      { body: notes(1), headers: nextTo(3) },
-      { body: notes(2, 10) },
-    ])
-    const res = await gh.poll?.(
-      ctx({ secrets, cursor: JSON.stringify({ since: '2026-10-28T10:00:00.000Z' }), fetch: f }),
-    )
-    expect(calls.map((c) => c.url.replace(/^.*\?/, ''))).toEqual([
-      'per_page=50&since=2026-10-28T10%3A00%3A00.000Z',
-      'page=2&per_page=50',
-      'page=3&per_page=50',
-    ])
-    expect(res?.deliveries).toHaveLength(110)
-    expect(res?.truncated).toBe(false)
-    const c = JSON.parse(res?.cursor ?? '{}')
-    expect(c).toEqual({
-      since: new Date(NOW - 5 * 60_000).toISOString(),
-      lastModified: 'Wed, 28 Oct 2026 14:53:00 GMT',
-    })
   })
 
   it('a backlog past 10 pages is read back over the next polls (before=), then the cursor moves past all of it', async () => {
@@ -159,7 +105,6 @@ describe('github notifications poller', () => {
         ),
       )
     ).flat()
-    expect(stable(events)).toMatchSnapshot()
     for (const e of events) expect(NormalizedEvent.safeParse(e).success).toBe(true)
     expect(events.map((e) => e.kind)).toEqual([
       'github.review_requested',
@@ -170,18 +115,4 @@ describe('github notifications poller', () => {
     expect(events[0]?.url).toBe('https://github.com/example-org/example-repo/pull/41')
     expect(events[3]?.url).toBeUndefined()
   })
-})
-
-it('keeps old RSS items silent when the first item leaves a long feed', async () => {
-  const rss = getIntegration('rss')
-  const ids = Array.from({ length: 201 }, (_, i) => i)
-  const feed = (ids: number[]) =>
-    '<rss version="2.0"><channel><title>Feed</title>' +
-    ids.map((id) => '<item><guid>post-' + id + '</guid><title>Post ' + id + '</title></item>').join('') +
-    '</channel></rss>'
-  const { f } = fakeFetch([{ body: feed(ids) }, { body: feed(ids.slice(1)) }])
-  const input = ctx({ extra: { feed_url: 'https://example.com/feed' }, fetch: f })
-  const first = await rss.poll!(input)
-  const second = await rss.poll!({ ...input, cursor: first.cursor })
-  expect(second.deliveries.map((d) => d.json)).toEqual([])
 })

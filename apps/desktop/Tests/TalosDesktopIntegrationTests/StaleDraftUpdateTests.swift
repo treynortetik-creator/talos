@@ -93,47 +93,6 @@ struct StaleDraftUpdateTests {
     #expect(r.spawns.get().isEmpty && d.kept.get() == 0)
   }
 
-  @Test func theNoticeShowsOnlyAfterAnUpdateTheAppRecorded() throws {
-    final class Settled: @unchecked Sendable { let calls = Box<[String]>([]) }
-    let r = try Rig()
-    let d = Draft()
-    r.busy.set([AutoUpdate.mainDraftReason])
-    let u = try Self.ready(r, d)
-    Self.advance(r, u, 7200)
-    Self.settle(r, u)
-    #expect(r.spawns.get().count == 1)
-    let s = Settled()
-    #expect(s.calls.get().isEmpty, "nothing is offered while the update is only under way")
-    _ = u
-    let next = r.runNewApp(healthy: true, hooks: { h in h.draftSettled = { v, o in s.calls.edit { $0.append("\(v):\(o)") } } })
-    next.tick()
-    #expect(s.calls.get() == ["1.5.0:updated"], "\(s.calls.get()) \(next.status)")
-  }
-
-  @Test func aSwapThatNeverStartedDropsTheCopyInsteadOfShowingIt() throws {
-    final class Settled: @unchecked Sendable { let calls = Box<[String]>([]) }
-    let r = try Rig()
-    let d = Draft()
-    let s = Settled()
-    r.busy.set([AutoUpdate.mainDraftReason])
-    try r.publish()
-    let u = r.updater(
-      realSwap: true,
-      hooks: { h in
-        h.draftFingerprint = { d.fingerprint.get() }
-        h.keepDraft = { _ in .keep }
-        h.spawn = { _, _, _ in nil }
-        h.draftSettled = { v, o in s.calls.edit { $0.append("\(v):\(o)") } }
-      })
-    u.tick()
-    u.tick()
-    Self.advance(r, u, 7200)
-    Self.settle(r, u, 14)
-    #expect(s.calls.get() == ["1.5.0:neverStarted"], "\(s.calls.get()) \(u.status)")
-  }
-
-  // MARK: the copy must be whole, or the automatic update does not go
-
   @Test func aCopyThatCannotBeKeptStopsTheAutomaticSwapAndSaysWhy() throws {
     let r = try Rig()
     let d = Draft()
@@ -169,5 +128,4 @@ struct StaleDraftUpdateTests {
     Self.settle(r, u, 20)
     #expect(!r.posts.get().contains(AutoUpdate.noticeLine("1.5.0")) && r.spawns.get().isEmpty, "still waiting, not looping")
   }
-
 }

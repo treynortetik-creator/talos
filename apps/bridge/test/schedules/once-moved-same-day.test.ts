@@ -1,22 +1,10 @@
 // #2128: a one-shot that ran and that the owner then moves to a later time the same day runs at that time, through the real
-// bridge and the scheduler the app ships (apps/chronos). Moving it to the next day is the control.
+// bridge and the scheduler the app ships (apps/chronos).
 
 import { afterEach, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { type CardT, ScheduleCardPayload } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
-import {
-  ChronosBox,
-  draft,
-  longTimeouts,
-  nextRun,
-  REPO,
-  type SchedHarness,
-  sleep,
-  startSched,
-  TZ,
-  waitFor,
-} from './harness.ts'
+import { ChronosBox, draft, longTimeouts, nextRun, REPO, type SchedHarness, startSched, TZ } from './harness.ts'
 
 longTimeouts()
 
@@ -74,25 +62,12 @@ async function ranThenMoved(at: string) {
 
 const runs = () => h.notesOf('schedule_run').filter((x) => x.meta.schedule_id === 'call-bank')
 
-/** Moves both clocks to `ms` and lets the bridge reconnect and tick. */
-async function jumpTo(ms: number) {
-  h.clock.jump(ms - h.clock.now())
-  h.box.now = new Date(h.clock.now()).toISOString()
-  for (let i = 0; i < 6; i++) {
-    await sleep(t(50))
-    h.clock.advance(5_000)
-  }
-  await waitFor(() => h.bridge.client?.connected === true, 20_000)
-  await h.advance(120_000)
-  await h.bridge.ctx.schedules?.idle()
-}
-
 const jobsOnDisk = (x: SchedHarness) => x.jobs()
 
 test('a one-shot that ran and is moved to later the same day runs then, once', async () => {
-  const at = '2026-10-05T17:00'
+  const at = '2026-10-05T07:45'
   await ranThenMoved(at)
-  await jumpTo(Date.parse(`${at}:00-04:00`) - 60_000)
+  await h.advance(Date.parse(`${at}:00-04:00`) + 60_000 - h.clock.now())
   expect(runs()).toHaveLength(2)
   // the new time runs once: later ticks offer nothing more, and the run that ended switched the job off
   const second = runs()[1]

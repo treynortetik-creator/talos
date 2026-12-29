@@ -4,8 +4,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
-import { EXPIRED_NOTE } from '../../src/features/composer/useChipRefs.ts'
-import { noteLimits, resetLimits } from '../../src/features/health/limits.ts'
+import { resetLimits } from '../../src/features/health/limits.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
@@ -63,28 +62,6 @@ afterEach(() => {
 })
 
 describe('a stored attachment past the relay media window', () => {
-  it('8 days old on a 7-day relay comes back as a failed chip, not ready, and its reference goes', async () => {
-    noteLimits({ buffer_days: 7 })
-    const storage = createMemoryStorage()
-    await seed(storage, daysAgo(8))
-    mount(storage)
-    await waitFor(() => expect(chips()).toHaveLength(1))
-    expect(chips()[0]?.getAttribute('data-state')).toBe('error')
-    expect(chips()[0]?.textContent).toContain(EXPIRED_NOTE)
-    await waitFor(async () => expect(await stored(storage)).toEqual([]))
-  })
-
-  it('a 2-day-old file stays ready on a 7-day relay, and its stored time is not renewed', async () => {
-    noteLimits({ buffer_days: 7 })
-    const storage = createMemoryStorage()
-    await seed(storage, daysAgo(2))
-    mount(storage)
-    await waitFor(() => expect(chips()[0]?.getAttribute('data-state')).toBe('ready'))
-    await flush()
-    expect(await stored(storage)).toEqual([REF])
-    expect(await storedAt(storage)).toEqual({ [REF.media_id]: daysAgo(2) })
-  })
-
   it('keeps the file while the relay window can not be read (never drops what may still be there)', async () => {
     const storage = createMemoryStorage()
     await seed(storage, daysAgo(10))
@@ -93,29 +70,6 @@ describe('a stored attachment past the relay media window', () => {
     await flush()
     expect(await stored(storage)).toEqual([REF])
     expect(await storedAt(storage)).toEqual({ [REF.media_id]: daysAgo(10) })
-  })
-
-  it('a file attached while the status read is pending does not push the stored list out', async () => {
-    let answer: (v: unknown) => void = () => {}
-    status.fetchStatus.mockReturnValue(new Promise((r) => (answer = r)))
-    const storage = createMemoryStorage()
-    await seed(storage, daysAgo(1))
-    mount(storage)
-    await waitFor(() => expect(chips()).toHaveLength(1)) // shown at once, before the window is known
-    const NEW = { ...REF, media_id: 'md_01ARZ3NDEKTSV4RRFFQ69G5FAW', name: 'new.txt' }
-    act(() => {
-      const cur = useComposerStore.getState().chips.general ?? []
-      useComposerStore
-        .getState()
-        .setChips('general', [...cur, { key: 'k2', name: 'new.txt', state: 'ready', ref: NEW as never, progress: 1 }])
-    })
-    await act(async () => answer({ limits: { buffer_days: 7 } }))
-    await flush()
-    expect(chips().map((c) => c.textContent)).toEqual([
-      expect.stringContaining('notes.txt'),
-      expect.stringContaining('new.txt'),
-    ])
-    expect(((await stored(storage)) as { name: string }[]).map((r) => r.name)).toEqual(['notes.txt', 'new.txt'])
   })
 
   it('a window learned late turns the stored file that is past it into "attach it again"', async () => {

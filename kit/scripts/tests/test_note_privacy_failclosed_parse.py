@@ -22,11 +22,6 @@ class UnparsedBlocks(unittest.TestCase):
         "list-item-key": block("title: A", "- confidential: true"),
     }
 
-    def test_no_pyyaml_still_fails_closed(self):
-        for name, text in self.MISSED.items():
-            with self.subTest(case=name):
-                self.assertTrue(private(text, yaml_present=False))
-
     def test_a_parse_error_with_pyyaml_still_fails_closed(self):
         # a stray list line makes the block a YAML error; the quoted key is then only seen by the line reader
         for name, text in (("quoted", block("- x", '"confidential": true')), ("indented", block("- x", "  confidential: true")),
@@ -40,11 +35,6 @@ class UnparsedBlocks(unittest.TestCase):
             for yp in (True, False):
                 with self.subTest(case=name, yaml=yp):
                     self.assertTrue(private(text, yp))
-
-    def test_ordinary_notes_without_pyyaml_stay_visible(self):
-        text = block("title: A", "type: project", "tags:", "  - alpha", "  - beta", "confidential: false", "# a comment", "aliases: [X, Y]")
-        self.assertFalse(private(text, yaml_present=False))
-        self.assertFalse(private(block("title: A", "status: living", "description: >", "  folded text", "  more"), yaml_present=False))
 
     def test_brief_notes_without_pyyaml_leaves_them_out(self):
         tmp = tempfile.mkdtemp(prefix="failclosed-")

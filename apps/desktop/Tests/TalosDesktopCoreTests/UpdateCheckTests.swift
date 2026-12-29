@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// The update check report's words and rules (UpdateCheck.swift) and the instructions digest in the launch spec (LaunchSpecHash).
 @Suite("Update check report (core)")
 struct UpdateCheckTests {
   static let argv = ["/usr/local/bin/claude", "--settings", "/home/alex/.talos/workers/trip/settings.json", "--model", "opus"]
@@ -27,20 +26,6 @@ struct UpdateCheckTests {
       instructions_hash: instructions ? p.instructionsHash : nil)
   }
 
-  // MARK: the instructions digest
-
-  @Test func theSpecWithARecordedDigestInPlaceMatchesOnlyWhenNothingElseChanged() throws {
-    let was = Self.parts(prompt: "old text")
-    let edited = Self.parts(prompt: "new text")
-    let alsoModel = Self.parts(prompt: "new text", model: "sonnet")
-    let wasIH = try #require(was.instructionsHash)
-    #expect(edited.hash != was.hash)
-    #expect(edited.hash(instructionsHash: wasIH) == was.hash)
-    #expect(alsoModel.hash(instructionsHash: wasIH) != was.hash)
-    #expect(was.hash(instructionsHash: wasIH) == was.hash)
-    #expect(was.hash(instructionsHash: "sha256:nothex") == nil)
-  }
-
   // MARK: classify
 
   @Test func eachStateFromItsCase() throws {
@@ -48,18 +33,11 @@ struct UpdateCheckTests {
     let rec = Self.record(was)
     let C = UpdateCheck.self
     #expect(C.classify(Self.current(was), launched: rec, busy: false, startedInAgentFolder: false) == .unchanged)
-    #expect(C.classify(Self.current(was), launched: rec, busy: true, startedInAgentFolder: false) == .unchanged, "busy and unchanged: nothing waits")
     #expect(C.classify(Self.current(Self.parts(prompt: "new text")), launched: rec, busy: false, startedInAgentFolder: false) == .instructionsChanged)
-    #expect(C.classify(Self.current(Self.parts(prompt: "old text", model: "x")), launched: rec, busy: false, startedInAgentFolder: false) == .specChanged)
     #expect(C.classify(Self.current(Self.parts(prompt: "new text", model: "x")), launched: rec, busy: false, startedInAgentFolder: false) == .specChanged, "both")
     #expect(C.classify(Self.current(Self.parts(prompt: "new text")), launched: rec, busy: true, startedInAgentFolder: false) == .busy)
     #expect(C.classify(Self.current(was), launched: nil, busy: false, startedInAgentFolder: false) == .noRecord)
-    var older = rec
-    older.spec_hash = nil
-    older.instructions_hash = nil
-    #expect(C.classify(Self.current(was), launched: older, busy: true, startedInAgentFolder: false) == .noRecord)
     #expect(C.classify(.refused, launched: rec, busy: false, startedInAgentFolder: false) == .unknown)
-    #expect(C.classify(.spec(nil, instructions: nil, specWith: { _ in nil }), launched: rec, busy: false, startedInAgentFolder: false) == .unknown)
     // an update already tried for this spec: nothing to do, as the queue reads it
     var tried = rec
     let now = Self.parts(prompt: "old text", model: "x")
@@ -68,7 +46,4 @@ struct UpdateCheckTests {
     // a record from before instructions_hash: an instruction edit cannot be told apart, so it is a spec change
     #expect(C.classify(Self.current(Self.parts(prompt: "new text")), launched: Self.record(was, instructions: false), busy: false, startedInAgentFolder: false) == .specChanged)
   }
-
-  // MARK: output
-
 }

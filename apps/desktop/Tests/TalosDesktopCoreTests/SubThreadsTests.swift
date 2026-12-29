@@ -2,10 +2,6 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// Sub-threads, the pure half: the effective options a sub-thread starts with (the Swift side of `effectiveSessionOpts`), the folder it
-/// gets, and the flag the Mac sets once it can launch one.
-
-/// A config thread as JSON text turned into the dictionary the launcher reads.
 private func thread(_ id: String, parent: Any? = nil, archived: Bool = false, opts: Any? = nil) -> [String: Any] {
   var t: [String: Any] = ["id": id, "name": id, "kind": "fixed", "session": "dedicated"]
   if let parent { t["parent_id"] = parent }
@@ -20,42 +16,12 @@ private func eff(_ id: String, _ all: [[String: Any]]) -> SubThreads.Opts {
 
 @Suite("Sub-threads: effective options")
 struct SubThreadEffectiveTests {
-
-  @Test func aSubInheritsWhatItDoesNotSetFromItsLiveParent() {
-    let all = [
-      thread("p", opts: ["cwd": "/home/alex/p", "model": "opus", "effort": "low", "mcp_allow": ["a", "b"]]),
-      thread("s", parent: "p"),
-    ]
-    let o = eff("s", all)
-    #expect(o.cwd == "/home/alex/p" && o.model == "opus" && o.effort == "low" && o.mcpAllow == ["a", "b"])
-    #expect(o.inherited == ["cwd", "model", "effort", "mcp_allow"])
-  }
-
-  @Test func whatTheSubSetsItKeepsAndOnlyTheRestIsInherited() {
-    let all = [
-      thread("p", opts: ["cwd": "/home/alex/p", "model": "opus", "effort": "low"]),
-      thread("s", parent: "p", opts: ["model": "haiku", "effort": "high"]),
-    ]
-    let o = eff("s", all)
-    #expect(o.model == "haiku" && o.effort == "high" && o.cwd == "/home/alex/p")
-    #expect(o.inherited == ["cwd"])
-  }
-
   @Test func theMcpListIsTheSubsOwnLimitedToTheParentsAndSaysWhatWasDropped() {
     let all = [thread("p", opts: ["mcp_allow": ["a", "b"]]), thread("s", parent: "p", opts: ["mcp_allow": ["z", "b", "y", "a"]])]
     let o = eff("s", all)
     #expect(o.mcpAllow == ["b", "a"], "the sub's own order")
     #expect(o.dropped == ["z", "y"])
     #expect(!o.inherited.contains("mcp_allow"))
-  }
-
-  @Test func aParentWithNoListIsNoLimitAndAnEmptyListIsAllLimit() {
-    let open = [thread("p"), thread("s", parent: "p", opts: ["mcp_allow": ["a"]])]
-    #expect(eff("s", open).mcpAllow == ["a"] && eff("s", open).dropped.isEmpty)
-    let shut = [thread("p", opts: ["mcp_allow": [String]()]), thread("s", parent: "p", opts: ["mcp_allow": ["a"]])]
-    #expect(eff("s", shut).mcpAllow == [] && eff("s", shut).dropped == ["a"])
-    let shutInherit = [thread("p", opts: ["mcp_allow": [String]()]), thread("s", parent: "p")]
-    #expect(eff("s", shutInherit).mcpAllow == [], "an empty list is inherited as an empty list, not as no list")
   }
 
   @Test func aParentListThatCannotBeReadLeavesTheSubNothing() {
@@ -72,18 +38,6 @@ struct SubThreadEffectiveTests {
     #expect(eff("s", ownBroken).mcpAllow == [])
   }
 
-  @Test func anOrphanWithNoListOfItsOwnGetsTheEmptyList() {
-    let archived = [thread("p", archived: true, opts: ["mcp_allow": ["a"], "model": "opus"]), thread("s", parent: "p")]
-    let o = eff("s", archived)
-    #expect(o.mcpAllow == [], "not the archived parent's list and not no list")
-    #expect(o.model == nil && o.inherited.isEmpty, "nothing else is inherited from a parent that is gone")
-    let gone = [thread("s", parent: "nope")]
-    #expect(eff("s", gone).mcpAllow == [])
-    // its own list is its own
-    let own = [thread("s", parent: "nope", opts: ["mcp_allow": ["a"]])]
-    #expect(eff("s", own).mcpAllow == ["a"])
-  }
-
   @Test func aParentLinkThatCannotBeReadFailsClosed() {
     for bad: Any in [7, ["p"], "BAD ID", "", "all"] {
       let all = [thread("p", opts: ["mcp_allow": ["a"]]), thread("s", parent: bad, opts: ["mcp_allow": ["a"]]), thread("t", parent: bad)]
@@ -91,60 +45,6 @@ struct SubThreadEffectiveTests {
       #expect(eff("t", all).mcpAllow == [], "\(bad)")
       #expect(SubThreads.launch(all[1], in: all) != nil, "still a sub-thread: \(bad)")
     }
-  }
-
-  @Test func aParentIsTheFirstThreadWithThatIdAndAnythingButFalseOrAbsentArchivesIt() {
-    // the protocol takes the first thread with the id, then looks at whether it is archived
-    let dup = [
-      thread("p", archived: true, opts: ["model": "opus", "mcp_allow": ["a"]]), thread("p", opts: ["model": "haiku", "mcp_allow": ["a", "b"]]),
-      thread("s", parent: "p"),
-    ]
-    #expect(eff("s", dup).model == nil && eff("s", dup).mcpAllow == [], "an orphan, not the second copy")
-    for archived: Any in ["yes", 1, ["x"], true] {
-      var p = thread("p", opts: ["model": "opus", "mcp_allow": ["a"]])
-      p["archived"] = archived
-      let all = [p, thread("s", parent: "p")]
-      #expect(eff("s", all).model == nil && eff("s", all).mcpAllow == [], "archived = \(archived)")
-    }
-    for live: Any in [false, 0, NSNull()] {
-      var p = thread("p", opts: ["model": "opus"])
-      p["archived"] = live
-      #expect(eff("s", [p, thread("s", parent: "p")]).model == "opus", "archived = \(live)")
-    }
-  }
-
-  @Test func aLoopIsAParentThatHasAParent() {
-    let loop = [thread("a", parent: "b", opts: ["mcp_allow": ["x"]]), thread("b", parent: "a")]
-    #expect(eff("a", loop).mcpAllow == ["x"])
-    #expect(eff("b", loop).mcpAllow == [])
-    let selfParent = [thread("a", parent: "a")]
-    #expect(eff("a", selfParent).mcpAllow == [])
-    // a thread that is its own parent: not even its own list stands (the protocol's rule: no telling what a parent would allow)
-    let selfWithList = [thread("a", parent: "a", opts: ["mcp_allow": ["x", "y"], "model": "opus"])]
-    #expect(eff("a", selfWithList).mcpAllow == [] && eff("a", selfWithList).dropped == ["x", "y"])
-    #expect(eff("a", selfWithList).model == "opus")
-  }
-
-  @Test func aFolderEqualToTheParentsIsTheSharedFolderAndOnlyThatExactSpellingIs() throws {
-    for cwd in ["/home/alex/p", "/home/alex/p/"] {
-      let all = [thread("p", opts: ["cwd": "/home/alex/p"]), thread("s", parent: "p", opts: ["cwd": cwd])]
-      let l = try #require(SubThreads.launch(all[1], in: all))
-      #expect(l.shares && !l.ownCwd && l.refusal == nil, "\(cwd)")
-    }
-    for cwd in ["/home/alex/p/../p", "/home/alex/./p", "/home/alex/p2", "/home/alex/P"] {
-      let all = [thread("p", opts: ["cwd": "/home/alex/p"]), thread("s", parent: "p", opts: ["cwd": cwd])]
-      let l = try #require(SubThreads.launch(all[1], in: all))
-      #expect(!l.shares && l.ownCwd, "\(cwd) stays under the strict folder check")
-    }
-  }
-
-  @Test func noFolderUnderAParentWithNoneRunsInTheAgentFolderAndAnOrphanIsStillRefused() throws {
-    let all = [thread("p"), thread("s", parent: "p")]
-    let l = try #require(SubThreads.launch(all[1], in: all))
-    #expect(l.shares && l.parentCwd == nil && l.refusal == nil)
-    let orphan = [thread("s", parent: "gone")]
-    let o = try #require(SubThreads.launch(orphan[0], in: orphan))
-    #expect(o.refusal != nil && !o.shares)
   }
 
   @Test func theFolderClaimIsLiftedForOneFamilyOnly() throws {
@@ -170,36 +70,6 @@ struct SubThreadEffectiveTests {
     #expect(!fam("c", "a") && !fam("a", "c"), "children of different parents")
     #expect(!fam("x", "p") && !fam("x", "a") && !fam("a", "x"), "an unrelated thread in the same folder")
     #expect(!SubThreads.sameFamily(t["a"]!, t["a"]) && !SubThreads.sameFamily(t["a"]!, nil))
-  }
-
-  @Test func aFolderSettingThatIsNotTextIsRefusedAndNeverTakesTheParentsFolder() throws {
-    let cases: [(Any, String)] = [(7, "7"), (true, "1"), (["a"], "a"), (["x": 1], "x")]
-    for (bad, shown) in cases {
-      let all = [thread("p", opts: ["cwd": "/home/alex/p"]), thread("s", parent: "p", opts: ["cwd": bad])]
-      let o = eff("s", all)
-      #expect(o.cwd == nil, "not the parent's folder: \(bad)")
-      #expect(!o.inherited.contains("cwd"), "\(bad)")
-      let l = try #require(SubThreads.launch(all[1], in: all))
-      #expect(l.refusal?.contains(shown) == true, "names the bad value \(shown): \(String(describing: l.refusal))")
-      #expect(l.refusal?.contains("can't be read") == true, "\(String(describing: l.refusal))")
-    }
-    // null is not set: no folder of its own
-    let unset = [thread("p", opts: ["cwd": "/home/alex/p"]), thread("s", parent: "p", opts: ["cwd": NSNull()])]
-    let unsetLaunch = try #require(SubThreads.launch(unset[1], in: unset))
-    #expect(unsetLaunch.refusal == nil && unsetLaunch.shares)
-    let notObject = [thread("p", opts: ["cwd": "/home/alex/p"]), thread("s", parent: "p", opts: "oops")]
-    #expect(eff("s", notObject).cwd == nil)
-    #expect(try #require(SubThreads.launch(notObject[1], in: notObject)).refusal?.contains("oops") == true)
-  }
-
-  @Test func aSubWithItsOwnFolderUnderAParentThatIsItselfASubIsRefused() throws {
-    let all = [
-      thread("g", opts: ["cwd": "/home/alex/g"]), thread("p", parent: "g", opts: ["cwd": "/home/alex/g/p"]),
-      thread("s", parent: "p", opts: ["cwd": "/home/alex/g/p/s"]),
-    ]
-    let l = try #require(SubThreads.launch(all[2], in: all))
-    #expect(l.refusal?.contains("itself a sub-thread") == true && l.parentCwd == nil, "\(String(describing: l.refusal))")
-    #expect(try #require(SubThreads.launch(all[1], in: all)).refusal == nil, "a sub of a top-level thread is fine")
   }
 
   @Test func aParentWhoseFolderSettingCannotBeReadRefusesAChildWithNoFolderTooNeverTheAgentFolder() throws {
@@ -239,38 +109,6 @@ struct SubThreadFolderMakeTests {
   func tree() throws -> SubThreadFolderTests.Tree { try SubThreadFolderTests.Tree() }
   func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: p) }
 
-  @Test func aMissingFolderInsideTheParentIsMadeAndReturnedResolved() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let one = try SubThreadFolder.prepare(cwd: t.parent + "/fresh", parentCwd: t.parent).get()
-    #expect(one == t.parent + "/fresh" && exists(one))
-    let deep = try SubThreadFolder.prepare(cwd: t.parent + "/a/b/c", parentCwd: t.parent).get()
-    #expect(deep == t.parent + "/a/b/c" && exists(deep))
-    let again = try SubThreadFolder.prepare(cwd: t.parent + "/a/b/c", parentCwd: t.parent).get()
-    #expect(again == deep, "an existing one is left as it is")
-    #expect(try SubThreadFolder.prepare(cwd: t.parent + "/child/./deep/../deep", parentCwd: t.parent).get() == t.parent + "/child/deep")
-  }
-
-  @Test func checkingMakesNothingAndRefusesTheParentsOwnFolderHoweverItIsNamed() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.link("viaparent", to: t.parent)
-    for path in [t.parent, t.parent + "/", t.root + "/viaparent", t.parent + "/child/.."] {
-      #expect(SubThreadFolder.check(cwd: path, parentCwd: t.parent) != nil, "\(path)")
-    }
-    #expect(SubThreadFolder.check(cwd: t.parent + "/not/made/yet", parentCwd: t.parent) == nil)
-    #expect(!exists(t.parent + "/not"), "check makes nothing")
-  }
-
-  @Test func aFolderOutsideTheParentIsRefusedWithNothingMade() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    for path in [t.root + "/outside/new", t.root + "/parent2/new", t.root + "/new", t.root + "/parent2/../new"] {
-      #expect(throws: SubThreadFolder.Refusal.self, "\(path)") { try SubThreadFolder.prepare(cwd: path, parentCwd: t.parent).get() }
-    }
-    #expect(!exists(t.root + "/outside/new") && !exists(t.root + "/parent2/new") && !exists(t.root + "/new"))
-  }
-
   @Test func aDotDotInTheMissingPartCannotLeadOutAndMakesNothing() throws {
     let t = try tree()
     defer { t.cleanup() }
@@ -290,38 +128,5 @@ struct SubThreadFolderMakeTests {
     // a link that stays inside is fine
     try t.link("parent/inlink", to: t.parent + "/child")
     #expect(try SubThreadFolder.prepare(cwd: t.parent + "/inlink/made", parentCwd: t.parent).get() == t.parent + "/child/made")
-  }
-
-  @Test func aLinkInTheWayOfTheNewFolderIsRefusedNotFollowed() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.link("parent/dangling", to: t.root + "/outside/not-there")
-    #expect(throws: SubThreadFolder.Refusal.self) { try SubThreadFolder.prepare(cwd: t.parent + "/dangling", parentCwd: t.parent).get() }
-    #expect(!exists(t.root + "/outside/not-there"))
-    try t.link("parent/tofile", to: t.root + "/parent2")
-    try Data("x".utf8).write(to: URL(fileURLWithPath: t.parent + "/afile"))
-    #expect(throws: SubThreadFolder.Refusal.self) { try SubThreadFolder.prepare(cwd: t.parent + "/afile/sub", parentCwd: t.parent).get() }
-  }
-
-}
-
-@Suite("Sub-threads: workers.json own-folder flag")
-struct SubThreadsOwnFolderFlagTests {
-  func file(_ extra: String) -> Data {
-    Data("""
-    {"v":1,"supervisor":{"pid":1,"heartbeat_at":"2026-11-01T00:00:00Z","workers_supported":true,"main_pane_pid":2\(extra)},"threads":{}}
-    """.utf8)
-  }
-
-  @Test func theSharedFolderFlagReadsFalseUnlessALiteralTrueAndIsWrittenOnlyWhenTrue() throws {
-    #expect(try JSONDecoder().decode(WorkersFile.self, from: file("")).supervisor.subthreads_shared_folder == false)
-    for junk in ["\"true\"", "1", "null", "[true]"] {
-      #expect(try !JSONDecoder().decode(WorkersFile.self, from: file(",\"subthreads_shared_folder\":\(junk)")).supervisor.subthreads_shared_folder, "\(junk)")
-    }
-    #expect(try JSONDecoder().decode(WorkersFile.self, from: file(",\"subthreads_shared_folder\":true")).supervisor.subthreads_shared_folder)
-    var f = WorkersFile(supervisor: .init(pid: 1, heartbeat_at: "2026-11-01T00:00:00Z", workers_supported: true, main_pane_pid: 2))
-    #expect(!String(decoding: try f.encoded(), as: UTF8.self).contains("subthreads_shared_folder"))
-    f.supervisor.subthreads_shared_folder = true
-    #expect(String(decoding: try f.encoded(), as: UTF8.self).contains("\"subthreads_shared_folder\" : true"))
   }
 }

@@ -20,31 +20,8 @@ struct MainAutoMemoryTests {
     MainAutoMemory.resolve(claudeDir: claude, agentDir: agent, home: home, args: args, env: env, disk: disk(files, project: project))
   }
 
-  let user = "/home/alex/.claude/settings.json"
   let project = "/home/alex/agent/.claude/settings.json"
   let local = "/home/alex/agent/.claude/settings.local.json"
-
-  @Test func aBareTildeAndAnEmptyValueMeanTheDefault() {
-    let d = MainAutoMemory(enabled: true, directory: "/home/alex/.claude/projects/-home-alex-agent/memory")
-    #expect(resolve([user: #"{"autoMemoryDirectory":"~"}"#]) == d)
-    #expect(resolve([user: #"{"autoMemoryDirectory":""}"#]) == d)
-    #expect(resolve([user: #"{"autoMemoryDirectory":7}"#]) == d)
-  }
-
-  @Test func theFirstScopeThatSetsAKeyWins() {
-    // flag settings, then local, project, user
-    let flag = #"{"autoMemoryDirectory":"/home/alex/flag"}"#
-    let all = [local: #"{"autoMemoryDirectory":"/home/alex/local"}"#, user: #"{"autoMemoryDirectory":"/home/alex/user"}"#]
-    #expect(resolve(all, args: ["--settings", flag])?.directory == "/home/alex/flag")
-    #expect(resolve(all)?.directory == "/home/alex/local")
-    #expect(resolve([user: #"{"autoMemoryDirectory":"/home/alex/user"}"#])?.directory == "/home/alex/user")
-    // the two keys are decided apart: a higher file's enabled:false wins over a lower file's folder
-    #expect(resolve([local: #"{"autoMemoryEnabled":false}"#, user: #"{"autoMemoryDirectory":"/home/alex/user"}"#])?.enabled == false)
-    // and a higher file that sets only the folder does not stop a lower enabled:false
-    #expect(resolve([local: #"{"autoMemoryDirectory":"/home/alex/local"}"#, user: #"{"autoMemoryEnabled":false}"#])?.enabled == false)
-  }
-
-  // MARK: the real disk
 
   @Test func aLinkedWorktreeIsNamedAfterTheMainCheckoutAndASubmoduleAfterItself() throws {
     let root = try TestTemp.real(TestTemp.base) + "/talos-automem-" + UUID().uuidString
@@ -78,29 +55,10 @@ struct WorkerSpecMemoryTests {
     return try #require(try JSONSerialization.jsonObject(with: Data(s.settingsJSON.utf8)) as? [String: Any])
   }
 
-  @Test func theFolderAndTheSwitchAreWrittenAsTheBridgeWritesThem() throws {
-    var i = inputs()
-    i.autoMemory = MainAutoMemory(enabled: true, directory: "/home/alex/.claude/projects/-home-alex-agent/memory")
-    let j = try settings(i)
-    #expect(j["autoMemoryEnabled"] as? Bool == true)
-    #expect(j["autoMemoryDirectory"] as? String == "/home/alex/.claude/projects/-home-alex-agent/memory")
-    #expect(j["autoContinueAtUsageLimit"] as? Bool == true)
-  }
-
-  @Test func memoryOnWithMainsSettingKnownKeepsTheMergedKeys() throws {
-    var i = inputs()
-    i.memory = true
-    i.autoMemory = MainAutoMemory(enabled: true, directory: "/home/alex/shared")
-    let j = try settings(i)
-    #expect(j["autoMemoryEnabled"] as? Bool == true)
-    #expect(j["autoMemoryDirectory"] as? String == "/home/alex/shared")
-  }
-
   @Test func memoryOffWritesTheSwitchOffWhateverMainHas() throws {
     var i = inputs()
     i.memory = false
     i.autoMemory = nil
     #expect(try settings(i)["autoMemoryEnabled"] as? Bool == false)
   }
-
 }

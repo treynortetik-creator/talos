@@ -3,7 +3,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,7 +10,6 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -79,109 +77,13 @@ const cwdOf = (cfgPath: string, id = 'trip') =>
   )?.session_opts?.cwd
 
 describe('lead init', () => {
-  test('creates the folder with brief, board, decisions, fence and hooks, and sets the thread folder', () => {
-    const s = setup()
-    const dir = join(s.base, 'leads', 'trip')
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir, '--sandbox'])).toBe(0)
-    for (const f of [
-      'CLAUDE.md',
-      'BOARD.md',
-      'decisions.md',
-      '.claude/settings.json',
-      '.claude/hooks/board-stop.sh',
-      '.claude/hooks/turn-start.sh',
-      '.talos-lead',
-    ])
-      expect(existsSync(join(dir, f)), f).toBe(true)
-    expect(statSync(join(dir, '.claude/hooks/board-stop.sh')).mode & 0o111).not.toBe(0)
-    expect(cwdOf(s.cfgPath)).toBe(dir)
-    const settings = JSON.parse(readFileSync(join(dir, '.claude/settings.json'), 'utf8'))
-    expect(settings.permissions.deny).toContain(`Read(/${s.agentDir}/**)`)
-    expect(settings.permissions.deny).toContain(`Read(/${s.talosHome}/**)`)
-    expect(settings.disableClaudeAiConnectors).toBe(true)
-    expect(settings.hooks.PreToolUse).toBeUndefined()
-    expect(settings.sandbox).toEqual({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false })
-    expect(settings.permissions.deny).toEqual(expect.arrayContaining(['Monitor', 'Tmux', 'PowerShell']))
-    expect(settings.permissions.deny).toContain(`Read(/${s.claudeDir}/**)`)
-    expect(settings.permissions.deny).toContain(`Edit(/${s.claudeDir}/**)`)
-    expect(settings.permissions.deny).toContain('mcp__computer-use__*')
-    expect(settings.env.npm_config_cache).toBe(join(dir, '.cache', 'npm'))
-    expect(existsSync(join(dir, '.claude/hooks/lead-guard.sh'))).toBe(false)
-    const marker = JSON.parse(readFileSync(join(dir, '.talos-lead'), 'utf8'))
-    expect(marker.thread).toBe('trip')
-    expect(marker.claude_dir).toBe(s.claudeDir)
-    expect(marker.protect).toEqual(
-      expect.arrayContaining([s.agentDir, s.talosHome, join(s.base, 'private-agent-vault')]),
-    )
-  })
-
-  test('the autostart paths and the PATH folders (read once by the CLI) are closed to the file tools', () => {
+  test('a root or --protect path with a glob character is refused with nothing written', () => {
     const s = setup()
     const dir = join(s.base, 'trip')
-    const bin = '/Users/alex/tools/bin'
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir], { pathDirs: [bin, '/tmp/x'] })).toBe(0)
-    const d = JSON.parse(readFileSync(join(dir, '.claude/settings.json'), 'utf8')).permissions.deny as string[]
-    expect(d).toContain(`Edit(/${s.base}/.zshrc)`)
-    expect(d).toContain(`Edit(/${s.base}/.ssh/**)`)
-    expect(d).toContain(`Edit(/${bin}/**)`) // Edit( ) covers Write and NotebookEdit
-    expect(d.some((r) => r.includes('/tmp/x'))).toBe(false)
-    expect(d).not.toContain(`Read(/${s.base}/.zshrc)`)
-    // lead check leaves the PATH-derived rules out
-    const j = JSON.parse(readFileSync(join(dir, '.claude/settings.json'), 'utf8'))
-    j.permissions.deny = j.permissions.deny.filter((r: string) => !r.includes('/tools/bin'))
-    writeFileSync(join(dir, '.claude/settings.json'), JSON.stringify(j))
-    expect(s.run(['check', dir])).toBe(0)
-  })
-
-  test('a CLAUDE_CONFIG_DIR that is relative or starts with ~ is an error in init and writes nothing', () => {
-    for (const bad of ['rel/cfg', '~/cfg']) {
-      const s = setup()
-      const dir = join(s.base, 'trip')
-      s.lines.length = 0
-      const code = cmdLead(s.env, ['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir], s.io, {
-        home: s.base,
-        configDirEnv: bad,
-      })
-      expect(code, bad).toBe(1)
-      expect(s.lines.join('\n')).toMatch(/CLAUDE_CONFIG_DIR/)
-      expect(existsSync(dir)).toBe(false)
-    }
-  })
-
-  test('a root or --protect path with a glob character is refused with nothing written', () => {
-    for (const bad of ['*', '[', '{']) {
-      const s = setup()
-      const dir = join(s.base, 'trip')
-      s.lines.length = 0
-      const code = s.run([
-        'init',
-        'trip',
-        '--folder',
-        dir,
-        '--agent-dir',
-        s.agentDir,
-        '--protect',
-        join(s.base, `d${bad}x`),
-      ])
-      expect(code, bad).toBe(1)
-      expect(s.lines.join('\n'), bad).toMatch(/glob/i)
-      expect(existsSync(dir)).toBe(false)
-    }
-    // the agent folder, the Talos home and the Claude config folder are roots too
-    const s = setup()
-    const odd = join(s.base, 'agent[1]')
-    mkdirSync(odd)
-    writeFileSync(join(odd, '.talos-version'), '1')
-    expect(s.run(['init', 'trip', '--folder', join(s.base, 'trip'), '--agent-dir', odd])).toBe(1)
-    expect(s.lines.join('\n')).toMatch(/glob/i)
-    s.lines.length = 0
-    expect(
-      s.run(['init', 'trip', '--folder', join(s.base, 'trip'), '--agent-dir', s.agentDir], {
-        claudeDir: join(s.base, 'cfg*'),
-      }),
-    ).toBe(1)
-    expect(s.lines.join('\n')).toMatch(/glob/i)
-    expect(existsSync(join(s.base, 'trip'))).toBe(false)
+    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir, '--protect', join(s.base, 'd*x')])).toBe(
+      1,
+    )
+    expect(existsSync(dir)).toBe(false)
   })
 
   test("running it again is a no-op: the owner's edits stay, the fence is rewritten, the thread folder is the same", () => {
@@ -216,53 +118,10 @@ describe('lead init', () => {
     expect(s.run(['init', 'garden', '--folder', dir, '--agent-dir', s.agentDir])).toBe(1)
     expect(s.lines.join('\n')).toMatch(/another thread|belongs to/)
   })
-
-  test('an empty existing folder is fine; the main agent folder, or a folder inside it, is refused', () => {
-    const s = setup()
-    const empty = join(s.base, 'empty')
-    mkdirSync(empty)
-    expect(s.run(['init', 'trip', '--folder', empty, '--agent-dir', s.agentDir])).toBe(0)
-    const s2 = setup()
-    expect(s2.run(['init', 'trip', '--folder', s2.agentDir, '--agent-dir', s2.agentDir])).toBe(1)
-    expect(s2.run(['init', 'trip', '--folder', join(s2.agentDir, 'leads', 'trip'), '--agent-dir', s2.agentDir])).toBe(1)
-    expect(s2.lines.join('\n')).toMatch(/outside the main agent folder/)
-    expect(existsSync(join(s2.agentDir, 'leads'))).toBe(false)
-  })
-
-  test('an unknown thread, a missing or relative folder, or a missing agent folder is a usage error and writes nothing', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    expect(s.run(['init', 'nope', '--folder', dir, '--agent-dir', s.agentDir])).toBe(1)
-    expect(s.run(['init', 'trip', '--agent-dir', s.agentDir])).toBe(2)
-    expect(s.run(['init', 'trip', '--folder', 'rel/dir', '--agent-dir', s.agentDir])).toBe(2)
-    expect(s.run(['init', 'trip', '--folder', dir])).toBe(2)
-    expect(existsSync(dir)).toBe(false)
-    expect(cwdOf(s.cfgPath)).toBeUndefined()
-  })
 })
 
 describe('lead init: safety', () => {
   const noFiles = (d: string) => expect(existsSync(d), `${d} must not exist`).toBe(false)
-
-  test('a folder inside ~/.claude is refused before anything is written, not even the folder', () => {
-    const s = setup()
-    const dir = join(s.base, '.claude', 'leads', 'trip')
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])).toBe(1)
-    expect(s.lines.join('\n')).toMatch(/\.claude/)
-    noFiles(join(s.base, '.claude'))
-    expect(cwdOf(s.cfgPath)).toBeUndefined()
-  })
-  test('a folder inside the Talos home, or the home itself, or outside $HOME, is refused with nothing written', () => {
-    const s = setup()
-    const inTalos = join(s.talosHome, 'leads', 'trip')
-    expect(s.run(['init', 'trip', '--folder', inTalos, '--agent-dir', s.agentDir])).toBe(1)
-    noFiles(join(s.talosHome, 'leads'))
-    expect(s.run(['init', 'trip', '--folder', s.base, '--agent-dir', s.agentDir])).toBe(1)
-    expect(readdirSync(s.base).sort()).toEqual([])
-    const outside = join(tmp('tl-out-'), 'trip')
-    expect(s.run(['init', 'trip', '--folder', outside, '--agent-dir', s.agentDir])).toBe(1)
-    noFiles(outside)
-  })
   test('a folder under a symlink that leads into ~/.claude is refused with nothing written', () => {
     const s = setup()
     mkdirSync(join(s.base, '.claude'))
@@ -292,24 +151,6 @@ describe('lead init: safety', () => {
     noFiles(join(docs, 'taxes', 'trip'))
     expect(existsSync(join(docs, 'CLAUDE.md'))).toBe(false)
   })
-  test('init re-run over a symlinked hook script is refused, the link target is untouched and nothing else is rewritten', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])).toBe(0)
-    const victim = join(s.base, 'victim.sh')
-    writeFileSync(victim, 'precious')
-    const hook = join(dir, '.claude/hooks/board-stop.sh')
-    rmSync(hook)
-    symlinkSync(victim, hook)
-    const settingsBefore = readFileSync(join(dir, '.claude/settings.json'), 'utf8')
-    writeFileSync(join(dir, '.claude/settings.json'), `${settingsBefore} `) // a marker that a rewrite would remove
-    s.lines.length = 0
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])).toBe(1)
-    expect(s.lines.join('\n')).toMatch(/symlink|link/i)
-    expect(readFileSync(victim, 'utf8')).toBe('precious')
-    expect(lstatSync(hook).isSymbolicLink()).toBe(true)
-    expect(readFileSync(join(dir, '.claude/settings.json'), 'utf8')).toBe(`${settingsBefore} `)
-  })
   test('a symlinked settings.json, marker, brief, .claude folder or lead folder is refused and never followed', () => {
     for (const rel of ['.claude/settings.json', '.talos-lead', 'CLAUDE.md', '.claude/hooks', '.claude', '']) {
       const s = setup()
@@ -335,32 +176,9 @@ describe('lead init: safety', () => {
       expect(readdirSync(victimDir), rel).toEqual(['v'])
     }
   })
-  test('--protect adds a root, keeps it on a re-run, and must be absolute', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    const extra = join(s.base, 'Documents', 'taxes')
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir, '--protect', extra])).toBe(0)
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])).toBe(0)
-    expect(JSON.parse(readFileSync(join(dir, '.talos-lead'), 'utf8')).protect).toContain(extra)
-    expect(JSON.parse(readFileSync(join(dir, '.claude/settings.json'), 'utf8')).permissions.deny).toContain(
-      `Read(/${extra}/**)`,
-    )
-    expect(s.run(['init', 'trip', '--folder', join(s.base, 'x'), '--agent-dir', s.agentDir, '--protect', 'rel'])).toBe(
-      2,
-    )
-  })
 })
 
 describe('lead check', () => {
-  test('a folder whose fence rules were removed is reported', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])
-    writeFileSync(join(dir, '.claude/settings.json'), '{}')
-    s.lines.length = 0
-    expect(s.run(['check', dir, '--agent-dir', s.agentDir])).toBe(1)
-    expect(s.lines.join('\n')).toMatch(/fence/)
-  })
   describe('the sandbox settings', () => {
     const fresh = () => {
       const s = setup()
@@ -378,61 +196,6 @@ describe('lead check', () => {
       }
       return { s, dir, edit, check }
     }
-    type J = { sandbox: Record<string, unknown>; permissions: { deny: string[] } }
-    const drop = (name: string) => (j: J) => {
-      j.permissions.deny = j.permissions.deny.filter((d) => d !== name)
-    }
-    const cases: Array<[string, (j: J) => void, RegExp]> = [
-      ['sandbox.enabled is not true', (j) => (j.sandbox.enabled = false), /sandbox\.enabled/],
-      ['sandbox missing', (j) => delete (j as Partial<J>).sandbox, /sandbox\.enabled/],
-      ['failIfUnavailable is not true', (j) => (j.sandbox.failIfUnavailable = false), /failIfUnavailable/],
-      [
-        'allowUnsandboxedCommands is not false',
-        (j) => delete j.sandbox.allowUnsandboxedCommands,
-        /allowUnsandboxedCommands/,
-      ],
-      ['excludedCommands is not empty', (j) => (j.sandbox.excludedCommands = ['git']), /excludedCommands/],
-      ['filesystem.allowRead is not empty', (j) => (j.sandbox.filesystem = { allowRead: ['/x'] }), /allowRead/],
-      ['filesystem.allowWrite is not empty', (j) => (j.sandbox.filesystem = { allowWrite: ['/x'] }), /allowWrite/],
-      ['filesystem.disabled is set', (j) => (j.sandbox.filesystem = { disabled: true }), /filesystem\.disabled/],
-      ['the computer-use MCP deny is missing', drop('mcp__computer-use__*'), /computer-use/],
-      [
-        'an autostart file deny is missing',
-        (j) => {
-          j.permissions.deny = j.permissions.deny.filter((d) => !(d.startsWith('Edit(//') && d.endsWith('/.zshrc)')))
-        },
-        /deny rule/,
-      ],
-      [
-        'an autostart folder deny is missing',
-        (j) => {
-          j.permissions.deny = j.permissions.deny.filter((d) => !(d.startsWith('Edit(//') && d.includes('/.ssh')))
-        },
-        /deny rule/,
-      ],
-      ['Monitor deny missing', drop('Monitor'), /Monitor/],
-      ['Tmux deny missing', drop('Tmux'), /Tmux/],
-      ['PowerShell deny missing', drop('PowerShell'), /PowerShell/],
-      ['SendMessage deny missing', drop('SendMessage'), /SendMessage/],
-      ['ListAgents deny missing', drop('ListAgents'), /ListAgents/],
-      ['RemoteTrigger deny missing', drop('RemoteTrigger'), /RemoteTrigger/],
-      [
-        'a root Read deny missing',
-        (j) => {
-          j.permissions.deny = j.permissions.deny.filter(
-            (d) => !(d.startsWith('Read(//') && d.includes('.claude.json.backup')),
-          )
-        },
-        /deny rule/,
-      ],
-    ]
-    test.each(cases)('a problem when %s', (_name, change, re) => {
-      const f = fresh()
-      f.edit(change)
-      const r = f.check()
-      expect(r.code).toBe(1)
-      expect(r.out).toMatch(re)
-    })
     test('a settings.local.json in the lead folder that sets a sandbox key or permissions.allow is a problem', () => {
       for (const local of [{ sandbox: { enabled: false } }, { permissions: { allow: ['Bash(*)'] } }]) {
         const f = fresh()

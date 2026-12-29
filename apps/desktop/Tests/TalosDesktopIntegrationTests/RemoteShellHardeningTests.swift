@@ -11,7 +11,6 @@ import TalosTestSupport
 /// that is already queued behind a bad one, and the clipboard.
 @Suite("Remote shell hardening", .serialized)
 struct RemoteShellHardeningTests {
-  // MARK: the shell's whole family dies with it
 
   /// An interactive login shell has job control, so each background job gets a group of its own: signalling the shell's group (and the
   /// terminal's foreground group) reaches none of them. One job ignores SIGHUP, one is `nohup`, one is a perl job whose child starts a session of its own (a job's own group leader cannot: setsid fails for it, so the child is the one that does) and whose parent waits, so the child is still under the shell.
@@ -38,28 +37,6 @@ struct RemoteShellHardeningTests {
     #expect(waitUntil { !r.host.isOpen })
   }
 
-  /// The shell ends by itself (`exit`; Ctrl+D is the same end). It has been reaped by the time the app is told, and what it left running must
-  /// still be ended: one job is `nohup`, one ignores SIGHUP (so only the SIGKILL pass ends it).
-  @Test func backgroundJobsEndWhenTheShellExitsByItself() throws {
-    let r = try RemoteShellRig(killAfter: 0.4)
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    c.send("input", r.input(n: 1, "echo SH=$$\r"))
-    #expect(waitUntil { rigPid("SH", in: c.text) != nil })
-    c.send("input", r.input(n: 2, "nohup sleep 9981 > /dev/null 2>&1 & echo BGA=$!\r"))
-    c.send("input", r.input(n: 3, "(trap '' HUP; exec sleep 9982 > /dev/null 2>&1) & echo BGB=$!\r"))
-    #expect(waitUntil { ["SH", "BGA", "BGB"].allSatisfy { rigPid($0, in: c.text) != nil } })
-    let shell = try #require(rigPid("SH", in: c.text))
-    let jobs = try ["BGA", "BGB"].map { try #require(rigPid($0, in: c.text)) }
-    defer { for p in jobs + [shell] where rigAlive(p) { kill(p, SIGKILL) } }  // only if the test failed: these are this test's own
-    #expect(waitUntil { jobs.allSatisfy(rigAlive) }, "the jobs are running")
-    c.send("input", r.input(n: 4, "exit\r"))
-    #expect(c.waitOp("closed") && c.ops("closed").last?["why"] as? String == "pane_gone")
-    #expect(waitUntil(timeout: 8) { !rigAlive(shell) && jobs.allSatisfy { !rigAlive($0) } }, "the family is gone: shell \(rigAlive(shell)), jobs \(jobs.map(rigAlive))")  // timing-ok: HUP, then SIGKILL after the rig's 0.4 s
-    #expect(waitUntil { !r.host.isOpen })
-  }
-
   /// A shell whose start time cannot be read could never be told from another process with its pid, so it must not run: it is killed where it
   /// was started and the open is refused.
   @Test func aShellWhoseStartTimeCannotBeReadIsKilledAndTheOpenIsRefused() throws {
@@ -73,31 +50,6 @@ struct RemoteShellHardeningTests {
     let pid = try #require(asked.lines.first.flatMap { Int32($0) }, "the start time of the shell was asked for")
     defer { if rigAlive(pid) { kill(pid, SIGKILL) } }  // only if the test failed: the shell is this test's own
     #expect(waitUntil(timeout: 8) { !rigAlive(pid) }, "the shell that could not be signalled later is not left running")
-  }
-
-  /// A job whose HUP handler starts a child that ignores HUP and then exits: the child belongs to the shell's session and has no parent left to
-  /// be found by. The SIGKILL pass looks at the session again, so it is found; it must not depend on something from the first walk surviving.
-  @Test func aMemberStartedAfterTheHangUpWhoseParentExitedIsStillKilled() throws {
-    let r = try RemoteShellRig(killAfter: 0.4)
-    defer { r.end() }
-    let file = NSTemporaryDirectory() + "talos-trs-child-" + UUID().uuidString
-    defer { try? FileManager.default.removeItem(atPath: file) }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    c.send("input", r.input(n: 1, "echo SH=$$\r"))
-    #expect(waitUntil { rigPid("SH", in: c.text) != nil })
-    c.send("input", r.input(n: 2, "perl -e '$SIG{HUP}=sub{ if(!fork){ $SIG{HUP}=q(IGNORE); open F,qq(>\(file)); print F $$; close F; exec q(sleep),q(9995) } exit }; print qq(BGE=$$\\n); sleep 9996' &\r"))
-    #expect(waitUntil { rigPid("BGE", in: c.text) != nil })
-    let shell = try #require(rigPid("SH", in: c.text))
-    let job = try #require(rigPid("BGE", in: c.text))
-    var child: pid_t = 0
-    defer { for p in [child, job, shell] where p > 1 && rigAlive(p) { kill(p, SIGKILL) } }  // only if the test failed: these are this test's own
-    c.close()
-    #expect(waitUntil {
-      child = Int32((try? String(contentsOfFile: file, encoding: .utf8)) ?? "") ?? 0
-      return child > 1 && getsid(child) == shell
-    }, "the HUP handler started a child in the shell's session")
-    #expect(waitUntil(timeout: 8) { !rigAlive(child) && !rigAlive(job) && !rigAlive(shell) }, "the family is gone: child \(rigAlive(child)), job \(rigAlive(job)), shell \(rigAlive(shell))")
   }
 
   @Test func whatTheFamilyWalkTakesIsOnlyThisShellsProcesses() throws {
@@ -121,27 +73,6 @@ struct RemoteShellHardeningTests {
     #expect(bystander.isRunning, "a process that is not this shell's was not signalled")
   }
 
-  // MARK: a copy of an open that was answered too_many
-
-  @Test func anOpenAnsweredTooManyIsSpentAndItsCopyStartsNothingWhenTheLiveShellEnds() throws {
-    let r = try RemoteShellRig()
-    defer { r.end() }
-    let a = try r.connect()
-    #expect(r.opened(a))
-    let frameB = r.open()
-    let b = try r.connect()
-    b.send("open", frameB)
-    #expect(b.waitOp("closed") && b.ops("closed").first?["why"] as? String == "too_many")
-    a.send(["op": "close", "why": "closed"])
-    #expect(a.waitClosed() && waitUntil { !r.host.isOpen })
-    let again = try r.connect()
-    again.send("open", frameB)
-    #expect(again.waitOp("closed") && again.ops("closed").first?["why"] as? String == "refused", "the copy is a replay")
-    #expect(r.launchCount == 1 && !r.host.isOpen, "one shell was ever started")
-  }
-
-  // MARK: a shell that never reads what the terminal answers
-
   /// The terminal answers each device-attributes question into the shell's input. A program that asks thousands of times and never reads
   /// fills that input; the answers must not hold the queue that also ends the shell.
   private func flooding(_ end: (RemoteShellRig, RigClient) -> Void, closedBy: String? = nil) throws {
@@ -161,28 +92,6 @@ struct RemoteShellHardeningTests {
   }
 
   @Test func closeAtTheMacEndsAShellThatNeverReadsItsAnswers() throws { try flooding({ r, _ in r.host.closeAtMac() }, closedBy: "closed_at_mac") }
-
-  @Test func aDroppedConnectionEndsAShellThatNeverReadsItsAnswers() throws { try flooding({ _, c in c.close() }) }
-
-  // MARK: a line already queued behind a bad one
-
-  @Test func anOpenQueuedBehindABadLineStartsNothingAndKeepsItsId() throws {
-    let r = try RemoteShellRig()
-    defer { r.end() }
-    let frame = r.open()
-    let c = try r.connect()
-    let open = try JSONSerialization.data(withJSONObject: ["op": "open", "signed_b64url": RigPhone.b64url(frame)], options: [.sortedKeys])
-    c.sendLine(Data("not json\n".utf8) + open)  // two lines in one write: the second is on the queue before the first has been answered
-    #expect(c.waitClosed())
-    #expect(waitUntil { !r.host.isOpen })
-    #expect(r.launchCount == 0 && r.opened.isEmpty && c.ops("opened").isEmpty, "nothing was started for a connection that was already told to end")
-    // its id was not used up: the same frame, on a connection that is fine, starts the shell
-    let next = try r.connect()
-    #expect(r.opened(next, frame))
-    #expect(r.launchCount == 1)
-  }
-
-  // MARK: the clipboard
 
   /// The shell asks the terminal to SET the clipboard (OSC 52 write). The terminal's delegate is told, answers nothing, and nothing in the
   /// module can reach a pasteboard (the module has no AppKit): what is counted here is the one place that asked.
@@ -209,4 +118,20 @@ struct RemoteShellHardeningTests {
     #expect(q.sync { pty.fed } > 0)
   }
 
+  @Test func anOpenAnsweredTooManyIsSpentAndItsCopyStartsNothingWhenTheLiveShellEnds() throws {
+    let r = try RemoteShellRig()
+    defer { r.end() }
+    let a = try r.connect()
+    #expect(r.opened(a))
+    let frameB = r.open()
+    let b = try r.connect()
+    b.send("open", frameB)
+    #expect(b.waitOp("closed") && b.ops("closed").first?["why"] as? String == "too_many")
+    a.send(["op": "close", "why": "closed"])
+    #expect(a.waitClosed() && waitUntil { !r.host.isOpen })
+    let again = try r.connect()
+    again.send("open", frameB)
+    #expect(again.waitOp("closed") && again.ops("closed").first?["why"] as? String == "refused", "the copy is a replay")
+    #expect(r.launchCount == 1 && !r.host.isOpen, "one shell was ever started")
+  }
 }

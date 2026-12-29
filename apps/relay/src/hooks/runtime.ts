@@ -10,9 +10,10 @@ import { idle, kick } from './ingest.ts'
 import { purgePeerFrames } from './peer.ts'
 import { sweepPeerLinks } from './peer-link.ts'
 import { pollDue } from './poller.ts'
-import { deliverPending, dropAppCopies, notifyNewItems, wipeRawIfDone } from './route.ts'
+import { deliverPending, dropPassthrough, markDelivered, notifyNewItems } from './route.ts'
 import {
   DAY_MS,
+  type EventRow,
   type HooksRuntime,
   newItemKeepMs,
   OLD_NEW_CAP,
@@ -48,17 +49,33 @@ export function runtimeFor(services: RelayServices): HooksRuntime {
 export function sweepPassthrough(rt: HooksRuntime): number {
   const { db, env } = rt.services
   const cutoff = rt.now() - passthroughHoldMs(env.BUFFER_DAYS)
-  const rows = db
-    .prepare(
-      `select event_id, raw_id, created_at from hooks_events where passthrough = 1 and delivered_at is null and created_at <= ?`,
-    )
-    .all(cutoff) as Array<{ event_id: string; raw_id: string | null; created_at: number }>
-  for (const r of rows) {
-    db.prepare('delete from hooks_events where event_id = ?').run(r.event_id)
-    dropAppCopies(rt, r.event_id, r.created_at)
-    if (r.raw_id) wipeRawIfDone(rt, r.raw_id)
+  const pending = db.prepare("select substr(key, 5) from hooks_dedup where key glob 'ack:*'").pluck().all() as string[]
+  let failure: { err: unknown } | undefined
+  for (const frameId of pending) {
+    try {
+      markDelivered(rt, frameId)
+    } catch (err) {
+      failure ??= { err }
+    }
   }
-  return rows.length
+  const cleanup = db.transaction(() => {
+    const rows = db
+      .prepare(
+        `select event_id, raw_id, thread, created_at from hooks_events
+         where passthrough = 1 and (delivered_at is not null or created_at <= ?)`,
+      )
+      .all(cutoff) as Array<Pick<EventRow, 'event_id' | 'raw_id' | 'thread' | 'created_at'>>
+    for (const r of rows) dropPassthrough(rt, r)
+    return rows.length
+  })
+  let count = 0
+  try {
+    count = cleanup()
+  } catch (err) {
+    failure ??= { err }
+  }
+  if (failure) throw failure.err
+  return count
 }
 
 /**
@@ -74,7 +91,7 @@ export function purge(rt: HooksRuntime): void {
   db.prepare('delete from hooks_dedup where expires_at <= ?').run(now)
   db.prepare(
     `delete from hooks_events where created_at < ?
-       and (passthrough = 1 or (state != 'snoozed' and coalesce(woke_at, created_at) < iif(state = 'new' and work = 0, ?, ?)))`,
+       and passthrough = 0 and state != 'snoozed' and coalesce(woke_at, created_at) < iif(state = 'new' and work = 0, ?, ?)`,
   ).run(keep, now - newItemKeepMs(env.BUFFER_DAYS), keep)
   db.prepare(
     `delete from hooks_events where event_id in (

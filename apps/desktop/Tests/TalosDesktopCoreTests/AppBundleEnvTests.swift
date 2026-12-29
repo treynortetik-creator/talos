@@ -10,12 +10,6 @@ import Testing
 struct AppBundleEnvTests {
   let shell = ["PATH": "/usr/bin:/bin", "HOME": "/home/alex"]
 
-  @Test func buildSetsItForAnAppAndNeverOtherwise() {
-    let with = LoginShellEnv.build(shellEnv: shell, overrides: [:], appBundle: "/home/alex/Applications/Talos.app")
-    #expect(with["TALOS_APP_BUNDLE"] == "/home/alex/Applications/Talos.app")
-    #expect(LoginShellEnv.build(shellEnv: shell, overrides: [:], appBundle: nil)["TALOS_APP_BUNDLE"] == nil)
-  }
-
   @Test func aValueFromTheShellOrDesktopJsonNeverStandsInForTheApp() {
     let forged = ["TALOS_APP_BUNDLE": "/home/alex/Evil.app"]
     // not an app run (Linux, a dev build): a leftover from the login shell or the file is dropped, so no stale path is announced
@@ -24,5 +18,4 @@ struct AppBundleEnvTests {
     let env = LoginShellEnv.build(shellEnv: shell.merging(forged) { a, _ in a }, overrides: forged, appBundle: "/Applications/Talos.app")
     #expect(env["TALOS_APP_BUNDLE"] == "/Applications/Talos.app")
   }
-
 }

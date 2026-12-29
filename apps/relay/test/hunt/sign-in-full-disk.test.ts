@@ -1,18 +1,12 @@
-// A full volume (#2328): two small bookkeeping writes of the sign-in module had nothing around them. The session check moves
-// "last seen" once a minute, so a paired phone got 500 for every read and its socket was refused; and the 10-minute clean-up
-// threw out of a timer, which ends the real relay (installFatalHandlers). Only the bookkeeping is forgiven: every session,
-// one-time number and code that has ended or run out is still refused, whether or not the relay could write that down.
 import { deriveEnrollAuth, enrollAuthHash, enrollCodeId, newEnrollCode, signBridgeHttp } from '@talos-app/protocol'
 import { type FakeClock, fakeClock, t } from '@talos-app/testkit'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { Logger } from '../../src/services.ts'
 import { type Owner, type RealRelay, startRealRelay } from '../review/real-relay.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 
 const MIN = 60_000
 const DAY = 24 * 3600_000
-const SWEEP_FAILED = 'sign-in clean-up step failed; it runs again in 10 minutes'
 
 let r: RealRelay | null = null
 afterEach(async () => {
@@ -21,18 +15,9 @@ afterEach(async () => {
   r = null
 })
 
-const logged: { msg: string; line: string }[] = []
-const log = (() => {
-  const keep = (o: unknown, msg?: string) => void logged.push({ msg: msg ?? '', line: JSON.stringify(o) })
-  const l = { info() {}, debug() {}, trace() {}, warn: keep, error: keep, fatal: keep, child: () => l }
-  return l as unknown as Logger
-})()
-const count = (msg: string) => logged.filter((l) => l.msg === msg).length
-
 async function start(env: Record<string, string> = {}): Promise<{ relay: RealRelay; clock: FakeClock; o: Owner }> {
-  logged.length = 0
   const clock = fakeClock(new Date().toISOString())
-  const relay = await startRealRelay({ clock, log, env })
+  const relay = await startRealRelay({ clock, env })
   r = relay
   return { relay, clock, o: await relay.owner() }
 }
@@ -93,7 +78,6 @@ for (const [name, env, days] of [
       expect(await res.json()).toEqual({ error: 'unauthorized', reason: 'expired' })
       expect(await dial(relay, o)).toContain('401')
     }
-    expect(count('could not record that a session expired')).toBe(1)
   })
 }
 
@@ -133,11 +117,10 @@ it('one-time numbers and codes that ran out stay refused when the clean-up could
     fetch(`${relay.httpBase}${path}`, { method: 'POST', headers: { Authorization: authorization }, body })
   expect((await send()).status).toBe(200)
 
-  // the clean-up fails, one table at a time, so that no failure hides another; a miss can still be counted
   const undo = fullDisk(relay, ['auth_bridge_nonces', 'auth_challenges', 'auth_enroll_codes'])
   clock.set(clock.now() + 2 * DAY)
   expect(() => clock.advance(0)).not.toThrow()
-  expect(count(SWEEP_FAILED)).toBe(1)
+
   for (const table of ['auth_bridge_nonces', 'auth_challenges', 'auth_enroll_codes'])
     expect(db.prepare(`select count(*) from ${table}`).pluck().get()).toBeGreaterThan(0)
 

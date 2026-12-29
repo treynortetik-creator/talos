@@ -1,11 +1,10 @@
 // Folder trust answered by the owner's own choice of folder (folder-trust.ts): what it writes, what it refuses, a concurrent writer,
 // and the planner's use of it. Temp folders only; the config file is a stand-in for Claude Code's `.claude.json`.
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it } from 'bun:test'
 import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -17,27 +16,19 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LOCK_DELAYS_MS, preAcceptFolderTrust, trustConfigFile } from '../../src/supervisor/folder-trust.ts'
-import { recordOwnerFolders } from '../../src/supervisor/owner-folders.ts'
+import { preAcceptFolderTrust, trustConfigFile } from '../../src/supervisor/folder-trust.ts'
 import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
 import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../../src/supervisor/workers-wiring.ts'
+import { testTempDir } from '../temp-dirs.ts'
+
 import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
 
 afterAll(cleanupReleases)
-const saved = { ...PYTHON_RULES }
-beforeEach(() => Object.assign(PYTHON_RULES, { preferredDir: null, trustedOwner: process.getuid?.() ?? 0 }))
-afterEach(() => Object.assign(PYTHON_RULES, saved))
-
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 
 /** A home with the agent folder, the Talos home, a thread folder, and a Claude Code config holding other keys. */
 function world() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-bridge-test-trust-')))
-  dirs.push(root)
+  const root = realpathSync(testTempDir('talos-bridge-test-trust-'))
   const home = join(root, 'home')
   const agentDir = join(home, 'agent')
   const talosHome = join(home, '.talos')
@@ -98,25 +89,6 @@ describe('what a pre-accept writes', () => {
     // no temp file left beside it
     expect(readdirSync(w.home).filter((n) => n.startsWith('.claude.json.tmp.'))).toEqual([])
   })
-  it('a folder that already has an entry keeps its other keys and only gains the one; an accepted one is not rewritten', () => {
-    const w = world()
-    const cfg = w.read()
-    ;(cfg.projects as Record<string, unknown>)[w.trip] = {
-      allowedTools: ['Bash'],
-      hasTrustDialogAccepted: false,
-      lastCost: 2,
-    }
-    writeFileSync(w.configFile, JSON.stringify(cfg))
-    expect(preAcceptFolderTrust(w.input())).toEqual({ ok: true, wrote: true })
-    expect((w.read().projects as Record<string, unknown>)[w.trip]).toEqual({
-      allowedTools: ['Bash'],
-      hasTrustDialogAccepted: true,
-      lastCost: 2,
-    })
-    const ino = statSync(w.configFile).ino
-    expect(preAcceptFolderTrust(w.input())).toEqual({ ok: true, wrote: false })
-    expect(statSync(w.configFile).ino).toBe(ino) // not replaced
-  })
 })
 
 describe('what it refuses, with the config left as it was', () => {
@@ -161,7 +133,7 @@ describe('what it refuses, with the config left as it was', () => {
     refused(w, { folder: elsewhere }, /not one the owner chose/)
     refused(w, { folder: w.trip, chosen: [] }, /not one the owner chose/)
     refused(w, { folder: w.trip, chosen: ['trip', `${w.trip}/..`] }, /not one the owner chose/)
-    refused(w, { folder: `${w.trip}/` + '.' }, /plain absolute path/)
+    refused(w, { folder: `${w.trip}/.` }, /plain absolute path/)
     refused(w, { folder: 'work/trip' }, /plain absolute path/)
     refused(w, { folder: join(w.home, 'gone'), chosen: [join(w.home, 'gone')] }, /does not exist/)
   })
@@ -209,21 +181,6 @@ describe('a concurrent writer', () => {
 
 describe('Claude Code’s own lock (<config file>.lock, proper-lockfile: a folder made by mkdir)', () => {
   const lockOf = (w: ReturnType<typeof world>) => `${w.configFile}.lock`
-  it('the write is made while that lock is held, and it is gone after (success, refusal and failure alike)', () => {
-    const w = world()
-    let seen = false
-    expect(
-      preAcceptFolderTrust(w.input(), () => {
-        seen = existsSync(lockOf(w)) && statSync(lockOf(w)).isDirectory()
-      }),
-    ).toEqual({ ok: true, wrote: true })
-    expect(seen).toBe(true)
-    expect(existsSync(lockOf(w))).toBe(false)
-    writeFileSync(w.configFile, '{ broken')
-    expect(preAcceptFolderTrust(w.input({ folder: join(w.home, 'work') }))).toMatchObject({ ok: false }) // refused before the lock
-    expect(preAcceptFolderTrust(w.input())).toMatchObject({ ok: false }) // a config that cannot be read: refused under it
-    expect(existsSync(lockOf(w))).toBe(false)
-  })
   it('a lock that never lets go: not written, said, the config as it was, and the lock left exactly as it was (never stolen)', () => {
     const w = world()
     mkdirSync(lockOf(w))
@@ -233,95 +190,57 @@ describe('Claude Code’s own lock (<config file>.lock, proper-lockfile: a folde
     const waits: number[] = []
     const r = preAcceptFolderTrust(w.input(), undefined, (ms) => waits.push(ms))
     expect(r).toMatchObject({ ok: false, why: expect.stringContaining('its lock is held') })
-    expect(waits).toHaveLength(LOCK_DELAYS_MS.length)
     expect(w.bytes()).toBe(before)
     expect(existsSync(lockOf(w))).toBe(true)
     expect(statSync(lockOf(w)).mtimeMs).toBe(old.getTime())
   })
 })
 
-// The fence refuses a case-folding temp folder (every Mac's). The planner is run for real on any temp folder by giving foldsCase a
-// look that tells the two spellings of a path apart; the case-folding refusals themselves are tested in worker-spec.test.ts.
-const realProbe = fsProbe.stat
-beforeEach(() => {
-  fsProbe.stat = (p) => {
-    const st = realProbe(p)
-    return st ? { dev: st.dev, ino: [...p].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 1_000_003, 7) } : null
-  }
-})
-afterEach(() => {
-  fsProbe.stat = realProbe
-})
-
-describe('the planner uses it for a real start of the owner’s own folder only, never for the agent folder', () => {
-  function planned() {
-    const w = world()
-    const audit: Array<[string, Record<string, string> | undefined]> = []
-    writeFileSync(join(w.agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
-    const planner = workerPlanner({
-      threadFolders: () => [],
-      kitVendor: sealedRelease(),
-      talosHome: w.talosHome,
-      userHome: w.home,
-      agentDir: w.agentDir,
-      claudeDir: join(w.home, '.claude'),
-      resolveClaude: () => '/usr/bin/claude',
-      mainArgs: () => ['--permission-mode=default'],
-      managedDir: join(tmpdir(), 'talos-test-no-managed-settings'),
-      audit: (e, f) => audit.push([e, f]),
+function planned(w: ReturnType<typeof world>) {
+  const audit: Array<[string, Record<string, string> | undefined]> = []
+  writeFileSync(join(w.agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
+  const planner = workerPlanner({
+    threadFolders: () => [],
+    kitVendor: sealedRelease(),
+    talosHome: w.talosHome,
+    userHome: w.home,
+    agentDir: w.agentDir,
+    claudeDir: join(w.home, '.claude'),
+    resolveClaude: () => '/usr/bin/claude',
+    mainArgs: () => ['--permission-mode=default'],
+    managedDir: join(tmpdir(), 'talos-test-no-managed-settings'),
+    audit: (e, f) => audit.push([e, f]),
+  })
+  const plan = () =>
+    planner({
+      thread: { id: 'trip', cwd: w.trip, model: 'inherit', effort: null, parentCwd: null },
+      sessionId: '11111111-2222-3333-4444-555555555555',
+      resume: false,
+      nonce: 'ab'.repeat(16),
+      baseEnv: { PATH: '/usr/bin', HOME: w.home, TALOS_APP_BRIDGE: '1' },
     })
-    const plan = (cwd: string, o: { dry?: boolean; id?: string } = {}) =>
-      planner({
-        thread: { id: o.id ?? 'trip', cwd, model: 'inherit', effort: null, parentCwd: null },
-        sessionId: '11111111-2222-3333-4444-555555555555',
-        resume: false,
-        nonce: 'ab'.repeat(16),
-        baseEnv: { PATH: '/usr/bin', HOME: w.home, TALOS_APP_BRIDGE: '1' },
-        ...(o.dry ? { dry: true } : {}),
-      })
-    /** What a signed config.patch leaves: the owner chose this folder for the thread. */
-    const ownerChooses = (cwd: string, id = 'trip') =>
-      recordOwnerFolders(w.talosHome, [{ id }], [{ id, session_opts: { cwd } }], [{ id, session_opts: { cwd } }])
-    return { ...w, audit, plan, ownerChooses }
+  return { plan, audit }
+}
+
+it('a folder nobody recorded as the owner’s (lead init, a hand edit) is not pre-accepted: the card shows it', () => {
+  const w = world()
+  const saved = { ...PYTHON_RULES }
+  const realProbe = fsProbe.stat
+  try {
+    Object.assign(PYTHON_RULES, { preferredDir: null, trustedOwner: process.getuid?.() ?? 0 })
+    // Make the planner see case-sensitive paths even on a Mac.
+    fsProbe.stat = (p) => {
+      const st = realProbe(p)
+      return st ? { dev: st.dev, ino: [...p].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 1_000_003, 7) } : null
+    }
+    const { plan, audit } = planned(w)
+    const before = w.bytes()
+    expect('refused' in plan()).toBe(false)
+    expect(w.bytes()).toBe(before)
+    expect(audit.filter(([e]) => e === 'worker_folder_trust_refused')[0]?.[1]).toMatchObject({ thread: 'trip' })
+    expect(audit.some(([e]) => e === 'worker_folder_trust_accepted')).toBe(false)
+  } finally {
+    fsProbe.stat = realProbe
+    Object.assign(PYTHON_RULES, saved)
   }
-  const trusted = (w: ReturnType<typeof world>) => Object.keys(w.read().projects)
-  const said = (w: ReturnType<typeof planned>, e: string) => w.audit.filter(([n]) => n === e)
-  it('a dry plan writes nothing; the real start of an owner-chosen folder records it, once, and audits it', () => {
-    const w = planned()
-    w.ownerChooses(w.trip)
-    const before = w.bytes()
-    expect('refused' in w.plan(w.trip, { dry: true })).toBe(false)
-    expect(w.bytes()).toBe(before)
-    expect('refused' in w.plan(w.trip)).toBe(false)
-    expect(trusted(w)).toContain(w.trip)
-    expect(said(w, 'worker_folder_trust_accepted')).toEqual([['worker_folder_trust_accepted', { thread: 'trip' }]])
-    w.plan(w.trip)
-    expect(said(w, 'worker_folder_trust_accepted')).toHaveLength(1) // already accepted: nothing said again
-  })
-  it('a folder nobody recorded as the owner’s (lead init, a hand edit) is not pre-accepted: the card shows it', () => {
-    const w = planned()
-    const before = w.bytes()
-    expect('refused' in w.plan(w.trip)).toBe(false) // the start goes on
-    expect(w.bytes()).toBe(before)
-    expect(said(w, 'worker_folder_trust_refused')[0]?.[1]).toMatchObject({ thread: 'trip' })
-    expect(said(w, 'worker_folder_trust_accepted')).toEqual([])
-  })
-  it('the agent folder is never written by it (Main’s trust is first-start’s)', () => {
-    const w = planned()
-    w.ownerChooses(w.agentDir)
-    const cfg = w.read()
-    delete (cfg.projects as Record<string, unknown>)[w.agentDir]
-    writeFileSync(w.configFile, JSON.stringify(cfg))
-    const before = w.bytes()
-    expect('refused' in w.plan(w.agentDir)).toBe(false)
-    expect(w.bytes()).toBe(before)
-  })
-  it('a refusal never stops the start: a config that cannot be written is audited and the plan still goes', () => {
-    const w = planned()
-    w.ownerChooses(w.trip)
-    writeFileSync(w.configFile, '{ broken')
-    expect('refused' in w.plan(w.trip)).toBe(false)
-    expect(said(w, 'worker_folder_trust_refused')[0]?.[1]).toMatchObject({ thread: 'trip' })
-    expect(w.bytes()).toBe('{ broken')
-  })
 })

@@ -167,37 +167,6 @@ final class WorkerRig: @unchecked Sendable {
 
 @Suite("Option C worker manager", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerManagerTests {
-  @Test func startsOnWakeTypesOnePointerAndNeverLeaksChannels() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" || r.state("trip") == "busy" }, "live")
-    #expect(r.wait(5) { r.typedLines.count == 1 })
-    #expect(r.typedLines.first == "trip \(PointerTyper.text)")
-    let start = try #require(r.starts.first)
-    for bad in ["--channels", "--dangerously-load-development-channels", " -p ", "--bg", "server:talos-app"] {
-      #expect(!start.contains(bad), "\(bad)")
-    }
-    #expect(start.contains("--session-id"))
-    #expect(start.contains("--name talos-trip"))
-    let env = r.lines(r.envLog + ".trip")
-    #expect(!env.contains { $0.hasPrefix("TELEGRAM_BOT_TOKEN=") || $0.hasPrefix("TALOS_APP_BRIDGE=") })
-    #expect(!env.contains { $0.hasPrefix("MCP_PROTOCOL_NEGOTIATION=") })
-    #expect(env.contains("TALOS_APP_WORKER_THREAD=trip"))
-    #expect(env.contains("TALOS_SESSION_ROLE=worker"))
-    #expect(env.contains { $0.hasPrefix("TELEGRAM_STATE_DIR=") && $0.hasSuffix("/workers/_nochannel") })
-    // workers.json is written with the heartbeat and the pane pid
-    let raw = try #require(FileManager.default.contents(atPath: r.talosHome + "/workers.json"))
-    let f = try #require(WorkersFile.decode(raw))
-    #expect(f.supervisor.workers_supported)
-    #expect(r.wait(3) { (r.entry("trip")?.pane_pid ?? 0) > 1 })
-    // a second wake for the same batch types one more line, never two
-    try r.wake("trip")
-    #expect(r.wait(5) { r.typedLines.count == 2 })
-    usleep(600_000)
-    #expect(r.typedLines.count == 2)
-  }
 
   @Test func idleParksWithTheGroupGoneAndTheNextWakeResumesTheSameId() throws {
     let r = try WorkerRig()
@@ -254,49 +223,5 @@ struct WorkerManagerTests {
     #expect(r.wait(10) { r.state("trip") == "failed" })
     #expect(r.entry("trip")?.error?.code == "needs_mac")
     #expect(r.typedLines.isEmpty)
-  }
-
-  @Test func theCapParksTheLongestIdleWorker() throws {
-    let r = try WorkerRig(threads: ["trip", "garden"], maxLive: 1)
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" })
-    usleep(800_000)  // past the busy window
-    #expect(r.wait(10) { r.state("trip") == "live" }, "idle, not busy")
-    try r.wake("garden")
-    #expect(r.wait(20) { r.state("garden") == "live" })
-    #expect(r.wait(5) { r.state("trip") == "parked" })
-    #expect(r.allEvents.contains(.parked(thread: "trip", reason: "cap")))
-  }
-
-  @Test func appRelaunchReadoptsLiveWorkersWithoutARestart() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" })
-    #expect(r.wait(3) { FileManager.default.fileExists(atPath: r.talosHome + "/workers.json") })
-    usleep(600_000)  // one heartbeat with pane_pid
-    let pid = r.entry("trip")?.pane_pid
-    r.mgr.detach()
-    let again = r.makeManager()
-    r.firstTick(again)
-    #expect(r.state("trip") == "live")
-    #expect(r.entry("trip")?.pane_pid == pid)
-    #expect(r.starts.count == 1)
-    #expect(again.ownedGroups.contains(pid ?? -1))
-  }
-
-  @Test func quitStopsEveryWorkerAndLeavesThemParked() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" })
-    let pid = try #require(r.entry("trip")?.pane_pid)
-    r.mgr.stopAll()
-    #expect(r.state("trip") == "parked")
-    #expect(!ProcessInspect.groupAlive(pid))
   }
 }

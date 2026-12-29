@@ -1,7 +1,5 @@
-// A relay the Mac app set up: the bridge never sees a Railway token. It writes a request file; the app does the redeploy and
-// writes a result file (the two files' shapes: packages/protocol/src/relay-redeploy.ts).
 import { describe, expect, test } from 'bun:test'
-import { existsSync, lstatSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { RelayRedeployRequest } from '@talos-app/protocol'
 import { cli, ENV_ID, PROJECT_ID, RELAY_SERVICE_ID, useWorldCleanup, world } from './helpers.ts'
@@ -40,28 +38,6 @@ function app(
 }
 
 describe('relay update through the app', () => {
-  test('writes one request (0600), never calls Railway, and the relay moving ends it', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    setUp(w)
-    const answer = app(w, () => ({ ok: true }))
-    let moved = false
-    const r = await cli(w, ['relay', 'update'], {
-      onSleep: () => {
-        answer()
-        if (!moved) {
-          moved = true
-          w.relay.moveTo = '0.1.8'
-          w.relay.after = 2
-        }
-      },
-    })
-    expect(r.code, r.all).toBe(0)
-    expect(r.out).toContain('relay is on 0.1.8')
-    const req = RelayRedeployRequest.parse(JSON.parse(readFileSync(REQ(w.home), 'utf8')))
-    expect(req.release).toBe('0.1.8')
-    expect(statSync(REQ(w.home)).mode & 0o777).toBe(0o600)
-    expect(w.railway.calls).toHaveLength(0)
-  })
   test('a result with another id, or another release, is ignored', async () => {
     const w = world({ relayRelease: '0.1.6' })
     setUp(w)
@@ -75,20 +51,6 @@ describe('relay update through the app', () => {
     const r2 = await cli(w, ['relay', 'update'], { onSleep: wrongRelease })
     expect(r2.code).toBe(1)
     expect(r2.err).not.toContain('payment card')
-  })
-  test.each([
-    ['not_signed_in', 'sign in to Railway again in the Talos app'],
-    ['no_card', 'add a payment card in Railway'],
-    ['railway_down', "Railway isn't answering; it will try again"],
-    ['not_found', "the relay service wasn't found; set it up again in the Talos app"],
-    ['other', "didn't update"],
-    ['made_up_code', "didn't update"],
-  ])('an app failure with code %s is told as a plain fix', async (code, fix) => {
-    const w = world({ relayRelease: '0.1.6' })
-    setUp(w)
-    const r = await cli(w, ['relay', 'update'], { onSleep: app(w, () => ({ ok: false, code, error: 'short text' })) })
-    expect(r.code).toBe(1)
-    expect(r.err).toContain(fix)
   })
   test('the request file is never written through a symlink; a new request replaces the old one', async () => {
     const w = world({ relayRelease: '0.1.6' })

@@ -33,10 +33,15 @@
 # the clone adds it to whatever message the commit is given (replacing one already there). A Mac release names the public commit,
 # and apps/desktop/scripts/release-publish.sh follows this trailer back to the private commit whose CI must be green.
 #
-# Exit codes: 0 staged and summarized, 1 a privacy check or a step failed, 2 bad usage or a refused start.
+# Exit codes: 0 success, 1 a privacy check or a step failed, 2 bad usage or a refused start, 3 changed export rules.
 set -euo pipefail
 
 die() { echo "publish-public: $1" >&2; exit "${2:-2}"; }
+# A cut needs the snapshot commit to sign the app while CI runs. Only --check and the ordinary path may clear it for publication.
+MODE=publish
+case "${1:-}" in
+  --prepare|--check) MODE="$1"; EXPECTED="${2:-}"; shift 2 ;;
+esac
 PARENT_TAG=""
 if [ "${1:-}" = "--parent" ]; then
   [ $# -ge 2 ] && [ -n "$2" ] || die "usage: publish-public.sh [--parent TAG] PUBLIC_REPO_URL WORKDIR"
@@ -86,10 +91,10 @@ HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
 # main's tip is not exempt: every HEAD needs the five local-ci successes. Any commit already on main is allowed (origin/green, which
 # ci-runner.sh moves to a five-green commit of main, is one; a release cut from main while main moves on is another).
 # green itself is not required: it can lag a release cut by hours. (The same rule as apps/desktop/scripts/release-publish.sh.)
-{
-  # full ref names: a local tag or branch called "origin/main" must never stand in for the fetched one
-  git -C "$SRC" merge-base --is-ancestor "$HEAD_SHA" refs/remotes/origin/main ||
-    die "HEAD is not on origin/main: check out a commit of main first. Nothing was done."
+git -C "$SRC" merge-base --is-ancestor "$HEAD_SHA" refs/remotes/origin/main ||
+  die "HEAD is not on origin/main: check out a commit of main first. Nothing was done."
+[ "$MODE" = publish ] || [ "$HEAD_SHA" = "$EXPECTED" ] || die "the checkout moved during the cut"
+if [ "$MODE" != --prepare ]; then
   CIREPO="${PUBLISH_CI_REPO:-$(git -C "$SRC" remote get-url origin 2>/dev/null | sed -nE 's#^(https://github\.com/|git@github\.com:)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')}"
   [[ "$CIREPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
     die "the CI repository is unknown (PUBLISH_CI_REPO=OWNER/NAME). Nothing was done."
@@ -125,12 +130,20 @@ HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
     *) [ "$(awk -F'\t' '$1 == "nightly-ci/check" { print $2; exit }' <<<"$ROWS")" = success ] ||
       die "${HEAD_SHA:0:7} is not release-green: local-ci/check has no \"(release)\" mark and nightly-ci/check is not green on it. Nothing was done." ;;
   esac
-}
+fi
 [ -z "$(git -C "$SRC" status --porcelain --untracked-files=no)" ] || die "the checkout has uncommitted changes. Nothing was done."
 # never the private repository itself
 [ "$URL" != "$(git -C "$SRC" remote get-url origin)" ] && [ "$URL" != "$SRC" ] && [ "$URL" != "$COMMON" ] ||
   die "$URL is this private repository, not the public one. Nothing was done."
 
+RULE_FILES=(export-public.sh check-no-personal.sh check-token-shapes.sh denylist.generic.txt kit-version-check.py)
+if [ "$MODE" = --check ]; then
+  git -C "$HERE" diff --quiet "$(cat "$WORK/rules")" refs/remotes/origin/main -- "${RULE_FILES[@]}" || {
+    [ "$?" = 1 ] || die "could not compare the public export rules"
+    die "the public export rules changed during the cut" 3
+  }
+  exit 0
+fi
 [ -e "$WORK" ] && [ -n "$(ls -A "$WORK" 2>/dev/null)" ] && die "$WORK is not empty: give a new folder. Nothing was done."
 # inside the checkout? walk WORKDIR's existing ancestors and compare files (-ef: real paths, case, symlinks); no ".."
 case "/$WORK/" in */../* | */./*) die "$WORK has a . or .. part: give a plain absolute folder. Nothing was done." ;; esac
@@ -146,8 +159,9 @@ done
 # commit was made then still applies to that commit's tree. Anything unreadable refuses: never publish on older rules.
 RULES="$(mktemp -d "${TMPDIR:-/tmp}/publish-rules.XXXXXX")" || die "could not make a folder for main's scripts. Nothing was done."
 trap 'rm -rf "$RULES"' EXIT
-for f in export-public.sh check-no-personal.sh check-token-shapes.sh denylist.generic.txt kit-version-check.py; do
-  git -C "$SRC" show "refs/remotes/origin/main:scripts/$f" > "$RULES/$f" 2>/dev/null && [ -s "$RULES/$f" ] ||
+RULE_SHA="$(git -C "$SRC" rev-parse refs/remotes/origin/main)"
+for f in "${RULE_FILES[@]}"; do
+  git -C "$SRC" show "$RULE_SHA:scripts/$f" > "$RULES/$f" 2>/dev/null && [ -s "$RULES/$f" ] ||
     die "could not read scripts/$f from origin/main's tip: the newest rules are needed. Nothing was done."
 done
 # check-no-personal.sh reads exactly three files beside itself: the generic denylist (taken from main above) and the two gitignored
@@ -171,6 +185,7 @@ check "$SRC" || die "the privacy check found something in this checkout (above):
 
 echo "== 3/6 the export"
 mkdir -p "$WORK"
+[ "$MODE" != --prepare ] || echo "$RULE_SHA" > "$WORK/rules"
 EXPORT_SOURCE="$SRC" bash "$RULES/export-public.sh" "$WORK/export" || die "export-public.sh failed (above)." 1
 # the export copied the checkout as it is now: it must still be the commit checked above, and clean
 [ "$(git -C "$SRC" rev-parse HEAD)" = "$HEAD_SHA" ] && [ -z "$(git -C "$SRC" status --porcelain --untracked-files=no)" ] ||
@@ -250,6 +265,7 @@ printf '#!/bin/sh
 exec git interpret-trailers --in-place --if-exists replace --trailer "Talos-Source: %s" "$1"
 ' "$SOURCE_SHA" > "$HOOKS/commit-msg"
 chmod +x "$HOOKS/commit-msg"
+[ "$MODE" != --prepare ] || exit 0
 
 echo "== 6/6 what this snapshot changes (the commit will be by: $AUTHOR)"
 NS="$(git -C "$WORK/public" -c core.quotePath=false diff --cached --name-status --no-renames)"

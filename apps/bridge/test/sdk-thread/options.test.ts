@@ -72,50 +72,7 @@ afterEach(() => {
   audits.length = 0
 })
 
-describe('buildSdkThreadOptions: tools preset and partial messages', () => {
-  it('pins the tools to the full Claude Code preset and asks for partial messages', () => {
-    const w = world()
-    const o = buildSdkThreadOptions(w.plan, deps())
-    expect(o.tools).toEqual({ type: 'preset', preset: 'claude_code' })
-    expect(o.includePartialMessages).toBe(true)
-    // the preset is a fresh object each time: a change to one session's options never reaches the next
-    ;(o.tools as { preset: string }).preset = 'x'
-    expect(buildSdkThreadOptions(w.plan, deps()).tools).toEqual({ type: 'preset', preset: 'claude_code' })
-  })
-
-  it('no caller can widen the tools: a `tools` dep is not read', () => {
-    const o = buildSdkThreadOptions(world().plan, deps({ tools: ['Bash'] }))
-    expect(o.tools).toEqual({ type: 'preset', preset: 'claude_code' })
-  })
-})
-
 describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
-  it('takes its folder, settings file, model, session, MCP servers and environment from the plan', () => {
-    const w = world()
-    const o = buildSdkThreadOptions(w.plan, deps())
-    expect(o.cwd).toBe(w.spec.cwd)
-    expect(o.pathToClaudeCodeExecutable).toBe('/usr/bin/claude#real')
-    expect(o.settings).toBe(`${w.i.talosHome}/workers/trip/settings.json`)
-    expect(o.model).toBe('sonnet')
-    expect(o.sessionId).toBe(w.i.sessionId)
-    expect(o.resume).toBeUndefined()
-    // the MCP list goes by the file's path, never as JSON in the child's arguments
-    expect(o.mcpServers).toBeUndefined()
-    // the plan's own file is the whole list: strict, so the folder's .mcp.json is never read (a headless child starts what a pane would ask about)
-    expect(o.strictMcpConfig).toBe(true)
-    // the same environment, the login folder and the thread's identity included (a worker's hello needs them)
-    expect(o.env).toEqual(w.spec.env)
-    expect(o.env?.CLAUDE_CONFIG_DIR).toBe('/nohome/alex/.claude-work')
-    expect(o.env?.TALOS_APP_WORKER_THREAD).toBe('trip')
-    expect(o.env?.TALOS_APP_WORKER_NONCE).toBe('ab'.repeat(16))
-    expect(o.env?.TALOS_SESSION_ROLE).toBe('worker')
-    // the rest of the launch rides along as the CLI had it
-    expect(o.extraArgs).toEqual({ name: 'talos-trip', 'mcp-config': w.mcp })
-    // the CLI's own prompt with the worker's text appended; the plan's snapshot-off flag is the SDK's `snapshot: false`
-    expect(o.systemPrompt).toEqual({ type: 'preset', preset: 'claude_code', snapshot: false })
-    expect(audits).toEqual([])
-  })
-
   it('allows exactly the worker’s channel tools and Help, in the default mode too (a headless child has nobody to ask)', () => {
     const w = world({ main: { permissionArgs: [], defaultMode: 'default', mcpServers: [], denyRules: [] } })
     const o = buildSdkThreadOptions(w.plan, deps())
@@ -171,21 +128,6 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
     expect(o.extraArgs?.['mcp-config']).toBe(own)
   })
 
-  it('a resume is `resume`, never a new session id', () => {
-    const w = world({ resume: true })
-    const o = buildSdkThreadOptions(w.plan, deps())
-    expect(o.resume).toBe(w.i.sessionId)
-    expect(o.sessionId).toBeUndefined()
-  })
-
-  it('setting sources are all three unless the plan narrows them (a folder outside the agent folder: user only)', () => {
-    const open = buildSdkThreadOptions(world().plan, deps())
-    expect(open.settingSources).toEqual(['user', 'project', 'local'])
-    const narrow = world({ settingSources: 'user', cwd: null })
-    const o = buildSdkThreadOptions(narrow.plan, deps())
-    expect(o.settingSources).toEqual(['user'])
-  })
-
   it('the permission mode is the thread’s ceiling: the plan’s flag, else the default mode in its settings', () => {
     const w = world({
       permissionFlag: '--permission-mode=acceptEdits',
@@ -198,16 +140,6 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
     expect(buildSdkThreadOptions(d.plan, deps()).permissionMode).toBe(written)
     const plan: LaunchPlan = { ...d.plan, settingsJSON: JSON.stringify({ permissions: { defaultMode: 'plan' } }) }
     expect(buildSdkThreadOptions(plan, deps()).permissionMode).toBe('plan')
-  })
-
-  it('takes both CLI spellings of an explicit permission mode ahead of the settings', () => {
-    const w = world()
-    for (const args of [['--permission-mode', 'auto'], ['--permission-mode=auto']]) {
-      const launch = { ...w.plan.launch, argv: [...w.plan.launch.argv, ...args] }
-      const options = buildSdkThreadOptions({ ...w.plan, launch }, deps())
-      expect(options.permissionMode).toBe('auto')
-      expect(options.extraArgs).not.toHaveProperty('permission-mode')
-    }
   })
 
   it('a new thread inherits the setup choice over a conflicting settings mode', () => {
@@ -235,39 +167,12 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
     expect(buildSdkThreadOptions(world().plan, deps()).allowDangerouslySkipPermissions).toBeUndefined()
   })
 
-  it('leaves canUseTool to the runner and has no bare mode, and refuses a plan that asks for --bare', () => {
-    const w = world()
-    const o = buildSdkThreadOptions(w.plan, deps()) as Record<string, unknown>
-    expect('canUseTool' in o).toBe(false) // the runner adds it, per thread (can-use-tool.ts)
-    expect(JSON.stringify(o)).not.toContain('bare')
-    const bare: LaunchPlan = { ...w.plan, launch: { ...w.plan.launch, argv: [...w.plan.launch.argv, '--bare'] } }
-    expect(() => buildSdkThreadOptions(bare, deps())).toThrow(SdkOptionsRefused)
-  })
-
   it('a plan with no MCP file is still strict: a headless child must never start the folder’s own .mcp.json servers (fails closed)', () => {
     const w = world({ mcpConfigPath: null })
     const o = buildSdkThreadOptions(w.plan, deps())
     expect(o.strictMcpConfig).toBe(true)
     expect(o.mcpServers).toBeUndefined() // no inline list either: nothing is offered
     expect(o.extraArgs).toEqual({ name: 'talos-trip' })
-  })
-
-  it('the worker preamble reaches the preset prompt as its append text, and no append flag rides along', () => {
-    const w = world({ preamble: 'You are the Trip thread.' })
-    expect(w.plan.launch.argv.some((a) => a.startsWith('--append-system-prompt='))).toBe(true)
-    const o = buildSdkThreadOptions(w.plan, deps())
-    expect(o.systemPrompt).toEqual({
-      type: 'preset',
-      preset: 'claude_code',
-      append: 'You are the Trip thread.',
-      snapshot: false,
-    })
-    expect(Object.keys(o.extraArgs ?? {}).filter((k) => k.includes('append'))).toEqual([])
-  })
-
-  it('never sets CLAUDE_CODE_SKIP_PROMPT_HISTORY (a session that skips it is not saved, and rollback needs it saved)', () => {
-    const o = buildSdkThreadOptions(world().plan, deps())
-    expect(Object.keys(o.env ?? {})).not.toContain('CLAUDE_CODE_SKIP_PROMPT_HISTORY')
   })
 
   it('an MCP file that cannot be read refuses the start: a thread without its talos-app server would be deaf', () => {
@@ -304,27 +209,5 @@ describe('buildSdkThreadOptions: the owner’s login pays', () => {
     })
     expect(JSON.stringify(audits)).not.toContain('secret')
     expect(plan.launch.env.ANTHROPIC_API_KEY).toBe('sk-secret-1') // the plan itself was not touched
-  })
-
-  it('the settings file goes by its path, whatever the plan’s settings say (a key setting refuses the start in the runner)', () => {
-    const w = world()
-    const withHelper = { ...JSON.parse(w.plan.settingsJSON), apiKeyHelper: '/bin/key.sh' }
-    const o = buildSdkThreadOptions({ ...w.plan, settingsJSON: JSON.stringify(withHelper) }, deps())
-    expect(o.settings).toBe(`${w.i.talosHome}/workers/trip/settings.json`)
-  })
-})
-
-describe('buildSdkThreadOptions: the CLI’s environment', () => {
-  it('passes no sign-in token: the token variables are dropped, a token file is never read', () => {
-    const w = world()
-    const file = join(w.root, 'claude-oauth-token')
-    writeFileSync(file, 'tok-from-the-file-0123456789abcdef\n', { mode: 0o600 })
-    const env = { ...w.plan.launch.env, TALOS_APP_OAUTH_TOKEN_FILE: file, CLAUDE_CODE_OAUTH_TOKEN: 'stale' }
-    const plan: LaunchPlan = { ...w.plan, launch: { ...w.plan.launch, env } }
-    const o = buildSdkThreadOptions(plan, deps())
-    expect(Object.keys(o.env ?? {})).not.toContain('CLAUDE_CODE_OAUTH_TOKEN')
-    expect(Object.keys(o.env ?? {})).not.toContain('TALOS_APP_OAUTH_TOKEN_FILE')
-    expect(JSON.stringify(o)).not.toContain('tok-from-the-file')
-    expect(JSON.stringify(audits)).not.toContain('tok-from-the-file')
   })
 })

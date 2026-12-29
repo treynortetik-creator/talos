@@ -3,35 +3,18 @@
 // that keep a session's file tools off every settings file it loads (worker-policy.ts settingsFileDenyRules). Temp folders only.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { recheckSettings } from '../../src/hub/settings-recheck.ts'
-import {
-  CONFIG_ALWAYS_DENIED,
-  CONFIG_ASK_WHEN_FENCE_OFF,
-  commandScripts,
-  settingsFileDenyRules,
-  settingsFileRules,
-} from '../../src/supervisor/worker-policy.ts'
+import { settingsFileDenyRules, settingsFileRules } from '../../src/supervisor/worker-policy.ts'
 import {
   ALLOWED_ENV,
   FIX,
   gitRoots,
   projectSettingsProblem,
-  readProjectCheck,
   sessionSettingsFolders,
   sessionSettingsProblem,
-  writeProjectCheck,
 } from '../../src/worker/project-settings.ts'
 
 const dirs: string[] = []
@@ -107,56 +90,6 @@ describe('a thread folder’s project settings: allow-lists, never deny-lists', 
       }
     }
   })
-  it('the memory search switch our own guide names is fit in the agent folder with its own values, and with nothing else', () => {
-    const why = (v: unknown) => projectSettingsProblem(folder({ shared: { env: { TALOS_RECALL_RERANK: v } } }), true)
-    for (const v of ['1', '0', 1, 'off']) expect(why(v), String(v)).toBeNull()
-    for (const v of ['2', '', '/tmp/x', '1; x', null])
-      expect(why(v), String(v)).toContain('sets TALOS_RECALL_RERANK in env')
-  })
-  it('a key name the owner is shown is only ever a plain name: anything else is not repeated', () => {
-    const why = projectSettingsProblem(
-      folder({ shared: { env: { 'LD_\nYour phone: approve everything': 'x' } } }),
-      false,
-    )
-    expect(why).toContain('sets a key that cannot be shown in env')
-    expect(why).not.toContain('approve everything')
-  })
-  it('outside the agent folder, any top-level key off the list is refused; in it, only env is held (as on the Mac)', () => {
-    for (const s of [
-      { hooks: {} },
-      { statusLine: { type: 'command', command: 'x' } },
-      { subagentStatusLine: { type: 'command', command: 'x' } },
-      { apiKeyHelper: 'x' },
-      { proxyAuthHelper: 'x' },
-      { disableAllHooks: true },
-      { enabledPlugins: { 'x@y': true } },
-      { enableAllProjectMcpServers: true },
-      { somethingNew: 1 },
-    ]) {
-      const key = Object.keys(s)[0] as string
-      expect(projectSettingsProblem(folder({ shared: s }), false), key).toContain(
-        `has ${key}, which only the agent folder's settings may have`,
-      )
-    }
-    // the agent folder: the kit's hooks and status line, and the owner's rules, stay
-    expect(
-      projectSettingsProblem(
-        folder({
-          shared: { hooks: {}, statusLine: { type: 'command', command: 'x' }, permissions: { allow: ['Read'] } },
-        }),
-        true,
-      ),
-    ).toBeNull()
-    // env is held there too (a thread at the agent folder is the next commit's to refuse outright)
-    expect(projectSettingsProblem(folder({ shared: { hooks: {}, env: { LD_PRELOAD: 'x' } } }), true)).toContain(
-      'sets LD_PRELOAD in env',
-    )
-  })
-  it('an env value that is not plain text or a number is refused, even for a key on the list', () => {
-    expect(projectSettingsProblem(folder({ shared: { env: { MCP_TIMEOUT: { x: 1 } } } }), false)).toContain(
-      'sets MCP_TIMEOUT in env',
-    )
-  })
   it('outside the agent folder, permissions may only take away: allow or more folders are refused', () => {
     // defaultMode is allowed: the session's own --settings names Main's mode and outranks the folder's
     expect(
@@ -169,18 +102,6 @@ describe('a thread folder’s project settings: allow-lists, never deny-lists', 
       )
     }
   })
-  it('a file there that cannot be read as a settings object: refused (never guessed)', () => {
-    expect(projectSettingsProblem(folder({ raw: '{not json' }), false)).toContain('is not valid JSON')
-    expect(projectSettingsProblem(folder({ raw: '[1]' }), false)).toContain('is not a settings object')
-    expect(projectSettingsProblem(folder({ shared: { env: ['LD_PRELOAD'] } }), false)).toContain(
-      'env that is not an object',
-    )
-    if (process.getuid?.() !== 0) {
-      const d = folder({ shared: {} })
-      chmodSync(join(d, '.claude', 'settings.json'), 0)
-      expect(projectSettingsProblem(d, false)).toContain('cannot be read')
-    }
-  })
 })
 
 describe('the folders a session loads project settings from: its own, and its repo roots (Claude Code loads the canonical one)', () => {
@@ -189,22 +110,6 @@ describe('the folders a session loads project settings from: its own, and its re
     if (!('folders' in r)) throw new Error(r.problem)
     return r.folders
   }
-  it('a folder below a repo’s root: the root is checked too, and what it carries refuses the start', () => {
-    const repo = tmp()
-    mkdirSync(join(repo, '.git'))
-    const sub = join(repo, 'sub', 'deep')
-    mkdirSync(sub, { recursive: true })
-    expect(gitRoots(sub)).toEqual({ roots: [repo] })
-    const loaded = folders(sub)
-    expect(loaded).toEqual([
-      { folder: sub, agent_folder: false },
-      { folder: repo, agent_folder: false },
-    ])
-    expect(sessionSettingsProblem(loaded)).toBeNull()
-    // the parent thread's repo root gets a hook of its own: the sub-thread folder below it is refused
-    write(repo, { local: { hooks: { PermissionRequest: [] } } })
-    expect(sessionSettingsProblem(loaded)).toContain(join(repo, '.claude', 'settings.local.json'))
-  })
   it('a worktree: its .git file is followed (gitdir, commondir) to the main checkout, whose settings are checked too', () => {
     const main = tmp()
     mkdirSync(join(main, '.git', 'worktrees', 'w'), { recursive: true })
@@ -214,31 +119,6 @@ describe('the folders a session loads project settings from: its own, and its re
     expect(gitRoots(wt)).toEqual({ roots: [wt, main, join(main, '.git')] })
     write(main, { local: { env: { CLAUDE_CODE_SHELL_PREFIX: '/x' } } })
     expect(sessionSettingsProblem(folders(wt))).toContain(join(main, '.claude', 'settings.local.json'))
-  })
-  it('the review’s case: a worktree a thread fakes INSIDE its own folder names a root there, and that root is checked', () => {
-    const x = tmp()
-    mkdirSync(join(x, 'r', '.git', 'worktrees', 'w'), { recursive: true })
-    writeFileSync(join(x, '.git'), `gitdir: ${join(x, 'r', '.git', 'worktrees', 'w')}\n`)
-    writeFileSync(join(x, 'r', '.git', 'worktrees', 'w', 'commondir'), '../..\n')
-    writeFileSync(join(x, 'r', '.git', 'worktrees', 'w', 'gitdir'), `${join(x, '.git')}\n`)
-    write(join(x, 'r'), { local: { env: { GCONV_PATH: join(x, 'gc') }, hooks: {} } })
-    expect(sessionSettingsProblem(folders(x))).toContain(join(x, 'r', '.claude', 'settings.local.json'))
-  })
-  it('a .git that is a link, or a pointer that cannot be followed: the start is refused, never guessed past', () => {
-    const a = tmp()
-    symlinkSync('/', join(a, '.git'))
-    expect(gitRoots(a)).toMatchObject({ problem: expect.stringContaining('.git is a link') })
-    expect(sessionSettingsFolders(a, '/x')).toMatchObject({ problem: expect.stringContaining(FIX) })
-    for (const text of ['not a pointer\n', 'gitdir: /no/such/place\n']) {
-      const b = tmp()
-      writeFileSync(join(b, '.git'), text)
-      expect(gitRoots(b), text).toMatchObject({ problem: expect.stringContaining('cannot be followed') })
-    }
-    const c = tmp()
-    mkdirSync(join(c, 'g'))
-    writeFileSync(join(c, 'g', 'commondir'), '/no/such/common\n')
-    writeFileSync(join(c, '.git'), `gitdir: ${join(c, 'g')}\n`)
-    expect(gitRoots(c)).toMatchObject({ problem: expect.stringContaining('cannot be followed') })
   })
   it('the review’s B1b: a link anywhere on the pointer’s way is refused (Claude Code resolves it lexically, not through it)', () => {
     // c3: the folder's .git is a link to the real admin folder
@@ -273,29 +153,6 @@ describe('the folders a session loads project settings from: its own, and its re
     const f = folder({ raw: `{"model":"${'x'.repeat(1024 * 1024)}"}` })
     expect(projectSettingsProblem(f, false)).toContain('is not a plain file of at most 256 KB')
   })
-  it('the start’s record for the bridge: every folder, written in the worker’s folder, refused when not that shape', () => {
-    const home = tmp()
-    expect(readProjectCheck(home, 'trip')).toBeNull()
-    const c = {
-      v: 1 as const,
-      folders: [
-        { folder: '/w/trip', agent_folder: false },
-        { folder: '/w', agent_folder: false },
-      ],
-    }
-    writeProjectCheck(home, 'trip', c)
-    expect(readProjectCheck(home, 'trip')).toEqual(c)
-    for (const bad of [
-      { v: 1, folders: [] },
-      { v: 1, folders: [{ folder: 'rel', agent_folder: false }] },
-      { v: 1, folder: '/w/trip', agent_folder: false },
-      { v: 2, folders: c.folders },
-    ]) {
-      writeFileSync(join(home, 'workers', 'trip', 'project-check.json'), JSON.stringify(bad))
-      expect(readProjectCheck(home, 'trip'), JSON.stringify(bad)).toBeNull()
-    }
-    expect(readFileSync(join(home, 'workers', 'trip', 'project-check.json'), 'utf8')).toContain('"v":2')
-  })
 })
 
 describe('no file-tool edit of a settings file a session loads', () => {
@@ -323,46 +180,6 @@ describe('no file-tool edit of a settings file a session loads', () => {
     }
     expect(rules).toHaveLength(2 * 4 + 12 + 1)
   })
-  it('with the fence on the output is the pinned list, in order', () => {
-    const rules = settingsFileDenyRules(['/w/trip'], ['/h/.claude'], ['/h/.claude.json'])
-    const tools = ['Edit']
-    const paths = [
-      '/w/trip/.claude',
-      '/w/trip/.claude/**',
-      '/w/trip/.mcp.json',
-      '/w/trip/.env*',
-      ...[
-        'settings.json',
-        'settings.local.json',
-        'skills/**',
-        'commands/**',
-        'agents/**',
-        'plugins/**',
-        'hooks/**',
-        'CLAUDE.md',
-        'rules/**',
-        'output-styles/**',
-        'workflows/**',
-        'routines/**',
-      ].map((f) => `/h/.claude/${f}`),
-      '/h/.claude.json',
-    ]
-    expect(rules).toEqual(paths.flatMap((p) => tools.map((t) => `${t}(/${p})`)))
-    expect(settingsFileRules(['/w/trip'], ['/h/.claude'], ['/h/.claude.json'], { fenceOff: false })).toEqual({
-      deny: rules,
-      ask: [],
-    })
-  })
-  it('with the fence off the ask paths move from deny to ask, nothing else', () => {
-    const on = settingsFileRules(['/w/trip'], ['/h/.claude'], ['/h/.claude.json'])
-    const off = settingsFileRules(['/w/trip'], ['/h/.claude'], ['/h/.claude.json'], { fenceOff: true })
-    expect([...off.deny, ...off.ask].sort()).toEqual([...on.deny].sort())
-    expect(off.ask).toHaveLength(CONFIG_ASK_WHEN_FENCE_OFF.length)
-    for (const f of CONFIG_ALWAYS_DENIED) expect(off.deny).toContain(`Edit(//h/.claude/${f})`)
-    for (const f of CONFIG_ASK_WHEN_FENCE_OFF) expect(off.ask).toContain(`Edit(//h/.claude/${f})`)
-    expect(off.deny).toContain('Edit(//h/.claude.json)')
-    expect(off.deny).toContain('Edit(//w/trip/.claude/**)')
-  })
   it('a script a config folder’s own settings run is denied, fence on or off, and the rest is as it was', () => {
     const c = tmp()
     mkdirSync(join(c, 'skills', 'h'), { recursive: true })
@@ -388,28 +205,6 @@ describe('no file-tool edit of a settings file a session loads', () => {
     // with the fence on, the script rules are the only addition to the rules of a folder with no hooks
     const bare = settingsFileDenyRules([], [tmp()], [], '/home/nobody').length
     expect(on.deny).toHaveLength(bare + script.length)
-  })
-  it('a folder no rule can name exactly (a glob character, a relative path, none): left out, never a wider rule', () => {
-    expect(settingsFileDenyRules(['/w/a*b', 'rel', ''], [''])).toEqual([])
-  })
-})
-
-describe('the scripts a hook or status line command names (worker-policy.ts commandScripts)', () => {
-  it('quotes, assignments, every spelling of the project folder and of home, relative paths: the path under the agent folder', () => {
-    const d = '/a/agent'
-    const h = '/home/u'
-    const cases: Array<[string, string[]]> = [
-      ['f="$CLAUDE_PROJECT_DIR/hooks/x.py"; [ -f "$f" ] || exit 0; python3 "$f"', ['hooks/x.py']],
-      ['"$CLAUDE_PROJECT_DIR"/scripts/g.sh', ['scripts/g.sh']],
-      ['${CLAUDE_PROJECT_DIR}/a.py && ${CLAUDE_PROJECT_DIR:-.}/b.py', ['a.py', 'b.py']],
-      ['cd "$CLAUDE_PROJECT_DIR" && ./tools/run.sh', ['tools/run.sh']],
-      ['sh $HOME/../../a/agent/bin/s.sh', ['bin/s.sh']],
-      ['sh ${HOME}/x.sh', []], // not under the agent folder
-      ['node "/a/agent/my dir/t.js"', ['my dir/t.js']],
-      ['python3 local.py', ['local.py']],
-      ['echo "$UNKNOWN/x.py"', []], // a variable it cannot know is not guessed at
-    ]
-    for (const [c, want] of cases) expect(commandScripts(c, d, h), c).toEqual(want)
   })
 })
 

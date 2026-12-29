@@ -50,6 +50,7 @@ import {
 } from '@talos-app/protocol'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
+import { compress } from 'hono/compress'
 import type { WSContext } from 'hono/ws'
 import { z } from 'zod'
 import {
@@ -736,11 +737,11 @@ routes.get('/media/:id', requireSession, (c) => {
   const r = rt(c)
   const row = r.store.getMediaRow(id)
   if (!row) return c.json({ error: 'not_found' }, 404, { 'Cache-Control': 'no-store' })
-  const data = row.evicted ? null : r.media.read(id)
+  const data = row.evicted ? null : r.media.read(id, c.req.method === 'HEAD')
   // Past the buffer window the bytes live on the Mac; the app asks for them with `media.fetch` and waits for `media.ready`.
   if (!data) return c.json({ error: 'gone', rehydrate: true }, 410, mediaHeaders({}))
   const bytes = data.bytes
-  const size = bytes.length
+  const size = bytes?.length ?? row.size
   const base = mediaHeaders({
     'Content-Type': row.mime,
     'Content-Disposition': dispositionHeader(isInlineMime(row.mime) ? 'inline' : 'attachment', row.name),
@@ -754,17 +755,16 @@ routes.get('/media/:id', requireSession, (c) => {
   if (range === 'unsatisfiable')
     return new Response(null, { status: 416, headers: { ...base, 'Content-Range': `bytes */${size}` } })
   if (range) {
-    const part = bytes.subarray(range.start, range.end + 1)
-    return new Response(asBody(part), {
+    return new Response(bytes && asBody(bytes.subarray(range.start, range.end + 1)), {
       status: 206,
       headers: {
         ...base,
         'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
-        'Content-Length': String(part.length),
+        'Content-Length': String(range.end - range.start + 1),
       },
     })
   }
-  return new Response(asBody(bytes), { status: 200, headers: { ...base, 'Content-Length': String(size) } })
+  return new Response(bytes && asBody(bytes), { status: 200, headers: { ...base, 'Content-Length': String(size) } })
 })
 
 // HTML attachments (agent-made pages) run script, but in an opaque origin: no cookies, no same-origin access (5.4).
@@ -982,6 +982,8 @@ const EMPTY_PAGE = `<!doctype html>
 </html>
 `
 
+const compressIndex = compress()
+
 routes.get('*', async (c, next) => {
   const path = new URL(c.req.url).pathname
   const dir = findRuntime(c.get('services'))?.webDir
@@ -998,9 +1000,13 @@ routes.get('*', async (c, next) => {
     ifNoneMatch: c.req.header('if-none-match'),
   }
   const direct = path === '/' ? null : fileResponse(root, decodeURIComponentSafe(path), ask)
-  if (direct) return direct
-  if (extname(path)) return c.json({ error: 'not_found' }, 404)
-  return fileResponse(root, '/index.html', { origin: ask.origin, ifNoneMatch: ask.ifNoneMatch }) ?? next()
+  if (direct && path !== '/index.html') return direct
+  if (!direct && extname(path)) return c.json({ error: 'not_found' }, 404)
+  const index = direct ?? fileResponse(root, '/index.html', { origin: ask.origin, ifNoneMatch: ask.ifNoneMatch })
+  if (!index) return next()
+  return compressIndex(c, async () => {
+    c.res = index
+  })
 })
 
 function decodeURIComponentSafe(p: string): string {

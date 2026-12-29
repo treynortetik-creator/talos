@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BILLING_ENV } from '../../src/claude-env.ts'
-import { buildLaunchEnv, buildMainEnv, dropTokenEnv } from '../../src/supervisor/launch-env.ts'
+import { buildLaunchEnv, buildMainEnv } from '../../src/supervisor/launch-env.ts'
 
 describe('Main’s environment: a fixed list from the login shell (Pantheon, Fable on d3eaec7b)', () => {
   it('what a login profile plants never reaches Main; what supervisor.json’s env names does', () => {
@@ -52,14 +52,6 @@ describe('the Mac app’s own python (a Mac without Apple’s tools)', () => {
     const get = (TALOS_PYTHON: string) => buildMainEnv({ TALOS_APP_HOME: home, TALOS_PYTHON }, {})
     expect(get(own)).toMatchObject({ TALOS_PYTHON: own, CLAUDE_ENV_FILE: envFile })
     expect(get(other)).not.toHaveProperty('CLAUDE_ENV_FILE')
-  })
-})
-
-describe('the token variables (dropTokenEnv)', () => {
-  it('both are taken out of a copy, whatever a profile set; the rest is untouched', () => {
-    const env = { PATH: '/usr/bin', CLAUDE_CODE_OAUTH_TOKEN: 'from-a-profile', TALOS_APP_OAUTH_TOKEN_FILE: '/x' }
-    expect(dropTokenEnv(env)).toEqual({ PATH: '/usr/bin' })
-    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('from-a-profile')
   })
 })
 

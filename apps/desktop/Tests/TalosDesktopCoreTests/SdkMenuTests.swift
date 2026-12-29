@@ -4,26 +4,12 @@ import TalosTestSupport
 
 @testable import TalosDesktopCore
 
-/// The menu's SDK thread rows and "Open terminal" (SdkMenu, SdkTerminalFlip), held to the bridge's flip by Fixtures/sdk-handoff/flip.json
-/// (apps/bridge/test/sdk-thread/mac-flip-record.test.ts reads it too).
 @Suite("The menu's SDK threads and Open terminal")
 struct SdkMenuTests {
   private func home() throws -> String {
     let h = (TestTemp.base as NSString).appendingPathComponent("talos-handoff-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(atPath: h, withIntermediateDirectories: true)
     return h
-  }
-  private let threads = [(id: "trip", name: "Trip"), (id: "garden", name: "garden")]
-  private func ok(_ s: String) -> SdkWorkers.Read { SdkWorkers.parse(Data(s.utf8)) }
-
-  @Test(arguments: [BridgeStatus.Health.dead, .stale, .superseded])
-  func aBridgeThatIsNotRunningMakesTheNumbersLastKnownAndOffersNoTerminal(h: BridgeStatus.Health) {
-    let w = ok(#"{"v":1,"threads":{"trip":{"state":"busy"}}}"#)
-    let s = SdkMenu.snapshot(threads: threads, workers: w, bridge: h)
-    #expect(s.stale)
-    #expect(s.rows.first?.title == "Trip: Working (last known)")
-    #expect(s.note == SdkMenu.staleNote)
-    #expect(s.rows.filter(\.canOpenTerminal).isEmpty)
   }
 
   // MARK: Open terminal

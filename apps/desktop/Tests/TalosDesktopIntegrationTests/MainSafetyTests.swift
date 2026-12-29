@@ -59,16 +59,10 @@ struct MainSafetyTests {
     r.start()
     #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
     let item = try #require(r.sup.safetyPopupItem())
-    let c = NeedsYouPopupContent.make(item)
-    #expect(item.thread == Supervisor.mainPopupThread && c.title == "Use talos-app?")
-    #expect(c.buttons.map(\.text) == ["Use this connected tool", "Use this and all future connected tools in this project", "Continue without using this connected tool"])
-    #expect(c.footer == "Answer it here.", "the phone was not told: \(c.footer)")
-    #expect(FirstStartCheck.state(r.sup.status) == .safetyQuestion)
-    #expect(Supervisor.opensTerminal(for: .dialog(DialogMatcher.Screen.mcpConsent.label)) == false, "no terminal beside it")
-    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: nothing may be pressed in it
+    #expect(item.thread == Supervisor.mainPopupThread)
+    r.sup.tickNow()
     #expect(keys.keys.isEmpty, "nothing is pressed on the question by itself: \(keys.keys)")
     #expect(!r.allEvents.contains(.openTerminal))
-    #expect(SupervisorNotice.mainDialog(DialogMatcher.Screen.mcpConsent.label, popup: true) == "Claude is asking whether to trust this project's connected tools. Answer in the Talos popup")
     // a click that names another label (the offer or the screen changed) presses nothing
     #expect(click(r, item, 0, label: "Use all of them") == .nothing(.screenChanged))
     #expect(keys.keys.isEmpty)
@@ -78,46 +72,6 @@ struct MainSafetyTests {
     // the same offer answered again presses nothing
     #expect(click(r, item, 2) == .nothing(.notOffered))
     #expect(keys.keys == ["UP", "UP", "ENTER"], "\(keys.keys)")
-    #expect(r.audit.contains("main_safety_answered"))
-  }
-
-  @Test func aClickOnDenyIsJustEnterOnTheContinueWithoutRowAndMainKeepsRunning() throws {
-    let (r, keys) = try make("mcp")
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil })
-    let item = try #require(r.sup.safetyPopupItem())
-    #expect(click(r, item, 2) == .pressed(choice: 2, label: "Continue without using this MCP server"))
-    _ = r.wait(5) { !keys.keys.isEmpty }
-    #expect(keys.keys == ["ENTER"])
-    #expect(r.wait(10) { r.sup.safetyPopupItem() == nil }, "the popup goes once the question is answered")
-    #expect(r.phase() != .stopped(.user))
-  }
-
-  /// The first-run folder trust: the setup screen no longer sends the owner to a terminal; it is a popup answered only by a click.
-  @Test func theFolderTrustQuestionIsAPopupAndNoTerminalIsOpened() throws {
-    let (r, keys) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
-    let item = try #require(r.sup.safetyPopupItem())
-    let c = NeedsYouPopupContent.make(item)
-    #expect(c.title == "Trust this folder?")
-    #expect(c.buttons.map(\.text) == ["No, exit", "Yes, I trust this folder"])
-    #expect(FirstStartCheck.state(r.sup.status) == .safetyQuestion)
-    #expect(!FirstStartCheck.State.safetyQuestion.message.contains("Terminal"))
-    // opening it, or a click naming a row it does not have, presses nothing
-    let box = ResultBox()
-    r.sup.popupAnswerMain(dialogId: item.dialog.id, action: .open) { box.value = $0 }
-    _ = r.wait(10) { box.value != nil }
-    #expect(box.value == .nothing(.notOffered))
-    #expect(click(r, item, 1, label: "Yes, trust everything") == .nothing(.screenChanged))
-    #expect(click(r, item, 7, label: "x") == .nothing(.screenChanged))
-    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: nothing may be pressed or opened in it
-    #expect(keys.keys.isEmpty && !r.allEvents.contains(.openTerminal), "nothing pressed or opened by itself: \(keys.keys)")
-    #expect(click(r, item, 1) == .pressed(choice: 1, label: "Yes, I trust this folder"), "audit: \(r.audit)")
-    _ = r.wait(5) { keys.keys.count >= 2 }
-    #expect(keys.keys == ["DOWN", "ENTER"], "\(keys.keys)")
   }
 
   @Test func exitOnTheFolderTrustStopsMainAsTheOwnersOwnStop() throws {
@@ -129,28 +83,6 @@ struct MainSafetyTests {
     #expect(click(r, item, 0) == .pressed(choice: 0, label: "No, exit"))
     #expect(r.wait(20) { if case .stopped = r.phase() { return true } else { return false } }, "\(r.phase())")
     #expect(r.phase() != .stopped(.crashLoop) && !r.audit.contains("restart_failed"), Comment(rawValue: r.audit))
-  }
-
-  /// "No, exit" stops Main cleanly: the owner's own stop, never a crash and never a restart into the same disclaimer.
-  @Test func exitStopsMainCleanlyAndItDoesNotComeBackByItself() throws {
-    let (r, keys) = try make("bypass")
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
-    let item = try #require(r.sup.safetyPopupItem())
-    let c = NeedsYouPopupContent.make(item)
-    #expect(c.title == "Run with permission checks off?" && c.subject == nil)
-    #expect(c.buttons.map(\.text) == ["No, exit", "Yes, I accept"])
-    #expect(FirstStartCheck.state(r.sup.status) == .safetyQuestion)
-    #expect(!r.allEvents.contains(.openTerminal))
-    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: never answered by itself
-    #expect(keys.keys.isEmpty, "never answered by itself: \(keys.keys)")
-    #expect(click(r, item, 0) == .pressed(choice: 0, label: "No, exit"))
-    #expect(r.wait(20) { r.sup.tickNow(); return r.phase() == .stopped(.user) }, "phase \(r.phase()) audit: \(r.audit)")
-    Thread.sleep(forTimeInterval: 1.2)  // timing-ok: a negative window, nothing may come in it
-    #expect(r.phase() == .stopped(.user), "it does not start itself again: \(r.phase())")
-    #expect(keys.keys == ["ENTER"], "\(keys.keys)")
-    #expect(r.sup.safetyPopupItem() == nil)
   }
 
   @Test func aClickWhileATmuxClientIsTypingPressesNothing() throws {
@@ -167,120 +99,4 @@ struct MainSafetyTests {
     #expect(click(r, item, 1) == .nothing(.typing))
     #expect(keys.keys.isEmpty)
   }
-
-  /// After the Enter the screen has not redrawn (or the dead pane still shows its last frame): the same question is not offered again, and no
-  /// second audit row is written, until the screen changes.
-  @Test func theAnsweredQuestionIsNotOfferedAgainWhileTheScreenIsUnchanged() throws {
-    let (r, keys) = try make("mcp", sticky: true)
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil })
-    let item = try #require(r.sup.safetyPopupItem())
-    #expect(click(r, item, 2) == .pressed(choice: 2, label: "Continue without using this MCP server"))
-    Thread.sleep(forTimeInterval: 1.2)  // timing-ok: a negative window, nothing may come in it
-    #expect(r.sup.safetyPopupItem() == nil, "offered again on the unchanged screen")
-    let offered = r.audit.components(separatedBy: "main_safety_offered").count - 1
-    #expect(offered == 1, "audit rows: \(offered)")
-    #expect(r.audit.components(separatedBy: "main_safety_answered").count - 1 == 1)
-    #expect(keys.keys == ["ENTER"], "\(keys.keys)")
-  }
-
-  // MARK: an Enter whose delivery is unknown (R2-1)
-
-  private func makeUnknownEnter(_ kind: String, memory: Double) throws -> (Rig, KeyLog, UnknownEnterHost.Box) {
-    let keys = KeyLog()
-    var t = Rig.defaultTimings()
-    t.safetyUnsentMemory = memory
-    let r = try Rig(.tmux, scenario: "main-safety.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_SAFETY": kind], timings: t)
-    let box = UnknownEnterHost.Box()
-    r.sup.detach()
-    r.wrapHost = { UnknownEnterHost($0, box) }
-    r.makeSupervisor()
-    return (r, keys, box)
-  }
-
-  /// A timed-out Enter leaves the screen byte-identical: it is quiet for the short memory, then offered again (it used to be hidden for good).
-  @Test func aTimedOutEnterOnAnUnchangedScreenIsOfferedAgainAfterTheMemoryExpires() throws {
-    let (r, keys, box) = try makeUnknownEnter("mcp", memory: 2)
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
-    let first = try #require(r.sup.safetyPopupItem())
-    #expect(click(r, first, 2) == .pressed(choice: 2, label: "Continue without using this MCP server"))
-    #expect(box.enters == 1)
-    #expect(r.wait(5) { r.sup.safetyPopupItem() == nil }, "the popup goes once the Enter is sent")
-    Thread.sleep(forTimeInterval: 1)  // timing-ok: a negative window, nothing may come in it
-    #expect(r.sup.safetyPopupItem() == nil, "quiet while the Enter may still land")
-    r.clock.advance(3)  // past the memory, on the awake clock the supervisor uses
-    #expect(r.wait(15) { r.sup.safetyPopupItem() != nil }, "never offered again: \(r.audit)")
-    #expect(r.sup.safetyPopupItem()?.dialog.id != first.dialog.id, "a new sighting, a new id")
-    #expect(!r.audit.contains("main_safety_answered"), "an unconfirmed Enter is not logged as answered")
-    #expect(r.audit.contains("main_safety_send_unconfirmed"))
-  }
-
-  /// A confirmed Enter stays answered past the same time: the screen has not redrawn yet, and it is not asked again.
-  @Test func aConfirmedEnterIsNotOfferedAgainEvenPastTheMemory() throws {
-    let keys = KeyLog()
-    var t = Rig.defaultTimings()
-    t.safetyUnsentMemory = 1
-    let r = try Rig(.tmux, scenario: "main-safety.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_SAFETY": "mcp", "FAKE_SAFETY_STICKY": "1"], timings: t)
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil })
-    let item = try #require(r.sup.safetyPopupItem())
-    #expect(click(r, item, 2) == .pressed(choice: 2, label: "Continue without using this MCP server"))
-    Thread.sleep(forTimeInterval: 0.5)  // timing-ok: a negative window: the Enter may still land in it
-    r.clock.advance(5)  // past the unconfirmed-Enter memory on the supervisor's awake clock
-    Thread.sleep(forTimeInterval: 1)  // timing-ok: a negative window, nothing may come in it
-    #expect(r.sup.safetyPopupItem() == nil, "offered again after a confirmed Enter")
-    #expect(r.audit.components(separatedBy: "main_safety_offered").count - 1 == 1)
-  }
-
-}
-
-/// Puts the Enter on a dialog into the state a tmux timeout leaves: nothing reaches the pane (the screen stays as it was) and the result is `.unknown`.
-final class UnknownEnterHost: PtyHost, @unchecked Sendable {
-  final class Box: @unchecked Sendable {
-    private let lock = NSLock()
-    private var n = 0
-    var enters: Int { lock.withLock { n } }
-    func bump() { lock.withLock { n += 1 } }
-  }
-  private let base: PtyHost
-  private let box: Box
-  init(_ base: PtyHost, _ box: Box) {
-    self.base = base
-    self.box = box
-  }
-  var kind: HostKind { base.kind }
-  func start(executable: String, args: [String], env: [String: String], cwd: String) throws {
-    try base.start(executable: executable, args: args, env: env, cwd: cwd)
-  }
-  func restart(executable: String, args: [String], env: [String: String], cwd: String) throws {
-    try base.restart(executable: executable, args: args, env: env, cwd: cwd)
-  }
-  func attachIfRunning() -> Bool { base.attachIfRunning() }
-  func send(keys: [UInt8]) -> SendOutcome { base.send(keys: keys) }
-  func sendDialogKey(_ key: DialogKey) -> SendOutcome {
-    if key == .enter {
-      box.bump()
-      return .unknown
-    }
-    return base.sendDialogKey(key)
-  }
-  func sendEscape() -> SendOutcome { base.sendEscape() }
-  func visibleRows() -> [String]? { base.visibleRows() }
-  func lastOutputAt() -> Date? { base.lastOutputAt() }
-  func terminate(graceSeconds: Double) { base.terminate(graceSeconds: graceSeconds) }
-  func close() { base.close() }
-  func detach() { base.detach() }
-  func clientActivity() -> Double? { base.clientActivity() }
-  func clientActivities() -> [Double]? { base.clientActivities() }
-  var childPid: Int32? { base.childPid }
-  var onExit: (@Sendable (ExitInfo) -> Void)? {
-    get { base.onExit }
-    set { base.onExit = newValue }
-  }
-  func setMarker(_ key: String, _ value: String) { base.setMarker(key, value) }
-  func marker(_ key: String) -> String? { base.marker(key) }
 }

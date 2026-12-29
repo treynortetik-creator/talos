@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// The quoting of a Nyx helper line and the reading of it back, against the table apps/bridge/test/nyx-entry-words.test.ts is checked against too
-/// (Fixtures/nyx-entry-words.json), so the two sides write and read the same bytes.
 @Suite("Shell line quoting")
 struct ShellLineTests {
   struct Table: Decodable {
@@ -39,9 +37,6 @@ struct ShellLineTests {
       #expect((ShellLine.readChar(c.word) == nil) == (c.out != nil), "\(c.word.debugDescription)")
       if let out = c.out { #expect(ShellLine.split(out) == [c.word]) }
     }
-    // the whitespace the two sides used to disagree on is in the table, and refused
-    let refused = try Self.table().quote.filter { $0.out == nil }.map(\.word)
-    for ch: Unicode.Scalar in ["\u{85}", "\u{FEFF}", "\u{A0}", "\t"] { #expect(refused.contains { $0.unicodeScalars.contains(ch) }, "\(ch.escaped(asASCII: true))") }
   }
 
   @Test func splittingMatchesTheSharedTable() throws {

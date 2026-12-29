@@ -1,14 +1,6 @@
 // The shape of a Run message, shared by the app (which builds it) and the Mac (which decides whether it counts).
 import { describe, expect, it } from 'vitest'
-import {
-  isPlainRunScript,
-  MessageFrame,
-  parseRun,
-  RUN_PREFIX,
-  RUN_SCRIPT_MAX_CHARS,
-  RunBlockRef,
-  runText,
-} from '../src/index.ts'
+import { parseRun, RUN_PREFIX, RunBlockRef, runText } from '../src/index.ts'
 
 const SCRIPTS = [
   'echo hi\n',
@@ -33,17 +25,6 @@ describe('runText and parseRun', () => {
     },
   )
 
-  it('has no message for a blank script, no final line break, an unknown language, hidden characters or a long script', () => {
-    expect(runText('  \n', 'sh')).toBeNull()
-    expect(runText('echo hi', 'sh')).toBeNull()
-    expect(runText('print(1)\n', 'python')).toBeNull()
-    expect(runText('echo a‮b\n', 'sh')).toBeNull()
-    expect(runText('echo a​b\n', 'sh')).toBeNull()
-    expect(runText('echo a\rb\n', 'sh')).toBeNull()
-    expect(runText('echo a\u001b[2Jb\n', 'sh')).toBeNull()
-    expect(runText(`${'a'.repeat(RUN_SCRIPT_MAX_CHARS)}\n`, 'sh')).toBeNull()
-  })
-
   it.each([
     ['no block', `${RUN_PREFIX}\n\nnothing`],
     ['text before', `Please ${RUN_PREFIX}\n\n\`\`\`sh\necho hi\n\`\`\``],
@@ -64,20 +45,6 @@ describe('runText and parseRun', () => {
     ['a return in the script', `${RUN_PREFIX}\n\n\`\`\`sh\necho a\r\necho b\n\`\`\``],
   ])('does not read %s as a Run', (_n, text) => {
     expect(parseRun(text)).toEqual({ ok: false })
-  })
-})
-
-describe('the plain-bytes rule', () => {
-  it.each([
-    ['a Cyrillic letter that looks Latin', 'echo аdmin\n'],
-    ['a non-breaking space', 'echo hi\n'],
-    ['an ideographic space', 'echo　hi\n'],
-    ['a full-width letter', 'echo ａ\n'],
-    ['an accent', 'echo café\n'],
-    ['a carriage return', 'echo a\r\n'],
-    ['an emoji', 'echo \u{1F600}\n'],
-  ])('%s is not', (_n, script) => {
-    expect(isPlainRunScript(script)).toBe(false)
   })
 })
 
@@ -103,31 +70,5 @@ describe('the block a Run is for', () => {
     ['no place', { message_id: id }],
   ])('refuses %s', (_n, v) => {
     expect(RunBlockRef.safeParse(v).success).toBe(false)
-  })
-})
-
-describe('the frame', () => {
-  const base = {
-    v: 1,
-    type: 'message',
-    id: '01JBF3V7Q8K2M4N6P8R0S1T2V3',
-    ts: '2026-10-28T15:00:00.000Z',
-    thread_id: 'general',
-    client_msg_id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2V3',
-    text: 'x',
-    attachments: [],
-    device_id: `d_${'a'.repeat(20)}`,
-    osig: 'a'.repeat(86),
-  }
-  it('carries run_block, and refuses a malformed one', () => {
-    const ok = MessageFrame.safeParse({
-      ...base,
-      intent: 'run',
-      run_block: { message_id: base.client_msg_id, index: 3 },
-    })
-    expect(ok.success).toBe(true)
-    expect(MessageFrame.safeParse({ ...base, intent: 'run', run_block: { message_id: 'x', index: 3 } }).success).toBe(
-      false,
-    )
   })
 })

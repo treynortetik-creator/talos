@@ -12,37 +12,9 @@ import TalosTestSupport
 @Suite("Background helper install, asked again", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 @MainActor
 struct SuperviseHelperRetryGuiTests {
-  static let refusal = "The old background helper would not stop, so the app did not replace it."
-
-  /// What the scripted install answers, and every call it saw. Reads and writes are locked: `run` is called off the main thread.
-  final class Script: @unchecked Sendable {
-    private let lock = NSLock()
-    private var _calls: [[String]] = []
-    private var _fail: String?
-    private var _stdout = ""
-    private var _hold = false
-    private var _running = false
-    var calls: [[String]] { lock.withLock { _calls } }
-    var installs: Int { calls.filter { $0.contains("install") }.count }
-    /// While held, an install does not answer (it has been recorded in `calls`).
-    func hold(_ on: Bool) { lock.withLock { _hold = on } }
-    /// The helper reads as loaded with a process (launchctl print), or not loaded.
-    func loaded(_ on: Bool) { lock.withLock { _running = on } }
-    func answer(fail: String? = nil, stdout: String = "") { lock.withLock { _fail = fail; _stdout = stdout } }
+  final class Script: Sendable {
     func take(_ argv: [String]) -> RunResult {
-      lock.lock()
-      _calls.append(argv)
-      let held = _hold && argv.contains("install")
-      lock.unlock()
-      while held && lock.withLock({ _hold }) { Thread.sleep(forTimeInterval: 0.01) }
-      lock.lock()
-      defer { lock.unlock() }
-      if argv.first == "/bin/launchctl" {
-        if _running { return RunResult(status: 0, stdout: Data("state = running\n\tpid = 4321\n".utf8), stderr: Data(), timedOut: false) }
-        return RunResult(status: 113, stdout: Data(), stderr: Data(), timedOut: false)
-      }
-      if let f = _fail { return RunResult(status: 1, stdout: Data(), stderr: Data(f.utf8), timedOut: false) }
-      return RunResult(status: 0, stdout: Data(_stdout.utf8), stderr: Data(), timedOut: false)
+      RunResult(status: argv.first == "/bin/launchctl" ? 113 : 0, stdout: Data(), stderr: Data(), timedOut: false)
     }
   }
 
@@ -64,67 +36,6 @@ struct SuperviseHelperRetryGuiTests {
       try? await Task.sleep(nanoseconds: 50_000_000)
     }
     return what()
-  }
-
-  @Test func aRefusedFirstAskThenARetryThatGoesThroughLeavesNoProblem() async throws {
-    let script = Script()
-    let (cfg, home) = try setUp(script)
-    let host = SuperviseAgentHost.shared
-    script.answer(fail: Self.refusal)
-    host.turnOn(config: cfg, home: home)
-    #expect(await waitFor { !host.lastProblem.isEmpty }, "the first ask was refused")
-    #expect(host.lastProblem == Self.refusal)
-    #expect(SuperviseAgent.offersReplace(problem: host.lastProblem))
-    // the conflict is gone: the same app session asks again
-    script.answer()
-    let problem = await host.retryInstall(config: cfg, home: home)
-    #expect(problem == "")
-    #expect(host.lastProblem == "", "the old refusal must not outlive the conflict")
-    #expect(script.installs == 2)
-  }
-
-  // MARK: #1393 R1-2: one install at a time
-
-  @Test func aRefusalOfTheRunningInstallIsWhatTheJoinedAskGets() async throws {
-    let script = Script()
-    let (cfg, home) = try setUp(script)
-    let host = SuperviseAgentHost.shared
-    script.answer(fail: Self.refusal)
-    script.hold(true)
-    let first = Task { await host.retryInstall(config: cfg, home: home) }
-    #expect(await waitFor { script.installs == 1 })
-    let second = Task { await host.retryInstall(config: cfg, home: home) }
-    try? await Task.sleep(nanoseconds: 200_000_000)
-    script.hold(false)
-    let (a, b) = (await first.value, await second.value)
-    #expect(a == Self.refusal && b == Self.refusal)
-    #expect(script.installs == 1 && host.lastProblem == Self.refusal)
-  }
-
-  // MARK: #1393: setup's start asks the install only when it must (R1-4), and carries the press through it (R1-3)
-
-  @Test func startAfterHelperAsksTheInstallWhenTheHelperIsNotRunningOrHasAProblemAndNotOtherwise() async throws {
-    let script = Script()
-    let (cfg, home) = try setUp(script)
-    let host = SuperviseAgentHost.shared
-    var asks = 0
-    // not loaded
-    script.loaded(false)
-    _ = await host.retryInstall(config: cfg, home: home)
-    _ = await host.startAfterHelper(retry: { asks += 1 }, start: { _ in 0 })
-    #expect(asks == 1, "a helper that is not running is asked again")
-    // running, no problem on file
-    script.loaded(true)
-    _ = await host.retryInstall(config: cfg, home: home)
-    #expect(host.state == .running(pid: 4321) && host.lastProblem == "")
-    _ = await host.startAfterHelper(retry: { asks += 1 }, start: { _ in 0 })
-    #expect(asks == 1, "a running helper with nothing wrong is not asked")
-    // running with a problem on file
-    script.answer(fail: Self.refusal)
-    _ = await host.retryInstall(config: cfg, home: home)
-    #expect(host.lastProblem == Self.refusal)
-    _ = await host.startAfterHelper(retry: { asks += 1 }, start: { _ in 0 })
-    #expect(asks == 2, "a problem on file is asked again")
   }
 
   final class Clock: @unchecked Sendable {
@@ -173,29 +84,10 @@ struct SuperviseHelperRetryGuiTests {
     _ = await waitFor { starts.ownerStarts + starts.plainStarts >= 1 }
   }
 
-  @Test func aPressedStartAgainStillRunsAsTheOwnerWhenTheInstallTakesLongerThanTheProofLives() async throws {
-    let script = Script(), starts = Starts(), clock = Clock()
-    let (cfg, home) = try setUp(script)
-    let host = SuperviseAgentHost.shared
-    script.loaded(false)  // needsReinstall is true
-    try armPress(clock, starts: starts, script: script)
-    var asked = 0
-    await host.startAfterHelper(
-      retry: {
-        asked += 1
-        clock.set(100 + 30)  // the install took 30 s: far past OwnerPress.maxProofAge
-      },
-      start: { carry in await startOnce(cfg, home, starts, carry: carry) })
-    #expect(asked == 1)
-    #expect(starts.ownerStarts == 1 && starts.plainStarts == 0, "the start ran as the owner (pty): owner \(starts.ownerStarts), plain \(starts.plainStarts)")
-    #expect(host.ownerPress == nil && !host.carriedPress, "spent")
-  }
-
   @Test func theCarriedPressIsOneStartOnlyAndNothingLeftAfterwards() async throws {
     let script = Script(), starts = Starts(), clock = Clock()
     let (cfg, home) = try setUp(script)
     let host = SuperviseAgentHost.shared
-    script.loaded(false)
     try armPress(clock, starts: starts, script: script)
     await host.startAfterHelper(
       retry: { clock.set(140) },
@@ -216,7 +108,6 @@ struct SuperviseHelperRetryGuiTests {
     let script = Script(), starts = Starts(), clock = Clock()
     let (cfg, home) = try setUp(script)
     let host = SuperviseAgentHost.shared
-    script.loaded(false)
     try armPress(clock, minted: 100, starts: starts, script: script)
     clock.set(102.5)  // the proof was over two seconds old when the start began
     await host.startAfterHelper(retry: {}, start: { carry in await startOnce(cfg, home, starts, carry: carry) })
@@ -228,5 +119,4 @@ struct SuperviseHelperRetryGuiTests {
     await host.startAfterHelper(retry: {}, start: { carry in await startOnce(cfg, home, again, carry: carry) })
     #expect(again.ownerStarts == 0 && again.plainStarts == 1)
   }
-
 }

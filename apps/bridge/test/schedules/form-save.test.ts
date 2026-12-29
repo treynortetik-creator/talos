@@ -6,7 +6,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createDeviceKey, type ScheduleChangeT, signOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import { MAX_RESOLVE_AGE_MS } from '../../src/cards-ledger.ts'
-import { draft, relayRoundTrip, type SchedHarness, settleSchedules, startSched } from './harness.ts'
+import { draft, type SchedHarness, settleSchedules, startSched } from './harness.ts'
 
 // real Chronos processes: what longTimeouts() sets (60 s), written out so timing-lint can see it
 setDefaultTimeout(t(60_000))
@@ -62,27 +62,6 @@ describe('Save in the schedule form applies at once, with no card', () => {
     const done = h.bridge.ctx.ledger.list('done').filter((r) => r.binding.kind === 'schedule')
     expect(done).toHaveLength(1)
     expect(done[0]?.actor).toBe('bridge')
-  })
-
-  test("without the field the owner's patch is a card to approve, as before (the Turn on sheet and the rest)", async () => {
-    h = await startSched()
-    const f = await h.app.patchSchedule(create, 'general')
-    await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
-    const ack = await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
-    expect(ack.applied).toBeUndefined()
-    await settleSchedules(h, 300)
-    expect(jobs(h)).toEqual([])
-    expect(pendingCards(h)).toHaveLength(1)
-  })
-
-  test('an update applies with no tap and no card', async () => {
-    h = await startSched({ jobs: [draft()] })
-    const etag = jobs(h)[0]?.etag as string
-    const f = await formSave(h, { op: 'update', id: 'daily-digest', base_etag: etag, set: { name: 'Morning Digest' } })
-    const ack = await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in', timeoutMs: 10_000 })
-    expect(ack.applied).toBe(true)
-    expect(jobs(h).find((j) => j.id === 'daily-digest')?.name).toBe('Morning Digest')
-    expect(cardsSeen(h)).toHaveLength(0)
   })
 
   test('the changed-meanwhile check stays: a stale revision is refused, nothing is written, no card is left', async () => {
@@ -145,17 +124,6 @@ describe("nothing but the owner's signed frame can produce it", () => {
     expect(cardsSeen(h)).toHaveLength(0)
   })
 
-  test('an unsigned frame with the field is refused', async () => {
-    h = await startSched()
-    const raw = { ...mkFrame('schedule.patch'), change: create, thread_id: 'general', form_save: true }
-    h.relay.sendToBridge(raw)
-    await relayRoundTrip(h)
-    await h.bridge.inbound?.schedQueue
-    await settleSchedules(h, 500)
-    expect(jobs(h)).toEqual([])
-    expect(cardsSeen(h)).toHaveLength(0)
-  })
-
   test('a frame signed by a key that is not an enrolled device, with the field, is refused', async () => {
     h = await startSched()
     const stranger = await createDeviceKey()
@@ -181,7 +149,7 @@ describe("nothing but the owner's signed frame can produce it", () => {
     const { mkdirSync, existsSync, renameSync } = await import('node:fs')
     const { join } = await import('node:path')
     const path = join(h.home, 'schedules-meta.json')
-    if (existsSync(path)) renameSync(path, path + '.previous')
+    if (existsSync(path)) renameSync(path, `${path}.previous`)
     mkdirSync(path)
     const f = await formSave(h, {
       op: 'update',

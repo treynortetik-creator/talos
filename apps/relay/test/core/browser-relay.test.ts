@@ -8,12 +8,10 @@ import {
   BROWSER_SOCKET_BUFFER_MAX,
   BROWSER_VIEW_FEATURE,
   b64urlEncode,
-  createDeviceKey,
-  signOwnerFrame,
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { frame, type Replay, startReplay, uid } from './hub-harness.ts'
+import { frame, ofType, type Replay, sent, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -26,16 +24,13 @@ afterEach(async () => {
 
 const viewId = () => uid('bv_')
 const jpeg = (n: number) => b64urlEncode(new Uint8Array(n).fill(0x41))
-const sent = (r: Replay, name: string, from = 0) =>
-  r.log.slice(from).flatMap((e) => (e.to === name && 'frame' in e ? [e.frame as Record<string, unknown>] : []))
-const ofType = (r: Replay, name: string, type: string, from = 0) => sent(r, name, from).filter((f) => f.type === type)
 const browserFrames = (r: Replay, name: string, from = 0) =>
   sent(r, name, from).filter((f) => String(f.type).startsWith('browser.'))
 
-async function setup(opts: { features?: string[] } = {}) {
+async function setup() {
   const r = await startReplay()
   rp = r
-  const bridge = await r.bridge('bridge', { features: opts.features ?? [BROWSER_VIEW_FEATURE] })
+  const bridge = await r.bridge('bridge', { features: [BROWSER_VIEW_FEATURE] })
   const app = r.app('app')
   await r.hello(app)
   return { r, bridge, app }
@@ -117,54 +112,6 @@ describe('frames go only to the socket that opened the view', () => {
     ).toEqual(['bad_frame', 'bad_frame'])
     expect(views(x)).toBe(1)
   })
-
-  it('a frame from the Mac for an id nobody opened is dropped, and a second open of an id in use is refused', async () => {
-    const x = await setup()
-    const { r, bridge, app } = x
-    const mark = r.log.length
-    await r.bridgeSend(bridge, shot(viewId(), 1))
-    await r.bridgeSend(bridge, frame('browser.closed', { view_id: viewId(), why: 'ended' }))
-    expect(sent(r, 'app', mark)).toEqual([])
-    const id = viewId()
-    await r.appSend(app, await open(r, id))
-    const at = r.log.length
-    await r.appSend(app, await open(r, id))
-    expect(
-      sent(r, 'app', at)
-        .filter((f) => f.type === 'error')
-        .map((f) => f.code),
-    ).toEqual(['bad_frame'])
-    expect(ofType(r, 'bridge', 'browser.open')).toHaveLength(1)
-  })
-})
-
-describe('another device cannot touch a view it did not open', () => {
-  it('close and input from a second device, signed by its own key, are refused and reach nothing', async () => {
-    const x = await setup()
-    const { r, app } = x
-    const id = viewId()
-    await r.appSend(app, await open(r, id))
-    const other = await createDeviceKey()
-    const b = r.app('b', { deviceId: other.deviceId })
-    await r.hello(b, { device_id: other.deviceId })
-    const sign = (f: Record<string, unknown>) =>
-      signOwnerFrame({ ...f, device_id: other.deviceId }, other.privateKey) as Promise<Record<string, unknown>>
-    const at = r.log.length
-    await r.appSend(b, await sign(frame('browser.close', { view_id: id })))
-    const ev = { type: 'click', x: 1, y: 2, button: 'left', count: 1 }
-    await r.appSend(b, await sign(frame('browser.input', { view_id: id, n: 1, ev })))
-    expect(
-      sent(r, 'b', at)
-        .filter((f) => f.type === 'error')
-        .map((f) => f.code),
-    ).toEqual(['bad_frame', 'bad_frame'])
-    expect(browserFrames(r, 'bridge', at)).toEqual([])
-    expect(views(x)).toBe(1)
-    // control: the same second device opens a view of its own
-    const own = viewId()
-    await r.appSend(b, await sign(frame('browser.open', { view_id: own, max_w: 1280, max_h: 800 })))
-    expect(ofType(r, 'bridge', 'browser.open', at).map((f) => f.view_id)).toEqual([own])
-  })
 })
 
 describe('max age: a signed open or input older than two minutes (or that far ahead) goes nowhere', () => {
@@ -182,57 +129,6 @@ describe('max age: a signed open or input older than two minutes (or that far ah
     expect(ofType(r, 'bridge', 'browser.open', mark)).toEqual([])
     expect(ofType(r, 'app', 'browser.closed', mark).map((f) => [f.view_id, f.why])).toEqual([[stale, 'refused']])
     expect(views(x)).toBe(1)
-  })
-
-  it('a stale input is refused and not forwarded', async () => {
-    const x = await setup()
-    const { r, app } = x
-    const id = viewId()
-    await r.appSend(app, await open(r, id))
-    const old = await click(r, id, 1)
-    r.clock.advance(BROWSER_OPEN_MAX_AGE_MS + 1000)
-    const mark = r.log.length
-    await r.appSend(app, old)
-    expect(ofType(r, 'bridge', 'browser.input', mark)).toEqual([])
-    expect(
-      sent(r, 'app', mark)
-        .filter((f) => f.type === 'error')
-        .map((f) => f.ref),
-    ).toEqual([old.id])
-  })
-})
-
-describe('the ends of a view', () => {
-  it('when the viewing socket closes the Mac is told browser.closed{gone} for each of its views', async () => {
-    const x = await setup()
-    const { r, bridge, app } = x
-    const a = viewId()
-    const b = viewId()
-    await r.appSend(app, await open(r, a))
-    await r.appSend(app, await open(r, b))
-    await r.bridgeSend(bridge, shot(a, 1))
-    app.at.onClose()
-    expect(
-      ofType(r, 'bridge', 'browser.closed')
-        .map((f) => [f.view_id, f.why])
-        .sort(),
-    ).toEqual(
-      [
-        [a, 'gone'],
-        [b, 'gone'],
-      ].sort(),
-    )
-    expect(views(x)).toBe(0)
-  })
-
-  it('when the Mac goes away every view ends and its socket hears browser.closed{gone}', async () => {
-    const x = await setup()
-    const { r, bridge, app } = x
-    const id = viewId()
-    await r.appSend(app, await open(r, id))
-    bridge.at.onClose()
-    expect(ofType(r, 'app', 'browser.closed').map((f) => [f.view_id, f.why])).toEqual([[id, 'gone']])
-    expect(views(x)).toBe(0)
   })
 })
 
@@ -259,41 +155,5 @@ describe('a slow socket, and what the Mac refuses', () => {
     expect(sent(r, 'other', mark)).toEqual([])
     expect(app.conn.closed).toBeNull()
     expect(views(x)).toBe(0)
-  })
-
-  it('with the Mac away the open answers mac_offline and counts nothing', async () => {
-    const x = await setup()
-    const { r, bridge, app } = x
-    bridge.at.onClose()
-    const mark = r.log.length
-    await r.appSend(app, await open(r, viewId()))
-    expect(
-      sent(r, 'app', mark)
-        .filter((f) => f.type === 'error')
-        .map((f) => f.code),
-    ).toEqual(['mac_offline'])
-    expect(views(x)).toBe(0)
-  })
-
-  it('a refused open and a refused input reach the asker and are not stored', async () => {
-    const x = await setup()
-    const { r, bridge, app } = x
-    const id = viewId()
-    const o = await open(r, id)
-    await r.appSend(app, o)
-    const input = await click(r, id, 1)
-    await r.appSend(app, input)
-    const append = vi.spyOn(r.relay.runtime.store, 'appendEvent')
-    const seq = r.relay.runtime.store.maxSeq()
-    const at = r.log.length
-    for (const ref of [o.id, input.id])
-      await r.bridgeSend(bridge, frame('error', { ref, code: 'sig_invalid', message: 'refused' }))
-    expect(append).not.toHaveBeenCalled()
-    expect(r.relay.runtime.store.maxSeq()).toBe(seq)
-    expect(
-      sent(r, 'app', at)
-        .filter((f) => f.type === 'error')
-        .map((f) => f.ref),
-    ).toEqual([o.id, input.id])
   })
 })

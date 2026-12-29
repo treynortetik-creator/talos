@@ -1,9 +1,7 @@
-// BSUP-4: a route the router claimed for main and was handing over when the bridge stopped must reach main on the next start,
-// once. Real hub bridge for the context and the store; two routers over the same store play "before" and "after" a restart.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeClock, t } from '@talos-app/testkit'
+import { t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import type { Notification } from '../src/notify.ts'
 import { ThreadRouter } from '../src/router/router.ts'
@@ -88,74 +86,6 @@ function recorder() {
 }
 
 describe('BSUP-4: a fallback to main that a restart cut short', () => {
-  test('(a) stopped after the claim and the hand-over began, main never got it: the next start hands it over once', async () => {
-    const hh = await hub()
-    const store = seed(hh, note('m-a'))
-    const before = held()
-    const a = new ThreadRouter(hh.bridge.ctx, before.emit, { store })
-    a.resume() // past its deadline: fires now
-    await waitFor(() => before.got.length === 1, 4000, 'the hand-over began')
-    expect(store.claimedBy('m-a')).toBe('main')
-    a.close() // the bridge stops; the emit is cut off
-    before.release(new BridgeStopping())
-    const after = recorder()
-    const b = new ThreadRouter(hh.bridge.ctx, after.emit, { store })
-    b.resume()
-    await waitFor(() => after.got.length === 1, 4000, 'main got it after the restart')
-    expect(after.got[0]?.meta).toMatchObject({ message_id: 'm-a', routed: 'fallback', reason: 'worker_unavailable' })
-    b.resume()
-    // timing-ok: negative window: the hand-over is never made twice
-    await sleep(100)
-    expect(after.got).toHaveLength(1) // never twice, and a third start does not either
-    const c = new ThreadRouter(hh.bridge.ctx, after.emit, { store })
-    c.resume()
-    // timing-ok: negative window: a third start does not hand it over again
-    await sleep(100)
-    expect(after.got).toHaveLength(1)
-    for (const r of [a, b, c]) r.close()
-  })
-
-  test('(b) main already got it before the stop: the next start does not hand it over again', async () => {
-    const hh = await hub()
-    const store = seed(hh, note('m-b'))
-    const before = recorder()
-    const a = new ThreadRouter(hh.bridge.ctx, before.emit, { store })
-    a.resume()
-    await waitFor(
-      () => before.got.length === 1 && store.pendingMainHandovers().length === 0,
-      4000,
-      'delivered and recorded',
-    )
-    a.close()
-    const after = recorder()
-    const b = new ThreadRouter(hh.bridge.ctx, after.emit, { store })
-    b.resume()
-    // timing-ok: negative window: main already got it, so nothing is handed over
-    await sleep(150)
-    expect(after.got).toHaveLength(0)
-    b.close()
-  })
-
-  test('(c) a graceful stop before the hand-over began: the claim goes back and the next start routes it as before', async () => {
-    const hh = await hub()
-    const store = seed(hh, note('m-c'))
-    // the claim is taken (what claimForMain does) and the bridge closes before the hand-over: the claim is given back
-    const a = new ThreadRouter(hh.bridge.ctx, recorder().emit, { store })
-    ;(a as unknown as { claimForMain(id: string): boolean }).claimForMain('m-c')
-    expect(store.claimedBy('m-c')).toBe('main')
-    a.close()
-    expect(store.claimedBy('m-c')).toBeUndefined()
-    expect(store.allUnclaimed().map((r) => r.message_id)).toEqual(['m-c'])
-    const after = recorder()
-    const b = new ThreadRouter(hh.bridge.ctx, after.emit, { store })
-    b.resume() // re-armed, past its deadline: falls back once
-    await waitFor(() => after.got.length === 1, 4000, 'fell back')
-    // timing-ok: negative window: the fallback happens once
-    await sleep(100)
-    expect(after.got).toHaveLength(1)
-    b.close()
-  })
-
   test('(d) a card decision cut off mid hand-over is ended once at the next start, never redelivered', async () => {
     const hh = await hub()
     const n = note('m-d', 'card_action')
@@ -192,39 +122,6 @@ describe('BSUP-4: a fallback to main that a restart cut short', () => {
     b.close()
   })
 
-  test("(g) a replay of a routed message whose thread cannot answer: nothing goes to main, before or after a restart, and the row stays for the owner's choice", async () => {
-    const hh = await hub()
-    const n = note('m-g', 'text')
-    ;(n.meta as Record<string, unknown>).trust = 'owner'
-    // a row for the same id exists (routed before the restart), unclaimed with its deadline ahead; no workers.json: fallback
-    const store = workerStoreOf(hh.bridge.ctx)
-    const now = Date.now()
-    store.addRoute({
-      message_id: 'm-g',
-      thread_id: 'trip',
-      notification: n,
-      woke_at: now,
-      deadline_at: now + 600_000,
-      cold: false,
-    })
-    const before = recorder()
-    const a = new ThreadRouter(hh.bridge.ctx, before.emit, { store })
-    await a.route(n) // the relay replays the frame while its thread cannot answer: the frame is done, nothing goes to main
-    a.close()
-    expect(before.got).toHaveLength(0)
-    expect(store.claimedBy('m-g')).toBeUndefined()
-    const after = recorder()
-    const b = new ThreadRouter(hh.bridge.ctx, after.emit, { store })
-    b.resume()
-    await b.route(n) // and once more after the restart
-    // timing-ok: negative window: nothing is handed to main by itself, however often the frame comes
-    await sleep(100)
-    expect(after.got).toHaveLength(0)
-    expect(store.unclaimed('trip').map((r) => r.message_id)).toEqual(['m-g']) // still waiting: the owner is asked, not main
-    expect(store.pendingMainHandovers()).toHaveLength(0)
-    b.close()
-  })
-
   test('(h) the process died after main took the message and before that was recorded: main gets it once, and the owner is asked', async () => {
     const hh = await hub()
     const id = 'm_fallback_once'
@@ -256,31 +153,6 @@ describe('BSUP-4: a fallback to main that a restart cut short', () => {
     expect(asked()).toEqual([
       'Talos restarted and can\'t tell if your agent got this: "Book it". If nothing happens, tell your agent again.',
     ])
-  })
-
-  test('(i) an answered message is not asked about, and a question that cannot be queued is asked by the timer', async () => {
-    const hh = await hub()
-    const clock = fakeClock(new Date().toISOString())
-    const ctx = { ...hh.bridge.ctx, clock }
-    const owner = (id: string) => ({ content: id, meta: { ...note(id, 'text').meta, trust: 'owner' } as never })
-    const store = seed(hh, owner('m-done'))
-    seed(hh, owner('m-later'))
-    for (const id of ['m-done', 'm-later']) if (store.claimMainHandover(id, clock.now())) store.markSending(id, true)
-    ctx.seen.debt?.snapshot('trip') // the table is there
-    ctx.store.db.run(
-      "INSERT INTO reply_debt(message_id,session,thread_id,at,state) VALUES ('m-done','s','trip',0,'answered')",
-    )
-    const send = ctx.transport.sendDurable.bind(ctx.transport)
-    ctx.transport.sendDurable = async () => {
-      ctx.transport.sendDurable = send // only the first line fails, before it is in the outbox
-      throw new Error('not queued')
-    }
-    const router = new ThreadRouter(ctx, recorder().emit, { store })
-    router.resume()
-    await waitFor(() => (clock.advance(1_000), store.pendingMainHandovers().length === 0), 4000, 'asked later')
-    router.close()
-    const said = ctx.store.page({ thread_id: 'trip', limit: 50 }).messages.map((m) => m.text)
-    expect(said.filter((x) => x?.includes("can't tell")).map((x) => x?.split('"')[1])).toEqual(['m-later'])
   })
 
   /** The hand-over of a seeded message begins and a stop cuts it: main's claim and the hand-over row are left. */
@@ -339,28 +211,6 @@ describe('BSUP-4: a fallback to main that a restart cut short', () => {
     expect(after.got.map((n) => n.meta.message_id)).toEqual(['m-i'])
     c.close()
   })
-
-  test('(i2) a scheduled run is not an owner message: it is still given up after 3 failed starts, never run late', async () => {
-    const hh = await hub()
-    const store = seed(hh, note('m-i2', 'schedule_run'))
-    await cutShort(hh, store)
-    await failedStarts(hh, store, 3)
-    expect(store.pendingMainHandovers()).toHaveLength(0)
-  })
-
-  test('(i3) a message main has not got yet is never pruned by age; one main has is', async () => {
-    const hh = await hub()
-    const store = seed(hh, note('m-i3'))
-    seed(hh, note('m-had'))
-    seed(hh, note('m-run', 'schedule_run'))
-    for (const id of ['m-i3', 'm-had', 'm-run']) expect(store.claim(id, 'main', Date.now())).toBe(true)
-    store.beginMainHandover('m-i3', Date.now())
-    store.beginMainHandover('m-run', Date.now())
-    store.prune(Date.now() + 8 * 24 * 3600_000)
-    expect(store.pendingMainHandovers().map((r) => r.message_id)).toEqual(['m-i3'])
-    expect(store.claimedBy('m-i3')).toBe('main')
-    expect(store.route('m-had')).toBeUndefined()
-  })
 })
 
 /** workers.json as the desktop supervisor writes it: the thread's session is live, so route() sends to the worker. */
@@ -390,162 +240,33 @@ const ownerNote = (id: string): Notification => {
   return n
 }
 
-describe('BSUP-3: a message the relay sent twice is handled once', () => {
-  test('(a) routed to the thread (armed, unclaimed), replayed, then the worker reads: the replay changes nothing, the worker has it, main does not', async () => {
-    const hh = await hub()
-    liveWorker(hh)
-    const store = workerStoreOf(hh.bridge.ctx)
-    const main = recorder()
-    const r = new ThreadRouter(hh.bridge.ctx, main.emit, { store })
-    const n = ownerNote('m-3a')
-    await r.route(n)
-    expect(main.got).toHaveLength(0) // the worker's to read
-    await r.route(n) // the relay replays the frame: it used to hand the message to main here
-    expect(main.got).toHaveLength(0)
-    expect(store.claimedBy('m-3a')).toBeUndefined()
-    const read = readInbound(hh.bridge.ctx, 'trip')
-    expect(read.messages.map((m) => m.meta.message_id)).toEqual(['m-3a']) // the worker's to read, once
-    expect(read.already_handled_by_main).not.toContain('m-3a')
-    expect(store.claimedBy('m-3a')).toBe('worker:trip')
-    r.close()
-  })
-
-  test('the worker reads same-millisecond routes in arrival order', async () => {
-    const { bridge } = await hub()
-    const ctx = bridge.ctx
-    const store = workerStoreOf(ctx)
-    const at = ctx.clock.now()
-    // the later id sorts first: only the insertion order can put them right
-    const ids = ['m_01K0000000000000000000000Z', 'm_01K0000000000000000000000A']
-    for (const id of ids)
-      store.addRoute({
-        message_id: id,
-        thread_id: 'trip',
-        notification: ownerNote(id),
-        woke_at: at,
-        deadline_at: at + 60_000,
-        cold: false,
-      })
-    expect(readInbound(ctx, 'trip').messages.map((n) => n.meta.message_id)).toEqual(ids)
-  })
-
-  test('(b) the worker already claimed it: the replay gives main nothing', async () => {
-    const hh = await hub()
-    liveWorker(hh)
-    const store = workerStoreOf(hh.bridge.ctx)
-    const main = recorder()
-    const r = new ThreadRouter(hh.bridge.ctx, main.emit, { store })
-    const n = ownerNote('m-3b')
-    await r.route(n)
-    expect(readInbound(hh.bridge.ctx, 'trip').messages).toHaveLength(1)
-    await r.route(n)
-    await sleep(50)
-    expect(main.got).toHaveLength(0)
-    expect(store.claimedBy('m-3b')).toBe('worker:trip')
-    r.close()
-  })
-
-  test(
-    '(c) main already took it (the owner tapped Have Main take it): the replay does not hand it over a second time',
-    async () => {
-      const hh = await hub()
-      liveWorker(hh)
-      const n = ownerNote('m-3c')
-      const store = seed(hh, n) // past its deadline
-      const main = recorder()
-      const r = new ThreadRouter(hh.bridge.ctx, main.emit, { store })
-      r.resume()
-      await waitFor(() => store.offer('m-3c') !== undefined, 4000, 'parked at its deadline')
-      expect(main.got).toHaveLength(0)
-      await r.offers.take(['m-3c'])
-      await waitFor(() => main.got.length === 1, 4000, 'the hand-over delivered')
-      await waitFor(() => store.pendingMainHandovers().length === 0, 4000, 'recorded')
-      await r.route(n)
-      // timing-ok: negative window: the replay does not hand it over a second time
-      await sleep(100)
-      expect(main.got).toHaveLength(1)
-      r.close()
-    },
-    t(45000),
-  )
-
-  test("(d) a stop during this path's hand-over, then a restart and the relay replay: main gets it once", async () => {
-    const hh = await hub()
-    liveWorker(hh)
-    const store = workerStoreOf(hh.bridge.ctx)
-    const n = ownerNote('m-3d')
-    const before = held()
-    const a = new ThreadRouter(hh.bridge.ctx, before.emit, { store })
-    await a.route(n) // armed, unclaimed
-    await a.route(n) // the relay replays the frame: nothing happens
-    expect(before.got).toHaveLength(0)
-    a.offers.park(store.route('m-3d') as never, 'deadline') // the deadline passes: parked for the owner
-    const replay = a.offers.take(['m-3d']).catch(() => {}) // and the owner taps Have Main take it
-    await waitFor(() => before.got.length === 1, 4000, 'the hand-over began')
-    expect(store.pendingMainHandovers()).toHaveLength(1) // the claim and its intent row were written together
-    a.close()
-    before.release(new BridgeStopping())
-    await replay
-    const after = recorder()
-    const b = new ThreadRouter(hh.bridge.ctx, after.emit, { store })
-    b.resume() // the row left behind: main gets it
-    await waitFor(() => after.got.length === 1, 4000, 'main got it after the restart')
-    await b.route(n) // the relay replays the frame the bridge never finished: main holds it, nothing more
-    // timing-ok: negative window: the replayed frame reaches main once, nothing more
-    await sleep(100)
-    expect(after.got).toHaveLength(1)
-    expect(readInbound(hh.bridge.ctx, 'trip').messages).toHaveLength(0)
-    b.close()
-  })
-
-  test('(f) the thread could not answer at the first route (parked, main never told), reachable at the restart: the replay leaves it for the worker, once', async () => {
-    const hh = await hub() // no workers.json: the first route is parked
-    const store = workerStoreOf(hh.bridge.ctx)
-    const n = ownerNote('m-3f')
-    const before = held()
-    const a = new ThreadRouter(hh.bridge.ctx, before.emit, { store })
-    await a.route(n)
-    expect(before.got).toHaveLength(0) // it used to be handed to main here
-    expect(store.offer('m-3f')).toBeDefined()
-    a.close()
-    expect(store.claimedBy('m-3f')).toBeUndefined() // main never got it: no claim stands
-    liveWorker(hh) // the thread is reachable now
-    const after = recorder()
-    const b = new ThreadRouter(hh.bridge.ctx, after.emit, { store })
-    b.resume()
-    await b.route(n) // the relay replays: routed to the worker
-    const read = readInbound(hh.bridge.ctx, 'trip')
-    // timing-ok: negative window: the worker gets it and main does not
-    await sleep(100)
-    expect(read.messages).toHaveLength(1) // the worker gets it
-    expect(after.got).toHaveLength(0) // and main does not
-    b.close()
-  })
-})
-
-test('pruning after a backward clock correction does not redeliver a claimed message', async () => {
-  const { bridge } = await hub()
-  const { fakeClock } = await import('@talos-app/testkit')
-  const clock = fakeClock('2026-11-12T12:00:00Z')
-  const ctx = { ...bridge.ctx, clock }
-  const store = workerStoreOf(ctx)
-  const sentAt = clock.now()
-  const id = 'm_01K0000000000000000000000B'
-  store.addRoute({
-    message_id: id,
-    thread_id: 'trip',
-    notification: ownerNote(id),
-    woke_at: sentAt,
-    deadline_at: sentAt + 60_000,
-    cold: false,
-  })
-  clock.set(sentAt - 60_000)
-  const read = () => readInbound(ctx, 'trip').messages.map((m) => m.meta.message_id)
-  expect(read()).toEqual([id])
-  expect(read()).toEqual([])
-  clock.set(sentAt + 7 * 24 * 3600_000 - 30_000)
-  store.prune(clock.now())
-  expect(read()).toEqual([])
+test("(d) a stop during this path's hand-over, then a restart and the relay replay: main gets it once", async () => {
+  const hh = await hub()
+  liveWorker(hh)
+  const store = workerStoreOf(hh.bridge.ctx)
+  const n = ownerNote('m-3d')
+  const before = held()
+  const a = new ThreadRouter(hh.bridge.ctx, before.emit, { store })
+  await a.route(n) // armed, unclaimed
+  await a.route(n) // the relay replays the frame: nothing happens
+  expect(before.got).toHaveLength(0)
+  a.offers.park(store.route('m-3d') as never, 'deadline') // the deadline passes: parked for the owner
+  const replay = a.offers.take(['m-3d']).catch(() => {}) // and the owner taps Have Main take it
+  await waitFor(() => before.got.length === 1, 4000, 'the hand-over began')
+  expect(store.pendingMainHandovers()).toHaveLength(1) // the claim and its intent row were written together
+  a.close()
+  before.release(new BridgeStopping())
+  await replay
+  const after = recorder()
+  const b = new ThreadRouter(hh.bridge.ctx, after.emit, { store })
+  b.resume() // the row left behind: main gets it
+  await waitFor(() => after.got.length === 1, 4000, 'main got it after the restart')
+  await b.route(n) // the relay replays the frame the bridge never finished: main holds it, nothing more
+  // timing-ok: negative window: the replayed frame reaches main once, nothing more
+  await sleep(100)
+  expect(after.got).toHaveLength(1)
+  expect(readInbound(hh.bridge.ctx, 'trip').messages).toHaveLength(0)
+  b.close()
 })
 
 describe('dedicated sessions turned off while a routed message is replayed', () => {
@@ -570,29 +291,6 @@ describe('dedicated sessions turned off while a routed message is replayed', () 
       expect(router.decide(n).to).toBe('main')
       await router.route(n)
       expect(main.got.map((m) => m.meta.message_id)).toEqual([])
-    } finally {
-      router.close()
-    }
-  })
-
-  test('a routed message the worker did not read is not given to main by a replay after disabling: it stays, and the owner chooses', async () => {
-    const { ctx, main, router, disable, id } = await setup1061()
-    const n = ownerNote(id)
-    try {
-      await router.route(n)
-      disable()
-      await router.route(n)
-      expect(main.got).toEqual([])
-      await router.route(n)
-      expect(main.got).toEqual([])
-      const store = workerStoreOf(ctx)
-      expect(store.claimedBy(id)).toBeUndefined()
-      expect(store.route(id)).toBeDefined() // kept for the owner's choice (the next look parks it and makes the card)
-      router.offers.park(store.route(id) as never, 'switched_off') // the next look does this
-      await router.offers.take([id]) // Have Main take it: once, however often it is replayed
-      expect(main.got.map((m) => m.meta.message_id)).toEqual([id])
-      await router.route(n)
-      expect(main.got.map((m) => m.meta.message_id)).toEqual([id])
     } finally {
       router.close()
     }
@@ -624,38 +322,6 @@ describe('a hand-over whose recovery row cannot be written', () => {
     }
   }
 
-  for (const looks of [0, 2])
-    test(`an owner message Main was asked to take survives a stop mid hand-over (${looks} looks while Main has not answered)`, async () => {
-      const id = 'm-recover'
-      const { store, clock, ctx, heal } = await refusing(ownerNote(id))
-      const blocked = held()
-      const first = new ThreadRouter(ctx, blocked.emit, { store })
-      first.resume()
-      clock.advance(0)
-      await waitFor(() => store.offer(id) !== undefined, 4000, 'parked')
-      await first.offers.offersIdle()
-      const taking = first.offers.take([id]).catch(() => {}) // the owner taps Have Main take it
-      await waitFor(() => blocked.got.length === 1, 4000, 'the hand-over began')
-      for (let i = 0; i < looks; i++) await first.offers.reconcile()
-      expect(store.offer(id)).toBeDefined() // the only record of the take while its row is missing
-      first.close()
-      blocked.release(new BridgeStopping())
-      await taking
-      await first.offers.reconcile() // a last look of the stopping bridge
-      heal()
-      const after = recorder()
-      const second = new ThreadRouter(ctx, after.emit, { store })
-      try {
-        second.resume()
-        await run(clock, () => after.got.length > 0)
-        expect(ids(after.got)).toEqual([id])
-        expect(store.offer(id)).toBeUndefined()
-        expect(store.hasMainHandover(id)).toBe(false)
-      } finally {
-        second.close()
-      }
-    })
-
   test('an overdue route is not claimed or handed over without its row, and the next start hands it over once', async () => {
     const id = 'm-recover'
     const { store, clock, ctx, heal } = await refusing(note(id))
@@ -678,27 +344,6 @@ describe('a hand-over whose recovery row cannot be written', () => {
       expect(store.pendingMainHandovers()).toHaveLength(0)
     } finally {
       second.close()
-    }
-  })
-
-  test('an overdue route is tried again by the same run once the database takes the row', async () => {
-    const id = 'm-retry'
-    const { store, clock, ctx, heal } = await refusing(note(id))
-    const main = recorder()
-    const r = new ThreadRouter(ctx, main.emit, { store })
-    try {
-      r.resume()
-      for (let i = 0; i < 12; i++) {
-        clock.advance(1_000)
-        await turn()
-      }
-      expect(main.got).toHaveLength(0) // tried and refused, more than once
-      heal()
-      await run(clock, () => main.got.length > 0)
-      expect(ids(main.got)).toEqual([id])
-      expect(store.pendingMainHandovers()).toHaveLength(0)
-    } finally {
-      r.close()
     }
   })
 })

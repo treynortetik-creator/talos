@@ -126,8 +126,9 @@ export interface MediaStore {
 
 export interface CryptoService {
   /** AES-256-GCM with DATA_KEY, random 12-byte IV, AAD = table + row id. */
-  encrypt(plain: Uint8Array, aad: string): Uint8Array
+  encrypt(plain: Uint8Array, aad: string): Buffer
   decrypt(blob: Uint8Array, aad: string): Uint8Array
+  verifyFile(path: string, size: number, aad: string): void
 }
 
 export interface RelayServices {

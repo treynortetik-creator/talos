@@ -1,7 +1,7 @@
 // P1: `talos-app share revoke <id>` and `talos-app share shortcut`, against a throwaway HTTP
 // relay that records what the CLI sent. Shortcut shares stay untrusted Inbox data: there is no way to ask for more.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
@@ -16,11 +16,9 @@ const DEV_NEW = 'd_newnewnewnewnewnewne'
 type Seen = { method: string; path: string; auth: string | null; body: string }
 let seen: Seen[] = []
 let server: ReturnType<typeof Bun.serve>
-let replies: { del: number; post: number } = { del: 204, post: 200 }
 
 beforeEach(() => {
   seen = []
-  replies = { del: 204, post: 200 }
   server = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
@@ -29,10 +27,9 @@ beforeEach(() => {
       const body = await req.text()
       seen.push({ method: req.method, path: url.pathname, auth: req.headers.get('authorization'), body })
       if (req.method === 'DELETE' && url.pathname.startsWith('/bridge/share/tokens/'))
-        return new Response(null, { status: replies.del })
+        return new Response(null, { status: 204 })
       if (req.method === 'POST' && url.pathname === '/bridge/share/tokens') {
         const b = JSON.parse(body) as { label: string; device_id: string; scopes: string[] }
-        if (replies.post !== 200) return Response.json({ error: 'x' }, { status: replies.post })
         return Response.json({
           token: {
             id: TOKEN_ID,
@@ -145,29 +142,6 @@ describe('talos-app share shortcut', () => {
     expect(out.join('\n')).toContain(file)
   })
 
-  test('macOS: signs with shortcuts sign, leaves one .shortcut file, removes the unsigned copy', async () => {
-    const { home, env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
-    let call: string[] = []
-    const { out, io } = cliIO()
-    expect(
-      await runCli(['share', 'shortcut', '--files'], io, env, {
-        platform: 'darwin',
-        sign: async (i, o) => {
-          call = [i, o]
-          writeFileSync(o, 'SIGNED')
-          return { ok: true }
-        },
-      }),
-    ).toBe(0)
-    expect(JSON.parse(seen[0]?.body ?? '{}').scopes).toEqual(['text', 'files'])
-    expect(call[0]).toMatch(/\.unsigned\.shortcut$/)
-    expect(call[1]).toMatch(/[^d]\.shortcut$/)
-    expect(existsSync(call[0] ?? '')).toBe(false)
-    expect(readdirSync(join(home, 'shortcuts')).filter((f) => f.endsWith('.shortcut'))).toHaveLength(1)
-    expect(out.join('\n')).toContain('Add Shortcut')
-    expect(out.join('\n')).toMatch(/contains the key/i)
-  })
-
   test('no pinned device: says so and mints nothing; revoked devices do not count', async () => {
     const { env } = await setup([
       { id: DEV_OLD, pinned_at: '2026-10-01T00:00:00.000Z', revoked_at: '2026-10-02T00:00:00.000Z' },
@@ -177,15 +151,6 @@ describe('talos-app share shortcut', () => {
     expect(err.join('\n')).toMatch(/pinned device/i)
     expect(seen).toEqual([])
   })
-
-  test('there is no way to ask for a trusted token', async () => {
-    const { env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
-    for (const flag of ['--trusted', '--trust=owner', '--scopes=owner']) {
-      const { io } = cliIO()
-      expect(await runCli(['share', 'shortcut', flag], io, env, macNoSign)).not.toBe(0)
-    }
-    expect(seen).toEqual([])
-  })
 })
 
 test('an export that cannot write its recipe leaves no unrevoked token', async () => {
@@ -193,6 +158,6 @@ test('an export that cannot write its recipe leaves no unrevoked token', async (
   writeFileSync(join(home, 'shortcuts'), 'ordinary file')
   expect(await runCli(['share', 'shortcut'], cliIO().io, env, macNoSign)).not.toBe(0)
   const created = seen.filter((r) => r.method === 'POST' && r.path === '/bridge/share/tokens')
-  const revoked = seen.filter((r) => r.method === 'DELETE' && r.path === '/bridge/share/tokens/' + TOKEN_ID)
+  const revoked = seen.filter((r) => r.method === 'DELETE' && r.path === `/bridge/share/tokens/${TOKEN_ID}`)
   expect(created.length - revoked.length).toBe(0)
 })

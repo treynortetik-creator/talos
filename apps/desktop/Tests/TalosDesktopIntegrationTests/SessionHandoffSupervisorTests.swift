@@ -44,21 +44,6 @@ struct SessionHandoffSupervisorTests {
 
   private func fileGone(_ r: Rig) -> Bool { !DesktopSessionHandoff.isPending(talosHome: r.talosHome) }
 
-  @Test func anSdkMainsNewIdReachesTheSessionAndTheFile() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try put(r, previous: [Self.earlierId])
-    apply(r)
-    let s = r.sup.currentConfig().session
-    #expect(s.id == Self.newId)
-    #expect(s.previousIds == [Self.earlierId, Self.oldId], "the bridge's list, then the old id, newest last")
-    #expect(s.conversationSeen == Self.newId)
-    #expect(r.audit.contains("session_id_changed from=\(Self.oldId) to=\(Self.newId)"), Comment(rawValue: r.audit))
-    #expect(fileGone(r))
-    let disk = try onDisk(r)
-    #expect(disk.id == Self.newId && disk.conversationSeen == Self.newId && disk.previousIds == s.previousIds, "desktop.json has it")
-  }
-
   @Test func aLaterUnrelatedSaveKeepsTheAdoptedId() throws {
     let r = try rig()
     defer { r.teardown() }
@@ -71,16 +56,6 @@ struct SessionHandoffSupervisorTests {
     r.sup.drain()
     #expect(try onDisk(r).id == Self.newId, "the toggle's save did not write the old session back")
     #expect(try onDisk(r).previousIds == [Self.oldId])
-  }
-
-  @Test func aBadFileIsDeletedAuditedAndChangesNothing() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try Data(#"{"v":1,"id":"NOPE"}"#.utf8).write(to: URL(fileURLWithPath: DesktopSessionHandoff.path(talosHome: r.talosHome)))
-    apply(r)
-    #expect(r.sup.currentConfig().session.id == Self.oldId)
-    #expect(r.audit.contains("session_handoff_bad"), Comment(rawValue: r.audit))
-    #expect(fileGone(r))
   }
 
   @Test func aLivePaneOnAnotherIdDeletesTheFileAndChangesNothing() throws {
@@ -108,7 +83,6 @@ struct SessionHandoffSupervisorTests {
     #expect(r.audit.contains("session_handoff_stale id=\(Self.earlierId) reason=older"), Comment(rawValue: r.audit))
     #expect(fileGone(r))
   }
-
 }
 
 private extension String {

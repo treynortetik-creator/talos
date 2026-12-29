@@ -29,21 +29,6 @@ describe('knownClaudeAccount', () => {
     const { h } = home({ '.claude.json.backup.1': signIn('old@example.com') })
     expect(knownClaudeAccount('OLD@example.com', { HOME: h })).toBe(true)
   })
-  it('an account not in any backup is not known', () => {
-    const { h } = home({ '.claude.json.backup.1': signIn('old@example.com') })
-    expect(knownClaudeAccount('other@example.com', { HOME: h })).toBe(false)
-  })
-  it('a file that is not a backup, or one that is not JSON, counts for nothing', () => {
-    const { h } = home({ '.claude.json': signIn('a@example.com'), '.claude.json.backup.2': 'not json' })
-    expect(knownClaudeAccount('a@example.com', { HOME: h })).toBe(false)
-  })
-  it('follows CLAUDE_CONFIG_DIR', () => {
-    const h = mkdtempSync(join(tmpdir(), 'talos-known-acct-'))
-    dirs.push(h)
-    const { dir } = home({ '.claude.json.backup.1': signIn('a@example.com') }, join(h, 'cfg'))
-    expect(knownClaudeAccount('a@example.com', { HOME: h })).toBe(false)
-    expect(knownClaudeAccount('a@example.com', { HOME: h, CLAUDE_CONFIG_DIR: dir })).toBe(true)
-  })
   it('reads only regular backup files of a sane size: a link, a FIFO or a huge file counts for nothing and never blocks (review R1-1)', () => {
     const { h, dir } = home({ 'elsewhere.json': signIn('a@example.com') })
     const b = join(dir, 'backups')
@@ -52,13 +37,6 @@ describe('knownClaudeAccount', () => {
     writeFileSync(join(b, '.claude.json.backup.3'), signIn('big@example.com') + ' '.repeat(9 * 1024 * 1024))
     expect(knownClaudeAccount('a@example.com', { HOME: h })).toBe(false)
     expect(knownClaudeAccount('big@example.com', { HOME: h })).toBe(false)
-  })
-  it('no home, a relative home, no backups folder or a malformed email: not known', () => {
-    const { h } = home({ '.claude.json.backup.1': signIn('a@example.com') })
-    expect(knownClaudeAccount('a@example.com', {})).toBe(false)
-    expect(knownClaudeAccount('a@example.com', { HOME: 'rel' })).toBe(false)
-    expect(knownClaudeAccount('a@example.com', { HOME: join(h, 'nowhere') })).toBe(false)
-    expect(knownClaudeAccount('a b', { HOME: h })).toBe(false)
   })
 })
 

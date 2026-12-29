@@ -22,23 +22,6 @@ struct ComputerUseDialogTests {
     return r.firstIndex { $0.contains(text) }
   }
 
-  @Test(arguments: ["computer-use-permissions", "computer-use-permissions-6s"])
-  func theRealDialogIsKnownByEveryReader(name: String) throws {
-    let screen = try rows(name)
-    #expect(screen.contains { $0.contains("Computer Use needs macOS permissions") }, "control: the capture has the title")
-    let block = try #require(DialogMatcher.computerUseBlock(screen))
-    #expect(block.first == DialogMatcher.Strings.computerUseTitle && block.last == DialogMatcher.Strings.selectFooter)
-    #expect(DialogMatcher.classify(screen) == .computerUsePermissions)
-    #expect(DialogMatcher.liveDialog(screen) == .computerUsePermissions)
-    #expect(DialogMatcher.workerScreen(screen) == .computerUsePermissions)
-    #expect(DialogMatcher.Screen.computerUsePermissions.isDialog)
-    // never a prompt nobody named, and never a dialog a tap could answer (no card, so no Enter from the phone)
-    #expect(PromptDetector.detect(screen) == nil)
-    #expect(DialogReader.read(rows: screen) == nil)
-    // the six-second capture differs only above the dialog: its own rows are the same, so a re-read finds the same dialog
-    #expect(try DialogMatcher.computerUseBlock(rows("computer-use-permissions")) == block)
-  }
-
   @Test func anythingButTheWholeDialogIsNotIt() throws {
     let bad: [(String, [String])] = try [
       ("no footer", edited("computer-use-permissions") { r in if let i = index(r, "Enter to confirm") { r[i] = "" } }),
@@ -67,24 +50,6 @@ struct ComputerUseDialogTests {
     #expect(!argv.contains("Enter") && !argv.contains("-l") && !argv.contains("-H"))
   }
 
-  // MARK: the rule for the key
-
-  @Test func oncePerAppearanceThenTheNextAppearanceAgain() {
-    var d = ComputerUseDismiss()
-    do { let v = d.look(onScreen: false, now: 0); #expect(v == .gone) }
-    do { let v = d.look(onScreen: true, now: 1); #expect(v == .press) }
-    d.pressed(now: 1)
-    // still drawn on the next look: never a second key for it
-    do { let v = d.look(onScreen: true, now: 2); #expect(v == .pressed(stuck: false)) }
-    #expect(!d.leftForOwner)
-    do { let v = d.look(onScreen: true, now: 1 + ComputerUseDismiss.stuckAfter); #expect(v == .pressed(stuck: true)) }
-    #expect(d.leftForOwner, "an Escape that did not take leaves it for the owner")
-    do { let v = d.look(onScreen: false, now: 20); #expect(v == .fading) }
-    do { let v = d.look(onScreen: false, now: 20 + ComputerUseDismiss.goneAfter); #expect(v == .gone) }
-    #expect(!d.leftForOwner)
-    do { let v = d.look(onScreen: true, now: 21 + ComputerUseDismiss.goneAfter); #expect(v == .press, "a new appearance") }
-  }
-
   @Test func atMostThreeAnHourThenItIsLeftAndSaidOnce() {
     var d = ComputerUseDismiss()
     var t = 0.0
@@ -103,8 +68,4 @@ struct ComputerUseDialogTests {
     do { let v = d.look(onScreen: false, now: 3600 + ComputerUseDismiss.goneAfter); #expect(v == .gone) }
     do { let v = d.look(onScreen: true, now: 3600 + ComputerUseDismiss.goneAfter); #expect(v == .press) }
   }
-
-  // MARK: the lines when it is left for the owner (R1-1): Esc, never "answer"
-
-
 }

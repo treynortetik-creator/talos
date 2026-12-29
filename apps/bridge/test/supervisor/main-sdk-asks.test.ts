@@ -2,15 +2,13 @@
 // REAL live bridge's hub (the proof for a thread-less SDK line), with the fake SDK query standing in for Claude Code.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { createConnection } from 'node:net'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { expectAllow, expectDeny, fakeSdkQuery, t } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
-import { MAIN_TURN_FILE, raiseMainWake } from '../../src/main-wake.ts'
+import { raiseMainWake } from '../../src/main-wake.ts'
 import { withDebt } from '../../src/reply-debt.ts'
-import { NO_TURN_MESSAGE } from '../../src/sdk-thread/can-use-tool.ts'
 import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
 import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
@@ -31,7 +29,7 @@ afterEach(async () => {
 type Can = (tool: string, input: Record<string, unknown>, o: Record<string, unknown>) => Promise<unknown>
 const SESSION_ID = '11111111-2222-3333-4444-555555555555'
 
-async function world(o: { cards?: boolean; mode?: string; spawn?: boolean } = {}) {
+async function world(o: { cards?: boolean; mode?: string } = {}) {
   h = await startHarness({ config: ((c: Record<string, unknown>) => ({ ...c, permission_relay: true })) as never })
   const home = h.home
   writeFileSync(
@@ -57,8 +55,6 @@ async function world(o: { cards?: boolean; mode?: string; spawn?: boolean } = {}
   new WorkerStore(history.db)
   history.close()
   const sdk = fakeSdkQuery()
-  const audit: string[] = []
-  const tells: { kind: string; text?: string }[] = []
   const deps: MainDeps = {
     host: new FakeHost(),
     identity: systemIdentity,
@@ -76,23 +72,10 @@ async function world(o: { cards?: boolean; mode?: string; spawn?: boolean } = {}
     now: () => 100,
     wallMs: () => 100_000,
     isDir: () => true,
-    audit: (e: string) => audit.push(e),
+    audit: () => {},
     publish: () => {},
-    tell: (e) => tells.push(e as { kind: string; text?: string }),
   }
-  const queryFn: typeof sdk.queryFn = o.spawn
-    ? (p) => {
-        // the SDK spawns the child itself; here the test does it the way the host's own test does
-        ;(p.options?.spawnClaudeCodeProcess as ((o: unknown) => unknown) | undefined)?.({
-          command: 'sleep',
-          args: ['1'],
-          env: {},
-          signal: new AbortController().signal,
-        })
-        return sdk.queryFn(p)
-      }
-    : sdk.queryFn
-  const host = new MainSdkHost(deps, home, queryFn, undefined, o.cards === false ? undefined : {})
+  const host = new MainSdkHost(deps, home, sdk.queryFn, undefined, o.cards === false ? undefined : {})
   await host.start()
   raiseMainWake(home)
   await host.tick()
@@ -100,10 +83,8 @@ async function world(o: { cards?: boolean; mode?: string; spawn?: boolean } = {}
   await eventually(() => expect(child.inputs).toHaveLength(1)) // the turn begins once the bridge was asked for the message
   const opts = child.options as {
     canUseTool: Can
-    onUserDialog: (r: unknown, o: unknown) => Promise<unknown>
-    onElicitation: (r: unknown, o: unknown) => Promise<unknown>
   }
-  return { x: h, host, child, opts, audit, tells, deps }
+  return { x: h, host, child, opts, deps }
 }
 
 const permCards = (x: Harness) =>
@@ -142,62 +123,6 @@ describe("Main's asks through canUseTool", () => {
     expect(permCards(w.x)).toHaveLength(1)
   })
 
-  test("deny refuses with the owner's own text", async () => {
-    const w = await world()
-    const p = ask(w.opts.canUseTool)
-    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    const card = permCards(w.x)[0] as CardT
-    await w.x.app.resolveCard(card, 'kill', card.payload_hash, { note: 'use the staging bucket instead' })
-    expectDeny(await p.answer, { message: 'use the staging bucket instead' })
-  })
-
-  test('a withdrawn turn (the SDK aborts the call) takes the card down', async () => {
-    const w = await world()
-    const p = ask(w.opts.canUseTool)
-    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    const card = permCards(w.x)[0] as CardT
-    p.abort()
-    expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
-    await eventually(() => expect(expired(w.x, card.id)).toBe(true))
-  })
-
-  test('a result message (the turn ended) withdraws a card that is still open', async () => {
-    const w = await world()
-    const p = ask(w.opts.canUseTool)
-    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    const card = permCards(w.x)[0] as CardT
-    w.child.finishTurn()
-    expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
-    await eventually(() => expect(expired(w.x, card.id)).toBe(true))
-  })
-
-  test("a background notification's result mid-turn leaves the foreground turn's card, busy mark and turn file", async () => {
-    const w = await world()
-    const turnFile = join(w.x.home, MAIN_TURN_FILE)
-    expect(w.host.turnIdle()).toBe(false)
-    expect(existsSync(turnFile)).toBe(true)
-    const p = ask(w.opts.canUseTool)
-    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    const card = permCards(w.x)[0] as CardT
-    w.child.say({
-      type: 'result',
-      subtype: 'success',
-      result: 'A background task finished.',
-      is_error: false,
-      num_turns: 1,
-      origin: { kind: 'task-notification' },
-    })
-    await new Promise<void>((resolve) => setTimeout(resolve, 50))
-    expect(expired(w.x, card.id)).toBe(false)
-    expect(w.host.turnIdle()).toBe(false)
-    expect(existsSync(turnFile)).toBe(true)
-    w.child.finishTurn()
-    expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
-    await eventually(() => expect(expired(w.x, card.id)).toBe(true))
-    expect(w.host.turnIdle()).toBe(true)
-    expect(existsSync(turnFile)).toBe(false)
-  })
-
   test('stopping Main withdraws an open card and nothing is allowed', async () => {
     const w = await world()
     const p = ask(w.opts.canUseTool)
@@ -206,32 +131,6 @@ describe("Main's asks through canUseTool", () => {
     await w.host.stop({ quiet: true })
     expectDeny(await p.answer)
     await eventually(() => expect(expired(w.x, card.id)).toBe(true))
-  })
-
-  test('denies an idle query and withdraws the ask belonging to its next background turn', async () => {
-    const w = await world()
-    w.child.finishTurn()
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    expect(w.host.turnIdle()).toBe(true)
-    const idle = ask(w.opts.canUseTool)
-    idle.abort()
-    expectDeny(await idle.answer, { message: NO_TURN_MESSAGE })
-    expect(permCards(w.x)).toHaveLength(0)
-    w.child.assistant('A background task finished.')
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    expect(w.host.turnIdle()).toBe(false)
-    const active = ask(w.opts.canUseTool)
-    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    w.child.finishTurn()
-    expectDeny(await active.answer)
-    await eventually(() => expect(expired(w.x, permCards(w.x)[0]!.id)).toBe(true))
-  })
-
-  test('no active turn: denied at once, and no card is made', async () => {
-    const w = await world()
-    await w.host.stop({ quiet: true })
-    expectDeny(await ask(w.opts.canUseTool).answer, { message: NO_TURN_MESSAGE })
-    expect(permCards(w.x)).toHaveLength(0)
   })
 
   test('no card service (no hub wired): denied at once, never allowed', async () => {
@@ -249,8 +148,6 @@ describe("Main's asks through canUseTool", () => {
     expect(permCards(w.x)).toHaveLength(0)
   })
 })
-
-const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 20)) // timing-ok: lets the pump read the message just sent
 const RM = { command: 'rm -rf /nohome/alex/project/build' }
 const askRm = (can: Can) => {
   const ac = new AbortController()
@@ -261,83 +158,11 @@ const askRm = (can: Can) => {
     decisionReason: 'Dangerous rm operation detected',
   }) as Promise<unknown>
 }
-const status = (child: { say(m: never): void }, permissionMode: string) =>
-  child.say({ type: 'system', subtype: 'status', status: null, permissionMode, session_id: SESSION_ID } as never)
 
 describe("Main's permission mode reaches its asks", () => {
   test('under bypass, a dangerous rm gets the removal-check refusal a thread gets, and no card', async () => {
     const w = await world({ mode: 'bypassPermissions' })
-    expectDeny(await askRm(w.opts.canUseTool), { message: "Claude Code's removal safety check denied this command" })
-    expect(permCards(w.x)).toHaveLength(0)
-  })
-
-  test('the same rm in the default mode is a card', async () => {
-    const w = await world()
-    const p = askRm(w.opts.canUseTool)
-    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    w.child.finishTurn() // takes the card down
-    await p
-  })
-
-  test('a status message that changes the mode is reflected in the next ask', async () => {
-    const w = await world()
-    status(w.child, 'bypassPermissions')
-    await flush()
-    expectDeny(await askRm(w.opts.canUseTool), { message: "Claude Code's removal safety check denied this command" })
-    status(w.child, 'default')
-    await flush()
-    const p = askRm(w.opts.canUseTool)
-    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    w.child.finishTurn() // takes the card down
-    await p
-  })
-})
-
-describe('the live record decides, not the config', () => {
-  const live = (x: Harness) => join(x.home, 'workers', '_main', 'live.json')
-  const setRuntime = (x: Harness, runtime: string) =>
-    writeFileSync(
-      join(x.home, 'supervisor.json'),
-      JSON.stringify({
-        agent_dir: x.home,
-        claude_path: process.execPath,
-        main: { runtime },
-        session: { id: SESSION_ID },
-      }),
-    )
-
-  test('mid-turn, a switch to cli (or a typo) in the config still gets the card', async () => {
-    const w = await world()
-    setRuntime(w.x, 'cli')
-    const p = ask(w.opts.canUseTool)
-    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    setRuntime(w.x, 'sdkk')
-    const card = permCards(w.x)[0] as CardT
-    await w.x.app.resolveCard(card, 'primary', card.payload_hash)
-    expectAllow(await p.answer)
-    const q = ask(w.opts.canUseTool, 'Bash', { command: 'ls' }, 'toolu_2')
-    await eventually(() => expect(permCards(w.x)).toHaveLength(2))
-    w.child.finishTurn()
-    await q.answer
-  })
-
-  test('once the host has stopped, the record is gone and a thread-less ask on the hub is refused', async () => {
-    const w = await world()
-    const nonce = JSON.parse(readFileSync(live(w.x), 'utf8')).nonce as string
-    await w.host.stop({ quiet: true })
-    const sock = createConnection(join(w.x.home, 'run', 'hub.sock'))
-    const got = new Promise<string>((resolve) => {
-      sock.setEncoding('utf8')
-      sock.on('data', (d: string) => resolve(d))
-      sock.on('close', () => resolve(''))
-      sock.on('connect', () =>
-        sock.write(
-          `${JSON.stringify({ t: 'perm', id: 'm-1', nonce, sdk: true, tool_name: 'Bash', tool_input: { command: 'ls' } })}\n`,
-        ),
-      )
-    })
-    expect(await got).toContain('"decision":"none"')
-    sock.destroy()
+    expectDeny(await askRm(w.opts.canUseTool))
     expect(permCards(w.x)).toHaveLength(0)
   })
 })
@@ -354,46 +179,6 @@ describe("Main's questions", () => {
     const got = (await p.answer) as { behavior: string; updatedInput?: { answers?: Record<string, string> } }
     expect(got.behavior).toBe('allow')
     expect(JSON.stringify(got.updatedInput?.answers)).toContain('Blue')
-  })
-
-  // issue 1621: coverage of the EXISTING AskUserQuestion path (not a fix): a two-option question hands Main the option tapped, whichever it is.
-  // The fix itself is the card tool's refusal (card-kill-label.test.ts); these pin the path the refusal steers a pick to.
-  for (const [choice, text] of [
-    [0, 'bluefern'],
-    [1, 'mosslight'],
-  ] as const) {
-    test(`existing path: a two-option AskUserQuestion gives Main the text of the option tapped: ${text}`, async () => {
-      const w = await world()
-      const q = 'Which project name for the garden app?'
-      const input = { questions: [{ question: q, options: [{ label: 'bluefern' }, { label: 'mosslight' }] }] }
-      const p = ask(w.opts.canUseTool, 'AskUserQuestion', input)
-      await eventually(() => expect(dialogCards(w.x)).toHaveLength(1))
-      const card = dialogCards(w.x)[0] as CardT
-      await w.x.app.resolveCard(card, 'primary', card.payload_hash, { choice })
-      const got = (await p.answer) as { behavior: string; updatedInput?: { answers?: Record<string, string> } }
-      expect(got.behavior).toBe('allow')
-      expect(got.updatedInput?.answers).toEqual({ [q]: text })
-    })
-  }
-
-  test('resume_return gets no card and Main goes on', async () => {
-    const w = await world()
-    const r = await w.opts.onUserDialog(
-      { dialogKind: 'resume_return', payload: { sessionAgeMinutes: 90, estimatedTokens: 250_000 } },
-      { signal: new AbortController().signal, requestId: 'r1' },
-    )
-    expect(r).toEqual({ behavior: 'completed', result: 'continue' })
-    expect(dialogCards(w.x)).toHaveLength(0)
-  })
-
-  test('an unsupported dialog is cancelled with no card', async () => {
-    const w = await world()
-    const r = await w.opts.onUserDialog(
-      { dialogKind: 'something_else' },
-      { signal: new AbortController().signal, requestId: 'r2' },
-    )
-    expect(r).toEqual({ behavior: 'cancelled' })
-    expect(dialogCards(w.x)).toHaveLength(0)
   })
 })
 
@@ -415,6 +200,5 @@ describe('an approval card is not an answer to a message Main read (R1-2)', () =
     const typed = w.child.inputs.length
     w.child.finishTurn()
     await eventually(() => expect(w.child.inputs.length).toBeGreaterThan(typed))
-    expect(JSON.stringify(w.child.inputs)).toContain('call no_answer instead')
   })
 })

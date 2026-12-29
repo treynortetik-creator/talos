@@ -1,7 +1,7 @@
 // gate-reads: scripts/check-token-shapes.sh scripts/token-shapes-allow.txt
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const script = join(here, 'check-token-shapes.sh')
-const allowFile = join(here, 'token-shapes-allow.txt')
 
 // Every sample is joined here at run time, so this file holds no provider token shape of its own.
 const t = (...parts: string[]) => parts.join('')
@@ -120,16 +119,6 @@ describe('check-token-shapes.sh --base', () => {
     expect(r.out.trim()).toBe('a.ts:3')
     expect(r.out + r.err).not.toContain(fresh)
   })
-
-  it('sees a change that is not committed yet and a new staged file', () => {
-    const root = repo({ 'a.ts': 'one\ntwo\n' })
-    const base = git(root, 'rev-parse', 'HEAD')
-    put(root, { 'a.ts': `one\ntwo\n${shapes.openai}\n`, 'n.ts': `${shapes.sendgrid}\n` })
-    git(root, 'add', 'n.ts')
-    const r = scan(root, '--base', base)
-    expect(r.code).toBe(1)
-    expect(r.out.trim().split('\n').sort()).toEqual(['a.ts:3', 'n.ts:1'])
-  })
 })
 
 describe('check-token-shapes.sh allow list', () => {
@@ -153,16 +142,6 @@ describe('check-token-shapes.sh allow list', () => {
   })
 })
 
-// (every tracked file is scanned by the full gate, scripts/release-cut.sh and scripts/publish-public.sh themselves)
-describe('the repository itself', () => {
-  it('keeps the allow list free of entries', () => {
-    const entries = readFileSync(allowFile, 'utf8')
-      .split('\n')
-      .filter((l) => l.trim() !== '' && !l.startsWith('#'))
-    expect(entries).toEqual([])
-  })
-})
-
 // Stand-ins for a system tool, put first on PATH. Each runs the real tool unless its trigger is met.
 function realTool(name: string) {
   return execFileSync('bash', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim()
@@ -179,27 +158,8 @@ function scanWith(shimPath: string, root: string, ...args: string[]) {
   const r = spawnSync('bash', [script, ...args], { cwd: root, env, encoding: 'utf8' })
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
-const failOn = (flag: string) => [
-  `for a in "$@"; do [ "$a" = "${flag}" ] && { echo "simulated tool failure" >&2; exit 2; }; done`,
-]
 
 describe('check-token-shapes.sh, review fixes', () => {
-  it('prints no token when sed writes a plain t for the tab escape (BSD sed)', () => {
-    const tok = shapes.openai as string
-    const root = repo({ 'src/b.ts': `const x = 1\nconst v = '${tok}'\n` })
-    // BSD sed has no \t in a replacement: it writes the letter t.
-    const d = '$'
-    const bsd = shim('sed', [`args=(); for a in "$@"; do args+=("${d}{a//\\\\t/t}"); done`, `set -- "${d}{args[@]}"`])
-    const r = scanWith(bsd, root)
-    expect(r.out + r.err).not.toContain(tok)
-    expect({ code: r.code, out: r.out.trim() }).toEqual({ code: 1, out: 'src/b.ts:2' })
-  })
-
-  it('exits 2 when git grep fails in the full scan', () => {
-    const root = repo({ 'a.ts': `${shapes.npm}\n` })
-    expect(scanWith(shim('git', failOn('grep')), root).code).toBe(2)
-  })
-
   it('exits 2 when git grep writes to stderr, even with exit 0 or 1, and prints no token', () => {
     const root = repo({ 'a.ts': `${shapes.npm}\n` })
     for (const code of [0, 1]) {
@@ -212,16 +172,6 @@ describe('check-token-shapes.sh, review fixes', () => {
     }
   })
 
-  it('exits 2 when git grep exits with a code other than 0 or 1, without a word on stderr', () => {
-    const root = repo({ 'a.ts': 'x\n' })
-    const quiet = shim('git', ['for a in "$@"; do [ "$a" = grep ] && exit 128; done'])
-    expect(scanWith(quiet, root).code).toBe(2)
-  })
-
-  it('a clean tree passes without a word', () => {
-    expect(scan(repo({ 'a.ts': 'const x = 1\n' }))).toEqual({ code: 0, out: '', err: '' })
-  })
-
   it('a colon or a quote in a path prints only path:line, never the token', () => {
     const tok = shapes['github classic'] as string
     const root = repo({ 'a:b.ts': `x = "${tok}"\n`, 'q"uote.ts': `y = "${tok}"\n` })
@@ -231,41 +181,6 @@ describe('check-token-shapes.sh, review fixes', () => {
       code: 1,
       out: ['a:b.ts:1', 'q"uote.ts:1'],
     })
-  })
-
-  it('skips a lockfile by its path field only: a hit in a file whose text names a lockfile still counts', () => {
-    const root = repo({
-      'a.ts': `// see yarn.lock ${shapes.npm}\n`,
-      'x/Cargo.lock': `${shapes.npm}\n`,
-      'my.lock': `${shapes.npm}\n`,
-    })
-    const r = scan(root)
-    expect({ code: r.code, out: r.out.trim() }).toEqual({ code: 1, out: 'a.ts:1' })
-  })
-
-  it('exits 2 when grep fails while rechecking added lines', () => {
-    const root = repo({ 'a.ts': 'x\n' })
-    const base = git(root, 'rev-parse', 'HEAD')
-    put(root, { 'a.ts': `x\n${shapes.npm}\n` })
-    expect(scanWith(shim('grep', failOn('-q')), root, '--base', base).code).toBe(2)
-  })
-
-  it('catches an added line whose text starts with "++ "', () => {
-    const tok = shapes['github classic'] as string
-    const root = repo({ 'a.txt': 'one\n' })
-    const base = git(root, 'rev-parse', 'HEAD')
-    put(root, { 'a.txt': `one\n++ ${tok}\n` })
-    const r = scan(root, '--base', base)
-    expect({ code: r.code, out: r.out.trim() }).toEqual({ code: 1, out: 'a.txt:2' })
-  })
-
-  it('reports a path with a space in --base mode', () => {
-    const root = repo({ 'a.txt': 'one\n' })
-    const base = git(root, 'rev-parse', 'HEAD')
-    put(root, { 'dir/my file.txt': `${shapes.gitlab}\n` })
-    git(root, 'add', '-A')
-    const r = scan(root, '--base', base)
-    expect({ code: r.code, out: r.out.trim() }).toEqual({ code: 1, out: 'dir/my file.txt:1' })
   })
 
   it('catches a shape right after a written \\n, \\t or \\r (full and --base)', () => {

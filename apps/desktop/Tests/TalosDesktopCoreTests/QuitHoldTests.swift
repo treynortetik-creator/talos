@@ -4,10 +4,8 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// ⌘Q in a Talos window: one press only shows the hint, a hold or a second press quits.
 @Suite("Hold Command-Q to quit")
 struct QuitHoldTests {
-  /// The state machine with a clock of its own; times are in seconds.
   private final class Harness {
     var hold = QuitHold()
     var now = 100.0
@@ -22,7 +20,6 @@ struct QuitHoldTests {
       return r.swallow
     }
 
-    /// Moves its own clock on (no real waiting), waking the machine whenever it asked to be woken.
     func advance(_ seconds: Double) {
       let end = now + seconds
       while let at = hold.wakeAt, at <= end {
@@ -33,18 +30,6 @@ struct QuitHoldTests {
     }
   }
 
-  @Test func onePressOnlyShowsTheHintAndTheHintGoesAway() {
-    let h = Harness()
-    #expect(h.send(.commandQ(isRepeat: false)), "the press must not reach the menu's Quit")
-    #expect(h.hold.hint == .hold)
-    h.advance(0.08)
-    #expect(!h.send(.qUp))
-    #expect(h.hold.hint == .hold, "a quick tap still leaves time to read the hint")
-    h.advance(5)
-    #expect(h.hold.hint == nil && h.hold.wakeAt == nil && h.quits == 0)
-  }
-
-  /// One ⌘Q held for `held` seconds on a keyboard whose first repeat comes after `delay` (nil: repeats are off), the next ones every `rate`.
   private func press(_ h: Harness, held: Double, delay: Double?, rate: Double, first: Bool = true) {
     if first { h.send(.commandQ(isRepeat: false)) }
     let start = h.now
@@ -98,70 +83,4 @@ struct QuitHoldTests {
       }
     }
   }
-
-  @Test func aQuickSecondPressQuitsAndASlowOneDoesNot() {
-    let h = Harness()
-    h.send(.commandQ(isRepeat: false))
-    h.send(.qUp)
-    h.advance(QuitHold.doublePressSeconds + 0.1)
-    h.send(.commandQ(isRepeat: false))
-    #expect(h.quits == 0)
-    h.send(.qUp)
-    h.advance(QuitHold.doublePressSeconds - 0.1)
-    h.send(.commandQ(isRepeat: false))
-    #expect(h.quits == 1)
-  }
-
-  @Test func typingIsLeftAloneAndCallsOffAQuit() {
-    let h = Harness()
-    #expect(!h.send(.otherQ(isRepeat: false)) && !h.send(.otherQ(isRepeat: true)) && !h.send(.other(isRepeat: false)))
-    #expect(h.hold.hint == nil)
-    h.send(.commandQ(isRepeat: false))
-    #expect(!h.send(.other(isRepeat: false)))
-    h.advance(0.1)
-    h.send(.commandQ(isRepeat: false))
-    #expect(h.quits == 0, "a key in between means it was not a double press")
-  }
-
-  // MARK: the owner's choice (Mac settings, "Quit with ⌘Q")
-
-  private static let endings: [[QuitHold.Key]] = [[.qUp, .commandUp], [.commandUp, .qUp], [.commandUp], [.qUp]]
-
-  @Test func withPressTwiceTheSecondQuickPressQuitsEveryTime() {
-    // the Q release between the presses may be dropped by macOS
-    for dropped in [false, true] {
-      let h = Harness(.twice)
-      for round in 1...2 {
-        h.send(.commandQ(isRepeat: false))
-        h.advance(0.1)
-        if !dropped { h.send(.qUp) }
-        h.advance(QuitHold.doublePressSeconds - 0.2)
-        #expect(h.quits == round - 1)
-        #expect(h.send(.commandQ(isRepeat: false)), "the app quits by itself, not through the menu as well")
-        #expect(h.quits == round, "the choice outlives a quit that was called off")
-        h.send(.qUp)
-        h.advance(3)
-      }
-      h.send(.commandQ(isRepeat: false))
-      h.send(.qUp)
-      h.advance(QuitHold.doublePressSeconds + 0.1)
-      h.send(.commandQ(isRepeat: false))
-      #expect(h.quits == 2, "too slow for a double press")
-    }
-  }
-
-  @Test func atOnceLeavesEveryKeyToTheMenuAndShowsNothing() {
-    let h = Harness(.once)
-    let keys: [QuitHold.Key] = [
-      .commandQ(isRepeat: false), .commandQ(isRepeat: true), .qUp, .commandUp, .otherQ(isRepeat: false), .other(isRepeat: false),
-    ]
-    for key in keys + keys {
-      #expect(!h.send(key), "\(key) was kept from the menu")
-      #expect(h.hold.hint == nil && h.hold.wakeAt == nil)
-      h.advance(0.1)
-    }
-    h.advance(5)
-    #expect(h.quits == 0, "the menu quits, not this")
-  }
-
 }

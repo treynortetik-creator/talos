@@ -192,7 +192,7 @@ export async function sharedPage(c: Context<AppEnv>, d: Deps) {
   if (r.password_hash) {
     const answer = await unlock(c, d, { ...r, password_hash: r.password_hash }, password)
     if (answer) return answer
-  } else if (password !== undefined) return missing()
+  } else if (password !== undefined) return c.redirect(c.req.path, 303)
   const bytes = readVersion(d, r.page_id, r.hash)
   if (!bytes) return missing()
   // Keep untrusted scripts out of the top window. The parent's default-src blocks frame navigation off the page.

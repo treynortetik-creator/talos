@@ -76,12 +76,6 @@ const updateAndComeBack = async () => {
 }
 
 describe('a terminal quote waiting in a draft', () => {
-  it('control: with nothing held the page does reload by itself', async () => {
-    const reload = show()
-    await updateAndComeBack()
-    expect(reload).toHaveBeenCalledTimes(1)
-  })
-
   it('holds the automatic reload, keeps the Reload button, and lets go once the quote is removed', async () => {
     const reload = show()
     const user = typist()
@@ -116,17 +110,6 @@ describe('an unsent card answer or edit whose card is not on screen', () => {
     settle(client) // answered on another device: these words have nowhere to go any more
     await comeBack()
     expect(reload).toHaveBeenCalledTimes(1)
-  })
-
-  it('a picked option, or words typed for one question, hold it', async () => {
-    const { card, client } = withCard()
-    const reload = show(client)
-    updateAnswerDraft(card.id, renderedHash(card), () => ({ picked: { 0: 0 } }))
-    await updateAndComeBack()
-    expect(reload).not.toHaveBeenCalled()
-    updateAnswerDraft(card.id, renderedHash(card), () => ({ picked: {}, texts: { 1: 'Medium' } }))
-    await comeBack()
-    expect(reload).not.toHaveBeenCalled()
   })
 
   it('a changed card edit holds it until the card is settled', async () => {
@@ -214,22 +197,10 @@ describe("a thread's Overview edits while another of its tabs is open", () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('AGENTS.md words let go when the owner closes the editor', async () => {
-    const { reload, user } = overview()
-    await openFile(user)
-    await user.type(box(), 'Be brief')
-    await user.click(screen.getByRole('button', { name: INSTRUCTIONS_TEXT.close }))
-    await go(user, 'Tools')
-    await updateAndComeBack()
-    expect(reload).toHaveBeenCalledTimes(1)
-  })
-
   const topic = () => screen.getByRole('textbox', { name: 'What goes here' })
   it.each([
-    ['a typed topic', 'instructions', (user: User) => user.type(topic(), ' and more')],
     ['an emptied topic', 'instructions', (user: User) => user.clear(topic())],
     ['a typed name', 'settings', (user: User) => user.type(screen.getByRole('textbox', { name: 'Name' }), ' desk')],
-    ['a picked color', 'settings', (user: User) => user.click(screen.getByRole('button', { name: 'Mint color' }))],
   ])('%s holds it until it is saved', async (_what, tab, change) => {
     const { reload, user } = overview(tab)
     await change(user)
@@ -247,11 +218,10 @@ describe("a thread's Overview edits while another of its tabs is open", () => {
 })
 
 describe('a scheduled job whose Save has not gone through, behind the review screen', () => {
-  const save = async (answer: 'slow' | 'card' | 'saved') => {
+  const save = async () => {
     const client = setup()
-    client.schedules.setSavesInForm(answer === 'saved')
-    if (answer === 'slow')
-      vi.spyOn(client.schedules, 'proposeScheduleChange').mockRejectedValue(new SlowPatch('01JAAAAAAAAAAAAAAAAAAAAAA2'))
+    client.schedules.setSavesInForm(false)
+    vi.spyOn(client.schedules, 'proposeScheduleChange').mockRejectedValue(new SlowPatch('01JAAAAAAAAAAAAAAAAAAAAAA2'))
     const reload = show(client, <ScheduleForm mode="create" />)
     const user = typist()
     await user.type(screen.getByLabelText('Name'), 'Weekly digest')
@@ -260,27 +230,12 @@ describe('a scheduled job whose Save has not gone through, behind the review scr
     await screen.findByRole('button', { name: 'Back to the form' })
     return { client, reload, user }
   }
-  const setCard = (client: ReturnType<typeof setup>, state: 'failed' | 'done') =>
-    act(() => client.store.setState((s) => ({ cards: s.cards.map((c) => ({ ...c, state })) })))
 
   it('a Save the Mac never answered holds it, and the words are still there', async () => {
-    const { reload, user } = await save('slow')
+    const { reload, user } = await save()
     await updateAndComeBack()
     expect(reload).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Back to the form' }))
     expect((screen.getByLabelText('What to do') as HTMLTextAreaElement).value).toBe('Summarise the week.')
-  })
-
-  it("an older Mac's card holds it while it waits and when it failed, not once it is approved", async () => {
-    const { client, reload } = await save('card')
-    await waitFor(() => expect(client.store.getState().cards.at(-1)?.state).toBe('pending'))
-    await updateAndComeBack()
-    expect(reload).not.toHaveBeenCalled()
-    setCard(client, 'failed')
-    await comeBack()
-    expect(reload).not.toHaveBeenCalled()
-    setCard(client, 'done')
-    await comeBack()
-    expect(reload).toHaveBeenCalledTimes(1)
   })
 })

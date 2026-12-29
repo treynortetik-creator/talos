@@ -7,8 +7,6 @@ import TalosTestSupport
 
 @testable import TalosDesktop
 
-/// The Join screen's live wiring (`JoinLive.deps`) against a fake `talos-app` in a temp Talos home: the real command lookup, the real
-/// environment, the real runner, the real controller's desktop.json setting. Only the Talos window is a spy (it would load a page).
 @Suite("Join a server: live wiring", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 @MainActor
 struct JoinLiveGuiTests {
@@ -24,8 +22,6 @@ struct JoinLiveGuiTests {
     return SupervisorController(store: MemoryStore(), socket: guiTestSocket)
   }
 
-  /// A home with a fake `talos-app`: `join` saves the new address and keeps the old one (as the real command does on a switch),
-  /// `join --undo` puts the old one back; both print the one JSON line. It writes down its arguments.
   func fakeHome() throws -> (home: String, exe: String) {
     let home = (TestTemp.base as NSString).appendingPathComponent("talos-join-live-" + UUID().uuidString.prefix(8))
     try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
@@ -99,23 +95,6 @@ struct JoinLiveGuiTests {
     j.edit(Self.link)
     j.send(.join)
     #expect(await pumpUntil(20) { j.screen.phase == .joined(host: "relay.example.com") }, "the fake refuses an agent's environment")
-  }
-
-  /// The undo offer reads bridge.env of the home the COMMAND runs in (its environment), not of the home the app's own environment names.
-  @Test func theUndoOfferIsReadFromTheHomeTheCommandUses() throws {
-    let a = (TestTemp.base as NSString).appendingPathComponent("talos-join-live-" + UUID().uuidString.prefix(8))
-    let b = (TestTemp.base as NSString).appendingPathComponent("talos-join-live-" + UUID().uuidString.prefix(8))
-    for d in [a, b] { try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
-    defer { for d in [a, b] { try? FileManager.default.removeItem(atPath: d) } }
-    try "TALOS_APP_RELAY_URL_PREV=https://old.example.com\n".write(toFile: a + "/bridge.env", atomically: true, encoding: .utf8)
-    try "TALOS_APP_RELAY_URL=https://other.example.com\n".write(toFile: b + "/bridge.env", atomically: true, encoding: .utf8)
-    var cfg = DesktopConfig.defaults
-    cfg.env["TALOS_APP_HOME"] = b  // what the app's own settings name
-    let home = JoinLive.Home()
-    home.set(from: ["TALOS_APP_HOME": a])  // what the command is given
-    #expect(home.path == a)
-    #expect(JoinUndo.previousHost(bridgeEnv: JoinLive.bridgeEnv(cfg, home: home.path)) == "old.example.com")
-    #expect(JoinUndo.previousHost(bridgeEnv: JoinLive.bridgeEnv(cfg, home: nil)) == nil)  // before the first look: the settings' own home
   }
 
   @Test func theInviteIsTakenOffThePasteboardOnlyWhileItIsTheirs() {

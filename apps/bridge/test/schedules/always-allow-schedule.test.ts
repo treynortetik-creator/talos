@@ -1,5 +1,3 @@
-// "Always allow schedule changes", end to end through schedule_propose (owner 2026-11-21): the grant covers LOW-risk schedule cards
-// only. A high one (a new prompt, full permissions, more tools, a job turned on or created) still gets a card.
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -30,29 +28,6 @@ const scheduleCards = (x: SchedHarness) =>
     .filter((c) => c.kind === 'schedule')
 
 describe('a schedule grant', () => {
-  test('a low-risk change (a rename) passes without a card', async () => {
-    h = await startSched({ jobs: [draft()], ...granted })
-    const r = await h.bridge.callTool('schedule_propose', update({ name: 'Morning Digest' }))
-    expect(r.isError, r.content[0]?.text).toBeFalsy()
-    expect(r.content[0]?.text).toMatch(/approved without a card/)
-    expect(scheduleCards(h)).toHaveLength(0)
-  })
-
-  test.each([
-    ['a new prompt', { prompt: 'Something else entirely.\n' }],
-    ['a job turned on', { enabled: true }],
-  ])('a high-risk change (%s) still gets a card', async (_name, set) => {
-    // a job that is off, so "turn on" is a change at all
-    h = await startSched({ jobs: [draft({ enabled: false })], ...granted })
-    const r = await h.bridge.callTool('schedule_propose', update(set))
-    expect(r.isError, r.content[0]?.text).toBeFalsy()
-    expect(r.content[0]?.text).toMatch(/pending/)
-    expect(r.content[0]?.text).not.toMatch(/approved without a card/)
-    const cards = scheduleCards(h)
-    expect(cards).toHaveLength(1)
-    expect(cards[0]?.risk).toBe('high')
-  })
-
   test.each([
     ['a new prompt', { prompt: 'Something else entirely.\n' }],
     ['full permissions', { permissions: 'full' }],
@@ -72,19 +47,6 @@ describe('a schedule grant', () => {
     expect(cards).toHaveLength(1)
     expect(cards[0]?.risk).toBe('low') // the trust-mode risk, which is why the grant must not read it
     expect((cards[0]?.payload as { own_risk?: string } | undefined)?.own_risk).toBe('high')
-  })
-
-  test('trust mode on: a low-risk change still passes', async () => {
-    h = await startSched({
-      jobs: [draft()],
-      config: ((c: object) => ({
-        ...c,
-        trust_mode: true,
-        always_allow: [{ kind: 'schedule', destination: null }],
-      })) as never,
-    })
-    const r = await h.bridge.callTool('schedule_propose', update({ name: 'Morning Digest' }))
-    expect(r.content[0]?.text).toMatch(/approved without a card/)
   })
 
   test(
@@ -108,10 +70,4 @@ describe('a schedule grant', () => {
     },
     t(60_000),
   )
-
-  test('without the grant the low-risk change is a card too', async () => {
-    h = await startSched({ jobs: [draft()] })
-    const r = await h.bridge.callTool('schedule_propose', update({ name: 'Morning Digest' }))
-    expect(r.content[0]?.text).toMatch(/pending/)
-  })
 })

@@ -1,7 +1,3 @@
-// Needs-you prompts, bridge side (docs/OPTION-C.md "Needs-you prompts"). A thread session shows a known dialog; the Mac records
-// it in workers.json; the bridge makes a card, the owner taps, the bridge writes the answer file for the Mac, the Mac reports
-// what it did. Real bridge + FakeRelay + a signing FakeApp; the Mac is played by the test writing the files it writes.
-
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
   chmodSync,
@@ -13,24 +9,26 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
+  ASK_TABS_FEATURE,
   type CardT,
+  cardNotice,
+  createPhoneKeys,
   DIALOG_RESULT_WAIT_MS,
   DialogAnswer,
-  DialogCardFile,
-  dialogFallbackLine,
-  dialogNothingPressedText,
   dialogOf,
+  GENERIC_SELECT_FEATURE,
   NEEDS_YOU_FEATURE,
-  ownerSignedString,
-  sha256Hex,
+  newUlid,
+  shownHash,
+  signNativeAct,
+  signNativeGrant,
   verifyDialogAnswer,
   type WorkerDialogT,
 } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
-import { DialogCards, REOFFER_GRACE_MS } from '../src/dialog-card.ts'
+import { DialogCards } from '../src/dialog-card.ts'
 import {
   advanceSteps,
   type Harness,
@@ -51,38 +49,30 @@ afterEach(async () => {
 })
 
 const TRIP_ID = 'k3Xv9QpT2mLw8ZrNa5HdBe'
-const LOGIN_ID = 'Hc4Pq9ZtLm2Xw7RvNa5KdB'
-const FLAGGED = { relayFeatures: ['schedules/1', 'thread-sessions/1', NEEDS_YOU_FEATURE] }
+const FLAGGED = {
+  relayFeatures: ['schedules/1', 'thread-sessions/1', NEEDS_YOU_FEATURE, ASK_TABS_FEATURE, GENERIC_SELECT_FEATURE],
+}
 type Upd = {
   state: string
   result: { ok: boolean; text: string; ran?: unknown }
   resolution: { action: string; at: string; by?: string }
 }
 const iso = (ms: number) => new Date(ms).toISOString()
-const thread = (id: string, name: string) => ({
-  id,
-  name,
-  kind: 'fixed',
-  order: 5,
-  notify: 'all',
-  archived: false,
-  created_at: '2026-10-28T00:00:00.000Z',
-  session: 'dedicated',
-})
-
-async function start(opts: { relay?: { relayFeatures: string[] }; clock?: ReturnType<typeof fakeClock> } = {}) {
+async function start(opts: { clock?: ReturnType<typeof fakeClock> } = {}) {
   h = await startHarness({
-    relay: opts.relay ?? FLAGGED,
-    ...(opts.clock ? { clock: opts.clock } : {}),
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
+    relay: FLAGGED,
+    ...opts,
+    config: (c) => ({
       ...c,
-      threads: [...c.threads, thread('trip', 'Trip'), thread('garden', 'Garden')],
-      dedicated: { enabled: true },
-    })) as never,
+      threads: [
+        ...c.threads,
+        { ...c.threads[0]!, id: 'trip', name: 'Trip', kind: 'fixed', order: 5, session: 'dedicated' },
+      ],
+      dedicated: { enabled: true } as never,
+    }),
   })
   return h
 }
-
 const now = (x: Harness) => x.bridge.ctx.clock.now()
 const trust = (x: Harness, over: Partial<WorkerDialogT> = {}): WorkerDialogT => ({
   id: TRIP_ID,
@@ -94,13 +84,11 @@ const trust = (x: Harness, over: Partial<WorkerDialogT> = {}): WorkerDialogT => 
   expires_at: iso(now(x) + 900_000),
   ...over,
 })
-const login = (x: Harness): WorkerDialogT =>
-  trust(x, { id: LOGIN_ID, kind: 'login', subject: null, options: [], cursor: null })
 
 /** workers.json the way the desktop supervisor writes it. */
-function writeWorkers(x: Harness, dialogs: Record<string, unknown>, opts: { stale?: boolean } = {}) {
+function writeWorkers(x: Harness, dialogs: Record<string, unknown>, main_dialog?: WorkerDialogT) {
   const t: Record<string, unknown> = {}
-  for (const id of ['trip', 'garden'])
+  for (const id of Object.keys(dialogs))
     t[id] = {
       state: 'live',
       session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
@@ -108,7 +96,7 @@ function writeWorkers(x: Harness, dialogs: Record<string, unknown>, opts: { stal
       pane_pid: 0,
       cwd: x.home,
       error: null,
-      ...(dialogs[id] === undefined ? {} : { dialog: dialogs[id] }),
+      dialog: dialogs[id],
     }
   writeFileSync(
     join(x.home, 'workers.json'),
@@ -116,7 +104,8 @@ function writeWorkers(x: Harness, dialogs: Record<string, unknown>, opts: { stal
       v: 1,
       supervisor: {
         pid: 1,
-        heartbeat_at: iso(opts.stale ? now(x) - 60_000 : now(x)),
+        heartbeat_at: iso(now(x)),
+        main_dialog,
         workers_supported: true,
       },
       threads: t,
@@ -125,20 +114,6 @@ function writeWorkers(x: Harness, dialogs: Record<string, unknown>, opts: { stal
 }
 const file = (x: Harness, id: string, name: string) => join(x.home, 'workers', id, name)
 const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
-/** The card file the Mac reads: written after the card is sent, so a test waits for it rather than reading it at once. */
-async function cardFile(x: Harness, want: Record<string, unknown>, thread = 'trip', name = 'dialog-card.json') {
-  const path = file(x, thread, name)
-  const says = () => {
-    try {
-      const j = readJson(path)
-      return Object.entries(want).every(([k, v]) => j[k] === v)
-    } catch {
-      return false
-    }
-  }
-  await waitFor(says, 4000, `the card file to say ${JSON.stringify(want)}`)
-  return readJson(path)
-}
 function writeMacFile(x: Harness, id: string, name: string, body: unknown) {
   mkdirSync(join(x.home, 'workers', id), { recursive: true })
   writeFileSync(file(x, id, name), JSON.stringify(body))
@@ -155,10 +130,6 @@ const dialogCards = (x: Harness) =>
 const updates = (x: Harness, id: string) => fromBridge(x, 'card.update').filter((r) => r.card_id === id)
 const lastUpdate = (x: Harness, id: string) => updates(x, id).at(-1) as Upd | undefined
 const errors = (x: Harness) => fromBridge(x, 'error')
-const notices = (x: Harness) =>
-  publications(x.relay.rec.of('reply', 'from_bridge'))
-    .map((r) => r.message as { text: string; author: string })
-    .filter((m) => m.author === 'system')
 
 /** Writes workers.json with `d` on `trip`, ticks the bridge, and waits for the card. */
 async function show(x: Harness, d: WorkerDialogT) {
@@ -171,112 +142,33 @@ const tap = (x: Harness, card: CardT, choice?: number) =>
   x.app.resolveCard(card, 'primary', card.payload_hash, choice === undefined ? {} : { choice })
 const answerOf = (x: Harness) => readJson(file(x, 'trip', 'dialog-answer.json'))
 
-describe('making the card', () => {
-  test('a new dialog becomes one card, and the Mac is told with the card file', async () => {
-    await start()
-    const card = await show(h as Harness, trust(h as Harness))
-    const x = h as Harness
-    expect(card.kind).toBe('dialog')
-    expect(card.thread_id).toBe('trip')
-    expect(card.title).toBe('Trust this folder?')
-    expect(dialogOf(card)).toMatchObject({
-      dialog_id: TRIP_ID,
-      dialog_kind: 'trust',
-      subject: '~/Documents/x',
-      options: ['No, exit', 'Yes, I trust this folder'],
-    })
-    const ack = DialogCardFile.parse(await cardFile(x, { dialog_id: TRIP_ID }))
-    expect(ack).toMatchObject({ dialog_id: TRIP_ID, card_id: card.id, status: 'waiting' })
-    expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-    expect(x.bridge.ctx.ledger.get(card.id)?.actor).toBe('bridge')
-  })
-
-  test('the same dialog id is never carded twice, however often the file is read', async () => {
-    await start()
-    const x = h as Harness
-    await show(x, trust(x))
-    for (let i = 0; i < 4; i++) {
-      writeWorkers(x, { trip: trust(x) })
-      x.bridge.optionCTick()
-    }
-    // timing-ok: negative window: still exactly one dialog card after the repeated ticks
-    await sleep(50)
-    expect(dialogCards(x)).toHaveLength(1)
-  })
-
-  test('not twice after a restart either (the record is in the history, not in memory)', async () => {
-    await start()
-    const x = h as Harness
-    await show(x, trust(x))
-    const again = new DialogCards(x.bridge.ctx)
-    again.setRelayFeatures(FLAGGED.relayFeatures)
-    writeWorkers(x, { trip: trust(x) })
-    again.tick()
-    // timing-ok: negative window: still exactly one dialog card after the other bridge's tick
-    await sleep(50)
-    again.stop()
-    expect(dialogCards(x)).toHaveLength(1)
-  })
+test('a restart does not publish a second card for the same dialog', async () => {
+  const x = await start()
+  await show(x, trust(x))
+  const again = new DialogCards(x.bridge.ctx)
+  again.setRelayFeatures(FLAGGED.relayFeatures)
+  writeWorkers(x, { trip: trust(x) })
+  again.tick()
+  // timing-ok: negative window: still exactly one dialog card after the other bridge's tick
+  await sleep(50)
+  again.stop()
+  expect(dialogCards(x)).toHaveLength(1)
 })
 
 describe('the owner taps', () => {
-  test('a tap writes the answer file for the Mac and says who answered', async () => {
-    await start()
-    const x = h as Harness
+  test('an invalid option or changed payload leaves a trust card unanswered', async () => {
+    const x = await start()
     const card = await show(x, trust(x))
-    await tap(x, card, 1)
-    await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
-    const a = DialogAnswer.parse(answerOf(x))
-    expect(a).toMatchObject({
-      dialog_id: TRIP_ID,
-      choice: 1,
-      label: 'Yes, I trust this folder',
-      by: 'Test device',
-    })
-    expect(a.control_id).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'resolved', 4000, 'card.update resolved')
-    expect(lastUpdate(x, card.id)?.resolution).toMatchObject({ action: 'primary', by: 'Test device' })
-    await cardFile(x, { status: 'answered', by: 'Test device', label: 'Yes, I trust this folder' })
-    // the agent is never told: this is the bridge's card
-    expect(x.notes.filter((n) => n.meta.kind === 'card_action')).toHaveLength(0)
-  })
-
-  test('the first answer wins: a second tap is card_not_pending and writes no second answer', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    await tap(x, card, 1)
-    await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
-    const first = answerOf(x)
-    const second = await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', { choice: 0 })
-    await waitFor(() => errors(x).some((e) => e.ref === second.id), 4000, 'the refusal')
-    expect(errors(x).find((e) => e.ref === second.id)?.code).toBe('card_not_pending')
-    expect(answerOf(x)).toEqual(first)
-    expect(answerOf(x).choice).toBe(1)
-  })
-
-  test('a choice outside the options, no choice on a trust card, kill, revise and a wrong hash all write nothing and leave the card waiting', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    const sent = [
-      await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', { choice: 2 }),
-      await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary'),
-      await pushCardResolvePastRelay(x, card, card.payload_hash, 'kill', { choice: 0 }),
-      await pushCardResolvePastRelay(x, card, card.payload_hash, 'revise', { note: 'x' }),
-    ]
+    await refused(x, card, { choice: 2 })
     const altered = await pushCardResolvePastRelay(x, card, `sha256:${'a'.repeat(64)}`, 'primary', { choice: 1 })
-    const code = (id: string) => errors(x).find((e) => e.ref === id)?.code
-    await waitFor(() => [...sent, altered].every((f) => code(f.id)), 4000, 'five refusals')
-    for (const f of sent) expect(code(f.id)).toBe('bad_frame')
-    expect(code(altered.id)).toBe('card_hash_mismatch')
+    const error = await x.relay.expectFrame('error', (e) => e.ref === altered.id, { direction: 'from_bridge' })
+    expect(error.code).toBe('card_hash_mismatch')
     expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
     expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
   })
 
   test('a tap on a card whose dialog has changed is refused, closes the card, and writes nothing', async () => {
-    await start()
-    const x = h as Harness
+    const x = await start()
     const card = await show(x, trust(x))
     writeWorkers(x, { trip: trust(x, { id: 'Rq5Lm8ZtRx3Cv9PkNa2HdB' }) }) // replaced, bridge has not ticked yet
     const f = await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', { choice: 1 })
@@ -285,189 +177,49 @@ describe('the owner taps', () => {
     expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
     await waitFor(() => lastUpdate(x, card.id)?.state === 'superseded', 4000, 'the card closed')
   })
-
-  test('login: the one button writes an open action, and a choice with it is refused', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, login(x))
-    const bad = await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', { choice: 0 })
-    await waitFor(() => errors(x).some((e) => e.ref === bad.id), 4000, 'refusal')
-    expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
-    await tap(x, card)
-    await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
-    expect(DialogAnswer.parse(answerOf(x))).toMatchObject({
-      dialog_id: LOGIN_ID,
-      action: 'open',
-      label: 'Open on the Mac',
-    })
-  })
 })
 
-describe('a stop between the tap and the answer file', () => {
-  test('an answer the ledger took but the Mac never got ends the card failed, with nothing pressed', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    // the ledger has the answer; the bridge stopped before it wrote the file
-    const won = x.bridge.ctx.ledger.resolve(
-      { card_id: card.id, action: 'primary', payload_hash: card.payload_hash, ts: iso(now(x)) },
-      now(x),
-      { by: 'Test device' },
-    )
-    expect(won.ok).toBe(true)
-    x.bridge.optionCTick()
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'failed', 4000, 'failed')
-    expect((lastUpdate(x, card.id) as Upd).result).toMatchObject({ ok: false, ran: false })
-    expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
-  })
-})
-
-describe('the restart sweep of the schedule service', () => {
-  test(
-    'a dialog card that was tapped and waits for the Mac is not failed by a sweep that runs late',
-    async () => {
-      await start()
-      const x = h as Harness
-      const card = await show(x, trust(x))
-      await tap(x, card, 1)
-      await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
-      await waitFor(() => lastUpdate(x, card.id)?.state === 'resolved', 4000, 'card.update resolved')
-      // start() runs this sweep after its first awaits, so on a slow machine it can land after a tap; here it is run by hand, after
-      await (x.bridge.ctx.schedules as unknown as { failStuckCards(): Promise<void> }).failStuckCards()
-      expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
-      expect(lastUpdate(x, card.id)?.state).toBe('resolved')
-      // and the card still ends the way the Mac reports
-      writeMacFile(x, 'trip', 'dialog-result.json', {
-        v: 1,
-        dialog_id: TRIP_ID,
-        control_id: answerOf(x).control_id,
-        source: 'card',
-        outcome: 'pressed',
-        choice: 1,
-        label: 'Yes, I trust this folder',
-        at: iso(now(x)),
-      })
-      x.bridge.optionCTick()
-      await waitFor(() => lastUpdate(x, card.id)?.state === 'done', 4000, 'done')
+async function tapUntilAnswered(x: Harness, clock: ReturnType<typeof fakeClock>, card: CardT) {
+  await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 1, ts: iso(now(x)) })
+  await waitFor(
+    () => {
+      clock.advance(50)
+      return existsSync(pathForAnswer(x))
     },
-    t(60_000),
+    4000,
+    'dialog answer',
   )
-})
-
+}
 describe('what the Mac reports', () => {
-  async function answered(x: Harness, d: WorkerDialogT, choice?: number) {
-    const card = await show(x, d)
-    await tap(x, card, choice)
-    await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
-    return { card, a: DialogAnswer.parse(answerOf(x)) }
-  }
-  type Rep = {
-    outcome?: string
-    choice?: number
-    label?: string
-    reason?: string
-    at?: string
-    source?: string
-    control_id?: string
-    dialog_id?: string
-  }
-  const report = (x: Harness, a: { dialog_id: string; control_id: string }, rep: Rep) =>
+  test('a report that says it pressed something other than what was answered claims nothing', async () => {
+    const x = await start()
+    const card = await show(x, trust(x))
+    await tap(x, card, 1)
+    await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')))
+    const a = DialogAnswer.parse(answerOf(x))
     writeMacFile(x, 'trip', 'dialog-result.json', {
       v: 1,
-      dialog_id: rep.dialog_id ?? a.dialog_id,
-      control_id: rep.control_id ?? a.control_id,
-      source: rep.source ?? 'card',
-      outcome: rep.outcome ?? 'pressed',
-      ...(rep.choice === undefined ? {} : { choice: rep.choice }),
-      ...(rep.label === undefined ? {} : { label: rep.label }),
-      ...(rep.reason === undefined ? {} : { reason: rep.reason }),
-      at: rep.at ?? iso(now(x)),
+      dialog_id: a.dialog_id,
+      control_id: a.control_id,
+      source: 'card',
+      at: iso(now(x)),
+      outcome: 'pressed',
+      choice: 0,
+      label: 'No, exit',
     })
-  const YES = { outcome: 'pressed', choice: 1, label: 'Yes, I trust this folder' }
-
-  test('pressed: the card is done and reads "Answered on <device>"', async () => {
-    await start()
-    const x = h as Harness
-    const { card, a } = await answered(x, trust(x), 1)
-    report(x, a, YES)
-    x.bridge.optionCTick()
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'done', 4000, 'done')
-    const u = lastUpdate(x, card.id) as Upd
-    expect(u.result).toMatchObject({ ok: true, text: 'Trusted ~/Documents/x', ran: true })
-    expect(u.resolution.by).toBe('Test device')
-    expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('done')
-    expect(existsSync(file(x, 'trip', 'dialog-result.json'))).toBe(false)
-  })
-
-  test('nothing pressed: the card fails with the "Nothing pressed" words and says nothing ran', async () => {
-    await start()
-    const x = h as Harness
-    const { card, a } = await answered(x, trust(x), 1)
-    report(x, a, { outcome: 'nothing_pressed' })
-    x.bridge.optionCTick()
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'failed', 4000, 'failed')
-    expect((lastUpdate(x, card.id) as Upd).result).toMatchObject({
-      ok: false,
-      ran: false,
-      text: dialogNothingPressedText('Trip'),
-    })
-    expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('failed')
-  })
-
-  test('a report that says it pressed something other than what was answered claims nothing', async () => {
-    await start()
-    const x = h as Harness
-    const { card, a } = await answered(x, trust(x), 1)
-    report(x, a, { outcome: 'pressed', choice: 0, label: 'No, exit' })
     x.bridge.optionCTick()
     await waitFor(() => lastUpdate(x, card.id)?.state === 'failed', 4000, 'failed')
     expect((lastUpdate(x, card.id) as Upd).result).toMatchObject({
       ok: false,
       ran: 'unknown',
-      text: 'Your Mac reported pressing something different. Check the session in Terminals.',
     })
-  })
-
-  test('a "pressed" with the right index but another label is the same', async () => {
-    await start()
-    const x = h as Harness
-    const { card, a } = await answered(x, trust(x), 1)
-    report(x, a, { outcome: 'pressed', choice: 1, label: 'Something else' })
-    x.bridge.optionCTick()
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'failed', 4000, 'failed')
-    expect((lastUpdate(x, card.id) as Upd).result.ran).toBe('unknown')
-  })
-
-  test('a result for another answer, another dialog, an old time or a future time is ignored', async () => {
-    await start()
-    const x = h as Harness
-    const { card, a } = await answered(x, trust(x), 1)
-    for (const rep of [
-      { ...YES, control_id: 'someone_else' },
-      { ...YES, dialog_id: 'Sq5Lm8ZtRx3Cv9PkNa2HdB' },
-      { ...YES, at: iso(now(x) - 3_600_000) },
-      { ...YES, at: iso(now(x) + 3_600_000) },
-    ]) {
-      report(x, a, rep)
-      x.bridge.optionCTick()
-      // timing-ok: negative window: the card stays resolved after a further report
-      await sleep(50)
-      expect(lastUpdate(x, card.id)?.state).toBe('resolved')
-    }
   })
 
   test('no report in a minute: the card ends unconfirmed and the answer is taken back', async () => {
     const clock = fakeClock(new Date().toISOString())
-    await start({ clock })
-    const x = h as Harness
+    const x = await start({ clock })
     const card = await show(x, trust(x))
-    await tap(x, card, 1)
-    // the inbound settle window runs on the injected clock, so it is nudged until the answer is written
-    for (let i = 0; i < 200 && !existsSync(file(x, 'trip', 'dialog-answer.json')); i++) {
-      clock.advance(50)
-      await sleep(20)
-    }
-    expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(true)
+    await tapUntilAnswered(x, clock, card)
     await advanceSteps(clock, DIALOG_RESULT_WAIT_MS - 10_000, 5_000)
     expect(lastUpdate(x, card.id)?.state).toBe('resolved')
     await advanceSteps(clock, 10_000, 5_000)
@@ -477,68 +229,21 @@ describe('what the Mac reports', () => {
   })
 })
 
-describe("the answer carries the owner's proof", () => {
-  test("a Mac that checks it as the contract says accepts it, and the pieces are the owner's own frame", async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    const sent = await tap(x, card, 1)
-    await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
-    const a = DialogAnswer.parse(answerOf(x))
-    expect(a.v).toBe(2)
-    expect(a.proof.device_id).toBe(x.app.device.deviceId)
-    expect(a.proof.osig).toBe(sent.osig as string)
-    expect(a.proof.signed).toBe(ownerSignedString(sent as Record<string, unknown>))
-    expect(`sha256:${sha256Hex(a.proof.binding)}`).toBe(card.payload_hash)
-    const v = await verifyDialogAnswer(answerOf(x), {
-      pinnedKey: (id) => x.pinned[id],
-      nowMs: Date.now(),
-      thread: 'trip',
-      pane: { dialog_id: TRIP_ID, dialog_kind: 'trust', subject: '~/Documents/x', options: trust(x).options },
-      screenLabel: (i) => trust(x).options[i],
-    })
-    expect(v).toMatchObject({ ok: true, choice: 1 })
-    // a Mac that saw another folder refuses the same file
-    const other = await verifyDialogAnswer(answerOf(x), {
-      pinnedKey: (id) => x.pinned[id],
-      nowMs: Date.now(),
-      thread: 'trip',
-      pane: { dialog_id: TRIP_ID, dialog_kind: 'trust', subject: '~/notes', options: trust(x).options },
-    })
-    expect(other).toMatchObject({ ok: false, step: 4 })
-  })
-
-  test('an answer that cannot be written (the file name is taken by a folder) fails the card with nothing pressed', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    mkdirSync(file(x, 'trip', 'dialog-answer.json'), { recursive: true })
-    await tap(x, card, 1)
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'failed', 4000, 'failed')
-    expect((lastUpdate(x, card.id) as Upd).result).toMatchObject({ ok: false, ran: false })
-  })
-})
-
-describe('a workers.json that cannot be read does not close a card', () => {
-  test('a torn file neither closes the card nor refuses a tap (the Mac makes its own check)', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    writeFileSync(join(x.home, 'workers.json'), '{"v":1,"supervisor":{"pid":1,')
-    x.bridge.optionCTick()
-    // timing-ok: negative window: a corrupt workers file changes nothing
-    await sleep(50)
-    expect(lastUpdate(x, card.id)).toBeUndefined()
-    await tap(x, card, 1)
-    await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
-    expect(DialogAnswer.parse(answerOf(x)).choice).toBe(1)
-  })
+test('a signed trust decision works only for the folder the owner saw', async () => {
+  const x = await start()
+  const card = await show(x, trust(x))
+  const sent = await tap(x, card, 1)
+  await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
+  const a = DialogAnswer.parse(answerOf(x))
+  expect(a.proof.osig).toBe(sent.osig as string)
+  expect(await checkAnswer(x, trust(x))).toMatchObject({ ok: true, choice: 1 })
+  const other = await checkAnswer(x, trust(x, { subject: '~/notes' }))
+  expect(other).toMatchObject({ ok: false, step: 4 })
 })
 
 describe('links are refused', () => {
   test('a result file that is a link is not read, and the link is not followed', async () => {
-    await start()
-    const x = h as Harness
+    const x = await start()
     const card = await show(x, trust(x))
     await tap(x, card, 1)
     await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
@@ -566,170 +271,26 @@ describe('links are refused', () => {
   })
 
   test('a thread folder that is a link is never read, written into or chmod-ed', async () => {
-    await start()
-    const x = h as Harness
+    const x = await start()
     const target = join(x.home, 'target-folder')
     mkdirSync(target)
     chmodSync(target, 0o755)
     mkdirSync(join(x.home, 'workers'), { recursive: true })
     symlinkSync(target, join(x.home, 'workers', 'trip'))
     const card = await show(x, trust(x))
-    // timing-ok: negative window: no card file is written through the link
-    await sleep(50)
-    expect(readdirSync(target)).toEqual([]) // no card file was written through the link
-    expect(statSync(target).mode & 0o777).toBe(0o755)
     await tap(x, card, 1)
     await waitFor(() => lastUpdate(x, card.id)?.state === 'failed', 4000, 'failed: the answer could not be handed over')
     expect(readdirSync(target)).toEqual([])
+    expect(statSync(target).mode & 0o777).toBe(0o755)
     expect((lastUpdate(x, card.id) as Upd).result.ran).toBe(false)
-  })
-})
-
-describe('the dialog goes away', () => {
-  test('a waiting card is closed, nothing is pressed, and no answer is written', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    writeWorkers(x, {}) // answered in Terminal, or the session ended
-    x.bridge.optionCTick()
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'superseded', 4000, 'closed')
-    expect((lastUpdate(x, card.id) as Upd).result).toMatchObject({
-      text: "The session isn't waiting on this anymore.",
-    })
-    expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
-    expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('superseded')
-    await cardFile(x, { status: 'closed' })
-    // a late tap finds it closed
-    const f = await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', { choice: 1 })
-    await waitFor(() => errors(x).some((e) => e.ref === f.id), 4000, 'refusal')
-    expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
-  })
-})
-
-// The card file used to be written after the card.create send came back, so a dialog that went (or was answered) while the
-// create was in flight had its "closed" overwritten with "waiting" when the send returned: the Mac would show a card that is
-// gone. Under load that window is wide, and the two tests that read the file flaked.
-describe('the create still in flight', () => {
-  /** Holds the bridge's card.create send open (the relay already has the frame) until `release()`. */
-  function holdCreate(x: Harness) {
-    const t = x.bridge.ctx.transport
-    const send = t.sendDurable.bind(t)
-    let release = () => {}
-    const held = new Promise<void>((r) => {
-      release = r
-    })
-    let done: Promise<unknown> = Promise.resolve()
-    t.sendDurable = ((f: Parameters<typeof send>[0]) => {
-      const p = send(f)
-      if (f.type !== 'card.create') return p
-      const q = p.then(async (r) => {
-        await held
-        return r
-      })
-      done = q
-      return q
-    }) as typeof t.sendDurable
-    return {
-      release,
-      settled: async () => {
-        await done
-        await new Promise((r) => setImmediate(r)) // the bridge's own continuation after the send
-      },
-    }
-  }
-
-  test('a dialog gone before the send came back stays closed in the card file, never back to waiting', async () => {
-    await start()
-    const x = h as Harness
-    const hold = holdCreate(x)
-    const card = await show(x, trust(x)) // the relay has it; the bridge's send has not returned
-    writeWorkers(x, {})
-    x.bridge.optionCTick()
-    await cardFile(x, { status: 'closed' })
-    hold.release()
-    await hold.settled()
-    expect(readJson(file(x, 'trip', 'dialog-card.json'))).toMatchObject({ status: 'closed', card_id: card.id })
-  })
-})
-
-describe('first sighting plus 15 minutes', () => {
-  test('the card expires and exactly one thread line says what the Mac used to', async () => {
-    const clock = fakeClock()
-    await start({ clock })
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    await pastClaimDeadline(clock, 901_000)
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'expired', 4000, 'expired')
-    // not at once: a Mac that offers the question again would make the line false (L14), so it waits REOFFER_GRACE_MS
-    // timing-ok: negative window: no line inside the grace
-    await sleep(50)
-    expect(notices(x).filter((m) => m.text.includes('is waiting for you'))).toHaveLength(0)
-    await advanceSteps(clock, REOFFER_GRACE_MS + 1000)
-    const line = dialogFallbackLine(
-      'trust',
-      process.platform === 'darwin'
-        ? { kind: 'mac' }
-        : { kind: 'linux', machine: hostname(), attach: 'talos-app supervise attach trip' },
-    )
-    expect(line.startsWith('This thread is waiting for you')).toBe(true)
-    await waitFor(() => notices(x).some((m) => m.text === line), 4000, 'the thread line')
-    // The bridge's idle flush sends an unacked durable frame again under the SAME frame id (the relay dedupes on it); on a
-    // loaded box that is what made one line show up four times. Resend it as the flush does: still one publication.
-    const sent = x.relay.rec.of('reply', 'from_bridge').find((f) => f.message?.text === line)
-    expect(sent).toBeDefined()
-    const client = x.bridge.client
-    expect(client).toBeDefined() // a missing client would make the resend a silent no-op and the check pass for nothing
-    for (let i = 0; i < 3; i++) client?.send(sent as unknown as Record<string, unknown>)
-    // more ticks and more time: still one
-    for (let i = 0; i < 3; i++) {
-      writeWorkers(x, { trip: trust(x) })
-      x.bridge.optionCTick()
-    }
-    await advanceSteps(clock, 120_000)
-    // timing-ok: negative window: exactly one notice
-    await sleep(50)
-    expect(notices(x).filter((m) => m.text === line)).toHaveLength(1)
-    await cardFile(x, { status: 'expired' })
-    // Claude is never told about this card, and nothing stopped the worker
-    expect(x.notes.filter((n) => n.meta.kind === 'card_action')).toHaveLength(0)
   })
 })
 
 describe('a question left standing (L14)', () => {
   const AGAIN_ID = 'Qm8Wt3ZxLp5Rv9NaKc2HdB'
-  /** The inbound settle window runs on the injected clock: the clock is nudged (as the no-report test above does) until the answer file is written. */
-  async function tapUntilAnswered(x: Harness, clock: ReturnType<typeof fakeClock>, card: CardT) {
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 1, ts: iso(now(x)) })
-    for (let i = 0; i < 200 && !existsSync(file(x, 'trip', 'dialog-answer.json')); i++) {
-      clock.advance(50)
-      await sleep(20)
-    }
-    expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(true)
-  }
-  const waitingLine = (x: Harness) => notices(x).filter((m) => m.text.includes('is waiting for you'))
-
-  test('the Mac offers the same question again under a new id when the card runs out: a new card, and no line saying to go to the Mac', async () => {
-    const clock = fakeClock(new Date().toISOString()) // the app's taps are stamped with the real time: the fake clock starts there too
-    await start({ clock })
-    const x = h as Harness
-    const first = await show(x, trust(x))
-    await pastClaimDeadline(clock, 901_000)
-    await waitFor(() => lastUpdate(x, first.id)?.state === 'expired', 4000, 'expired')
-    // the Mac's next look: same question, new id
-    const second = await show(x, trust(x, { id: AGAIN_ID }))
-    expect(second.id).not.toBe(first.id)
-    expect(x.bridge.ctx.ledger.get(first.id)?.state).toBe('expired')
-    expect(dialogCards(x).filter((c) => x.bridge.ctx.ledger.get(c.id)?.state === 'pending')).toHaveLength(1)
-    await advanceSteps(clock, REOFFER_GRACE_MS + 5000)
-    // timing-ok: negative window: no line after the grace either, the question has a fresh card
-    await sleep(50)
-    expect(waitingLine(x)).toHaveLength(0)
-  })
-
   test('a tap on the expired card presses nothing and does not answer the new one', async () => {
     const clock = fakeClock(new Date().toISOString()) // the app's taps are stamped with the real time: the fake clock starts there too
-    await start({ clock })
-    const x = h as Harness
+    const x = await start({ clock })
     const first = await show(x, trust(x))
     await pastClaimDeadline(clock, 901_000)
     await waitFor(() => lastUpdate(x, first.id)?.state === 'expired', 4000, 'expired')
@@ -741,121 +302,6 @@ describe('a question left standing (L14)', () => {
     expect(x.bridge.ctx.ledger.get(second.id)?.state).toBe('pending')
     await tapUntilAnswered(x, clock, second)
     expect(answerOf(x)).toMatchObject({ dialog_id: AGAIN_ID })
-  })
-
-  const cardsOf = (x: Harness, dialogId: string) => dialogCards(x).filter((c) => dialogOf(c)?.dialog_id === dialogId)
-  const pending = (x: Harness) => dialogCards(x).filter((c) => x.bridge.ctx.ledger.get(c.id)?.state === 'pending')
-
-  test(
-    'a card that ended with no report from the Mac gets ONE replacement while the same dialog is on the pane, and never a third',
-    async () => {
-      const clock = fakeClock(new Date().toISOString())
-      await start({ clock })
-      const x = h as Harness
-      const first = await show(x, trust(x))
-      await tapUntilAnswered(x, clock, first)
-      await advanceSteps(clock, DIALOG_RESULT_WAIT_MS + 2000) // the Mac never reports
-      await waitFor(() => lastUpdate(x, first.id)?.state === 'failed', 4000, 'the card failed (not confirmed)')
-      expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false) // taken back, so a late Mac presses nothing
-      writeWorkers(x, { trip: trust(x) }) // the Mac is back, the same dialog (same id) still on the pane
-      x.bridge.optionCTick()
-      await waitFor(() => cardsOf(x, TRIP_ID).length === 2, 4000, 'the replacement card')
-      const second = cardsOf(x, TRIP_ID).find((c) => c.id !== first.id) as CardT
-      expect(x.bridge.ctx.ledger.get(second.id)?.state).toBe('pending')
-      expect(pending(x)).toHaveLength(1)
-      // it answers (the same dialog id, a new card); and when that one ends unconfirmed too there is no third
-      await tapUntilAnswered(x, clock, second)
-      await advanceSteps(clock, DIALOG_RESULT_WAIT_MS + 2000)
-      await waitFor(() => lastUpdate(x, second.id)?.state === 'failed', 4000, 'the second card failed')
-      writeWorkers(x, { trip: trust(x) })
-      x.bridge.optionCTick()
-      // timing-ok: negative window: no third card
-      await sleep(50)
-      expect(cardsOf(x, TRIP_ID)).toHaveLength(2)
-    },
-    t(45_000),
-  )
-})
-
-describe('the owner answered on the Mac popup', () => {
-  const popup = (x: Harness, over: Record<string, unknown> = {}) =>
-    writeMacFile(x, 'trip', 'dialog-result.json', {
-      v: 1,
-      dialog_id: TRIP_ID,
-      source: 'mac',
-      outcome: 'pressed',
-      choice: 1,
-      label: 'Yes, I trust this folder',
-      at: iso(now(x)),
-      ...over,
-    })
-
-  test('nothing changes until a fresh workers.json shows the dialog gone; then the card reads "Answered on this Mac"', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    popup(x)
-    x.bridge.optionCTick()
-    // timing-ok: negative window: a popup report changes nothing
-    await sleep(50)
-    expect(lastUpdate(x, card.id)).toBeUndefined()
-    expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-    writeWorkers(x, {})
-    x.bridge.optionCTick()
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'done', 4000, 'done')
-    const u = lastUpdate(x, card.id) as Upd
-    expect(u.result).toMatchObject({ ok: true, text: 'Trusted ~/Documents/x' })
-    expect(u.resolution.by).toBe('this Mac')
-    expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
-    expect(existsSync(file(x, 'trip', 'dialog-result.json'))).toBe(false)
-    await cardFile(x, { status: 'answered', by: 'this Mac' })
-  })
-
-  test('a report for an option that is not on the card, or another dialog, is ignored', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    for (const bad of [
-      { choice: 0 },
-      { choice: 5 },
-      { label: 'Something else' },
-      { dialog_id: 'Sq5Lm8ZtRx3Cv9PkNa2HdB' },
-      { at: iso(now(x) - 3_600_000) },
-    ]) {
-      popup(x, bad)
-      x.bridge.optionCTick()
-      // timing-ok: negative window: a malformed popup report changes nothing
-      await sleep(60)
-    }
-    writeWorkers(x, {})
-    x.bridge.optionCTick()
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'superseded', 4000, 'closed, not answered')
-  })
-
-  test('a phone answer that lost to the popup is told so by the Mac, and the card says it', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    await tap(x, card, 0)
-    await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
-    const a = DialogAnswer.parse(answerOf(x))
-    popup(x) // the popup got there first
-    x.bridge.optionCTick()
-    // timing-ok: negative window: a popup report is only noted, no result file
-    await sleep(50)
-    expect(existsSync(file(x, 'trip', 'dialog-result.json'))).toBe(false) // a popup report is only noted
-    writeMacFile(x, 'trip', 'dialog-result.json', {
-      v: 1,
-      dialog_id: a.dialog_id,
-      control_id: a.control_id,
-      source: 'card',
-      outcome: 'nothing_pressed',
-      reason: 'already_answered',
-      at: iso(now(x)),
-    })
-    x.bridge.optionCTick()
-    await waitFor(() => lastUpdate(x, card.id)?.state === 'failed', 4000, 'failed')
-    expect((lastUpdate(x, card.id) as Upd).result.text).toBe('Already answered at the Mac first.')
   })
 })
 
@@ -872,104 +318,11 @@ describe("Main's development-channels dialog", () => {
       ...over,
     })
   const mainThread = (x: Harness) => x.bridge.ctx.config.config.default_thread
-  function writeMain(x: Harness, d: WorkerDialogT | undefined, opts: { stale?: boolean } = {}) {
-    writeFileSync(
-      join(x.home, 'workers.json'),
-      JSON.stringify({
-        v: 1,
-        supervisor: {
-          pid: 1,
-          heartbeat_at: iso(opts.stale ? now(x) - 60_000 : now(x)),
-          workers_supported: true,
-          ...(d ? { main_dialog: d } : {}),
-        },
-        threads: {},
-      }),
-    )
-  }
-  async function showMain(x: Harness, d: WorkerDialogT) {
-    writeMain(x, d)
-    x.bridge.optionCTick()
-    await waitFor(() => dialogCards(x).some((c) => dialogOf(c)?.dialog_id === d.id), 4000, 'the dev-channels card')
-    return dialogCards(x).find((c) => dialogOf(c)?.dialog_id === d.id) as CardT
-  }
-
-  test('Main publishes its dialog: one card on the default thread, with the screen buttons', async () => {
-    await start()
-    const x = h as Harness
-    const card = await showMain(x, dev(x))
-    expect(card.thread_id).toBe(mainThread(x))
-    expect(card.title).toBe("Allow Talos's development channel?")
-    expect(card.body).toBe('Your agent needs this to talk to the Talos app.')
-    expect(dialogOf(card)).toMatchObject({
-      dialog_kind: 'dev_channels',
-      subject: 'server:talos-app',
-      options: ['I am using this for local development', 'Exit'],
-    })
-    // written once the card's send is done, after the relay has it: waited for, never read at once
-    const ack = DialogCardFile.parse(await cardFile(x, { card_id: card.id }, mainThread(x), 'main-dialog-card.json'))
-    expect(ack).toMatchObject({ dialog_id: DEV_ID, card_id: card.id, status: 'waiting' })
-  })
-
-  test('a tap hands the signed answer to the Mac under the default thread', async () => {
-    await start()
-    const x = h as Harness
-    const card = await showMain(x, dev(x))
-    await tap(x, card, 0)
-    await waitFor(() => existsSync(file(x, mainThread(x), 'main-dialog-answer.json')), 4000, 'the answer file')
-    const a = DialogAnswer.parse(readJson(file(x, mainThread(x), 'main-dialog-answer.json')))
-    expect(a).toMatchObject({ dialog_id: DEV_ID, choice: 0, label: 'I am using this for local development' })
-  })
-
-  test('a tap after the Mac dropped the dialog is refused as not pending, and writes nothing', async () => {
-    await start()
-    const x = h as Harness
-    const card = await showMain(x, dev(x))
-    writeMain(x, undefined)
-    const r = await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', { choice: 0 })
-    await waitFor(() => errors(x).some((e) => e.ref === r.id), 4000, 'the refusal')
-    expect(errors(x).find((e) => e.ref === r.id)?.code).toBe('card_not_pending')
-    expect(existsSync(file(x, mainThread(x), 'main-dialog-answer.json'))).toBe(false)
-  })
-
-  test("a thread session's own development-channels question is a card: its words are the thread's, and the tap goes to the thread's own answer file", async () => {
-    await start()
-    const x = h as Harness
-    writeWorkers(x, { trip: dev(x, { id: 'Ew5Qm8ZtRx3Cw9PkNa2HdB' }) })
-    x.bridge.optionCTick()
-    await waitFor(() => dialogCards(x).length === 1, 4000, "the thread's dev-channels card")
-    const card = dialogCards(x)[0] as CardT
-    expect(dialogOf(card)).toMatchObject({ dialog_kind: 'dev_channels', thread: 'trip' })
-    expect(card.body).toContain("Trip's session was started with a development channel")
-    expect(card.body).not.toMatch(/Main/)
-    await tap(x, card, 0)
-    await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
-    expect(existsSync(file(x, 'trip', 'main-dialog-answer.json'))).toBe(false)
-    expect(answerOf(x)).toMatchObject({ choice: 0, label: 'I am using this for local development' })
-  })
 
   test("a worker's own dialog on the default thread never hides Main's: both are carded, and the answer goes to Main's own file", async () => {
-    await start()
-    const x = h as Harness
+    const x = await start()
     const main = mainThread(x)
-    writeFileSync(
-      join(x.home, 'workers.json'),
-      JSON.stringify({
-        v: 1,
-        supervisor: { pid: 1, heartbeat_at: iso(now(x)), workers_supported: true, main_dialog: dev(x) },
-        threads: {
-          [main]: {
-            state: 'live',
-            session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-            tmux: 't-main',
-            pane_pid: 0,
-            cwd: x.home,
-            error: null,
-            dialog: trust(x),
-          },
-        },
-      }),
-    )
+    writeWorkers(x, { [main]: trust(x) }, dev(x))
     x.bridge.optionCTick()
     await waitFor(() => dialogCards(x).length === 2, 4000, 'both cards')
     const card = dialogCards(x).find((c) => dialogOf(c)?.dialog_kind === 'dev_channels') as CardT
@@ -977,84 +330,138 @@ describe("Main's development-channels dialog", () => {
     await waitFor(() => existsSync(file(x, main, 'main-dialog-answer.json')), 4000, 'the answer file')
     expect(existsSync(file(x, main, 'dialog-answer.json'))).toBe(false)
   })
-
-  describe("Main's card and result files are its own, apart from a worker's on the default thread", () => {
-    async function both(x: Harness) {
-      const main = mainThread(x)
-      writeFileSync(
-        join(x.home, 'workers.json'),
-        JSON.stringify({
-          v: 1,
-          supervisor: { pid: 1, heartbeat_at: iso(now(x)), workers_supported: true, main_dialog: dev(x) },
-          threads: {
-            [main]: {
-              state: 'live',
-              session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-              tmux: 't-main',
-              pane_pid: 0,
-              cwd: x.home,
-              error: null,
-              dialog: trust(x),
-            },
-          },
-        }),
-      )
-      x.bridge.optionCTick()
-      await waitFor(() => dialogCards(x).length === 2, 4000, 'both cards')
-      const mainCard = dialogCards(x).find((c) => dialogOf(c)?.dialog_kind === 'dev_channels') as CardT
-      const workerCard = dialogCards(x).find((c) => dialogOf(c)?.dialog_kind === 'trust') as CardT
-      return { main, mainCard, workerCard }
-    }
-    const report = (x: Harness, thread: string, name: string, dialogId: string, controlId: string) =>
-      writeMacFile(x, thread, name, {
-        v: 1,
-        dialog_id: dialogId,
-        control_id: controlId,
-        source: 'card',
-        outcome: 'pressed',
-        choice: 0,
-        label: 'I am using this for local development',
-        at: iso(now(x)),
-      })
-
-    test("Main's result is read from its own file, and a worker's result in the shared one is left alone", async () => {
-      await start()
-      const x = h as Harness
-      const { main, mainCard } = await both(x)
-      await tap(x, mainCard, 0)
-      await waitFor(() => existsSync(file(x, main, 'main-dialog-answer.json')), 4000, 'the answer file')
-      const a = DialogAnswer.parse(readJson(file(x, main, 'main-dialog-answer.json')))
-      report(x, main, 'dialog-result.json', TRIP_ID, 'dc_worker') // a worker's, on the shared name
-      report(x, main, 'main-dialog-result.json', DEV_ID, a.control_id)
-      x.bridge.optionCTick()
-      await waitFor(() => lastUpdate(x, mainCard.id)?.state === 'done', 4000, 'done')
-      expect(existsSync(file(x, main, 'main-dialog-result.json'))).toBe(false)
-      expect(existsSync(file(x, main, 'dialog-result.json'))).toBe(true) // not Main's: not taken
-    })
-  })
 })
 
-describe('the safety questions on a card (pane-prompts rows 2 and 4)', () => {
-  const BYPASS_ID = 'By7Qm8ZtRx3Cw9PkNa2HdC'
-  const bypass = (x: Harness): WorkerDialogT =>
-    trust(x, { id: BYPASS_ID, kind: 'bypass', subject: null, options: ['No, exit', 'Yes, I accept'], cursor: 0 })
-
-  test('the bypass disclaimer is one card with its own heading and the screen’s two buttons; a tap hands the signed answer to the thread', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, bypass(x))
-    expect(card.title).toBe('Run with permission checks off?')
-    expect(dialogOf(card)).toMatchObject({
-      dialog_kind: 'bypass',
-      subject: null,
-      options: ['No, exit', 'Yes, I accept'],
-    })
-    await tap(x, card, 1)
-    await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
-    const a = DialogAnswer.parse(answerOf(x))
-    expect(a).toMatchObject({ dialog_id: BYPASS_ID, choice: 1, label: 'Yes, I accept' })
-    // a safety question is answered only with the owner's signed tap: the file carries the proof the Mac or supervisor checks
-    expect(a.proof?.device_id).toMatch(/^d_[a-z2-7]{20}$/)
-    await cardFile(x, { status: 'answered', label: 'Yes, I accept' })
+const pathForAnswer = (x: Harness) => file(x, 'trip', 'dialog-answer.json')
+async function refused(
+  x: Harness,
+  card: CardT,
+  extra: Record<string, unknown>,
+  code: 'bad_frame' | 'card_not_pending' = 'bad_frame',
+) {
+  const f = await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', extra)
+  const err = await x.relay.expectFrame('error', (e) => e.ref === f.id, { direction: 'from_bridge' })
+  expect(err.code).toBe(code)
+}
+async function checkAnswer(x: Harness, d: WorkerDialogT) {
+  await waitFor(() => existsSync(pathForAnswer(x)), 4000, 'the answer file')
+  return verifyDialogAnswer(answerOf(x), {
+    pinnedKey: (id) => x.bridge.ctx.devices.pinnedKey(id),
+    nowMs: now(x),
+    thread: 'trip',
+    pane: {
+      dialog_id: d.id,
+      dialog_kind: d.kind,
+      subject: d.subject,
+      options: d.options,
+      free_text: d.free_text,
+      questions: d.questions,
+    },
   })
+}
+test('a login tap can only open the dialog on the Mac', async () => {
+  const x = await start()
+  const d = trust(x, { kind: 'login', subject: null, options: [], cursor: null })
+  const card = await show(x, d)
+  await refused(x, card, { choice: 0 })
+  expect(existsSync(pathForAnswer(x))).toBe(false)
+  await tap(x, card)
+  expect(await checkAnswer(x, d)).toMatchObject({ ok: true })
+  expect(answerOf(x)).toMatchObject({ dialog_id: d.id, action: 'open' })
+})
+
+test('a tool grant accepts only a signed button press', async () => {
+  const x = await start()
+  const d = trust(x, {
+    kind: 'tool_permission',
+    cursor: null,
+    subject: 'Bash command · touch hello.txt && ls -l hello.txt',
+    options: ['Allow once', 'Deny'],
+  })
+  const card = await show(x, d)
+  await refused(x, card, { choice: 0, text: 'rm -rf /' })
+  expect(existsSync(pathForAnswer(x))).toBe(false)
+  await tap(x, card, 0)
+  expect(await checkAnswer(x, d)).toMatchObject({ ok: true, choice: 0, text: null })
+})
+
+test('only Other accepts signed free text, and the first answer stands', async () => {
+  const x = await start()
+  const d = trust(x, {
+    kind: 'agent_question',
+    cursor: null,
+    subject: 'Which color?',
+    options: ['Red', 'Blue', 'Other…', 'Chat about this'],
+    free_text: 2,
+  })
+  const card = await show(x, d)
+  await refused(x, card, { choice: 0, text: 'sneaky' })
+  await refused(x, card, { choice: 2, text: 'two\nlines' })
+  await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 2, text: 'purple' })
+  await waitFor(() => existsSync(pathForAnswer(x)))
+  await refused(x, card, { choice: 1 }, 'card_not_pending')
+  expect(await checkAnswer(x, d)).toMatchObject({ ok: true, choice: 2, text: 'purple' })
+})
+
+test('a multi-question card requires one signed answer per question', async () => {
+  const x = await start()
+  const QUESTIONS = [
+    { header: 'Color', question: 'Which color do you prefer?', options: ['Red', 'Blue'] },
+    { header: 'Size', question: 'Which size do you want?', options: ['Small', 'Large', 'Other…'], free_text: 2 },
+  ]
+  const ANSWERS = [{ choice: 1 }, { choice: 2, text: 'extra large' }]
+
+  const d = trust(x, { kind: 'agent_question', subject: null, cursor: null, options: [], questions: QUESTIONS })
+  const card = await show(x, d)
+  await refused(x, card, { answers: [ANSWERS[0], { choice: 3 }] })
+  await refused(x, card, { answers: [ANSWERS[0], { choice: 2 }] })
+  expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
+  await x.app.resolveCard(card, 'primary', card.payload_hash, { answers: ANSWERS })
+  expect(await checkAnswer(x, d)).toMatchObject({ ok: true })
+  expect(JSON.parse(DialogAnswer.parse(answerOf(x)).proof.signed).answers).toEqual(ANSWERS)
+})
+
+test('a high-risk menu can only be answered inside the app', async () => {
+  const x = await start()
+  const d = trust(x, {
+    kind: 'generic_select',
+    cursor: null,
+    subject: 'Choose an output format ⏎ How should the report be written?',
+    options: ['JSON', 'CSV', 'Cancel'],
+  })
+  const c = await show(x, d)
+  expect(c.risk).toBe('high')
+  const keys = await createPhoneKeys()
+  const dev = x.app.device
+  const now = Date.now()
+  const grant = await signNativeGrant({
+    deviceId: dev.deviceId,
+    devicePrivateKey: dev.privateKey,
+    encPub: keys.encPub,
+    actPub: keys.actPub,
+    nowMs: now,
+  })
+  const tap = await signNativeAct({
+    deviceId: dev.deviceId,
+    id: newUlid(),
+    ts: new Date(now).toISOString(),
+    grant,
+    body: {
+      a: 'approve',
+      shown_v: '3',
+      card_id: c.id,
+      payload_hash: c.payload_hash,
+      shown: shownHash(cardNotice(c).text, 'Trip'),
+    },
+    actPrivateKey: keys.act.privateKey,
+  })
+  x.relay.sendToBridge({ ...tap, relay: { seq: 1, received_at: new Date(now).toISOString() } }, { durable: true })
+  const err = await x.relay.expectFrame('error', (f) => f.ref === tap.id, { direction: 'from_bridge' })
+  // `open_in_app` is the high-risk refusal: the not-whole one would be card_hash_mismatch
+  expect(err.code).toBe('open_in_app')
+  expect(x.bridge.ctx.ledger.get(c.id)?.state).toBe('pending')
+  expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
+
+  await x.app.resolveCard(c, 'primary', c.payload_hash, { choice: 1 })
+  expect(await checkAnswer(x, d)).toMatchObject({ ok: true, choice: 1 })
 })

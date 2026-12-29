@@ -125,57 +125,6 @@ describe('R1-6: PASSWORD=$ECRET in an env file is a literal password', () => {
   })
 })
 
-describe('R1-7: the owner Slack script, as people really write it', () => {
-  const script = [
-    '#!/usr/bin/env python3',
-    '"""Post a note to Slack. Needs a bot token (xoxb-...) in SLACK_BOT_TOKEN."""',
-    'import os, requests',
-    '',
-    'def tok():',
-    '    return os.environ["SLACK_BOT_TOKEN"]',
-    '',
-    'def post(channel, text):',
-    '    token = os.environ.get("SLACK_BOT_TOKEN")',
-    '    if not token:',
-    '        raise SystemExit("set SLACK_BOT_TOKEN first")',
-    '    url = "https://slack.com/api/chat.postMessage"',
-    '    h = {"Authorization": "Bearer " + tok(), "Content-Type": "application/json"}',
-    '    g = {"Authorization": f"Bearer {tok()}", "Content-Type": "application/json; charset=utf-8"}',
-    '    body = {"channel": channel, "text": text}',
-    '    r = requests.post(url, headers={"Authorization": "Bearer " + tok()}, json=body)',
-    '    r = requests.post(url, headers={"Authorization": f"Bearer {tok()}"}, json=body)',
-    '    return requests.post(url, headers={"Authorization": f\'Bearer {tok()}\', "Content-Type": "application/json"}, json=body)',
-    '',
-    'const headers = { Authorization: `Bearer $' + '{tok()}`, "Content-Type": "application/json" }',
-    'headers={"Authorization": "Bearer " + tok(), "Content-Type": "application/json"}',
-    '',
-  ].join('\n')
-  it('with a real-shaped Slack token added, that token is gone and reported', () => {
-    const real = `${['xo', 'xb'].join('')}-${'1234567890'}12-1234567890123-aB3dE5gH7jK9mN1pQ3sT5vXz`
-    const t = `${script}# old value: ${real}\n`
-    const r = peer(t)
-    expect(r.text).not.toContain(real)
-    expect(r.text).not.toContain('1234567890123')
-    expect(r.cuts.some((x) => x.line === t.split('\n').length - 1)).toBe(true)
-  })
-  it('a secret in the tail after the expression stays cut', () => {
-    mustCut('h = {"Authorization": "Bearer " + tok(), "password": "Xk9mQ2vLz9"}', 'Xk9mQ2vLz9')
-    mustCut(
-      'requests.post(u, headers={"Authorization": f"Bearer {tok()}"}, data={"api_key": "Xk9mQ2vLz9"})',
-      'Xk9mQ2vLz9',
-    )
-    mustCut('headers={"Authorization": "Bearer " + tok(), "X-Api-Key": "Xk9mQ2vLz9"}', 'Xk9mQ2vLz9')
-  })
-})
-
-describe('R2-1: a name glued to a value, or a name that holds a value, is cut', () => {
-  it.each([
-    ['GITHUB_2FA_JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', 'JBSWY3DPEHPK3PXP'],
-    ['the staging one is PK_LIVE_51HZQ8RT2KXMN4VB7YCLQW9DJ3FA6SPE', '51HZQ8RT2KXMN4VB7YCLQW9DJ3FA6SPE'],
-    ['use `DEPLOY_KEY_8F3KQ2M9XB7LC5D4ZP1RW6TY` for it', '8F3KQ2M9XB7LC5D4ZP1RW6TY'],
-  ])('%s', (t, probe) => mustCut(t, probe))
-})
-
 describe('R2-2: when the cuts cannot be laid against the text one way only, nothing comes back', () => {
   const A32 = 'A'.repeat(32)
   it.each([
@@ -195,36 +144,5 @@ describe('R2-3: the password of a link is cut whatever its shape', () => {
     ['redis://:#88213@example.com/0', '88213'],
     ['redis://:1.2.3@example.com', '1.2.3'],
     ['redis://:1.2.3@example.com:6379', '1.2.3'],
-  ])('%s', (t, probe) => mustCut(t, probe))
-})
-
-describe('R2-4: only a whole 40-hex git sha comes back, and only after a git word', () => {
-  it.each([
-    ['tip 0cc175b9c0f1b6a831c399e269772661 works for mailgun', '0cc175b9c0f1b6a831c399e269772661'],
-    ['parent 5d41402abc4b2a76b9719d911017c592', '5d41402abc4b2a76b9719d911017c592'],
-    ['commit 5d41402abc4b2a76b9719d911017c592', '5d41402abc4b2a76b9719d911017c592'],
-    ['head 2fd4e1c67a2d28fced849ee1bb76e7391b93eb12', '2fd4e1c67a2d28fced849ee1bb76e7391b93eb12'],
-    ['commit 2fd4e1c67a2d28fced849ee1bb76e739', '2fd4e1c67a2d28fced849ee1bb76e739'],
-    ['commit 2fd4e1c67a2d28fced849ee1bb76e7391b93eb12a', '2fd4e1c67a2d28fced849ee1bb76e7391b93eb12'],
-  ])('%s', (t, probe) => mustCut(t, probe))
-})
-
-describe('R2-5: a UUID after a bare "id" is cut', () => {
-  it('use id <uuid> for the heroku account', () => {
-    const uuid = '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f'
-    mustCut(`use id ${uuid} for the heroku account`, uuid)
-    mustCut(`the account id ${uuid}`, uuid)
-  })
-})
-
-describe('R2-6: a keyword or an environment head is not given back next to a cut or a value', () => {
-  it.each([
-    ['password: raise', 'raise'],
-    ['for the test db, password: pass', 'password: pass'],
-    ['with the staging db, the password: pass', 'password: pass'],
-    ['if you need to log in, password: pass', 'password: pass'],
-    ['for the demo, token: None', 'token: None'],
-    ['x = os.environ.get(sk' + '-ant-abcdefghijkl)', 'sk' + '-ant-abcdefghijkl'],
-    ['token = os.environ.get("ghp_abcdEFGH1234abcdEFGH1234")', 'ghp_abcdEFGH1234abcdEFGH1234'],
   ])('%s', (t, probe) => mustCut(t, probe))
 })

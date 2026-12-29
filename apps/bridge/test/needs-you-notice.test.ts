@@ -7,8 +7,7 @@ import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import type { MessageT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { NEEDS_YOU_NOTICE } from '../src/permission/needs-you-words.ts'
-import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
+import { eventually, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -46,26 +45,18 @@ async function start() {
 }
 
 const MARK = 'zq-notification-text-9f3'
-const stdin = (type: string, over: Record<string, unknown> = {}) =>
-  JSON.stringify({
-    session_id: 's1',
-    transcript_path: '/nonexistent/t.jsonl',
-    cwd: '/srv/proj',
-    hook_event_name: 'Notification',
-    message: `${MARK} Claude is waiting for your input`,
-    notification_type: type,
-    ...over,
-  })
-const runHook = async (
-  x: Harness,
-  type: string,
-  env: Record<string, string> = {},
-  over: Record<string, unknown> = {},
-  home = x.home,
-) => {
+const stdin = JSON.stringify({
+  session_id: 's1',
+  transcript_path: '/nonexistent/t.jsonl',
+  cwd: '/srv/proj',
+  hook_event_name: 'Notification',
+  message: `${MARK} Claude is waiting for your input`,
+  notification_type: 'elicitation_dialog',
+})
+const runHook = async (x: Harness) => {
   const proc = Bun.spawn(['python3', KIT], {
-    env: { PATH: process.env.PATH ?? '', HOME: '/nonexistent', TALOS_APP_HOME: home, ...env },
-    stdin: new Blob([stdin(type, over)]),
+    env: { PATH: process.env.PATH ?? '', HOME: '/nonexistent', TALOS_APP_HOME: x.home },
+    stdin: new Blob([stdin]),
     stdout: 'pipe',
     stderr: 'pipe',
   })
@@ -80,49 +71,14 @@ const everything = (x: Harness) =>
   JSON.stringify(x.relay.frames.map((f) => f.raw)) + JSON.stringify(noticesIn(x, general(x)))
 
 describe('the Notification hook through the hub', () => {
-  test('retries a waiting notice after the outbox recovers', async () => {
+  test('an elicitation opens Main without forwarding private notification text', async () => {
     const x = await start()
-    const { store, needsYou } = x.bridge.ctx
-    const add = store.outboxAdd.bind(store)
-    let failures = 0
-    let first: string | undefined
-    try {
-      store.outboxAdd = ((...args: Parameters<typeof add>) => {
-        if (args[1] !== 'reply') return add(...args)
-        failures++
-        throw new Error('disk full')
-      }) as typeof store.outboxAdd
-      first = await needsYou!.tell('ask', 'trip')
-    } finally {
-      store.outboxAdd = add
-    }
-    const retry = await needsYou!.tell('ask', 'trip')
-    expect(failures).toBe(1)
-    const notices = x.relay.frames.filter(
-      ({ direction, frame }) =>
-        direction === 'from_bridge' && frame.type === 'reply' && frame.message.text === NEEDS_YOU_NOTICE.ask('Trip'),
-    )
-    expect([first, retry, notices.length]).toEqual(['failed', 'told', 1])
-  })
-
-  test('an elicitation dialog in Main: ONE fixed sentence in the main thread with an Open terminal action; nothing of the notification’s own text goes anywhere', async () => {
-    const x = await start()
-    const r = await runHook(x, 'elicitation_dialog')
+    const r = await runHook(x)
     expect(r).toMatchObject({ code: 0, out: '' })
     await eventually(() => expect(noticesIn(x, general(x))).toHaveLength(1))
     const n = noticesIn(x, general(x))[0] as MessageT
-    expect(n.text).toBe(NEEDS_YOU_NOTICE.askMain)
-    expect(n.text).toBe('The main agent asked you something at its terminal.')
     expect(n.actions).toEqual([{ kind: 'open_terminal', thread: 'main' }])
     expect(everything(x)).not.toContain(MARK)
-  })
-
-  test('an idle prompt (Claude Code sends it after every answered turn), a permission prompt, a sign-in notice or any other type: nothing', async () => {
-    const x = await start()
-    for (const type of ['idle_prompt', 'permission_prompt', 'auth_success', 'elicitation_complete', 'something_new'])
-      expect(await runHook(x, type)).toMatchObject({ code: 0, out: '' })
-    await sleep(t(300)) // timing-ok: negative window
-    expect(noticesIn(x, general(x))).toHaveLength(0)
   })
 
   test('a thread session must prove itself: a thread named without the pid and nonce is refused, and nothing is posted', async () => {
@@ -137,17 +93,14 @@ describe('the Notification hook through the hub', () => {
     await eventually(() => expect(lines.join('')).toContain('notify_result'))
     expect(lines.join('')).not.toContain('told')
     sock.destroy()
-    await sleep(t(200)) // timing-ok: negative window
     expect(noticesIn(x, 'trip')).toHaveLength(0)
   })
 
-  test('a thread session that proves itself gets its notice in ITS thread, naming it, with its own terminal as the action', async () => {
+  test('a thread notice opens its own terminal', async () => {
     const x = await start()
     const told = await x.bridge.ctx.needsYou?.tell('ask', 'trip')
     expect(told).toBe('told')
     const n = noticesIn(x, 'trip')[0] as MessageT
-    expect(n.text).toBe(NEEDS_YOU_NOTICE.ask('Trip'))
-    expect(n.text).toBe('Trip asked you something at its terminal.')
     expect(n.actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
   })
 })

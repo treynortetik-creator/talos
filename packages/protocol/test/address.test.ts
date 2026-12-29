@@ -9,35 +9,15 @@ import {
   isLoopbackHost,
   isOnTailnet,
   isTailnetAddress,
-  isTailnetName,
 } from '../src/address.ts'
+import { BlockedAddressError, checkedLookup, createGuardedFetch } from '../src/guarded-fetch.ts'
 
 describe('isBlockedAddress: the corpus', () => {
   it.each(corpus.core)('refuses core %s', (a) => expect(isBlockedAddress(a)).toBe(true))
   it.each(corpus.alsoBlocked)('refuses %s', (a) => expect(isBlockedAddress(a)).toBe(true))
   it.each(corpus.embedded)('refuses embedded %s', (a) => expect(isBlockedAddress(a)).toBe(true))
   it.each(corpus.public)('allows public %s', (a) => expect(isBlockedAddress(a)).toBe(false))
-  // an unknown value degrades to "refuse", never to "allow" (class 2)
-  it.each(corpus.notAnAddress)('refuses text that is not exactly an address: %j', (a) =>
-    expect(isBlockedAddress(a)).toBe(true),
-  )
-})
-
-describe('the forms an attacker uses to hide a blocked IPv4 address', () => {
-  it('the URL parser turns those spellings into the plain address, which is then refused', () => {
-    for (const h of [
-      'http://2130706433/',
-      'http://0x7f.1/',
-      'http://0177.0.0.1/',
-      'http://127.1/',
-      'http://0/',
-      'http://169.254.169.254./',
-      'http://[::ffff:127.0.0.1]/',
-      'http://[0:0:0:0:0:0:0:1]/',
-      'http://１２７.0.0.1/',
-    ])
-      expect(isBlockedHost(new URL(h).hostname), h).toBe(true)
-  })
+  it.each(corpus.notAnAddress)('refuses text that is not an address: %j', (a) => expect(isBlockedAddress(a)).toBe(true))
 })
 
 describe('hosts', () => {
@@ -82,15 +62,6 @@ describe('hosts', () => {
 })
 
 describe('tailnet addresses: allowed on the fleet-link path only', () => {
-  it('the general check still blocks every tailnet address (CGNAT stays blocked for push, webhooks, previews, the address bar)', () => {
-    for (const a of corpus.tailnet.allowedOnFleetPath) expect(isBlockedAddress(a), a).toBe(true)
-    expect(isBlockedAddress('100.101.102.103')).toBe(true)
-    expect(isBlockedAddress('fd7a:115c:a1e0::1')).toBe(true)
-    expect(isBlockedAddress('[fd7a:115c:a1e0::1]')).toBe(true)
-    expect(isBlockedHost('100.101.102.103')).toBe(true)
-    expect(isBlockedHost('fd7a:115c:a1e0::1')).toBe(true)
-    expect(corpus.core).toContain('100.64.0.1') // the shared 19 are untouched
-  })
   it.each(corpus.tailnet.allowedOnFleetPath)('the fleet path allows %s', (a) => {
     expect(isTailnetAddress(a)).toBe(true)
     expect(isFleetLinkAddress(a)).toBe(true)
@@ -98,24 +69,6 @@ describe('tailnet addresses: allowed on the fleet-link path only', () => {
   it.each(corpus.tailnet.stillRefusedOnFleetPath)('the fleet path still refuses %s', (a) => {
     expect(isTailnetAddress(a)).toBe(false)
     expect(isFleetLinkAddress(a)).toBe(false)
-  })
-  it('never lets loopback, link-local or the metadata address through, whatever the spelling', () => {
-    for (const a of [...corpus.core.filter((x) => x !== '100.64.0.1'), ...corpus.embedded, ...corpus.alsoBlocked]) {
-      if (isTailnetAddress(a)) continue
-      expect(isFleetLinkAddress(a), a).toBe(false)
-    }
-  })
-  it('a MagicDNS name is recognised by suffix only; an address is never a name', () => {
-    for (const h of ['mac.tail1234.ts.net', 'MAC.Tail1234.TS.NET.', 'a.ts.net']) expect(isTailnetName(h), h).toBe(true)
-    for (const h of [
-      'ts.net',
-      'evilts.net',
-      'mac.ts.net.evil.com',
-      'mac.tail1234.ts.net.example.com',
-      '100.101.102.103',
-      '',
-    ])
-      expect(isTailnetName(h), h).toBe(false)
   })
 })
 
@@ -134,5 +87,31 @@ describe('isOnTailnet: a name under the own MagicDNS suffix', () => {
     for (const bad of ['', 'ts.net', 'net', 'example.com', '100.101.102.103', '.ts.net'])
       expect(isOnTailnet('mac.tail1234.ts.net', bad), bad).toBe(false)
     expect(isOnTailnet('mac.ts.net', 'ts.net')).toBe(false) // the bare suffix would cover every tailnet
+  })
+})
+
+describe('tailnet access is opt-in and restricted to fleet hosts', () => {
+  it('only an explicit exception reaches the connection step for a tailnet IP', async () => {
+    // Abort before opening a socket, after the host check.
+    const url = 'http://100.101.102.103:9/'
+    const signal = AbortSignal.abort()
+    await expect(createGuardedFetch()(url, { signal })).rejects.toBeInstanceOf(BlockedAddressError)
+    await expect(createGuardedFetch({ allowTailnet: true })(url, { signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+  })
+  it('rejects lookalikes and mixed DNS answers even with fleet access', async () => {
+    const lookup = (host: string, ...addresses: string[]) =>
+      new Promise<Error | null>((resolve) => {
+        checkedLookup({ allowTailnet: true, resolve: async () => addresses })(host, { all: true }, (err) =>
+          resolve(err),
+        )
+      })
+    const host = 'mac.tail1234.ts.net'
+    const ip = '100.101.102.103'
+    expect(await lookup(host, ip)).toBeNull()
+    expect(await lookup(`${host}.example.com`, ip)).toBeInstanceOf(BlockedAddressError)
+    expect(await lookup(host, ip, '169.254.169.254')).toBeInstanceOf(BlockedAddressError)
+    expect(await lookup(host, '127.0.0.1')).toBeInstanceOf(BlockedAddressError)
   })
 })

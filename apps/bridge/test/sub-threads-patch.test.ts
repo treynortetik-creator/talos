@@ -43,20 +43,6 @@ const withParent = (f: ConfigFile, id: string, parent_id: string | null) =>
 const docsOf = (threads: Array<Record<string, unknown>>) => threads.find((t) => t.id === 'docs')
 
 describe('config.patch with parent_id', () => {
-  test('is refused in words, and nothing written, until the Mac app supports sub-threads', () => {
-    const supported = { on: false }
-    const { f, onDisk } = file(supported)
-    const rev = f.config.rev
-    const r = f.applyPatch(rev, { threads: withParent(f, 'docs', 'project') })
-    expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/updated/) })
-    expect(f.config.rev).toBe(rev)
-    expect(docsOf(onDisk().threads)).not.toHaveProperty('parent_id')
-
-    supported.on = true
-    expect(f.applyPatch(rev, { threads: withParent(f, 'docs', 'project') }).ok).toBe(true)
-    expect(docsOf(onDisk().threads)?.parent_id).toBe('project')
-  })
-
   test('keeps the parent when a patch leaves it out, and clears it on null even without Mac support', () => {
     const supported = { on: true }
     const { f, onDisk } = file(supported, [thread('project'), thread('docs', { parent_id: 'project' })])

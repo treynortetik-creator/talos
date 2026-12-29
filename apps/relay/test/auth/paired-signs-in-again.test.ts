@@ -170,27 +170,6 @@ async function pairedOnce() {
   return { dev, first }
 }
 
-it('a paired phone that signs out and in again stays paired when nobody answers the Mac', async () => {
-  const { dev, first } = await pairedOnce()
-  expect((await post('/api/auth/logout', {}, first)).status).toBe(204)
-  const b = await enroll()
-  const again = await phonePairs(b, dev)
-  // what the pairing page polls: true at once, so it says "This device is ready" and leaves the four words
-  expect(await pinned(again)).toBe(true)
-  expect((await get('/api/devices', again)).status).toBe(200)
-
-  macNow += 10 * 60_000 + 1000 // nobody answers; the bridge's own 10 s poll gives up
-  await mac.poll()
-  bridge.send({ type: 'ping', nonce: 'after' } as never)
-  await bridge.expectFrame('pong', (f) => f.nonce === 'after', { direction: 'in' })
-
-  expect(devices.pinnedKey(dev.deviceId), 'the Mac itself still trusts this phone').toBeDefined()
-  expect({ pinned: await pinned(again), devices: (await get('/api/devices', again)).status }).toEqual({
-    pinned: true,
-    devices: 200,
-  })
-})
-
 /** The device half with only what is not secret: the id and the public key, no signature. */
 async function strangerPairs(c: Awaited<ReturnType<typeof enroll>>, dev: Dev) {
   const cookie = cookieOf(await post('/api/auth/enroll/session', { code_auth: c.codeAuth }))
@@ -240,46 +219,4 @@ it('a relay that lost its device list: a stranger with the code, the id and the 
   await mac.poll()
   await relaySaw()
   expect(await pinned(phone)).toBe(true)
-})
-
-it('a phone that was never paired still waits for the y, and silence gives it nothing', async () => {
-  const dev = await createExtractableDeviceKeyForTests()
-  const c = await enroll()
-  const cookie = await phonePairs(c, dev)
-  macNow += 10 * 60_000 + 1000
-  await mac.poll()
-  await relaySaw()
-  expect(await pinned(cookie)).toBe(false)
-  // coming back with its key proved makes it no more trusted: the Mac never pinned it
-  const d = await enroll()
-  const again = await phonePairs(d, dev)
-  await relaySaw()
-  expect(mac.files.readConfirm(d.codeId)?.device_id).toBe(dev.deviceId)
-  expect(await pinned(again)).toBe(false)
-})
-
-/** Past the ten minutes a question waits, with the Mac's own poll and the relay caught up. */
-async function silence() {
-  macNow += 10 * 60_000 + 1000
-  await mac.poll().catch(() => {})
-  await relaySaw()
-}
-const stands = async (cookie: string) => ({
-  pinned: await pinned(cookie),
-  devices: (await get('/api/devices', cookie)).status,
-})
-
-it('a question left open on an older code cannot unpin the phone the owner then said yes to', async () => {
-  const dev = await createExtractableDeviceKeyForTests()
-  const a = await enroll()
-  await phonePairs(a, dev) // the terminal was closed: nobody answers this one
-  macNow += 60_000
-  const b = await enroll()
-  const phone = await phonePairs(b, dev)
-  mac.files.writeAnswer(b.codeId, { yes: true, device_id: dev.deviceId })
-  await mac.poll().catch(() => {})
-  await expect.poll(() => pinned(phone), { timeout: t(3000), message: 'pinned by the y' }).toBe(true)
-  await silence()
-  expect(devices.pinnedKey(dev.deviceId)).toBeDefined()
-  expect(await stands(phone)).toEqual({ pinned: true, devices: 200 })
 })

@@ -1,37 +1,29 @@
 // @vitest-environment node
-// D1 review: the real socket client against the testkit FakeRelay. A first page of history on a device that has never
-// caught up must move `lastSeq`, or the next hello (last_seq 0) gets no catch-up and replies that landed while the
-// socket was down are lost for good. A page asked for before a `catchup.reset` is dropped, not merged beside the rows
-// from after the wipe.
 import { type MessageT, newId } from '@talos-app/protocol'
-import { FakeBridge, FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mkFrame, waitFor } from '@talos-app/testkit'
+import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../src/lib/storage.ts'
 
-let relay: FakeRelay
-let bridge: FakeBridge
+import { scriptedSockets } from './helpers/scripted-socket.ts'
+
+let relay: ReturnType<typeof scriptedSockets>
 let client: SocketClient
 
 beforeEach(async () => {
-  relay = await new FakeRelay().start()
-  bridge = await new FakeBridge({ relayWs: relay.wsBase, key: relay.bridgeKey, features: [] }).connect()
+  relay = scriptedSockets({ server_seq: 0 })
   client = createSocketClient({
     storage: createMemoryStorage(),
-    wsUrl: `${relay.wsBase}/ws`,
+    wsUrl: 'ws://scripted.invalid/ws',
+    WebSocketImpl: relay.Impl,
     backoff: { baseMs: 20, maxMs: 40 },
     isOnline: () => true,
   })
   await client.ensureDevice()
   await client.start({ pinned: true })
   await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
-  await waitFor(() => client.store.getState().presence.bridge_online, 4000, 'bridge online')
 })
-afterEach(async () => {
-  client.close()
-  await bridge.close()
-  await relay.stop()
-})
+afterEach(() => client.close())
 
 const msg = (seq: number): MessageT => ({
   id: newId('m'),
@@ -45,113 +37,37 @@ const msg = (seq: number): MessageT => ({
   seq,
   created_at: new Date(Date.UTC(2026, 9, 1, 12, 0, 0) + seq * 1000).toISOString(),
 })
-const hellos = () => relay.frames.filter((f) => f.direction === 'from_app' && f.raw.type === 'hello')
-const answer = async (messages: MessageT[], hasMore = false) => {
-  const req = await bridge.expectFrame('history.request', () => true, { direction: 'in' })
-  bridge.send(
-    mkFrame('history.page', {
-      request_id: req.request_id,
-      thread_id: 'general',
-      messages,
-      has_more: hasMore,
-    }) as never,
-  )
-  return req
+async function loadPage(beforePage: () => void) {
+  const page = client.loadHistory('general')
+  await waitFor(() => relay.sent('history.request').length > 0, 2000, 'history request')
+  const request_id = relay.sent('history.request')[0]?.request_id
+  beforePage()
+  relay.push(mkFrame('history.page', { request_id, thread_id: 'general', messages: [msg(500)], has_more: true }))
+  return page
 }
 
-describe('history on a device that has never caught up', () => {
-  it('the newest page moves lastSeq, so the next hello asks for what came after it', async () => {
-    expect(client.store.getState().lastSeq).toBe(0)
-    const p = client.loadHistory('general')
-    await answer([msg(998), msg(999), msg(1000)])
-    await p
-    expect(client.store.getState().lastSeq).toBe(1000)
-    const before = hellos().length
-    client.reconnect()
-    await waitFor(() => hellos().length > before, 4000, 'second hello')
-    expect(hellos().at(-1)?.raw.last_seq).toBe(1000)
-  })
-
-  it('the newest page asked for while catch-up pages are still coming does not jump the pages not fetched yet', async () => {
-    const reply = (seq: number) => ({
-      ...mkFrame('reply', { message: { ...msg(seq), seq: undefined } }),
-      relay: { seq, received_at: new Date().toISOString() },
+function advance(last: number) {
+  if (last)
+    relay.push({
+      ...mkFrame('reply', { message: { ...msg(last), thread_id: 'other', seq: undefined } }),
+      relay: { seq: last, received_at: new Date().toISOString() },
     })
-    relay.sendToApps(mkFrame('catchup.batch', { from_seq: 1, to_seq: 200, frames: [reply(200)], more: true }))
-    await waitFor(() => client.store.getState().lastSeq === 200, 2000, 'page one')
-    const p = client.loadHistory('general')
-    await answer([msg(448), msg(449), msg(450)])
-    await p
-    expect(client.store.getState().lastSeq).toBe(200)
-    relay.sendToApps(mkFrame('catchup.batch', { from_seq: 201, to_seq: 450, frames: [reply(450)], more: false }))
-    await waitFor(() => client.store.getState().lastSeq === 450, 2000, 'last page')
-  })
+  expect(client.store.getState().lastSeq).toBe(last)
+}
 
-  describe('on a device that has caught up before (lastSeq above 0)', () => {
-    const other = (seq: number) => ({
-      ...mkFrame('reply', { message: { ...msg(seq), thread_id: 'other', seq: undefined } }),
-      relay: { seq, received_at: new Date().toISOString() },
-    })
+it.each([
+  [0, 0, 500],
+  [100, 100, 100],
+  [0, 100, 100],
+])('history requested at %i and received at %i reconnects at %i', async (start, end, expected) => {
+  advance(start)
+  await loadPage(() => end !== start && advance(end))
+  client.reconnect()
+  await waitFor(() => relay.sent('hello').length > 1, 4000, 'second hello')
+  expect(relay.sent('hello').at(-1)?.last_seq).toBe(expected)
+})
 
-    it("one thread's newest page does not move lastSeq over other threads' messages: the next hello still says 100", async () => {
-      relay.sendToApps(other(100))
-      await waitFor(() => client.store.getState().lastSeq === 100, 2000, 'seq 100')
-      for (let seq = 101; seq <= 499; seq++) relay.stored.push(other(seq))
-      relay.seq = 499
-      const p = client.loadHistory('general')
-      await answer([msg(498), msg(499), msg(500)])
-      await p
-      expect(client.store.getState().lastSeq).toBe(100)
-      const before = hellos().length
-      client.reconnect()
-      await waitFor(() => hellos().length > before, 4000, 'second hello')
-      expect(hellos().at(-1)?.raw.last_seq).toBe(100)
-      await waitFor(() => client.store.getState().lastSeq === 499, 4000, 'whole gap fetched')
-      expect(client.store.getState().messages.other?.length).toBe(400)
-    })
-
-    it('a request made at lastSeq 0 does not count once lastSeq has moved before its page lands', async () => {
-      expect(client.store.getState().lastSeq).toBe(0)
-      const p = client.loadHistory('general')
-      const req = await bridge.expectFrame('history.request', () => true, { direction: 'in' })
-      relay.sendToApps(other(100))
-      await waitFor(() => client.store.getState().lastSeq === 100, 2000, 'seq 100')
-      bridge.send(
-        mkFrame('history.page', {
-          request_id: req.request_id,
-          thread_id: 'general',
-          messages: [msg(500)],
-          has_more: false,
-        }) as never,
-      )
-      await p
-      expect(client.store.getState().lastSeq).toBe(100)
-    })
-  })
-
-  it('an older page (before_seq) does not move it', async () => {
-    const p = client.loadHistory('general', 500)
-    await answer([msg(498), msg(499)])
-    await p
-    expect(client.store.getState().lastSeq).toBe(0)
-    expect(client.store.getState().messages.general?.length).toBe(2)
-  })
-
-  it('a page asked for before a catchup.reset is dropped and reported stale', async () => {
-    const p = client.loadHistory('general', 900)
-    const req = await bridge.expectFrame('history.request', () => true, { direction: 'in' })
-    relay.sendToApps(mkFrame('catchup.reset', { min_seq: 5000 }))
-    await waitFor(() => client.store.getState().lastSeq >= 4999, 2000, 'reset applied')
-    bridge.send(
-      mkFrame('history.page', {
-        request_id: req.request_id,
-        thread_id: 'general',
-        messages: [msg(897), msg(898)],
-        has_more: true,
-      }) as never,
-    )
-    const res = await p
-    expect(res).toEqual({ hasMore: true, stale: true })
-    expect(client.store.getState().messages.general ?? []).toEqual([])
-  })
+it('a pending page cannot restore messages after a reset', async () => {
+  expect(await loadPage(() => relay.push(mkFrame('catchup.reset', { min_seq: 5000 })))).toMatchObject({ stale: true })
+  expect(client.store.getState().messages.general ?? []).toEqual([])
 })

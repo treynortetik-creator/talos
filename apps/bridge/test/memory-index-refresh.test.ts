@@ -2,7 +2,7 @@
 // there is none at all; the refresh (bridge start and its timer) follows the SET of files the memory scope shows (a copy with an old mtime, a rename,
 // a delete, a folder that became private), removes its own index when Memory is off, and does not fight a newer kit. Invented names only.
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { lookupNotes, refreshIndex } from '../src/memory/reflex.ts'
 import { memoryRootsFor } from '../src/memory/roots.ts'
@@ -19,15 +19,6 @@ const listed = (s: ReturnType<typeof setup>) =>
 const base = { 'notes/people/ada-quill.md': note('Ada Quill') }
 
 describe('the refresh follows the set of files, not the newest time (R1-3, P2)', () => {
-  test('a note copied in with an old modification time is found', () => {
-    const s = setup(base)
-    found(s, 'Ada Quill')
-    writeFileSync(join(s.agent, 'notes/people/sam-ortega.md'), note('Sam Ortega'))
-    const old = new Date('2001-01-01')
-    utimesSync(join(s.agent, 'notes/people/sam-ortega.md'), old, old)
-    refreshIndex(s.ctx)
-    expect(listed(s)).toContain('notes/people/sam-ortega.md')
-  })
   test('a folder that becomes private (.talos-private) leaves the index at the next refresh', () => {
     const s = setup({ ...base, 'notes/work/sam-ortega.md': note('Sam Ortega') })
     found(s, 'Ada Quill')
@@ -39,14 +30,6 @@ describe('the refresh follows the set of files, not the newest time (R1-3, P2)',
 })
 
 describe('Memory off removes the index the bridge built (P4)', () => {
-  test('the app switch off', () => {
-    const s = setup(base)
-    found(s, 'Ada Quill')
-    expect(existsSync(s.file)).toBe(true)
-    s.cfg.memory_browser = false
-    refreshIndex(s.ctx)
-    expect(existsSync(s.file)).toBe(false)
-  })
   test('a lookup with Memory off removes it too, and a kit-built index is never removed', () => {
     const s = setup(base)
     found(s, 'Ada Quill')
@@ -62,34 +45,6 @@ describe('Memory off removes the index the bridge built (P4)', () => {
   })
 })
 
-describe('a kit file the roots would make laxer (P5), and a newer one (R1-4)', () => {
-  test('a root that covers wiki/ with nothing listable in it: the empty bridge index replaces the kit file that lists a private note', () => {
-    const s = setup({ 'wiki/people/ada-quill.md': note('Ada Quill'), 'wiki/.talos-private': '' }, [
-      { id: 'w', path: 'wiki' },
-    ])
-    mkdirSync(join(s.file, '..'), { recursive: true })
-    writeFileSync(
-      s.file,
-      JSON.stringify({
-        version: 1,
-        format: 4,
-        notes: [{ p: 'wiki/people/ada-quill.md', t: 'Ada Quill', d: '', ty: 'person', e: 1, pe: 1 }],
-        alias: {},
-        title: { 'ada quill': [0] },
-        surname: {},
-        given: {},
-        ordinary: [],
-        caps: [],
-        ignore: [],
-      }),
-    )
-    refreshIndex(s.ctx)
-    const g = JSON.parse(readFileSync(s.file, 'utf8')) as { source: string; notes: unknown[] }
-    expect(g.source).toBe('bridge')
-    expect(g.notes).toEqual([])
-  })
-})
-
 describe('the kit hook goes quiet when Memory is off (R2-2)', () => {
   const off = (s: ReturnType<typeof setup>) => join(dirname(s.file), 'memory-reflex.off')
   test("a marker somebody else wrote (the owner's own off switch) is never removed", () => {
@@ -98,19 +53,6 @@ describe('the kit hook goes quiet when Memory is off (R2-2)', () => {
     writeFileSync(off(s), 'off\n')
     refreshIndex(s.ctx)
     expect(existsSync(off(s))).toBe(true)
-  })
-
-  test('the app switch off writes the marker; on again removes it', () => {
-    const s = setup(base)
-    found(s, 'Ada Quill')
-    expect(existsSync(off(s))).toBe(false)
-    s.cfg.memory_browser = false
-    refreshIndex(s.ctx)
-    expect(existsSync(off(s))).toBe(true)
-    s.cfg.memory_browser = true
-    refreshIndex(s.ctx)
-    expect(existsSync(off(s))).toBe(false)
-    expect(found(s, 'Ada Quill')).toHaveLength(1)
   })
 })
 

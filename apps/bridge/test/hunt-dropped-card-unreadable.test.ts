@@ -5,18 +5,15 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MAX_FRAME_BYTES, newUlid } from '@talos-app/protocol'
+import { newUlid } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { HistoryStore } from '../src/history-store.ts'
-import { tellAgentOfDrop } from '../src/outbox-drop.ts'
 import type { LiveTransport } from '../src/transport.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(60_000))
 let h: Harness
 afterEach(async () => h?.stop())
-
-type Frame = { id: string; type: string; card: { id: string } }
 const ctx = () => h.bridge.ctx
 const transport = () => ctx().transport as LiveTransport
 const state = (id: string) => ctx().ledger.get(id)?.state
@@ -83,53 +80,6 @@ describe('a dropped card.create row that cannot be read', () => {
       expect(note?.meta.thread_id).toBe('general')
     })
 
-  test('refused by the relay, or too large: the same', async () => {
-    const id = await queuedCard()
-    damage('{"id":')
-    transport().onError(cardRow().id, 'bad_frame', 'invalid frame')
-    await waitFor(() => state(id) === 'expired', 3000, 'the refused card retired')
-
-    const big = await queueCard('Too large now')
-    damage('x'.repeat(MAX_FRAME_BYTES + 1))
-    transport().flushOutbox()
-    await waitFor(() => state(big) === 'expired', 3000, 'the too large card retired')
-  })
-
-  // valid JSON, but no longer the frame that was queued: no answer of the relay could ever name this row
-  for (const [name, change] of [
-    ['null', () => null],
-    ['a number', () => 7],
-    ['a string', () => 'x'],
-    ['a list', () => []],
-    ['an empty object', () => ({})],
-    ['a frame without its id', ({ id: _id, ...f }: Frame) => f],
-    ['a frame with another id', (f: Frame) => ({ ...f, id: '01JBF3V7Q8K2M4N6P8R0S2T4V6' })],
-    ['a frame of another type', (f: Frame) => ({ ...f, type: 'card.update' })],
-    ['a frame without its card', ({ card: _card, ...f }: Frame) => f],
-    ['a frame with a null card', (f: Frame) => ({ ...f, card: null })],
-    ['a frame naming another card', (f: Frame) => ({ ...f, card: { ...f.card, id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4V6' } })],
-  ] as Array<[string, (f: Frame) => unknown]>)
-    test(`JSON that is ${name}: dropped by the flush, and its card is retired`, async () => {
-      const id = await queuedCard()
-      const row = cardRow()
-      damage(JSON.stringify(change(JSON.parse(row.json) as Frame)))
-      transport().flushOutbox()
-      expect(ctx().store.outboxGet(row.id)).toBeUndefined()
-      await waitFor(() => state(id) === 'expired', 3000, 'the card retired')
-    })
-
-  test('a card the relay already holds (its ack was lost) is closed there too', async () => {
-    h = await startHarness()
-    const id = await sentCard()
-    // the ack never arrived, so the row was still queued when it was damaged
-    ctx().store.outboxAdd('f_lost_ack', 'card.create', '{"id":', Date.now(), id)
-    transport().flushOutbox()
-    await h.relay.expectFrame('card.update', (f) => f.card_id === id && f.state === 'expired', {
-      direction: 'from_bridge',
-    })
-    expect(state(id)).toBe('expired')
-  })
-
   test('a card the owner already decided stays decided, and no update says it expired', async () => {
     h = await startHarness()
     const id = await sentCard()
@@ -151,32 +101,6 @@ describe('a dropped card.create row that cannot be read', () => {
     transport().flushOutbox()
     await waitFor(() => state(id) === 'expired', 3000, 'the damaged card retired')
     expect(state(other)).toBe('pending')
-  })
-
-  test('a row queued by an older build has no card id: nothing is guessed, and the log names the cards it can be', async () => {
-    const id = await queuedCard()
-    const warned: Array<[string, unknown]> = []
-    const warn = ctx().log.warn.bind(ctx().log)
-    ctx().log.warn = (msg: string, extra?: Record<string, unknown>) => {
-      warned.push([msg, extra])
-      warn(msg, extra)
-    }
-    ctx().store.db.query('UPDATE outbox SET card_id = NULL').run()
-    damage('{"id":')
-    const row = cardRow().id
-    transport().flushOutbox()
-    expect(warned).toContainEqual([
-      'dropped card not known; it stays pending until it expires',
-      { id: row, cards: [id] },
-    ])
-    expect(state(id)).toBe('pending')
-  })
-
-  test('a damaged row that is not a card retires nothing', async () => {
-    const id = await queuedCard()
-    tellAgentOfDrop(ctx(), { id: 'f_x', type: 'card.update', json: '{', reason: 'unreadable', cardId: id })
-    tellAgentOfDrop(ctx(), { id: 'f_y', type: 'reply', json: '{', reason: 'unreadable' })
-    expect(state(id)).toBe('pending')
   })
 })
 

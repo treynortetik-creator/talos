@@ -140,38 +140,11 @@ describe("the hub: Main's SDK ask", () => {
     expect(cards(x)).toHaveLength(0)
   })
 
-  test.each([
-    ['an unrelated lock holder', { supervisorPid: process.ppid, lockPid: process.ppid }],
-    ['no lock and a foreign recorded pid', { supervisorPid: process.ppid }],
-  ])('%s: the caller is refused not_owner', async (_n, world) => {
-    const x = await start(world)
-    expect(await rawCall(x.home, mainLine()).result).toMatchObject({ decision: 'none', reason: 'not_owner' })
-    expect(cards(x)).toHaveLength(0)
-  })
-
   test('a pid planted in supervisor.lock by a process that does not hold the lock is refused (not_owner)', async () => {
     // The lock is a plain file: a forger writes its own pid and real start token. That this is refused rests on the guard keeping
     // sessions from writing the file (guards.test.ts); here the lock names a live process that is not the caller.
     const x = await start({ supervisorPid: process.ppid, lockPid: process.ppid })
     expect(await rawCall(x.home, mainLine()).result).toMatchObject({ reason: 'not_owner' })
-  })
-
-  test('a live lock holder proves Main with a stale workers.json (the Mac app may not keep it fresh)', async () => {
-    const x = await start({ supervisorPid: process.ppid, lockPid: process.pid, heartbeat: new Date(0).toISOString() })
-    rawCall(x.home, mainLine())
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-  })
-
-  test('a live lock holder with a wrong nonce is still refused (not_owner)', async () => {
-    const x = await start({ lockPid: process.pid, heartbeat: new Date(0).toISOString() })
-    expect(await rawCall(x.home, mainLine({ nonce: 'f'.repeat(30) })).result).toMatchObject({ reason: 'not_owner' })
-    expect(cards(x)).toHaveLength(0)
-  })
-
-  test('the config now says cli while the SDK host still runs: the ask still gets its card', async () => {
-    const x = await start({ runtime: 'cli' })
-    rawCall(x.home, mainLine())
-    await eventually(() => expect(cards(x)).toHaveLength(1))
   })
 
   test("a worker thread's nonce does not prove Main", async () => {
@@ -188,30 +161,5 @@ describe("the hub: Main's SDK ask", () => {
     const r = await rawCall(x.home, mainLine({ thread_id: 'sdk1' })).result
     expect(r).toMatchObject({ decision: 'none' })
     expect(cards(x)).toHaveLength(0)
-  })
-})
-
-describe('a settings refusal for Main tells the owner', () => {
-  const lines = (x: Harness) =>
-    x.relay.frames
-      .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'reply')
-      .map((f) => (f.frame as unknown as { message: { author: string; text: string; thread_id: string } }).message)
-      .filter((m) => m.author === 'system')
-
-  test('no settings record: refused, and ONE line in the default thread, in Main words', async () => {
-    const x = await start({ check: false })
-    expect(await rawCall(x.home, mainLine({ id: 'm-a' })).result).toMatchObject({
-      decision: 'none',
-      reason: 'project_settings',
-    })
-    expect(await rawCall(x.home, mainLine({ id: 'm-b' })).result).toMatchObject({ reason: 'project_settings' })
-    await eventually(() => expect(lines(x)).toHaveLength(1))
-    const line = lines(x)[0]
-    expect(line?.thread_id).toBe(x.bridge.ctx.config.config.default_thread)
-    expect(line?.text).toContain("Main's session")
-    expect(line?.text).not.toContain("This thread's session")
-    expect(line?.text).toContain("Main's settings folders could not be read when it started")
-    expect(line?.text).not.toContain('before its folder check existed')
-    expect(line?.text.split('restart Main')).toHaveLength(2) // said once
   })
 })

@@ -123,9 +123,12 @@ check_image() {
     || fail "the disk image, its .sha256 and the build's manifest disagree ($name, run release-app.sh again)"
   cp "$DIR/$name" "$LOGS_DIR/$stable" && [ "$(shasum -a 256 "$LOGS_DIR/$stable" | awk '{print $1}')" = "$sha" ] \
     || fail "could not make $stable, the copy of $name the download link opens"
-  IMAGES+=("$DIR/$name" "$DIR/$name.sha256" "$LOGS_DIR/$stable")
+  printf '%s  %s\n' "$sha" "$stable" > "$LOGS_DIR/$stable.sha256" || fail "could not write $stable.sha256"
+  IMAGES+=("$LOGS_DIR/$stable" "$LOGS_DIR/$stable.sha256")
 }
 check_image universal dmg Talos-Intel.dmg
+# Older relays link invitations to the versioned universal image.
+IMAGES+=("$DIR/Talos-$VERSION-universal.dmg" "$DIR/Talos-$VERSION-universal.dmg.sha256")
 check_image arm64 arm64_dmg Talos.dmg
 
 # 4. The five local-ci statuses on that private commit, newest first per context.

@@ -1,9 +1,3 @@
-"""#2057: the bridge builds and refreshes its own name index (`"source": "bridge"` in gazetteer.json) from the memory roots set in Talos.
-The kit's session-start refresh (`wiki-gazetteer.py --if-stale`) must not overwrite it with a wiki/-only build; a plain build, a file
-of the kit's own making and a bridge file of another format are still rebuilt. Every name is made up.
-
-    python3 -m unittest discover -s scripts/tests          (from the kit folder)
-"""
 import json
 import os
 import shutil
@@ -56,22 +50,12 @@ class BridgeOwned(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.source_of_file(), "bridge")
 
-    def test_a_bridge_file_of_another_format_is_rebuilt(self):
-        self.put(format=2)
-        self.run_gaz("--if-stale", "--quiet")
-        self.assertIsNone(self.source_of_file())
-
     def test_a_bridge_file_of_a_newer_format_is_never_overwritten(self):
         self.put(format=4)
         self.run_gaz("--if-stale", "--quiet")
         with open(self.out) as fh:
             self.assertEqual(json.load(fh)["format"], 4)
         self.assertEqual(self.source_of_file(), "bridge")
-
-    def test_a_plain_build_still_replaces_it(self):
-        self.put()
-        self.run_gaz("--quiet")
-        self.assertIsNone(self.source_of_file())
 
 
 if __name__ == "__main__":

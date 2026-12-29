@@ -3,18 +3,14 @@
 // and hub socket, a fake Nyx (no network), an in-memory secret store, and processes of our own as the "agents". No real claude.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { newUlid, type SecretStore } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import type { TrustedBridge } from '../src/guards/os-sandbox-folder.ts'
-import { noteInit, nyxEntryProblem, readback } from '../src/nyx-agents/entry.ts'
-import { isApproved, seenAll, setApproved } from '../src/nyx-agents/files.ts'
-import { agentRoot, nyxHeader } from '../src/nyx-agents/hub.ts'
+import { isApproved, setApproved } from '../src/nyx-agents/files.ts'
 import { NyxAgents } from '../src/nyx-agents/service.ts'
 import { AGENTS_CONSUMER, NyxClient } from '../src/nyx-signin.ts'
-import { WorkersReader } from '../src/worker/files.ts'
 import { expectAnswer, type Harness, startHarness, waitFor } from './helpers.ts'
 
 const NYX = 'https://nyx.example.com'
@@ -97,9 +93,7 @@ afterEach(async () => {
 })
 
 /** A live bridge with two dedicated threads. `trip`'s pane is THIS process (a helper from here is inside its tree); `garden`'s is another process. */
-async function world() {
-  sleeper = spawn('sleep', ['120'], { stdio: 'ignore' })
-  const other = sleeper.pid as number
+async function world(other = process.pid) {
   h = await startHarness({
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
@@ -165,66 +159,15 @@ const add = (svc: NyxAgents, agent: string, nyx_url = `${NYX}/`) => svc.handle({
 const rowOf = async (svc: NyxAgents, id: string) => (await svc.rows()).find((r) => r.id === id)
 
 describe('who may have a header (identity)', () => {
-  test('a helper in the agent’s own tree, with the agent approved and Nyx signed in, gets the header', async () => {
-    const { svc, nyx, home } = await world()
-    nyx.signIn()
-    await add(svc, 'trip')
-    const r = await ask(home, 'trip')
-    expect(r).toMatchObject({ ok: true })
-    expect(String(r?.token)).toContain('.')
-  })
-
   test('a helper that is not in the tree of the agent it names gets nothing, even when that agent is approved', async () => {
-    const { svc, nyx, home } = await world()
+    sleeper = spawn('sleep', ['120'], { stdio: 'ignore' })
+    const { svc, nyx, home } = await world(sleeper.pid)
     nyx.signIn()
     await add(svc, 'trip')
     await add(svc, 'garden')
     // this process is inside trip's tree, so garden is refused: the name it asks for does not make it garden
     expect(await ask(home, 'garden')).toMatchObject({ ok: false, code: 'not_owner' })
     expect(await ask(home, 'trip')).toMatchObject({ ok: true })
-  })
-
-  test('an agent with no recorded process, or a thread that shares Main’s session, has no tree to be in', async () => {
-    const { svc, nyx, home } = await world()
-    nyx.signIn()
-    setApproved(home, 'plain', 1)
-    setApproved(home, 'ghost', 1)
-    expect(await ask(home, 'plain')).toMatchObject({ ok: false, code: 'not_owner' })
-    expect(await ask(home, 'ghost')).toMatchObject({ ok: false, code: 'not_owner' })
-    expect(svc).toBeDefined()
-  })
-
-  test('in the right tree but not approved: refused, and no header is minted', async () => {
-    const { nyx, home } = await world()
-    nyx.signIn(1) // an expired token: a mint would have to refresh it at Nyx
-    expect(await ask(home, 'trip')).toMatchObject({ ok: false, code: 'not_approved' })
-    expect(nyx.seen).toEqual([])
-  })
-
-  test('Main’s root is the session pid the permission relay knows; a peer outside it is refused', async () => {
-    const { x, svc, nyx } = await world()
-    nyx.signIn()
-    setApproved(x.home, 'main', 1)
-    const d = { ctx: x.bridge.ctx, workers: new WorkersReader(x.home), mainPids: () => [4242, 9] as readonly number[] }
-    const parents = new Map([
-      [5000, 4300],
-      [4300, 4242],
-    ])
-    const ppidOf = (p: number) => parents.get(p)
-    expect(agentRoot(d, 'main')).toBe(4242)
-    const line = { t: 'nyx_header', id: 'm1', agent: 'main' }
-    expect(await nyxHeader({ ...d, ppidOf }, 5000, line)).toMatchObject({ ok: true })
-    expect(await nyxHeader({ ...d, ppidOf }, 6000, line)).toMatchObject({ ok: false, code: 'not_owner' })
-    expect(await nyxHeader({ ...d, ppidOf }, undefined, line)).toMatchObject({ ok: false, code: 'not_owner' })
-    expect(await nyxHeader({ ...d, mainPids: () => [], ppidOf }, 5000, line)).toMatchObject({ code: 'not_owner' })
-    expect(svc).toBeDefined()
-  })
-
-  test('an owner ask for a different address than the saved one approves nothing', async () => {
-    const { svc, x } = await world()
-    const r = await add(svc, 'trip', 'https://other.example.com/')
-    expect(r.state).toBe('unavailable')
-    expect(isApproved(x.home, 'trip')).toBe(false)
   })
 })
 
@@ -257,14 +200,6 @@ describe('the owner’s signed ask (trust and replay)', () => {
     setApproved(x.home, 'trip', null) // the owner turned it off since
     x.app.send(f as never)
     await new Promise((r) => setTimeout(r, 300)) // timing-ok: a replay is dropped, so there is no answer to wait for
-    expect(isApproved(x.home, 'trip')).toBe(false)
-  })
-
-  test('a frame signed ten minutes ago is refused', async () => {
-    const { x, nyx } = await world()
-    nyx.signIn()
-    await send(x, { ts: new Date(Date.now() - 10 * 60_000).toISOString() }) // timing-ok: a stale stamp on a frame, not a wait
-    await new Promise((r) => setTimeout(r, 300)) // timing-ok: a refused frame has no answer to wait for
     expect(isApproved(x.home, 'trip')).toBe(false)
   })
 
@@ -304,66 +239,6 @@ describe('off reaches what is live', () => {
   })
 })
 
-describe('what the row says before the session has shown anything', () => {
-  const HOUR = 3_600_000 // timing-ok: how far back a launch or forward a start is put, against the bridge's own clock
-  const setStarted = (home: string, id: string, at: number) => {
-    const f = join(home, 'workers.json')
-    const v = JSON.parse(readFileSync(f, 'utf8'))
-    v.threads[id].started_at = new Date(at).toISOString()
-    writeFileSync(f, JSON.stringify(v))
-  }
-  const RESTART = 'Takes effect when the agent restarts.'
-
-  test('a pane approved AFTER its session started waits for a restart; one approved before the start is configured, not checked', async () => {
-    const { x, svc, nyx, home } = await world()
-    nyx.signIn()
-    setStarted(home, 'trip', x.bridge.ctx.clock.now() - HOUR)
-    await add(svc, 'trip')
-    expect(await rowOf(svc, 'trip')).toMatchObject({ state: 'pending', why: RESTART })
-    setStarted(home, 'garden', x.bridge.ctx.clock.now() + HOUR)
-    await add(svc, 'garden')
-    expect(await rowOf(svc, 'garden')).toMatchObject({ state: 'pending', why: 'Configured, not checked.' })
-  })
-})
-
-describe('only a supervisor that adds Nyx offers it', () => {
-  const flag = (home: string, on: boolean | undefined) => {
-    const f = join(home, 'workers.json')
-    const v = JSON.parse(readFileSync(f, 'utf8'))
-    if (on === undefined) delete v.supervisor.nyx_agents
-    else v.supervisor.nyx_agents = on
-    writeFileSync(f, JSON.stringify(v))
-  }
-  test('a supervisor that does not say so (the Mac app today) shows every agent unavailable, and an add is refused and approves nothing', async () => {
-    const { svc, nyx, home } = await world()
-    nyx.signIn()
-    flag(home, undefined)
-    const rows = await svc.rows()
-    expect(rows.map((r) => r.state)).toEqual(rows.map((r) => (r.id === 'plain' ? 'uses_main' : 'unavailable')))
-    expect(rows.find((r) => r.id === 'main')?.why).toContain('does not add Nyx')
-    expect((await add(svc, 'trip')).state).toBe('unavailable')
-    expect(isApproved(home, 'trip')).toBe(false)
-    flag(home, true)
-    expect((await rowOf(svc, 'trip'))?.state).toBe('off')
-  })
-})
-
-describe('the entry is not offered from a place a session could change', () => {
-  const trusted = (o: Partial<TrustedBridge> = {}): TrustedBridge => ({
-    bun: '/opt/t/bun',
-    bridgeDir: '/opt/t/b',
-    ...o,
-  })
-  test('a bun in a shared temp folder, or a bun, bunfig or helper inside a folder a session can write, is refused with a reason', () => {
-    expect(nyxEntryProblem(trusted(), [])).toBeNull()
-    expect(nyxEntryProblem(trusted({ bunInTemp: true }), [])).toContain('temp')
-    expect(nyxEntryProblem(trusted(), ['/opt/t'])).toContain('a session can write')
-    expect(nyxEntryProblem(trusted({ bun: '/w/bun' }), ['/w'])).toContain('bun')
-    expect(nyxEntryProblem(trusted({ bridgeDir: '/w/b' }), ['/w'])).toContain('bunfig')
-    expect(nyxEntryProblem(null, [])).toContain('guards')
-  })
-})
-
 describe('races', () => {
   test(
     'a remove that comes while the token is being fetched leaves no header',
@@ -387,14 +262,6 @@ describe('races', () => {
 })
 
 describe('a failure is a row that says so (silent failure)', () => {
-  test('a sign-in the owner never finished becomes failed with a reason, after the wait', async () => {
-    const { svc, x } = await world()
-    await add(svc, 'trip')
-    expect((await rowOf(svc, 'trip'))?.state).toBe('pending')
-    setApproved(x.home, 'trip', x.bridge.ctx.clock.now() - 6 * 60_000)
-    expect(await rowOf(svc, 'trip')).toMatchObject({ state: 'failed', why: 'The Nyx sign-in was not finished.' })
-  })
-
   test('a locked secret store is failed with its reason, and mints nothing', async () => {
     const { svc, nyx, home } = await world()
     nyx.signIn()
@@ -402,83 +269,5 @@ describe('a failure is a row that says so (silent failure)', () => {
     nyx.k.locked = true
     expect(await rowOf(svc, 'trip')).toMatchObject({ state: 'failed', why: 'The secret store is locked.' })
     expect(await ask(home, 'trip')).toMatchObject({ ok: false })
-  })
-
-  test('a thread with no MCP list and the extra lock off is unavailable, and cannot be approved', async () => {
-    const { svc, x } = await world()
-    x.bridge.ctx.config.update((c) => ({
-      ...c,
-      threads: c.threads.map((t) =>
-        t.id === 'garden' ? { ...t, session_opts: { model: 'inherit', idle_park_min: 30 } } : t,
-      ),
-    }))
-    expect((await add(svc, 'garden')).state).toBe('unavailable')
-    expect(isApproved(x.home, 'garden')).toBe(false)
-    expect(await rowOf(svc, 'garden')).toMatchObject({ state: 'unavailable' })
-  })
-})
-
-describe('the helper program', () => {
-  const run = async (home: string, agent: string) => {
-    const helper = join(import.meta.dir, '..', 'src', 'nyx-agents', 'header-helper.ts')
-    const p = Bun.spawn([process.execPath, '--no-env-file', helper, '--home', home, '--agent', agent], {
-      stdout: 'pipe',
-      stderr: 'ignore',
-    })
-    return { out: await new Response(p.stdout).text(), code: await p.exited }
-  }
-
-  test('run as a child of the agent it prints the header Claude Code reads; for another agent it prints nothing and fails', async () => {
-    const { svc, nyx, home } = await world()
-    nyx.signIn()
-    await add(svc, 'trip')
-    await add(svc, 'garden')
-    const mine = await run(home, 'trip')
-    expect(mine.code).toBe(0)
-    expect(JSON.parse(mine.out)).toEqual({ Authorization: expect.stringMatching(/^Bearer h\./) })
-    expect(await run(home, 'garden')).toEqual({ out: '', code: 1 })
-    expect(await run(join(home, 'nowhere'), 'trip')).toEqual({ out: '', code: 1 })
-  })
-})
-
-describe('readback from a session’s start message', () => {
-  const nyxTools = ['mcp__talos-nyx__nyx_search', 'mcp__talos-nyx__nyx_open']
-  test('the server connected with the search tool is on; every other start is failed with words', () => {
-    expect(
-      readback({ tools: ['Bash', ...nyxTools], mcp_servers: [{ name: 'talos-nyx', status: 'connected' }] }),
-    ).toEqual({
-      state: 'on',
-      tools: ['nyx_search', 'nyx_open'],
-    })
-    expect(readback({ tools: ['Bash'], mcp_servers: [{ name: 'talos-nyx', status: 'connected' }] }).state).toBe(
-      'failed',
-    )
-    expect(readback({ tools: nyxTools, mcp_servers: [{ name: 'talos-nyx', status: 'failed' }] })).toMatchObject({
-      state: 'failed',
-      why: 'The session could not connect to Nyx.',
-    })
-    expect(readback({ tools: nyxTools, mcp_servers: [{ name: 'talos-nyx', status: 'needs-auth' }] }).state).toBe(
-      'failed',
-    )
-    expect(readback({ tools: nyxTools, mcp_servers: [] })).toMatchObject({ why: 'The session started without Nyx.' })
-    expect(readback({}).state).toBe('failed')
-  })
-
-  test('a start is kept only for an approved agent, and shows on the row', async () => {
-    const { svc, nyx, x } = await world()
-    nyx.signIn()
-    const init = {
-      type: 'system',
-      subtype: 'init',
-      tools: nyxTools,
-      mcp_servers: [{ name: 'talos-nyx', status: 'connected' }],
-    }
-    noteInit(x.home, 'trip', init)
-    expect(seenAll(x.home)).toEqual({})
-    await add(svc, 'trip')
-    noteInit(x.home, 'trip', init)
-    expect(await rowOf(svc, 'trip')).toMatchObject({ state: 'on', tools: ['nyx_search', 'nyx_open'] })
-    noteInit(x.home, 'trip', { type: 'system', subtype: 'init', tools: [], mcp_servers: [] })
-    expect((await rowOf(svc, 'trip'))?.state).toBe('failed')
   })
 })

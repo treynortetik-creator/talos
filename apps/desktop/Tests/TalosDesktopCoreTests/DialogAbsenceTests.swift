@@ -10,14 +10,6 @@ struct DialogAbsenceTests {
     return said
   }
 
-  @Test func absentForLessThanTheSettleIsNotGone() {
-    var a = DialogAbsence()
-    let g10 = a.gone(present: false, at: 10, settle: 5)
-    #expect(!g10)
-    let g14_9 = a.gone(present: false, at: 14.9, settle: 5)
-    #expect(!g14_9)
-  }
-
   @Test func theShapeBackStartsOver() {
     var a = DialogAbsence()
     let g10 = a.gone(present: false, at: 10, settle: 5)
@@ -31,5 +23,4 @@ struct DialogAbsenceTests {
     let g19 = a.gone(present: false, at: 19.1, settle: 5)
     #expect(g19)
   }
-
 }

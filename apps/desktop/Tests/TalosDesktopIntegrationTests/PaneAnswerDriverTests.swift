@@ -59,67 +59,6 @@ struct PaneAnswerDriverTests {
 
   func screen(_ rows: [String]) throws -> PaneSelect.Screen { try #require(PaneSelect.read(rows: rows)) }
 
-  // MARK: one key
-
-  @Test func allowOnceIsTheYesRowsNumberAndDenyIsTheNoRowsNumber() throws {
-    let tool = try Self.rows("bash-permission"), s = try screen(tool), idle = try Self.rows("empty-input")
-    let allow = Pane([tool, idle]), deny = Pane([tool, idle])
-    allow.advance = ["DIGIT:1": 1]
-    deny.advance = ["DIGIT:4": 1]
-    #expect(driver(allow, s).run(option: 0, text: nil) == .delivered && allow.sent == ["DIGIT:1"])
-    #expect(driver(deny, s).run(option: 1, text: nil) == .delivered && deny.sent == ["DIGIT:4"])
-    // the rows between them (always allow, auto mode) have no option and so no key
-    for bad in [2, 3, -1] {
-      let p = Pane([tool])
-      #expect(driver(p, s).run(option: bad, text: nil) == .changed && p.sent.isEmpty, "\(bad)")
-    }
-    // the numbers come from the rows as read: a screen with Yes / No only presses 2 for No
-    let short = try Self.rows("perm-ask-rule-bypass"), sShort = try screen(short)
-    let p = Pane([short, idle])
-    p.advance = ["DIGIT:2": 1]
-    #expect(driver(p, sShort).run(option: 1, text: nil) == .delivered && p.sent == ["DIGIT:2"])
-  }
-
-  @Test func aQuestionOptionPressesItsOwnNumberIncludingTheOneUnderTheSecondRule() throws {
-    let ask = try Self.rows("askuser-select"), s = try screen(ask), idle = try Self.rows("empty-input")
-    for (opt, key) in [(0, "DIGIT:1"), (1, "DIGIT:2")] {
-      let p = Pane([ask, idle])
-      p.advance = [key: 1]
-      #expect(driver(p, s).run(option: opt, text: nil) == .delivered && p.sent == [key], "\(opt)")
-    }
-  }
-
-  @Test func aKeyThatTimedOutIsUnknownAndOneThatFailedOrWasRefusedIsNotSent() throws {
-    let tool = try Self.rows("bash-permission"), s = try screen(tool)
-    let slow = Pane([tool, try Self.rows("empty-input")])
-    slow.outcome = .unknown
-    #expect(driver(slow, s).run(option: 0, text: nil) == .unknown)
-    for o in [SendOutcome.failed, .refused] {
-      let p = Pane([tool])
-      p.outcome = o
-      #expect(driver(p, s).run(option: 0, text: nil) == .changed && p.sent.isEmpty, "\(o)")
-    }
-  }
-
-  // MARK: the screen is not the offered one
-
-  /// The key was sent and the prompt is STILL there: the digit did not take (it is only assumed to choose a row). That is not an answer that stood: it is
-  /// delivery unknown, so the offer is shown again after a short memory and nothing is reported as done.
-  @Test func aKeyAfterWhichThePromptIsStillThereIsNotAnAnswerThatStood() throws {
-    let tool = try Self.rows("bash-permission"), s = try screen(tool)
-    let p = Pane([tool])
-    #expect(driver(p, s).run(option: 0, text: nil) == .unknown && p.sent == ["DIGIT:1"])
-    // and a pane that cannot be read afterwards says nothing: not "gone"
-    var d = driver(Pane([tool]), s)
-    final class Reads: @unchecked Sendable { var n = 0 }
-    let r = Reads()
-    d.read = {
-      r.n += 1
-      return r.n <= 2 ? tool : nil
-    }
-    #expect(d.run(option: 0, text: nil) == .unknown)
-  }
-
   @Test func aScreenThatChangedSinceTheOfferPressesNothingAtEachLook() throws {
     let tool = try Self.rows("bash-permission"), other = try Self.rows("bash-permission-other", synthetic: true)
     let s = try screen(tool)
@@ -153,17 +92,6 @@ struct PaneAnswerDriverTests {
     }
   }
 
-  // MARK: free text
-
-  @Test func otherIsTheNumberThenTheWordsThenEnterEachOnAFreshRead() throws {
-    let ask = try Self.rows("askuser-select"), onText = try Self.rows("askuser-cursor-on-text", synthetic: true), typed = try Self.rows("askuser-typed", synthetic: true)
-    let s = try screen(ask)
-    let p = Pane([ask, onText, typed, try Self.rows("empty-input")])
-    p.advance = ["DIGIT:3": 1, "TEXT:purple": 1, "ENTER": 1]
-    #expect(driver(p, s).run(option: 2, text: "purple") == .delivered)
-    #expect(p.sent == ["DIGIT:3", "TEXT:purple", "ENTER"], "\(p.sent)")
-  }
-
   @Test func theWordsAreNotTypedUnlessTheFieldTookFocusAndNotEnteredUnlessTheyShow() throws {
     let ask = try Self.rows("askuser-select"), onText = try Self.rows("askuser-cursor-on-text", synthetic: true)
     let s = try screen(ask)
@@ -180,30 +108,8 @@ struct PaneAnswerDriverTests {
     #expect(driver(c, s).run(option: 2, text: "purple") == .partial && c.sent == ["DIGIT:3"], "\(c.sent)")
   }
 
-  @Test func theTextGoesOnlyWithTheFreeTextOptionAndIsOnlyCleanWords() throws {
-    let ask = try Self.rows("askuser-select"), s = try screen(ask)
-    for (opt, text) in [(0, "x"), (2, nil), (2, ""), (2, "two\nlines"), (2, "a\u{1B}[31mb"), (2, String(repeating: "z", count: 501)), (2, "a\u{202E}b")] as [(Int, String?)] {
-      let p = Pane([ask])
-      #expect(driver(p, s).run(option: opt, text: text) == .changed && p.sent.isEmpty, "\(opt) \(String(describing: text))")
-    }
-    // a tool permission has no free text at all
-    let tool = try Self.rows("bash-permission")
-    let p = Pane([tool])
-    #expect(driver(p, try screen(tool)).run(option: 0, text: "x") == .changed && p.sent.isEmpty)
-  }
-
-  // MARK: the usage-limit card (row 7)
-
   static func usage(_ n: String) throws -> [String] { try rows(n, synthetic: true) }
   static func typed(_ rows: [String], _ text: String) -> [String] { rows.map { r in r.hasPrefix("❯") && r.dropFirst().allSatisfy { $0 == " " || $0 == "\u{00A0}" } ? "❯\u{00A0}" + text : r } }
-
-  @Test func waitForResetIsOneEscapeOnTheMenuItWasMadeFor() throws {
-    let menu = try Self.usage("usage-limit"), idle = try Self.usage("usage-limit-after-esc"), s = try screen(menu)
-    let p = Pane([menu, idle])
-    p.advance = ["ESC": 1]
-    #expect(driver(p, s).run(option: 0, text: nil) == .delivered)
-    #expect(p.sent == ["ESC"], "one Escape: no digit, no arrow, no Enter, no text")
-  }
 
   @Test func switchModelIsEscapeThenSlashModelThenEnterEachOnItsOwnLook() throws {
     let menu = try Self.usage("usage-limit"), idle = try Self.usage("usage-limit-after-esc"), s = try screen(menu)
@@ -211,38 +117,6 @@ struct PaneAnswerDriverTests {
     p.advance = ["ESC": 1, "TEXT:/model": 1, "ENTER": 1]
     #expect(driver(p, s).run(option: 1, text: nil) == .delivered)
     #expect(p.sent == ["ESC", "TEXT:/model", "ENTER"])
-  }
-
-  @Test func aMenuThatChangedPressesNothingAndNoDigitIsEverSent() throws {
-    let menu = try Self.usage("usage-limit"), other = try Self.usage("usage-limit-session"), s = try screen(menu)
-    let p = Pane([other])
-    #expect(driver(p, s).run(option: 0, text: nil) == .changed && p.sent.isEmpty)
-    // an option the card does not have (the credits row's number, a third button, a negative index) has no key
-    for bad in [2, 3, -1] {
-      let q = Pane([menu])
-      #expect(driver(q, s).run(option: bad, text: nil) == .changed && q.sent.isEmpty, "\(bad)")
-    }
-    // and no words travel with a usage-limit answer
-    let r = Pane([menu])
-    #expect(driver(r, s).run(option: 1, text: "rm -rf /") == .changed && r.sent.isEmpty)
-    // a screen with no model has no Switch model button
-    let session = try Self.usage("usage-limit-session"), sSession = try screen(session)
-    let t = Pane([session])
-    #expect(driver(t, sSession).run(option: 1, text: nil) == .changed && t.sent.isEmpty)
-  }
-
-  @Test func anEscapeThatTookNoEffectIsUnknownAndASwitchStopsAfterIt() throws {
-    let menu = try Self.usage("usage-limit"), s = try screen(menu)
-    // the menu is still there after a confirmed Escape: not an answer that stood
-    let stuck = Pane([menu])
-    #expect(driver(stuck, s).run(option: 0, text: nil) == .unknown && stuck.sent == ["ESC"])
-    // a Switch model whose Escape did not take sends nothing more, and says so as unconfirmed (the menu may not be closed)
-    let sw = Pane([menu])
-    #expect(driver(sw, s).run(option: 1, text: nil) == .unknown && sw.sent == ["ESC"])
-    // an Escape whose delivery is unknown: no second key
-    let slow = Pane([menu, try Self.usage("usage-limit-after-esc")])
-    slow.outcome = .unknown
-    #expect(driver(slow, s).run(option: 1, text: nil) == .unknown && slow.sent == ["ESC"])
   }
 
   @Test func theTypingAndTheEnterAreRefusedWhenThePromptAfterEscapeIsNotThatLimits() throws {

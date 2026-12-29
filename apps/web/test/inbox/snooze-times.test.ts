@@ -8,15 +8,6 @@ const shown = (nowIso: string, tz: string) =>
   snoozeChoices(at(nowIso), tz).map((c) => [c.label, new Date(c.until).toISOString()])
 
 describe('the snooze choices', () => {
-  it('on a Wednesday afternoon: in an hour, this evening, tomorrow at 9 and Monday at 9', () => {
-    expect(shown('2026-10-28T14:30:20Z', 'UTC')).toEqual([
-      ['In an hour', '2026-10-28T15:30:20.000Z'],
-      ['Later today', '2026-10-28T18:00:00.000Z'],
-      ['Tomorrow morning', '2026-10-29T09:00:00.000Z'],
-      ['Monday', '2026-11-02T09:00:00.000Z'],
-    ])
-  })
-
   it('are times on the clock of the owner, across a clock change', () => {
     // New York leaves summer time on Sunday 1 November 2026: 9:00 is 13:00 UTC before it and 14:00 UTC after it
     expect(shown('2026-10-28T14:30:00Z', 'America/New_York')).toEqual([

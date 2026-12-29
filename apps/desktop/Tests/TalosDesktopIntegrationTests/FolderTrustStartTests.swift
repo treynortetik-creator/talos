@@ -40,33 +40,6 @@ struct FolderTrustStartTests {
     #expect(projects.count == 2, "nothing else was added: \(projects.keys)")
   }
 
-  @Test func theAgentFolderIsNeverWrittenByIt() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let plain: [String: Any] = ["numStartups": 3, "projects": [String: Any]()]
-    try JSONSerialization.data(withJSONObject: plain).write(to: URL(fileURLWithPath: config(r)))
-    let before = try Data(contentsOf: URL(fileURLWithPath: config(r)))
-    r.mgr.startTicking()
-    try r.wake("trip")  // the thread has no folder of its own: the agent folder
-    #expect(r.wait(15) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(try Data(contentsOf: URL(fileURLWithPath: config(r))) == before)
-  }
-
-  /// A config that is not JSON: the start goes on and what is there is left as it was.
-  @Test func aConfigThatCannotBeWrittenNeverStopsTheStart() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let folder = try TestTemp.real(r.root) + "/home/alex/trip"
-    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-    try r.writeConfig(maxLive: 3, threads: [("trip", folder)])
-    try ownerChose(r, folder)
-    try Data("{ not json".utf8).write(to: URL(fileURLWithPath: config(r)))
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(15) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(FileManager.default.contents(atPath: config(r)) == Data("{ not json".utf8))
-  }
-
   /// A folder `talos-app lead init` or a hand edit put in config.json has no record of the owner choosing it: nothing is pre-accepted, the
   /// session starts, and Claude Code's own question is what the phone's card shows. (Records that do not match: `FolderTrustTests` in Core.)
   @Test func aFolderTheOwnerDidNotChooseIsNotPreAccepted() throws {

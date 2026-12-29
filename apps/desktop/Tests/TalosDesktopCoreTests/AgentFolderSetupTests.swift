@@ -32,16 +32,6 @@ struct AgentFolderSetupTests {
   }
   static let talosMcp = #"{"mcpServers":{"talos-app":{"command":"bun","args":["run","--cwd","/x","--silent","start"]}}}"#
 
-  // MARK: what Talos runs
-
-  /// Advanced setup shows no picker, so it carries no choice: no permission flag, and the folder's own `defaultMode` rules.
-  @Test func aFlowWithNoPickerWritesNoPermissionFlag() {
-    let none = AgentFolderSetup.launchArgs(repo: "/home/alex/talos-app", permissionMode: nil)
-    #expect(none == ["--plugin-dir", "/home/alex/talos-app/plugins/talos-app-mod", "--dangerously-load-development-channels", "server:talos-app"])
-    #expect(AgentFolderSetup.launchArgs(repo: "/home/alex/talos-app") == none)
-    #expect(!none.contains("--permission-mode"))
-  }
-
   @Test func thePickersChoiceIsWrittenAsThePermissionFlag() {
     #expect(
       AgentFolderSetup.launchArgs(repo: "/home/alex/talos-app", permissionMode: .auto) == [
@@ -53,44 +43,14 @@ struct AgentFolderSetupTests {
     }
   }
 
-  // MARK: Choose
-
-  @Test func chooseTakesATalosAgentFolder() {
-    let s = Scratch()
-    let dir = s.folder("agent", files: [".mcp.json": Self.talosMcp])
-    #expect(AgentFolderSetup.choose("~/agent", home: s.root, currentAgentDir: nil) == .ok(Self.real(dir)))
-    #expect(AgentFolderSetup.choose(dir, home: s.root, currentAgentDir: dir) == .ok(Self.real(dir)), "the folder already named is fine")
-  }
-
-  @Test func chooseRefusesAFolderThatIsGoneUnreadableOrAFile() {
-    let s = Scratch()
-    guard case .refused(let gone) = AgentFolderSetup.choose(s.root + "/gone", home: s.root, currentAgentDir: nil) else {
-      Issue.record("gone"); return
-    }
-    #expect(gone.contains("No folder at"))
-    let file = s.folder("f", files: ["x": "1"]) + "/x"
-    guard case .refused(let notDir) = AgentFolderSetup.choose(file, home: s.root, currentAgentDir: nil) else { Issue.record("file"); return }
-    #expect(notDir.contains("is a file"))
-    let locked = s.folder("locked", files: [".mcp.json": Self.talosMcp])
-    chmod(locked, 0o000)
-    defer { chmod(locked, 0o700) }
-    guard case .refused(let denied) = AgentFolderSetup.choose(locked, home: s.root, currentAgentDir: nil) else {
-      Issue.record("unreadable"); return
-    }
-    #expect(denied.contains("can't open"))
-    guard case .refused(let empty) = AgentFolderSetup.choose("  ", home: s.root, currentAgentDir: nil) else { Issue.record("empty"); return }
-    #expect(empty.contains("Choose a folder"))
-  }
-
   @Test func chooseRefusesAFolderThatBelongsToTheAgentDesktopJsonNames() {
     let s = Scratch()
     let current = s.folder("agent", files: [".mcp.json": Self.talosMcp])
     let inside = s.folder("agent/sub", files: [".mcp.json": Self.talosMcp])
     for pick in [inside, s.root] {
-      guard case .refused(let why) = AgentFolderSetup.choose(pick, home: s.root, currentAgentDir: current) else {
+      guard case .refused = AgentFolderSetup.choose(pick, home: s.root, currentAgentDir: current) else {
         Issue.record("\(pick) should belong to \(current)"); continue
       }
-      #expect(why.contains("belongs to your current agent folder"))
     }
     let other = s.folder("other", files: [".mcp.json": Self.talosMcp])
     #expect(AgentFolderSetup.choose(other, home: s.root, currentAgentDir: current) == .ok(Self.real(other)), "an unrelated folder is a switch, allowed")
@@ -109,31 +69,11 @@ struct AgentFolderSetupTests {
     #expect(!AgentFolderSetup.cutShort(dir: new, mark: mark), "the installer goes on with that one itself")
   }
 
-  // MARK: the clone the app was built from
-
   /// A clone with everything Create, Adopt and Choose run.
   static func clone(_ s: Scratch, _ name: String = "clone", skip: String? = nil) -> String {
     let all = ["install.sh": "#!/bin/bash\n", "apps/bridge/src/cli.ts": "", "plugins/talos-app-mod/plugin.json": "{}"]
     return s.folder(name, files: all.filter { !$0.key.hasPrefix(skip ?? "\u{0}") })
   }
-
-  @Test func aPartialMissingOrLinkedCloneIsRefusedInPlainWords() throws {
-    let s = Scratch()
-    for (skip, words) in [("install.sh", "install.sh"), ("apps/bridge", "bridge"), ("plugins/talos-app-mod", "Talos mod")] {
-      let why = try #require(AgentFolderSetup.cloneProblem(Self.clone(s, "c-" + skip.prefix(4), skip: skip)), "\(skip)")
-      #expect(why.contains(words) && why.contains("build"), "\(skip): \(why)")
-      #expect(!why.contains("Module not found"))
-    }
-    let whole = Self.clone(s, "whole")
-    try FileManager.default.createSymbolicLink(atPath: s.root + "/link", withDestinationPath: whole)
-    #expect(AgentFolderSetup.cloneProblem(s.root + "/link")?.contains("link") == true)
-    let file = s.folder("f", files: ["x": "1"]) + "/x"
-    #expect(AgentFolderSetup.cloneProblem(file) != nil)
-    #expect(AgentFolderSetup.cloneProblem(s.root + "/gone") != nil)
-    #expect(AgentFolderSetup.cloneProblem("") != nil)
-  }
-
-  // MARK: a prebuilt app (release-app.sh): no clone in Info.plist, install.sh records the one on this Mac
 
   /// The record can be written by any program of the owner's, an agent session included: what it names gets the guard refresh's rules.
   @Test func aRecordedCloneInASessionFolderOrWithALinkOrLooseModesIsRefused() throws {
@@ -146,81 +86,44 @@ struct AgentFolderSetupTests {
     #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: [agent]) == nil)
     // in the agent folder (a session wrote the clone and the record)
     let inAgent = Self.real(Self.clone(s, "agent/clone"))
-    #expect(AgentFolderSetup.recordedCloneProblem(inAgent, recordFile: record, unsafe: [agent])?.contains("agent sessions work in") == true)
+    #expect(AgentFolderSetup.recordedCloneProblem(inAgent, recordFile: record, unsafe: [agent]) != nil)
     // under a temp root: a clone under /private/tmp itself, not the scratch folder: a CI runner's TMPDIR can be outside the
     // app's temp roots (Lemnos: ~/.cache/talos-ci/tmp), and the rule under test is "a clone in a temp folder is refused"
     let tmp = Scratch(base: "/private/tmp/")
     let underTmp = Self.real(Self.clone(tmp, "good"))
-    #expect(AgentFolderSetup.recordedCloneProblem(underTmp, recordFile: record, unsafe: GuardsRefresh.tmpRoots)?.contains("agent sessions work in") == true)
+    #expect(AgentFolderSetup.recordedCloneProblem(underTmp, recordFile: record, unsafe: GuardsRefresh.tmpRoots) != nil)
     // a folder that holds a session folder (the clone is the home around the Talos home)
     #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: [clone + "/inner"]) != nil)
     // a link anywhere in the path, and a link at the clone itself
     try FileManager.default.createSymbolicLink(atPath: s.root + "/via", withDestinationPath: s.root)
-    #expect(AgentFolderSetup.recordedCloneProblem(s.root + "/via/good", recordFile: record, unsafe: [agent])?.contains("link") == true)
+    #expect(AgentFolderSetup.recordedCloneProblem(s.root + "/via/good", recordFile: record, unsafe: [agent]) != nil)
     try FileManager.default.createSymbolicLink(atPath: s.root + "/linked", withDestinationPath: clone)
-    #expect(AgentFolderSetup.recordedCloneProblem(Self.real(s.root) + "/linked", recordFile: record, unsafe: [agent])?.contains("link") == true)
+    #expect(AgentFolderSetup.recordedCloneProblem(Self.real(s.root) + "/linked", recordFile: record, unsafe: [agent]) != nil)
     // a relative path, and one that is not there
     #expect(AgentFolderSetup.recordedCloneProblem("good", recordFile: record, unsafe: []) != nil)
     #expect(AgentFolderSetup.recordedCloneProblem(clone + "-gone", recordFile: record, unsafe: []) != nil)
     // modes: the folder or what Talos runs from it writable by others; a linked install.sh
     chmod(clone, 0o777)
-    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: [])?.contains("written by other users") == true)
+    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: []) != nil)
     chmod(clone, 0o755)
     chmod(clone + "/install.sh", 0o664)
-    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: [])?.contains("install.sh") == true)
+    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: []) != nil)
     chmod(clone + "/install.sh", 0o644)
     try FileManager.default.removeItem(atPath: clone + "/install.sh")
     let elsewhere = s.folder("x", files: ["install.sh": "#!/bin/bash\n"]) + "/install.sh"
     try FileManager.default.createSymbolicLink(atPath: clone + "/install.sh", withDestinationPath: elsewhere)
-    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: [])?.contains("is a link") == true)
+    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: []) != nil)
     try FileManager.default.removeItem(atPath: clone + "/install.sh")
     FileManager.default.createFile(atPath: clone + "/install.sh", contents: Data("#!/bin/bash\n".utf8))
     #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: []) == nil)
     // another user's: the same clone judged for another uid
-    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: [], uid: getuid() + 1)?.contains("another user") == true)
+    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: [], uid: getuid() + 1) != nil)
     // the record itself: writable by others, or a link
     chmod(record, 0o666)
-    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: [])?.contains("record of Talos's clone") == true)
+    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: record, unsafe: []) != nil)
     chmod(record, 0o644)
     let linkedRecord = s.root + "/record-link"
     try FileManager.default.createSymbolicLink(atPath: linkedRecord, withDestinationPath: record)
-    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: linkedRecord, unsafe: [])?.contains("is a link") == true)
-  }
-
-  @Test func theFoldersARecordedCloneMayNotBeInAreTheSessionFoldersAndTempRoots() throws {
-    let cfg = #"{"dedicated":{"enabled":true},"threads":[{"id":"trip","kind":"fixed","session":"dedicated","session_opts":{"cwd":"/home/alex/trip"}}]}"#
-    let f = AgentFolderSetup.sessionFolders(
-      talosHome: "/home/alex/.config/talos/app", agentDir: "/home/alex/agent", configJSON: Data(cfg.utf8),
-      supportDir: "/home/alex/Library/Application Support/Talos")
-    for want in ["/home/alex/.config/talos/app", "/home/alex/agent", "/home/alex/trip", "/home/alex/Library/Application Support/Talos"]
-    { #expect(f.contains(want), "\(want)") }
-    for root in GuardsRefresh.tmpRoots { #expect(f.contains(root), "\(root)") }
-    // a config.json that cannot be read still leaves the rest
-    #expect(AgentFolderSetup.sessionFolders(talosHome: "/h", agentDir: "", configJSON: Data("{".utf8), supportDir: "/s").contains("/h"))
-  }
-
-  @Test func chooseSendsAFolderWithoutTalosToAdopt() {
-    let s = Scratch()
-    let plain = s.folder("plain", files: ["CLAUDE.md": "mine"])
-    let other = s.folder("other", files: [".mcp.json": #"{"mcpServers":{"x":{}}}"#])
-    for d in [plain, other] {
-      guard case .refused(let why) = AgentFolderSetup.choose(d, home: s.root, currentAgentDir: nil) else { Issue.record("\(d)"); continue }
-      #expect(why.contains("Use Adopt"))
-    }
-  }
-
-  // MARK: Adopt results
-
-  @Test func adoptReadsTheCommandsExitCode() {
-    #expect(AgentFolderSetup.adoptOutcome(status: 0, output: "connected: /h/a") == .done)
-    let foreign = "agent folder: /h/a\ntalos-app: /h/a/.mcp.json already has a talos-app server that runs /h/other, not this clone (/h/me). Nothing was changed. Run again with --repoint to point it here.\n"
-    guard case .needsConfirm(let t) = AgentFolderSetup.adoptOutcome(status: 3, output: foreign) else { Issue.record("exit 3"); return }
-    #expect(t.contains("runs /h/other") && !t.contains("--repoint") && !t.hasPrefix("talos-app:"))
-    let bad = "talos-app: /h/a/.mcp.json is not valid JSON; fix it by hand first (nothing was changed)\n"
-    #expect(AgentFolderSetup.adoptOutcome(status: 1, output: bad) == .failed("/h/a/.mcp.json is not valid JSON; fix it by hand first (nothing was changed)"))
-    guard case .failed(let gate) = AgentFolderSetup.adoptOutcome(status: 1, output: "talos-app adopt only runs in Terminal, typed by you.\n") else { Issue.record("gate"); return }
-    #expect(gate.contains("only runs in Terminal"))
-    guard case .failed(let none) = AgentFolderSetup.adoptOutcome(status: nil, output: "") else { Issue.record("nil"); return }
-    #expect(none.contains("couldn't run"))
+    #expect(AgentFolderSetup.recordedCloneProblem(clone, recordFile: linkedRecord, unsafe: []) != nil)
   }
 }

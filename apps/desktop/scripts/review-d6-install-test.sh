@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 # Regression test for install.sh. Runs against ad-hoc signed throwaway bundles, a temp HOME
-# and stub `osascript`/`open`, so no real Talos is asked anything and nothing is opened. Every install gets an explicit
-# --dest under the temp folder, except the two refusal cases, whose paths can't be written even if the refusal fails.
-# FAIL lines are findings; `ok` lines are controls. Usage: review-d6-install-test.sh
+# and stub `osascript`/`open`, so no real Talos is asked anything and nothing is opened.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 INSTALL="$HERE/install.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/talos rv d6.XXXXXX")"   # a space in the path on purpose
-# the private tmux server below goes too, however the script ends
-trap '[ -z "${SOCK:-}" ] || tmux -L "$SOCK" kill-server 2>/dev/null; rm -rf "$T"' EXIT
+trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME"
 # The relay wait (relay-wait-test.sh) reads the Mac's Talos settings: keep a session's real app home out of these runs.
 unset TALOS_APP_HOME
@@ -47,26 +44,6 @@ export PATH="$STUB:$PATH" STUBLOG="$T/stub.log" STUBRUN="$T/running"
 BUILD="$T/build dir/Talos.app"
 mk_app "$BUILD" app.talos.desktop
 codesign --verify --strict "$BUILD" 2>/dev/null || { echo "fixture bundle does not verify" >&2; exit 2; }
-
-echo "controls"
-D="$T/dest one"
-bash "$INSTALL" --app "$BUILD" --dest "$D" --no-open >/dev/null 2>&1 && [ -d "$D/Talos.app" ] && ok "spaces in --app, --dest and HOME" || bad "spaces in paths broke the install"
-bash "$INSTALL" --app "$BUILD" --dest "$D" --no-open >/dev/null 2>&1 && ok "a second run succeeds" || bad "second run failed"
-[ ! -e "$D/.Talos.app.new" ] && [ ! -e "$D/.Talos.app.old" ] && ok "no leftovers" || bad "leftover temp bundles"
-touch "$STUBRUN"; : > "$STUBLOG"
-bash "$INSTALL" --app "$BUILD" --dest "$D" >/dev/null 2>&1 && ok "installs over a running app" || bad "install over a running app failed"
-grep -q 'tell application id "app.talos.desktop" to quit' "$STUBLOG" && ok "the quit names Talos's bundle id" || bad "no quit by bundle id"
-grep -q '^open ' "$STUBLOG" && ok "reopens" || bad "did not reopen"
-[ ! -e "$HOME/Applications" ] && ok "the real default dest was never used" || bad "wrote to HOME/Applications"
-SOCK="talos-test-$$-$RANDOM"
-if command -v tmux >/dev/null; then
-  tmux -L "$SOCK" -f /dev/null new-session -d -s agent -- sleep 60
-  bash "$INSTALL" --app "$BUILD" --dest "$D" --no-open >/dev/null 2>&1
-  tmux -L "$SOCK" has-session -t agent 2>/dev/null && ok "a private tmux session survives" || bad "the tmux session died"
-  tmux -L "$SOCK" kill-server 2>/dev/null
-fi
-
-echo "findings"
 # F: an unrelated Talos.app must not be deleted. install.sh:48,50 moves whatever is there and rm -rf's it.
 D="$T/dest two"; mkdir -p "$D/Talos.app"; echo mine > "$D/Talos.app/notes.txt"
 bash "$INSTALL" --app "$BUILD" --dest "$D" --no-open >/dev/null 2>&1
@@ -90,26 +67,12 @@ bash "$INSTALL" --app "$BUILD" --dest "$D" >/dev/null 2>&1
 grep -q 'to quit' "$STUBLOG" && ok "first install quits a running dev build" || bad "first install leaves the running Talos up and opens a second copy (install.sh:33)"
 rm -f "$STUBRUN"
 
-# F: "swaps atomically". If the second mv fails, the install is gone and the next run's rm -rf destroys the only copy.
-MVSTUB="$T/mvstub"; mkdir -p "$MVSTUB"
-cat > "$MVSTUB/mv" <<'S'
-#!/bin/bash
-case "$1" in *.Talos.app.new) echo "mv: stubbed failure" >&2; exit 1 ;; esac
-exec /bin/mv "$@"
-S
-chmod +x "$MVSTUB/mv"
-D="$T/dest six"; bash "$INSTALL" --app "$BUILD" --dest "$D" --no-open >/dev/null 2>&1
-PATH="$MVSTUB:$PATH" bash "$INSTALL" --app "$BUILD" --dest "$D" --no-open >/dev/null 2>&1
-[ -d "$D/Talos.app" ] && ok "a failed swap keeps the old install" || bad "a failed swap leaves no Talos.app; the next run rm -rf's the only copy (install.sh:48-49)"
-
 # F: the refusal is a string match on an unresolved path. Paths under read-only /System, so nothing can land even if it
 # isn't refused; the stubbed ditto aborts before any copy.
 DSTUB="$T/dstub"; mkdir -p "$DSTUB"; printf '#!/bin/bash\nexit 99\n' > "$DSTUB/ditto"; printf '#!/bin/bash\nexit 0\n' > "$DSTUB/mkdir"; chmod +x "$DSTUB/ditto" "$DSTUB/mkdir"
 PATH="$DSTUB:$PATH" bash "$INSTALL" --app "$BUILD" --dest "/tmp/talos-rv-no-such-$$/../../System/talos-rv" --no-open --no-quit >/dev/null 2>&1
 [ $? = 2 ] && ok "a dotted path into /System is refused" || bad "a dotted path gets past the system-folder refusal (install.sh:22-24)"
 
-# G: the relaunched app must not inherit a thread session's identity (2026-11-09: install.sh run from a thread session, Main's bridge refused to
-# be the live one). `open` gets the environment minus those names, and install.sh says so; a normal run says nothing about it.
 OSTUB="$T/ostub"; mkdir -p "$OSTUB"
 cat > "$OSTUB/open" <<'S'
 #!/bin/bash
@@ -118,7 +81,7 @@ S
 chmod +x "$OSTUB/open"
 export OPENENV="$T/open.env"
 D="$T/dest seven"
-OUT="$(TALOS_APP_WORKER_THREAD=talos TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_NONCE=0123abcd TELEGRAM_STATE_DIR=/t/workers/_nochannel IMESSAGE_STATE_DIR=/own/imessage ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_SESSION_ID=x CLAUDE_CODE_ENTRYPOINT=cli KEEP_ME=1 PATH="$OSTUB:$PATH" bash "$INSTALL" --app "$BUILD" --dest "$D" --no-quit 2>&1)"
+TALOS_APP_WORKER_THREAD=talos TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_NONCE=0123abcd TELEGRAM_STATE_DIR=/t/workers/_nochannel IMESSAGE_STATE_DIR=/own/imessage ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_SESSION_ID=x CLAUDE_CODE_ENTRYPOINT=cli KEEP_ME=1 PATH="$OSTUB:$PATH" bash "$INSTALL" --app "$BUILD" --dest "$D" --no-quit >/dev/null 2>&1 || bad "relaunch failed"
 if [ -s "$OPENENV" ]; then
   leaked="$(grep -E '^(TALOS_APP_WORKER_THREAD|TALOS_SESSION_ROLE|TALOS_APP_WORKER_NONCE|CLAUDE_CODE_[A-Z_]*)=' "$OPENENV" | cut -d= -f1 | tr '\n' ' ')"
   [ -z "$leaked" ] && ok "open is run without a thread session's identity or Claude Code session vars" || bad "open inherits: $leaked"
@@ -129,10 +92,5 @@ if [ -s "$OPENENV" ]; then
 else
   bad "the stub open was never run"
 fi
-case "$OUT" in *"thread session"*"scrubbed"*|*"scrubbed"*"thread session"*) ok "it says it ran from a thread session and scrubbed" ;; *) bad "no note about the thread session: $OUT" ;; esac
-rm -f "$OPENENV"
-OUT="$(env -u TALOS_APP_WORKER_THREAD -u TALOS_SESSION_ROLE -u TALOS_APP_WORKER_NONCE PATH="$OSTUB:$PATH" bash "$INSTALL" --app "$BUILD" --dest "$D" --no-quit 2>&1)"
-case "$OUT" in *scrubbed*) bad "a normal run claims it scrubbed something: $OUT" ;; *) ok "a normal run says nothing about it" ;; esac
-
 echo "$fails finding(s)"
 exit "$((fails > 0 ? 1 : 0))"

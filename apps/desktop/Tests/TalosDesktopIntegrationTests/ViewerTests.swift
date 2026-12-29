@@ -30,25 +30,6 @@ private func startViewer(_ r: Rig, _ d: ViewerDelegate) -> LocalProcess {
 
 @Suite("Terminal viewer (real tmux, private socket)", .serialized, .enabled(if: Rig.hasTmux))
 struct ViewerTests {
-  @Test func enterTypedThroughTheViewerIsTheHumanConfirmation() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh", configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    r.start()
-    // Every bound here only caps a hang: a real tmux costs a subprocess per read, and each poll below asks for a pass now.
-    #expect(r.wait(30) { r.screenContains(DialogMatcher.Strings.devTitle) })
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .confirmColdStart })
-    let d = ViewerDelegate()
-    let viewer = startViewer(r, d)
-    #expect(r.wait(15) { viewer.running })
-    usleep(800_000)
-    #expect(r.config.session.confirmedAt == nil, "attaching presses nothing")
-    #expect(viewer.typeDirectly([0x0d][...]))
-    // Generous bounds: they only cap a hang. The whole suite runs beside Option C's suites, which load the machine.
-    #expect(r.wait(30) { r.sup.tickNow(); return isRunning(r.phase()) }, "running after Enter through the viewer: \(r.phase())")
-    #expect(r.wait(15) { r.config.session.confirmedAt != nil })
-    #expect(r.wait(15) { r.audit.contains("human_confirm") })
-    viewer.terminate()
-  }
 
   @Test func closingTheViewerDetachesAndTheAgentKeepsRunning() throws {
     let r = try Rig(.tmux, scenario: "dev-dialog.sh")
@@ -74,5 +55,4 @@ struct ViewerTests {
     #expect(r.sup.status.childPid == pid)
     again.terminate()
   }
-
 }

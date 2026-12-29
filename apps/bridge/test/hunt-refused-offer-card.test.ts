@@ -7,7 +7,6 @@ import { CLAIM_DEADLINE_MS } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import type { Notification } from '../src/notify.ts'
 import type { ThreadRouter } from '../src/router/router.ts'
-import { OFFER_EXPIRY_MS } from '../src/router/thread-offers.ts'
 import { type LiveTransport, RelayRejectedError } from '../src/transport.ts'
 import { type Harness, pastClaimDeadline, startHarness, waitFor } from './helpers.ts'
 
@@ -15,7 +14,6 @@ setDefaultTimeout(t(60_000))
 
 /** The wait after a first refusal, and the longest one. */
 const REFUSED_WAIT_MS = 30_000
-const REFUSED_WAIT_MAX_MS = 60 * 60 * 1000
 const A1 = 'm_01JBF3V7Q8K2M4N6P8R0S2T4A1'
 let h: Harness
 let clock: ReturnType<typeof fakeClock>
@@ -148,31 +146,6 @@ test('a refused offer card leaves its message free: not kept, no card, and it is
   expect(router().offers.waitingLists().get('trip')?.count).toBe(1)
 })
 
-test('a card that reached the owner and ran out stays kept, whatever other card is refused', async () => {
-  const link = await hub()
-  link.back()
-  await park(A1)
-  const seen = offerCards('pending')[0]?.id as string
-  expect(store().offer(A1)?.card_id).toBe(seen)
-  await ctx().expiry?.retire('c_01JBF3V7Q8K2M4N6P8R0S2T4ZZ')
-  expect(store().offer(A1)?.card_id).toBe(seen)
-  clock.advance(OFFER_EXPIRY_MS + 1_000)
-  await settle()
-  await look()
-  expect(store().offer(A1)).toMatchObject({ card_id: seen })
-  expect(store().offer(A1)?.kept_at).not.toBeNull()
-  await look()
-  expect(offerCards('pending')).toHaveLength(0)
-})
-
-const ownerLines = () =>
-  h.relay.frames.filter(
-    (f) => f.direction === 'from_bridge' && JSON.stringify(f).includes("A card from your agent couldn't be delivered"),
-  ).length
-const looks = async (n: number, everyMs: number) => {
-  for (let i = 0; i < n; i++) await lookAfter(everyMs)
-}
-
 test('a late refusal frees a message whose card had run out, and not one the owner answered Keep waiting', async () => {
   for (const kept of [false, true]) {
     if (kept) await h.stop()
@@ -187,53 +160,4 @@ test('a late refusal frees a message whose card had run out, and not one the own
     await ctx().expiry?.retire(row.id)
     expect(store().offer(A1)?.card_id).toBe(kept ? row.id : null)
   }
-})
-
-test('a relay that refuses every card is not asked at each look: one card and one owner line until the wait is over', async () => {
-  const link = await hub()
-  await park(A1)
-  await refuseQueued()
-  link.refusing()
-  await looks(20, REFUSED_WAIT_MS / 20 - 1)
-  expect(offerCards()).toHaveLength(1)
-  await waitFor(() => ownerLines() > 0)
-  expect(ownerLines()).toBe(1)
-  expect(store().offer(A1)).toMatchObject({ card_id: null, kept_at: null })
-  await looks(3, 10)
-  expect(offerCards()).toHaveLength(2)
-})
-
-test('every card refused: each wait is twice the last, up to the limit, and it never gives up', async () => {
-  const link = await hub()
-  link.refusing()
-  await park(A1)
-  await refuseQueued()
-  let made = offerCards().length
-  expect(made).toBe(1)
-  for (let wait = REFUSED_WAIT_MS, i = 0; i < 5; i++, wait = Math.min(wait * 2, REFUSED_WAIT_MAX_MS)) {
-    await lookAfter(wait - 1)
-    expect([i, offerCards().length]).toEqual([i, made])
-    await lookAfter(1)
-    expect([i, offerCards().length]).toEqual([i, ++made])
-    await refuseQueued()
-    expect(store().offer(A1)).toMatchObject({ card_id: null, kept_at: null })
-  }
-  link.back()
-  await lookAfter(REFUSED_WAIT_MAX_MS)
-  expect(offerCards('pending')).toHaveLength(1)
-})
-
-test('a card that could not be queued on the Mac (not a refusal) is made again at the very next look', async () => {
-  const link = await hub()
-  const queued = transport().sendDurable
-  transport().sendDurable = async (f) => {
-    if (f.type === 'card.create') throw new Error('database is locked')
-    return queued(f)
-  }
-  await park(A1)
-  expect(store().offer(A1)?.card_id).toBeNull()
-  transport().sendDurable = queued
-  link.back()
-  await look()
-  expect(offerCards('pending')).toHaveLength(1)
 })

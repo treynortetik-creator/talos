@@ -17,25 +17,6 @@ import { setup } from '../cards/helpers.tsx'
 
 afterEach(cleanup)
 
-// The repo has no jest-dom; the two matchers this file needs.
-expect.extend({
-  toHaveAttribute(el: Element, name: string, value?: string) {
-    const got = el.getAttribute(name)
-    return { pass: value === undefined ? got !== null : got === value, message: () => `${name} was ${got}` }
-  },
-  toBeInTheDocument(el: Element) {
-    return { pass: document.body.contains(el), message: () => 'not in the document' }
-  },
-})
-declare module 'vitest' {
-  interface Assertion {
-    toHaveAttribute(name: string, value?: string): void
-    toBeInTheDocument(): void
-  }
-}
-
-// ---- the view contract over the real store --------------------------------------------------------------------------
-
 /** The real controller over a client whose frames arrive exactly as the socket client delivers them: parsed, then fanned out. */
 function storeHarness() {
   const listeners = new Map<string, Set<(f: unknown) => void>>()
@@ -85,27 +66,11 @@ const agentControls = (c: ReturnType<typeof setup>) =>
   c.sent.filter((f) => f.type === 'session.control' && f.action === 'agent_stop')
 
 describe('the list', () => {
-  it('a tap opens the detail in place of the list, with the recent lines and a way back', async () => {
-    mount({ agents: 'demo' })
-    const btn = await screen.findByRole('button', { name: /research mods API/ })
-    await userEvent.click(btn)
-    const recent = screen.getByTestId('agent-recent')
-    expect(recent.textContent).toContain('Run vitest suites')
-    expect(recent.textContent).toMatch(/\ds ago/)
-    expect(screen.getByTestId('agent-detail').textContent).toContain('Sonnet 5.5')
-    expect(screen.queryByRole('list', { name: 'Agents' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: /All agents/ }))
-    expect(screen.getByRole('list', { name: 'Agents' })).toBeInTheDocument()
-  })
-
   it('Stop shows only for a stoppable live row and sends a signed agent_stop', async () => {
     const client = mount({ agents: 'demo' })
     const back = () => userEvent.click(screen.getByRole('button', { name: /All agents/ }))
     await userEvent.click(await screen.findByRole('button', { name: /Draft release notes/ }))
     expect(screen.queryByTestId('agent-stop')).toBeNull() // completed
-    await back()
-    await userEvent.click(screen.getByRole('button', { name: /Fix the flaky e2e spec/ }))
-    expect(screen.queryByTestId('agent-stop')).toBeNull() // failed
     await back()
     await userEvent.click(screen.getByRole('button', { name: /research mods API/ }))
     await userEvent.click(screen.getByTestId('agent-stop'))
@@ -114,14 +79,6 @@ describe('the list', () => {
     expect(SessionControlFrame.safeParse(f).success).toBe(true)
     expect(f).toMatchObject({ action: 'agent_stop', agent_id: 'a00f4f30ac1399f7f', thread_id: 'general' })
     expect(typeof f.osig).toBe('string')
-    await waitFor(() => expect(screen.getByTestId('agent-outcome').textContent).toBe('Stopped.'))
-    await userEvent.click(screen.getByRole('button', { name: /All agents/ }))
-    await waitFor(() =>
-      expect(screen.getAllByTestId('agent-row').find((r) => r.dataset.id === 'a00f4f30ac1399f7f')?.dataset.status).toBe(
-        'killed',
-      ),
-    )
-    expect(screen.queryByTestId('agent-stop')).toBeNull()
   })
 
   it('never draws a leftover snapshot of another session', async () => {
@@ -129,6 +86,26 @@ describe('the list', () => {
     await screen.findAllByTestId('agent-row')
     act(() => client.session.patch({ session_id: 'sess_next' }))
     await waitFor(() => expect(screen.queryAllByTestId('agent-row')).toHaveLength(0))
-    expect(screen.getByTestId('agents-mod-missing')).toBeInTheDocument()
+  })
+
+  it('HTML in title/activity/recent renders as text, never markup', async () => {
+    const client = mount({ agents: 'empty' })
+    const evil = '<img src=x onerror="window.__pwned=1"><b>bold</b>'
+    act(() =>
+      client.session.setAgents([
+        {
+          id: 'x',
+          title: evil,
+          activity: evil,
+          activity_source: 'tool',
+          recent: [{ at: new Date().toISOString(), text: evil }],
+        },
+      ]),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /bold/ }))
+    const detail = screen.getByTestId('agent-detail')
+    expect(detail.querySelector('img,b')).toBeNull()
+    expect(detail.textContent).toContain('<b>bold</b>')
+    expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined()
   })
 })

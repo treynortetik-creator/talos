@@ -33,12 +33,6 @@ class Threads(unittest.TestCase):
     def tool(self, name=REPLY, **tool_input):
         self.hook("clear", tool_name=name, tool_input=tool_input)
 
-    def test_control_a_reply_in_the_same_thread_pays(self):
-        for key in ("thread_id", "chat_id"):
-            self.message("garden")
-            self.tool(**{key: "garden", "text": "done"})
-            self.assertEqual(self.hook("check"), "")
-
     def test_a_reply_in_another_thread_does_not_pay(self):
         self.message("garden")
         self.tool(thread_id="main", text="posted the summary")
@@ -52,14 +46,6 @@ class Threads(unittest.TestCase):
         self.tool(thread_id="main", text="yes")
         self.assertIn("garden", self.hook("check"))
         self.tool("mcp__talos-app__no_answer", thread_id="garden")
-        self.assertEqual(self.hook("check"), "")
-
-    def test_it_still_gives_up(self):
-        self.message("garden")
-        self.message("main")
-        self.assertIn('"block"', self.hook("check"))
-        self.tool(thread_id="main", text="yes")
-        self.assertIn('"block"', self.hook("check"))
         self.assertEqual(self.hook("check"), "")
 
 

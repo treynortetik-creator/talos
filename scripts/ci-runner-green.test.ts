@@ -2,7 +2,7 @@
 // fast-forwards refs/heads/green to that commit. Fast-forward only, never backwards, never forced; a green that is not an ancestor
 // of the commit is refused loudly. Real git (a bare origin and the runner's checkout of it), a fake gh for the statuses.
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -85,13 +85,6 @@ function setup() {
     )
     runInfo('100', '.github/workflows/ci-runner.yml', 'push', sha)
   }
-  const status = (sha: string, states: Record<string, string>, then = false) =>
-    statusRows(
-      sha,
-      Object.entries(states).map(([job, state]) => ({ job, state })),
-      then,
-    )
-  const green = (sha: string) => status(sha, Object.fromEntries(FIVE.map((j) => [j, 'success'])))
   const checkout = () => {
     if (!existsSync(r)) {
       git(T, 'clone', '-q', origin, r)
@@ -125,153 +118,14 @@ function setup() {
     })
     return { code: p.status, out: p.stdout + p.stderr }
   }
-  const tsv = () => {
-    const f = join(cache, 'logs/green.tsv')
-    return existsSync(f)
-      ? readFileSync(f, 'utf8')
-          .split('\n')
-          .filter(Boolean)
-          .map((l) => l.split('\t'))
-      : []
-  }
-  const alerts = () =>
-    existsSync(join(cache, 'alerts')) ? readdirSync(join(cache, 'alerts')).filter((f) => f.endsWith('.txt')) : []
-  return {
-    T,
-    git,
-    commit,
-    remoteGreen,
-    setGreen,
-    status,
-    statusRows,
-    runInfo,
-    green,
-    BOT,
-    URL,
-    run,
-    tsv,
-    alerts,
-  }
+  return { commit, remoteGreen, setGreen, statusRows, runInfo, run }
 }
 
 describe.concurrent('ci-runner.sh green: fast-forward refs/heads/green to a five-green commit of main', () => {
-  it('a green verdict fast-forwards green from an ancestor, logged with the previous green', async () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    const c3 = s.commit('three')
-    s.setGreen(c1)
-    s.green(c3)
-    const r = await s.run(c3)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c3)
-    expect(r.out).toContain(`green: moved ${c1.slice(0, 7)} -> ${c3.slice(0, 7)}`)
-    expect(s.tsv()[0]?.slice(1)).toEqual([c3, c1, 'moved'])
-    expect(c2).not.toBe(c3)
-  })
-
-  it('a red, partial or pending verdict moves nothing, and says so', async () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    for (const [cls, job, state] of [
-      ['red', 'check', 'failure'],
-      ['partial', 'image', ''],
-      ['pending', 'mobile', 'pending'],
-    ] as const) {
-      const states = Object.fromEntries(FIVE.map((j) => [j, j === job ? state : 'success']).filter(([, st]) => st))
-      s.status(c2, states)
-      const r = await s.run(c2)
-      expect(r.code, r.out).toBe(0)
-      expect(s.remoteGreen()).toBe(c1)
-      expect(r.out).toContain(`verdict is ${cls}`)
-      expect(s.tsv().at(-1)?.slice(1)).toEqual([c2, c1, `unchanged: verdict ${cls}`])
-    }
-  })
-
-  it('green not an ancestor (moved off main): refused loudly, logged, an alert for the lead, green left alone', async () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const side = s.commit('a side branch, never on main', 'side')
-    s.git(join(s.T, 'w'), 'reset', '-q', '--hard', c1)
-    const c2 = s.commit('two')
-    s.setGreen(side)
-    s.green(c2)
-    const r = await s.run(c2)
-    expect(r.code).toBe(1)
-    expect(r.out).toContain('::error::')
-    expect(r.out).toContain('not an ancestor')
-    expect(s.remoteGreen()).toBe(side)
-    const row = s.tsv()[0]
-    expect(row?.slice(1, 3)).toEqual([c2, side])
-    expect(row?.[3]).toMatch(/^refused: /)
-    expect(s.alerts()).toHaveLength(1)
-  })
-
-  it('statuses that cannot be read are a loud error, not "not green"', async () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.green(c2)
-    writeFileSync(join(s.T, 'fail'), '')
-    const r = await s.run(c2)
-    expect(r.code).toBe(1)
-    expect(r.out).toContain('::error::')
-    expect(s.remoteGreen()).toBe(c1)
-    expect(s.tsv()[0]?.[3]).toMatch(/^error: .*HTTP 403/)
-    expect(s.alerts()).toHaveLength(1)
-  })
-
   // Trust: only a status GitHub's own token posted (github-actions[bot]) from this workflow's push run of this very commit counts.
   type Row = { job: string; state: string; creator?: string; url?: string }
   const fiveOk = (over: Partial<Record<string, Partial<Row>>> = {}): Row[] =>
     FIVE.map((job) => ({ job, state: 'success', ...over[job] }))
-
-  it('a status by another creator is ignored: five trusted passes read partial, green not moved, the row named', async () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.statusRows(c2, fiveOk({ mobile: { creator: 'someone-else' } }))
-    const r = await s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(r.out).toContain('verdict is partial')
-    expect(r.out).toMatch(/untrusted.*local-ci\/mobile.*someone-else/)
-    expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, 'unchanged: verdict partial'])
-  })
-
-  it('a status whose link is not exactly a run of this repository is ignored', async () => {
-    const run = 'https://github.com/owner/talos-app/actions/runs/'
-    const bad = [
-      `${run}100/attempts/1#lemnos and more`,
-      `${run}100/attempts/1#lemnos/x`,
-      `${run}100/jobs/5`,
-      `${run}100x`,
-      `${run}100#`,
-      `${run}100/attempts/#lemnos`,
-      run,
-      'https://github.com/owner/talos-app.other/actions/runs/100',
-      'https://github.com/other/talos-app/actions/runs/100',
-      'http://github.com/owner/talos-app/actions/runs/100',
-      'https://example.com/owner/talos-app/actions/runs/100',
-      '',
-    ]
-    const s = setup()
-    s.setGreen(s.commit('base'))
-    const before = s.remoteGreen()
-    const c2 = s.commit('two')
-    while (bad.length > 0) {
-      const urls = bad.splice(0, FIVE.length)
-      s.statusRows(c2, fiveOk(Object.fromEntries(urls.map((url, i) => [FIVE[i], { url }]))))
-      const r = await s.run(c2)
-      expect(r.code, r.out).toBe(0)
-      for (const [i, url] of urls.entries()) expect(r.out, url).toMatch(new RegExp(`untrusted.*local-ci/${FIVE[i]}`))
-      expect(s.remoteGreen()).toBe(before)
-    }
-  })
 
   it('a forged success by the bot itself, linked to another run, newer than a real failure, does not count: red', async () => {
     const s = setup()

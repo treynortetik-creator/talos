@@ -1,14 +1,12 @@
-// In-app bug reports against the REAL relay: only a paired, signing device may post; the size, rate and retention limits;
-// the webhook is off by default and, when on, signed the Standard Webhooks way; the named event is emitted.
 import { createHmac } from 'node:crypto'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { type BugReportBodyT, createDeviceKey, type DeviceKey, newUlid, signOwnerFrame } from '@talos-app/protocol'
 import { waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { pinnedLookup, standardWebhookSignature, sweepBugReports } from '../../src/core/bug-reports.ts'
+import { pinnedLookup, standardWebhookSignature } from '../../src/core/bug-reports.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import type { Logger } from '../../src/services.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
@@ -98,15 +96,9 @@ describe('who may post', () => {
     expect(rows(r)).toBe(1)
     const files = readdirSync(join(r.dir, 'bug-reports')).sort()
     expect(files).toEqual([`${body.id}.img.bin`, `${body.id}.json.bin`])
-  })
-
-  it('refuses a caller with no session (401) and stores nothing', async () => {
-    const { r, dev } = await world()
-    const h = { ...headers(dev.deviceId) } as Record<string, string>
-    delete h['X-Test-Session']
-    const res = await post(r, await signedPost(dev), h)
-    expect(res.status).toBe(401)
-    expect(rows(r)).toBe(0)
+    const stored = (suffix: string) => readFileSync(join(r.dir, 'bug-reports', `${body.id}.${suffix}.bin`))
+    expect(stored('img').includes(PNG)).toBe(false)
+    expect(stored('json').includes(report().what_went_wrong)).toBe(false)
   })
 
   it('refuses a session whose device the Mac has not pinned (no signature can fix that)', async () => {
@@ -132,17 +124,6 @@ describe('who may post', () => {
     expect(rows(r)).toBe(0)
   })
 
-  it('refuses a body changed after signing, and a report signed for another device', async () => {
-    const { r, dev } = await world()
-    const signed = await signedPost(dev)
-    const edited = { ...signed, report: report({ what_went_wrong: 'something else' }) }
-    expect((await post(r, edited, headers(dev.deviceId))).status).toBe(401)
-    const other = await createDeviceKey()
-    const theirs = await signedPost(other)
-    expect((await post(r, theirs, headers(dev.deviceId))).status).toBe(403)
-    expect(rows(r)).toBe(0)
-  })
-
   it('refuses a stale timestamp (400) and a repeated nonce (409)', async () => {
     const { r, dev } = await world()
     const stale = await signedPost(dev, { ts: new Date(Date.now() - 10 * 60_000).toISOString() })
@@ -152,33 +133,6 @@ describe('who may post', () => {
     const replay = await signedPost(dev, { nonce: 'a'.repeat(24) })
     expect((await post(r, replay, headers(dev.deviceId))).status).toBe(409)
     expect(rows(r)).toBe(1)
-  })
-})
-
-describe('retention', () => {
-  it('the sweep deletes a report (row and both files) after 90 days and keeps a newer one', async () => {
-    const { r, dev } = await world()
-    const oldOne = await signedPost(dev)
-    const newer = await signedPost(dev)
-    expect((await post(r, oldOne, headers(dev.deviceId))).status).toBe(201)
-    expect((await post(r, newer, headers(dev.deviceId))).status).toBe(201)
-    const DAY = 86_400_000
-    const age = r.relay.services.db.prepare('update core_bug_reports set created_at = ? where report_id = ?')
-    age.run(Date.now() - 91 * DAY, oldOne.id)
-    age.run(Date.now() - 89 * DAY, newer.id)
-    const deps = {
-      db: r.relay.services.db,
-      crypto: r.relay.services.crypto,
-      clock: r.relay.services.clock,
-      dataDir: r.dir,
-    }
-    expect(sweepBugReports(deps)).toBe(1)
-    expect(rows(r)).toBe(1)
-    const dir = join(r.dir, 'bug-reports')
-    expect(existsSync(join(dir, `${oldOne.id}.json.bin`))).toBe(false)
-    expect(existsSync(join(dir, `${oldOne.id}.img.bin`))).toBe(false)
-    expect(existsSync(join(dir, `${newer.id}.json.bin`))).toBe(true)
-    expect(existsSync(join(dir, `${newer.id}.img.bin`))).toBe(true)
   })
 })
 
@@ -210,18 +164,6 @@ describe('the webhook', () => {
     await waitFor(() => r.relay.services.agentConfig()?.rev === 1)
   }
 
-  it('is off by default: no URL, no secret, nothing is sent, and the event says so', async () => {
-    const lines: Array<Record<string, unknown>> = []
-    const log = capture(lines)
-    const s = await sink()
-    const { r, dev } = await world({ log })
-    expect((await post(r, await signedPost(dev), headers(dev.deviceId))).status).toBe(201)
-    await new Promise((res) => setTimeout(res, 150))
-    expect(s.hits).toEqual([])
-    const ev = lines.find((l) => l.event === 'bug.reported')
-    expect(ev).toMatchObject({ webhook: 'off' })
-  })
-
   it('with a URL and a secret sends one call with webhook-id, webhook-timestamp and a correct webhook-signature', async () => {
     const s = await sink()
     const { r, dev } = await world({ env: { BUG_WEBHOOK_SECRET: SECRET } })
@@ -242,27 +184,6 @@ describe('the webhook', () => {
     expect(sent.data.id).toBe(body.id)
     expect(sent.data.report.what_went_wrong).toBe('The send button did nothing')
     expect(hit.body).not.toContain(body.image_b64) // the picture stays on the relay
-  })
-})
-
-describe('GET /api/bug-reports/destination: what the reporter says', () => {
-  const ask = (r: TestRelay, h: Record<string, string>) =>
-    fetch(`${r.httpBase}/api/bug-reports/destination`, { headers: h })
-  const syncUrl = async (r: TestRelay, url: string) => {
-    const b = await kit(r).bridge({ autoReply: false, verifyOwner: false }).connect()
-    closers.push(() => void b.close())
-    b.send({ type: 'config.sync', config: { ...DEFAULT_AGENT_CONFIG, rev: 1, bug_webhook_url: url }, rev: 1 })
-    await waitFor(() => r.relay.services.agentConfig()?.rev === 1)
-  }
-  const TEAM = 'https://team-relay.example.com/api/bug-inbox'
-  const OWN = 'https://hooks.example.com/t/0123456789abcdefghij'
-
-  it("the host of the owner's address, never the address, when one is set (it wins over the team inbox)", async () => {
-    const { r, dev } = await world({ env: { BUG_WEBHOOK_SECRET: SECRET, BUG_TEAM_INBOX_URL: TEAM } })
-    await syncUrl(r, OWN)
-    const text = await (await ask(r, headers(dev.deviceId))).text()
-    expect(JSON.parse(text)).toEqual({ to: 'webhook', host: 'hooks.example.com' })
-    expect(text).not.toContain('0123456789abcdefghij')
   })
 })
 

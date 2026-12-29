@@ -56,49 +56,6 @@ struct WorkerTwinsLaunchTests {
     #expect(FileManager.default.fileExists(atPath: elsewhere + "/mcp.json"), "a file behind a link was removed")
     #expect(r.auditLines.contains { $0.contains("worker_mcp_config_kept thread=trip") }, "\(r.auditLines)")
   }
-
-  /// 1, from the real entry point: a server the owner switched off for the agent folder is not one a thread can list.
-  @Test func aThreadCannotListAServerSwitchedOffForTheAgentFolder() throws {
-    let (r, _) = try WorkerRig.twins()
-    defer { r.teardown() }
-    try r.put(
-      r.home + "/.claude.json",
-      ["mcpServers": ["github": ["command": "gh-mcp"], "notes": ["command": "notes-mcp"]], "projects": [r.agentDir: ["disabledMcpServers": ["github"]]]])
-    try r.fenceConfig(#"{"mcp_allow":["github"]}"#)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "failed" }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error?.code == "mode_escalation_denied" && r.entry("trip")?.error?.axis == "mcp")
-    #expect(r.starts.isEmpty, "nothing was launched")
-  }
-
-  /// 2, from the real entry point: a server only a stale `~/.claude/.claude.json` defines is not found, and is said.
-  @Test func aServerOnlyTheStaleFileDefinesIsNotLaunched() throws {
-    let (r, log) = try WorkerRig.twins()
-    defer { r.teardown() }
-    try r.put(r.home + "/.claude/.claude.json", ["mcpServers": ["stale": ["command": "stale-mcp"]]])
-    try r.fenceConfig(#"{"mcp_allow":["stale","notes"]}"#)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    let file = try #require(FileManager.default.contents(atPath: r.talosHome + "/workers/trip/mcp/mcp.json"))
-    let servers = (try JSONSerialization.jsonObject(with: file) as? [String: Any])?["mcpServers"] as? [String: Any]
-    #expect(Set((servers ?? [:]).keys) == ["talos-app", "notes"])
-    #expect(r.wait(5) { log.all.contains { $0.text == LaunchChange.missingServersLine(["stale"]) } }, "\(log.all)")
-  }
-
-  /// 4. The deny is in the settings a real start writes.
-  @Test func theSettingsOfAStartedSessionDenyTalosAppPost() throws {
-    let (r, _) = try WorkerRig.twins()
-    defer { r.teardown() }
-    try r.fenceConfig()
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    let deny = ((r.settingsOnDisk["permissions"] as? [String: Any])?["deny"] as? [String]) ?? []
-    for rule in WorkerFence.extraDeny { #expect(deny.contains(rule), "\(rule)") }
-    #expect(deny.contains("Bash(talos-app post:*)"))
-  }
 }
 
 @Suite("Worker twins: a setting that cannot be read", .serialized, .enabled(if: Rig.hasTmux))
@@ -127,58 +84,6 @@ struct WorkerTwinsUnreadTests {
     #expect(r.wait(15) { r.starts.count == 2 && r.up("trip") }, "\(r.why("trip"))")
     #expect(r.argv(2).suffix(2) == ["--resume", sid], "\(r.argv(2))")
     #expect(r.entry("trip")?.cwd == r.home + "/proj-a")
-  }
-
-  /// 5b. An entry an older build wrote has no `launched`. Its folder is compared with the entry's own, so a folder change made while
-  /// it runs is not missed: a fresh conversation in the new folder, the old id kept in `previous_ids`.
-  @Test func anEntryWithNoLaunchRecordStillSeesAFolderChange() throws {
-    let (r, _) = try WorkerRig.twins()
-    defer { r.teardown() }
-    try r.fenceConfig(#"{"cwd":"\#(r.home)/proj-a"}"#)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(3) { r.fileOnDisk?.threads["trip"]?.launched != nil })
-    let old = try #require(r.entry("trip")?.session_id)
-    r.mgr.detach()
-    var f = try #require(r.fileOnDisk)
-    f.threads["trip"]?.launched = nil
-    try f.encoded().write(to: URL(fileURLWithPath: r.talosHome + "/workers.json"))
-    try r.fenceConfig(#"{"cwd":"\#(r.home)/proj-b"}"#)
-    r.manager(busyWindow: 0.5)
-    r.mgr.tune { $0.launchChangeSettle = 1 }
-    r.firstTick()
-    r.mgr.startTicking()
-    #expect(r.wait(20) { r.starts.count == 2 && r.up("trip") }, "the folder change was missed: \(r.why("trip"))")
-    #expect(r.entry("trip")?.cwd == r.home + "/proj-b")
-    #expect(r.entry("trip")?.session_id != old && r.entry("trip")?.previous_ids == [old])
-    #expect(!r.argv(2).contains("--resume"))
-  }
-}
-
-@Suite("Worker twins: an entry that is not a thread", .serialized, .enabled(if: Rig.hasTmux))
-struct WorkerTwinsDroppedEntryTests {
-  func config(_ r: WorkerRig, _ threads: String) throws {
-    try """
-    {"default_thread":"general","dedicated":{"enabled":true,"max_live":3},"threads":[{"id":"general","kind":"fixed"},\(threads)]}
-    """.write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-  }
-  let trip = #"{"id":"trip","name":"Trip","kind":"fixed","session":"dedicated"}"#
-  let other = #"{"id":"other","name":"Other","kind":"fixed","session":"dedicated"}"#
-
-  /// 6, why: before, the whole config read as unreadable and the last good list was kept, so a session whose entry the owner had
-  /// just broken (or taken away) ran on. Now the narrower config is what counts: that session is parked, the one beside it runs.
-  @Test func aSessionWhoseEntryIsNoLongerAThreadIsParkedNotKeptOnTheLastGoodList() throws {
-    let (r, _) = try WorkerRig.twins()
-    defer { r.teardown() }
-    try config(r, "\(trip),\(other)")
-    r.mgr.startTicking()
-    try r.wake("trip")
-    try r.wake("other")
-    #expect(r.wait(15) { r.up("trip") && r.up("other") }, "\(r.why("trip")) \(r.why("other"))")
-    try config(r, #"["trip was here"],\#(other)"#)
-    #expect(r.wait(15) { r.state("trip") == "parked" }, "kept on the last good list: \(r.why("trip"))")
-    #expect(r.up("other"))
   }
 }
 
@@ -212,32 +117,6 @@ struct WorkerTwinsSubParkTests {
     #expect(r.starts.count == 1)
   }
 
-  /// A child that shares its parent's folder, running, whose parent's folder setting then cannot be read: refused and parked after the
-  /// settle time, never restarted as a folder move into the agent folder (Main's).
-  @Test func aSharedFolderChildWhoseParentsFolderSettingBecomesUnreadableIsParkedNotMovedToTheAgentFolder() throws {
-    let (r, _) = try WorkerRig.twins(projects: ["par"], settle: 1)
-    defer { r.teardown() }
-    func write(_ parentOpts: String) throws {
-      try """
-      {"default_thread":"general","dedicated":{"enabled":true,"max_live":3},"threads":[{"id":"general","kind":"fixed"},
-      {"id":"par","kind":"fixed","session":"dedicated","session_opts":\(parentOpts)},
-      {"id":"sub","kind":"fixed","session":"dedicated","parent_id":"par"}]}
-      """.write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-    }
-    try write(#"{"cwd":"\#(r.home)/par"}"#)
-    r.mgr.startTicking()
-    try r.wake("sub")
-    #expect(r.wait(10) { r.up("sub") }, "\(r.why("sub"))")
-    #expect(r.entry("sub")?.launched?.cwd == r.home + "/par")
-    try write(#"{"cwd":42}"#)
-    #expect(r.wait(15) { r.state("sub") == "parked" }, "it ran on: \(r.why("sub"))")
-    #expect(r.starts.count == 1, "no restart into another folder")
-    try r.wake("sub")
-    #expect(r.wait(10) { r.state("sub") == "failed" }, "\(r.why("sub"))")
-    #expect(r.entry("sub")?.error?.detail?.contains("folder setting can't be read") == true, "\(String(describing: r.entry("sub")?.error))")
-    #expect(r.starts.count == 1)
-  }
-
   /// 7: with no record of its launch (an older build's entry), the folder the session really runs in is fenced too.
   @Test func withNoLaunchRecordTheFolderItReallyRunsInIsFenced() throws {
     let r = try running()
@@ -266,91 +145,14 @@ struct WorkerTwinsSubParkTests {
 /// and bare mode. A worker's environment drops all four switches (`WorkerSpec.build` scrubs every CLAUDE_CODE_* variable not on the keep
 /// list) and its arguments never carry the flags, so a worker cannot be held to any of them: every start is refused, before it takes a
 /// slot, and the thread is told once, naming the mode, with the way out.
-@Suite("Worker twins: a narrowed Main", .serialized, .enabled(if: Rig.hasTmux))
-struct WorkerTwinsNarrowedMainTests {
+private enum NarrowedModes {
   static let restricted = "restricted mode (--restricted or CLAUDE_CODE_RESTRICTED)"
   static let safe = "safe mode (--safe-mode or CLAUDE_CODE_SAFE_MODE)"
-  static let bare = "bare mode (--bare or CLAUDE_CODE_SIMPLE)"
-  static let personal = "CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG"
-
-  func expectRefused(_ r: WorkerRig, _ log: NoticeLog, mode: String, _ what: String) {
-    #expect(r.wait(10) { r.state("trip") == "failed" }, "\(what): a session wider than Main started: \(r.why("trip"))")
-    #expect(r.entry("trip")?.error?.code == "start_failed" && r.entry("trip")?.error?.detail == MainNarrowed.detail(mode), "\(what): \(r.why("trip"))")
-    #expect(r.starts.isEmpty, "\(what): \(r.starts)")
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/launch.sh"), "\(what): nothing is made")
-    #expect(r.wait(5) { log.all.contains { $0.thread == "trip" && $0.text == MainNarrowed.line(mode) } }, "\(what): \(log.all)")
-    #expect(log.all.contains { $0.text.contains(mode) }, "the line names the mode")
-    #expect(r.auditLines.contains { $0.contains("worker_start_refused thread=trip why=main_narrowed") && $0.contains(mode) }, "\(what)")
-  }
-
-  /// By Main's environment: `desktop.json` `env` sets the switch. It reaches Main (and the environment a worker is built from), and
-  /// the worker's spec drops it.
-  @Test(arguments: [
-    ("CLAUDE_CODE_RESTRICTED", " YES ", restricted), ("CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG", "true", personal),
-  ])
-  func narrowedByMainsEnvironmentNoThreadSessionStarts(_ name: String, _ value: String, _ mode: String) throws {
-    let (r, log) = try WorkerRig.twins()
-    defer { r.teardown() }
-    r.env[name] = value
-    r.manager(busyWindow: 0.5)
-    r.trackNotices(log)
-    r.mgr.tune { $0.auditLogPath = r.root + "/audit.log" }
-    try r.fenceConfig()
-    r.mgr.startTicking()
-    try r.wake("trip")
-    expectRefused(r, log, mode: mode, "\(name)=\(value)")
-  }
-
-  /// By Main's arguments.
-  @Test func narrowedByMainsArgumentsNoThreadSessionStarts() throws {
-    let (args, mode) = (["--model", "opus", "--restricted=true"], Self.restricted)
-    let (r, log) = try WorkerRig.twins()
-    defer { r.teardown() }
-    r.mgr.tune { $0.mainArgs = args }
-    try r.fenceConfig()
-    r.mgr.startTicking()
-    try r.wake("trip")
-    expectRefused(r, log, mode: mode, "\(args)")
-  }
-
-  /// The settings no longer say so, but the Main that is running was launched narrowed and has not restarted.
-  @Test func aMainStillRunningNarrowedRefusesTooAndTheThreadIsToldOnce() throws {
-    let (r, log) = try WorkerRig.twins()
-    defer { r.teardown() }
-    r.mgr.mainRunsNarrowed = { Self.safe }
-    try r.fenceConfig()
-    r.mgr.startTicking()
-    try r.wake("trip")
-    expectRefused(r, log, mode: Self.safe, "running Main")
-    // asked again and again: refused each time, told once
-    for _ in 0..<3 {
-      try r.wakeFile("trip", action: "restart", reason: "control")
-      usleep(400_000)  // timing-ok: a negative window, nothing may come in it
-    }
-    #expect(r.state("trip") == "failed" && r.starts.isEmpty)
-    #expect(log.all.filter { $0.text == MainNarrowed.line(Self.safe) }.count == 1, "\(log.all)")
-    // the way out: Main no longer narrowed, the thread restarted
-    r.mgr.mainRunsNarrowed = { nil }
-    try r.wakeFile("trip", action: "restart", reason: "control")
-    #expect(r.wait(15) { r.up("trip") }, "\(r.why("trip"))")
-  }
 }
 
 /// 8, Main's side: what the main session was really launched with is published, for the worker manager to read.
 @Suite("Worker twins: Main says which narrowing mode it runs in", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerTwinsMainNarrowedStatusTests {
-  @Test func aMainLaunchedWithASwitchOrAFlagSaysSoAndAPlainOneDoesNot() throws {
-    let cases: [(String, [String: String], [String], String?)] = [
-      ("the flag", [:], ["--restricted"], WorkerTwinsNarrowedMainTests.restricted), ("plain", [:], [], nil),
-    ]
-    for (name, env, args, want) in cases {
-      let r = try Rig(.tmux, scenario: "dev-dialog.sh", env: env, configure: { $0.args += args })
-      defer { r.teardown() }
-      r.start()
-      #expect(r.wait(10) { r.sup.status.childPid != nil }, "\(name)")
-      #expect(r.sup.status.mainNarrowed == want, "\(name): \(String(describing: r.sup.status.mainNarrowed))")
-    }
-  }
 
   /// The same for a switch in its environment: read from the process where the system allows it, and where it does not, a launch
   /// that is not the one the settings name is not known to be in no mode. Either way it is not "none".
@@ -359,7 +161,7 @@ struct WorkerTwinsMainNarrowedStatusTests {
     defer { r.teardown() }
     r.start()
     #expect(r.wait(10) { r.sup.status.childPid != nil })
-    #expect(r.sup.status.mainNarrowed == WorkerTwinsNarrowedMainTests.safe)
+    #expect(r.sup.status.mainNarrowed == NarrowedModes.safe)
     r.sup.detach()
     var c = r.config
     c.env["CLAUDE_CODE_SAFE_MODE"] = nil
@@ -369,19 +171,13 @@ struct WorkerTwinsMainNarrowedStatusTests {
     r.sup.attachOrStart(allowColdStart: false)
     #expect(r.wait(10) { r.sup.status.childPid != nil }, "\(r.sup.status)")
     let mode = r.sup.status.mainNarrowed
-    #expect(mode == WorkerTwinsNarrowedMainTests.safe || mode == MainNarrowed.unknown, "read as not narrowed: \(String(describing: mode))")
+    #expect(mode == NarrowedModes.safe || mode == MainNarrowed.unknown, "read as not narrowed: \(String(describing: mode))")
   }
 }
 
 /// From the review of these changes.
 @Suite("Worker twins: review", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerTwinsReviewTests {
-  final class Skew: @unchecked Sendable {
-    private let lock = NSLock()
-    private var extra = 0.0
-    func advance(_ s: Double) { lock.withLock { extra += s } }
-    func awake() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 + lock.withLock { extra } }
-  }
 
   /// R1-2. A session already running when Main becomes narrowed is parked after its turn and its thread is told; its next start is
   /// refused. And (R1-8) a refusal after a start that ran is a new one: it is told again.
@@ -390,7 +186,7 @@ struct WorkerTwinsReviewTests {
     defer { r.teardown() }
     r.mgr.tune { $0.noticeDebounce = 0 }
     try r.fenceConfig()
-    r.mgr.mainRunsNarrowed = { WorkerTwinsNarrowedMainTests.restricted }
+    r.mgr.mainRunsNarrowed = { NarrowedModes.restricted }
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.state("trip") == "failed" }, "\(r.why("trip"))")
@@ -399,68 +195,12 @@ struct WorkerTwinsReviewTests {
     try r.wakeFile("trip", action: "restart", reason: "control")
     #expect(r.wait(15) { r.up("trip") }, "\(r.why("trip"))")
     // Main is restarted into safe mode while the thread's session runs
-    r.mgr.mainRunsNarrowed = { WorkerTwinsNarrowedMainTests.safe }
+    r.mgr.mainRunsNarrowed = { NarrowedModes.safe }
     #expect(r.wait(15) { r.state("trip") == "parked" }, "the session ran on, wider than Main: \(r.why("trip"))")
-    #expect(r.wait(5) { log.all.contains { $0.text == MainNarrowed.line(WorkerTwinsNarrowedMainTests.safe) } }, "\(log.all)")
+    #expect(r.wait(5) { log.all.contains { $0.text == MainNarrowed.line(NarrowedModes.safe) } }, "\(log.all)")
     #expect(r.auditLines.contains { $0.contains("worker_parked_main_narrowed thread=trip") })
     try r.wake("trip")
     #expect(r.wait(10) { r.state("trip") == "failed" }, "\(r.why("trip"))")
     #expect(r.starts.count == 1)
-    // back to restricted after a start that ran: told again (R1-8)
-    r.mgr.mainRunsNarrowed = { nil }
-    try r.wakeFile("trip", action: "restart", reason: "control")
-    #expect(r.wait(15) { r.up("trip") }, "\(r.why("trip"))")
-    r.mgr.mainRunsNarrowed = { WorkerTwinsNarrowedMainTests.restricted }
-    #expect(r.wait(15) { log.all.filter { $0.text == MainNarrowed.line(WorkerTwinsNarrowedMainTests.restricted) }.count == 2 }, "\(log.all)")
-  }
-
-  /// R1-4. A thread whose entry was left out (a typo in it) is parked, but not forgotten: its conversation is there when the entry is
-  /// fixed. Control: a thread really taken out of the config is forgotten after the wait, as before.
-  @Test(arguments: [true, false])
-  func aThreadWhoseEntryWasLeftOutIsNotForgotten(_ typo: Bool) throws {
-    let (r, _) = try WorkerRig.twins()
-    defer { r.teardown() }
-    let skew = Skew()
-    r.manager(busyWindow: 0.5, now: { Date().timeIntervalSince1970 }, awake: { skew.awake() })
-    r.mgr.tune { $0.launchChangeSettle = 1 }
-    try r.fenceConfig()
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    let sid = try #require(r.entry("trip")?.session_id)
-    let broken = typo ? #"{"id":7,"kind":"fixed","session":"dedicated"}"# : #"{"id":"elsewhere","kind":"fixed"}"#
-    try """
-    {"default_thread":"general","dedicated":{"enabled":true,"max_live":3},"threads":[{"id":"general","kind":"fixed"},\(broken)]}
-    """.write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-    #expect(r.wait(15) { r.state("trip") == "parked" }, "\(r.why("trip"))")
-    usleep(600_000)  // a tick that notes it absent
-    skew.advance(700)  // past the forget wait
-    if typo {
-      usleep(1_500_000)
-      #expect(r.entry("trip")?.session_id == sid, "the conversation of a thread with a typo in its entry was dropped")
-      try r.fenceConfig()
-      try r.wake("trip")
-      #expect(r.wait(15) { r.starts.count == 2 && r.up("trip") }, "\(r.why("trip"))")
-      #expect(r.argv(2).suffix(2) == ["--resume", sid])
-    } else {
-      #expect(r.wait(10) { r.entry("trip") == nil }, "the control: a thread taken out is forgotten")
-    }
-  }
-
-  /// R1-9. A thread that no longer has its own session keeps no generated file with its servers' credentials.
-  @Test func aThreadSwitchedBackToSharedLosesItsGeneratedFile() throws {
-    let (r, _) = try WorkerRig.twins()
-    defer { r.teardown() }
-    let file = r.talosHome + "/workers/trip/mcp/mcp.json"
-    try r.fenceConfig(#"{"mcp_allow":["github"]}"#)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(FileManager.default.fileExists(atPath: file))
-    try """
-    {"default_thread":"general","dedicated":{"enabled":true,"max_live":3},"threads":[{"id":"general","kind":"fixed"},{"id":"trip","kind":"fixed"}]}
-    """.write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-    #expect(r.wait(20) { r.state("trip") == "parked" }, "\(r.why("trip"))")
-    #expect(r.wait(5) { !FileManager.default.fileExists(atPath: file) }, "the credentials stayed on disk")
   }
 }

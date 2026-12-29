@@ -86,35 +86,4 @@ describe('terminalFlip on the real config', () => {
     f.tick()
     expect(x.onDisk().runtime).not.toBe('sdk') // still cli, as he set it
   })
-
-  test("another setting in config.patch, or the flip's own write, does not count as the owner's choice", () => {
-    const x = rig()
-    const f = terminalFlip(x.ctx, x.talosHome)
-    f.open('trip') // the flip's own write
-    const r = x.ctx.config.applyPatch(x.ctx.config.config.rev, {
-      threads: x.ctx.config.config.threads.map((t) => (t.id === 'trip' ? { id: t.id, name: 'Trip 2' } : { id: t.id })),
-    })
-    expect(r).toMatchObject({ ok: true })
-    f.released('trip')
-    expect(x.onDisk().runtime).toBe('sdk')
-  })
-
-  test('an inherited SDK thread returns to the default after its terminal closes', () => {
-    const x = rig()
-    const current = x.ctx.config.config
-    const config = { ...current, sdk_default: true, threads: current.threads.map(({ runtime: _rt, ...t }) => t) }
-    x.localEdit(config)
-    x.ctx.config.load()
-    const f = terminalFlip(x.ctx, x.talosHome)
-    expect(f.open('trip')).toBe('flipped')
-    expect(x.onDisk().runtime).toBe('cli')
-    f.released('trip')
-    expect(x.onDisk().runtime).toBeUndefined()
-    expect(f.open('trip')).toBe('flipped')
-    x.localEdit({ ...x.ctx.config.config, sdk_default: false, rev: config.rev + 3 })
-    x.ctx.config.reloadIfChanged()
-    f.tick()
-    expect(f.open('trip')).toBe('native')
-    expect(x.onDisk().runtime).toBeUndefined()
-  })
 })

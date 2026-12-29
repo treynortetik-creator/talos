@@ -73,13 +73,13 @@ export const NearContext = createContext({ near: true, seen: true })
 export const RELAY_CHECK_MS = 5_000
 
 /** The relay's word on one URL: it has the file (2xx) or not (410/404). `undefined`: no network, no answer in time, a server error. */
-async function relayAnswer(url: string, signal?: AbortSignal): Promise<Response | undefined> {
+export async function relayAnswer(url: string, signal?: AbortSignal, request = fetch): Promise<Response | undefined> {
   const ac = new AbortController()
   const stop = () => ac.abort()
   signal?.addEventListener('abort', stop)
   const timer = setTimeout(stop, RELAY_CHECK_MS)
   try {
-    const res = await fetch(url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store', signal: ac.signal })
+    const res = await request(url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store', signal: ac.signal })
     return res.ok || res.status === 410 || res.status === 404 ? res : undefined
   } catch {
     return undefined

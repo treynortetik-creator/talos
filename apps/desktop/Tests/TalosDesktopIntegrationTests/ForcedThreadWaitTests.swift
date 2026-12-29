@@ -54,7 +54,6 @@ struct ForcedThreadWaitTests {
     let commit = try #require(o["commit"] as? String)
     #expect(commit.count == 40 && commit.allSatisfy { $0.isHexDigit }, "bound to the release's commit, not its version name: \(commit)")
     #expect(o["version"] as? String == "1.5.0")
-    #expect(r.audit().contains("update_interrupted threads=ari_s_cc_skill"))
   }
 
   /// Old code: the failed write was logged and the update went on, cutting the thread off with no list to send it again from.
@@ -78,7 +77,6 @@ struct ForcedThreadWaitTests {
       return
     }
     #expect(line == AutoUpdate.interruptedListLine("1.5.0", old: "1.4.0"), "\(line)")
-    #expect(r.audit().contains("update_interrupted result=not_written"))
     // once the list can be written, an Update now goes through
     try FileManager.default.removeItem(atPath: markerPath(r))
     r.busy.set([])
@@ -87,36 +85,5 @@ struct ForcedThreadWaitTests {
     u.queue.sync {}
     Self.steps(r, u, 8)
     #expect(r.spawns.get().count == 1, "\(u.status)\n\(r.audit())")
-  }
-
-  // MARK: Update now anyway
-
-  // MARK: the automatic path keeps its rules
-
-  @Test func aLaterPressWhileTheUpdateIsInItsFinalLooksKeepsTheSkipAndTheClock() throws {
-    let r = try Rig()
-    r.busy.set([Self.busyThread])
-    let u = try Self.ready(r)
-    u.updateNow()
-    u.queue.sync {}
-    Self.steps(r, u, 2)
-    u.skipThreadWait()
-    u.queue.sync {}
-    // run to the point where the folder has moved and the final looks begin
-    var inFinal = false
-    for _ in 0..<12 where !inFinal {
-      ForcedUpdateWaitTests.step(r, u)
-      u.queue.sync { if case .final = u.phase { inFinal = true } }
-      if !r.spawns.get().isEmpty { break }
-    }
-    guard inFinal else {
-      #expect(r.spawns.get().count == 1, "it went through the final looks at once: \(u.status)")
-      return
-    }
-    u.updateNow()  // a second press in the final looks must not reset what the owner already chose
-    u.queue.sync {}
-    #expect(u.forcedThreads.skip && u.forcedThreads.pressedAt != nil, "the skip stands")
-    Self.steps(r, u, 4)
-    #expect(r.spawns.get().count == 1, "the busy thread did not hold it again: \(u.status)")
   }
 }

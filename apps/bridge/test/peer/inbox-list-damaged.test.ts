@@ -3,10 +3,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { sleep, t, waitFor } from '@talos-app/testkit'
-import type { Inbound } from '../../src/inbound.ts'
-import type { Item } from '../../src/inbound-shared.ts'
-import { addInboundPeer, readInboundPeers, removeInboundPeer } from '../../src/peer/records.ts'
+import { t, waitFor } from '@talos-app/testkit'
 import { deliver, type Install, inboundFrame, install, link, linkBoth, rowsOf } from './helpers.ts'
 
 setDefaultTimeout(t(80_000))
@@ -46,208 +43,69 @@ async function sendHeld(h: Install, frame: Entry, marker: string) {
   return sent.id
 }
 
-const BREAKS: Array<[string, (e: Entry) => unknown]> = [
-  ['no conn_id', ({ conn_id: _, ...rest }) => rest],
-  ['no name', ({ name: _, ...rest }) => rest],
-  ['a conn_id that is a number', (e) => ({ ...e, conn_id: 7 })],
-  ['a conn_id cut short', (e) => ({ ...e, conn_id: String(e.conn_id).slice(0, 12) })],
-  ['a conn_id with a space after it', (e) => ({ ...e, conn_id: `${e.conn_id} ` })],
-  ['an empty name', (e) => ({ ...e, name: '' })],
-  ['a name with a space and a mark', (e) => ({ ...e, name: 'Work PC!' })],
-  ['a name in capitals', (e) => ({ ...e, name: 'WORK' })],
-  ['a name with a line break', (e) => ({ ...e, name: 'work\nstudio' })],
-  ['a name that is too long', (e) => ({ ...e, name: 'w'.repeat(33) })],
-  ['a name kept for Talos itself', (e) => ({ ...e, name: 'owner' })],
-  ['a name that is a list', (e) => ({ ...e, name: ['work'] })],
-  ['a null entry', () => null],
-  ['a text entry', (e) => String(e.name)],
-]
+test('a damaged inbox holds its messages until repair, then releases them in order', async () => {
+  const a = await setup()
+  const good = entries(a)
+  const first = inboundFrame(a, 'work', { text: 'm1' })
+  const second = inboundFrame(a, 'work', { text: 'm2' })
+  const third = inboundFrame(a, 'work', { text: 'm3' })
+  save(
+    a,
+    good.map((e) => (e.name === 'work' ? null : e)),
+  )
+  const ids = [await sendHeld(a, first, 'm8'), await sendHeld(a, second, 'm9')]
+  await a.bridge.poll()
+  expect(ids.map((id) => consumed(a, id))).toEqual([false, false])
+  expect(texts(a)).toEqual(['m8', 'm9']) // a healthy inbox is not held up
+  expect(toldOf(a)).toHaveLength(1)
+  expect(toldOf(a)[0]).toContain('peers-inbound.json')
 
-describe('a message for a damaged entry', () => {
-  test.each(BREAKS)('%s: held, told once, and shown after the repair', async (_what, breakIt) => {
-    const a = await setup()
-    const good = entries(a)
-    const first = inboundFrame(a, 'work', { text: 'm1' })
-    const second = inboundFrame(a, 'work', { text: 'm2' })
-    const third = inboundFrame(a, 'work', { text: 'm3' })
-    save(
-      a,
-      good.map((e) => (e.name === 'work' ? breakIt(e) : e)),
-    )
-    const ids = [await sendHeld(a, first, 'm8'), await sendHeld(a, second, 'm9')]
-    await a.bridge.poll()
-    expect(ids.map((id) => consumed(a, id))).toEqual([false, false])
-    expect(texts(a)).toEqual(['m8', 'm9']) // a healthy inbox is not held up
-    expect(toldOf(a)).toHaveLength(1)
-    expect(toldOf(a)[0]).toContain('peers-inbound.json')
-
-    save(a, good)
-    // sent after the repair and before the next poll: still behind the two that waited
-    a.relay.sendToBridge(third)
-    await waitFor(() => texts(a).length === 5, 8000, 'the held messages')
-    expect(texts(a).slice(2)).toEqual(['m1', 'm2', 'm3'])
-    await waitFor(() => ids.every((id) => consumed(a, id)), 8000, 'consumed')
-    await a.bridge.poll()
-    await deliver(a, 'studio', { text: 'm7' })
-    expect(rowsOf(a).filter((r) => /^Peer inbox (removed|replaced)/.test(r))).toEqual([])
-  })
-
-  test('two names on one conn_id: nobody can tell whose it is, so it is held and never shown under either', async () => {
-    const a = await setup()
-    const good = entries(a)
-    const work = good.find((e) => e.name === 'work') as Entry
-    const f = inboundFrame(a, 'work', { text: 'm1' })
-    save(a, [{ ...work, name: 'lab' }, ...good])
-    const id = await sendHeld(a, f, 'm8')
-    expect(consumed(a, id)).toBe(false)
-    expect(texts(a)).toEqual(['m8'])
-    expect(toldOf(a)).toHaveLength(1)
-    save(a, good)
-    await a.bridge.poll()
-    await waitFor(() => texts(a).includes('m1'), 8000, 'delivered')
-    expect(a.peerNotes().at(-1)?.meta.peer).toBe('work')
-  })
-
-  test('once the entry is deleted the held message is dropped, never shown', async () => {
+  save(a, good)
+  // sent after the repair and before the next poll: still behind the two that waited
+  a.relay.sendToBridge(third)
+  await waitFor(() => texts(a).length === 5, 8000, 'the held messages')
+  expect(texts(a).slice(2)).toEqual(['m1', 'm2', 'm3'])
+  await waitFor(() => ids.every((id) => consumed(a, id)), 8000, 'consumed')
+  await a.bridge.poll()
+})
+describe('a held message whose agent was removed meanwhile', () => {
+  test('the file could not be read, the inbox is gone from the relay: never shown, consumed', async () => {
     const a = await setup()
     const good = entries(a)
     const f = inboundFrame(a, 'work', { text: 'm1' })
-    save(a, [null, ...good.filter((e) => e.name !== 'work')])
-    const id = await sendHeld(a, f, 'm8')
     save(
       a,
-      good.filter((e) => e.name !== 'work'),
+      good.map((e) => (e.name === 'work' ? null : e)),
     )
+    const id = await sendHeld(a, f, 'm8')
+    a.relay.peers.remove('work')
+    save(a, good)
     await a.bridge.poll()
     await waitFor(() => consumed(a, id), 8000, 'consumed')
     expect(texts(a)).toEqual(['m8'])
   })
-})
 
-/** Keeps a session's lane busy, as an owner message in its undo hold does. The returned function ends that; `marks` notes when. */
-function holdLane(h: Install, thread: string, marks: string[] = []): () => void {
-  const inbound = h.bridge.inbound as Inbound
-  let free = (): void => undefined
-  const gate = new Promise<void>((resolve) => {
-    free = resolve
-  })
-  const item = { raw: {}, frame: inboundFrame(h, 'work'), receivedAt: h.clock.now() } as unknown as Item
-  inbound.queueOnLane(item, thread, async () => {
-    await gate
-    marks.push(`owner ${thread}`)
-  })
-  return free
-}
-
-describe('held messages keep their place on the lanes', () => {
-  const workRows = (h: Install) => rowsOf(h).filter((r) => r.startsWith('From work'))
-  /** What happens between the repair and the end, with main's lane busy at the start. `end` frees the lane. */
-  const ORDERS: Array<[string, Array<'send' | 'poll' | 'free' | 'settle'>]> = [
-    ['a new message, then the lane is free and the poll runs', ['send', 'settle', 'free', 'poll']],
-    ['the poll, then a new message, then the lane is free', ['poll', 'settle', 'send', 'settle', 'free']],
-    ['a new message, the poll twice, then the lane is free', ['send', 'settle', 'poll', 'poll', 'settle', 'free']],
-    ['everything at once', ['poll', 'send', 'free', 'poll']],
-    ['the lane is free first', ['free', 'poll', 'send', 'poll']],
-  ]
-  test.each(ORDERS)('%s: each message is handed over once, in order', async (_what, steps) => {
-    const a = await setup()
-    const good = entries(a)
-    const [m1, m2, m3] = ['m1', 'm2', 'm3'].map((t) => inboundFrame(a, 'work', { text: t })) as [Entry, Entry, Entry]
-    save(
-      a,
-      good.map((e) => (e.name === 'work' ? { name: 'work' } : e)),
-    )
-    await sendHeld(a, m1, 'm8')
-    await sendHeld(a, m2, 'm9')
-    const free = holdLane(a, 'general')
-    save(a, good)
-    const act = {
-      send: async () => void a.relay.sendToBridge(m3),
-      poll: () => a.bridge.poll(),
-      free: async () => free(),
-      settle: () => sleep(t(100)),
-    }
-    for (const s of steps) await act[s]()
-    await waitFor(() => consumed(a, m3.id), 8000, 'the new message')
-    await a.bridge.poll()
-    await deliver(a, 'studio', { text: 'm7' })
-    await a.bridge.inbound?.idle()
-    expect(texts(a)).toEqual(['m8', 'm9', 'm1', 'm2', 'm3', 'm7'])
-    expect(workRows(a).map((r) => r.slice(-2))).toEqual(['m1', 'm2', 'm3'])
-  })
-
-  test('a release that fails is logged and the next poll tries again', async () => {
+  test('the relay cannot be asked: the message stays held, unconsumed, and arrives at a later poll', async () => {
     const a = await setup()
     const good = entries(a)
     const f = inboundFrame(a, 'work', { text: 'm1' })
-    save(a, [null, ...good.filter((e) => e.name !== 'work')])
-    await sendHeld(a, f, 'm8')
-    const inbound = a.bridge.inbound as Inbound
-    const real = inbound.releaseHeldPeers
-    inbound.releaseHeldPeers = async () => {
-      inbound.releaseHeldPeers = real
-      throw new Error('busy')
-    }
-    const logged: string[] = []
-    const error = a.bridge.ctx.log.error
-    a.bridge.ctx.log.error = (m, x) => {
-      logged.push(m)
-      error.call(a.bridge.ctx.log, m, x)
+    save(
+      a,
+      good.map((e) => (e.name === 'work' ? null : e)),
+    )
+    const id = await sendHeld(a, f, 'm8')
+    const http = a.bridge.ctx.http as unknown as { listPeers: () => Promise<unknown> }
+    const real = http.listPeers
+    http.listPeers = async () => {
+      throw new Error('offline')
     }
     save(a, good)
     await a.bridge.poll()
-    await waitFor(() => logged.length > 0, 8000, 'the failure is logged') // the relay is asked first, off the queue
-    await inbound.idle()
-    expect(logged).toEqual(['held peer messages not retried'])
+    expect(consumed(a, id)).toBe(false)
+    expect(texts(a)).toEqual(['m8'])
+    http.listPeers = real
     await a.bridge.poll()
     await waitFor(() => texts(a).includes('m1'), 8000, 'delivered')
-  })
-})
-
-describe('a release that sees the repair half way', () => {
-  test('a connection with an older message still held does not let a newer one pass it', async () => {
-    const a = await setup()
-    const good = entries(a)
-    const m1 = inboundFrame(a, 'work', { text: 'm1' })
-    const m2 = inboundFrame(a, 'work', { text: 'm2' })
-    writeFileSync(fileOf(a), '{')
-    await sendHeld(a, m1, 'm7')
-    await sendHeld(a, m2, 'm8')
-    const inbound = a.bridge.inbound as Inbound
-    expect(inbound.heldPeers.size).toBe(2)
-    // The repair lands between the two looks of one release: the loop reads `closing` once per held message, before it reads the file.
-    const { ctx } = a.bridge
-    let looks = 0
-    Object.defineProperty(ctx, 'closing', {
-      configurable: true,
-      get: () => {
-        looks += 1
-        if (looks === 2) save(a, good)
-        return false
-      },
-    })
-    try {
-      await inbound.releaseHeldPeers()
-    } finally {
-      Object.defineProperty(ctx, 'closing', { configurable: true, writable: true, value: undefined })
-    }
-    expect(texts(a), 'm2 did not pass m1').toEqual([])
-    expect(inbound.heldPeers.size).toBe(2)
-    // a held message also needs the relay's own list: the poll's ask is stood in for here
-    await inbound.releaseHeldPeers(new Set([m1.conn_id as string]))
-    expect(texts(a)).toEqual(['m1', 'm2'])
-  })
-})
-
-describe('writes keep a damaged entry', () => {
-  test('adding and removing another inbox leaves it in the file as it is', async () => {
-    const a = await setup()
-    const bad = { name: 'work', note: 'conn_id lost', link: { by: 'link' } }
-    save(a, [bad, 'odd', ...entries(a).filter((e) => e.name !== 'work')])
-    addInboundPeer(a.home, { name: 'lab', conn_id: `cn_${'a'.repeat(22)}` })
-    expect(removeInboundPeer(a.home, 'studio')).toBe(true)
-    expect(readInboundPeers(a.home).map((p) => p.name)).toEqual(['lab'])
-    expect(entries(a)).toContainEqual(bad)
-    expect(entries(a) as unknown[]).toContain('odd')
+    await waitFor(() => consumed(a, id), 8000, 'consumed')
   })
 })

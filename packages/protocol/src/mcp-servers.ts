@@ -1,5 +1,5 @@
 // The tool servers an SDK Main reports (the SDK's `mcpServerStatus()`), for the session panel's Tools tab. Main's host writes
-// the list, the bridge checks it and sends it as `session.mcp_servers` (ephemeral, kept nowhere), and the app draws it. A tmux
+// the list, the bridge checks it and sends it as `session.mcp_servers` (never stored; the relay holds the last one in memory while the Mac is connected), and the app draws it. A tmux
 // Main has no such list: its tools come from the mod's inventory (`session.inventory.mcp_servers`), which is unchanged.
 import { z } from 'zod'
 import { frame } from './frame-base.ts'

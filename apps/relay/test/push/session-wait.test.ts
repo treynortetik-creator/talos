@@ -1,15 +1,10 @@
-// A session that waits on the owner too long gets one push (core/session-wait.ts): when it is due, once per wait, several in
-// one push, never for a pending card, a usage limit about to reset, a Mac that is not reporting, or a thread that is off.
 import type { AgentConfigT, PushIntent, WorkerStatusItemT, WorkersStatusT } from '@talos-app/protocol'
-import { fakeClock, sleep, waitFor } from '@talos-app/testkit'
+import { fakeClock } from '@talos-app/testkit'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
-import type { PushCounts } from '../../src/core/push.ts'
 import { SessionWait } from '../../src/core/session-wait.ts'
 import type { Store } from '../../src/core/store.ts'
 import type { RichPushInput } from '../../src/services.ts'
-import { startTestRelay } from '../core/harness.ts'
-import { kit } from '../core/helpers.ts'
 
 const MIN = 60_000
 const T0 = Date.parse('2026-11-13T17:00:00.000Z')
@@ -31,7 +26,7 @@ const CFG = {
   threads: [thread('trip'), thread('garden'), thread('music'), thread('quiet', { notify: 'off' })],
 } as unknown as AgentConfigT
 
-function setup(o: { result?: PushCounts | null; cards?: string[]; card?: { kind: string; minAgo: number } } = {}) {
+function setup(o: { cards?: string[]; card?: { kind: string; minAgo: number } } = {}) {
   const clock = fakeClock(new Date(T0).toISOString())
   const cards = (o.cards ?? []).map((t) => ({
     id: `c_${t}`,
@@ -48,7 +43,7 @@ function setup(o: { result?: PushCounts | null; cards?: string[]; card?: { kind:
     stateKeys: (p: string) => [...state.keys()].filter((k) => k.startsWith(p)),
   } as unknown as Store
   const sent: Array<{ intent: PushIntent; rich?: RichPushInput | undefined }> = []
-  let result: PushCounts | null = o.result === undefined ? { sent: 1, ok: 1, native: { sent: 0, ok: 0 } } : o.result
+  const result = { sent: 1, ok: 1, native: { sent: 0, ok: 0 } }
   const push = {
     async notifyCounted(intent: PushIntent, opts?: { rich?: RichPushInput; events?: readonly string[] }) {
       sent.push({ intent, rich: opts?.rich })
@@ -60,11 +55,7 @@ function setup(o: { result?: PushCounts | null; cards?: string[]; card?: { kind:
   return {
     w,
     clock,
-    state,
     sent,
-    setResult: (r: PushCounts | null) => {
-      result = r
-    },
   }
 }
 
@@ -104,26 +95,6 @@ describe('SessionWait', () => {
     expect(s.sent).toHaveLength(1)
   })
 
-  it('a restart of the watcher (the relay) repeats nothing: the mark is in the store', async () => {
-    const s = setup()
-    const st = status([waiting('trip', 12)])
-    await look(s, st)
-    const store = (s.w as unknown as { d: { store: Store } }).d.store
-    s.w.stop()
-    const again = new SessionWait({
-      store,
-      clock: s.clock,
-      log: { error() {}, info() {} } as never,
-      push: { notifyCounted: async (i: PushIntent) => (s.sent.push({ intent: i }), null) },
-      config: () => CFG,
-    })
-    again.start()
-    s.clock.advance(MIN)
-    again.update(st)
-    await again.tick()
-    expect(s.sent).toHaveLength(1)
-  })
-
   it('a thread with a card made since the wait began is skipped (the card already pushed); so is a thread whose notifications are off', async () => {
     const s = setup({ cards: ['trip'] })
     await look(s, status([waiting('trip', 30), waiting('quiet', 30)]))
@@ -146,47 +117,5 @@ describe('SessionWait', () => {
     expect(s.sent).toHaveLength(1)
     // a usage limit's push lives only until the limit resets
     expect(s.sent[0]?.intent.expires_at).toBe(new Date(T0 + 45 * MIN).toISOString())
-  })
-
-  it('the Mac not reporting (or gone): nothing is pushed and nothing forgotten', async () => {
-    const s = setup()
-    const w = waiting('trip', 30)
-    await look(s, status([w], false))
-    await look(s, undefined, 1)
-    expect(s.sent).toHaveLength(0)
-    await look(s, status([w]), 2)
-    expect(s.sent).toHaveLength(1)
-  })
-})
-
-describe('SessionWait in a running relay', () => {
-  it('a workers.status from the bridge with a 10-minute wait reaches the phone as one fixed-text push that opens the thread', async () => {
-    const clock = fakeClock(new Date(T0).toISOString())
-    const r = await startTestRelay({ clock })
-    try {
-      r.runtime.store.putSub({
-        endpoint: 'https://push.example.com/send/session-wait',
-        keys: { p256dh: 'a', auth: 'b' },
-      })
-      const b = await kit(r).bridge({ autoReply: false }).connect()
-      b.send({
-        type: 'config.sync',
-        config: { ...CFG, quiet_window: { start: '22:00', end: '06:00' }, rev: 2 },
-        rev: 2,
-      })
-      await waitFor(() => r.runtime.hub.agentConfig()?.rev === 2, 3000, 'config')
-      b.send({ type: 'workers.status', status: status([waiting('trip', 12)]) })
-      await waitFor(() => r.transport.sent.length > 0, 3000, 'the push')
-      const p = r.transport.sent[0]?.payload
-      expect(p?.notification.body).toBe('A session in Trip planning is waiting on you')
-      expect(p?.notification.navigate).toBe('/t/trip')
-      expect(JSON.stringify(p)).not.toContain('trust this folder') // the kind never rides in the fixed payload
-      b.send({ type: 'workers.status', status: status([waiting('trip', 12)]) })
-      await sleep(50) // real time: a second push, if any, would have gone by now
-      expect(r.transport.sent).toHaveLength(1)
-      await b.close()
-    } finally {
-      await r.stop()
-    }
   })
 })

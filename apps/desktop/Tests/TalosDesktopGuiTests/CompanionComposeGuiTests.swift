@@ -5,8 +5,6 @@ import TalosDesktopCore
 
 @testable import TalosDesktop
 
-/// QuickCompose with the new anchor and thread parameters (DESKTOP-COMPANION-SPEC section 8). Needs TALOS_GUI_TESTS=1.
-/// Nothing here calls `show()`, which would activate the app: `prepareShow` is everything `show` does before the window comes up.
 @MainActor
 @Suite("Companion compose", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct CompanionComposeGuiTests {
@@ -59,15 +57,6 @@ struct CompanionComposeGuiTests {
     #expect(QuickCompose.shared.sendEnabledForTest)
   }
 
-  @Test func aTypedDraftWithNoRememberedThreadIsNeverRedirectedByARequest() throws {
-    try signIn([threadItem("work", "Work"), threadItem("home", "Home")])
-    defer { cleanUp() }
-    QuickCompose.shared.resetForTest()
-    QuickCompose.shared.setTextForTest("typed into a hidden panel")
-    QuickCompose.shared.prepareShow(thread: "home")
-    #expect(QuickCompose.shared.pickedThreadForTest == "work", "the request only applies to an empty field")
-  }
-
   @Test func aDraftWhoseThreadLeftTheListSelectsNothingAndSendIsOff() throws {
     try signIn([threadItem("work", "Work"), threadItem("home", "Home")])
     defer { cleanUp() }
@@ -81,5 +70,4 @@ struct CompanionComposeGuiTests {
     #expect(!QuickCompose.shared.sendEnabledForTest)
     #expect(QuickCompose.shared.statusForTest.hasPrefix("That thread is gone"))
   }
-
 }

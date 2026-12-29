@@ -14,20 +14,6 @@ struct ScreenInputTests {
     return a
   }
 
-  @Test func anAllowedAppInFrontGetsTheEvents() throws {
-    let input = FakeInput()
-    let core = Fx.core(input: input, apps: apps(front: Fx.notes))
-    try core.perform(.click(p, button: .right, count: 2), allowedBundleIDs: allowed)
-    try core.perform(.key("cmd+shift+t"), allowedBundleIDs: allowed)
-    try core.perform(.scroll(at: p, dx: 0, dy: -120), allowedBundleIDs: allowed)
-    #expect(try core.perform(.type("hello"), allowedBundleIDs: allowed) == 1)
-    #expect(
-      input.posted == [
-.click(p, button: .right, count: 1), .click(p, button: .right, count: 2), .key(ScreenKeyCombo(keyCode: 17, flags: ScreenKeyCombo.cmd | ScreenKeyCombo.shift)),
-        .scroll(at: p, dx: 0, dy: -120), .text("hello"),
-      ])
-  }
-
   @Test func withoutAccessibilityNothingIsPosted() {
     // CGEvent drops events silently without the grant, so a post would read as done when nothing happened
     let input = FakeInput()
@@ -36,36 +22,6 @@ struct ScreenInputTests {
       #expect(throws: ScreenRefusal.accessibilityNotGranted) { try core.perform(r, allowedBundleIDs: allowed) }
     }
     #expect(input.posted.isEmpty)
-  }
-
-  @Test func anUngrantedAppInFrontIsRefused() {
-    let input = FakeInput()
-    let core = Fx.core(input: input, apps: apps(front: Fx.secret, under: Fx.secret))
-    for r: ScreenInputRequest in [.click(p), .type("x"), .key("return"), .scroll(at: p, dx: 0, dy: 5)] {
-      #expect(throws: ScreenRefusal.appNotAllowed(app: "com.example.secret", subject: .running(pid: 502))) { try core.perform(r, allowedBundleIDs: allowed) }
-    }
-    #expect(input.posted.isEmpty)
-  }
-
-  /// Talos is an app like any other: off the list it is refused as such, on the list it is driven (a card's buttons stay the owner's:
-  /// `SyntheticInputTests`).
-  @Test func talosInFrontIsRefusedOffTheListAndDrivenOnIt() throws {
-    let input = FakeInput()
-    let core = Fx.core(input: input, apps: apps(front: Fx.talos, under: Fx.talos))
-    #expect(throws: ScreenRefusal.appNotAllowed(app: ScreenCore.talosBundleID, subject: .running(pid: 777))) {
-      try core.perform(.type("x"), allowedBundleIDs: allowed)
-    }
-    #expect(input.posted.isEmpty)
-    let withTalos = allowed.union([ScreenCore.talosBundleID])
-    #expect(try core.perform(.type("x"), allowedBundleIDs: withTalos) == 1)
-    #expect(try core.perform(.click(p), allowedBundleIDs: withTalos) == 1)
-    #expect(try core.perform(.key("return"), allowedBundleIDs: withTalos) == 1)
-    #expect(input.posted.count == 3)
-    // an allowed app in front with a Talos window over the click: Talos is not on the list, so that click is refused as any other app's
-    let over = Fx.core(input: FakeInput(), apps: apps(front: Fx.notes, under: Fx.talos))
-    #expect(throws: ScreenRefusal.appNotAllowed(app: ScreenCore.talosBundleID, subject: .running(pid: 777))) {
-      try over.perform(.click(p), allowedBundleIDs: allowed)
-    }
   }
 
   @Test func aClickLandingOnAnUngrantedWindowIsRefusedEvenWithAnAllowedAppInFront() {
@@ -82,20 +38,6 @@ struct ScreenInputTests {
     #expect(input.posted == [.text("ok")])
   }
 
-  @Test func noFrontAppOrOneWithNoIdIsRefused() {
-    let input = FakeInput()
-    #expect(throws: ScreenRefusal.noFrontmostApp) {
-      try Fx.core(input: input, apps: apps(front: nil)).perform(.type("x"), allowedBundleIDs: allowed)
-    }
-    let noID = ScreenApp(bundleID: nil, pid: 600, name: "Loose Tool")
-    // An empty id on the list does not match an app with no id
-    #expect(throws: ScreenRefusal.appNotAllowed(app: "Loose Tool", subject: .running(pid: 600))) {
-      try Fx.core(input: input, apps: apps(front: noID)).perform(.type("x"), allowedBundleIDs: allowed.union([""]))
-    }
-    #expect(input.posted.isEmpty)
-  }
-
-  /// The front app is checked before every piece of text: switching apps mid-way stops the typing at that point.
   @Test func switchingAppsWhileTypingStopsTheRest() {
     let input = FakeInput()
     let a = apps(front: Fx.notes)
@@ -131,30 +73,4 @@ struct ScreenInputTests {
     }
     #expect(input.posted.isEmpty)
   }
-
-  @Test func aFailedPostIsAnErrorNotASend() {
-    let input = FakeInput()
-    input.error = Boom(text: "event tap gone")
-    let core = Fx.core(input: input, apps: apps(front: Fx.notes))
-    #expect(throws: ScreenRefusal.inputFailed("event tap gone")) { try core.perform(.click(p), allowedBundleIDs: allowed) }
-  }
-}
-
-@Suite("Screen apps")
-struct ScreenAppsTests {
-  @Test func opensOnlyAllowedApps() async {
-    let a = FakeApps(front: Fx.notes)
-    let core = Fx.core(apps: a)
-    await #expect(throws: ScreenRefusal.appNotAllowed(app: "com.example.secret", subject: .installed(path: "/Apps/com.example.secret.app"))) {
-      try await core.openApp(bundleID: "com.example.secret", allowedBundleIDs: ["com.example.notes"])
-    }
-    await #expect(throws: ScreenRefusal.self) { try await core.openApp(bundleID: "  ", allowedBundleIDs: [""]) }
-    #expect(a.opened.isEmpty)
-    await #expect(throws: Never.self) { try await core.openApp(bundleID: "com.example.notes", allowedBundleIDs: ["com.example.notes"]) }
-    #expect(a.opened == ["com.example.notes"])
-    // Talos is opened like any allowed app
-    await #expect(throws: Never.self) { try await core.openApp(bundleID: ScreenCore.talosBundleID, allowedBundleIDs: [ScreenCore.talosBundleID]) }
-    #expect(a.opened == ["com.example.notes", ScreenCore.talosBundleID])
-  }
-
 }

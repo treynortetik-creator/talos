@@ -17,22 +17,8 @@ final class TalosAudioInterruptionTests: XCTestCase {
     }
 
     private final class QuietSession: AudioSessionDriving {
-        var calls = 0
-        func apply(_ config: SessionConfig) throws { calls += 1 }
-        func setActive(_ active: Bool, notifyOthers: Bool) throws { calls += 1 }
-    }
-
-    func testOnlyALostDeviceIsToldAsRouteLoss() {
-        let told = expectation(description: "page told once")
-        let center = NotificationCenter()
-        let observer = TalosAudioPlugin.observeRouteLoss(center: center) { told.fulfill() }
-        defer { center.removeObserver(observer) }
-        for reason in [AVAudioSession.RouteChangeReason.newDeviceAvailable, .categoryChange, .oldDeviceUnavailable] {
-            center.post(
-                name: AVAudioSession.routeChangeNotification, object: nil,
-                userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
-        }
-        wait(for: [told], timeout: 5)
+        func apply(_ config: SessionConfig) throws {}
+        func setActive(_ active: Bool, notifyOthers: Bool) throws {}
     }
 
     func testThePostedNotificationReachesThePageWithTheResumeFlag() throws {

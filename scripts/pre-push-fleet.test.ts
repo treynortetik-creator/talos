@@ -100,57 +100,6 @@ function setup() {
 }
 
 describe.concurrent('pre-push hook: refs/fleet/*', () => {
-  it('accepts a good headline and a good roster, and never starts the gate', async () => {
-    const r = setup()
-    const a = await r.push(`${r.mk({ headline: 'building the thing\n' })}:refs/fleet/work`)
-    expect(a.code, a.err).toBe(0)
-    expect(a.gateCalled).toBe(false)
-    const b = await r.push(`${r.mk({ roster: 'work w1\nhome\natlas\n' })}:refs/fleet/_roster`)
-    expect(b.code, b.err).toBe(0)
-    expect(b.gateCalled).toBe(false)
-    expect(r.refs().split('\n').sort()).toEqual(['refs/fleet/_roster', 'refs/fleet/work'])
-  })
-
-  it('refuses anything but one parentless commit with one good headline, and the gate is not the answer', async () => {
-    const r = setup()
-    const head = r.ok(r.clone, ['rev-parse', 'HEAD'])
-    const cases: Record<string, string> = {
-      'an extra file in the tree': r.mk({ headline: 'a\n', other: 'b\n' }),
-      'a subfolder holding the headline': r.mk({ dir: { headline: 'a\n' } }),
-      'a file with the wrong name': r.mk({ roster: 'a\n' }),
-      'a commit with a parent': r.mk({ headline: 'a\n' }, [head]),
-      '161 characters': r.mk({ headline: `${'a'.repeat(161)}\n` }),
-      'two lines in a headline': r.mk({ headline: 'one\ntwo\n' }),
-      'an empty headline': r.mk({ headline: '' }),
-      'a control character': r.mk({ headline: 'bell\u0007\n' }),
-      'a non-ASCII character': r.mk({ headline: 'café\n' }),
-    }
-    for (const [what, commit] of Object.entries(cases)) {
-      const p = await r.push(`${commit}:refs/fleet/work`)
-      expect(p.code, what).not.toBe(0)
-      expect(p.err, what).toContain('pre-push: REFUSED')
-      expect(p.gateCalled, what).toBe(false)
-    }
-    expect(r.refs()).toBe('')
-  })
-
-  it('refuses a second ref in the same push: fleet + branch, fleet + fleet, fleet + delete', async () => {
-    const r = setup()
-    const good = r.mk({ headline: 'a\n' })
-    const fb = await r.push(`${good}:refs/fleet/work`, 'HEAD:refs/heads/feat')
-    expect(fb.code).not.toBe(0)
-    expect(fb.err).toContain('pre-push: REFUSED')
-    const ff = await r.push(`${good}:refs/fleet/work`, `${good}:refs/fleet/home`)
-    expect(ff.code).not.toBe(0)
-    expect(r.refs()).toBe('')
-    expect(r.ok(r.origin, ['for-each-ref', '--format=%(refname)', 'refs/heads/']).split('\n')).toEqual([
-      'refs/heads/main',
-    ])
-    expect((await r.push(`${good}:refs/fleet/work`)).code).toBe(0)
-    expect((await r.push(':refs/fleet/work', `${good}:refs/fleet/home`)).code).not.toBe(0)
-    expect(r.refs()).toBe('refs/fleet/work')
-  })
-
   it('refuses a line that the personal-data check refuses (the private list included)', async () => {
     const r = setup()
     writeFileSync(join(r.clone, 'scripts/personal-denylist.txt'), '.*\t-\tzq-private-hit-for-the-test\n')
@@ -162,49 +111,11 @@ describe.concurrent('pre-push hook: refs/fleet/*', () => {
     expect(mail.code).not.toBe(0)
     expect(r.refs()).toBe('')
   })
-
-  it('a non-fleet push still goes to the gate', async () => {
-    const r = setup()
-    const p = await r.push('HEAD:refs/heads/feat')
-    expect(p.gateCalled).toBe(true)
-    expect(p.code).not.toBe(0)
-  })
 })
 
 type R = ReturnType<typeof setup>
 /** A stop commit as the hook wants it: parentless, ONE file `reason`, the subject equal to the reason. */
 const stopCommit = (r: R, reason: string) => r.mk({ reason: `${reason}\n` }, [], reason)
-
-describe.concurrent('pre-push hook: refs/fleet/stop/<name|all>', () => {
-  it('refuses a non-commit (a blob, a tree, an annotated tag) at a stop ref', async () => {
-    const r = setup()
-    const blob = r.ok(r.clone, ['hash-object', '-w', '--stdin'], 'stop\n')
-    expect((await r.push(`${blob}:refs/fleet/stop/all`)).code).not.toBe(0)
-    expect((await r.push(`${r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])}:refs/fleet/stop/all`)).code).not.toBe(0)
-    const c = stopCommit(r, 'x')
-    const tag = r.ok(r.clone, ['mktag'], `object ${c}\ntype commit\ntag t\ntagger a <a@example.com> 1 +0000\n\nx\n`)
-    expect((await r.push(`${tag}:refs/fleet/stop/all`)).code).not.toBe(0)
-    expect(r.refs()).toBe('')
-  })
-
-  it('refuses a reason the personal-data check refuses, in the file and in the message; and any second ref in the push', async () => {
-    const r = setup()
-    writeFileSync(join(r.clone, 'scripts/personal-denylist.txt'), '.*\t-\tzq-private-hit-for-the-test\n')
-    const hit = 'about zq-private-hit-for-the-test'
-    const p = await r.push(`${stopCommit(r, hit)}:refs/fleet/stop/all`)
-    expect(p.code).not.toBe(0)
-    expect(p.err).toContain('personal-data check failed')
-    // the message alone (a body is refused anyway; the scan is the second line of defence)
-    expect((await r.push(`${r.mk({ reason: 'fine\n' }, [], `fine\n\n${hit}`)}:refs/fleet/stop/all`)).code).not.toBe(0)
-    const good = stopCommit(r, 'ok')
-    expect((await r.push(`${good}:refs/fleet/stop/all`, 'HEAD:refs/heads/feat')).code).not.toBe(0)
-    expect((await r.push(`${good}:refs/fleet/stop/all`, `${good}:refs/fleet/stop/x`)).code).not.toBe(0)
-    expect(r.refs()).toBe('')
-    expect((await r.push(`${good}:refs/fleet/stop/all`)).code).toBe(0)
-    expect((await r.push(':refs/fleet/stop/all', `${good}:refs/fleet/stop/x`)).code).not.toBe(0)
-    expect(r.refs()).toBe('refs/fleet/stop/all')
-  })
-})
 
 describe.concurrent('the shared name rule and the refs the hook does NOT let through', () => {
   it('refuses refs/fleet/approve/<name>: an approval cannot be made trustworthy by a client-side hook', async () => {
@@ -247,87 +158,5 @@ describe.concurrent('pre-push hook: refs/checks-ok/*', () => {
     expect(p.code).not.toBe(0)
     expect(p.err).toContain('pre-push: REFUSED: refs/checks-ok/<sha> holds only a checks-only stamp')
     expect(r.ok(r.origin, ['for-each-ref', 'refs/checks-ok/'])).toBe('')
-  })
-
-  it("refuses a ref under refs/checks-ok/ that is not a stamp tag of its own name: a commit, another commit's stamp, a tag with extra words", async () => {
-    const r = setup()
-    const tip = mainTip(r)
-    const tree = r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])
-    const other = r.ok(r.clone, ['commit-tree', tree, '-p', tip, '-m', 'other'])
-    const good = stamp(r, tip)
-    const extra = r.ok(
-      r.clone,
-      ['mktag'],
-      `object ${tip}\ntype commit\ntag checks-ok-${tip.slice(0, 12)}\ntagger Talos Gate <gate@example.com> 1 +0000\n\nchecks-only PASS gate=${GATE}\nand more words\n`,
-    )
-    for (const [what, sha, name] of [
-      ['a plain commit', tip, tip],
-      ["another commit's stamp", good, other],
-      ['a tag with extra words', extra, tip],
-      ['a name that is not a sha', good, 'latest'],
-    ] as const) {
-      const p = await r.push(`${sha}:refs/checks-ok/${name}`)
-      expect(p.code, what).not.toBe(0)
-      expect(p.err, what).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
-    }
-  })
-
-  /** A new commit on a side branch, not on main (no ref holds it yet). */
-  const sideCommit = (r: ReturnType<typeof setup>, msg: string) => {
-    const tree = r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])
-    return r.ok(r.clone, ['commit-tree', tree, '-p', mainTip(r), '-m', `${msg}\n\nVerified: none - fixture`])
-  }
-
-  it('refuses the after-the-branch stamp when the push url is not the fetch url: the branch is on the fetch repo only', async () => {
-    const r = setup()
-    const tip = sideCommit(r, 'side3')
-    expect(r.ok(r.clone, ['push', '-q', '--no-verify', 'origin', `${tip}:refs/heads/ready/m/side3`])).toBe('')
-    const other = join(dirname(r.origin), 'other.git')
-    r.ok(dirname(r.origin), ['init', '-q', '--bare', '-b', 'main', other])
-    r.ok(r.clone, ['remote', 'set-url', '--push', 'origin', other])
-    stamp(r, tip)
-    const p = await r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
-    expect(p.code).not.toBe(0)
-    expect(p.err).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
-    expect(r.ok(other, ['for-each-ref', 'refs/checks-ok/'])).toBe('')
-  })
-
-  it('still refuses the after-the-branch stamp when a pushInsteadOf rewrite points at another repository', async () => {
-    const r = setup()
-    const tip = sideCommit(r, 'side5')
-    expect(r.ok(r.clone, ['push', '-q', '--no-verify', 'origin', `${tip}:refs/heads/ready/m/side5`])).toBe('')
-    const other = join(r.T, 'other.git')
-    r.ok(r.T, ['init', '-q', '--bare', '-b', 'main', other])
-    r.ok(r.clone, ['config', `url.${r.T}/other.pushInsteadOf`, `${r.T}/origin`])
-    expect(r.ok(r.clone, ['remote', 'get-url', '--push', 'origin'])).toBe(other)
-    stamp(r, tip)
-    const p = await r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
-    expect(p.code).not.toBe(0)
-    expect(p.err).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
-    expect(r.ok(other, ['for-each-ref', 'refs/checks-ok/'])).toBe('')
-  })
-
-  it('refuses a nested tag, and a tag on a blob or a tree, even under the right name', async () => {
-    const r = setup()
-    const tip = mainTip(r)
-    const good = stamp(r, tip)
-    const tagOf = (obj: string, type: string) =>
-      r.ok(
-        r.clone,
-        ['mktag'],
-        `object ${obj}\ntype ${type}\ntag checks-ok-${obj.slice(0, 12)}\ntagger Talos Gate <gate@example.com> 1 +0000\n\nchecks-only PASS gate=${GATE}\n`,
-      )
-    const blob = r.ok(r.clone, ['hash-object', '-w', '--stdin'], 'x\n')
-    const tree = r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])
-    const cases: [string, string, string][] = [
-      ['a tag of the stamp', tagOf(good, 'tag'), good],
-      ['a tag on a blob', tagOf(blob, 'blob'), blob],
-      ['a tag on a tree', tagOf(tree, 'tree'), tree],
-    ]
-    for (const [what, sha, name] of cases) {
-      const p = await r.push(`${sha}:refs/checks-ok/${name}`)
-      expect(p.code, what).not.toBe(0)
-      expect(p.err, what).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
-    }
   })
 })

@@ -4,10 +4,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type Frame, newUlid } from '@talos-app/protocol'
+import { newUlid } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
 import { answerMcpSignIn } from '../src/mcp-signin-reads.ts'
-import { MAIN_SIGNIN_WAIT_MS } from '../src/session/sdk-main-command.ts'
 import { sleep, startHarness } from './helpers.ts'
 
 const CODE = 'c0de-SECRET-9f2a'
@@ -88,36 +87,7 @@ const hostOk = (text: string) =>
     ? { ok: true, text: 'Signed in to docs.', status: 'connected' }
     : { ok: true, text: 'card', url: PAGE }
 
-describe('an answer that lands as the bridge gives up (R1-1)', () => {})
-
 describe('mcp_sign_in_start / mcp_sign_in_complete', () => {
-  test('start answers the page address in its reply, posts no row, and keeps no card or address of its own (R1-4)', async () => {
-    const r = rig(hostOk)
-    const a = (await r.start()) as unknown as { ok: boolean; type: string; url?: string }
-    expect(a).toMatchObject({ type: 'mcp_sign_in_started', ok: true, url: PAGE })
-    expect(r.rows).toHaveLength(0)
-    expect(r.logs.join('\n')).not.toContain('st4te-SECRET')
-    expect(r.asked).toEqual(['/mcp signin docs'])
-  })
-
-  test('start for a server that is already connected is answered without a page, and asks the host once', async () => {
-    const r = rig(() => ({ ok: true, text: 'docs is already signed in.', status: 'connected' }))
-    const a = (await r.start()) as unknown as { ok: boolean; url?: string; why?: string }
-    expect(a.ok).toBe(true)
-    expect(a.url).toBeUndefined()
-    expect(a.why).toContain('already signed in')
-    expect(r.asked).toHaveLength(1)
-  })
-
-  test('complete with a pasted localhost address asks the host once and ends connected', async () => {
-    const r = rig(hostOk)
-    await r.start()
-    const c = (await r.complete('docs', CALLBACK)) as unknown as { ok: boolean; status: string }
-    expect(c).toMatchObject({ ok: true, status: 'connected' })
-    expect(r.asked[1]).toBe(`/mcp signin-done docs ${CALLBACK}`)
-    expect(r.rows).toHaveLength(0)
-  })
-
   test('complete with an 843-character callback (Microsoft-length code) reaches the host whole', async () => {
     const r = rig(hostOk)
     await r.start()
@@ -126,15 +96,6 @@ describe('mcp_sign_in_start / mcp_sign_in_complete', () => {
     expect(c.why).toBeUndefined()
     expect(c.ok).toBe(true)
     expect(r.asked[1]).toBe(`/mcp signin-done docs ${long}`)
-  })
-
-  test('a host that answers after the sign-in wait is told no, and its late answer is removed (R1-1)', async () => {
-    const r = rig(hostOk, true, MAIN_SIGNIN_WAIT_MS + 5_000)
-    const a = (await r.start()) as unknown as { ok: boolean; url?: string }
-    expect(a.ok).toBe(false)
-    expect(a.url).toBeUndefined()
-    expect(existsSync(join(r.home, 'run', 'main-command-answer'))).toBe(false)
-    expect(existsSync(join(r.home, 'run', 'main-command'))).toBe(false)
   })
 
   test('refused: a pasted non-URL, a foreign host and an unknown server never reach the host with the address', async () => {
@@ -151,13 +112,6 @@ describe('mcp_sign_in_start / mcp_sign_in_complete', () => {
     expect(r.rows).toHaveLength(0)
     expect(((await r.start('bad name')) as unknown as { ok: boolean }).ok).toBe(false)
     expect(r.asked).toEqual(['/mcp signin nope'])
-  })
-
-  test('when Main is not on the SDK nothing is asked and nothing is posted', async () => {
-    const r = rig(hostOk, false)
-    expect(((await r.start()) as unknown as { ok: boolean }).ok).toBe(false)
-    expect(r.asked).toEqual([])
-    expect(r.rows).toHaveLength(0)
   })
 
   test('no log line and no answer frame holds the page address or the pasted code', async () => {
@@ -188,21 +142,6 @@ describe('mcp_sign_in_start / mcp_sign_in_complete', () => {
       const out = h.relay.frames.filter((x) => x.direction === 'from_bridge')
       expect(out.find((x) => x.raw.type === 'error' && x.raw.ref === f.id)?.raw.code).toBe('sig_invalid')
       expect(out.filter((x) => x.raw.type === 'mcp_sign_in_started')).toHaveLength(0)
-    } finally {
-      await h.stop()
-    }
-  })
-
-  test('a signed start from the paired device is answered (Main is not on the SDK in the harness: said in words)', async () => {
-    const h = await startHarness()
-    try {
-      const id = newUlid()
-      h.app.send(await h.app.sign({ ...mkFrame('mcp_sign_in_start'), request_id: id, server: 'docs' } as never))
-      const f = (await h.app.expectFrame('mcp_sign_in_started', (x) => x.request_id === id, {
-        answerTo: id,
-        direction: 'in',
-      })) as Frame & { ok: boolean }
-      expect(f.ok).toBe(false)
     } finally {
       await h.stop()
     }

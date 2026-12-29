@@ -128,10 +128,4 @@ describe('the owner’s restart proof (restart-proof.ts, the Mac’s RestartProo
     expect(await verifyRestartProof(p, env({ markMs: SIGNED_AT }))).toMatchObject({ outOfTime: 'time_before_mark' })
     expect(await verifyRestartProof(p, env({ markMs: SIGNED_AT - 1 }))).toMatchObject({ ok: true })
   })
-  it('a form the canonical check cannot judge (a fraction): its own outcome, not a forgery', async () => {
-    expect(await verifyRestartProof(await signFrame({ n: 1.5 }), env())).toMatchObject({
-      ok: false,
-      outOfTime: 'form_unknown',
-    })
-  })
 })

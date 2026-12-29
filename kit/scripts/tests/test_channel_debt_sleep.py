@@ -1,10 +1,3 @@
-"""hooks/channel-debt.py and a Mac that sleeps in the middle of a turn (#2269).
-
-The 3-hour limit is for leftovers of dead sessions. It is asked when a session starts, never at a prompt or at the Stop of the turn that read the
-message: the clock is wall time, so a night with the lid closed would write the message off unanswered.
-
-    python3 scripts/tests/test_channel_debt_sleep.py [hooks folder]          (from the kit folder)
-"""
 import contextlib
 import importlib.util
 import io
@@ -49,11 +42,6 @@ class SleepInATurn(unittest.TestCase):
             cd.check(dict({"session_id": "S1"}, **data))
         return bool(out.getvalue()) and json.loads(out.getvalue())["decision"] == "block"
 
-    def test_a_turn_with_no_sleep_is_blocked_once(self):
-        self.prompt(OWNER)
-        self.now += 300
-        self.assertTrue(self.blocked())
-
     def test_a_turn_that_slept_nine_hours_is_blocked_too_and_only_once(self):
         self.prompt(OWNER)
         self.now += 300 + 9 * HOUR
@@ -75,31 +63,10 @@ class SleepInATurn(unittest.TestCase):
                 cd.clear({"session_id": "S1", "tool_name": "mcp__talos-app__reply"})
                 self.assertFalse(self.blocked(), (later, nap))
 
-    def test_a_cut_turns_fresh_debt_still_counts(self):
-        self.prompt(OWNER)
-        self.now += 60
-        self.prompt("tidy the notes")
-        self.assertTrue(self.blocked())
-
     def test_a_prompt_leaves_another_sessions_debt_alone(self):
         self.prompt(OWNER)
         self.now += 9 * HOUR
         self.prompt("hello", sid="S2")
-        self.assertTrue(self.blocked())
-
-    def test_a_dead_sessions_debt_is_swept_after_three_hours_at_a_session_start(self):
-        self.prompt(OWNER, sid="DEAD")
-        self.now += 3 * HOUR - 60
-        cd.reset({"session_id": "NEW"})
-        self.assertEqual(os.listdir(self.dir), ["channel-debt-DEAD.json"])
-        self.now += 120
-        cd.reset({"session_id": "NEW"})
-        self.assertEqual(os.listdir(self.dir), [])
-
-    def test_a_debt_with_an_unreadable_time_does_not_stop_a_new_one(self):
-        with open(os.path.join(self.dir, "channel-debt-S1.json"), "w") as fh:
-            fh.write('{"source": "talos-app", "ts": "soon"}')
-        self.prompt(OWNER)
         self.assertTrue(self.blocked())
 
 

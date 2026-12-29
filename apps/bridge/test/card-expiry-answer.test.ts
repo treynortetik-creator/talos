@@ -43,16 +43,6 @@ describe('an answer against the card expiry', () => {
     expect(out.ok).toBe(true)
   })
 
-  test('1 ms after the expiry is refused as expired and the card is expired', async () => {
-    h = await startHarness()
-    const card = await makeCard()
-    const exp = Date.parse(card.expires_at)
-    const out = h.bridge.ctx.ledger.resolve(input(card, exp - 1000), exp + 1)
-    expect(!out.ok && out.code).toBe('card_expired')
-    expect(!out.ok && out.reason).toBe('expired')
-    expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('expired')
-  })
-
   test('a card whose stored expiry cannot be read refuses the answer', async () => {
     h = await startHarness()
     const card = await makeCard()

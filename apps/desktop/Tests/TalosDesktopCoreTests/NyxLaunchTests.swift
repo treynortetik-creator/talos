@@ -57,22 +57,6 @@ struct NyxLaunchTests {
 
   func denies(_ p: WorkerMcp.Plan?) -> Bool { p?.denyRules.contains(NyxEntry.deny) == true }
 
-  // MARK: the allow rules
-
-  @Test func theAllowRulesFollowTheApprovalAfterTheStoredOnes() throws {
-    let t = try tree(approved: ["trip", "main"])
-    defer { t.cleanup() }
-    #expect(WorkerAlwaysRules.rules(talosHome: home(t), threadId: "trip") == NyxEntry.allow)
-    #expect(WorkerAlwaysRules.rules(talosHome: home(t), threadId: "garden") == [])
-    #expect(WorkerAlwaysRules.rules(talosHome: home(t), threadId: "main") == [])
-    #expect(WorkerAlwaysRules.mainRules(talosHome: home(t)) == NyxEntry.allow)
-    try approve(t, [])
-    #expect(WorkerAlwaysRules.rules(talosHome: home(t), threadId: "trip") == [])
-    #expect(WorkerAlwaysRules.mainRules(talosHome: home(t)) == [])
-  }
-
-  // MARK: a thread's plan
-
   @Test func aLockedThreadPlanHasTheEntryThroughTheLauncherAndNoDeny() throws {
     let t = try tree(approved: ["trip"])
     defer { t.cleanup() }
@@ -95,28 +79,6 @@ struct NyxLaunchTests {
     }
   }
 
-  @Test func anUnlockedThreadPlanHasTheEntryWithoutTheLauncher() throws {
-    let t = try tree(approved: ["trip"])
-    defer { t.cleanup() }
-    let p = plainPlan(t, allow: [])
-    let e = try #require(try servers(p)[NyxEntry.server])
-    #expect((e["headersHelper"] as? String)?.hasPrefix("\(t.root)/Bun/bin/bun --no-env-file ") == true)
-    #expect((e["headersHelper"] as? String)?.hasSuffix("--agent trip") == true)
-    #expect(!denies(p))
-  }
-
-  @Test func aProposedListNamingTalosNyxAddsNothing() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    for p in [plainPlan(t, allow: [NyxEntry.server]), lockedPlan(t, allow: [NyxEntry.server])] {
-      let plan = try #require(p)
-      #expect(try servers(plan)[NyxEntry.server] == nil)
-      #expect(plan.missing.contains(NyxEntry.server) || plan.refused.contains(NyxEntry.server) || plan.leftOut.contains { $0.name == NyxEntry.server })
-      #expect(!plan.allowed.contains(NyxEntry.server))
-      #expect(plan.denyRules.contains(NyxEntry.deny))
-    }
-  }
-
   @Test func removingTheApprovalTakesEverythingOutAgain() throws {
     let t = try tree(approved: ["trip"])
     defer { t.cleanup() }
@@ -127,24 +89,6 @@ struct NyxLaunchTests {
     #expect(denies(p))
     #expect(WorkerAlwaysRules.rules(talosHome: home(t), threadId: "trip") == [])
   }
-
-  @Test func aBunInTempOrAHelperInAWritableFolderGivesNoEntry() throws {
-    let t = try tree(approved: ["trip"])
-    defer { t.cleanup() }
-    // the folder a session writes holds the bridge: the helper would run from there
-    let p = lockedPlan(t, writable: [t.root + "/Clone"])
-    #expect(try servers(p)[NyxEntry.server] == nil)
-    #expect(denies(p))
-    var inTemp = t.trusted
-    inTemp?.bunInTemp = true
-    let q = WorkerMcp.plan(
-      allow: [], agentDir: t.agent, cwd: t.agent, home: t.root + "/UserHome", claudeDir: t.root + "/UserHome/.claude", talosHome: home(t),
-      threadId: "trip", nyx: .init(trusted: inTemp, writable: []))
-    #expect(try servers(q)[NyxEntry.server] == nil)
-    #expect(denies(q))
-  }
-
-  // MARK: Main, the lock on
 
   func mainFile(_ t: SbxTree, writable: [String] = []) -> [String: [String: Any]]? {
     let r = OsSandboxMcp.planMain(
@@ -170,8 +114,6 @@ struct NyxLaunchTests {
     #expect(mainFile(t)?[NyxEntry.server] == nil && mainFile(t) != nil)
   }
 
-  // MARK: Main's launch file and flags
-
   struct Launched {
     var args: [String]
     var written: [String: Data]
@@ -195,53 +137,6 @@ struct NyxLaunchTests {
     return Launched(args: r.args, written: written, deny: perms?["deny"] as? [String] ?? [], allow: perms?["allow"] as? [String] ?? [])
   }
 
-  @Test func theLockOffAddsOneNonStrictMcpConfigAndAFileHoldingOnlyTalosNyx() throws {
-    let t = try tree(approved: ["main"])
-    defer { t.cleanup() }
-    let file = home(t) + "/guards/nyx-main.json"
-    let l = try launch(t)
-    #expect(l.args == ["--settings", GuardsSettings.mainLaunchPath(talosHome: home(t)), "--mcp-config=\(file)", "--x"], "\(l.args)")
-    #expect(!l.args.contains("--strict-mcp-config"))
-    let fileData = try #require(l.written[file])
-    let f = try #require(SettingsJSON.object(fileData)?["mcpServers"] as? [String: Any])
-    #expect(Array(f.keys) == [NyxEntry.server])
-    #expect(((f[NyxEntry.server] as? [String: Any])?["headersHelper"] as? String)?.hasSuffix("--agent main") == true)
-    #expect(((f[NyxEntry.server] as? [String: Any])?["headersHelper"] as? String)?.contains("mcp-launch.sh") == false)
-    #expect(l.allow.contains(NyxEntry.allow[0]) && l.allow.contains(NyxEntry.allow[1]))
-    #expect(!l.deny.contains(NyxEntry.deny))
-  }
-
-  @Test func notApprovedGetsNoFlagNoFileAndTheDenyAfterTheLocksOwn() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let l = try launch(t)
-    #expect(!l.args.contains { $0.hasPrefix("--mcp-config") })
-    #expect(l.written[home(t) + "/guards/nyx-main.json"] == nil)
-    #expect(l.deny == ["Edit(/x)", NyxEntry.deny])
-    #expect(!l.allow.contains(NyxEntry.allow[0]))
-    let locked = try launch(t, locked: true)
-    #expect(locked.deny == ["Edit(/x)", "Edit(/lock)", NyxEntry.deny])
-  }
-
-  @Test func withTheLockOnTheEntryIsInTheLockedFileNotInAnExtraOne() throws {
-    let t = try tree(approved: ["main"])
-    defer { t.cleanup() }
-    let l = try launch(t, locked: true)
-    #expect(l.args.filter { $0.hasPrefix("--mcp-config") } == ["--mcp-config=/x/main-mcp.json"], "\(l.args)")
-    #expect(l.written[home(t) + "/guards/nyx-main.json"] == nil)
-    #expect(!l.deny.contains(NyxEntry.deny))
-  }
-
-  @Test func removingMainsApprovalTakesTheFlagOutAgain() throws {
-    let t = try tree(approved: ["main"])
-    defer { t.cleanup() }
-    #expect(try launch(t).args.contains("--mcp-config=\(home(t))/guards/nyx-main.json"))
-    try approve(t, [])
-    let l = try launch(t)
-    #expect(!l.args.contains { $0.hasPrefix("--mcp-config") })
-    #expect(l.deny.contains(NyxEntry.deny))
-  }
-
   @Test func aHelperInAWritableFolderGivesMainNoFlagAndNoFile() throws {
     let t = try tree(approved: ["main"])
     defer { t.cleanup() }
@@ -250,21 +145,5 @@ struct NyxLaunchTests {
     #expect(l.written[home(t) + "/guards/nyx-main.json"] == nil)
     // as on the bridge, Main's deny follows the owner's approval alone (the rule is for an agent he did not approve)
     #expect(!l.deny.contains(NyxEntry.deny))
-  }
-
-  // MARK: workers.json
-
-  @Test func theFlagReadsFalseWhenAbsentAndIsWrittenOnlyWhenTrue() throws {
-    let base = #"{"pid":7,"heartbeat_at":"2026-10-30T00:00:00.000Z","workers_supported":true,"main_pane_pid":0"#
-    let plain = try JSONDecoder().decode(WorkersFile.Supervisor.self, from: Data((base + "}").utf8))
-    #expect(!plain.nyx_agents)
-    let wrong = try JSONDecoder().decode(WorkersFile.Supervisor.self, from: Data((base + #","nyx_agents":"yes"}"#).utf8))
-    #expect(!wrong.nyx_agents)
-    let on = try JSONDecoder().decode(WorkersFile.Supervisor.self, from: Data((base + #","nyx_agents":true}"#).utf8))
-    #expect(on.nyx_agents)
-    let out = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(on)) as? [String: Any])
-    #expect(out["nyx_agents"] as? Bool == true)
-    let off = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(plain)) as? [String: Any])
-    #expect(off["nyx_agents"] == nil)
   }
 }

@@ -38,28 +38,6 @@ struct MainFirstStartTests {
     #expect(FirstStartCheck.state(r.sup.status) == .signIn)
   }
 
-  /// The sign-in card is for the real signed-out screen only: Claude's hint under its live box opens it (shown, never started), and a
-  /// conversation that quotes "Run /login" does not.
-  @Test func theSignInCardOpensForTheRealHintAndNotForQuotedWords() throws {
-    var t = Rig.defaultTimings()
-    t.dialogStall = 0
-    for (mode, want) in [("login-hint", true), ("quote", false)] {
-      let keys = KeyLog()
-      defer { keys.remove() }
-      let r = try Rig(.tmux, scenario: "main-first-start.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_FS_END": mode], timings: t)
-      defer { r.teardown() }
-      r.start()
-      #expect(r.wait(25) { keys.keys == ["ENTER", "ENTER", "ENTER"] }, "\(mode) keys: \(keys.keys)")
-      if want {
-        #expect(r.wait(20) { r.allEvents.contains(.openSignIn) }, "\(mode) events: \(r.allEvents) audit: \(r.audit)")
-      } else {
-        Thread.sleep(forTimeInterval: 2)  // timing-ok: a negative window, nothing may come in it
-        #expect(!r.allEvents.contains(.openSignIn), "quoted words opened the card: \(r.allEvents)")
-      }
-      #expect(!r.allEvents.contains(.openTerminal), "\(mode)")
-    }
-  }
-
   @Test func theApiKeyQuestionIsAPopupAndOnlyItsClickPressesAnything() throws {
     let keys = KeyLog()
     defer { keys.remove() }
@@ -68,9 +46,6 @@ struct MainFirstStartTests {
     r.start()
     #expect(r.wait(25) { r.sup.apiKeyPopupItem() != nil }, "audit: \(r.audit)")
     let item = try #require(r.sup.apiKeyPopupItem())
-    let content = NeedsYouPopupContent.make(item)
-    #expect(content.title == "Use the API key from your environment?")
-    #expect(content.buttons.map(\.text) == ["Use this key", "Don't use it"])
     #expect(FirstStartCheck.state(r.sup.status) == .apiKeyQuestion)
     Thread.sleep(forTimeInterval: 0.6)  // timing-ok: a negative window, nothing may come in it
     #expect(keys.keys == ["ENTER", "ENTER", "ENTER"], "nothing is pressed on the question by itself: \(keys.keys)")

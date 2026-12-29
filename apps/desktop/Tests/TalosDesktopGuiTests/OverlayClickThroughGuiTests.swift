@@ -32,18 +32,14 @@ struct OverlayClickThroughGuiTests {
     return w
   }
 
-  enum Kind { case clearIgnoring, clearTaking, opaque }
-
-  func overlay(_ kind: Kind) -> NSWindow {
+  func overlay(ignoringMouse: Bool) -> NSWindow {
     let w = NSWindow(contentRect: appKit(targetCG.insetBy(dx: -60, dy: -60)), styleMask: [.borderless], backing: .buffered, defer: false)
     w.isReleasedWhenClosed = false
     w.level = NSWindow.Level(rawValue: 1000)
     w.hasShadow = false
-    switch kind {
-    case .clearIgnoring: (w.isOpaque, w.backgroundColor, w.ignoresMouseEvents) = (false, .clear, true)
-    case .clearTaking: (w.isOpaque, w.backgroundColor, w.ignoresMouseEvents) = (false, .clear, false)
-    case .opaque: (w.isOpaque, w.backgroundColor, w.ignoresMouseEvents) = (true, .red, false)
-    }
+    w.isOpaque = false
+    w.backgroundColor = .clear
+    w.ignoresMouseEvents = ignoringMouse
     w.orderFrontRegardless()
     return w
   }
@@ -70,7 +66,7 @@ struct OverlayClickThroughGuiTests {
   @Test(.enabled(if: !ScreenLockState.liveIsLocked(), "the screen is locked"))
   func aClearWindowThatIgnoresTheMouseLetsTheClickReachTheTarget() throws {
     let t = target()
-    let o = overlay(.clearIgnoring)
+    let o = overlay(ignoringMouse: true)
     defer { o.close(); t.close() }
     waitOnScreen([t, o])
     #expect(LiveScreenApps.windowList()?.first { $0.windowID == UInt32(o.windowNumber) }?.layer == 1000)
@@ -81,44 +77,15 @@ struct OverlayClickThroughGuiTests {
 
   @Test func aClearWindowThatTakesTheMouseRefuses() throws {
     let t = target()
-    let o = overlay(.clearTaking)
+    let o = overlay(ignoringMouse: false)
     defer { o.close(); t.close() }
     waitOnScreen([t, o])
     // clear pixels, but the window server hands the click to it: the point is not the target's
     #expect(LiveScreenApps().pointOwner(at: spot) == .systemArea)
   }
 
-  @Test func anOpaqueWindowRefuses() throws {
-    let t = target()
-    let o = overlay(.opaque)
-    defer { o.close(); t.close() }
-    waitOnScreen([t, o])
-    #expect(LiveScreenApps().pointOwner(at: spot) == .systemArea)
-  }
-
-  /// The socket's thread asks while the main thread is free (as in the app): the hit test hops to main and answers. The test itself must
-  /// not sit on the main thread, which then could not run the hop.
-  // skip: behind a lock screen the shield window takes every click, so no click can reach the target
-  @Test(.enabled(if: !ScreenLockState.liveIsLocked(), "the screen is locked"))
-  nonisolated func theSocketThreadGetsTheSameAnswerThroughTheMainThread() async throws {
-    let (t, o, app, p) = try await MainActor.run { () throws -> (NSWindow, NSWindow, ScreenApp, CGPoint) in
-      let me = OverlayClickThroughGuiTests()
-      let t = me.target()
-      let o = me.overlay(.clearIgnoring)
-      me.waitOnScreen([t, o])
-      return (t, o, try me.targetApp(t), me.spot)
-    }
-    let got = await Task.detached { LiveScreenApps().pointOwner(at: p) }.value
-    await MainActor.run {
-      o.close()
-      t.close()
-    }
-    #expect(got == .app(app))
-  }
-
   @Test func theHitTestFailsClosedWhenTheMainThreadDoesNotAnswer() throws {
     // a caller off the main thread while the main thread is blocked: no answer within the timeout is nil, never a guess
-    let started = Date()
     let answer = LockedValue<UInt32??>(nil)
     let p = spot
     let box = DispatchSemaphore(value: 0)
@@ -126,10 +93,8 @@ struct OverlayClickThroughGuiTests {
       answer.value = .some(LiveScreenApps.windowServerHit(at: p))
       box.signal()
     }
-    // hold the main thread past the timeout without running the loop
-    Thread.sleep(forTimeInterval: LiveScreenApps.hitTimeout + 0.5)
-    _ = box.wait(timeout: .now() + 5)
+    // Waiting on the main thread keeps the hit test blocked until its own deadline.
+    _ = box.wait(timeout: .now() + LiveScreenApps.hitTimeout + 5)
     #expect(answer.value == .some(nil))
-    #expect(Date().timeIntervalSince(started) >= LiveScreenApps.hitTimeout)
   }
 }

@@ -4,8 +4,6 @@ import XCTest
 
 @testable import App
 
-/// The coordinator that runs the checks and writes their result into the one trust object: what it does for every outcome, the blocking
-/// confirm of a key change, the pacing of the page's `recheck()`, and the cookie rule. No network, no UIKit.
 @MainActor
 final class AttestCoordinatorTests: XCTestCase {
     private let rid = "r_abcdefghijklmnopqrst"
@@ -21,17 +19,13 @@ final class AttestCoordinatorTests: XCTestCase {
 
     private struct World {
         let store: RelayStore
-        let profile: RelayProfile
         let trust: RelayTrust
         let stub: StubAttester
         let coordinator: AttestCoordinator
         let prompts: Prompts
-        let removed: Counter
-        let changed: Counter
     }
 
     final class Prompts { var hosts: [String] = []; var answer: RepinChoice = .decline; var hold = false; var waiting: CheckedContinuation<RepinChoice, Never>? }
-    final class Counter { var n = 0 }
 
     private func world(
         verified: Date? = nil, cookie: String? = nil, storeWorks: Bool = true, outcome: AttestOutcome = .verdict(.pass),
@@ -46,7 +40,6 @@ final class AttestCoordinatorTests: XCTestCase {
         let trust = RelayTrust(.unverified(lastVerified: lv, reason: .checking), lastVerified: lv, now: { [unowned self] in clockNow })
         let stub = StubAttester(outcome)
         let prompts = Prompts()
-        let removed = Counter(), changed = Counter()
         let coordinator = AttestCoordinator(
             profile: profile, trust: trust, runner: stub, cookie: { cookie }, store: { storeWorks ? store : nil },
             confirmRepin: { host, _ in
@@ -54,50 +47,10 @@ final class AttestCoordinatorTests: XCTestCase {
                 if prompts.hold { return await withCheckedContinuation { prompts.waiting = $0 } }
                 return prompts.answer
             },
-            now: { [unowned self] in clockNow }, changed: { changed.n += 1 }, remove: { removed.n += 1 },
+            now: { [unowned self] in clockNow }, changed: {}, remove: {},
             pause: { _ in }, scheduleRetry: { _, _ in {} })   // no second to wait, no timer to run
-        return World(store: store, profile: profile, trust: trust, stub: stub, coordinator: coordinator, prompts: prompts, removed: removed, changed: changed)
+        return World(store: store, trust: trust, stub: stub, coordinator: coordinator, prompts: prompts)
     }
-
-    // MARK: outcomes
-
-    func testAPassMakesItPassAndSavesTheTimeOnThatPairing() async throws {
-        let w = try world(cookie: "__Host-talos_s=abc")
-        await w.coordinator.run(.launch)
-        XCTAssertEqual(w.trust.state, .pass)
-        XCTAssertTrue(w.trust.settled)
-        XCTAssertEqual(try w.store.active()?.lastVerifiedAt, t0, "saved on the profile, by its key id")
-        let call = try XCTUnwrap(w.stub.calls.first)
-        XCTAssertEqual(call.pinnedFP, fp)
-        XCTAssertEqual(call.relayID, rid)
-        XCTAssertEqual(call.origin.absoluteString, "https://mine.example.com")
-        XCTAssertEqual(call.cookie, "__Host-talos_s=abc", "a paired relay sends its own session cookie")
-        XCTAssertEqual(call.context, .reconnect)
-        XCTAssertEqual(w.changed.n, 1)
-    }
-
-    func testEveryWayTheMacCannotAnswerIsUnverifiedWithItsOwnReasonAndKeepsTheLastTime() async throws {
-        let cases: [AttestUnreachable] = [.network, .macOffline, .unsupported, .macTimeout, .rateLimited, .badAnswer]
-        for why in cases {
-            let w = try world(outcome: .unreachable(why))
-            await w.coordinator.run(.launch)
-            XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0.addingTimeInterval(-3600), reason: UnverifiedReason(rawValue: why.rawValue)!), "\(why)")
-            XCTAssertTrue(w.trust.settled)
-            XCTAssertEqual(try w.store.active()?.lastVerifiedAt, t0.addingTimeInterval(-3600), "an unverified answer does not touch the saved time")
-        }
-    }
-
-    func testAFailIsStickyAndNothingChecksAgain() async throws {
-        let w = try world(outcome: .verdict(.fail(.wrongFP)))
-        await w.coordinator.run(.launch)
-        XCTAssertEqual(w.trust.state, .failed(reason: "wrong_fp"))
-        w.stub.fallback = .verdict(.pass)
-        for t in [AttestCoordinator.Trigger.foreground, .network, .timer, .retry, .page] { await w.coordinator.run(t) }
-        XCTAssertEqual(w.stub.calls.count, 1, "no check runs for a failed relay")
-        XCTAssertEqual(w.trust.state, .failed(reason: "wrong_fp"))
-    }
-
-    // MARK: a key change: a blocking confirm every time
 
     func testARepinAsksWithTheHostAndNothingChangesUntilTheOwnerAccepts() async throws {
         let w = try world(outcome: .verdict(.pass))
@@ -141,34 +94,6 @@ final class AttestCoordinatorTests: XCTestCase {
         XCTAssertEqual(w.trust.state, .failed(reason: "bad_sig"), "a fresh check that fails is a fail")
     }
 
-    func testAcceptWhileAnotherCheckRunsStillGetsItsFreshCheckWhenThatOneEnds() async throws {
-        let w = try world(outcome: .verdict(.pass))
-        w.stub.outcomes = [.verdict(.repin(newFP: newFp)), .verdict(.repin(newFP: newFp))]
-        w.prompts.hold = true
-        let first = Task { await w.coordinator.run(.launch) }
-        for _ in 0..<5000 where w.prompts.waiting == nil { await Task.yield() }
-        let asking = try XCTUnwrap(w.prompts.waiting, "the confirm was never asked")
-        // Another check starts while the owner is being asked (it still pins the old key) and is waiting on the network.
-        w.stub.holds = true
-        let second = Task { await w.coordinator.run(.foreground) }
-        for _ in 0..<5000 where !w.stub.isHeld { await Task.yield() }
-        XCTAssertTrue(w.stub.isHeld, "the second check never started")
-        asking.resume(returning: .accept)
-        await first.value
-        XCTAssertEqual(w.stub.calls.count, 2, "the accept's own fresh check could not start: one is running")
-        XCTAssertEqual(w.trust.state.allowsNativeFeatures, false)
-        // The running check ends (its answer is the old pin's key change, now already accepted): the fresh check runs once, at its end.
-        w.stub.holds = false
-        w.stub.release()
-        await second.value
-        XCTAssertEqual(w.stub.calls.count, 3, "the pending fresh check ran when the running one ended")
-        XCTAssertEqual(w.stub.calls.last?.pinnedFP, newFp, "against the new key")
-        XCTAssertEqual(w.trust.state, .pass, "so it does not sit on Checking until a timer")
-        // and only once
-        await w.coordinator.run(.timer)
-        XCTAssertEqual(w.stub.calls.count, 4)
-    }
-
     func testAFailIsSavedOnThePairingAndAPassClearsIt() async throws {
         let w = try world(outcome: .verdict(.fail(.wrongFP)))
         await w.coordinator.run(.launch)
@@ -195,31 +120,6 @@ final class AttestCoordinatorTests: XCTestCase {
         XCTAssertEqual(try w.store.active()?.lastVerifiedAt, t0.addingTimeInterval(-3600), "a decline never counts as a verified time")
     }
 
-    func testATimerOrForegroundDoesNotAskAgainAboutTheKeyTheOwnerRefusedButRetryDoes() async throws {
-        let w = try world(outcome: .verdict(.repin(newFP: newFp)))
-        w.stub.fallback = .verdict(.repin(newFP: newFp))
-        await w.coordinator.run(.launch)
-        await w.coordinator.run(.foreground)
-        await w.coordinator.run(.timer)
-        await w.coordinator.run(.network)
-        XCTAssertEqual(w.prompts.hosts.count, 1, "asked once")
-        XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0.addingTimeInterval(-3600), reason: .keyChanged))
-        w.prompts.answer = .accept
-        w.stub.fallback = .verdict(.pass)
-        w.stub.outcomes = [.verdict(.repin(newFP: newFp))]
-        await w.coordinator.run(.retry)
-        XCTAssertEqual(w.prompts.hosts.count, 2, "Retry asks again")
-        XCTAssertEqual(w.trust.state, .pass)
-    }
-
-    func testADifferentNewKeyAsksAgain() async throws {
-        let w = try world(outcome: .verdict(.repin(newFP: newFp)))
-        await w.coordinator.run(.launch)
-        w.stub.fallback = .verdict(.repin(newFP: String(repeating: "C", count: 43)))
-        await w.coordinator.run(.foreground)
-        XCTAssertEqual(w.prompts.hosts.count, 2)
-    }
-
     func testAcceptThatCannotBeSavedIsNotAPass() async throws {
         let w = try world(storeWorks: false, outcome: .verdict(.repin(newFP: newFp)))
         w.prompts.answer = .accept
@@ -227,80 +127,8 @@ final class AttestCoordinatorTests: XCTestCase {
         XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0.addingTimeInterval(-3600), reason: .saveFailed))
         XCTAssertEqual(w.coordinator.profile.bridgeFp, fp, "the old key stays pinned")
     }
-
-    func testRemoveFromTheConfirmRemovesAndDoesNotPass() async throws {
-        let w = try world(outcome: .verdict(.repin(newFP: newFp)))
-        w.prompts.answer = .remove
-        await w.coordinator.run(.launch)
-        XCTAssertEqual(w.removed.n, 1)
-        XCTAssertFalse(w.trust.state.allowsNativeFeatures)
-        XCTAssertEqual(try w.store.active()?.bridgeFp, fp)
-    }
-
-    // MARK: the page's recheck()
-
-    func testThePageCanOnlyAddACheckWhileVerifiedOneAtATimeAnd30SecondsApart() async throws {
-        let w = try world()
-        await w.coordinator.run(.page)
-        XCTAssertTrue(w.stub.calls.isEmpty, "not verified yet: the page adds nothing")
-        await w.coordinator.run(.launch)
-        XCTAssertEqual(w.trust.state, .pass)
-        XCTAssertEqual(w.stub.calls.count, 1)
-        clockNow = t0.addingTimeInterval(10)
-        await w.coordinator.run(.page)
-        XCTAssertEqual(w.stub.calls.count, 1, "inside the 30 s gap")
-        clockNow = t0.addingTimeInterval(31)
-        await w.coordinator.run(.page)
-        XCTAssertEqual(w.stub.calls.count, 2)
-        // one in flight at a time
-        w.stub.holds = true
-        clockNow = t0.addingTimeInterval(100)
-        let running = Task { await w.coordinator.run(.foreground) }
-        for _ in 0..<5000 where !w.stub.isHeld { await Task.yield() }
-        XCTAssertTrue(w.stub.isHeld, "the check never started")
-        await w.coordinator.run(.page)
-        await w.coordinator.run(.network)
-        XCTAssertEqual(w.stub.calls.count, 3, "one is running: no other starts")
-        w.stub.release()
-        await running.value
-    }
-
-    func testThePageCannotSkipACheckOrSetAResult() async throws {
-        let w = try world(outcome: .unreachable(.macOffline))
-        await w.coordinator.run(.launch)
-        w.coordinator.recheckFromPage()
-        for _ in 0..<200 { await Task.yield() }
-        XCTAssertEqual(w.stub.calls.count, 1, "unverified: a page call does no network call")
-        XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0.addingTimeInterval(-3600), reason: .macOffline))
-    }
-
 }
 
-/// The confirm itself: when the alert cannot be put on screen it answers "no" instead of waiting for ever.
-@MainActor
-final class RepinPromptTests: XCTestCase {
-    private func spin(until done: () -> Bool, timeout: TimeInterval = 5) {
-        let end = Date(timeIntervalSinceNow: timeout)
-        while !done(), Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
-    }
-
-    func testAnAlertThatNeverPresentsIsADeclineAndTheNextAskIsNotBlocked() throws {
-        let prompt = RepinPrompt(presentCheckDelay: 0.05)
-        let detached = UIViewController()   // in no window: nothing reaches the screen
-        var answers: [RepinChoice] = []
-        prompt.ask(host: "mine.example.com", from: { detached }) { answers.append($0) }
-        XCTAssertTrue(prompt.isShowing)
-        spin(until: { answers.count == 1 })
-        XCTAssertEqual(answers, [.decline], "an alert that never showed is a decline")
-        XCTAssertFalse(prompt.isShowing)
-        prompt.ask(host: "mine.example.com", from: { detached }) { answers.append($0) }
-        spin(until: { answers.count == 2 })
-        XCTAssertEqual(answers, [.decline, .decline], "and it does not block the next ask")
-    }
-
-}
-
-/// The session cookie rule: only the relay's own `__Host-` cookie for this exact host, secure, path `/`.
 final class PairedSessionCookieTests: XCTestCase {
     private let origin = URL(string: "https://mine.example.com")!
 

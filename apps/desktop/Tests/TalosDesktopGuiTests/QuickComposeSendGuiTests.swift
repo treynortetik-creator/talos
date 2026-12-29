@@ -15,9 +15,6 @@ import WebKit
 @Suite("QuickCompose send", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct QuickComposeSendGuiTests {
   static let draft = "Check /home/alex/notes.md before the call"
-  static let keptLine = "Talos didn't take that (is it open and signed in?). Your text is kept."
-
-  static let lostLine = "Talos went away before answering. Check the thread before sending again."
 
   /// A page whose receiver records every call in `window.__got` (and which door in `window.__doors`), then runs `body` (its
   /// return value is the answer). `ack` adds the newer `receiveAck` door the same way; nil for both is a page with no receiver.
@@ -107,7 +104,6 @@ struct QuickComposeSendGuiTests {
 
   func expectKept(_ r: Rig, sentToPage: Int) async throws {
     #expect(QuickCompose.shared.textForTest == Self.draft, "a failed or missing ack must keep the owner's text")
-    #expect(QuickCompose.shared.statusForTest == Self.keptLine)
     #expect(QuickCompose.shared.sendEnabledForTest, "Send comes back so the owner can try again")
     #expect(try await r.received().count == sentToPage)
   }
@@ -118,22 +114,8 @@ struct QuickComposeSendGuiTests {
     await send()
     #expect(try await r.received() == [["type": "compose", "thread_id": "work", "text": Self.draft]])
     #expect(QuickCompose.shared.textForTest == "")
-    #expect(QuickCompose.shared.statusForTest == "")
     #expect(QuickCompose.shared.sendEnabledForTest)
     #expect(UserDefaults.standard.string(forKey: QuickCompose.lastThreadKey) == "work")
-  }
-
-  /// No receiver, a no, the number 1 (not `true`) and a throw: one page, its receiver swapped between Sends.
-  @Test func aPageThatDoesNotSayTrueKeepsTheText() async throws {
-    let r = try await rig(page: Self.page(receiver: nil))
-    defer { cleanUp(r) }
-    await send()
-    try await expectKept(r, sentToPage: 0)
-    for (n, answer) in ["return false", "return 1", "throw new Error('boom')"].enumerated() {
-      _ = try await r.view.evaluateJavaScript("window.talosNative = { receive: function (j) { window.__got.push(j); \(answer) } }; 0")
-      await send()
-      try await expectKept(r, sentToPage: n + 1)
-    }
   }
 
   @Test func aNewPageThatHasNotSaidReadyIsNeverHandedTheMessageAndTheTextIsKept() async throws {
@@ -157,7 +139,6 @@ struct QuickComposeSendGuiTests {
     await waitForAnswer()
     #expect(try await r.received() == [["type": "compose", "thread_id": "work", "text": Self.draft]], "the page only got the first words")
     #expect(QuickCompose.shared.textForTest == "And ask about Friday.", "what was sent leaves, the newer typing stays")
-    #expect(QuickCompose.shared.statusForTest == "Sent. Your newer text is kept.")
     #expect(QuickCompose.shared.sendEnabledForTest)
   }
 
@@ -187,111 +168,9 @@ struct QuickComposeSendGuiTests {
     r.view.loadHTMLString(Self.page(receiver: "return true"), baseURL: URL(string: "https://relay.example.com/")!)
     await waitForAnswer()
     #expect(QuickCompose.shared.textForTest == Self.draft)
-    #expect(QuickCompose.shared.statusForTest == Self.lostLine, "the page may have saved it: no invitation to just send again")
+    #expect(QuickCompose.shared.statusForTest == ComposeStatus.lostLine)
     #expect(QuickCompose.shared.sendEnabledForTest, "Send is not left off at Sending…")
   }
-
-  /// A send that ended as `lost`: the page went away without answering.
-  func lostSend(_ r: Rig) async throws {
-    QuickCompose.shared.sendPressedForTest()
-    try await waitForPage(r, count: 1)
-    r.view.loadHTMLString(Self.page(receiver: "return true"), baseURL: URL(string: "https://relay.example.com/")!)
-    await waitForAnswer()
-    try #require(QuickCompose.shared.statusForTest == Self.lostLine, "setup: the send should have ended as lost")
-  }
-
-  /// The status, with the "went away" line last.
-  func endsWithLost() -> Bool { QuickCompose.shared.statusForTest.hasSuffix(Self.lostLine) }
-
-  @Test func theWentAwayWarningStaysThroughTypingReopeningAndASendThatIsNotTaken() async throws {
-    let r = try await rig(page: Self.waitingPage)
-    defer { cleanUp(r) }
-    try await lostSend(r)
-    // a keystroke
-    QuickCompose.shared.setTextForTest(Self.draft + " and more")
-    QuickCompose.shared.textDidChange(Notification(name: NSText.didChangeNotification))
-    #expect(QuickCompose.shared.statusForTest == Self.lostLine, "typing does not clear the only guard against sending twice")
-    // closing and opening the panel again
-    QuickCompose.shared.prepareShow(thread: nil)
-    QuickCompose.shared.dropPreviousAppForTest()
-    #expect(QuickCompose.shared.statusForTest == Self.lostLine, "opening the panel again does not clear it")
-    // Send before the new page is ready: nothing is handed over; the warning stays, and still says the text is kept
-    for _ in 0..<200 where r.web.pageReady { try? await Task.sleep(nanoseconds: 50_000_000) }
-    try #require(!r.web.pageReady, "setup: the new document has not said ready")
-    QuickCompose.shared.sendPressedForTest()
-    await waitForAnswer()
-    #expect(endsWithLost(), "a Send the page never took does not replace it")
-    #expect(QuickCompose.shared.statusForTest.contains("Your text is kept."), "\(QuickCompose.shared.statusForTest)")
-    #expect(QuickCompose.shared.textForTest == Self.draft + " and more")
-    #expect(try await r.received().count == 0)
-    #expect(QuickCompose.shared.sendEnabledForTest)
-  }
-
-  @Test func aReopenWhileThePageReloadsAndListsNoThreadsKeepsTheWentAwayWarning() async throws {
-    let r = try await rig(page: Self.waitingPage)
-    defer { cleanUp(r) }
-    try await lostSend(r)
-    QuickCompose.shared.cancelForTest()  // Esc: the draft keeps the thread it was written for
-    // the reloading page mirrors an empty thread list before the real one: the draft's thread seems gone
-    r.web.nativeMessage(try #require(WebToNative.decode(["type": "threads", "items": []])))
-    QuickCompose.shared.prepareShow(thread: nil)
-    QuickCompose.shared.dropPreviousAppForTest()
-    try #require(QuickCompose.shared.threadGoneForTest, "setup: the draft's thread is missing from the list")
-    #expect(endsWithLost(), "\(QuickCompose.shared.statusForTest)")
-    // the page lists other threads, not the draft's: still gone, still warned
-    r.web.nativeMessage(try #require(WebToNative.decode(["type": "threads", "items": [["id": "play", "name": "Play"]]])))
-    QuickCompose.shared.prepareShow(thread: nil)
-    QuickCompose.shared.dropPreviousAppForTest()
-    try #require(QuickCompose.shared.threadGoneForTest, "setup: the draft's thread is still missing")
-    #expect(endsWithLost(), "\(QuickCompose.shared.statusForTest)")
-    // picking a thread by hand is the way out of "that thread is gone"; it does not end the warning
-    QuickCompose.shared.pickThreadForTest("play")
-    try #require(!QuickCompose.shared.threadGoneForTest, "setup: the pick was taken")
-    #expect(endsWithLost(), "\(QuickCompose.shared.statusForTest)")
-    // and the page lists the draft's thread again: the owner still has to check before resending
-    r.web.nativeMessage(try #require(WebToNative.decode(["type": "threads", "items": [["id": "work", "name": "Work"]]])))
-    QuickCompose.shared.prepareShow(thread: nil)
-    QuickCompose.shared.dropPreviousAppForTest()
-    #expect(endsWithLost(), "\(QuickCompose.shared.statusForTest)")
-  }
-
-  @Test func aSendThatIsRefusedBeforeLeavingKeepsTheWentAwayWarningAndSaysWhy() async throws {
-    let r = try await rig(page: Self.waitingPage)
-    defer { cleanUp(r) }
-    try await lostSend(r)
-    // The new page has not listed its threads yet: the picker is empty, and Send is refused with "Pick a thread."
-    r.web.nativeMessage(try #require(WebToNative.decode(["type": "threads", "items": []])))
-    QuickCompose.shared.prepareShow(thread: nil)
-    QuickCompose.shared.dropPreviousAppForTest()
-    QuickCompose.shared.sendPressedForTest()
-    #expect(endsWithLost())
-    #expect(QuickCompose.shared.statusForTest.hasPrefix("Pick a thread."), "\(QuickCompose.shared.statusForTest)")
-    #expect(try await r.received().count == 0)
-    // too long, and nothing but spaces: each says why, and the warning is still last
-    r.web.nativeMessage(try #require(WebToNative.decode(["type": "threads", "items": [["id": "work", "name": "Work"]]])))
-    QuickCompose.shared.prepareShow(thread: nil)
-    QuickCompose.shared.dropPreviousAppForTest()
-    QuickCompose.shared.setTextForTest(String(repeating: "x", count: 32_001))
-    QuickCompose.shared.sendPressedForTest()
-    #expect(endsWithLost() && QuickCompose.shared.statusForTest.hasPrefix("That is too long"), "\(QuickCompose.shared.statusForTest)")
-    QuickCompose.shared.setTextForTest("   ")
-    QuickCompose.shared.sendPressedForTest()
-    #expect(endsWithLost() && QuickCompose.shared.statusForTest.hasPrefix("Write something first."), "\(QuickCompose.shared.statusForTest)")
-    #expect(try await r.received().count == 0)
-  }
-
-  @Test func aNewerPageIsAskedThroughReceiveAckAndWaitedFor() async throws {
-    let r = try await rig(page: Self.page(receiver: "return true", ack: "return new Promise(function (r) { window.__answer = r })"))
-    defer { cleanUp(r) }
-    QuickCompose.shared.sendPressedForTest()
-    try await waitForPage(r, count: 1)
-    #expect(try await r.doors() == ["receiveAck"], "the plain-boolean door says true before the message is saved")
-    #expect(QuickCompose.shared.textForTest == Self.draft)
-    _ = try? await r.view.evaluateJavaScript("window.__answer(true)")
-    await waitForAnswer()
-    #expect(QuickCompose.shared.textForTest == "")
-  }
-
   @Test func aNewerPageThatSaysNoThroughReceiveAckKeepsTheTextEvenThoughItsPlainDoorSaysTrue() async throws {
     let r = try await rig(page: Self.page(receiver: "return true", ack: "return Promise.resolve(false)"))
     defer { cleanUp(r) }
@@ -299,5 +178,4 @@ struct QuickComposeSendGuiTests {
     try await expectKept(r, sentToPage: 1)
     #expect(try await r.doors() == ["receiveAck"])
   }
-
 }

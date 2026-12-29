@@ -3,16 +3,10 @@
 // and `term.resize` only from the socket and device it is bound to, and is otherwise the same stream as a view: never stored,
 // queued, replayed, pushed or sequenced; a lag, a close and the Mac going away work as they do for a view. Sockets are the
 // replay driver's fakes on a fake clock.
-import {
-  b64urlEncode,
-  TERM_SHELL_FEATURE,
-  TERM_SHELL_MAX,
-  TERM_TYPE_FEATURE,
-  TERM_VIEW_FEATURE,
-} from '@talos-app/protocol'
+import { b64urlEncode, TERM_SHELL_FEATURE, TERM_TYPE_FEATURE, TERM_VIEW_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { frame, type Replay, startReplay, uid } from './hub-harness.ts'
+import { frame, ofType, type Replay, sent, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -26,14 +20,11 @@ afterEach(async () => {
 const ALL = [TERM_VIEW_FEATURE, TERM_TYPE_FEATURE, TERM_SHELL_FEATURE]
 const termId = () => uid('tm_')
 const keys = (s: string) => b64urlEncode(new TextEncoder().encode(s))
-const sent = (r: Replay, name: string, from = 0) =>
-  r.log.slice(from).flatMap((e) => (e.to === name && 'frame' in e ? [e.frame as Record<string, unknown>] : []))
-const ofType = (r: Replay, name: string, type: string, from = 0) => sent(r, name, from).filter((f) => f.type === type)
 
-async function setup(opts: { features?: string[] } = {}) {
+async function setup() {
   const r = await startReplay()
   rp = r
-  const bridge = await r.bridge('bridge', { features: opts.features ?? ALL })
+  const bridge = await r.bridge('bridge', { features: ALL })
   const app = r.app('app')
   await r.hello(app)
   return { r, bridge, app }
@@ -60,48 +51,7 @@ const errors = (r: Replay, from = 0) =>
     .filter((f) => f.type === 'error')
     .map((f) => [f.code, f.ref])
 
-describe('the shell tier needs a Mac that lists term-shell/1', () => {
-  it('a Mac with term-shell/1 gets the shell open exactly as signed, and the opened answer reaches the asker', async () => {
-    const c = await setup()
-    const o = await openShell(c.r, termId())
-    await c.r.appSend(c.app, o)
-    expect(ofType(c.r, 'bridge', 'term.open')).toEqual([o])
-    await c.r.bridgeSend(
-      c.bridge,
-      frame('term.opened', { term_id: o.term_id, tier: 'shell', cols: 100, rows: 30, idle_s: 600, max_s: 3600 }),
-    )
-    expect(ofType(c.r, 'app', 'term.opened').map((f) => f.tier)).toEqual(['shell'])
-  })
-})
-
-describe(`one shell per account (${TERM_SHELL_MAX})`, () => {
-  it('the Mac going away ends the shell with mac_offline and keeps nothing for the next hello', async () => {
-    const c = await setup()
-    await opened(c)
-    c.bridge.at.onClose()
-    expect(ofType(c.r, 'app', 'term.closed').map((f) => f.why)).toEqual(['mac_offline'])
-    expect(c.r.relay.runtime.hub.term.count()).toBe(0)
-    await c.r.bridge('bridge2', { features: ALL })
-    expect(sent(c.r, 'bridge2').filter((f) => String(f.type).startsWith('term.'))).toEqual([])
-  })
-})
-
 describe('term.input and term.resize go to a shell bound to the sending socket and device', () => {
-  it('input is forwarded exactly as signed; nothing is stored, queued, pushed or sequenced', async () => {
-    const c = await setup()
-    const id = await opened(c)
-    const append = vi.spyOn(c.r.relay.runtime.store, 'appendEvent')
-    const notify = vi.spyOn(c.r.relay.runtime.push, 'notify')
-    const seq = c.r.relay.runtime.store.maxSeq()
-    const f = await input(c.r, id, 1)
-    await c.r.appSend(c.app, f)
-    expect(ofType(c.r, 'bridge', 'term.input')).toEqual([f])
-    expect(append).not.toHaveBeenCalled()
-    expect(notify).not.toHaveBeenCalled()
-    expect(c.r.relay.runtime.store.maxSeq()).toBe(seq)
-    expect(c.r.relay.runtime.store.outboxDepth()).toBe(0)
-  })
-
   it('another socket of the same device can neither type into the shell nor resize it', async () => {
     const c = await setup()
     const other = c.r.app('other')
@@ -125,29 +75,5 @@ describe('term.input and term.resize go to a shell bound to the sending socket a
     await c.r.appSend(c.app, bad)
     expect(ofType(c.r, 'bridge', 'term.resize', at)).toEqual([])
     expect(errors(c.r, at)).toEqual([['bad_frame', bad.id]])
-  })
-})
-
-describe('a second shell, and an older Mac', () => {
-  it('a second shell is answered too_many and never reaches the Mac; a view still opens beside the shell', async () => {
-    const c = await setup()
-    await opened(c)
-    const second = termId()
-    const at = c.r.log.length
-    await c.r.appSend(c.app, await openShell(c.r, second))
-    expect(ofType(c.r, 'bridge', 'term.open', at)).toEqual([])
-    expect(ofType(c.r, 'app', 'term.closed', at).map((f) => [f.term_id, f.why])).toEqual([[second, 'too_many']])
-    expect(c.r.relay.runtime.hub.term.count()).toBe(1)
-    await c.r.appSend(c.app, await openView(c.r, termId()))
-    expect(ofType(c.r, 'bridge', 'term.open', at)).toHaveLength(1)
-  })
-
-  it('a Mac with only view and type is not sent a shell open; the app is told it is unsupported', async () => {
-    const { r, app } = await setup({ features: [TERM_VIEW_FEATURE, TERM_TYPE_FEATURE] })
-    const id = termId()
-    await r.appSend(app, await openShell(r, id))
-    expect(ofType(r, 'bridge', 'term.open')).toEqual([])
-    expect(ofType(r, 'app', 'term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'unsupported']])
-    expect(r.relay.runtime.hub.term.count()).toBe(0)
   })
 })

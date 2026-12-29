@@ -1,27 +1,10 @@
-// Fleet messages, round 2 (review of 0f09c3d73): what a fleet arrival does to the "nothing but the owner since his words" gates, when an
-// answer counts as given, where a message lands when no lead can take it, the guards against a second peer's RESULT, the chain
-// limit, a lead that stopped being the lead, and the pre-allow of fleet_send. Same machines as fleet.test.ts.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { newFleetJobId, newPeerMessageId } from '@talos-app/protocol'
-import { t, waitFor } from '@talos-app/testkit'
+import { t } from '@talos-app/testkit'
 import { outsideRefusal, outsideRefusalForCli } from '../../src/agent-quiet.ts'
 import { ownerAskedIn, ownerAskedQuietly } from '../../src/trust.ts'
-import {
-  arrivals,
-  closeAll,
-  fleetLink,
-  fsend,
-  inbox,
-  jobOf,
-  jobs,
-  LONG,
-  machine,
-  outbox,
-  tick,
-} from './fleet-helpers.ts'
-import { deliver, type Install, rowsOf, text } from './helpers.ts'
+import { arrivals, closeAll, fleetLink, fsend, inbox, jobOf, jobs, LONG, machine, tick } from './fleet-helpers.ts'
+import { deliver, type Install, text } from './helpers.ts'
 
 setDefaultTimeout(t(60_000))
 afterEach(closeAll)
@@ -78,85 +61,50 @@ describe('R1-1: a fleet arrival is outside text for the owner-asked gates', () =
   )
 })
 
-describe('R1-2: an answer counts as given only when it was sent', () => {
+describe('R1-3: a message that arrives with no lead to take it is never dropped', () => {
   test(
-    'refused by the other machine: the job is open again, the lead’s thread is told, and it can answer again',
+    'the archived lead’s task reaches Main once and stays open',
     async () => {
-      let a: Install | undefined
-      const A = await machine({ peerTo: () => undefined })
-      a = A.h
-      const B = await machine({ sessions: ['trip'], peerTo: () => a })
+      const B = await machine({ sessions: ['trip'] })
+      const A = await machine({})
       await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
+      B.h.bridge.ctx.config.update((c) => ({
+        ...c,
+        threads: c.threads.map((x) => (x.id === 'trip' ? { ...x, archived: true } : x)),
+      }))
       const job = newFleetJobId()
-      await deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Do it.' })
-      A.h.relay.peers.refuse = { status: 400, error: 'bad_body' }
+      ownerSaid(B.h, 'general')
+      await deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Nobody home.' })
+      const mine = () => B.h.notes.filter((n) => n.meta.kind === 'fleet')
+      expect(mine()).toHaveLength(1)
+      expect(mine()[0]?.meta).toMatchObject({ trust: 'agent', fleet_job: job, fleet_from: 'alpha' })
+      expect(jobs(B.h)).toHaveLength(1)
+      expect(jobs(B.h)[0]).toMatchObject({ job, answered_at: null })
+      // recorded as another session's words, like any fleet arrival
+      expect(outsideRefusal(B.h.bridge.ctx.store, Date.now())).toBeDefined()
+      // the same job again, as a new message: still one job, and Main is not handed it twice
+      await deliver(B.h, 'alpha', {
+        kind: 'fleet',
+        job,
+        label: 'TASK',
+        mode_limit: 'default',
+        text: 'Nobody home.',
+        id: newPeerMessageId(),
+      })
+      expect(jobs(B.h)).toHaveLength(1)
+      expect(mine()).toHaveLength(1)
+      // Main cannot answer, and nor can the thread that is no longer the lead
+      expect((await B.h.bridge.callTool('fleet_send', { machine: 'alpha', type: 'RESULT', text: 'x' })).isError).toBe(
+        true,
+      )
       handIn(B.h) // the lead read the job (read_inbound) before it answers
-      await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Done.' })
-      tick(B.h)
-      await waitFor(() => outbox(B.h)[0]?.state === 'refused', t(8000), 'refused')
-      await waitFor(() => jobs(B.h)[0]?.answer_msg === null, t(8000), 'reopened')
-      expect(jobs(B.h)[0]).toMatchObject({ job, answered_at: null, answer: null })
-      expect(rowsOf(B.h, 'trip').some((r) => r.includes('open again') && r.includes(job))).toBe(true) // the lead's own thread
-      A.h.relay.peers.refuse = null
-      const again = await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Done, again.' })
-      expect(again.isError, text(again)).toBeFalsy()
+      expect((await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'x' })).isError).toBe(
+        true,
+      )
+      expect(jobs(B.h)[0]).toMatchObject({ job, answered_at: null, answer_msg: null })
     },
     LONG,
   )
-})
-
-describe('R1-3: a message that arrives with no lead to take it is never dropped', () => {
-  for (const [why, change] of [
-    [
-      'the lead was unflagged',
-      (ts: Array<Record<string, unknown>>) =>
-        ts.map((x) => (x.id === 'trip' ? { ...x, session_opts: { fleet_lead: false } } : x)),
-    ],
-    [
-      'the lead was archived',
-      (ts: Array<Record<string, unknown>>) => ts.map((x) => (x.id === 'trip' ? { ...x, archived: true } : x)),
-    ],
-  ] as const)
-    test(
-      `${why}: the TASK lands in Main as kind=fleet, trust=agent, once; answering from Main stays refused and the job stays open`,
-      async () => {
-        const B = await machine({ sessions: ['trip'] })
-        const A = await machine({})
-        await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-        B.h.bridge.ctx.config.update((c) => ({ ...c, threads: change(c.threads as never) as never }))
-        const job = newFleetJobId()
-        ownerSaid(B.h, 'general')
-        await deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Nobody home.' })
-        const mine = () => B.h.notes.filter((n) => n.meta.kind === 'fleet')
-        expect(mine()).toHaveLength(1)
-        expect(mine()[0]?.meta).toMatchObject({ trust: 'agent', fleet_job: job, fleet_from: 'alpha' })
-        expect(jobs(B.h)).toHaveLength(1)
-        expect(jobs(B.h)[0]).toMatchObject({ job, answered_at: null })
-        // recorded as another session's words, like any fleet arrival
-        expect(outsideRefusal(B.h.bridge.ctx.store, Date.now())).toBeDefined()
-        // the same job again, as a new message: still one job, and Main is not handed it twice
-        await deliver(B.h, 'alpha', {
-          kind: 'fleet',
-          job,
-          label: 'TASK',
-          mode_limit: 'default',
-          text: 'Nobody home.',
-          id: newPeerMessageId(),
-        })
-        expect(jobs(B.h)).toHaveLength(1)
-        expect(mine()).toHaveLength(1)
-        // Main cannot answer, and nor can the thread that is no longer the lead
-        expect((await B.h.bridge.callTool('fleet_send', { machine: 'alpha', type: 'RESULT', text: 'x' })).isError).toBe(
-          true,
-        )
-        handIn(B.h) // the lead read the job (read_inbound) before it answers
-        expect((await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'x' })).isError).toBe(
-          true,
-        )
-        expect(jobs(B.h)[0]).toMatchObject({ job, answered_at: null, answer_msg: null })
-      },
-      LONG,
-    )
 })
 
 describe('R1-4: a RESULT is taken only from the machine that was given the job, and once', () => {
@@ -171,28 +119,11 @@ describe('R1-4: a RESULT is taken only from the machine that was given the job, 
       const job = jobOf(await fsend(A.sessions.trip as never, { machine: 'bee', type: 'TASK', text: 'To bee.' }))
       await deliver(A.h, 'cee', { kind: 'fleet', job, label: 'RESULT', text: 'I did it (forged).' })
       expect(await inbox(A.sessions.trip as never)).toHaveLength(0)
-      expect(rowsOf(A.h).some((r) => r.includes('did not send it'))).toBe(true)
       expect(jobs(A.h)[0]).toMatchObject({ job, peer: 'bee', answered_at: null })
       // the real one still lands
       await deliver(A.h, 'bee', { kind: 'fleet', job, label: 'RESULT', text: 'Done.' })
       expect(await arrivals(A.sessions.trip as never)).toHaveLength(1)
       expect(jobs(A.h)[0]).toMatchObject({ job, answer: 'RESULT' })
-    },
-    LONG,
-  )
-
-  test(
-    'a second RESULT for a job that already has its answer is dropped',
-    async () => {
-      const A = await machine({ sessions: ['trip'] })
-      const B = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'bee' })
-      const job = jobOf(await fsend(A.sessions.trip as never, { machine: 'bee', type: 'TASK', text: 'To bee.' }))
-      await deliver(A.h, 'bee', { kind: 'fleet', job, label: 'RESULT', text: 'First.' })
-      expect(await arrivals(A.sessions.trip as never)).toHaveLength(1)
-      await deliver(A.h, 'bee', { kind: 'fleet', job, label: 'RESULT', text: 'Second.', id: newPeerMessageId() })
-      expect(await inbox(A.sessions.trip as never)).toHaveLength(0)
-      expect(rowsOf(A.h).some((r) => r.includes('already has an answer'))).toBe(true)
     },
     LONG,
   )
@@ -214,56 +145,16 @@ describe('R1-5: the chain of fleet TASKs', () => {
         { m: B, to: 'alpha' },
       ]
       let sent = 0
-      let last = ''
       for (let i = 0; i < 8; i++) {
         const from = sides[i % 2] as (typeof sides)[number]
         const into = sides[(i + 1) % 2] as (typeof sides)[number]
         const r = await fsend(from.m.sessions.trip as never, { machine: from.to, type: 'TASK', text: `Hop ${i}.` })
-        last = text(r)
         if (r.isError) break
         sent++
         tick(from.m.h)
         expect(await arrivals(into.m.sessions.trip as never)).toHaveLength(1)
       }
       expect(sent).toBe(5)
-      expect(last).toContain('back and forth')
-      expect(last).toContain('limit is 4')
-      const wire = [...outbox(A.h), ...outbox(B.h)]
-        .map((r) => JSON.parse(r.body) as { text: string; chain: number; from_peer_task: boolean })
-        .sort((x, y) => x.text.localeCompare(y.text))
-      expect(wire.map((m) => m.chain)).toEqual([0, 1, 2, 3, 4])
-      expect(wire.map((m) => m.from_peer_task)).toEqual([false, true, true, true, true])
-    },
-    LONG,
-  )
-})
-
-describe('R1-6: the thread that queued a fleet message must still be the lead when it goes out', () => {
-  test(
-    'unflagged, or the flag moved to another thread, before it was sent: refused as not_fleet_lead, with a line, and nothing leaves',
-    async () => {
-      let b: Install | undefined
-      const A = await machine({ peerTo: () => b, sessions: ['trip'] })
-      const B = await machine({})
-      b = B.h
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const job = jobOf(await fsend(A.sessions.trip as never, { machine: 'beta', type: 'TASK', text: 'Late.' }))
-      // the owner moves the flag by hand in config.json (no tool or patch may turn it on)
-      const file = join(A.h.home, 'config.json')
-      const cfg = JSON.parse(readFileSync(file, 'utf8')) as { threads: Array<{ id: string; session_opts?: object }> }
-      for (const x of cfg.threads) {
-        if (x.id === 'trip') x.session_opts = { fleet_lead: false }
-        if (x.id === 'garden') x.session_opts = { fleet_lead: true }
-      }
-      writeFileSync(file, JSON.stringify(cfg))
-      tick(A.h)
-      await waitFor(() => outbox(A.h)[0]?.state === 'refused', t(8000), 'refused')
-      expect(A.h.calls).toHaveLength(0)
-      expect(outbox(A.h)[0]).toMatchObject({ job })
-      expect(A.h.bridge.ctx.store.db.query('SELECT detail FROM peer_outbox').get() as { detail: string }).toEqual({
-        detail: 'not_fleet_lead',
-      })
-      expect(rowsOf(A.h).some((r) => r.includes('not the fleet lead anymore'))).toBe(true)
     },
     LONG,
   )

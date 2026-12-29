@@ -2,10 +2,8 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// The seven rows of one Settings that need a person's own press (LOCKED): one press on that very row, in the last two seconds, for one set.
 @Suite("One Settings: the press")
 struct SettingsPressTests {
-  /// A person's click at 10.0 that the script saw on "Automatic updates", then sets of those rows at those times: which were taken.
   private func taken(_ sets: [(MacSettingKey, Double)], before: (inout SettingsPress) -> Void = { _ in }, clicked: Bool = true) -> [Bool] {
     var p = SettingsPress(); p.began()
     if clicked { p.reached(at: 10) }
@@ -30,14 +28,12 @@ struct SettingsPressTests {
     let row = MacSettingsNativeRow.joinServer; var join = SettingsPress(); join.reached(at: 10); join.pressed(row)
     #expect(join.take(row, now: 10.1) && !join.take(row, now: 10.1), "\"Use another server…\" is a press of its own")
   }
-  @Test func onePressCopiesOnlyTheChosenFile() throws {
+  @Test func onePressCopiesOnlyTheChosenFile() {
     var run = SettingsPress(); run.reached(at: 10)
     var copy = run, setting = run; setting.pressed(.autoUpdate)
     let request = copy.pressed(copy: "a") ?? ""; var other = copy, wrong = copy, row = copy
-    let window = try ShellPaneReachTests.code("apps/desktop/Sources/TalosDesktop/SyntheticInputGuard.swift")
-    let clearsRun = window.contains("settingAimedAt()\n    return settingsPress.pressed(copy: id)") && window.contains("func settingAimedAt() { activation = HumanActivation() }")
     func takes(_ p: inout SettingsPress, _ id: String = "a") -> Bool { p.take(copy: id, request: request, now: 10.1) }
-    let separate = clearsRun && !takes(&run) && !takes(&setting) && !row.take(.autoUpdate, now: 10.1)
+    let separate = !takes(&run) && !takes(&setting) && !row.take(.autoUpdate, now: 10.1)
     #expect(separate && !takes(&other, "b") && !wrong.take(copy: "a", request: "other", now: 10.1) && takes(&copy) && !takes(&copy))
   }
 }

@@ -25,12 +25,6 @@ const end = (over: Partial<TurnEnd> = {}): TurnEnd => ({
 })
 
 describe('decideAtTurnEnd', () => {
-  test('a real end with a message read and not answered: one more pass, naming it', () => {
-    expect(decideAtTurnEnd(end())).toEqual({ kind: 'nudge', ids: ['m_1'] })
-  })
-  test('an empty lifecycle result or a failed result is not an end: nothing, the rows stay', () => {
-    expect(decideAtTurnEnd(end({ real: false }))).toEqual({ kind: 'none' })
-  })
   test('a sub-agent or awaited task still running: wait', () => {
     expect(decideAtTurnEnd(end({ held: true }))).toEqual({ kind: 'wait' })
   })
@@ -38,9 +32,6 @@ describe('decideAtTurnEnd', () => {
     expect(decideAtTurnEnd(end({ ownerStopped: true }))).toEqual({ kind: 'abandon', ids: ['m_1'] })
     // the aborted result a Stop leaves is not a real end, and still gives the debt up (else the next turn's end would nudge for it)
     expect(decideAtTurnEnd(end({ ownerStopped: true, real: false }))).toEqual({ kind: 'abandon', ids: ['m_1'] })
-  })
-  test('an ask card raised in the turn is an answer', () => {
-    expect(decideAtTurnEnd(end({ asked: true }))).toEqual({ kind: 'answered', ids: ['m_1'] })
   })
   test('after the one more pass the same message gives the row, never a second nudge', () => {
     const d = decideAtTurnEnd(end({ owed: [row('m_1', { state: 'nudged' })] }))

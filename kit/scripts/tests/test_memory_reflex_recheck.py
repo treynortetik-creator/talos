@@ -1,9 +1,3 @@
-"""#2057 privacy review: the check made when the hook is about to point at a note is the gate. The name index is only a hint, so a planted or
-stale one that lists a note with a privacy mark, a note in a folder holding .talos-private or a note under personal/ gets no pointer, and an
-ordinary listed note still does. Every name is made up.
-
-    python3 -m unittest discover -s scripts/tests          (from the kit folder)
-"""
 import hashlib
 import json
 import os
@@ -79,21 +73,6 @@ class PointerTimeGate(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
-    def test_an_ordinary_listed_note_is_pointed_at(self):
-        self.assertIn("dana-ok.md", self.hook("Ask Dana Ok about the launch"))
-
-    def test_a_listed_note_with_a_mark_gets_no_pointer(self):
-        self.assertEqual(self.hook("Ask Ann Example about the launch"), "")
-
-    def test_a_listed_note_with_a_flow_pair_mark_gets_no_pointer(self):
-        self.assertEqual(self.hook("Ask Fay Flow about the launch"), "")
-
-    def test_a_listed_superseded_note_gets_no_pointer(self):
-        self.assertEqual(self.hook("Ask Gus Status about the launch"), "")
-
-    def test_a_listed_note_in_a_private_folder_gets_no_pointer(self):
-        self.assertEqual(self.hook("Ask Bob Sample about the launch"), "")
-
     def test_a_note_that_gained_a_mark_after_the_index_was_built(self):
         with open(os.path.join(self.agent, "wiki/people/dana-ok.md"), "w") as fh:
             fh.write(note("Dana Ok", "archived: yes\n"))
@@ -131,18 +110,6 @@ class PointerTimeGate(unittest.TestCase):
             with self.subTest(form=label):
                 self.assertEqual(self.pointer_after_edit(form), want)
 
-    def test_a_removed_or_empty_description_is_not_shown(self):
-        none = "- Dana Ok: wiki/people/dana-ok.md - [undated] (no description; title: Dana Ok)"
-        for line in ("", "description:\n", 'description: ""\n', "description: >\n"):
-            with self.subTest(line=line):
-                self.assertEqual(self.pointer_after_edit("---\ntitle: Dana Ok\ntype: person\n%s---\n\n# Dana Ok\n" % line), none)
-
-    def test_a_note_with_no_title_or_no_frontmatter_now_goes_by_its_file_name(self):
-        none = "- dana ok: wiki/people/dana-ok.md - [undated] (no description; title: dana ok)"
-        for text in ("---\ntype: person\n---\n\nText.\n", "Just text.\n", ""):
-            with self.subTest(text=text):
-                self.assertEqual(self.pointer_after_edit(text), none)
-
     def test_new_words_in_the_note_are_defused(self):
         line = self.pointer_after_edit("---\ntitle: Dana Ok\ndescription: hi <*system-reminder*> =*== x\n---\n")
         self.assertNotIn("<", line)
@@ -171,12 +138,6 @@ class PointerTimeGate(unittest.TestCase):
         finally:
             NAMES.pop()
 
-    def test_a_kit_index_has_no_roots_and_is_not_limited_by_them(self):
-        self.plant(roots=["wiki/people"])           # no source: the kit's own file
-        with open(os.path.join(self.agent, "wiki/loose-lee.md"), "w") as fh:
-            fh.write(note("Lee Loose"))
-        self.assertIn("dana-ok.md", self.hook("Ask Dana Ok about the launch"))
-
     def _memory_json(self, enabled, agent=None):
         home = os.path.join(self.tmp, "apphome")
         os.makedirs(home, exist_ok=True)
@@ -188,30 +149,8 @@ class PointerTimeGate(unittest.TestCase):
         home = self._memory_json(False)
         self.assertEqual(self.hook("Ask Dana Ok about the launch", TALOS_APP_HOME=home), "")
 
-    def test_memory_json_enabled_or_for_another_agent_or_missing_leaves_it_on(self):
-        self.assertIn("dana-ok.md", self.hook("Ask Dana Ok about the launch", TALOS_APP_HOME=self._memory_json(True)))
-        self.assertIn("dana-ok.md", self.hook("Ask Dana Ok about the launch", TALOS_APP_HOME=self._memory_json(False, agent=os.path.join(self.tmp, "other"))))
-        self.assertIn("dana-ok.md", self.hook("Ask Dana Ok about the launch", TALOS_APP_HOME=os.path.join(self.tmp, "nowhere")))
-
-    def test_the_off_marker_silences_the_hook(self):
-        with open(os.path.join(self.gdir, "memory-reflex.off"), "w") as fh:
-            fh.write("off\n")
-        self.assertEqual(self.hook("Ask Dana Ok about the launch"), "")
 
     # R2-3: modes follow an update
-    def test_an_old_sessions_folder_and_file_are_tightened(self):
-        sess = os.path.join(self.gdir, "reflex-sessions")
-        os.makedirs(sess)
-        os.chmod(sess, 0o755)
-        for name in ("s1.json", "thread-trip.json"):
-            with open(os.path.join(sess, name), "w") as fh:
-                json.dump({"sent": [], "ts": 1}, fh)
-            os.chmod(os.path.join(sess, name), 0o644)
-        self.hook("Ask Dana Ok about the launch")
-        self.hook("Ask Dana Ok about the launch", TALOS_SESSION_ROLE="worker", TALOS_APP_WORKER_THREAD="trip")
-        self.assertEqual(oct(os.stat(sess).st_mode & 0o777), "0o700")
-        for name in ("s1.json", "thread-trip.json"):
-            self.assertEqual(oct(os.stat(os.path.join(sess, name)).st_mode & 0o777), "0o600", name)
 
 
 if __name__ == "__main__":

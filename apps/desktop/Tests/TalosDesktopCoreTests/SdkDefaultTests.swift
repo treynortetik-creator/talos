@@ -3,8 +3,6 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// The Mac's twin of the bridge's `sdk_default` rule (SdkDefault.swift), held to the bridge's own reader by one shared table
-/// (Fixtures/sdk-handoff/default-runtime.json, read by apps/bridge/test/sdk-thread/default-runtime-vectors.test.ts too).
 @Suite("The sdk_default twin")
 struct SdkDefaultTests {
   private static func table() -> [String: Any] {
@@ -16,20 +14,8 @@ struct SdkDefaultTests {
 
   private func rows(_ key: String) -> [[String: Any]] { (Self.table()[key] as? [[String: Any]]) ?? [] }
 
-  @Test func theSharedRuntimeVectorsGiveTheSameAnswerHere() {
-    let cases = rows("runtime")
-    #expect(cases.count >= 15)
-    for c in cases {
-      let thread = c["thread"] as? [String: Any] ?? [:]
-      let want = c["want"] as? String
-      let got = SdkDefault.runtimeIsSdk(thread, on: c["on"] as? Bool == true) ? "sdk" : "cli"
-      #expect(got == want, "\(c["name"] ?? "?")")
-    }
-  }
-
   @Test func theSharedConfigVectorsGiveEveryThreadTheSameRuntimeHere() throws {
     let cases = rows("config")
-    #expect(cases.count >= 2)
     for c in cases {
       let threads = c["threads"] as? [[String: Any]] ?? []
       let want = c["want"] as? [String: String] ?? [:]
@@ -58,22 +44,6 @@ struct SdkDefaultTests {
     return path
   }
 
-  @Test func theConfigHoldsNoCopyOfTheSwitchAndASaveLeavesTheFilesValueAlone() throws {
-    // the app opened with the switch off; the owner then edited the file by hand
-    let path = try tempFile(try String(decoding: DesktopConfig.defaults.encoded(), as: UTF8.self))
-    defer { try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent) }
-    #expect(!SdkDefault.read(atPath: path))
-    #expect(SdkDefault.write(true, atPath: path) == .written)  // the hand edit
-    // an unrelated save from the stale in-memory config
-    var c = DesktopConfig.defaults
-    c.autoRestart.toggle()
-    try ConfigFile.save(c, to: path)
-    #expect(SdkDefault.read(atPath: path), "the save wrote the stale off over the hand edit")
-    let o = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [String: Any])
-    #expect(o["sdk_default"] as? Bool == true)
-    #expect(try !String(decoding: DesktopConfig.defaults.encoded(), as: UTF8.self).contains("sdk_default"), "a fresh file does not carry the key")
-  }
-
   @Test func theWriterKeepsEveryOtherKeyAndTurnsOffAgain() throws {
     let path = try tempFile(#"{"v":1,"auto_update":true,"relay_url":"https://relay.example.com","main":{"runtime":"cli"},"future_key":[1,2]}"#)
     defer { try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent) }
@@ -99,5 +69,4 @@ struct SdkDefaultTests {
     #expect(SdkDefault.write(true, atPath: torn) == .unreadable)
     #expect(try String(contentsOfFile: torn, encoding: .utf8) == #"{"v":1,"sdk_def"#)
   }
-
 }

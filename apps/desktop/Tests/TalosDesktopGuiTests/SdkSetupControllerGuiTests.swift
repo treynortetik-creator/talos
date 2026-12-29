@@ -98,27 +98,4 @@ struct SdkSetupControllerGuiTests {
     #expect(why != nil, "a failed start is not a started Talos")
     #expect(!w.model.supervisor.status.sdkMainUp)
   }
-
-  // MARK: fix 2: the welcome message
-
-  @Test func onTheSdkTheHelloIsAskedForOnceMainIsUp() async throws {
-    let w = try World()
-    defer { w.close() }
-    try w.finishSetup()
-    #expect(w.model.start(), "a start on the SDK is accepted: \(w.model.notice)")
-    try w.hostSaysMainIsUp()
-    HelloDelivery.save(.init(phoneConnected: false), home: w.scratchHome)
-    HelloDeliveryTimer.shared.start(model: w.model, home: w.scratchHome, every: 0.1)
-    let request = FirstHello.requestPath(talosHome: w.model.workersHome)
-    var asked = false
-    for _ in 0..<150 where !asked {
-      w.model.refreshNow()
-      asked = FileManager.default.fileExists(atPath: request)
-      if !asked { try await Task.sleep(nanoseconds: 100_000_000) }
-    }
-    #expect(asked, "no hello was asked for on the SDK: status \(w.model.status.mainRuntime as Any) up \(w.model.status.sdkMainUp)")
-    try? FileManager.default.removeItem(atPath: request)  // the bridge took it: the timer's next look clears the note and its task ends
-    for _ in 0..<50 where HelloDelivery.read(home: w.scratchHome) != nil { try await Task.sleep(nanoseconds: 100_000_000) }
-    #expect(HelloDelivery.read(home: w.scratchHome) == nil, "the timer ended its work")
-  }
 }

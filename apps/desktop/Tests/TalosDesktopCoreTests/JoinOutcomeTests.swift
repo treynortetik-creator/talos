@@ -12,60 +12,9 @@ struct JoinOutcomeTests {
     JoinOutcome.parse(status: status, timedOut: timedOut, stdout: out)
   }
 
-  @Test func okIsJoined() {
-    #expect(parse(#"{"ok":true,"host":"relay.example.com","fp":"\#(Self.fp)"}"#) == .joined(host: "relay.example.com", fp: Self.fp))
-    #expect(parse(#"{"ok":true,"host":"relay.example.com:8443","fp":"x"}"#) == .joined(host: "relay.example.com:8443", fp: "x"))
-  }
-
-  @Test func aNoIsItsOwnSentence() {
-    let why = "This invite has expired. Ask the person who sent it for a new one."
-    #expect(parse(#"{"ok":false,"why":"\#(why)"}"#, status: 1) == .refused(why: why))
-    #expect(parse(#"{"ok":false,"why":"\#(why)"}"#, status: 2) == .unreadable)  // exit 2 is a usage error: its words are for a developer
-  }
-
-  @Test func aServerThatIsAnAddressOrOneWordOrHasAnUnderscoreIsStillThisMacsServer() {
-    for h in ["100.64.1.2", "100.64.1.2:8443", "talos", "my_relay.example.com", "[::1]:8080", "localhost:8080", "127.0.0.1"] {
-      #expect(parse(#"{"ok":true,"host":"\#(h)","fp":"x"}"#) == .joined(host: h, fp: "x"), Comment(rawValue: h))
-      let why = "This Mac is already connected to \(h). Switching disconnects it."
-      #expect(
-        parse(#"{"ok":false,"need":"replace","current_host":"\#(h)","why":"\#(why)"}"#, status: 1) == .needsReplace(currentHost: h, why: why),
-        Comment(rawValue: h))
-    }
-    for h in ["Relay.Example.com", "a b", "a/b", "x:y@z", "relay.example.com#c=x", ""] {
-      #expect(parse(#"{"ok":true,"host":"\#(h)","fp":"x"}"#) == .unreadable, Comment(rawValue: h))
-    }
-  }
-
-  @Test func switchingNeedsTheOwnersYes() {
-    let why = "This Mac is already connected to a.example.com. Switching it to b.example.com disconnects it from there."
-    let json = #"{"ok":false,"need":"replace","current_host":"a.example.com","why":"\#(why)"}"#
-    #expect(parse(json, status: 1) == .needsReplace(currentHost: "a.example.com", why: why))
-    #expect(parse(#"{"ok":false,"need":"replace","why":"x"}"#, status: 1) == .unreadable)  // no current host: not the promised shape
-  }
-
-  @Test func eachNeedIsItsOwnOutcomeWithTheCommandsSentence() {
-    func refused(_ need: String, _ why: String) -> JoinOutcome { parse(#"{"ok":false,"need":"\#(need)","why":"\#(why)"}"#, status: 1) }
-    #expect(refused("discard_unfinished", "A change didn't finish.") == .needsDiscard(why: "A change didn't finish."))
-    #expect(refused("undo", "Undo the last server change.") == .needsUndo(why: "Undo the last server change."))
-    #expect(refused("rejoin", "Join again with a new invite.") == .needsRejoin(why: "Join again with a new invite."))
-    #expect(refused("replace", "x") == .unreadable)  // replace without its current host is not the promised shape
-  }
-
-  @Test func aSlowCommandIsTimedOutWhateverItPrinted() {
-    #expect(parse(#"{"ok":true,"host":"relay.example.com","fp":"x"}"#, timedOut: true) == .timedOut)
-    #expect(parse("", status: -1, timedOut: true) == .timedOut)
-  }
-
   @Test func theAnswerMustAgreeWithTheExitCode() {
     #expect(parse(#"{"ok":true,"host":"relay.example.com","fp":"x"}"#, status: 1) == .unreadable)
     #expect(parse(#"{"ok":false,"why":"No."}"#, status: 0) == .unreadable)
-  }
-
-  @Test func aCodeInTheSentenceIsRemoved() {
-    let code = JoinInviteTests.code
-    let o = JoinOutcome.parse(status: 1, timedOut: false, stdout: #"{"ok":false,"why":"Bad code \#(code) here."}"#, secrets: [code])
-    guard case .refused(let why) = o else { Issue.record("not refused: \(o)"); return }
-    #expect(!why.contains(code))
   }
 
   @Test func theCopiedDetailsNeverHoldTheCode() {

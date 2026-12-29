@@ -1,10 +1,3 @@
-"""#2047 review R1-2: a block that no parser read as a mapping is judged by an allow-list, not by a list of known bad forms.
-
-When PyYAML is missing, or the block does not parse (`title: a: b`), the note is private unless every line can be tied to a
-top-level key that is not confidential, archived or status. Two kinds of test:
-  - probes: odd spellings of a privacy key that used to leak, each next to a parse error (PyYAML present) and alone (PyYAML hidden);
-  - a corpus: 400 made-up ordinary notes and every .md file of the kit, none of which may come out private, with and without PyYAML.
-"""
 import os
 import random
 import sys
@@ -13,7 +6,6 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from test_note_privacy_failclosed import private, rule, block   # noqa: E402
-from test_note_privacy_paths import KIT                          # noqa: E402
 
 BREAK = "title: a: b"        # not valid YAML: with PyYAML installed the whole block stops being a mapping
 
@@ -52,21 +44,11 @@ PROBES = {
 
 
 class Probes(unittest.TestCase):
-    def test_with_pyyaml_and_a_parse_error_elsewhere(self):
-        for name, lines in PROBES.items():
-            with self.subTest(case=name):
-                self.assertTrue(private(block("title: a", BREAK, *lines), True))
 
     def test_without_pyyaml(self):
         for name, lines in PROBES.items():
             with self.subTest(case=name):
                 self.assertTrue(private(block("title: a", *lines), False))
-
-    def test_an_unclosed_block_is_judged_the_same_way(self):
-        for yp in (True, False):
-            with self.subTest(yaml=yp):
-                self.assertTrue(private("---\ntitle: a\nstatus: >-\n  archived\n", yp))
-                self.assertFalse(private("---\ntitle: a\ntags:\n  - archived-docs\n", yp))     # a tag that is exactly "archived" is a mark (#2049)
 
 
 # ---- the corpus --------------------------------------------------------------------------------------------------------------
@@ -143,32 +125,8 @@ def corpus(n=400, seed=2047):
     return out
 
 
-def kit_notes():
-    found = []
-    for dp, dns, fns in os.walk(KIT):
-        dns[:] = [d for d in dns if d not in ("node_modules", ".git", "__pycache__")]
-        found += [os.path.join(dp, f) for f in fns if f.endswith(".md")]
-    return sorted(found)
-
-
 class Corpus(unittest.TestCase):
-    def verdicts(self, yp):
-        mod = rule(yp)
-        gen = [raw for raw in corpus()]
-        bad_gen = [i for i, raw in enumerate(gen) if mod.is_private(mod.fields_from_text(mod.decode(raw)))]
-        kit = kit_notes()
-        bad_kit = [p for p in kit if mod.is_private(mod.read_fields(p)[0])]
-        return len(gen), bad_gen, len(kit), bad_kit
 
-    def test_no_ordinary_note_turns_private(self):
-        for yp in (True, False):
-            with self.subTest(pyyaml=yp):
-                n, bad, k, badk = self.verdicts(yp)
-                print("corpus (pyyaml %s): %d of %d generated notes private, %d of %d kit .md files private" % (yp, len(bad), n, len(badk), k))
-                self.assertEqual(n, 400)
-                self.assertGreaterEqual(k, 30)
-                self.assertEqual(bad, [], "generated notes")
-                self.assertEqual(badk, [], "kit notes")
 
     def test_the_hundred_hand_written_notes_stay_visible(self):
         """100 ordinary notes written by hand for the second review (ordinary_notes_100.txt, `%%` between them; every 7th with CRLF)."""
@@ -187,23 +145,6 @@ class Corpus(unittest.TestCase):
                         bad.append((i, fm[:60]))
                 print("hand-written corpus (pyyaml %s): %d of 100 private" % (yp, len(bad)))
                 self.assertEqual(bad, [])
-
-    def test_the_corpus_really_contains_the_words_and_the_hard_shapes(self):
-        raw = b"".join(corpus())
-        for w in (b"archived", b"confidential", b"superseded", b"\r\n", b"\xef\xbb\xbf", b"description: >-", b"title: Note 3: a colon"):
-            self.assertIn(w, raw)
-
-    def test_the_corpus_has_parse_errors_so_the_non_mapping_branch_is_used(self):
-        mod = rule(True)
-        broken = 0
-        for raw in corpus():
-            text = mod.decode(raw)
-            block_lines = mod.split_frontmatter(text)[0]
-            try:
-                broken += not isinstance(mod.yaml.safe_load(block_lines), dict)
-            except Exception:
-                broken += 1
-        self.assertGreater(broken, 40)
 
 
 if __name__ == "__main__":

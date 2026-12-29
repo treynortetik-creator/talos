@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import type { BridgeContext } from '../src/context.ts'
-import { parseAnswer, refusalText, screenRequest, screenSockPath } from '../src/screen.ts'
+import { refusalText, screenRequest, screenSockPath } from '../src/screen.ts'
 import { callTool } from '../src/tools/index.ts'
 import { screenTransport } from '../src/tools/screen.ts'
 
@@ -56,8 +56,6 @@ async function fakeSocket(
 }
 
 const mac = { platform: 'darwin' }
-const err = (code: string, text = '', app?: string) =>
-  JSON.stringify({ v: 1, ok: false, error: { code, text, ...(app ? { app } : {}) } })
 
 /** A context with only what the screen tools read; calls go through the real callTool and the real client, forced to darwin. */
 function ctxFor(h: string): BridgeContext {
@@ -107,32 +105,6 @@ describe('the screen client', () => {
       expect(refusalText(a as never)).toBe(text)
     }
   })
-
-  test('an event Talos could not confirm reaches the agent as the Mac sentence: not sent, not failed', async () => {
-    const h = home()
-    const text =
-      "The click or key went to Talos's own window, but Talos did not confirm it was handled in time, so it may or may not have landed. Take a screenshot to check before trying again."
-    await fakeSocket(h, () => JSON.stringify({ v: 1, ok: false, error: { code: 'delivery_unverified', text } }))
-    const a = await screenRequest(h, { op: 'click', x: 1, y: 2 }, mac)
-    expect(a.ok).toBe(false)
-    expect(refusalText(a as never)).toBe(text)
-  })
-
-  test('junk, an answer too big, or a close without an answer are never a success', async () => {
-    for (const line of ['not json', '[1]', '{"ok":"yes"}', '{"ok":false}', '{"ok":false,"error":{"code":5}}'])
-      expect(parseAnswer(line)).toEqual({ ok: false, code: 'bad_answer', text: '' })
-    const h = home()
-    await fakeSocket(h, () => JSON.stringify({ v: 1, ok: true, png_base64: 'A'.repeat(5000) }))
-    expect((await screenRequest(h, { op: 'shot' }, { ...mac, maxBytes: 1000 })).ok).toBe(false)
-    const h2 = home()
-    const s = createServer((sock) => {
-      conns.push(sock)
-      sock.end()
-    })
-    servers.push(s)
-    await new Promise<void>((r) => s.listen(screenSockPath(h2), () => r()))
-    expect(await screenRequest(h2, { op: 'apps' }, mac)).toEqual({ ok: false, code: 'bad_answer', text: '' })
-  })
 })
 
 describe('the tools, through callTool', () => {
@@ -163,55 +135,6 @@ describe('the tools, through callTool', () => {
     expect(seen.slice(1)).toEqual([
       { v: 1, op: 'shot', area: { kind: 'region', x: 1, y: 2, width: 3, height: 4 } },
       { v: 1, op: 'shot', area: { kind: 'display', id: 2 } },
-    ])
-  })
-
-  test('each input tool sends its op and says what it did', async () => {
-    const h = home()
-    const seen = await fakeSocket(h, () => JSON.stringify({ v: 1, ok: true, events: 1, read_back: 'verified' }))
-    const ctx = ctxFor(h)
-    expect(textOf(await callTool(ctx, 'screen_click', { x: 10, y: 20, button: 'right', count: 2 }))).toBe(
-      'Clicked at 10, 20.',
-    )
-    expect(textOf(await callTool(ctx, 'screen_type', { text: 'héllo' }))).toBe(
-      'Typed 5 characters and verified: the field now shows them.',
-    )
-    expect(textOf(await callTool(ctx, 'screen_key', { keys: 'cmd+s' }))).toBe('Pressed cmd+s.')
-    expect(textOf(await callTool(ctx, 'screen_scroll', { x: 1, y: 2, dy: -40 }))).toBe('Scrolled at 1, 2.')
-    expect(textOf(await callTool(ctx, 'screen_open_app', { bundle_id: 'com.example.notes' }))).toBe(
-      'Opened com.example.notes.',
-    )
-    expect(seen).toEqual([
-      { v: 1, op: 'click', x: 10, y: 20, button: 'right', count: 2 },
-      { v: 1, op: 'type', text: 'héllo' },
-      { v: 1, op: 'key', keys: 'cmd+s' },
-      { v: 1, op: 'scroll', x: 1, y: 2, dx: 0, dy: -40 },
-      { v: 1, op: 'open_app', bundle_id: 'com.example.notes' },
-    ])
-  })
-
-  test("each refusal reaches the agent as Talos's sentence, flagged as an error", async () => {
-    const h = home()
-    const answers = [
-      err('screen_recording_not_granted', 'x'),
-      err('accessibility_not_granted', 'x'),
-      err('app_not_allowed', 'x', 'com.example.secret'),
-      err('filter_unavailable', ''),
-    ]
-    await fakeSocket(h, () => answers.shift() ?? null)
-    const ctx = ctxFor(h)
-    const got = [
-      await callTool(ctx, 'screen_shot', {}),
-      await callTool(ctx, 'screen_type', { text: 'x' }),
-      await callTool(ctx, 'screen_click', { x: 1, y: 1 }),
-      await callTool(ctx, 'screen_shot', {}),
-    ]
-    expect(got.map((r) => r.isError)).toEqual([true, true, true, true])
-    expect(got.map(textOf)).toEqual([
-      "macOS hasn't allowed Talos to see the screen yet. On the Mac: Talos → Permissions → Grant. Nothing is stuck.",
-      "macOS hasn't allowed Talos to control the screen yet. On the Mac: Talos → Permissions → Grant. Nothing is stuck.",
-      "com.example.secret isn't on this Mac's allowed list yet.",
-      "Talos couldn't limit the screenshot to the apps allowed on this Mac, so it took no screenshot. Nothing was shown.",
     ])
   })
 

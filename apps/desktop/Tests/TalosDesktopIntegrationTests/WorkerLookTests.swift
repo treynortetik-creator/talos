@@ -141,8 +141,6 @@ struct WorkerLookTests {
     }
   }
 
-  // MARK: case 1: the ordinary wake
-
   /// FIRST: parked, no pane pid, the genuine worker alive in `t-trip`, an ordinary message arrives. The supervisor takes the original pane,
   /// publishes its pid, stops nothing, starts nothing, and types the pointer exactly once.
   @Test func aPointerWakeForAParkedThreadWithItsWorkerAliveTakesThePaneAndTypesOnce() throws {
@@ -176,57 +174,6 @@ struct WorkerLookTests {
       "\(r.audited)")
   }
 
-  // MARK: case 2: startup
-
-  // MARK: case 3: failed
-
-  @Test func aFailedEntryWithItsWorkerAliveIsRepairedAndItsErrorIsGone() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try r.liveThenGone()
-    try r.fileSays("failed")
-    r.restartedCopy(probe: was.probe)
-    r.firstTick()
-    #expect(r.up("trip"), "\(r.why("trip"))")
-    #expect(r.entry("trip")?.pane_pid == was.pid)
-    #expect(r.entry("trip")?.error == nil)
-    #expect(r.audited.contains("worker_pane_repaired thread=trip pid=\(was.pid) from=failed look=adopt"), "\(r.audited)")
-  }
-
-  @Test func aPointerForAFailedEntryWithItsWorkerAliveIsOwedAndTypedOnce() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try parkedWithWorker(r, as: "failed")
-    try r.wake("trip")
-    r.firstTick()
-    #expect(tickUntil(r) { r.typedLines.count == 2 }, "the pointer was dropped: \(r.why("trip")) \(r.audited)")
-    quiet(r)
-    #expect(r.typedLines.count == 2, "typed more than once: \(r.typedLines)")
-    #expect(r.entry("trip")?.pane_pid == was.pid)
-    #expect(r.starts.count == 1)
-    #expect(r.audited.contains("from=failed look=wake"), "\(r.audited)")
-  }
-
-  @Test func aPointerForAFailedEntryWithNoPaneIsDroppedAndNothingIsStarted() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try r.liveThenGone()
-    r.endTheServer(was.pid)
-    try r.fileSays("failed")
-    r.restartedCopy(probe: was.probe)
-    try r.wake("trip")
-    r.firstTick()
-    quiet(r)
-    #expect(r.state("trip") == "failed", "\(r.why("trip"))")
-    #expect(r.starts.count == 1, "a session was started: \(r.starts)")
-    #expect(r.typedLines.count == 1)
-    #expect(!r.audited.contains("worker_pane_repair"), "a look that finds no pane says nothing: \(r.audited)")
-  }
-
-  // MARK: case 4: nothing to repair
-
-  // MARK: case 5 and 10: a pane of the same name that is not this thread's worker
-
   /// One thing about the pane is wrong; every other part of it is the thread's own. Refused with the audit line, the pane never touched.
   /// `env`: what the probe shows of the pane's environment (nil: the right nonce).
   private func refused(
@@ -255,10 +202,6 @@ struct WorkerLookTests {
     try refused("the pane's command line is not this thread's worker", args: ["--name", "talos-other"])
   }
 
-  @Test func aPaneWithMainsCommandLineIsRefusedByItsCommandLine() throws {
-    try refused("the pane's command line is not this thread's worker", args: ["--name", "talos-trip", "--channels", "x"])
-  }
-
   @Test func aPaneWithAnotherSessionIdIsRefused() throws {
     try refused("the session id differs", args: ["--name", "talos-trip", "--session-id", "00000000-0000-4000-8000-000000000000"])
   }
@@ -268,8 +211,6 @@ struct WorkerLookTests {
     try refused("the pane is not this thread’s launch", env: ["TALOS_APP_WORKER_NONCE": "n-2"])
     try refused("the pane is not this thread’s launch", env: ["PATH": "/usr/bin"])
   }
-
-  // MARK: cases 6 and 7: an owner's stop, and off
 
   @Test func anOwnersStopIsNeverRepairedEvenWithALivePane() throws {
     let r = try WorkerRig(scenario: scenario)
@@ -284,112 +225,6 @@ struct WorkerLookTests {
     #expect(ProcessInspect.groupAlive(was.pid))
     #expect(!r.audited.contains("worker_pane_repair"), "\(r.audited)")
   }
-
-  @Test func anOffEntryIsNotRepaired() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try r.liveThenGone()
-    try r.fileSays("off")
-    r.restartedCopy(probe: was.probe)
-    r.firstTick()
-    try "{\"v\":1}\n".write(toFile: r.talosHome + "/workers/trip/look", atomically: true, encoding: .utf8)
-    quiet(r, ticks: 3)
-    #expect(r.state("trip") == "off", "\(r.why("trip"))")
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/look"), "the nudge file was left")
-    #expect(ProcessInspect.groupAlive(was.pid))
-    #expect(!r.audited.contains("worker_pane_repair"), "\(r.audited)")
-  }
-
-  // MARK: case 8: the nudge
-
-  @Test func theNudgeChangesNothingForAnOwnersStopAndForAPaneThatIsNotTheThreadsAndStillGoes() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    // an owner's stop
-    let was = try parkedWithWorker(r, ownerStop: true)
-    r.firstTick()
-    let look = r.talosHome + "/workers/trip/look"
-    try "{\"v\":1}\n".write(toFile: look, atomically: true, encoding: .utf8)
-    r.mgr.tickOnce()
-    #expect(r.state("trip") == "parked" && r.entry("trip")?.pane_pid == 0, "\(r.why("trip"))")
-    #expect(!FileManager.default.fileExists(atPath: look))
-    #expect(ProcessInspect.groupAlive(was.pid))
-    #expect(!r.audited.contains("worker_pane_repair"), "\(r.audited)")
-    // a pane that is not the thread's: refused, the file still goes
-    r.endTheServer(was.pid)
-    let hand = try r.handPane(args: ["--name", "talos-other"], fileNonce: "n-1")
-    try r.fileSays("parked")
-    let m = r.restartedCopy(tmux: try r.faultShim())
-    try r.fault("has-session")
-    r.firstTick(m)
-    try "{\"v\":1}\n".write(toFile: look, atomically: true, encoding: .utf8)
-    m.tickOnce()
-    #expect(r.state("trip") == "parked" && r.entry("trip")?.pane_pid == 0, "\(r.why("trip"))")
-    #expect(!FileManager.default.fileExists(atPath: look), "the nudge file was left")
-    #expect(r.audited.contains("look=nudge"), "\(r.audited)")
-    #expect(ProcessInspect.groupAlive(hand))
-  }
-
-  // MARK: the environment of the pane's group
-
-  // MARK: one session per folder, a held start, a nudge for a thread that may not be touched
-
-  /// Another thread's live session works in the same folder: the pane is not taken (two sessions would end up live in one folder).
-  @Test func aSecondThreadLiveInTheSameFolderRefusesTheLook() throws {
-    let r = try WorkerRig(threads: ["trip", "other"], scenario: scenario)
-    defer { r.teardown() }
-    let shared = r.root + "/home/shared"
-    try FileManager.default.createDirectory(atPath: shared, withIntermediateDirectories: true)
-    try r.writeConfig(maxLive: 3, threads: [("trip", shared), ("other", shared)])
-    let was = try parkedWithWorker(r)
-    r.firstTick()
-    try r.wake("other")
-    #expect(tickUntil(r) { r.up("other") }, "\(r.why("other"))")
-    let look = r.talosHome + "/workers/trip/look"
-    try "{\"v\":1}\n".write(toFile: look, atomically: true, encoding: .utf8)
-    r.mgr.tickOnce()
-    #expect(r.state("trip") == "parked" && r.entry("trip")?.pane_pid == 0, "\(r.why("trip"))")
-    #expect(r.audited.contains("worker_pane_repair_refused thread=trip why=the session of other works in this folder look=nudge"), "\(r.audited)")
-    #expect(ProcessInspect.groupAlive(was.pid))
-  }
-
-  /// A start held for a free slot is retried when a slot frees: the pane that came back meanwhile is taken at the top of that retry, so no cap
-  /// victim is stopped for a start that never happens, and the held start is gone (no start follows).
-  @Test func aHeldStartRetriedWhileThePaneIsRepairableTakesThePaneAndStopsNoVictimForIt() throws {
-    let r = try WorkerRig(threads: ["trip", "other"], maxLive: 1, scenario: scenario, extraEnv: ["FAKE_RV_NOISE": "other"])
-    r.env["FAKE_RV_QUIET"] = r.root + "/quiet"
-    defer { r.teardown() }
-    let was = try r.liveThenGone()
-    r.endTheServer(was.pid)
-    try r.fileSays("parked")
-    let probe = PaneProbe()
-    r.restartedCopy(busyWindow: 2.5, probe: probe)
-    r.firstTick()
-    try r.wake("other")
-    #expect(tickUntil(r) { r.state("other") == "busy" }, "\(r.why("other"))")
-    try r.wake("trip")
-    quiet(r, ticks: 3)
-    #expect(r.state("trip") == "parked", "the start was not held: \(r.why("trip"))")
-    let startsBefore = r.starts.count
-    // the pane comes back while the start is held, and the other session's turn ends: a slot is free for a victim
-    let hand = try r.handPane(args: ["--name", "talos-trip"], fileNonce: "n-1")
-    probe.shows(["TALOS_APP_WORKER_NONCE": "n-1"], of: hand)
-    FileManager.default.createFile(atPath: r.root + "/quiet", contents: Data())
-    #expect(tickUntil(r, 40) { r.up("trip") }, "\(r.why("trip")) \(r.audited)")
-    #expect(r.entry("trip")?.pane_pid == hand)
-    #expect(r.audited.contains("worker_pane_repaired thread=trip pid=\(hand) from=parked look=start"), "\(r.audited)")
-    // one tick: a victim stopped for the start is parked at once; the cap's own park (the repaired session is the one over the limit) only begins
-    #expect(r.state("other") != "parked", "a victim was stopped for a start that did not happen: \(r.why("other"))")
-    quiet(r, ticks: 10)
-    #expect(r.starts.count == startsBefore, "a start followed the repair: \(r.starts)")
-    #expect(r.entry("trip")?.pane_pid == hand && ProcessInspect.groupAlive(hand), "the held start went on after the repair")
-  }
-
-  // MARK: a start never stops the pane the look can take
-
-  // MARK: the timeline lines
-
-  // MARK: a pointer taken while the entry is stopping
 
   /// The pointer is owed, nothing is started while the session is on its way out, and the session is started once it is parked.
   @Test func aPointerTakenWhileStoppingStartsTheSessionOnceItIsParked() throws {

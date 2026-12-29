@@ -1,8 +1,8 @@
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
+import { safeUrl, toIso } from '../../src/generic/common.ts'
 import { getIntegration } from '../../src/index.ts'
-import { signStandard } from '../../src/standard-webhooks.ts'
-import { conn, enc, fixture, NOW, OTHER_SECRET, raw, SECRET, signedReq } from './helpers.ts'
+import { conn, enc, fixture, NOW, OTHER_SECRET, raw, SECRET } from './helpers.ts'
 
 const generic = getIntegration('generic')
 const BODY = '{"title":"hello"}'
@@ -57,14 +57,6 @@ describe('generic verifier', () => {
       reason: 'bad_authorization',
     })
   })
-
-  it('also accepts Standard Webhooks headers, and checks them strictly', async () => {
-    const c = { secrets: [SECRET], extra: {} }
-    expect((await generic.verify(signedReq(BODY), c)).ok).toBe(true)
-    expect((await generic.verify({ ...signedReq(BODY), rawBody: enc('{"title":"x"}') }, c)).ok).toBe(false)
-    const stale = { ...signedReq(BODY), headers: signStandard({ secret: SECRET, id: 'm1', timestampS: 1, body: BODY }) }
-    expect(await generic.verify(stale, c)).toEqual({ ok: false, reason: 'stale_timestamp' })
-  })
 })
 
 describe('generic normalizer', () => {
@@ -89,29 +81,14 @@ describe('generic normalizer', () => {
       url: 'https://example.com/issues/7',
     })
   })
+})
 
-  it('survives non-JSON, arrays, empty bodies and hostile text', async () => {
-    for (const body of [
-      'not json at all',
-      '[1,2,3]',
-      '',
-      '"just a string"',
-      '{"title":"\\u0000\\u202e evil \\n\\n title"}',
-    ]) {
-      const events = await generic.normalize(raw(body), conn())
-      expect(events).toHaveLength(1)
-      expect(NormalizedEvent.safeParse(events[0]).success, body).toBe(true)
-      for (const ch of events[0]?.title ?? '')
-        expect(ch.charCodeAt(0) >= 32 && ch !== String.fromCharCode(0x202e)).toBe(true)
-    }
-  })
+it('drops only links that grow beyond the event limit when escaped', () => {
+  expect(safeUrl(`https://example.com/post/${'文章'.repeat(150)}`)).toBeUndefined()
+  expect(safeUrl('https://example.com/文')).toBe('https://example.com/%E6%96%87')
+})
 
-  it('clamps long strings to the schema limits', async () => {
-    const [e] = await generic.normalize(
-      raw(JSON.stringify({ title: 'x'.repeat(900), summary: 'y'.repeat(900) })),
-      conn(),
-    )
-    expect(e?.title.length).toBeLessThanOrEqual(200)
-    expect(e?.summary.length).toBeLessThanOrEqual(280)
-  })
+it('converts epoch seconds and substitutes receipt time for dates outside the protocol', () => {
+  expect(toIso(1_700_000_000, NOW)).toBe('2023-11-14T22:13:20.000Z')
+  expect(toIso(253402300800000, NOW)).toBe(new Date(NOW).toISOString())
 })

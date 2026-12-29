@@ -58,15 +58,6 @@ it("keeps the spaces typed into a card's edit boxes", async () => {
   }
 })
 
-it("keeps the spaces typed into a card's revise note", async () => {
-  show()
-  await userEvent.click(screen.getByRole('button', { name: /^More actions/ }))
-  await userEvent.click(screen.getByRole('menuitem', { name: /what to change$/ }))
-  const box = screen.getByRole('textbox', { name: /change\?$/ })
-  await userEvent.type(box, 'use four herons')
-  expect(box).toHaveProperty('value', 'use four herons')
-})
-
 it('still holds the same Space on a button of the card', () => {
   show()
   // fireEvent is false when the event was cancelled

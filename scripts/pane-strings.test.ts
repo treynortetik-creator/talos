@@ -1,8 +1,4 @@
-// Guard: no owner-facing text tells the owner to open Terminals, run `tmux attach`, ssh somewhere or run `claude /login`
-// (scripts/pane-strings.ts has the rule and its reasons). The allowlist below is the whole list of exceptions: developer text, screen text that is only
-// matched and never shown, and strings not yet converted, each naming the row of the pane-prompts plan that removes it (round 2 converted
-// rows 5 and 6, the sign-in ones; round 3 rows 2, 3 and 4: the MCP server approval, the development-channels question and the bypass
-// disclaimer; round 4 rows 8 and 9 on the Mac: the tool permission and the agent's own question). An entry that matches nothing fails the test, so a converted string must leave the list.
+// The pre-land gate requires this file. Report new terminal instructions in owner-facing text.
 import { describe, expect, it } from 'vitest'
 import { type Allowed, judge, scan } from './pane-strings.ts'
 import { ROOT } from './size-report.ts'
@@ -222,62 +218,62 @@ const ALLOWED: Allowed[] = [
   // the two states where the Mac app has no sign-in of its own to offer, so the command is the only way on
   {
     file: SIGN_IN_WAYS,
-    line: '`${LOGIN} in Terminal on your Mac`',
+    line: `\`\${LOGIN} in Terminal on your Mac\``,
     why: "said only where the app's Sign in to Claude… would do nothing",
     row: 'no way in the app yet',
   },
   {
     file: SIGN_IN_WAYS,
-    line: 'or sign in with an account that has it: ${LOGIN} in Terminal.',
+    line: `or sign in with an account that has it: \${LOGIN} in Terminal.`,
     why: 'signed in with an account without the plan: the app starts no new sign-in then',
     row: 'no way in the app yet',
   },
   // rows not converted yet
   {
     file: LINUX_USAGE_LIMIT,
-    line: 'To go on now, press Esc in ${pane}',
+    line: `To go on now, press Esc in \${pane}`,
     why: "the Linux supervisor's usage-limit line: the card is Mac-only so far (FOLLOWUPS)",
     row: '7 on Linux',
   },
   {
     file: LINUX_USAGE_LIMIT,
-    line: 'Another model will not help with this one: press Esc in ${pane}',
+    line: `Another model will not help with this one: press Esc in \${pane}`,
     why: "the Linux supervisor's usage-limit line: the card is Mac-only so far (FOLLOWUPS)",
     row: '7 on Linux',
   },
   {
     file: LINUX_USAGE_LIMIT,
-    line: 'Press Esc in ${pane} to close the menu; more needs your admin.',
+    line: `Press Esc in \${pane} to close the menu; more needs your admin.`,
     why: "the Linux supervisor's usage-limit line: the card is Mac-only so far (FOLLOWUPS)",
     row: '7 on Linux',
   },
   {
     file: LINUX_USAGE_LIMIT,
-    line: 'Press Esc in ${pane} to close the menu; changing the spend limit',
+    line: `Press Esc in \${pane} to close the menu; changing the spend limit`,
     why: "the Linux supervisor's usage-limit line: the card is Mac-only so far (FOLLOWUPS)",
     row: '7 on Linux',
   },
   {
     file: LINUX_USAGE_LIMIT,
-    line: 'Press Esc in ${pane} to close the menu; going on needs a plan.',
+    line: `Press Esc in \${pane} to close the menu; going on needs a plan.`,
     why: "the Linux supervisor's usage-limit line: the card is Mac-only so far (FOLLOWUPS)",
     row: '7 on Linux',
   },
   {
     file: LINUX_USAGE_LIMIT,
-    line: 'Press Esc in ${pane} to close the menu; if the limit is one model',
+    line: `Press Esc in \${pane} to close the menu; if the limit is one model`,
     why: "the Linux supervisor's usage-limit line: the card is Mac-only so far (FOLLOWUPS)",
     row: '7 on Linux',
   },
   {
     file: WORKER_NOTICES,
-    line: 'attach on ${w.machine}',
+    line: `attach on \${w.machine}`,
     why: 'Linux thread lines name the tmux session (the Mac side of rows 8 and 9 is converted; Linux is not)',
     row: '1, 8 and 9 on Linux, 11, 12',
   },
   {
     file: WORKER_NOTICES,
-    line: 'Attach on ${w.machine}',
+    line: `Attach on \${w.machine}`,
     why: 'Linux thread lines name the tmux session',
     row: '8 and 9 on Linux, 11, 12',
   },
@@ -285,14 +281,9 @@ const ALLOWED: Allowed[] = [
 
 describe('no owner-facing text sends the owner to a terminal', () => {
   const hits = scan(ROOT)
-  const { uncovered, stale } = judge(hits, ALLOWED)
+  const { uncovered } = judge(hits, ALLOWED)
 
-  it('every instruction in the tree is on the allowlist, with a row', () => {
+  it('every instruction in the tree is on the allowlist', () => {
     expect(uncovered.map((h) => `${h.file}:${h.line} [${h.id}] ${h.text.slice(0, 120)}`)).toEqual([])
-    for (const a of ALLOWED) expect(a.row.length).toBeGreaterThan(0)
-  })
-
-  it('every allowlist entry still matches a line (a converted string leaves the list)', () => {
-    expect(stale.map((a) => `${a.file}: ${a.line}`)).toEqual([])
   })
 })

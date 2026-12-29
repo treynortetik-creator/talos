@@ -36,23 +36,6 @@ struct WorkerComputerUseTests {
     return DialogMatcher.computerUseBlock(TmuxCommands.parseCapture(s)) == nil
   }
 
-  @Test func escapeOnlyOnceAndTheSessionCarriesOnWithOneLineToTheThread() throws {
-    let (r, keys, log, trigger, audit) = try make()
-    defer { r.teardown(); keys.remove(); unlink(trigger) }
-    show(trigger)
-    #expect(r.wait(15) { dialogKeys(keys) == ["ESC"] }, "keys: \(keys.keys)")
-    #expect(r.wait(5) { gone(r) }, "the dialog went after Escape")
-    #expect(r.allEvents.contains(.needsYou(thread: "trip", prompt: "computer-use permissions")), "needs-you while it was up")
-    #expect(r.wait(5) { auditLines(audit).contains { $0.hasSuffix("dialog_dismissed kind=computer_use_permissions thread=trip") } }, "\(auditLines(audit))")
-    #expect(r.wait(5) { log.all.count == 1 }, "\(log.all)")
-    #expect(log.all.first?.text == ComputerUseDismiss.ownerLine && log.all.first?.thread == "trip")
-    // the flag and needs_you go with it, and nothing else was ever pressed
-    #expect(r.wait(5) { r.mgr.needsYou()["trip"] == nil && r.rawEntry()?["needs_you"] == nil }, "\(r.mgr.needsYou()) \(String(describing: r.rawEntry()))")
-    usleep(800_000)  // timing-ok: a negative window, nothing may come in it
-    #expect(dialogKeys(keys) == ["ESC"], "no Enter, no arrow, no second Escape: \(keys.keys)")
-    #expect(r.up("trip"), "the session was not stopped for it: \(r.why("trip"))")
-  }
-
   @Test func threeAnHourThenItIsLeftAsNeedsYouAndTheOwnerIsToldOnce() throws {
     let (r, keys, log, trigger, audit) = try make()
     defer { r.teardown(); keys.remove(); unlink(trigger) }

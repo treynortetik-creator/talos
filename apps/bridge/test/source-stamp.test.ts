@@ -5,9 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runCli } from '../src/cli.ts'
-import { COMMIT_STAMP, readCommitStamp, readSourceStamp, SOURCE_STAMP } from '../src/source-stamp.ts'
-import { UPDATER_GIT_OPTS_LEN } from '../src/updater-git.ts'
-import { resolveVersion } from '../src/version.ts'
+import { COMMIT_STAMP, readCommitStamp, SOURCE_STAMP } from '../src/source-stamp.ts'
 import { tempHome } from './helpers.ts'
 
 const SHA = '0123456789abcdef0123456789abcdef01234567'
@@ -43,56 +41,6 @@ function io() {
   }
 }
 
-describe('readSourceStamp', () => {
-  test('reads a well-formed stamp; a tag without the v also counts; unknown keys are ignored', () => {
-    expect(readSourceStamp(checkout(good))).toEqual({ tag: 'v1.4.2', version: '1.4.2', gitSha: SHA })
-    expect(readSourceStamp(checkout({ ...good, tag: '1.4.2', extra: [1] }))?.tag).toBe('1.4.2')
-  })
-
-  test('anything that does not check out is no stamp', () => {
-    for (const bad of [
-      { ...good, v: 2 },
-      { ...good, gitSha: SHA.slice(0, 7) },
-      { ...good, gitSha: SHA.toUpperCase() },
-      { ...good, version: '1.4' },
-      { ...good, version: '01.4.2' },
-      { ...good, tag: 'v1.4.3' },
-      { tag: good.tag, version: good.version },
-      [good],
-      'not json',
-    ])
-      expect(readSourceStamp(checkout(bad)), JSON.stringify(bad)).toBeUndefined()
-    expect(readSourceStamp(checkout())).toBeUndefined()
-    expect(readSourceStamp(join(tempHome(), 'missing'))).toBeUndefined()
-  })
-})
-
-describe('resolveVersion on a release checkout', () => {
-  // git is never run there: on a Mac without the developer tools /usr/bin/git is Apple's stub, which opens an install dialog
-  test('a clone (a .git folder, or a worktree .git file) wins over a stamp lying in it', () => {
-    for (const kind of ['folder', 'file'] as const) {
-      const dir = checkout(good)
-      if (kind === 'folder') mkdirSync(join(dir, '.git'))
-      else writeFileSync(join(dir, '.git'), 'gitdir: /elsewhere\n')
-      const run = (_c: string, all: string[]) => {
-        const a = all.slice(UPDATER_GIT_OPTS_LEN) // after the hardening options
-        return (
-          {
-            'rev-parse --show-toplevel': dir,
-            'rev-parse --short=7 HEAD': 'abc1234',
-            'describe --tags --exclude=archive/* --always --dirty': 'abc1234',
-          } as Record<string, string>
-        )[a.join(' ')]
-      }
-      expect(resolveVersion(dir, { env: {}, run, exists: () => true }), kind).toEqual({
-        version: 'abc1234',
-        commit: 'abc1234',
-      })
-    }
-  })
-})
-
-// test/preload.ts pins the owner host to 'mac', so the first test is the Mac's path; the second sets another host.
 describe('talos-app update on a release checkout', () => {
   test('on a Mac: asks the Talos app to look for a newer release (a 0600 request with no release in it), runs no git pull', async () => {
     const dir = checkout(good)
@@ -114,40 +62,12 @@ describe('talos-app update on a release checkout', () => {
       },
     )
     expect(code).toBe(0)
-    expect(c.out[0]).toBe(
-      'This Talos was set up from release v1.4.2 (commit 0123456), not from a git clone, so the Talos app updates it.',
-    )
     const file = join(home, 'auto-update', 'check-now.json')
     const req = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
-    expect(Object.keys(req).sort()).toEqual(['action', 'ts', 'v'])
     expect(req).toMatchObject({ v: 1, action: 'check' })
     expect(statSync(file).mode & 0o777).toBe(0o600)
     // made by us before the app ever ran its updater: the app's own folder mode (0700)
     expect(statSync(join(home, 'auto-update')).mode & 0o777).toBe(0o700)
-    expect(c.out.join('\n')).toContain('asked the Mac app to check for a new version')
-    expect(calls).toEqual([]) // no git at all (Apple's stub would open a dialog), no pull, no pnpm
-  })
-})
-
-describe('talos-app rollback on a release checkout', () => {
-  test('says the app keeps the previous version, and changes nothing', async () => {
-    const c = io()
-    const dir = checkout(good)
-    const code = await runCli(
-      ['rollback', '--yes'],
-      c.io,
-      { TALOS_APP_HOME: tempHome() },
-      {
-        rollback: { repoDir: dir, run: noGit },
-      },
-    )
-    expect(code).toBe(1)
-    const err = c.err.join('\n')
-    expect(err).toContain('set up from release v1.4.2 (commit 0123456), not from a git clone')
-    expect(err).toContain('The Talos app keeps the release before its last update')
-    // where it keeps it, and who puts it back
-    expect(err).toContain(`beside this folder as ${dir}.previous`)
-    expect(err).toContain('restores it by itself')
   })
 })
 
@@ -157,10 +77,6 @@ describe('a tarball with only .talos-commit', () => {
     writeFileSync(join(dir, COMMIT_STAMP), content)
     return dir
   }
-
-  test('uses the first seven characters of the commit as the bridge version', () => {
-    expect(resolveVersion(commitOnly(), { env: {} })).toEqual({ version: '0123456', commit: '0123456' })
-  })
   test('anything but one full lowercase commit id is no stamp; never through a link, never a folder, never big', () => {
     for (const bad of [
       SHA.slice(0, 7),

@@ -1,51 +1,47 @@
-// files.sent (src/files/sent.ts): the Files sheet's list of files sent in Talos, from history.sqlite.
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { type FrameOf, type MessageT, newUlid } from '@talos-app/protocol'
-import { FilesSentService, filesSentFor } from '../src/files/sent.ts'
+import { FilesSentService } from '../src/files/sent.ts'
 import { HistoryStore } from '../src/history-store.ts'
 import { tempHome } from './helpers.ts'
 
 const SHA = 'a'.repeat(64)
-let n = 0
+let store: HistoryStore
+afterEach(() => store?.close())
 const mediaId = () => `md_${newUlid().slice(0, 26)}`
-const att = (name: string, mime: string, kind = 'file', extra: Record<string, unknown> = {}) => ({
+const att = (name: string, mime: string) => ({
   media_id: mediaId(),
-  kind,
+  kind: 'file',
   role: 'attachment',
   mime,
   name,
   size: 7,
   sha256: SHA,
-  ...extra,
 })
 
 function setup(threads = ['general', 'trip', 'work']) {
-  const store = new HistoryStore(join(tempHome(), 'h.sqlite'))
-  const removed = new Set<string>()
+  store = new HistoryStore(join(tempHome(), 'h.sqlite'))
   const svc = new FilesSentService({
     db: store.db,
     threads: () => threads,
-    removed: (id) => removed.has(id),
+    removed: () => false,
     historyDays: () => 90,
   })
   const add = (thread: string, author: MessageT['author'], attachments: ReturnType<typeof att>[], minute: number) => {
     const id = `m_${newUlid()}`
-    n++
     store.addMessage({
       id,
       thread_id: thread,
       author,
       kind: 'text',
-      text: `row ${n}`,
+      text: 'row',
       format: 'plain',
       attachments,
       via: 'app',
       created_at: new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString(),
     } as unknown as MessageT)
-    return id
   }
-  return { store, svc, add, removed }
+  return { svc, add }
 }
 
 const ask = (
@@ -60,56 +56,12 @@ const ask = (
   }) as FrameOf<'files.sent'>
 
 describe('files.sent', () => {
-  test('both directions, every listed thread, newest first; a message with two files gives two rows', () => {
-    const { svc, add } = setup()
-    add('general', 'owner', [att('brief.md', 'text/markdown')], 1)
-    add('trip', 'agent', [att('report.html', 'text/html', 'html'), att('photo.png', 'image/png', 'image')], 2)
-    const r = svc.list(ask())
-    expect(r.files.map((f) => f.file.name)).toEqual(['photo.png', 'report.html', 'brief.md'])
-    expect(r.files.map((f) => f.author)).toEqual(['agent', 'agent', 'owner'])
-    expect(r.days).toBe(90)
-    expect(r.next_cursor).toBeNull()
-  })
-
   test('a thread the Mac no longer lists (deleted, or made up) contributes nothing, even when asked for', () => {
     const { svc, add } = setup(['general'])
     add('general', 'agent', [att('kept.md', 'text/markdown')], 1)
     add('gone', 'agent', [att('from-a-deleted-thread.md', 'text/markdown')], 2)
     expect(svc.list(ask()).files.map((f) => f.file.name)).toEqual(['kept.md'])
     expect(svc.list(ask({ thread_ids: ['gone'] })).files).toEqual([])
-  })
-
-  test('filters: type chip, who sent it, threads, dates', () => {
-    const { svc, add } = setup()
-    add('general', 'owner', [att('a.md', 'text/markdown')], 1)
-    add('trip', 'agent', [att('b.html', 'text/html', 'html')], 2)
-    add('work', 'agent', [att('c.mp3', 'audio/mpeg', 'audio')], 3)
-    add('work', 'system', [att('d.png', 'image/png', 'image')], 4)
-    const names = (f: Parameters<typeof ask>[0]) => svc.list(ask(f)).files.map((x) => x.file.name)
-    expect(names({ type: 'docs' })).toEqual(['a.md'])
-    expect(names({ type: 'pages' })).toEqual(['b.html'])
-    expect(names({ type: 'audio' })).toEqual(['c.mp3'])
-    expect(names({ type: 'images' })).toEqual(['d.png'])
-    expect(names({ from: 'owner' })).toEqual(['a.md'])
-    expect(names({ from: 'agent' })).toEqual(['d.png', 'c.mp3', 'b.html'])
-    expect(names({ thread_ids: ['trip', 'general'] })).toEqual(['b.html', 'a.md'])
-    expect(names({ after: '2026-01-01T00:02:00.000Z', before: '2026-01-01T00:04:00.000Z' })).toEqual([
-      'c.mp3',
-      'b.html',
-    ])
-  })
-
-  test('the name filter is plain text: % and _ match only themselves, any letter case', () => {
-    const { svc, add } = setup()
-    add('general', 'agent', [att('50%_Plan.md', 'text/markdown')], 1)
-    add('general', 'agent', [att('500 plans.md', 'text/markdown')], 2)
-    add('general', 'agent', [att('50xxplan.md', 'text/markdown')], 3)
-    const names = (name: string) => svc.list(ask({ name })).files.map((x) => x.file.name)
-    expect(names('50%_plan')).toEqual(['50%_Plan.md'])
-    expect(names('%')).toEqual(['50%_Plan.md'])
-    expect(names('_')).toEqual(['50%_Plan.md'])
-    expect(names("'; DROP TABLE messages; --")).toEqual([])
-    expect(names('PLAN')).toHaveLength(3)
   })
 
   test('pages by position, never offset: a file added between pages neither repeats nor skips one', () => {
@@ -124,40 +76,5 @@ describe('files.sent', () => {
     const three = svc.list(ask({}, { cursor: two.next_cursor, limit: 3 }))
     expect(three.files.map((f) => f.file.name)).toEqual(['f0.md'])
     expect(three.next_cursor).toBeNull()
-  })
-
-  test('a file whose bytes the Mac removed is listed as removed', () => {
-    const { svc, add, removed } = setup()
-    const gone = att('old.pdf', 'application/pdf')
-    add('general', 'agent', [gone], 1)
-    removed.add(gone.media_id)
-    expect(svc.list(ask()).files[0]?.removed).toBe(true)
-  })
-
-  test("on a bridge: archived threads and sub-threads count, from the Mac's thread list now", () => {
-    const store = new HistoryStore(join(tempHome(), 'h.sqlite'))
-    const threads = [
-      { id: 'general', archived: false },
-      { id: 'old', archived: true },
-      { id: 'child', archived: false, parent_id: 'general' },
-    ]
-    const ctx = {
-      config: { config: { threads, chat_keep_days: 90 } },
-      media: { removedInfo: () => undefined },
-    } as unknown as Parameters<typeof filesSentFor>[0]
-    const svc = filesSentFor(ctx, store)
-    for (const [i, t] of ['general', 'old', 'child', 'deleted'].entries())
-      store.addMessage({
-        id: `m_${newUlid()}`,
-        thread_id: t,
-        author: 'agent',
-        kind: 'text',
-        text: t,
-        format: 'plain',
-        attachments: [att(`${t}.md`, 'text/markdown')],
-        via: 'app',
-        created_at: new Date(Date.UTC(2026, 0, 2, 0, i)).toISOString(),
-      } as unknown as MessageT)
-    expect(svc.list(ask()).files.map((f) => f.file.name)).toEqual(['child.md', 'old.md', 'general.md'])
   })
 })

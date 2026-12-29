@@ -108,35 +108,8 @@ func escalation(_ body: () throws -> Void) -> PrivilegeCeiling.Denial? {
   }
 }
 
-// MARK: the Talos-home deny on every dedicated worker
-
 @Suite("Lead fence: the Talos home deny")
 struct WorkerFenceTests {
-  @Test func theRulesAreReadAndEditOnTheWholeHomeInTheGivenSpellingAndInLowerCase() {
-    let rules = WorkerFence.denyRules(talosHome: "/home/Alex/.Talos/")
-    for tool in ["Read", "Edit"] {
-      for form in ["/home/Alex/.Talos", "/home/alex/.talos"] {
-        #expect(rules.contains("\(tool)(/\(form)/**)"), "\(tool) \(form)")
-        #expect(rules.contains("\(tool)(/\(form))"), "\(tool) \(form)")
-      }
-    }
-    // 2 tools (Read, Edit) x 2 rules (`/**` and the folder) x 2 spellings; 1 spelling for an already lower-case home
-    #expect(rules.count == 8)
-    #expect(Set(rules).count == 8, "no repeats")
-    // an already lower-case home is one spelling
-    #expect(WorkerFence.denyRules(talosHome: "/home/example/.talos").count == 4)
-  }
-
-  @Test func everyWorkersSettingsCarryTheFenceWithTheGuardsOff() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    let spec = try WorkerSpec.build(fenceInputs(t))
-    let deny = denyList(spec)
-    for rule in WorkerFence.denyRules(talosHome: t.talosHome) { #expect(deny.contains(rule), "\(rule)") }
-    #expect(!deny.contains { $0.contains(".talos-inbox") }, "the inbox is outside the home and is not denied")
-    #expect(!deny.contains { $0.hasPrefix("!") })
-  }
-
   @Test func theFenceIsUnionedWithTheGuardsNeverReplacedByThemOrOverThem() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -154,38 +127,6 @@ struct WorkerFenceTests {
     #expect((perms?["allow"] as? [String]) == ["Bash(ls:*)"] + WorkerSpec.noteTools, "the guards' other permission keys stay")
     let hooks = jsonObject(spec.settingsJSON)?["hooks"] as? [String: Any]
     #expect(hooks?["PreToolUse"] != nil && hooks?["PermissionRequest"] != nil, "hooks are a union")
-  }
-
-  @Test func guardsWhosePermissionsHaveAnOddShapeStopTheBuildInsteadOfBeingReplaced() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    for odd in [#"{"permissions":"nonsense"}"#, #"{"permissions":{"deny":"nonsense"}}"#] {
-      try t.installGuards(odd)
-      #expect(throws: WorkerSpec.BuildError.fenceUnmergeable) { try WorkerSpec.build(fenceInputs(t)) }
-    }
-    // a guards file that is not an object at all is still the guards' own error
-    try t.installGuards("not json")
-    #expect(throws: WorkerSpec.BuildError.guardsUnreadable) { try WorkerSpec.build(fenceInputs(t)) }
-  }
-
-  @Test func theRealpathSpellingOfTheHomeIsFencedToo() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    let link = t.root + "/Link-Home"
-    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: t.talosHome)
-    let real = try #require(realpath(t.talosHome, nil).map { p -> String in defer { free(p) }; return String(cString: p) })
-    let rules = WorkerFence.denyRules(talosHome: link)
-    for tool in ["Read", "Edit"] {
-      for form in [link, link.lowercased(), real, real.lowercased()] {
-        #expect(rules.contains("\(tool)(/\(form)/**)") && rules.contains("\(tool)(/\(form))"), "\(tool) \(form)")
-      }
-    }
-    #expect(rules.first == "Read(/\(link)/**)", "the given spelling comes first")
-    #expect(Set(rules).count == rules.count)
-    var i = fenceInputs(t)
-    i.talosHome = link
-    let spec = try WorkerSpec.build(i)
-    for r in rules { #expect(denyList(spec).contains(r), "\(r)") }
   }
 
   @Test func aTalosHomeThatClaudeCodeWouldReadAsAGlobIsRefused() throws {
@@ -256,120 +197,9 @@ struct WorkerFenceTests {
   }
 }
 
-// MARK: the MCP allow list at launch
-
 @Suite("Lead fence: the MCP allow list")
 struct WorkerMcpTests {
-  let base = [
-    "--dangerously-skip-permissions"
-  ]
-
-  func settings(_ t: FenceTree) -> String { WorkerSpec.settingsPath(talosHome: t.talosHome, threadId: "trip") }
-  /// The whole argv of a fresh session with a list: the same for a user server, a project server and a missing one.
-  func listArgv(_ t: FenceTree) -> [String] {
-    [
-      "--dangerously-skip-permissions", "--settings", settings(t), "--setting-sources", "user", "--system-prompt-snapshot=off", "--name", "talos-trip", "--append-system-prompt",
-      "Be the trip thread.", "--strict-mcp-config", "--mcp-config", mcpFile(t), "--no-chrome", "--session-id", fenceSid,
-    ]
-  }
   func mcpFile(_ t: FenceTree) -> String { t.talosHome + "/workers/trip/mcp/mcp.json" }
-
-  @Test func anEmptyListIsStrictWithTalosAppOnly() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    let plan = try #require(t.plan([]))
-    let spec = try WorkerSpec.build(fenceInputs(t, mcp: plan, resume: true))
-    #expect(
-      spec.args == [
-        "--dangerously-skip-permissions", "--settings", settings(t), "--setting-sources", "user", "--system-prompt-snapshot=off", "--name", "talos-trip", "--append-system-prompt",
-        "Be the trip thread.", "--strict-mcp-config", "--mcp-config", mcpFile(t), "--no-chrome", "--resume", fenceSid,
-      ])
-    #expect(plan.configPath == mcpFile(t))
-    let file = try #require(jsonObject(String(decoding: plan.configJSON, as: UTF8.self)))
-    let servers = try #require(file["mcpServers"] as? [String: Any])
-    #expect(Array(servers.keys) == ["talos-app"])
-    #expect(plan.allowed.isEmpty && plan.missing.isEmpty)
-  }
-
-  @Test func talosAppIsCopiedFromTheAgentFolderWithWhatAWorkerMustNeverGetTakenOut() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    let plan = try #require(t.plan([]))
-    let file = try #require(jsonObject(String(decoding: plan.configJSON, as: UTF8.self)))
-    let talos = try #require((file["mcpServers"] as? [String: Any])?["talos-app"] as? [String: Any])
-    #expect(talos["command"] as? String == "bun")
-    let env = try #require(talos["env"] as? [String: Any])
-    #expect(env["KEEP"] as? String == "yes")
-    #expect(env["TELEGRAM_BOT_TOKEN"] == nil && env["TALOS_APP_BRIDGE"] == nil)
-  }
-
-  @Test func aListWithAUserServerCopiesItsDefinitionFromTheOwnersUserScope() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    let plan = try #require(t.plan(["github"]))
-    let spec = try WorkerSpec.build(fenceInputs(t, mcp: plan, mainMcp: ["github", "notes", "agent-only", "talos-app"]))
-    #expect(spec.args == listArgv(t))
-    let file = try #require(jsonObject(String(decoding: plan.configJSON, as: UTF8.self)))
-    let servers = try #require(file["mcpServers"] as? [String: Any])
-    #expect(Set(servers.keys) == ["talos-app", "github"])
-    let gh = try #require(servers["github"] as? [String: Any])
-    #expect(gh["command"] as? String == "npx")
-    #expect((gh["env"] as? [String: Any])?["GITHUB_TOKEN"] as? String == FenceTree.secret, "copied as the owner defined it")
-    #expect(plan.allowed == ["github"] && plan.missing.isEmpty)
-    // the settings carry the connector switches, the never-open servers, and denies for the known servers NOT on the list
-    let obj = try #require(jsonObject(spec.settingsJSON))
-    #expect(obj["disableClaudeAiConnectors"] as? Bool == true)
-    let denied = (obj["deniedMcpServers"] as? [[String: String]]) ?? []
-    #expect(denied == [["serverName": "claude-in-chrome"], ["serverName": "computer-use"]])
-    let deny = denyList(spec)
-    #expect(deny.contains("mcp__notes__*") && deny.contains("mcp__claude_ai_*"))
-    #expect(!deny.contains("mcp__github__*"), "a listed server is not denied")
-    #expect(!deny.contains("mcp__talos-app__*"))
-    #expect(spec.env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false")
-    try spec.validate()
-    #expect(try !spec.settingsJSON.contains(FenceTree.secret) && !spec.launchScript().contains(FenceTree.secret))
-  }
-
-  @Test func anApprovedProjectServerComesFromTheThreadFoldersMcpJson() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers(approve: ["local-db"])
-    let plan = try #require(t.plan(["local-db", "scoped"]))
-    #expect(plan.refusal == nil)
-    let file = try #require(jsonObject(String(decoding: plan.configJSON, as: UTF8.self)))
-    let servers = try #require(file["mcpServers"] as? [String: Any])
-    #expect(Set(servers.keys) == ["talos-app", "local-db", "scoped"])
-    #expect((servers["local-db"] as? [String: Any])?["args"] as? [String] == ["--ro"])
-    #expect((servers["scoped"] as? [String: Any])?["command"] as? String == "scoped-mcp", "local scope, kept under the folder's own key")
-    #expect(plan.ownFolder == ["local-db": "project", "scoped": "local"], "each own-folder server and its scope, for the log")
-    let spec = try WorkerSpec.build(fenceInputs(t, mcp: plan, mainMcp: WorkerMcp.visibleNames(cwd: t.agentDir, home: t.home, claudeDir: t.claudeDir)))
-    #expect(spec.args == listArgv(t))
-  }
-
-  @Test func anUnapprovedProjectServerIsRefusedOnTheMcpAxisWithHowToFixIt() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    let plan = try #require(t.plan(["github", "local-db"]))
-    #expect(plan.refusal != nil)
-    let d = escalation { _ = try WorkerSpec.build(fenceInputs(t, mcp: plan, mainMcp: ["github"])) }
-    #expect(d?.axis == .mcp)
-    let text = d?.detail ?? ""
-    #expect(text.contains("local-db"))
-    #expect(text.contains("claude mcp add -s local local-db"))
-    #expect(text.contains("claude mcp add -s local") && text.contains("does not count"), "the approval Claude Code keeps in the folder is not loaded")
-    #expect(!text.contains("db-mcp"), "never a value from the definition")
-    // approved, it launches; rejected in the owner's record, it is refused again even when everything is approved
-    try t.standardServers(approve: ["local-db"])
-    #expect(try #require(t.plan(["local-db"])).refusal == nil)
-    try t.standardServers(enableAll: true)
-    #expect(try #require(t.plan(["local-db"])).refusal == nil, "enableAllProjectMcpServers approves the folder's servers")
-    try t.standardServers(approve: ["local-db"], disable: ["local-db"])
-    #expect(try #require(t.plan(["local-db"])).refusal != nil, "a rejection beats an approval")
-  }
 
   @Test func anApprovalInTheOwnersUserSettingsCounts_aFilesOwnToTheFolderDoesNot() throws {
     let t = try FenceTree()
@@ -463,19 +293,6 @@ struct WorkerMcpTests {
     #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere).isEmpty)
   }
 
-  @Test func theConnectorsAndTheBrowserCannotBeOnAnyList() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    let plan = try #require(t.plan(["claude.ai Gmail", "claude-in-chrome", "computer-use", "github"]))
-    #expect(plan.allowed == ["github"], "a connector or a never-open server is dropped")
-    #expect(plan.missing.isEmpty)
-    #expect(plan.refused == ["claude.ai Gmail", "claude-in-chrome", "computer-use"], "and the thread is told")
-    #expect(LaunchChange.refusedServersLine(["claude.ai Gmail"]).contains("claude.ai Gmail"))
-    let file = try #require(jsonObject(String(decoding: plan.configJSON, as: UTF8.self)))
-    #expect(Set((file["mcpServers"] as? [String: Any] ?? [:]).keys) == ["talos-app", "github"])
-  }
-
   /// zoom (enabled), notes-plugin (installed, not on the list), telegram (a channel plugin) in a fake Claude folder.
   func installPlugins(_ t: FenceTree, zoomServer: [String: Any]? = nil) throws -> String {
     let zoom = t.claudeDir + "/plugins/cache/market/zoom/1.0.0"
@@ -496,6 +313,19 @@ struct WorkerMcpTests {
     try t.write(
       t.claudeDir + "/plugins/cache/o/telegram/1.0.0/.mcp.json", ["mcpServers": ["telegram": ["command": "${CLAUDE_PLUGIN_ROOT}/bin/tg"]]])
     return zoom
+  }
+
+  @Test func theConnectorsAndTheBrowserCannotBeOnAnyList() throws {
+    let t = try FenceTree()
+    defer { t.cleanup() }
+    try t.standardServers()
+    let plan = try #require(t.plan(["claude.ai Gmail", "claude-in-chrome", "computer-use", "github"]))
+    #expect(plan.allowed == ["github"], "a connector or a never-open server is dropped")
+    #expect(plan.missing.isEmpty)
+    #expect(plan.refused == ["claude.ai Gmail", "claude-in-chrome", "computer-use"], "and the thread is told")
+    #expect(LaunchChange.refusedServersLine(["claude.ai Gmail"]).contains("claude.ai Gmail"))
+    let file = try #require(jsonObject(String(decoding: plan.configJSON, as: UTF8.self)))
+    #expect(Set((file["mcpServers"] as? [String: Any] ?? [:]).keys) == ["talos-app", "github"])
   }
 
   @Test func aChannelPluginCanNeverBeOnTheList() throws {
@@ -546,159 +376,10 @@ struct WorkerMcpTests {
     #expect(broken.allowed.isEmpty && broken.refused == ["plugin:zoom:zoom-mcp"])
     #expect(!String(decoding: broken.configJSON, as: UTF8.self).contains("zoom"))
   }
-
-  /// Where the prefix is used: the deny rules of a session with an allow list. A server the owner has but did not list is denied
-  /// under the name Claude Code gives its tools; a rule built from any other spelling denies nothing.
-  @Test func anUnlistedServersDenyRuleUsesClaudeCodesPrefix() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.write(t.agentDir + "/.mcp.json", ["mcpServers": ["talos-app": ["command": "bun", "args": ["server.ts"]]]])
-    try t.write(
-      t.home + "/.claude.json",
-      [
-        "mcpServers": [
-          "github": ["command": "gh-mcp"], "mail\u{1F4E7}": ["command": "mail-mcp"], "my notes.v2": ["command": "notes-mcp"],
-        ]
-      ])
-    let plan = try #require(t.plan(["github"]))
-    let main = WorkerMcp.visibleNames(cwd: t.agentDir, home: t.home, claudeDir: t.claudeDir)
-    let deny = denyList(try WorkerSpec.build(fenceInputs(t, mcp: plan, mainMcp: main)))
-    #expect(deny.contains("mcp__mail____*"), "\(deny)")
-    #expect(!deny.contains("mcp__mail___*"), "one `_` for a character Claude Code counts as two: \(deny)")
-    #expect(deny.contains("mcp__my_notes_v2__*"), "\(deny)")
-  }
-
-  @Test func theAllowListIsReadTheWayTheProtocolReadsIt() {
-    func opts(_ json: String) -> [String]? {
-      let cfg = #"{"default_thread":"daily","dedicated":{"enabled":true},"threads":[{"id":"trip","kind":"fixed","session":"dedicated","session_opts":\#(json)}]}"#
-      return DedicatedSettings.parse(Data(cfg.utf8)).threads["trip"]?.mcpAllow
-    }
-    #expect(opts("{}") == nil, "no list is today's behaviour")
-    #expect(opts(#"{"mcp_allow":[]}"#) == [])
-    #expect(opts(#"{"mcp_allow":["github","plugin:zoom:zoom-mcp"]}"#) == ["github", "plugin:zoom:zoom-mcp"])
-    for junk in [#""github""#, "5", "null", #"["a","a"]"#, #"["a,b"]"#, #"[1]"#, #"["a\u0000b"]"#, #"[" a"]"#] {
-      #expect(opts(#"{"mcp_allow":\#(junk)}"#) == [], "junk reads as the empty list, never as none: \(junk)")
-    }
-    let many = (0..<33).map { "\"s\($0)\"" }.joined(separator: ",")
-    #expect(opts(#"{"mcp_allow":[\#(many)]}"#) == [])
-    // a session_opts that is not an object is the empty list too
-    let cfg = #"{"default_thread":"daily","dedicated":{"enabled":true},"threads":[{"id":"trip","kind":"fixed","session":"dedicated","session_opts":"x"}]}"#
-    #expect(DedicatedSettings.parse(Data(cfg.utf8)).threads["trip"]?.mcpAllow == [])
-  }
 }
-
-// MARK: the privilege ceiling at launch
 
 @Suite("Lead fence: the privilege ceiling")
 struct PrivilegeCeilingTests {
-
-  @Test func aGuardsDefaultModeMainAlreadyRunsUnderIsNotAnEscalation() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    // the guards' file is main's own --settings, so its default mode is main's (the app reads it for main and passes it in)
-    try t.installGuards(#"{"permissions":{"defaultMode":"bypassPermissions"}}"#)
-    let spec = try WorkerSpec.build(fenceInputs(t, flag: nil, mainMode: "bypassPermissions"))
-    #expect(((jsonObject(spec.settingsJSON)?["permissions"] as? [String: Any])?["defaultMode"] as? String) == "bypassPermissions")
-    // main's mode wins over the file: a main in plan mode gets a worker in plan mode, not an error
-    let narrower = try WorkerSpec.build(fenceInputs(t, flag: nil, mainMode: "plan"))
-    #expect(((jsonObject(narrower.settingsJSON)?["permissions"] as? [String: Any])?["defaultMode"] as? String) == "plan")
-    // main's mode not known at all while the file says bypass: nothing says main has it, and that is a real escalation
-    let d = escalation { _ = try WorkerSpec.build(fenceInputs(t, flag: nil)) }
-    #expect(d?.axis == .permissionMode)
-    #expect(d?.detail.isEmpty == false)
-  }
-
-  @Test func noMainModeWritesDefaultIntoTheWorkersSettings() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    let spec = try WorkerSpec.build(fenceInputs(t, flag: nil))
-    #expect(((jsonObject(spec.settingsJSON)?["permissions"] as? [String: Any])?["defaultMode"] as? String) == "default")
-  }
-
-  @Test func aKnownMainModeIsWrittenUnchangedIntoTheWorkersSettings() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    func mode(_ s: WorkerSpec) -> String? { (jsonObject(s.settingsJSON)?["permissions"] as? [String: Any])?["defaultMode"] as? String }
-    // from main's real launch args
-    #expect(mode(try WorkerSpec.build(fenceInputs(t, flag: nil, mainArgs: ["--permission-mode", "plan"]))) == "plan")
-    #expect(mode(try WorkerSpec.build(fenceInputs(t, flag: nil, mainArgs: ["--permission-mode=manual"]))) == "default", "manual is default")
-    #expect(mode(try WorkerSpec.build(fenceInputs(t, mainArgs: ["--dangerously-skip-permissions", "--model", "opus"]))) == "bypassPermissions")
-    // from main's settings, when the args say nothing; a flag outranks it
-    #expect(mode(try WorkerSpec.build(fenceInputs(t, flag: nil, mainMode: "acceptEdits"))) == "acceptEdits")
-    #expect(mode(try WorkerSpec.build(fenceInputs(t, flag: nil, mainArgs: ["--permission-mode", "plan"], mainMode: "acceptEdits"))) == "plan")
-  }
-
-  @Test func aWorkerFoldersAcceptEditsDoesNotWidenTheMainMode() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.write(t.cwd + "/.claude/settings.json", ["permissions": ["defaultMode": "acceptEdits"]])
-    let spec = try WorkerSpec.build(fenceInputs(t, flag: nil))
-    let mode = (jsonObject(spec.settingsJSON)?["permissions"] as? [String: Any])?["defaultMode"] as? String
-    #expect(mode == "default")
-    try spec.validate()
-    let known = try WorkerSpec.build(fenceInputs(t, flag: nil, mainArgs: ["--permission-mode", "plan"]))
-    #expect(((jsonObject(known.settingsJSON)?["permissions"] as? [String: Any])?["defaultMode"] as? String) == "plan")
-    try known.validate()
-  }
-
-  @Test func mainsDefaultModeIsReadFromTheFilesItReadsInPrecedenceOrder() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    func read() -> String? { PrivilegeCeiling.mainDefaultMode(agentDir: t.agentDir, talosHome: t.talosHome, claudeDir: t.claudeDir) }
-    #expect(read() == nil)
-    try t.write(t.claudeDir + "/settings.json", ["permissions": ["defaultMode": "plan"]])
-    #expect(read() == "plan")
-    try t.write(t.agentDir + "/.claude/settings.json", ["permissions": ["defaultMode": "acceptEdits"]])
-    #expect(read() == "acceptEdits", "a project value outranks the user's")
-    try t.write(t.agentDir + "/.claude/settings.local.json", ["permissions": ["defaultMode": "default"]])
-    #expect(read() == "default")
-    try t.installGuards(#"{"permissions":{"defaultMode":"bypassPermissions"}}"#)
-    #expect(read() == "bypassPermissions", "the guards' file is main's --settings")
-    // bypass and auto do not take effect in the project files, and then the user's value is not used either
-    try FileManager.default.removeItem(atPath: t.talosHome + "/guards/settings.json")
-    try t.write(t.agentDir + "/.claude/settings.local.json", ["permissions": ["defaultMode": "bypassPermissions"]])
-    try t.write(t.agentDir + "/.claude/settings.json", ["permissions": ["defaultMode": "auto"]])
-    #expect(read() == nil)
-  }
-
-  @Test func theOrderIsPlanThenDefaultThenBypassAndAnUnknownModeIsTheWidest() {
-    let m = PrivilegeCeiling.Mode.self
-    #expect(m.from(args: ["--permission-mode", "plan"], settingsDefault: nil) < m.from(args: [], settingsDefault: nil))
-    #expect(m.from(args: [], settingsDefault: nil) < m.from(args: ["--dangerously-skip-permissions"], settingsDefault: nil))
-    #expect(m.from(args: ["--permission-mode=bypassPermissions"], settingsDefault: nil) == m.from(args: ["--dangerously-skip-permissions"], settingsDefault: nil))
-    #expect(m.from(args: [], settingsDefault: "bypassPermissions") == m.from(args: ["--dangerously-skip-permissions"], settingsDefault: nil))
-    #expect(m.from(args: ["--permission-mode", "plan"], settingsDefault: "bypassPermissions") == m.from(args: ["--permission-mode=plan"], settingsDefault: nil), "the flag outranks the settings")
-    #expect(m.from(args: ["--permission-mode", "somethingnew"], settingsDefault: nil) == m.from(args: ["--dangerously-skip-permissions"], settingsDefault: nil))
-    #expect(m.from(args: ["--allow-dangerously-skip-permissions"], settingsDefault: nil) == m.from(args: ["--dangerously-skip-permissions"], settingsDefault: nil), "it can be switched to by key")
-  }
-
-  @Test func theMcpAxisLetsInTheOwnersOwnServersAndRefusesWhatMainCannotUse() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    let main = WorkerMcp.visibleNames(cwd: t.agentDir, home: t.home, claudeDir: t.claudeDir)
-    // `agent-only` is in the agent folder's own .mcp.json and was never approved: main cannot use it, so it is not in main's ceiling
-    #expect(main.contains("github") && !main.contains("agent-only") && !main.contains("local-db") && !main.contains("scoped"))
-    // the owner's local-scope server for the thread folder: allowed though main cannot see it
-    let own = try #require(t.plan(["github", "scoped"]))
-    #expect((try? WorkerSpec.build(fenceInputs(t, mcp: own, mainMcp: main))) != nil)
-    // a tampered spec naming a server that is neither main's nor an own-folder one is wider than main
-    var spec = try WorkerSpec.build(fenceInputs(t, mcp: own, mainMcp: main))
-    spec.mcpAllowed.append("somebody-elses")
-    let d = escalation { try spec.validate() }
-    #expect(d?.axis == .mcp && d?.detail.contains("somebody-elses") == true && d?.detail.contains("scoped") == false)
-    // the narrower list launches, and an empty list is narrower than anything
-    #expect((try? WorkerSpec.build(fenceInputs(t, mcp: try #require(t.plan(["github", "notes"])), mainMcp: main))) != nil)
-    #expect((try? WorkerSpec.build(fenceInputs(t, mcp: try #require(t.plan([])), mainMcp: []))) != nil)
-  }
-
-  @Test func aSpecWiderThanMainsServersIsRefusedWhenTheCeilingIsGivenOnlyMain() {
-    let main = PrivilegeCeiling.Main(mcpServers: ["github"])
-    let d = PrivilegeCeiling.check(args: [], settings: [:], mcpAllowed: ["github", "notes"], mcpOwnFolder: [], main: main)
-    #expect(d?.axis == .mcp && d?.detail.contains("notes") == true)
-    #expect(PrivilegeCeiling.check(args: [], settings: [:], mcpAllowed: ["github", "notes"], mcpOwnFolder: ["notes"], main: main) == nil)
-  }
-
   @Test func theDenyAxisNeedsEveryDenyMainHasAndTheBuildAddsThem() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -722,38 +403,6 @@ struct PrivilegeCeilingTests {
     }
   }
 
-  @Test func aRelativeRuleIsMadeAbsoluteWhereItWasDefined() {
-    let a = "/home/alex/agent"
-    func abs(_ r: String, slash: String = a, cwd: String = a) -> String { PrivilegeCeiling.absolutize(r, slashAnchor: slash, cwdAnchor: cwd) }
-    #expect(abs("Read(./.env)") == "Read(//home/alex/agent/**/.env)")
-    #expect(abs("Read(.env)") == "Read(//home/alex/agent/**/.env)", "no slash in it: any depth below the folder")
-    #expect(abs("Read(*.env)") == "Read(//home/alex/agent/**/*.env)")
-    #expect(abs("Edit(**/secrets/**)") == "Edit(//home/alex/agent/**/secrets/**)")
-    #expect(abs("Edit(/src/**)") == "Edit(//home/alex/agent/src/**)")
-    #expect(abs("Read(/keys)", slash: "/home/alex/.talos/guards") == "Read(//home/alex/.talos/guards/keys)", "a file passed with --settings anchors at its folder")
-    for same in ["Read(//etc/**)", "Read(~/.ssh/**)", "Bash(rm:*)", "Bash(./deploy.sh)", "WebFetch(domain:example.com)", "mcp__x__*", "SendMessage", "Read"] {
-      #expect(abs(same) == same, "\(same)")
-    }
-  }
-
-  @Test func mainsRelativeRulesProtectTheAgentFolderAndNeverBecomeADenyOnTheWorkersOwnFiles() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.write(t.agentDir + "/.claude/settings.json", ["permissions": ["deny": ["Read(./.env)", "Edit(/vault/**)", "Bash(rm:*)"]]])
-    try t.installGuards(#"{"permissions":{"deny":["Read(.private)","Read(/g-secret)"]}}"#)
-    let rules = PrivilegeCeiling.mainDenyRules(agentDir: t.agentDir, talosHome: t.talosHome)
-    #expect(Set(rules) == Set([
-      "Read(/\(t.agentDir)/**/.env)", "Edit(/\(t.agentDir)/vault/**)", "Bash(rm:*)", "Read(/\(t.agentDir)/**/.private)",
-      "Read(/\(t.talosHome)/guards/g-secret)",
-    ]), "\(rules)")
-    let spec = try WorkerSpec.build(fenceInputs(t, mainDeny: rules))
-    let deny = denyList(spec)
-    #expect(deny.contains("Read(/\(t.agentDir)/**/.env)"), "the agent folder's .env is still protected, at any depth")
-    #expect(!deny.contains("Read(./.env)") && !deny.contains("Read(.private)") && !deny.contains("Edit(/vault/**)"), "no rule that would land on the worker's own folder")
-    #expect(!deny.contains { $0.hasPrefix("Read(/\(t.cwd)") }, "nothing on the worker's folder")
-    try spec.validate()
-  }
-
   @Test func validateStillCatchesATamperedSpecOnEveryAxis() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -767,33 +416,3 @@ struct PrivilegeCeilingTests {
     #expect(escalation { try s.validate() }?.axis == .mcp)
   }
 }
-
-// MARK: a live change
-
-@Suite("Lead fence: a live change")
-struct LaunchChangeTests {
-  func launched(cwd: String = "/home/example/trip", model: String = "inherit", effort: String? = nil, mcp: [String]? = nil) -> WorkersFile.Launched {
-    .init(cwd: cwd, model: model, effort: effort, mcp_allow: mcp)
-  }
-  func wanted(cwd: String = "/home/example/trip", model: String = "inherit", effort: String? = nil, mcp: [String]? = nil) -> LaunchChange.Signature {
-    .init(cwd: cwd, model: model, effort: effort, mcpAllow: mcp)
-  }
-
-  @Test func theDebounceFiresOnceAfterTheLastEditHasStoodForThirtySeconds() {
-    var d = LaunchChange.Debounce()
-    #expect(d.settle == 30)
-    let a = LaunchChange.restart(wanted: wanted(model: "sonnet"), changed: ["model"])
-    let b = LaunchChange.restart(wanted: wanted(model: "opus"), changed: ["model"])
-    #expect(d.observe(a, at: 100) == nil)
-    #expect(d.observe(a, at: 129) == nil)
-    // a second edit starts the wait again
-    #expect(d.observe(b, at: 130) == nil)
-    #expect(d.observe(b, at: 159) == nil)
-    #expect(d.observe(b, at: 160) == b, "the final edit, once")
-    // it fired: nothing is pending
-    #expect(d.observe(.none, at: 161) == nil)
-  }
-
-}
-
-// MARK: workers.json

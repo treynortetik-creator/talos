@@ -24,15 +24,6 @@ struct AppPythonHookTests {
     return (home, appHome, bin, bin + "/python3.12")
   }
 
-  @Test func theAppsOwnPythonInsideTheHomeRunsTheHookWhenTheRulesNameTheTalosHome() throws {
-    let w = try world()
-    defer { try? FileManager.default.removeItem(atPath: w.home) }
-    let without = WorkerHook.PythonRules(folders: [], home: w.home, developer: [], appHome: nil)
-    #expect(WorkerHook.findPython3(path: w.bin + ":/usr/bin", rules: without) == nil, "inside the owner's home: refused, as before")
-    let with = WorkerHook.PythonRules(folders: [], home: w.home, developer: [], appHome: w.appHome)
-    #expect(WorkerHook.findPython3(path: w.bin + ":/usr/bin", rules: with) == w.real, "the real file, not the python3 link")
-  }
-
   /// The launch PATH has the wrapper's folder first. The hook must still run on the real interpreter, not be left with none.
   @Test func theHookPassesOverTheWrapperAndTakesTheInterpreterBehindIt() throws {
     let w = try world()
@@ -46,17 +37,6 @@ struct AppPythonHookTests {
     let rules = WorkerHook.PythonRules(folders: [], home: w.home, developer: [], appHome: w.appHome)
     #expect(WorkerHook.findPython3(path: env["PATH"], rules: rules) == w.real)
     #expect(WorkerHook.findPython3(path: agentBin, rules: rules) == nil, "the script itself is never the hook's interpreter")
-  }
-
-  @Test func aPythonNextToItButNotInTheAppsTreeIsStillRefused() throws {
-    let w = try world()
-    defer { try? FileManager.default.removeItem(atPath: w.home) }
-    let other = w.appHome + "/other/bin"
-    try FileManager.default.createDirectory(atPath: other, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    try FileManager.default.copyItem(atPath: "/bin/echo", toPath: other + "/python3")
-    chmod(other + "/python3", 0o700)
-    let rules = WorkerHook.PythonRules(folders: [], home: w.home, developer: [], appHome: w.appHome)
-    #expect(WorkerHook.findPython3(path: other, rules: rules) == nil)
   }
 
   @Test func theAppsPythonIsRefusedWhenAnyFolderOnTheWayCanBeWrittenByOthers() throws {

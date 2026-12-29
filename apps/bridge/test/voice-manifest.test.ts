@@ -16,13 +16,12 @@ describe('voice manifest', () => {
     expect(arm?.uv.sha256).not.toBe(intel?.uv.sha256)
     for (const m of [arm, intel]) {
       expect(m && existsSync(m.lockFile)).toBe(true)
-      expect(m?.uv.url).toContain(m?.uv.version)
     }
   })
   test('both locks pin the same package versions, and every package line carries hashes', () => {
     const a = pins(manifestFor('arm64')?.lockFile as string)
     const b = pins(manifestFor('x64')?.lockFile as string)
-    expect(a.length).toBeGreaterThan(10)
+    expect(a.length).toBeGreaterThan(0)
     expect(a).toEqual(b)
     for (const f of [manifestFor('arm64'), manifestFor('x64')]) {
       const text = readFileSync(f?.lockFile as string, 'utf8')

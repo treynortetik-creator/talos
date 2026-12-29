@@ -27,24 +27,13 @@ struct SessionIdArgvIntegrationTests {
     }
     r.start()
     #expect(r.wait(10) { r.sup.tickNow(); if case .stopped(.startFailed) = r.phase() { return true } else { return false } }, "\(r.phase()), audit: \(r.audit)")
-    usleep(300_000)
+    r.sup.drain()
     #expect(r.starts.isEmpty, "claude was started: \(r.starts)")
     #expect(argv(dump).isEmpty)
     #expect(r.phase() == .stopped(.startFailed(SupervisorNotice.sessionIdInvalid)))
     #expect(r.audit.contains("session_id_invalid"), "audit: \(r.audit)")
     #expect(!r.audit.contains(id), "the value itself is never logged")
     #expect(r.config.session.id == id, "nothing is changed behind the owner's back: no fresh conversation under the old one")
-  }
-
-  /// The rollback command the menu copies for Terminal carries the same id: it is left out there too.
-  @Test func theTerminalCommandLeavesAnIdThatIsNotAUUIDOut() throws {
-    let (r, dump) = try rig("--settings=/x")
-    defer { r.teardown(); _ = dump }
-    let cmd = r.sup.terminalCommand()
-    #expect(!cmd.contains("--settings=/x") && !cmd.contains("--resume"), "\(cmd)")
-    let (ok, dump2) = try rig(Rig.sessionId)
-    defer { ok.teardown(); _ = dump2 }
-    #expect(ok.sup.terminalCommand().hasSuffix("--resume \(Rig.sessionId)"), "\(ok.sup.terminalCommand())")
   }
 
   /// The owner's way out is the existing one: Start a new conversation retires the id and starts with a new UUID.

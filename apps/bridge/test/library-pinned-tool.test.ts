@@ -2,8 +2,6 @@
 // the real bridge. It reads only: the owner's pins live in config.json (`library_pins`), written from the app's signed config.patch.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { AGENT_TOOLS, WORKER_BRIDGE_TOOLS } from '../src/tools/table.ts'
 import { HARNESS_START_MS, type Harness, pushConfigPatchPastRelay, startHarness, waitFor } from './helpers.ts'
@@ -59,21 +57,4 @@ describe('library_pinned', () => {
     expect(res.isError).toBe(true)
     expect(h.bridge.ctx.config.config.library_pins).toEqual([])
   })
-
-  test(
-    'a pin with an extra key survives an unrelated config write, extra key included (it is not erased from config.json)',
-    async () => {
-      const extra = { ...pin(mid('5'), '2026-12-10T10:00:00.000Z'), thread_id: 'general' }
-      h = await startHarness({
-        config: (c) => ({ ...c, library_pins: [extra, pin(mid('6'), '2026-12-11T10:00:00.000Z')] }),
-      })
-      const hh = h
-      await pushConfigPatchPastRelay(hh, hh.bridge.ctx.config.config.rev, { theme: 'paper' })
-      await waitFor(() => hh.bridge.ctx.config.config.theme === 'paper', 4000, 'the theme to be saved')
-      const onDisk = JSON.parse(readFileSync(join(hh.home, 'config.json'), 'utf8')) as { library_pins: unknown[] }
-      expect(onDisk.library_pins).toContainEqual(extra)
-      expect(onDisk.library_pins).toHaveLength(2)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })

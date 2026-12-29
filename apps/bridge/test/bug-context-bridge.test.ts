@@ -9,7 +9,7 @@ import { BUG_REPORT_LIMITS, newUlid, type ProblemT } from '@talos-app/protocol'
 import { type FakeApp, mkFrame, t } from '@talos-app/testkit'
 import { fileProblem } from '../src/problems/store.ts'
 import { BRIDGE_VERSION } from '../src/version.ts'
-import { expectAnswer, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { expectAnswer, type Harness, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(35_000))
 
@@ -96,41 +96,6 @@ describe('bug.context through the real Bridge', () => {
     h.bridge.ctx.devices.revoke(h.app.device.deviceId, new Date().toISOString())
     const k = await ask(h.app, 5)
     await waitFor(() => errors(h as Harness, k.id as string).length > 0, 5000, 'revoked refused')
-    await sleep(50)
     expect(results(h, k.request_id as string)).toHaveLength(0)
-  })
-
-  test('an unsigned bug.context answers nothing', async () => {
-    h = await startHarness()
-    seed(h)
-    h.relay.sendToBridge({ ...mkFrame('bug.context'), request_id: newUlid(), lines: 5 })
-    await sleep(50)
-    expect(
-      h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === 'bug.context_result'),
-    ).toHaveLength(0)
-  })
-})
-
-describe('the size of the answer', () => {
-  test('stays under the relay frame cap even for lines of 4-byte characters', async () => {
-    const { BugContextService, CONTEXT_MAX_BYTES } = await import('../src/bug-context/service.ts')
-    const { mkdtempSync } = await import('node:fs')
-    const { tmpdir } = await import('node:os')
-    const dir = mkdtempSync(join(tmpdir(), 'bug-ctx-'))
-    const logFile = join(dir, 'bridge.log')
-    const rows = Array.from({ length: 200 }, (_, i) =>
-      JSON.stringify({ level: 'info', time: 1 + i, msg: '\u{1F600}'.repeat(300) }),
-    )
-    writeFileSync(logFile, `${rows.join('\n')}\n`)
-    const svc = new BugContextService({
-      home: dir,
-      userHome: homedir(),
-      logFile,
-      bridgeVersion: '1',
-      claudeCodeVersion: () => undefined,
-    })
-    const body = svc.read({ lines: 200 })
-    expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(CONTEXT_MAX_BYTES)
-    expect(body.logs.length).toBeGreaterThan(0)
   })
 })

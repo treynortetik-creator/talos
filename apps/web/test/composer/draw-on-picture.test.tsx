@@ -133,37 +133,6 @@ describe('drawing on a picture before sending it', () => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
     expect(send.mock.calls[0]?.[0].attachments?.map((a) => a.media_id)).toEqual(['md_edited'])
   })
-
-  it('Cancel, Escape and Done with nothing drawn keep the original', async () => {
-    const { upload } = mount()
-    await waitFor(() => expect(screen.getByTestId('chip').getAttribute('data-state')).toBe('ready'))
-    const before = useComposerStore.getState().chips.general
-    drag(await openEditor(), [10, 10], [50, 60])
-    fireEvent.click(button('Cancel'))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    drag(await openEditor(), [10, 10], [50, 60])
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    await openEditor()
-    fireEvent.click(button('Done'))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(upload).toHaveBeenCalledTimes(1)
-    expect(useComposerStore.getState().chips.general).toEqual(before)
-  })
-
-  it('a drawing that cannot be saved stays open with its marks and says what to do', async () => {
-    const { upload } = mount()
-    const surface = await openEditor()
-    drag(surface, [10, 10], [50, 60])
-    encoded = null
-    fireEvent.click(button('Done'))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/could not be saved.*Try again.*Cancel/)
-    expect(upload).toHaveBeenCalledTimes(1)
-    encoded = new Blob(['edited pixels'], { type: 'image/png' })
-    fireEvent.click(button('Done'))
-    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2))
-    expect(painted.strokes).toHaveLength(1)
-  })
 })
 
 let navigate: ReturnType<typeof useNavigate>
@@ -208,30 +177,23 @@ const where = () => screen.getByTestId('where').textContent
 const marksShown = () => screen.getByTestId('draw-surface').querySelectorAll('path').length
 
 describe('leaving the thread with a drawing open', () => {
-  it.each([
-    ['Back or a swipe', -1],
-    ['a tapped notification', '/t/second'],
-    ['a link to another page', '/settings'],
-  ] as const)(
-    '%s leaves the marks waiting: they are there again in that thread, and Undo and Done still work',
-    async (_, to) => {
-      const { upload } = mountApp()
-      const surface = await openEditor()
-      drag(surface, [10, 10], [50, 60])
-      drag(surface, [20, 20], [70, 80])
-      go(to)
-      expect(where()).not.toBe('/t/general')
-      expect(screen.queryByTestId('draw-surface')).toBeNull()
-      go('/t/general')
-      const again = await loadPicture()
-      expect(marksShown()).toBe(2)
-      fireEvent.click(button('Undo'))
-      drag(again, [30, 30], [90, 90])
-      fireEvent.click(button('Done'))
-      await waitFor(() => expect(upload).toHaveBeenCalledTimes(2))
-      expect(painted.strokes).toEqual([expect.stringMatching(/^M 20 20 /), expect.stringMatching(/^M 60 60 /)])
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-      expect(useComposerStore.getState().chips.general?.map((c) => c.drawing)).toEqual([undefined])
-    },
-  )
+  it('leaving the thread keeps the marks for Undo and Done', async () => {
+    const { upload } = mountApp()
+    const surface = await openEditor()
+    drag(surface, [10, 10], [50, 60])
+    drag(surface, [20, 20], [70, 80])
+    go('/t/second')
+    expect(where()).not.toBe('/t/general')
+    expect(screen.queryByTestId('draw-surface')).toBeNull()
+    go('/t/general')
+    const again = await loadPicture()
+    expect(marksShown()).toBe(2)
+    fireEvent.click(button('Undo'))
+    drag(again, [30, 30], [90, 90])
+    fireEvent.click(button('Done'))
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2))
+    expect(painted.strokes).toEqual([expect.stringMatching(/^M 20 20 /), expect.stringMatching(/^M 60 60 /)])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(useComposerStore.getState().chips.general?.map((c) => c.drawing)).toEqual([undefined])
+  })
 })

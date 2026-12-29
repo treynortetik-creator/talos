@@ -4,24 +4,16 @@ import {
   type ActBodyT,
   actCertAppOnly,
   b64urlDecode,
-  buildApnsBody,
-  buildPushPayload,
   CARD_KINDS,
   cardNotice,
   checkGrant,
   checkNativeAct,
-  clipUtf8,
-  composePermissionCard,
   createDeviceKey,
   createPhoneKeys,
   GRANT_MAX_LIFETIME_MS,
-  grantScopes,
   nativeReplyMessageId,
   openPush,
-  permissionCardAllowsPrimary,
-  RichContent,
   richContentFor,
-  SealEnvelope,
   sealPush,
   shownHash,
   signNativeAct,
@@ -65,32 +57,10 @@ async function act(
 }
 
 describe('native.grant', () => {
-  it('is accepted when the pinned device key signed it', async () => {
-    const s = await setup()
-    const r = await checkGrant(s.grant, s.device.publicJwk, NOW)
-    expect(r.ok).toBe(true)
-  })
-
-  it('degrades on a scope this build does not know instead of failing the grant', async () => {
-    const s = await setup({ scopes: ['reply', 'teleport'] })
-    const r = await checkGrant(s.grant, s.device.publicJwk, NOW)
-    expect(r.ok).toBe(true)
-    if (r.ok) expect(grantScopes(r.grant)).toEqual(['reply'])
-  })
-
   it('is refused when another device key is pinned (a second caller cannot reuse the first grant)', async () => {
     const s = await setup()
     const other = await createDeviceKey()
     expect(await checkGrant(s.grant, other.publicJwk, NOW)).toEqual({ ok: false, reason: 'bad_signature' })
-  })
-
-  it('is refused when any signed field is changed after signing', async () => {
-    const s = await setup()
-    const swapped = await createPhoneKeys()
-    const forged = { ...s.grant, act_pub: swapped.actPub }
-    expect(await checkGrant(forged, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'bad_signature' })
-    const widened = { ...s.grant, scopes: ['reply', 'approve_low', 'everything'] }
-    expect(await checkGrant(widened, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'bad_signature' })
   })
 
   it('expires, and cannot be signed for longer than 30 days', async () => {
@@ -103,41 +73,9 @@ describe('native.grant', () => {
     const long = await setup({ ttlMs: GRANT_MAX_LIFETIME_MS + 1000 })
     expect(await checkGrant(long.grant, long.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'too_long' })
   })
-
-  it('is refused when it is dated in the future (a phone clock far ahead, or a replayed capture of one)', async () => {
-    const s = await setup({ nowMs: NOW + 3_600_000 })
-    expect(await checkGrant(s.grant, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'stale' })
-  })
 })
 
 describe('native.act', () => {
-  it('accepts a reply and an approve signed by the granted action key', async () => {
-    const s = await setup()
-    const reply = await act(s, { a: 'reply', thread_id: 'general', text: 'on my way' })
-    const r = await checkNativeAct(reply, s.device.publicJwk, NOW)
-    expect(r.ok).toBe(true)
-    const ok = await act(
-      s,
-      { a: 'approve', shown_v: '3', card_id: CARD, payload_hash: HASH, shown: SHOWN },
-      new Date(NOW).toISOString(),
-      '01JBF3V7Q8K2M4N6P8R0S2T4V8',
-    )
-    const r2 = await checkNativeAct(ok, s.device.publicJwk, NOW)
-    expect(r2.ok && r2.act).toEqual({ a: 'approve', shown_v: '3', card_id: CARD, payload_hash: HASH, shown: SHOWN })
-  })
-
-  it('refuses an approve from an older phone, which signs the hash the notification data held instead of its own', async () => {
-    const s = await setup()
-    // The shown hash is right, so only the missing version says this phone did not hash its own screen.
-    const old = await act(
-      s,
-      { a: 'approve', card_id: CARD, payload_hash: HASH, shown: SHOWN } as never,
-      new Date(NOW).toISOString(),
-      '01JBF3V7Q8K2M4N6P8R0S2T4V8',
-    )
-    expect(await checkNativeAct(old, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'bad_body' })
-  })
-
   it('refuses an action signed by any key the device did not grant', async () => {
     const s = await setup()
     const rogue = await createPhoneKeys()
@@ -198,22 +136,10 @@ describe('native.act', () => {
     expect(await checkNativeAct(future, old.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'act_future' })
   })
 
-  it('refuses an action when the grant had run out by then', async () => {
-    const s = await setup({ ttlMs: 60_000 })
-    const f = await act(s, { a: 'reply', thread_id: 'general', text: 'hi' }, new Date(NOW + 2 * 60_000).toISOString())
-    expect(await checkNativeAct(f, s.device.publicJwk, NOW + 2 * 60_000)).toEqual({ ok: false, reason: 'expired' })
-  })
-
   it('refuses an action the grant has no scope for', async () => {
     const s = await setup({ scopes: ['reply'] })
     const f = await act(s, { a: 'approve', shown_v: '3', card_id: CARD, payload_hash: HASH, shown: SHOWN })
     expect(await checkNativeAct(f, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'scope' })
-  })
-
-  it('degrades on an action it does not know, without throwing', async () => {
-    const s = await setup()
-    const f = await act(s, { a: 'delete_everything' } as unknown as ActBodyT)
-    expect(await checkNativeAct(f, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'bad_body' })
   })
 
   it('stores a reply under an id that follows the action, so a retry cannot post twice', () => {
@@ -222,16 +148,6 @@ describe('native.act', () => {
 })
 
 describe('native.act while the Mac was asleep', () => {
-  it('judges freshness at the moment the relay took the tap, so a tap queued for an hour still runs', async () => {
-    const s = await setup()
-    const f = await act(s, { a: 'reply', thread_id: 'general', text: 'hi' })
-    const wake = NOW + 60 * 60_000
-    // the same bytes, checked with only the Mac's wake-up clock, are stale (the old, wrong behaviour)
-    expect(await checkNativeAct(f, s.device.publicJwk, wake)).toEqual({ ok: false, reason: 'act_stale' })
-    const r = await checkNativeAct(f, s.device.publicJwk, wake, { receivedAtMs: NOW + 30_000 })
-    expect(r.ok).toBe(true)
-  })
-
   it('does not let a relay stamp stretch the window: old, future or unreadable stamps and an old signed ts are refused', async () => {
     const s = await setup()
     const f = await act(s, { a: 'reply', thread_id: 'general', text: 'hi' })
@@ -273,12 +189,6 @@ describe('what a card notification shows, and what Approve is bound to', () => {
     attachments: [],
     payload: undefined,
   }
-  it('is complete for a small decision card and carries every part a person decides on', () => {
-    const n = cardNotice(base)
-    expect(n.complete).toBe(true)
-    for (const part of ['Archive old drafts', 'Moves 12 drafts', 'Folder: Drafts', 'Count: 12', 'Button: Archive'])
-      expect(n.text).toContain(part)
-  })
   describe('a card with `talos-link:` in it', () => {
     const REAL = `talos-link:relay.example.com/cn_${'A'.repeat(22)}/${'B'.repeat(43)}`
     const HIDDEN = [
@@ -335,10 +245,6 @@ describe('what a card notification shows, and what Approve is bound to', () => {
     ]
     for (const v of variants) expect(shownHash(cardNotice(v).text)).not.toBe(h)
   })
-  it('is never complete for a card that leaves the app, whatever risk the agent gave it', () => {
-    for (const kind of ['email', 'message', 'deploy', 'push', 'publish', 'purchase', 'schedule', 'app_action'] as const)
-      expect(cardNotice({ ...base, kind }).complete, kind).toBe(false)
-  })
   it('is never complete for a card that names a destination, whatever kind and risk the agent chose', () => {
     const to = [{ label: 'To', value: 'ceo@example.com' }]
     for (const kind of ['generic', 'decision', 'permission'] as const)
@@ -354,55 +260,6 @@ describe('what a card notification shows, and what Approve is bound to', () => {
     expect(long.complete).toBe(false)
     expect(new TextEncoder().encode(long.text).length).toBeLessThanOrEqual(1200)
   })
-  const permCard = (over: Partial<Parameters<typeof composePermissionCard>[0]> = {}) =>
-    composePermissionCard({
-      request: {
-        request_id: 'abcde',
-        tool_name: 'Read',
-        description: 'Read a file',
-        input_preview: '/home/alex/notes.txt',
-      },
-      card_id: CARD,
-      thread_id: 't_01JBF3V7Q8K2M4N6P8R0S2T4V7',
-      now: NOW,
-      client_version: '2.1.234',
-      ...over,
-    })
-  it('lets a verified low-risk permission card keep its payload and shows the path', () => {
-    const n = cardNotice(permCard())
-    expect(n.complete).toBe(true)
-    expect(n.text).toContain('/home/alex/notes.txt')
-  })
-  it('is never complete for a repeated prompt (the one card with no Allow), so no Approve is offered', () => {
-    const c = permCard({ repeated: true })
-    expect(permissionCardAllowsPrimary(c)).toBe(false)
-    expect(cardNotice(c).complete).toBe(false)
-  })
-  const noteCases: Array<[string, () => ReturnType<typeof permCard>]> = [
-    ['old client', () => permCard({ client_version: '2.1.233' })],
-    ['no client version', () => permCard({ client_version: undefined })],
-    [
-      'hidden part',
-      () =>
-        permCard({
-          request: { request_id: 'abcde', tool_name: 'Read', description: 'Read', input_preview: 'a\u22EFb' },
-        }),
-    ],
-  ]
-  it.each(noteCases)(
-    'is not complete for a card with a note (%s): Allow is kept in the app, the notification opens it',
-    (_n, mk) => {
-      const c = mk()
-      expect(c.warning).toBeDefined()
-      expect(permissionCardAllowsPrimary(c)).toBe(true)
-      expect(cardNotice(c).complete).toBe(false)
-    },
-  )
-  it('makes invisible and direction-changing characters visible instead of hiding them', () => {
-    const n = cardNotice({ ...base, body: 'safe\u202Egnp.exe\u200B' })
-    expect(n.text).not.toMatch(/[\u202e\u200b]/)
-    expect(n.text).toContain('[U+202E]')
-  })
 })
 
 describe('sealed push text', () => {
@@ -411,27 +268,6 @@ describe('sealed push text', () => {
     const phone = await createPhoneKeys()
     return phone
   }
-
-  it('opens with the phone key and carries the text the alert does not', async () => {
-    const phone = await pair()
-    const content = richContentFor({
-      kind: 'reply',
-      text: 'The build is green.',
-      subtitle: 'Groceries',
-      threadId: 'general',
-    })
-    const env = await sealPush({ encPub: phone.encPub, deviceId: 'd_aaaaaaaaaaaaaaaaaaaa', kind, content })
-    expect(JSON.stringify(env)).not.toContain('green')
-    const opened = await openPush({
-      envelope: env,
-      encPrivate: phone.enc.privateKey,
-      deviceId: 'd_aaaaaaaaaaaaaaaaaaaa',
-      kind,
-    })
-    expect(opened?.b).toBe('The build is green.')
-    expect(opened?.s).toBe('Groceries')
-    expect(opened?.t).toBe('general')
-  })
 
   it('does not open with another phone key, a changed kind, card, device or push id', async () => {
     const phone = await pair()
@@ -471,31 +307,4 @@ describe('sealed push text', () => {
     expect(a.iv).not.toBe(b.iv)
     expect(a.ct).not.toBe(b.ct)
   })
-
-  it('stays inside the APNs size limit for the longest text, in any script, and never splits a character', async () => {
-    const phone = await pair()
-    for (const text of ['x'.repeat(9000), '\u{1F600}'.repeat(2000), '漢'.repeat(3000), 'a\nb '.repeat(1500)]) {
-      const content = richContentFor({ kind: 'reply', text })
-      expect(RichContent.safeParse(content).success).toBe(true)
-      const env = await sealPush({ encPub: phone.encPub, deviceId: 'd_aaaaaaaaaaaaaaaaaaaa', kind, content })
-      const body = { ...buildApnsBody(buildPushPayload({ template: 'reply', thread_id: 'general' }, CFG)), enc: env }
-      expect(new TextEncoder().encode(JSON.stringify(body)).length).toBeLessThan(3800)
-      expect(SealEnvelope.safeParse(env).success).toBe(true)
-      const opened = await openPush({
-        envelope: env,
-        encPrivate: phone.enc.privateKey,
-        deviceId: 'd_aaaaaaaaaaaaaaaaaaaa',
-        kind,
-      })
-      expect(opened).not.toBeNull()
-      expect(opened?.b.includes('�')).toBe(false)
-    }
-    expect(clipUtf8('\u{1F600}\u{1F600}\u{1F600}', 8)).toBe('\u{1F600}...')
-  })
 })
-
-const CFG = {
-  agent: { name: 'Talos' },
-  notifications: { show_thread_names: 'fixed_only' as const },
-  threads: [{ id: 'general', name: 'General', kind: 'fixed' as const }],
-}

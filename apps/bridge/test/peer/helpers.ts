@@ -41,8 +41,6 @@ export type Install = Harness & {
   calls: Array<{ url: string; id: string; status: number; ts: string }>
   /** When set, the sender gets this answer instead of the other install (a platform error page, say). */
   override: { status: number; body?: string } | null
-  /** While above 0, the next answers are lost on the way back (the other install did take the message). */
-  lose: number
   /** The notifications that reached the agent and are peer messages. */
   peerNotes(): Notification[]
 }
@@ -59,7 +57,6 @@ export async function install(
     clock?: FakeClock
     startBridge?: boolean
     to?: (url: string) => Harness | undefined
-    cap?: number
     /** The config the install starts with (fleet tests add their threads here). */
     config?: NonNullable<Parameters<typeof startHarness>[0]>['config']
     /** Bridge options beyond the peers one (a short poll, so a message a thread's session queued is sent soon). */
@@ -69,7 +66,7 @@ export async function install(
   const clock = opts.clock ?? fakeClock(startOf())
   const secrets = memorySecrets()
   const calls: Install['calls'] = []
-  const state = { lose: 0, override: null as Install['override'] }
+  const state = { override: null as Install['override'] }
   const fetchFn: PeerFetch = async (url, init) => {
     if (state.override) {
       const hd = init.headers as Record<string, string>
@@ -86,10 +83,6 @@ export async function install(
     const res = await fetch(`${target.relay.httpUrl}${new URL(url).pathname}`, init as RequestInit)
     const hd = init.headers as Record<string, string>
     calls.push({ url, id: String(hd['webhook-id']), status: res.status, ts: String(hd['webhook-timestamp']) })
-    if (state.lose > 0 && res.ok) {
-      state.lose--
-      throw new Error('connection lost')
-    }
     return res
   }
   const h = await startHarness({
@@ -105,12 +98,6 @@ export async function install(
         get: () => state.override,
         set: (v: Install['override']) => {
           state.override = v
-        },
-      },
-      lose: {
-        get: () => state.lose,
-        set: (n: number) => {
-          state.lose = n
         },
       },
     },
@@ -216,21 +203,4 @@ export async function ownerSays(h: Harness, words = 'ok, go ahead'): Promise<voi
       text: words,
     }),
   )
-}
-
-/** The owner's tap on a card, as the agent hears it: trust=owner, kind=card_action. */
-export async function ownerTapsCard(h: Harness): Promise<void> {
-  await h.bridge.ctx.emit({
-    content: 'The owner approved the card.',
-    meta: {
-      chat_id: 'general',
-      thread_id: 'general',
-      thread_name: 'General',
-      message_id: `m_${ulid()}`,
-      ts: new Date().toISOString(),
-      kind: 'card_action',
-      trust: 'owner',
-      card_id: 'c_01JBF3V7Q8K2M4N6P8R0S1T2U3',
-    },
-  })
 }

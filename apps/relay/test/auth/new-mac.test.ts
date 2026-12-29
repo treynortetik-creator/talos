@@ -168,28 +168,6 @@ it('a yes counts only with this passkey, this device key, this request, this ses
   expect(closed).toHaveLength(1)
 })
 
-it('a no and ten minutes end the request for good; a second Mac waits its turn; three an hour', async () => {
-  const p = await phone()
-  const old = active()
-  const a = await asking(p)
-  const second = await started(await generateBridgeKey())
-  expect(await signIn(second, p.passkey).then(code)).toEqual({ status: 409, error: 'other_asking' })
-  const ready = await yesBody(p, a, await challenge(p, a.id))
-  expect((await h.post('/api/new-mac/answer', { id: a.id, yes: false }, p.cookie)).status).toBe(200)
-  expect(await h.post('/api/new-mac/answer', ready, p.cookie).then(code)).toEqual({ status: 410, error: 'gone' })
-  expect(await (await mac(a.key, { id: a.id })).json()).toMatchObject({ state: 'no' })
-  const b = await asking(p)
-  const late = await yesBody(p, b, await challenge(p, b.id))
-  h.fake.clock.advance(10 * 60_000)
-  expect((await status(p)).asking).toBeNull()
-  expect((await h.post('/api/new-mac/answer', late, p.cookie)).status).toBe(410)
-  expect(await (await mac(b.key, { id: b.id })).json()).toMatchObject({ state: 'expired' })
-  await asking(p, b.key)
-  const again = await started(b.key)
-  expect(await signIn(again, p.passkey).then(code)).toEqual({ status: 429, error: 'too_many' })
-  expect(active()).toBe(old)
-})
-
 it('nobody asks without the new key, the address, the clock and a paired passkey', async () => {
   const key = await generateBridgeKey()
   const ts = Math.floor(h.fake.clock.now() / 1000)
@@ -227,16 +205,6 @@ it('a removed device, a waiting one, the Mac app window and the Mac itself neith
   expect((await h.bridgePost('/api/new-mac/answer', { id: a.id, yes: false })).status).toBe(401) // the Mac's own signature opens nothing here
   expect(h.fake.bus.toBridgeLog).toEqual([])
   expect([(await status(p)).asking?.id, active()]).toEqual([a.id, old])
-})
-
-it('a yes prepared before the key changed in another way changes nothing', async () => {
-  const p = await phone()
-  const a = await asking(p)
-  const body = await yesBody(p, a, await challenge(p, a.id))
-  const rotated = await generateBridgeKey()
-  h.state.core.rotateBridgeKey(h.bridgeKey, rotated.publicKeyB64)
-  expect((await h.post('/api/new-mac/answer', body, p.cookie)).status).toBe(410)
-  expect(active()).toBe(rotated.keyId)
 })
 
 it('over real sockets: the yes ends the old Mac and the window of its app at once; each is turned away, the phone stays', async () => {

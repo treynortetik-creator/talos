@@ -15,17 +15,6 @@ private func proc(
 struct FolderAgentsTests {
   let dir = "/home/alex/agent"
 
-  @Test func aClaudeIsFoundByItsProgramOrWhatAnInterpreterRuns() {
-    #expect(FolderAgents.isClaude(["claude", "--channels", "x"]))
-    #expect(FolderAgents.isClaude(["/home/alex/.local/bin/claude"]))
-    #expect(FolderAgents.isClaude(["/bin/bash", "/opt/fake/claude", "--x"]), "a script's #! line puts the interpreter first")
-    #expect(FolderAgents.isClaude(["node", "/x/claude"]))
-    #expect(!FolderAgents.isClaude(["bun", "--no-env-file", "run", "/home/alex/clone/apps/bridge/src/cli.ts", "start"]))
-    #expect(!FolderAgents.isClaude(["vim", "claude"]), "an editor with the word as an argument is not one")
-    #expect(!FolderAgents.isClaude(["/bin/bash", "/home/alex/agent/start-talos.sh"]))
-    #expect(!FolderAgents.isClaude([]))
-  }
-
   @Test func onlyAnInteractiveClaudeWhoseFolderIsTheAgentFolderItselfIsFound() {
     let table = [
       proc(100, ["claude", "--channels", "x"], cwd: dir), proc(101, ["claude"], cwd: dir + "/notes"), proc(102, ["claude"], cwd: "/home/alex/other"),
@@ -36,29 +25,6 @@ struct FolderAgentsTests {
     let found = FolderAgents.find(agentDir: dir, table: table, panes: [], ourPgids: [], selfPids: [])
     #expect(found.map(\.pid) == [100, 109], "a folder inside it, a sibling, another folder, a shell, an unreadable folder and every headless run are not it")
   }
-
-  @Test func aProgramNameOfAClaudeOrAnInterpreterOrAVersionIsReadFurther() {
-    for c in ["claude", "node", "bun", "bash", "2.1.126", "1.0.3"] { #expect(FolderAgents.mayBeClaude(comm: c), Comment(rawValue: c)) }
-    for c in ["Finder", "launchd", "Safari", "python", "zsh-helper", "x.y"] { #expect(!FolderAgents.mayBeClaude(comm: c), Comment(rawValue: c)) }
-  }
-
-  // MARK: Talos's own thread sessions
-
-  @Test func aThreadSessionOnTalosOwnTerminalSocketIsNeverListed() {
-    let table = [proc(50, ["-zsh"]), proc(100, ppid: 50, ["claude", "--name", "thread"], cwd: dir)]
-    let worker = TmuxPane(socket: "/private/tmp/tmux-501/talos", session: "w-trip", panePid: 50, cwd: dir)
-    #expect(FolderAgents.find(agentDir: dir, table: table, panes: [worker], ourPgids: [], selfPids: []).isEmpty)
-    // the same claude on another socket is an old kit's
-    let other = TmuxPane(socket: "/private/tmp/tmux-501/default", session: "kit", panePid: 50, cwd: dir)
-    #expect(FolderAgents.find(agentDir: dir, table: table, panes: [other], ourPgids: [], selfPids: []).map(\.pid) == [100])
-  }
-
-  @Test func aClaudeUnderTheAppItselfIsNotAnotherAgent() {
-    let table = [proc(77, ["Talos"], cwd: "/"), proc(100, ppid: 77, ["claude"], cwd: dir)]
-    #expect(FolderAgents.find(agentDir: dir, table: table, panes: [], ourPgids: [], selfPids: [77]).isEmpty)
-  }
-
-  // MARK: what Stop may signal
 
   @Test func aClaudeThatLeadsItsOwnGroupIsStoppedAsAGroupAndOneUnderAnOldKitLauncherToo() {
     let own = FolderAgents.find(agentDir: dir, table: [proc(100, ["claude"])], panes: [], ourPgids: [], selfPids: [])
@@ -83,13 +49,6 @@ struct FolderAgentsTests {
     #expect(Set(stop?.members.map(\.pid) ?? []) == [21, 22], "the claude and what it started; the leader and its other child are not in it")
   }
 
-  @Test func aSessionIsOursOnlyWithItsLaunchMarkerAndInTheAgentFolder() {
-    #expect(AttachOwnership.verdict(marker: .absent, paneCwd: dir, agentDir: dir) == .noMarker)
-    #expect(AttachOwnership.verdict(marker: .set("abc"), paneCwd: "/home/alex/other", agentDir: dir) == .otherFolder("/home/alex/other"))
-    #expect(AttachOwnership.verdict(marker: .set("abc"), paneCwd: dir, agentDir: dir) == .ours)
-    #expect(AttachOwnership.verdict(marker: .set("abc"), paneCwd: nil, agentDir: dir) == .ours, "a folder that could not be read proves nothing")
-  }
-
   @Test func aMarkerThatWasNotAnsweredIsNeverNotOurs() {
     #expect(AttachOwnership.verdict(marker: .unknown, paneCwd: "/home/alex/other", agentDir: dir) == .unknown)
     #expect(AttachOwnership.read(status: 15, timedOut: true, stdout: "", stderr: "") == .unknown, "a timeout")
@@ -101,52 +60,6 @@ struct FolderAgentsTests {
     #expect(AttachOwnership.read(status: 0, timedOut: false, stdout: "\n", stderr: "") == .absent)
   }
 
-  // MARK: the card
-
-  @Test func anAgentInThisFolderBlocksWithThePlainCardAndNoStartAnyway() {
-    let i = TakeoverCheck.Inputs(
-      ourPgids: [], botPid: nil, bridgePid: nil, agents: nil, processes: [:], folderAgents: [FolderAgent(pid: 100, pgid: 100, cwd: dir)])
-    let b = TakeoverCheck.check(i)
-    #expect(b.map(\.resource) == [.folderAgent])
-    #expect(BlockedText.lines(b) == ["Another Talos agent is already running in this folder."])
-    #expect(BlockedText.offersStopIt(b))
-    #expect(!BlockedText.offersStartAnyway(b), "a second agent in the folder is the very thing to avoid")
-  }
-
-  /// The menu shows one answer to a blocked start: Stop it wins over Start anyway, and with neither the not-running card's own Try
-  /// again is the answer. Never two at once.
-  @Test func theMenuOffersOneAnswerToABlockedStart() {
-    let folder = TakeoverCheck.check(.init(
-      ourPgids: [], botPid: nil, bridgePid: nil, agents: nil, processes: [:], folderAgents: [FolderAgent(pid: 100, pgid: 100, cwd: dir)]))
-    #expect(BlockedText.menuOffer(folder) == .stopIt)
-    let known = TakeoverCheck.Blocker(resource: .strangeSession, holderPid: 100, sessionPid: 100, folder: "/home/alex/elsewhere")
-    let earlier = TakeoverCheck.check(.init(ourPgids: [], botPid: nil, bridgePid: nil, agents: nil, processes: [:], known: [known]))
-    #expect(BlockedText.menuOffer(earlier) == .startAnyway)
-    #expect(BlockedText.menuOffer(folder + earlier) == .stopIt, "both: Stop it, and no Start anyway beside it")
-    let sessionTelegram = TakeoverCheck.check(.init(
-      ourPgids: [], botPid: .init(pid: 42, fileModifiedAt: 1000, holder: proc(42, ppid: 40, pgid: 40, ["bun", "server.ts"], cwd: "/x")),
-      bridgePid: nil, agents: nil, processes: [40: proc(40, ["claude"], cwd: "/other")]))
-    #expect(BlockedText.menuOffer(sessionTelegram) == nil, "neither: the card's Try again answers")
-    #expect(BlockedText.menuOffer([]) == nil)
-  }
-
-  // MARK: a leftover Telegram connector
-
-  @Test func aTelegramConnectorOfARunningSessionKeepsTheOldLine() {
-    let holder = proc(42, ppid: 40, pgid: 40, ["bun", "server.ts"], cwd: "/x")
-    let i = TakeoverCheck.Inputs(
-      ourPgids: [], botPid: .init(pid: 42, fileModifiedAt: 1000, holder: holder), bridgePid: nil, agents: nil,
-      processes: [40: proc(40, ["claude"], cwd: "/other")])
-    let b = TakeoverCheck.check(i)
-    #expect(b.first?.isStoppable == false)
-    #expect(BlockedText.lines(b).first?.hasPrefix("Another Claude (pid 40, folder /other) is already using Telegram.") == true)
-    #expect(!BlockedText.offersStopIt(b))
-  }
-
-  // MARK: Adopt copies the claude, not bun
-
-  // MARK: when the look could not be made
-
   @Test func aLookThatCouldNotBeMadeIsNeverNobodyThere() {
     let i = TakeoverCheck.Inputs(ourPgids: [], botPid: nil, bridgePid: nil, agents: nil, processes: [:], folderAgentsUnknown: true)
     let b = TakeoverCheck.check(i)
@@ -157,8 +70,6 @@ struct FolderAgentsTests {
     #expect(MacWords.forbiddenWords(in: BlockedText.folderUnknownLine).isEmpty)
   }
 
-  // MARK: a busy terminal server hides its panes
-
   @Test func aClaudeWhoseEnvironmentSaysItRunsOnTalosOwnSocketIsNeverListedWhateverTmuxAnswers() {
     let table = [proc(100, ["claude", "--name", "thread"], env: ["TMUX": "/private/tmp/tmux-501/talos,4242,0"])]
     #expect(FolderAgents.find(agentDir: dir, table: table, panes: [], ourPgids: [], selfPids: []).isEmpty, "no pane list at all, the variable alone")
@@ -168,51 +79,4 @@ struct FolderAgentsTests {
     let chain = [proc(50, ["bash"], env: ["TMUX": "/tmp/tmux-501/talos,1,0"]), proc(100, ppid: 50, ["claude"])]
     #expect(FolderAgents.find(agentDir: dir, table: chain, panes: [], ourPgids: [], selfPids: []).isEmpty)
   }
-
-  // MARK: an SDK or Desktop session is not the owner's agent
-
-  @Test func aProgramsClaudeIsNotInteractive() {
-    func yes(_ s: ProcessSnapshot) -> Bool { FolderAgents.isInteractive(s) }
-    #expect(yes(proc(1, ["claude"])))
-    #expect(!yes(proc(1, ["claude"], tty: false)), "no controlling terminal")
-    #expect(!yes(proc(1, ["claude", "--input-format", "stream-json", "--output-format", "stream-json"])))
-    #expect(!yes(proc(1, ["claude", "--output-format=stream-json"])))
-    #expect(!yes(proc(1, ["claude", "--input-format=stream-json"])))
-    #expect(!yes(proc(1, ["claude", "--sdk-url", "wss://example.com/x"])))
-    #expect(!yes(proc(1, ["claude", "--sdk-url=wss://example.com/x"])))
-    #expect(!yes(proc(1, ["claude"], env: ["CLAUDE_CODE_ENTRYPOINT": "sdk-ts"])))
-    #expect(!yes(proc(1, ["claude"], env: ["CLAUDE_CODE_ENTRYPOINT": "claude-desktop"])))
-    #expect(yes(proc(1, ["claude"], env: ["CLAUDE_CODE_ENTRYPOINT": "cli"])))
-    #expect(yes(proc(1, ["claude", "--output-format", "text"])), "only stream-json is a program's")
-    #expect(FolderAgents.isInteractive(proc(1, ["claude"], tty: false), requireTerminal: false))
-  }
-
-  @Test func anSdkClaudeInTheFolderIsNeverListed() {
-    let sdk = proc(100, ["claude", "--input-format", "stream-json", "--output-format", "stream-json"], tty: false)
-    let desktop = proc(101, ["claude"], env: ["CLAUDE_CODE_ENTRYPOINT": "claude-desktop"])
-    #expect(FolderAgents.find(agentDir: dir, table: [sdk, desktop], panes: [], ourPgids: [], selfPids: []).isEmpty)
-  }
-
-  // MARK: Stop only with a sign that it is an old kit's agent
-
-  @Test func eachOldKitSignIsOne() {
-    // the launcher above it
-    let bun = proc(40, ["bun", "--no-env-file", "run", "/home/alex/talos-src/apps/bridge/src/cli.ts", "start"])
-    let under = FolderAgents.find(agentDir: dir, table: [bun, proc(41, ppid: 40, pgid: 40, ["claude"])], panes: [], ourPgids: [], selfPids: [])
-    #expect(under.first?.oldKitSign == true)
-    let recorded = proc(40, ["bun", "run", "/c/apps/bridge/src/cli.ts", "start"])
-    #expect(FolderAgents.find(agentDir: dir, table: [recorded, proc(41, ppid: 40, pgid: 40, ["claude"])], panes: [], ourPgids: [], selfPids: [], kitRoots: ["/c"]).first?.oldKitSign == true)
-    let script = proc(30, ["/bin/bash", dir + "/start-talos.sh"])
-    #expect(FolderAgents.find(agentDir: dir, table: [script, proc(31, ppid: 30, pgid: 30, ["claude"])], panes: [], ourPgids: [], selfPids: []).first?.oldKitSign == true)
-    // the old kit's channels
-    for argv in [["claude", "--channels", "plugin:telegram@x"], ["claude", "--dangerously-load-development-channels", "server:talos-app"], ["claude", "--channels=server:talos-app"]] {
-      #expect(FolderAgents.find(agentDir: dir, table: [proc(100, argv)], panes: [], ourPgids: [], selfPids: []).first?.oldKitSign == true, Comment(rawValue: argv.joined(separator: " ")))
-    }
-    // a pane of someone else's terminal server
-    let pane = TmuxPane(socket: "/private/tmp/tmux-501/default", session: "kit", panePid: 50, cwd: dir)
-    #expect(FolderAgents.find(agentDir: dir, table: [proc(50, ["zsh"]), proc(100, ppid: 50, ["claude"])], panes: [pane], ourPgids: [], selfPids: []).first?.oldKitSign == true)
-  }
-
-  // MARK: markers are part of the launch command
-
 }

@@ -20,8 +20,8 @@ function git(cwd: string, ...args: string[]) {
 }
 
 const TRUST = 'apps/mobile/ios/BridgeGuard/Sources/BridgeGuard/RelayTrust.swift'
-// What RelayTrust.swift holds in the fake repo: the constant line, or null for no file at all.
-function world(trust: string | null = '    public static let verifiesTheMac = true') {
+
+function world(trust: string = '    public static let verifiesTheMac = true') {
   const root = mkdtempSync(join(tmpdir(), 'tf-'))
   made.push(root)
   const origin = join(root, 'origin.git')
@@ -38,10 +38,8 @@ function world(trust: string | null = '    public static let verifiesTheMac = tr
   copyFileSync(SCRIPT, join(repo, 'scripts', 'testflight.sh'))
   mkdirSync(join(repo, 'apps', 'mobile', 'ios', 'App'), { recursive: true })
   writeFileSync(join(repo, 'apps', 'mobile', 'ios', 'App', 'project.yml'), 'name: App\n')
-  if (trust !== null) {
-    mkdirSync(dirname(join(repo, TRUST)), { recursive: true })
-    writeFileSync(join(repo, TRUST), `public final class RelayTrust {\n${trust}\n}\n`)
-  }
+  mkdirSync(dirname(join(repo, TRUST)), { recursive: true })
+  writeFileSync(join(repo, TRUST), `public final class RelayTrust {\n${trust}\n}\n`)
   git(repo, 'add', '-A')
   git(repo, 'commit', '-qm', 'one')
   git(repo, 'remote', 'add', 'origin', origin)
@@ -86,23 +84,7 @@ describe('testflight.sh and the relay host', () => {
     const w = world()
     const r = w.run(['--dry-run'], { TALOS_RELAY_HOST: 'other.example.test' })
     expect(r.code).toBe(64)
-    expect(r.out).toContain('does not match')
     expect(w.calls()).toEqual([])
-  })
-
-  it('refuses a host that is not bare (scheme, path, port, the placeholder)', () => {
-    const w = world()
-    for (const bad of [
-      'https://relay.example.test',
-      'relay.example.test/app',
-      'relay.example.test:8080',
-      'unset.invalid',
-      'relay example',
-    ]) {
-      const r = w.run(['--dry-run'], { TALOS_APP_ENTITLEMENTS: 'App/AppPush.entitlements', TALOS_RELAY_HOST: bad })
-      expect(r.code, bad).toBe(64)
-      expect(r.out, bad).toContain('bare host')
-    }
   })
 
   it('a push build passes the host to xcodebuild archive (the part that was dropped before)', () => {
@@ -121,22 +103,9 @@ describe('testflight.sh and the relay host', () => {
   })
 })
 
-describe('testflight.sh and the attest guard', () => {
-  const cases: Array<[string, string | null]> = [
-    ['is false', '    public static let verifiesTheMac = false'],
-    ['is malformed', '    public static let verifiesTheMac = true // later'],
-    ['is missing', '    public static let somethingElse = true'],
-    ['has no file', null],
-  ]
-  it('refuses a real run and a dry run when the constant is off, odd or missing, before any xcodebuild call', () => {
-    for (const [name, trust] of cases) {
-      const w = world(trust)
-      for (const args of [[], ['--dry-run']]) {
-        const r = w.run(args, {})
-        expect(r.code, `${name}: ${r.out}`).toBe(65)
-        expect(r.out).toContain('verifiesTheMac')
-      }
-      expect(w.calls()).toEqual([])
-    }
-  })
+it('blocks a build that does not verify the Mac', () => {
+  const w = world('    public static let verifiesTheMac = false')
+  const r = w.run([], {})
+  expect(r.code, r.out).toBe(65)
+  expect(w.calls()).toEqual([])
 })

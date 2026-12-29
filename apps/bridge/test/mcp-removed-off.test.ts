@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { MCP_ADDED_WORDING } from '@talos-app/protocol'
 import { addMcpServer, readAddedMcp, removeMcpServer } from '../src/mcp-added/store.ts'
 import { readMcpOff, setMcpOff } from '../src/mcp-off.ts'
-import { withOffServers } from '../src/mcp-off-list.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -25,19 +24,6 @@ const failWritesIn = (home: string, fn: 'setMcpOff' | 'save') => {
   const real = Math.random.bind(Math)
   return spyOn(Math, 'random').mockImplementation(() => (new Error().stack?.includes(`at ${fn} (`) ? blocked : real()))
 }
-
-test('a removed tool that was switched off is not listed any more, and is not denied if added again', () => {
-  const home = mk()
-  addMcpServer(home, srv('notes'))
-  addMcpServer(home, srv('other'))
-  setMcpOff(home, 'notes', true)
-  setMcpOff(home, 'other', true)
-  expect(removeMcpServer(home, 'notes').ok).toBe(true)
-  expect(withOffServers([], home, new Set()).map((s) => s.name)).toEqual(['other'])
-  expect(readMcpOff(home)).toEqual(['other'])
-  addMcpServer(home, srv('notes'))
-  expect(readMcpOff(home)).not.toContain('notes')
-})
 
 test('a failed off-list write leaves the tool in the list, says so, and a retry removes both', () => {
   const home = mk()

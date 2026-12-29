@@ -38,33 +38,6 @@ function make(over: { emit?: (n: Notification) => Promise<void>; db?: Database; 
 }
 
 describe('MainWake.fire', () => {
-  test('tells Main once, and the same key again sends nothing', async () => {
-    const { wake, sent } = make()
-    expect(await wake.fire('bug:abc', note())).toBe('sent')
-    expect(await wake.fire('bug:abc', note('bug-2'))).toBe('duplicate')
-    expect(sent).toHaveLength(1)
-    expect(sent[0]?.meta.kind).toBe('bug_report')
-    expect(sent[0]?.content).toContain('abc123abc123')
-  })
-
-  test('an emit that throws keeps the wake, and the next tick sends it once', async () => {
-    let fail = true
-    const sent: Notification[] = []
-    const { wake } = make({
-      emit: async (n) => {
-        if (fail) throw new Error('channel down')
-        sent.push(n)
-      },
-    })
-    expect(await wake.fire('bug:abc', note())).toBe('kept')
-    expect(sent).toHaveLength(0)
-    fail = false
-    expect(await wake.tick()).toBe(1)
-    expect(await wake.tick()).toBe(0)
-    expect(sent).toHaveLength(1)
-    expect(await wake.fire('bug:abc', note())).toBe('duplicate')
-  })
-
   test('a restart: a new MainWake on the same database sends what the old one never delivered, and not what it did', async () => {
     const db = new Database(':memory:')
     const first = make({

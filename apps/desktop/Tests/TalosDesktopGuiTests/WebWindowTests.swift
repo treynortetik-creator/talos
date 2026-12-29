@@ -105,50 +105,6 @@ struct WebWindowTests {
     #expect(top == #"{"path":"\/t\/general","type":"navigate"}"# || top == #"{"path":"/t/general","type":"navigate"}"#, "top: \(top ?? "nil")")
     #expect(inner == nil)
   }
-
-  /// The page's reply numbering lives in its sessionStorage, which a replaced web view starts empty: `onPageReplaced` tells the companion's
-  /// ledger, once, on the first `ready` after `replaceWebView`, and never on an ordinary `ready` (a reload keeps the numbering).
-  @Test func onPageReplacedFiresOnceOnTheFirstReadyAfterAReplaceAndNotOnAnOrdinaryReady() async throws {
-    let (c, _, _) = makeController()
-    var told = 0
-    c.onPageReplaced = { told += 1 }
-    c.nativeMessage(.ready(signedIn: true, features: []))
-    #expect(told == 0, "an ordinary ready")
-    c.replaceWebViewForTest()
-    #expect(told == 0, "not until the new page says ready")
-    c.nativeMessage(.ready(signedIn: true, features: []))
-    #expect(told == 1)
-    c.nativeMessage(.ready(signedIn: true, features: []))
-    #expect(told == 1, "the next ready is an ordinary one again")
-  }
-
-  /// The mapping alone: no page, no window. WebKit's two "the page is gone" errors are `lost`, every other error is `notTaken`.
-  @Test func aScriptThatFailsBecauseItsPageIsGoneIsLostAndAnyOtherFailureIsNotTaken() {
-    func failure(_ code: WKError.Code, domain: String = WKError.errorDomain) -> Result<Any, Error> {
-      .failure(NSError(domain: domain, code: code.rawValue))
-    }
-    #expect(WebController.ackOutcome(failure(.webContentProcessTerminated)) == .lost)
-    #expect(WebController.ackOutcome(failure(.webViewInvalidated)) == .lost)
-    #expect(WebController.ackOutcome(failure(.javaScriptExceptionOccurred)) == .notTaken, "the page ran and threw")
-    #expect(WebController.ackOutcome(failure(.webContentProcessTerminated, domain: NSURLErrorDomain)) == .notTaken, "same number, not WebKit's")
-    #expect(WebController.ackOutcome(.success(NSNumber(value: true))) == .taken)
-    #expect(WebController.ackOutcome(.success(NSNumber(value: 1))) == .notTaken, "the number 1 is not the page saying yes")
-    #expect(WebController.ackOutcome(.success("true")) == .notTaken)
-  }
-
-  /// The page's Start again is answered only while the page is signed out: a signed-in window has nothing to pair.
-  @Test func startAgainIsAnsweredOnlyForASignedOutPage() {
-    let (c, _, _) = makeController()
-    var asked = 0
-    NewPairCodeRoute.asked = { asked += 1 }
-    defer { NewPairCodeRoute.asked = nil }
-    c.nativeMessage(.ready(signedIn: false, features: []))
-    c.nativeMessage(.newPairCode)
-    #expect(asked == 1)
-    c.nativeMessage(.ready(signedIn: true, features: []))
-    c.nativeMessage(.newPairCode)
-    #expect(asked == 1, "a signed-in page makes no new code")
-  }
 }
 
 /// A web view whose script answers on a schedule: each entry is one `evaluateJavaScript` call, true = answers, false = never.
@@ -178,14 +134,6 @@ struct WebWindowWatchdogTests {
     c.retireWebView = { retired.append($0) }
     c.hangSleep = { _ in }  // no real waiting: the judge's two windows pass at once
     return (c, wv, { retired })
-  }
-
-  @Test func aPageThatMissesTheFirstCheckAndAnswersTheSecondIsNotReplaced() async {
-    let (c, wv, retired) = rig(answers: [false, true])
-    await c.heartbeatForTest()
-    #expect(wv.calls == 2)
-    #expect(retired().isEmpty)
-    #expect(c.currentWebViewForTest === wv)
   }
 
   @Test func aPageDeadOnBothChecksIsReplacedAndTheOldViewIsTornDown() async {

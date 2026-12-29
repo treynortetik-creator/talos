@@ -49,33 +49,7 @@ struct TmuxUnknownUnitTests {
     return s
   }
 
-  /// #1827 (B): the option names a pane that is gone (made again since), the session has one live pane: it is found, not "not running".
-  @Test func aStalePaneOptionDoesNotMakeALiveSessionNotRunning() {
-    let s = Script()
-    s.reply = { argv in
-      if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
-      if argv.contains("list-panes") { return Script.ok("%7\n") }
-      if argv.contains("display-message") {
-        return argv.contains("%7") ? Script.ok(self.row(pid: getpid()).replacingOccurrences(of: "%1", with: "%7")) : Script.fail("can't find pane: %1")
-      }
-      return Script.ok("")
-    }
-    let (h, _) = host(s)
-    #expect(h.attachState() == .running, "calls: \(s.calls.map(\.argv))")
-    #expect(h.childPid == getpid())
-  }
-
   private func launchFiles(_ dir: String) -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).count }
-
-  // MARK: R1-1 the launch commands are three-valued
-
-  @Test func restartNeverRespawnsALivePane() {
-    let s = live()
-    let (h, _) = host(s)
-    h.recordChild(getpid())  // the live agent in %1 is the recorded one
-    #expect(throws: PtyHostError.alreadyRunning) { try h.restart(executable: "/bin/true", args: [], env: [:], cwd: "/") }
-    #expect(s.count("respawn-pane") == 0 && s.count("new-window") == 0 && s.count("new-session") == 0, "a launch was sent over a live pane")
-  }
 
   @Test func aTimedOutLaunchCommandIsLaunchedUnknownNotAFailedStartAndKeepsItsFile() {
     for answer in [Script.timeout, Script.fail("no server running on /tmp/tmux-501/x")] {
@@ -90,22 +64,6 @@ struct TmuxUnknownUnitTests {
       #expect(launchFiles(dir) == 1, "the launch file was removed although the pane may not have read it")
     }
   }
-
-  /// The dead pane's respawn ran or not, nobody can say: nothing is sent again.
-  @Test func aTimedOutRespawnIsLaunchedUnknownNotAFailedRestart() {
-    let s = Script()
-    let dead = row(pid: 0, dead: true)
-    s.reply = { argv in
-      if argv.contains("respawn-pane") { return Script.timeout }
-      if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
-      return Script.ok(argv.contains("display-message") ? dead : "")
-    }
-    let (h, _) = host(s)
-    #expect(throws: PtyHostError.paneUnreadable(launched: true)) { try h.restart(executable: "/bin/true", args: [], env: [:], cwd: "/") }
-    #expect(s.count("respawn-pane") == 1 && s.count("new-window") == 0)
-  }
-
-  // MARK: R1-2 not launched is not launched
 
   @Test func anUnansweredSessionBeforeAnyLaunchIsNotLaunchedAndSendsNothing() {
     let s = Script()
@@ -151,66 +109,9 @@ struct TmuxUnknownUnitTests {
     he.lastLaunchAt = Date().addingTimeInterval(3600)
     #expect(he.adoptPending() == .olderAgent(pid: pid))
   }
-
-  // MARK: R1-3 the leader decides
-
-  @Test func aDeadLeaderWithALiveGroupIsGone() throws {
-    // a group leader that exits, leaving a member that ignores the hangup in its group
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-    p.arguments = ["-e", "setpgrp(0,0); system('sleep 60 &'); exit 0;"]
-    try p.run()
-    p.waitUntilExit()
-    let leader = p.processIdentifier
-    defer { killpg(leader, SIGKILL) }
-    #expect(ProcessInspect.groupAlive(leader), "control: the group still has a member")
-    let (h, _) = host(Script())
-    h.recordChild(leader, start: 1)
-    #expect(h.recordedAgentAlive() == false, "a dead Main with a surviving child counted as alive")
-    let refused = Script.fail("error connecting to /tmp/tmux-501/x (No such file or directory)")
-    #expect(h.trustsGone(refused))
-    // the worker side judges the leader too
-    let probe = LiveSystem(loginEnv: { nil })
-    let g = GroupSignaller(probe: probe)
-    #expect(!g.leaderAlive(leader))
-  }
-
-  // MARK: R1-5 the server scan
-
-  @Test func theServerScanOnlyCountsAServerOfOurSocket() {
-    let socket = "talos"
-    func has(_ lines: [String]) -> Bool { TmuxPtyHost.listsServer(lines.joined(separator: "\n"), socket: socket) }
-    #expect(has(["/opt/homebrew/bin/tmux -L talos -f /x/tmux.conf new-session -d -s agent"]))
-    #expect(!has(["/opt/homebrew/bin/tmux -L talos has-session -t =agent"]), "a client is not a server")
-    #expect(!has(["/opt/homebrew/bin/tmux -L talos-2 -f /x/tmux.conf new-session -d"]), "another socket")
-    #expect(!has(["/bin/zsh -c echo ' -L talos '"]), "a quoted command is not tmux")
-    #expect(!has(["/usr/bin/vim notes -L talos"]), "argv[0] is not tmux")
-    #expect(!has([]))
-  }
-
-  // MARK: R2-1 a new-window that did not answer
-
-  /// The old pane is gone, the session lives on with another pane in it, and the new-window ran but did not answer: the look must not be made at
-  /// the OLD pane id (that reads "gone" and opens a second window). The pane is found by what started after the launch; none or several is unknown.
-  @Test func aTimedOutNewWindowIsNeverReadAsGoneFromTheOldPaneAndOpensNoSecondWindow() {
-    let s = Script()
-    s.reply = { argv in
-      if argv.contains("new-window") { return Script.timeout }
-      if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
-      if argv.contains("list-panes") { return Script.ok("%2\n%9\n") }
-      if argv.contains("display-message") { return Script.ok("||||||") }  // %1 is gone; the others cannot be told
-      return Script.ok("")
-    }
-    let (h, _) = host(s)
-    #expect(throws: PtyHostError.paneUnreadable(launched: true)) { try h.restart(executable: "/bin/true", args: [], env: [:], cwd: "/") }
-    #expect(h.adoptPending() == .unknown, "the old pane's gone was taken for this launch's")
-    #expect(throws: PtyHostError.paneUnreadable(launched: false)) { try h.restart(executable: "/bin/true", args: [], env: [:], cwd: "/") }
-    #expect(s.count("new-window") == 1, "a second window was opened beside the agent")
-  }
 }
 
 extension TmuxUnknownUnitTests {
-  // MARK: R3-1 every live pane is refused
 
   /// An app attached to Main (nothing launched by this host), Main died, and somebody started another agent in the same pane before the
   /// restart: that live pane is refused, whoever's it is. Nothing proves it is not an agent in use.

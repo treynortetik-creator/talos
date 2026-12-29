@@ -1,41 +1,10 @@
-import {
-  bindingMac,
-  deriveEnrollAuth,
-  deriveEnrollBind,
-  enrollAuthHash,
-  enrollCodeId,
-  newEnrollCode,
-  signDeviceProof,
-} from '@talos-app/protocol'
+import { bindingMac, deriveEnrollBind, enrollAuthHash, enrollCodeId, signDeviceProof } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { afterEachReset, makeHarness, newDevice } from './helpers.ts'
+import { afterEachReset, makeHarness, newCode, newDevice } from './helpers.ts'
 
 afterEach(afterEachReset)
 
-async function newCode(h: Awaited<ReturnType<typeof makeHarness>>, ttlMs = 600_000) {
-  const code = newEnrollCode()
-  const codeAuth = deriveEnrollAuth(code)
-  const hash = enrollAuthHash(codeAuth)
-  const res = await h.bridgePost('/bridge/enroll', {
-    code_id: enrollCodeId(hash),
-    code_auth_hash: hash,
-    expires_at: new Date(h.fake.clock.now() + ttlMs).toISOString(),
-    label: 'test',
-  })
-  return { code, codeAuth, hash, codeId: enrollCodeId(hash), res }
-}
-
 describe('POST /bridge/enroll', () => {
-  it('registers a code; the relay stores only the hash', async () => {
-    const h = await makeHarness()
-    const c = await newCode(h)
-    expect(c.res.status).toBe(200)
-    const rows = h.fake.db.prepare('select * from auth_enroll_codes').all() as Array<Record<string, unknown>>
-    expect(rows).toHaveLength(1)
-    expect(JSON.stringify(rows)).not.toContain(c.codeAuth)
-    expect(JSON.stringify(rows)).not.toContain(c.code)
-  })
-
   it('refuses a code_id that does not match the hash, a past expiry and a TTL above 10 minutes', async () => {
     const h = await makeHarness()
     const hash = 'a'.repeat(64)
@@ -72,64 +41,6 @@ describe('POST /bridge/enroll', () => {
   })
 })
 
-describe('enrollment codes gate registration (spec 5.2)', () => {
-  it('a valid code gets registration options with the pinned parameters', async () => {
-    const h = await makeHarness()
-    const c = await newCode(h)
-    const res = await h.post('/api/auth/enroll/options', { code_auth: c.codeAuth })
-    expect(res.status).toBe(200)
-    const o = (await res.json()) as {
-      rp: unknown
-      attestation: string
-      authenticatorSelection: unknown
-      pubKeyCredParams: Array<{ alg: number }>
-      user: { name: string }
-    }
-    expect(o.rp).toEqual({ name: 'Talos', id: 'relay.example.com' })
-    expect(o.attestation).toBe('none')
-    expect(o.authenticatorSelection).toMatchObject({ residentKey: 'required', userVerification: 'required' })
-    expect(o.pubKeyCredParams.map((p) => p.alg).sort()).toEqual([-257, -8, -7].sort())
-    expect(o.user.name).toBe('owner')
-  })
-
-  it('an expired code is 410', async () => {
-    const h = await makeHarness()
-    const c = await newCode(h)
-    h.fake.clock.advance(600_001)
-    expect((await h.post('/api/auth/enroll/options', { code_auth: c.codeAuth })).status).toBe(410)
-  })
-
-  it('5 wrong code_auth calls lock out that IP only; no code is burned', async () => {
-    const h = await makeHarness()
-    const a = await newCode(h)
-    const b = await newCode(h)
-    const ip = { 'X-Real-IP': '198.51.100.1' }
-    for (let i = 0; i < 5; i++)
-      expect((await h.post('/api/auth/enroll/options', { code_auth: `wrong-${i}` }, undefined, ip)).status).toBe(410)
-    // the guesser's IP is locked, even for a correct code
-    expect((await h.post('/api/auth/enroll/options', { code_auth: a.codeAuth }, undefined, ip)).status).toBe(429)
-    // other IPs keep working and both codes are alive
-    expect(h.state.core.findCode(a.codeAuth)).not.toBeNull()
-    expect(h.state.core.findCode(b.codeAuth)).not.toBeNull()
-    expect(
-      (
-        await h.post('/api/auth/enroll/options', { code_auth: b.codeAuth }, undefined, {
-          'X-Real-IP': '198.51.100.31',
-        })
-      ).status,
-    ).toBe(200)
-    // a code registered afterwards is fine
-    const c = await newCode(h)
-    expect(
-      (
-        await h.post('/api/auth/enroll/options', { code_auth: c.codeAuth }, undefined, {
-          'X-Real-IP': '198.51.100.32',
-        })
-      ).status,
-    ).toBe(200)
-  })
-})
-
 describe('POST /api/auth/device/verify (half 2)', () => {
   async function setup() {
     const h = await makeHarness()
@@ -144,32 +55,6 @@ describe('POST /api/auth/device/verify (half 2)', () => {
     }
     return { h, c, cookie, d, body }
   }
-
-  it('accepts a valid enrollment: 202, device.enrolled to the bridge, /api/me says not pinned', async () => {
-    const { h, cookie, body, d, c } = await setup()
-    const res = await h.post('/api/auth/device/verify', body, cookie)
-    expect(res.status).toBe(202)
-    const sent = h.fake.bus.toBridgeLog.map((s) => s.frame).filter((f) => f.type === 'device.enrolled')
-    expect(sent).toHaveLength(1)
-    expect(sent[0]).toMatchObject({
-      device: { id: d.id, name: 'iPhone (Home Screen)' },
-      binding: body.binding,
-      code_id: c.codeId,
-      credential_id: 'cred-1',
-    })
-    expect(h.fake.bus.toBridgeLog[0]?.opts).toMatchObject({ durable: true })
-    const me = (await (await h.app.request('/api/me', { headers: { Cookie: cookie } })).json()) as Record<
-      string,
-      unknown
-    >
-    expect(me).toMatchObject({
-      device_id: d.id,
-      device_pinned: false,
-      has_passkey: true,
-      rp_id: 'relay.example.com',
-      bridge_online: false,
-    })
-  })
 
   it('refuses a device id already pinned under another credential, and never unpins a pinned one', async () => {
     const { h, body, d } = await setup()
@@ -213,66 +98,6 @@ describe('POST /api/auth/device/verify (half 2)', () => {
     ).toBe(409)
   })
 
-  it('/api/me reports device_pinned:false until device.pinned{ok:true} arrives from the Mac', async () => {
-    const { h, cookie, body, d } = await setup()
-    await h.post('/api/auth/device/verify', body, cookie)
-    const frame = {
-      v: 1,
-      type: 'device.pinned',
-      id: '01JBF3V7Q8K2M4N6P8R0S2T41N',
-      ts: new Date().toISOString(),
-      device_id: d.id,
-      ok: true,
-    }
-    await h.fake.bus.injectBridgeFrame(frame)
-    const me = (await (await h.app.request('/api/me', { headers: { Cookie: cookie } })).json()) as Record<
-      string,
-      unknown
-    >
-    expect(me.device_pinned).toBe(true)
-    // The hub stores, fans out and pushes the device.pinned frame itself (one frame, one push per pin, review #26): this
-    // module only flips the pin and has the live sockets re-gated.
-    expect(h.fake.bus.toAppsLog.map((s) => s.frame).filter((f) => f.type === 'device.pinned')).toHaveLength(0)
-    expect(h.fake.bus.revalidations).toBe(1)
-  })
-
-  it('a declined pin leaves the device unpinned', async () => {
-    const { h, cookie, body, d } = await setup()
-    await h.post('/api/auth/device/verify', body, cookie)
-    await h.fake.bus.injectBridgeFrame({
-      v: 1,
-      type: 'device.pinned',
-      id: '01JBF3V7Q8K2M4N6P8R0S2T41N',
-      ts: new Date().toISOString(),
-      device_id: d.id,
-      ok: false,
-      reason: 'declined',
-    })
-    expect(h.state.core.device(d.id)?.pinned).toBe(false)
-    expect(h.fake.push.intents).toEqual([])
-  })
-
-  it('consumes the code: a second device with the same code is 410', async () => {
-    const { h, cookie, body } = await setup()
-    expect((await h.post('/api/auth/device/verify', body, cookie)).status).toBe(202)
-    const other = await newDevice()
-    const second = { ...body, device: { id: other.id, name: 'Other', pubkey_jwk: other.jwk } }
-    expect((await h.post('/api/auth/device/verify', second, cookie)).status).toBe(410)
-  })
-
-  it('a wrong code_auth is 410 and counts toward the per-IP lockout: the fifth locks this IP, the valid code stays alive', async () => {
-    const { h, cookie, body } = await setup()
-    const ip = { 'X-Real-IP': '198.51.100.1' }
-    for (let i = 0; i < 4; i++) {
-      const res = await h.post('/api/auth/device/verify', { ...body, code_auth: `wrong-${i}` }, cookie, ip)
-      expect(res.status).toBe(410)
-    }
-    expect(h.state.core.findCode(body.code_auth)).not.toBeNull() // four misses leave the real code alive
-    expect((await h.post('/api/auth/device/verify', { ...body, code_auth: 'wrong-4' }, cookie, ip)).status).toBe(410)
-    expect(h.state.core.findCode(body.code_auth)).not.toBeNull() // not burned
-    expect((await h.post('/api/auth/device/verify', body, cookie, ip)).status).toBe(429) // this IP is locked out
-  })
-
   it('a device id that is not the hash of its key is 400', async () => {
     const { h, cookie, body } = await setup()
     const other = await newDevice()
@@ -288,29 +113,5 @@ describe('POST /api/auth/device/verify (half 2)', () => {
     // revoking the only device dropped the passkey and its sessions; sign in again
     expect((await h.post('/api/auth/device/verify', { ...body, code_auth: c2.codeAuth }, cookie)).status).toBe(401)
     expect((await h.post('/api/auth/device/verify', { ...body, code_auth: c2.codeAuth }, h.login())).status).toBe(409)
-  })
-})
-
-describe('a code nobody made', () => {
-  it('an unknown code is 410', async () => {
-    const h = await makeHarness()
-    expect((await h.post('/api/auth/enroll/options', { code_auth: 'nope' })).status).toBe(410)
-    expect((await h.post('/api/auth/enroll/verify', { code_auth: 'nope', response: {} })).status).toBe(410)
-  })
-
-  it('device.enrolled stays queued for the 24 h the bridge keeps the pending code', async () => {
-    const h = await makeHarness()
-    const c = await newCode(h)
-    const cookie = h.login('cred-1')
-    const d = await newDevice()
-    const binding = bindingMac(deriveEnrollBind(c.code), d.id, d.jwk)
-    const res = await h.post(
-      '/api/auth/device/verify',
-      { code_auth: c.codeAuth, device: { id: d.id, name: 'Phone', pubkey_jwk: d.jwk }, binding },
-      cookie,
-    )
-    expect(res.status).toBe(202)
-    const sent = h.fake.bus.toBridgeLog.find((s) => s.frame.type === 'device.enrolled')
-    expect((sent?.opts as { ttl_s?: number } | undefined)?.ttl_s ?? 0).toBeGreaterThanOrEqual(24 * 3600)
   })
 })

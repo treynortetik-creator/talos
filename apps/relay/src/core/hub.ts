@@ -579,6 +579,8 @@ export class Hub implements Bus {
   private fanOut(frame: Record<string, unknown>, onlyDeviceId?: string, except?: string): void {
     const text = JSON.stringify(frame)
     const type = String(frame.type)
+    const tools = type === 'session.mcp_servers' && !onlyDeviceId && !except && this.bridgeOnline()
+    if (tools) this.ephemeral.threadLists.mainTools = text
     const row = type === 'message.stored' ? (frame.message as MessageT) : undefined
     const firstFiles = row && legacyMessage(row)
     const legacy = firstFiles === row ? text : JSON.stringify({ ...frame, message: firstFiles })
@@ -586,7 +588,8 @@ export class Hub implements Bus {
     for (const a of this.apps.values()) {
       if (!a.authed || a.id === except) continue
       if (onlyDeviceId && a.deviceId !== onlyDeviceId) continue
-      if (!this.refreshPairing(a)) continue
+      const replayedOnPairing = tools && a.limited
+      if (!this.refreshPairing(a) || replayedOnPairing) continue
       if (a.limited ? !PAIRING_OUT.has(type) : type === 'thread.sleep' && !a.threadSleep) continue
       if (!a.messageFiles && legacy !== text) {
         a.conn.send(textFor(a, legacy))

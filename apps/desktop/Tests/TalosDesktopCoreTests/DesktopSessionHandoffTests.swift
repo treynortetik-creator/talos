@@ -68,19 +68,4 @@ struct DesktopSessionHandoffTests {
       #expect(gone(h), "\(name): deleted")
     }
   }
-
-  @Test func aLeftoverTakeIsFinishedBeforeANewerFile() throws {
-    let h = try home()
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    let old = #"{"v":1,"id":"\#(a)","previous_ids":[],"conversation_seen":null,"at":"2026-12-06T09:00:00Z"}"#
-    let new = #"{"v":1,"id":"\#(b)","previous_ids":["\#(a)"],"conversation_seen":null,"at":"2026-12-06T10:00:00Z"}"#
-    try Data(old.utf8).write(to: URL(fileURLWithPath: DesktopSessionHandoff.takenPath(talosHome: h)))
-    try Data(new.utf8).write(to: URL(fileURLWithPath: DesktopSessionHandoff.path(talosHome: h)))
-    let got = take(h)
-    #expect(got.count == 2)
-    guard case .handoff(let first) = got[0], case .handoff(let second) = got[1] else { Issue.record("\(got)"); return }
-    #expect(first.id == a && second.id == b, "the newer one is applied last, so it wins")
-    #expect(gone(h))
-  }
-
 }

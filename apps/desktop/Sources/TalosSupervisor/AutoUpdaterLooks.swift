@@ -1,8 +1,6 @@
 import Foundation
 import TalosDesktopCore
 
-/// The looks that come sooner than `quietPoll`, where a person is waiting and nothing is left to wait for: the last look of an Update now once its
-/// prepare is done, and the new app's looks until its update has settled. The automatic path before the swap keeps `quietPoll`.
 extension AutoUpdater {
   /// The updater's own first look after a launch.
   static let firstLookAfter: Double = 5
@@ -12,7 +10,9 @@ extension AutoUpdater {
   /// An Update now has moved the checkout: its last look comes after `finalLookEvery` instead of up to `quietPoll`. It is the same look with the
   /// same reasons to stop. One that anything stopped before (`forcedBounced`) keeps the slow pace, so its quiet still has to last.
   func startFinalLooks() {
-    guard forced, forcedThreads.byOwner, !forcedBounced, case .final = phase else { return }
+    guard forced, !forcedBounced, case .final = phase else { return }
+    if graceOver && !forcedThreads.byOwner { return tickLocked() }
+    guard forcedThreads.byOwner else { return }
     finalTimer?.cancel()
     let t = DispatchSource.makeTimerSource(queue: queue)
     t.schedule(deadline: .now() + options.finalLookEvery, repeating: options.finalLookEvery)

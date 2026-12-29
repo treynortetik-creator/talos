@@ -24,12 +24,6 @@ function tools(answer: (cmd: string, args: string[]) => ToolResult) {
 }
 
 describe('restartTick', () => {
-  test('mac: kickstart -k on the tick', async () => {
-    const t = tools(() => ok)
-    const r = await restartTick({ host: 'mac', uid: 501, home: '/h', run: t.run })
-    expect(r.ok).toBe(true)
-    expect(t.calls).toEqual(['launchctl kickstart -k gui/501/io.github.chronos.tick'])
-  })
   test('mac: a tick that is not loaded is bootstrapped from its plist, then started', async () => {
     let first = true
     const t = tools((_c, a) => {

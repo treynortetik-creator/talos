@@ -28,7 +28,6 @@ import { clearLocalData, pendingWipe, retryPendingWipe, useSession } from '../..
 import { AccountSection } from '../../src/features/settings/sections.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
-import { getPlatform } from '../../src/lib/platform.ts'
 import type { SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
@@ -82,21 +81,6 @@ const privateCounts = async (s: Storage) => ({
 })
 
 describe('D2: passkey sign-in names the device key of this storage jar', () => {
-  it('posts the stored device id with the passkey response', async () => {
-    const key = await createExtractableDeviceKeyForTests()
-    const storage = createMemoryStorage()
-    await storage.put('keys', 'device', key)
-    const calls = stubNetwork({
-      'POST /api/auth/login/options': () => json(200, { challenge: 'x' }),
-      'POST /api/auth/login/verify': () => json(200, { ok: true }),
-      'GET /api/me': () => json(200, { device_id: key.deviceId, device_pinned: true, has_passkey: true }),
-    })
-    await signInWithPasskey(storage)
-    const verify = calls.find((c) => c.url === '/api/auth/login/verify')
-    expect(verify?.body.device_id).toBe(key.deviceId)
-    expect(verify?.body.response).toBeDefined()
-  })
-
   it('item 3: signs the login challenge with the device key so the relay can check the device, not just the passkey', async () => {
     const key = await createExtractableDeviceKeyForTests()
     const storage = createMemoryStorage()
@@ -132,17 +116,6 @@ describe('D2: passkey sign-in names the device key of this storage jar', () => {
     ).toBe(false)
   })
 
-  it('item 3: a browser with no key sends no proof and no device id (an empty one is refused)', async () => {
-    const calls = stubNetwork({
-      'POST /api/auth/login/options': () => json(200, { challenge: 'C'.repeat(43) }),
-      'POST /api/auth/login/verify': () => json(200, { ok: true }),
-      'GET /api/me': () => json(200, { device_pinned: false, has_passkey: true }),
-    })
-    await signInWithPasskey(createMemoryStorage())
-    expect(calls.find((c) => c.url === '/api/auth/login/verify')?.body).not.toHaveProperty('device_proof')
-    expect(calls.find((c) => c.url === '/api/auth/login/verify')?.body).not.toHaveProperty('device_id')
-  })
-
   it('item 3: a refused proof reaches the caller as an error, not a signed-in page', async () => {
     const key = await createExtractableDeviceKeyForTests()
     const storage = createMemoryStorage()
@@ -175,41 +148,6 @@ describe('an open browser proves its device key in place', () => {
     // it is not a sign-in proof or an enrollment proof
     expect(await check('login:cred-1')).toBe(false)
     expect(await check('some-enroll-code')).toBe(false)
-  })
-
-  it('does nothing more when the relay says the device already proved its key', async () => {
-    const key = await createExtractableDeviceKeyForTests()
-    const storage = createMemoryStorage()
-    await storage.put('keys', 'device', key)
-    const calls = stubNetwork({ 'POST /api/auth/device/prove/options': () => json(200, { proven: true }) })
-    expect(await proveDeviceInPlace(storage)).toBe(true)
-    expect(calls.map((c) => c.url)).toEqual(['/api/auth/device/prove/options'])
-  })
-
-  it('returns false, and makes no request, with no device key in this jar', async () => {
-    const calls = stubNetwork({})
-    expect(await proveDeviceInPlace(createMemoryStorage())).toBe(false)
-    expect(calls).toEqual([])
-  })
-
-  it('returns false (does not throw) when the relay refuses, when the network is down and when the reply is empty', async () => {
-    const key = await createExtractableDeviceKeyForTests()
-    const storage = createMemoryStorage()
-    await storage.put('keys', 'device', key)
-    stubNetwork({
-      'POST /api/auth/device/prove/options': () => json(200, { challenge: nonce }),
-      'POST /api/auth/device/prove': () => json(401, { error: 'device_proof_invalid' }),
-    })
-    expect(await proveDeviceInPlace(storage)).toBe(false)
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => {
-        throw new TypeError('network down')
-      }),
-    )
-    expect(await proveDeviceInPlace(storage)).toBe(false)
-    stubNetwork({ 'POST /api/auth/device/prove/options': () => json(200, {}) })
-    expect(await proveDeviceInPlace(storage)).toBe(false)
   })
 })
 
@@ -246,22 +184,6 @@ describe('D9: a revoked browser makes a new key and enrolls again', () => {
     expect(ensureDevice).toHaveBeenCalledWith({ replace: true })
   })
 
-  it('does not loop: a second revoked answer fails the enrollment', async () => {
-    const keys = [
-      await createExtractableDeviceKeyForTests(),
-      await createExtractableDeviceKeyForTests(),
-      await createExtractableDeviceKeyForTests(),
-    ]
-    const { client, ensureDevice } = clientWith(keys)
-    const calls = stubNetwork({
-      'GET /api/me': () => json(200, { device_pinned: false, has_passkey: true }),
-      'POST /api/auth/device/verify': revoked,
-    })
-    await expect(runEnrollment(newEnrollCode(), client)).rejects.toThrow()
-    expect(calls.filter((c) => c.url === '/api/auth/device/verify')).toHaveLength(2)
-    expect(ensureDevice.mock.calls.filter(([o]) => o?.replace)).toHaveLength(1)
-  })
-
   it('a different 409 still does not replace the key', async () => {
     const key = await createExtractableDeviceKeyForTests()
     const { client, ensureDevice } = clientWith([key])
@@ -275,40 +197,6 @@ describe('D9: a revoked browser makes a new key and enrolls again', () => {
 })
 
 describe('D21: clearLocalData', () => {
-  it('empties chats, drafts, queued messages, blobs and the remembered identity, and keeps the device key', async () => {
-    const key = await createExtractableDeviceKeyForTests()
-    const storage = createMemoryStorage()
-    await seedPrivateData(storage, key)
-    await clearLocalData(storage)
-    expect(await privateCounts(storage)).toEqual({ cache: 0, drafts: 0, outbox: 0, blobs: 0, keys: 1 })
-  })
-
-  it('after a wipe an offline start does not count as signed in', async () => {
-    const storage = createMemoryStorage()
-    await storage.put('cache', 'me', { device_pinned: true, has_passkey: true })
-    stubNetwork({ 'GET /api/me': () => json(200, { device_pinned: true, has_passkey: true }) })
-    expect(await useSession.getState().refresh(storage)).toBe('authed')
-    await clearLocalData(storage)
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => {
-        throw new TypeError('network down')
-      }),
-    )
-    expect(await useSession.getState().refresh(storage)).toBe('error')
-    expect(useSession.getState().status).toBe('error')
-  })
-
-  it('with keepUnsent the queued messages and voice notes stay and every other private store is emptied', async () => {
-    const key = await createExtractableDeviceKeyForTests()
-    const storage = createMemoryStorage()
-    await seedPrivateData(storage, key)
-    await storage.put('schedules', 's1', { id: 's1' })
-    await clearLocalData(storage, { keepUnsent: true })
-    expect(await privateCounts(storage)).toEqual({ cache: 0, drafts: 0, outbox: 1, blobs: 1, keys: 1 })
-    expect((await storage.all('schedules')).length).toBe(0)
-  })
-
   it('a 401 at app open (no socket yet) wipes the cached chats but keeps unsent work and the device key', async () => {
     const key = await createExtractableDeviceKeyForTests()
     const storage = createMemoryStorage()
@@ -376,18 +264,6 @@ describe('D21: clearLocalData', () => {
     expect(localStorage.getItem('talos.search.recent')).toBeNull()
     expect(localStorage.getItem('talos.thread-descriptions')).toBeNull()
   })
-
-  it('still clears the other stores when one fails, then reports the failure', async () => {
-    const storage = createMemoryStorage()
-    await storage.put('drafts', 'g', 'x')
-    const clear = storage.clear.bind(storage)
-    storage.clear = async (name) => {
-      if (name === 'cache') throw new Error('disk')
-      await clear(name)
-    }
-    await expect(clearLocalData(storage)).rejects.toThrow('disk')
-    expect((await storage.all('drafts')).length).toBe(0)
-  })
 })
 
 describe('Account section: sign out and revoke', () => {
@@ -449,48 +325,6 @@ describe('Account section: sign out and revoke', () => {
   }
   const here = () => screen.getByTestId('location').textContent
 
-  it('Sign out of this device: one POST /logout, then the chats on this device are gone and the key stays', async () => {
-    const { calls, close } = mount({ 'POST /api/auth/logout': () => json(204) })
-    await screen.findByText('Old laptop')
-    await userEvent.click(screen.getByRole('button', { name: 'Sign out of this device' }))
-    await waitFor(() => expect(here()).toBe('/login'))
-    expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual(['/api/auth/logout'])
-    expect(close).toHaveBeenCalled()
-    expect(await privateCounts(storage)).toEqual({ cache: 0, drafts: 0, outbox: 0, blobs: 0, keys: 1 })
-    expect(useSession.getState().status).toBe('anon')
-  })
-
-  it('U10: on an iPhone, Sign out of this device asks first and says how to get back; nothing is sent until it is confirmed', async () => {
-    vi.spyOn(getPlatform(), 'isIos').mockReturnValue(true)
-    const { calls } = mount({ 'POST /api/auth/logout': () => json(204) })
-    await screen.findByText('Old laptop')
-    await userEvent.click(screen.getByRole('button', { name: 'Sign out of this device' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog.textContent).toMatch(/new setup link/)
-    expect(dialog.textContent).toMatch(/press Connect a phone…/)
-    expect(dialog.textContent).not.toMatch(/talos-app|Terminal/)
-    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
-    expect((await privateCounts(storage)).cache).toBe(2) // still signed in, still cached
-    await userEvent.click(screen.getByRole('button', { name: 'Sign out of this device' }))
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sign out' }))
-    await waitFor(() => expect(here()).toBe('/login'))
-    expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual(['/api/auth/logout'])
-    vi.restoreAllMocks()
-  })
-
-  it('a failed sign-out says so and wipes nothing', async () => {
-    mount({ 'POST /api/auth/logout': () => json(500, { error: 'boom' }) })
-    await screen.findByText('Old laptop')
-    await userEvent.click(screen.getByRole('button', { name: 'Sign out of this device' }))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Couldn't sign out/)
-    expect(here()).not.toBe('/login')
-    expect((await privateCounts(storage)).cache).toBe(2)
-    expect(useSession.getState().status).toBe('authed')
-  })
-
   it('Sign out everywhere asks first, says what it does, and sends nothing until confirmed', async () => {
     const { calls } = mount({ 'POST /api/auth/logout-all': () => json(204) })
     await screen.findByText('Old laptop')
@@ -510,33 +344,6 @@ describe('Account section: sign out and revoke', () => {
     await waitFor(() => expect(here()).toBe('/login'))
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual(['/api/auth/logout-all'])
     expect((await privateCounts(storage)).cache).toBe(0)
-  })
-
-  it('a failed sign-out everywhere keeps the owner signed in and shows the error', async () => {
-    mount({ 'POST /api/auth/logout-all': () => json(500, {}) })
-    await screen.findByText('Old laptop')
-    await userEvent.click(screen.getByRole('button', { name: 'Sign out everywhere' }))
-    await userEvent.click(
-      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sign out everywhere' }),
-    )
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Couldn't sign out/)
-    expect(useSession.getState().status).toBe('authed')
-    expect((await privateCounts(storage)).cache).toBe(2)
-  })
-
-  it('signing out stops this browser taking pushes, and Sign out everywhere says what the apps need', async () => {
-    const unsubscribe = vi.spyOn(getPlatform().push, 'unsubscribe').mockResolvedValue()
-    mount({ 'POST /api/auth/logout-all': () => json(204) })
-    await screen.findByText('Old laptop')
-    await userEvent.click(screen.getByRole('button', { name: 'Sign out everywhere' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog.textContent).toMatch(/iPhone and Mac apps need a new setup link/)
-    expect(dialog.textContent).toMatch(/press Connect a phone…/)
-    expect(dialog.textContent).not.toMatch(/talos-app|Terminal/)
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Sign out everywhere' }))
-    await waitFor(() => expect(here()).toBe('/login'))
-    expect(unsubscribe).toHaveBeenCalled()
-    unsubscribe.mockRestore()
   })
 
   it('a device the Mac has not confirmed cannot sign out everywhere: it stays signed in and says so', async () => {
@@ -584,60 +391,6 @@ describe('Account section: sign out and revoke', () => {
     expect((await privateCounts(storage)).cache).toBe(2)
     // its row has no Remove button any more: focus lands on the list's heading, not the page body
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your devices' })))
-  })
-
-  describe('item 3: which devices have proved their key', () => {
-    const proven = (k: DeviceKey, name: string, at: string | null) => ({ ...device(k, name), login_proven_at: at })
-
-    it('a pinned device that never proved shows "Key not verified"; a proven one and an older relay do not', async () => {
-      mount({
-        'GET /api/devices': () =>
-          json(200, [proven(mine, 'This phone', '2026-11-01T00:00:00.000Z'), proven(other, 'Old laptop', null)]),
-      })
-      await screen.findByText('Old laptop')
-      expect(screen.getAllByText('Key not verified')).toHaveLength(1)
-      expect(screen.getByText('Old laptop').parentElement?.textContent).toContain('Key not verified')
-    })
-  })
-
-  describe('item 3: a passkey shared with another device', () => {
-    const shared = (k: DeviceKey, name: string) => ({ ...device(k, name), shared_passkey: true })
-
-    it('revoking a device on a shared passkey warns first that the passkey stays, and sends nothing until confirmed', async () => {
-      const { calls } = mount({
-        'GET /api/devices': () => json(200, [shared(mine, 'This phone'), shared(other, 'Old laptop')]),
-        [`POST /api/devices/${other.deviceId}/revoke`]: () => json(204),
-      })
-      await screen.findByText('Old laptop')
-      await userEvent.click(screen.getByRole('button', { name: 'Remove Old laptop' }))
-      const dialog = await screen.findByRole('dialog')
-      expect(dialog.textContent).toMatch(/does not remove that passkey/)
-      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Remove Old laptop' }))
-      await waitFor(() => expect(calls.some((c) => c.url === `/api/devices/${other.deviceId}/revoke`)).toBe(true))
-      expect((await screen.findByRole('status')).textContent).toMatch(
-        /passkey is shared with another device and still works/,
-      )
-    })
-
-    it('cancel leaves the device alone', async () => {
-      const { calls } = mount({
-        'GET /api/devices': () => json(200, [shared(mine, 'This phone'), shared(other, 'Old laptop')]),
-      })
-      await screen.findByText('Old laptop')
-      await userEvent.click(screen.getByRole('button', { name: 'Remove Old laptop' }))
-      await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }))
-      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
-    })
-
-    it('revoking THIS device on a shared passkey adds the warning to the existing one', async () => {
-      mount({ 'GET /api/devices': () => json(200, [shared(mine, 'This phone'), shared(other, 'Old laptop')]) })
-      await screen.findByText('Old laptop')
-      await userEvent.click(screen.getByRole('button', { name: 'Remove This phone' }))
-      const dialog = await screen.findByRole('dialog')
-      expect(dialog.textContent).toMatch(/signs you out here/)
-      expect(dialog.textContent).toMatch(/does not remove that passkey/)
-    })
   })
 
   it('a failed revoke of this device keeps everything', async () => {

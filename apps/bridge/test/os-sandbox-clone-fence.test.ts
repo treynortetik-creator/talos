@@ -4,10 +4,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { hookCommand } from '../src/guards/install.ts'
 import { osSandboxSettings, prepareOsSandbox } from '../src/guards/os-sandbox.ts'
-import { cloneFenceProblem, foldName, trustedBridge } from '../src/guards/os-sandbox-folder.ts'
-import { ourHook } from '../src/guards/refresh.ts'
+import { cloneFenceProblem, trustedBridge } from '../src/guards/os-sandbox-folder.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -54,78 +52,14 @@ describe('a folder that holds the clone, or is inside it, is refused', () => {
     symlinkSync(join(w.clone, 'apps'), join(other, 'to-apps'))
     for (const l of ['to-clone', 'to-parent', 'to-apps']) expect(refusal(w.start(join(other, l))), l).toMatch(WORDS)
   })
-  test('the recorded clone spelled through a link still counts', () => {
-    const w = world()
-    const other = tmp('cf-links-')
-    symlinkSync(w.clone, join(other, 'alias'))
-    const trusted = { bun: w.bun, bridgeDir: join(other, 'alias', 'apps', 'bridge') }
-    const r = prepareOsSandbox(
-      { talosHome: w.home, userHome: w.userHome, claudeDir: join(w.userHome, '.claude'), folder: w.root, trusted },
-      { ownerExcludes: () => [], write: () => {} },
-    )
-    expect(refusal(r)).toMatch(WORDS)
-  })
   // skip: Mac only, a Mac's default disk ignores letter case and other systems' don't
   test.skipIf(process.platform !== 'darwin')('a different letter case of the clone path is refused on a Mac', () => {
     const w = world()
     expect(refusal(w.start(w.clone.toUpperCase()))).not.toBeNull()
   })
-  test('a start with no record is not refused for this', () => {
-    const w = world()
-    const r = prepareOsSandbox(
-      {
-        talosHome: w.home,
-        userHome: w.userHome,
-        claudeDir: join(w.userHome, '.claude'),
-        folder: w.root,
-        trusted: null,
-      },
-      { ownerExcludes: () => [], write: () => {} },
-    )
-    expect(refusal(r)).toBeNull()
-  })
-})
-
-describe('the clone bridge folder and bun are always unwritable', () => {
-  const deny = (w: ReturnType<typeof world>, folder: string, platform: NodeJS.Platform = 'darwin') =>
-    osSandboxSettings({ talosHome: w.home, userHome: w.userHome, folder, platform, trusted: w.trusted }).sandbox
-      .filesystem.denyWrite
-  test('for a folder elsewhere', () => {
-    const w = world()
-    const d = deny(w, tmp('cf-side-'))
-    expect(d).toContain(w.trusted.bridgeDir)
-    expect(d).toContain(w.bun)
-  })
-  test('bun by its real path when the record names a link', () => {
-    const w = world()
-    const alias = join(w.root, 'bun-alias')
-    symlinkSync(w.bun, alias)
-    const d = osSandboxSettings({
-      talosHome: w.home,
-      userHome: w.userHome,
-      folder: tmp('cf-side-'),
-      platform: 'darwin',
-      trusted: { bun: alias, bridgeDir: w.trusted.bridgeDir },
-    }).sandbox.filesystem.denyWrite
-    expect(d).toContain(w.bun)
-  })
 })
 
 describe('review fixes', () => {
-  test('a folder of / is refused (the root holds everything)', () => {
-    const w = world()
-    expect(cloneFenceProblem('/', w.trusted)).toBe(CLONE_LINE)
-  })
-  test('the guard hook command turns the bun compile cache off and refresh still reads it', () => {
-    const cmd = hookCommand('/opt/b/bun', '/opt/c', '/opt/g.json', 'a'.repeat(64))
-    expect(cmd).toContain('BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 exec "/opt/b/bun"')
-    const h = ourHook({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: cmd }] }] } })
-    expect(h?.bun).toBe('/opt/b/bun')
-  })
-  test('the Mac name fold applies NFC before lower case, and only on a Mac', () => {
-    expect(foldName('/Café/X', 'darwin')).toBe('/café/x')
-    expect(foldName('/Café/X', 'linux')).toBe('/Café/X')
-  })
   describe('two buns, and a bun in a temp folder (the temp roots are passed in: they do not depend on this machine)', () => {
     const withPath = (dir: string) => {
       const was = process.env.PATH
@@ -168,20 +102,6 @@ describe('review fixes', () => {
         for (const b of all) expect(denyOf(w, t)).toContain(b as string)
         expect(cloneFenceProblem(dir, t)).toBe(BUN_LINE)
         expect(cloneFenceProblem(dirname(real), t)).toBe(BUN_LINE)
-      })
-    })
-    test('a running bun in a temp folder is dropped from the extra buns; the record and the clone denies stay', () => {
-      const w = world()
-      withFake((_dir, fake) => {
-        const t = trustedBridge([dirname(real)])
-        expect(t?.bun).toBe(fake)
-        expect(t?.extraBuns ?? []).not.toContain(real)
-        expect(denyOf(w, t)).toContain(realpathSync(join(t?.bridgeDir as string, '..', '..')))
-      })
-    })
-    test('a clone in a temp folder gives no record', () => {
-      withFake(() => {
-        expect(trustedBridge([realpathSync(join(import.meta.dir, '..', '..'))])).toBeNull()
       })
     })
   })

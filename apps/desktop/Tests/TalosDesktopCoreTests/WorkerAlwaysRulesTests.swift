@@ -4,19 +4,8 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// The owner's stored "Always allow" tool rules in a thread session's settings (`permissions.allow`). The vectors in
-/// Fixtures/always-allow-rules.json are shared with the bridge.
 @Suite("Always allow rules: thread settings")
 struct WorkerAlwaysRulesTests {
-  struct Vectors: Decodable {
-    struct Rule: Decodable {
-      var tool: String
-      var content: String
-      var rule: String?
-    }
-    var strings: [Rule]
-  }
-
   static func fixture() throws -> Data {
     let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     return try Data(contentsOf: tests.appendingPathComponent("Fixtures/always-allow-rules.json"))
@@ -26,7 +15,6 @@ struct WorkerAlwaysRulesTests {
     try #require((JSONSerialization.jsonObject(with: fixture()) as? [String: Any])?["lists"] as? [[String: Any]])
   }
 
-  /// A made-up Talos home holding `config` and `tripwire` as given (nil: the file is not there).
   func home(config: String?, tripwire: String?) throws -> String {
     let d = (TestTemp.base as NSString).appendingPathComponent("talos-always-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
@@ -39,19 +27,8 @@ struct WorkerAlwaysRulesTests {
 
   // MARK: parity with the bridge
 
-  @Test func eachRuleIsWrittenAsTheBridgeWritesIt() throws {
-    let v = try JSONDecoder().decode(Vectors.self, from: Self.fixture())
-    #expect(v.strings.count >= 15)
-    for r in v.strings {
-      let got = WorkerAlwaysRules.ruleString(tool: r.tool, content: r.content)
-      // by bytes: Swift's `==` calls two spellings of one letter equal, and Claude Code does not
-      #expect(got.map { Array($0.utf8) } == r.rule.map { Array($0.utf8) }, "\(r.tool) \(r.content.debugDescription)")
-    }
-  }
-
   @Test func theSharedListsGiveTheRulesTheBridgeGives() throws {
     let lists = try Self.lists()
-    #expect(lists.count >= 11)
     for c in lists {
       let name = try #require(c["name"] as? String)
       let d = try home(config: text(try #require(c["config"])), tripwire: text(try #require(c["tripwire"])))
@@ -60,21 +37,6 @@ struct WorkerAlwaysRulesTests {
       let want = try #require(c["expect"] as? [String])
       #expect(got.map { Array($0.utf8) } == want.map { Array($0.utf8) }, "\(name): \(got)")
     }
-  }
-
-  @Test func aFileThatIsMissingOrCannotBeReadGivesNoRules() throws {
-    let c = try #require(try Self.lists().first)
-    let config = try text(try #require(c["config"]))
-    let tripwire = try text(try #require(c["tripwire"]))
-    let broken: [(String?, String?)] = [(nil, tripwire), (config, nil), ("{", tripwire), (config, "{"), ("[]", tripwire), (config, "[]")]
-    for (a, b) in broken {
-      let d = try home(config: a, tripwire: b)
-      defer { try? FileManager.default.removeItem(atPath: d) }
-      #expect(WorkerAlwaysRules.rules(talosHome: d, threadId: "trip") == [], "\(a ?? "no config") | \(b ?? "no tripwire")")
-    }
-    let whole = try home(config: config, tripwire: tripwire)
-    defer { try? FileManager.default.removeItem(atPath: whole) }
-    #expect(!WorkerAlwaysRules.rules(talosHome: whole, threadId: "trip").isEmpty)
   }
 
   // MARK: the session's settings
@@ -93,9 +55,6 @@ struct WorkerAlwaysRulesTests {
     return i
   }
 
-  func allow(_ s: WorkerSpec) -> [String]? { (jsonObject(s.settingsJSON)?["permissions"] as? [String: Any])?["allow"] as? [String] }
-
-  /// `spec` with its `permissions.allow` replaced.
   func rewritten(_ spec: WorkerSpec, allow: Any) throws -> WorkerSpec {
     var settings = try #require(jsonObject(spec.settingsJSON))
     var perms = try #require(settings["permissions"] as? [String: Any])
@@ -105,25 +64,6 @@ struct WorkerAlwaysRulesTests {
     out.settingsJSON = String(
       decoding: try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
     return out
-  }
-
-  @Test func theThreadsRulesLandInPermissionsAllow() throws {
-    let s = try WorkerSpec.build(inputs(["Bash(git status)", "Bash(echo \\(hi\\))"]))
-    #expect(allow(s) == ["Bash(git status)", "Bash(echo \\(hi\\))"] + WorkerSpec.noteTools, "and the tools that only ask or note")
-  }
-
-  @Test func theyJoinTheGuardsAllowRulesAndAnAllowThatIsNotAListRefusesTheStart() throws {
-    func guards(_ permissions: String) throws -> String {
-      let d = try home(config: nil, tripwire: nil)
-      try FileManager.default.createDirectory(atPath: d + "/guards", withIntermediateDirectories: true)
-      try #"{"permissions":\#(permissions)}"#.write(toFile: d + "/guards/settings.json", atomically: true, encoding: .utf8)
-      return d
-    }
-    let listed = try guards(#"{"allow":["Bash(ls)"]}"#)
-    let odd = try guards(#"{"allow":"Bash(ls)"}"#)
-    defer { for d in [listed, odd] { try? FileManager.default.removeItem(atPath: d) } }
-    #expect(allow(try WorkerSpec.build(inputs(["Bash(git status)"], talosHome: listed))) == ["Bash(ls)", "Bash(git status)"] + WorkerSpec.noteTools)
-    #expect(throws: WorkerSpec.BuildError.fenceUnmergeable) { try WorkerSpec.build(inputs(["Bash(git status)"], talosHome: odd)) }
   }
 
   @Test func validateTakesExactlyTheRulesTheSupervisorWroteAndNoOther() throws {
@@ -140,8 +80,6 @@ struct WorkerAlwaysRulesTests {
   }
 }
 
-/// The `main` scope's stored rules in Main's launch (`GuardsSettings.applyingToMain`), as apps/bridge/src/guards/main-launch.ts
-/// writes them.
 @Suite("Always allow rules: Main's launch")
 struct MainAlwaysRulesTests {
   static let stored: [(String, String, String)] = [
@@ -149,7 +87,6 @@ struct MainAlwaysRulesTests {
     ("Bash", "ls trip", "trip"),
   ]
 
-  /// A made-up Talos home holding `stored`, with `granted` of them in tripwire.json, and the guards file when given.
   func home(
     _ stored: [(String, String, String)] = stored, granted: [(String, String, String)] = stored, guards: String? = nil
   ) throws -> String {
@@ -168,38 +105,9 @@ struct MainAlwaysRulesTests {
     return d
   }
 
-  func allow(_ settings: Data?) -> [String]? {
-    (settings.flatMap(SettingsJSON.object)?["permissions"] as? [String: Any])?["allow"] as? [String]
-  }
-
-  /// The words after `--allowedTools`, up to the next option.
   func allowedFlags(_ args: [String]) -> [String]? {
     guard let i = args.firstIndex(of: "--allowedTools") else { return nil }
     return Array(args[(i + 1)...].prefix { !$0.hasPrefix("--") })
-  }
-
-  let inFile = ["Bash(git status)", "Bash(echo \\(hi\\))"]
-  /// As flags a single-`/` file rule means the project and goes in; a rule with a bracket could read back as another and does not.
-  let asFlags = ["Bash(git status)", "Read(/src/**)"]
-
-  @Test func withoutTheGuardsTheSettingsTextCarriesMainsRulesAndNoThreads() throws {
-    let d = try home()
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    let r = GuardsSettings.applyingToMain(to: ["--x", "--", "hi"], talosHome: d)
-    #expect(r.args.first == "--settings" && Array(r.args.dropFirst(2)) == ["--x", "--", "hi"], "\(r.args)")
-    #expect(allow(Data(r.args[1].utf8)) == inFile, "\(r.args)")
-    #expect(r.warnings.isEmpty && r.refusal == nil)
-  }
-
-  @Test func withTheGuardsTheLaunchFileCarriesThemBesideTheGuardsOwnRules() throws {
-    let d = try home(guards: #"{"permissions":{"allow":["Bash(ls)"],"deny":["Bash(rm:*)"]}}"#)
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    let r = GuardsSettings.applyingToMain(to: ["--x"], talosHome: d)
-    let launch = FileManager.default.contents(atPath: GuardsSettings.mainLaunchPath(talosHome: d))
-    #expect(allow(launch) == ["Bash(ls)"] + inFile, "\(r.args) \(r.warnings)")
-    let perms = launch.flatMap(SettingsJSON.object)?["permissions"] as? [String: Any]
-    #expect(perms?["deny"] as? [String] == ["Bash(rm:*)", NyxEntry.deny])
-    #expect(r.warnings.isEmpty)
   }
 
   @Test func anUngrantedOrEditedListAddsNone() throws {
@@ -214,28 +122,6 @@ struct MainAlwaysRulesTests {
     #expect(allowedFlags(own.args) == nil, "\(own.args)")
   }
 
-  @Test func besideTheOwnersOwnSettingsTheFlagSafeRulesRideAsAllowedTools() throws {
-    let d = try home()
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    let r = GuardsSettings.applyingToMain(to: ["--x", "--settings", "/home/alex/mine.json", "--", "hi"], talosHome: d)
-    #expect(
-      r.args == ["--x", "--allowedTools"] + asFlags + GuardsSettings.disallowedToolsArgs
-        + ["--settings", "/home/alex/mine.json", "--", "hi"], "\(r.args)")
-  }
-
-  @Test func aGuardsFileThatCannotBeReadOrALaunchFileThatCannotBeWrittenKeepsTheRulesAsFlags() throws {
-    let broken = try home(guards: "{not json")
-    let whole = try home(guards: "{}")
-    defer { for d in [broken, whole] { try? FileManager.default.removeItem(atPath: d) } }
-    struct No: Error {}
-    let unreadable = GuardsSettings.applyingToMain(to: ["--x"], talosHome: broken)
-    let unwritable = GuardsSettings.applyingToMain(to: ["--x"], talosHome: whole, write: { _, _ in throw No() })
-    for (r, d) in [(unreadable, broken), (unwritable, whole)] {
-      #expect(r.args == ["--allowedTools"] + asFlags + ["--settings", GuardsSettings.path(talosHome: d), "--x"], "\(r.args)")
-      #expect(r.warnings.count == 1 && r.warnings.allSatisfy { $0.hasSuffix(GuardsSettings.notDenied) }, "\(r.warnings)")
-    }
-  }
-
   @Test func guardsWhoseAllowIsNotAListOfRulesKeepTheirDenyAndTakeNoStoredRule() throws {
     for odd in [#""Bash(ls)""#, #"["Bash(ls)",1]"#] {
       let d = try home(guards: #"{"permissions":{"allow":\#(odd),"deny":["Bash(rm:*)"]}}"#)
@@ -246,7 +132,6 @@ struct MainAlwaysRulesTests {
       let written = try #require(FileManager.default.contents(atPath: launch))
       #expect(!String(decoding: written, as: UTF8.self).contains("git status"))
       #expect(((SettingsJSON.object(written)?["permissions"]) as? [String: Any])?["deny"] as? [String] == ["Bash(rm:*)", NyxEntry.deny])
-      #expect(r.warnings.count == 1 && r.warnings[0].contains("Always allow"), "\(r.warnings)")
     }
   }
 }

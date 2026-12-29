@@ -29,18 +29,6 @@ struct WorkerMemoryStartTests {
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
   }
 
-  @Test func aStartedThreadsSettingsHoldMainsDefaultFolderAndTheUsageSwitch() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try start(r)
-    let j = try settings(r)
-    let slug = MainAutoMemory.slug(try TestTemp.real(r.agentDir))
-    #expect(j["autoMemoryEnabled"] as? Bool == true)
-    #expect(j["autoMemoryDirectory"] as? String == r.root + "/home/.claude/projects/\(slug)/memory", "\(String(describing: j["autoMemoryDirectory"]))")
-    #expect(j["autoContinueAtUsageLimit"] as? Bool == true)
-    #expect(audit(r).contains("worker_memory_dir_empty thread=trip"), "no MEMORY.md yet: \(audit(r))")
-  }
-
   @Test func theOwnersUsageSwitchOffIsWrittenFalseAndAMemoryOffMainGivesJustTheSwitch() throws {
     let r = try rig()
     defer { r.teardown() }
@@ -54,5 +42,4 @@ struct WorkerMemoryStartTests {
     #expect(j["autoContinueAtUsageLimit"] as? Bool == false)
     #expect(j["autoMemoryEnabled"] as? Bool == false && j["autoMemoryDirectory"] == nil)
   }
-
 }

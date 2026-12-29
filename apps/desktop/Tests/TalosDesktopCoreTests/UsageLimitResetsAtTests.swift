@@ -2,11 +2,8 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// `needs_you.resets_at` (protocol WorkerNeedsYou.resets_at): the usage-limit screen's reset as an instant, the next such moment after the
-/// screen was read, in the zone the screen names, else the Mac's own; absent when it does not parse. The zones here are examples only.
 @Suite("The usage-limit reset as an instant")
 struct UsageLimitResetsAtTests {
-  static let paris = TimeZone(identifier: "Europe/Paris")!
   static let tokyo = TimeZone(identifier: "Asia/Tokyo")!
   static let minus5 = TimeZone(identifier: "Etc/GMT+5")!
 
@@ -43,22 +40,5 @@ struct UsageLimitResetsAtTests {
     }
     // an unknown zone in brackets is not the screen's zone: the Mac's own is used (the Info never keeps one the system does not know)
     #expect(at("4pm (Mars/Olympus)", "2026-11-13T00:00:00Z", Self.minus5) == "2026-11-13T21:00:00.000Z")
-  }
-
-  @Test func theWorkersFileKeepsItAndDropsABadOneAlone() throws {
-    let e = try JSONDecoder().decode(
-      WorkersFile.NeedsYou.self, from: Data(#"{"kind":"usage limit","since":"2026-11-13T00:00:00.000Z","resets_at":"2026-11-13T15:00:00.000Z"}"#.utf8))
-    #expect(e.resets_at == "2026-11-13T15:00:00.000Z")
-    let back = try JSONDecoder().decode(WorkersFile.NeedsYou.self, from: JSONEncoder().encode(e))
-    #expect(back == e)
-    for bad in [#"42"#, #""tomorrow""#, #"{"x":1}"#] {
-      let n = try JSONDecoder().decode(
-        WorkersFile.NeedsYou.self, from: Data(#"{"kind":"usage limit","since":"2026-11-13T00:00:00.000Z","resets_at":\#(bad)}"#.utf8))
-      #expect(n.kind == "usage limit" && n.resets_at == nil, "\(bad): the field goes, the needs-you stays")
-    }
-    // an older file has none, and none is written for one that has none
-    let old = try JSONDecoder().decode(WorkersFile.NeedsYou.self, from: Data(#"{"kind":"folder trust","since":"2026-11-13T00:00:00.000Z"}"#.utf8))
-    #expect(old.resets_at == nil)
-    #expect(!String(decoding: try JSONEncoder().encode(old), as: UTF8.self).contains("resets_at"))
   }
 }

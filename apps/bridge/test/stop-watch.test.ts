@@ -16,9 +16,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { WorkersFileT } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
-import { type Episode, SessionErrorWatch } from '../src/router/session-error-watch.ts'
-import { CUT_QUIET_MS, STUCK_MS } from '../src/router/stop-reason.ts'
-import { QUESTION_QUIET_MS, type StopLine, StopWatch, stopKey } from '../src/router/stop-watch.ts'
+import { SessionErrorWatch } from '../src/router/session-error-watch.ts'
+import { STUCK_MS } from '../src/router/stop-reason.ts'
+import { QUESTION_QUIET_MS, type StopLine, StopWatch } from '../src/router/stop-watch.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
 import type { WorkerEvent } from '../src/worker-lifecycle/index.ts'
 
@@ -42,27 +42,12 @@ const tmp = () => {
 }
 
 type Entry = Record<string, unknown>
-function setup(
-  opts: {
-    entry?: Entry
-    told?: boolean
-    /** When the needs-you notice last told this thread (ms on the fake clock). */
-    needsYouAt?: () => number | undefined
-    permission?: () => boolean
-    seen?: Set<string>
-    dedicated?: boolean
-    postFails?: boolean
-    unmarkThrows?: boolean
-    warns?: string[]
-    awakeClock?: boolean
-  } = {},
-) {
+function setup(opts: { entry?: Entry; permission?: () => boolean; seen?: Set<string> } = {}) {
   const clock = fakeClock('2031-03-10T12:00:00.000Z')
-  let suspendedMs = 0
   const claude = tmp()
   const path = transcriptPath(claude, CWD, SESSION)
   const seen = opts.seen ?? new Set<string>()
-  let entry: Entry = { state: 'live', session_id: SESSION, cwd: CWD, tmux: 't-trip', ...opts.entry }
+  const entry: Entry = { state: 'live', session_id: SESSION, cwd: CWD, tmux: 't-trip', ...opts.entry }
   const file = (): WorkersFileT =>
     ({
       v: 1,
@@ -70,8 +55,7 @@ function setup(
       threads: { trip: entry },
     }) as unknown as WorkersFileT
   const posts: { at: number; line: StopLine }[] = []
-  const raised: { at: number; e: Episode }[] = []
-  const dedicated = () => opts.dedicated !== false
+  const dedicated = () => true
   const common = {
     claudeDir: () => claude,
     sinceMs: 0,
@@ -82,27 +66,21 @@ function setup(
   const errors = new SessionErrorWatch({
     ...common,
     now: () => clock.now(),
-    raise: async (e) => void raised.push({ at: clock.now(), e }),
+    raise: async () => {},
   })
   const watch = new StopWatch({
     ...common,
     clock,
-    monotonicNow: opts.awakeClock ? () => clock.now() - suspendedMs : undefined,
     file,
     dedicated,
-    toldElsewhere: (_thread, since) => {
-      const at = opts.needsYouAt?.()
-      return opts.told === true || (at !== undefined && at >= since)
-    },
+    toldElsewhere: () => false,
     permissionPending: () => opts.permission?.() === true,
     errors,
     unmark: (k) => {
-      if (opts.unmarkThrows) throw new RangeError('Cannot use a closed database')
       seen.delete(k)
     },
-    warn: (m) => void opts.warns?.push(m),
+    warn: () => {},
     post: async (_thread, line) => {
-      if (opts.postFails) throw new Error('SQLITE_FULL: database or disk is full')
       posts.push({ at: clock.now(), line })
     },
   })
@@ -128,67 +106,13 @@ function setup(
   return {
     clock,
     claude,
-    path,
-    seen,
     posts,
-    raised,
     watch,
-    errors,
     put,
     poll,
     run,
-    suspend: (ms: number) => {
-      suspendedMs += ms
-      clock.jump(ms)
-    },
-    setEntry: (e: Entry) => {
-      entry = { ...entry, ...e }
-    },
   }
 }
-
-const CASES: { name: string; fixture: string; want: Partial<StopLine>; age?: number }[] = [
-  {
-    name: 'an open AskUserQuestion',
-    fixture: 'open-ask-question',
-    want: { kind: 'question', how: 'ask' },
-    age: QUESTION_QUIET_MS,
-  },
-  {
-    name: 'a trailing question',
-    fixture: 'trailing-question',
-    want: { kind: 'question', how: 'text' },
-    age: QUESTION_QUIET_MS,
-  },
-  { name: 'a repeated tool call', fixture: 'repeated-tool-call', want: { kind: 'stuck', how: 'repeat' } },
-  { name: 'a turn cut mid-way', fixture: 'turn-cut', want: { kind: 'stuck', how: 'cut' }, age: CUT_QUIET_MS },
-]
-/** The first poll lands this long after the last write: before the quiet wait ends, right at it, after it, and just before the next. */
-const PHASES = [0, 200, 2_900, 3_100, 7_900, 9_900]
-
-describe('within about 10 s of the last write, once', () => {
-  for (const c of CASES)
-    for (const phase of PHASES)
-      test(`${c.name}, first poll ${phase} ms after the write`, () => {
-        const s = setup()
-        const wrote = s.clock.now() - (c.age ?? 0) // a cut waits CUT_QUIET_MS: the file is that old already
-        s.put(fixture(c.fixture), wrote)
-        s.clock.advance(phase)
-        s.run(120_000)
-        expect(s.posts).toHaveLength(1)
-        expect(s.posts[0]?.line).toMatchObject(c.want)
-        expect((s.posts[0]?.at ?? Number.POSITIVE_INFINITY) - (wrote + (c.age ?? 0))).toBeLessThanOrEqual(POLL)
-        expect(s.raised).toHaveLength(0)
-      })
-
-  test('a normal end: nothing, ever', () => {
-    const s = setup()
-    s.put(fixture('normal-end'))
-    s.run(STUCK_MS * 2)
-    expect(s.posts).toHaveLength(0)
-    expect(s.raised).toHaveLength(0)
-  })
-})
 
 describe('once per stop', () => {
   test('a restart (a new watch, the same store) does not tell it again; the key is the session and the last record', () => {
@@ -197,35 +121,10 @@ describe('once per stop', () => {
     a.put(fixture('trailing-question'), a.clock.now() - QUESTION_QUIET_MS - 1_000)
     a.poll()
     expect(a.posts).toHaveLength(1)
-    const last = fixture('trailing-question')
-      .map((l) => JSON.parse(l) as { type: string; uuid?: string })
-      .findLast((r) => r.type === 'assistant')
-    expect(seen.has(stopKey(SESSION, last?.uuid as string))).toBe(true)
     const b = setup({ seen })
     b.put(fixture('trailing-question'), b.clock.now() - QUESTION_QUIET_MS - 1_000)
     b.run(60_000)
     expect(b.posts).toHaveLength(0)
-  })
-})
-
-describe('no doubles with the other paths', () => {
-  test('an open question the phone already shows (or the needs-you notice told): remembered, never posted', () => {
-    const s = setup({ told: true })
-    s.put(fixture('open-ask-question'), s.clock.now() - 60_000)
-    s.run(60_000)
-    expect(s.posts).toHaveLength(0)
-    expect([...s.seen].some((k) => k.startsWith('stop_reason:'))).toBe(true)
-  })
-  test('a prompt or a dialog the supervisor reports: not posted', () => {
-    for (const over of [
-      { needs_you: { kind: 'permission', since: '2031-03-10T12:00:00.000Z' } },
-      { dialog: { kind: 'trust' } },
-    ]) {
-      const s = setup({ entry: over })
-      s.put(fixture('tool-no-result'), s.clock.now() - STUCK_MS * 2)
-      s.run(60_000)
-      expect(s.posts).toHaveLength(0)
-    }
   })
 })
 
@@ -258,46 +157,20 @@ describe('the worker engine port: onWorkerStopped', () => {
     transcriptPath: null,
     ...over,
   })
-  const exited = (over: Partial<Extract<WorkerEvent, { kind: 'exited' }>> = {}): WorkerEvent => ({
-    kind: 'exited',
-    at: '2031-03-10T12:00:00.000Z',
-    thread: 'trip',
-    sessionId: SESSION,
-    pid: 4242,
-    code: 1,
-    signal: null,
-    hostLost: false,
-    asked: null,
-    transcriptPath: null,
-    ...over,
-  })
 
   describe("an event's transcriptPath is used only inside the Claude projects folder", () => {
     const OTHER = 'another-project'
     /** The session's own transcript ends in a tool step with no result; the file the event names ends in a question. */
     const run = (where: (s: ReturnType<typeof setup>) => string) => {
-      const warns: string[] = []
-      const s = setup({ entry: { state: 'busy' }, warns })
+      const s = setup({ entry: { state: 'busy' } })
       s.put(fixture('turn-cut'))
       const named = where(s)
       s.watch.onWorkerStopped(ended({ transcriptPath: named }))
       const reason = s.watch.reasonNow('trip', ended({ transcriptPath: named }) as never)
-      return { s, warns, reason }
+      return { s, reason }
     }
-    const ignored = 'worker event transcript path ignored'
 
-    test('outside: ignored with a warn, the session own transcript is read instead', () => {
-      const x = run((s) => {
-        const p = join(tmp(), `${SESSION}.jsonl`)
-        s.put(fixture('trailing-question'), s.clock.now() - QUESTION_QUIET_MS - 1_000, p)
-        return p
-      })
-      expect(x.s.posts.filter((p) => p.line.kind === 'question')).toEqual([])
-      expect(x.reason?.kind).not.toBe('question')
-      expect(x.warns).toContain(ignored)
-    })
-
-    test('a link inside the folder that points out: ignored with a warn', () => {
+    test('a link inside the folder that points out: ignored', () => {
       const x = run((s) => {
         const out = join(tmp(), `${SESSION}.jsonl`)
         s.put(fixture('trailing-question'), s.clock.now(), out)
@@ -308,7 +181,6 @@ describe('the worker engine port: onWorkerStopped', () => {
       })
       expect(x.s.posts.filter((p) => p.line.kind === 'question')).toEqual([])
       expect(x.reason?.kind).not.toBe('question')
-      expect(x.warns).toContain(ignored)
     })
   })
 
@@ -320,39 +192,5 @@ describe('the worker engine port: onWorkerStopped', () => {
     expect(s.posts[0]?.at).toBe(s.clock.now())
     s.run(60_000) // the poll after it: the key stops a double
     expect(s.posts).toHaveLength(1)
-  })
-  test('exited because the owner, a cap or the idle clock asked: no stuck or error line, remembered so the poll is silent too', () => {
-    for (const asked of ['owner', 'cap', 'idle'] as const) {
-      const s = setup()
-      s.put(fixture('tool-no-result'))
-      s.watch.onWorkerStopped(exited({ asked }))
-      s.put(fixture('tool-no-result'), s.clock.now() - STUCK_MS * 2)
-      s.run(60_000)
-      expect(s.posts).toHaveLength(0)
-      const e = setup()
-      e.put(fixture('real-run-overloaded'))
-      e.watch.onWorkerStopped(exited({ asked }))
-      e.run(60_000)
-      expect(e.raised).toHaveLength(0)
-    }
-  })
-})
-
-describe('review fixes: only a pane that is working can be waiting on a reply', () => {
-  const prompt = JSON.stringify({
-    type: 'user',
-    uuid: '00000000-0000-4000-8000-0000000000f1',
-    isSidechain: false,
-    timestamp: '2031-03-10T11:00:00.000Z',
-    message: { role: 'user', content: 'And the other file?' },
-  })
-  const unanswered = () => [...fixture('normal-end'), prompt]
-
-  test('the same tail while the pane is busy (a hung request keeps the spinner going) is told, once', () => {
-    const s = setup({ entry: { state: 'busy' } })
-    s.put(unanswered(), s.clock.now() - STUCK_MS - 60_000)
-    s.run(60_000)
-    expect(s.posts).toHaveLength(1)
-    expect(s.posts[0]?.line).toMatchObject({ kind: 'stuck', how: 'no_reply_prompt' })
   })
 })

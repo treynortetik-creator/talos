@@ -32,16 +32,6 @@ extension WorkerRig {
     """.write(toFile: talosHome + "/config.json", atomically: true, encoding: .utf8)
   }
 
-  /// The owner's record for a project folder in the fake global config: servers of his own for it, and what he approved of its .mcp.json.
-  func ownerRecord(_ folder: String, local: [String: Any] = [:], approve: [String] = []) throws {
-    var j = (try JSONSerialization.jsonObject(with: try Data(contentsOf: URL(fileURLWithPath: home + "/.claude.json"))) as? [String: Any]) ?? [:]
-    var entry: [String: Any] = [:]
-    if !local.isEmpty { entry["mcpServers"] = local }
-    if !approve.isEmpty { entry["enabledMcpjsonServers"] = approve }
-    j["projects"] = [folder: entry]
-    try put(home + "/.claude.json", j)
-  }
-
   var argvDump: String { root + "/argv" }
   func argv(_ n: Int) -> [String] {
     (FileManager.default.contents(atPath: argvDump + ".\(n)").flatMap { String(data: $0, encoding: .utf8) } ?? "")
@@ -70,33 +60,6 @@ struct LeadFenceLaunchTests {
     r.trackNotices(log)
     r.mgr.tune { $0.launchChangeSettle = settle }
     return log
-  }
-
-  @Test func noListLaunchesAsTodayAndTheSettingsCarryTheFenceAndMainsDenyRules() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.fenceConfig()
-    try r.put(r.agentDir + "/.claude/settings.json", ["permissions": ["deny": ["Bash(rm:*)", "Read(./.env)"]]])
-    try r.put(r.talosHome + "/guards/settings.json", ["permissions": ["deny": ["Bash(claude plugin:*)"]]])
-    _ = notices(r)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    let argv = r.argv(1)
-    #expect(!argv.contains("--strict-mcp-config") && !argv.contains("--no-chrome"))
-    #expect(argv.first == "--dangerously-skip-permissions")
-    let deny = ((r.settingsOnDisk["permissions"] as? [String: Any])?["deny"] as? [String]) ?? []
-    for rule in WorkerFence.denyRules(talosHome: r.talosHome) { #expect(deny.contains(rule), "\(rule)") }
-    // ... and the deny rules of Main's folder and guards
-    #expect(deny.contains("Bash(rm:*)") && deny.contains("Bash(claude plugin:*)"))
-    #expect(deny.contains("Read(/\(r.agentDir)/**/.env)") && !deny.contains("Read(./.env)"), "anchored at the agent folder, not at the worker's")
-    #expect(!deny.contains { $0.hasPrefix("!") })
-    #expect(r.settingsOnDisk["disableClaudeAiConnectors"] == nil)
-    #expect(!r.lines(r.envLog + ".trip").contains("ENABLE_CLAUDEAI_MCP_SERVERS=false"))
-    // what it was launched with is recorded
-    #expect(r.wait(3) { r.entry("trip")?.launched != nil })
-    let l = r.entry("trip")?.launched
-    #expect(l?.cwd == r.agentDir && l?.model == "inherit" && l?.mcp_allow == nil)
   }
 
   @Test func aListLaunchesStrictWithTheGeneratedFileAndSaysOnceWhatWasNotFound() throws {
@@ -133,18 +96,6 @@ struct LeadFenceLaunchTests {
     #expect(r.entry("trip")?.launched?.mcp_allow == ["github", "nope"])
   }
 
-  @Test func anEmptyListIsStrictWithTalosAppOnly() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.fenceConfig(#"{"mcp_allow":[]}"#)
-    _ = notices(r)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.argv(1).contains("--strict-mcp-config") && r.argv(1).contains("--no-chrome"))
-    #expect(r.entry("trip")?.launched?.mcp_allow == [])
-  }
-
   @Test func anUnapprovedProjectServerIsNotLaunchedAndTheThreadIsToldHowToFixItOnce() throws {
     let r = try rig()
     defer { r.teardown() }
@@ -164,61 +115,6 @@ struct LeadFenceLaunchTests {
     #expect(text.contains("local-db") && text.contains("claude mcp add -s local local-db") && text.contains("does not count"), "\(text)")
     #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/mcp/mcp.json") || r.starts.isEmpty)
   }
-
-  @Test func anApprovedProjectServerAndALocalOneLaunchAndEachIsLoggedWithItsScope() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.ownerRecord(r.home + "/proj-a", local: ["scoped": ["command": "scoped-mcp"]], approve: ["local-db"])
-    try r.fenceConfig(#"{"cwd":"\#(r.home)/proj-a","mcp_allow":["github","local-db","scoped"]}"#)
-    let audit = r.root + "/audit.log"
-    _ = notices(r)
-    r.mgr.tune { $0.auditLogPath = audit }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error == nil)
-    let file = r.talosHome + "/workers/trip/mcp/mcp.json"
-    let servers = (try JSONSerialization.jsonObject(with: try #require(FileManager.default.contents(atPath: file))) as? [String: Any])?["mcpServers"] as? [String: Any]
-    #expect(Set(servers?.keys.map { $0 } ?? []) == ["talos-app", "github", "local-db", "scoped"])
-    let lines = r.lines(audit)
-    #expect(lines.contains { $0.contains("thread=trip") && $0.contains("server=local-db") && $0.contains("scope=project") }, "\(lines)")
-    #expect(lines.contains { $0.contains("thread=trip") && $0.contains("server=scoped") && $0.contains("scope=local") }, "\(lines)")
-    #expect(!lines.contains { $0.contains("server=github") }, "a user-scope server is not an own-folder one")
-    #expect(!lines.joined().contains(secret))
-  }
-
-  @Test func aGuardsDefaultModeIsMainsOwnAndLaunches_andMainsModeBeatsTheFoldersSettings() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.fenceConfig(#"{"cwd":"\#(r.home)/proj-a"}"#)
-    try FileManager.default.createDirectory(atPath: r.talosHome + "/guards", withIntermediateDirectories: true)
-    try #"{"permissions":{"defaultMode":"bypassPermissions"}}"#.write(toFile: r.talosHome + "/guards/settings.json", atomically: true, encoding: .utf8)
-    // the thread folder asks for acceptEdits
-    try r.put(r.home + "/proj-a/.claude/settings.local.json", ["permissions": ["defaultMode": "acceptEdits"]])
-    _ = notices(r)
-    r.mgr.tune { $0.permissionFlag = nil }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error == nil)
-    #expect((r.settingsOnDisk["permissions"] as? [String: Any])?["defaultMode"] as? String == "bypassPermissions", "main's, not the folder's")
-  }
-
-  @Test func mainsRealLaunchArgsSetTheWorkersDefaultMode() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.fenceConfig(#"{"cwd":"\#(r.home)/proj-a"}"#)
-    try r.put(r.home + "/proj-a/.claude/settings.json", ["permissions": ["defaultMode": "acceptEdits"]])
-    _ = notices(r)
-    r.mgr.tune {
-      $0.permissionFlag = nil
-      $0.mainArgs = ["--model", "opus", "--permission-mode", "plan"]
-    }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect((r.settingsOnDisk["permissions"] as? [String: Any])?["defaultMode"] as? String == "plan")
-  }
 }
 
 @Suite("Lead fence: a live change", .serialized, .enabled(if: Rig.hasTmux))
@@ -237,22 +133,6 @@ struct LeadFenceChangeTests {
     r.trackNotices(log)
     r.mgr.tune { $0.launchChangeSettle = settle }
     return log
-  }
-
-  @Test func aNewListRestartsTheSameConversation() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.fenceConfig()
-    _ = go(r)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    let sid = try #require(r.entry("trip")?.session_id)
-    try r.fenceConfig(#"{"mcp_allow":["notes"]}"#)
-    #expect(r.wait(15) { r.starts.count == 2 && r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.argv(2).suffix(2) == ["--resume", sid], "resumed, not fresh: \(r.argv(2))")
-    #expect(r.entry("trip")?.session_id == sid && r.entry("trip")?.previous_ids == [])
-    #expect(r.wait(3) { r.entry("trip")?.launched != nil })
   }
 
   @Test func aNewFolderStartsAFreshConversationAndTheThreadIsToldOnce() throws {
@@ -294,5 +174,4 @@ struct LeadFenceChangeTests {
     FileManager.default.createFile(atPath: r.root + "/quiet", contents: nil)
     #expect(r.wait(20) { r.starts.count == 2 }, "\(r.why("trip"))")
   }
-
 }

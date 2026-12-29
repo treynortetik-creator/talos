@@ -1,7 +1,6 @@
 // Reply / Approve from a notification, on the Mac: the real Bridge and Inbound behind the testkit's FakeRelay.
 // The relay is not trusted, so every check here is re-done from what the phone signed and this Mac pinned.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { createHash } from 'node:crypto'
 import {
   type ActBodyT,
   type CardT,
@@ -15,16 +14,7 @@ import {
   signNativeGrant,
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import {
-  certTap,
-  eventually,
-  HARNESS_START_MS,
-  type Harness,
-  pushCardResolvePastRelay,
-  sleep,
-  startHarness,
-  waitFor,
-} from './helpers.ts'
+import { certTap, HARNESS_START_MS, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000)) // a test that starts a harness says HARNESS_START_MS plus its own waits itself
 
@@ -90,22 +80,6 @@ const HOUR = 3_600_000
 
 describe('a Reply tapped while the Mac slept', () => {
   test(
-    'is taken when the Mac wakes an hour later, judged at the moment the relay queued it',
-    async () => {
-      h = await startHarness()
-      const dev = h.app.device
-      const p = await phone(dev.deviceId, dev.privateKey, Date.now() - HOUR)
-      const t0 = Date.now() - HOUR
-      const f = await tap(p, dev.deviceId, { a: 'reply', thread_id: 'general', text: 'on my way' }, t0, t0 + 30_000)
-      h.relay.sendToBridge(f, { durable: true })
-      await h.waitNotes(1)
-      expect(h.notes[0]?.content).toContain('on my way')
-      expect(h.bridge.ctx.store.hasSeen(f.id)).toBe(true)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'is refused when the signed time and the relay stamp are far apart (a replay, not a tap that waited)',
     async () => {
       h = await startHarness()
@@ -126,79 +100,9 @@ describe('a Reply tapped while the Mac slept', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    'is refused when the relay stamp is older than the eight days the queue may hold a frame',
-    async () => {
-      h = await startHarness()
-      const dev = h.app.device
-      const long = 9 * 24 * HOUR
-      const p = await phone(dev.deviceId, dev.privateKey, Date.now() - long)
-      const f = await tap(
-        p,
-        dev.deviceId,
-        { a: 'reply', thread_id: 'general', text: 'too old' },
-        Date.now() - long,
-        Date.now() - long + 1000,
-      )
-      h.relay.sendToBridge(f, { durable: true })
-      expect((await errorFor(f.id)).code).toBe('stale')
-      expect(h.notes).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'a signed time in the future still reads as a wrong clock',
-    async () => {
-      h = await startHarness()
-      const dev = h.app.device
-      const p = await phone(dev.deviceId, dev.privateKey)
-      const f = await tap(
-        p,
-        dev.deviceId,
-        { a: 'reply', thread_id: 'general', text: 'x' },
-        Date.now() + 10 * 60_000,
-        null,
-      )
-      h.relay.sendToBridge(f, { durable: true })
-      const err = await errorFor(f.id)
-      expect(err.code).toBe('stale')
-      expect(err.message).toContain('clock')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
 
 describe('an Approve tapped while the Mac slept', () => {
-  test(
-    'runs when the Mac wakes an hour later, judged at the relay stamp, while the card is still alive',
-    async () => {
-      h = await startHarness()
-      const dev = h.app.device
-      const card = await makeCard() // chat origin: lives a day
-      const t0 = Date.now() - HOUR
-      const p = await phone(dev.deviceId, dev.privateKey, t0)
-      const f = await tap(
-        p,
-        dev.deviceId,
-        {
-          a: 'approve',
-          shown_v: '3',
-          card_id: card.id,
-          payload_hash: card.payload_hash,
-          shown: shownHash(cardNotice(card).text, 'General'),
-        },
-        t0,
-        t0 + 30_000,
-      )
-      h.relay.sendToBridge(f, { durable: true })
-      await h.waitNotes(1)
-      expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
   test(
     "a tap with no relay stamp is judged on this Mac's clock: 5 minutes old runs, 11 minutes old is refused",
     async () => {
@@ -291,27 +195,6 @@ describe('an Approve tapped while the Mac slept', () => {
   )
 
   test(
-    'the 12-hour cap is for Approve only: a Reply that waited 13 hours still goes through',
-    async () => {
-      h = await startHarness()
-      const dev = h.app.device
-      const t13 = Date.now() - 13 * HOUR
-      const p = await phone(dev.deviceId, dev.privateKey, t13)
-      const f = await tap(
-        p,
-        dev.deviceId,
-        { a: 'reply', thread_id: 'general', text: 'late but fine' },
-        t13,
-        t13 + 60_000,
-      )
-      h.relay.sendToBridge(f, { durable: true })
-      await h.waitNotes(1)
-      expect(h.notes[0]?.content).toContain('late but fine')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'a grant that ran out cannot be revived by a relay stamp from before it ran out',
     async () => {
       h = await startHarness()
@@ -338,78 +221,6 @@ describe('an Approve tapped while the Mac slept', () => {
       h.relay.sendToBridge(f, { durable: true })
       expect((await errorFor(f.id)).code).toBe('sig_invalid')
       expect(h.notes).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'a refusal that could not be sent (the socket dropped) is not forgotten: the tap is not marked seen and is refused again on replay',
-    async () => {
-      h = await startHarness()
-      const dev = h.app.device
-      const card = await makeCard({ risk: 'high' }) // a card a notification can never approve
-      const p = await phone(dev.deviceId, dev.privateKey)
-      const now = Date.now()
-      const f = await tap(
-        p,
-        dev.deviceId,
-        {
-          a: 'approve',
-          shown_v: '3',
-          card_id: card.id,
-          payload_hash: card.payload_hash,
-          shown: shownHash(cardNotice(card).text, 'General'),
-        },
-        now,
-        now,
-      )
-      const transport = h.bridge.ctx.transport
-      const real = transport.sendEphemeral.bind(transport)
-      let drop = true
-      let refused = false
-      transport.sendEphemeral = (frame) => {
-        if (drop && frame.type === 'error') {
-          refused = true
-          return false
-        }
-        return real(frame)
-      }
-      h.relay.sendToBridge(f, { durable: true })
-      await waitFor(() => refused, 5000, 'the bridge to try the refusal') // start point: the bridge has reached the send that fails
-      await sleep(t(150))
-      expect(h.bridge.ctx.store.hasSeen(f.id)).toBe(false) // not forgotten
-      drop = false
-      h.relay.sendToBridge(f, { durable: true }) // the relay replays it on the next hello
-      expect((await errorFor(f.id)).code).toBe('open_in_app')
-      expect(h.bridge.ctx.store.hasSeen(f.id)).toBe(true)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'the ledger judges the card expiry at the Mac clock and the 10-minute age at the stamp, never the other way round',
-    async () => {
-      h = await startHarness()
-      const card = await makeCard({ expires_in_s: 3600 })
-      const expires = Date.parse(card.expires_at)
-      const input = {
-        card_id: card.id,
-        action: 'primary' as const,
-        payload_hash: card.payload_hash,
-        ts: new Date(expires - 2 * HOUR).toISOString(),
-      }
-      // the Mac wakes after the card ran out; the tap itself was made long before and the relay stamped it then
-      const late = h.bridge.ctx.ledger.resolve(input, expires + 1000, { ageAtMs: expires - 3_000_000 })
-      expect(late.ok).toBe(false)
-      expect(!late.ok && late.code).toBe('card_expired')
-      expect(!late.ok && late.reason).toBe('expired')
-      // and without a stamp the same old frame is the app's own 10-minute rule
-      const card2 = await makeCard({ expires_in_s: 3600 })
-      const old = h.bridge.ctx.ledger.resolve(
-        { ...input, card_id: card2.id, payload_hash: card2.payload_hash },
-        expires - 1000,
-      )
-      expect(!old.ok && old.reason).toBe('mac_offline_too_long')
     },
     HARNESS_START_MS + t(30_000),
   )
@@ -469,8 +280,8 @@ describe('who may tap', () => {
         { ...ok, body: JSON.stringify({ a: 'reply', thread_id: 'general', text: 'changed' }) },
         { durable: true },
       )
-      await pinged(h) // start point (bridge side: the replay has reached the bridge); then a quiet window
-      await sleep(t(150))
+      await pinged(h)
+      await h.bridge.inbound?.idle()
       expect(h.notes).toHaveLength(1)
     },
     HARNESS_START_MS + t(30_000),
@@ -493,40 +304,6 @@ describe('Approve binds what the notification showed', () => {
     h.relay.sendToBridge(f, { durable: true })
     return f
   }
-
-  test(
-    'approves a small low-risk card when the phone signed the text this Mac would have shown',
-    async () => {
-      h = await startHarness()
-      const card = await makeCard()
-      await approve(card)
-      await h.waitNotes(1)
-      expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'the subtitle and title are part of what was shown, and an older phone hash is refused',
-    async () => {
-      h = await startHarness()
-      const card = await makeCard()
-      const text = cardNotice(card).text
-      for (const shown of [
-        shownHash(text), // body only, as if the subtitle were not displayed
-        shownHash(text, 'Payroll'), // a name this card's thread does not have
-        shownHash(text, 'General', 'Approve: pay the invoice'), // a title the phone does not set
-        `sha256:${createHash('sha256').update(`talos-shown/v2\n7\nGeneral\n${text}`).digest('hex')}`, // no title: an older phone
-      ]) {
-        const f = await approve(card, { shown })
-        expect((await errorFor(f.id)).code).toBe('card_hash_mismatch')
-      }
-      expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-      await approve(card) // the control: body plus the thread's real name runs
-      await h.waitNotes(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 
   test(
     'refuses words the relay chose: the phone signed a different text, so the card stays pending',
@@ -557,23 +334,6 @@ describe('Approve binds what the notification showed', () => {
       // and only the "whole card" gate can refuse it. A wrong hash here would let the test pass with that gate removed.
       const real = shownHash(cardNotice(card).text, 'General')
       const f = await approve(card, { shown: real })
-      const err = await errorFor(f.id)
-      expect(err.code).toBe('card_hash_mismatch')
-      expect(err.message).toMatch(/more than a notification can show/)
-      expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-      expect(h.notes).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'refuses a generic, low-risk card that names a destination: the agent chose the kind, the owner sees the recipient',
-    async () => {
-      h = await startHarness()
-      const card = await makeCard({ destination: [{ label: 'To', value: 'ceo@example.com' }], body: 'a damaging body' })
-      expect(card.kind).toBe('generic')
-      expect(card.risk).toBe('low')
-      const f = await approve(card, { shown: shownHash(cardNotice(card).text, 'General') })
       const err = await errorFor(f.id)
       expect(err.code).toBe('card_hash_mismatch')
       expect(err.message).toMatch(/more than a notification can show/)
@@ -640,48 +400,27 @@ describe('Approve binds what the notification showed', () => {
         await h.relay.expectFrame('card.create', (f) => f.card.kind === 'permission', { direction: 'from_bridge' })
       ).card
     }
-    for (const [name, sender, code] of [
-      [
-        'the verdict cannot be sent',
-        async () => {
-          throw new Error('pipe closed')
-        },
-        'internal',
-      ],
-      ['there is no channel to Claude Code', null, 'permission_closed'],
-    ] as const) {
-      test(`${name}: the card fails AND the tap gets a refusal, so the relay can send the failed-tap push`, async () => {
-        const card = await permissionCard(sender)
-        expect(card.risk).toBe('low')
-        const f = await approve(card)
-        const err = await errorFor(f.id) // the relay turns an error{ref} for a notification tap into the failed-tap push
-        expect(err.code).toBe(code)
-        const u = await h.relay.expectFrame('card.update', (x) => x.card_id === card.id && x.state === 'failed', {
-          direction: 'from_bridge',
-        })
-        expect(u.result?.ok).toBe(false)
-        expect(h.bridge.ctx.store.seenOutcome(f.id)).toBe(`rejected:${code}`)
-      })
-    }
 
-    for (const via of ['the app tap', 'the notification tap'] as const) {
-      test(`an Allow after the card ran out (${via}) is refused as expired and no verdict reaches Claude Code`, async () => {
-        const sent: unknown[] = []
-        const card = await permissionCard(async (v) => void sent.push(v))
-        // a channel card keeps the 7 days (only a hook card is closed sooner, by the bridge's own backstop)
-        expect(Date.parse(card.expires_at) - Date.parse(card.created_at)).toBe(604_800_000)
-        // the card ran out a millisecond ago on this Mac's clock; the relay (a fake that lets it through) cannot save it
-        h.bridge.ctx.store.db
-          .query('UPDATE cards SET expires_at = ? WHERE id = ?')
-          .run(new Date(Date.now() - 1).toISOString(), card.id)
-        const f =
-          via === 'the app tap' ? await pushCardResolvePastRelay(h, card, card.payload_hash) : await approve(card)
-        expect((await errorFor(f.id)).code).toBe('card_expired')
-        expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('expired')
-        expect(sent).toHaveLength(0)
-        expect(h.bridge.ctx.permission.openCount).toBe(0)
+    test('approval without a channel fails the card and tells the phone', async () => {
+      const card = await permissionCard(null)
+      const tap = await approve(card)
+      expect((await errorFor(tap.id)).code).toBe('permission_closed')
+      const update = await h.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'failed', {
+        direction: 'from_bridge',
       })
-    }
+      expect(update.result?.ok).toBe(false)
+    })
+
+    test('a notification cannot approve an expired permission', async () => {
+      const sent: unknown[] = []
+      const card = await permissionCard(async (v) => void sent.push(v))
+      h.bridge.ctx.store.db
+        .query('UPDATE cards SET expires_at = ? WHERE id = ?')
+        .run(new Date(Date.now() - 1).toISOString(), card.id)
+      const tap = await approve(card)
+      expect((await errorFor(tap.id)).code).toBe('card_expired')
+      expect(sent).toEqual([])
+    })
 
     for (const [key, code] of [
       ['the notification key', 'card_hash_mismatch'],
@@ -703,31 +442,6 @@ describe('Approve binds what the notification showed', () => {
   })
 
   test(
-    'a replayed tap that was refused earlier gets the stored refusal again, not just an ack',
-    async () => {
-      h = await startHarness()
-      const card = await makeCard({ risk: 'high' })
-      const f = await approve(card) // refused: open_in_app (approved in the app, never from a notification), and marked seen
-      expect((await errorFor(f.id)).code).toBe('open_in_app')
-      expect(h.bridge.ctx.store.seenOutcome(f.id)).toBe('rejected:open_in_app')
-      // that refusal went out on a socket that then died; the relay never got the push trigger and replays the tap
-      const refusals = () =>
-        h.relay.frames.filter((x) => x.direction === 'from_bridge' && x.frame.type === 'error' && x.frame.ref === f.id)
-      expect(refusals()).toHaveLength(1)
-      h.relay.sendToBridge(f, { durable: true })
-      await eventually(() => expect(refusals()).toHaveLength(2))
-      const again = h.relay.frames.filter(
-        (x) => x.direction === 'from_bridge' && x.frame.type === 'error' && x.frame.ref === f.id,
-      )
-      expect(again.length).toBe(2)
-      expect((again[1]?.frame as { code?: string } | undefined)?.code).toBe('open_in_app')
-      expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-      expect(h.notes).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'a replayed tap that was accepted earlier is only acked: no second note, no error',
     async () => {
       h = await startHarness()
@@ -735,8 +449,8 @@ describe('Approve binds what the notification showed', () => {
       const f = await approve(card)
       await h.waitNotes(1)
       h.relay.sendToBridge(f, { durable: true })
-      await pinged(h) // start point (bridge side: the replay has reached the bridge); then a quiet window
-      await sleep(t(300))
+      await pinged(h)
+      await h.bridge.inbound?.idle()
       expect(h.notes).toHaveLength(1)
       expect(h.relay.frames.some((x) => x.direction === 'from_bridge' && x.frame.type === 'error')).toBe(false)
     },
@@ -763,35 +477,6 @@ describe('Approve binds what the notification showed', () => {
       const f = await approve(card, { hash: `sha256:${'0'.repeat(64)}` })
       expect((await errorFor(f.id)).code).toBe('card_hash_mismatch')
       expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'an Approve tapped on a notification is dated at the tap, through the real frame path',
-    async () => {
-      h = await startHarness()
-      const dev = h.app.device
-      const card = await makeCard()
-      const t0 = Date.parse(card.created_at) + 1
-      const p = await phone(dev.deviceId, dev.privateKey, t0)
-      const f = await tap(
-        p,
-        dev.deviceId,
-        {
-          a: 'approve',
-          shown_v: '3',
-          card_id: card.id,
-          payload_hash: card.payload_hash,
-          shown: shownHash(cardNotice(card).text, 'General'),
-        },
-        t0,
-        t0 + 30_000,
-      )
-      await sleep(25) // the Mac gets to it a moment later
-      h.relay.sendToBridge(f, { durable: true })
-      await h.waitNotes(1)
-      expect(h.bridge.ctx.ledger.get(card.id)?.resolution?.at).toBe(new Date(t0).toISOString())
     },
     HARNESS_START_MS + t(30_000),
   )

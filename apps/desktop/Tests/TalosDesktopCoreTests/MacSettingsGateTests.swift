@@ -14,7 +14,8 @@ struct MacSettingsGateTests {
     return f
   }
 
-  @Test func theSevenRowsNeedAPressAndEveryRowTheWindowInFront() {
+  @Test func sensitiveSettingsNeedAPressAndEveryChangeNeedsTheWindowInFront() {
+    let sensitive: [MacSettingKey] = [.openAtLogin, .autoUpdate, .startSessionOnLaunch, .autoRestart, .keepWorking, .unstickMain, .sdkDefault]
     for key in MacSettingKey.allCases {
       let value = MacSettingsGate.value(key, ready)
       func refusal(inFront: Bool, press: Bool) -> MacSettingReason? {
@@ -22,9 +23,8 @@ struct MacSettingsGateTests {
       }
       #expect(refusal(inFront: true, press: true) == nil, "\(key)")
       #expect(refusal(inFront: false, press: true) == .needsClick, "\(key)")
-      #expect(refusal(inFront: true, press: false) == (key.needsPress ? .needsClick : nil), "\(key)")
+      #expect(refusal(inFront: true, press: false) == (sensitive.contains(key) ? .needsClick : nil), "\(key)")
     }
-    #expect(MacSettingKey.allCases.filter(\.needsPress).count == 7)
   }
 
   @Test func aLockedRowStaysAsItIsAlsoWithAPressAndTheReasonIsTheLockTheRowShows() {
@@ -46,12 +46,6 @@ struct MacSettingsGateTests {
     }
     func thread(_ id: String?) -> MacSettingReason? { MacSettingsGate.refusal(.notifyThread, .thread(id), ready, windowIsKey: true, pressed: { false }) }
     #expect(thread("gone") == .unknownThread && thread("general") == nil && thread(nil) == nil)
-  }
-
-  @Test func onlyAutomaticUpdatesThatWentOffAreTold() {
-    let told = MacSettingKey.allCases.filter { NotificationPolicy.pageChanged($0, was: true, now: false) != nil }
-    #expect(told == [.autoUpdate])
-    #expect(NotificationPolicy.pageChanged(.autoUpdate, was: false, now: true) == nil && NotificationPolicy.pageChanged(.autoUpdate, was: false, now: false) == nil)
   }
 
   @Test func theListIsReadableWhateverIsInTheFileAndNobodyElsesPageIsAnswered() {

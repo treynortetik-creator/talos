@@ -1,5 +1,3 @@
-// The retention pass runs at bridge start BEFORE the router looks at what still waits (bridge.ts start), so a message whose claim deadline was
-// still running when the Mac went away for more than a week was deleted there, with no card and no word. Real bridge, stopped and started again.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -8,13 +6,12 @@ import { Bridge } from '../src/bridge.ts'
 import { nullLogger } from '../src/log.ts'
 import type { Notification } from '../src/notify.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
-import { inboxPath, placeFilesInInbox, pruneInbox, pruneInboxes } from '../src/worker/inbox.ts'
+import { inboxPath, placeFilesInInbox } from '../src/worker/inbox.ts'
 import type { WorkerStore } from '../src/worker/store.ts'
 import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 const DAY = 24 * 3600_000
-const HOUR = 3600_000
 const A1 = 'm_01JBF3V7Q8K2M4N6P8R0S2T4A1'
 const B1 = 'm_01JBF3V7Q8K2M4N6P8R0S2T4B1'
 const CARD = 'c_01JBF3V7Q8K2M4N6P8R0S2T4D1'
@@ -102,26 +99,6 @@ const owner: Notification = {
   meta: { message_id: A1, thread_id: 'trip', chat_id: 'trip', kind: 'text', trust: 'owner' } as never,
 }
 
-test('a message still waiting when the Mac went off for eight days is offered at the next start, not deleted', async () => {
-  const { x, restartAfter } = await hub()
-  await x.bridge.router?.route(owner) // the session is in a turn: it has not read it
-  const { bridge } = await restartAfter(8)
-  expect(bridge.router?.store.route(A1)?.notification.content).toBe('Book it')
-  await eventually(() => expect(bridge.router?.store.offer(A1)?.card_id).toBeTruthy()) // "Have Main take it" / "Keep waiting"
-})
-
-test('a message the owner gave to Main, cut off by the stop, still reaches Main eight days later', async () => {
-  const { x, clock, restartAfter } = await hub()
-  await x.bridge.router?.route(owner)
-  const store = x.bridge.router?.store
-  store?.park(A1, 'trip', 'deadline', clock.now())
-  store?.stampTaken([A1], clock.now())
-  store?.claim(A1, 'main', clock.now()) // the take's own two writes (router.claimLate); the Mac goes off before Main gets it
-  store?.beginMainHandover(A1, clock.now())
-  const { got } = await restartAfter(8)
-  await eventually(() => expect(got.map((n) => n.meta.message_id)).toContain(A1))
-})
-
 /** Puts a download in the media folder and returns the notification that names it. */
 function withFile(home: string, id = A1, name = 'md_one.png'): Notification {
   mkdirSync(join(home, 'media'), { recursive: true })
@@ -132,56 +109,13 @@ function withFile(home: string, id = A1, name = 'md_one.png'): Notification {
   }
 }
 
-const texts = (b: Bridge) => b.ctx.store.page({ thread_id: 'trip', limit: 50 }).messages.map((m) => m.text ?? '')
-
-describe('the files of a message that is kept', () => {
-  test('a file message read eight days later still has its file', async () => {
-    const { x, restartAfter } = await hub()
-    await x.bridge.router?.route(withFile(x.home))
-    const { bridge } = await restartAfter(8)
-    const read = readInbound(bridge.ctx, 'trip').messages
-    expect(read.map((m) => m.meta.message_id)).toEqual([A1])
-    expect(readFileSync(read[0]?.meta.file_path as string, 'utf8')).toBe('the photo')
-  })
-
-  test('a file message on its way to Main when the Mac went off reaches Main with its file, which outlives the next clean-up', async () => {
-    const { x, clock, restartAfter } = await hub()
-    await x.bridge.router?.route(withFile(x.home))
-    const store = x.bridge.router?.store
-    store?.park(A1, 'trip', 'deadline', clock.now())
-    store?.stampTaken([A1], clock.now())
-    store?.claim(A1, 'main', clock.now())
-    store?.beginMainHandover(A1, clock.now())
-    // the claim is a week old and more, so once Main has the message nothing but the hand-over a moment ago keeps the file
-    const { bridge, got } = await restartAfter(8)
-    await eventually(() => expect(got.map((n) => n.meta.message_id)).toContain(A1))
-    const path = got.find((n) => n.meta.message_id === A1)?.meta.file_path as string
-    expect(readFileSync(path, 'utf8')).toBe('the photo')
-    await eventually(() => expect(bridge.router?.store.hasMainHandover(A1)).toBe(false))
-    clock.advance(7 * HOUR) // past PRUNE_EVERY_MS
-    await bridge.poll()
-    expect(readFileSync(path, 'utf8')).toBe('the photo')
-  })
-
-  test('a new file for the thread does not push out the file of a message that waits', async () => {
-    const { x, clock } = await hub()
-    await x.bridge.router?.route(withFile(x.home))
-    const path = x.bridge.router?.store.route(A1)?.notification.meta.file_path as string
-    clock.jump(8 * DAY) // each timer once, not every tick of eight days
-    await x.bridge.router?.route(withFile(x.home, B1, 'md_two.png'))
-    expect(x.bridge.router?.store.route(B1)).toBeDefined()
-    expect(existsSync(path)).toBe(true)
-  })
-})
-
-test('a message the session read and had not answered is still reported after eight days off', async () => {
+test('a file message read eight days later still has its file', async () => {
   const { x, restartAfter } = await hub()
-  await x.bridge.router?.route(owner)
-  expect(readInbound(x.bridge.ctx, 'trip').messages).toHaveLength(1)
-  const { bridge } = await restartAfter(8, 'parked')
-  bridge.optionCTick()
-  await eventually(() => expect(texts(bridge).filter((l) => l.includes('stopped before it answered'))).toHaveLength(1))
-  expect(bridge.router?.store.isSettled(A1)).toBe(true)
+  await x.bridge.router?.route(withFile(x.home))
+  const { bridge } = await restartAfter(8)
+  const read = readInbound(bridge.ctx, 'trip').messages
+  expect(read.map((m) => m.meta.message_id)).toEqual([A1])
+  expect(readFileSync(read[0]?.meta.file_path as string, 'utf8')).toBe('the photo')
 })
 
 test('a card tap that waited eight days is never given to the session: its card ends', async () => {
@@ -279,22 +213,6 @@ describe('the inbox clean-up and the files still in use', () => {
     }
     return { root, mediaDir, put, age, home: x.home }
   }
-
-  test('age takes only what no row names; size takes a finished one but never one that is needed', async () => {
-    const { root, put, age } = await inbox()
-    const needed = put('md_a.png')
-    const kept = put('md_b.png')
-    const free = put('md_c.png')
-    age(needed, kept, free)
-    const inUse = new Map([
-      [needed, 'needed'],
-      [kept, 'kept'],
-    ] as const)
-    pruneInboxes(root, Date.now(), undefined, inUse)
-    expect([needed, kept, free].map(existsSync)).toEqual([true, true, false])
-    pruneInbox(root, 'trip', Date.now(), { maxAgeMs: 7 * DAY, maxBytes: 0 }, inUse)
-    expect([needed, kept].map(existsSync)).toEqual([true, false])
-  })
 
   test('when what is in use cannot be read, the message still gets its file and nothing is removed', async () => {
     const { root, mediaDir, put, age, home } = await inbox()

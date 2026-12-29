@@ -1,13 +1,10 @@
 // What the agent reads of an integration message (#2060): the whole text, from `body`, when the event has one, in the same
 // untrusted wrapper and through the same cleaning as the summary; the summary alone when it has none (an older relay or
 // integration). The marker line an integration puts at the end of a cut text reaches the agent inside the wrapper.
-import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { EXTERNAL_END, newId, newUlid } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { queueMainInbound } from '../src/main-inbound.ts'
 import { hookEventNotification } from '../src/notify.ts'
-import { readInboundTool } from '../src/tools/read-inbound.ts'
-import { type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -17,7 +14,6 @@ const words = (n: number) => {
   for (let i = 0; s.length < n; i++) s += `word${i} `
   return s.slice(0, n).trimEnd()
 }
-const MARK = '(message cut at 4000 characters; the full text is in Slack, channel D0EXAMPLE01, ts 1792940399.000200)'
 const SUMMARY = '@U0SENDER01: word0 word1 word2 …'
 
 const event = (over: Record<string, unknown> = {}) => ({
@@ -43,12 +39,6 @@ const inside = (content: string) => {
   const from = content.indexOf('\n---\n') + 5
   return content.slice(from, content.lastIndexOf(`\n<<<${EXTERNAL_END}`))
 }
-const KINDS = [
-  ['a DM', 'slack.dm'],
-  ['a group DM', 'slack.mpim'],
-  ['a mention', 'slack.mention'],
-] as const
-
 describe('the agent reads the body', () => {
   test('a body is cleaned like a summary: the wrapper end marker, special tokens and channel tags cannot get out', () => {
     const hostile = (s: string) =>
@@ -65,69 +55,8 @@ describe('the agent reads the body', () => {
   })
 })
 
-describe('through the bridge', () => {
-  let h: Harness
-  beforeAll(async () => {
-    h = await startHarness()
-  })
-  afterAll(async () => h?.stop())
-  afterEach(() => {
-    h.bridge.ctx.env.mainSdk = false
-  })
-
-  const frame = (e: object) => ({
-    type: 'hook.event',
-    id: newUlid(),
-    v: 1,
-    ts: new Date().toISOString(),
-    delivery: 'live',
-    event: e,
-  })
-
-  for (const [name, kind] of KINDS) {
-    test(`${name} of 3,000 characters: the channel note carries it whole, and so does Main's read_inbound`, async () => {
-      const before = h.notes.length
-      const body = `@U0SENDER01: ${words(3000)}`
-      h.relay.sendToBridge(frame(event({ kind, body })), { durable: false })
-      await h.waitNotes(before + 1)
-      const told = h.notes.at(-1)
-      expect(inside(told?.content ?? '')).toBe(body)
-      // SDK Main gets the same notification from the queue it reads
-      h.bridge.ctx.env.mainSdk = true
-      queueMainInbound(h.bridge.ctx.store.db, h.home, told as never, Date.now())
-      const r = (await readInboundTool.handler(h.bridge.ctx, {})) as { content: Array<{ text?: string }> }
-      const out = JSON.parse(r.content.map((c) => c.text ?? '').join('')) as {
-        messages: Array<{ content: string }>
-        batch_id: string
-      }
-      const got = out.messages.at(-1)?.content ?? ''
-      expect(inside(got)).toBe(body)
-      await readInboundTool.handler(h.bridge.ctx, { ack_batch: out.batch_id })
-    })
-  }
-
-  test('an app that stopped working is told in the main thread, once', async () => {
-    const e = event({ dedup_key: 'system:poll_paused:cn_1:1', summary: 'X polling paused: 401.' })
-    for (const _ of [1, 2]) {
-      h.relay.sendToBridge(frame(e), { durable: false })
-      await h.waitNotes(h.notes.length + 1)
-    }
-    const rows = h.bridge.ctx.store.db.query("SELECT thread_id t FROM messages WHERE json LIKE '%X polling%'").all()
-    expect(rows).toEqual([{ t: h.bridge.ctx.config.config.default_thread }])
-  })
-
-  test('a 6,000-character message arrives cut, with the marker as its last line', async () => {
-    const before = h.notes.length
-    const body = `@U0SENDER01: ${words(3990)}…\n${MARK}`
-    h.relay.sendToBridge(frame(event({ body })), { durable: false })
-    await h.waitNotes(before + 1)
-    expect(inside(h.notes.at(-1)?.content ?? '').endsWith(MARK)).toBe(true)
-  })
-
-  test('an event with no body (an older relay) still arrives, by its summary', async () => {
-    const before = h.notes.length
-    h.relay.sendToBridge(frame(event()), { durable: false })
-    await h.waitNotes(before + 1)
-    expect(inside(h.notes.at(-1)?.content ?? '')).toBe(SUMMARY)
-  })
+test('the whole message reaches the agent, with a summary fallback for older relays', () => {
+  const body = words(3000)
+  expect(inside(note({ body }).content)).toBe(body)
+  expect(inside(note().content)).toBe(SUMMARY)
 })

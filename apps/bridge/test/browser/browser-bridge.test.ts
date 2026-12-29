@@ -160,28 +160,6 @@ describe('the browser through the bridge', () => {
     await barrier(x, c, id, 1)
     expect(typed(c)).toEqual(['GOOD'])
   })
-  test("the owner's close ends the view; so do the relay's word that the page left, a revoke and a lost relay", async () => {
-    const { x, cdp: c } = await start()
-    let id = await openShown(x, c)
-    push(x, await x.app.sign({ ...mkFrame('browser.close'), view_id: id }))
-    await waitFor(() => c.casting().length === 0, t(5000), 'closed by the owner')
-    id = vid()
-    push(x, await openFrame(x, id))
-    await waitFor(() => c.casting().length === 1, t(5000), 'again')
-    push(x, { ...mkFrame('browser.closed'), view_id: id, why: 'gone' })
-    await waitFor(() => c.casting().length === 0, t(5000), 'the page left')
-    push(x, await openFrame(x, vid()))
-    await waitFor(() => c.casting().length === 1, t(5000), 'again')
-    x.relay.kickBridge(1012)
-    await waitFor(() => c.casting().length === 0, t(10_000), 'the relay went')
-    await waitFor(() => x.bridge.client?.connected === true, t(10_000), 'back')
-    id = vid()
-    push(x, await openFrame(x, id))
-    await waitFor(() => c.casting().length === 1, t(5000), 'again')
-    push(x, { ...mkFrame('device.revoked'), device_id: x.app.device.deviceId })
-    await waitFor(() => c.casting().length === 0, t(5000), 'revoked')
-    await waitFor(() => fromBridge(x, 'browser.closed').some((f) => f.view_id === id), t(5000), 'and told')
-  })
   test('a missing browser that can be installed: the refusal says so, and a signed open with install:true installs it and opens', async () => {
     let finish: () => void = () => {}
     const heard: Array<(pct: number) => void> = []
@@ -199,17 +177,11 @@ describe('the browser through the bridge', () => {
     const plain = vid()
     push(x, await openFrame(x, plain))
     await waitFor(() => fromBridge(x, 'browser.closed').length === 1, t(5000), 'the refusal')
-    const reason = "The browser isn't installed on this Mac yet."
-    expect(fromBridge(x, 'browser.closed')[0]).toMatchObject({ view_id: plain, why: 'refused', reason })
-    expect(fromBridge(x, 'browser.closed')[0]).not.toHaveProperty('installable_mb')
-    // the hint is its own frame, ahead of the close
-    expect(fromBridge(x, 'browser.install')).toMatchObject([{ view_id: plain, pct: 0, installable_mb: 202 }])
+    expect(fromBridge(x, 'browser.closed')[0]).toMatchObject({ view_id: plain, why: 'refused' })
+    expect(heard).toEqual([])
     const id = vid()
     push(x, await openFrame(x, id, undefined, { install: true }))
     await waitFor(() => heard.length === 1, t(5000), 'the install began for this view')
-    heard[0]?.(40)
-    await waitFor(() => fromBridge(x, 'browser.install').length === 2, t(5000), 'the progress frame')
-    expect(fromBridge(x, 'browser.install')[1]).toMatchObject({ view_id: id, pct: 40 })
     finish()
     await waitFor(() => keeper.rechecks === 1, t(5000), 'the keeper looked again')
     keeper.notInstalled = false

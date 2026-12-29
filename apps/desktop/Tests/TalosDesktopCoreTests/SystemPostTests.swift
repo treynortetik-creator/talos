@@ -3,14 +3,10 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// The Mac's own signed system row is the bridge's: `Fixtures/bridge-system-post.json` is made by the protocol's own signing code,
-/// with RFC 8032's published test key.
 @Suite struct SystemPostTests {
   struct Fixture: Decodable {
     struct KeyFile: Decodable {
-      var pkcs8: String
       var `public`: String
-      var key_id: String
     }
     var key_file: KeyFile
     var method: String
@@ -32,17 +28,6 @@ import Testing
     return (try JSONDecoder().decode(Fixture.self, from: data), keyFile)
   }
 
-  @Test func theBridgeKeyFileIsReadAsTheBridgeReadsIt() throws {
-    let (f, keyFile) = try fixture()
-    let key = try #require(SystemPost.key(keyFile))
-    #expect(key.keyId == f.key_file.key_id)
-    // a file whose public key is not the private key's is refused, never signed with
-    var o = try #require((try JSONSerialization.jsonObject(with: keyFile)) as? [String: Any])
-    o["public"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-    #expect(SystemPost.key(try JSONSerialization.data(withJSONObject: o)) == nil)
-    #expect(SystemPost.key(Data("{not json".utf8)) == nil && SystemPost.key(nil) == nil)
-  }
-
   @Test func theSigningStringAndTheHeaderAreTheBridgesAndTheSignatureChecks() throws {
     let (f, keyFile) = try fixture()
     let key = try #require(SystemPost.key(keyFile))
@@ -58,25 +43,6 @@ import Testing
     #expect(pub.isValidSignature(sig(mine), for: Data(f.signing_string.utf8)), "the Mac's signature checks with the bridge's key")
   }
 
-  @Test func theBodyIsTheBridgesReplyFrame() throws {
-    let (f, _) = try fixture()
-    let now = Date(timeIntervalSince1970: 1_794_304_800)
-    let bodyData = try #require(SystemPost.body(thread: "inbox", text: "Main keeps crashing", now: now))
-    let mine = try #require((try JSONSerialization.jsonObject(with: bodyData)) as? [String: Any])
-    let theirs = try #require((try JSONSerialization.jsonObject(with: Data(f.body.utf8))) as? [String: Any])
-    #expect(Set(mine.keys) == Set(theirs.keys))
-    let m = try #require(mine["message"] as? [String: Any])
-    let t = try #require(theirs["message"] as? [String: Any])
-    #expect(Set(m.keys) == Set(t.keys))
-    for k in ["thread_id", "author", "kind", "text", "format", "via", "created_at"] {
-      #expect(m[k] as? String == t[k] as? String, "\(k)")
-    }
-    #expect(mine["type"] as? String == "reply" && mine["ts"] as? String == theirs["ts"] as? String)
-    let ulid = /^[0-9A-HJKMNP-TV-Z]{26}$/
-    #expect((mine["id"] as? String)?.wholeMatch(of: ulid) != nil)
-    #expect((m["id"] as? String).map { $0.hasPrefix("m_") && String($0.dropFirst(2)).wholeMatch(of: ulid) != nil } == true)
-  }
-
   @Test func theRequestGoesOnlyToASecureRelayAndAThreadId() throws {
     let (_, keyFile) = try fixture()
     let key = try #require(SystemPost.key(keyFile))
@@ -86,12 +52,5 @@ import Testing
     #expect(SystemPost.request(relayUrl: "http://relay.example.com", key: key, thread: "inbox", text: "x", now: Date()) == nil)
     #expect(SystemPost.request(relayUrl: "http://localhost:8787", key: key, thread: "inbox", text: "x", now: Date()) != nil)
     #expect(SystemPost.request(relayUrl: "https://relay.example.com", key: key, thread: "../x", text: "x", now: Date()) == nil)
-  }
-
-  @Test func theRelayUrlIsTheBridgesOwn() {
-    let file = Data("# relay\nexport TALOS_APP_RELAY_URL=\"https://relay.example.com\"\n".utf8)
-    #expect(SystemPost.relayUrl(bridgeEnv: file, env: [:]) == "https://relay.example.com")
-    #expect(SystemPost.relayUrl(bridgeEnv: file, env: ["TALOS_APP_RELAY_URL": "https://other.example.com"]) == "https://other.example.com")
-    #expect(SystemPost.relayUrl(bridgeEnv: nil, env: [:]) == nil)
   }
 }

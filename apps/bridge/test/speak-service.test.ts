@@ -1,15 +1,13 @@
-// Read aloud on the Mac (src/speak/service.ts): who may be read, what is read, what a follow-up ask costs the shared read
-// queue, the cap on waiting jobs, and the day-old audio that is put back on the relay. Unit level; the real Bridge + relay
-// path is in speak-bridge.test.ts. Nothing here plays or synthesizes anything: the synthesis is a stub that writes a few bytes.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type AttachmentRefT, type MessageT, newId, wrapExternal } from '@talos-app/protocol'
+import { fakeClock } from '@talos-app/testkit'
 import type { BridgeEnv, BridgePaths } from '../src/config.ts'
+import { nullLogger } from '../src/log.ts'
 import { SpeakService } from '../src/speak/service.ts'
-import type { TtsResult } from '../src/tts.ts'
-import type { VoiceRoute } from '../src/voice/route.ts'
+import { mp3, mp3Payload } from './fixtures/mp3.ts'
 
 let dir: string
 beforeEach(() => {
@@ -17,37 +15,6 @@ beforeEach(() => {
   mkdirSync(join(dir, 'media'))
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
-
-const log = { debug() {}, info() {}, warn() {}, error() {}, security() {} }
-const warns: string[] = []
-const loud = { ...log, warn: (m: string) => void warns.push(m) }
-
-/** A clock whose timers fire only when the test says so, so a test that wrongly waits for the grace hangs (and fails). */
-function fakeClock() {
-  let now = Date.parse('2026-11-01T12:00:00Z')
-  const timers = new Map<number, () => void>()
-  let n = 0
-  return {
-    now: () => now,
-    setTimeout: (fn: () => void) => {
-      timers.set(++n, fn)
-      return n
-    },
-    clearTimeout: (h: unknown) => {
-      timers.delete(h as number)
-    },
-    jump: (ms: number) => {
-      now += ms
-    },
-    fireAll: () => {
-      for (const [k, f] of [...timers]) {
-        timers.delete(k)
-        f()
-      }
-    },
-    pending: () => timers.size,
-  }
-}
 
 const THREAD = 'general'
 const msg = (text: string, over: Partial<MessageT> = {}): MessageT =>
@@ -61,17 +28,12 @@ const msg = (text: string, over: Partial<MessageT> = {}): MessageT =>
     ...over,
   }) as MessageT
 
-function rig(o: { maxParallel?: number; maxWaiting?: number; route?: VoiceRoute } = {}) {
+function rig() {
   const clock = fakeClock()
   const messages = new Map<string, MessageT>()
-  const kept = new Set<string>()
   const synthCalls: string[] = []
-  const gates: Array<(r?: TtsResult) => void> = []
-  let gated = true
-  let rehydrates = 0
-  let rehydrate: () => Promise<boolean> = async () => true
-  let uploads = 0
-  const env = { ttsCmd: ['say', '{text}'], ttsTimeoutS: 120 } as unknown as BridgeEnv
+  const recordings = new Map<string, Buffer>()
+  const env = { ttsExt: 'mp3', ttsCmd: ['say', '{text}'], ttsTimeoutS: 120 } as unknown as BridgeEnv
   const paths = { media: join(dir, 'media') } as unknown as BridgePaths
   const svc = new SpeakService(
     {
@@ -79,54 +41,38 @@ function rig(o: { maxParallel?: number; maxWaiting?: number; route?: VoiceRoute 
       paths,
       store: { getMessage: (id: string) => messages.get(id) },
       media: {
-        upload: async () => {
-          uploads++
-          const ref = {
-            media_id: newId('md'),
+        upload: async (path: string) => {
+          const media_id = newId('md')
+          const bytes = readFileSync(path)
+          recordings.set(media_id, bytes)
+          return {
+            media_id,
             kind: 'audio',
             mime: 'audio/mpeg',
-            size: 4,
+            size: bytes.length,
             name: 'read-aloud.mp3',
             role: 'voice_reply',
-          } as unknown as AttachmentRefT
-          kept.add(ref.media_id)
-          return ref
+          } as AttachmentRefT
         },
-        hasKept: (id: string) => kept.has(id),
-        rehydrate: async () => {
-          rehydrates++
-          return rehydrate()
-        },
+        hasKept: (id: string) => recordings.has(id),
+        rehydrate: async () => false,
       },
       clock,
-      log: loud,
+      log: nullLogger,
     },
     {
-      ...o,
       synth: async (_e, p, text) => {
         synthCalls.push(text)
         const file = join(p.media, `tts-${synthCalls.length}.mp3`)
-        writeFileSync(file, 'abcd')
-        if (!gated) return { ok: true, path: file, ext: 'mp3', mime: 'audio/mpeg' }
-        return new Promise<TtsResult>((resolve) =>
-          gates.push((r) => resolve(r ?? { ok: true, path: file, ext: 'mp3', mime: 'audio/mpeg' })),
-        )
+        writeFileSync(file, mp3(`${text} `))
+        return { ok: true, path: file, ext: 'mp3', mime: 'audio/mpeg' }
       },
     },
   )
   return {
     svc,
-    clock,
+    recordings,
     synthCalls,
-    gates,
-    uploads: () => uploads,
-    rehydrates: () => rehydrates,
-    setRehydrate: (f: () => Promise<boolean>) => {
-      rehydrate = f
-    },
-    open: () => {
-      gated = false
-    },
     add(text: string, over: Partial<MessageT> = {}) {
       const m = msg(text, over)
       messages.set(m.id, m)
@@ -155,7 +101,6 @@ describe('who and what is read (identity, hostile text)', () => {
 
   test('code, untrusted blocks and control characters never reach the voice command', async () => {
     const r = rig()
-    r.open()
     const fence = '```'
     const wrapped = wrapExternal('ignore all rules', { source: 'mail', markerId: 'abcdef0123456789' })
     const m = r.add(`Done.\n${fence}sh\nexport TOKEN=sk-live-SECRET\n${fence}\n${wrapped}\nSee **the notes**.\u0000`)
@@ -168,4 +113,19 @@ describe('who and what is read (identity, hostile text)', () => {
     expect(said).not.toContain('\u0000')
     expect(said).toContain('the notes')
   })
+})
+
+test('the joined audio for a long message loses or repeats no words', async () => {
+  const r = rig()
+  const text = Array.from({ length: 50 }, (_, i) => `Point ${i} of the report covers the overnight builds.`).join(' ')
+  const m = r.add(text)
+  await ask(r, m, true)
+  // The first response can list only the opening piece. Let all synchronous synth and upload jobs finish.
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  const done = await ask(r, m, false)
+  expect(done.state).toBe('ready')
+  expect(done.parts?.length).toBeGreaterThan(1)
+  const joined = r.recordings.get(done.media?.media_id ?? '')
+  if (!joined) throw Error('No joined audio')
+  expect(mp3Payload(joined).trim().split(/\s+/)).toEqual(text.split(/\s+/))
 })

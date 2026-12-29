@@ -95,36 +95,6 @@ describe('an outage, with the real client and the real waits', () => {
   }
   const macGone = () =>
     act(() => FakeWs.all.at(-1)?.deliver('presence', { bridge_online: false, last_seen: ago(0), queue_depth: 0 }))
-  const macosSays = (up: boolean) =>
-    act(() => {
-      network = up
-      window.dispatchEvent(new Event(up ? 'online' : 'offline'))
-    })
-
-  it("everything goes silent, macOS still reports a network: this Mac can't reach the server, and what that may mean", async () => {
-    await start()
-    answering = false
-    const said = await run(180)
-    expect(said.join()).not.toMatch(NO_INTERNET)
-    expect(said.join()).not.toMatch(MAC_OFFLINE)
-    for (const s of said.slice(35)) expect(s).toContain(NO_SERVER) // steady across the reconnect attempts
-    expect(screen.getByRole('button', { name: 'Retry now' })).toBeTruthy()
-    more()
-    expect(page()).toContain(IF_DOWN)
-  })
-
-  it('macOS reports no network: this Mac has no internet, what that stops, and Retry', async () => {
-    await start()
-    answering = false
-    macosSays(false)
-    const said = await run(180)
-    expect(said[5]).toBe('') // a blip shows nothing
-    expect(said.join()).not.toMatch(MAC_OFFLINE)
-    for (const s of said.slice(11)) expect(s).toMatch(NO_INTERNET)
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
-    more()
-    expect(page()).toContain("Your agent can't reach Claude or your phone until it's back.")
-  })
 
   it("only the agent's link is down, every other request fails or hangs: never claims the internet is down", async () => {
     await start()

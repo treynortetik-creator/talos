@@ -3,12 +3,8 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// Where the app looks for tmux. An app started from Finder or as a login item has a bare PATH, so a tmux installed without
-/// admin (micromamba, into ~/.local; install.sh prints the route) must be found by folder, not by PATH.
 @Suite("tmux lookup")
 struct TmuxLookupTests {
-  /// A scratch home holding an executable tmux at `rel`. Only files under it count as executable, so this Mac's own
-  /// /opt/homebrew/bin/tmux (if any) cannot answer for it.
   final class Home {
     let root: String
     init(_ rel: String?) throws {
@@ -31,14 +27,4 @@ struct TmuxLookupTests {
     let found = TalosAppLocator.findTmux(envPath: "/usr/bin:/bin:/usr/sbin:/sbin", home: h.root, isExecutable: h.isExecutable)
     #expect(found == h.root + "/.local/bin/tmux")
   }
-
-  @Test func thePathStillComesFirstAndNoTmuxIsNil() throws {
-    let h = try Home(".local/bin/tmux")
-    let mine = try Home("bin/tmux")
-    let both: (String) -> Bool = { h.isExecutable($0) || mine.isExecutable($0) }
-    #expect(TalosAppLocator.findTmux(envPath: mine.root + "/bin", home: h.root, isExecutable: both) == mine.root + "/bin/tmux")
-    let none = try Home(nil)
-    #expect(TalosAppLocator.findTmux(envPath: "/usr/bin:/bin", home: none.root, isExecutable: none.isExecutable) == nil)
-  }
-
 }

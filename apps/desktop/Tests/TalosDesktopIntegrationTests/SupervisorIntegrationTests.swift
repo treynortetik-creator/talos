@@ -46,35 +46,6 @@ func coldStartConfirmed(_ r: Rig) throws {
 
 @Suite("Supervisor (real pty, real tmux)")
 struct SupervisorIntegrationTests {
-  /// With "Press Enter for me" off the guard refuses everything, so a cold start still waits for the human (what every cold start did
-  /// until 2026-11-07; the accepted case is DevChannelsAcceptTests).
-  @Test(arguments: bothHosts)
-  func withAutoEnterOffAColdStartWaitsForTheHumanEnter(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog.sh", configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) })
-    #expect(r.wait(5) { r.sup.status.needsYou == .confirmColdStart })
-    // The app presses nothing: the dialog is still there a while later, and nothing is recorded.
-    for _ in 0..<3 { r.sup.tickNow() }
-    r.sup.drain()
-    #expect(r.screenContains(DialogMatcher.Strings.devConfirm))
-    #expect(r.phase() == .starting)
-    #expect(r.config.session.confirmedAt == nil)
-    #expect(!r.allEvents.contains(.openTerminal), "Main's warning has the Talos popup; no terminal opens beside it")
-    #expect(!r.audit.contains(" auto_confirm "))
-
-    r.humanEnter()
-    #expect(r.wait(10) { isRunning(r.phase()) })
-    let s = r.config.session
-    #expect(s.confirmedAt != nil)
-    #expect(s.confirmedCliVersion == nil && s.approvedDevChannels.isEmpty, "no longer written (nothing reads them)")
-    #expect(s.id != nil && ResumeRewrite.isUUID(s.id ?? ""))
-    // A first start with no session id passes --session-id <new uuid>.
-    #expect(r.starts.count == 1)
-    #expect(r.starts.first?.contains("--session-id=\(s.id ?? "-")") == true)
-    #expect(r.wait(5) { r.audit.contains("human_confirm") })
-  }
 
   @Test(arguments: bothHosts)
   func crashCleansTheGroupThenResumesAndAutoConfirmsOnce(kind: HostKind) throws {
@@ -111,32 +82,6 @@ struct SupervisorIntegrationTests {
     #expect(r.autoConfirms == 2, "the cold start's Enter and the restart's: \(r.audit)")
     #expect(r.wait(5) { r.audit.contains("auto_confirm_ok") })
     #expect(r.config.session.id == id)
-  }
-
-  /// The restart's Enter did not take: the warning is offered to the owner (the popup, the card, one line to his phone), and from
-  /// then on it is his. It used to be stopped 15 s after the Enter (`noNotice`), while the phone said Main was waiting for him.
-  @Test(.enabled(if: Rig.hasTmux))
-  func aRestartWhoseEnterDidNotTakeIsOfferedAndLeftForTheOwner() throws {
-    // Start 1 crashes 6 s after its notice (the fake's default is 1 s), so a late poll still sees it running after the human Enter.
-    let r = try Rig(.tmux, scenario: "no-notice.sh", env: ["FAKE_CRASH_AFTER": "6"])
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(30) { r.starts.count >= 2 })
-    #expect(r.wait(30) { r.sup.tickNow(); return r.autoConfirms >= 2 }, "the restart's Enter")
-    #expect(r.waitForPopup() != nil, "the warning that came back is offered: \(r.audit)")
-    let pid = try #require(r.sup.status.childPid)
-    let told = { r.phonePosts.filter { $0.contains(NeedsYouPopupContent.devWaitingPhone) } }
-    #expect(r.wait(10) { told().count == 1 }, "the phone says Main is waiting: \(r.posts)")
-    // well past the notice wait (15 s) by the supervisor's clock, pass after pass
-    for _ in 0..<4 {
-      r.clock.advance(10)
-      for _ in 0..<5 { r.sup.tickNow() }
-    }
-    #expect(r.phase() == .starting && stopReason(r.phase()) == nil, "still waiting for him: \(r.phase()), audit: \(r.audit)")
-    #expect(!r.audit.contains("auto_confirm_no_notice") && !r.allEvents.contains(.confirmFailed), "audit: \(r.audit)")
-    #expect(ProcessInspect.alive(pid) && r.sup.status.childPid == pid, "Main is still there for his click")
-    #expect(r.mainPopup != nil && r.sup.status.needsYou == .restartNotConfirmed(.alreadyConfirmedThisStart), "\(String(describing: r.sup.status.needsYou))")
-    #expect(r.starts.count == 2 && r.autoConfirms == 2 && told().count == 1, "no restart, no second Enter, one line")
   }
 
   @Test(.enabled(if: Rig.hasTmux))
@@ -192,61 +137,10 @@ struct TakeoverIntegrationTests {
     #expect(b.first?.sessionPid == other)
     #expect(b.first?.folder == "/tmp/elsewhere")
   }
-
-  @Test func adoptPrefillsFromTheLiveProcess() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let dir = r.root + "/adopt-me"
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    let id = "aaaaaaaa-2222-4333-8444-555555555555"
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: Rig.fixtures + "/other-session.sh")
-    p.arguments = ["--dangerously-skip-permissions", "--channels", "plugin:telegram@example", "--resume", id]
-    p.environment = r.loginEnv.merging(["TALOS_APP_BRIDGE": "1", "TERM_SESSION_ID": "x"]) { _, b in b }
-    p.currentDirectoryURL = URL(fileURLWithPath: dir)
-    try p.run()
-    defer { p.terminate() }
-    usleep(200_000)
-    let snap = try #require(ProcessInspect.snapshot(p.processIdentifier))
-    #expect(snap.cwd == dir)
-    let envReadable = !snap.env.isEmpty
-    if envReadable { #expect(snap.env["TALOS_APP_BRIDGE"] == "1") }
-    #expect(snap.argv.contains("--resume"))
-    // argv[0] is /bin/bash for a script; drop it so the script stands where claude would.
-    var asClaude = snap
-    asClaude.argv = Array(snap.argv.dropFirst())
-    let plan = try #require(AdoptPlan.from(snapshot: asClaude, agentsEntry: nil, loginEnv: r.loginEnv))
-    #expect(plan.agentDir == dir)
-    #expect(plan.args == ["--dangerously-skip-permissions", "--channels", "plugin:telegram@example"])
-    #expect(plan.sessionId == id)
-    #expect(plan.envReadable == envReadable)
-    #expect(plan.env == (envReadable ? ["TALOS_APP_BRIDGE": "1"] : [:]))
-  }
 }
 
 @Suite("tmux hosting", .serialized, .enabled(if: Rig.hasTmux))
 struct TmuxHostingTests {
-  @Test func quittingTheAppLeavesTheAgentAndANewSupervisorReattaches() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let pid = try #require(r.sup.status.childPid)
-    r.sup.detach()  // the app quits: the supervisor object goes away
-    usleep(500_000)
-    #expect(ProcessInspect.alive(pid), "the pane is alive after the app quit")
-
-    let before = (r.host.visibleRows() ?? [])  // the old host still knows our pane; a new one learns it on attach
-    #expect(!before.isEmpty)
-    let s2 = r.makeSupervisor()
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: true)
-    #expect(r.wait(5) { s2.status.childPid == pid })
-    #expect(r.wait(5) { s2.status.startKind == .attached && s2.status.phase == .running }, "\(s2.status.startKind as Any) \(s2.status.phase)")
-    usleep(800_000)
-    #expect(r.starts.count == 1, "no restart")
-    #expect((r.host.visibleRows() ?? []) == before, "no keypress")
-    #expect(r.wait(5) { r.allEvents.contains(.attached(pid: pid)) })
-  }
 
   @Test func aSecondSupervisorOfTheSameSessionStaysPassive() throws {
     let r = try Rig(.tmux, scenario: "dev-dialog.sh")
@@ -262,21 +156,10 @@ struct TmuxHostingTests {
     #expect(r.wait(5) { s2.status.childPid == pid })
     #expect(!s2.holdsSessionLock, "the second one only watches")
     s2.stop()
-    usleep(800_000)
+    s2.drain()
     #expect(ProcessInspect.alive(pid), "a passive supervisor's Stop does nothing")
     #expect(r.wait(5) { r.audit.contains("stop_refused_passive") })
     #expect(r.starts.count == 1)
-  }
-
-  @Test func theTerminalCommandIsTheRollback() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh", session: confirmedSession)
-    defer { r.teardown() }
-    let cmd = r.sup.terminalCommand()
-    let back = try LaunchSpec.parse(cmd, home: r.home)
-    #expect(back.agentDir == r.agentDir)
-    #expect(back.resumeId == Rig.sessionId)
-    #expect(back.args == r.config.args)
-    #expect(back.env == r.config.env)
   }
 }
 

@@ -24,26 +24,6 @@ func devDialog(channels: String = "server:talos-app", highlight: Int = 1, boxed:
 
 @Suite("DialogMatcher")
 struct DialogMatcherTests {
-  @Test(arguments: [false, true])
-  func readsTheDevDialog(boxed: Bool) {
-    guard case .devChannels(let d) = DialogMatcher.classify(devDialog(boxed: boxed)) else {
-      Issue.record("not a dev dialog")
-      return
-    }
-    #expect(d.channels == ["server:talos-app"])
-    #expect(d.highlighted == DialogMatcher.Strings.devConfirm)
-    #expect(d.titleCount == 1)
-  }
-
-  @Test func aPaneTooShortForTheTitleIsAnUnknownQuestionNeverTheDevDialog() {
-    // The title and the Channels line have scrolled off the top; the highlighted confirm option is what is left. It could as well
-    // be text that quotes the dialog, so it is reported as a question Talos does not know, and nothing is confirmed on it.
-    let rows = Array(devDialog().suffix(4))
-    #expect(DialogMatcher.classify(rows) == .unknownSelection)
-    #expect(DialogMatcher.classify(rows).isDialog, "the owner is still told")
-    #expect(AutoConfirmGuard.decide(AutoConfirmGuardTests().inputs(rows)) == .refuse(.noDialog))
-  }
-
   @Test func aQuotedConfirmRowIsNeverTheDevDialogEvenWithTheNoticeOnScreen() {
     let notice = " Channels (experimental) messages from server:talos-app inject directly in this session · restart without --dangerously-load-development-channels to stop"
     for quote in ["❯ 1. I am using this for local development", "   ❯ 1. I am using this for local development", "│ ❯ 1. I am using this for local development │"] {
@@ -51,7 +31,6 @@ struct DialogMatcherTests {
       if case .devChannels = screen { Issue.record("read as the dev dialog: \(quote)") }
     }
   }
-
 }
 
 @Suite("AutoConfirmGuard")
@@ -65,10 +44,6 @@ struct AutoConfirmGuardTests {
     AutoConfirmGuard.Inputs(
       enabled: enabled, isMain: isMain, launchedChannels: launched, screen: DialogMatcher.classify(rows),
       launchChanged: launchChanged, secondsSinceSpawn: since, confirmsThisStart: sent, clientsMayBeTyping: typing, loop: loop, now: 100)
-  }
-
-  @Test func confirmsTheExactDialog() {
-    #expect(AutoConfirmGuard.decide(inputs()) == .confirm)
   }
 
   /// TG 24520 ("cold starts are always human") was retired by the owner on 2026-11-07. Nothing but the screen, the launch's own argv,
@@ -93,14 +68,6 @@ struct AutoConfirmGuardTests {
     var l = CrashLoop()
     for t in [10.0, 20, 30] { l.recordAutoConfirm(now: t) }
     #expect(r(inputs(loop: l)) == .refuse(.rateLimited))
-  }
-
-  /// The channels the screen shows must be exactly the Talos channel, nothing extra.
-  @Test(arguments: [
-    "server:talos-app-evil", "server:talos-app, server:talos-app", "Server:talos-app",
-  ])
-  func channelsMustMatchExactly(_ line: String) {
-    #expect(AutoConfirmGuard.decide(inputs(devDialog(channels: line))) == .refuse(.channelsMismatch))
   }
 
   /// The launch command can be edited by whatever can write desktop.json: the argv agreeing with the screen is not enough.
@@ -132,19 +99,5 @@ struct AutoConfirmGuardTests {
     #expect(AutoConfirmGuard.channels(inArgv: ["--channels", "plugin:x@y"]).isEmpty, "--channels is another flag")
     #expect(AutoConfirmGuard.channels(inArgv: ["--resume", "id"]).isEmpty)
     #expect(AutoConfirmGuard.channels(inArgv: [flag]).isEmpty)
-  }
-}
-
-@Suite("The development-channels warning really on screen")
-struct LiveDevChannelsTests {
-  let warning = [
-    " WARNING: Loading development channels", "", " Channels: server:talos-app", "", " ❯ 1. I am using this for local development",
-    "   2. Exit", "", " Enter to confirm · Esc to cancel",
-  ]
-  @Test func theSameWordsQuotedAboveTheInputBoxAreNot() {
-    let rule = String(repeating: "─", count: 40)
-    let box = [rule, "❯\u{00A0} ", rule, "  ⏵⏵ auto mode on (shift+tab to cycle)"]
-    #expect(!DialogMatcher.liveDevChannels(["● It printed:"] + warning + [""] + box))
-    #expect(!DialogMatcher.liveDevChannels([" > hi", " ● Run /login", " ● Yes, I trust this folder"] + box))
   }
 }

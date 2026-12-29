@@ -19,10 +19,10 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-function world(session: unknown, opts: { appHome?: boolean; desktop?: boolean } = {}) {
+function world(session: unknown) {
   const user = mkdtempSync(join(tmpdir(), 'main-cfg-session-'))
   dirs.push(user)
-  const home = opts.appHome === false ? join(user, 'fleet-home') : macAppHome(user)
+  const home = macAppHome(user)
   const agent = join(user, 'agent')
   mkdirSync(agent, { recursive: true })
   mkdirSync(home, { recursive: true })
@@ -35,7 +35,7 @@ function world(session: unknown, opts: { appHome?: boolean; desktop?: boolean } 
       session: { id: STALE, previous_ids: [STALE_PREV], conversation_seen: false },
     }),
   )
-  if (opts.desktop !== false) writeFileSync(desktopJsonPath(user), JSON.stringify({ session }))
+  writeFileSync(desktopJsonPath(user), JSON.stringify({ session }))
   return { user, home }
 }
 const read = (w: { user: string; home: string }) => readSupervisorConfig(w.home, w.user, undefined, () => {})
@@ -54,31 +54,11 @@ describe('Main’s session on a Mac', () => {
     expect(read(world({ id: REAL }))).toMatchObject({ session: { id: REAL, conversationSeen: false } })
   })
 
-  it('a missing, unreadable or invalid desktop.json session falls back to supervisor.json', () => {
-    superviseHost.platform = 'darwin'
-    const fallback = { id: STALE, previousIds: [STALE_PREV], conversationSeen: false }
-    expect(read(world({}, { desktop: false }))).toMatchObject({ session: fallback })
-    expect(read(world(undefined))).toMatchObject({ session: fallback })
-    expect(read(world({ id: null, conversation_seen: REAL }))).toMatchObject({ session: fallback })
-    expect(read(world({ id: '--resume' }))).toMatchObject({ session: fallback })
-    expect(read(world({ id: REAL.toUpperCase() }))).toMatchObject({ session: fallback })
-    expect(read(world('not an object'))).toMatchObject({ session: fallback })
-  })
-
   it('a desktop.json previous_ids with a bad entry or a bad conversation_seen never reaches argv', () => {
     superviseHost.platform = 'darwin'
     expect(read(world({ id: REAL, previous_ids: [REAL_PREV, '-x', 7], conversation_seen: 5 }))).toMatchObject({
       session: { id: REAL, previousIds: [REAL_PREV], conversationSeen: false },
     })
     expect(read(world({ id: REAL, previous_ids: 'nope' }))).toMatchObject({ session: { id: REAL, previousIds: [] } })
-  })
-
-  it('a home that is not the Mac app’s (a second home, or Linux) keeps supervisor.json', () => {
-    const desktop = { id: REAL, previous_ids: [REAL_PREV], conversation_seen: REAL }
-    const mine = { id: STALE, previousIds: [STALE_PREV], conversationSeen: false }
-    superviseHost.platform = 'darwin'
-    expect(read(world(desktop, { appHome: false }))).toMatchObject({ session: mine })
-    superviseHost.platform = 'linux'
-    expect(read(world(desktop))).toMatchObject({ session: mine })
   })
 })

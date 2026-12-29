@@ -33,7 +33,7 @@ export function makeGas(args: {
 }) {
   const props = new Map(Object.entries(args.props ?? {}))
   const fetched: Fetched[] = []
-  const searches: Array<{ query: string; start: number; max: number }> = []
+  const searches: string[] = []
   let posts = 0
   const message = (m: FakeMessage) => ({
     getId: () => m.id,
@@ -61,7 +61,7 @@ export function makeGas(args: {
     GmailApp: {
       getAliases: () => args.aliases ?? [],
       search(query: string, start: number, max: number) {
-        searches.push({ query, start, max })
+        searches.push(query)
         if (query.startsWith('label:"')) return (args.forwarded ?? []).slice(start, start + max).map(thread)
         // like Gmail: a thread matches when one of its messages is dated after:/before: (epoch seconds, both exclusive), and
         // threads come newest first by their latest message
@@ -86,15 +86,9 @@ export function makeGas(args: {
         setProperties: (values: Record<string, string>) => {
           for (const [key, value] of Object.entries(values)) props.set(key, value)
         },
-        deleteAllProperties: () => props.clear(),
       }),
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
-    ScriptApp: {
-      getProjectTriggers: () => [],
-      deleteTrigger() {},
-      newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create() {} }) }) }),
-    },
     Session: { getActiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
     Utilities: {
       MacAlgorithm: { HMAC_SHA_256: 'HMAC_SHA_256' },
@@ -109,7 +103,6 @@ export function makeGas(args: {
       fetch(url: string, opts: { payload: number[] | string; headers?: Record<string, string> }) {
         const payload = typeof opts.payload === 'string' ? Buffer.from(opts.payload) : unsigned(opts.payload)
         fetched.push({ url, payload, headers: opts.headers ?? {}, body: payload.toString('utf8') })
-        if (url.endsWith('/claim')) return { getResponseCode: () => 200, getContentText: () => '{"secret":"whsec_x"}' }
         const code = args.status ? args.status(posts) : 200
         posts++
         return { getResponseCode: () => code, getContentText: () => '' }
@@ -122,7 +115,6 @@ export function makeGas(args: {
     props,
     fetched,
     searches,
-    run: (code: string) => vm.runInContext(code, ctx) as unknown,
     tick: () => vm.runInContext('tick()', ctx),
   }
 }

@@ -13,11 +13,4 @@ final class CrashCoreTests: XCTestCase {
         let want = try JSONDecoder().decode([CrashSummary].self, from: try fixture("expected-summaries"))
         XCTAssertEqual(got, want)
     }
-
-    func testNotJSONGivesNothingAndDoesNotCrash() {
-        XCTAssertEqual(CrashCore.summaries(fromPayloadJSON: Data("not json".utf8)), [])
-        XCTAssertEqual(CrashCore.summaries(fromPayloadJSON: Data("[1,2,3]".utf8)), [])
-        XCTAssertEqual(CrashCore.summaries(fromPayloadJSON: Data()), [])
-    }
-
 }

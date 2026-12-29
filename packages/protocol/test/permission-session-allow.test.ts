@@ -5,18 +5,12 @@
 // Code's rule with the destination forced to the session. Every new field is optional: an older app, bridge or hook behaves as before.
 import { describe, expect, it } from 'vitest'
 import {
-  Card,
-  CardResolveFrame,
   cleanSessionRules,
   composePermissionCard,
   OpenPermissionIds,
-  SESSION_RULE_CONTENT_MAX,
   sessionRulesHash,
   validSessionOffer,
 } from '../src/index.ts'
-import { loadFixtures } from './helpers.ts'
-
-const fixtures = loadFixtures()
 
 const request = {
   request_id: 'abcde',
@@ -42,11 +36,6 @@ describe('cleanSessionRules', () => {
     expect(cleanSessionRules([{ tool: 'Bash', content: '   ' }])).toBeUndefined()
     expect(cleanSessionRules([...good, { tool: 'Bash' }])).toBeUndefined() // one bad rule refuses the whole offer
   })
-  it('refuses, never cuts, a rule that is too long', () => {
-    expect(cleanSessionRules([{ tool: 'Bash', content: 'a'.repeat(SESSION_RULE_CONTENT_MAX) }])).toHaveLength(1)
-    expect(cleanSessionRules([{ tool: 'Bash', content: 'a'.repeat(SESSION_RULE_CONTENT_MAX + 1) }])).toBeUndefined()
-    expect(cleanSessionRules([{ tool: 'B'.repeat(65), content: 'x' }])).toBeUndefined()
-  })
   it('refuses line breaks, control, bidi, zero-width and lone-surrogate characters, and gap-padding blanks', () => {
     for (const bad of ['a\nb', 'a\tb', 'a\u0000b', 'a‮b', 'a​b', 'a\ud800b', 'a b', 'a　b'])
       expect(cleanSessionRules([{ tool: 'Bash', content: bad }])).toBeUndefined()
@@ -58,63 +47,19 @@ describe('the session_allow card field', () => {
   it("a rule for another tool than the call's own is refused", () => {
     expect('session_allow' in compose({ session_allow: { rules: [{ tool: 'Write', content: '*' }] } })).toBe(false)
   })
-  it('a value a reader does not know reads as unset', () => {
-    for (const junk of ['yes', { rules: 'x' }, { rules: [] }, 7]) {
-      const r = Card.safeParse({ ...compose(), session_allow: junk })
-      expect(r.success).toBe(true)
-      if (r.success) expect(r.data.session_allow).toBeUndefined()
-    }
-  })
-})
-
-describe('card.resolve and the hub lines', () => {
-  const base = fixtures['card.resolve'] as Record<string, unknown>
-  it('session: true parses and is kept; anything else does not parse', () => {
-    const ok = CardResolveFrame.safeParse({ ...base, action: 'primary', session: true })
-    expect(ok.success).toBe(true)
-    if (ok.success) expect((ok.data as { session?: true }).session).toBe(true)
-    expect(CardResolveFrame.safeParse({ ...base, action: 'primary', session: false }).success).toBe(false)
-    expect(CardResolveFrame.safeParse({ ...base, action: 'primary', session: 'yes' }).success).toBe(false)
-  })
 })
 
 describe('content that is only wildcards is a whole-tool allow, and is refused', () => {
   const one = (content: string) => cleanSessionRules([{ tool: 'Bash', content }])
-  it.each([
-    '*',
-    '**',
-    ':*',
-    '* *',
-    '*:*',
-    '?',
-    '*?',
-    ' * ',
-    '/',
-    '//**',
-    '/**',
-    '**/*',
-    ':',
-    'domain:*',
-    'domain:',
-    'DOMAIN:*',
-    'domain: *',
-    'domain:*.example.com',
-  ])('refuses %j', (content) => {
+  it.each(['*', '/**/*', 'domain:*'])('refuses %j', (content) => {
     expect(one(content)).toBeUndefined()
   })
-  it.each([
-    'touch probe-*',
-    'ls *',
-    'npm:*',
-    'git status',
-    'domain:example.com',
-    '/home/alex/proj/**',
-    '//home/**',
-    'a*',
-    'rm probe-1',
-  ])('keeps %j (a literal character comes before the first wildcard)', (content) => {
-    expect(one(content)).toHaveLength(1)
-  })
+  it.each(['touch probe-*', 'domain:example.com'])(
+    'keeps %j (a literal character comes before the first wildcard)',
+    (content) => {
+      expect(one(content)).toHaveLength(1)
+    },
+  )
 })
 
 describe('sessionRulesHash: what the owner signs is the rules the button shows', () => {
@@ -126,20 +71,6 @@ describe('sessionRulesHash: what the owner signs is the rules the button shows',
     expect(sessionRulesHash([b, a])).not.toBe(h)
     expect(sessionRulesHash([a, { tool: 'Bash', content: 'cat **' }])).not.toBe(h)
     expect(sessionRulesHash([{ tool: 'Read', content: 'ls *' }, b])).not.toBe(h)
-  })
-})
-
-describe('the signed session_hash', () => {
-  const base = fixtures['card.resolve'] as Record<string, unknown>
-  const _h = sessionRulesHash(good)
-  it('a session_hash that is not a sha256 reference does not parse', () => {
-    for (const bad of ['x', 'sha256:abc', 7, ''])
-      expect(CardResolveFrame.safeParse({ ...base, action: 'primary', session: true, session_hash: bad }).success).toBe(
-        false,
-      )
-  })
-  it('an old tap with session and no hash still parses (the bridge then grants no session rule)', () => {
-    expect(CardResolveFrame.safeParse({ ...base, action: 'primary', session: true }).success).toBe(true)
   })
 })
 

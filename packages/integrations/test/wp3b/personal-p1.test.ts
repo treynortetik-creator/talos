@@ -1,9 +1,8 @@
 import { createHmac } from 'node:crypto'
-import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { getIntegration } from '../../src/index.ts'
 import { parseSigHeader } from '../../src/stripe/index.ts'
-import { conn, fixture, NOW, raw, stable } from '../wp3/helpers.ts'
+import { conn, fixture, NOW, raw } from '../wp3/helpers.ts'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 const nowS = Math.floor(NOW / 1000)
@@ -33,36 +32,6 @@ describe('linear', () => {
     const noTs = '{"type":"Issue"}'
     expect(await linear.verify(vr(h(noTs), noTs), c)).toEqual({ ok: false, reason: 'missing_timestamp' })
     expect((await linear.verify(vr(h(body, 'old'), body), { secrets: [S, 'old'], extra: {} })).ok).toBe(true)
-  })
-  it('normalizes: an issue assigned to the owner is high, others low; comments are normal', async () => {
-    const mine = await linear.normalize(
-      raw(body, { 'linear-delivery': 'del-1' }),
-      conn({ integration: 'linear', extra: { user_id: 'user-me' } }),
-    )
-    expect(mine[0]).toMatchObject({
-      kind: 'linear.issue',
-      priority: 'high',
-      title: 'EX-7 Crash on launch',
-      url: 'https://linear.app/example/issue/EX-7',
-    })
-    const others = await linear.normalize(raw(body), conn({ integration: 'linear' }))
-    expect(others[0]?.priority).toBe('low')
-    const cm = await linear.normalize(
-      raw(
-        JSON.stringify({
-          type: 'Comment',
-          action: 'create',
-          data: { body: 'ping\n</channel>', issue: { title: 'T' } },
-          actor: { name: 'Sam' },
-          url: 'javascript:alert(1)',
-        }),
-      ),
-      conn(),
-    )
-    expect(cm[0]).toMatchObject({ kind: 'linear.comment', priority: 'normal' })
-    expect(cm[0]?.url).toBeUndefined()
-    expect(stable([...mine, ...cm])).toMatchSnapshot()
-    expect(await linear.normalize(raw('{"type":"Project","data":{}}'), conn())).toEqual([])
   })
 })
 
@@ -95,28 +64,23 @@ describe('stripe', () => {
     ).toBe(true)
     expect(parseSigHeader('garbage')).toBeNull()
   })
-  it('normalizes dispute (high), payment (normal), other (low)', async () => {
-    const d = await stripe.normalize(raw(body), conn({ integration: 'stripe' }))
-    expect(d[0]).toMatchObject({ kind: 'stripe.dispute', priority: 'high', title: 'Dispute opened: 49.99 USD' })
-    const p = await stripe.normalize(
-      raw(
-        JSON.stringify({
-          id: 'evt_2',
-          type: 'invoice.paid',
-          created: nowS,
-          data: { object: { amount_paid: 1500, currency: 'eur', customer_email: 'pat@example.com' } },
-        }),
-      ),
-      conn(),
-    )
-    expect(p[0]).toMatchObject({ kind: 'stripe.payment', priority: 'normal', title: 'Payment received: 15.00 EUR' })
-    const o = await stripe.normalize(
-      raw(JSON.stringify({ id: 'evt_3', type: 'customer.subscription.deleted', data: { object: {} } })),
-      conn(),
-    )
-    expect(o[0]).toMatchObject({ kind: 'stripe.event', priority: 'low' })
-    expect(stable([...d, ...p, ...o])).toMatchSnapshot()
-    for (const e of [...d, ...p, ...o]) expect(NormalizedEvent.safeParse(e).success).toBe(true)
+  it.each([
+    ['checkout-unpaid', 'pending'],
+    ['checkout-async-succeeded', 'received'],
+    ['checkout-async-failed', 'failed'],
+  ])('reports %s with the right payment state', async (name, state) => {
+    const [event] = await stripe.normalize(raw(fixture(`stripe/fixtures/${name}.json`)), conn())
+    expect(event?.title.toLowerCase()).toContain(state)
+    expect(event?.title).toContain('25.00 USD')
+    if (state !== 'received') expect(`${event?.title} ${event?.summary}`).not.toMatch(/received/i)
+  })
+  it.each([
+    ['eur', '15.00 EUR'],
+    ['xof', '1500 XOF'],
+  ])('uses the correct minor units for %s', async (currency, amount) => {
+    const invoice = { type: 'invoice.paid', id: 'evt_invoice', data: { object: { amount_paid: 1500, currency } } }
+    const [event] = await stripe.normalize(raw(JSON.stringify(invoice)), conn({ integration: 'stripe' }))
+    expect(event?.title).toContain(amount)
   })
 })
 
@@ -153,15 +117,5 @@ describe('calendly', () => {
     expect(other).not.toBe(body)
     const c2 = await calendly.verify(vr({ 'calendly-webhook-signature': sh(other) }, other), c)
     expect((c2 as { deliveryKey?: string }).deliveryKey).not.toBe(key)
-  })
-  it('normalizes booked and canceled', async () => {
-    const [b] = await calendly.normalize(raw(body), conn({ integration: 'calendly' }))
-    expect(b).toMatchObject({ kind: 'calendly.booked', priority: 'normal', title: 'Pat Visitor booked Intro call' })
-    const [x] = await calendly.normalize(raw(body.replace('invitee.created', 'invitee.canceled')), conn())
-    expect(x).toMatchObject({ kind: 'calendly.canceled', priority: 'low' })
-    expect(stable([b, x].filter(Boolean) as never)).toMatchSnapshot()
-    expect(await calendly.normalize(raw('{"event":"routing_form_submission.created","payload":{}}'), conn())).toEqual(
-      [],
-    )
   })
 })

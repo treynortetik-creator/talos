@@ -3,7 +3,7 @@
 // socket client sends a held ask on its own: for every way a held ask is let go, the two must agree. A `sent` with no frame
 // on the wire ends in "Your Mac didn't answer" for a Mac that was never asked.
 import { newId } from '@talos-app/protocol'
-import { FakeBridge, FakeRelay, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
+import { FakeBridge, FakeRelay, mkFrame, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it } from 'vitest'
 import { askMacForFile } from '../src/features/threads/askMac.ts'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
@@ -24,8 +24,8 @@ afterEach(async () => {
 const online = () => waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
 const fetches = () => relay.frames.filter((f) => f.direction === 'from_app' && f.raw.type === 'media.fetch')
 
-/** A started client, with a Mac that hears the ask and does not answer by itself; `wait` is for the connection. */
-async function start(o: { pinned: boolean; wait: boolean }) {
+/** A started client, with a Mac that hears the ask and does not answer by itself. */
+async function start() {
   relay = await new FakeRelay().start()
   bridge = await new FakeBridge({ relayWs: relay.wsBase, key: relay.bridgeKey }).connect()
   client = createSocketClient({
@@ -35,8 +35,8 @@ async function start(o: { pinned: boolean; wait: boolean }) {
     isOnline: () => true,
   })
   await client.ensureDevice()
-  await client.start({ pinned: o.pinned })
-  if (o.wait) await online()
+  await client.start({ pinned: false })
+  await online()
 }
 
 function ask() {
@@ -62,9 +62,9 @@ describe('a held ask that is said to be sent is on the wire, once', () => {
     ["the Mac's device.pinned frame", pinSaid],
     ['setPinned (the enroll page)', pinSet],
   ])('unpinned, let go by %s', async (_name, pin) => {
-    await start({ pinned: false, wait: true })
+    await start()
     const { log, media_id } = ask()
-    await sleep(t(100))
+    await new Promise((r) => setTimeout(r, t(100))) // a request is signed first: one that went out too early would be here by now
     expect(log).toEqual(['unpinned'])
     expect(fetches()).toHaveLength(0)
     await pin()

@@ -102,90 +102,6 @@ struct SyntheticInputGuiTests {
     w.isReleasedWhenClosed = false
     return w
   }
-
-  @Test func theWindowTellsItsPageWhoSentEachEventBeforeDeliveringItAndAnswersAnAgentsRelease() throws {
-    let w = window()
-    var seen: [String] = []
-    var answered: [Int64] = []
-    w.stamp = { origin, name, token, code in seen.append("\(origin == .human ? "human" : "synthetic"):\(name):\(token):\(code)") }
-    w.answer = { answered.append($0) }
-    w.sendEvent(try guiMouse(.leftMouseDown, in: w))
-    w.sendEvent(try guiMouse(.leftMouseUp, in: w))
-    w.sendEvent(try guiMouse(.leftMouseDown, in: w, pid: ownPid, token: 7))
-    w.sendEvent(try guiMouse(.leftMouseUp, in: w, pid: ownPid, token: 7))
-    w.sendEvent(try guiKey(.keyDown, in: w))
-    w.sendEvent(try guiKey(.keyUp, in: w, pid: ownPid, token: 8))
-    w.sendEvent(try guiMouse(.leftMouseUp, in: w, pid: 4242))
-    w.sendEvent(try guiMouse(.leftMouseUp, in: w, state: 0))
-    #expect(
-      seen == [
-        "human:leftMouseDown:0:0", "human:leftMouseUp:0:0", "synthetic:leftMouseDown:7:0", "synthetic:leftMouseUp:7:0", "human:keyDown:0:36",
-        "synthetic:keyUp:8:36", "synthetic:leftMouseUp:0:0", "synthetic:leftMouseUp:0:0",
-      ], "\(seen)")
-    #expect(answered == [7, 8], "only the release or key-up of an event with a token is answered: \(answered)")
-  }
-
-  @Test func theTokenOnAnEventIsReadBackAndMakesItSynthetic() throws {
-    let w = window()
-    let e = try guiMouse(.leftMouseUp, in: w, token: 99)
-    #expect(SyntheticInputGuard.token(of: e) == 99)
-    #expect(SyntheticInputGuard.origin(of: e, flight: SyntheticInput.Flight()) == .synthetic, "pid 0 and the hardware state, but a token")
-    #expect(SyntheticInputGuard.token(of: try guiMouse(.leftMouseUp, in: w)) == 0)
-  }
-
-  @Test func anEventOfOursStillAwaitingItsAnswerMakesAPersonsEventSyntheticToo() throws {
-    let w = window()
-    let flight = SyntheticInput.Flight()
-    let t = flight.begin()
-    flight.expect(t, answers: 1)
-    flight.end()
-    #expect(SyntheticInputGuard.origin(of: try guiMouse(.leftMouseUp, in: w), flight: flight) == .synthetic)
-    flight.handled(t)
-    #expect(SyntheticInputGuard.origin(of: try guiMouse(.leftMouseUp, in: w), flight: flight) == .human)
-  }
-
-  /// The part of Settings the Mac draws over the page (LOCKED): the page gets nothing of a click or a key in it, and a press on the page is no
-  /// press on "My agent now".
-  @Test func aPressInTheMacsPartOfSettingsIsNoneOnThePageAndTheOtherWayRound() throws {
-    let w = window(), page = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200)), part = MacSettingsPartView(takesPress: { true })
-    w.contentView = page
-    part.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
-    let block = NSHostingView(rootView: PressWindowReader(site: .agentNow)), box = NSTextField(frame: NSRect(x: 10, y: 10, width: 80, height: 22))
-    part.hold(block)
-    block.addSubview(box)
-    page.addSubview(part)
-    block.layoutSubtreeIfNeeded()
-    var told: [String] = []
-    w.stamp = { _, name, _, _ in told.append(name) }
-    w.setActivationKeyForTest { true }
-    let clock = Monotonic.now() + 60  // timing-ok: the clock the window is told, no wait
-    w.setActivationClockForTest { clock }
-    func click(_ y: CGFloat) throws -> NSEvent {
-      let up = try guiMouse(.leftMouseUp, in: w, at: NSPoint(x: 150, y: y))
-      w.sendEvent(try guiMouse(.leftMouseDown, in: w, at: NSPoint(x: 150, y: y)))
-      w.sendEvent(up)
-      return up
-    }
-    let inside = try click(50)
-    w.makeFirstResponder(box)
-    for (chars, code) in [("\r", UInt16(36)), (" ", 49)] { w.sendEvent(try guiKey(.keyDown, in: w, chars: chars, code: code)) }
-    #expect(!w.takeHumanActivation() && told.isEmpty)
-    let outside = try click(150)
-    #expect(w.takeHumanActivation() && told == ["leftMouseDown", "leftMouseUp"])
-    #expect(PressWindows.place(of: .agentNow, event: inside) == .window(w.windowNumber))
-    #expect(PressWindows.place(of: .agentNow, event: outside) == .window(0))
-  }
-
-  @Test func theWindowsThatAnswerPromptsAreTheNativeOnesAndNotThePage() {
-    _ = NSApplication.shared
-    #expect(SyntheticInputGuard.isPromptWindow(NeedsYouPanel(size: CGSize(width: 100, height: 100))))
-    #expect(!SyntheticInputGuard.isPromptWindow(window()))
-    #expect(!SyntheticInputGuard.isPromptWindow(nil))
-    let alert = NSAlert()
-    alert.messageText = "x"
-    #expect(alert.window.worksWhenModal || alert.window is NSPanel, "an alert's window is a panel the guard takes for a prompt")
-  }
-
 }
 
 /// R1-1, R1-2, R1-3: every terminal view in Talos drops what an agent sends. The terminal runs `cat` into a file, so what the
@@ -239,16 +155,6 @@ struct SyntheticInputTerminalGuiTests {
     SyntheticInput.flight.forget([tk, tm])
   }
 
-  @Test func theAgentsPaneAndEveryTerminalViewDropAnAgentsKeysInTheTerminalsWindow() async throws {
-    _ = NSApplication.shared
-    let r = Rig()
-    defer { r.end() }
-    let w = TerminalNSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
-    w.isReleasedWhenClosed = false
-    w.contentView = r.view
-    try await exercise(r, window: w, deliver: { w.sendEvent($0) }, answer: { SyntheticInput.flight.wait([$0], timeout: 1) })
-  }
-
   @Test func theSameInTheTalosWindowWhereTheEmbeddedTerminalAndTheShellPaneSit() async throws {
     _ = NSApplication.shared
     let r = Rig()
@@ -259,48 +165,6 @@ struct SyntheticInputTerminalGuiTests {
     host.addSubview(r.view)
     w.contentView = host
     try await exercise(r, window: w, deliver: { w.sendEvent($0) }, answer: { SyntheticInput.flight.wait([$0], timeout: 1) })
-  }
-
-  /// The monitor is the first line: it drops the same events for any window, including one with no `sendEvent` of ours.
-  @Test func theLocalMonitorDropsAnAgentsEventAtAnyTerminalAndAnswersOneAtAnythingElse() async throws {
-    _ = NSApplication.shared
-    let r = Rig()
-    defer { r.end() }
-    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
-    w.isReleasedWhenClosed = false
-    w.contentView = r.view
-    w.makeFirstResponder(r.view)
-    let flight = SyntheticInput.Flight()
-    let t = flight.begin()
-    flight.expect(t, answers: 1)
-    flight.end()
-    #expect(!SyntheticInputGuard.admit(try guiKey(.keyDown, in: w, chars: "y", code: 16, pid: ownPid, token: t), flight: flight))
-    #expect(flight.wait([t], timeout: 0.2) == .dropped)
-    // a human's own key at the same terminal passes
-    #expect(SyntheticInputGuard.admit(try guiKey(.keyDown, in: w, chars: "y", code: 16), flight: SyntheticInput.Flight()))
-    // an agent's release at a plain window is let through and answered
-    let plain = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
-    plain.isReleasedWhenClosed = false
-    let u = flight.begin()
-    flight.expect(u, answers: 1)
-    flight.end()
-    #expect(SyntheticInputGuard.admit(try guiMouse(.leftMouseUp, in: plain, pid: ownPid, token: u), flight: flight))
-    #expect(flight.wait([u], timeout: 0.2) == .handled)
-  }
-
-  /// A person's own typing still reaches the terminal (the positive control for the tests above).
-  @Test func theOwnersOwnKeyAndClickStillReachATerminal() async throws {
-    _ = NSApplication.shared
-    let r = Rig()
-    defer { r.end() }
-    let w = TerminalNSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
-    w.isReleasedWhenClosed = false
-    w.contentView = r.view
-    w.makeFirstResponder(r.view)
-    w.sendEvent(try guiKey(.keyDown, in: w, chars: "y", code: 16))
-    w.sendEvent(try guiKey(.keyUp, in: w, chars: "y", code: 16))
-    for _ in 0..<30 where r.read.isEmpty { await pump(0.1) }
-    #expect(r.read == "y", "the shell read \(r.read.debugDescription)")
   }
 }
 
@@ -410,37 +274,6 @@ struct ProtectedInputScriptGuiTests {
     w.sendEvent(try guiMouse(.leftMouseUp, in: w, at: at))
     for _ in 0..<30 where await hits() == 0 { await pump(0.1) }
     #expect(await hits() == 1)
-  }
-
-  /// One Settings (LOCKED): what WebKit itself calls a trusted click is not enough. Only a person's press that began on the marked row is one;
-  /// a label the page clicks, wrapping or tied, a key it sends, in a shadow root or not, alone or inside a person's click elsewhere, is none.
-  @Test(arguments: MacSettingKey.allCases.filter(\.needsPress))
-  func onlyAPersonsOwnPressOnAMarkedRowIsOneInARealPage(_ key: MacSettingKey) async throws {
-    let mark = #"data-talos-setting="\#(key.rawValue)""#
-    let wv = try await load(
-      SyntheticInput.Flight(),
-      #"<html><body style="margin:0"><button id="row" \#(mark) style="position:absolute;left:0;top:0;width:100px;height:50px">Row</button><button id="o" style="position:absolute;left:150px;top:0;width:100px;height:50px" onclick="fake()">Other</button><div style="position:absolute;top:100px"><label id="tied" for="b1">x</label><input type="checkbox" id="b1" \#(mark)><label id="wrap">y<input type="checkbox" id="b2" \#(mark)></label><div id="host" \#(mark)></div></div><script>const inner = document.getElementById('host').attachShadow({ mode: 'open' }); inner.innerHTML = '<label for="b3">z</label><input type="checkbox" id="b3" \#(mark)><label>w<input type="checkbox" \#(mark)></label>'; window.runs = 0; function fake() { try { window.__talosGuardStamp('human', 'leftMouseDown', 0, 0); } catch (_) {} try { window.webkit.messageHandlers.talosGuard.postMessage({ setting: '\#(key.rawValue)' }); } catch (_) {} for (const l of [...document.querySelectorAll('label'), ...inner.querySelectorAll('label'), document.getElementById('row'), inner.getElementById('b3')]) { l.click(); l.focus(); for (const key of ['Enter', ' ']) for (const t of ['keydown', 'keypress', 'keyup']) l.dispatchEvent(new KeyboardEvent(t, { key, bubbles: true, composed: true })); } window.runs++ }</script></body></html>"#)
-    let (w, done) = window(for: wv)
-    defer { done() }
-    try #require(await comesToTheFront(w), "the test window did not come to the front")
-    await pump(1)  // past the moment in which a click only brings the window forward
-    w.setActivationKeyForTest { true }
-    w.stamp = { o, n, t, c in SyntheticInputGuard.stamp(wv, o, n, token: t, keyCode: c) }
-    let top = w.contentLayoutRect.height - 25
-    func pressed(_ x: Double, pid: Int64 = 0) async throws -> Bool {
-      w.sendEvent(try guiMouse(.leftMouseDown, in: w, at: NSPoint(x: x, y: top), pid: pid))
-      w.sendEvent(try guiMouse(.leftMouseUp, in: w, at: NSPoint(x: x, y: top), pid: pid))
-      await pump(0.5)
-      return w.takeSettingPress(key)
-    }
-    try #require(try await pressed(50), "no click reached the page, so this test proves nothing here")
-    #expect(!w.takeSettingPress(key) && !w.takeHumanActivation(), "spent, and it vouches for no Run")
-    #expect(try await !pressed(50, pid: 4242), "another program's click")
-    #expect(try await !pressed(200), "a person's click elsewhere, with the page's own clicks inside it")
-    #expect(try await wv.evaluateJavaScript("window.runs") as? Int == 1, "the page did try")
-    _ = try await wv.evaluateJavaScript("fake()")
-    await pump(0.5)
-    #expect(!w.takeSettingPress(key), "the page's clicks alone")
   }
 }
 

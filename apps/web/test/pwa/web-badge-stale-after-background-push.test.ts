@@ -1,9 +1,3 @@
-// The installed web app's icon number after a push that arrived while the page slept. The service worker sets the icon
-// itself from the push (`sw.ts`: `setAppBadge(n.badge)`), so the icon can differ from the number the page last set. When
-// the page comes back and the relay's snapshot says the count is what the page last set (the new reply was read on
-// another device meanwhile), the page must put its number back on the icon. `startReadSync` compares with its own
-// `lastBadge` only, so it sets nothing and the icon keeps the push's number. The iPhone twin (`startNativeBadge`) sends
-// the number again on every return to the front for exactly this reason.
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'

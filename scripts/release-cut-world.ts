@@ -24,7 +24,6 @@ export const VERSION = '1.2.3'
 export const TAG = `mac-v${VERSION}`
 /** a status time later than any run the stub lists (its runs are created "now") */
 export const FRESH = '2999-01-01T00:00:00Z'
-export const STALE = '2000-01-01T00:00:00Z'
 export const FIVE = ['check', 'mod', 'image', 'desktop', 'mobile']
 
 const GH = `#!/bin/bash
@@ -36,6 +35,9 @@ case "$1 $2" in
     c=0; if [ -f "$S/dispatched" ]; then c=$(($(cat "$S/after" 2>/dev/null || echo 0) + 1)); echo "$c" > "$S/after"; fi
     k=$(cat "$S/wait-polls" 2>/dev/null || echo 0); st=completed
     [ -f "$S/dispatched" ] && [ "$c" -le "$k" ] && st=in_progress
+    if [ "$c" -gt 0 ] && [ -f "$S/after-apple" ] && [ ! -f "$S/apple-done" ] && [ "$c" -lt 80 ]; then st=in_progress; fi
+    if [ "$c" -gt 1 ] && [ -f "$S/kill-ci" ] && [ -f "$S/apple-done" ]; then rm "$S/kill-ci"; kill -KILL $$; fi
+    if [ "$st" = in_progress ]; then touch "$S/too-early"; else rm -f "$S/too-early"; fi
     ps=in_progress; [ -f "$S/cancelled" ] && ps=completed
     sed -e "s/@STATUS@/$st/g" -e "s/@PUSHSTATUS@/$ps/g" -e "s/@CONC@/$(cat "$S/conclusion" 2>/dev/null || echo success)/g" \\
       -e "s/@AFTER@/$(date -u +%Y-%m-%dT%H:%M:%SZ)/g" "$S/runs.json" ;;
@@ -43,7 +45,9 @@ case "$1 $2" in
   "workflow run") touch "$S/dispatched" ;;
   "api --paginate")
     case "$3" in */commits/"$(cat "$S/older" 2>/dev/null)"/*) cat "$S/older.tsv"; exit ;; esac
-    echo "$n statuses read" >> "$S/gh.log"; cat "$S/statuses.tsv" ;;
+    echo "$n statuses read" >> "$S/gh.log"
+    if [ -f "$S/too-early" ]; then exit 1; fi
+    cat "$S/statuses.tsv" ;;
   "api repos/"*/actions/runs/4242) cat "$S/older-run" ;;
   "release view") [ -f "$S/release.json" ] && cat "$S/release.json" || exit 1 ;;
   "release edit") sed -i '' 's/"isPrerelease":true/"isPrerelease":false/' "$S/release.json" ;;
@@ -64,7 +68,7 @@ case "$url" in
     name="$(basename "$url")"
     if [ -f "$S/$name" ]; then cp "$S/$name" "$out"; exit; fi
     case "$name" in Talos.dmg) name=Talos-1.2.3-arm64.dmg ;; Talos-Intel.dmg) name=Talos-1.2.3-universal.dmg ;; esac
-    if [ -f "$S/download.dmg" ]; then cp "$S/download.dmg" "$out"; else cp "$W_OUT/$name" "$out"; fi ;;
+    cp "$W_OUT/$name" "$out" ;;
   */token\\?scope=*) printf '{"token":"anon"}' ;;
   */manifests/stable) printf 'docker-content-digest: %s\\r\\n' "$(cat "$S/digest-stable")" ;;
   */manifests/*) printf 'docker-content-digest: %s\\r\\n' "$(cat "$S/digest-version")" ;;
@@ -102,6 +106,13 @@ differs = rd(base + "/kit/a") != rd(tree + "/kit/a") or ls(base) != ls(tree)
 sys.exit(1 if differs and same else 0)
 `
 const PUBLISH_PUBLIC = `#!/usr/bin/env bash
+if [ -f "$W_STATE/real" ]; then
+  unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+  [ "$1" = --check ] || echo "publish-public \${*:3}" >> "$W_STATE/calls.log"
+  PUBLISH_PRIVATE_LIST="$W_STATE/real" exec bash "$(dirname "$0")/publish-real.sh" "$@"
+fi
+[ "$1" != --check ] || exit 0
+[ "$1" != --prepare ] || shift 2
 echo "publish-public $*" >> "$W_STATE/calls.log"
 parent=""; [ "$1" = --parent ] && { parent="$2"; shift 2; }
 url="$1"; work="$2"; here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -110,6 +121,7 @@ mkdir -p "$work" && git clone -q "$url" "$work/public" || exit 1
 rm -rf "$work/public/kit"; cp -R "$here/kit" "$work/public/kit"; git -C "$here" rev-parse HEAD > "$work/public/built-from"
 git -C "$work/public" config user.name pub; git -C "$work/public" config user.email pub@example.com
 git -C "$work/public" add -A --force
+if [ -f "$W_STATE/kill-snapshot" ]; then rm "$W_STATE/kill-snapshot"; kill -KILL $$; fi
 if [ -f "$W_STATE/pp-moves-main" ]; then
   git clone -q "$url" "$work/other" && git -C "$work/other" -c user.name=x -c user.email=x@example.com commit -q --allow-empty -m moved &&
     git -C "$work/other" push -q origin HEAD:main
@@ -117,16 +129,42 @@ fi
 echo "staged in $work/public"
 `
 const RELEASE_APP = `#!/usr/bin/env bash
+echo "$TALOS_RELEASE_SIGN_ID"
 echo "release-app public=\${TALOS_PUBLIC_COMMIT:-} signid=\${TALOS_RELEASE_SIGN_ID:+set}" >> "$W_STATE/calls.log"
 [ -f "$W_STATE/app-fails" ] && { cat "$W_STATE/app-fails"; exit 1; }
+if [ -f "$W_STATE/kill-build" ]; then rm "$W_STATE/kill-build"; kill -KILL $$; fi
 mkdir -p "$2" && printf 'zip:%s' "\${TALOS_PUBLIC_COMMIT:-}" > "$2/Talos-1.2.3-universal.zip"
 printf 'dmg:%s' "\${TALOS_PUBLIC_COMMIT:-}" > "$2/Talos-1.2.3-universal.dmg"
 printf 'arm64' > "$2/Talos-1.2.3-arm64.dmg"
+if [ -f "$W_STATE/apple" ]; then
+  bash "$(dirname "$0")/release-notarize.sh" "$2/notary" disk-image "$2"/*.dmg || exit 1
+  touch "$W_STATE/apple-done"
+fi
+`
+const XCRUN = String.raw`#!/bin/bash
+S="$W_STATE"
+case "$2" in
+  submit)
+    arch=arm64; case "$3" in *universal*) arch=universal ;; esac
+    echo "submit $arch" >> "$S/calls.log"
+    touch "$S/sent-$arch"; echo "{\"id\":\"$arch\"}" ;;
+  wait)
+    for i in {1..100}; do [ -f "$S/sent-arm64" ] && [ -f "$S/sent-universal" ] && break; sleep .1; done
+    [ -f "$S/sent-arm64" ] && [ -f "$S/sent-universal" ] || exit 1
+    if [ "$3" = universal ] && [ -f "$S/block" ]; then touch "$S/blocked"; exec sleep 60; fi
+    if [ "$3" = arm64 ] && [ -f "$S/block" ]; then
+      while [ ! -f "$S/blocked" ]; do sleep .1; done
+      rm "$S/block"
+    fi
+    if [ -f "$S/kill-$3" ]; then rm "$S/kill-$3"; kill -KILL $$; fi
+    if [ -f "$S/reject-$3" ]; then echo "$ASC_KEY_ID" >&2; echo '{"status":"Invalid"}'; else echo '{"status":"Accepted"}'; fi ;;
+  *) exit 2 ;;
+esac
 `
 const SIGN_MANIFEST = `#!/usr/bin/env bash
 echo "release-sign-manifest $*" >> "$W_STATE/calls.log"
 d=""; while [ $# -gt 0 ]; do [ "$1" = --dir ] && d="$2"; shift; done
-printf '{}' > "$d/latest.json"; printf 'sig' > "$d/latest.json.sig"
+printf '{"git_sha":"%s"}' "$(git --git-dir "$RELEASE_CUT_PUBLIC_URL" rev-parse refs/tags/mac-v1.2.3)" > "$d/latest.json"; printf 'sig' > "$d/latest.json.sig"
 `
 const RELEASE_PUBLISH = `#!/usr/bin/env bash
 echo "release-publish $*" >> "$W_STATE/calls.log"
@@ -135,8 +173,9 @@ dir=""; rc=false; dry=0; prev=""
 for a in "$@"; do [ "$prev" = --dir ] && dir="$a"; [ "$a" = --rc ] && rc=true; [ "$a" = --dry-run ] && dry=1; prev="$a"; done
 [ "$dry" = 0 ] || { echo "release 1.2.3: dry run ok"; exit 0; }
 [ -f "$W_STATE/publish-not-rc" ] && rc=false
-dmg='{"name":"Talos-1.2.3-universal.dmg"},'; [ -f "$W_STATE/publish-no-dmg" ] && dmg=""
-printf '{"isPrerelease":%s,"assets":[{"name":"Talos-1.2.3-universal.zip"},%s{"name":"Talos-1.2.3-universal.dmg.sha256"},{"name":"Talos-1.2.3-arm64.dmg"},{"name":"Talos-1.2.3-arm64.dmg.sha256"},{"name":"Talos-Intel.dmg"},{"name":"Talos.dmg"},{"name":"latest.json"},{"name":"latest.json.sig"}]}' "$rc" "$dmg" > "$W_STATE/release.json"
+dmg='{"name":"Talos-Intel.dmg"},'; [ -f "$W_STATE/publish-no-dmg" ] && dmg=""
+if [ ! -f "$W_STATE/publish-no-universal" ]; then dmg="$dmg"'{"name":"Talos-1.2.3-universal.dmg"},{"name":"Talos-1.2.3-universal.dmg.sha256"},'; fi
+printf '{"isPrerelease":%s,"assets":[{"name":"Talos-1.2.3-universal.zip"},%s{"name":"Talos-Intel.dmg.sha256"},{"name":"Talos.dmg.sha256"},{"name":"Talos.dmg"},{"name":"latest.json"},{"name":"latest.json.sig"}]}' "$rc" "$dmg" > "$W_STATE/release.json"
 [ -f "$W_STATE/feed-moves" ] && echo 1.2.3 > "$W_STATE/feed"
 echo "release 1.2.3: ok"
 `
@@ -186,41 +225,22 @@ const put = (path: string, text: string, mode = 0o644) => {
   chmodSync(path, mode)
 }
 
-export interface WorldOpts {
-  /** the kit under the SAME kit/VERSION as the parent release but with other content */
-  kitSameVersion?: boolean
-  /** export-public.sh fails */
-  exportFails?: boolean
-  /** a local commit that origin/main does not have, made after the push (the checkout is HEAD) */
-  offMain?: boolean
-  /** the tag already on the public repo, made by someone else */
-  tagOnPublic?: boolean
-  /** an extra branch on origin that holds a commit whose subject is nowhere in the checkout */
-  leftover?: boolean
-  /** more handoff branches on origin (names after handoff/), each with one commit whose subject is nowhere in the checkout */
-  extraLeftover?: string[]
-  /** a commit before the release sha, whose jobs RELEASE_CUT_CARRY may name (its sha is in the state file `older`) */
-  older?: boolean
-  /** the tree has apps/nyx */
-  nyxTree?: boolean
+interface WorldOpts {
   /** the required jobs `ci-local.sh --print-jobs` answers */
   jobs?: string[]
 }
 
-const bases = new Map<string, string>()
+let base: string | undefined
 export const cleanupBases = () => {
-  for (const d of bases.values()) rmSync(d, { recursive: true, force: true })
-  bases.clear()
+  if (base) rmSync(base, { recursive: true, force: true })
+  base = undefined
 }
 
 /** The public repo, the private one and the release checkout, in `dir`. */
-function build(dir: string, opts: WorldOpts) {
-  const [rel, origin, pub, state] = ['rel', 'origin.git', 'public.git', 'stub-state'].map((n) => join(dir, n)) as [
-    string,
-    string,
-    string,
-    string,
-  ]
+function build(dir: string) {
+  const rel = join(dir, 'rel')
+  const origin = join(dir, 'origin.git')
+  const pub = join(dir, 'public.git')
   // the public repo: a parent release (mac-v1.2.2, public main is there), an older one, and a candidate-looking tag that is no release
   const seed = join(dir, 'pub-seed')
   sh(dir, 'git', ['init', '-q', '-b', 'main', seed])
@@ -236,15 +256,13 @@ function build(dir: string, opts: WorldOpts) {
   sh(seed, 'git', ['tag', 'mac-v1.2.3-rc1'])
   sh(dir, 'git', ['init', '-q', '--bare', '-b', 'main', pub])
   sh(seed, 'git', ['push', '-q', pub, 'main', '--tags'])
-  if (opts.tagOnPublic) sh(seed, 'git', ['push', '-q', pub, `HEAD:refs/tags/${TAG}`])
 
   // the private repo and its checkout: the real scripts under test, the stand-ins for the rest
   sh(dir, 'git', ['init', '-q', '--bare', '-b', 'main', origin])
   sh(dir, 'git', ['init', '-q', '-b', 'main', rel])
   put(join(rel, 'package.json'), `{"name":"x","version":"${VERSION}"}\n`)
-  put(join(rel, 'kit/VERSION'), opts.kitSameVersion ? '1.0.0\n' : '1.1.0\n')
+  put(join(rel, 'kit/VERSION'), '1.1.0\n')
   put(join(rel, 'kit/a'), 'new\n')
-  if (opts.nyxTree) put(join(rel, 'apps/nyx/package.json'), '{}\n')
   mkdirSync(join(rel, 'scripts'), { recursive: true })
   for (const f of [
     'release-cut.sh',
@@ -254,54 +272,35 @@ function build(dir: string, opts: WorldOpts) {
     'denylist.generic.txt',
   ])
     copyFileSync(join(ROOT, 'scripts', f), join(rel, 'scripts', f))
-  if (opts.exportFails)
-    put(
-      join(rel, 'scripts/export-public.sh'),
-      '#!/usr/bin/env bash\necho "export-public: stub failure" >&2\nexit 1\n',
-      0o755,
-    )
-  else copyFileSync(join(ROOT, 'scripts/export-public.sh'), join(rel, 'scripts/export-public.sh'))
+  copyFileSync(join(ROOT, 'scripts/export-public.sh'), join(rel, 'scripts/export-public.sh'))
   put(join(rel, 'scripts/kit-version-check.py'), KIT_CHECK)
   put(join(rel, 'scripts/publish-public.sh'), PUBLISH_PUBLIC, 0o755)
+  copyFileSync(join(ROOT, 'scripts/publish-public.sh'), join(rel, 'scripts/publish-real.sh'))
   put(join(rel, 'scripts/check-relay-image.sh'), CHECK_RELAY, 0o755)
   put(join(rel, 'scripts/ci-local.sh'), CI_LOCAL, 0o755)
   put(join(rel, 'scripts/check-token-shapes.sh'), TOKEN_SHAPES, 0o755)
+  for (const f of [
+    'scripts/gate/side-by-side.sh',
+    'scripts/ci-runner/green.sh',
+    'scripts/release-jobs.sh',
+    'apps/desktop/scripts/release-notarize.sh',
+  ]) {
+    mkdirSync(dirname(join(rel, f)), { recursive: true })
+    copyFileSync(join(ROOT, f), join(rel, f))
+  }
   put(join(rel, 'apps/desktop/scripts/release-app.sh'), RELEASE_APP, 0o755)
   copyFileSync(join(ROOT, 'apps/desktop/scripts/make-dmg.sh'), join(rel, 'apps/desktop/scripts/make-dmg.sh'))
   put(join(rel, 'apps/desktop/scripts/release-sign-manifest.sh'), SIGN_MANIFEST, 0o755)
   put(join(rel, 'apps/desktop/scripts/release-publish.sh'), RELEASE_PUBLISH, 0o755)
   sh(rel, 'git', ['add', '-A'])
   sh(rel, 'git', ['commit', '-qm', 'Version 1.2.3'])
-  if (opts.older) {
-    put(join(state, 'older'), sh(rel, 'git', ['rev-parse', 'HEAD']))
-    sh(rel, 'git', ['commit', '-q', '--allow-empty', '-m', 'A repaired test'])
-  }
   sh(rel, 'git', ['remote', 'add', 'origin', origin])
   sh(rel, 'git', ['push', '-q', 'origin', 'main'])
-  if (opts.leftover || opts.extraLeftover) {
-    // pushed from a second clone: this checkout has no tracking ref for it until release-cut.sh fetches
-    const other = join(dir, 'other')
-    sh(dir, 'git', ['clone', '-q', origin, other])
-    const branches = [...(opts.leftover ? ['pilot'] : []), ...(opts.extraLeftover ?? [])]
-    for (const b of branches) {
-      sh(other, 'git', ['checkout', '-q', '-b', `handoff/${b}`, 'main'])
-      put(join(other, 'unlanded.txt'), `${b}\n`)
-      sh(other, 'git', ['add', '-A'])
-      sh(other, 'git', ['commit', '-qm', b === 'pilot' ? 'Reviewed fix that never landed' : `Queued for later: ${b}`])
-      sh(other, 'git', ['push', '-q', 'origin', `handoff/${b}`])
-    }
-  }
-  if (opts.offMain) {
-    put(join(rel, 'local-only.txt'), 'x\n')
-    sh(rel, 'git', ['add', '-A'])
-    sh(rel, 'git', ['commit', '-qm', 'Not on main'])
-  }
 }
 
 export function makeWorld(opts: WorldOpts = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'talos-release-cut-'))
   const rel = join(dir, 'rel')
-  const origin = join(dir, 'origin.git')
   const pub = join(dir, 'public.git')
   const state = join(dir, 'stub-state')
   const marks = join(dir, 'markers')
@@ -311,20 +310,16 @@ export function makeWorld(opts: WorldOpts = {}) {
   for (const d of [state, marks, workBase, stubs]) mkdirSync(d, { recursive: true })
   const wr = (name: string, text = '') => writeFileSync(join(state, name), text)
 
-  // the repositories are built once per kind of machine and copied: only the checkout's link to its origin names the folder
-  const { jobs: _, ...kind } = opts
-  const key = JSON.stringify(kind)
-  let base = bases.get(key)
   if (!base) {
     base = mkdtempSync(join(tmpdir(), 'talos-release-cut-base-'))
-    build(base, opts)
-    bases.set(key, base)
+    build(base)
   }
   cpSync(base, dir, { recursive: true })
   const config = join(rel, '.git/config')
   writeFileSync(config, readFileSync(config, 'utf8').replaceAll(base, dir))
   const sha = sh(rel, 'git', ['rev-parse', 'HEAD'])
 
+  put(join(stubs, 'xcrun'), XCRUN, 0o755)
   put(join(stubs, 'gh'), GH, 0o755)
   put(join(stubs, 'curl'), CURL, 0o755)
   put(join(stubs, 'pnpm'), PNPM, 0o755)
@@ -368,16 +363,16 @@ export function makeWorld(opts: WorldOpts = {}) {
   const setStatuses = (
     jobs: string[] = opts.jobs ?? FIVE,
     over: Record<string, [string, string, string?] | null> = {},
-    extra: string[] = [],
   ) => {
     const rows: string[] = []
     for (const j of jobs) {
       const o = over[j]
       if (o === null) continue
       const [state, desc, at = FRESH] = o ?? ['success', `passed on delphi${j === 'check' ? ' (release)' : ''} in 9s`]
-      rows.push(`local-ci/${j}\t${state}\t${desc}\t${at}`)
+      rows.push(
+        `local-ci/${j}\t${state}\t${desc}\t${at}\tgithub-actions[bot]\thttps://github.com/owner/private/actions/runs/555`,
+      )
     }
-    for (const e of extra) rows.push(e)
     wr('statuses.tsv', rows.length ? `${rows.join('\n')}\n` : '')
   }
   const run = (id: number, extra: Record<string, unknown>) => ({
@@ -392,62 +387,42 @@ export function makeWorld(opts: WorldOpts = {}) {
     createdAt: '2000-01-01T00:00:00Z',
     ...extra,
   })
-  /** the run list: a stale release run, decoys (other branch, other event), ours (id 555, created after the dispatch), and extras */
-  const setRuns = (extra: Record<string, unknown>[] = [], ours: Record<string, unknown> = {}) =>
-    wr(
-      'runs.json',
-      JSON.stringify([
-        run(111, {}),
-        run(333, { headBranch: 'feature', createdAt: '@AFTER@' }),
-        run(334, { event: 'schedule', createdAt: '@AFTER@' }),
-        run(555, { status: '@STATUS@', conclusion: '@CONC@', createdAt: '@AFTER@', ...ours }),
-        ...extra,
-      ]),
-    )
-  const pushRun = () =>
-    run(777, { event: 'push', status: '@PUSHSTATUS@', displayTitle: 'CI runner', createdAt: '@AFTER@' })
-  const nightlyRun = () =>
-    run(888, { status: 'in_progress', displayTitle: 'CI runner nightly=nightly', createdAt: '2000-01-01T00:00:00Z' })
+  wr(
+    'runs.json',
+    JSON.stringify([
+      run(111, {}),
+      run(333, { headBranch: 'feature', createdAt: '@AFTER@' }),
+      run(334, { event: 'schedule', createdAt: '@AFTER@' }),
+      run(555, { status: '@STATUS@', conclusion: '@CONC@', createdAt: '@AFTER@' }),
+    ]),
+  )
   setStatuses()
-  setRuns()
 
   const read = (p: string) => (existsSync(p) ? readFileSync(p, 'utf8') : '')
   return {
     dir,
-    rel,
-    origin,
-    pub,
     state,
     marks,
-    workBase,
     out,
     sha,
     notes,
-    env,
     wr,
     setStatuses,
-    setRuns,
-    pushRun,
-    nightlyRun,
     markers: (): string => read(join(marks, `release-${VERSION}`, 'step-4.done')),
     markerFile: (n: string) => join(marks, `release-${VERSION}`, `step-${n}`),
     gh: () => read(join(state, 'gh.log')),
     calls: () => read(join(state, 'calls.log')),
-    kitLog: () => read(join(state, 'kit.log')),
     curl: () => read(join(state, 'curl.log')),
     pubRef: (ref: string) => sh(dir, 'git', ['--git-dir', pub, 'rev-parse', '-q', '--verify', ref]),
-    run: (args: string[], extraEnv: Record<string, string | undefined> = {}, cwd = rel) => cmd(args, extraEnv, cwd),
-    cut: (extraEnv: Record<string, string | undefined> = {}) => cmd(['cut', VERSION, notes], extraEnv),
-    promote: (extraEnv: Record<string, string | undefined> = {}) => cmd(['promote', VERSION], extraEnv),
+    cut: () => cmd(['cut', VERSION, notes]),
+    promote: () => cmd(['promote', VERSION]),
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   }
 
-  async function cmd(args: string[], extraEnv: Record<string, string | undefined>, cwd = rel) {
-    const e: Record<string, string | undefined> = { ...env, ...extraEnv }
-    for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k]
+  async function cmd(args: string[]) {
     const r = await spawnAsync('bash', [join(rel, 'scripts/release-cut.sh'), ...args], {
-      cwd,
-      env: e,
+      cwd: rel,
+      env,
       timeout: scaled(90_000),
     })
     return { status: r.status, out: r.stdout, err: r.stderr, lines: r.stderr.trim().split('\n').filter(Boolean) }

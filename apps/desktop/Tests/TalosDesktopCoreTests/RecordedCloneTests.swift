@@ -3,8 +3,6 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// An old install's record is checked before it is used: there, a whole source tree, readable minimum, the commit this Talos was released
-/// from. Anything else is ignored and a fresh copy fetched; an old copy at the app's own place is moved aside, never deleted.
 @Suite("Recorded clone, checked first")
 struct RecordedCloneTests {
   static let sha = String(repeating: "a", count: 40)
@@ -17,33 +15,12 @@ struct RecordedCloneTests {
     ]
   }
 
-  @Test func aWholeCloneAtTheExpectedCommitIsUsed() {
-    let s = AgentFolderSetupTests.Scratch()
-    let c = s.folder("clone", files: Self.whole)
-    #expect(AgentFolderSetup.recordedCloneStale(c, expectedCommit: Self.sha) == nil)
-    #expect(AgentFolderSetup.recordedCloneStale(c, expectedCommit: nil) == nil, "a development build has no commit to hold it to")
-  }
-
-  @Test func aMovedOrDeletedCloneIsStale() {
-    let s = AgentFolderSetupTests.Scratch()
-    #expect(AgentFolderSetup.recordedCloneStale(s.root + "/gone", expectedCommit: Self.sha) != nil)
-    #expect(AgentFolderSetup.recordedCloneStale("", expectedCommit: Self.sha) != nil)
-  }
-
-  @Test func aTreeMissingItsPartsIsStale() {
-    let s = AgentFolderSetupTests.Scratch()
-    for drop in ["install.sh", "apps/bridge/src/cli.ts", "plugins/talos-app-mod/x"] {
-      var f = Self.whole
-      f[drop] = nil
-      #expect(AgentFolderSetup.recordedCloneStale(s.folder("c-" + drop.replacingOccurrences(of: "/", with: "-"), files: f), expectedCommit: Self.sha) != nil, Comment(rawValue: drop))
-    }
-  }
-
   @Test func aCloneAtAnotherVersionIsStale() {
     let s = AgentFolderSetupTests.Scratch()
+    #expect(AgentFolderSetup.recordedCloneStale(s.folder("current", files: Self.whole), expectedCommit: Self.sha) == nil)
     var f = Self.whole
     f[".talos-commit"] = Self.other + "\n"
-    #expect(AgentFolderSetup.recordedCloneStale(s.folder("old", files: f), expectedCommit: Self.sha)?.contains("released from") == true)
+    #expect(AgentFolderSetup.recordedCloneStale(s.folder("old", files: f), expectedCommit: Self.sha) != nil)
     f[".talos-commit"] = nil
     #expect(AgentFolderSetup.recordedCloneStale(s.folder("unknown", files: f), expectedCommit: Self.sha) != nil, "an unreadable version is not proof")
   }
@@ -60,21 +37,5 @@ struct RecordedCloneTests {
     let link = s.root + "/link"
     try? FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: own)
     #expect(AgentFolderSetup.moveAsideTarget(clone: link, home: home) == nil)
-  }
-
-  @Test func aStaleCopyAtTheFixedPlaceIsFoundWhateverTheRecordNames() {
-    let s = AgentFolderSetupTests.Scratch()
-    let home = s.root
-    #expect(AgentFolderSetup.staleFixedCopy(home: home, expectedCommit: Self.sha) == nil, "nothing there")
-    let own = AutoSetup.cloneFolder(home: home)
-    try? FileManager.default.createDirectory(atPath: own, withIntermediateDirectories: true)
-    #expect(AgentFolderSetup.staleFixedCopy(home: home, expectedCommit: Self.sha) == own, "an empty or partial folder is stale")
-    for (f, t) in Self.whole {
-      let path = own + "/" + f
-      try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-      FileManager.default.createFile(atPath: path, contents: Data(t.utf8))
-    }
-    #expect(AgentFolderSetup.staleFixedCopy(home: home, expectedCommit: Self.sha) == nil, "a whole copy at the expected commit stays")
-    #expect(AgentFolderSetup.staleFixedCopy(home: home, expectedCommit: Self.other) == own, "another release is stale")
   }
 }

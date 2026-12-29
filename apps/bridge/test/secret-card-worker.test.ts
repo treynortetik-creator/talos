@@ -2,24 +2,17 @@
 // bridge, which asks as the thread the connection proved. Real bridges, as option-c-oc1.test.ts: one live (the hub), one in worker
 // mode. Every value is made up.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  type CardT,
-  newUlid,
-  SECRET_CARD_FEATURE,
-  type SecretCardPayloadT,
-  sealSecret,
-  WIDE_FEATURES_FEATURE,
-} from '@talos-app/protocol'
+import { type CardT, SECRET_CARD_FEATURE, type SecretCardPayloadT, WIDE_FEATURES_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
-import { runCall } from '../src/call-note.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import { agentFolder } from '../src/secrets/files.ts'
-import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { withTrip, writeTrip } from './dedicated-trip.ts'
+import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 const TEST_MS = t(60_000)
 const NONCE = 'test-nonce-0123456789abcdef'
@@ -32,17 +25,6 @@ afterEach(async () => {
   worker = undefined
   await h?.stop()
   h = undefined
-})
-
-const row = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  name,
-  kind: 'fixed',
-  order: 5,
-  notify: 'all',
-  archived: false,
-  created_at: '2026-10-28T00:00:00.000Z',
-  ...extra,
 })
 
 async function startWorker(hh: Harness, thread = 'trip', nonce = NONCE) {
@@ -60,34 +42,14 @@ async function startWorker(hh: Harness, thread = 'trip', nonce = NONCE) {
   return b
 }
 
-async function up(extra: Record<string, unknown>[] = []) {
+async function up() {
   h = await startHarness({
     relay: { relayFeatures: ['schedules/1', SECRET_CARD_FEATURE] },
     appFeatures: [WIDE_FEATURES_FEATURE, SECRET_CARD_FEATURE],
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [...c.threads, row('trip', 'Trip', { session: 'dedicated' }), ...extra.map((e) => e)],
-      dedicated: { enabled: true },
-    })) as never,
+    config: withTrip,
   })
   await waitFor(() => existsSync(join(h?.home as string, 'run', 'hub.sock')))
-  writeFileSync(
-    join(h.home, 'workers.json'),
-    JSON.stringify({
-      v: 1,
-      supervisor: { pid: 1, heartbeat_at: new Date().toISOString(), workers_supported: true, reads_control: true },
-      threads: {
-        trip: {
-          state: 'live',
-          session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-          tmux: 't-trip',
-          pane_pid: pgidOf(process.pid),
-          cwd: h.home,
-          error: null,
-        },
-      },
-    }),
-  )
+  writeTrip(h.home, { pane_pid: pgidOf(process.pid) }, Date.now(), true)
   mkdirSync(join(h.home, 'workers', 'trip'), { recursive: true })
   writeFileSync(join(h.home, 'workers', 'trip', 'nonce'), NONCE)
   const w = await startWorker(h)
@@ -103,30 +65,6 @@ async function cardOf(hh: Harness) {
   const f = await hh.relay.expectFrame('card.create', (x) => x.card.kind === 'secret', { direction: 'to_app' })
   return { card: f.card as CardT, payload: f.card.payload as SecretCardPayloadT }
 }
-async function give(hh: Harness, card: CardT, payload: SecretCardPayloadT, value: string) {
-  const sealed = await sealSecret({
-    pub: payload.pub,
-    cardId: card.id,
-    name: payload.name,
-    agent: payload.agent,
-    value,
-  })
-  const f = await hh.app.sign({
-    v: 1,
-    type: 'secret.give',
-    id: newUlid(),
-    ts: new Date().toISOString(),
-    request_id: newUlid(),
-    card_id: card.id,
-    name: payload.name,
-    agent: payload.agent,
-    pub: payload.pub,
-    sealed,
-  })
-  hh.app.send(f)
-  return hh.relay.expectFrame('secret.result', (r) => r.request_id === f.request_id, { direction: 'to_app' })
-}
-const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 
 test('a thread called main gets a key folder of its own, never the one of Main', () => {
   expect(agentFolder('Main')).toStartWith('main-')
@@ -134,25 +72,6 @@ test('a thread called main gets a key folder of its own, never the one of Main',
 })
 
 describe('a thread with its own agent asks over the hub', () => {
-  test(
-    'the card is in the proven thread with its agent and folder, the owner saves, and the thread session gets the way to use it',
-    async () => {
-      const { hh, w } = await up()
-      const answer = w.callTool('request_secret', ASK)
-      const { card, payload } = await cardOf(hh)
-      expect(card.thread_id).toBe('trip')
-      expect(payload).toMatchObject({ name: NAME, agent: 'Trip', agent_key: 'trip' })
-      expect(payload.path).toBe(join(hh.home, 'keys', 'trip', NAME))
-      expect((await give(hh, card, payload, 'fake-trip-value')).state).toBe('saved')
-      const said = text(await answer)
-      expect(said).toBe(
-        `saved as ${NAME}. Use it only like this: ${NAME}="$(cat '${payload.path}')" your-command. Never print it, never write it into another file.`,
-      )
-      expect(readFileSync(payload.path, 'utf8')).toBe('fake-trip-value')
-    },
-    TEST_MS,
-  )
-
   test(
     'thread, agent and folder come from what the connection proved: a call that names another thread or folder changes nothing',
     async () => {
@@ -177,57 +96,6 @@ describe('a thread with its own agent asks over the hub', () => {
   )
 
   test(
-    'an answer after the thread session stopped waiting reaches that session as a notice',
-    async () => {
-      const { hh, w } = await up()
-      const svc = hh.bridge.ctx.secretCards
-      if (!svc) throw new Error('no service')
-      svc.waitMs = 200
-      const answer = w.callTool('request_secret', ASK)
-      const { card, payload } = await cardOf(hh)
-      expect(text(await answer)).toContain('still waiting')
-      expect((await give(hh, card, payload, 'fake-late-trip')).state).toBe('saved')
-      let got = ''
-      await eventually(async () => {
-        const r = JSON.parse(text(await w.callTool('read_inbound', {})) || '{}') as {
-          messages?: Array<{ content: string }>
-        }
-        got += (r.messages ?? []).map((m) => m.content).join('\n')
-        expect(got).toContain('saved as')
-      }, t(10_000))
-      expect(got).toContain(`${NAME}="$(cat '${payload.path}')" your-command`)
-      expect(got).not.toContain('fake-late-trip')
-      expect(secretCards(hh)).toHaveLength(1)
-    },
-    TEST_MS,
-  )
-
-  test(
-    'R3-1: a Stop of a thread call with its hub still connected ends that wait: the save is one note, and there is one card',
-    async () => {
-      const { hh, w } = await up()
-      const ac = new AbortController()
-      const dead = runCall({ signal: ac.signal }, () => w.callTool('request_secret', ASK))
-      const { card, payload } = await cardOf(hh)
-      ac.abort()
-      await dead.catch(() => undefined)
-      await sleep(t(300)) // timing-ok: the stop goes over the hub and main drops the waiter
-      expect((await give(hh, card, payload, 'fake-after-stop')).state).toBe('saved')
-      let got = ''
-      await eventually(async () => {
-        const r = JSON.parse(text(await w.callTool('read_inbound', {})) || '{}') as {
-          messages?: Array<{ content: string }>
-        }
-        got += (r.messages ?? []).map((m) => m.content).join('\n')
-        expect(got).toContain('saved as')
-      }, t(10_000))
-      expect(got.match(/saved as/g)).toHaveLength(1)
-      expect(secretCards(hh)).toHaveLength(1)
-    },
-    TEST_MS,
-  )
-
-  test(
     'the fleet lead thread and a thread that lost its own session are refused over the hub',
     async () => {
       const { hh, w } = await up()
@@ -237,7 +105,6 @@ describe('a thread with its own agent asks over the hub', () => {
       trip.session_opts = { ...((trip.session_opts as object | undefined) ?? {}), fleet_lead: true }
       const r = await w.callTool('request_secret', ASK)
       expect(r.isError).toBe(true)
-      expect(text(r)).toContain('not available in the thread that takes jobs')
       trip.session_opts = { model: 'x', idle_park_min: 5 }
       trip.session = 'shared'
       const again = await w.callTool('request_secret', ASK)

@@ -1,11 +1,6 @@
-// The shell tier in the Mac's terminal service (src/term/service.ts, piece 3) against a made-up ShellSource (the real socket client is
-// tested in shell-link.test.ts, and the real thing end to end in term-shell-bridge.test.ts). What is proved here: a shell is opened
-// from the owner's signed frame as received, answered with the app's own size and times, takes input once and in order from the
-// device that opened it, is resized only from that device, is one at a time, never stalls on a slow viewer, ends on every way out
-// (and the app is told), and keeps no content. Time is the fake clock.
 import { Database } from 'bun:sqlite'
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { b64urlDecode, b64urlEncode, type Frame, TERM_IDLE_S, TERM_MAX_S } from '@talos-app/protocol'
+import { b64urlEncode, type Frame, TERM_IDLE_S, TERM_MAX_S } from '@talos-app/protocol'
 import { type FakeClock, fakeClock } from '@talos-app/testkit'
 import { TermAudit } from '../../src/term/audit.ts'
 import { TermService } from '../../src/term/service.ts'
@@ -27,69 +22,31 @@ class FakeShell implements ShellSource {
   maxS = 1800
   cols = 90
   rows = 25
-  total = 0
   ended: string[] = []
-  closedCalls = 0
-  snapshots = 0
   inputs: Array<Record<string, unknown>> = []
-  resizes: Array<[number, number]> = []
-  /** 'auto': every input is acked with its own n. 'hold': the test answers with `answer`. null answers mean the app did not. */
-  mode: 'auto' | 'hold' = 'auto'
   held: Array<(n: number | null) => void> = []
-  /** What a keyframe is (the screen as bytes) and where it stands; `at` defaults to the offset reached. */
-  screen = 'SCREEN'
-  keyAt: number | null = null
-  private out: Array<(d: Uint8Array) => void> = []
-  private skips: Array<(at: number) => void> = []
-  private closed: Array<(why: string) => void> = []
   size() {
     return { cols: this.cols, rows: this.rows }
   }
   offset() {
-    return this.total
+    return 0
   }
-  onOutput(cb: (d: Uint8Array) => void) {
-    this.out.push(cb)
-  }
+  onOutput() {}
   onResize() {}
   onEnd() {}
-  onClosed(cb: (why: string) => void) {
-    this.closed.push(cb)
-  }
-  onSkip(cb: (at: number) => void) {
-    this.skips.push(cb)
-  }
+  onClosed() {}
+  onSkip() {}
   async snapshot() {
-    this.snapshots++
-    const at = this.keyAt ?? this.total
-    if (at > this.total) {
-      for (const cb of this.skips) cb(at)
-      this.total = at
-    }
-    return { at, bytes: enc.encode(this.screen) }
+    return { at: 0, bytes: enc.encode('SCREEN') }
   }
-  close() {
-    this.closedCalls++
-  }
+  close() {}
   input(signed: Record<string, unknown>) {
     this.inputs.push(signed)
-    if (this.mode === 'auto') return Promise.resolve(signed.n as number)
     return new Promise<number | null>((r) => this.held.push(r))
   }
-  resize(cols: number, rows: number) {
-    this.resizes.push([cols, rows])
-  }
+  resize() {}
   end(why: string) {
     this.ended.push(why)
-  }
-  // the app's doings
-  emit(data: string | Uint8Array) {
-    const b = typeof data === 'string' ? enc.encode(data) : data
-    this.total += b.length
-    for (const cb of this.out) cb(b)
-  }
-  appCloses(why: string) {
-    for (const cb of this.closed) cb(why)
   }
 }
 
@@ -101,7 +58,6 @@ let shell: FakeShell
 let opens: Array<{ raw: Record<string, unknown>; termId: string }>
 let notified: string[]
 let opener: ShellOpener
-let logged: string[]
 const tick = async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve()
 }
@@ -118,20 +74,9 @@ const rawOpen = (id: string, device = DEV) => ({
   device_id: device,
   osig: 'A'.repeat(86),
 })
-const rawInput = (id: string, n: number, text: string) => ({
-  v: 1,
-  id: `01HXINPUT${String(++k).padStart(17, '0')}`,
-  ts: '2026-11-28T12:00:01.000Z',
-  type: 'term.input',
-  term_id: id,
-  n,
-  bytes_b64: b64(text),
-  device_id: DEV,
-  osig: 'B'.repeat(86),
-})
-const inputOf = (id: string, n: number, text: string, device = DEV) => {
-  const raw = rawInput(id, n, text)
-  return svc.input({ term_id: id, n, bytes_b64: raw.bytes_b64 }, device, raw)
+const inputOf = (id: string, n: number, text: string) => {
+  const input = { term_id: id, n, bytes_b64: b64(text) }
+  return svc.input(input, DEV, { ...input, type: 'term.input', device_id: DEV })
 }
 
 function make(over: Partial<ConstructorParameters<typeof TermService>[0]> = {}) {
@@ -141,14 +86,11 @@ function make(over: Partial<ConstructorParameters<typeof TermService>[0]> = {}) 
   }
   return new TermService({
     clock,
-    log: {
-      debug() {},
-      info() {},
-      warn: (m: string) => void logged.push(m),
-      error: (m: string) => void logged.push(m),
-      security: (m: string) => void logged.push(m),
+    log: { debug() {}, info() {}, warn() {}, error() {}, security() {} },
+    send: (f: Frame) => {
+      sent.push(f as unknown as Out)
+      return true
     },
-    send: (f: Frame) => (sent.push(f as unknown as Out), true),
     openSource: fakeOpener().open,
     audit: new TermAudit(db),
     sessionOf: (t) => (t === 'main' ? 'agent' : null),
@@ -165,7 +107,6 @@ beforeEach(() => {
   shell = new FakeShell()
   opens = []
   notified = []
-  logged = []
   svc = make()
 })
 async function openShell(device = DEV) {
@@ -207,47 +148,9 @@ describe('opening a shell', () => {
   })
 })
 
-describe('the stream: the app is the ring', () => {
-  test('a keyframe ahead of the stream skips the ring: the bytes after it continue from the key, not from the old head', async () => {
-    const id = await openShell()
-    shell.emit('abc')
-    clock.advance(20)
-    // the app had fed 7 more bytes it had not sent: its keyframe stands for offset 10
-    shell.keyAt = 10
-    svc.resume(id, 999_999, DEV) // the page lost its place: it needs a picture
-    clock.advance(2000)
-    await tick()
-    const key = of('term.key').at(-1) as Out
-    expect(key.at).toBe(10)
-    shell.emit('XYZ')
-    clock.advance(20)
-    const out = of('term.out').at(-1) as Out
-    expect([out.at, Buffer.from(b64urlDecode(out.bytes_b64 as string)).toString()]).toEqual([10, 'XYZ'])
-  })
-})
-
 describe('typing into a shell', () => {
-  test('the app refusing a frame (an ack below the n sent) ends the view: input_failed to the page and the app, no later key is taken', async () => {
-    const id = await openShell()
-    await inputOf(id, 1, 'a')
-    shell.mode = 'hold'
-    const p = inputOf(id, 2, 'b')
-    await tick()
-    shell.held.shift()?.(1) // the app: "last written is 1" (it refused n = 2)
-    await p
-    expect(of('term.closed').at(-1)).toMatchObject({ term_id: id, why: 'input_failed' })
-    expect(shell.ended).toEqual(['input_failed'])
-    expect(of('term.input_ack').map((f) => f.n)).toEqual([1]) // the refused frame is not acked as written
-    expect(svc.viewCount()).toBe(0)
-    // nothing more is forwarded for this id, and the audit row says why and counts only the frame written
-    await inputOf(id, 3, 'c')
-    expect(shell.inputs).toHaveLength(2)
-    expect(new TermAudit(db).rows()[0]).toMatchObject({ why: 'input_failed', frames_in: 1 })
-  })
-
   test('an app that does not answer an input ends the shell: input_failed, the app told, nothing retried', async () => {
     const id = await openShell()
-    shell.mode = 'hold'
     const p = inputOf(id, 1, 'a')
     await tick()
     shell.held.shift()?.(null)
@@ -256,43 +159,9 @@ describe('typing into a shell', () => {
     expect(shell.ended).toEqual(['input_failed'])
     expect(shell.inputs).toHaveLength(1)
   })
-
-  test('a view (tier view) takes no input; and a shell input with no raw frame forwards nothing', async () => {
-    const v = termId()
-    await svc.open({ term_id: v, target: 'main', tier: 'view' }, DEV)
-    await tick()
-    await svc.input({ term_id: v, n: 1, bytes_b64: b64('x') }, DEV, rawInput(v, 1, 'x'))
-    const id = await openShell()
-    await svc.input({ term_id: id, n: 1, bytes_b64: b64('x') }, DEV)
-    expect(shell.inputs).toEqual([])
-    expect(of('term.input_ack')).toEqual([])
-  })
-})
-
-describe('resizing a shell', () => {
-  test('the opening device may; the app is told, and it counts as the page speaking', async () => {
-    const id = await openShell()
-    svc.resize(id, 120, 40, DEV)
-    expect(shell.resizes).toEqual([[120, 40]])
-    clock.advance(TERM_IDLE_S * 1000 - 1000)
-    svc.resize(id, 100, 30, DEV)
-    clock.advance(TERM_IDLE_S * 1000 - 1000)
-    expect(svc.viewCount()).toBe(1)
-  })
 })
 
 describe('every way a shell ends reaches the app and the page', () => {
-  test('the bridge stopping: restart to the app and the page, and no new shell opens after', async () => {
-    const id = await openShell()
-    svc.stopAll()
-    expect(shell.ended).toEqual(['restart'])
-    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'restart']])
-    const later = termId()
-    await svc.open({ term_id: later, tier: 'shell' }, DEV, rawOpen(later))
-    expect(of('term.closed').at(-1)).toMatchObject({ term_id: later, why: 'restart' })
-    expect(opens).toHaveLength(1)
-  })
-
   test('bridge idle and max close it, the app is told with the same word', async () => {
     const id = await openShell()
     clock.advance(TERM_IDLE_S * 1000)

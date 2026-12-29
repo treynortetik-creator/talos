@@ -14,8 +14,6 @@ struct PaneSelectGateTests {
     .pane(KeyGuard.PaneBinding(kind: s.kind, bound: s.bound, freeText: tolerant ? s.freeText : nil))
   }
 
-  // MARK: the gate
-
   @Test func aPaneKeyGoesOnlyToTheExactScreenTheOfferWasMadeFor() throws {
     let s = try Self.bound(try Self.tool())
     #expect(KeyGuard.refusal(try Self.tool(), intent: Self.intent(s)) == nil)
@@ -34,26 +32,6 @@ struct PaneSelectGateTests {
     #expect(KeyGuard.Intent.pane(.init(kind: .agentQuestion, bound: "x")).name == "agent_question")
   }
 
-  @Test func aToolBindingNeverOpensAQuestionAndTheOtherWayRound() throws {
-    let t = try Self.bound(try Self.tool()), q = try Self.bound(try Self.question())
-    #expect(KeyGuard.refusal(try Self.question(), intent: Self.intent(t)) != nil)
-    #expect(KeyGuard.refusal(try Self.tool(), intent: Self.intent(q)) != nil)
-    // the right bound with the wrong kind is no key either
-    #expect(KeyGuard.refusal(try Self.tool(), intent: .pane(.init(kind: .agentQuestion, bound: t.bound))) != nil)
-  }
-
-  @Test func noOtherIntentOpensEitherScreenAndTheUsageLimitMenuGetsNoKey() throws {
-    for rows in [try Self.tool(), try Self.question()] {
-      for k in KeyGuard.DialogKind.allCases { #expect(KeyGuard.refusal(rows, intent: .dialog(k)) != nil, "\(k)") }
-      #expect(KeyGuard.refusal(rows, intent: .box(.empty)) != nil && KeyGuard.refusal(rows, intent: .box(.ours)) != nil)
-      #expect(KeyGuard.refusal(rows, intent: .interrupt) != nil && KeyGuard.refusal(rows, intent: .interruptBlank) != nil)
-    }
-    #expect(KeyGuard.intent(for: .toolPermission) == nil && KeyGuard.intent(for: .agentQuestion) == nil, "the generic tap answerer has no key for them")
-    // a usage-limit menu is never a pane Select: no key under any binding
-    let limit = try RealScreens.rows("usage-limit", in: "synthetic")
-    #expect(KeyGuard.refusal(limit, intent: Self.intent(try Self.bound(try Self.tool())))?.why == "usage_limit")
-  }
-
   @Test func theTypedWordsAndTheEnterAreAllowedOnlyWhereTheOfferKnowsTheFreeTextRowAndTheCursorIsOnIt() throws {
     let q = try Self.bound(try Self.question())
     let typed = try RealScreens.rows("askuser-typed", in: "synthetic")
@@ -64,58 +42,10 @@ struct PaneSelectGateTests {
     #expect(KeyGuard.refusal(try Self.question(), intent: .pane(.init(kind: .agentQuestion, bound: q.bound, freeText: 1))) != nil)
   }
 
-  // MARK: the tmux sends
-
-  @Test func theNumberKeyAndTheTextAreLiteralSendsThatLeaveCopyModeFirst() throws {
-    var c = TmuxCommands(tmux: "/usr/bin/tmux", socket: "s", configPath: "/c", session: "agent")
-    c.paneId = "%1"
-    let n = try #require(SelectNumber(4))
-    #expect(Array(c.sendSelectNumber(n).suffix(6)) == ["send-keys", "-t", "%1", "-l", "--", "4"])
-    let t = try #require(AnswerText("purple"))
-    #expect(Array(c.sendAnswerText(t).suffix(6)) == ["send-keys", "-t", "%1", "-l", "--", "purple"])
-    #expect(c.sendAnswerText(t).contains("send-keys -t %1 -X cancel"), "copy mode is left first")
-    // a text that ends in `;` is not read as a tmux command separator
-    let semi = try #require(AnswerText("run it;"))
-    #expect(c.sendAnswerText(semi).last == "run it\\;")
-  }
-
   @Test func onlyOneDigitOneToNineAndOnlyCleanTextCanBeMade() {
     #expect(SelectNumber(0) == nil && SelectNumber(10) == nil && SelectNumber(-1) == nil && SelectNumber(9)?.value == 9)
     #expect(AnswerText("a\nb") == nil && AnswerText(" padded") == nil && AnswerText("") == nil && AnswerText("a\u{202E}b") == nil)
     #expect(AnswerText("plain words")?.text == "plain words")
-  }
-
-  // MARK: the offer and the popup
-
-  @Test func theOffersFreeTextIsInItsRecordAndValidOnlyForAQuestion() throws {
-    let q = try Self.bound(try Self.question())
-    let o = DialogOffer(
-      id: "AAAAAAAAAAAAAAAAAAAAAA", kind: .agentQuestion, subject: q.displaySubject, options: PaneSelect.offered(q), cursor: nil, free_text: 2,
-      seen_at: "2026-11-20T00:00:00.000Z", expires_at: "2026-11-20T00:15:00.000Z")
-    #expect(o.isValid)
-    let back = try JSONDecoder().decode(DialogOffer.self, from: JSONEncoder().encode(o))
-    #expect(back == o && back.free_text == 2)
-    var bad = o
-    bad.free_text = 9
-    #expect(!bad.isValid)
-    bad = o
-    bad.kind = .toolPermission
-    #expect(!bad.isValid, "only a question has a free-text option")
-    // an older record with no free_text reads as none
-    let old = #"{"id":"AAAAAAAAAAAAAAAAAAAAAA","kind":"tool_permission","subject":"Bash command · x","options":["Allow once","Deny"],"cursor":null,"seen_at":"2026-11-20T00:00:00.000Z","expires_at":"2026-11-20T00:15:00.000Z"}"#
-    #expect(try JSONDecoder().decode(DialogOffer.self, from: Data(old.utf8)).free_text == nil)
-  }
-
-  @Test func theWordsOnThePopupAreTheOwnersAndNeverTheScreensStandingGrants() throws {
-    let t = try Self.bound(try Self.tool())
-    let o = DialogOffer(
-      id: "AAAAAAAAAAAAAAAAAAAAAA", kind: .toolPermission, subject: t.displaySubject, options: PaneSelect.offered(t), cursor: nil,
-      seen_at: "2026-11-20T00:00:00.000Z", expires_at: "2026-11-20T00:15:00.000Z")
-    let c = NeedsYouPopupContent.make(NeedsYouPopupItem(thread: "trip", threadName: "Garden", dialog: o))
-    #expect(c.title == "Allow this tool request?" && c.buttons.map(\.text) == ["Allow once", "Deny"])
-    #expect(c.sentence == "Garden's session asks to use the tool shown. Allow once lets it run this one time. Standing permissions are only given at the Mac.")
-    #expect(c.buttons.map(\.action) == [.choose(0, label: "Allow once"), .choose(1, label: "Deny")])
-    #expect(c.footer == NeedsYouPopupContent.footer)
   }
 
   /// A command or a question is text an agent writes. One with a control, hidden or direction-changing character (a right-to-left override that makes

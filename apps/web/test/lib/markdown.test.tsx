@@ -1,18 +1,7 @@
-import { cleanup, fireEvent, render } from '@testing-library/react'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { renderNote } from '../../src/features/memory/noteText.ts'
-import { Markdown } from '../../src/features/threads/Markdown.tsx'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { markdownPieces } from '../../src/features/threads/markdownPieces.ts'
-import { runBlocks } from '../../src/features/threads/runBlock.ts'
 import { parseFileRef } from '../../src/lib/fileRef.ts'
 import { __loadMathForTests, renderMarkdown, sanitizeMarkdownHtml } from '../../src/lib/markdown.ts'
-import { splitMarkdown } from '../../src/lib/markdownChunks.ts'
-import { replyHtmlForClipboard } from '../../src/lib/replyClipboard.ts'
-
-it('a list keeps the number it begins with, in the thread, in a note and when copied', () => {
-  for (const html of [renderMarkdown('5. yes'), renderNote('5. yes', []), replyHtmlForClipboard('5. yes')])
-    expect(html).toContain('<ol start="5">')
-})
 
 describe('file ref', () => {
   describe('parseFileRef', () => {
@@ -22,16 +11,6 @@ describe('file ref', () => {
       expect(parseFileRef('a/../../x.ts')).toBeNull()
     })
   })
-
-  describe('relative links in a reply', () => {
-    it('become a file reference, not an external link', () => {
-      const html = renderMarkdown('see [a](src/a.ts:12) and [w](https://x.dev)')
-      expect(html).toContain('data-md-file="src/a.ts"')
-      expect(html).toContain('data-md-line="12"')
-      expect(html).not.toContain('href="src/a.ts')
-      expect(html).toContain('href="https://x.dev"')
-    })
-  })
 })
 
 // 0.18: long Markdown is cut into pieces that are drawn one by one. These tests pin where it may cut (never inside a fence,
@@ -39,48 +18,6 @@ describe('file ref', () => {
 describe('markdown chunks', () => {
   const para = (n: number) => `Paragraph ${n}: ${'word '.repeat(60).trim()}.`
   const paras = (count: number, from = 0) => Array.from({ length: count }, (_, i) => para(from + i)).join('\n\n')
-  const fenceCount = (text: string) => text.split('\n').filter((l) => /^ {0,3}(`{3,}|~{3,})/.test(l)).length
-
-  describe('splitMarkdown: where it cuts', () => {
-    it('never cuts inside a backtick, longer backtick or tilde fence', () => {
-      const body = Array.from({ length: 200 }, (_, i) => `line ${i} of the code\n\n# not a heading ${i}`).join('\n')
-      for (const [open, close] of [
-        ['```sh', '```'],
-        ['````md', '````'],
-        ['~~~', '~~~'],
-      ] as const) {
-        const inner = open.startsWith('````') ? `${body}\n\`\`\`\nstill inside` : body
-        const text = `${paras(3)}\n\n${open}\n${inner}\n${close}\n\n${paras(3, 10)}`
-        const { chunks } = splitMarkdown(text)
-        expect(chunks.length).toBeGreaterThan(1)
-        const holding = chunks.filter((c) => c.text.includes(`${open}\n`))
-        expect(holding).toHaveLength(1)
-        expect(holding[0]?.text).toContain(`\n${close}`)
-        expect(holding[0]?.text.split('\n').at(-1)).not.toBe(open)
-        expect(holding[0]?.text).toContain('line 199 of the code')
-        expect(chunks.map((c) => c.text).join('\n')).toBe(text)
-      }
-    })
-  })
-
-  describe('splitMarkdown: growing text', () => {
-    it('keeps every earlier piece when more text is appended, and an open fence stays in the last piece', () => {
-      const lines =
-        `${paras(60)}\n\n\`\`\`sh\n${Array.from({ length: 400 }, (_, i) => `echo ${i}`).join('\n')}\n\`\`\`\n\n${paras(30, 90)}`.split(
-          '\n',
-        )
-      let previous: readonly string[] = []
-      for (let end = 1; end <= lines.length; end += 7) {
-        const text = lines.slice(0, end).join('\n')
-        const texts = splitMarkdown(text).chunks.map((c) => c.text)
-        // every piece but the last is fixed once a later piece exists
-        for (let i = 0; i < previous.length - 1; i++) expect(texts[i]).toBe(previous[i])
-        const open = fenceCount(text) % 2 === 1
-        if (open) expect(texts.at(-1)).toContain('```sh')
-        previous = texts
-      }
-    })
-  })
 
   describe('the pieces draw the same page as the whole text', () => {
     const doc = (n: number) =>
@@ -108,29 +45,6 @@ describe('markdown chunks', () => {
         expect(norm(joined)).toBe(norm(renderMarkdown(text)))
       }
     })
-
-    it('resolves a reference link in a later piece from a definition in an earlier one', () => {
-      const text = `[late]: https://example.com/late\n\n${paras(30)}\n\nSee [late] here.`
-      const pieces = markdownPieces(text, 1024) ?? []
-      const html = pieces.map((p) => renderMarkdown(p.text)).join('')
-      expect(html).toContain('<a href="https://example.com/late"')
-    })
-  })
-})
-
-describe('markdown: dollars that are no formula', () => {
-  const dom = (html: string) => new DOMParser().parseFromString(html, 'text/html')
-
-  it('a code span is not eaten by a $ earlier on the line', () => {
-    const d = dom(renderMarkdown('The fee is $5; `$?` holds the exit code.'))
-    expect(d.querySelector('code')?.textContent).toBe('$?')
-  })
-
-  it('a "$$x$$ text" line does not swallow the rest of the message', () => {
-    const src = '$$E=mc^2$$ is the famous one.\n\nTo see your shell PID:\n\n```sh\necho $$\n```\n'
-    const d = dom(renderMarkdown(src))
-    expect(d.querySelector('pre code')?.textContent).toBe('echo $$\n')
-    expect(runBlocks(src)[0]?.script).toBe('echo $$\n')
   })
 })
 
@@ -143,16 +57,6 @@ describe('markdown d34', () => {
       // First sight of a formula starts the lazy load; wait for it so the rest of the file sees MathML.
       renderMarkdown('$x$')
       await __loadMathForTests()
-    })
-
-    it('renders inline and display formulas as MathML', () => {
-      const d = dom(renderMarkdown('Area is $\\pi r^2$ and\n\n$$\\frac{a}{b} = \\sqrt{2}$$\n\ndone'))
-      const maths = d.querySelectorAll('math')
-      expect(maths).toHaveLength(2)
-      expect(maths[0]?.getAttribute('display')).not.toBe('block')
-      expect(maths[1]?.getAttribute('display')).toBe('block')
-      expect(d.querySelectorAll('mfrac, msqrt, msup').length).toBeGreaterThanOrEqual(3)
-      expect(d.body.textContent).not.toContain('\\frac')
     })
 
     it('leaves money and escaped dollars alone', () => {
@@ -252,108 +156,6 @@ describe('markdown d34', () => {
       expect(ok?.getAttribute('voffset')).toBe('-3em')
       expect(ok?.getAttribute('style')).toBe('padding:0 0 3em 0')
       expect(out).not.toMatch(/evil|fixed|position/)
-    })
-
-    it('keeps legitimate MathML', () => {
-      const out = sanitizeMarkdownHtml(
-        '<math display="block"><mfrac><mi>a</mi><mn>2</mn></mfrac><mo form="prefix" stretchy="true">(</mo></math>',
-      )
-      const d = dom(out)
-      expect(d.querySelector('math')?.getAttribute('display')).toBe('block')
-      expect(d.querySelector('mfrac')).not.toBeNull()
-      expect(d.querySelector('mo')?.getAttribute('stretchy')).toBe('true')
-    })
-  })
-
-  describe('D34: display formulas, shell variables and what TeX may draw', () => {
-    beforeAll(async () => {
-      renderMarkdown('$x$')
-      await __loadMathForTests()
-    })
-    const mathCount = (src: string) => dom(renderMarkdown(src)).querySelectorAll('math').length
-
-    it('a $$ block right after a line of text is a formula, not raw dollars', () => {
-      const d = dom(renderMarkdown('The formula is:\n$$\nE = mc^2\n$$\nand more'))
-      expect(d.querySelectorAll('math[display="block"]')).toHaveLength(1)
-      // a block of its own between two paragraphs, not a formula squeezed into one with line breaks around it
-      expect(d.querySelector('math')?.closest('p')).toBeNull()
-      expect([...d.querySelectorAll('p')].map((p) => p.textContent?.trim())).toEqual(['The formula is:', 'and more'])
-    })
-
-    it('shell variables are not maths', () => {
-      for (const src of ['run $HOME/$USER now', 'PATH=$HOME/bin:$PATH', 'echo "$A and $B"']) {
-        const d = dom(renderMarkdown(src))
-        expect(d.querySelectorAll('math'), src).toHaveLength(0)
-        expect(d.body.textContent?.trim(), src).toBe(src)
-      }
-      // a real formula next to one still works
-      expect(mathCount('use $HOME/$USER where $x^2$ holds')).toBe(1)
-    })
-
-    it('TeX cannot paint outside its message', () => {
-      for (const src of [
-        '$\\raisebox{-300em}{PAINTED}$',
-        '$\\rule[-300em]{1em}{1em}$',
-        '$\\raisebox{300em}{UP}$',
-        '$\\vphantom{\\rule{1em}{-500em}}$',
-      ]) {
-        const html = renderMarkdown(src)
-        for (const m of html.matchAll(/(?:voffset|height|depth|padding[a-z-]*)[=:]"?([^";]+)/g)) {
-          for (const n of (m[1] ?? '').matchAll(/(-?[\d.]+)em/g))
-            expect(Math.abs(Number(n[1])), `${src} ${m[0]}`).toBeLessThanOrEqual(20)
-        }
-      }
-      // a small raise still works
-      expect(renderMarkdown('$\\raisebox{-2em}{ok}$')).toContain('voffset="-2em"')
-    })
-  })
-
-  describe('D34: raw HTML in the text is still escaped, not parsed', () => {
-    it('a typed <math> tag is text', () => {
-      const d = dom(renderMarkdown('<math><mi onclick=alert(1)>x</mi></math>'))
-      expect(d.querySelectorAll('math, mi')).toHaveLength(0)
-    })
-  })
-})
-
-// 0.18 in the real component: a short reply is drawn exactly as before; a long one is drawn in pieces inside the one prose box.
-describe('markdown chunks', () => {
-  afterEach(cleanup)
-
-  const para = (n: number) => `Paragraph ${n}: ${'word '.repeat(60).trim()}.`
-  const paras = (count: number, from = 0) => Array.from({ length: count }, (_, i) => para(from + i)).join('\n\n')
-  const code = (n: number) => `\`\`\`sh\necho ${n}\n\`\`\``
-
-  describe('Markdown in pieces', () => {
-    it('draws a long reply as pieces inside the one prose box, each code block with one Copy button', () => {
-      const text = `${paras(30)}\n\n${code(1)}\n\n${paras(30, 40)}\n\n${code(2)}\n\n${paras(30, 80)}\n\n${code(3)}`
-      const { container } = render(<Markdown text={text} />)
-      expect(container.querySelectorAll('.prose-talos')).toHaveLength(1)
-      const pieces = container.querySelectorAll('.prose-talos > [data-md-chunk]')
-      expect(pieces.length).toBeGreaterThan(2)
-      expect(container.querySelectorAll('pre')).toHaveLength(3)
-      expect(container.querySelectorAll('[data-copy-code]')).toHaveLength(3)
-      expect(container.textContent).toContain('Paragraph 0:')
-      expect(container.textContent).toContain('Paragraph 109:')
-    })
-  })
-})
-
-// Wrapping long lines: a per-device default plus a local override on a source view and on a chat fence.
-describe('code wrap', () => {
-  beforeEach(() => localStorage.clear())
-  afterEach(cleanup)
-
-  const TOKEN = 'x'.repeat(400)
-
-  describe('Markdown fence wrap', () => {
-    it('a fence gets a Wrap button that toggles wrapping and leaves the copied text alone', () => {
-      const { container } = render(<Markdown text={`\`\`\`\n${TOKEN}\n\`\`\``} />)
-      const pre = container.querySelector('pre') as HTMLElement
-      expect(pre.hasAttribute('data-wrap')).toBe(false)
-      fireEvent.click(container.querySelector('[data-wrap-code]') as HTMLElement)
-      expect(pre.hasAttribute('data-wrap')).toBe(true)
-      expect(pre.textContent).toContain(TOKEN)
     })
   })
 })

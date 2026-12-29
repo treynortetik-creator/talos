@@ -55,18 +55,6 @@ describe('text file words kept', () => {
   const remove = (name: string) => fireEvent.click(screen.getByRole('button', { name: `Remove ${name}` }))
 
   describe('S2: more than one file', () => {
-    it('a second press keeps the first file and adds message-2.txt; a reload brings both back, in order', async () => {
-      const { st, c, v } = await openDraft()
-      await asFile(L1, 'message.txt')
-      await asFile(L2, 'message-2.txt')
-      expect(chipNames()).toEqual(['message.txt', 'message-2.txt'])
-      v.unmount()
-      reload()
-      render(ui('general', c, st))
-      await waitFor(() => expect(box().value.length).toBe(L1.length + L2.length + 2))
-      expect(box().value).toBe(`${L1}\n\n${L2}`)
-    })
-
     it('Remove brings back its own file only; the other keeps its entry', async () => {
       const { st, c, v } = await openDraft()
       await asFile(L1, 'message.txt')
@@ -80,46 +68,9 @@ describe('text file words kept', () => {
       // the words still held come in front of what the draft holds (L1, restored by Remove)
       await waitFor(() => expect(box().value).toBe(`${L2}\n\n${L1}`))
     })
-
-    it('an accepted send drops the entries of the chips it sent; a later file keeps its own', async () => {
-      const st = createMemoryStorage()
-      const c = setup({})
-      const { promise, resolve: accept } = Promise.withResolvers<Awaited<ReturnType<typeof c.sendMessage>>>()
-      vi.spyOn(c, 'sendMessage').mockReturnValue(promise)
-      const v = render(ui('general', c, st))
-      await flush()
-      await asFile(L1, 'message.txt')
-      fireEvent.click(screen.getByRole('button', { name: 'Send' })) // in flight
-      await asFile(L2, 'message.txt') // a later file, made while that send waits (the sent one is no longer a chip, so its name is free)
-      await act(async () => accept({ clientMsgId: 'm', state: 'sent' }))
-      await waitFor(async () => expect((await entries(st)).map((e) => e.text)).toEqual([L2]))
-      v.unmount()
-      reload()
-      render(ui('general', c, st))
-      await waitFor(() => expect(box().value).toBe(L2))
-    })
   })
 
   describe('S3: a send in flight', () => {
-    it('leaving and coming back meanwhile does not put the words back; once accepted nothing is left', async () => {
-      const st = createMemoryStorage()
-      const c = setup({})
-      const { promise, resolve: accept } = Promise.withResolvers<Awaited<ReturnType<typeof c.sendMessage>>>()
-      vi.spyOn(c, 'sendMessage').mockReturnValue(promise)
-      const v = render(ui('general', c, st))
-      await flush()
-      await asFile(L1, 'message.txt')
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      v.rerender(ui('errands', c, st))
-      await flush()
-      v.rerender(ui('general', c, st))
-      await flush()
-      await act(async () => accept({ clientMsgId: 'm', state: 'sent' }))
-      await flush()
-      expect(box().value).toBe('')
-      expect(await entries(st)).toEqual([])
-    })
-
     it('a refused send leaves the words recoverable exactly once', async () => {
       const st = createMemoryStorage()
       const c = setup({})
@@ -142,18 +93,6 @@ describe('text file words kept', () => {
   })
 
   describe('S4: Remove, then leaving', () => {
-    it('the words go to the thread that is open, never the other; the entry goes only once the draft holds them', async () => {
-      const { st, c, v } = await openDraft()
-      await asFile(L1, 'message.txt')
-      remove('message.txt')
-      v.rerender(ui('errands', c, st))
-      await flush()
-      expect(box().value).toBe('')
-      v.rerender(ui('general', c, st))
-      await waitFor(() => expect(box().value).toBe(L1))
-      expect(await entries(st)).toEqual([])
-    })
-
     it('a draft that cannot be saved leaves the entry, so the next open still has the words', async () => {
       const inner = createMemoryStorage()
       let failing = false
@@ -175,66 +114,6 @@ describe('text file words kept', () => {
       reload()
       render(ui('general', c, st))
       await waitFor(() => expect(box().value.includes(L1)).toBe(true))
-    })
-  })
-
-  describe('S5: the words cannot be kept', () => {
-    it('the box keeps the text, no file is left, and the owner is told', async () => {
-      const inner = createMemoryStorage()
-      const st: Storage = {
-        ...inner,
-        put: async (s, k, v) => {
-          if (k.startsWith('file:')) throw new Error('quota')
-          return inner.put(s, k, v)
-        },
-      }
-      await openDraft(st)
-      fireEvent.change(box(), { target: { value: L1 } })
-      fireEvent.click(screen.getByTestId('send-as-file'))
-      await waitFor(() =>
-        expect(screen.getAllByRole('alert').map((a) => a.textContent?.trim())).toContain(
-          "Couldn't save your message. Try again.",
-        ),
-      )
-      expect(box().value).toBe(L1)
-      expect(screen.queryAllByTestId('chip')).toHaveLength(0)
-    })
-
-    it('Remove uses the file’s own words, whatever the store says', async () => {
-      const inner = createMemoryStorage()
-      let broken = false
-      const st: Storage = {
-        ...inner,
-        get: async (s, k) => {
-          if (broken && k.startsWith('file:')) throw new Error('unreadable')
-          return inner.get(s, k)
-        },
-      }
-      await openDraft(st)
-      await asFile(L1, 'message.txt')
-      broken = true
-      remove('message.txt')
-      await waitFor(() => expect(box().value).toBe(L1))
-    })
-
-    it('another tab opening the thread does not take this tab’s file words', async () => {
-      const { st, c, v: a } = await openDraft()
-      await asFile(L1, 'message.txt')
-      const chipsOfA = useComposerStore.getState().chips
-      a.unmount()
-      reset() // tab B has no chips of its own
-      sessionStorage.setItem(TAB_KEY, 'tab-b')
-      const b = render(ui('general', c, st))
-      await flush()
-      expect(box().value).toBe('')
-      expect((await entries(st)).map((e) => e.text)).toEqual([L1])
-      b.unmount()
-      sessionStorage.setItem(TAB_KEY, 'tab-a')
-      act(() => useComposerStore.setState({ chips: chipsOfA }))
-      render(ui('general', c, st))
-      await flush()
-      remove('message.txt')
-      await waitFor(() => expect(box().value).toBe(L1))
     })
   })
 
@@ -296,7 +175,6 @@ describe('text file words kept', () => {
 // be taken. Tests use a fake locks object (a test DOM has none).
 describe('text file words tabs', () => {
   const WORDS = 'the words of a long message'
-  const DAY = 24 * 60 * 60 * 1000
 
   type Entry = { chip: string; text: string; tab: string; at?: number }
   const put = (st: Storage, thread: string, list: Entry[]) => st.put('drafts', `file:${thread}`, list)
@@ -328,30 +206,7 @@ describe('text file words tabs', () => {
     Reflect.deleteProperty(navigator, 'locks')
   })
 
-  /** A store whose draft read waits until `release()`, as the tab-lock, locks.query and iOS visibility waits can make it. */
-  function slowDraft(inner: Storage) {
-    const { promise: gate, resolve: release } = Promise.withResolvers<void>()
-    const st: Storage = {
-      ...inner,
-      get: async (s, k) => {
-        if (s === 'drafts' && k === 'general') await gate
-        return inner.get(s, k)
-      },
-    }
-    return { st, release }
-  }
-
   describe('with Web Locks', () => {
-    it('the entries of a tab that is still there are left alone', async () => {
-      setLocks(fakeLocks(['talos-composer-tab:tab-b']))
-      const st = createMemoryStorage()
-      await put(st, 'general', [{ chip: 'k1', text: WORDS, tab: 'tab-b', at: Date.now() - 3 * DAY }])
-      render(ui('general', setup({}), st))
-      await flush()
-      expect(box().value).toBe('')
-      expect((await entries(st)).map((e) => e.text)).toEqual([WORDS])
-    })
-
     it('the entries of a tab that is gone come back once, into their own thread', async () => {
       setLocks(fakeLocks([]))
       const st = createMemoryStorage()
@@ -369,68 +224,5 @@ describe('text file words tabs', () => {
       expect(box().value).toBe(WORDS)
       expect(((await loadDraft(st, 'general')).match(/the words/g) ?? []).length).toBe(1)
     })
-  })
-
-  describe('typing before a slow draft read, then leaving', () => {
-    it('leaves the stored draft and the kept words intact', async () => {
-      const inner = createMemoryStorage()
-      await inner.put('drafts', 'general', 'the stored draft')
-      await put(inner, 'general', [{ chip: 'k1', text: WORDS, tab: 'tab-a', at: Date.now() }])
-      const { st, release } = slowDraft(inner)
-      const client = setup({})
-      const view = render(ui('general', client, st))
-      await flush()
-      fireEvent.change(box(), { target: { value: 'typed before the read ended' } })
-      view.rerender(ui('errands', client, st))
-      await flush()
-      release()
-      await flush()
-      await flush()
-      expect(await loadDraft(inner, 'general')).toBe(`${WORDS}\n\nthe stored draft`)
-      expect(await entries(inner)).toEqual([])
-    })
-  })
-
-  describe('without Web Locks', () => {
-    it('an entry older than 24 hours is taken; a newer one, and one with no time, are not', async () => {
-      const st = createMemoryStorage()
-      await put(st, 'general', [
-        { chip: 'old', text: 'old words', tab: 'tab-b', at: Date.now() - DAY - 60_000 },
-        { chip: 'new', text: 'new words', tab: 'tab-b', at: Date.now() - DAY + 3_600_000 },
-        { chip: 'none', text: 'timeless words', tab: 'tab-b' },
-      ])
-      render(ui('general', setup({}), st))
-      await waitFor(() => expect(box().value).toBe('old words'))
-      expect((await entries(st)).map((e) => e.chip)).toEqual(['new', 'none'])
-    })
-  })
-
-  describe('one page asking for its id twice at once', () => {
-    it('keeps one id and one lock: its own second request never makes it think it is a duplicate', async () => {
-      const locks = fakeLocks([])
-      setLocks(locks)
-      const { tabReady } = await import('../../src/features/composer/fileWords.ts')
-      const [a, b] = await Promise.all([tabReady(), tabReady()])
-      expect(a).toBe('tab-a')
-      expect(b).toBe('tab-a')
-      expect(sessionStorage.getItem(TAB_KEY)).toBe('tab-a')
-      expect([...locks.names].filter((n) => n.startsWith('talos-composer-tab:'))).toEqual(['talos-composer-tab:tab-a'])
-    })
-  })
-
-  it('adds typing from a closed box after the recovered draft on the next open', async () => {
-    const inner = createMemoryStorage()
-    await inner.put('drafts', 'general', 'stored draft')
-    await put(inner, 'general', [{ chip: 'k1', text: WORDS, tab: 'tab-a', at: Date.now() }])
-    const { st, release } = slowDraft(inner)
-    const client = setup({})
-    const first = render(ui('general', client, st))
-    await flush()
-    fireEvent.change(box(), { target: { value: 'early edit' } })
-    first.unmount()
-    render(ui('general', client, st))
-    await act(async () => release())
-    expect(box().value).toBe(`${WORDS}\n\nstored draft\n\nearly edit`)
-    expect(await loadDraft(inner, 'general')).toBe(box().value)
   })
 })

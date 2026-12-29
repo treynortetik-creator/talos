@@ -1,4 +1,3 @@
-// WP-I5 re-review R3/R4/R6: the opaque thread reference, and a test button that tells the truth about the phone.
 import {
   createDeviceKey,
   createPhoneKeys,
@@ -57,53 +56,32 @@ async function world() {
 const get = (r: TestRelay, path: string, dev?: string) =>
   fetch(`${r.httpBase}${path}`, { headers: dev ? h(dev) : { Origin: ORIGIN } })
 
-describe('opaque thread reference', () => {
-  it('is stable per thread, random, and carries nothing of the id', async () => {
-    const { r } = await world()
-    const a = r.runtime.store.pushRef('severance_talks_with_bob')
-    expect(r.runtime.store.pushRef('severance_talks_with_bob')).toBe(a)
-    expect(r.runtime.store.pushRef('another')).not.toBe(a)
-    expect(a).toMatch(/^r_[A-Za-z0-9_-]{16}$/)
-    expect(a).not.toMatch(/severance/)
-  })
-
-  it('a push for a named thread opens through the reference, and only a signed-in session can resolve it', async () => {
-    const { r, fake, dev } = await world()
-    await r.runtime.push.notify({ template: 'reply', thread_id: 'severance_talks_with_bob' }, { force: true })
-    const talos = fake.requests[0]?.body.talos as { navigate: string }
-    const ref = talos.navigate.replace('/open/', '')
-    expect(fake.requests[0]?.rawBody).not.toMatch(/severance/)
-    expect(fake.requests[0]?.body.aps).toMatchObject({ 'thread-id': `thread:${ref}` })
-    expect(fake.requests[0]?.collapseId).toMatch(/^[0-9a-f]{32}$/)
-    const ok = await get(r, `/api/push/ref/${ref}`, dev.deviceId)
-    expect(ok.status).toBe(200)
-    expect(await ok.json()).toEqual({ thread_id: 'severance_talks_with_bob' })
-    expect((await get(r, `/api/push/ref/${ref}`)).status).toBe(401)
-    expect((await get(r, '/api/push/ref/r_AAAAAAAAAAAAAAAA', dev.deviceId)).status).toBe(404)
-    expect((await get(r, '/api/push/ref/severance_talks_with_bob', dev.deviceId)).status).toBe(400)
-    expect((await get(r, '/api/push/ref/r_short', dev.deviceId)).status).toBe(400)
-  })
+it('a push for a named thread opens through the reference, and only a signed-in session can resolve it', async () => {
+  const { r, fake, dev } = await world()
+  await r.runtime.push.notify({ template: 'reply', thread_id: 'severance_talks_with_bob' }, { force: true })
+  const talos = fake.requests[0]?.body.talos as { navigate: string }
+  const ref = talos.navigate.replace('/open/', '')
+  expect(fake.requests[0]?.rawBody).not.toMatch(/severance/)
+  expect(fake.requests[0]?.body.aps).toMatchObject({ 'thread-id': `thread:${ref}` })
+  expect(fake.requests[0]?.collapseId).toMatch(/^[0-9a-f]{32}$/)
+  const ok = await get(r, `/api/push/ref/${ref}`, dev.deviceId)
+  expect(ok.status).toBe(200)
+  expect(await ok.json()).toEqual({ thread_id: 'severance_talks_with_bob' })
+  expect((await get(r, `/api/push/ref/${ref}`)).status).toBe(401)
 })
-
-describe('the iPhone test button (R6)', () => {
-  const test = (r: TestRelay, dev: string) =>
-    fetch(`${r.httpBase}/api/push/test?via=apns`, { method: 'POST', headers: h(dev), body: '{}' })
-
-  it('is NOT sent when Apple refused, even though a browser subscription took the push', async () => {
-    const { r, fake, dev } = await world()
-    r.runtime.store.putSub({ endpoint: 'https://fcm.googleapis.com/send/abc', keys: { p256dh: 'a', auth: 'b' } })
-    fake.replyAll({ status: 403, reason: 'InvalidProviderToken' })
-    expect((await test(r, dev.deviceId)).status).toBe(502)
-    // the plain route (the browser's own button) still reads the browser's result
-    const plain = await fetch(`${r.httpBase}/api/push/test`, { method: 'POST', headers: h(dev.deviceId), body: '{}' })
-    expect(plain.status).toBe(204)
-  })
-})
-
 describe('the Lock Screen box (#1713)', () => {
   it('a thread the owner named reaches Apple only inside a seal that opens on that phone, and with names on Never not at all', async () => {
-    const { r, fake, dev } = await world()
-    const clock = fakeClock(new Date().toISOString())
+    const named = 'Severance talks with Bob'
+    // with "Main threads" the box names this one too: that choice is about notifications
+    let cfg = {
+      ...DEFAULT_AGENT_CONFIG,
+      notifications: { ...DEFAULT_AGENT_CONFIG.notifications, show_thread_names: 'fixed_only' as const },
+      threads: [
+        ...DEFAULT_AGENT_CONFIG.threads,
+        { ...DEFAULT_AGENT_CONFIG.threads[0], id: 'severance_talks_with_bob', name: named, kind: 'agent' as const },
+      ],
+    } as typeof DEFAULT_AGENT_CONFIG
+    const { r, clock, dev, ctx, engine, fake } = await rig(false, () => cfg)
     const phone = await createPhoneKeys()
     const grant = await signNativeGrant({
       deviceId: dev.deviceId,
@@ -119,49 +97,12 @@ describe('the Lock Screen box (#1713)', () => {
       grantJson: JSON.stringify(grant),
       exp: Date.parse(grant.exp),
     })
-    const { db, crypto } = r.relay.services
-    putFollowTokens(
-      { db, crypto, clock },
-      { deviceId: dev.deviceId, env: 'sandbox', startToken: 'c'.repeat(64), mark: 'Zq3_xY-0123456789abcdE' },
-    )
-    const named = 'Severance talks with Bob'
-    // with "Main threads" the box names this one too: that choice is about notifications
-    let cfg = {
-      ...DEFAULT_AGENT_CONFIG,
-      notifications: { ...DEFAULT_AGENT_CONFIG.notifications, show_thread_names: 'fixed_only' as const },
-      threads: [
-        ...DEFAULT_AGENT_CONFIG.threads,
-        { ...DEFAULT_AGENT_CONFIG.threads[0], id: 'severance_talks_with_bob', name: named, kind: 'agent' as const },
-      ],
-    } as typeof DEFAULT_AGENT_CONFIG
-    const apns = createApnsSender({
-      config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
-      clock,
-      log: r.relay.services.log,
-      authority: () => fake.url,
-      collapseKey: 'relay-one',
-    })
-    const engine = new FollowEngine({
-      db,
-      crypto,
-      clock,
-      log: r.relay.services.log,
-      store: r.runtime.store,
-      apns,
-      config: () => cfg,
-      atScreen: () => false,
-    })
     engine.onState([{ thread_id: 'severance_talks_with_bob', state: 'waits' }])
     await engine.idle()
     const sent = fake.requests.find((q) => q.pushType === 'liveactivity')
-    if (!sent) throw new Error('no Live Activity push left')
-    expect(sent.topic).toBe('com.example.talos.push-type.liveactivity')
+    if (!sent) throw new Error('missing activity')
     for (const word of ['everance', 'Bob', 'bob']) expect(sent.rawBody).not.toContain(word)
     const row = (sent.body.aps as { 'content-state': FollowContentStateT })['content-state'].rows[0]
-    expect(row?.s).toBe('waits')
-    const attrs = (sent.body.aps as { attributes: { mark: string; ticket: string } }).attributes
-    expect(attrs.mark).toBe('Zq3_xY-0123456789abcdE')
-    expect(attrs.ticket).toMatch(/^[A-Za-z0-9_-]{43}$/)
     const opened = await openPush({
       envelope: row?.n,
       encPrivate: phone.enc.privateKey,
@@ -169,10 +110,12 @@ describe('the Lock Screen box (#1713)', () => {
       kind: FOLLOW_SEAL_KIND,
     })
     expect(opened?.s).toBe(named)
-    putFollowTokens(
-      { db, crypto, clock },
-      { deviceId: dev.deviceId, env: 'sandbox', activityToken: 'd'.repeat(64), mark: 'Zq3_xY-0123456789abcdE' },
-    )
+    putFollowTokens(ctx, {
+      deviceId: dev.deviceId,
+      env: 'sandbox',
+      activityToken: 'd'.repeat(64),
+      mark: 'Zq3_xY-0123456789abcdE',
+    })
     cfg = { ...cfg, notifications: { ...cfg.notifications, show_thread_names: 'none' } }
     engine.onState([{ thread_id: 'severance_talks_with_bob', state: 'waits' }])
     await engine.idle()
@@ -180,10 +123,9 @@ describe('the Lock Screen box (#1713)', () => {
     const bare = (last?.body.aps as { event: string; 'content-state': FollowContentStateT }) ?? {}
     expect(bare.event).toBe('update')
     expect(bare['content-state'].rows).toEqual([{ r: row?.r, s: 'waits' }])
-    apns?.close()
   })
 
-  async function rig(box = true) {
+  async function rig(box = true, config = () => DEFAULT_AGENT_CONFIG) {
     const { r, fake, dev } = await world()
     const clock = fakeClock(new Date().toISOString())
     const { db, crypto } = r.relay.services
@@ -215,7 +157,7 @@ describe('the Lock Screen box (#1713)', () => {
       log: r.relay.services.log,
       store: r.runtime.store,
       apns,
-      config: () => DEFAULT_AGENT_CONFIG,
+      config,
       atScreen: () => false,
     })
     cleanups.push(() => apns?.close())

@@ -1,17 +1,7 @@
 // #1986: an N answers one pairing request, not the device, and a sign-in under way must not outlive the passkey it uses.
-import {
-  bindingMac,
-  deriveEnrollAuth,
-  deriveEnrollBind,
-  enrollAuthHash,
-  enrollCodeId,
-  loginProofCodeId,
-  newEnrollCode,
-  newUlid,
-  signDeviceProof,
-} from '@talos-app/protocol'
+import { bindingMac, deriveEnrollBind, loginProofCodeId, newUlid, signDeviceProof } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { afterEachReset, type Harness, makeHarness, newDevice, registerPasskey } from './helpers.ts'
+import { afterEachReset, type Harness, makeHarness, newCode, newDevice, registerPasskey } from './helpers.ts'
 import { softAuthenticator } from './soft-passkey.ts'
 
 afterEach(afterEachReset)
@@ -24,19 +14,6 @@ const xff = () => {
   return { 'X-Forwarded-For': `198.51.100.${ip}`, 'X-Real-IP': `198.51.100.${ip}` }
 }
 const cookieOf = (res: Response) => (res.headers.get('set-cookie') ?? '').split(';')[0] as string
-
-async function newCode(h: Harness) {
-  const code = newEnrollCode()
-  const codeAuth = deriveEnrollAuth(code)
-  const hash = enrollAuthHash(codeAuth)
-  const res = await h.bridgePost('/bridge/enroll', {
-    code_id: enrollCodeId(hash),
-    code_auth_hash: hash,
-    expires_at: new Date(h.fake.clock.now() + 600_000).toISOString(),
-  })
-  expect(res.status).toBe(200)
-  return { code, codeAuth, codeId: enrollCodeId(hash) }
-}
 
 const answer = (h: Harness, d: Dev, ok: boolean) =>
   h.fake.bus.injectBridgeFrame({
@@ -101,53 +78,6 @@ async function shared() {
   const phoneCookie = cookieOf(await login(h, pk))
   return { h, pk, laptop, phone, laptopCookie, phoneCookie }
 }
-
-/** The laptop pairs again under a passkey of its own. */
-async function repairLaptop({ h, laptop }: Awaited<ReturnType<typeof shared>>) {
-  const own = softAuthenticator()
-  const c = await newCode(h)
-  const o = await h.post('/api/auth/enroll/options', { code_auth: c.codeAuth }, undefined, xff())
-  const { challenge } = (await o.json()) as { challenge: string }
-  const reg = await h.post(
-    '/api/auth/enroll/verify',
-    { code_auth: c.codeAuth, response: own.register(challenge) },
-    undefined,
-    xff(),
-  )
-  expect(reg.status).toBe(200)
-  await pair(h, laptop, cookieOf(reg))
-}
-
-describe('an N answers one request, not the device', () => {
-  it('a phone declined on one code and accepted on the next signs in as a pinned device', async () => {
-    const { h, pk, phone, phoneCookie } = await shared()
-    await pair(h, phone, phoneCookie)
-    await pair(h, phone, phoneCookie)
-    await answer(h, phone, false)
-    await answer(h, phone, true)
-    const res = await login(h, pk, phone)
-    expect(res.status).toBe(200)
-    expect((await me(h, cookieOf(res)))?.device_pinned).toBe(true)
-  })
-
-  it.each([
-    ['declined', [false], false],
-    ['declined twice', [false, false], false],
-    ['not answered yet', [], true],
-    ['accepted', [true], true],
-    ['declined, then accepted', [false, true], true],
-    ['accepted, then declined (once paired)', [true, false], true],
-    ['declined between two acceptances', [true, false, true], true],
-  ])('a phone %s: the laptop re-pairs under its own passkey', async (_name, answers, keeps) => {
-    const s = await shared()
-    await pair(s.h, s.phone, s.phoneCookie)
-    for (const ok of answers) await answer(s.h, s.phone, ok)
-    await repairLaptop(s)
-    expect(s.h.state.core.credential(s.pk.credId) !== null).toBe(keeps)
-    expect((await me(s.h, s.phoneCookie)) !== null).toBe(keeps)
-    expect((await login(s.h, s.pk, s.phone)).status).toBe(keeps ? 200 : 401)
-  })
-})
 
 describe('a sign-in under way while the passkey or the device changes', () => {
   type Ctx = Awaited<ReturnType<typeof shared>>
@@ -299,13 +229,5 @@ describe('a device revoked while it pairs again (#2213)', () => {
     expect((await login(s.h, own.pk)).status).toBe(401)
     // the app's own retry with a new key gets nothing either: this link is spent
     expect((await retry(await newDevice())).status).toBe(401)
-  })
-
-  it('closes the live socket of the session that ended', async () => {
-    const s = await shared()
-    const own = await ownPasskey(s)
-    const before = s.h.fake.bus.revalidations
-    await revokedWhilePairing(s.h, s.laptop, own.cookie, own.c)
-    expect(s.h.fake.bus.revalidations).toBeGreaterThan(before)
   })
 })

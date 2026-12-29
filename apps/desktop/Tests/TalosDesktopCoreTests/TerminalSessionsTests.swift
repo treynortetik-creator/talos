@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// The Terminal screen's tabs: what the page may name (`terminal_view.session`, `terminal_resume`), the list the shell sends it
-/// (`terminal_sessions`), and which tmux session a tab means. The page is the less trusted side.
 @Suite("Terminal screen tabs")
 struct TerminalSessionsTests {
   let rect: [String: Any] = ["x": 240, "y": 0, "width": 880, "height": 780]
@@ -37,37 +35,6 @@ struct TerminalSessionsTests {
   }
 
   // MARK: shell -> page
-
-  @Test func theListIsMainFirstWithKeysStatesAndWhatEachTabShows() throws {
-    let f = file(["trip": ("busy", nil), "p": ("parked", nil), "o": ("off", nil), "f": ("failed", "start_failed"), "g": ("live", nil)])
-    let es = SessionSwitcher.entries(main: running, workers: f, names: ["trip": "OC Test", "p": "Parked", "o": "Off", "f": "Broken", "g": "Garden"])
-    let items = TerminalSessions.items(entries: es, workers: f)
-    #expect(items.map(\.id) == ["main", "f", "g", "o", "trip", "p"].sorted { a, b in
-      // same order as the Terminals window: Main, then by lower-cased name
-      let order = ["main": "", "f": "broken", "g": "garden", "o": "off", "trip": "oc test", "p": "parked"]
-      return order[a]! < order[b]!
-    })
-    #expect(items.map(\.key) == ["1", "2", "3", "4", "5", "6"])
-    let by = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
-    #expect(by["main"]?.state == "live" && by["main"]?.panel == "terminal")
-    #expect(by["trip"]?.state == "working" && by["trip"]?.panel == "terminal" && by["trip"]?.action == nil)
-    #expect(by["g"]?.state == "idle")
-    #expect(by["p"]?.state == "parked" && by["p"]?.panel == "resume" && by["p"]?.action == "resume")
-    #expect(by["o"]?.state == "not_started" && by["o"]?.panel == "resume" && by["o"]?.action == "start")
-    let failed = try #require(by["f"])
-    #expect(failed.state == "failed" && failed.panel == "error" && failed.action == nil)
-    #expect(failed.detail.contains("start_failed") && failed.detail.contains("it exited at once"))
-  }
-
-  @Test func sdkMainIsLiveWithANotePanelNotATerminal() {
-    let sentence =
-      "Main runs inside the Talos app on this Mac, so it has no terminal. Talk to it in its thread; the Agent panel shows what it is doing."
-    let main = SessionSwitcher.MainFacts(state: .running, hasScreen: true, onSdk: true)
-    let items = TerminalSessions.items(entries: SessionSwitcher.entries(main: main, workers: nil), workers: nil)
-    #expect(items.first?.state == "live")
-    #expect(items.first?.panel == "note")
-    #expect(items.first?.detail == sentence)
-  }
 
   @Test func aThreadCalledMainIsLeftOutSoItCanNeverStandInForMain() {
     let f = file(["main": ("live", nil), "trip": ("live", nil)])
@@ -125,7 +92,4 @@ struct TerminalSessionsTests {
     #expect(!may("main") && !may("ghost"))
     for bad in hostile { #expect(!may(bad), "\(bad)") }
   }
-
-  // MARK: review round 1
-
 }

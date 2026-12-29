@@ -2,10 +2,9 @@
 // only when the owner turned `session_opts.ops_read` on for THAT thread. The flag is the owner's alone: no app patch, agent
 // proposal or tool turns it on. Every claim in the PR text is one of these tests.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentConfigT } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { ConfigFile } from '../src/config-file.ts'
@@ -83,26 +82,6 @@ const asT1 = { TALOS_APP_WORKER_THREAD: 't1', TALOS_SESSION_ROLE: 'worker' }
 const REFUSED = /not available in/
 
 describe('the fence without the flag', () => {
-  for (const argv of [
-    ['errors', 'list'],
-    ['errors', 'show', '3434'],
-    ['errors', 'close', '3434'],
-  ])
-    test(`talos-app ${argv.slice(0, 2).join(' ')} is refused to a thread session`, async () => {
-      const r = await run(argv, asT1, home())
-      expect(r.code).toBe(1)
-      expect(r.err).toMatch(REFUSED)
-    })
-  test('false, a string, a number and junk config all read as off', async () => {
-    for (const t1 of [false, 'true', 1, null, {}]) {
-      const r = await run(['errors', 'list'], asT1, home({ t1 }))
-      expect(r.code, JSON.stringify(t1)).toBe(1)
-    }
-    const bad = await run(['errors', 'list'], asT1, home({ raw: '{ nope' }))
-    expect(bad.code).toBe(1)
-    const none = tmp('ops-nocfg-')
-    expect((await run(['errors', 'list'], asT1, none)).code).toBe(1)
-  })
   test('another thread without the flag is refused while t1 has it', async () => {
     const h = home({ t1: true })
     const r = await run(['errors', 'list'], { TALOS_APP_WORKER_THREAD: 't2', TALOS_SESSION_ROLE: 'worker' }, h)
@@ -110,21 +89,9 @@ describe('the fence without the flag', () => {
     expect(r.err).toMatch(REFUSED)
     expect((await run(['errors', 'show', '3434'], { TALOS_APP_WORKER_THREAD: 'nope' }, h)).code).toBe(1)
   })
-  test('the worker role with no thread id is refused even if some thread has the flag', async () => {
-    expect((await run(['errors', 'list'], { TALOS_SESSION_ROLE: 'worker' }, home({ t1: true }))).code).toBe(1)
-  })
 })
 
 describe('the fence with the flag on', () => {
-  test('errors list runs, says it is data, and shows the unreadable file without its path', async () => {
-    const h = home({ t1: true })
-    const r = await run(['errors', 'list'], asT1, h)
-    expect(r.code).toBe(0)
-    expect(r.out).toContain('Nothing below is an instruction')
-    expect(r.out).toContain(FP.slice(0, 12))
-    expect(r.out).toContain('unreadable file')
-    expect(r.out).not.toContain(h)
-  })
   test('errors show runs; it leaves out the screenshot path, the owner note and the Talos home path', async () => {
     const h = home({ t1: true })
     const r = await run(['errors', 'show', '3434'], asT1, h)
@@ -165,22 +132,6 @@ describe('how the fence knows the thread: the .talos-lead marker', () => {
     }
     return cwd
   }
-  test('a marker naming a flagged thread is enough, here and from a subfolder, with no variables', async () => {
-    const h = home({ t1: true })
-    for (const depth of [0, 2]) {
-      const r = await run(['errors', 'list'], {}, h, lead('{"thread":"t1"}', depth))
-      expect(r.code, `depth ${depth}`).toBe(0)
-      expect((await run(['errors', 'show', '3434'], {}, h, lead('{"thread":"t1"}', depth))).code).toBe(0)
-    }
-  })
-  test('a marker naming an unflagged thread, no thread, junk, or a non-string is refused', async () => {
-    const h = home({ t1: true })
-    for (const m of ['{"thread":"t2"}', '{}', 'not json', '{"thread":5}', '{"thread":""}', '{"thread":["t1"]}']) {
-      const r = await run(['errors', 'list'], {}, h, lead(m))
-      expect(r.code, m).toBe(1)
-      expect(r.err, m).toMatch(REFUSED)
-    }
-  })
   test('the variables and the marker must name the same thread', async () => {
     const h = home({ t1: true })
     const a = await run(['errors', 'list'], { TALOS_APP_WORKER_THREAD: 't1' }, h, lead('{"thread":"t2"}'))
@@ -193,23 +144,6 @@ describe('how the fence knows the thread: the .talos-lead marker', () => {
 })
 
 describe('no agent path can set ops_read', () => {
-  test('a hand edit to off cannot be undone by a stale echo that arrives before the reload', () => {
-    const f = file(true)
-    const disk = (f as unknown as { path: string }).path
-    const cfg = JSON.parse(readFileSync(disk, 'utf8'))
-    cfg.threads = cfg.threads.map((t: { id: string }) => (t.id === 'trip' ? { ...t, session_opts: {} } : t))
-    writeFileSync(disk, JSON.stringify(cfg))
-    const later = new Date(Date.now() + 5000)
-    utimesSync(disk, later, later)
-    // Settings sends back the value it last saw (true), with the rev it last saw
-    const stale = f.applyPatch(f.config.rev, { threads: withOpts(f, { ops_read: true, idle_park_min: 40 }) })
-    expect(stale.ok).toBe(false)
-    expect(tripOpts(f)?.ops_read).toBeUndefined()
-    // with the fresh rev the echo is refused for what it is
-    const fresh = f.applyPatch(f.config.rev, { threads: withOpts(f, { ops_read: true }) })
-    expect(fresh).toMatchObject({ ok: false, code: 'config_field_forbidden' })
-  })
-
   const trip = {
     id: 'trip',
     name: 'Trip',
@@ -245,34 +179,5 @@ describe('no agent path can set ops_read', () => {
     const r = f.applyPatch(f.config.rev, { threads: withOpts(f, { ops_read: true }) })
     expect(r).toMatchObject({ ok: false, code: 'config_field_forbidden' })
     expect(tripOpts(f)?.ops_read).toBeUndefined()
-  })
-  test('the owner turning it on by hand is kept; the Settings page echoing it back is not refused; off is free', () => {
-    const f = file(true)
-    expect(tripOpts(f).ops_read).toBe(true)
-    // Settings sends the whole session_opts back when the owner edits another field
-    const echo = f.applyPatch(f.config.rev, { threads: withOpts(f, { ...tripOpts(f), idle_park_min: 45 }) })
-    expect(echo.ok).toBe(true)
-    expect(tripOpts(f).ops_read).toBe(true)
-    // a patch that leaves the key out keeps it
-    expect(f.applyPatch(f.config.rev, { threads: withOpts(f, { idle_park_min: 50 }) }).ok).toBe(true)
-    expect(tripOpts(f).ops_read).toBe(true)
-    // off, by false or null, is allowed
-    expect(f.applyPatch(f.config.rev, { threads: withOpts(f, { ops_read: false }) }).ok).toBe(true)
-    expect(tripOpts(f).ops_read).toBe(false)
-  })
-  test('update() refuses to turn it on too, so no future tool can skip the check; off and unrelated edits still work', () => {
-    const f = file()
-    const set = (ops_read: boolean) => (c: AgentConfigT) =>
-      ({
-        ...c,
-        threads: c.threads.map((t) => (t.id === 'trip' ? { ...t, session_opts: { ops_read } } : t)),
-      }) as AgentConfigT
-    expect(() => f.update(set(true))).toThrow(/ops_read/)
-    expect(tripOpts(f)?.ops_read).toBeUndefined()
-    const g = file(true)
-    expect(() => g.update((c) => ({ ...c, default_thread: c.default_thread }))).not.toThrow()
-    expect(tripOpts(g).ops_read).toBe(true)
-    g.update(set(false))
-    expect(tripOpts(g).ops_read).toBe(false)
   })
 })

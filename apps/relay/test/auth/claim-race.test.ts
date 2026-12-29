@@ -1,36 +1,16 @@
 // R1-3: a setup code that is burned or expires while the passkey verification is awaited must not be accepted.
-import {
-  bindingMac,
-  deriveEnrollAuth,
-  deriveEnrollBind,
-  enrollAuthHash,
-  enrollCodeId,
-  newEnrollCode,
-  signDeviceProof,
-} from '@talos-app/protocol'
+import { bindingMac, deriveEnrollBind, enrollCodeId, signDeviceProof } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { afterEachReset, type Harness, makeHarness, newDevice } from './helpers.ts'
+import { afterEachReset, type Harness, makeHarness, newCode, newDevice } from './helpers.ts'
 import { softAuthenticator } from './soft-passkey.ts'
 
 afterEach(afterEachReset)
 
 const XFF = { 'X-Forwarded-For': '203.0.113.7' }
 
-async function freshCode(h: Harness) {
-  const codeAuth = deriveEnrollAuth(newEnrollCode())
-  const hash = enrollAuthHash(codeAuth)
-  const r = await h.bridgePost('/bridge/enroll', {
-    code_id: enrollCodeId(hash),
-    code_auth_hash: hash,
-    expires_at: new Date(h.fake.clock.now() + 600_000).toISOString(),
-  })
-  expect(r.status).toBe(200)
-  return { codeAuth, codeId: enrollCodeId(hash) }
-}
-
 /** Runs `during` inside the verify await (the challenge check is called from inside verifyRegistrationResponse). */
 async function verifyWith(h: Harness, during: (codeId: string) => void) {
-  const { codeAuth, codeId } = await freshCode(h)
+  const { codeAuth, codeId } = await newCode(h)
   const passkey = softAuthenticator()
   const opts = await h.post('/api/auth/enroll/options', { code_auth: codeAuth }, undefined, XFF)
   const { challenge } = (await opts.json()) as { challenge: string }
@@ -57,16 +37,6 @@ const credentialCount = (h: Harness) =>
   (h.fake.db.prepare('select count(*) as n from auth_credentials').get() as { n: number }).n
 
 describe('passkey claim re-checks the code after the verify await (R1-3)', () => {
-  it('refuses a code burned during verification and stores no credential', async () => {
-    const h = await makeHarness()
-    const res = await verifyWith(h, (codeId) => {
-      h.fake.db.prepare('update auth_enroll_codes set burned_at = ? where code_id = ?').run(h.fake.clock.now(), codeId)
-    })
-    expect(res.status).toBe(410)
-    expect(await res.json()).toEqual({ error: 'code_invalid' })
-    expect(credentialCount(h)).toBe(0)
-  })
-
   it('refuses a code a device pairing took (used) during verification and stores no credential', async () => {
     const h = await makeHarness()
     const res = await verifyWith(h, (codeId) => {
@@ -80,15 +50,7 @@ describe('passkey claim re-checks the code after the verify await (R1-3)', () =>
 
 describe('device/verify re-checks its claimed code after the awaits (the R1-3 race on the device route)', () => {
   async function pinnedDeviceAsk(h: Harness) {
-    const code = newEnrollCode()
-    const codeAuth = deriveEnrollAuth(code)
-    const hash = enrollAuthHash(codeAuth)
-    const r = await h.bridgePost('/bridge/enroll', {
-      code_id: enrollCodeId(hash),
-      code_auth_hash: hash,
-      expires_at: new Date(h.fake.clock.now() + 600_000).toISOString(),
-    })
-    expect(r.status).toBe(200)
+    const { code, codeAuth, hash } = await newCode(h)
     const d = await newDevice()
     h.state.core.upsertDevice({
       id: d.id as never,

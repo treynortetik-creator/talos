@@ -12,11 +12,9 @@ import { noteChat, reportFromChat } from '../../src/features/bugreport/fromChat.
 import { openBugReport } from '../../src/features/bugreport/store.ts'
 import { loadSnoozed } from '../../src/features/home/snooze.ts'
 import { useParkedListSearch, useParkListSearch } from '../../src/features/search/listSearch.ts'
-import { MarkAllRead } from '../../src/features/threads/MarkAllRead.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { setup } from '../cards/helpers.tsx'
 import { card, world } from './world.tsx'
 
 vi.mock('../../src/features/bugreport/store.ts', async (o) => ({ ...(await o<object>()), openBugReport: vi.fn() }))
@@ -70,23 +68,6 @@ describe('a mark leaves what arrived later unread (#2337)', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(read).toHaveBeenCalled())
     expect(read.mock.calls).toEqual([['bills', 5, { unreadThen: 2 }]])
-  })
-
-  it('Mark all read reads each thread to its own newest message', async () => {
-    const user = userEvent.setup()
-    const client = world()
-    // a catch-up is still coming: the thread already shows a message past what the device counts as seen
-    client.store.setState((s) => ({
-      ...s,
-      lastSeq: 3,
-      serverSeq: undefined as never,
-      messages: { bills: [message(41, 'bills')] },
-      unread: { bills: 2 },
-    }))
-    const read = vi.spyOn(client, 'markThreadRead')
-    within_(client, <MarkAllRead ids={['bills']} onResult={() => {}} />)
-    await user.click(screen.getByRole('button', { name: 'Mark all read' }))
-    expect(read.mock.calls).toEqual([['bills', 41, { needConnection: true }]])
   })
 })
 

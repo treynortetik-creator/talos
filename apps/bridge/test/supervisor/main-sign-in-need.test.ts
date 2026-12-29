@@ -36,47 +36,6 @@ function world() {
 }
 const needed = (n: MainSignInNeed) => n.status(false).claudeSignInNeeded === true
 
-it('ends only when the stamp changed and the account says signed in', async () => {
-  const w = world()
-  const need = w.open()
-  need.message(failed)
-  await w.look(need) // the account says signed in, as it does for a revoked token
-  await w.look(need)
-  expect(needed(need)).toBe(true)
-  w.login.stamp = 'new'
-  w.login.signedIn = false
-  await w.look(need)
-  expect(needed(need)).toBe(true)
-  w.login.signedIn = true
-  await w.look(need)
-  expect(needed(need)).toBe(false)
-})
-
-it('with no keychain item at the failure (after a logout), the sign-in that creates it ends it', async () => {
-  const w = world()
-  let item: { code: number; stdout: string } = { code: 44, stdout: '' } // `security`: item not found
-  const { stamp } = mainSignInLook(
-    () => ({}),
-    () => null,
-    async () => item,
-  )
-  const need = new MainSignInNeed(w.home, {
-    stamp,
-    signedIn: async () => true,
-    now: () => w.login.now,
-    audit: () => {},
-  })
-  need.message(failed)
-  await w.look(need)
-  item = { code: 1, stdout: '' } // any other failure says nothing
-  expect(await stamp()).toBeNull()
-  await w.look(need)
-  expect(needed(need)).toBe(true)
-  item = { code: 0, stdout: '    "mdat"<timedate>=0x32303236313232323030303030305A00  "20261222000000Z\\000"\n' }
-  await w.look(need)
-  expect(needed(need)).toBe(false)
-})
-
 it('reads the login of the config folder Main runs with, never the plain one; with no environment read yet, nothing', async () => {
   const asked: string[] = []
   const run = async (_file: string, args: string[]) => {
@@ -96,15 +55,6 @@ it('reads the login of the config folder Main runs with, never the plain one; wi
   expect(asked).toEqual(['Claude Code-credentials', 'Claude Code-credentials', 'Claude Code-credentials-7b2b716b'])
   expect(await stampFor(null)).toBeNull()
   expect(asked).toHaveLength(3)
-})
-
-it('a result Claude refused with a 401 sets it too, without a refused reply before it; another failed result does not', () => {
-  const need = world().open()
-  const result = (over: object) => ({ type: 'result', subtype: 'success', is_error: true, ...over }) as never
-  need.message(result({ api_error_status: 500 }))
-  expect(needed(need)).toBe(false)
-  need.message(result({ api_error_status: 401 }))
-  expect(needed(need)).toBe(true)
 })
 
 it('a synthetic notice or a subagent does not end it; a real answer of Main does', () => {

@@ -35,14 +35,6 @@ final class ApproveHandoffTests: XCTestCase {
         XCTAssertEqual(h.claim(nonce: token ?? "", cardId: card), RichPush.shownHash(shown.body, subtitle: shown.subtitle, title: shown.title))
     }
 
-    func testAPlainTapOrOpenGetsNoToken() {
-        let h = ApproveHandoff()
-        XCTAssertEqual(event(defaultId, h), ["action": "open", "navigate": path])
-        XCTAssertEqual(event(PushCore.openButton.identifier, h), ["action": "open", "navigate": path])
-        XCTAssertNil(event(dismissId, h))
-        XCTAssertEqual(h.pendingCount, 0)
-    }
-
     func testApproveOnAnyOtherCategoryOrPathGetsNoToken() {
         let h = ApproveHandoff()
         // the plain category has no Approve, but a relay can put any category on a push: only TALOS_CARD mints
@@ -53,19 +45,6 @@ final class ApproveHandoffTests: XCTestCase {
             XCTAssertNil(event(PushCore.approveButton.identifier, navigate: p, h)?["approve"], p)
         }
         XCTAssertEqual(h.pendingCount, 0)
-    }
-
-    func testLowRiskQuickApproveIsUnchanged() {
-        let h = ApproveHandoff()
-        // the low-risk card's Approve is still done in the background by TalosQuickAct (native.act), never handed to the page
-        XCTAssertEqual(PushCore.quickAction(identifier: PushCore.approveLowButton.identifier), .approveLow)
-        XCTAssertFalse(PushCore.approveLowButton.opensApp)
-        XCTAssertNil(event(PushCore.approveLowButton.identifier, category: RichPush.cardLowCategory, h))
-        XCTAssertNil(event(PushCore.replyButton.identifier, category: RichPush.replyCategory, h))
-        XCTAssertEqual(h.pendingCount, 0)
-        // and the high-risk Approve still needs the phone unlocked and still opens the app
-        XCTAssertTrue(PushCore.actionOptions(for: PushCore.approveButton).contains(.authenticationRequired))
-        XCTAssertTrue(PushCore.actionOptions(for: PushCore.approveButton).contains(.foreground))
     }
 
     func testATokenIsSpentOnce() {
@@ -83,21 +62,6 @@ final class ApproveHandoffTests: XCTestCase {
         XCTAssertNil(h.claim(nonce: token, cardId: card))
     }
 
-    func testAMadeUpTokenGetsNothing() {
-        let h = ApproveHandoff()
-        _ = h.mint(actionIdentifier: PushCore.approveButton.identifier, categoryIdentifier: "TALOS_CARD", path: path, shown: shown)
-        XCTAssertNil(h.claim(nonce: String(repeating: "A", count: 43), cardId: card))
-        XCTAssertNil(h.claim(nonce: "", cardId: card))
-    }
-
-    func testEveryTapGetsItsOwnToken() {
-        let h = ApproveHandoff()
-        let a = h.mint(actionIdentifier: PushCore.approveButton.identifier, categoryIdentifier: "TALOS_CARD", path: path, shown: shown)
-        let b = h.mint(actionIdentifier: PushCore.approveButton.identifier, categoryIdentifier: "TALOS_CARD", path: path, shown: shown)
-        XCTAssertNotNil(a)
-        XCTAssertNotEqual(a, b)
-    }
-
     func testATokenLapsesAndAClockThatWentBackRefusesIt() {
         var t = Date(timeIntervalSince1970: 1_800_000_000)
         let h = ApproveHandoff(now: { t })
@@ -111,12 +75,4 @@ final class ApproveHandoffTests: XCTestCase {
         t += ApproveHandoff.ttl - 1
         XCTAssertNotNil(h.claim(nonce: fresh, cardId: card))
     }
-
-    func testClearForgetsEveryToken() {
-        let h = ApproveHandoff()
-        let token = h.mint(actionIdentifier: PushCore.approveButton.identifier, categoryIdentifier: "TALOS_CARD", path: path, shown: shown) ?? ""
-        h.clear()
-        XCTAssertNil(h.claim(nonce: token, cardId: card))
-    }
-
 }

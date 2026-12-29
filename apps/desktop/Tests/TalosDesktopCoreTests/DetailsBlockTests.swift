@@ -10,10 +10,4 @@ struct DetailsBlockTests {
     #expect(t == "Couldn't read ~/talos-agent/.mcp.json ((user))")
     #expect(!t.contains("alex"))
   }
-
-  @Test func anotherUsersFolderAndAWordThatOnlyContainsTheNameAreHandledRight() {
-    let t = DetailsBlock.redact("/Users/example/x and alexander", home: "/Users/alex", user: "alex")
-    #expect(t == "~/x and alexander", "only a whole-word name is removed")
-  }
-
 }

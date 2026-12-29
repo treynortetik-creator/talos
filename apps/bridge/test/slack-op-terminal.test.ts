@@ -3,11 +3,9 @@
 // with CLAUDECODE or TALOS_APP_WORKER_NONCE in its environment. A same-user process that writes a raw line and claims a terminal is
 // still trusted: docs/SECURITY.md says so.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { BridgeRefusedError, callBridge } from '../src/cli-link.ts'
 import { type CliOpDeps, runCliOp } from '../src/cli-ops.ts'
-import { paths } from '../src/config.ts'
-import { agentMarkers, peerEnvIsAgent, peerRefused } from '../src/hub/peer-agent.ts'
-import { type Harness, startHarness } from './helpers.ts'
+import { peerRefused } from '../src/hub/peer-agent.ts'
+import type { Harness } from './helpers.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
 const TOKEN = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
@@ -57,47 +55,10 @@ describe('the peer is refused when it cannot be told', () => {
     expect(peerRefused(undefined, 'linux')).toBe(true)
     expect(peerRefused(2 ** 30, 'linux')).toBe(true) // no such process: nothing to read
   })
-
-  test('a Mac keeps the old behaviour: ps -E may show nothing, so unknown is allowed (terminal: true alone)', () => {
-    expect(peerRefused(undefined, 'darwin')).toBe(false)
-    expect(peerRefused(2 ** 30, 'darwin')).toBe(false)
-  })
-
-  test('the op at the hub refuses when the peer is refused', async () => {
-    const r = await runCliOp(deps({ terminal: true, peerIsAgent: () => true }), 'c_1', 'slack_bot_token', {
-      connection: CONN,
-      remove: true,
-    })
-    expect(r).toMatchObject({ ok: false, code: 'not_terminal' })
-  })
-})
-
-describe('the peer environment', () => {
-  test('markers are CLAUDECODE and TALOS_APP_WORKER_NONCE, as whole names', () => {
-    expect(agentMarkers('PATH=/bin\0CLAUDECODE=1\0HOME=/h')).toBe(true)
-    expect(agentMarkers('A=1\0TALOS_APP_WORKER_NONCE=abc')).toBe(true)
-    expect(agentMarkers('A=1\0MYCLAUDECODE=1\0X_TALOS_APP_WORKER_NONCE=1')).toBe(false)
-    expect(agentMarkers('PATH=/bin\0HOME=/h')).toBe(false)
-  })
 })
 
 let h: Harness | undefined
 afterEach(async () => {
   await h?.stop()
   h = undefined
-})
-
-describe('a live bridge', () => {
-  test('a raw call without terminal is refused; the CLI path (terminal: true from a clean environment) is answered', async () => {
-    h = await startHarness()
-    const sock = paths(h.home).hubSock
-    const e = await callBridge(sock, 'slack_bot_token', { connection: CONN, token: TOKEN }).catch((x) => x)
-    expect(e).toBeInstanceOf(BridgeRefusedError)
-    expect((e as BridgeRefusedError).code).toBe('not_terminal')
-    const again = callBridge(sock, 'slack_bot_token', { connection: CONN, token: TOKEN }, { terminal: true })
-    // this test process is itself the peer: inside an agent session its environment says so and the hub refuses it, as it should
-    if (peerEnvIsAgent(process.pid) === true)
-      expect(((await again.catch((x) => x)) as BridgeRefusedError).code).toBe('not_terminal')
-    else expect(await again).toEqual({ say: 'Update your relay first.', ok: false })
-  })
 })

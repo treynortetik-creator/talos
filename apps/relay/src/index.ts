@@ -5,9 +5,8 @@ import { createServer } from 'node:http'
 import { createServer as createSecureServer } from 'node:https'
 import { pathToFileURL } from 'node:url'
 import { serve } from '@hono/node-server'
-import { MAX_FRAME_BYTES, WS_CLOSE } from '@talos-app/protocol'
+import { WS_CLOSE } from '@talos-app/protocol'
 import type { LoopWatchSeams } from '@talos-app/protocol/event-loop-stall'
-import { WebSocketServer } from 'ws'
 import { rollbackFailedStart } from './core/db.ts'
 import { closeLinks } from './core/http-link.ts'
 import { installConsoleScrub, logHashKeyFor, scrubError } from './core/log.ts'
@@ -17,7 +16,7 @@ import { type CreateOptions, createRelayServices, findRuntime, runtimeOf } from 
 import { loadEnv, type RelayEnv } from './env.ts'
 import { registerModules } from './modules.ts'
 import { ownDataLost, watchOwnData } from './own-data.ts'
-import { watchPhone } from './own-phone.ts'
+import { socketServer, watchPhone } from './own-phone.ts'
 import { fillEnv, SetupRefused } from './own-setup.ts'
 import { buildApp } from './routes.ts'
 import type { PushTransport, RelayServices } from './services.ts'
@@ -82,13 +81,7 @@ export async function startRelay(
   await fileFatalProblem(services).catch((e) =>
     services.log.warn({ err: (e as Error).name }, 'fatal problem not filed'),
   )
-  const wss = new WebSocketServer({
-    noServer: true,
-    maxPayload: MAX_FRAME_BYTES, // counted after unpacking too
-    // A client that offers compression gets it; one that does not works as before. Only frames sent with `compress` are packed
-    // (Hub.sendApp, from 1 KB up), each on its own: nothing from one frame is used for the next.
-    perMessageDeflate: { serverNoContextTakeover: true, clientNoContextTakeover: true },
-  })
+  const wss = socketServer()
   const server = serve({
     fetch: app.fetch,
     port: opts.port ?? services.env.PORT,

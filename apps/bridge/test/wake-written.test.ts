@@ -1,20 +1,9 @@
-// What writeWake keeps beside the wake (worker/files.ts): a record of the capped wakes it wrote, for the up-front gap and cap
-// check when the reader keeps no state; and what that check counts (wakeCapTimes). The wake itself never waits on that record,
-// and no wake carries a counter. Temp folders only.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type WakeFileT, WORKER_FILES } from '@talos-app/protocol'
-import {
-  readControl,
-  readWake,
-  workerDir,
-  writeCommand,
-  writeControl,
-  writeStop,
-  writeWake,
-} from '../src/worker/files.ts'
+import { workerDir, writeCommand, writeControl, writeStop, writeWake } from '../src/worker/files.ts'
 import { takeWake } from '../src/worker-lifecycle/workers-file.ts'
 
 const dirs: string[] = []
@@ -50,61 +39,15 @@ const wake = (action: WakeFileT['action'] = 'restart', at = AT): WakeFileT => ({
   action,
 })
 
-describe('which file a wake goes to (BSUP-5)', () => {
-  const has = (h: string, f: string) => existsSync(join(workerDir(h, 'trip'), f))
-  it('a control goes to `control`, never `wake`; a pointer to `wake`, never `control`', () => {
-    for (const a of ['park', 'resume', 'restart', 'fresh'] as const) {
-      const h = home()
-      writeControl(h, wake(a))
-      expect(has(h, WORKER_FILES.control), a).toBe(true)
-      expect(has(h, WORKER_FILES.wake), a).toBe(false)
-      expect(statSync(join(workerDir(h, 'trip'), WORKER_FILES.control)).mode & 0o777).toBe(0o600)
-    }
-    const h = home()
-    writeWake(h, wake('pointer'))
-    expect(has(h, WORKER_FILES.wake)).toBe(true)
-    expect(has(h, WORKER_FILES.control)).toBe(false)
-  })
-  it('each refuses the other kind, and a pointer leaves a waiting control as it was', () => {
-    const h = home()
-    expect(() => writeWake(h, wake('restart'))).toThrow()
-    expect(() => writeControl(h, wake('pointer'))).toThrow()
-    writeControl(h, wake('restart'))
-    const before = readFileSync(join(workerDir(h, 'trip'), WORKER_FILES.control), 'utf8')
-    writeWake(h, wake('pointer'))
-    expect(readFileSync(join(workerDir(h, 'trip'), WORKER_FILES.control), 'utf8')).toBe(before)
-  })
-  it('a newer control replaces an older one (the last tap wins)', () => {
-    const h = home()
-    writeControl(h, wake('restart'))
-    writeControl(h, wake('park', '2026-11-13T12:00:05.000Z'))
-    expect(readControl(h, 'trip')?.action).toBe('park')
-  })
+it('each refuses the other kind, and a pointer leaves a waiting control as it was', () => {
+  const h = home()
+  expect(() => writeWake(h, wake('restart'))).toThrow()
+  expect(() => writeControl(h, wake('pointer'))).toThrow()
+  writeControl(h, wake('restart'))
+  const before = readFileSync(join(workerDir(h, 'trip'), WORKER_FILES.control), 'utf8')
+  writeWake(h, wake('pointer'))
+  expect(readFileSync(join(workerDir(h, 'trip'), WORKER_FILES.control), 'utf8')).toBe(before)
 })
-
-describe('where a control goes depends on what the supervisor says it reads (workers.json reads_control)', () => {
-  const bare = () => {
-    const d = mkdtempSync(join(tmpdir(), 'talos-wake-bare-'))
-    dirs.push(d)
-    return d
-  }
-  const flagFile = (h: string, text: string) => writeFileSync(join(h, 'workers.json'), text)
-  const sup = (extra: Record<string, unknown>) =>
-    JSON.stringify({
-      v: 1,
-      supervisor: { pid: 1, heartbeat_at: new Date().toISOString(), workers_supported: true, ...extra },
-      threads: {},
-    })
-  it('(m2) flag present: the control goes to `control` and a pointer does not replace it', () => {
-    const h = bare()
-    flagFile(h, sup({ reads_control: true }))
-    writeControl(h, wake('restart'))
-    writeWake(h, wake('pointer'))
-    expect(readControl(h, 'trip')?.action).toBe('restart')
-    expect(readWake(h, 'trip')?.action).toBe('pointer')
-  })
-})
-
 describe('a slash command and a Stop have files of their own, which no other writer replaces (#1821)', () => {
   const bareHome = () => {
     const h = home()

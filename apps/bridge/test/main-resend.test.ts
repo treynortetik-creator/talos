@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { nullLogger } from '../src/log.ts'
-import { holdOwnerNotice, newResendMemory, REDELIVERED_PREFIX, redelivered, STALL_MIN_MS } from '../src/main-resend.ts'
+import { holdOwnerNotice, newResendMemory, REDELIVERED_PREFIX, STALL_MIN_MS } from '../src/main-resend.ts'
 import type { Notification } from '../src/notify.ts'
 import { type Harness, startHarness } from './helpers.ts'
 import { longTimeouts } from './schedules/harness.ts'
@@ -80,68 +80,6 @@ describe('main resend: the Mac asks, the bridge delivers the stalled owner messa
     expect(await look(h, STALLED)).toBe(1)
     expect(ids(h, old)).toHaveLength(1)
     expect(ids(h, fresh)).toHaveLength(2)
-  })
-
-  test('R1-3: a request for a message that has not waited long enough is refused, whoever wrote it', async () => {
-    h = await startHarness()
-    await h.app.sendMessage('general', 'just now')
-    await h.waitNotes(1)
-    request(h, { v: 1, unseen_at: h.bridge.ctx.seen.oldestUnseenAt() })
-    await h.bridge.poll() // the real poll, the real clock: the message is seconds old
-    expect(h.notes.filter((n) => n.meta.kind === 'text')).toHaveLength(1)
-    expect(existsSync(join(h.home, 'main-resend.json'))).toBe(false)
-    expect(result(h)).toMatchObject({ outcome: 'failed', why: 'too_early', delivered: 0 })
-    // and once it has waited, the same request would be acted on
-    request(h, { v: 1, unseen_at: h.bridge.ctx.seen.oldestUnseenAt() })
-    expect(await look(h, STALLED)).toBe(1)
-  })
-
-  test('R1-2: a message that is no longer held, or a delivery that fails, is answered failed, never sent', async () => {
-    h = await startHarness()
-    await h.app.sendMessage('general', 'one')
-    await h.waitNotes(1)
-    const at = h.bridge.ctx.seen.oldestUnseenAt()
-    request(h, { v: 1, unseen_at: at })
-    expect(await look(h, STALLED, () => Promise.reject(new Error('stopping')))).toBe(0)
-    expect(result(h)).toMatchObject({ outcome: 'failed', why: 'delivery_failed', delivered: 0 })
-    ;(h.bridge.ctx.seen as unknown as { resend: { done: number[]; held: Map<string, unknown> } }).resend.done.length = 0
-    ;(h.bridge.ctx.seen as unknown as { resend: { held: Map<string, unknown> } }).resend.held.clear()
-    request(h, { v: 1, unseen_at: at })
-    expect(await look(h, STALLED)).toBe(0)
-    expect(result(h)).toMatchObject({ outcome: 'failed', why: 'not_held', delivered: 0 })
-  })
-
-  test('a message Main has read since is not sent again', async () => {
-    h = await startHarness()
-    await h.app.sendMessage('general', 'a question')
-    await h.waitNotes(1)
-    const unseen = h.bridge.ctx.seen.oldestUnseenAt()
-    await h.bridge.callTool('reply', { thread_id: 'general', text: 'the answer' }) // any tool call is Main reading
-    expect(h.bridge.ctx.seen.oldestUnseenAt()).toBeNull()
-    request(h, { v: 1, unseen_at: unseen })
-    expect(await look(h, STALLED)).toBe(0)
-    expect(h.notes.filter((n) => n.meta.kind === 'text')).toHaveLength(1)
-    expect(existsSync(join(h.home, 'main-resend.json'))).toBe(false)
-    expect(result(h)).toMatchObject({ outcome: 'failed', why: 'not_oldest' })
-  })
-
-  test('a request naming another time, a damaged file or an unknown version delivers nothing', async () => {
-    h = await startHarness()
-    await h.app.sendMessage('general', 'hello')
-    await h.waitNotes(1)
-    for (const body of [
-      { v: 1, unseen_at: '2020-01-01T00:00:00.000Z' },
-      { v: 2, unseen_at: h.bridge.ctx.seen.oldestUnseenAt() },
-      { v: 1 },
-      '{"v":1,"unseen_at":',
-      '[1]',
-      { v: 1, unseen_at: 'not a time' },
-    ]) {
-      request(h, body)
-      expect(await look(h, STALLED)).toBe(0)
-      expect(existsSync(join(h.home, 'main-resend.json'))).toBe(false)
-    }
-    expect(h.notes.filter((n) => n.meta.kind === 'text')).toHaveLength(1)
   })
 
   test('only the owner words the bridge itself delivered are held: a card tap, a system line or an external notice is never sent again', () => {

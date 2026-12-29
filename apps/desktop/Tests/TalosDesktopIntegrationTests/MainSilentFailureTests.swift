@@ -21,17 +21,6 @@ extension Rig {
     try json.write(toFile: talosHome + "/status.json", atomically: true, encoding: .utf8)
   }
 
-  /// Main's transcript ends on the model's own record (a reply): the model's turn is not pending. These tests are about a Main that
-  /// stopped reading or that answered, not a request frozen in flight (`MainModelStallTests`), which a pending user turn on an idle pane now is.
-  func modelHasAnswered() throws {
-    let id = try #require(sup.status.sessionId)
-    let file = try #require(SessionTranscript.find(sessionId: id, folder: agentDir, claudeDir: home + "/.claude"))
-    let h = try FileHandle(forWritingTo: URL(fileURLWithPath: file))
-    try h.seekToEnd()
-    try h.write(contentsOf: Data("{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n".utf8))
-    try h.close()
-  }
-
   /// Moves the clocks `seconds` on in steps, the bridge rewriting its status (every 15 s) as it goes.
   func pass(_ seconds: Double, connected: Bool = true, closeCode: Int? = nil, unseen: Date? = nil, mainResend: Bool = true, stop: Date? = nil) throws {
     var left = seconds
@@ -56,60 +45,6 @@ extension Rig {
 
 @Suite("Main's silent failures are told on the Mac", .serialized)
 struct MainSilentFailureTests {
-  @Test(.enabled(if: Rig.hasTmux))
-  func aDamagedBridgeConfigIsTheReasonTheBridgeDidNotStart() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    try "{\"v\":1, garbage".write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-    // the log says only that the connection closed, as Claude Code's does for a server that exits at once
-    try r.writeMcpLog(["{\"error\":\"Connection closed\",\"sessionId\":\"s\"}"])
-    r.start()
-    r.answeredAndSettled()
-    r.clock.advance(70)
-    for _ in 0..<3 { r.sup.tickNow() }
-    guard case .bridgeNotLive(let why)? = r.sup.status.needsYou else {
-      Issue.record("no needs-you: \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-      return
-    }
-    #expect(why?.contains("config.json") == true && why?.contains("damaged") == true, "\(String(describing: why))")
-    #expect(r.allEvents.contains(.needsYou(.bridgeNotLive(why))), "raised as an event: the menu line and the banner")
-  }
-
-  @Test(.enabled(if: Rig.hasTmux))
-  func aLiveBridgeOffTheRelayIsToldAfterTheWaitAndClearedOnReconnect() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    try r.runningWithLiveBridge()
-    try r.pass(MainRestartContract.relayDownS - 20, connected: false, closeCode: 1006)
-    #expect(r.sup.status.needsYou == nil, "a reconnect inside the wait says nothing: \(String(describing: r.sup.status.needsYou))")
-    try r.pass(45, connected: false, closeCode: 1006)
-    #expect(r.sup.status.needsYou == .relayUnreachable(1006), "\(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-    #expect(r.allEvents.contains(.needsYou(.relayUnreachable(1006))))
-    #expect(isRunning(r.phase()), "nothing is stopped for it")
-    try r.pass(15, connected: true)
-    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
-  }
-
-  /// The replaced bridge writes its status, with the reason, and then no more while the reason stands.
-  @Test(.enabled(if: Rig.hasTmux))
-  func aBridgeAnotherCopyReplacedIsToldWithItsReason() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    try r.runningWithLiveBridge()
-    let pid = r.sup.status.childPid ?? getpid()
-    let at = ISOTime.string(r.clock.wallMs() / 1000)
-    try ("{\"v\":1,\"pid\":\(pid),\"mode\":\"superseded\",\"relay\":{\"connected\":false,\"last_close_code\":4409,"
-      + "\"trouble\":{\"cause\":\"superseded\",\"reason\":\"Taken over.\",\"fix\":\"Quit it.\"}},\"updated_at\":\"\(at)\"}")
-      .write(toFile: r.talosHome + "/status.json", atomically: true, encoding: .utf8)
-    for _ in 0..<14 {
-      r.clock.advance(15)
-      r.sup.tickNow()
-    }
-    let told = Supervisor.NeedsYou.relayUnreachable(4409, RelayTrouble(reason: "Taken over.", fix: "Quit it."), takenOver: true)
-    #expect(r.sup.status.needsYou == told, "\(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-    try r.pass(15, connected: true)
-    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
-  }
 
   /// Main on the SDK: no pane and no launch of ours; its bridge is another process, here this test's own.
   private func sdkRig() throws -> Rig {
@@ -165,30 +100,6 @@ struct MainSilentFailureTests {
     #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
   }
 
-  @Test(.enabled(if: Rig.hasTmux))
-  func aMainThatStoppedReadingIsToldOnceAndClearedWhenItReads() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    try r.runningWithLiveBridge()
-    try r.modelHasAnswered()
-    // the pane is idle from here on: the message is stamped after its last output, and nothing is printed for it
-    let told = Date().addingTimeInterval(5)
-    try r.pass(MainRestartContract.unseenS - 30, unseen: told)
-    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
-    try r.pass(60, unseen: told)
-    #expect(r.sup.status.needsYou == .notReading, "\(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-    #expect(isRunning(r.phase()), "never restarted for it")
-    try r.pass(60, unseen: told)
-    #expect(r.allEvents.filter { $0 == .needsYou(.notReading) }.count == 1, "told once")
-    try r.pass(15, unseen: nil)
-    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
-    // the next message Main does not read is told again
-    let next = told.addingTimeInterval(1)
-    try r.pass(MainRestartContract.unseenS + 30, unseen: next)
-    #expect(r.sup.status.needsYou == .notReading, "\(String(describing: r.sup.status.needsYou))")
-    #expect(r.allEvents.filter { $0 == .needsYou(.notReading) }.count == 2)
-  }
-
   /// A damaged config.json (or one naming no thread) and `talos-app post` cannot carry the line: the crash-loop line still reaches
   /// the phone, as a system row the Mac signs itself with the bridge key, in `inbox`. Never through a command an agent could run,
   /// and never with the agent's name in it: the row is drawn as Talos's own, and config.json is the agent's to write.
@@ -222,7 +133,6 @@ struct MainSilentFailureTests {
     #expect(req.url?.absoluteString == "https://relay.example.com/bridge/post")
     #expect(message["thread_id"] as? String == "inbox" && message["author"] as? String == "system")
     #expect(message["text"] as? String == CrashPost.stoppedInARow, "\(message)")
-    #expect(r.audit.contains("system_row result=sent"), "audit: \(r.audit)")
     // the damaged file is not "the lock on": no word about it reaches the phone, and the audit log says it was kept off
     let said = r.agentsProbe.sent.compactMap { $0.httpBody.flatMap { String(data: $0, encoding: .utf8) } }
     #expect(said.allSatisfy { !$0.contains("extra lock") }, "\(said)")

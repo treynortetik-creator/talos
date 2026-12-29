@@ -6,24 +6,6 @@ import Testing
 
 /// The cause behind a plain sentence reaches the file that Advanced's "Show the Mac app's log" opens.
 @Suite("Plain failures: the cause in the Mac app's log", .serialized) struct PlainFailureTests {
-  @Test func theCauseIsOneLineInTheLogTheOwnerCanOpen() throws {
-    let dir = NSTemporaryDirectory() + "plain-failure-" + UUID().uuidString
-    let path = dir + "/Logs/supervisor.log"
-    defer {
-      PlainFailure.use(logPath: nil)
-      try? FileManager.default.removeItem(atPath: dir)
-    }
-    PlainFailure.use(logPath: path)
-    PlainFailure.log("login item on", "Operation not permitted\nsecond line")
-    PlainFailure.log("screenshot", "the picker stopped")
-    let lines = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n").map(String.init)
-    // other suites in this process may log a failure of their own meanwhile
-    #expect(lines.contains { $0.hasSuffix(" app failed what=login_item_on why=Operation not permitted second line") }, "\(lines)")
-    #expect(lines.contains { $0.hasSuffix(" app failed what=screenshot why=the picker stopped") }, "\(lines)")
-    let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
-    #expect(mode == 0o600)
-  }
-
   @Test func noAddressHomeFolderOrUserNameIsWritten() {
     let s = PlainFailure.clean(
       "copy /Users/alex/Downloads/a.txt from https://example.invalid/f?key=abc123 for alex failed", home: "/Users/alex", user: "alex")

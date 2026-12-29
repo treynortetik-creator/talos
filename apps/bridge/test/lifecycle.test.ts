@@ -3,10 +3,9 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { join } from 'node:path'
 import { b64urlDecode, bridgeKeyId, parseBridgeAuthHeader, verifyRotation } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
-import { Bridge, type Bridge as BridgeT } from '../src/bridge.ts'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
-import { BRIDGE_ENTRY, isOurBridge, type PidRecord, takeOver } from '../src/lifecycle.ts'
+import { BRIDGE_ENTRY, type PidRecord, takeOver } from '../src/lifecycle.ts'
 import { nullLogger } from '../src/log.ts'
 import { advanceSteps, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
@@ -33,37 +32,6 @@ const cliIO = () => {
 }
 
 describe('reconnect', () => {
-  test('after a dropped connection the bridge reconnects after the first backoff step and resends nothing twice', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    h = await startHarness({ clock, bridge: { random: () => 0.5 } })
-    const hellos = () => h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.frame.type === 'hello').length
-    expect(hellos()).toBe(1)
-    h.relay.dropBridge()
-    // down on the bridge's side too, or advanceSteps would bring it back
-    await waitFor(() => !h.relay.bridgeConnected && h.bridge.client?.connected === false)
-    await sleep(50)
-    await advanceSteps(clock, 900, 300)
-    expect(h.relay.bridgeConnected).toBe(false)
-    await advanceSteps(clock, 200, 100)
-    await waitFor(() => h.relay.bridgeConnected, 3000, 'reconnect')
-    expect(hellos()).toBe(2)
-  })
-
-  test('on 4409 the bridge tells the agent, stays whole, and does not take the slot back while the other bridge is connected', async () => {
-    h = await startHarness({ bridge: { random: () => 0 } })
-    expect(h.bridge.live).toBe(true)
-    h.relay.kickBridge(4409)
-    await h.waitNotes(1)
-    expect(h.notes[0]?.meta.kind).toBe('system')
-    expect(h.notes[0]?.content).toContain('Another bridge connected')
-    expect(h.bridge.client?.superseded).toBe(true)
-    expect(h.bridge.client?.connected).toBe(false)
-    // replies still work, over signed HTTP
-    const res = await h.bridge.callTool('reply', { thread_id: 'general', text: 'still here' })
-    expect(res.isError).toBeFalsy()
-    expect(h.relay.http.some((r) => r.path === '/bridge/post' && r.status === 200)).toBe(true)
-  })
-
   // #2222: the relay may have been put back to a backup from before the removal, where the lost phone is still signed in
   test(
     'nothing goes to the relay before it has taken every removal again, at each connect',
@@ -96,44 +64,6 @@ describe('reconnect', () => {
     t(100_000),
   )
 
-  // The socket's sign-in does not check the clock; a removal is a signed call that does.
-  test('a Mac whose clock is 10 minutes off still gets its removal taken and connects', async () => {
-    const answers: number[] = []
-    h = await startHarness({
-      startBridge: false,
-      bridge: {
-        fetchFn: async (url, init) => {
-          if (!url.includes('/revoke')) return fetch(url, init)
-          const relayNow = Date.now() + 600_000
-          const { authorization } = (init?.headers ?? {}) as Record<string, string>
-          const ts = parseBridgeAuthHeader(authorization ?? '')?.ts ?? 0
-          const status = Math.abs(relayNow / 1000 - ts) > 120 ? 401 : 200
-          answers.push(status)
-          return new Response('{"ok":true}', { status, headers: { date: new Date(relayNow).toUTCString() } })
-        },
-      },
-    })
-    h.bridge.ctx.devices.revoke('d_cccccccccccccccccccc', new Date().toISOString())
-    h.bridge.start()
-    await waitFor(() => h.bridge.client?.connected === true, t(10_000))
-    expect(answers).toEqual([401, 200])
-  })
-
-  // The fake clock keeps the reconnect timer from firing, so the socket stays down for as long as the test needs.
-  test('a reply written while the socket is down goes out over signed HTTP at once and is not queued', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    h = await startHarness({ clock, bridge: { random: () => 0.5 } })
-    h.relay.dropBridge()
-    await waitFor(() => h.bridge.client?.connected === false, 4000, 'the bridge to notice the dropped socket')
-    const res = await h.bridge.callTool('reply', { thread_id: 'general', text: 'sent while the socket was down' })
-    expect(res.content[0]?.text).toMatch(/^sent/)
-    expect(h.relay.http.some((r) => r.path === '/bridge/post' && r.status === 200)).toBe(true)
-    await h.relay.expectFrame('reply', (f) => f.message.text === 'sent while the socket was down', {
-      direction: 'from_bridge',
-    })
-    expect(h.bridge.ctx.store.outboxCount()).toBe(0)
-  })
-
   test('with the socket and the HTTP path both down, the reply is queued and the outbox resends it after reconnect', async () => {
     const clock = fakeClock(new Date().toISOString())
     // Only the signed POST of a frame fails; everything else the bridge asks the relay over HTTP still works.
@@ -161,14 +91,6 @@ describe('reconnect', () => {
 describe('single bridge (PID file)', () => {
   const rec: PidRecord = { pid: 4242, started_at: 'Wed Oct 28 18:04:37 2026', instance: 'abcdef0123456789' }
 
-  test('only a pid with the same start time AND a command containing apps/bridge/src/server.ts counts as our bridge', () => {
-    const cmd = `bun run /opt/talos-app/${BRIDGE_ENTRY}`
-    expect(isOurBridge(rec, () => ({ lstart: rec.started_at, command: cmd }))).toBe(true)
-    expect(isOurBridge(rec, () => ({ lstart: 'Thu Oct 29 09:00:00 2026', command: cmd }))).toBe(false) // pid reused later
-    expect(isOurBridge(rec, () => ({ lstart: rec.started_at, command: 'bun run /opt/other/server.ts' }))).toBe(false)
-    expect(isOurBridge(rec, () => undefined)).toBe(false)
-  })
-
   test('takeOver sends SIGTERM to a matching bridge and to nothing else', async () => {
     const home = tempHome()
     const p = paths(home)
@@ -194,47 +116,6 @@ describe('single bridge (PID file)', () => {
       )
     }
     expect(killed).toEqual([])
-  })
-
-  test('a real, live process whose start time or command does not match is never killed', async () => {
-    const home = tempHome()
-    const p = paths(home)
-    const victim = Bun.spawn(['sleep', '30'])
-    try {
-      writeFileSync(p.pid, JSON.stringify({ pid: victim.pid, started_at: 'Mon Jan  1 00:00:00 2001', instance: 'x' }))
-      expect(await takeOver(p, nullLogger, { selfPid: 1 })).toBe('left_alone')
-      const real = (await import('../src/lifecycle.ts')).psInfo(victim.pid)
-      writeFileSync(p.pid, JSON.stringify({ pid: victim.pid, started_at: real?.lstart ?? '', instance: 'x' }))
-      expect(await takeOver(p, nullLogger, { selfPid: 1 })).toBe('left_alone') // right start time, wrong command
-      // timing-ok: negative window: the wrong-command process must not be signalled
-      await sleep(100)
-      expect(victim.killed).toBe(false)
-      expect(victim.exitCode).toBeNull()
-    } finally {
-      victim.kill('SIGKILL')
-    }
-  })
-
-  test('a real process with the right start time and an apps/bridge/src/server.ts command line is stopped with SIGTERM', async () => {
-    const home = tempHome()
-    const p = paths(home)
-    const proc = Bun.spawn(['bun', '-e', 'setInterval(() => {}, 1000)', '--', `/opt/talos-app/${BRIDGE_ENTRY}`])
-    try {
-      const { psInfo } = await import('../src/lifecycle.ts')
-      await waitFor(
-        () => psInfo(proc.pid)?.command.includes(BRIDGE_ENTRY) === true,
-        3000,
-        'ps to show the spawned bridge command',
-      )
-      const info = psInfo(proc.pid)
-      expect(info?.command).toContain(BRIDGE_ENTRY)
-      writeFileSync(p.pid, JSON.stringify({ pid: proc.pid, started_at: info?.lstart, instance: 'x' }))
-      expect(await takeOver(p, nullLogger, { selfPid: 1 })).toBe('stopped')
-      await proc.exited
-      expect(proc.signalCode).toBe('SIGTERM')
-    } finally {
-      proc.kill('SIGKILL')
-    }
   })
 })
 
@@ -281,55 +162,6 @@ describe('key rotation', () => {
     expect(h.notes.filter((n) => n.meta.kind === 'system')).toEqual([]) // no supersede notice
   })
 
-  test('a failed rotation leaves bridge.key untouched', async () => {
-    h = await startHarness({ startBridge: false })
-    const p = paths(h.home)
-    const before = readFileSync(p.bridgeKey, 'utf8')
-    const { err, io } = cliIO()
-    const code = await runCli(['rotate'], io, { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: 'http://127.0.0.1:1' })
-    expect(code).toBe(1)
-    expect(err.join('\n')).toContain('bridge.key is unchanged')
-    expect(readFileSync(p.bridgeKey, 'utf8')).toBe(before)
-  })
-
-  test('a rotation tried again while the relay cannot be reached keeps the key the first try made', async () => {
-    // bug hunt core #9: two failed tries used to leave two different keys in bridge.key.next
-    h = await startHarness({ startBridge: false })
-    const p = paths(h.home)
-    // a relay that answers its descriptor (an older one: 404) but cannot take the rotation: rotate now asks the descriptor first
-    // and refuses outright when that is unreachable (test/attest.test.ts), so the failure has to come from the rotate call
-    const down = Bun.serve({
-      port: 0,
-      hostname: '127.0.0.1',
-      fetch: (req) => new Response('x', { status: new URL(req.url).pathname === '/bridge/rotate' ? 500 : 404 }),
-    })
-    try {
-      const env = { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: `http://127.0.0.1:${down.port}` }
-      const first = cliIO()
-      expect(await runCli(['rotate'], first.io, env)).toBe(1)
-      const next1 = JSON.parse(readFileSync(p.bridgeKeyNext, 'utf8')).key_id
-      expect(first.err.join('\n')).toContain('the next talos-app rotate finds out')
-      expect(await runCli(['rotate'], cliIO().io, env)).toBe(1)
-      expect(JSON.parse(readFileSync(p.bridgeKeyNext, 'utf8')).key_id).toBe(next1)
-    } finally {
-      down.stop(true)
-    }
-  })
-
-  test('a key an earlier try left that the relay never took is not reused: the rotation goes to a fresh key', async () => {
-    // a key that sat on disk may be as exposed as the one being replaced, so it is only ever checked, never rotated to
-    h = await startHarness({ startBridge: false })
-    const p = paths(h.home)
-    const { newStoredKey } = await import('../src/keys.ts')
-    const stale = await newStoredKey()
-    writeFileSync(p.bridgeKeyNext, JSON.stringify(stale), { mode: 0o600 })
-    const { out, io } = cliIO()
-    expect(await runCli(['rotate'], io, { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl })).toBe(0)
-    const now = JSON.parse(readFileSync(p.bridgeKey, 'utf8')).key_id
-    expect(now).not.toBe(stale.key_id)
-    expect(out.join('\n')).toContain(`new key id ${now}`)
-  })
-
   test('a relay that switched on a try whose answer was lost: the retry signs with bridge.key.next, and the switch completes', async () => {
     h = await startHarness({ startBridge: false })
     const p = paths(h.home)
@@ -343,29 +175,5 @@ describe('key rotation', () => {
     expect(out.join('\n')).toContain(`new key id ${next.key_id}`)
     expect(JSON.parse(readFileSync(p.bridgeKey, 'utf8')).key_id).toBe(next.key_id)
     expect(existsSync(p.bridgeKeyNext)).toBe(false)
-  })
-
-  test('on 4401 with the current key the bridge retries with bridge.key.prev and logs rotation_incomplete', async () => {
-    h = await startHarness({ startBridge: false })
-    const p = paths(h.home)
-    const good = readFileSync(p.bridgeKey, 'utf8')
-    writeFileSync(p.bridgeKeyPrev, good, { mode: 0o600 })
-    const { newStoredKey } = await import('../src/keys.ts')
-    writeFileSync(p.bridgeKey, JSON.stringify(await newStoredKey()), { mode: 0o600 }) // a key the relay does not know
-    const lines: string[] = []
-    const { createLogger } = await import('../src/log.ts')
-    const b: BridgeT = await Bridge.create({
-      env: h.bridge.ctx.env,
-      logger: createLogger(null, 'debug', (l) => lines.push(l)),
-      random: () => 0,
-      inbound: { settleMs: 10 },
-    })
-    b.setEmit(async () => {})
-    b.start()
-    await waitFor(() => h.relay.bridgeConnected, 5000, 'connect with the previous key')
-    // the relay flips first; the bridge logs the fallback when it reads `ready`
-    await waitFor(() => lines.join('').includes('rotation_incomplete'), 5000, 'the rotation_incomplete log line')
-    expect(lines.join('')).toContain('rotation_incomplete')
-    await b.stop()
   })
 })

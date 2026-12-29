@@ -14,12 +14,17 @@ extension AutoUpdater {
     guard let start = graceStart else {
       // not in a state to swap, or short of memory (#2115): no line that promises an install, no window, no prepare
       guard gateOK(ready), memoryAllows(ready) else { return false }
-      graceStart = now
+      graceStart = hooks.awake()
       hooks.post(AutoUpdate.graceLine(ready.manifest.version))
       audit("grace", ["version": ready.manifest.version, "for_s": "\(Int(AutoUpdate.graceWindow))"])
       return false
     }
-    guard now - start >= AutoUpdate.graceWindow else { return false }
+    let remaining = start + AutoUpdate.graceWindow - hooks.awake()
+    if remaining > 0 {
+      // A poll just short of the deadline must not add another full interval or count quiet twice.
+      if remaining < options.quietPoll { timer?.schedule(deadline: .now() + remaining, repeating: options.quietPoll) }
+      return false
+    }
     audit("grace_over", ["version": ready.manifest.version])
     forced = true
     graceOver = true

@@ -24,12 +24,6 @@ struct OwedLineCaptureTests {
     return PointerTyper.draftPresent(rows: rows) && coloured
   }
 
-  private func boxRows(_ name: String) throws -> [String] {
-    let rows = try plain(name)
-    let box = try #require(PointerTyper.inputBox(rows: rows), "no input box in \(name)")
-    return rows[box].map { $0.trimmingCharacters(in: .whitespaces) }
-  }
-
   @Test(arguments: ["02-typed-120", "05-typed-40", "05-typed-30"])
   func ourLineReadsAsOurTextWhateverTheWidth(name: String) throws {
     #expect(PointerTyper.boxText(rows: try plain(name)) == PointerTyper.text, "\(name)")

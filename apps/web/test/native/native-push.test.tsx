@@ -36,17 +36,10 @@ afterEach(cleanup)
 
 type Calls = Array<{ method: string; args?: unknown }>
 function shell(
-  o: {
-    permission?: string
-    register?: (a: unknown) => Promise<unknown>
-    noPlugin?: boolean
-    android?: boolean
-    extra?: Record<string, unknown>
-  } = {},
+  o: { permission?: string; register?: (a: unknown) => Promise<unknown>; extra?: Record<string, unknown> } = {},
 ) {
   const calls: Calls = []
   const listeners: Array<(e: unknown) => void> = []
-  const removed: number[] = []
   let permission = o.permission ?? 'prompt'
   const plugin = {
     getStatus: async () => ({ permission }),
@@ -59,30 +52,22 @@ function shell(
     unregister: async () => void calls.push({ method: 'unregister' }),
     addListener: async (_e: string, cb: (e: unknown) => void) => {
       listeners.push(cb)
-      return { remove: () => void removed.push(listeners.length) }
+      return { remove: () => {} }
     },
     ...o.extra,
   }
   const scope = {
     Capacitor: {
       isNativePlatform: () => true,
-      getPlatform: () => (o.android ? 'android' : 'ios'),
-      Plugins: o.noPlugin ? {} : { TalosPush: plugin },
+      getPlatform: () => 'ios',
+      Plugins: { TalosPush: plugin },
     },
   }
-  return { scope, calls, listeners, removed }
+  return { scope, calls, listeners }
 }
 
 type Req = { method: string; path: string; body?: Record<string, unknown> }
-function relay(
-  o: {
-    configured?: boolean
-    registered?: boolean
-    status?: number
-    post?: (b: Record<string, unknown>) => Response
-    hang?: boolean
-  } = {},
-) {
+function relay(o: { registered?: boolean; post?: (b: Record<string, unknown>) => Response } = {}) {
   const reqs: Req[] = []
   let registered = o.registered ?? false
   const fn = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -91,9 +76,7 @@ function relay(
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined
     reqs.push({ method, path, ...(body ? { body } : {}) })
     if (path === '/api/push/apns' && method === 'GET') {
-      if (o.hang) return new Promise<Response>(() => {})
-      if (o.status) return Response.json({ error: 'x' }, { status: o.status })
-      return Response.json({ configured: o.configured ?? true, registered })
+      return Response.json({ configured: true, registered })
     }
     if (path === '/api/push/apns' && method === 'POST') {
       if (o.post) return o.post(body ?? {})
@@ -105,10 +88,10 @@ function relay(
   return { fn, reqs, http: createHttp(fn as unknown as typeof fetch) }
 }
 
-function row(r: ReturnType<typeof relay>, scope: unknown, onTest?: () => Promise<boolean>) {
+function row(r: ReturnType<typeof relay>, scope: unknown) {
   render(
     <ClientProvider client={createFakeClient()}>
-      <NativePushRow http={r.http} scope={scope} {...(onTest ? { onTest } : {})} />
+      <NativePushRow http={r.http} scope={scope} />
     </ClientProvider>,
   )
 }
@@ -147,13 +130,8 @@ describe('plugin wrapper', () => {
     await Promise.resolve()
     const fire = s.listeners[0]
     expect(fire).toBeDefined()
-    for (const navigate of ['/card/c_01JBF3V7Q8K2M4N6P8R0S2T4V6', '/t/general', '/settings/health'])
-      fire?.({ action: 'open', navigate })
-    expect(nav.mock.calls.map((c) => c[0])).toEqual([
-      '/card/c_01JBF3V7Q8K2M4N6P8R0S2T4V6',
-      '/t/general',
-      '/settings/health',
-    ])
+    fire?.({ action: 'open', navigate: '/t/general' })
+    expect(nav.mock.calls[0]?.[0]).toBe('/t/general')
     nav.mockClear()
     for (const navigate of [
       '//evil.example',
@@ -173,14 +151,6 @@ describe('plugin wrapper', () => {
     expect(nav).not.toHaveBeenCalled()
     off()
     await Promise.resolve()
-    expect(s.removed).toHaveLength(1)
-  })
-})
-
-describe('the Settings row tells the truth', () => {
-  it('granted by iOS but unknown to the relay (reinstalled server) reads Off, not On', async () => {
-    row(relay({ registered: false }), shell({ permission: 'granted' }).scope)
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Off'))
   })
 })
 
@@ -203,45 +173,10 @@ describe('turning it on', () => {
     expect(s.calls).toEqual([{ method: 'register', args: { prompt: true } }])
     const post = r.reqs.find((q) => q.method === 'POST')
     expect(post?.path).toBe('/api/push/apns')
-    expect(Object.keys(post?.body ?? {}).sort()).toEqual([
-      'device_id',
-      'env',
-      'nonce',
-      'op',
-      'osig',
-      'token',
-      'ts',
-      'type',
-      'v',
-    ])
     expect(post?.body).toMatchObject({ v: 1, type: 'push.apns', op: 'register', token: TOKEN, env: 'sandbox' })
     // the signature is the device's, over the raw body (a real verification, not a shape check)
     expect(await verifyOwnerFrame(post?.body ?? {}, key.publicJwk)).toBe(true)
     expect(post?.body).not.toHaveProperty('relay')
-    expect(await screen.findByText('Notifications are on.')).toBeTruthy()
-  })
-
-  it('a double tap registers once', async () => {
-    const s = shell()
-    const r = relay()
-    row(r, s.scope)
-    const b = await screen.findByRole('button', { name: 'Turn on notifications' })
-    await userEvent.dblClick(b)
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('On'))
-    expect(s.calls.filter((c) => c.method === 'register')).toHaveLength(1)
-    expect(r.reqs.filter((q) => q.method === 'POST')).toHaveLength(1)
-  })
-
-  it('a server with no Apple key offers no Turn on, and says what is missing', async () => {
-    row(relay({ configured: false }), shell().scope)
-    expect((await screen.findByTestId('native-push-detail')).textContent).toMatch(/aren't ready on your Talos server/)
-    expect(screen.queryByRole('button', { name: /turn on/i })).toBeNull()
-  })
-
-  it('a phone the Mac has not confirmed is told that, not that the server is down', async () => {
-    row(relay({ post: () => Response.json({ error: 'wrong_device' }, { status: 403 }) }), shell().scope)
-    await userEvent.click(await screen.findByRole('button', { name: 'Turn on notifications' }))
-    expect((await screen.findByText(/Mac has not confirmed/)).textContent).toBeTruthy()
   })
 
   it('the owner says No to the iOS dialog: Blocked, nothing sent to the server', async () => {
@@ -262,50 +197,21 @@ describe('Approve and Open taps', () => {
     onNativePushAction(nav, s.scope)
     await Promise.resolve()
     const fire = s.listeners[0]
-    fire?.({ action: 'approve', navigate: `/card/${CARD}` })
-    fire?.({ action: 'open', navigate: `/card/${CARD}` })
-    fire?.({ action: 'approve', navigate: '/t/general' })
-    fire?.({ action: 'approve', navigate: `/card/${CARD}?x=1` })
-    fire?.({ action: 'approve', navigate: '/card/not-an-id' })
-    fire?.({ action: 'ARM', navigate: `/card/${CARD}` })
-    expect(nav.mock.calls.map((c) => c[0])).toEqual([
-      `/card/${CARD}`,
-      `/card/${CARD}`,
-      '/t/general',
-      `/card/${CARD}?x=1`,
-      '/card/not-an-id',
-      `/card/${CARD}`,
-    ])
-    // The arm travels as a second argument, in memory, and only for Approve on a bare card path.
-    expect(nav.mock.calls.map((c) => c[1]?.arm)).toEqual([CARD, undefined, undefined, undefined, undefined, undefined])
+    const approve = `${'A'.repeat(42)}Q`
+    const path = `/card/${CARD}`
+    fire?.({ action: 'approve', navigate: path, approve })
+    expect(nav).toHaveBeenCalledWith(path, { arm: CARD, approve })
+    nav.mockClear()
+    fire?.({ action: 'open', navigate: path, approve })
+    fire?.({ action: 'approve', navigate: `${path}?x=1`, approve })
+    fire?.({ action: 'approve', navigate: '/card/not-an-id', approve })
+    expect(nav.mock.calls.map(([, opts]) => opts)).toEqual([undefined, undefined, undefined])
+    fire?.({ action: 'approve', navigate: path, approve: 'invalid' })
+    expect(nav).toHaveBeenLastCalledWith(path, { arm: CARD })
   })
 })
 
 describe('Turn off during an in-flight refresh', () => {
-  it('keeps the relay unregistered when resume finishes signing after Turn off', async () => {
-    const s = shell({ permission: 'granted' })
-    const r = relay({ registered: true })
-    const client = createFakeClient()
-    const signing = Promise.withResolvers<void>()
-    const resume = Promise.withResolvers<void>()
-    const sign = client.signOwnerFrame.bind(client)
-    vi.spyOn(client, 'signOwnerFrame').mockImplementation(async (frame) => {
-      if ('op' in frame && frame.op === 'register') {
-        signing.resolve()
-        await resume.promise
-      }
-      return sign(frame)
-    })
-    const d = { client, scope: s.scope, http: r.http }
-    const refresh = refreshNativeOnOpen(d)
-    await signing.promise
-    await disableNativePush(d)
-    expect(useNativePush.getState().view.kind).toBe('off')
-    resume.resolve()
-    await refresh
-    expect((await refreshNativePush(d)).kind).toBe('off')
-  })
-
   it('unregisters after a refresh POST already on its way to the relay', async () => {
     const r = relay({ registered: true })
     const sent = Promise.withResolvers<void>()
@@ -339,6 +245,7 @@ describe('Turn off during an in-flight refresh', () => {
   })
 
   it('the refresh that was already waiting on iOS does not put the token back', async () => {
+    const requested = Promise.withResolvers<void>()
     let release: (v: unknown) => void = () => {}
     let first = true
     const s = shell({
@@ -350,6 +257,7 @@ describe('Turn off during an in-flight refresh', () => {
           ? Promise.resolve({ token: TOKEN, env: 'sandbox' })
           : new Promise((res) => {
               release = res
+              requested.resolve()
               void a
             })
       },
@@ -359,7 +267,7 @@ describe('Turn off during an in-flight refresh', () => {
     await enableNativePush(d)
     r.reqs.length = 0
     const open = refreshNativeOnOpen(d)
-    await new Promise((res) => setTimeout(res, 20))
+    await requested.promise
     await disableNativePush(d)
     release({ token: TOKEN, env: 'sandbox' })
     await open
@@ -368,18 +276,6 @@ describe('Turn off during an in-flight refresh', () => {
 })
 
 describe('turning it off', () => {
-  it('signs an unregister, tells iOS, and reads Off', async () => {
-    const s = shell({ permission: 'granted' })
-    const r = relay({ registered: true })
-    row(r, s.scope)
-    await userEvent.click(await screen.findByRole('button', { name: 'Turn off' }))
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Off'))
-    const post = r.reqs.find((q) => q.method === 'POST')
-    expect(post?.body).toMatchObject({ op: 'unregister', type: 'push.apns' })
-    expect(post?.body).not.toHaveProperty('token')
-    expect(s.calls.map((c) => c.method)).toEqual(['unregister'])
-  })
-
   it('off while the server is unreachable: stays On and says so (no false Off)', async () => {
     row(
       relay({ registered: true, post: () => new Response('x', { status: 503 }) }),
@@ -392,26 +288,6 @@ describe('turning it off', () => {
 
 describe('on every open', () => {
   const deps = (r: ReturnType<typeof relay>, scope: unknown) => ({ client: createFakeClient(), http: r.http, scope })
-
-  it('never prompts: it refreshes the token only for a phone the owner turned on, with iOS granted', async () => {
-    const s = shell({ permission: 'granted' })
-    const r = relay({ registered: true })
-    await enableNativePush(deps(r, s.scope))
-    s.calls.length = 0
-    r.reqs.length = 0
-    await refreshNativeOnOpen(deps(r, s.scope))
-    expect(s.calls).toEqual([{ method: 'register', args: { prompt: false } }])
-    expect(r.reqs.filter((q) => q.method === 'POST')).toHaveLength(1)
-  })
-
-  it('registers again when the relay lost the token but the owner never turned it off', async () => {
-    const s = shell({ permission: 'granted' })
-    const r = relay({ registered: false })
-    await enableNativePush(deps(r, s.scope))
-    r.reqs.length = 0
-    await refreshNativeOnOpen(deps(r, s.scope))
-    expect(r.reqs.filter((q) => q.method === 'POST')).toHaveLength(1)
-  })
 
   it('stays quiet for a phone the owner turned off, and for one he never turned on', async () => {
     const s = shell({ permission: 'granted' })

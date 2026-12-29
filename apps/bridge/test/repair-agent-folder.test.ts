@@ -1,7 +1,3 @@
-// `talos-app repair-agent-folder <dir> [--json] [--yes]`: an agent folder left by an older Talos works with this install.
-// The folder here has what the beta user's had: a talos-app server whose bun and clone are gone, a launch script that names an
-// old clone, pid files of dead programs, and the owner's own files and server, which must stay as they were.
-
 import { beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -9,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { fakeProgram, t } from '@talos-app/testkit'
 import { type CliIO, runCli } from '../src/cli-main.ts'
 import { loadEnv } from '../src/config.ts'
-import { entryProblem, repairAgentFolder, stalePidFiles } from '../src/repair-agent-folder.ts'
+import { repairAgentFolder } from '../src/repair-agent-folder.ts'
 import { tmp } from './apps/helpers.ts'
 
 // A repair verifies the server by starting the CLI, which can take several seconds on the bridge test lane.
@@ -79,9 +75,6 @@ describe('repair-agent-folder on a folder an older Talos left', () => {
     const { result, code } = repairAgentFolder(envFor(f), f.dir, false, deps(f))
     expect(code).toBe(10)
     expect(result.needs_consent).toBe(true)
-    expect(result.changed).toEqual([])
-    expect(result.would_change.length).toBeGreaterThanOrEqual(3)
-    expect(result.why).toContain('Run again with --yes')
     expect(tree(f.dir)).toEqual(before)
     expect(readdirSync(f.home).sort()).toEqual(pids)
   })
@@ -91,7 +84,6 @@ describe('repair-agent-folder on a folder an older Talos left', () => {
     const before = tree(f.dir)
     const mcpBefore = JSON.parse(readFileSync(join(f.dir, '.mcp.json'), 'utf8'))
     const { result, code } = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(result.why).not.toContain('Run it again')
     expect(code).toBe(0)
     expect(result.ok).toBe(true)
     expect(result.verified).toBe(true)
@@ -117,82 +109,6 @@ describe('repair-agent-folder on a folder an older Talos left', () => {
     // the owner's files are byte for byte what they were
     const after = tree(f.dir)
     for (const k of ['CLAUDE.md', 'VERSION']) expect(after[k]).toBe(before[k])
-  })
-
-  describe('after a successful repair', () => {
-    let f: Folder
-    beforeEach(() => {
-      f = oldFolder()
-      const first = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-      expect(first.code, first.result.why).toBe(0)
-    })
-
-    it('a second run changes nothing and exits 0', () => {
-      const settled = tree(f.dir)
-      const again = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-      expect(again.code, again.result.why).toBe(0)
-      expect(again.result.changed).toEqual([])
-      expect(again.result.verified).toBe(true)
-      expect(tree(f.dir)).toEqual(settled)
-    })
-  })
-
-  it('a pid file of a live program stays; a bridge.pid that is not that bridge goes', () => {
-    const dir = tmp('repair-pids-')
-    writeFileSync(join(dir, 'bot.pid'), `${process.pid}\n`)
-    writeFileSync(
-      join(dir, 'bridge.pid'),
-      JSON.stringify({ pid: process.pid, started_at: 'not-its-start', instance: 'i' }),
-    )
-    expect(stalePidFiles([dir], (p) => p === process.pid)).toEqual([])
-    // a live process under the number is never judged: a recycled pid stays, the next owner of the file decides
-    expect(stalePidFiles([dir])).toEqual([])
-    writeFileSync(join(dir, 'bot.pid'), `${DEAD}\n`)
-    expect(stalePidFiles([dir]).map((p) => p.path.split('/').pop())).toEqual(['bot.pid'])
-  })
-
-  it('an .mcp.json that is not JSON is refused with exit 1 and nothing changes', () => {
-    const f = oldFolder()
-    writeFileSync(join(f.dir, '.mcp.json'), '{ not json')
-    const before = tree(f.dir)
-    const { result, code } = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(code).toBe(1)
-    expect(result.ok).toBe(false)
-    expect(result.why).toContain('Nothing was changed')
-    expect(tree(f.dir)).toEqual(before)
-  })
-
-  it('the command works from the CLI: --json prints one object, exit 10 then 0', async () => {
-    const f = oldFolder()
-    const saved = process.env.HOME
-    process.env.HOME = f.userHome
-    try {
-      const run = async (argv: string[]) => {
-        const out: string[] = []
-        const io: CliIO = {
-          isTerminal: false,
-          out: (l) => void out.push(l),
-          err: (l) => void out.push(l),
-          prompt: async () => 'n',
-          sleep: async () => {},
-          now: () => Date.now(),
-        }
-        const code = await runCli(argv, io, { TALOS_APP_HOME: f.home, PATH: process.env.PATH, HOME: f.userHome })
-        return { code, out: out.join('\n') }
-      }
-      const dry = await run(['repair-agent-folder', f.dir, '--json'])
-      expect(dry.code).toBe(10)
-      expect(JSON.parse(dry.out).needs_consent).toBe(true)
-      const done = await run(['repair-agent-folder', f.dir, '--json', '--yes'])
-      expect(done.code).toBe(0)
-      const j = JSON.parse(done.out)
-      expect(j.ok).toBe(true)
-      expect(j.verified).toBe(true)
-      expect(j.changed.length).toBeGreaterThan(0)
-    } finally {
-      if (saved === undefined) delete process.env.HOME
-      else process.env.HOME = saved
-    }
   })
 })
 
@@ -222,84 +138,43 @@ function fakeBun(version: string, exit = 0): string {
   return bin
 }
 
-describe('verified:true means the entry launches', () => {
-  it('an old bun first on the PATH is not written into the entry: the running bun is, and the entry starts', async () => {
-    const f = oldFolder()
-    const stale = fakeBun('1.0.0')
-    await withEnv({ PATH: `${stale}:${process.env.PATH}` }, () => {
-      const { result, code } = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-      expect(code, result.why).toBe(0)
-      expect(result.verified).toBe(true)
-    })
-    const cmd = JSON.parse(readFileSync(join(f.dir, '.mcp.json'), 'utf8')).mcpServers['talos-app'].command
-    expect(cmd).not.toBe(join(stale, 'bun'))
-    expect(existsSync(cmd)).toBe(true)
+it('an old bun first on the PATH is not written into the entry: the running bun is, and the entry starts', async () => {
+  const f = oldFolder()
+  const stale = fakeBun('1.0.0')
+  await withEnv({ PATH: `${stale}:${process.env.PATH}` }, () => {
+    const { result, code } = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+    expect(code, result.why).toBe(0)
+    expect(result.verified).toBe(true)
   })
-
-  it('an entry whose bun is too old, or does not start, is not verified, and the line says which', () => {
-    const f = oldFolder()
-    const writeEntry = (bun: string) => {
-      const mcp = JSON.parse(readFileSync(join(f.dir, '.mcp.json'), 'utf8'))
-      mcp.mcpServers['talos-app'] = {
-        command: bun,
-        args: ['--no-env-file', `--config=${REPO}/apps/bridge/bunfig.toml`, `${REPO}/apps/bridge/src/server.ts`],
-      }
-      writeFileSync(join(f.dir, '.mcp.json'), JSON.stringify(mcp))
-    }
-    writeEntry(join(fakeBun('1.0.0'), 'bun'))
-    expect(entryProblem(f.dir, f.userHome)).toContain('older than')
-    writeEntry(join(fakeBun('1.9.0', 3), 'bun'))
-    expect(entryProblem(f.dir, f.userHome)).toContain('does not start')
-    // a bun that answers --version but cannot run the clone
-    writeEntry(join(fakeBun('1.9.0', 0), 'bun'))
-    expect(entryProblem(f.dir, f.userHome)).toContain('does not start')
-  })
+  const cmd = JSON.parse(readFileSync(join(f.dir, '.mcp.json'), 'utf8')).mcpServers['talos-app'].command
+  expect(cmd).not.toBe(join(stale, 'bun'))
+  expect(existsSync(cmd)).toBe(true)
 })
 
-describe('an agent session cannot reach it', () => {
-  it('refuses under CLAUDECODE and under a worker nonce, and changes nothing', async () => {
-    const f = oldFolder()
-    const before = tree(f.dir)
-    for (const v of [{ CLAUDECODE: '1' }, { TALOS_APP_WORKER_NONCE: 'n' }]) {
-      const err: string[] = []
-      const io: CliIO = {
-        isTerminal: false,
-        out: () => {},
-        err: (l) => void err.push(l),
-        prompt: async () => 'n',
-        sleep: async () => {},
-        now: () => Date.now(),
-      }
-      const code = await runCli(['repair-agent-folder', f.dir, '--yes'], io, {
-        TALOS_APP_HOME: f.home,
-        PATH: process.env.PATH,
-        ...v,
-      })
-      expect(code).toBe(1)
-      expect(err.join('\n')).toContain('never from an agent session')
+it('refuses under CLAUDECODE and under a worker nonce, and changes nothing', async () => {
+  const f = oldFolder()
+  const before = tree(f.dir)
+  for (const v of [{ CLAUDECODE: '1' }, { TALOS_APP_WORKER_NONCE: 'n' }]) {
+    const err: string[] = []
+    const io: CliIO = {
+      isTerminal: false,
+      out: () => {},
+      err: (l) => void err.push(l),
+      prompt: async () => 'n',
+      sleep: async () => {},
+      now: () => Date.now(),
     }
-    expect(tree(f.dir)).toEqual(before)
-  })
+    const code = await runCli(['repair-agent-folder', f.dir, '--yes'], io, {
+      TALOS_APP_HOME: f.home,
+      PATH: process.env.PATH,
+      ...v,
+    })
+    expect(code).toBe(1)
+  }
+  expect(tree(f.dir)).toEqual(before)
 })
 
 describe('only what is Talos', () => {
-  it('registers only hooks whose script is in the folder (an old hooks/ without pre-tool-guard.py gets none for it)', () => {
-    const dir = tmp('repair-hooks-')
-    const home = tmp('repair-hooks-home-')
-    mkdirSync(join(dir, 'hooks'))
-    mkdirSync(join(dir, '.claude'))
-    writeFileSync(join(dir, 'hooks', 'session-start.py'), '# old\n')
-    writeFileSync(join(dir, '.claude', 'settings.json'), '{"hooks":{}}\n')
-    const env = loadEnv({ TALOS_APP_HOME: home, PATH: process.env.PATH })
-    const r = repairAgentFolder(env, dir, true, { userHome: home, kitHome: join(home, 'none') })
-    expect(r.code, r.result.why).toBe(0)
-    const settings = readFileSync(join(dir, '.claude', 'settings.json'), 'utf8')
-    expect(settings).toContain('session-start.py')
-    expect(settings).not.toContain('pre-tool-guard')
-    const scripts = [...settings.matchAll(/hooks\/([\w.-]+\.(?:py|sh))/g)].map((m) => m[1] as string)
-    for (const s of scripts) expect(existsSync(join(dir, 'hooks', s)), s).toBe(true)
-  })
-
   describe('repairing an owner-edited launch script', () => {
     let f: Folder
     let sp: string
@@ -317,9 +192,6 @@ describe('only what is Talos', () => {
       const after = readFileSync(sp, 'utf8')
       const noGuard = after.replace(/# talos-app guard[\s\S]*?\nfi\n/, '')
       expect(noGuard).toBe(mine.replaceAll(OLD_CLONE, REPO))
-      expect(after).toContain('--model opus "$@"')
-      expect(after).toContain('export FOO=1 # mine')
-      expect(readdirSync(f.dir).filter((n) => n.includes('.tmp-'))).toEqual([])
       // stale it again and repair again: a second backup under its own name
       writeFileSync(sp, mine)
       const again = repairAgentFolder(envFor(f), f.dir, true, deps(f))

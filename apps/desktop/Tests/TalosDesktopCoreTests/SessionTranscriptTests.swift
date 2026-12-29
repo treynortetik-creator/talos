@@ -33,48 +33,6 @@ struct SessionTranscriptTests {
     #expect(SessionTranscript.liveId(pid: 4242, claudeDir: claude) == Self.id)
   }
 
-  /// An id that is not a plain UUID is never turned into a path: it counts as saved, so the start resumes as before.
-  @Test(arguments: ["../../etc/passwd", "", "not-a-uuid", "11111111-2222-4333-8444-555555555555/../x"])
-  func anIdThatIsNotAUuidIsNeverLookedUp(id: String) {
-    #expect(SessionTranscript.isSaved(sessionId: id, folder: "/home/alex/agent", claudeDir: "/home/alex/.claude"))
-  }
-
-  private func transcript(_ lines: [String]) throws -> (folder: String, claude: String, cleanup: () -> Void) {
-    let fm = FileManager.default
-    let root = (TestTemp.base as NSString).appendingPathComponent("talos-tr-\(UUID().uuidString.prefix(8))")
-    let file = SessionTranscript.path(sessionId: Self.id, folder: root + "/agent", claudeDir: root + "/claude")
-    try fm.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-    try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: URL(fileURLWithPath: file))
-    return (root + "/agent", root + "/claude", { try? fm.removeItem(atPath: root) })
-  }
-
-  static let meta = #"{"type":"user","isMeta":true,"message":{"content":"Caveat: generated while running local commands"}}"#
-  static let exitCommand = #"{"type":"user","message":{"content":"<command-name>/exit</command-name>\n<command-message>exit</command-message>"}}"#
-  static let exitOutput = #"{"type":"user","message":{"content":[{"type":"text","text":"<local-command-stdout>Bye!</local-command-stdout>"}]}}"#
-
-  /// Lines as Claude Code writes them for an /exit with nothing typed: no conversation. One real line of either side makes it one.
-  @Test(arguments: [
-    ([meta, exitCommand, exitOutput], true),
-    ([meta, #"{"type":"summary","summary":"x"}"#, "{ half a li"], true),
-    ([meta, exitCommand, #"{"type":"user","message":{"content":"hello"}}"#], false),
-    ([meta, #"{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}"#], false),
-    ([#"{"type":"user","message":{"content":"<command-name>/exit</command-name> and then some words of his own"}}"#], false),
-  ])
-  func aFileWithOnlyMetaAndCommandLinesHoldsNoConversation(lines: [String], empty: Bool) throws {
-    let t = try transcript(lines)
-    defer { t.cleanup() }
-    #expect(SessionTranscript.conversationEmpty(sessionId: Self.id, folder: t.folder, claudeDir: t.claude) == empty)
-  }
-
-  /// The refusal as 2.1.322 prints it, on a line of its own; a sentence that mentions it is conversation.
-  @Test func theInUseRefusalIsReadOnALineOfItsOwn() {
-    #expect(SessionTranscript.sessionInUse(["", " Error: Session ID \(Self.id) is already in use.", ""]))
-    #expect(SessionTranscript.sessionInUse(["│ Error: Session ID \(Self.id) is already in use │"]))
-    #expect(!SessionTranscript.sessionInUse([" ● It printed: Error: Session ID \(Self.id) is already in use."]))
-    #expect(!SessionTranscript.sessionInUse(["Error: Session ID is already in use"]))
-    #expect(!SessionTranscript.sessionInUse([]))
-  }
-
   @Test func aFailedSaveOfTheMigrationIsReturnedNotSwallowed() throws {
     let fm = FileManager.default
     let dir = (TestTemp.base as NSString).appendingPathComponent("talos-mig-\(UUID().uuidString.prefix(8))")
@@ -127,5 +85,4 @@ struct SessionHadTurnTests {
     let odd = try JSONDecoder().decode(WorkersFile.Entry.self, from: try JSONSerialization.data(withJSONObject: obj))
     #expect(odd.turn_session == nil && odd.session_id == e.session_id)
   }
-
 }

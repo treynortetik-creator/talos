@@ -34,28 +34,15 @@ export function zip(parts: Parts): Uint8Array<ArrayBuffer> {
 }
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-export const rels = (list: Record<string, [type: string, target: string]>) =>
+const rels = (list: Record<string, [type: string, target: string]>) =>
   `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${Object.entries(list)
     .map(([id, [type, target]]) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`)
     .join('')}</Relationships>`
 
 const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${REL}" xmlns:a="a" xmlns:wp="wp" xmlns:mc="mc"`
-export const word = (body: string, more: Parts = {}): Parts => ({
+export const word = (body: string): Parts => ({
   '_rels/.rels': rels({ rId1: ['officeDocument', 'word/document.xml'] }),
-  'word/_rels/document.xml.rels': rels({
-    rId1: ['styles', 'styles.xml'],
-    rId2: ['numbering', 'numbering.xml'],
-    rId3: ['image', 'media/image1.png'],
-  }),
-  'word/styles.xml': `<w:styles ${W}><w:style w:styleId="Kop1"><w:name w:val="heading 1"/></w:style><w:style w:styleId="ListBullet"><w:name w:val="List Bullet"/><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:style></w:styles>`,
-  'word/numbering.xml': `<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
-  'word/media/image1.png': new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
   'word/document.xml': `<w:document ${W}><w:body>${body}</w:body></w:document>`,
-  ...more,
-})
-/** A numbering part of a Word document, for `word`'s second argument. */
-export const numbering = (body: string): Parts => ({
-  'word/numbering.xml': `<w:numbering ${W}>${body}</w:numbering>`,
 })
 export const para = (text: string, pPr = '') => `<w:p><w:pPr>${pPr}</w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`
 
@@ -104,14 +91,3 @@ export const deck = (slides: string[]): Parts => ({
 })
 export const shape = (text: string, ph = '') =>
   `<p:sp><p:nvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`
-/** A frame on a slide: a chart, a diagram or a file, by the address that names its kind. */
-export const frame = (uri: string, inside: string, alt: string) =>
-  `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr descr="${alt}"/></p:nvGraphicFramePr><a:graphic><a:graphicData uri="${uri}">${inside}</a:graphicData></a:graphic></p:graphicFrame>`
-/** One text box of `[text, bullet, level]` paragraphs; `styles` is the box's own list style. */
-export const slideText = (paras: Array<[text: string, bullet?: string, level?: number]>, ph = '', styles = '') =>
-  `<p:sp><p:nvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr><p:txBody><a:lstStyle>${styles}</a:lstStyle>${paras
-    .map(
-      ([text, bullet = '', level = 0]) =>
-        `<a:p><a:pPr lvl="${level}">${bullet}</a:pPr>${text && `<a:r><a:t>${text}</a:t></a:r>`}</a:p>`,
-    )
-    .join('')}</p:txBody></p:sp>`

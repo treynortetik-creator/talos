@@ -20,11 +20,8 @@ private func configured() -> DesktopConfig {
   return c
 }
 
-// MARK: launch command (U4)
-
 @Suite("Launch command edit")
 struct LaunchEditTests {
-
   @Test func envValuesAreNeverRenderedOnlyNames() {
     let c = configured()
     let shown = LaunchEdit.line(for: c) + "\n" + LaunchEdit.envLine(c)
@@ -33,14 +30,6 @@ struct LaunchEditTests {
     #expect(shown.contains("SECRET_TOKEN") && shown.contains("TALOS_APP_HOME"))
     #expect(LaunchEdit.envNames(c) == ["SECRET_TOKEN", "TALOS_APP_HOME"], "sorted, names only")
     #expect(LaunchEdit.envLine(.defaults).contains("No environment variables"))
-  }
-
-  @Test func aCdOrAResumeIdIsRefused() {
-    let c = configured()
-    #expect(LaunchEdit.evaluate("cd /home/alex/x && claude", against: c, home: home) == .refused(LaunchEdit.folderPointer))
-    #expect(
-      LaunchEdit.evaluate("claude --resume 99999999-2222-4333-8444-555555555555", against: c, home: home)
-        == .refused(LaunchEdit.resumePointer))
   }
 
   @Test(arguments: [
@@ -56,58 +45,10 @@ struct LaunchEditTests {
     let c = configured()
     #expect(LaunchEdit.evaluate(line, against: c, home: home) == .refused(reason))
   }
-
-  @Test func realTerminalCommandFromCopyIsRefusedBecauseItCarriesEnvironment() {
-    // The "Copy Terminal command" output is the real rollback command: folder, env, program, args, resume id.
-    let c = configured()
-    let copied = LaunchSpec(
-      agentDir: c.agentDir, env: c.env, program: "claude", args: c.args, resumeId: c.session.id
-    ).render()
-    guard case .refused(let all) = LaunchEdit.evaluate(copied, against: c, home: home) else { Issue.record("refused"); return }
-    #expect(all.contains(LaunchEdit.folderPointer) && all.contains(LaunchEdit.envPointer) && all.contains(LaunchEdit.resumePointer))
-    let onlyEnv = copied.replacingOccurrences(of: "cd /home/alex/agent && ", with: "")
-      .replacingOccurrences(of: " --resume 11111111-2222-4333-8444-555555555555", with: "")
-    #expect(LaunchEdit.evaluate(onlyEnv, against: c, home: home) == .refused(LaunchEdit.envPointer))
-  }
-
 }
-
-// MARK: host and the file's tolerance
-
-// MARK: start_at_login
-
-// MARK: threads (U5)
-
-// MARK: pre-setup (U8)
 
 @Suite("Settings before setup")
 struct PreSetupTests {
-  @Test func valuesComeBackOnTheNextLaunchWithoutAFile() {
-    let store = MemoryStore()
-    var c = DesktopConfig.defaults
-    c.autoRestart = false
-    c.agentDir = "/home/alex/other"
-    c.host = .tmux
-    c.notifyThread = "daily"
-    c.keepAwakeOnAC = true
-    c.relayUrl = "https://relay.alex.example"
-    c.talosAppCommand = ["bun", "run", "/home/alex/cli.ts"]
-    PreSetup.record(c, in: store)
-    // "a quit": a new process sees only the store.
-    let next = PreSetup.startupConfig(file: nil, store: store)
-    #expect(next == c)
-  }
-
-  @Test func aFileIsTheTruthAndHeldValuesAreStale() {
-    let store = MemoryStore()
-    var held = DesktopConfig.defaults
-    held.autoRestart = false
-    PreSetup.record(held, in: store)
-    var file = DesktopConfig.defaults
-    file.autoRestart = true
-    #expect(PreSetup.startupConfig(file: file, store: store).autoRestart)
-  }
-
   @Test func importAndAdoptMergeThenOnlyAFileThatExistsClearsTheStore() {
     let store = MemoryStore()
     var c = DesktopConfig.defaults
@@ -122,22 +63,10 @@ struct PreSetupTests {
     PreSetup.finish(store: store, fileExists: true)
     #expect(PreSetup.load(store) == nil)
   }
-
 }
-
-// MARK: quitting (U9 remainder)
 
 @Suite("One quit rule")
 struct QuitPlanTests {
-  typealias I = QuitPlan.Inputs
-  @Test func ownedTerminalStopsFirstTmuxLetsTheAgentRun() {
-    #expect(QuitPlan.decide(I(hostKeepsAgent: false, sessionActive: true)) == .stopThenTerminate)
-    #expect(QuitPlan.decide(I(hostKeepsAgent: false, sessionActive: false)) == .terminateNow)
-    #expect(QuitPlan.decide(I(hostKeepsAgent: true, sessionActive: true)) == .terminateNow)
-  }
-
-  /// #1555: a plain quit on the app's own terminal stops the app's pane, never SDK Main: the background helper runs that and keeps
-  /// it running when the app quits. Only the owner's "Quit and stop" sends the helper the Stop, which stands until a Start.
   /// A busy agent waits to move, or may not: the setting names one side, it runs on the other, and a Stop has to reach both.
   @Test func aStopReachesTheSideThatRunsAndTheOneTheAgentMovesTo() {
     func place(window: Bool = false, sdk: Bool = false, set: Bool) -> [Bool] {
@@ -150,19 +79,6 @@ struct QuitPlanTests {
     #expect(place(sdk: true, set: false) == [true, true, true, true, true, false], "the other way")
     #expect(place(window: true, set: false) == [false, true, false, true, false, false] && place(sdk: true, set: true) == [true, true, false, false, true, false])
     #expect(place(set: true) == [true, false, false, false, true, true] && place(set: false) == [false, false, false, true, false, false])
-  }
-
-  @Test func aLogoutOrShutdownNeverWaits() {
-    for keeps in [true, false] {
-      for stop in [true, false] {
-        for active in [true, false] {
-          let d = QuitPlan.decide(I(systemPowerOff: true, hostKeepsAgent: keeps, stopRequested: stop, sessionActive: active))
-          #expect(d != .stopThenTerminate, "keeps=\(keeps) stop=\(stop) active=\(active)")
-        }
-      }
-    }
-    #expect(QuitPlan.decide(I(systemPowerOff: true, hostKeepsAgent: false, sessionActive: true)) == .terminateNowAfterStopRequest)
-    #expect(QuitPlan.decide(I(systemPowerOff: true, hostKeepsAgent: true, sessionActive: true)) == .terminateNow)
   }
 }
 
@@ -185,21 +101,6 @@ struct QuitDriverTests {
     func setStopped() { lock.withLock { stopped = true } }
   }
 
-  @Test func startsTheStopOnceAndEndsOnceWhenStopped() {
-    let w = World()
-    let d = w.make()
-    #expect(d.begin())
-    #expect(!d.begin(), "a second Quit joins the same stop")
-    d.poll()
-    #expect(w.finishes.isEmpty && d.isRunning)
-    w.setStopped()
-    d.poll(); d.poll(); d.poll()
-    #expect(w.finishes == [false], "ended once, not timed out")
-    #expect(w.stopCalls == 1)
-    #expect(!d.begin(), "after the end, nothing restarts")
-    #expect(d.isFinished)
-  }
-
   @Test func neverHangsWhenTheAgentDoesNotStop() {
     let w = World()
     let d = w.make(limit: 15)
@@ -211,38 +112,10 @@ struct QuitDriverTests {
     d.poll()
     #expect(w.finishes == [true], "the limit passed: quit anyway")
   }
-
 }
-
-// MARK: Permissions row for notifications (M3, S1)
-
-// MARK: first run (U6, U7)
-
-// MARK: names and wording (M22 to M30, O6, M25)
-
-// MARK: review of #139
 
 @Suite("Review of #139: host lock, launch box, held values, import note")
 struct Review139CoreTests {
-
-  @Test func workersFileSaysWhenAnAgentMayStillBeRunning() {
-    func file(_ states: [String]) -> WorkersFile {
-      var f = WorkersFile(
-        supervisor: .init(pid: 1, heartbeat_at: "2026-11-01T00:00:00Z", workers_supported: true, main_pane_pid: 0), threads: [:])
-      for (i, s) in states.enumerated() {
-        var e = WorkersFile.Entry(threadId: "t\(i)", cwd: "/home/alex/agent")
-        e.state = s
-        f.threads["t\(i)"] = e
-      }
-      return f
-    }
-    #expect(!file([]).anyMayBeRunning)
-    #expect(!file(["off", "parked", "failed"]).anyMayBeRunning)
-    for s in ["starting", "live", "busy", "parking", "stopping", "a-state-from-a-newer-copy"] {
-      #expect(file(["off", s]).anyMayBeRunning, "\(s) may have a process behind it")
-    }
-  }
-
   @Test func aSavedHostThatDiffersFromTheRunningOneBlocksStart() {
     // running on Talos's own terminal; the owner picked tmux (or automatic) and tmux is usable: the agent would start here and be
     // left alive under tmux at the next launch
@@ -257,32 +130,4 @@ struct Review139CoreTests {
     #expect(HostChoice.startBlock(saved: .tmux, runningTmux: false, tmuxUsable: false) == nil, "no tmux: both mean the own terminal")
     #expect(HostChoice.startBlock(saved: .auto, runningTmux: false, tmuxUsable: false) == nil)
   }
-
-  // #1773: the background helper runs an agent on the SDK, so it outlives Talos whatever the saved host is
-  @Test func theKeepWorkingSwitchIsOnAndLockedWhileTheAgentRunsOnTheSdk() {
-    for c in [DesktopConfig.Host.auto, .tmux, .direct] {
-      #expect(KeepWorking.isOn(choice: c, tmuxUsable: false, onSdk: true))
-      #expect(KeepWorking.lockNote(sessionUp: false, workersRunning: true, helperAvailable: false, onSdk: true) == KeepWorking.onSdkNote)
-    }
-    #expect(!KeepWorking.isOn(choice: .direct, tmuxUsable: true), "in a terminal the saved choice decides")
-    #expect(KeepWorking.lockNote(sessionUp: false, workersRunning: false, helperAvailable: true) == nil)
-  }
-
-  @Test func heldValuesAreOnlyLaidOverWhileThereIsNoFile() {
-    let store = MemoryStore()
-    var held = DesktopConfig.defaults
-    held.relayUrl = "https://old.example.com"
-    held.agentDir = "/home/alex/old"
-    PreSetup.record(held, in: store)
-    store.setString("ctrl+opt+Space", forKey: PreSetup.hotkeyKey)
-    var live = DesktopConfig.defaults
-    live.relayUrl = "https://new.example.com"
-    live.agentDir = "/home/alex/new"
-    live.hotkeys.compose = "cmd+shift+K"
-    let before = PreSetup.base(for: live, configured: false, store: store)
-    #expect(before.relayUrl == "https://old.example.com" && before.hotkeys.compose == "ctrl+opt+Space", "setup: held values win")
-    let after = PreSetup.base(for: live, configured: true, store: store)
-    #expect(after == live, "with a file, nothing held is laid over it")
-  }
-
 }

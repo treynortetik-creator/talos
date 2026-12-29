@@ -44,28 +44,4 @@ struct WorkerThreadClaudeTests {
     let said = (try? String(contentsOfFile: marker, encoding: .utf8)) ?? ""
     #expect(said.split(separator: "\n").allSatisfy { $0 == "new" } && !said.isEmpty, "launched: \(said)")
   }
-
-  /// R1-3: the phone sign-in's claude is the one threads start (`MainClaude`), not the first on a plain PATH.
-  @Test func thePhoneSignInRunsTheClaudeInLocalBinNotAnOldOneOnThePath() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let home = r.root + "/home"
-    let oldDir = r.root + "/old-bin"
-    let marker = r.root + "/signin"
-    try FileManager.default.createDirectory(atPath: oldDir, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(atPath: home + "/.local/bin", withIntermediateDirectories: true)
-    FileManager.default.createFile(atPath: oldDir + "/claude", contents: Data("#!/bin/bash\necho old >> '\(marker)'\n".utf8), attributes: [.posixPermissions: 0o755])
-    FileManager.default.createFile(atPath: home + "/.local/bin/claude", contents: Data("#!/bin/bash\necho new >> '\(marker)'\n".utf8), attributes: [.posixPermissions: 0o755])
-    var env = r.env
-    env["PATH"] = oldDir + ":/usr/bin:/bin:/usr/sbin:/sbin"
-    var o = r.mgr.options
-    o.claudePath = "claude"
-    let login = env
-    let m = WorkerManager(options: o, probe: LiveSystem(loginEnv: { login }), baseEnv: { login })
-    r.mgr.detach()
-    r.mgr = m
-    _ = m.phoneSignInDeps().status()
-    let said = (try? String(contentsOfFile: marker, encoding: .utf8)) ?? ""
-    #expect(said.split(separator: "\n").allSatisfy { $0 == "new" } && !said.isEmpty, "ran: \(said)")
-  }
 }

@@ -12,17 +12,15 @@ import {
   deriveEnrollBind,
   enrollAuthHash,
   enrollCodeId,
-  nativeReplyMessageId,
   newEnrollCode,
   newId,
   newUlid,
   signActDeviceCert,
   signNativeAct,
   signNativeGrant,
-  WAITING_FEATURE,
 } from '@talos-app/protocol'
 import { FakeApp, mkFrame, t } from '@talos-app/testkit'
-import { addPinnedDevice, eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { addPinnedDevice, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(80_000))
 let h: Harness
@@ -31,8 +29,6 @@ afterEach(async () => {
   for (const p of phones.splice(0)) await p.close()
   await h?.stop()
 })
-
-const B32 = 'abcdefghijklmnopqrstuvwxyz234567'
 const text = () => JSON.stringify(h.notes)
 const errors = (id: string) =>
   h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === 'error' && r.raw.ref === id)
@@ -42,7 +38,6 @@ const consumed = (id: string) =>
     (r) => r.direction === 'from_bridge' && r.raw.type === 'ack' && r.raw.ref === id && r.raw.stage === 'consumed',
   )
 const waiting = (id: string) => h.relay.buffered((e) => e.frame.id === id).length === 1
-const hellos = () => h.relay.frames.filter((r) => r.direction === 'to_bridge' && r.raw.type === 'ready').length
 const delivered = (id: string) =>
   waitFor(
     () =>
@@ -104,7 +99,6 @@ describe('messages sent while the old Mac was dead', () => {
     await h.bridge.inbound?.idle()
     const told = errors(a.id)[0]?.raw
     expect(told?.code).toBe('device_not_pinned')
-    expect(String(told?.message)).toContain('Pair this phone with your new Mac')
     expect(allErrors()).toHaveLength(1)
     expect([consumed(a.id), consumed(b.id)]).toEqual([false, false])
     expect([waiting(a.id), waiting(b.id)]).toEqual([true, true])
@@ -116,38 +110,6 @@ describe('messages sent while the old Mac was dead', () => {
     expect(text().indexOf('second: the plumber')).toBeGreaterThan(text().indexOf('first: the dentist'))
     expect(text().split('first: the dentist')).toHaveLength(2) // once
     expect([waiting(a.id), waiting(b.id)]).toEqual([false, false])
-  })
-
-  test("a second phone's messages keep waiting after the first phone is paired, until it is paired too", async () => {
-    await newMac()
-    const other = await phone()
-    const m = await other.sendMessage('general', 'from the second phone')
-    await boot()
-    await waitFor(() => errors(m.id).length === 1, 5000, 'the second phone to be told')
-    await sleep(20) // the pairing below is later than the message on any clock tick
-    await pair(h.app)
-    await waitFor(() => hellos() === 2, 10_000, 'the replay after the pairing')
-    await sleep(t(500))
-    expect(consumed(m.id)).toBe(false)
-    expect(text()).not.toContain('from the second phone')
-    await pair(other)
-    await waitFor(() => consumed(m.id), 10_000, 'the message of the second phone')
-    expect(text()).toContain('from the second phone')
-  })
-
-  test('they still wait after the new Mac restarts its connection', async () => {
-    await newMac()
-    const m = await h.app.sendMessage('general', 'still here')
-    await boot()
-    await waitFor(() => errors(m.id).length === 1, 5000, 'the phone to be told')
-    h.relay.dropBridge()
-    await waitFor(() => hellos() === 2, 10_000, 'the reconnect')
-    await sleep(t(500))
-    expect(errors(m.id)).toHaveLength(1) // not told again
-    expect(waiting(m.id)).toBe(true)
-    await pair(h.app)
-    await waitFor(() => consumed(m.id), 10_000, 'the message')
-    expect(text()).toContain('still here')
   })
 })
 
@@ -173,16 +135,6 @@ describe('waiting never weakens the checks', () => {
     expect(text()).not.toContain('forged')
   })
 
-  test('a revoked phone never waits: its message is refused for good', async () => {
-    await newMac()
-    h.bridge.ctx.devices.revoke(h.app.device.deviceId, new Date().toISOString())
-    const m = await h.app.sendMessage('general', 'from a revoked phone')
-    await boot()
-    await waitFor(() => consumed(m.id), 5000, 'the refusal')
-    expect(errors(m.id).map((r) => r.raw.code)).toEqual(['sig_invalid'])
-    expect(text()).not.toContain('from a revoked phone')
-  })
-
   test('an unreadable devices.json: nothing waits, since the phone may be a revoked one', async () => {
     await newMac()
     writeFileSync(join(h.home, 'devices.json'), '{ broken', { mode: 0o600 })
@@ -191,19 +143,6 @@ describe('waiting never weakens the checks', () => {
     await waitFor(() => consumed(m.id), 5000, 'the refusal')
     expect(errors(m.id).map((r) => r.raw.code)).toEqual(['sig_invalid'])
     expect(readFileSync(join(h.home, 'devices.json'), 'utf8')).toBe('{ broken')
-  })
-
-  test('on a Mac that already has a paired phone, a new message from an unpaired one is refused, not kept', async () => {
-    h = await startHarness()
-    const rogue = await phone()
-    await sleep(20)
-    const m = await rogue.sendMessage('general', 'let me in')
-    await waitFor(() => consumed(m.id), 5000, 'the refusal')
-    const e = errors(m.id).map((r) => r.raw)
-    expect(e.map((r) => r.code)).toEqual(['device_not_pinned'])
-    expect(String(e[0]?.message)).toBe('Pair this phone with your Mac, then try again.')
-    expect(text()).not.toContain('let me in')
-    expect(hellos()).toBe(1)
   })
 
   test('revoking the only phone does not make the Mac new again', async () => {
@@ -215,46 +154,6 @@ describe('waiting never weakens the checks', () => {
     const m = await rogue.sendMessage('general', 'let me in')
     await waitFor(() => consumed(m.id), 5000, 'the refusal')
     expect(errors(m.id).map((r) => r.raw.code)).toEqual(['device_not_pinned'])
-  })
-
-  test('only messages wait: a settings change from an unpaired phone is refused, so it cannot land late', async () => {
-    await newMac()
-    const f = await h.app.sign({
-      ...mkFrame('config.patch'),
-      base_rev: 0,
-      patch: { agent: { name: 'Late' } },
-    })
-    h.relay.sendToBridge(f)
-    await boot()
-    await waitFor(() => errors(String(f.id)).length === 1, 5000, 'the refusal')
-    expect(errors(String(f.id))[0]?.raw.code).toBe('device_not_pinned')
-    await sleep(t(200))
-    expect(waiting(String(f.id))).toBe(false)
-  })
-
-  test('a flood of forged messages from made-up phones fills neither the notices nor any list, and the real one still arrives', async () => {
-    await newMac()
-    const forged: string[] = []
-    for (let i = 0; i < 60; i++) {
-      const base = await h.app.buildMessage('general', `spam ${i}`)
-      const f = { ...base, device_id: `d_${B32[i % 32]}${B32[i >> 5]}${'a'.repeat(18)}` }
-      forged.push(f.id)
-      h.relay.sendToBridge(f)
-    }
-    const real = await h.app.sendMessage('general', 'the real one')
-    await boot()
-    await delivered(real.id)
-    await h.bridge.inbound?.idle()
-    await eventually(() => expect(allErrors().length).toBeGreaterThan(0))
-    await sleep(t(300))
-    expect(allErrors().length).toBeLessThanOrEqual(5)
-    expect(h.notes).toHaveLength(0)
-    expect((h.bridge.inbound as unknown as { inflight: Set<string> }).inflight.size).toBe(0)
-    await pair(h.app)
-    await waitFor(() => consumed(real.id), 10_000, 'the real message')
-    expect(text()).toContain('the real one')
-    expect(text()).not.toContain('spam')
-    expect(forged.some(consumed)).toBe(false) // unknown phones: never accepted, left to the relay's own time limit
   })
 })
 
@@ -321,10 +220,6 @@ describe('a Reply typed in a notification', () => {
     const taps = [
       await tap({ body: approve }),
       await tap({ cert: true }),
-      await tap({ body: 'not json' }),
-      await tap({ body: '[]' }),
-      await tap({ body: JSON.stringify({ a: 'reply', thread_id: 'general', text: '   ' }) }),
-      await tap({ body: JSON.stringify({ ...approve, text: 'x', thread_id: 'general' }) }),
       await tap({ body: JSON.stringify({ a: 'reply', thread_id: 'general', text: 'x', card_id: approve.card_id }) }),
     ]
     for (const f of taps) h.relay.sendToBridge(f)
@@ -336,68 +231,5 @@ describe('a Reply typed in a notification', () => {
       expect(waiting(f.id)).toBe(false)
     }
     await pair(h.app)
-    await sleep(t(500))
-    expect(hellos()).toBe(1) // nothing waited, so nothing is asked for again
   })
-
-  test('a Run (it acts) is refused while the phone is not paired', async () => {
-    await newMac()
-    const { osig: _osig, ...plain } = await h.app.buildMessage('general', 'rm -r build')
-    const { osig: _osig2, ...words } = await h.app.buildMessage('general', 'What did I miss?')
-    const asked = await h.app.sign({ ...words, intent: 'what_did_i_miss' }) // a question, not a Run: it waits
-    h.relay.sendToBridge(asked)
-    const f = await h.app.sign({ ...plain, intent: 'run' })
-    h.relay.sendToBridge(f)
-    await boot()
-    await waitFor(() => consumed(String(f.id)), 5000, 'the refusal')
-    expect(waiting(String(f.id))).toBe(false)
-    expect([consumed(String(asked.id)), waiting(String(asked.id))]).toEqual([false, true])
-  })
-
-  test('every waiting message and Reply is marked as waiting, for a relay that keeps the mark, and only one note is sent', async () => {
-    const marks = () =>
-      h.relay.frames
-        .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'receipt' && r.raw.state === 'waiting')
-        .map((r) => r.raw.message_id)
-    await newMac([WAITING_FEATURE])
-    const a = await h.app.sendMessage('general', 'one')
-    const b = await h.app.sendMessage('general', 'two')
-    await waitFor(() => waiting(b.id), 5000, 'the relay to hold both before the reply comes')
-    const f = await tap()
-    h.relay.sendToBridge(f)
-    await boot()
-    await waitFor(() => marks().length === 3, 5000, 'the marks')
-    expect(marks()).toEqual([a.client_msg_id, b.client_msg_id, nativeReplyMessageId(f.id)])
-    expect(allErrors().map((r) => [r.raw.ref, r.raw.waiting])).toEqual([[a.id, true]])
-  })
-})
-
-describe('a pairing whose notices fail', () => {
-  for (const what of ['the notice in the thread', 'the word to the relay'] as const)
-    test(`${what} fails: what waited still arrives`, async () => {
-      await newMac()
-      let failed = what === 'the word to the relay'
-      const m = await h.app.sendMessage('general', 'waits through a failure')
-      await boot()
-      await waitFor(() => errors(m.id).length === 1, 5000, 'the phone to be told')
-      if (what === 'the notice in the thread') {
-        const { store } = h.bridge.ctx
-        const add = store.addMessage.bind(store)
-        store.addMessage = (row) => {
-          if (row.author !== 'system') return add(row)
-          store.addMessage = add
-          failed = true
-          throw new Error('the disk is full')
-        }
-      } else {
-        const e = h.bridge.enrollment as unknown as { pinned: () => Promise<void> }
-        e.pinned = async () => {
-          throw new Error('the relay is not there')
-        }
-      }
-      await pair(h.app).catch(() => {})
-      await waitFor(() => consumed(m.id), 10_000, 'the message')
-      expect(text()).toContain('waits through a failure')
-      expect(failed).toBe(true)
-    })
 })

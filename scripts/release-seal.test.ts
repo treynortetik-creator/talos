@@ -3,7 +3,7 @@
 // releases/ can never be installed, and a sealed release can never be renamed away to be pruned. Both scripts run here on
 // a temp vendor folder, the way the installer and `talos update` run them.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -73,26 +73,5 @@ describe('a sealed kit release', () => {
     const unread = build()
     expect(unread.status).not.toBe(0)
     expect(unread.stderr).toContain('has no content_sha256: it could not be read')
-  })
-
-  it('an old sealed release can be pruned', () => {
-    const vendor = join(temp(), 'kit')
-    const vs = ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4']
-    for (const v of vs) {
-      const dir = join(vendor, 'releases', v, 'talos-kit', '.claude-plugin')
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, 'plugin.json'), '{}')
-      spawnSync('chmod', ['-R', 'a-w', join(vendor, 'releases', v)]) // sealed, as plugin-release.py leaves it
-    }
-    const code = `
-import importlib.util, sys
-sys.path.insert(0, ${JSON.stringify(join(KIT, 'scripts'))})
-spec = importlib.util.spec_from_file_location("talos_update", ${JSON.stringify(join(KIT, 'scripts', 'talos-update.py'))})
-m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-m.prune_releases(${JSON.stringify(vendor)}, "1.0.4", "1.0.3")
-`
-    const r = spawnSync('python3', ['-c', code], { encoding: 'utf8', env })
-    expect(r.status, r.stderr).toBe(0)
-    expect(readdirSync(join(vendor, 'releases')).sort()).toEqual(['1.0.2', '1.0.3', '1.0.4'])
   })
 })

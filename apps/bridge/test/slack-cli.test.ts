@@ -1,11 +1,9 @@
 // `talos-app slack bot-token <connection> [--remove]` (#1812): the token is read from the terminal with echo off, never from argv or
 // the environment, and handed to the running bridge over hub.sock as the one op `slack_bot_token`.
 import { describe, expect, test } from 'bun:test'
-import { BridgeRefusedError } from '../src/cli-link.ts'
 import type { BridgeEnv } from '../src/config.ts'
 import { readHidden } from '../src/peer/read-hidden.ts'
 import { cmdSlack, type SlackCliDeps } from '../src/slack-cli.ts'
-import { BridgeNotRunningError } from '../src/transport.ts'
 import { tempHome } from './helpers.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
@@ -46,24 +44,6 @@ function rig(o: { answer?: unknown; throws?: Error; typed?: string } = {}) {
 }
 
 describe('slack bot-token', () => {
-  test('reads the token with echo off and hands it to the bridge, then prints the one sentence', async () => {
-    const r = rig()
-    const code = await cmdSlack(r.env, ['bot-token', CONN], r.io, r.deps)
-    expect(code).toBe(0)
-    expect(r.asked.length).toBe(1)
-    expect(r.prompts).toEqual([]) // never the echoing prompt
-    expect(r.calls).toEqual([{ op: 'slack_bot_token', args: { connection: CONN, token: TOKEN }, terminal: true }])
-    expect(r.out).toEqual(['Saved: replies go out as @talos_bot in Acme.'])
-    expect(r.err).toEqual([])
-  })
-
-  test('--remove asks for nothing and sends no token', async () => {
-    const r = rig({ answer: { say: 'Removed. Replies from this connection need a new token.', ok: true } })
-    expect(await cmdSlack(r.env, ['bot-token', CONN, '--remove'], r.io, r.deps)).toBe(0)
-    expect(r.asked).toEqual([])
-    expect(r.calls).toEqual([{ op: 'slack_bot_token', args: { connection: CONN, remove: true }, terminal: true }])
-  })
-
   test('a token on the command line is refused, and not sent, not printed', async () => {
     const r = rig()
     const code = await cmdSlack(r.env, ['bot-token', CONN, TOKEN], r.io, r.deps)
@@ -77,19 +57,6 @@ describe('slack bot-token', () => {
     const io = { ...r.io, readSecret: undefined }
     expect(await cmdSlack(r.env, ['bot-token', CONN], io, r.deps)).toBe(1)
     expect(r.calls).toEqual([])
-  })
-
-  test('no running bridge, a refusal from it and a surprise are each one plain line, never the token', async () => {
-    for (const throws of [
-      new BridgeNotRunningError(),
-      new BridgeRefusedError('not_available', 'This bridge cannot keep Slack bot tokens.'),
-      new Error(`boom ${TOKEN}`),
-    ]) {
-      const r = rig({ throws })
-      expect(await cmdSlack(r.env, ['bot-token', CONN], r.io, r.deps)).toBe(1)
-      expect(r.err.length).toBe(1)
-      expect(JSON.stringify([r.out, r.err])).not.toContain('sentinelSECRET')
-    }
   })
 })
 

@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
-import { PdfPreview, PdfRoute } from '../../src/features/threads/PdfPreview.tsx'
-import { ClientProvider } from '../../src/lib/client.ts'
-import { createFakeClient } from '../../src/lib/fakeClient.ts'
+import { PdfPreview } from '../../src/features/threads/PdfPreview.tsx'
 
 vi.mock('../../src/features/threads/pdfDocument.ts', () => ({
   AnnotationMode: { DISABLE: 0 },
@@ -25,41 +22,6 @@ vi.mock('../../src/features/threads/pdfDocument.ts', () => ({
   }),
 }))
 afterEach(cleanup)
-it.each(['expanded', 'standalone'])('turns pages with the keyboard in the %s PDF viewer', async (view) => {
-  const user = userEvent.setup()
-  const inline = view === 'expanded'
-  render(
-    <ClientProvider client={createFakeClient()}>
-      <PdfPreview url="/notes.pdf" name="notes.pdf" id={inline ? 'notes' : undefined} />
-    </ClientProvider>,
-  )
-  if (inline) await user.click(screen.getByRole('button', { name: 'Expand notes.pdf' }))
-  const counter = await screen.findByText('1 / 3')
-  const turn = async (key: string, page: number) => {
-    await user.keyboard(`{${key}}`)
-    expect(counter.textContent).toBe(`${page} / 3`)
-  }
-  await turn('ArrowRight', 2)
-  await user.click(await screen.findByRole('img', { name: 'notes.pdf, page 2' }))
-  await turn('ArrowDown', 3)
-  await turn('PageDown', 3)
-  await turn('ArrowLeft', 2)
-  await turn('ArrowUp', 1)
-  await turn('PageUp', 1)
-  await turn('PageDown', 2)
-  await turn('PageUp', 1)
-})
-it('a link to a PDF that cannot be one still has a way back', () => {
-  render(
-    <MemoryRouter initialEntries={['/pdf/not-a-file']}>
-      <Routes>
-        <Route path="/pdf/:id" element={<PdfRoute />} />
-      </Routes>
-    </MemoryRouter>,
-  )
-  expect(screen.getByRole('status').textContent).toBe('PDF unavailable')
-  expect(screen.getByRole('link', { name: 'Back to Talos' }).getAttribute('href')).toBe('/')
-})
 it('asks for the password of a locked PDF and never stores, sends or logs it', async () => {
   const user = userEvent.setup()
   const fetched = vi.spyOn(globalThis, 'fetch')

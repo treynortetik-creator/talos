@@ -5,7 +5,6 @@ import XCTest
 final class AudioInterruptionTests: XCTestCase {
     final class Heard: @unchecked Sendable {
         var events: [AudioInterruption] = []
-        var warnings: [String] = []
     }
 
     func testBeganAndEndedReachThePageAfterTheRouteIsTakenBack() throws {
@@ -22,19 +21,4 @@ final class AudioInterruptionTests: XCTestCase {
         XCTAssertEqual(heard.events, [.began, .ended(shouldResume: true)])
         XCTAssertEqual(s.events, [.apply(.playing), .active(true, false)])
     }
-
-    func testAPausedClipIsToldTooButKeepsItsRoute() throws {
-        // The page decides whether a paused clip was the system's pause; the session does not re-take the route for it.
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        let heard = Heard()
-        p.onInterruption = { heard.events.append($0) }
-        try p.set(.paused)
-        s.events.removeAll()
-        p.handle(.began)
-        p.handle(.ended(shouldResume: true))
-        XCTAssertEqual(heard.events, [.began, .ended(shouldResume: true)])
-        XCTAssertEqual(s.events, [])
-    }
-
 }

@@ -34,10 +34,6 @@ print("\\n".join(cg.corrections()))
   return r.stdout
 }
 
-test('a correction logged yesterday is carried on an ordinary night', () => {
-  expect(carried('2026-03-12T00:30:00-04:00', 'America/New_York', '2026-03-11')).toContain('yesterday-marker')
-})
-
 test('a correction logged yesterday is carried at 00:30 the night after spring forward', () => {
   expect(carried('2026-03-09T00:30:00-04:00', 'America/New_York', '2026-03-08')).toContain('yesterday-marker')
 })

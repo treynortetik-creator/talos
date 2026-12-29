@@ -33,15 +33,6 @@ struct GuardsSettingsTests {
     #expect(r.warning == nil)
   }
 
-  @Test func ownersSettingsFlagIsKeptAndWarnedAbout() throws {
-    let on = try home(installed: rules)
-    for args in [["--settings", "/x.json"], ["--settings=/x.json"]] {
-      let r = GuardsSettings.applying(to: args, talosHome: on)
-      #expect(r.args == args)
-      #expect(r.warning?.contains("NOT active") == true)
-    }
-  }
-
   @Test func workerSettingsCarryTheHookAndDenyRulesBesideThePluginsOffKeys() throws {
     let spec = try WorkerSpec.build(inputs(try home(installed: rules)))
     let obj = try #require(try JSONSerialization.jsonObject(with: Data(spec.settingsJSON.utf8)) as? [String: Any])

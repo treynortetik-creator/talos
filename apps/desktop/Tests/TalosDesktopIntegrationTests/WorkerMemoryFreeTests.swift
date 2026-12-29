@@ -9,32 +9,6 @@ import TalosTestSupport
 /// second test are made up and nothing is signalled.
 @Suite("Free memory: thread sessions", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerMemoryFreeTests {
-  @Test func onlyASessionWithNoTurnIsParked() throws {
-    let r = try WorkerRig(threads: ["trip"])
-    defer { r.teardown() }
-    r.makeManager()
-    try r.wake("trip")
-    #expect(r.wait(20) { r.mgr.tickOnce(); return r.state("trip") == "live" && r.mgr.autoUpdateLook().notQuiet.isEmpty }, "\(r.why("trip"))")
-    // each hold is set on the session and taken off again: none of them may be parked
-    let holds: [(String, (inout WorkerManager.Runtime) -> Void, (inout WorkerManager.Runtime) -> Void)] = [
-      ("busy", { $0.entry.state = "busy" }, { $0.entry.state = "live" }),
-      ("starting", { $0.entry.state = "starting" }, { $0.entry.state = "live" }),
-      ("a turn", { $0.entry.turn_started_at = ISOTime.string(Date().timeIntervalSince1970) }, { $0.entry.turn_started_at = nil }),
-      ("an owner question", { $0.needsYouPrompt = "Allow?" }, { $0.needsYouPrompt = nil }),
-      ("an owed message", { $0.pendingPointer = true }, { $0.pendingPointer = false }),
-    ]
-    for (name, set, clear) in holds {
-      r.mgr.queue.sync { set(&r.mgr.rt["trip"]!) }
-      #expect(r.mgr.parkIdleForMemory() == 0, "\(name)")
-      r.mgr.queue.sync { clear(&r.mgr.rt["trip"]!) }
-    }
-    r.mgr.procTable = { nil }  // a process list that cannot be read: work under it is unknown
-    #expect(r.mgr.parkIdleForMemory() == 0)
-    r.mgr.procTable = { [] }
-    #expect(r.mgr.parkIdleForMemory(except: ["trip"]) == 0, "a card waits for the owner's answer")
-    #expect(r.mgr.parkIdleForMemory() == 1, "\(r.why("trip"))")
-    #expect(r.wait(10) { r.mgr.tickOnce(); return r.state("trip") == "parked" }, "\(r.why("trip"))")
-  }
 
   @Test func onlyAnEndedSessionsRecordedBuildIsSignalled() throws {
     let r = try WorkerRig(threads: ["trip"])

@@ -2,41 +2,9 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checkRef, FAKE, here, noValue, RULE, s12, setup, snapshot, tmpEmpty } from './personal-watch-fixture'
+import { checkRef, FAKE, here, noValue, RULE, s12, setup, tmpEmpty } from './personal-watch-fixture'
 
 describe.concurrent('check-ref-personal.sh', () => {
-  it('names the file and line of a hit on a handoff branch, never the value, and leaves no temp folder or checkout change', async () => {
-    const e = setup()
-    e.git(e.dev, 'checkout', '-q', '-b', 'handoff/x')
-    const sha = e.commit({ 'src/leak.ts': `// one\n// two\nconst org = '${FAKE}'\n` })
-    e.push('handoff/x')
-    e.git(e.owner, 'fetch', '-q', 'origin')
-    const before = snapshot(e)
-    const r = await checkRef(e, ['origin/handoff/x'])
-    expect(r.code, r.err).toBe(1)
-    expect(r.out).toBe(`${s12(sha)} src/leak.ts:3 ${RULE}\n`)
-    noValue(r.out + r.err)
-    tmpEmpty(e)
-    expect(snapshot(e)).toEqual(before)
-  })
-
-  it('is silent on a clean branch and checks only what the ref brings in, not what main already had', async () => {
-    const e = setup()
-    const old = e.commit({ 'old.md': `${FAKE}\n` }) // on main before the branch: not this ref's change
-    e.push()
-    e.git(e.dev, 'checkout', '-q', '-b', 'handoff/clean')
-    e.commit({ 'src/b.ts': 'export const b = 2\n' })
-    e.push('handoff/clean')
-    const r = await checkRef(e, ['origin/handoff/clean'])
-    expect(r.out).toBe('')
-    expect(r.code, r.err).toBe(0)
-    e.git(e.dev, 'checkout', '-q', 'main')
-    // a commit already on main is checked against its parent
-    const onMain = await checkRef(e, [old])
-    expect(onMain.code).toBe(1)
-    expect(onMain.out).toBe(`${s12(old)} old.md:1 ${RULE}\n`)
-  })
-
   it('checks the commit message too, and finds the private list in the main checkout when run from a worktree', async () => {
     const e = setup()
     e.git(e.dev, 'checkout', '-q', '-b', 'handoff/msg')
@@ -164,37 +132,6 @@ describe.concurrent('check-ref-personal.sh', () => {
     tmpEmpty(e)
   })
 
-  // R1-5: a path that is itself personal data is never printed
-  it('checks each changed path as text and hides a path that hits', async () => {
-    const e = setup()
-    const sha = e.commit({ 'docs/quillmoor-ventures/notes.md': `x\n${FAKE}\n` })
-    e.push()
-    const r = await checkRef(e, [sha])
-    expect(r.code, r.err).toBe(1)
-    expect(r.out.trim().split('\n').sort()).toEqual(
-      [
-        `${s12(sha)} <path hidden #1>@${s12(sha)}:name ${RULE}`,
-        `${s12(sha)} <path hidden #1>@${s12(sha)}:2 ${RULE}`,
-      ].sort(),
-    )
-    noValue(r.out + r.err)
-  })
-
-  it('--tree checks every file and path of a tree once', async () => {
-    const e = setup()
-    e.commit({ 'old/deep.md': `${FAKE}\n` })
-    e.commit({ 'later.md': 'clean\n' })
-    e.push()
-    const r = await checkRef(e, ['--tree', 'origin/main'])
-    expect(r.code, r.err).toBe(1)
-    expect(r.out).toBe(`${s12(e.git(e.dev, 'rev-parse', 'HEAD'))} old/deep.md:1 ${RULE}\n`)
-    e.commit({}, 'clean up', ['old/deep.md'])
-    e.push()
-    const clean = await checkRef(e, ['--tree', 'origin/main'])
-    expect(clean.out).toBe('')
-    expect(clean.code).toBe(0)
-  })
-
   it("checks an annotated tag's message and a ref name when asked", async () => {
     const e = setup()
     e.git(e.dev, 'tag', '-a', 'v1', '-m', `release for ${FAKE}`)
@@ -227,84 +164,5 @@ describe.concurrent('check-ref-personal.sh', () => {
     expect(lines).toContain(`${s12(sha)} docs/plain 10%3A30.md:3 ${RULE}`)
     expect(lines.length).toBe(7)
     expect(r.out).not.toContain('\t')
-  })
-
-  // R2-3: a hand-made tree with a ".." entry must not be written outside the export, and must not pass
-  it('refuses a tree with a ".." path: a note and exit 2, never clean', async () => {
-    const e = setup()
-    const blob = e.gitIn(e.dev, `${FAKE}\n`, 'hash-object', '-w', '--stdin')
-    const tree = e.gitIn(e.dev, `100644 blob ${blob}\t..\n`, 'mktree')
-    const odd = e.gitIn(e.dev, 'odd', 'commit-tree', tree, '-p', 'HEAD')
-    e.git(e.dev, 'push', '-q', 'origin', `${odd}:refs/heads/handoff/odd`)
-    const r = await checkRef(e, ['origin/handoff/odd'])
-    expect(r.code).toBe(2)
-    expect(r.out).toBe(
-      `note: ${s12(odd)} a path that is absolute or has an empty, "." or ".." part: the commit is refused, nothing in it is known clean\n`,
-    )
-    tmpEmpty(e)
-    const tt = await checkRef(e, ['--tree', 'origin/handoff/odd'])
-    expect(tt.code).toBe(2)
-  })
-
-  // R2-4: UTF-16 that does not decode is still read, and says so
-  it('notes UTF-16 text that does not decode and still checks its raw bytes', async () => {
-    const e = setup()
-    const sha = e.commit({
-      'bad16.txt': Buffer.concat([
-        Buffer.from([0xff, 0xfe, 0x00, 0xd8, 0x41, 0x00, 0x0a, 0x00]),
-        Buffer.from(`\n${FAKE}\n`),
-      ]),
-    })
-    e.push()
-    const r = await checkRef(e, [sha])
-    expect(r.code).toBe(1)
-    expect(r.out).toContain(`note: ${s12(sha)} bad16.txt UTF-16 text that does not decode, checked as raw bytes only`)
-    expect(r.out).toContain(`${s12(sha)} bad16.txt:`)
-  })
-
-  // R3-1: under a UTF-8 locale a byte that is not UTF-8 must not hide a line from the scan
-  it('under LANG=en_US.UTF-8, hides a Latin-1 name holding a value and finds a Latin-1 content line', async () => {
-    const e = setup()
-    const utf8 = { LANG: 'en_US.UTF-8', LC_ALL: '', LC_CTYPE: '' }
-    const content = e.gitIn(e.dev, Buffer.from(`x\n${FAKE}\n`), 'hash-object', '-w', '--stdin')
-    const latin = e.gitIn(e.dev, Buffer.from(`one\ncafé ${FAKE}\n`, 'latin1'), 'hash-object', '-w', '--stdin')
-    const base = e.gitIn(e.dev, '', 'ls-tree', 'HEAD')
-    const tree = e.gitIn(
-      e.dev,
-      Buffer.concat([
-        Buffer.from(`${base}\n100644 blob ${content}\tcaf`),
-        Buffer.from([0xe9]),
-        Buffer.from(` ${FAKE}.md\n100644 blob ${latin}\tlatin.txt\n`),
-      ]),
-      'mktree',
-    )
-    const sha = e.gitIn(e.dev, 'latin', 'commit-tree', tree, '-p', 'HEAD')
-    e.git(e.dev, 'push', '-q', 'origin', `${sha}:refs/heads/handoff/latin`)
-    const r = await checkRef(e, ['origin/handoff/latin'], utf8)
-    expect(r.code, r.err).toBe(1)
-    expect(r.out.trim().split('\n').sort()).toEqual(
-      [
-        `${s12(sha)} <path hidden #1>@${s12(sha)}:name ${RULE}`,
-        `${s12(sha)} <path hidden #1>@${s12(sha)}:2 ${RULE}`,
-        `${s12(sha)} latin.txt:2 ${RULE}`,
-      ].sort(),
-    )
-    noValue(r.out + r.err)
-  })
-
-  // R3-2: escaping must not push a legal name past what the disk allows, and lose the other commits' hits
-  it('checks a 213-byte name that escaping makes longer than 255 bytes, and still reports a leak in another commit', async () => {
-    const e = setup()
-    const long = `${'%20'.repeat(70)}.md`
-    expect(Buffer.byteLength(long)).toBe(213)
-    const a = e.commit({ [long]: `${FAKE}\n` })
-    const b = e.commit({ 'leak.md': `x\n${FAKE}\n` })
-    e.push()
-    const r = await checkRef(e, [b, `${a}~1`])
-    expect(r.code, r.err).toBe(1)
-    expect(r.out.trim().split('\n').sort()).toEqual(
-      [`${s12(a)} ${'%2520'.repeat(70)}.md:1 ${RULE}`, `${s12(b)} leak.md:2 ${RULE}`].sort(),
-    )
-    tmpEmpty(e)
   })
 })

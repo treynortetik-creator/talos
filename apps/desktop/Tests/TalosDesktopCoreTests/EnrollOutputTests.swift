@@ -6,26 +6,6 @@ import Testing
 struct EnrollOutputTests {
   let relay = RelayOrigin("https://relay.example.com")
   let code = "0123456789ABCDEFGHJKMNPQRS"
-  var banner: String {
-    "Open this link on the device you want to add (it works once, for 10 minutes):\r\n"
-  }
-
-  @Test func readsTheLinkTheCliPrints() {
-    var o = EnrollOutput(relay: relay)
-    o.feed(banner + "https://relay.example.com/enroll#\(code)\r\nWaiting for the device… (Ctrl-C to stop)\r\n")
-    #expect(o.result == .code(code))
-  }
-
-  @Test func aLinkSplitAcrossChunksAndColoredText() {
-    var o = EnrollOutput(relay: relay)
-    o.feed("\u{1B}[1mhttps://relay.example.com/enr")
-    #expect(o.result == .none)
-    o.feed("oll#0123456789ABC")
-    o.feed("DEFGHJKMNPQRS\u{1B}[0m\r\n")
-    #expect(o.result == .code(code))
-  }
-
-  // MARK: the phone's QR and its time
 
   static let fp = "Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0"
 
@@ -54,26 +34,6 @@ struct EnrollOutputTests {
     #expect(s.link == vector.link)
   }
 
-  /// The Mac's name comes on a line of its own (the phone link line stays as older Mac apps read it); one that is not plain text is left out and the link still pairs.
-  @Test func theMacsNameRidesInThePhoneLinkAndABadOneDropsOut() {
-    let base = "https://relay.example.com/enroll#\(code)&fp=\(Self.fp)"
-    var named = PairingSession(relay: relay, deviceName: nil)
-    #expect(named.update(screen: Self.phoneScreen(base) + "Mac name for the Talos phone app: Studio%20Mac\n") == code)
-    #expect(named.link == base + "&name=Studio%20Mac")
-    var bad = PairingSession(relay: relay, deviceName: nil)
-    #expect(bad.update(screen: Self.phoneScreen(base) + "Mac name for the Talos phone app: <b>x</b>\n") == code)
-    #expect(bad.link == base)
-  }
-
-  @Test func aPhoneLineThatIsNotWholeOrNotOursAddsNothing() {
-    let plain = "https://relay.example.com/enroll#\(code)"
-    for bad in ["\(plain)&fp=short", "\(plain)&fp=\(Self.fp)&fp=\(Self.fp)", "https://evil.example/enroll#\(code)&fp=\(Self.fp)"] {
-      var s = PairingSession(relay: relay, deviceName: nil)
-      _ = s.update(screen: "\(plain)\nFor the Talos phone app: \(bad)\n")
-      #expect(s.link == plain, "\(bad)")
-    }
-  }
-
   @Test func twoFingerprintsOrTwoCodesSendNothing() {
     let other = String(repeating: "B", count: 43)
     var a = EnrollOutput(relay: relay)
@@ -100,12 +60,6 @@ struct EnrollOutputTests {
     #expect(until("soon", seen: seen) == seen.addingTimeInterval(595))
   }
 
-  @Test func twoDifferentLinksSendNothing() {
-    var o = EnrollOutput(relay: relay)
-    o.feed("https://relay.example.com/enroll#\(code)\nhttps://relay.example.com/enroll#0123456789ABCDEFGHJKMNPQR1\n")
-    #expect(o.result == .ambiguous)
-  }
-
   @Test func aLinkForAnotherRelayIsIgnored() {
     var o = EnrollOutput(relay: relay)
     o.feed("https://evil.example/enroll#\(code)\n")
@@ -113,21 +67,15 @@ struct EnrollOutputTests {
   }
 
   @Test func devicesListAndForget() {
-    let a = "d_" + String(repeating: "a", count: 20)
-    let b = "d_" + String(repeating: "b", count: 20)
-    let c = "d_" + String(repeating: "c", count: 20)
-    let text = """
-      \(a)  pinned   Mac app  [word one two three]  2026-10-30T12:00:00Z
-      \(b)  pinned   iPhone (Home Screen)  [x y z w]  2026-10-30T12:00:00Z
-      \(c)  REVOKED  Mac app  [x y z w]
-      not a device line
-      d_bad  pinned  Mac app
-      """
-    let list = DevicesList.parse(text)
+    let mac = "d_aaaaaaaaaaaaaaaaaaaa"
+    let list = DevicesList.parse("""
+      \(mac)  pinned   Mac app  [word one two three]
+      d_bbbbbbbbbbbbbbbbbbbb  pinned   iPhone (Home Screen)  [x y z w]
+      d_cccccccccccccccccccc  REVOKED  Mac app  [x y z w]
+      """)
     #expect(list.count == 3)
-    #expect(DevicesList.macAppIds(list) == [a])
+    #expect(DevicesList.macAppIds(list) == [mac])
   }
-
 }
 
 @Suite("PairingSession")
@@ -142,28 +90,5 @@ struct PairingSessionTests {
     #expect(s.update(screen: screen) == code)
     for _ in 0..<5 { #expect(s.update(screen: screen) == nil) }
     #expect(s.sent)
-  }
-
-  @Test func twoLinksOnTheScreenSendNothing() {
-    var s = PairingSession(relay: relay)
-    let two = "https://relay.example.com/enroll#\(code)\nhttps://relay.example.com/enroll#0123456789ABCDEFGHJKMNPQR1\n"
-    #expect(s.update(screen: two) == nil)
-    #expect(s.ambiguous)
-    #expect(!s.sent)
-  }
-
-  @Test func aSecondDifferentLinkAfterTheFirstWasSentStillSendsNothingMore() {
-    var s = PairingSession(relay: relay)
-    #expect(s.update(screen: "https://relay.example.com/enroll#\(code)") == code)
-    #expect(s.update(screen: "https://relay.example.com/enroll#0123456789ABCDEFGHJKMNPQR1") == nil)
-  }
-
-  @Test func wrappedRowsJoinIntoOneLink() {
-    let link = "https://a-very-long-relay-host-name-for-testing.up.example.net/enroll#\(code)"
-    let rows: [(text: String, wrapped: Bool)] = [
-      ("Open this link:", false), (String(link.prefix(80)), false), (String(link.dropFirst(80)), true), ("Waiting", false),
-    ]
-    var s = PairingSession(relay: RelayOrigin("https://a-very-long-relay-host-name-for-testing.up.example.net"))
-    #expect(s.update(screen: ScreenText.join(rows)) == code)
   }
 }

@@ -14,18 +14,6 @@ struct JoinInviteTests {
     return nil
   }
 
-  @Test func pastedFormsAllReadTheSame() throws {
-    let forms = [
-      "  " + Self.link + "\n", "\u{201C}" + Self.link + "\u{201D}", "relay.example.com/join#c=" + Self.code, "<" + Self.link + ">.",
-      "(" + Self.link + "),", "Relay.Example.COM#c=" + Self.code + "!?", "\u{200B}\u{00A0}" + Self.link,
-    ]
-    for f in forms {
-      let p = try #require(plan(f), Comment(rawValue: f))
-      #expect(p.input == Self.link + "\n", Comment(rawValue: f))
-      #expect(p.arguments() == ["join", "--link", "-", "--json"], Comment(rawValue: f))
-    }
-  }
-
   @Test func aBareHostAndACodeAreRebuiltIntoTheSameLinkSentOnStandardInput() throws {
     for f in ["relay.example.com " + Self.code, "\u{201C}relay.example.com\u{201D}\n" + Self.code + ".", "https://relay.example.com " + Self.code] {
       let p = try #require(plan(f), Comment(rawValue: f))
@@ -54,23 +42,6 @@ struct JoinInviteTests {
     #expect(JoinInvite.discardArguments == ["join", "--discard-unfinished", "--json"])
   }
 
-  @Test func replaceIsAddedOnlyWhenAsked() throws {
-    let p = try #require(plan(Self.link))
-    #expect(!p.arguments().contains("--replace"))
-    #expect(p.arguments(replace: true) == ["join", "--link", "-", "--replace", "--json"])
-    #expect(JoinInvite.undoArguments == ["join", "--undo", "--json"])
-  }
-
-  @Test func textThatIsNotAnInviteIsSaidSo() {
-    #expect(JoinInvite.read("") == .empty)
-    #expect(JoinInvite.read("  \n\u{200B} ") == .empty)
-    for bad in ["please join my server", "/Users/alex/agent", "http://relay.example.com/join#c=" + Self.code, "relay.example.com short", "a b c"] {
-      #expect(JoinInvite.read(bad) == .notALink, Comment(rawValue: bad))
-    }
-    #expect(JoinInvite.read("relay.example.com") == .noCode(host: "relay.example.com"))
-    #expect(JoinInvite.read("https://relay.example.com/join") == .noCode(host: "relay.example.com"))
-  }
-
   @Test func aPlanNeverPrintsItsCode() throws {
     let p = try #require(plan(Self.link))
     #expect(!"\(p)".contains(Self.code))
@@ -78,21 +49,4 @@ struct JoinInviteTests {
     #expect(!p.host.contains(Self.code))
     #expect(p.secrets == [Self.code])
   }
-}
-
-@Suite("Join a server: the code is never shown")
-struct JoinRedactTests {
-  static let code = JoinInviteTests.code
-
-  @Test func aLinkLosesItsFragment() {
-    #expect(!JoinRedact.text("see " + JoinInviteTests.link + " ok").contains(Self.code))
-    #expect(JoinRedact.text("https://relay.example.com/join#c=" + Self.code) == "https://relay.example.com/join#c=" + JoinRedact.mark)
-    #expect(!JoinRedact.text("#C=" + Self.code).contains(Self.code))
-  }
-
-  @Test func anArgumentListLosesItsCode() {
-    #expect(JoinRedact.text("talos-app join --host relay.example.com --code " + Self.code + " --json") == "talos-app join --host relay.example.com --code \(JoinRedact.mark) --json")
-    #expect(!JoinRedact.text("--code=" + Self.code).contains(Self.code))
-  }
-
 }

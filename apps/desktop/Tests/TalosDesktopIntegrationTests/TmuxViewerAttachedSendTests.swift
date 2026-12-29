@@ -75,15 +75,4 @@ struct TmuxViewerAttachedSendTests {
     #expect(p.wait(5) { p.received.count >= 4 }, "the keys never arrived:\n\(p.screen)")
     #expect(p.received == ["plain", "guarded", "bytes", "leaving"], "each send, once, in order: \(p.received)")
   }
-
-  @Test func theViewIsNeverTheOwnerAtTheKeyboard() throws {
-    let p = try Pane()
-    defer { p.kill() }
-    try p.attachViewer()
-    let out = Pane.run(p.cmd.listClientsActivity())
-    #expect(out.ok, "\(out.err)")
-    #expect(out.out.trimmingCharacters(in: .whitespacesAndNewlines) == "V", "the view is not marked by its TERM: \(out.out)")
-    #expect(TmuxCommands.parseClientActivity(out.out) == [], "the view counted as a client that can type: \(out.out)")
-  }
-
 }

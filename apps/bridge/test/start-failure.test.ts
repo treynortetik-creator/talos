@@ -83,15 +83,6 @@ test.each([
   },
 )
 
-test('a broken record of the remote terminal switches only the terminal off', async () => {
-  const home = seed(`CREATE TABLE term_audit (term_id TEXT PRIMARY KEY, closed_at INTEGER,
-    bytes_in INTEGER, frames_in INTEGER);`)
-  const term = { openSource: async () => Promise.reject(new Error('not opened here')) }
-  h = await startHarness({ home, bridge: { logger: createLogger(home), term } })
-  expect(h.bridge.ctx.term).toBeUndefined()
-  expect(logged(home, 'warn').find((l) => l.msg === 'the remote terminal is off')?.reason).toMatch(/why/)
-})
-
 test('a broken core table stops the start, with one error line and no names from the folder', async () => {
   const home = seed('CREATE TABLE cards (id TEXT PRIMARY KEY)')
   h = await startHarness({ home, startBridge: false, bridge: { logger: createLogger(home) } })

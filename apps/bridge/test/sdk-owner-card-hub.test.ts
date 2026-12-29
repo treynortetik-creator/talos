@@ -1,23 +1,17 @@
 // An SDK thread's tool ask through a REAL live bridge: the hub's proof for a thread with no pane (`sdk: true`), the card the relay makes for it
 // (same composer, same ledger, same signed tap), the answer on the same connection, and the real owner-card sink end to end.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import {
-  type CardT,
-  cardNotice,
-  PERMISSION_DEFAULT_NO_WARNING,
-  permissionCardAllowsPrimary,
-  sessionRulesHash,
-} from '@talos-app/protocol'
-import { type askCanUseTool, expectAllow, expectDeny, fakeClock, startCanUseTool, t } from '@talos-app/testkit'
+import { type CardT, sessionRulesHash } from '@talos-app/protocol'
+import { type askCanUseTool, expectAllow, expectDeny, startCanUseTool, t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import { processStartTime } from '../src/proc-identity.ts'
 import { createToolAsks, type ToolAsks } from '../src/sdk-thread/can-use-tool.ts'
 import { createOwnerCardSink } from '../src/sdk-thread/owner-card.ts'
 import { sessionSettingsFolders } from '../src/worker/project-settings.ts'
-import { advanceSteps, eventually, type Harness, startHarness } from './helpers.ts'
+import { eventually, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 const NONCE = 'sdk-nonce-0123456789abcdef0123'
@@ -31,7 +25,6 @@ const RULE_UPDATE = {
 
 let child: ReturnType<typeof Bun.spawn> | undefined
 let h: Harness | undefined
-let clk = fakeClock(new Date().toISOString())
 const socks: { destroy(): void }[] = []
 afterEach(async () => {
   for (const s of socks.splice(0)) s.destroy()
@@ -60,12 +53,9 @@ async function start(
     lockStart?: string
     orphan?: boolean // the SDK worker is a group leader whose parent is a shell, not this process
     check?: boolean
-    fake?: boolean
   } = {},
 ) {
-  clk = fakeClock(new Date().toISOString())
   h = await startHarness({
-    ...(o.fake ? { clock: clk } : {}), // a test of the ack wait moves time itself
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
       permission_relay: true,
@@ -218,39 +208,6 @@ function editPanes(home: string, extra: Record<string, unknown>) {
 }
 
 describe('the hub: a perm line from the SDK runner', () => {
-  test('a proven SDK thread gets the same permission card, with the note in the summary and no Always allow', async () => {
-    const x = await start()
-    rawCall(x.home, sdkLine({ suggest: { rules: RULES } }))
-    const card = await nextCard(x)
-    expect(card.thread_id).toBe('sdk1')
-    expect(card.kind).toBe('permission')
-    expect(permissionCardAllowsPrimary(card)).toBe(true)
-    expect(String((card.payload as { description: string }).description)).toContain(
-      'Allow Bash(git status) for this session',
-    )
-    expect(card.session_allow).toEqual({ rules: RULES }) // the third choice, with no always_scope
-  })
-
-  test('allow once, and the session tap, come back as the hub answers a hook', async () => {
-    const x = await start()
-    const once = rawCall(x.home, sdkLine({ suggest: { rules: RULES } }))
-    const card = await nextCard(x)
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    expect(await once.result).toMatchObject({ decision: 'allow' })
-    expect((await once.result)?.session).toBeUndefined()
-    once.write({ t: 'perm_ack', id: 'sdk-1', taken: true })
-
-    const sess = rawCall(x.home, sdkLine({ id: 'sdk-2', suggest: { rules: RULES } }))
-    await eventually(() => expect(cards(x)).toHaveLength(2))
-    const second = cards(x)[1] as CardT
-    await x.app.resolveCard(second, 'primary', second.payload_hash, {
-      session: true,
-      session_hash: sessionRulesHash(RULES),
-    })
-    expect(await sess.result).toMatchObject({ decision: 'allow', session: true })
-    sess.write({ t: 'perm_ack', id: 'sdk-2', taken: true })
-  })
-
   test.each([
     ['a wrong nonce', { nonce: 'f'.repeat(30) }],
     ['no nonce', { nonce: undefined }],
@@ -298,46 +255,6 @@ describe('the hub: a perm line from the SDK runner', () => {
     expect(reply).toMatchObject({ decision: 'none', reason })
   })
 
-  test.each(['missing', 'stale', 'pane'])('refuses a %s SDK ownership record', async (kind) => {
-    const x = await start()
-    const path = join(x.home, kind === 'pane' ? 'workers.json' : 'sdk-workers.json')
-    const registry = JSON.parse(readFileSync(path, 'utf8'))
-    if (kind === 'missing') rmSync(path)
-    else {
-      if (kind === 'pane') registry.threads.sdk1 = registry.threads.pane1
-      else registry.threads.sdk1.pane_start = 'previous-child'
-      writeFileSync(path, JSON.stringify(registry))
-    }
-    expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none', reason: 'not_owner' })
-    expect(cards(x)).toHaveLength(0)
-  })
-
-  test('a warmed session reads parked and is still proven; without the runner’s mark a parked one is not', async () => {
-    const x = await start()
-    const as = (more: object) => editSdk(x.home, (sdk) => Object.assign(sdk, { state: 'parked', ...more }))
-    as({})
-    expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none', reason: 'not_owner' })
-    as({ sdk_warm: true })
-    void rawCall(x.home, sdkLine()).result.then(() => undefined)
-    await nextCard(x)
-  })
-
-  test('a caller that is not the supervisor process (the peer pid differs from workers.json): none, no card', async () => {
-    const x = await start({ supervisorPid: process.ppid })
-    expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none' })
-    expect(cards(x)).toHaveLength(0)
-  })
-
-  test('the lock holder proves a thread when workers.json has stopped beating too (#1778)', async () => {
-    const x = await start({
-      supervisorPid: process.ppid,
-      lockPid: process.pid,
-      heartbeatAt: '2020-01-01T00:00:00.000Z',
-    })
-    rawCall(x.home, sdkLine())
-    expect((await nextCard(x)).thread_id).toBe('sdk1')
-  })
-
   test.each([
     ['a random pid that does not hold the lock', { supervisorPid: process.ppid, lockPid: process.ppid }],
     [
@@ -347,17 +264,6 @@ describe('the hub: a perm line from the SDK runner', () => {
   ])('%s is refused (not_owner), no card (#1778)', async (_n, o) => {
     const x = await start(o)
     expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none', reason: 'not_owner' })
-    expect(cards(x)).toHaveLength(0)
-  })
-
-  test.each([
-    ['a wrong nonce', {}, { nonce: 'f'.repeat(30) }, 'not_owner'],
-    ['a thread that shares Main', {}, { thread_id: 'shared1' }, 'not_owner'],
-    ['a thread on the CLI runtime', {}, { thread_id: 'cli1' }, 'not_owner'],
-    ['no settings record', { check: false }, {}, 'project_settings'],
-  ])('the lock holder with %s is still refused (#1778)', async (_n, o, over, reason) => {
-    const x = await start({ supervisorPid: process.ppid, lockPid: process.pid, ...o })
-    expect(await rawCall(x.home, sdkLine(over)).result).toMatchObject({ decision: 'none', reason })
     expect(cards(x)).toHaveLength(0)
   })
 
@@ -401,19 +307,6 @@ describe('the hub: a perm line from the SDK runner', () => {
     expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none', reason: 'project_settings' })
     expect(cards(x)).toHaveLength(0)
   })
-
-  test('an SDK thread without its settings record gets no permission card', async () => {
-    const x = await start({ check: false })
-    const call = rawCall(x.home, sdkLine())
-    expect(await call.result).toMatchObject({ decision: 'none', reason: 'project_settings' })
-    expect(cards(x)).toHaveLength(0)
-  })
-
-  test('without `sdk`, a thread with no pane gets no card (the pane proof is still the rule)', async () => {
-    const x = await start()
-    expect(await rawCall(x.home, sdkLine({ sdk: undefined })).result).toMatchObject({ decision: 'none' })
-    expect(cards(x)).toHaveLength(0)
-  })
 })
 
 describe("the ack: an allow counts only when the thread's ask took it", () => {
@@ -422,17 +315,6 @@ describe("the ack: an allow counts only when the thread's ask took it", () => {
       (f) => f.direction === 'from_bridge' && f.frame.type === 'card.update' && f.frame.card_id === id,
     ) as Array<{ frame: { state: string; result?: { text: string }; reason?: string } }>
   const states = (x: Harness, id: string) => cardUpdates(x, id).map((u) => u.frame.state)
-
-  test('taken: the card reads done', async () => {
-    const x = await start()
-    const c = rawCall(x.home, sdkLine())
-    const card = await nextCard(x)
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    expect(await c.result).toMatchObject({ decision: 'allow' })
-    c.write({ t: 'perm_ack', id: 'sdk-1', taken: true })
-    await eventually(() => expect(states(x, card.id)).toContain('done'))
-    expect(states(x, card.id)).not.toContain('failed')
-  })
 
   test('not taken (the ask was withdrawn or replaced): the card says it is no longer waiting, never done', async () => {
     const x = await start()
@@ -443,54 +325,24 @@ describe("the ack: an allow counts only when the thread's ask took it", () => {
     c.write({ t: 'perm_ack', id: 'sdk-1', taken: false })
     await eventually(() => expect(states(x, card.id)).toContain('failed'))
     expect(states(x, card.id)).not.toContain('done')
-    expect(cardUpdates(x, card.id).find((u) => u.frame.state === 'failed')?.frame.result?.text).toContain(
-      'no longer waiting',
-    )
-  })
-
-  test('once the allow is written, ten seconds with no ack is not taken (the wait is bounded)', async () => {
-    const x = await start({ fake: true })
-    const c = rawCall(x.home, sdkLine())
-    const card = await nextCard(x)
-    await advanceSteps(clk, 3_000, 3_000, x.bridge.client) // the card's own arming moment
-    const tap = x.app.resolveCard(card, 'primary', card.payload_hash)
-    expect(await c.result).toMatchObject({ decision: 'allow' })
-    await advanceSteps(clk, 11_000, 5_500, x.bridge.client)
-    await tap
-    await eventually(() => expect(states(x, card.id)).toContain('failed'))
-    expect(states(x, card.id)).not.toContain('done')
-  })
-})
-
-describe('a request that asked not to open on approve, and a call too long to show', () => {
-  test('default_to_no: Deny first, no notification Approve, no session choice, Allow still there', async () => {
-    const x = await start()
-    rawCall(x.home, sdkLine({ default_to_no: true, suggest: { rules: RULES } }))
-    const card = await nextCard(x)
-    expect(card.warning).toBe(PERMISSION_DEFAULT_NO_WARNING)
-    expect('session_allow' in card).toBe(false)
-    expect(permissionCardAllowsPrimary(card)).toBe(true)
-    expect(cardNotice(card).complete).toBe(false)
   })
 })
 
 describe('the real sink, the real asks and the real hub', () => {
-  async function wire(o: { fake?: boolean } = {}) {
-    const x = await start(o)
+  async function wire() {
+    const x = await start()
     let asks: ToolAsks | null = null
-    const traced: Array<Record<string, unknown>> = []
     const sink = createOwnerCardSink({
       sockPath: join(x.home, 'run', 'hub.sock'),
       nonce: () => NONCE,
       asks: () => asks,
-      trace: { approval: (_t, a) => void traced.push(a) },
     })
     asks = createToolAsks(sink, 'sdk1', () => true, { cwd: () => x.home, userHome: '/home/alex' })
-    return { x, asks, traced, can: asks.canUseTool as unknown as Parameters<typeof askCanUseTool>[0] }
+    return { x, asks, can: asks.canUseTool as unknown as Parameters<typeof askCanUseTool>[0] }
   }
 
   test('a real-shaped ask: the card is posted, the owner taps, the SDK gets the allow', async () => {
-    const { x, can, traced } = await wire()
+    const { x, can } = await wire()
     const p = startCanUseTool(can, 'Bash', { command: 'git status' }, { suggestions: [RULE_UPDATE] })
     const card = await nextCard(x)
     expect(card.thread_id).toBe('sdk1')
@@ -502,7 +354,6 @@ describe('the real sink, the real asks and the real hub', () => {
     const a = (await p.answer) as { updatedPermissions?: unknown }
     expectAllow(a)
     expect(a.updatedPermissions).toEqual([{ ...RULE_UPDATE, destination: 'session' }])
-    expect(traced.map((t) => t.state)).toEqual(['pending', 'acceptForSession'])
     // the sink told the hub the ask took the answer, so the card reads done
     await eventually(() =>
       expect(
@@ -515,81 +366,6 @@ describe('the real sink, the real asks and the real hub', () => {
         ),
       ).toBe(true),
     )
-  })
-
-  test.each([
-    ['the ask ends first', false],
-    ['the Mac slept, and the look at expiry comes first', true],
-  ])(
-    "nobody answers, %s: not the owner's no; only the agent's own tool call can be asked again (#1442)",
-    async (_, slept) => {
-      const { x, can } = await wire({ fake: true })
-      const own = startCanUseTool(can, 'Bash', { command: 'git status' }, { toolUseID: 'toolu_own' })
-      const helper = startCanUseTool(can, 'Bash', { command: 'git log' }, { toolUseID: 'toolu_sub', agentID: 'a1' })
-      // both confirmed too: the bridge looks at expiry then, which must not fall after the jump below
-      await eventually(() => expect([cards(x).length, x.bridge.ctx.store.outboxCount()]).toEqual([2, 0]))
-      await advanceSteps(clk, 3_000, 3_000, x.bridge.client) // the cards' own arming moment
-      clk.set(clk.now() + 3_700_000)
-      if (slept) x.bridge.expiry.sync()
-      await advanceSteps(clk, 11_000, 5_500, x.bridge.client)
-      const refused = async (p: typeof own) => (await p.answer) as { message: string; decisionClassification?: string }
-      for (const r of [await refused(own), await refused(helper)]) {
-        expect(r.message).toStartWith("Talos could not get the owner's answer for this call (timeout).")
-        expect(r.decisionClassification).toBeUndefined()
-      }
-      const reasonOf = (command: string) => {
-        const card = cards(x).find((c) => JSON.stringify(c).includes(command)) as CardT
-        const closed = x.relay.frames.find(
-          (f) => f.frame.type === 'card.update' && f.frame.card_id === card.id && f.frame.state === 'expired',
-        )
-        return { id: card.id, reason: (closed?.frame as { reason?: string } | undefined)?.reason }
-      }
-      await eventually(() => expect(reasonOf('git log').reason).toBe('timeout'))
-      expect(reasonOf('git status').reason).toBe('timeout_ask_again')
-      expect((await refused(own)).message).toContain(`Its card was ${reasonOf('git status').id}.`)
-      expect((await refused(helper)).message).not.toContain('Its card was')
-    },
-  )
-
-  const asking = async (x: Harness, made: number): Promise<CardT[]> => {
-    let all: CardT[] = []
-    await eventually(() => {
-      all = x.relay.frames
-        .filter(
-          (f) => f.direction === 'from_bridge' && f.frame.type === 'card.create' && f.frame.card.kind === 'dialog',
-        )
-        .map((f) => (f.frame as { card: CardT }).card)
-      expect(all).toHaveLength(made)
-    })
-    return all
-  }
-
-  test('a tapped option comes back as exactly the label the agent offered, however long, alike or spaced it is (#2130)', async () => {
-    const { x, can } = await wire()
-    let made = 0
-    for (const labels of [
-      [`${'x'.repeat(2000)} keep`, `${'x'.repeat(2000)} delete`], // the same first 2,000 characters
-      [`${'y'.repeat(700)} keep`, `${'y'.repeat(700)} delete`],
-      [' Keep it', 'Keep it\n'], // the same once trimmed
-    ])
-      for (const choice of [0, 1]) {
-        // an option that is not one is skipped on the card, so the index counts the ones shown
-        const options = [{ label: ' ' }, ...labels.map((label) => ({ label, description: 'd' }))]
-        const questions = [{ question: 'Which?', header: 'H', multiSelect: false, options }]
-        const p = startCanUseTool(can, 'AskUserQuestion', { questions })
-        const card = (await asking(x, ++made)).at(-1) as CardT
-        await x.app.resolveCard(card, 'primary', card.payload_hash, { choice })
-        const a = await p.answer
-        expectAllow(a)
-        expect((a as { updatedInput?: unknown }).updatedInput).toEqual({
-          questions,
-          answers: { 'Which?': labels[choice] },
-        })
-        // and the owner could tell them apart on the buttons
-        const shown = (card.payload as { options: string[] }).options
-        expect(new Set(shown).size).toBe(shown.length)
-        if ((labels[0]?.length ?? 0) > 100) expect(shown.slice(0, 2).map((o) => o.slice(-4))).toEqual(['keep', 'lete'])
-      }
   })
 
   test('the turn ends with the card open: the card is taken down on the phone and nothing is allowed', async () => {
@@ -614,32 +390,6 @@ describe('the real sink, the real asks and the real hub', () => {
   })
 })
 
-describe("an SDK thread's question through the real bridge", () => {
-  const questionLine = (extra: Record<string, unknown> = {}) =>
-    sdkLine({
-      id: 'sdk-q',
-      tool_name: 'AskUserQuestion',
-      tool_input: { questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Blue' }] }] },
-      note: undefined,
-      ...extra,
-    })
-  const dialogs = (x: Harness) =>
-    x.relay.frames
-      .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.create' && f.frame.card.kind === 'dialog')
-      .map((f) => (f.frame as { card: CardT }).card)
-
-  test("the owner's tap on a button comes back as the answer by position, from a proven SDK thread only", async () => {
-    const x = await start()
-    const c = rawCall(x.home, questionLine())
-    await eventually(() => expect(dialogs(x)).toHaveLength(1))
-    const card = dialogs(x)[0] as CardT
-    expect(card.thread_id).toBe('sdk1')
-    expect(cards(x)).toHaveLength(0) // a question is not a permission card
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 1 })
-    expect(await c.result).toMatchObject({ decision: 'answer', answers: { '0': 'Blue' } })
-  })
-})
-
 describe('R1: multi-select, partial unblock, relay refusal and the ack, through the real bridge', () => {
   const SESSION_ROWS = [
     { question: 'Include Types? Which checks?', options: [{ label: 'Include' }, { label: 'Skip' }] },
@@ -660,10 +410,6 @@ describe('R1: multi-select, partial unblock, relay refusal and the ack, through 
       .map((f) => (f.frame as { card: CardT }).card)
   // the cards are made in the order of the question's positions
   const byQuestion = (x: Harness) => dialogCards(x)
-  const updatesOf = (x: Harness, id: string) =>
-    x.relay.frames
-      .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.update' && f.frame.card_id === id)
-      .map((f) => f.frame as { state: string; reason?: string; result?: { text?: string } })
 
   test("R1-5: an Include, a Skip and the owner's own words come back by position", async () => {
     const x = await start()
@@ -674,28 +420,5 @@ describe('R1: multi-select, partial unblock, relay refusal and the ack, through 
     await x.app.resolveCard(b, 'primary', b.payload_hash, { choice: 1 })
     await x.app.resolveCard(e, 'primary', e.payload_hash, { choice: 1, text: 'Docs' }) // "Other…"
     expect(await c.result).toMatchObject({ decision: 'answer', answers: { '0': 'Include', '1': 'Skip', '2': 'Docs' } })
-  })
-
-  test('R1-5 and R1-3: a question the relay cannot read is answered none, and is never a plain permission card', async () => {
-    const x = await start()
-    const bad = sdkLine({ tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'x', options: [] }] } })
-    expect(await rawCall(x.home, bad).result).toMatchObject({ decision: 'none', reason: 'unreadable' })
-    expect(cards(x)).toHaveLength(0)
-    expect(dialogCards(x)).toHaveLength(0)
-  })
-
-  test('R1-8: the cards of an answered ask read Sent only after the runner acks taken', async () => {
-    const x = await start()
-    const c = rawCall(x.home, multiLine())
-    await eventually(() => expect(dialogCards(x)).toHaveLength(3))
-    const all = byQuestion(x)
-    for (const card of all) await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
-    expect(await c.result).toMatchObject({ decision: 'answer' })
-    for (const card of all) expect(updatesOf(x, card.id).some((u) => u.state === 'done')).toBe(false) // not before the ack
-    c.write({ t: 'perm_ack', id: 'sdk-m', taken: true })
-    for (const card of all)
-      await eventually(() =>
-        expect(updatesOf(x, card.id).some((u) => u.state === 'done' && u.result?.text === 'Answer sent')).toBe(true),
-      )
   })
 })

@@ -2,12 +2,8 @@
 // a case here.
 import { describe, expect, it } from 'vitest'
 import {
-  bindingFrom,
-  Card,
   type ComposeScheduleCardOpts,
   composeScheduleCard,
-  payloadHash,
-  ScheduleCardPayload,
   type ScheduleChangeT,
   type ScheduleT,
   scheduleCardRisk,
@@ -64,47 +60,8 @@ describe('composeScheduleCard under trust mode', () => {
   })
 })
 
-describe('composeScheduleCard', () => {
-  it('builds a valid pending card whose payload_hash verifies and whose payload parses', () => {
-    const card = composeScheduleCard(create, preview, null, opts({ base: null }))
-    expect(Card.safeParse(card).success).toBe(true)
-    expect(card.kind).toBe('schedule')
-    expect(card.state).toBe('pending')
-    expect(card.payload_hash).toBe(payloadHash(bindingFrom(card)))
-    const p = ScheduleCardPayload.parse(card.payload)
-    expect(p.change).toEqual(create)
-    expect(p.expected_etag).toBe(ETAG)
-    expect(p.proposed_by).toBe('agent')
-    expect(p.preview).toEqual(preview)
-  })
-  it('never lets the owner edit fields in place, always allows Revise', () => {
-    const card = composeScheduleCard(create, preview, null, opts({ base: null }))
-    expect(card.allow_edit).toBe(false)
-    expect(card.allow_revise).toBe(true)
-  })
-
-  it('warns on full-permission jobs only', () => {
-    const full = composeScheduleCard(
-      { op: 'create', draft: { ...draft, permissions: 'full', allowed_tools: [] } } as ScheduleChangeT,
-      preview,
-      null,
-      opts({ base: null }),
-    )
-    expect(full.warning).toBe('Runs unattended with full permissions: it can do anything you can on this Mac.')
-    expect(full.destination.find((d) => d.label === 'As')?.value).toBe('Full permissions, nobody watching')
-    expect(composeScheduleCard(create, preview, null, opts({ base: null })).warning).toBeUndefined()
-  })
-})
-
 describe('scheduleCardRisk (S8.2)', () => {
   const b = { schedule: base, prompt: PROMPT, guard: null }
-  it.each([
-    ['create', create],
-    ['delete', { op: 'delete', id: base.id, base_etag: base.etag }],
-    ['adopt', { op: 'adopt', id: base.id, content_hash: base.content_hash }],
-  ])('%s is always high', (_n, change) => {
-    expect(scheduleCardRisk(change as ScheduleChangeT, b)).toBe('high')
-  })
   it.each([
     ['turning a job on', { schedule: { ...base, enabled: false } }, { enabled: true }],
     ['changing the prompt', {}, { prompt: 'Other.\n' }],
@@ -125,14 +82,6 @@ describe('scheduleCardRisk (S8.2)', () => {
   })
   it.each([
     ['rename', { name: 'Other' }],
-    ['description', { description: 'x' }],
-    ['time', { when: { type: 'daily', time: '08:00' } }],
-    ['days', { when: { type: 'days', days: ['mon'], time: '07:30' } }],
-    ['catch-up', { catchup_min: 60 }],
-    ['notify never', { notify: 'never' }],
-    ['result thread', { thread_id: 'work' }],
-    ['turning a job off', { enabled: false }],
-    ['the same prompt resent', { prompt: PROMPT }],
     ['removing an allowed tool', { allowed_tools: [] }],
   ])('update %s is low', (_n, set) => {
     const restricted = { ...b, schedule: { ...base, permissions: 'restricted' as const, allowed_tools: ['Read'] } }

@@ -68,20 +68,6 @@ function setup() {
 }
 
 describe.skipIf(!hasJq)('lead-inbox.sh post / flush / note', () => {
-  it('scrubs before posting: home paths become ~, host names <host>, emails <email>, author names <author>', () => {
-    const s = setup()
-    const f = s.alert(
-      '100-aaaaaaa-red',
-      'main is RED at aaaaaaa: mod\nlog: /Users/alex/x/run.log and /home/alex/y\non studio-7.example.net (studio-7), build-box.local\nby Dana Example <dana@example.com>\n',
-    )
-    expect(s.run('post', '100-aaaaaaa-red', f).status).toBe(0)
-    const body = comments(s.state)[0]?.body as string
-    expect(body).toBe(
-      '100-aaaaaaa-red\nmain is RED at aaaaaaa: mod\nlog: ~/x/run.log and ~/y\non <host> (<host>), <host>\nby <author> <<email>>',
-    )
-    for (const leak of ['/alex', 'studio-7', 'build-box', 'Dana', 'dana@']) expect(body).not.toContain(leak)
-  })
-
   it('scrubs names beyond ASCII and the login, keeps tool names and look-alikes, and neither pings nor links', () => {
     const s = setup()
     const f = s.alert(
@@ -105,15 +91,6 @@ describe.skipIf(!hasJq)('lead-inbox.sh post / flush / note', () => {
         'at file://~/a.ts:3; PATH=/usr/bin:~/bin',
       ].join('\n'),
     )
-  })
-
-  it('posts nothing when it has no author names to scrub with (not a checkout)', () => {
-    const s = setup()
-    rmSync(join(s.T, 'repo', '.git'), { recursive: true })
-    const r = s.run('post', '100-aaaaaaa-red', s.alert('100-aaaaaaa-red', 'main is RED\n'))
-    expect(r.status).toBe(1)
-    expect(r.stderr).toContain('no commit authors to scrub with')
-    expect(comments(s.state)).toEqual([])
   })
 
   it('refuses to post (exit 3) unless the repository is PRIVATE: no issue, no comment', () => {

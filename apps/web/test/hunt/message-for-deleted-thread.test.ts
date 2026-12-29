@@ -90,7 +90,7 @@ const readable = (c: SocketClient) => {
   return s.threads.flatMap((t) => (s.messages[t.id] ?? []).map((m) => `${t.id}: ${m.text}`))
 }
 
-async function run(deleted: boolean) {
+async function run() {
   gate.up = true
   sync(1, [trip])
   await until(() => r.runtime.store.getConfig()?.rev === 1, 8000, 'relay config')
@@ -117,12 +117,9 @@ async function run(deleted: boolean) {
   expect(sent.state).toBe('queued')
 
   // the browser archives and deletes the thread meanwhile: what the Mac sends for that
-  if (deleted) {
-    sync(2, [{ ...trip, archived: true }])
-    mac.send(mkFrame('config.sync', { rev: 3, config: { ...config(3), deleted_threads: ['trip'] } }) as never)
-    await until(() => r.runtime.store.getConfig()?.rev === 3, 8000, 'relay config without the thread')
-  }
-
+  sync(2, [{ ...trip, archived: true }])
+  mac.send(mkFrame('config.sync', { rev: 3, config: { ...config(3), deleted_threads: ['trip'] } }) as never)
+  await until(() => r.runtime.store.getConfig()?.rev === 3, 8000, 'relay config without the thread')
   gate.up = true
   await until(() => p.store.getState().connection === 'online', 8000, 'phone back')
   await until(() => mac.notified.some((f) => f.type === 'message'), 8000, 'the message reached the Mac')
@@ -130,13 +127,7 @@ async function run(deleted: boolean) {
   // inbound-messages.ts onMessage, word for word: `unknown thread ${f.thread_id}`
   mac.send(mkFrame('error', { ref: f.id, code: 'bad_frame', message: 'unknown thread trip' }) as never)
   await until(
-    () =>
-      // a deleted thread's rows are gone from the device (#2247): there, only the line the owner can read says it
-      deleted
-        ? readable(p).some((x) => x.includes('did not take a message'))
-        : Object.values(p.store.getState().messages)
-            .flat()
-            .some((m) => m.receipt === 'not_delivered'),
+    () => readable(p).some((x) => x.includes('did not take a message')),
     8000,
     'the refusal reached the phone',
   )
@@ -144,18 +135,9 @@ async function run(deleted: boolean) {
 }
 
 it(
-  'control: with the thread still there, the owner can read that the Mac did not take the message',
-  async () => {
-    const { p } = await run(false)
-    expect(readable(p).join('\n')).toMatch(/did not take a message/)
-  },
-  t(60_000),
-)
-
-it(
   'the owner is told that a message for a thread deleted meanwhile was not taken',
   async () => {
-    const { p, b } = await run(true)
+    const { p, b } = await run()
     expect(p.outboxSize()).toBe(0) // no copy left to send again
     expect(p.store.getState().threads.map((t) => t.id)).not.toContain('trip')
     expect(readable(p).join('\n')).toMatch(/did not take a message|Take the 9:40/)

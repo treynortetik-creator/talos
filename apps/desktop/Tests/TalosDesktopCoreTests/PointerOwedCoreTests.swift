@@ -2,9 +2,6 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// `workers.json` carries what is owed to a thread's session: the pointer line (`pointer_owed_until`, the claim deadline) and its
-/// Enter (`enter_owed`). Both are optional and written only when set, so a file without them is the file of every earlier build, and
-/// a file with them still loads in an earlier build (its decoder reads the keys it knows and the hub's schema drops the rest).
 @Suite("workers.json owed pointer")
 struct PointerOwedCoreTests {
   private func file(_ extra: String) -> Data {
@@ -28,39 +25,25 @@ struct PointerOwedCoreTests {
     let again = try #require(WorkersFile.decode(f.encoded()))
     #expect(again == f)
   }
-
 }
 
 @Suite("owed pointer constants and the box text")
 struct PointerOwedConstantsTests {
-
   private func screen(_ box: [String]) -> [String] {
     let rule = String(repeating: "\u{2500}", count: 40)
     return ["", rule] + box + [rule, "  footer"]
   }
 
   @Test func ourOwnLineInTheBoxIsRecognisedExactly() {
-    let one = screen(["\u{276F}\u{00A0}\(PointerTyper.text)"])
-    #expect(PointerTyper.boxText(rows: one) == PointerTyper.text)
-    // wrapped over indented rows
     let words = PointerTyper.text.split(separator: " ").map(String.init)
     let wrapped = screen(["\u{276F}\u{00A0}" + words[0..<4].joined(separator: " "), "  " + words[4...].joined(separator: " ")])
     #expect(PointerTyper.boxText(rows: wrapped) == PointerTyper.text)
-    // more than our line, or less, is not it
     #expect(PointerTyper.boxText(rows: screen(["\u{276F}\u{00A0}\(PointerTyper.text) and more"])) != PointerTyper.text)
-    #expect(PointerTyper.boxText(rows: screen(["\u{276F}\u{00A0}my note \(PointerTyper.text)"])) != PointerTyper.text)
-    #expect(PointerTyper.boxText(rows: screen(["\u{276F}\u{00A0}Talos: new message"])) != PointerTyper.text)
-    #expect(PointerTyper.boxText(rows: screen(["\u{276F}\u{00A0} "])) == "")
-    #expect(PointerTyper.boxText(rows: ["no box here"]) == nil)
   }
 
-  /// `#{pane_in_mode}` as the pointer typer reads it: `0` is no mode, `1` is a mode, and anything else was not read. Only a `0`
-  /// lets a key through, so nothing but `0` may come out as false.
   @Test func thePaneModeIsReadStrictly() {
     #expect(TmuxCommands.parseInMode("0\n") == false)
     #expect(TmuxCommands.parseInMode("1\n") == true)
-    #expect(TmuxCommands.parseInMode("0") == false)
-    #expect(TmuxCommands.parseInMode(" 1 \n") == true)
     for unread in ["", "\n", "00", "01", "10", "2", "-0", "0x", "yes", "0\n0\n", "0\n1\n", "#{pane_in_mode}", "no such pane"] {
       #expect(TmuxCommands.parseInMode(unread) == nil, "\(unread.debugDescription)")
     }

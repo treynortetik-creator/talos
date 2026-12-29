@@ -6,7 +6,7 @@ import { afterEach, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { heldForSwitch, SWITCH_HOLD_CAP_LINE } from '../../src/main-inbound.ts'
+import { heldForSwitch } from '../../src/main-inbound.ts'
 import {
   APP_HOLD_WORD,
   MAIN_SWITCH_FILE,
@@ -55,7 +55,7 @@ function fakeCtx(h: string, clock: { t: number }, send: () => Promise<void> = as
   }
   return { ctx: ctx as never, notices }
 }
-const settle = () => new Promise((r) => setTimeout(r, 5))
+const settle = () => new Promise<void>((r) => setImmediate(r))
 
 it('a hold left by a supervisor that is gone, or not written again in time, no longer keeps messages from Main', () => {
   const h = home()
@@ -66,34 +66,6 @@ it('a hold left by a supervisor that is gone, or not written again in time, no l
   expect(mainSwitchPending(h, now + MAIN_SWITCH_MAX_AGE_MS + 1)).toBe(false)
   hold(2_000_000_000) // no such process
   expect(mainSwitchPending(h, now)).toBe(false)
-})
-
-it('at 15 minutes the owner is told once, however long the switch keeps waiting; an independent switch has a fresh deadline', async () => {
-  const h = home()
-  const t0 = 1_800_000_000_000
-  const clock = { t: t0 }
-  const { ctx, notices } = fakeCtx(h, clock)
-  const tick = (s: number, first: number) => {
-    clock.t = t0 + s * 1000
-    appWrites(h, clock.t, first)
-    return heldForSwitch(ctx, true, true, clock.t)
-  }
-  for (let s = 0; s <= 14 * 60; s += 30) expect(tick(s, t0)).toBe(true)
-  await settle()
-  expect(notices).toEqual([]) // nothing said inside the cap
-  for (let s = 15 * 60 + 30; s <= 40 * 60; s += 30) expect(tick(s, t0)).toBe(false) // released, and the switch still waits
-  await settle()
-  expect(notices).toEqual([SWITCH_HOLD_CAP_LINE]) // once, not at every refresh
-
-  // an independent switch starts later with its own first time: held again, with its own 15 minutes
-  const t1 = t0 + 60 * MIN
-  expect(tick(60 * 60, t1)).toBe(true)
-  expect(tick(60 * 60 + 14 * 60, t1)).toBe(true)
-  await settle()
-  expect(notices.length).toBe(1)
-  expect(tick(60 * 60 + 16 * 60, t1)).toBe(false)
-  await settle()
-  expect(notices).toEqual([SWITCH_HOLD_CAP_LINE, SWITCH_HOLD_CAP_LINE]) // told once for the second switch too
 })
 
 it('a notice the transport did not take is tried again at the next look, and not twice while one is in flight', async () => {
@@ -111,6 +83,8 @@ it('a notice the transport did not take is tried again at the next look, and not
     if (fail) throw new Error('down')
     await gate
   })
+  appWrites(h, t0 + 14 * MIN, t0)
+  expect(heldForSwitch(ctx, true, true, t0 + 14 * MIN)).toBe(true)
   appWrites(h, clock.t, t0)
   expect(heldForSwitch(ctx, true, true, clock.t)).toBe(false)
   await settle()

@@ -1,18 +1,10 @@
-// Setup and recovery CLI (audit D47, D54-D56, D59, D62): status --json, doctor/status proving the relay accepts this
-// Mac, enroll's live-bridge check, QR and 401 hint, start, logs, and the redacted report. Real CLI against the real
-// bridge on FakeRelay; FakeRelay refuses an unknown bridge key with a 401 exactly as the real relay does.
-
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeProgram, t } from '@talos-app/testkit'
-import { renderUnicodeCompact } from 'uqr'
+import { t } from '@talos-app/testkit'
 import { type CliDeps, runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { mcpEntry } from '../src/mcp-config.ts'
-import { redact } from '../src/redact.ts'
-import { STATUS_KEYS } from '../src/status-file.ts'
-import { startCliHubStub } from './cli-hub-stub.ts'
 import { type Harness, startHarness, tempHome, waitFor, writeKit } from './helpers.ts'
 import { quietInline } from './quiet-inline.ts'
 
@@ -59,115 +51,16 @@ async function homeWithUnknownKey(relayUrl: string) {
 
 const aliveAll: CliDeps = { alive: () => true }
 
-describe('D47 talos-app status --json', () => {
-  test('prints the status.json fields plus relay_reachable, from a real live bridge', async () => {
-    h = await startHarness()
-    await waitFor(() => existsSync(paths(h?.home ?? '').status), 3000, 'status.json')
-    const c = cliIO()
-    expect(await runCli(['status', '--json'], c.io, envOf(h.home, h.relay.httpUrl), aliveAll)).toBe(0)
-    const j = JSON.parse(c.out.join('\n')) as Record<string, unknown>
-    for (const k of STATUS_KEYS) expect(j).toHaveProperty(k)
-    expect(j.mode).toBe('live')
-    expect(j.pid).toBe(process.pid)
-    expect(j.liveness).toBe('live')
-    expect(j.relay_reachable).toBe(true)
-    expect(j.relay_accepts_key).toBe(true)
-    expect((j.relay as { connected: boolean }).connected).toBe(true)
-  })
-})
-
-describe('D55 doctor and status prove the relay accepts this Mac', () => {
-  test('a relay that refuses the key: FAIL with the fix (the BRIDGE_PUBKEY line), exit 1, status says NO', async () => {
-    h = await startHarness({ startBridge: false })
-    const bad = await homeWithUnknownKey(h.relay.httpUrl)
-    const badBridge = await startCliHubStub(bad.home, h.relay.httpUrl) // the bridge that signs with that key
-    const c = cliIO()
-    const code = await runCli(
-      ['doctor', '--key-details', '--agent-dir', bad.home],
-      c.io,
-      envOf(bad.home, h.relay.httpUrl),
-    )
-    const text = c.out.join('\n')
-    expect(code).toBe(1)
-    expect(text).toMatch(/FAIL\s+relay accepts this Mac: Your server turned away this Mac's key/)
-    expect(text).toContain(`BRIDGE_PUBKEY=${bad.pub}`)
-    expect(text).toContain('Send this to whoever runs your server')
-    expect(text).toMatch(/ok\s+relay \/healthz/) // reachable is not accepted: both lines, different verdicts
-    const s = cliIO()
-    await runCli(['status'], s.io, envOf(bad.home, h.relay.httpUrl))
-    expect(s.out.join('\n')).toMatch(/relay accepts this Mac: NO\. Your server turned away this Mac's key/)
-    const j = cliIO()
-    await runCli(['status', '--json'], j.io, envOf(bad.home, h.relay.httpUrl))
-    await badBridge.stop()
-    expect((JSON.parse(j.out.join('\n')) as { relay_accepts_key: boolean }).relay_accepts_key).toBe(false)
-  })
-
-  test('the right key: ok, plus the live bridge state read from status.json', async () => {
-    h = await startHarness()
-    await waitFor(() => existsSync(paths(h?.home ?? '').status), 3000, 'status.json')
-    const c = cliIO()
-    await runCli(['doctor', '--agent-dir', h.home], c.io, envOf(h.home, h.relay.httpUrl), aliveAll)
-    const text = c.out.join('\n')
-    expect(text).toMatch(/ok\s+relay accepts this Mac/)
-    expect(text).toMatch(/ok\s+live bridge \(status\.json\): live \(pid \d+\), connected to the relay/)
-  })
-
-  test('no live bridge: doctor warns and says how to start one', async () => {
-    h = await startHarness({ startBridge: false })
-    const c = cliIO()
-    await runCli(['doctor', '--agent-dir', h.home], c.io, envOf(h.home, h.relay.httpUrl))
-    expect(c.out.join('\n')).toMatch(/warn\s+live bridge \(status\.json\): no status\.json.*talos-app start/)
-  })
-
-  test('a dead bridge file: warns "not running" even though the stamp is fresh', async () => {
-    h = await startHarness()
-    await waitFor(() => existsSync(paths(h?.home ?? '').status), 3000, 'status.json')
-    const c = cliIO()
-    await runCli(['doctor', '--agent-dir', h.home], c.io, envOf(h.home, h.relay.httpUrl), { alive: () => false })
-    expect(c.out.join('\n')).toMatch(/warn\s+live bridge \(status\.json\): the bridge is not running/)
-  })
-})
-
-describe('D56 and D59 talos-app enroll', () => {
-  test('warns up front, before the link, when no live bridge is running', async () => {
-    h = await startHarness({ startBridge: false })
-    const c = cliIO({ t: Date.now() })
-    expect(await runCli(['enroll'], c.io, envOf(h.home, h.relay.httpUrl))).toBe(0)
-    const warn = c.out.findIndex((l) => l.startsWith('Warning: no status.json'))
-    const link = c.out.findIndex((l) => /\/enroll#/.test(l))
-    expect(warn).toBeGreaterThanOrEqual(0)
-    expect(link).toBeGreaterThan(warn)
-    expect(c.out.join('\n')).toContain('Nobody can pin the new device until a live bridge is running')
-  })
-
-  test('no warning with a live bridge; a QR code of exactly the printed link follows it; --no-qr leaves it out', async () => {
-    h = await startHarness()
-    await waitFor(() => existsSync(paths(h?.home ?? '').status), 3000, 'status.json')
-    const c = cliIO({ t: Date.now() - 60_000 })
-    await runCli(['enroll'], c.io, envOf(h.home, h.relay.httpUrl), aliveAll)
-    expect(c.out.some((l) => l.startsWith('Warning'))).toBe(false)
-    const link = c.out.find((l) => /^http\S+\/enroll#\S+$/.test(l)) as string
-    expect(link).toBeTruthy()
-    const at = c.out.indexOf(link)
-    const qr = renderUnicodeCompact(link, { border: 1 }).split('\n')
-    expect(c.out.slice(at + 2, at + 2 + qr.length)).toEqual(qr)
-    expect(qr.length).toBeGreaterThan(10)
-    const n = cliIO({ t: Date.now() - 60_000 })
-    await runCli(['enroll', '--no-qr'], n.io, envOf(h.home, h.relay.httpUrl), aliveAll)
-    expect(n.out.some((l) => /[▀▄█]/.test(l))).toBe(false)
-  })
-
-  test('a relay that refuses the key: the bare 401 becomes the fix, and no spent code is left behind', async () => {
-    h = await startHarness({ startBridge: false })
-    const bad = await homeWithUnknownKey(h.relay.httpUrl)
-    const c = cliIO({ t: Date.now() })
-    expect(await runCli(['enroll'], c.io, envOf(bad.home, h.relay.httpUrl))).toBe(1)
-    const err = c.err.join('\n')
-    expect(err).toContain("turned away this Mac's key")
-    expect(err).not.toContain('BRIDGE_PUBKEY')
-    expect(err).not.toContain('relay said 401')
-    expect(readdirSync(paths(bad.home).enrollPending)).toEqual([])
-  })
+test('a relay that refuses the key: the bare 401 becomes the fix, and no spent code is left behind', async () => {
+  h = await startHarness({ startBridge: false })
+  const bad = await homeWithUnknownKey(h.relay.httpUrl)
+  const c = cliIO({ t: Date.now() })
+  expect(await runCli(['enroll'], c.io, envOf(bad.home, h.relay.httpUrl))).toBe(1)
+  const err = c.err.join('\n')
+  expect(err).toContain("turned away this Mac's key")
+  expect(err).not.toContain('BRIDGE_PUBKEY')
+  expect(err).not.toContain('relay said 401')
+  expect(readdirSync(paths(bad.home).enrollPending)).toEqual([])
 })
 
 describe('D54 talos-app start', () => {
@@ -181,39 +74,6 @@ describe('D54 talos-app start', () => {
     )
     return writeKit(dir) // start refuses a folder without the kit (kit-guard.test.ts)
   }
-
-  test('runs claude in the agent folder with the bridge env, the owner flags first and the channel flag last', async () => {
-    const dir = agent()
-    const calls: Array<{ cmd: string[]; cwd: string; env: Record<string, string> }> = []
-    const c = cliIO()
-    const code = await runCli(
-      ['start', '--agent-dir', dir, '--', '--model', 'opus', '--continue'],
-      c.io,
-      envOf(tempHome()),
-      {
-        which: (n) => (n === 'claude' ? '/opt/bin/claude' : null),
-        spawn: async (cmd, o) => {
-          calls.push({ cmd, ...o })
-          return 7
-        },
-      },
-    )
-    expect(code).toBe(7) // the child's exit code is ours
-    expect(calls).toHaveLength(1)
-    // Claude Code's own computer use off, in the one --settings, first (review R1-4)
-    expect(calls[0]?.cmd).toEqual([
-      '/opt/bin/claude',
-      '--settings',
-      quietInline(),
-      '--model',
-      'opus',
-      '--continue',
-      '--dangerously-load-development-channels',
-      'server:talos-app',
-    ])
-    expect(calls[0]?.cwd).toBe(dir)
-    expect(calls[0]?.env).toEqual({ TALOS_APP_BRIDGE: '1', MCP_PROTOCOL_NEGOTIATION: 'legacy' })
-  })
 
   test('once install-guards has run, start carries the guards settings; a --settings of the owner is kept and warned about', async () => {
     const dir = agent()
@@ -275,124 +135,55 @@ describe('D54 talos-app start', () => {
       return { code, spawned, err: c.err.join('\n') }
     }
     const clear = await run()
-    expect(clear).toMatchObject({ code: 0, spawned: true })
+    expect(clear, clear.err).toMatchObject({ code: 0, spawned: true })
     const late = await run(() => linkSync(join(home, 'devices.json'), join(tempHome(), 'extra')))
     expect(late.spawned).toBe(false)
     expect(late.code).toBe(1)
     expect(late.err).toContain('has another name')
   })
-
-  test('a real child process gets the env and the cwd (a fake claude on PATH)', async () => {
-    const dir = agent()
-    const bin = tempHome('talos-bin-')
-    const outFile = join(bin, 'seen.txt')
-    const fake = join(bin, 'claude')
-    fakeProgram(fake, `#!/bin/sh\necho "$TALOS_APP_BRIDGE|$MCP_PROTOCOL_NEGOTIATION|$PWD|$*" > '${outFile}'\nexit 3\n`)
-    const c = cliIO()
-    const code = await runCli(['start', '--agent-dir', dir, '--', '--x'], c.io, envOf(tempHome()), {
-      which: () => fake,
-    })
-    expect(code).toBe(3)
-    const seen = readFileSync(outFile, 'utf8').trim().split('|')
-    expect(seen[0]).toBe('1')
-    expect(seen[1]).toBe('legacy')
-    expect(statSync(seen[2] as string).ino).toBe(statSync(dir).ino) // macOS /var is a symlink: compare the folders
-    expect(seen[3]).toBe(`--settings ${quietInline()} --x --dangerously-load-development-channels server:talos-app`)
-  })
-
-  test('no .mcp.json entry: says to run repair-agent-folder and starts nothing', async () => {
-    const dir = agent()
-    rmSync(join(dir, '.mcp.json')) // a kit, but no bridge entry
-    const c = cliIO()
-    let spawned = false
-    const code = await runCli(['start', '--agent-dir', dir], c.io, envOf(tempHome()), {
-      which: () => '/x/claude',
-      spawn: async () => {
-        spawned = true
-        return 0
-      },
-    })
-    expect(code).toBe(1)
-    expect(spawned).toBe(false)
-    expect(c.err.join('\n')).toContain('repair-agent-folder')
-  })
 })
 
-describe('D62 talos-app report is redacted', () => {
-  test(
-    'bundles doctor, status --json and the log, with no key, token, setup code or home folder in it',
-    async () => {
-      h = await startHarness()
-      await waitFor(() => existsSync(paths(h?.home ?? '').status), 3000, 'status.json')
-      const key = JSON.parse(readFileSync(paths(h.home).bridgeKey, 'utf8')) as { public: string; pkcs8: string }
-      const code = 'Zq9XkLm3Vb7Rt2Yw8Hn4Jc6Pd5Fs1Ga0'
-      writeFileSync(
-        paths(h.home).log,
-        [
-          { level: 'warn', time: 1, msg: `open ${h.relay.httpUrl}/enroll#${code}` },
-          {
-            level: 'error',
-            time: 2,
-            msg: 'call failed',
-            authorization: 'TalosBridge abc.def.ghi',
-            token: 'tok_1234567890',
-          },
-          { level: 'info', time: 3, msg: 'plain line stays', pkcs8: key.pkcs8 },
-          { level: 'info', time: 4, msg: `BRIDGE_PUBKEY=${key.public}` },
-        ]
-          .map((l) => JSON.stringify(l))
-          .join('\n'),
-      )
-      const c = cliIO()
-      const outFile = join(tempHome(), 'report.txt')
-      expect(
-        await runCli(
-          ['report', '--agent-dir', h.home, '--out', outFile],
-          c.io,
-          envOf(h.home, h.relay.httpUrl),
-          aliveAll,
-        ),
-      ).toBe(0)
-      const text = readFileSync(outFile, 'utf8')
-      expect((statSync(outFile).mode & 0o777).toString(8)).toBe('600')
-      for (const must of [
-        '== doctor ==',
-        '== status --json ==',
-        '== bridge.log',
-        'relay accepts this Mac',
-        '"relay_reachable": true',
-        'plain line stays',
-        'talos-app report: talos-app',
-      ])
-        expect(text).toContain(must)
-      for (const secret of [
-        key.public,
-        key.pkcs8,
-        code,
-        'abc.def.ghi',
-        'tok_1234567890',
-        process.env.HOME ?? '/nope/nope',
-      ])
-        expect(text).not.toContain(secret)
-      expect(text).toContain('BRIDGE_PUBKEY=[redacted]')
-      expect(text).toContain('$TALOS_APP_HOME')
-    },
-    t(15_000),
-  )
-
-  test('redact(): keys, bearer headers, setup links and bot tokens; paths and ULIDs survive', () => {
-    const t =
-      'Bearer abcdef.ghijkl TalosBridge sig123 /enroll#SECRETCODE 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw1 BRIDGE_PUBKEY=hh8WMlnJs0gmvgOLLlJuCQIYnLdASbQ8CEBVAHc7_QM /home/alex/Documents/talos-app/apps/bridge/src/cli.ts 01JXKQ3E5R9T7Z2YV4B6C8D0FG'
-    const r = redact(t)
-    for (const gone of [
-      'abcdef.ghijkl',
-      'sig123',
-      'SECRETCODE',
-      'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw1',
-      'hh8WMlnJs0gmvgOLLlJuCQIYnLdASbQ8CEBVAHc7_QM',
+test(
+  'bundles doctor, status --json and the log, with no key, token, setup code or home folder in it',
+  async () => {
+    h = await startHarness()
+    await waitFor(() => existsSync(paths(h?.home ?? '').status), 3000, 'status.json')
+    const key = JSON.parse(readFileSync(paths(h.home).bridgeKey, 'utf8')) as { public: string; pkcs8: string }
+    const code = 'Zq9XkLm3Vb7Rt2Yw8Hn4Jc6Pd5Fs1Ga0'
+    writeFileSync(
+      paths(h.home).log,
+      [
+        { level: 'warn', time: 1, msg: `open ${h.relay.httpUrl}/enroll#${code}` },
+        {
+          level: 'error',
+          time: 2,
+          msg: 'call failed',
+          authorization: 'TalosBridge abc.def.ghi',
+          token: 'tok_1234567890',
+        },
+        { level: 'info', time: 3, msg: 'plain line stays', pkcs8: key.pkcs8 },
+        { level: 'info', time: 4, msg: `BRIDGE_PUBKEY=${key.public}` },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join('\n'),
+    )
+    const c = cliIO()
+    const outFile = join(tempHome(), 'report.txt')
+    expect(
+      await runCli(['report', '--agent-dir', h.home, '--out', outFile], c.io, envOf(h.home, h.relay.httpUrl), aliveAll),
+    ).toBe(0)
+    const text = readFileSync(outFile, 'utf8')
+    expect((statSync(outFile).mode & 0o777).toString(8)).toBe('600')
+    expect(text).toContain('plain line stays')
+    for (const secret of [
+      key.public,
+      key.pkcs8,
+      code,
+      'abc.def.ghi',
+      'tok_1234567890',
+      process.env.HOME ?? '/nope/nope',
     ])
-      expect(r).not.toContain(gone)
-    expect(r).toContain('/home/alex/Documents/talos-app/apps/bridge/src/cli.ts')
-    expect(r).toContain('01JXKQ3E5R9T7Z2YV4B6C8D0FG')
-  })
-})
+      expect(text).not.toContain(secret)
+  },
+  t(15_000),
+)

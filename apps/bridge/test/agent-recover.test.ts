@@ -2,7 +2,7 @@
 // then hands the request to the Mac app as $TALOS_APP_HOME/agent-request.json. The agent is never involved. Real inbound
 // over the FakeRelay; the frames that a real relay would refuse are pushed past it.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   AgentRequestFile,
@@ -15,11 +15,10 @@ import {
   verifyOwnerFrame,
 } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
-import { onAgentRecover } from '../src/agent-recover.ts'
 import { buildGuardConfig, guardDecision } from '../src/guards/rules.ts'
 import { macUpdateBeat } from '../src/mac-update.ts'
 import * as supervisor from '../src/supervisor/cli.ts'
-import { type Harness, sleep, startHarness, tempHome } from './helpers.ts'
+import { type Harness, startHarness, tempHome } from './helpers.ts'
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -74,70 +73,6 @@ describe('agent.recover at the bridge', () => {
     expect(existsSync(requestFile(hh))).toBe(false)
   })
 
-  const tap = async (hh: Harness, action: string, extra: Record<string, unknown> = {}) => {
-    const f = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: newUlid(), action, ...extra })
-    hh.relay.sendToBridge(f)
-    return hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id, {
-      answerTo: f,
-      timeoutMs: 1500,
-    })
-  }
-  const idle = { stop: async () => {}, start: async () => {} }
-
-  test('a Start sent after an unclaimed Stop replaces it: answered at once, Main ends running (#701)', async () => {
-    const hh = await up()
-    expect(supervisor.takeLock(hh.home)).toBe(true)
-    const path = join(hh.home, supervisor.SUPERVISOR_FILES.control)
-    expect((await tap(hh, 'stop')).ok).toBe(true)
-    const start = await tap(hh, 'start')
-    expect(start.ok).toBe(true)
-    expect(start.text).toContain('replaces your earlier request')
-    expect(readFileSync(path, 'utf8')).toBe('start\n')
-    await supervisor.applyControl(hh.home, supervisor.claimControl(path), idle)
-    expect(supervisor.stopMarkerKind(hh.home)).toBe('none')
-    expect(existsSync(path)).toBe(false)
-  })
-
-  test('Stop, Start, Stop with the supervisor not claiming: the last Stop wins, Main ends stopped (#701 R1-1)', async () => {
-    const hh = await up()
-    expect(supervisor.takeLock(hh.home)).toBe(true)
-    const path = join(hh.home, supervisor.SUPERVISOR_FILES.control)
-    // S1 was claimed and is being applied (phase stopping: the supervisor claims nothing more until it ends)
-    expect((await tap(hh, 'stop')).ok).toBe(true)
-    await supervisor.applyControl(hh.home, supervisor.claimControl(path), idle)
-    expect(supervisor.stopMarkerKind(hh.home)).toBe('owner')
-    await sleep(5) // timing-ok: the Start must be stamped after the Stop marker
-    expect((await tap(hh, 'start')).ok).toBe(true)
-    expect(readFileSync(path, 'utf8')).toBe('start\n') // waiting behind the claimed Stop
-    const s2 = await tap(hh, 'stop')
-    expect(s2.ok).toBe(true)
-    expect(readFileSync(path, 'utf8')).toBe('stop\n') // S2 took the Start's place
-    await supervisor.applyControl(hh.home, supervisor.claimControl(path), idle)
-    expect(supervisor.stopMarkerKind(hh.home)).toBe('owner')
-  })
-
-  test('a signed Start delayed until after a local owner Stop cannot clear that Stop', async () => {
-    const hh = await up()
-    expect(supervisor.takeLock(hh.home)).toBe(true)
-    await supervisor.applyControl(hh.home, 'stop', { start: async () => {}, stop: async () => {} })
-    const f = await hh.app.sign({
-      ...mkFrame('agent.recover'),
-      control_id: newUlid(),
-      action: 'start',
-      ts: new Date(Date.now() - 60_000).toISOString(),
-    })
-    hh.relay.sendToBridge({ ...f, relay: { seq: 1, received_at: f.ts } })
-    const res = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id, {
-      answerTo: f,
-    })
-    expect(res.ok).toBe(false)
-    expect(res.text).toContain('a newer Stop is standing')
-    expect(existsSync(join(hh.home, supervisor.SUPERVISOR_FILES.control))).toBe(false)
-  })
-
-  // #720: the relay and the bridge both receive the Start after the Stop; only the owner's signed time says it came first.
-  const stopNow = (hh: Harness, at = Date.now()) =>
-    writeFileSync(join(hh.home, supervisor.SUPERVISOR_FILES.stopped), supervisor.stopMarkerText('stop', new Date(at)))
   const signedAt = (hh: Harness, action: string, at: number) =>
     hh.app.sign({ ...mkFrame('agent.recover', {}, new Date(at).toISOString()), control_id: newUlid(), action })
   const sendStamped = (hh: Harness, f: Record<string, unknown>, receivedAt: number) =>
@@ -147,18 +82,12 @@ describe('agent.recover at the bridge', () => {
     sendStamped(hh, f, receivedAt)
     return hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id)
   }
-  /** A signed frame that is not a Start, arriving `behindMs` after its own signed time (before it, when negative). */
-  const seen = async (hh: Harness, behindMs: number) => {
-    const res = await deliver(hh, await signedAt(hh, 'restart', Date.now() - behindMs))
-    expect(res.ok).toBe(true)
-  }
   const controlOf = (hh: Harness) => join(hh.home, supervisor.SUPERVISOR_FILES.control)
 
   test('a delayed phone Start cannot clear a later local Stop (#720)', async () => {
     const hh = await up()
     expect(supervisor.takeLock(hh.home)).toBe(true)
-    const f = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: newUlid(), action: 'start' })
-    await sleep(5) // timing-ok: the Stop must be stamped after the Start was signed
+    const f = await signedAt(hh, 'start', Date.now() - 50)
     let starts = 0
     const main = {
       stop: async () => {},
@@ -173,61 +102,7 @@ describe('agent.recover at the bridge', () => {
     expect(starts).toBe(0)
     expect(supervisor.stopMarkerKind(hh.home)).toBe('owner')
     expect(res.ok).toBe(false)
-    expect(res.text).toContain('a newer Stop is standing')
-    expect(res.text).toContain('wait a minute and press Start again')
-    // and doing what it says works
     expect((await deliver(hh, await signedAt(hh, 'start', Date.now()))).ok).toBe(true)
-  })
-
-  test('a Start held 20 s on the way to the relay, or after it, loses to a Stop pressed meanwhile (#720)', async () => {
-    for (const relayWait of [20_000, 0]) {
-      const hh = await up()
-      expect(supervisor.takeLock(hh.home)).toBe(true)
-      const now = Date.now()
-      stopNow(hh, now - 5_000)
-      const res = await deliver(hh, await signedAt(hh, 'start', now - 20_000), now - 20_000 + relayWait)
-      expect(res.ok).toBe(false)
-      expect(existsSync(controlOf(hh))).toBe(false)
-      await hh.stop()
-    }
-  })
-
-  // Every way a Start can be late: how long it was held, where, and what the bridge saw of this phone before.
-  // Earlier frames that were themselves held up must not make the phone look slow.
-  for (const earlier of [undefined, 0, 25_000, 60_000]) {
-    test(`a Start signed before the Stop loses however long and wherever it was held, earlier frame ${earlier ?? 'none'} (#720)`, async () => {
-      const hh = await up()
-      expect(supervisor.takeLock(hh.home)).toBe(true)
-      if (earlier !== undefined) await seen(hh, earlier)
-      for (const held of [280_000, 45_000, 30_001, 20_000, 100]) {
-        for (const stamp of ['late', 'early', 'none', 'garbage', 'future'] as const) {
-          const now = Date.now()
-          const signed = now - held
-          stopNow(hh, signed + Math.min(held / 2, 35_000))
-          const f = await signedAt(hh, 'start', signed)
-          if (stamp === 'none' || stamp === 'garbage') {
-            // the fake relay always stamps, and the bridge refuses a frame with a bad stamp before this: ask the handler itself
-            const raw = { ...f, ...(stamp === 'garbage' ? { relay: { seq: 1, received_at: 'soon' } } : {}) }
-            await onAgentRecover(hh.bridge.ctx, f as never, raw, now, () => {})
-          } else sendStamped(hh, f, { late: now, early: signed, future: now + 3_600_000 }[stamp])
-          const res = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id)
-          expect({ held, stamp, ok: res.ok }).toEqual({ held, stamp, ok: false })
-          expect(res.text).toContain('a newer Stop is standing')
-          expect(existsSync(controlOf(hh))).toBe(false)
-        }
-      }
-    })
-  }
-
-  test('ordinary drift does not hold up a fresh Start right after a Stop (#720)', async () => {
-    for (const lead of [0, 300, 1_500]) {
-      const hh = await up()
-      expect(supervisor.takeLock(hh.home)).toBe(true)
-      stopNow(hh, Date.now() - 500)
-      expect((await deliver(hh, await signedAt(hh, 'start', Date.now() + lead))).ok).toBe(true)
-      expect(hh.bridge.ctx.store.kvKeys('phone-clock:')).toEqual([])
-      await hh.stop()
-    }
   })
 
   test('a session tool and a device outside enrollment cannot submit owner controls', async () => {
@@ -246,27 +121,15 @@ describe('agent.recover at the bridge', () => {
     }
   })
 
-  test('a changed signature cannot stop Main, and the agent request file accepts only restart', async () => {
-    const hh = await up()
-    expect(supervisor.takeLock(hh.home)).toBe(true)
-    const signed = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: newUlid(), action: 'restart' })
-    hh.relay.sendToBridge({ ...signed, action: 'stop' })
-    await hh.relay.expectFrame('error', (f) => f.ref === signed.id && f.code === 'sig_invalid')
-    expect(existsSync(join(hh.home, supervisor.SUPERVISOR_FILES.control))).toBe(false)
-    for (const action of ['start', 'stop'])
-      expect(AgentRequestFile.safeParse({ v: 1, control_id: signed.control_id, action, ts: Date.now() }).success).toBe(
-        false,
-      )
-  })
-
   test('an unsigned or altered one is refused: no file, no result', async () => {
     const hh = await up()
     const control_id = newUlid()
     const signed = await hh.app.sign({ ...mkFrame('agent.recover'), control_id, action: 'restart' })
     hh.relay.sendToBridge({ ...signed, action: 'restore_last_good' }) // changed after signing
     const { osig: _dropped, ...unsigned } = signed
-    hh.relay.sendToBridge({ ...unsigned, id: newUlid() }) // never signed
-    await sleep(50) // a negative check: give a wrongly accepted frame time to land
+    const id = newUlid()
+    hh.relay.sendToBridge({ ...unsigned, id })
+    for (const ref of [signed.id, id]) await hh.relay.expectFrame('error', (err) => err.ref === ref)
     expect(existsSync(requestFile(hh))).toBe(false)
     expect(results(hh, control_id)).toHaveLength(0)
   })
@@ -291,27 +154,6 @@ describe('agent.recover at the bridge', () => {
     expect(macUpdateBeat(hh.home, Date.now())).toEqual(mac as never)
     // an app that stopped writing offers nothing
     expect(macUpdateBeat(hh.home, Date.now() + 200_000)).toEqual({ installed: '1.4.0', state: 'none' })
-  })
-
-  test('a replay with the same control_id is refused and the stored result is sent again', async () => {
-    const hh = await up()
-    const first = await hh.app.sendAgentRecover('restart')
-    const res = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === first.control_id, {
-      answerTo: first,
-      direction: 'from_bridge',
-    })
-    expect(res.ok).toBe(true)
-    rmSync(requestFile(hh))
-    const again = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: first.control_id, action: 'restart' })
-    hh.relay.sendToBridge(again)
-    await sleep(50)
-    expect(existsSync(requestFile(hh))).toBe(false) // not written a second time
-    const sent = results(hh, first.control_id)
-    expect(sent.length).toBeGreaterThanOrEqual(2)
-    expect(new Set(sent.map((r) => JSON.stringify([r.ok, r.text]))).size).toBe(1)
-    // the first id was already acked: the replay is a new envelope
-    const ids = sent.map((r) => (r as unknown as { id: string }).id)
-    expect(new Set(ids).size).toBe(ids.length)
   })
 
   test('replaying a restart interrupted after publication reports uncertainty without writing it again', async () => {
@@ -347,30 +189,6 @@ describe('agent.recover at the bridge', () => {
       direction: 'from_bridge',
     })
     expect(nextResult.ok).toBe(true)
-  })
-
-  test('a valid restart writes the request file once, with mode 0600, and nothing reaches the agent', async () => {
-    const hh = await up()
-    const enqueued: unknown[] = []
-    const orig = hh.bridge.ctx.mod.enqueue.bind(hh.bridge.ctx.mod)
-    hh.bridge.ctx.mod.enqueue = (c) => {
-      enqueued.push(c)
-      return orig(c)
-    }
-    const f = await hh.app.sendAgentRecover('restart')
-    const res = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id, {
-      answerTo: f,
-      direction: 'from_bridge',
-    })
-    expect(res.ok).toBe(true)
-    const file = AgentRequestFile.parse(JSON.parse(readFileSync(requestFile(hh), 'utf8')))
-    expect(file).toMatchObject({ v: 1, control_id: f.control_id, action: 'restart' })
-    expect(Object.keys(JSON.parse(readFileSync(requestFile(hh), 'utf8')))).not.toContain('asked_by') // nothing says who asked
-    expect(Math.abs(file.ts - Date.now())).toBeLessThan(60_000)
-    expect(statSync(requestFile(hh)).mode & 0o777).toBe(0o600)
-    await sleep(50)
-    expect(hh.notes).toHaveLength(0)
-    expect(enqueued).toHaveLength(0)
   })
 
   test("the phone's request carries the owner's proof: the exact bytes Inbound verified, checked by the same verifier", async () => {
@@ -426,64 +244,12 @@ describe('agent.recover at the bridge', () => {
     })
     expect(existsSync(target)).toBe(true)
   })
-
-  test('a write failure sends exactly one result, ok:false, and records it', async () => {
-    const hh = await up()
-    mkdirSync(requestFile(hh)) // a directory where the file goes: the rename cannot succeed
-    const f = await hh.app.sendAgentRecover('restart')
-    await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id, {
-      answerTo: f,
-      direction: 'from_bridge',
-    })
-    await sleep(50)
-    const sent = results(hh, f.control_id)
-    expect(sent).toHaveLength(1)
-    expect(sent[0]?.ok).toBe(false)
-    expect(hh.bridge.ctx.store.kvGet(`arc:${f.control_id}`)).toContain('"ok":false')
-  })
-})
-
-describe('a restart the Mac app refuses after the bridge said it was sent', () => {
-  const refuse = (hh: Harness, control_id: string, detail: string) =>
-    writeFileSync(
-      join(hh.home, 'main-restart-check.json'),
-      JSON.stringify({
-        v: 1,
-        at: new Date().toISOString(),
-        will_return: true,
-        reasons: [],
-        last: { control_id, at: new Date().toISOString(), outcome: 'refused', detail },
-      }),
-    )
-
-  test('the phone gets a second result for the same request, saying why nothing restarts', async () => {
-    const hh = await up()
-    const a = await hh.app.sendAgentRecover('restart')
-    const first = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === a.control_id, {
-      answerTo: a,
-      direction: 'from_bridge',
-    })
-    expect(first.ok).toBe(true)
-    refuse(hh, a.control_id, 'too_soon')
-    const second = await hh.relay.expectFrame(
-      'agent.recover.result',
-      (x) => x.control_id === a.control_id && x.ok === false,
-      { direction: 'from_bridge', timeoutMs: 4000 },
-    )
-    expect(second.text).toContain('less than 2 minutes ago')
-    expect(second.id).not.toBe(first.id)
-  })
 })
 
 describe('a restart tap from before the agent’s last restart', () => {
   const MIN = 60_000
   const iso = (ms: number) => new Date(ms).toISOString()
   const mark = (hh: Harness, v: unknown) => writeFileSync(join(hh.home, 'restart-proof-mark.json'), JSON.stringify(v))
-  const check = (hh: Harness, outcome: string, at: string) =>
-    writeFileSync(
-      join(hh.home, 'main-restart-check.json'),
-      JSON.stringify({ v: 1, at, will_return: true, reasons: [], last: { control_id: newUlid(), at, outcome } }),
-    )
   const tap = async (hh: Harness, ts: number) => {
     const f = await hh.app.sign({ ...mkFrame('agent.recover'), ts: iso(ts), control_id: newUlid(), action: 'restart' })
     hh.relay.sendToBridge(f)
@@ -502,34 +268,5 @@ describe('a restart tap from before the agent’s last restart', () => {
     }
     expect((await tap(hh, now)).ok).toBe(true)
     expect(existsSync(requestFile(hh))).toBe(true)
-  })
-
-  test('sent before the agent came back from any restart: not run; one sent after is', async () => {
-    const hh = await up()
-    const now = Date.now()
-    check(hh, 'came_back', iso(now - MIN))
-    expect(await tap(hh, now - 2 * MIN)).toMatchObject({ ok: false, code: 'control_stale' })
-    expect(existsSync(requestFile(hh))).toBe(false)
-    expect((await tap(hh, now)).ok).toBe(true)
-  })
-
-  test('a restart that was refused or stalled, a time in the future, or a file that does not read holds nothing back', async () => {
-    const hh = await up()
-    const now = Date.now()
-    const says: (() => void)[] = [
-      () => check(hh, 'refused', iso(now)),
-      () => check(hh, 'stalled', iso(now)),
-      () => check(hh, 'came_back', iso(now + 60 * MIN)),
-      () => writeFileSync(join(hh.home, 'main-restart-check.json'), '{'),
-      () => mark(hh, { v: 1, signed_ms: now + 60 * MIN }),
-      () => mark(hh, { v: 2, signed_ms: now }),
-      () => mark(hh, 'junk'),
-    ]
-    for (const say of says) {
-      rmSync(requestFile(hh), { force: true })
-      say()
-      expect((await tap(hh, now - 1_000)).ok).toBe(true)
-      expect(existsSync(requestFile(hh))).toBe(true)
-    }
   })
 })

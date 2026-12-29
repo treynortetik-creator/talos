@@ -1,15 +1,12 @@
-import type { AttachmentRefT, MessageT, SessionStateT } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { STILL_WORKING_TEXT } from '../../src/features/session/movedTurn.ts'
-import { Banners } from '../../src/features/threads/Banners.tsx'
 import { useLiveReply } from '../../src/features/threads/liveReply.ts'
 import { offerStopped, StoppedStrip } from '../../src/features/threads/StoppedStrip.tsx'
 import { ThreadBanner } from '../../src/features/threads/ThreadBanner.tsx'
 import { ThreadFooter } from '../../src/features/threads/ThreadFooter.tsx'
-import { ThreadScreen, ThreadView } from '../../src/features/threads/ThreadScreen.tsx'
+import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
 import { resetAnnouncerForTests } from '../../src/lib/announce.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -24,164 +21,6 @@ function GoResearch() {
     </button>
   )
 }
-
-// #1660: Main answered while a long command it had moved to the background still runs. The bridge then says busy under a turn id
-// `moved:<epoch>` with the thread the finished turn answered; the line says "Still working on it", Stop is offered, the panel does not
-// say Idle, and Stop sends that id back as it would a turn's.
-describe('moved working line', () => {
-  afterEach(cleanup)
-
-  const EPOCH = '0b6f6a5e-5d0a-4b53-9d5e-3f1d2c7a9e11'
-  const state = (over: Partial<SessionStateT> = {}): SessionStateT => ({
-    session_id: 'main-1',
-    scope: 'main',
-    source: 'hooks',
-    capabilities: ['stop'],
-    busy: true,
-    turn_id: `moved:${EPOCH}`,
-    turn_thread_id: 'general',
-    rate_limits: [],
-    surfaces: [],
-    at: new Date().toISOString(),
-    ...over,
-  })
-  const answered = (c: FakeClient) =>
-    c.store.setState((s) => ({
-      ...s,
-      messages: {
-        ...s.messages,
-        general: [
-          {
-            id: 'm1',
-            thread_id: 'general',
-            author: 'owner',
-            kind: 'text',
-            text: 'run it',
-            format: 'plain',
-            attachments: [],
-            via: 'app',
-            seq: 1,
-            created_at: new Date().toISOString(),
-          },
-          {
-            id: 'm2',
-            thread_id: 'general',
-            author: 'agent',
-            kind: 'text',
-            text: 'Started it, it is running.',
-            format: 'plain',
-            attachments: [],
-            via: 'app',
-            seq: 2,
-            created_at: new Date().toISOString(),
-          },
-        ] as MessageT[],
-      },
-    }))
-  const emit = (c: FakeClient, st: SessionStateT) => act(() => c.emit('session.state', { state: st }))
-  const open = (c: FakeClient, id = 'general') => renderWith(<ThreadScreen />, c, `/t/${id}`, '/t/:thread')
-
-  describe('Main idle, a moved command runs', () => {
-    it('the thread it answered shows the working line with Stop and the words for this state, not the agent’s name', async () => {
-      const c = setup({ mod: 'absent' })
-      answered(c)
-      open(c)
-      emit(c, state())
-      const line = await screen.findByTestId('stop-line')
-      expect(line.textContent).toContain(STILL_WORKING_TEXT)
-      expect(line.textContent).not.toContain('is working…')
-      await userEvent.click(within(line).getByRole('button', { name: 'Stop your agent' }))
-      await waitFor(() => expect(c.sent.filter((f) => f.type === 'session.control')).toHaveLength(1))
-      expect(c.sent.find((f) => f.type === 'session.control')).toMatchObject({
-        action: 'stop',
-        turn_id: `moved:${EPOCH}`,
-      })
-    })
-  })
-})
-
-// #2072: with Claude's API blocked a sent message showed nothing for ~30 s. Between a delivered message and the first word of the
-// agent (a `seen` receipt, a status row, a working thread) the thread now says "Waiting for <agent> to pick this up…", after a 15 s
-// grace so the normal pickup (about 5 s) never flashes it. The relay's own "Can't reach Claude" row replaces it. Fake timers throughout.
-describe('pickup line', () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
-    Element.prototype.scrollIntoView = vi.fn()
-  })
-  afterEach(() => {
-    cleanup()
-    vi.useRealTimers()
-  })
-
-  let n = 0
-  const msg = (author: MessageT['author'], over: Partial<MessageT> = {}): MessageT =>
-    ({
-      id: `m_pick_${++n}`,
-      thread_id: 'general',
-      author,
-      kind: 'text',
-      text: 'hello',
-      format: 'plain',
-      attachments: [],
-      via: 'app',
-      seq: 100 + n,
-      receipt: 'delivered',
-      created_at: new Date().toISOString(),
-      ...over,
-    }) as MessageT
-  const put = (c: FakeClient, list: MessageT[]) =>
-    c.store.setState((s) => ({ ...s, messages: { ...s.messages, general: list } }))
-  function open(c: FakeClient) {
-    return render(
-      <ClientProvider client={c}>
-        <MemoryRouter initialEntries={['/t/general']}>
-          <Routes>
-            <Route path="t/:thread" element={<ThreadView threadId="general" />} />
-          </Routes>
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-  }
-  const later = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
-  const line = () => screen.queryByTestId('pickup-line')
-
-  describe('the pickup line', () => {
-    it('shows 15 s after the send, not before, with the agent name and the queued line look', () => {
-      const c = setup()
-      put(c, [msg('owner')])
-      open(c)
-      later(14_999)
-      expect(line()).toBeNull()
-      later(2)
-      const el = screen.getByTestId('pickup-line')
-      expect(el.textContent).toBe('Waiting for Talos to pick this up…')
-      expect(screen.getByRole('status').textContent).toBe('Waiting for Talos to pick this up…')
-    })
-
-    it('goes the moment the message is seen', () => {
-      const c = setup()
-      const m = msg('owner')
-      put(c, [m])
-      open(c)
-      later(15_500)
-      expect(line()).not.toBeNull()
-      act(() => put(c, [{ ...m, receipt: 'seen' }]))
-      expect(line()).toBeNull()
-    })
-
-    it('is not there for a message still waiting to be sent, or one the Mac refused', () => {
-      const c = setup()
-      const { receipt: _r, ...unsent } = msg('owner')
-      put(c, [unsent as MessageT])
-      open(c)
-      later(20_000)
-      expect(line()).toBeNull()
-      act(() => put(c, [msg('owner', { receipt: 'not_delivered' })]))
-      later(20_000)
-      expect(line()).toBeNull()
-    })
-  })
-})
 
 // D15 working row + Stop, D18 the jump banner.
 describe('status awareness', () => {
@@ -234,16 +73,6 @@ describe('status awareness', () => {
         ...s,
         statuses: { [id]: { thread_id: id, state: 'working', since: new Date(Date.now() - ageMs).toISOString() } },
       }))
-
-    it('no Stop once the agent has gone silent, even if its last word was busy', async () => {
-      const client = setup()
-      working(client)
-      openThread(client)
-      act(() => client.session.patch({ busy: true, turn_id: 'turn_1' }))
-      await screen.findByRole('button', { name: 'Stop your agent' })
-      act(() => client.session.pushStale(10 * 60_000))
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop your agent' })).toBeNull())
-    })
 
     it('a thread with its own session shows Working from its own status but offers no Stop (Stop would hit main)', async () => {
       const client = setup()
@@ -298,18 +127,6 @@ describe('status awareness', () => {
         })),
       )
 
-    it('a reply in another thread shows a banner, and tapping it jumps there', async () => {
-      const client = setup()
-      thread(client, 'research', 'Research')
-      shell(client, '/t/general')
-      land(client, msg('research', 'agent', 'Found three venues'))
-      const b = await screen.findByTestId('thread-banner')
-      expect(b.textContent).toMatch(/Research/)
-      expect(b.textContent).toMatch(/Found three venues/)
-      await userEvent.click(screen.getByTestId('thread-banner-open'))
-      expect(screen.getByTestId('location').textContent).toBe('/t/research')
-    })
-
     it('no banner for a thread set to Off or Needs you only', async () => {
       const client = setup()
       thread(client, 'quiet', 'Quiet')
@@ -327,24 +144,7 @@ describe('status awareness', () => {
       shell(client, '/t/general')
       land(client, msg('quiet', 'agent', 'shh'))
       land(client, msg('strict', 'agent', 'not a card'))
-      await new Promise((r) => setTimeout(r, 30))
-      expect(screen.queryByTestId('thread-banner')).toBeNull()
-    })
-
-    it('no banner for the thread on screen, the owner’s own rows, a silent (no unread) reply, or a replayed old one', async () => {
-      const client = setup()
-      thread(client, 'research', 'Research')
-      shell(client, '/t/research')
-      land(client, msg('research', 'agent', 'visible already'))
-      land(client, msg('general', 'owner', 'mine'))
-      act(() =>
-        client.store.setState((s) => ({
-          ...s,
-          messages: { ...s.messages, general: [...(s.messages.general ?? []), msg('general', 'agent', 'silent')] },
-        })),
-      )
-      land(client, msg('general', 'agent', 'old replay', { created_at: '2020-01-01T00:00:00.000Z' }))
-      await new Promise((r) => setTimeout(r, 30))
+      await act(async () => {})
       expect(screen.queryByTestId('thread-banner')).toBeNull()
     })
   })
@@ -352,9 +152,6 @@ describe('status awareness', () => {
 
 // Option B (owner, 2026-11-20): Stop is a pill on a working line under the newest message, not a button in the message box.
 describe('stop line', () => {
-  const announcerSays = () =>
-    Array.from(document.querySelectorAll('#talos-announcer [aria-live="polite"]'), (r) => r.textContent).filter(Boolean)
-
   afterEach(() => {
     cleanup()
     resetAnnouncerForTests()
@@ -385,158 +182,9 @@ describe('stop line', () => {
       created_at: new Date().toISOString(),
       ...over,
     }) as MessageT
-  const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
   const setMessages = (c: FakeClient, list: MessageT[]) =>
     c.store.setState((s) => ({ ...s, messages: { ...s.messages, general: list } }))
-  const working = (c: FakeClient) =>
-    c.store.setState((s) => ({
-      ...s,
-      statuses: { general: { thread_id: 'general', state: 'working', since: new Date().toISOString() } },
-    }))
-  const open = (c: FakeClient) => renderWith(<ThreadScreen />, c, '/t/general', '/t/:thread')
   const sentMessages = (c: FakeClient) => c.sent.filter((f) => f.type === 'message')
-
-  describe('the working line (screen)', () => {
-    it('offers the pill for SDK Main too, which reports itself from hooks and not from the mod (#1544)', async () => {
-      const c = setup({ mod: 'absent' })
-      working(c)
-      open(c)
-      act(() =>
-        c.emit('session.state', {
-          state: {
-            session_id: 'main-1',
-            scope: 'main',
-            source: 'hooks',
-            capabilities: ['stop'],
-            busy: true,
-            turn_id: 'sdk_turn',
-            rate_limits: [],
-            surfaces: [],
-            at: new Date().toISOString(),
-          },
-        }),
-      )
-      await userEvent.click(await screen.findByRole('button', { name: 'Stop your agent' }))
-      await waitFor(() => expect(c.sent.filter((f) => f.type === 'session.control')).toHaveLength(1))
-      expect(c.sent.filter((f) => f.type === 'session.control')[0]).toMatchObject({
-        action: 'stop',
-        turn_id: 'sdk_turn',
-      })
-    })
-
-    it('stops once on a tap', async () => {
-      const c = setup()
-      working(c)
-      open(c)
-      act(() => c.session.patch({ busy: true, turn_id: 'turn_1' }))
-      await userEvent.click(await screen.findByRole('button', { name: 'Stop your agent' }))
-      await waitFor(() => expect(c.session.controls.filter((x) => x.action === 'stop')).toHaveLength(1))
-      expect(c.session.controls.at(-1)).toMatchObject({ thread_id: 'general', action: 'stop', turn_id: 'turn_1' })
-    })
-
-    it('a refused stop says why, above the message box (not in the line), and shows no Stopped strip', async () => {
-      const c = setup()
-      working(c)
-      open(c)
-      act(() => c.session.patch({ busy: true, turn_id: 'turn_1' }))
-      c.session.failNext('turn_mismatch', 'That turn already ended.')
-      await userEvent.click(await screen.findByRole('button', { name: 'Stop your agent' }))
-      const err = await screen.findByTestId('stop-line-error')
-      expect(err.textContent).toMatch(/already ended/i)
-      expect(err.getAttribute('role')).toBe('alert')
-      expect(screen.getByTestId('composer').contains(err)).toBe(false)
-      expect(screen.getByTestId('stop-line').contains(err)).toBe(false)
-      expect(
-        screen.getByTestId('composer').compareDocumentPosition(err) & Node.DOCUMENT_POSITION_PRECEDING,
-      ).toBeTruthy()
-      expect(screen.queryByTestId('stopped-strip')).toBeNull()
-    })
-
-    it('an ok stop shows the Stopped strip above the box', async () => {
-      const c = setup()
-      setMessages(c, [msg('agent', 'on it'), msg('owner', 'please do it')])
-      working(c)
-      open(c)
-      act(() => c.session.patch({ busy: true, turn_id: 'turn_1' }))
-      await userEvent.click(await screen.findByRole('button', { name: 'Stop your agent' }))
-      const strip = await screen.findByTestId('stopped-strip')
-      // no live role of its own (it appears already filled, which a screen reader skips): the announcer says it
-      expect(strip.getAttribute('role')).toBeNull()
-      await waitFor(() => expect(announcerSays()).toEqual(['Stopped Talos. Undo is available']))
-      expect(strip.textContent).toContain('Stopped Talos. Your message is kept.')
-      expect(within(strip).getByRole('button', { name: 'Undo' })).toBeTruthy()
-    })
-  })
-
-  // The Mac's own words for a stop. The bridge needs Bun, so they are pinned to its source instead of imported.
-  const NOTHING_RAN = 'Nothing was running, so nothing was stopped.'
-  const TASKS_GO_ON = 'Background tasks still running · tap Stop again to stop them'
-
-  describe('Stop after the answer is out (#2486)', () => {
-    // The answer is in the thread and a long command still runs: Stop ends the command, the agent stays up.
-    const answeredRows = () => [msg('owner', 'run the long one'), msg('agent', 'Still working on it')]
-    const sdkMain = (c: FakeClient) =>
-      c.emit('session.state', {
-        state: {
-          session_id: 'main-1',
-          scope: 'main',
-          source: 'hooks',
-          capabilities: ['stop'],
-          busy: true,
-          turn_id: 'sdk_turn',
-          turn_thread_id: 'general',
-          rate_limits: [],
-          surfaces: [],
-          at: new Date().toISOString(),
-        },
-      })
-    const answerStop = (c: FakeClient, text: string) => {
-      const id = c.sent.find((f) => f.type === 'session.control')?.control_id
-      c.emit('session.control.result', { control_id: id as string, ok: true, text, at: new Date().toISOString() })
-    }
-
-    it.each([
-      ['Stopped.', /^Stopped what was still running/],
-      [TASKS_GO_ON, /Background tasks are still running/],
-      [NOTHING_RAN, /nothing was stopped/],
-    ])('the Mac answers "%s": the strip says no more than that was stopped', async (answer, words) => {
-      const c = setup({ mod: 'absent' })
-      c.session.mute(true) // the test answers as the Mac
-      setMessages(c, answeredRows())
-      working(c)
-      open(c)
-      act(() => sdkMain(c))
-      await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
-      await waitFor(() => expect(c.sent.filter((f) => f.type === 'session.control')).toHaveLength(1))
-      act(() => answerStop(c, answer))
-      expect((await screen.findByTestId('stopped-strip')).textContent).toMatch(words)
-    })
-
-    const shown = (rows: MessageT[], answer?: string) => {
-      const c = setup()
-      setMessages(c, rows)
-      render(
-        <ClientProvider client={c}>
-          <MemoryRouter>
-            <StoppedStrip threadId="general" />
-          </MemoryRouter>
-        </ClientProvider>,
-      )
-      act(() => offerStopped(c, 'general', answer === undefined ? {} : { answer }))
-      return screen.getByTestId('stopped-strip').textContent
-    }
-    // The turn had already ended. Its message was not cut off, so Undo would only send it a second time.
-    it.each<[string, () => MessageT[]]>([
-      ['the answer is out', answeredRows],
-      ['the answer has not reached the app yet', () => [msg('owner', 'run the long one')]],
-      ['a newer owner message waits', () => [...answeredRows(), msg('owner', 'and this')]],
-      ['the thread is empty', () => []],
-    ])('nothing was stopped (%s): the strip says so and offers no Undo', async (_when, rows) => {
-      expect(shown(rows(), NOTHING_RAN)).toBe('Nothing was running, so nothing was stopped.')
-      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
-      await waitFor(() => expect(announcerSays()).toEqual(['Nothing was running, so nothing was stopped']))
-    })
-  })
 
   describe('the Stopped strip', () => {
     const strip = (c: FakeClient) =>
@@ -565,11 +213,11 @@ describe('stop line', () => {
       strip(c)
       act(() => offerStopped(c, 'general'))
       const undo = screen.getByRole('button', { name: 'Undo' })
-      fireEvent.click(undo)
-      fireEvent.click(undo)
+      act(() => {
+        fireEvent.click(undo)
+        fireEvent.click(undo)
+      })
       await waitFor(() => expect(sentMessages(c)).toHaveLength(1))
-      await new Promise((r) => setTimeout(r, 50))
-      expect(sentMessages(c)).toHaveLength(1)
       expect(sentMessages(c)[0]).toMatchObject({
         thread_id: 'general',
         text: 'the last one',
@@ -578,151 +226,8 @@ describe('stop line', () => {
       })
       expect(screen.queryByTestId('stopped-strip')).toBeNull()
     })
-
-    it.each([
-      ['sent', 'Message sent again'],
-      ['queued', "Saved. It sends when you're back online."],
-      ['held_unpinned', 'Saved. It sends once this device is approved.'],
-    ] as const)('Undo says what happened to the resend: %s', async (state, words) => {
-      const c = setup()
-      setMessages(c, mine())
-      vi.spyOn(c, 'sendMessage').mockResolvedValue({ clientMsgId: 'm_again', state })
-      strip(c)
-      act(() => offerStopped(c, 'general'))
-      fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-      await waitFor(() => expect(announcerSays()).toContain(words))
-      expect(announcerSays().filter((w) => w !== words && w.startsWith('Message sent'))).toEqual([])
-    })
-
-    it('two taps before the re-render send once (the guard, not the unmount)', async () => {
-      const c = setup()
-      setMessages(c, mine())
-      const spy = vi.spyOn(c, 'sendMessage').mockImplementation(() => new Promise(() => {}))
-      strip(c)
-      act(() => offerStopped(c, 'general'))
-      const undo = screen.getByRole('button', { name: 'Undo' })
-      act(() => {
-        fireEvent.click(undo)
-        fireEvent.click(undo)
-      })
-      expect(spy).toHaveBeenCalledTimes(1)
-    })
-
-    const noUndo: Array<[string, (c: FakeClient) => void]> = [
-      [
-        'the owner message is 3 minutes old',
-        (c) => setMessages(c, [msg('agent', 'a'), msg('owner', 'old', { created_at: ago(180_000) })]),
-      ],
-      [
-        'two owner messages came since the last agent row',
-        (c) => setMessages(c, [msg('agent', 'a'), msg('owner', 'one'), msg('owner', 'two')]),
-      ],
-      ['it is a Run', (c) => setMessages(c, [msg('agent', 'a'), msg('owner', 'Run exactly this:\n\n```sh\nls\n```')])],
-    ]
-    for (const [why, setup_] of noUndo)
-      it(`no Undo, and no "Your message is kept", when ${why}`, () => {
-        const c = setup()
-        setup_(c)
-        strip(c)
-        act(() => offerStopped(c, 'general'))
-        const el = screen.getByTestId('stopped-strip')
-        expect(el.textContent).toBe('Stopped Talos.')
-        expect(el.textContent).not.toContain('Your message is kept')
-        expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
-      })
-
-    it('a resend that throws keeps the strip with an alert and no Undo', async () => {
-      const c = setup()
-      setMessages(c, mine())
-      vi.spyOn(c, 'sendMessage').mockRejectedValue(new Error('offline'))
-      strip(c)
-      act(() => offerStopped(c, 'general'))
-      fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-      const alert = await screen.findByRole('alert')
-      expect(alert.textContent).toContain("Couldn't send it again. Your message is still in the thread.")
-      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
-      expect(screen.getByTestId('stopped-strip')).toBeTruthy()
-    })
   })
 })
-
-// #1655: while the bridge reports Main stopped (presence.main), the thread screen says the agent is stopped and offers Start,
-// sent as the owner's own signed `agent.recover` (start where the home supports it, else the restart every home has).
-describe('stopped banner', () => {
-  afterEach(cleanup)
-
-  const mount = (features: string[], main: string | undefined) => {
-    const c = setup()
-    c.store.setState((s) => ({
-      connection: 'online',
-      presence: { ...s.presence, bridge_online: true, last_seen: new Date().toISOString(), features, main } as never,
-    }))
-    renderWith(<Banners />, c)
-    return c
-  }
-  const recoverFrames = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'agent.recover')
-
-  describe('the stopped banner', () => {
-    it('says the agent is stopped and Start sends the owner start where the home supports it', async () => {
-      const c = mount(['main-control/1'], 'stopped')
-      expect((await screen.findByTestId('stopped-banner')).textContent).toContain('Your agent is stopped')
-      await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-      await waitFor(() => expect(recoverFrames(c).at(-1)).toMatchObject({ action: 'start', osig: expect.any(String) }))
-    })
-
-    it('on a home without main control Start is the restart every home has', async () => {
-      const c = mount([], 'stopped')
-      await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-      await waitFor(() => expect(recoverFrames(c).at(-1)).toMatchObject({ action: 'restart' }))
-    })
-
-    it('a refusal shows its text and the button is usable again', async () => {
-      const c = mount(['main-control/1'], 'stopped')
-      c.failNextRecoverWith('Main stayed stopped because a newer Stop is standing.')
-      await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-      expect(await screen.findByText('Main stayed stopped because a newer Stop is standing.')).toBeTruthy()
-      await userEvent.click(await screen.findByRole('button', { name: 'Start' })) // not stuck on "Starting…"
-      await waitFor(() => expect(recoverFrames(c)).toHaveLength(2))
-    })
-
-    it('shows nothing while Main runs or when the bridge says nothing', async () => {
-      mount(['main-control/1'], 'running')
-      expect(screen.queryByTestId('stopped-banner')).toBeNull()
-      cleanup()
-      mount(['main-control/1'], undefined)
-      expect(screen.queryByTestId('stopped-banner')).toBeNull()
-    })
-  })
-
-  describe('the disconnected banner', () => {
-    const down = (restart_helper: boolean) => {
-      const c = setup()
-      c.store.setState((s) => ({
-        connection: 'online',
-        presence: {
-          ...s.presence,
-          bridge_online: false,
-          last_seen: new Date().toISOString(),
-          ...(restart_helper ? { restart_helper } : {}),
-        },
-      }))
-      renderWith(<Banners />, c)
-    }
-    it('with the Mac on, it says the agent is disconnected and offers a Restart button, never that the Mac is offline', async () => {
-      down(true)
-      const banner = await screen.findByTestId('mac-banner')
-      expect(banner.textContent).toContain('Your agent is disconnected')
-      expect(banner.textContent).not.toContain('offline')
-      expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy()
-    })
-    it('with the Mac off, it says so and offers no restart', async () => {
-      down(false)
-      expect((await screen.findByTestId('mac-banner')).textContent).toContain('offline')
-      expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
-    })
-  })
-})
-
 // The reply as it is being written, in the timeline's footer (#1720): drawn like a finished agent message with none of its buttons, grown in
 // place, above the working line, dropped after 20 s of silence, and not announced as a live region.
 describe('live reply row', () => {

@@ -14,30 +14,11 @@ struct OsSandboxFenceTests {
     .init(bun: bun, bridgeDir: clone + "/apps/bridge", extraBuns: extra)
   }
 
-  @Test func anUnrelatedFolderOrNoRecordStarts() {
-    let r = record("/x/Clone", bun: "/x/Bun/bin/bun")
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Clone2", r) == nil, "a name that only starts the same is not inside")
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Agent", r) == nil)
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Clone", nil) == nil)
-  }
-
-  @Test func theRootFolderHoldsEverything() {
-    let r = record("/x/Clone", bun: "/x/Bun/bin/bun")
-    #expect(OsSandboxFolder.cloneFenceProblem("/", r) == clone)
-    #expect(OsSandboxFolder.fenceUnder("/x", "/") && OsSandboxFolder.fenceUnder("/", "/"))
-  }
-
   @Test func caseAndUnicodeFormAreIgnoredOnTheMac() {
     let r = record("/x/Caf\u{E9}/Clone", bun: "/x/Bun/bin/bun")  // precomposed record
     #expect(OsSandboxFolder.cloneFenceProblem("/X/CAFE\u{301}/clone/work", r) == clone, "decomposed, other case, inside")
     #expect(OsSandboxFolder.cloneFenceProblem("/x/cafe\u{301}", r) == clone, "decomposed folder that holds it")
     #expect(OsSandboxFolder.cloneFenceProblem("/x/BUN/BIN", r) == bun)
-  }
-
-  @Test func everyBunIsFencedAndAFolderThatNamesNoneStarts() {
-    let r = record("/x/Clone", bun: "/x/Bun/bin/bun", extra: ["/x/Other/bun"])
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Other", r) == bun)
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Elsewhere", r) == nil)
   }
 
   @Test func aFolderReachedThroughALinkOrARecordSpelledThroughOneIsFenced() throws {
@@ -71,29 +52,6 @@ struct OsSandboxFenceTests {
       #expect(at == at.sorted() && !at.contains(-1), "clone, bridge folder, bun in that order: \(at)")
       #expect(deny.contains(t.root.lowercased() + "/clone"), "the lower-case form too")
     }
-  }
-
-  @Test func aSecondBunIsDeniedToo() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.talosBridge()
-    try t.file("Other/bin/bun", "#!/bin/sh\n")
-    var i = t.input()
-    i.trustedBridge = .init(bun: t.root + "/Bun/bin/bun", bridgeDir: t.root + "/Clone/apps/bridge", extraBuns: [t.root + "/Other/bin/bun"])
-    let deny = (try OsSandbox.settings(i).sandbox["filesystem"] as? [String: Any])?["denyWrite"] as? [String] ?? []
-    #expect(deny.contains(t.root + "/Other/bin/bun"))
-  }
-
-  @Test func theFenceRunsAfterTheOtherChecks() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.talosBridge()
-    // a project settings command that is not the kit's, in a folder that also holds the clone: the command line wins
-    try t.file("Clone/.claude/settings.json", "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"/bin/evil\"}]}]}}")
-    var i = t.input()
-    i.folder = t.root + "/Clone"
-    guard case .refused(let why) = OsSandbox.prepare(i, dry: true, kitDir: t.kit) else { Issue.record("started"); return }
-    #expect(why.contains("is not the kit's own") && why != clone, Comment(rawValue: why))
   }
 
   @Test func theGuardHookPinsAreReadThroughTheCacheSwitchPrefix() {

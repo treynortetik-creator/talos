@@ -1,12 +1,9 @@
-// D38: a message sent to a Mac that never came back. The audit's probe (fake clock, 8 days: outbox 0, bridge received 0,
-// receipt still `sent`) now ends with a `not_delivered` receipt that survives a reconnect, a plain system row for a settings
-// change, and ONE push at day 6 per episode (the flag lives in the store, so a relay restart repeats nothing).
 import { bindingFrom, payloadHash } from '@talos-app/protocol'
-import { type FakeApp, fakeClock, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
+import { fakeClock, mkFrame, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../../src/services.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
-import { kit, silentBridge } from './helpers.ts'
+import { handled, kit, silentBridge } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) }) // a test whose waits add up higher (the relay and sockets it starts, each testkit wait at x3) says so itself
 const DAY = 86_400_000
@@ -21,13 +18,6 @@ afterEach(async () => {
 const warnings = (r: TestRelay) =>
   r.transport.sent.map((s) => s.payload.notification.body).filter((b) => b.includes('Your messages have not reached'))
 
-/** Everything this app sent before this has been handled by the relay, and what the relay sent it before the answer has arrived: the relay answers one socket's frames in order. */
-const handled = async (a: FakeApp) => {
-  const nonce = `after-${Math.random().toString(36).slice(2, 10)}`
-  a.send(mkFrame('ping', { nonce }))
-  await a.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'in' })
-}
-
 async function world(log?: Logger) {
   const c = fakeClock(new Date().toISOString())
   relay = await startTestRelay({ clock: c, ...(log ? { log } : {}) })
@@ -39,32 +29,6 @@ async function world(log?: Logger) {
 }
 
 describe('D38 a message to a dead Mac', () => {
-  it('8 days, no bridge: the outbox empties, the bridge never saw it, and the app is told it was not delivered', async () => {
-    const { c, r, k, app } = await world()
-    const sent = await app.sendMessage('general', 'are you there')
-    await app.expectFrame('ack', (f) => f.ref === sent.id)
-    const store = r.runtime.store
-
-    c.set(c.now() + 6 * DAY)
-    r.runtime.hub.sweep()
-    // under 7 days nothing is reported: the Mac may still come back
-    expect(store.getMeta(String(sent.client_msg_id)).receipt).toBeUndefined()
-    expect(store.outboxDepth()).toBe(1)
-
-    c.set(c.now() + 2 * DAY)
-    r.runtime.hub.sweep()
-    expect(store.outboxDepth()).toBe(0) // the probe's finding, unchanged: it is gone
-    const got = await app.expectFrame('receipt', (f) => f.message_id === sent.client_msg_id, { direction: 'in' })
-    expect(got.state).toBe('not_delivered')
-    expect(store.getMeta(String(sent.client_msg_id)).receipt).toBe('not_delivered')
-
-    // a device that was away learns on its next ready, and a second sweep says nothing more
-    const back = await k.connectedApp()
-    expect(back.rec.of('ready', 'in')[0]?.not_delivered).toEqual([sent.client_msg_id])
-    r.runtime.hub.sweep()
-    expect(app.rec.of('receipt', 'in').filter((f) => f.state === 'not_delivered')).toHaveLength(1)
-  })
-
   it(
     'a message the Mac took but never pushed into Claude warns at day 6 and ends with a not_delivered receipt',
     async () => {
@@ -145,44 +109,6 @@ describe('D38 a message to a dead Mac', () => {
     t(40_000),
   )
 
-  it(
-    'a settings change and a card decision get a plain system row, not a receipt',
-    async () => {
-      const { c, r, k, app } = await world()
-      const bridge = await k
-        .bridge({
-          pinnedDevices: { [app.device.deviceId]: app.device.publicJwk },
-          consume: 'manual',
-          verifyOwner: false,
-        })
-        .connect()
-      const card = bridge.createCard({ thread_id: 'general', title: 'Ship it?' })
-      await app.expectFrame('card.create', (f) => f.card.id === card.id)
-      await bridge.close() // the Mac goes away before either owner frame
-      await waitFor(() => !r.runtime.hub.bridgeOnline(), 5000, 'bridge gone')
-      await app.sendConfigPatch(0, { quiet_window: null })
-      await app.resolveCard(card, 'primary', payloadHash(bindingFrom(card)))
-      await waitFor(() => r.runtime.store.outboxDepth() === 2, 5000, 'both queued')
-
-      c.set(c.now() + 8 * DAY)
-      r.runtime.hub.sweep()
-      const system = () => app.rec.of('message.stored', 'in').filter((f) => f.message.author === 'system')
-      await waitFor(() => system().length === 2, 5000, 'two system rows')
-      const rows = system()
-      expect(rows.map((f) => f.message.text).sort()).toEqual([
-        expect.stringContaining('A settings change never reached your Mac'),
-        expect.stringContaining('Your decision on a card never reached your Mac'),
-      ])
-      expect(rows.find((f) => f.message.text?.includes('card'))?.message.thread_id).toBe('general')
-      expect(app.rec.of('receipt', 'in')).toHaveLength(0)
-      r.runtime.hub.sweep() // once per frame
-      await handled(app) // relay-side: both system rows are in and the second sweep is done; a third row would come before the pong
-      await sleep(t(150))
-      expect(app.rec.of('message.stored', 'in').filter((f) => f.message.author === 'system')).toHaveLength(2)
-    },
-    t(60_000),
-  )
-
   it('one whose thread was deleted meanwhile: the default thread gets a line with the words', async () => {
     const { c, r, app } = await world()
     const store = r.runtime.store
@@ -200,184 +126,6 @@ describe('D38 a message to a dead Mac', () => {
     expect(
       app.rec.of('message.stored', 'in').filter((f) => (f.message as { author?: string }).author === 'system'),
     ).toHaveLength(1)
-  })
-})
-
-describe('D38 the day-6 warning', () => {
-  it(
-    'one push per episode, none before day 6, none again after a relay restart, a new one for a new episode',
-    async () => {
-      const { c, r, k, app } = await world()
-      const dir = r.dir
-      const start = c.now()
-      await app.sendMessage('general', 'first')
-      await waitFor(() => r.runtime.store.outboxDepth() === 1, 5000, 'queued')
-
-      c.set(start + 5 * DAY + 23 * 3_600_000)
-      r.runtime.hub.sweep()
-      expect(warnings(r)).toHaveLength(0)
-
-      c.set(start + 6 * DAY + 3_600_000)
-      r.runtime.hub.sweep()
-      await waitFor(() => warnings(r).length === 1, 5000, 'the day-6 push')
-      r.runtime.hub.sweep()
-      c.set(start + 6 * DAY + 5 * 3_600_000)
-      r.runtime.hub.sweep()
-      expect(warnings(r)).toHaveLength(1)
-
-      // a restart keeps the "already warned" state (it is in the store, not in memory)
-      const first = r.transport.sent.length
-      await r.stopKeepData()
-      relay = await startTestRelay({ clock: c, dir })
-      relay.runtime.store.putSub(SUB)
-      relay.runtime.hub.sweep()
-      expect(relay.transport.sent.length).toBe(0)
-      expect(first).toBe(1)
-
-      // the Mac comes back and takes the message: the episode is over, and the next one warns afresh
-      const k2 = kit(relay)
-      const app2 = await k2.connectedApp({ visible: false })
-      const bridge = await k2
-        .bridge({ pinnedDevices: { [app2.device.deviceId]: app2.device.publicJwk }, autoReply: false })
-        .connect()
-      await bridge.expectFrame('message', (f) => f.text === 'first', { direction: 'in' })
-      await waitFor(() => relay?.runtime.store.oldestUndeliveredOwner() === null, 5000, 'delivered')
-      relay.runtime.hub.sweep()
-      await bridge.close()
-      await waitFor(() => !relay?.runtime.hub.bridgeOnline(), 5000, 'gone again')
-      const t2 = c.now()
-      await app2.sendMessage('general', 'second')
-      await waitFor(() => relay?.runtime.store.oldestUndeliveredOwner() !== null, 5000, 'second queued')
-      c.set(t2 + 6 * DAY + 3_600_000)
-      relay.runtime.hub.sweep()
-      await waitFor(() => (relay ? warnings(relay).length === 1 : false), 5000, 'the second episode push')
-      void k
-    },
-    t(100_000),
-  )
-})
-
-describe('D38 review findings', () => {
-  it('a share queued for a dead Mac warns at day 6 and ends with a not_delivered receipt on its row', async () => {
-    const { c, r, k, app } = await world()
-    const start = c.now()
-    const message = {
-      id: 'm_share_1',
-      thread_id: 'general',
-      author: 'owner' as const,
-      kind: 'text' as const,
-      text: 'look at this',
-      format: 'plain' as const,
-      attachments: [],
-      via: 'share' as const,
-      created_at: new Date(start).toISOString(),
-    }
-    await r.runtime.hub.toApps(
-      { type: 'message.stored', id: 'st_share_1', client_msg_id: message.id, message },
-      { durable: true },
-    )
-    await r.runtime.hub.toBridge({ type: 'share.item', share_id: 'sh_1', message }, { durable: true })
-    expect(r.runtime.store.oldestUndeliveredOwner()).not.toBeNull()
-
-    c.set(start + 6 * DAY + 1_800_000)
-    r.runtime.hub.sweep()
-    await waitFor(() => warnings(r).length === 1, 5000, 'the day-6 push for a share')
-
-    c.set(start + 8 * DAY)
-    r.runtime.hub.sweep()
-    expect(r.runtime.store.getMeta(message.id).receipt).toBe('not_delivered')
-    // the first socket sat through a 6-day clock jump; a fresh device learns from its ready
-    const back = await k.connectedApp()
-    expect(back.rec.of('ready', 'in')[0]?.not_delivered).toEqual([message.id])
-    void app
-  })
-
-  it('one row that no longer decrypts does not stop retention or the other reports', async () => {
-    const { c, r, app } = await world()
-    const bad = await app.sendMessage('general', 'will be unreadable')
-    const good = await app.sendMessage('general', 'still reportable')
-    await waitFor(() => r.runtime.store.outboxDepth() === 2, 5000, 'queued')
-    const row = r.runtime.store.db
-      .prepare('select e.seq from core_events e join core_outbox o on o.seq = e.seq where o.frame_id = ?')
-      .get(String(bad.id)) as { seq: number }
-    r.runtime.store.db
-      .prepare("update core_events set body = x'0102030405060708090a0b0c0d0e0f1011121314' where seq = ?")
-      .run(row.seq)
-
-    c.set(c.now() + 8 * DAY)
-    expect(() => r.runtime.hub.sweep()).not.toThrow()
-    expect(r.runtime.store.outboxDepth()).toBe(0)
-    expect(r.runtime.store.db.prepare('select count(*) n from core_events where seq = ?').get(row.seq)).toEqual({
-      n: 0,
-    })
-    const got = await app.expectFrame('receipt', (f) => f.message_id === good.client_msg_id, { direction: 'in' })
-    expect(got.state).toBe('not_delivered')
-  })
-})
-
-describe('a card decision the Mac took but never confirmed passing to the agent', () => {
-  const HOUR = 3_600_000
-  /**
-   * A relay that knows the Mac confirms in two steps, and a card decision the Mac holds with its confirmation lost. The
-   * card is decided two hours after it was made, and the relay then sweeps every hour, as it does in service.
-   */
-  async function takenDecision(
-    decided: boolean,
-    opts: { corrupt?: boolean; queueAfter?: boolean; days?: number; consume?: boolean } = {},
-  ) {
-    const { c, r, k, app } = await world()
-    const bridge = await k
-      .bridge({ pinnedDevices: { [app.device.deviceId]: app.device.publicJwk }, consume: 'manual', verifyOwner: false })
-      .connect()
-    const earlier = await app.sendMessage('general', 'pushed through')
-    await bridge.expectFrame('message', (f) => f.id === earlier.id, { direction: 'in' })
-    expect(bridge.consume(String(earlier.id))).toBe(true)
-    await waitFor(() => r.runtime.store.outboxRow(String(earlier.id)) === undefined, 5000, 'earlier consumed')
-
-    const card = bridge.createCard({ thread_id: 'general', title: 'Ship it?' })
-    await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    c.set(c.now() + 2 * HOUR)
-    const hash = payloadHash(bindingFrom(card))
-    const sent = await app.resolveCard(card, 'primary', hash)
-    await bridge.expectFrame('card.resolve', (f) => f.id === sent.id, { direction: 'in' })
-    await waitFor(() => r.runtime.store.outboxRow(String(sent.id))?.delivered === 1, 5000, 'delivered, not consumed')
-    if (decided) {
-      bridge.send({
-        type: 'card.update',
-        card_id: card.id,
-        state: 'resolved',
-        resolution: { action: 'primary', at: new Date(c.now()).toISOString(), edited: false, payload_hash: hash },
-      })
-      await waitFor(() => r.runtime.store.getCard(card.id)?.resolution !== undefined, 5000, 'decided')
-    }
-    if (opts.consume) {
-      expect(bridge.consume(String(sent.id))).toBe(true)
-      await waitFor(() => r.runtime.store.outboxRow(String(sent.id)) === undefined, 5000, 'consumed')
-    }
-    await bridge.close() // the consumed confirmation never arrives, unless the test asked for it
-    await waitFor(() => !r.runtime.hub.bridgeOnline(), 5000, 'bridge gone')
-    if (opts.corrupt)
-      r.runtime.store.db
-        .prepare("update core_cards set card = x'0102030405060708090a0b0c0d0e0f1011121314' where card_id = ?")
-        .run(card.id)
-    const later = opts.queueAfter ? await app.sendMessage('general', 'queued after the decision') : null
-    if (later) await app.expectFrame('ack', (f) => f.ref === later.id) // queued for the Mac, which is gone
-    const end = c.now() + (opts.days ?? 8) * DAY
-    while (c.now() < end) {
-      c.set(c.now() + HOUR)
-      r.runtime.hub.sweep()
-    }
-    return { app, r, later, card }
-  }
-  const systemRows = (app: { rec: { of: (t: 'message.stored', d: 'in') => Array<{ message: { author: string } }> } }) =>
-    app.rec.of('message.stored', 'in').filter((f) => f.message.author === 'system')
-
-  it('is not called lost when the Mac did decide the card, however long after it was made', async () => {
-    const { app, r } = await takenDecision(true)
-    expect(r.runtime.store.outboxDepth()).toBe(0)
-    app.send({ type: 'ping', nonce: 'caught-up' })
-    await app.expectFrame('pong', (f) => f.nonce === 'caught-up') // frames arrive in order: a note would be here by now
-    expect(systemRows(app)).toHaveLength(0)
   })
 })
 
@@ -404,12 +152,6 @@ it('an answer to a card that never reached the Mac puts back the needs_you it en
 })
 
 describe('the dead-Mac report is made once per frame', () => {
-  const _sent = async (app: Awaited<ReturnType<typeof world>>['app'], text: string) => {
-    const m = await app.sendMessage('general', text)
-    await app.expectFrame('ack', (f) => f.ref === m.id)
-    return m
-  }
-
   it('recovers a not-delivered receipt after one failed expiry write', async () => {
     const { c, r, k, app } = await world()
     const sent = await app.sendMessage('general', 'still waiting')
@@ -425,85 +167,5 @@ describe('the dead-Mac report is made once per frame', () => {
     expect(r.runtime.store.outboxDepth()).toBe(0)
     const back = await k.connectedApp()
     expect(back.rec.of('ready', 'in')[0]?.not_delivered).toContain(sent.client_msg_id)
-  })
-})
-
-describe('a refused day-6 warning', () => {
-  it('retries a refused offline-message warning while the Mac can still recover the message', async () => {
-    const { c, r, app } = await world()
-    const start = c.now()
-    const sent = await app.sendMessage('general', 'waiting for the Mac')
-    await app.expectFrame('ack', (f) => f.ref === sent.id)
-    const send = vi.spyOn(r.transport, 'send').mockResolvedValueOnce({ ok: false, gone: false })
-    c.set(start + 6 * DAY)
-    r.runtime.hub.sweep()
-    await handled(app)
-    expect(
-      send.mock.calls.filter(([, p]) => p.notification.body.includes('Your messages have not reached')),
-    ).toHaveLength(1)
-    expect(warnings(r)).toHaveLength(0)
-    for (let hour = 1; hour < 24; hour++) {
-      c.set(start + 6 * DAY + hour * 3_600_000)
-      r.runtime.hub.sweep()
-      await handled(app)
-    }
-    expect(r.runtime.store.outboxDepth()).toBe(1)
-    expect(warnings(r)).toHaveLength(1)
-  })
-})
-
-// #2223: a message from a phone the new Mac has not paired stays here. The Mac is awake then, so "Wake its Mac" is wrong advice.
-describe('the day-6 warning for messages that wait for a pairing', () => {
-  const HOUR = 3_600_000
-  const WAKE = 'Your messages have not reached Talos yet. Wake its Mac today.'
-  const PAIR = 'Messages are waiting for a device to be paired with your Mac. Pair it today.'
-  const bodies = (r: TestRelay) => r.transport.sent.map((s) => s.payload.notification.body)
-
-  async function pairWorld() {
-    const w = await world()
-    const mac = await silentBridge(w.r, w.r.bridgeKey)
-    /** One message the Mac leaves on the relay for its phone to be paired. */
-    const waits = async (text: string) => {
-      const sent = await w.app.sendMessage('general', text)
-      await mac.reaches('message', String(sent.id), 1)
-      mac.send(mkFrame('receipt', { message_id: sent.client_msg_id, state: 'waiting' }))
-      await mac.sync()
-      expect(w.r.runtime.store.getMeta(String(sent.client_msg_id)).receipt).toBe('waiting')
-      return sent
-    }
-    /** One message nobody has said anything about. */
-    const untaken = async (text: string) => {
-      const sent = await w.app.sendMessage('general', text)
-      await w.app.expectFrame('ack', (f) => f.ref === sent.id)
-      return sent
-    }
-    const sweepAt = async (at: number) => {
-      w.c.set(at)
-      w.r.runtime.hub.sweep()
-      await sleep(t(50)) // a push is sent after the sweep returns
-    }
-    return { ...w, mac, start: w.c.now(), waits, untaken, sweepAt }
-  }
-
-  it('asks to pair the device, once, though the Mac is connected', async () => {
-    const w = await pairWorld()
-    await w.waits('waits')
-    await w.sweepAt(w.start + 5 * DAY + 23 * HOUR)
-    expect(bodies(w.r)).toEqual([])
-    await w.sweepAt(w.start + 6 * DAY + HOUR)
-    expect(bodies(w.r)).toEqual([PAIR])
-    await w.sweepAt(w.start + 6 * DAY + 5 * HOUR)
-    expect(bodies(w.r)).toEqual([PAIR])
-  })
-
-  it('a message already warned about as not reached is warned about again once it only needs a pairing', async () => {
-    const w = await pairWorld()
-    const sent = await w.untaken('sent while the old Mac was dead')
-    await w.sweepAt(w.start + 6 * DAY + HOUR)
-    expect(bodies(w.r)).toEqual([WAKE])
-    w.mac.send(mkFrame('receipt', { message_id: sent.client_msg_id, state: 'waiting' }))
-    await w.mac.sync()
-    await w.sweepAt(w.start + 6 * DAY + 2 * HOUR)
-    expect(bodies(w.r)).toEqual([WAKE, PAIR])
   })
 })

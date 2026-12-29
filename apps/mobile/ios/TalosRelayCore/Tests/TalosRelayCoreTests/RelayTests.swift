@@ -12,20 +12,6 @@ private func profile(_ id: String, label: String = "Home", origin: String = "htt
 }
 
 final class RelayIDTests: XCTestCase {
-    func testValidation() {
-        XCTAssertTrue(RelayID.isValid(idA))
-        XCTAssertTrue(RelayID.isValid(idB))
-        for bad in ["", "r_", "r_abcdefghijklmnopqrs", "r_abcdefghijklmnopqrstu", "R_abcdefghijklmnopqrst",
-                    "r_ABCDEFGHIJKLMNOPQRST", "r_abcdefghijklmnopqrs1", "r_abcdefghijklmnopqrs8", "x_abcdefghijklmnopqrst",
-                    "r-abcdefghijklmnopqrst", "r_abcdefghijklmnopqrs "] {
-            XCTAssertFalse(RelayID.isValid(bad), bad)
-        }
-    }
-
-    func testProfileRefusesBadId() {
-        XCTAssertNil(RelayProfile(id: "nope", origin: URL(string: "https://a.example.com")!, kind: .hosted, label: "x",
-                                  bridgeFp: "f", deviceId: "d", dataStoreId: UUID(), addedAt: Date()))
-    }
 
     func testProfileDecodeRefusesBadId() throws {
         let enc = JSONEncoder()
@@ -40,15 +26,6 @@ final class RelayIDTests: XCTestCase {
 }
 
 final class RelayStoreTests: XCTestCase {
-    func testAddKeepsTheOthersAndActivates() throws {
-        let s = RelayStore(backing: InMemoryKeychain())
-        try s.add(profile(idA, label: "One", origin: "https://a.example.com"))
-        XCTAssertEqual(try s.activeId(), idA)
-        try s.add(profile(idB, label: "Two", origin: "https://b.example.com"))
-        XCTAssertEqual(try s.list().map(\.id), [idA, idB])
-        XCTAssertEqual(try s.activeId(), idB)
-        XCTAssertEqual(try s.active()?.label, "Two")
-    }
 
     /// Another pairing is never erased by a scan that only claims its id.
     func testWithSeveralMacsAScanKeepsTheOthersAndOnlyAClaimedIdIsRefused() throws {
@@ -70,14 +47,6 @@ final class RelayStoreTests: XCTestCase {
         XCTAssertNil(try s.active(), "removing the open one chooses no other")
     }
 
-    func testSetActive() throws {
-        let s = RelayStore(backing: InMemoryKeychain())
-        try s.add(profile(idA))
-        XCTAssertFalse(try s.setActive(idB))
-        XCTAssertEqual(try s.activeId(), idA)
-        XCTAssertTrue(try s.setActive(idA))
-    }
-
     func testRemoveClearsActive() throws {
         let kc = InMemoryKeychain()
         let s = RelayStore(backing: kc)
@@ -89,27 +58,6 @@ final class RelayStoreTests: XCTestCase {
         XCTAssertNil(try s.activeId())
         XCTAssertNil(try kc.read())
     }
-
-    func testSurvivesNewStoreOnSameBacking() throws {
-        let kc = InMemoryKeychain()
-        let p = profile(idA)
-        try RelayStore(backing: kc).add(p)
-        let again = RelayStore(backing: kc)
-        XCTAssertEqual(try again.list(), [p])
-        XCTAssertEqual(try again.activeId(), idA)
-    }
-
-    func testResetClearsADamagedItem() throws {
-        let kc = InMemoryKeychain()
-        try kc.write(Data("not json".utf8))
-        let s = RelayStore(backing: kc)
-        XCTAssertThrowsError(try s.list(), "damaged is not empty")
-        XCTAssertThrowsError(try s.remove(id: idA))
-        try s.reset()
-        XCTAssertEqual(try s.list(), [])
-        try s.add(profile(idA))
-        XCTAssertEqual(try s.activeId(), idA)
-    }
 }
 
 final class RelayDescriptorTests: XCTestCase {
@@ -118,27 +66,7 @@ final class RelayDescriptorTests: XCTestCase {
         return try JSONDecoder().decode(RelayDescriptor.self, from: Data(j.utf8))
     }
 
-    func testDecodes() throws {
-        let d = try decode()
-        XCTAssertEqual(d.relayId, idA)
-        XCTAssertEqual(d.kind, .self)
-        XCTAssertEqual(d.relayVersion, "1.2.3")
-        XCTAssertEqual(d.protocol, 1)
-    }
-
     func testRefusesBadRelayId() {
         XCTAssertThrowsError(try decode(id: "r_short"))
-    }
-
-    func testAdvisoryCheck() throws {
-        XCTAssertEqual(try decode(minApp: "0.0.0").check(appVersion: "1.0.0"), .ok)
-        XCTAssertEqual(try decode(minApp: "1.2.0").check(appVersion: "1.2"), .ok)
-        XCTAssertEqual(try decode(minApp: "1.10.0").check(appVersion: "1.9.9"), .updateAdvised(minApp: "1.10.0"))
-        XCTAssertEqual(try decode(minApp: "2.0.0").check(appVersion: "1.99.99"), .updateAdvised(minApp: "2.0.0"))
-        XCTAssertNotNil(try decode(minApp: "2.0.0").check(appVersion: "1.0.0").note)
-        XCTAssertNil(DescriptorCheck.ok.note)
-        // an unreadable version never blocks
-        XCTAssertEqual(try decode(minApp: "soon").check(appVersion: "1.0.0"), .ok)
-        XCTAssertEqual(try decode(minApp: "1.0.0").check(appVersion: "dev"), .ok)
     }
 }

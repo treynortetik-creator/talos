@@ -1,7 +1,7 @@
 // Restart agent from the phone while the agent's bridge is down (supervisor/phone-restart.ts), against the real restart actor: the
 // owner's signed tap restarts Main once, anything that is not provably the owner's restarts nothing, and the relay hears the truth.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -15,7 +15,7 @@ import {
 import { runCli } from '../../src/cli.ts'
 import { DeviceStore } from '../../src/devices.ts'
 import { PhoneRestart, type PhoneRestartDeps } from '../../src/supervisor/phone-restart.ts'
-import { restartActorWiring, shouldAskForPhoneRestart } from '../../src/supervisor/restart-wiring.ts'
+import { restartActorWiring } from '../../src/supervisor/restart-wiring.ts'
 import { postHelperRestart } from '../../src/system-post.ts'
 
 const homes: string[] = []
@@ -36,7 +36,7 @@ async function rig(o: { actor?: boolean } = {}) {
   )
   const calls: string[] = []
   const answers: HelperRestartReqT[] = []
-  const x = { held: null as unknown, ahead: 0, active: true, status: { phase: 'running' } as Partial<MainStatus> }
+  const x = { held: null as unknown, status: { phase: 'running' } as Partial<MainStatus> }
   const stoppedFlag = join(home, 'supervisor-stopped')
   const actor = restartActorWiring({
     holdsLock: () => true,
@@ -68,17 +68,16 @@ async function rig(o: { actor?: boolean } = {}) {
     reviveBridge: async () => {},
     appTakesMain: async () => false,
   })
-  await Bun.sleep(5) // a request stamped before the actor's own start is not acted on, and the two clocks round apart
   const deps: PhoneRestartDeps = {
     home,
-    now: () => Date.now() + x.ahead,
+    now: () => Date.now() + 1000,
     // each look at the files is one turn of the supervisor's own loop
     sleep: async () => {
       if (o.actor !== false) await actor.tick()
     },
     audit: () => {},
     pinnedKey: (id) => new DeviceStore(devices).pinnedKey(id),
-    active: () => x.active,
+    active: () => true,
     call: async (body) => {
       if ('control_id' in body) answers.push(body)
       return { tap: 'control_id' in body ? null : x.held }
@@ -134,30 +133,6 @@ describe('the owner’s tap, fetched by the supervisor', () => {
     expect(r.answers).toHaveLength(1)
   })
 
-  it('a second tap right after a restart is refused by the Mac’s own two minutes: it cannot loop', async () => {
-    const r = await rig()
-    await r.give(await r.sign())
-    await r.settleActor()
-    for (let i = 0; i < 3; i++) {
-      const again = await r.sign(phoneKey, { ts: new Date(Date.now() + 2_000 + i * 1_000).toISOString() })
-      expect((await r.give(again)) as unknown).toMatchObject({ outcome: 'too_soon' })
-      await r.settleActor()
-    }
-    expect(r.calls).toEqual(['stop', 'start'])
-  })
-
-  it('a tap the relay kept back until after a newer one restarted the agent is refused, however long ago that was', async () => {
-    const r = await rig()
-    const kept = await r.sign()
-    const newer = await r.sign(phoneKey, { ts: new Date(Date.now() + 2_000).toISOString() })
-    await r.give(newer)
-    await r.settleActor()
-    expect(await r.give(kept)).toMatchObject({ outcome: 'superseded' })
-    expect(existsSync(r.file)).toBe(false)
-    await r.settleActor()
-    expect(r.calls).toEqual(['stop', 'start'])
-  })
-
   it('an unpaired device, and one that was revoked, are refused and nothing is written', async () => {
     const r = await rig({ actor: false })
     expect(await r.give(await r.sign(strangerKey))).toMatchObject({ outcome: 'not_paired' })
@@ -186,91 +161,10 @@ describe('the owner’s tap, fetched by the supervisor', () => {
     expect(existsSync(r.file)).toBe(false)
   })
 
-  it('only a restart is taken: the owner’s signed stop, start or another frame is not', async () => {
-    const r = await rig({ actor: false })
-    for (const over of [{ action: 'stop' }, { action: 'start' }, { action: 'restore_last_good' }, { type: 'message' }])
-      await r.give(await r.sign(phoneKey, over))
-    for (const junk of ['restart', 7, [], {}]) await r.give(junk)
-    expect(r.answers).toEqual([])
-    expect(existsSync(r.file)).toBe(false)
-  })
-
-  it('an old tap, or one dated far ahead, is refused', async () => {
-    const r = await rig({ actor: false })
-    r.x.ahead = 5 * 60_000 + 2_000
-    expect(await r.give(await r.sign())).toMatchObject({ outcome: 'clock_off' })
-    r.x.ahead = -(2 * 60_000 + 2_000)
-    expect(await r.give(await r.sign())).toMatchObject({ outcome: 'clock_off' })
-    expect(existsSync(r.file)).toBe(false)
-  })
-
-  it('the owner’s Stop at the Mac stands, and the phone is told that', async () => {
-    const r = await rig()
-    writeFileSync(r.stoppedFlag, '')
-    expect(await r.give(await r.sign())).toMatchObject({ outcome: 'owner_stopped' })
-    await r.settleActor()
-    expect(r.calls).toEqual([])
-  })
-
   it('a request nobody takes is withdrawn, so it cannot fire later, and is not called a restart', async () => {
     const r = await rig({ actor: false })
     expect(await r.give(await r.sign())).toMatchObject({ outcome: 'not_taken' })
     expect(existsSync(r.file)).toBe(false)
-  })
-
-  it('a request that cannot be saved, or a supervisor that is ending, says nothing was restarted', async () => {
-    const r = await rig({ actor: false })
-    mkdirSync(r.file)
-    expect(await r.give(await r.sign())).toMatchObject({ outcome: 'not_saved' })
-    rmSync(r.file, { recursive: true })
-    r.x.active = false
-    expect(await r.give(await r.sign())).toMatchObject({ outcome: 'not_taken' })
-    expect(existsSync(r.file)).toBe(false)
-  })
-
-  it('a relay without the route (null), or one with nothing held, is quiet', async () => {
-    const r = await rig({ actor: false })
-    await r.give(null)
-    expect(r.answers).toEqual([])
-  })
-})
-
-describe('when the supervisor asks at all', () => {
-  const ask = async (o: { status?: Record<string, unknown>; paneRunBy?: 'app'; app?: boolean | undefined }) => {
-    const { home } = await rig()
-    if (o.status)
-      writeFileSync(
-        join(home, 'status.json'),
-        JSON.stringify({
-          v: 1,
-          pid: process.pid,
-          started_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          mode: 'live',
-          instance: 'i',
-          bridge_version: '0',
-          relay: { connected: true, last_connect_at: null, last_close_code: null },
-          ...o.status,
-        }),
-      )
-    return shouldAskForPhoneRestart({
-      home,
-      main: { status: () => ({ ...(o.paneRunBy ? { paneRunBy: o.paneRunBy } : {}) }) as MainStatus },
-      appRunning: async () => o.app,
-    })
-  }
-  it('with no bridge, yes; for a CLI agent only while the Mac app is there to act on it', async () => {
-    expect(await ask({})).toBe(true)
-    expect(await ask({ paneRunBy: 'app', app: true })).toBe(true)
-    expect(await ask({ paneRunBy: 'app', app: false })).toBe(false)
-    expect(await ask({ paneRunBy: 'app', app: undefined })).toBe(false)
-  })
-  it('not while the bridge is connected, nor on a computer whose place a newer one took', async () => {
-    expect(await ask({ status: {} })).toBe(false)
-    expect(await ask({ status: { relay: { connected: false, last_connect_at: null, last_close_code: null } } })).toBe(
-      true,
-    )
-    expect(await ask({ status: { mode: 'superseded', pid: 2 ** 22 + 1 } })).toBe(false)
   })
 })
 

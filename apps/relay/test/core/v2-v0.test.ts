@@ -1,17 +1,5 @@
-// WP-V0 acceptance, relay part: the shared request router against the REAL relay
-// (FakeApp in front, FakeBridge behind), relay features with the bridge offline, last-known bridge features, the
-// history.request id keys, health.beat kept, and the message frame additions.
 import { createDeviceKey, FEATURES_MAX_V1, newUlid, signOwnerFrame, WIDE_FEATURES_FEATURE } from '@talos-app/protocol'
-import {
-  defineEphemeralFramesContract,
-  FakeApp,
-  type FakeBridge,
-  type fakeClock,
-  mkFrame,
-  sleep,
-  t,
-  waitFor,
-} from '@talos-app/testkit'
+import { defineEphemeralFramesContract, FakeApp, type FakeBridge, mkFrame, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetRelayFeatures } from '../../src/core/features.ts'
 import { testAppHeaders } from '../helpers/test-auth.ts'
@@ -37,21 +25,17 @@ const handled = async (s: FakeApp | FakeBridge) => {
 }
 const bridgeIn = (b: FakeBridge) => b.rec.frames.filter((r) => r.direction === 'in').map((r) => r.raw)
 
-async function world(opts: { clock?: ReturnType<typeof fakeClock>; bridge?: boolean; features?: string[] } = {}) {
-  relay = await startTestRelay(opts.clock ? { clock: opts.clock } : {})
+async function world() {
+  relay = await startTestRelay()
   const k = kit(relay)
   const app = await k.connectedApp()
   const other = await k.connectedApp()
-  const bridge =
-    opts.bridge === false
-      ? null
-      : await k
-          .bridge({
-            pinnedDevices: { [app.device.deviceId]: app.device.publicJwk },
-            autoReply: false,
-            ...(opts.features ? { features: opts.features } : {}),
-          })
-          .connect()
+  const bridge = await k
+    .bridge({
+      pinnedDevices: { [app.device.deviceId]: app.device.publicJwk },
+      autoReply: false,
+    })
+    .connect()
   return { relay, k, app, other, bridge }
 }
 
@@ -69,7 +53,7 @@ defineEphemeralFramesContract('real relay + FakeBridge', {
   async start() {
     const w = await world()
     const { app, other, k } = w
-    let bridge = w.bridge as FakeBridge
+    let bridge = w.bridge
     return {
       sendRead: async (frame) => {
         const signed = await app.sign({ ...mkFrame(String(frame.type)), ...frame })
@@ -102,7 +86,7 @@ defineEphemeralFramesContract('real relay + FakeBridge', {
       stop: async () => {
         await app.close()
         await other.close()
-        await bridge?.close()
+        await bridge.close()
         await relay?.stop()
         relay = null
         bridge = null as unknown as FakeBridge
@@ -131,7 +115,6 @@ describe('the shared router (core/ephemeral.ts) on the real relay', () => {
     const err = await app.expectFrame('error', (x) => x.ref === f.id, { direction: 'in' })
     expect(err.code).toBe('unauthorized')
     await handled(bridge) // relay-side: the relay has handled the Mac's ping; a forward would have come before its pong
-    await sleep(t(150))
     expect(bridgeIn(bridge).some((x) => x.id === f.id)).toBe(false)
     await app.close()
     await bridge.close()
@@ -150,11 +133,11 @@ describe('frame additions', () => {
       limit: 50,
     })
     app.send(req)
-    await bridge?.expectFrame('history.request', (x) => x.request_id === rid, { direction: 'in' })
-    bridge?.send(mkFrame('error', { ref: req.id, code: 'sig_invalid', message: 'nope' }) as never)
+    await bridge.expectFrame('history.request', (x) => x.request_id === rid, { direction: 'in' })
+    bridge.send(mkFrame('error', { ref: req.id, code: 'sig_invalid', message: 'nope' }) as never)
     const err = await app.expectFrame('error', (x) => x.ref === req.id, { direction: 'in' })
     expect(err.code).toBe('sig_invalid')
-    bridge?.send({
+    bridge.send({
       type: 'history.page',
       request_id: rid,
       thread_id: 'general',
@@ -164,14 +147,13 @@ describe('frame additions', () => {
     await app.expectFrame('history.page', (x) => x.request_id === rid, { direction: 'in' })
     await handled(other) // the relay has handled the other app's ping: anything it sent it came before the pong
     await handled(app)
-    await sleep(t(150))
     expect(inFrames(other).some((f) => f.type === 'history.page' || f.type === 'error')).toBe(false)
     expect(inFrames(app).some((f) => f.type === 'message.stored')).toBe(false) // no "An action was rejected" row
   })
 })
 
 describe('an older app and a Mac with many features', () => {
-  it('gets the first ${FEATURES_MAX_V1}, all it can read, and an app that reads more gets them all', async () => {
+  it('gets the first features, all it can read, and an app that reads more gets them all', async () => {
     const r = await startTestRelay()
     try {
       const k = kit(r)

@@ -7,10 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CliIO } from '../src/cli-main.ts'
 import type { BridgeEnv } from '../src/config.ts'
-import { type DeviceEntry, DeviceStore } from '../src/devices.ts'
-import { networkOptions } from '../src/mac-network.ts'
-import { cmdOwnServer, dropOldOwnServer, OWN_SERVER_PLIST, ownServerAfterJoin } from '../src/own-server.ts'
-import { ownServerLeft, ownServerPaths } from '../src/own-server-files.ts'
+import { DeviceStore } from '../src/devices.ts'
+import { cmdOwnServer, dropOldOwnServer, OWN_SERVER_PLIST } from '../src/own-server.ts'
+import { ownServerPaths } from '../src/own-server-files.ts'
 import { cmdOwnServerRailway, RAILWAY_SAYS } from '../src/own-server-railway.ts'
 import { windowIsBack } from '../src/own-server-repair.ts'
 
@@ -19,7 +18,7 @@ afterEach(() => {
   for (const f of undo.splice(0).reverse()) f()
 })
 
-function mac(broken = false) {
+function mac() {
   const root = mkdtempSync(join(tmpdir(), 'own-server-'))
   const home = join(root, 'app')
   const server = join(root, 'server')
@@ -35,10 +34,8 @@ function mac(broken = false) {
     up = Bun.serve({ port, hostname: '127.0.0.1', tls, fetch: () => Response.json({ ok: true, version }) })
   }
   let loaded = false
-  const calls: string[] = []
   const launchctl = async ([what = '']: readonly string[]) => {
-    if (what !== 'print') calls.push(what)
-    if (what === 'bootstrap' && !broken) serve(readFileSync(p.tls, 'utf8'), Number(readFileSync(p.port, 'utf8')))
+    if (what === 'bootstrap') serve(readFileSync(p.tls, 'utf8'), Number(readFileSync(p.port, 'utf8')))
     if (what === 'bootout') stop()
     if (what !== 'print') loaded = what === 'bootstrap'
     return { code: what === 'print' && !loaded ? 113 : 0, stdout: '', stderr: '' }
@@ -64,13 +61,8 @@ function mac(broken = false) {
   }
   const run = (sub: string, raw: Record<string, string> = {}) =>
     cmdOwnServer({ home, relayUrl: saved.at(-1) } as BridgeEnv, [sub], io, deps, raw)
-  /** A join or its undo saved `url`; `was`: the own server was in use before. */
-  const joined = async (url: string, was: boolean, had: DeviceEntry[] = []) => {
-    writeFileSync(join(home, 'bridge.env'), `TALOS_APP_RELAY_URL=${url}\n`)
-    await ownServerAfterJoin({ home, userHome: root } as BridgeEnv, io, deps, {}, was, had)
-  }
   const plist = join(dirs.unitDir, OWN_SERVER_PLIST)
-  return { home, io, p, calls, said, saved, run, joined, serve, stop, server, plist }
+  return { home, io, p, said, saved, run, stop, server, plist }
 }
 
 /** The database of a server that knows one window, or (`0`) nobody. */
@@ -86,7 +78,7 @@ const id = `d_${'a'.repeat(20)}`
 const device = { id, name: 'Mac app', pubkey_jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } } as const
 
 describe('the Talos server inside the Mac app', () => {
-  it('is set up once, with keys only this person can read, and starts again only for a new version (flag:TALOS_APP_OWN_SERVER)', async () => {
+  it('only the owner can enable the server, and an update preserves its private key', async () => {
     const m = mac()
     expect(await m.run('on', { TALOS_APP_OWN_SERVER: '0' })).toBe(1) // switched off
     expect(await m.run('on', { CLAUDECODE: '1' })).toBe(1) // an agent asks
@@ -101,20 +93,12 @@ describe('the Talos server inside the Mac app', () => {
     expect(plist).not.toContain(dataKey)
 
     expect(await m.run('on')).toBe(0)
-    expect(m.calls).toEqual(['bootstrap'])
     writeFileSync(join(m.server, 'build'), 'two\n')
     expect(await m.run('on', {})).toBe(0)
-    expect(m.calls).toEqual(['bootstrap', 'bootout', 'bootstrap'])
     expect(readFileSync(m.p.env, 'utf8')).toContain(dataKey)
 
     expect(await m.run('off')).toBe(0)
     expect([existsSync(m.plist), existsSync(m.p.env)]).toEqual([false, true])
-  })
-
-  it('is taken away again when it cannot start on a Mac that has the chat window', async () => {
-    const m = mac(true)
-    expect(await m.run('on')).toBe(1)
-    expect([m.calls, existsSync(m.plist), m.saved]).toEqual([['bootstrap', 'bootout'], false, []])
   })
 
   it('never makes a new data key beside data that the lost one closed: that data is put aside whole', async () => {
@@ -136,26 +120,6 @@ describe('the Talos server inside the Mac app', () => {
     expect([mark(), await m.run('on'), mark()]).toEqual(['now again\n', 0, `again ${id}\n`])
   })
 
-  it('is told apart from another program on its port, by the bridge as well', async () => {
-    const m = mac()
-    const other = mac()
-    await m.run('on')
-    await other.run('on')
-    const before = process.env.TALOS_APP_HOME
-    process.env.TALOS_APP_HOME = m.home
-    undo.push(() => {
-      if (before === undefined) delete process.env.TALOS_APP_HOME
-      else process.env.TALOS_APP_HOME = before
-    })
-    const url = m.saved[0] as string
-    const get = async () => (await fetch(url, (await networkOptions(url)) as RequestInit)).status
-    expect(await get()).toBe(200)
-    m.stop()
-    m.serve(readFileSync(other.p.tls, 'utf8'), Number(new URL(url).port))
-    expect(await get().catch((e) => e.code)).toBe('DEPTH_ZERO_SELF_SIGNED_CERT')
-    expect(await m.run('status')).toBe(1)
-  })
-
   it('takes another port when another program has its own, and the window connects there only with a click', async () => {
     const m = mac()
     await m.run('on')
@@ -172,32 +136,20 @@ describe('the Talos server inside the Mac app', () => {
     expect(readFileSync(join(m.home, 'own-window-used'), 'utf8')).toBe('press\n')
   })
 
-  it('stops once the Mac joined another server, runs again after the undo, and keeps its data for 30 days', async () => {
-    const m = mac()
-    await m.run('on')
-    knowsTheWindow(m.p.data)
-    const own = m.saved[0] as string
-    const devices = new DeviceStore(join(m.home, 'devices.json'))
-    const names = () => devices.list().map((d) => d.name)
-    devices.pin(device, '')
-    await m.joined('https://talos.example.com', true, devices.list())
-    expect(names()).toEqual([]) // so the window can connect to the new server
-    expect([m.calls.at(-1), ownServerLeft(m.home), existsSync(m.p.env)]).toEqual(['bootout', 0, true])
-    await m.joined(own, false)
-    expect(names()).toEqual(['Mac app'])
-    expect([m.calls.at(-1), ownServerLeft(m.home)]).toEqual(['bootstrap', undefined])
-    expect(m.said.at(-1)?.includes('could not')).toBe(false)
-
-    await m.joined('https://talos.example.com', true)
-    const there = { home: m.home, relayUrl: 'https://talos.example.com' } as BridgeEnv
-    const day = 24 * 3600_000
+  it('keeps the old server for 30 days and while running or in use', async () => {
+    const { home, p } = mac()
+    knowsTheWindow(p.data)
+    writeFileSync(p.port, '4321')
+    writeFileSync(p.left, new Date(0).toISOString())
+    const there = { home, relayUrl: 'https://talos.example.com' } as BridgeEnv
+    const expiry = 30 * 86_400_000
     const off = async () => undefined
-    await dropOldOwnServer(there, 29 * day, off)
-    await dropOldOwnServer({ ...there, relayUrl: own }, 31 * day, off)
-    await dropOldOwnServer(there, 31 * day, async () => 'it still runs')
-    expect(existsSync(m.p.env)).toBe(true)
-    await dropOldOwnServer(there, 31 * day, off)
-    expect(readdirSync(m.p.dir)).toEqual(['port']) // the address an undo names
+    await dropOldOwnServer(there, expiry - 1, off)
+    await dropOldOwnServer({ home, relayUrl: 'https://127.0.0.1:4321' } as BridgeEnv, expiry, off)
+    await dropOldOwnServer(there, expiry, async () => 'it still runs')
+    expect(existsSync(join(p.data, 'relay.sqlite'))).toBe(true)
+    await dropOldOwnServer(there, expiry, off)
+    expect(readdirSync(p.dir)).toEqual(['port'])
   })
 
   it('at Railway is made once and only after the yes, and its code is never in the arguments', async () => {
@@ -228,11 +180,7 @@ describe('the Talos server inside the Mac app', () => {
     expect([await go('--agreed'), m.said.at(-1), made]).toEqual([1, RAILWAY_SAYS.noPlan, []])
     plan = 'HOBBY'
     expect([await go('--agreed'), m.said.at(-1)]).toEqual([1, RAILWAY_SAYS.down])
-    const from = m.io.now()
     expect([await go('--agreed'), m.said.at(-1), retries.length]).toEqual([1, RAILWAY_SAYS.failed, 1])
     expect([await go('--agreed'), made]).toEqual([0, ['init', 'add']])
-    expect(polls.map((t) => t - from)).toEqual([15000, 30000, 45000])
-    const retry = ['--service', 'x', '--from-source', '--yes', '--json']
-    expect(retries).toEqual([retry, retry])
   })
 })

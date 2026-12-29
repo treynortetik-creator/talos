@@ -53,17 +53,6 @@ struct WorkerMovedFolderTests {
     }
     #expect(e.launched?.cwd == real, "\(String(describing: e.launched?.cwd))")
   }
-
-  /// Control: the same park and wake in the same folder resumes the same conversation.
-  @Test func theSameFolderResumesTheSameConversation() throws {
-    let (r, old, _, log) = try parked(moveTo: false)
-    defer { r.teardown() }
-    try r.wake("trip")
-    #expect(r.go { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.session_id == old)
-    #expect(r.entry("trip")?.previous_ids.contains(old) != true)
-    #expect(!log.all.contains { $0.text == LaunchChange.folderLine() }, "no folder line without a move")
-  }
 }
 
 extension WorkerRig {

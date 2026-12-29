@@ -1,5 +1,3 @@
-// PR9 review: failing unit tests against packages/integrations on wp3b/integrations-batch2.
-// Run: copy to packages/integrations/test/wp3b/ and `pnpm vitest run <file>`.
 import { describe, expect, it } from 'vitest'
 import { catalog } from '../../src/catalog.ts'
 import { fixture } from '../wp3/helpers.ts'
@@ -12,10 +10,7 @@ const conn = (integration: 'jira') => ({
   extra: { site: 'example.atlassian.net' },
 })
 
-// F5 (MEDIUM): a Bearer/admin webhook body with a `talos` key is treated as a polled issue. The suggested Automation body
-// puts {{comment.body}} in unescaped, so any commenter can inject `"talos":{…},"issue":{…}` and forge an
-// "assigned to you" event with a link to an attacker's own *.atlassian.net site.
-describe('F5: only the relay poller may use the polled shape', () => {
+describe('only the relay poller may use the polled shape', () => {
   it('a webhook body carrying a talos key is not normalized as a polled issue', async () => {
     const body = {
       kind: 'comment',

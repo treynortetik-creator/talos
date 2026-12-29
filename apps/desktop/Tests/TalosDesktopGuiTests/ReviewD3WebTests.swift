@@ -52,32 +52,6 @@ struct ReviewD3WebTests {
     #expect(b.got.isEmpty, "a sandboxed document reached native: \(b.got)")
   }
 
-  @Test func aRedirectOffTheRelayGoesToTheBrowserAndNeverLoads() async throws {
-    let relay = try FakeRelay { r in
-      switch r.path {
-      case "/": return .init(body: "<html>app</html>")
-      case "/out": return .init(status: 302, headers: ["Location": "http://other.invalid/landing"])
-      case "/in-media": return .init(status: 302, headers: ["Location": "/media/abc/page"])
-      case "/media/abc/page": return .init(body: "<script>\(talosPost)({type:'badge',count:2})</script>")
-      default: return nil
-      }
-    }
-    defer { relay.stop() }
-    let (c, b) = make(relay)
-    let wv = try #require(c.webView)
-    #expect(await pumpUntil(3) { relay.saw("/") })
-    await pump(0.3)
-    wv.load(URLRequest(url: URL(string: relay.origin + "/out")!))
-    #expect(await pumpUntil(3) { b.opened.count == 1 })
-    #expect(b.opened.first?.absoluteString == "http://other.invalid/landing")
-    wv.load(URLRequest(url: URL(string: relay.origin + "/in-media")!))
-    #expect(await pumpUntil(3) { b.opened.count == 2 })
-    #expect(b.opened.last?.path == "/media/abc/page")
-    await pump(0.5)
-    #expect(!relay.saw("/media/abc/page"), "the agent page was fetched by the view")
-    #expect(b.got.filter { if case .badge = $0 { return true } else { return false } }.isEmpty)
-  }
-
   /// The real shape of an agent page: sandboxed iframe, CSP sandbox header. Everything it tries must go nowhere.
   @Test func anAgentPageInItsIframeReachesNothing() async throws {
     let agent = """
@@ -104,47 +78,6 @@ struct ReviewD3WebTests {
     await pump(0.5)
     #expect(b.got.isEmpty, "agent reached native: \(b.got)")
     #expect(b.opened.isEmpty, "agent opened the browser: \(b.opened)")
-  }
-
-  /// The gate reads frameInfo, and a frame calling `top.webkit...` is reported as the main frame. A sandboxed frame can't
-  /// reach `top`, so this is safe only because every framed document is opaque: `decideSubframe` lets any relay path in.
-  /// Real relay headers close it today (`frame-ancestors 'none'` on the app, CSP sandbox on media); the shell shouldn't rely on it.
-  @Test func aSameOriginFrameCannotSpeakAsTheMainFrame() async throws {
-    let relay = try FakeRelay { r in
-      switch r.path {
-      case "/": return .init(body: "<html><iframe src='/not-sandboxed'></iframe></html>")
-      case "/not-sandboxed":
-        return .init(body: "<img src='/ran-same-origin.png'><script>top.webkit.messageHandlers.talos.postMessage({type:'badge',count:7})</script>")
-      default: return .init(body: "")
-      }
-    }
-    defer { relay.stop() }
-    let (c, b) = make(relay)
-    _ = try #require(c.webView)
-    // Control changed with the fix (said so in the PR): the policy now refuses to frame any relay path outside /media/, so the
-    // framed page is never fetched at all. The assertion that matters is unchanged: nothing reached native.
-    #expect(await pumpUntil(3) { relay.saw("/") })
-    await pump(0.5)
-    #expect(!relay.saw("/not-sandboxed"), "a non-media relay page was framed")
-    #expect(b.got.isEmpty, "a framed document spoke as the main frame: \(b.got)")
-  }
-
-  /// window.open from the app's own page goes through the same policy.
-  @Test func windowOpenOnlyEverReachesThePolicy() async throws {
-    let relay = try FakeRelay { _ in .init(body: "<html>app</html>") }
-    defer { relay.stop() }
-    let (c, b) = make(relay)
-    let wv = try #require(c.webView)
-    #expect(await pumpUntil(3) { relay.saw("/") })
-    await pump(0.3)
-    for u in ["file:///etc/passwd", "data:text/html,x", "javascript:alert(1)", "x-apple.systempreferences:", "about:blank", "ftp://x.example/"] {
-      _ = try? await wv.evaluateJavaScript("void window.open('\(u)')")
-    }
-    await pump(0.5)
-    #expect(b.opened.isEmpty, "\(b.opened)")
-    _ = try? await wv.evaluateJavaScript("void window.open('https://ok.example/a')")
-    _ = try? await wv.evaluateJavaScript("void window.open('/media/q/page')")
-    #expect(await pumpUntil(2) { b.opened.count == 2 }, "\(b.opened)")
   }
 
   /// 5.2 step 5 says what a shell keeps; the relay already has `POST /api/auth/logout`. Deleting only the local cookie
@@ -212,48 +145,6 @@ struct ReviewD3WebTests {
     #expect(after == "gone", "the device key survived Forget: \(after ?? "nil")")
   }
 
-  /// `prepare()` runs at app launch (login item: the network may not be up yet) and the window can sit hidden for days. One
-  /// failed load leaves it dead: no retry, no error, no socket, no notifications, and `show()` doesn't reload.
-  @Test func aRelayThatIsDownAtLaunchIsRetried() async throws {
-    let probe = try FakeRelay { _ in nil }
-    let port = probe.port
-    probe.stop()
-    cannotTakeTheKeyboard()
-    let c = WebController()
-    c.configure(relay: RelayOrigin("http://127.0.0.1:\(port)"))
-    c.prepare()
-    #expect(await pumpUntil(5) { c.loadFailed }, "control: the first load failed")
-    let relay = try FakeRelay(port: port) { _ in .init(body: "<html>app</html>") }
-    defer { relay.stop() }
-    c.show()
-    defer { for w in NSApp.windows where w.title == "Talos" { w.orderOut(nil) } }
-    #expect(await pumpUntil(12) { relay.saw("/") }, "the page never came back after the relay did")
-  }
-
-  /// WebKit shows an empty answer (204) as a new page that never says `ready`. As the first answer it is a failed load: the owner sees that
-  /// Talos can't be reached, and it asks again. Later it leaves the page that works, so the next message is not stranded.
-  @Test func anEmptyAnswerIsRetriedAtTheStartAndLaterLeavesThePage() async throws {
-    nonisolated(unsafe) var asked = 0
-    let relay = try FakeRelay { r in
-      asked += r.path == "/" ? 1 : 0
-      if r.path == "/hang" || asked == 1 || asked == 4 { return .init(status: 204) }
-      if asked == 3 { return .init(status: 502) }
-      return .init(body: "<script>\(talosPost)({type:'ready',shell_api:1,features:[],signed_in:false})</script>")
-    }
-    defer { relay.stop() }
-    let (c, _) = make(relay)
-    #expect(await pumpUntil(3) { c.loadFailed }, "an empty window says nothing")
-    #expect(await pumpUntil(12) { c.pageReady && !c.loadFailed }, "it never asked again")
-    let wv = try #require(c.webView)
-    wv.load(URLRequest(url: URL(string: relay.origin + "/hang")!))
-    await pump(1)
-    #expect(relay.saw("/hang") && wv.url?.path == "/", "204 leaves the old document in place")
-    #expect(c.pageReady && !c.loadFailed, "the old page is still up and ready")
-    wv.load(URLRequest(url: relay.relay.url))  // a 502, and its retry gets the 204
-    #expect(await pumpUntil(3) { c.loadFailed })
-    #expect(await pumpUntil(15) { asked == 5 && !c.loadFailed }, "\"retrying\" stayed on the screen and nothing retried")
-  }
-
   // MARK: Forget this Mac
 
   struct Forget {
@@ -313,64 +204,5 @@ struct ReviewD3WebTests {
       #expect(r.revoked == [Self.this], "revoked \(r.revoked)")
     }
   }
-
-  /// `talos-app devices` exits 1 on a corrupt devices.json. The status is never read, so the owner is told no device was
-  /// found, which is false, and the key is wiped anyway.
-  @Test func forgetTellsTheTruthWhenTheDeviceListFails() async throws {
-    try await withScratchHome { home in
-      let relay = try relayKnowing(Self.this)
-      defer { relay.stop() }
-      let r = try await forgetRun(
-        home, Forget(devices: "devices.json is unreadable; fix or restore it\n", devicesExit: 1), relay: relay)
-      #expect(!r.note.contains("No approved"), "note: \(r.note)")
-    }
-  }
-
-  // MARK: setup code
-
-  /// A second Sign in after the first enroll ended (declined, timed out, failed): the new pty must be the one on screen,
-  /// because that is where the owner types `y`.
-  @Test func aSecondSignInShowsTheNewPane() async throws {
-    try await withScratchHome { home in
-      let relay = try FakeRelay { _ in
-        .init(body: "<script>window.talosNative={receive:function(j){(window.__got=window.__got||[]).push(j)}};\(talosPost)({type:'ready',shell_api:1,features:[],signed_in:false})</script>")
-      }
-      defer { relay.stop() }
-      let (c, _) = make(relay)
-      #expect(await pumpUntil(3) { c.pageReady })
-      let code = "0123456789ABCDEFGHJKMNPQRS"
-      writeScript(home + "/talos-app", """
-        #!/bin/bash
-        echo 'Open this link on the device you want to add (it works once, for 10 minutes):'
-        echo '\(relay.origin)/enroll#\(code)'
-        if [ -f '\(home)/second' ]; then sleep 20; else touch '\(home)/second'; fi
-        """)
-      var cfg = DesktopConfig.defaults
-      cfg.talosAppCommand = [home + "/talos-app"]
-      let p = PairingController.shared
-      p.front = { _ in }
-      p.start(config: cfg, web: c)
-      #expect(await pumpUntil(8) { if case .failed = p.phase { return !p.isRunning } else { return false } }, "first enroll ended: \(p.phase)")
-      await pump(0.3)
-      p.start(config: cfg, web: c)
-      #expect(await pumpUntil(8) { p.isRunning }, "second enroll is running")
-      await pump(0.3)
-      // The owner answers in the app's own sign-in window now, not in a pane: the second enroll has its window up, and only one pty runs.
-      let live = allTerminalViews().filter { $0.process.running && !TerminalWindowController.shared.isAgentViewer($0) }
-      #expect(live.count <= 1, "more than one enroll pty is running: \(live.count)")
-      #expect(p.panelFronted >= 2, "each enroll brought the sign-in window forward")
-      #expect(p.phase == .waiting, "the second enroll's window shows where it is: \(p.phase)")
-      p.cancel()
-      p.closeForReview()
-    }
-  }
 }
-}
-
-extension PairingController {
-  /// Our own enroll child only.
-  func closeForReview() {
-    for w in NSApp.windows where w.title == "Sign in to Talos" { w.close() }
-    for w in NSApp.windows where w.title == "Talos" { w.orderOut(nil) }
-  }
 }

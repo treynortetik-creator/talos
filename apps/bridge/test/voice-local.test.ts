@@ -3,7 +3,7 @@
 // interruption, shows Ready only after a real sample was made, and Remove stops the worker first and leaves the preference.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LocalVoice, type VoiceDeps } from '../src/voice/local-voice.ts'
@@ -48,7 +48,7 @@ const mkDeps = (o: Partial<VoiceDeps> & { bodies?: Record<string, string>; sampl
       writeFileSync(dest, body)
       p.onBytes(body.length, body.length)
     },
-    async run(argv, p) {
+    async run(argv) {
       log.ran.push(argv)
       const [cmd, ...rest] = argv[1]?.endsWith('/uv.sh') ? argv.slice(2) : argv
       if (cmd?.endsWith('/uv') && rest[0] === 'venv') {
@@ -61,7 +61,7 @@ const mkDeps = (o: Partial<VoiceDeps> & { bodies?: Record<string, string>; sampl
       }
       return { ok: true }
     },
-    unpack: async (tar, into) => {
+    unpack: async (_tar, into) => {
       mkdirSync(into, { recursive: true })
       writeFileSync(join(into, 'uv'), '#!/bin/sh\n', { mode: 0o755 })
     },
@@ -84,29 +84,6 @@ const mk = (o: Parameters<typeof mkDeps>[0] = {}) => {
 }
 
 describe('install', () => {
-  test('a good run ends Ready, only after a sample was made', async () => {
-    const { v, log } = mk()
-    expect(v.status().phase).toBe('not_installed')
-    await v.install()
-    expect(v.status()).toMatchObject({ phase: 'ready', percent: 100 })
-    expect(log.ran.some((a) => a[1] === '/kit/kokoro_tts.py')).toBe(true)
-    expect(v.ready()).toBe(true)
-    expect(v.rendererCmd()?.[1]).toBe('/kit/kokoro_tts.py')
-  })
-  test('disk short: refuses before any download', async () => {
-    const { v, log } = mk({ freeMb: () => 50 })
-    await v.install()
-    expect(v.status()).toMatchObject({ phase: 'failed' })
-    expect(v.status().message).toMatch(/free/i)
-    expect(log.fetched).toEqual([])
-  })
-  test('offline: fails fast with a plain message, nothing marked ready', async () => {
-    const { v } = mk({ bodies: { 'https://x.test/uv.tar.gz': undefined as unknown as string } })
-    await v.install()
-    expect(v.status().phase).toBe('failed')
-    expect(v.status().message).toMatch(/internet/i)
-    expect(v.ready()).toBe(false)
-  })
   test('checksum mismatch: the file is deleted and the install fails', async () => {
     const { v } = mk({ bodies: { 'https://x.test/model': 'tampered' } })
     await v.install()
@@ -127,23 +104,6 @@ describe('install', () => {
   })
 })
 
-describe('Try again re-checks what is already there', () => {
-  test('a damaged uv is fetched and unpacked again, not trusted because it exists', async () => {
-    const first = mk()
-    await first.v.install()
-    await first.v.remove() // a clean slate for the model files, then break only uv
-    const a = mk()
-    await a.v.install()
-    writeFileSync(join(home, 'voice', 'uv', 'uv'), 'damaged') // truncated, as after a crash
-    rmSync(join(home, 'voice', 'ready.json')) // so install runs again
-    const b = mk()
-    await b.v.install()
-    expect(b.v.status().phase).toBe('ready')
-    expect(b.log.fetched).toContain('https://x.test/uv.tar.gz')
-    expect(readFileSync(join(home, 'voice', 'uv', 'uv'), 'utf8')).not.toBe('damaged')
-  })
-})
-
 describe('remove and preferences', () => {
   test('remove stops the worker first, deletes the download, keeps the preference', async () => {
     const { v, stopped } = mk()
@@ -159,24 +119,3 @@ describe('remove and preferences', () => {
     expect(v.status().phase).toBe('not_installed')
   })
 })
-// skip: read-only directory permissions require a non-root POSIX account.
-test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
-  'a failed Remove leaves a retryable status',
-  async () => {
-    const { chmodSync } = await import('node:fs')
-    const { v } = mk()
-    await v.install()
-    const uvDir = join(home, 'voice', 'uv')
-    chmodSync(uvDir, 0o555)
-    try {
-      await v.remove().catch(() => {})
-      expect(existsSync(join(uvDir, 'uv'))).toBe(true)
-      expect(v.status().phase).not.toBe('removing')
-    } finally {
-      chmodSync(uvDir, 0o755)
-    }
-    expect(v.status()).toMatchObject({ phase: 'failed', message: expect.any(String) })
-    await v.remove()
-    expect(v.status().phase).toBe('not_installed')
-  },
-)

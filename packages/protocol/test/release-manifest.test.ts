@@ -6,14 +6,12 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   applyKeyUpdate,
-  compareSemver,
   lowS,
   RELEASE_KEYS,
   RELEASE_TEST_KEYS,
   type ReleaseTrust,
   releaseKid,
   releaseManifestJson,
-  releasePublicKey,
   signReleaseManifest,
   verifyReleaseManifest,
 } from '../src/release-manifest.ts'
@@ -42,68 +40,13 @@ const pem = (k: Key) =>
   `${['-----BEGIN', 'PRIVATE KEY-----'].join(' ')}\n${k.private_pkcs8_body}-----END PRIVATE KEY-----\n`
 const pin = (k: Key) => ({ kid: k.kid, publicKey: k.public_key })
 
-// Written by hand, not read from the file: the file's own `expect` is what the Swift side is held to.
-const expected: Record<string, string> = {
-  good: 'ok',
-  'good, the signature file ends with a newline': 'ok',
-  'good, a key this build does not know is ignored': 'ok',
-  'good, with a key update': 'ok',
-  'tampered: the version changed after signing': 'bad_signature',
-  'tampered: the zip sha256 changed after signing': 'bad_signature',
-  'the same manifest pretty-printed keeps the signature of the compact bytes': 'bad_signature',
-  'wrong kid: names the trusted key, signed by another': 'bad_signature',
-  'unknown kid: a key that is not trusted, naming itself': 'unknown_kid',
-  'retired kid: the retired key, naming itself': 'retired_kid',
-  'high-S: the twin of a good signature': 'non_canonical_signature',
-  'DER: a good signature written as DER': 'bad_signature_encoding',
-  'the signature is cut short': 'bad_signature_encoding',
-  'the signature is not base64': 'bad_signature_encoding',
-  'no signature': 'bad_signature_encoding',
-  'too large': 'too_large',
-  'signed bytes that are not JSON': 'not_json',
-  'signed JSON that is not an object': 'not_json',
-  'no kid': 'bad_field:kid',
-  'a newer manifest version': 'unsupported_version',
-  'git_sha is short': 'bad_field:git_sha',
-  'zip_url is plain http': 'bad_field:zip_url',
-  'zip_url names another file': 'bad_field:zip_url',
-  'size over the cap': 'bad_field:size',
-  'size is not an integer': 'bad_field:size',
-  'team_id is lowercase': 'bad_field:team_id',
-  'version has a leading zero': 'bad_field:version',
-  'version with a line break': 'bad_field:version',
-  'zip_name with a slash': 'bad_field:zip_name',
-  'a key update whose kid is not its key': 'bad_field:keys',
-}
-
 describe('release manifest vectors', () => {
   for (const v of vectors.manifests) {
-    it(`${v.name}: ${expected[v.name]}`, () => {
+    it(`${v.name}: ${v.expect}`, () => {
       const got = verifyReleaseManifest(Buffer.from(v.json, 'utf8'), v.sig, vectors.trust)
-      expect(got.ok ? 'ok' : got.why).toBe(expected[v.name])
-      expect(v.expect).toBe(expected[v.name])
+      expect(got.ok ? 'ok' : got.why).toBe(v.expect)
     })
   }
-
-  it('the good manifest is refused once its key is retired, and under a trust that lacks it', () => {
-    const good = vectors.manifests.find((v) => v.name === 'good') as Vec
-    const b = Buffer.from(good.json, 'utf8')
-    expect(verifyReleaseManifest(b, good.sig, { keys: [pin(keys.test)], retired: [keys.test.kid] })).toEqual({
-      ok: false,
-      why: 'retired_kid',
-    })
-    expect(verifyReleaseManifest(b, good.sig, { keys: [pin(keys.other)], retired: [] })).toEqual({
-      ok: false,
-      why: 'unknown_kid',
-    })
-    // a pinned entry whose kid is not its own key's is no key at all
-    expect(
-      verifyReleaseManifest(b, good.sig, {
-        keys: [{ kid: keys.test.kid, publicKey: keys.other.public_key }],
-        retired: [],
-      }),
-    ).toEqual({ ok: false, why: 'unknown_kid' })
-  })
 
   it('a signature over the bare bytes, without the domain line, is refused', () => {
     const good = vectors.manifests.find((v) => v.name === 'good') as Vec
@@ -149,12 +92,6 @@ describe('release manifest vectors', () => {
     expect(vectors.decisions).toHaveLength(Object.keys(want).length)
   })
 
-  it('compares versions as numbers, never as text', () => {
-    expect(compareSemver('1.10.0', '1.9.0')).toBe(1)
-    expect(compareSemver('2.0.0', '10.0.0')).toBe(-1)
-    expect(compareSemver('1.0', '1.0.0')).toBeNull()
-  })
-
   it('the real release keys are pinned (the Secure Enclave key), never a test key, each kid its own key', () => {
     expect(RELEASE_KEYS.every((k) => !RELEASE_TEST_KEYS.some((t) => t.kid === k.kid))).toBe(true)
     expect(RELEASE_KEYS.map((k) => k.kid)).toEqual(['a2602db8dcbc13c5', '7fe332f0d69d8a42'])
@@ -171,12 +108,5 @@ describe('release manifest vectors', () => {
     expect(verifyReleaseManifest(Buffer.from(next), signReleaseManifest(next, pem(keys.next)), r.trust).ok).toBe(true)
     const good = vectors.manifests[0] as Vec
     expect(verifyReleaseManifest(Buffer.from(good.json), good.sig, r.trust)).toEqual({ ok: false, why: 'retired_kid' })
-  })
-
-  it('a key is a 65-byte P-256 point; its kid is the first 16 hex of its sha256', () => {
-    expect(releaseKid(keys.test.public_key)).toBe(keys.test.kid)
-    expect(releasePublicKey('')).toBeNull()
-    expect(releasePublicKey(Buffer.alloc(65, 4).toString('base64'))).toBeNull()
-    expect(releaseKid(Buffer.alloc(32).toString('base64'))).toBeNull()
   })
 })

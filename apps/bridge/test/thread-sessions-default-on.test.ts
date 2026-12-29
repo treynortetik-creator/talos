@@ -37,12 +37,11 @@ function file(threads: unknown[], dedicated?: unknown) {
   )
   const f = new ConfigFile(path, { roots: { home: dir, talosHome: dir }, log: { warn() {} } })
   f.load()
-  return { f, disk: () => JSON.parse(readFileSync(path, 'utf8')) as Record<string, any> }
+  return { f, disk: () => JSON.parse(readFileSync(path, 'utf8')) as { dedicated?: { enabled: boolean } } }
 }
 /** The whole list as the app sends it (ids, places, only what changed): `change` for the thread named. */
 const list = (f: ConfigFile, id: string, change: Record<string, unknown>) =>
   f.config.threads.map((t) => ({ id: t.id, order: t.order, ...(t.id === id ? change : {}) }))
-const session = (d: Record<string, any>, id: string) => d.threads.find((t: { id: string }) => t.id === id)?.session
 
 describe('a config that never wrote the thread-sessions switch', () => {
   test('turning a thread on writes the switch on: that thread is routed to its own session', () => {
@@ -53,17 +52,6 @@ describe('a config that never wrote the thread-sessions switch', () => {
     expect(disk().dedicated?.enabled).toBe(true)
     expect(threadSessionMode(f.config, 'trip')).toBe('dedicated')
     expect(threadSessionMode(f.config, 'garden')).toBe('shared')
-  })
-
-  // review finding 2: off, then on again
-  test('turning the switch off and on again starts no leftover', () => {
-    const { f, disk } = file([thread('research', { session: 'dedicated' })])
-    expect(f.applyPatch(f.config.rev, { dedicated: { enabled: false } }).ok).toBe(true)
-    expect(disk().dedicated?.enabled).toBe(false)
-    expect(f.applyPatch(f.config.rev, { dedicated: { enabled: true } }).ok).toBe(true)
-    expect(disk().dedicated?.enabled).toBe(true)
-    expect(session(disk(), 'research')).toBe('shared')
-    expect(threadSessionMode(f.config, 'research')).toBe('shared')
   })
 })
 

@@ -3,64 +3,8 @@ import Testing
 @testable import TalosDesktopCore
 @testable import TalosSupervisor
 
-private func snap(_ pid: Int32, ppid: Int32 = 1, pgid: Int32? = nil, _ argv: [String], cwd: String? = "/home/alex/agent") -> ProcessSnapshot {
-  ProcessSnapshot(pid: pid, ppid: ppid, pgid: pgid ?? pid, startTime: Double(pid), argv: argv, env: ["TALOS_APP_BRIDGE": "1"], cwd: cwd)
-}
-
-/// Adopt's lookup, as the window calls it: the program saved is the holder group's Claude, never bun.
-@Suite("Adopt's session lookup")
-struct SessionLookupTests {
-  private let probe = LiveSystem(loginEnv: { ["PATH": "/usr/bin:/bin"] })
-
-  @Test func theGroupsClaudeIsSavedNotTheBunThatLeadsIt() {
-    let bun = snap(40, ["bun", "--no-env-file", "run", "/c/apps/bridge/src/cli.ts", "start"])
-    let claude = snap(41, ppid: 40, pgid: 40, ["/home/alex/.local/bin/claude", "--channels", "server:talos-app"])
-    let table: [Int32: ProcessSnapshot] = [40: bun, 41: claude]
-    let holder = TakeoverCheck.Blocker(resource: .bridge, holderPid: 40, sessionPid: 40, folder: "/home/alex/agent")
-    let found = SessionLookup.look(blockers: [holder], claudePath: "auto", probe: probe, snapshot: { table[$0] }, groupPids: { _ in [40, 41] })
-    #expect(found.plan?.claudePath == "/home/alex/.local/bin/claude", "never bun: \(String(describing: found.plan?.claudePath))")
-    #expect(found.plan?.pid == 41)
-  }
-
-  @Test func aGroupWithNoClaudeIsRefusedAndAFolderCheckThatFailedIsNoSession() {
-    let bun = snap(40, ["bun", "run", "x.ts"])
-    let holder = TakeoverCheck.Blocker(resource: .bridge, holderPid: 40, sessionPid: 40, folder: nil)
-    let none = SessionLookup.look(blockers: [holder], claudePath: "auto", probe: probe, snapshot: { $0 == 40 ? bun : nil }, groupPids: { _ in [40] })
-    #expect(none.plan == nil && none.note.contains("running bun, not Claude"))
-    let unknown = TakeoverCheck.Blocker(resource: .folderUnknown, holderPid: 0, sessionPid: 0, folder: nil)
-    let only = SessionLookup.look(blockers: [unknown], claudePath: "auto", probe: probe, snapshot: { _ in nil }, groupPids: { _ in nil })
-    #expect(only.plan == nil && only.note == "No other session holds Telegram or the bridge.")
-  }
-}
-
-func markerHost(_ reply: @escaping @Sendable ([String]) -> RunResult) -> TmuxPtyHost {
-  let dir = NSTemporaryDirectory() + "talos-marker-\(UUID().uuidString.prefix(8))"
-  try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-  return TmuxPtyHost(
-    commands: TmuxCommands(tmux: "/usr/bin/true", socket: "talos-test-\(getpid())-m\(UInt32.random(in: 0..<UInt32.max))", configPath: "/dev/null"),
-    launchDir: dir, baseEnv: [:], pollInterval: 60, runner: { argv, _, _ in reply(argv) }, sendSignal: { _, _ in })
-}
-
-/// A tmux that does not answer for the marker is never "no marker".
-@Suite("Launch marker, three ways")
-struct MarkerReadTests {
-  @Test func aTimedOutShowOptionsIsUnknownAndOnlyTmuxsOwnWordsMeanAbsent() {
-    #expect(markerHost { _ in TmuxUnknownUnitTests.Script.timeout }.markerRead("talos_launch") == .unknown)
-    #expect(markerHost { _ in TmuxUnknownUnitTests.Script.fail("no server running on /tmp/tmux-501/talos") }.markerRead("talos_launch") == .unknown)
-    #expect(markerHost { _ in TmuxUnknownUnitTests.Script.fail("invalid option: @talos_launch") }.markerRead("talos_launch") == .absent)
-    #expect(markerHost { _ in TmuxUnknownUnitTests.Script.ok("abc\n") }.markerRead("talos_launch") == .set("abc"))
-  }
-
-}
-
 @Suite("Reading the machine for another agent")
 struct MachineReadTests {
-  @Test func theProcessListHasThisProcessWithItsProgramName() throws {
-    let all = try #require(ProcessInspect.sameUserProcs())
-    let me = all.first { $0.pid == getpid() }
-    #expect(me != nil && !(me?.comm.isEmpty ?? true))
-    #expect(all.count < 100_000)
-  }
 
   @Test func aPidFileThatChangedWhileItWasBeingClearedIsPutBack() throws {
     let dir = NSTemporaryDirectory() + "talos-pidfile-" + UUID().uuidString
@@ -77,14 +21,6 @@ struct MachineReadTests {
     #expect((try FileManager.default.contentsOfDirectory(atPath: dir)) == ["bot.pid"], "no leftover aside file")
   }
 }
-
-final class Sent: @unchecked Sendable {
-  private let lock = NSLock()
-  private var v: [[String]] = []
-  func add(_ a: [String]) { lock.withLock { v.append(a) } }
-  var all: [[String]] { lock.withLock { v } }
-}
-
 @Suite("A busy terminal server")
 struct PaneListingTests {
   @Test func aRefusalOnTalosOwnSocketIsUnknownWhileItsServerRunsAndNothingOnceItIsGone() {

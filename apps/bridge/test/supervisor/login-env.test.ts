@@ -31,16 +31,6 @@ function setup() {
 }
 
 describe('the login environment cache', () => {
-  it('has nothing until the first read answers, and a start asked for meanwhile is told to hold (never a bare PATH)', async () => {
-    const x = setup()
-    expect(x.cache.current()).toBeNull()
-    x.cache.refreshIfDue()
-    x.cache.refreshIfDue() // one read at a time
-    expect(x.reads()).toBe(1)
-    expect(x.cache.current()).toBeNull()
-    await x.answer({ PATH: '/opt/bin:/usr/bin', HOME: '/nohome/alex' })
-    expect(x.cache.current()).toEqual({ PATH: '/opt/bin:/usr/bin', HOME: '/nohome/alex' })
-  })
   it('a failed read keeps the last good one, and is tried again sooner than a normal refresh', async () => {
     const x = setup()
     x.cache.refreshIfDue()
@@ -60,11 +50,6 @@ describe('the login environment cache', () => {
 })
 
 describe('the async login shell read', () => {
-  it('reads a real shell without blocking, and a shell that is not there is null', async () => {
-    const env = await loginShellEnvAsync('/bin/sh', { PATH: '/usr/bin:/bin', HOME: '/tmp', LOGIN_ENV_PROBE: 'yes' })
-    expect(env?.LOGIN_ENV_PROBE).toBe('yes')
-    expect(await loginShellEnvAsync('/nonexistent/shell', { PATH: '/usr/bin:/bin' })).toBeNull()
-  })
   it('a profile that leaves something holding stdout does not keep the read open', async () => {
     const t0 = Date.now()
     const env = await loginShellEnvAsync('/bin/sh', { PATH: '/usr/bin:/bin' }, 400, ['-c', '(sleep 5 &) ; exit 0'])

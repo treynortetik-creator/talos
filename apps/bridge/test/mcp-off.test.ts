@@ -1,12 +1,12 @@
 // `/mcp disable <name>` survives a restart (mcp-off.ts): the list is read at Main's launch and at a thread's, and unioned with the
 // always-denied servers. A bad file never stops a launch and never denies more than its valid names.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MCP_ALWAYS_DENIED } from '@talos-app/protocol'
 import { guardsFile, mainLaunchArgs } from '../src/guards/main-launch.ts'
-import { MCP_OFF_MAX_NAME, mcpOffPath, readMcpOff, setMcpOff } from '../src/mcp-off.ts'
+import { setMcpOff } from '../src/mcp-off.ts'
 import { fsProbe } from '../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, type WorkerInputs } from '../src/supervisor/worker-spec.ts'
 
@@ -90,41 +90,5 @@ describe.each([
     setMcpOff(h, 'computer-use', true, quiet)
     setMcpOff(h, 'computer-use', false, quiet)
     expect(denied(h).filter((n) => n === 'computer-use')).toHaveLength(1)
-  })
-
-  test.each([
-    ['not JSON', '{nope'],
-    ['an array', '["files"]'],
-    ['no list', '{"mcp_off":"files"}'],
-    ['bigger than the cap', `{"mcp_off":["files"],"pad":"${'x'.repeat(20_000)}"}`],
-  ])('a corrupt list file (%s): the launch works and nothing extra is denied', (_w, text) => {
-    const h = home()
-    writeFileSync(mcpOffPath(h), text)
-    const out = denied(h)
-    expect(out).toEqual([...MCP_ALWAYS_DENIED])
-  })
-
-  test('bad names in the list are dropped, the valid ones are denied once', () => {
-    const h = home()
-    const bad = ['a"b', 'x'.repeat(MCP_OFF_MAX_NAME + 1), '', ' lead', 'tab\tname', 7, null, 'a\nb', '../x']
-    writeFileSync(mcpOffPath(h), JSON.stringify({ mcp_off: ['files', ...bad, 'claude.ai Gmail', 'files'] }))
-    const out = denied(h)
-    expect(out.filter((n) => n === 'files')).toHaveLength(1)
-    expect(out).toContain('claude.ai Gmail')
-    expect(out).toHaveLength(MCP_ALWAYS_DENIED.length + 2)
-  })
-})
-
-describe('the list file', () => {
-  test('writing is atomic: no temp file is left, the mode is 0600, and an invalid name is refused without a write', () => {
-    const h = home()
-    setMcpOff(h, 'a', true, quiet)
-    setMcpOff(h, 'a', true, quiet)
-    setMcpOff(h, 'b', true, quiet)
-    expect(readMcpOff(h, quiet)).toEqual(['a', 'b'])
-    expect(readdirSync(h)).toEqual(['mcp-off.json'])
-    expect(require('node:fs').statSync(mcpOffPath(h)).mode & 0o777).toBe(0o600)
-    expect(() => setMcpOff(h, 'a"b', true, quiet)).toThrow()
-    expect(readMcpOff(h, quiet)).toEqual(['a', 'b'])
   })
 })

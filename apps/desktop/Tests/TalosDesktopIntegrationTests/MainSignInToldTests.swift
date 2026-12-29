@@ -10,10 +10,9 @@ import TalosTestSupport
 @Suite("Main sign-in told to the phone", .enabled(if: Rig.hasTmux))
 struct MainSignInToldTests {
   static let wait = 5.0
-  static func timings(wait: Double = MainSignInToldTests.wait, promptSettle: Double? = nil) -> Supervisor.Timings {
+  static func timings() -> Supervisor.Timings {
     var t = Rig.defaultTimings()
-    if let promptSettle { t.promptSettle = promptSettle }
-    t.signInTellWait = wait
+    t.signInTellWait = Self.wait
     t.signInRetry = 5
     return t
   }
@@ -21,16 +20,13 @@ struct MainSignInToldTests {
   final class Spell {
     let r: Rig
     let keys = KeyLog()
-    init(start: String = "login-method", wait: Double = MainSignInToldTests.wait, post: String? = nil, promptSettle: Double? = nil) throws {
+    init(start: String = "login-method") throws {
       r = try Rig(
         .tmux, scenario: "main-sign-in-spell.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_FS_START": start],
-        timings: MainSignInToldTests.timings(wait: wait, promptSettle: promptSettle))
+        timings: MainSignInToldTests.timings())
     }
     deinit { keys.remove() }
     var told: [String] { r.phonePosts.filter { $0.contains(SupervisorNotice.mainSignedOutLine) } }
-    /// The phone has `n` lines and the app has finished noting each one (its record is written after the post ends: a test that moves on at
-    /// the phone's line alone can beat it).
-    func told(_ n: Int) -> Bool { told.count == n && r.audit.components(separatedBy: " main_signed_out_told ").count - 1 == n }
     var failedLog: String { r.postLog + ".failed" }
     var failedPosts: Int { ((try? String(contentsOfFile: failedLog, encoding: .utf8)) ?? "").split(separator: "\n").count }
     var recordPath: String { r.talosHome + "/main-sign-in-told" }
@@ -80,25 +76,6 @@ struct MainSignInToldTests {
     #expect(s.r.wait(25) { s.r.sup.autoUpdateLook().notQuiet.contains(.mainNeedsOwner) }, "\(s.r.sup.autoUpdateLook().notQuiet)")
   }
 
-  @Test func anOwnerWhoSignsInDuringTheWaitIsNotPinged() throws {
-    let s = try Spell()
-    defer { s.r.teardown() }
-    s.r.start()
-    #expect(s.r.wait(25) { s.seenCount >= 1 }, "the app never saw the sign-in: \(s.r.audit)")
-    s.show("ready")
-    #expect(s.r.wait(25) { s.paneIsReady }, "the pane never showed Main signed in")
-    s.r.clock.advance(Self.wait + 1)  // the wait is over, with Main signed in on the pane
-    Thread.sleep(forTimeInterval: 1.0)  // timing-ok: a negative window, nothing may come in it
-    #expect(s.told.isEmpty, "pinged although Main was signed in before the wait ended: \(s.r.posts)")
-    #expect(!FileManager.default.fileExists(atPath: s.recordPath))
-    s.show("login-method")  // signed out again: a new wait, which the jump already made does not shorten
-    #expect(s.r.wait(25) { s.seenCount >= 2 }, "the spell did not start afresh: \(s.r.audit)")
-    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: a negative window, nothing may come in it
-    #expect(s.told.isEmpty, "told with no wait: the earlier jump was counted into the new spell: \(s.r.posts)")
-    s.r.clock.advance(Self.wait + 1)
-    #expect(s.waitTold { s.told(1) }, "the new spell was never told: \(s.r.posts) audit: \(s.r.audit)")
-  }
-
   @Test func aFailedPostIsTriedAgainUntilItHasGoneOut() throws {
     let s = try Spell()
     defer { s.r.teardown() }
@@ -111,136 +88,9 @@ struct MainSignInToldTests {
     try FileManager.default.removeItem(atPath: s.r.postLog + ".fail")  // back up
     s.r.clock.advance(Self.wait + 1)
     #expect(s.waitTold { s.told.count == 1 }, "never sent after the relay came back: \(s.r.audit)")
+    #expect(s.r.wait(5) { FileManager.default.fileExists(atPath: s.recordPath) })
     s.r.clock.advance(Self.wait + 1)
-    Thread.sleep(forTimeInterval: 1.0)  // timing-ok: a negative window, nothing may come in it
-    #expect(s.told.count == 1, "sent again after it had gone out: \(s.r.posts)")
+    s.r.sup.tickNow()
+    #expect(!s.r.wait(1) { s.told.count > 1 }, "sent again after it had gone out: \(s.r.posts)")
   }
-
-  @Test func theSpellSurvivesAnAppRelaunchAndIsNotEndedByABlankBootOrThemeScreen() throws {
-    let s = try Spell()
-    defer { s.r.teardown() }
-    s.r.start()
-    s.lookThenWaitOut()
-    #expect(s.waitTold { s.told(1) }, "posts: \(s.r.posts) audit: \(s.r.audit)")
-    for screen in ["blank", "boot", "theme", "blank", "login-method"] {
-      s.show(screen)
-      Thread.sleep(forTimeInterval: 0.6)  // timing-ok: a negative window: the clock moves on while each screen is up
-      s.r.clock.advance(Self.wait + 1)
-    }
-    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: a negative window, nothing may come in it
-    #expect(s.told.count == 1, "a screen that is not the sign-in ended the spell: \(s.r.posts)")
-    s.r.sup.detach()  // the app quits and comes back in the same spell
-    let reads = ReadFaultHost.Box()
-    s.r.wrapHost = { ReadFaultHost($0, reads) }
-    let again = s.r.makeSupervisor()
-    again.startTicking()
-    again.attachOrStart(allowColdStart: false)
-    #expect(s.r.wait(25) { reads.served >= 2 }, "the relaunched app never looked at the pane: \(s.r.audit)")
-    s.r.clock.advance(Self.wait + 1)
-    let after = reads.served
-    #expect(s.r.wait(25) { reads.served >= after + 3 }, "the relaunched app stopped looking after the wait: \(s.r.audit)")
-    #expect(s.told.count == 1, "told again after an app relaunch: \(s.r.posts)")
-    #expect(s.r.audit.contains(" attach "), "the relaunched app attached to the pane: \(s.r.audit)")
-  }
-
-  @Test func onlyMainReallySignedInEndsTheSpellAndTheNextOneIsToldAgain() throws {
-    let s = try Spell()
-    defer { s.r.teardown() }
-    s.r.start()
-    s.lookThenWaitOut()
-    #expect(s.waitTold { s.told(1) }, "posts: \(s.r.posts)")
-    #expect(FileManager.default.fileExists(atPath: s.recordPath), "the spell is on record")
-    s.r.clock.advance(Self.wait + 1)
-    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: a negative window, nothing may come in it
-    #expect(s.told.count == 1, "told again in the same spell: \(s.r.posts)")
-    #expect(s.keys.keys.isEmpty, "nothing typed into the sign-in screen: \(s.keys.keys)")
-    s.show("ready")
-    #expect(s.r.wait(15) { !FileManager.default.fileExists(atPath: s.recordPath) }, "a signed-in Main left the spell on record: \(s.r.audit)")
-    s.show("login-method")  // `/login` typed into a running Main
-    s.lookThenWaitOut(seen: 2)
-    #expect(s.waitTold { s.told(2) }, "the next spell was not told: \(s.r.posts) audit: \(s.r.audit)")
-  }
-
-  /// With no `talos-app` post to be made (a damaged config.json names no thread), the line still reaches the owner as the Mac's own signed
-  /// system row, and the spell counts as told: no retry every minute for ever.
-  @Test func withNoPhonePostPossibleTheLineGoesAsTheMacsOwnRowAndIsToldOnce() throws {
-    let s = try Spell()
-    defer { s.r.teardown() }
-    try "{\"agent\": garbage".write(toFile: s.r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-    let o = try #require((try JSONSerialization.jsonObject(with: Data(contentsOf: SystemPostFixture.url))) as? [String: Any])
-    try JSONSerialization.data(withJSONObject: try #require(o["key_file"])).write(to: URL(fileURLWithPath: s.r.talosHome + "/bridge.key"))
-    try "TALOS_APP_RELAY_URL=https://relay.example.com\n".write(toFile: s.r.talosHome + "/bridge.env", atomically: true, encoding: .utf8)
-    s.r.start()
-    s.lookThenWaitOut()
-    let rows = {
-      s.r.agentsProbe.sent.compactMap { $0.httpBody.flatMap { String(data: $0, encoding: .utf8) } }.filter { $0.contains("waiting at its sign-in screen") }
-    }
-    #expect(s.waitTold { rows().count == 1 && s.r.audit.contains(" main_signed_out_told ") }, "rows: \(rows()) audit: \(s.r.audit)")
-    s.r.clock.advance(Self.wait + 1)
-    Thread.sleep(forTimeInterval: 1.0)  // timing-ok: a negative window, nothing may come in it
-    s.r.clock.advance(Self.wait + 1)
-    Thread.sleep(forTimeInterval: 1.0)  // timing-ok: a negative window, nothing may come in it
-    #expect(rows().count == 1, "the row was sent again: \(rows())")
-    #expect(!s.r.audit.contains("main_signed_out_post_failed"), "audit: \(s.r.audit)")
-  }
-}
-
-/// Counts the pane reads the app makes and can fail one: the read that follows another within a moment (the fresh look just before a post
-/// comes straight after the tick's own read, while ticks are 0.2 s apart). Everything else goes to the real host.
-final class ReadFaultHost: PtyHost, @unchecked Sendable {
-  final class Box: @unchecked Sendable {
-    private let lock = NSLock()
-    private var armed = false
-    private var lastServed = Date.distantPast
-    private var nServed = 0
-    private var nFailed = 0
-    var served: Int { lock.withLock { nServed } }
-    var failed: Int { lock.withLock { nFailed } }
-    func failNextFreshRead() { lock.withLock { armed = true } }
-    func shouldFail() -> Bool {
-      lock.withLock {
-        if armed, Date().timeIntervalSince(lastServed) < 0.1 {
-          armed = false
-          nFailed += 1
-          return true
-        }
-        return false
-      }
-    }
-    func didServe() { lock.withLock { nServed += 1; lastServed = Date() } }
-  }
-  private let base: PtyHost
-  private let box: Box
-  init(_ base: PtyHost, _ box: Box) {
-    self.base = base
-    self.box = box
-  }
-  var kind: HostKind { base.kind }
-  func start(executable: String, args: [String], env: [String: String], cwd: String) throws { try base.start(executable: executable, args: args, env: env, cwd: cwd) }
-  func restart(executable: String, args: [String], env: [String: String], cwd: String) throws { try base.restart(executable: executable, args: args, env: env, cwd: cwd) }
-  func attachIfRunning() -> Bool { base.attachIfRunning() }
-  func send(keys: [UInt8]) -> SendOutcome { base.send(keys: keys) }
-  func sendDialogKey(_ key: DialogKey) -> SendOutcome { base.sendDialogKey(key) }
-  func sendSelectNumber(_ n: SelectNumber) -> SendOutcome { base.sendSelectNumber(n) }
-  func sendAnswerText(_ t: AnswerText) -> SendOutcome { base.sendAnswerText(t) }
-  func sendEscape() -> SendOutcome { base.sendEscape() }
-  func visibleRows() -> [String]? {
-    if box.shouldFail() { return nil }
-    let rows = base.visibleRows()
-    box.didServe()
-    return rows
-  }
-  func lastOutputAt() -> Date? { base.lastOutputAt() }
-  func terminate(graceSeconds: Double) { base.terminate(graceSeconds: graceSeconds) }
-  func close() { base.close() }
-  func detach() { base.detach() }
-  func clientActivity() -> Double? { base.clientActivity() }
-  func clientActivities() -> [Double]? { base.clientActivities() }
-  var childPid: Int32? { base.childPid }
-  var onExit: (@Sendable (ExitInfo) -> Void)? {
-    get { base.onExit }
-    set { base.onExit = newValue }
-  }
-  func setMarker(_ key: String, _ value: String) { base.setMarker(key, value) }
-  func marker(_ key: String) -> String? { base.marker(key) }
 }

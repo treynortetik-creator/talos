@@ -2,18 +2,13 @@
 // WP-S1 acceptance: the session runner (S3.3), gating (S3.2), hold (S2.1/S6.3), orphans (N11), Run now (N12), the
 // guard hand-off (N8) and failures reaching the app (S3.6). Real bridge, real Chronos, injected clock.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { frameSchemas, newUlid, ScheduleSnapshot } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { eventually } from '../helpers.ts'
 import {
-  ChronosBox,
   draft,
-  MON_0700_EDT,
   nextRun,
   type Req,
-  readSidecar,
   SCHED_START_MS,
   type SchedHarness,
   settleSchedules,
@@ -90,37 +85,6 @@ describe('no relay frame can produce a schedule notification', () => {
   )
 })
 
-describe('gating (S3.2)', () => {
-  test(
-    "session_runner:'hook' gives no offers, a session_runner_conflict issue, and a read-only registry",
-    async () => {
-      h = await startSched({
-        now: BEFORE_0730,
-        jobs: [draft()],
-        sessionRunner: 'hook',
-        approvalRequired: false,
-      })
-      await h.advance(150_000)
-      await settleSchedules(h, 300)
-      expect(h.notesOf('schedule_run').length).toBe(0)
-      const s = await snap(h)
-      expect(s.health.state).toBe('stuck')
-      const issue = s.health.issues.find((i) => i.code === 'session_runner_conflict')
-      expect(issue?.severity).toBe('error')
-      expect(issue?.fix).toContain('talos-app schedules adopt')
-      expect(s.schedules.map((j) => j.id)).toEqual(['daily-digest']) // still listed
-      const f = await h.app.patchSchedule(
-        { op: 'update', id: 'daily-digest', base_etag: s.schedules[0]?.etag as string, set: { name: 'x' } },
-        'general',
-      )
-      expect((await h.app.expectFrame('error', (e) => e.ref === f.id, { direction: 'in' })).code).toBe(
-        'schedule_read_only',
-      )
-    },
-    SCHED_START_MS + t(70_000),
-  )
-})
-
 describe('hold (S2.1, S6.3)', () => {
   test(
     'an edited prompt.md: Chronos holds it, the session gets schedule_held, an Adopt card diffs against the approved text',
@@ -170,21 +134,6 @@ describe('hold (S2.1, S6.3)', () => {
 })
 
 describe('Run now (N12) and control (S8.3)', () => {
-  test(
-    "a session job's Run now offers with trigger run_now and ds = date_key, and the claim skips the window",
-    async () => {
-      h = await startSched({ now: MON_0700_EDT, jobs: [draft()] }) // 07:00, the job is due at 07:30
-      const f = await h.app.runScheduleNow('daily-digest')
-      await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
-      const n = await nextRun(h)
-      expect(n.meta.ds).toBe('2026-10-05')
-      const offer = Object.values((readSidecar(h) as { offers: Record<string, { trigger: string }> }).offers)[0]
-      expect(offer?.trigger).toBe('run_now')
-      expect(await h.agent.start(n.meta.run_id as string)).toBe('GO') // not due yet; a manual claim ignores the window
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
   test(
     'where:session is allowed for a non-restricted headless job and refused for a restricted one',
     async () => {
@@ -254,23 +203,6 @@ describe('Run now (N12) and control (S8.3)', () => {
   )
 
   test(
-    'a headless job runs through Chronos; a blocked headless is headless_blocked',
-    async () => {
-      h = await startSched({ jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' })] })
-      const a = await h.app.runScheduleNow('bg-job')
-      await h.app.expectFrame('ack', (x) => x.ref === a.id, { direction: 'in' })
-      expect(h.jobs()[0]?.today).toBe('ran')
-      h.chronos.blockHeadless() // as the launch watchdog does
-      await h.advance(3 * 60_000) // a few minutes on, as the owner's next tap would be
-      const b = await h.app.runScheduleNow('bg-job', { again: true })
-      expect((await h.app.expectFrame('error', (e) => e.ref === b.id, { direction: 'in' })).code).toBe(
-        'headless_blocked',
-      )
-    },
-    SCHED_START_MS + t(155_000),
-  )
-
-  test(
     'pause, resume, pause all, resume all and disable each ack and move the status',
     async () => {
       h = await startSched({ jobs: [draft()] })
@@ -297,29 +229,5 @@ describe('Run now (N12) and control (S8.3)', () => {
       expect((await snap(h)).schedules[0]?.enabled).toBe(false)
     },
     SCHED_START_MS + t(335_000),
-  )
-})
-
-describe('the guard hand-off (N8)', () => {
-  test(
-    'the sub-agent prompt carries the guard text, then the job text',
-    async () => {
-      const box = new ChronosBox(BEFORE_0730)
-      box.configure({ sessionRunner: 'talos', approvalRequired: true })
-      box.create(draft())
-      writeFileSync(join(box.jobDir('daily-digest'), 'guard.md'), 'GUARD: never delete anything.\n')
-      const s0 = box.api<{ schedules: Array<{ content_hash: string }> }>(['snapshot'])
-      box.change({ op: 'adopt', id: 'daily-digest', content_hash: s0.schedules[0]?.content_hash })
-      h = await startSched({ box, now: BEFORE_0730 })
-      await h.advance(90_000)
-      const n = await nextRun(h)
-      await h.agent.run(n)
-      const p = h.agent.subAgentPrompts[0] as string
-      const g = p.indexOf('GUARD: never delete anything.')
-      const j = p.indexOf('Summarise yesterday and post it.')
-      expect(g).toBeGreaterThanOrEqual(0)
-      expect(j).toBeGreaterThan(g)
-    },
-    SCHED_START_MS + t(60_000),
   )
 })

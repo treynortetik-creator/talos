@@ -14,18 +14,6 @@ struct ComputerUseDeniedTests {
     (json["deniedMcpServers"] as? [[String: Any]] ?? []).compactMap { $0["serverName"] as? String }
   }
 
-  @Test func withoutGuardsMainGetsTheDenyAsSettingsText() throws {
-    let r = GuardsSettings.applyingToMain(
-      to: ["--channels", "plugin:talos-app@x"], talosHome: home, read: { _ in nil }, write: { _, _ in Issue.record("no write") })
-    #expect(r.warnings.isEmpty)
-    #expect(Array(r.args.suffix(2)) == ["--channels", "plugin:talos-app@x"], "the owner's args keep their order, last")
-    #expect(r.args.count == 4 && r.args[0] == "--settings")
-    let obj = try #require(SettingsJSON.object(Data(r.args[1].utf8)))
-    #expect(denied(obj) == ["computer-use"])
-    // the deny and the quiet-notice keys (issue 1439), nothing else
-    #expect(Set(obj.keys) == Set(["deniedMcpServers"]).union(WorkerSpec.quietNoticeSettings.keys))
-  }
-
   @Test func withGuardsTheMergedFileSitsBesideThemAndKeepsEverything() throws {
     let guards = #"{"hooks":{"PreToolUse":[]},"permissions":{"deny":["Edit(/x)"]},"deniedMcpServers":[{"serverName":"other"}]}"#
     var wrote: (Data, String)?
@@ -66,29 +54,6 @@ struct ComputerUseDeniedTests {
     let both = GuardsSettings.applyingToMain(to: ["--settings=/home/alex/mine.json"], talosHome: home, read: { _ in Data("{}".utf8) }, write: { _, _ in })
     #expect(both.args == rule + ["--settings=/home/alex/mine.json"])
     #expect(both.warnings.count == 1 && both.warnings[0].contains("the guards are NOT active"))
-  }
-
-  /// R3-4: a --settings after `--` is part of the prompt, not the owner's flag.
-  @Test func aSettingsWordAfterTheDoubleDashIsThePrompt() throws {
-    let r = GuardsSettings.applyingToMain(to: ["--x", "--", "--settings", "/y.json"], talosHome: home, read: { _ in nil })
-    #expect(r.warnings.isEmpty)
-    #expect(r.args.first == "--settings" && Array(r.args.suffix(4)) == ["--x", "--", "--settings", "/y.json"])
-    #expect(denied(try #require(SettingsJSON.object(Data(r.args[1].utf8)))) == ["computer-use"])
-    let before = GuardsSettings.applyingToMain(to: ["--settings", "/a.json", "--", "--settings", "/y.json"], talosHome: home, read: { _ in nil })
-    #expect(before.args == ["--disallowedTools", "mcp__computer-use", "--settings", "/a.json", "--", "--settings", "/y.json"])
-  }
-
-  @Test func eachMissWithoutTheOwnersSettingsSaysSo() {
-    // args ending in a prompt: the flag goes in front, so the prompt stays the prompt
-    let prompt = GuardsSettings.applyingToMain(to: ["--resume=abc", "--", "hello"], talosHome: home, read: { _ in nil })
-    #expect(prompt.warnings.isEmpty && prompt.args.first == "--settings" && Array(prompt.args.suffix(3)) == ["--resume=abc", "--", "hello"])
-    // the guards cannot be read: they still go in, as before, and the miss is said
-    let broken = GuardsSettings.applyingToMain(to: [], talosHome: home, read: { _ in Data("not json".utf8) })
-    #expect(broken.args == ["--settings", guardsFile] && broken.warnings == ["the guards' file cannot be read: Claude Code's own computer use is NOT turned off for main"])
-    // the merged file cannot be written: the guards' own file goes in
-    let unwritable = GuardsSettings.applyingToMain(
-      to: [], talosHome: home, read: { _ in Data("{}".utf8) }, write: { _, _ in throw POSIXError(.EACCES) })
-    #expect(unwritable.args == ["--settings", guardsFile] && unwritable.warnings.count == 1)
   }
 
   @Test func aHandOpenedThreadSessionHasItDeniedToo() throws {

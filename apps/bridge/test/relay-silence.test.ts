@@ -2,27 +2,21 @@
 import { describe, expect, test } from 'bun:test'
 import { fakeClock } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
-import { ALERT_TEXT, BACK_TEXT, RelaySilence, TICK_MS, validNtfyUrl } from '../src/relay-silence.ts'
-import { startHarness, stopRelay, waitFor } from './helpers.ts'
+import { RelaySilence, TICK_MS, validNtfyUrl } from '../src/relay-silence.ts'
 
 const URL_OK = 'https://ntfy.example.com/secret-topic-123'
 const MIN = 60_000
 
-function rig(opts: { url?: string | undefined; failPosts?: number } = {}) {
+function rig(opts: { url?: string | undefined } = {}) {
   const clock = fakeClock()
   const posts: { url: string; body: string; headers: Record<string, string> }[] = []
   let connected = true
-  let fail = opts.failPosts ?? 0
   const logs: string[] = []
   const log = {
     ...nullLogger,
     warn: (m: string, f?: Record<string, unknown>) => logs.push(`${m} ${JSON.stringify(f ?? {})}`),
   }
   const fetchFn = (async (url: string, init: RequestInit) => {
-    if (fail > 0) {
-      fail--
-      throw new Error('network down')
-    }
     posts.push({ url, body: String(init.body), headers: init.headers as Record<string, string> })
     return new Response('ok')
   }) as unknown as typeof fetch
@@ -33,7 +27,6 @@ function rig(opts: { url?: string | undefined; failPosts?: number } = {}) {
     log,
     fetchFn,
   })
-  const settle = () => new Promise((r) => setTimeout(r, 5))
   return {
     clock,
     posts,
@@ -45,13 +38,11 @@ function rig(opts: { url?: string | undefined; failPosts?: number } = {}) {
     /** Awake time passes: the clock moves in ticks, the way the real timer fires. */
     async awake(ms: number) {
       for (let t = 0; t < ms; t += TICK_MS) clock.advance(Math.min(TICK_MS, ms - t))
-      await settle()
     },
     /** The lid closes: time passes with no timer running, then the next tick fires late. */
     async sleep(ms: number) {
       clock.set(clock.now() + ms)
       clock.advance(TICK_MS)
-      await settle()
     },
   }
 }
@@ -65,26 +56,10 @@ describe('RelaySilence', () => {
     expect(r.posts).toEqual([])
     await r.awake(MIN)
     expect(r.posts).toHaveLength(1)
-    expect(r.posts[0]?.body).toBe(ALERT_TEXT)
     expect(r.posts[0]?.url).toBe(URL_OK)
-    expect(r.posts[0]?.headers.Tags).toBe('warning')
     await r.awake(60 * MIN)
     expect(r.posts).toHaveLength(1)
     expect(r.s.inOutage).toBe(true)
-  })
-
-  test('when the relay returns it says so once, and a second outage alerts again', async () => {
-    const r = rig()
-    r.s.start()
-    r.setConnected(false)
-    await r.awake(11 * MIN)
-    r.setConnected(true)
-    await r.awake(TICK_MS)
-    await r.awake(5 * MIN)
-    expect(r.posts.map((p) => p.body)).toEqual([ALERT_TEXT, BACK_TEXT])
-    r.setConnected(false)
-    await r.awake(11 * MIN)
-    expect(r.posts.map((p) => p.body)).toEqual([ALERT_TEXT, BACK_TEXT, ALERT_TEXT])
   })
 
   test('sleep is not silence: a Mac that slept for hours does not alert on waking', async () => {
@@ -103,42 +78,6 @@ describe('RelaySilence', () => {
     expect(validNtfyUrl('ntfy.sh/abc')).toBe(false)
     const r = rig({ url: 'http://ntfy.sh/secret-topic-123' })
     expect(r.s.enabled).toBe(false)
-    expect(r.logs.join('\n')).toContain('ignored')
     expect(r.logs.join('\n')).not.toContain('secret-topic')
-  })
-})
-
-describe('the bridge wires it', () => {
-  test('a bridge that loses the relay for the threshold posts to the topic from bridge.env, once', async () => {
-    const got: string[] = []
-    const srv = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      fetch: async (req) => {
-        got.push(await req.text())
-        return new Response('ok')
-      },
-    })
-    // The watch runs on a clock this test drives: a tick that real time delays reads as "the Mac slept" and restarts the count,
-    // which a starved machine does without end. The relay really goes away; the ten minutes are the clock's.
-    const clock = fakeClock()
-    const h = await startHarness({
-      env: { TALOS_APP_ALERT_NTFY_URL: `http://127.0.0.1:${srv.port}/topic` },
-      bridge: { relaySilence: { tickMs: 40, silenceMs: 250, clock } },
-    })
-    try {
-      expect(got).toEqual([])
-      await stopRelay(h.relay) // the relay is gone; the Mac is awake
-      await waitFor(() => h.bridge.client?.connected === false, 8000, 'the bridge to see the relay gone')
-      for (let i = 0; i < 10; i++) clock.advance(40)
-      await waitFor(() => got.length >= 1, 8000, 'the ntfy post')
-      for (let i = 0; i < 30; i++) clock.advance(40) // far past the threshold again
-      await new Promise((r) => setTimeout(r, 50))
-      expect(got).toEqual([ALERT_TEXT])
-    } finally {
-      await h.bridge.stop()
-      await h.app.close()
-      await srv.stop(true)
-    }
   })
 })

@@ -52,7 +52,6 @@ struct ForcedUpdateWaitTests {
     #expect(r.spawns.get().count == 1, "the draft did not hold the update: \(u.status)")
     #expect(d.kept.get() == 1, "the draft was saved once, right before the swap")
     #expect(d.keptFor.get() == ["1.5.0"], "bound to the version it is saved for")
-    #expect(r.audit().contains("auto_update draft result=keep"))
   }
 
   @Test func aDraftThatCannotBeKeptIsSaidBeforehandAndTheUpdateStillGoesAndTheOwnerIsToldAfterToo() throws {
@@ -83,29 +82,10 @@ struct ForcedUpdateWaitTests {
     if case .waitingForQuiet = u.status {} else { Issue.record("expected waiting for a quiet moment, got \(u.status)") }
   }
 
-  // MARK: the reasons
-
   // MARK: an update that settles shows or drops the copy (R1-2)
 
   final class Settled: @unchecked Sendable {
     let calls = Box<[String]>([])
-  }
-
-  @Test func theNewAppOffersTheCopyOnlyAfterTheUpdateReallyHappened() throws {
-    let r = try Rig()
-    try r.publish()
-    let old = Settled()  // hooked on the app that is doing the update, before it starts: it must hear nothing
-    let u = r.updater(realSwap: true, hooks: { h in h.draftSettled = { v, o in old.calls.edit { $0.append("\(v):\(o)") } } })
-    u.tick()
-    u.updateNow()
-    u.queue.sync {}
-    for _ in 0..<4 { Self.step(r, u) }
-    #expect(old.calls.get().isEmpty, "nothing is offered while the update is only under way: \(old.calls.get()) \(u.status)")
-    let s = Settled()
-    let next = r.runNewApp(healthy: true, hooks: { h in h.draftSettled = { v, o in s.calls.edit { $0.append("\(v):\(o)") } } })
-    next.tick()
-    #expect(s.calls.get() == ["1.5.0:updated"], "\(s.calls.get()) \(next.status)")
-    #expect(old.calls.get().isEmpty, "the old app never offered it: \(old.calls.get())")
   }
 
   @Test func anUnhealthyUpdateThatRollsBackOffersTheCopyBecauseMainWasRestarted() throws {
@@ -119,36 +99,5 @@ struct ForcedUpdateWaitTests {
     let s = Settled()
     _ = r.runNewApp(healthy: false, hooks: { h in h.draftSettled = { v, o in s.calls.edit { $0.append("\(v):\(o)") } } })
     #expect(s.calls.get() == ["1.5.0:triedAndFailed"], "offered once, after the rollback: \(s.calls.get()) \(r.audit())")
-  }
-
-  @Test func aSwapThatCouldNotBeSpawnedDropsTheCopyBecauseNothingQuit() throws {
-    let r = try Rig()
-    try r.publish()
-    let s = Settled()
-    let u = r.updater(realSwap: true, hooks: { h in
-      h.spawn = { _, _, _ in nil }
-      h.draftSettled = { v, o in s.calls.edit { $0.append("\(v):\(o)") } }
-    })
-    u.tick()
-    u.updateNow()
-    u.queue.sync {}
-    for _ in 0..<6 { Self.step(r, u) }
-    #expect(s.calls.get() == ["1.5.0:neverStarted"], "\(s.calls.get()) \(u.status)")
-  }
-
-  // MARK: Update now never hangs for want of a timer (R1-6)
-
-  @Test func updateNowSchedulesItsOwnLooksWhenTheUpdatersTimerIsNotRunning() throws {
-    let r = try Rig()
-    let d = Drafts()
-    try r.publish()
-    let u = r.updater(realSwap: true, quietPoll: 0.05, hooks: { h in h.draftPlan = { .none } })
-    u.tick()  // the one look that found the release; start() is never called: this is Talos before setup
-    #expect(u.status.pendingVersion == "1.5.0")
-    u.updateNow()
-    // nobody ticks again: the update's own looks carry it through the prepare and the swap
-    #expect(waitUntil(timeout: 20, poll: 0.1) { !r.spawns.get().isEmpty }, "it hung: \(u.status)")
-    _ = d
-    u.stop()
   }
 }

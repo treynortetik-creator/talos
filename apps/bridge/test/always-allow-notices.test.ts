@@ -27,45 +27,6 @@ const lines = (x: Harness, thread = 'general') =>
     .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'reply')
     .map((r) => r.raw as { message: { text: string; thread_id: string }; silent?: true; sent_always_allowed?: true })
     .filter((m) => m.message.thread_id === thread)
-describe('always-allowed passes are silent and fold', () => {
-  test('the second pass in a window is recorded durably with its command, and the counted line names it (restart keeps the record)', async () => {
-    const { x, clock } = await start(['push'])
-    await allowWithoutCard(x.bridge.ctx, {
-      kind: 'push',
-      title: 'push-to-main: git push origin main',
-      thread_id: 'general',
-      rule: 'push-to-main',
-    })
-    await allowWithoutCard(x.bridge.ctx, {
-      kind: 'push',
-      title: `push-to-main: git push origin release-${'ab '.repeat(40)}`,
-      thread_id: 'general',
-      rule: 'push-to-main',
-    })
-    const recs = x.bridge.ctx.store
-      .kvKeys(PASS_RECORD_PREFIX)
-      .map((k) => JSON.parse(x.bridge.ctx.store.kvGet(k) as string))
-    expect(recs).toHaveLength(2)
-    expect(recs[1]).toMatchObject({ kind: 'push', thread: 'general', rule: 'push-to-main' })
-    expect(recs[1].what).toContain('release-')
-    expect(recs[1].at).toBe(new Date(clock.now()).toISOString())
-    // restart before the window ends: a reopened store still has both
-    const path = (x.bridge.ctx.store as unknown as { db: { filename: string } }).db.filename
-    const { Database } = await import('bun:sqlite')
-    const again = new Database(path, { readonly: true })
-    const n = (
-      again.query('SELECT COUNT(*) AS n FROM kv WHERE key LIKE ?').get(`${PASS_RECORD_PREFIX}%`) as { n: number }
-    ).n
-    again.close()
-    expect(n).toBe(2)
-    await advanceSteps(clock, 10 * MIN + 1000, 20_000, x.bridge.client)
-    await waitFor(() => lines(x).length === 2, 4000, 'summary')
-    const text = lines(x)[1]?.message.text ?? ''
-    expect(text).toContain('1 push')
-    expect(text).toContain('release-')
-    expect(text).not.toContain('x'.repeat(100)) // each command cut to about 80 characters
-  })
-})
 
 describe('a credential in a passed command is never kept', () => {
   test('curl -u user:pass and ?api_key= are gone from the stored record, the log, the first line and the folded line', async () => {

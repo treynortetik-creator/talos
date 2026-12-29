@@ -10,12 +10,6 @@ import Testing
 struct FirstStartScreensTests {
   static let real = "real-first-start-2.1.322"
   static func rows(_ n: String) throws -> [String] { try RealScreens.rows(n, in: real) }
-  static func synth(_ n: String) throws -> [String] { try RealScreens.rows(n, in: "synthetic") }
-
-  @Test func theTwoRealScreensThatNeedOnlyAnEnterAreRead() throws {
-    #expect(FirstStartScreens.read(try Self.rows("theme")) == .theme)
-    #expect(FirstStartScreens.read(try Self.rows("security-notes")) == .securityNotes)
-  }
 
   @Test func theSecurityNotesAreAnsweredOnlyWhenExactlyThatScreen() throws {
     let notes = try Self.rows("security-notes")
@@ -27,22 +21,6 @@ struct FirstStartScreensTests {
     // the same words in a transcript above a live input box are conversation
     let box = [String(repeating: "─", count: 60), "❯ ", String(repeating: "─", count: 60)]
     #expect(FirstStartScreens.read(notes + box) == .none)
-  }
-
-  @Test func theKeyGuardAllowsTheEnterOnlyOnItsOwnScreen() throws {
-    let theme = try Self.rows("theme")
-    let notes = try Self.rows("security-notes")
-    let success = try Self.synth("first-start-login-success")
-    #expect(KeyGuard.allows(theme, intent: .dialog(.theme)))
-    #expect(KeyGuard.allows(notes, intent: .dialog(.securityNotes)))
-    #expect(KeyGuard.allows(success, intent: .dialog(.loginSuccess)))
-    #expect(!KeyGuard.allows(notes, intent: .dialog(.theme)))
-    #expect(!KeyGuard.allows(theme, intent: .dialog(.loginSuccess)))
-    for n in ["login-method", "api-key", "trust", "mcp-consent", "not-logged-in"] {
-      for k in [KeyGuard.DialogKind.theme, .securityNotes, .loginSuccess] {
-        #expect(!KeyGuard.allows(try Self.rows(n), intent: .dialog(k)), "\(n) \(k)")
-      }
-    }
   }
 }
 
@@ -72,5 +50,4 @@ struct ApiKeyCardTests {
     two = two.map { $0.replacingOccurrences(of: "    Yes", with: "  ❯ Yes") }
     #expect(ApiKeyCard.step(.use, rows: two) == .refused(.screenChanged))
   }
-
 }

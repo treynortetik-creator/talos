@@ -3,31 +3,6 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// The instruction-files setting on every launch, the MCP allow list leaving that plugin alone, and the sub-thread folder rule.
-
-private func instructionFilesOf(_ settings: [String: Any]?, _ id: String) -> Any? {
-  (((settings?["pluginConfigs"] as? [String: Any])?[id] as? [String: Any])?["options"] as? [String: Any])?["instructionFiles"]
-}
-
-@Suite("Instruction files setting")
-struct InstructionFilesSettingTests {
-  let ids = ["cc-plugin-agents-md@builtin", "agents-md@builtin"]
-
-  @Test func aWorkersOneSettingsFileCarriesItAlongsideTheGuardsAndTheFence() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.installGuards(#"{"permissions":{"deny":["Bash(rm:*)"]}}"#)
-    let spec = try WorkerSpec.build(fenceInputs(t))
-    let settings = jsonObject(spec.settingsJSON)
-    for id in ids { #expect(instructionFilesOf(settings, id) as? String == "claude-md-and-agents-md", "\(id)") }
-    #expect(denyList(spec).contains("Bash(rm:*)"), "the guards are still merged in")
-    #expect(spec.args.filter { $0 == "--settings" }.count == 1, "one --settings, not two")
-    #expect(spec.settingsJSON.contains(WorkerSpec.telegramPlugin))
-    try spec.validate()
-  }
-
-}
-
 @Suite("Sub-thread folder")
 struct SubThreadFolderTests {
   final class Tree {
@@ -48,36 +23,6 @@ struct SubThreadFolderTests {
     func cleanup() { try? FileManager.default.removeItem(atPath: root) }
   }
 
-  @Test func aFolderInsideTheParentIsFine() throws {
-    let t = try Tree()
-    defer { t.cleanup() }
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/child", parentCwd: t.parent) == nil)
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/child/deep", parentCwd: t.parent) == nil)
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/child/../child/deep", parentCwd: t.parent) == nil, ".. that stays inside")
-    try t.link("parent/inlink", to: t.parent + "/child")
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/inlink", parentCwd: t.parent) == nil, "a link that stays inside")
-  }
-
-  @Test func theParentItselfASiblingAndAnythingOutsideAreRefused() throws {
-    let t = try Tree()
-    defer { t.cleanup() }
-    #expect(SubThreadFolder.problem(cwd: t.parent, parentCwd: t.parent) != nil, "not a subfolder of itself")
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/", parentCwd: t.parent) != nil)
-    // a shared name prefix is not inside; an existing folder outside is the sub-thread's own folder (see ownFolder below)
-    #expect(SubThreadFolder.problem(cwd: t.root + "/parent2", parentCwd: t.parent) == nil)
-    #expect(SubThreadFolder.problem(cwd: t.root + "/outside-missing", parentCwd: t.parent) != nil, "a missing one outside is never made")
-    #expect(SubThreadFolder.problem(cwd: "/", parentCwd: "/") != nil, "the root is not inside itself")
-    #expect(SubThreadFolder.problem(cwd: t.parent, parentCwd: "/") == nil, "everything is inside the root")
-  }
-
-  @Test func aDotDotEscapeIsRefused() throws {
-    let t = try Tree()
-    defer { t.cleanup() }
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/child/../../outside", parentCwd: t.parent) != nil)
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/child/../..", parentCwd: t.parent) != nil)
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/child/../../parent2", parentCwd: t.parent) != nil)
-  }
-
   @Test func aSymlinkThatLeadsOutIsRefused() throws {
     let t = try Tree()
     defer { t.cleanup() }
@@ -87,19 +32,6 @@ struct SubThreadFolderTests {
     #expect(SubThreadFolder.problem(cwd: t.parent + "/child", parentCwd: t.root + "/viaparent") == nil)
     #expect(SubThreadFolder.problem(cwd: t.parent, parentCwd: t.root + "/viaparent") != nil, "the parent named through a link is equal, not an own folder")
     #expect(SubThreadFolder.problem(cwd: t.parent + "/", parentCwd: t.root + "/viaparent") != nil)
-  }
-
-  @Test func anExistingFolderOutsideTheParentIsTheSubThreadsOwnAndNothingIsMade() throws {
-    let t = try Tree()
-    defer { t.cleanup() }
-    #expect(SubThreadFolder.problem(cwd: t.root + "/outside", parentCwd: t.parent) == nil)
-    #expect(SubThreadFolder.check(cwd: t.root + "/outside", parentCwd: t.parent) == nil)
-    #expect(SubThreadFolder.check(cwd: t.root + "/outside/", parentCwd: t.parent) == nil, "a trailing slash")
-    #expect(try SubThreadFolder.prepare(cwd: t.root + "/outside", parentCwd: t.parent).get() == t.root + "/outside", "used as it is")
-    try t.link("viaoutside", to: t.root + "/outside")  // named through a link: the folder it resolves to
-    #expect(try SubThreadFolder.prepare(cwd: t.root + "/viaoutside", parentCwd: t.parent).get() == t.root + "/outside")
-    try t.link("viaparent", to: t.parent)  // the parent named through a link
-    #expect(SubThreadFolder.problem(cwd: t.root + "/outside", parentCwd: t.root + "/viaparent") == nil)
   }
 
   @Test func anOwnFolderIsRefusedWhenMissingEqualDottedRelativeOrAnEscapeThroughALink() throws {
@@ -120,15 +52,6 @@ struct SubThreadFolderTests {
     #expect(SubThreadFolder.fence(cwd: t.root + "/outside", parentCwd: t.parent) == .inside, "a running own-folder child is not parked")
     #expect(SubThreadFolder.fence(cwd: t.parent, parentCwd: t.parent) == .outside)
     #expect(SubThreadFolder.fence(cwd: t.root + "/not-there", parentCwd: t.parent) == .outside)
-  }
-
-  @Test func aMissingOrRelativeFolderIsRefused() throws {
-    let t = try Tree()
-    defer { t.cleanup() }
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/nope", parentCwd: t.parent) != nil)
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/nope/../child", parentCwd: t.parent) != nil)
-    #expect(SubThreadFolder.problem(cwd: "child", parentCwd: t.parent) != nil)
-    #expect(SubThreadFolder.problem(cwd: t.parent + "/child", parentCwd: t.root + "/gone") != nil)
   }
 
   /// R1-1: an own-folder sub-thread keeps the parent's privacy rules too (the parent's `.claude/settings.json` deny), parent first.

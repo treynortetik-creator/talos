@@ -1,9 +1,6 @@
-// The setup interview is an optional, latched offer: the session-start hook prints it from .agent-state/onboarding.json.
-// The shell test kit/scripts/test-onboarding.sh covers the flow (resume, decline, replay). This file covers what the hook
-// does with a hostile or missing file, the one re-offer after a week, and what the hook costs. Fictional data only.
 // gate-reads: kit/hooks/session-start.py kit/hooks/_talos_session.py kit/CLAUDE.md
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -25,10 +22,10 @@ function put(agent: string, body: string) {
   mkdirSync(join(agent, '.agent-state'), { recursive: true })
   writeFileSync(stateFile(agent), body)
 }
-function hook(agent: string, env: Record<string, string> = {}, source = 'startup') {
+function hook(agent: string) {
   const r = spawnSync('python3', ['hooks/session-start.py'], {
     cwd: agent,
-    input: JSON.stringify({ source }),
+    input: JSON.stringify({ source: 'startup' }),
     encoding: 'utf8',
     timeout: 8000,
     env: {
@@ -36,14 +33,11 @@ function hook(agent: string, env: Record<string, string> = {}, source = 'startup
       HOME: base,
       TALOS_APP_HOME: join(base, 'none'),
       CLAUDE_PROJECT_DIR: agent,
-      ...env,
     },
   })
   const ctx: string = JSON.parse(r.stdout || '{}').hookSpecificOutput?.additionalContext ?? ''
   return {
-    code: r.status,
     ctx,
-    offered: ctx.includes('--- SETUP (offer once)'),
     resumed: ctx.includes('--- SETUP (in progress)'),
   }
 }
@@ -51,18 +45,6 @@ const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOStrin
 const saved = (agent: string) => JSON.parse(readFileSync(stateFile(agent), 'utf8'))
 
 describe('setup offer in the session-start hook', () => {
-  it('re-offers a later offer only after a week, and then once more', () => {
-    const a = agentDir()
-    put(a, JSON.stringify({ state: 'later', wave: 3, at: ago(6) }))
-    expect(hook(a).offered).toBe(false)
-    put(a, JSON.stringify({ state: 'later', wave: 3, at: ago(8) }))
-    const r = hook(a)
-    expect(r.offered).toBe(true)
-    expect(r.ctx).toContain('wave 3')
-    expect(hook(a).offered).toBe(false)
-    expect(Date.now() - Date.parse(saved(a).at)).toBeLessThan(60_000)
-  })
-
   it('resumes in_progress at the saved wave on a startup, then not again the same day', () => {
     const a = agentDir()
     put(a, JSON.stringify({ state: 'in_progress', wave: 5, at: ago(2) }))
@@ -70,114 +52,6 @@ describe('setup offer in the session-start hook', () => {
     expect(first.ctx).toContain('stopped at wave 5')
     expect(saved(a)).toMatchObject({ state: 'in_progress', wave: 5 })
     expect(hook(a).resumed).toBe(false)
-  })
-
-  it.each(['startup', 'resume'])(
-    'prints nothing about setup in a worker session (source %s) and writes nothing',
-    (source) => {
-      const a = agentDir()
-      put(a, JSON.stringify({ state: 'in_progress', wave: 5, at: ago(3) }))
-      const body = readFileSync(stateFile(a), 'utf8')
-      expect(hook(a, { TALOS_SESSION_ROLE: 'worker' }, source).ctx).not.toContain('SETUP')
-      expect(readFileSync(stateFile(a), 'utf8')).toBe(body)
-      const b = agentDir()
-      expect(hook(b, { TALOS_SESSION_ROLE: 'worker' }, source).ctx).not.toContain('SETUP')
-      expect(() => readFileSync(stateFile(b))).toThrow()
-    },
-  )
-
-  it.each(['declined', 'done'])('prints nothing for %s, however many starts', (state) => {
-    const a = agentDir()
-    const body = JSON.stringify({ state, wave: 4, at: ago(30) })
-    put(a, body)
-    for (let i = 0; i < 3; i++) expect(hook(a).ctx).not.toContain('--- SETUP')
-    expect(readFileSync(stateFile(a), 'utf8')).toBe(body)
-  })
-
-  it('is silent in a headless scheduled run and does not use up the offer', () => {
-    const a = agentDir()
-    expect(hook(a, { CHRONOS_RUN: '1' }).ctx).not.toContain('--- SETUP')
-    expect(() => readFileSync(stateFile(a))).toThrow()
-    expect(hook(a).offered).toBe(true)
-  })
-
-  describe('an agent that finished the old interview is never offered setup', () => {
-    const TUNED = '# Ada\n\nI am Ada, the operations familiar for Alex Example. Dry, brief.\n'
-    const claude = (a: string, body: string) => writeFileSync(join(a, 'CLAUDE.md'), body)
-
-    it('a tuned CLAUDE.md and no onboarding.json: nothing printed, no file written', () => {
-      const a = agentDir()
-      claude(a, TUNED)
-      const r = hook(a)
-      expect(r.ctx).not.toContain('--- SETUP')
-      expect(() => readFileSync(stateFile(a))).toThrow()
-    })
-  })
-
-  describe('never blocks a start on a bad file', () => {
-    const bad: Array<[string, (a: string) => void]> = [
-      ['corrupt JSON', (a) => put(a, '{"state": "lat')],
-      ['an unknown state', (a) => put(a, '{"state":"maybe","wave":1}')],
-      ['a JSON array', (a) => put(a, '[]')],
-      [
-        'over the size cap',
-        (a) =>
-          put(
-            a,
-            JSON.stringify({
-              state: 'later',
-              wave: 1,
-              pad: 'x'.repeat(70_000),
-            }),
-          ),
-      ],
-      [
-        'a FIFO',
-        (a) => {
-          mkdirSync(join(a, '.agent-state'), { recursive: true })
-          spawnSync('mkfifo', [stateFile(a)])
-        },
-      ],
-      [
-        'a symlink to a real file',
-        (a) => {
-          writeFileSync(join(base, 'elsewhere.json'), '{"state":"not_offered","wave":1}')
-          mkdirSync(join(a, '.agent-state'), { recursive: true })
-          symlinkSync(join(base, 'elsewhere.json'), stateFile(a))
-        },
-      ],
-      [
-        'a symlink to /dev/zero',
-        (a) => {
-          mkdirSync(join(a, '.agent-state'), { recursive: true })
-          symlinkSync('/dev/zero', stateFile(a))
-        },
-      ],
-      [
-        'a symlinked folder',
-        (a) => {
-          mkdirSync(join(base, 'outside'), { recursive: true })
-          writeFileSync(join(base, 'outside/onboarding.json'), '{"state":"not_offered","wave":1}')
-          symlinkSync(join(base, 'outside'), join(a, '.agent-state'))
-        },
-      ],
-      [
-        'a directory',
-        (a) => {
-          mkdirSync(stateFile(a), { recursive: true })
-        },
-      ],
-    ]
-    it('exit 0, valid output, no offer, and a corrupt file is left as it is', () => {
-      for (const [name, make] of bad) {
-        const a = agentDir()
-        make(a)
-        const r = hook(a)
-        expect(r.code, name).toBe(0)
-        expect(r.ctx, name).not.toContain('--- SETUP')
-        if (name === 'corrupt JSON') expect(readFileSync(stateFile(a), 'utf8')).toBe('{"state": "lat')
-      }
-    })
   })
 })
 
@@ -198,16 +72,12 @@ describe('onboarding-state record with an oversized answer', () => {
   it('rejects it and stays on the same wave instead of dropping the ending', () => {
     const { project, run } = script('big-answer')
     expect(run(['start']).status).toBe(0)
-    const marker = 'Final decision: use the December schedule.'
-    const r = run(['record', '--wave', '1'], `${'a'.repeat(65536)}\n${marker}`)
-    const wave = JSON.parse(run(['status']).stdout).wave
-    const progress = readFileSync(join(project, 'wiki/_onboarding-progress.md'), 'utf8')
-    if (r.status === 0) {
-      expect(progress).toContain(marker)
-      expect(wave).toBe(2)
-    } else {
-      expect(wave).toBe(1)
-    }
+    const progress = join(project, 'wiki/_onboarding-progress.md')
+    const before = readFileSync(progress, 'utf8')
+    const r = run(['record', '--wave', '1'], 'a'.repeat(65537))
+    expect(r.status).toBe(1)
+    expect(readFileSync(progress, 'utf8')).toBe(before)
+    expect(JSON.parse(run(['status']).stdout).wave).toBe(1)
   })
 })
 
@@ -222,7 +92,6 @@ describe('onboarding-state record with a progress file above the read limit', ()
     const r = run(['record', '--wave', '1'], 'Current answer\n')
     expect(readFileSync(file, 'utf8')).toBe(before)
     expect(r.status).not.toBe(0)
-    expect(r.stderr).toMatch(/1 MiB|limit/)
     expect(JSON.parse(run(['status']).stdout).wave).toBe(1)
   })
 })

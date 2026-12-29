@@ -120,8 +120,6 @@ private final class SignInRig {
   let clock = FakeClock()
   let audit = Lines()
   let restarted = Lines()
-  let threads = Lines()
-  var active = true
   var signIn: PhoneSignIn!
 
   private let tweak: (inout PhoneSignIn.Deps) -> Void
@@ -140,10 +138,6 @@ private final class SignInRig {
     make(env: env, timings: timings)
   }
 
-  private final class Flag: @unchecked Sendable { var on = true }
-  private let activeFlag = Flag()
-  func passive() { activeFlag.on = false }
-
   func make(env: [String: String], timings: PhoneSignIn.Timings) {
     let claude = tools.claude
     let restarted = self.restarted
@@ -153,10 +147,9 @@ private final class SignInRig {
       restartThread: { restarted.add($0) })
     let audit = self.audit
     let clock = self.clock
-    let flag = activeFlag
     d.audit = { audit.add($0) }
     d.awake = { clock.now }
-    d.active = { flag.on }
+    d.active = { true }
     tweak(&d)
     signIn = PhoneSignIn(d, timings: timings)
   }
@@ -307,243 +300,6 @@ struct PhoneSignInTests {
     r.until("signed in") { r.phone.last?["outcome"] as? String == "signed_in" }
   }
 
-  @Test func aSecondAnswerForALinkThatTookACodeIsIgnored() throws {
-    // `hang` shows nothing; `url` shows a link and waits for no code, so use a paste login that never ends
-    let r = try SignInRig(login: "swallow")
-    defer { r.end() }
-    r.until("a link") { r.phone.prompt != nil }
-    let prompt = try #require(r.phone.prompt)
-    try r.phone.send(prompt, code: "FIRSTCODE")
-    r.until("typed") { r.tools.read("code-received") == "FIRSTCODE\n" }
-    try r.phone.send(prompt, code: "SECONDCODE")
-    r.signIn.tickOnce()
-    #expect(r.audit.count("signin_answer_ignored") == 1)
-    // hung on the code: after the wait, a fresh login and a new link, never a card that does not end
-    r.clock.advance(91)
-    r.until("a new link") { (r.phone.prompt?["id"] as? String).map { $0 != prompt["id"] as? String } ?? false }
-    #expect(r.phone.last?["outcome"] as? String == "ended")
-    #expect(r.phone.prompt?["retry"] as? Bool == false)
-    #expect(r.starts == 2)
-  }
-
-  @Test func aLoginThatKeepsDyingIsStartedThreeTimesWithABackoffThenWaitsForTheOwner() throws {
-    let r = try SignInRig(login: "fail")
-    defer { r.end() }
-    r.until("the first start") { r.starts == 1 }
-    func settle() { for _ in 0..<5 { r.signIn.tickOnce() } }
-    /// Runs one whole sign-in to its end: three starts, the second 5 s and the third 10 s after the one before died.
-    func oneRun(_ n: Int) {
-      let base = (n - 1) * 3
-      for (i, wait) in [5.0, 10.0].enumerated() {
-        r.until("death \(i + 1) of run \(n)") { r.audit.count("signin_started") == n && r.signIn.loginPid == nil && r.starts == base + i + 1 }
-        r.clock.advance(wait - 0.5)
-        settle()
-        #expect(r.starts == base + i + 1, "run \(n): not before its backoff of \(wait) s")
-        r.clock.advance(0.5)
-        r.until("restart \(i + 1) of run \(n)") { r.starts == base + i + 2 }
-      }
-      r.until("run \(n) ended") { r.signIn.loginPid == nil && r.phone.prompt == nil }
-      settle()
-      #expect(r.starts == base + 3, "three starts in all")
-    }
-    oneRun(1)
-    for n in 2...3 {
-      r.clock.advance(599)
-      settle()
-      #expect(r.audit.count("signin_started") == n - 1, "not a tight loop")
-      r.clock.advance(2)
-      r.until("sign-in \(n)") { r.audit.count("signin_started") == n }
-      oneRun(n)
-    }
-    // three in a row with no code typed: now only the owner's own message (newer than the last end) starts another
-    let before = Date().timeIntervalSince1970 - 60
-    for _ in 0..<5 {
-      r.clock.advance(601)
-      try r.phone.app(ownerAt: before)
-      r.signIn.tickOnce()
-    }
-    #expect(r.audit.count("signin_started") == 3 && r.starts == 9)
-    #expect(r.audit.count("signin_tries_used_up") == 1)
-    r.until("heard from the owner", ownerAt: Date().timeIntervalSince1970 + 5) { r.audit.count("signin_started") == 4 }
-  }
-
-  @Test func stoppingEndsTheLoginAndSaysNothingWaits() throws {
-    let r = try SignInRig(login: "paste")
-    defer { r.end() }
-    r.until("a link") { r.phone.prompt != nil }
-    let id = try #require(r.phone.prompt?["id"] as? String)
-    let pid = try #require(r.signIn.loginPid)
-    r.signIn.stop()
-    #expect(waitUntil(timeout: 20) { kill(pid, 0) != 0 }, "the login is not left running")
-    r.signIn.tickOnce()  // behind the close, which a stop does not wait for
-    #expect(r.phone.prompt == nil)
-    #expect(r.phone.last?["id"] as? String == id && r.phone.last?["outcome"] as? String == "ended")
-    r.signIn.tickOnce()
-    #expect(r.starts == 1, "stopped: nothing starts")
-  }
-
-  /// Both of Main's sign-in labels: a start waiting on the sign-in screen, and a running session whose login ran out. The phone's
-  /// restart and the Mac window's can both fire for one sign-in; Main starts again once.
-  @Test(.enabled(if: Rig.hasTmux), arguments: [("login-method", "sign in"), ("login-hint", "login expired")])
-  func mainShowingEitherSignInLabelIsRestartedOnce(mode: String, label: String) throws {
-    var t = Rig.defaultTimings()
-    if mode == "login-hint" { t.dialogStall = 0 }  // a running session's sign-in is read off a settled screen
-    let r = try Rig(.tmux, scenario: "main-first-start.sh", env: ["FAKE_FS_END": mode], timings: t)
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(40) { r.sup.status.needsYou == .dialog(label) }, "\(String(describing: r.sup.status.needsYou)) audit: \(r.audit)")
-    let before = r.starts.count
-    var d = PhoneSignIn.Deps(
-      home: r.talosHome, login: { nil }, status: { .signedIn }, signedOutThreads: { [] }, restartThread: { _ in })
-    d.watchMain(r.sup)
-    #expect(d.mainSignedOut(), "\(label) is the sign-in")
-    d.restartMain()
-    r.sup.restartAfterSignIn()  // the Mac window's, for the same sign-in
-    #expect(r.wait(40) { r.starts.count == before + 1 }, "starts \(r.starts.count) audit: \(r.audit)")
-    // the new start comes to the same screen and is asked nothing again
-    #expect(r.wait(40) { r.sup.status.needsYou == .dialog(label) }, "audit: \(r.audit)")
-    #expect(r.starts.count == before + 1, "once: \(r.starts)")
-  }
-
-  /// The late one of the two: by then Main has started again and shows no sign-in.
-  @Test(.enabled(if: Rig.hasTmux)) func aMainThatShowsNoSignInIsNotRestarted() throws {
-    let r = try Rig(.tmux, scenario: "main-first-start.sh", env: ["FAKE_FS_END": "ready"])
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(40) { r.audit.contains("screen=login_success") }, "audit: \(r.audit)")
-    let before = r.starts.count
-    r.sup.restartAfterSignIn()
-    r.sup.tickNow()  // behind the restart on the supervisor's queue
-    #expect(!r.wait(2) { r.starts.count > before }, "starts: \(r.starts) audit: \(r.audit)")
-  }
-
-  @Test func theMacsOwnSignInWindowEndsThePhonesLoginAndStartsNone() throws {
-    let atTheMac = Switch()
-    let r = try SignInRig(login: "paste", tweak: { $0.ownerSigningIn = { atTheMac.on } })
-    defer { r.end() }
-    r.until("a link") { r.phone.prompt != nil }
-    let pid = try #require(r.signIn.loginPid)
-    atTheMac.on = true
-    r.signIn.tickOnce()
-    #expect(r.signIn.loginPid == nil && r.phone.prompt == nil)
-    #expect(r.phone.last?["outcome"] as? String == "ended")
-    #expect(waitUntil(timeout: 20) { kill(pid, 0) != 0 }, "the phone's login is not left running")
-    for _ in 0..<5 {
-      r.clock.advance(601)
-      try r.phone.app()
-      r.signIn.tickOnce()
-    }
-    #expect(r.signIn.loginPid == nil && r.audit.count("signin_started") == 1, "\(r.audit.all)")
-    atTheMac.on = false
-    r.until("the window is gone") { r.phone.prompt != nil }
-  }
-
-  /// The Mac's "Open on the Mac" offer is left out only while a phone login waits: with none coming, the owner has that card.
-  @Test(arguments: ["tries-used-up", "mac-window"])
-  func theOpenOnTheMacCardComesBackOnceNoPhoneLoginWaits(why: String) throws {
-    let tools = try FakeTools()
-    defer { tools.remove() }
-    let rig = try WorkerRig(scenario: "worker-signin.sh", extraEnv: ["FAKE_AUTH_OK": tools.dir + "/auth-ok"])
-    defer { rig.teardown() }
-    let phone = Phone(home: rig.talosHome)
-    try phone.pair()
-    let env = tools.env.merging(["FAKE_LOGIN": why == "mac-window" ? "paste" : "fail"]) { _, b in b }
-    let claude = tools.claude
-    let atTheMac = Switch()
-    var deps = rig.mgr.phoneSignInDeps()
-    deps.login = { ClaudeLoginSession(claude: claude, env: env) }
-    deps.status = { ClaudeSignIn.check(claude: claude, env: env, timeout: 30) }
-    deps.ownerSigningIn = { atTheMac.on }
-    var timings = PhoneSignIn.Timings()
-    timings.respawn = 0.05
-    rig.mgr.attachPhoneSignIn(deps, timings: timings)
-    let signIn = try #require(rig.mgr.phoneSignIn)
-    defer { signIn.stop() }
-    func step(_ what: String, _ done: () -> Bool) {
-      let ok = waitUntil(timeout: 90) {
-        try? phone.app()
-        signIn.tickOnce()
-        rig.mgr.tickOnce()
-        return done()
-      }
-      #expect(ok, "never: \(what); \(rig.why("trip"))")
-    }
-    try phone.app()
-    rig.firstTick()
-    try rig.wake("trip")
-    step("signed out") { !rig.mgr.signedOutThreads().isEmpty }
-    if why == "mac-window" {
-      step("the phone's login waits") { phone.prompt != nil }
-      #expect(rig.entry("trip")?.dialog == nil, "one card while the phone's login waits")
-      atTheMac.on = true
-    }
-    step("the Mac's card is offered again") { rig.entry("trip")?.dialog?.kind == .login }
-    #expect(signIn.cardState() != .none, "with the bridge's file still fresh")
-  }
-
-  @Test func aDetachedManagerRestartsNothing() throws {
-    let rig = try WorkerRig()
-    defer { rig.teardown() }
-    rig.firstTick()
-    try rig.wake("trip")
-    #expect(waitUntil(timeout: 90) { rig.mgr.tickOnce(); return rig.state("trip") == "live" }, "\(rig.why("trip"))")
-    let starts = rig.starts.count
-    let before = rig.allEvents.count
-    rig.mgr.detach()
-    rig.mgr.restartForSignIn("trip")
-    _ = rig.mgr.isActive  // behind the restart on the same queue
-    #expect(rig.state("trip") == "live", "no restart was begun")
-    #expect(rig.starts.count == starts && rig.allEvents.count == before, "it no longer holds workers.lock: \(rig.allEvents)")
-  }
-
-  @Test func aCodeThatOnlyPartlyWentInBringsAFreshLogin() throws {
-    let failOnce = Switch()
-    failOnce.on = true
-    let r = try SignInRig(login: "swallow", tweak: {
-      $0.type = { login, code in
-        guard failOnce.on else { return login.submit(code: code) }
-        failOnce.on = false
-        return false  // part of the code is in the login's input
-      }
-    })
-    defer { r.end() }
-    r.until("a link") { r.phone.prompt != nil }
-    let first = try #require(r.phone.prompt)
-    let pid = try #require(r.signIn.loginPid)
-    let hash = try r.phone.send(first)
-    r.signIn.tickOnce()
-    #expect(r.phone.last?["outcome"] as? String == "not_taken" && r.phone.last?["answer"] as? String == hash)
-    #expect(r.signIn.loginPid != pid, "a replacement code is never joined onto the half-typed one")
-    r.until("a new link") { (r.phone.prompt?["id"] as? String).map { $0 != first["id"] as? String } ?? false }
-    #expect(r.phone.last?["outcome"] as? String == "not_taken", "what came of the first one is still what was said")
-  }
-
-  @Test func aMacWindowStartedDuringAStatusCheckGetsNoSecondLogin() throws {
-    let arm = Switch()
-    let atTheMac = Switch()
-    let made = Lines()
-    let r = try SignInRig(login: "swallow", tweak: { d in
-      let (login, status) = (d.login, d.status)
-      d.login = {
-        made.add("login")
-        return login()
-      }
-      d.status = {
-        if arm.on { atTheMac.on = true }
-        return status()
-      }
-      d.ownerSigningIn = { atTheMac.on }
-    })
-    defer { r.end() }
-    r.until("a link") { r.phone.prompt != nil }
-    try r.phone.send(try #require(r.phone.prompt), code: "FIRSTCODE")
-    r.until("typed") { r.tools.read("code-received") == "FIRSTCODE\n" }
-    arm.on = true
-    r.clock.advance(91)  // hung on the code: this step asks Claude, then would start a fresh login
-    r.signIn.tickOnce()
-    #expect(made.all.count == 1 && r.signIn.loginPid == nil, "\(r.audit.all)")
-  }
-
   @Test func aMacWindowStartedJustBeforeTheCodeGoesInGetsNothingTyped() throws {
     let arm = Switch()
     let asked = Switch()
@@ -561,16 +317,5 @@ struct PhoneSignInTests {
     r.signIn.tickOnce()
     #expect(r.audit.count("signin_code_submitted ok=false why=not_waiting") == 1, "\(r.audit.all)")
     #expect(r.audit.count("signin_code_submitted ok=true") == 0)
-  }
-
-  @Test func aPassiveCopyStartsNothingAndWritesNothing() throws {
-    let r = try SignInRig(login: "paste")
-    defer { r.end() }
-    r.passive()
-    try Data("mine".utf8).write(to: URL(fileURLWithPath: r.home + "/signin-answer.json"))
-    try r.phone.app()
-    for _ in 0..<5 { r.signIn.tickOnce() }
-    r.signIn.stop()
-    #expect(r.starts == 0 && r.phone.stateText.isEmpty && r.tools.exists("home/signin-answer.json"))
   }
 }

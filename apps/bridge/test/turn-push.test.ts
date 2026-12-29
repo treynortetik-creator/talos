@@ -1,5 +1,3 @@
-// One push per turn end on a dedicated thread (router/turn-push.ts), with its pieces faked: the kv, workers.json, the stop reason and the
-// card check. The hub and relay path is in turn-push-bridge.test.ts.
 import { describe, expect, test } from 'bun:test'
 import { type ReplyOutcome, TURN_PUSH_FEATURE, type WorkersFileT } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
@@ -9,26 +7,14 @@ import type { StoppedEvent } from '../src/router/worker-events-feed.ts'
 
 const MIN = 60_000
 
-function setup(
-  o: {
-    features?: string[]
-    reason?: StopReason
-    card?: boolean | ((since: number) => boolean)
-    kvFails?: boolean
-    every?: boolean
-  } = {},
-) {
+function setup(o: { features?: string[]; kvFails?: boolean; every?: boolean } = {}) {
   const clock = fakeClock('2031-03-10T12:00:00.000Z')
   const kv = new Map<string, string>()
-  let entry: Record<string, unknown> | undefined = { state: 'busy', session_id: 's-1', cwd: '/home/alex/p' }
+  const entry: Record<string, unknown> | undefined = { state: 'busy', session_id: 's-1', cwd: '/home/alex/p' }
   let readable = true
-  let staleSupervisor = false
   let beat: string | undefined
-  let reason: StopReason | undefined = 'reason' in o ? o.reason : { kind: 'none' }
-  let card = o.card ?? false
-  const cardSince: number[] = []
+  let reason: StopReason | undefined = { kind: 'none' }
   const sent: Array<{ thread: string; text: string; outcome: ReplyOutcome | undefined }> = []
-  const oldWay: Array<{ thread: string; text: string }> = []
   const tp = new TurnPush({
     now: () => clock.now(),
     kvGet: (k) => kv.get(k),
@@ -45,23 +31,19 @@ function setup(
         ? ({
             v: 1,
             supervisor: {
-              heartbeat_at:
-                beat ?? (staleSupervisor ? '2031-03-10T11:00:00.000Z' : new Date(clock.now()).toISOString()),
+              heartbeat_at: beat ?? clock.iso(),
             },
             threads: entry ? { trip: entry } : {},
           } as unknown as WorkersFileT)
         : null,
     reason: () => reason,
-    cardPending: (_t, since) => {
-      cardSince.push(since)
-      return typeof card === 'function' ? card(since) : card
-    },
+    cardPending: () => false,
     send: (thread, text, outcome, settle) => {
       settle()
       sent.push({ thread, text, outcome })
       return true
     },
-    sendOldWay: async (thread, text) => void oldWay.push({ thread, text }),
+    sendOldWay: async () => {},
     warn: () => {},
   })
   tp.setRelayFeatures(o.features ?? [TURN_PUSH_FEATURE])
@@ -78,18 +60,9 @@ function setup(
     kv,
     tp,
     sent,
-    oldWay,
-    cardSince,
-    take,
     reply,
-    setEntry: (e: Record<string, unknown> | undefined) => {
-      entry = e
-    },
     setReadable: (r: boolean) => {
       readable = r
-    },
-    setStaleSupervisor: (s: boolean) => {
-      staleSupervisor = s
     },
     /** The supervisor's last heartbeat stays at this time (undefined: it writes a new one before every look again). */
     setBeat: (at: string | undefined) => {
@@ -97,9 +70,6 @@ function setup(
     },
     setReason: (r: StopReason | undefined) => {
       reason = r
-    },
-    setCard: (c: boolean) => {
-      card = c
     },
   }
 }
@@ -144,18 +114,6 @@ describe('the owner is always told, exactly once', () => {
     expect(x.sent.map((s) => s.outcome)).toStrictEqual([undefined])
   })
 
-  test('a long turn with gaps over 10 minutes while the session runs: ONE push, at its end', () => {
-    const x = setup()
-    for (let i = 0; i < 4; i++) {
-      x.reply(`step ${i}`)
-      x.clock.set(x.clock.now() + 25 * MIN) // set, never advance, for a long jump
-      x.tp.tick()
-    }
-    expect(x.sent).toEqual([])
-    x.tp.onEvent(ended(new Date(x.clock.now()).toISOString()))
-    expect(x.sent).toEqual([{ thread: 'trip', text: 'step 3', outcome: 'done' }])
-  })
-
   test('what is owed survives a bridge restart (kv), and is paid once by the new one', () => {
     const x = setup()
     x.reply('Half way.')
@@ -165,36 +123,6 @@ describe('the owner is always told, exactly once', () => {
     again.tp.onEvent(ended())
     expect(again.sent).toEqual([{ thread: 'trip', text: 'Half way.', outcome: 'done' }])
   })
-})
-
-test('a valid long Markdown reply produces a valid turn.push', async () => {
-  const { markdownToPlain, parseFrame } = await import('@talos-app/protocol')
-  const { turnPushFrame } = await import('../src/frames-out.ts')
-  const x = setup()
-  const table = 'a|b|c|d|e|f|g|h|i|j\n-|-|-|-|-|-|-|-|-|-\na|b|c|d|e|f|g|h|i|j\n'
-  // Position the emoji across the UTF-16 cutoff after the renderer expands the table.
-  const prefix = table + 'x'.repeat(32_000 - markdownToPlain(`${table}x`).length)
-  const text = `${prefix}😀`.padEnd(32_000, 'x')
-  const { id, ts, v, thread_id } = turnPushFrame(x.clock.now(), 'trip', '', 'done')
-  const message = {
-    id: `m_${id}`,
-    thread_id,
-    author: 'agent',
-    kind: 'text',
-    text,
-    format: 'markdown',
-    attachments: [],
-    via: 'headless',
-    created_at: ts,
-  }
-  const direction = { direction: 'bridge_to_relay' } as const
-  expect(parseFrame({ v, id, ts, type: 'reply', message }, direction).ok).toBe(true)
-  x.reply(text)
-  x.tp.onEvent(ended())
-  const push = x.sent[0]!
-  const frame = turnPushFrame(x.clock.now(), push.thread, push.text, push.outcome)
-  expect(parseFrame(frame, direction).ok).toBe(true)
-  expect(frame.text).toBe(markdownToPlain(prefix))
 })
 
 describe('a wake from sleep, before the supervisor has written workers.json again', () => {

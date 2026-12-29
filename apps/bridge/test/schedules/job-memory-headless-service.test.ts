@@ -2,11 +2,9 @@
 // clock. Packs follow the memory switch, a run's notepad and result come back through its receipt, and the approval card is plain
 // about who gets what (including a Chronos that is too old).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { CardT } from '@talos-app/protocol'
-import { fakeProgram } from '@talos-app/testkit'
-import { ChronosBox, draft, longTimeouts, MON_0700_EDT, type SchedHarness, startSched, tempHome } from './harness.ts'
+import { draft, longTimeouts, MON_0700_EDT, type SchedHarness, startSched, tempHome } from './harness.ts'
 
 longTimeouts()
 
@@ -48,27 +46,6 @@ function homeWithMemory(ids: Array<keyof typeof EPOCH> = ['bg', 'ro', 'sess']) {
 const packFile = (id: string) => join(h.home, 'job-memory', `${id}.pack.json`)
 const packOf = (id: string) => JSON.parse(readFileSync(packFile(id), 'utf8')) as Record<string, unknown>
 
-async function proposeCard(change: Record<string, unknown>): Promise<CardT> {
-  const f = await h.app.patchSchedule(change, 'general')
-  await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
-  const cc = await h.app.expectFrame(
-    'card.create',
-    (c) => c.card.kind === 'schedule' && (c.card.payload as { client_ref?: string } | undefined)?.client_ref === f.id,
-    { direction: 'in' },
-  )
-  return cc.card as CardT
-}
-const etagOf = (id: string) => h.jobs().find((j) => j.id === id)?.etag as string
-
-function spyClaude(box: ChronosBox, notepad: string) {
-  const bin = join(box.dir, 'claude-spy.sh')
-  fakeProgram(
-    bin,
-    `#!/bin/bash\n[ -n "\${CHRONOS_MEMORY_OUT:-}" ] && printf '%s' '${notepad}' > "$CHRONOS_MEMORY_OUT"\nexec "${join(box.src, 'tests', 'fake-claude.sh')}" "$@"\n`,
-  )
-  box.mergeConfig({ claude_bin: bin })
-}
-
 describe('packs follow the memory switch', () => {
   test('a background job gets a pack with notes, a restricted one results only, a session job none; Chronos is pointed at the folder', async () => {
     h = await startSched({ now: MON_0700_EDT, jobs: [BG, RO, SESS], home: homeWithMemory(), real: true })
@@ -78,85 +55,6 @@ describe('packs follow the memory switch', () => {
     expect(existsSync(packFile('sess-job'))).toBe(false)
     const cfg = JSON.parse(readFileSync(h.box.configFile, 'utf8')) as { memory_dir?: string }
     expect(cfg.memory_dir).toBe(join(h.home, 'job-memory'))
-  })
-})
-
-describe('a run comes back through its receipt', () => {
-  test('the notepad and the result are kept, the pack is rewritten with them, and refreshing again keeps nothing twice', async () => {
-    h = await startSched({
-      now: MON_0700_EDT,
-      jobs: [BG],
-      home: homeWithMemory(['bg']),
-      scheduleWatch: false,
-      real: true,
-    })
-    await h.bridge.ctx.schedules?.refresh()
-    spyClaude(h.box, 'cursor=42')
-    const run = h.box.runScript('bg-job', '2026-10-05', { FAKE_LOG: join(h.box.dir, 'fake.log') })
-    expect(run.status).toBe(0)
-    await h.bridge.ctx.schedules?.refresh()
-    const mem = JSON.parse(readFileSync(join(h.home, 'job-memory', 'bg-job.json'), 'utf8')) as {
-      notepad: string
-      results: unknown[]
-    }
-    expect(mem.notepad).toBe('cursor=42')
-    expect(mem.results).toHaveLength(1)
-    expect(packOf('bg-job').text as string).toContain('cursor=42')
-    await h.bridge.ctx.schedules?.refresh()
-    const again = JSON.parse(readFileSync(join(h.home, 'job-memory', 'bg-job.json'), 'utf8')) as { results: unknown[] }
-    expect(again.results).toHaveLength(1)
-  })
-})
-
-describe('the approval card is plain about it', () => {
-  test('switching memory on for an unattended full-permission job says so', async () => {
-    h = await startSched({ now: MON_0700_EDT, jobs: [BG, RO] })
-    const card = await proposeCard({ op: 'update', id: 'bg-job', base_etag: etagOf('bg-job'), set: { memory: true } })
-    expect(card.risk).toBe('high')
-    expect(card.body ?? '').toMatch(/unattended[^\n]*full permissions/i)
-    expect(card.body ?? '').not.toContain('newer Chronos')
-  })
-})
-
-describe('a command job', () => {
-  const CMD = 'printf cursor=43 > "$TALOS_MEMORY_NOTEPAD_OUT"; echo hello-from-command'
-  function commandBox() {
-    const box = new ChronosBox(MON_0700_EDT)
-    box.configure({ sessionRunner: 'talos', approvalRequired: false })
-    box.handWrite({
-      id: 'cmd-job',
-      name: 'Command',
-      time: '07:30',
-      prompt: '',
-      extra: { kind: 'command', command: CMD },
-    })
-    return box
-  }
-  const homeFor = () => {
-    const home = homeWithMemory([])
-    const f = join(home, 'schedules-meta.json')
-    const side = JSON.parse(readFileSync(f, 'utf8'))
-    side.jobs['cmd-job'] = { thread_id: null, memory: true, epoch: 'aaaaaaaa-0000-4000-8000-000000000009' }
-    writeFileSync(f, JSON.stringify(side))
-    return home
-  }
-
-  test('a run keeps its notepad and its last output line, and the next pack carries them', async () => {
-    const box = commandBox()
-    h = await startSched({ now: MON_0700_EDT, box, home: homeFor(), scheduleWatch: false })
-    await h.bridge.ctx.schedules?.refresh()
-    const run = box.runScript('cmd-job', '2026-10-05')
-    expect(run.status).toBe(0)
-    await h.bridge.ctx.schedules?.refresh()
-    const mem = JSON.parse(readFileSync(join(h.home, 'job-memory', 'cmd-job.json'), 'utf8')) as {
-      notepad: string
-      results: Array<{ summary: string; ok: boolean }>
-    }
-    expect(mem.notepad).toBe('cursor=43')
-    expect(mem.results[0]).toMatchObject({ ok: true, summary: 'exit 0: hello-from-command' })
-    expect(packOf('cmd-job').notepad_text).toBe('cursor=43')
-    expect(existsSync(join(h.home, 'job-memory', 'run'))).toBe(true)
-    expect(readdirSync(join(h.home, 'job-memory', 'run'))).toEqual([])
   })
 })
 

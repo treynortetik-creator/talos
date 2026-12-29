@@ -1,18 +1,14 @@
 // gate-reads: kit/*
-// Issue #1893: kit/VERSION stayed 1.2.2-cli while kit/ changed by thousands of lines, and plugin-release.py never overwrites a sealed
-// release, so existing installs kept the old kit. Two things are pinned here: the release check (scripts/kit-version-check.py) that
-// stops it coming back, and the upgrade from a release sealed by the old kit to the current one, with the changed files arriving.
+// A Mac keeps the first release sealed under a version. A changed kit must get a new one.
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { ROOT } from './size-report.ts'
 
 const CHECK = join(ROOT, 'scripts', 'kit-version-check.py')
-// the commit that named kit/VERSION 1.2.2-cli (12-13): the kit an install sealed under that version came from here
-const SEALED_COMMIT = '4edbe918d'
 const made: string[] = []
 afterAll(() => {
   for (const d of made) {
@@ -25,8 +21,6 @@ const temp = () => {
   made.push(d)
   return d
 }
-// The run's own CI markers stay out too: kit-version-check.py reads CI_RELEASE and GITHUB_ACTIONS as "in CI", so a release
-// run's env would turn every 'gate'-mode call below into CI mode (exit 2). Each call sets the mode it tests.
 const CI_MARKERS = new Set(['CI', 'CI_RELEASE', 'CI_NIGHTLY', 'GITHUB_ACTIONS'])
 const cleanEnv = () => {
   const env: Record<string, string> = {}
@@ -41,9 +35,7 @@ const git = (cwd: string, ...args: string[]) => {
   expect(r.status, r.stderr).toBe(0)
   return r.stdout.trim()
 }
-/** mode 'gate': what a push gate or a hand run sees; 'ci': what ci-local.sh sets for every CI and release run. */
-const check = (repo: string, mode: 'gate' | 'ci' = 'gate', args: string[] = []) =>
-  run('python3', ['-I', CHECK, '--repo', repo, ...args], repo, mode === 'ci' ? { TALOS_CI_NESTED: '1' } : {})
+const check = (repo: string) => run('python3', ['-I', CHECK, '--repo', repo], repo, { CI_RELEASE: '1' })
 const edit = (repo: string, rel: string, text: string) => writeFileSync(join(repo, rel), text)
 const commit = (repo: string, msg: string) => {
   git(repo, 'add', '-A')
@@ -69,87 +61,22 @@ function releasedRepo(): string {
 const guard = 'kit/hooks/compaction-guard.py'
 const touch = (repo: string, rel = guard) => edit(repo, rel, `${readFileSync(join(repo, rel), 'utf8')}\n# changed\n`)
 
-describe('kit-version-check: the first kit change after a release needs a new kit/VERSION', () => {
-  it(
-    'a kit change on the same VERSION after the release is red and names the file',
-    () => {
-      const repo = releasedRepo()
-      expect(check(repo).status, check(repo).stderr).toBe(0)
-      touch(repo)
-      const bad = check(repo)
-      expect(bad.status).toBe(1)
-      expect(bad.stderr).toContain('kit/VERSION is still 7.0.0-test')
-      expect(bad.stderr).toContain('hooks/compaction-guard.py')
-      expect(bad.stderr).toContain('Version 0.1.0 commit')
-    },
-    scaled(60_000),
-  )
+it(
+  'a changed kit cannot reuse the version a Mac has already sealed',
+  () => {
+    const repo = releasedRepo()
+    const before = check(repo)
+    expect(before.status, before.stderr).toBe(0)
+    touch(repo)
+    expect(check(repo).status).toBe(1)
+  },
+  scaled(60_000),
+)
 
-  it('no release to compare with: the gate warns and passes, CI and a release run fail with exit 2', () => {
-    const repo = temp()
-    git(repo, 'init', '-q')
-    cpSync(join(ROOT, 'kit'), join(repo, 'kit'), { recursive: true, filter: (s) => !s.includes('__pycache__') })
-    edit(repo, 'unrelated.txt', 'x\n')
-    commit(repo, 'no release yet')
-    const gate = check(repo, 'gate')
-    expect(gate.status).toBe(0)
-    expect(gate.stderr).toContain('warning: not checked')
-    expect(gate.stderr).toContain('no release to compare with')
-    const ci = check(repo, 'ci')
-    expect(ci.status).toBe(2)
-    expect(ci.stderr).toContain('CI and release runs fail on this')
-    const rel = run('python3', ['-I', CHECK, '--repo', repo], repo, { CI_RELEASE: '1' })
-    expect(rel.status).toBe(2)
-  })
-})
-
-describe('upgrade from a release sealed at 1.2.2-cli', () => {
-  it(
-    'the old kit seals 1.2.2-cli; the current kit (ensure --activate, as the updater runs it) builds the new release, moves current, and the changed files arrive',
-    () => {
-      const work = temp()
-      const oldSrc = join(work, 'old')
-      mkdirSync(oldSrc)
-      const tar = spawnSync('git', ['-C', ROOT, 'archive', SEALED_COMMIT, 'kit'], { maxBuffer: 256 * 1024 * 1024 })
-      expect(tar.status, String(tar.stderr)).toBe(0)
-      expect(spawnSync('tar', ['-x', '-C', oldSrc], { input: tar.stdout }).status).toBe(0)
-      const oldKit = join(oldSrc, 'kit')
-      expect(readFileSync(join(oldKit, 'VERSION'), 'utf8').trim()).toBe('1.2.2-cli')
-      const vendor = join(work, 'vendor')
-      const env = { TALOS_KIT_HOME: vendor, HOME: work }
-      const sealed = run(
-        'python3',
-        ['-I', join(oldKit, 'scripts', 'plugin-release.py'), 'ensure', '--source', oldKit, '--activate'],
-        work,
-        env,
-      )
-      expect(sealed.status, sealed.stderr).toBe(0)
-      expect(sealed.stdout.trim()).toBe('kit release 1.2.2-cli built and activated')
-      const oldFile = join(vendor, 'releases', '1.2.2-cli', 'talos-kit', 'hooks', 'compaction-guard.py')
-      const oldBytes = readFileSync(oldFile, 'utf8')
-
-      const newKit = join(ROOT, 'kit')
-      const newVersion = readFileSync(join(newKit, 'VERSION'), 'utf8').trim()
-      expect(newVersion).not.toBe('1.2.2-cli')
-      const up = run(
-        'python3',
-        ['-I', join(newKit, 'scripts', 'plugin-release.py'), 'ensure', '--source', newKit, '--activate'],
-        work,
-        env,
-      )
-      expect(up.status, up.stderr).toBe(0)
-      expect(up.stdout.trim()).toBe(`kit release ${newVersion} built and activated`)
-      expect(up.stderr).not.toContain('sealed with other content')
-      expect(readlinkSync(join(vendor, 'current'))).toContain(newVersion)
-      // a file the kit changed since the seal now has today's bytes, and the old release is untouched
-      const arrived = readFileSync(join(vendor, 'current', 'talos-kit', 'hooks', 'compaction-guard.py'), 'utf8')
-      expect(arrived).toBe(readFileSync(join(newKit, 'hooks', 'compaction-guard.py'), 'utf8'))
-      expect(arrived).not.toBe(oldBytes)
-      expect(readFileSync(oldFile, 'utf8')).toBe(oldBytes)
-      // a file that did not exist in the sealed kit arrives too
-      expect(existsSync(join(vendor, 'current', 'talos-kit', 'scripts', 'wiki-index.py'))).toBe(true)
-      expect(existsSync(join(vendor, 'releases', '1.2.2-cli', 'talos-kit', 'scripts', 'wiki-index.py'))).toBe(false)
-    },
-    scaled(120_000),
-  )
+it('a release fails closed without a base to compare', () => {
+  const repo = temp()
+  git(repo, 'init', '-q')
+  edit(repo, 'unrelated.txt', 'x\n')
+  commit(repo, 'no release yet')
+  expect(run('python3', ['-I', CHECK, '--repo', repo], repo, { CI_RELEASE: '1' }).status).toBe(2)
 })

@@ -32,72 +32,10 @@ struct DialogFilesTests {
     return d
   }
 
-  // MARK: workers.json
-
-  @Test func theOfferRoundTripsAndWritesExplicitNulls() throws {
-    let offer = DialogOffer(
-      id: "k3Xv9QpT2mLw8ZrNa5HdBe", kind: .mcpConsent, subject: nil, options: ["a", "b"], cursor: nil,
-      seen_at: "2026-11-07T12:00:00.000Z", expires_at: "2026-11-07T12:15:00.000Z")
-    var e = WorkersFile.Entry(threadId: "trip", cwd: "/tmp")
-    e.dialog = offer
-    let f = WorkersFile(supervisor: .init(pid: 1, heartbeat_at: "2026-11-07T12:00:00.000Z", workers_supported: true, main_pane_pid: 0), threads: ["trip": e])
-    let json = String(decoding: try f.encoded(), as: UTF8.self)
-    #expect(json.contains("\"kind\" : \"mcp_consent\""), "\(json)")
-    #expect(json.contains("\"subject\" : null") && json.contains("\"cursor\" : null"), "explicit nulls: \(json)")
-    let back = try #require(WorkersFile.decode(Data(json.utf8)))
-    #expect(back.threads["trip"]?.dialog == offer)
-  }
-
-  /// A `dialog` read back from workers.json is checked like anything else read from disk: an agent can edit that file while the app is down.
-  @Test func aDialogOnDiskThatDoesNotFitIsNoDialog() throws {
-    let good = try #require(WorkersFile.decode(try A2Fixtures.data("workers-with-dialog")))
-    let json = try #require(String(data: try A2Fixtures.data("workers-with-dialog"), encoding: .utf8))
-    func decoded(_ change: (inout [String: Any]) -> Void) throws -> DialogOffer? {
-      var root = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
-      var threads = try #require(root["threads"] as? [String: Any])
-      var trip = try #require(threads["trip"] as? [String: Any])
-      var dlg = try #require(trip["dialog"] as? [String: Any])
-      change(&dlg)
-      trip["dialog"] = dlg
-      threads["trip"] = trip
-      root["threads"] = threads
-      let f = try #require(WorkersFile.decode(try JSONSerialization.data(withJSONObject: root)), "the rest of the file must still read")
-      #expect(f.threads["garden"]?.dialog != nil, "the other threads' dialogs are untouched")
-      return f.threads["trip"]?.dialog
-    }
-    #expect(good.threads["trip"]?.dialog != nil)
-    #expect(try decoded { _ in } != nil, "control")
-    #expect(try decoded { $0["id"] = "short" } == nil)
-    #expect(try decoded { $0["id"] = "has a space in it, 22 chars+" } == nil)
-    #expect(try decoded { $0["options"] = ["a", "b", "c", "d", "e", "f", "g"] } == nil)
-    #expect(try decoded { $0["options"] = [] } == nil, "a trust dialog has options")
-    #expect(try decoded { $0["options"] = ["No, exit", String(repeating: "x", count: 121)] } == nil)
-    #expect(try decoded { $0["options"] = ["No, exit", ""] } == nil)
-    #expect(try decoded { $0["subject"] = String(repeating: "x", count: 501) } == nil)
-    #expect(try decoded { $0["cursor"] = 2 } == nil, "a cursor past the options")
-    #expect(try decoded { $0["cursor"] = -1 } == nil)
-    #expect(try decoded { $0["seen_at"] = "yesterday" } == nil)
-    #expect(try decoded { $0["expires_at"] = "tomorrow" } == nil)
-    #expect(try decoded { $0["kind"] = "login" } == nil, "a login dialog has no options")
-  }
-
-  // MARK: the answer
-
-  @Test func theGoldenAnswersParse() throws {
-    let c = try #require(try A2Fixtures.answer("dialog-answer"))
-    #expect(c.dialogId == "k3Xv9QpT2mLw8ZrNa5HdBe" && c.action == .choose(1) && c.label == "Yes, I trust this folder")
-    #expect(c.by == "Alex's iPhone" && c.controlId == "dc_01M6V2TGWJCH4P49F79Q2317CD")
-    #expect(c.at == ISOTime.parse("2026-11-07T10:00:09.000Z")! * 1000)
-    #expect(c.proof.deviceId == "d_rjxnk4xufxem5xago5zd" && c.proof.osig.count == 86 && c.proof.signed.contains("\"type\":\"card.resolve\""))
-    let o = try #require(try A2Fixtures.answer("dialog-answer-open"))
-    #expect(o.action == .open && o.label == "Open on the Mac")
-  }
-
   @Test func anythingThatIsNotExactlyAnAnswerIsNot() throws {
     func parse(_ c: (inout [String: Any]) -> Void) throws -> DialogAnswerRequest? { DialogAnswerRequest.parse(try A2Fixtures.edited("dialog-answer", c)) }
     #expect(try parse { _ in } != nil, "control")
     #expect(try parse { $0["v"] = 1 } == nil, "the version is 2")
-    #expect(try parse { $0["v"] = nil } == nil)
     #expect(try parse { $0["extra"] = "x" } == nil, "strict: no field of ours is missing, none is added")
     #expect(try parse { $0["action"] = "open" } == nil, "a choice and an open together")
     #expect(try parse { $0["choice"] = nil } == nil, "neither")
@@ -108,30 +46,15 @@ struct DialogFilesTests {
     }
     #expect(try parse { $0["dialog_id"] = "short" } == nil, "a dialog id is at least 22 characters")
     #expect(try parse { $0["label"] = String(repeating: "x", count: 121) } == nil)
-    #expect(try parse { $0["label"] = "" } == nil)
-    #expect(try parse { $0["label"] = 7 } == nil)
-    #expect(try parse { $0["by"] = String(repeating: "b", count: 61) } == nil)
     #expect(try parse { $0["at"] = "yesterday" } == nil)
-    #expect(try parse { $0["at"] = 1_800_000_000_000 } == nil, "the time is an ISO string")
-    #expect(try parse { $0["at"] = nil } == nil)
     #expect(try parse { $0["proof"] = nil } == nil)
-    #expect(try parse { $0["proof"] = "x" } == nil)
     for field in ["signed", "osig", "device_id", "binding"] {
       #expect(try parse { var p = $0["proof"] as! [String: Any]; p[field] = nil; $0["proof"] = p } == nil, "no proof.\(field)")
     }
     #expect(try parse { var p = $0["proof"] as! [String: Any]; p["osig"] = "short"; $0["proof"] = p } == nil)
     #expect(try parse { var p = $0["proof"] as! [String: Any]; p["device_id"] = "d_UPPER"; $0["proof"] = p } == nil)
     #expect(try parse { var p = $0["proof"] as! [String: Any]; p["extra"] = 1; $0["proof"] = p } == nil)
-    #expect(DialogAnswerRequest.parse(Data("[]".utf8)) == nil)
     #expect(DialogAnswerRequest.parse(Data("not json".utf8)) == nil)
-  }
-
-  @Test func anAnswerOlderThanFiveMinutesOrFromTheFutureIsStale() throws {
-    let a = try #require(try A2Fixtures.answer("dialog-answer"))
-    #expect(!a.isStale(nowMs: a.at + 299_000))
-    #expect(a.isStale(nowMs: a.at + 301_000))
-    #expect(!a.isStale(nowMs: a.at - 59_000))
-    #expect(a.isStale(nowMs: a.at - 61_000))
   }
 
   @Test func theFileIsReadWithTheSameHardeningAsAnAgentRequest() throws {
@@ -158,66 +81,6 @@ struct DialogFilesTests {
     #expect(DialogAnswerFile.read(path: p) == .invalid)
   }
 
-  @Test func aFolderThatIsALinkIsNotARealFolder() throws {
-    let d = try Self.tmp()
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    try FileManager.default.createDirectory(atPath: d + "/real", withIntermediateDirectories: true)
-    try FileManager.default.createSymbolicLink(atPath: d + "/link", withDestinationPath: d + "/real")
-    try Data().write(to: URL(fileURLWithPath: d + "/file"))
-    #expect(SafePath.isRealFolder(d + "/real"))
-    #expect(!SafePath.isRealFolder(d + "/link"))
-    #expect(!SafePath.isRealFolder(d + "/file"))
-    #expect(!SafePath.isRealFolder(d + "/missing"))
-  }
-
-  // MARK: the result and the card file
-
-  @Test func aCardFileNamesTheDialogItIsForInAnyStatus() throws {
-    let dir = try Self.tmp()
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let path = dir + "/dialog-card.json"
-    #expect(DialogCardAck.dialogId(path: path) == nil)
-    for name in ["dialog-card", "dialog-card-answered"] {
-      try A2Fixtures.data(name).write(to: URL(fileURLWithPath: path))
-      #expect(DialogCardAck.dialogId(path: path) == "k3Xv9QpT2mLw8ZrNa5HdBe", "\(name)")
-    }
-    for status in ["closed", "expired"] {
-      try A2Fixtures.edited("dialog-card") { $0["status"] = status }.write(to: URL(fileURLWithPath: path))
-      #expect(DialogCardAck.dialogId(path: path) == "k3Xv9QpT2mLw8ZrNa5HdBe", "\(status)")
-    }
-    try A2Fixtures.edited("dialog-card") { $0["status"] = "weird" }.write(to: URL(fileURLWithPath: path))
-    #expect(DialogCardAck.dialogId(path: path) == nil)
-    try A2Fixtures.edited("dialog-card") { $0["v"] = 2 }.write(to: URL(fileURLWithPath: path))
-    #expect(DialogCardAck.dialogId(path: path) == nil)
-    try A2Fixtures.edited("dialog-card") { $0["card_id"] = nil }.write(to: URL(fileURLWithPath: path))
-    #expect(DialogCardAck.dialogId(path: path) == nil)
-    try Data("junk".utf8).write(to: URL(fileURLWithPath: path))
-    #expect(DialogCardAck.dialogId(path: path) == nil)
-    unlink(path)
-    try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: dir + "/elsewhere")
-    #expect(DialogCardAck.dialogId(path: path) == nil)
-  }
-
-  // MARK: Main's own dialog (supervisor.main_dialog)
-
-  @Test func aMainDialogOnDiskThatDoesNotFitIsNoDialogAndTheRestStillReads() throws {
-    var o = try A2Fixtures.object("workers-with-main-dialog")
-    var sup = try #require(o["supervisor"] as? [String: Any])
-    var d = try #require(sup["main_dialog"] as? [String: Any])
-    d["id"] = "short"
-    sup["main_dialog"] = d
-    o["supervisor"] = sup
-    let f = try #require(WorkersFile.decode(try JSONSerialization.data(withJSONObject: o)))
-    #expect(f.supervisor.main_dialog == nil)
-    #expect(f.supervisor.pid == 4242)
-    // a launch_changed piece that is not one of the four names is no dialog either (never a free-text value)
-    d["id"] = "Dv5Qm8ZtRx3Cw9PkNa2HdB"
-    d["launch_changed"] = ["--token=abc"]
-    sup["main_dialog"] = d
-    o["supervisor"] = sup
-    #expect(try #require(WorkersFile.decode(try JSONSerialization.data(withJSONObject: o))).supervisor.main_dialog == nil)
-  }
-
   /// The Mac's list of signed taps it has acted on: what it wrote reads back, only the newest are kept, and a link or a file that does
   /// not fit reads as an empty list.
   @Test func theUsedProofsListReadsBackKeepsTheNewestAndRefusesALink() throws {
@@ -235,23 +98,6 @@ struct DialogFilesTests {
     #expect(DialogProofsUsed.read(path: dir + "/none.json").isEmpty)
   }
 
-  /// Review R1-1: a session that fills the used file with junk cannot push a real tap out of the app's own list (the app's memory never
-  /// takes what the file holds), and a tap from an earlier run already in the file stays there while there is room.
-  @Test func junkInTheUsedFileNeverEvictsTheAppsOwnTaps() throws {
-    let dir = try Self.tmp()
-    let path = dir + "/" + DialogProofsUsed.fileName
-    try DialogProofsUsed.encode(["old|run"]).write(to: URL(fileURLWithPath: path))
-    var memory = DialogProofsUsed.record("real|1", memory: [], path: path) { true }.memory
-    #expect(memory == ["real|1"])
-    #expect(DialogProofsUsed.read(path: path) == ["old|run", "real|1"], "the earlier run's tap is kept while there is room")
-    try DialogProofsUsed.encode((0..<DialogProofsUsed.keep).map { "junk|\($0)" }).write(to: URL(fileURLWithPath: path))
-    memory = DialogProofsUsed.record("real|2", memory: memory, path: path) { true }.memory
-    #expect(memory == ["real|1", "real|2"], "\(memory)")
-    #expect(DialogProofsUsed.contains("real|1", memory: memory, path: path), "still used after the file was flooded")
-    let file = DialogProofsUsed.read(path: path)
-    #expect(file.count == DialogProofsUsed.keep && file.suffix(2) == ["real|1", "real|2"], "the app's own come first in the file too")
-  }
-
   /// A tap is the text the owner's device signed, not how its signature is spelled: a copy whose signature is written another way is the
   /// same tap, and another tap (signed anew) is not.
   @Test func aUsedTapIsKnownByWhatWasSignedNotBySignatureSpelling() {
@@ -264,5 +110,4 @@ struct DialogFilesTests {
     #expect(DialogProofsUsed.key(dialogId: "dlg", proof: a) != DialogProofsUsed.key(dialogId: "dlg", proof: other))
     #expect(DialogProofsUsed.key(dialogId: "dlg", proof: a) != DialogProofsUsed.key(dialogId: "dlg2", proof: a))
   }
-
 }

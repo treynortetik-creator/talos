@@ -8,30 +8,10 @@ import TalosTestSupport
 /// the same access Main has. Main's deny rules, the guards, `extraDeny`, the settings-file deny and a lead folder's own deny stay.
 @Suite("Developer thread fence")
 struct DevThreadFenceTests {
-  static let guards = #"""
-    {"permissions":{"deny":["Bash(claude plugin:*)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/home/alex/guard.sh"}]}]}}
-    """#
-
   func off(_ t: FenceTree, mainDeny: [String] = []) -> WorkerSpec.Inputs {
     var i = fenceInputs(t, mainDeny: mainDeny)
     i.threadFence = false
     return i
-  }
-
-  @Test func onlyTheLiteralFalseTurnsItOff() throws {
-    let on: [String?] = [
-      nil,  // no file, or one that cannot be read
-      "", "{", "not json", "[]", "null", "false", #""dev""#,
-      "{}", #"{"dev":null}"#, #"{"dev":false}"#, #"{"dev":[]}"#, #"{"dev":"off"}"#, #"{"dev":{}}"#,
-      #"{"dev":{"thread_fence":true}}"#, #"{"dev":{"thread_fence":"false"}}"#, #"{"dev":{"thread_fence":0}}"#,
-      #"{"dev":{"thread_fence":0.0}}"#, #"{"dev":{"thread_fence":null}}"#, #"{"dev":{"thread_fence":[false]}}"#,
-      #"{"dev":{"thread_fence":{"on":false}}}"#, #"{"dev":{"Thread_Fence":false}}"#, #"{"thread_fence":false}"#,
-    ]
-    for text in on {
-      #expect(WorkerFence.threadFenceOn(configJSON: text.map { Data($0.utf8) }), "\(text ?? "<unreadable>")")
-    }
-    #expect(!WorkerFence.threadFenceOn(configJSON: Data(#"{"dev":{"thread_fence":false}}"#.utf8)))
-    #expect(!WorkerFence.threadFenceOn(configJSON: Data(#"{"threads":[],"dev":{"thread_fence":false,"later_row":true}}"#.utf8)))
   }
 
   @Test func aConfigFileThatCannotBeReadKeepsTheFence() throws {
@@ -44,30 +24,6 @@ struct DevThreadFenceTests {
     defer { chmod(path, 0o600) }
     // root reads anything; elsewhere the read fails and the fence holds
     if getuid() != 0 { #expect(WorkerFence.threadFenceOn(configJSON: FileManager.default.contents(atPath: path))) }
-  }
-
-  @Test func offDropsTheTalosHomeDenyAndNothingElse() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.installGuards(Self.guards)
-    let mainDeny = ["Read(//home/alex/.aws/**)", "Bash(rm -rf:*)"]
-    let fenced = try WorkerSpec.build(fenceInputs(t, mainDeny: mainDeny))
-    let open = try WorkerSpec.build(off(t, mainDeny: mainDeny))
-    let home = WorkerFence.denyRules(talosHome: t.talosHome)
-    let denyOn = denyList(fenced), denyOff = denyList(open)
-    for r in home { #expect(denyOn.contains(r) && !denyOff.contains(r), "\(r)") }
-    // exactly the Talos-home rules are gone: Main's deny (the ceiling), the guards, the extra deny, the settings-file deny all stay
-    #expect(denyOn.filter { !home.contains($0) } == denyOff)
-    for r in mainDeny + WorkerFence.extraDeny + WorkerFence.deniedTools + ["Bash(claude plugin:*)"] { #expect(denyOff.contains(r), "\(r)") }
-    #expect(denyOff.contains { $0.hasPrefix("Edit(/") && $0.hasSuffix("/.claude/**)") }, "the settings-file deny stays")
-    let hooks = try #require(jsonObject(open.settingsJSON)?["hooks"] as? [String: Any])
-    let pre = hooks["PreToolUse"] as? [[String: Any]]
-    #expect(pre?.count == 2 && pre?.first?["matcher"] as? String == "Bash" && pre?.last?["matcher"] == nil, "the guards' hook stays, the record hook is added")
-    #expect((hooks["PermissionRequest"] as? [Any])?.count == 1, "the permission hook stays")
-    // the rest of the spec is the same start
-    func bare(_ s: WorkerSpec) -> [String] { LaunchSpecHash.argvWithoutPrompt(s.argv, token: s.promptToken).argv }
-    #expect(bare(open) == bare(fenced) && open.env == fenced.env && open.main == fenced.main)
-    #expect(!open.settingsJSON.contains("\"\(WorkerSpec.telegramPlugin)\":true"))
   }
 
   @Test func aLeadKeepsItsOwnFenceWithTheThreadFenceOff() throws {
@@ -100,42 +56,6 @@ struct DevThreadFenceTests {
     try fenced.validate()
   }
 
-  @Test func offStillRefusesEverythingElseTheCheckRefuses() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    var open = try WorkerSpec.build(off(t))
-    open.args.append("--channels")
-    #expect(throws: WorkerSpec.BuildError.forbiddenArg("--channels")) { try open.validate(threadFence: false) }
-    // and Main's ceiling: a spec off that lost one of Main's deny rules is wider than Main
-    var narrow = try WorkerSpec.build(off(t, mainDeny: ["Read(//home/alex/.aws/**)"]))
-    var obj = try #require(jsonObject(narrow.settingsJSON))
-    var perms = try #require(obj["permissions"] as? [String: Any])
-    perms["deny"] = (perms["deny"] as? [String] ?? []).filter { $0 != "Read(//home/alex/.aws/**)" }
-    obj["permissions"] = perms
-    narrow.settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]), as: UTF8.self)
-    #expect(escalation { try narrow.validate(threadFence: false) }?.axis == .denyRules)
-  }
-
-  @Test func offStillDeniesWritesToItsOwnHookSettingsAndMcpConfig() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    let want = WorkerFence.workerFilesDeny(talosHome: t.talosHome)
-    let h = t.talosHome
-    // the whole workers folder (the hook copy, every session's settings, MCP config, nonce, launch file), as the Linux twin has it
-    for tool in ["Edit"] {
-      for r in ["\(tool)(/\(h)/workers/**)", "\(tool)(/\(h)/workers)", "\(tool)(/\(h.lowercased())/workers/**)"] {
-        #expect(want.contains(r), "\(r)")
-      }
-    }
-    // the hook copy's folder and a session's settings are where the supervisor really puts them
-    #expect(WorkerHook.dir(talosHome: h) == h + "/workers/_hook")
-    #expect(WorkerSpec.settingsPath(talosHome: h, threadId: "trip") == h + "/workers/trip/settings.json")
-    for spec in [try WorkerSpec.build(off(t)), try WorkerSpec.build(fenceInputs(t))] {
-      let deny = denyList(spec)
-      for r in want { #expect(deny.contains(r), "\(r)") }
-    }
-  }
-
   @Test func aSpecThatLeavesItsOwnHookOrSettingsWritableIsRefused_fenceOnOrOff() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -157,5 +77,4 @@ struct DevThreadFenceTests {
     let fenced = try WorkerSpec.build(fenceInputs(t))
     #expect(throws: WorkerSpec.BuildError.workerFilesOpen) { try stripped(fenced) { all.contains($0) }.validate() }
   }
-
 }

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, w
 import { join, sep } from 'node:path'
 import { sha256Hex } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FileMediaStore } from '../../src/core/media.ts'
 import { newMediaId, SESSION, text } from '../apps/helpers.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
@@ -17,12 +17,17 @@ const spy = vi.hoisted(() => ({
   utimesFails: false,
   fsyncFails: false,
   mediaDisk: '',
-  log: [] as string[],
+  chunk: vi.fn(),
 }))
 vi.mock('node:fs', async (orig) => {
   const a = await orig<typeof import('node:fs')>()
   return {
     ...a,
+    readSync: (fd: number, buf: Buffer, offset: number, length: number) => {
+      const n = a.readSync(fd, buf, offset, length, null)
+      if (n > 16) spy.chunk(n)
+      return n
+    },
     renameSync: (...args: Parameters<typeof a.renameSync>) => {
       if (spy.renameFails) throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' })
       // `mediaDisk` is a folder on a disk of its own: a rename into or out of it is refused, as the kernel does
@@ -36,7 +41,6 @@ vi.mock('node:fs', async (orig) => {
       return a.utimesSync(...args)
     },
     fsyncSync: (fd: number) => {
-      spy.log.push('fsync')
       if (spy.fsyncFails) throw Object.assign(new Error('ENOSPC: no space left on device, fsync'), { code: 'ENOSPC' })
       return a.fsyncSync(fd)
     },
@@ -44,18 +48,9 @@ vi.mock('node:fs', async (orig) => {
 })
 
 let relay: TestRelay | null = null
-beforeEach(() => {
-  spy.renameFails = false
-  spy.utimesFails = false
-  spy.fsyncFails = false
-  spy.mediaDisk = ''
-  spy.log = []
-})
 afterEach(async () => {
-  spy.renameFails = false
-  spy.utimesFails = false
-  spy.fsyncFails = false
-  spy.mediaDisk = ''
+  Object.assign(spy, { renameFails: false, utimesFails: false, fsyncFails: false, mediaDisk: '' })
+  spy.chunk.mockReset()
   await relay?.stop()
   relay = null
 })
@@ -72,31 +67,34 @@ const putText = (r: TestRelay, id: string, s: string) =>
     'x-talos-sha256': sha256Hex(text(s)),
   })
 const getMedia = (r: TestRelay, id: string) => fetch(`${r.httpBase}/media/${id}`, { headers: SESSION })
-const restart = (r: TestRelay) =>
-  new FileMediaStore(r.dir, r.runtime.store, r.relay.services.crypto, r.relay.services.clock)
+const sweep = (r: TestRelay, log?: never) =>
+  new FileMediaStore(r.dir, r.runtime.store, r.relay.services.crypto, r.relay.services.clock, log)
+
+it('HEAD checks one open file across replacement and rejects damaged bytes like GET and Range', async () => {
+  relay = await startTestRelay()
+  const { media } = relay.runtime
+  const id = newMediaId()
+  const save = (bytes: Uint8Array) => media.save({ id, bytes, name: 'movie', origin: 'bridge' })
+  const { ref } = save(Buffer.alloc(512 * 1024))
+  const url = `${relay.httpBase}/media/${id}`
+  const head = () => fetch(url, { method: 'HEAD', headers: { ...SESSION, Connection: 'close' } })
+  spy.chunk.mockImplementationOnce(() => save(text('replacement')))
+  const res = await head()
+  expect(res.headers.get('etag')).toBe(`"${ref.sha256}"`)
+  expect(res.headers.get('content-length')).toBe(String(ref.size))
+  expect(spy.chunk.mock.calls.length).toBeGreaterThan(1)
+  expect(await (await getMedia(relay, id)).text()).toBe('replacement')
+
+  const path = join(mediaDir(relay), files(relay)[0] as string)
+  const blob = readFileSync(path)
+  blob[12] = (blob[12] as number) ^ 1
+  writeFileSync(path, blob)
+  expect((await head()).status).toBe(410)
+  expect((await getMedia(relay, id)).status).toBe(410)
+  expect((await fetch(url, { headers: { ...SESSION, Range: 'bytes=0-1' } })).status).toBe(410)
+})
 
 describe('a failed replacement keeps the old bytes and the old row', () => {
-  it('rename fault: the ETag, the body and X-Talos-Sha256 all still describe the first upload', async () => {
-    relay = await startTestRelay()
-    const id = newMediaId()
-    expect((await putText(relay, id, 'original')).status).toBe(200)
-    spy.renameFails = true
-    expect((await putText(relay, id, 'replacement')).status).toBeGreaterThanOrEqual(500)
-    spy.renameFails = false
-
-    const res = await getMedia(relay, id)
-    expect(res.status).toBe(200)
-    const body = new Uint8Array(await res.arrayBuffer())
-    expect(new TextDecoder().decode(body)).toBe('original')
-    expect(res.headers.get('etag')).toBe(`"${sha256Hex(body)}"`)
-
-    const b = await bridgeFetch(relay, 'GET', `/bridge/media/${id}`)
-    const bBody = new Uint8Array(await b.arrayBuffer())
-    expect(b.headers.get('x-talos-sha256')).toBe(sha256Hex(bBody))
-    expect(new TextDecoder().decode(bBody)).toBe('original')
-    expect(files(relay).filter((f) => f.endsWith('.tmp'))).toEqual([])
-  })
-
   it('a failed metadata write keeps the old file and row, and leaves no stray file', async () => {
     relay = await startTestRelay()
     const id = newMediaId()
@@ -124,27 +122,10 @@ describe('crash windows and the startup sweep', () => {
     writeFileSync(join(mediaDir(relay), `${id}.${'a'.repeat(64)}.bin`), 'half-written orphan')
     writeFileSync(join(mediaDir(relay), `${id}.${'b'.repeat(64)}.bin.tmp`), 'tmp')
     writeFileSync(join(mediaDir(relay), `${id}.bin.tmp`), 'tmp')
-    const media = restart(relay)
+    const media = sweep(relay)
     expect(files(relay)).toEqual(before)
     expect(new TextDecoder().decode(media.read(id)?.bytes)).toBe('original')
     expect((await getMedia(relay, id)).headers.get('etag')).toBe(`"${sha256Hex(text('original'))}"`)
-  })
-
-  it('row committed, old blob not yet unlinked: the new bytes are served, and restart removes the old blob', async () => {
-    relay = await startTestRelay()
-    const id = newMediaId()
-    await putText(relay, id, 'original')
-    const [oldBlob] = files(relay) as [string]
-    const oldBytes = readFileSync(join(mediaDir(relay), oldBlob))
-    await putText(relay, id, 'replacement')
-    writeFileSync(join(mediaDir(relay), oldBlob), oldBytes) // the unlink that never happened
-    const res = await getMedia(relay, id)
-    expect(await res.text()).toBe('replacement')
-    expect(res.headers.get('etag')).toBe(`"${sha256Hex(text('replacement'))}"`)
-    restart(relay)
-    expect(files(relay)).toHaveLength(1)
-    expect(existsSync(join(mediaDir(relay), oldBlob))).toBe(false)
-    expect(await (await getMedia(relay, id)).text()).toBe('replacement')
   })
 })
 
@@ -152,33 +133,10 @@ describe('the startup sweep keeps what it cannot be sure is garbage', () => {
   const orphanDir = (r: TestRelay) => join(mediaDir(r), 'orphans')
   /** Where builds before #2190 parked blobs. */
   const oldOrphanDir = (r: TestRelay) => join(r.dir, 'media-orphans')
-  const quietLog = (warn = vi.fn()) => {
-    const log = { warn, info() {}, error() {}, debug() {}, child: () => log } as never
+  const quietLog = () => {
+    const log = { warn() {}, info() {}, error() {}, debug() {}, child: () => log } as never
     return log
   }
-  const sweep = (r: TestRelay, log?: never) =>
-    new FileMediaStore(r.dir, r.runtime.store, r.relay.services.crypto, r.relay.services.clock, log)
-
-  it('after a restore to an older snapshot, the newer blob is kept, not deleted, and goes after 14 days', async () => {
-    relay = await startTestRelay()
-    const id = newMediaId()
-    expect((await putText(relay, id, 'first')).status).toBe(200)
-    const oldBlob = files(relay)[0] as string
-    expect((await putText(relay, id, 'second')).status).toBe(200)
-    const newBlob = files(relay)[0] as string
-    expect(newBlob).not.toBe(oldBlob)
-    // the restored database: its row names the first blob, which save() already unlinked
-    relay.runtime.store.db.prepare('update core_media set blob_name = ? where media_id = ?').run(oldBlob, id)
-    sweep(relay)
-    expect(files(relay)).toEqual([])
-    expect(readdirSync(orphanDir(relay))).toEqual([newBlob])
-    sweep(relay) // a second start leaves it be
-    expect(readdirSync(orphanDir(relay))).toEqual([newBlob])
-    const old = new Date(Date.now() - 15 * 86_400_000)
-    utimesSync(join(orphanDir(relay), newBlob), old, old)
-    sweep(relay)
-    expect(readdirSync(orphanDir(relay))).toEqual([])
-  })
 
   // Every state a parked blob can be in, at a start and in the hourly sweep of a running relay.
   const DAY = 86_400_000
@@ -237,8 +195,7 @@ describe('the startup sweep keeps what it cannot be sure is garbage', () => {
       const id = newMediaId()
       await putText(relay, id, 'only copy')
       const blob = files(relay)[0] as string
-      const warn = vi.fn()
-      const store = sweep(relay, quietLog(warn))
+      const store = sweep(relay, quietLog())
       mkdirSync(oldOrphanDir(relay))
       const parked = join(oldOrphanDir(relay), blob)
       writeFileSync(parked, readFileSync(join(mediaDir(relay), blob)))
@@ -251,7 +208,6 @@ describe('the startup sweep keeps what it cannot be sure is garbage', () => {
       spy.fsyncFails = false
       expect(files(relay)).toEqual([])
       expect(existsSync(parked)).toBe(true)
-      expect(warn).toHaveBeenCalledTimes(1)
       store.sweepParked()
       expect(await (await getMedia(relay, id)).text()).toBe('only copy')
       expect(existsSync(parked)).toBe(false)

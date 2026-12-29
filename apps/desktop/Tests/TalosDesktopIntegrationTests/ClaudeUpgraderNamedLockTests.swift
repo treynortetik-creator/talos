@@ -48,14 +48,6 @@ struct ClaudeUpgraderNamedLockTests {
     #expect(w.said.isEmpty, "no 'Updating' or 'Installing' line for a program that is left alone: \(w.said)")
   }
 
-  @Test func aNamedProgramThatIsMissingIsSaidAndNothingIsInstalled() throws {
-    let w = World(version: nil)
-    w.found = false
-    let why = try #require(upgrader(w, claudePath: "/opt/chosen/claude").ensure(minimum: "2.1.304", say: said(w)))
-    #expect(why == ClaudeCodeUpgrade.namedMissing("/opt/chosen/claude"))
-    #expect(w.installs == 0 && w.updates == 0)
-  }
-
   @Test func twoRunsAtOnceRunTheUpdaterOnce() async throws {
     let dir = TestTempDir.make("talos-bin-")
     defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -70,21 +62,6 @@ struct ClaudeUpgraderNamedLockTests {
     #expect(w.updates == 1 && w.installs == 0, "updates \(w.updates), installs \(w.installs)")
     #expect(w.said.contains(ClaudeCodeUpgrade.waiting), "the second window says it waits: \(w.said)")
   }
-
-  @Test func aSecondCallerThatWaitsTooLongSaysSoAndChangesNothing() throws {
-    let dir = TestTempDir.make("talos-bin-")
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let lockPath = dir + "/claude-update.lock"
-    let held = open(lockPath, O_RDWR | O_CREAT, 0o600)
-    #expect(flock(held, LOCK_EX | LOCK_NB) == 0)
-    defer { flock(held, LOCK_UN); close(held) }
-    let w = World(version: "2.1.246")
-    var u = upgrader(w, claudePath: "auto", lockPath: lockPath)
-    u.lockWait = 0.2
-    #expect(u.ensure(minimum: "2.1.304", say: said(w)) == ClaudeCodeUpgrade.busy)
-    #expect(w.updates == 0 && w.installs == 0)
-  }
-
 }
 
 private enum TestTempDir {

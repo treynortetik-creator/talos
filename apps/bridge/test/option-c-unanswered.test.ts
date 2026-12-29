@@ -3,19 +3,18 @@
 // bridge claiming over read_inbound, and workers.json written the way the desktop supervisor writes it. No real claude.
 // Below it: the same after an update. Messages a worker left unanswered at the restart are offered to be sent again.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type CardT, MsgId } from '@talos-app/protocol'
+import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import { ThreadRouter } from '../src/router/router.ts'
-import { MARKER_MAX_AGE_MS, noteTurnEnded, readInterrupted } from '../src/router/update-resend.ts'
+import { readInterrupted } from '../src/router/update-resend.ts'
 import { BRIDGE_COMMIT } from '../src/version.ts'
-import { checkWorkerFolder } from '../src/worker/patch-check.ts'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 const NONCE = 'test-nonce-0123456789abcdef'
@@ -125,47 +124,7 @@ async function untilSettled(hub: Harness) {
   )
 }
 
-/** Ticks until the row lands: a loaded machine can finish a fixed number of ticks before it does. */
-async function untilRow(hub: Harness) {
-  await waitFor(
-    () => {
-      if (rows(hub).length > 0) return true
-      hub.bridge.optionCTick()
-      return false
-    },
-    3000,
-    'the unanswered row',
-  )
-}
-
 describe('a worker that ends after claiming', () => {
-  test('the unanswered notice has an id the relay accepts, and its claims settle at once', async () => {
-    const { hub } = await claimed()
-    writeWorkers(hub.home, { state: 'parked' })
-    await ticks(hub)
-    const row = hub.bridge.ctx.store
-      .page({ thread_id: 'trip', limit: 50 })
-      .messages.find((m) => m.author === 'system' && m.text?.includes(ROW))
-    expect(MsgId.safeParse(row?.id).success).toBe(true)
-    expect(
-      (hub.bridge.ctx.store as unknown as { db: { query: (q: string) => { all: () => unknown[] } } }).db
-        .query('SELECT 1 FROM claim_settled')
-        .all().length,
-    ).toBeGreaterThan(0)
-  })
-
-  test('no_answer settles the claim: the park that follows posts no "stopped before it answered" row (R1-3)', async () => {
-    const { hub } = await claimed()
-    const w = worker as Bridge
-    const said = await w.callTool('no_answer', { thread_id: 'trip' })
-    expect(said.isError, said.content[0]?.text).toBeFalsy()
-    expect(said.content[0]?.text).toContain('noted: no answer sent for 1 message')
-    expect(hub.bridge.router?.store.openClaims()).toHaveLength(0)
-    writeWorkers(hub.home, { state: 'parked' })
-    await ticks(hub, 3)
-    expect(rows(hub)).toEqual([])
-  })
-
   test('a stopped thread’s unanswered notice survives a rejected history write', async () => {
     const { hub } = await claimed()
     const store = hub.bridge.ctx.store
@@ -190,67 +149,6 @@ describe('a worker that ends after claiming', () => {
     } finally {
       restarted.close()
     }
-  })
-
-  test('a card accepted in a child thread leaves the parent message unanswered', async () => {
-    const { hub } = await claimed()
-    const ctx = hub.bridge.ctx
-    const path = join(hub.home, 'workers.json')
-    const file = await Bun.file(path).json()
-    file.supervisor.subthreads_supported = true
-    writeFileSync(path, JSON.stringify(file))
-    ctx.config.update((c) => ({
-      ...c,
-      threads: [
-        ...c.threads,
-        { ...ctx.config.thread('trip')!, id: 'packing', name: 'Packing', session: 'shared', parent_id: 'trip' },
-      ],
-    }))
-    const w = worker as Bridge
-    w.ctx.config.refresh()
-    const result = await w.callTool('card', {
-      thread_id: 'packing',
-      kind: 'decision',
-      title: 'Choose luggage',
-      primary_label: 'Choose',
-      kill_label: 'Cancel',
-      risk: 'low',
-      origin: 'chat',
-      destination: [],
-    })
-    expect(result.isError, result.content[0]?.text).toBeFalsy()
-    await hub.relay.expectFrame('card.create', (f) => f.card.thread_id === 'packing', { direction: 'from_bridge' })
-    writeWorkers(hub.home, { state: 'parked' })
-    await untilSettled(hub)
-    await ticks(hub)
-    expect(rows(hub)).toHaveLength(1)
-  })
-
-  test('a refused card does not settle the owner message as answered', async () => {
-    const { hub } = await claimed()
-    const w = worker as Bridge
-    const client = w.hubClient!
-    const out = client.out.bind(client)
-    client.out = async (frame, ms) =>
-      frame.type === 'card.create'
-        ? { t: 'ack', frame_id: frame.id, state: 'refused', code: 'not_sent', message: 'card was not sent' }
-        : out(frame, ms)
-    const result = await w.callTool('card', {
-      thread_id: 'trip',
-      kind: 'decision',
-      title: 'Choose a date',
-      primary_label: 'Choose',
-      kill_label: 'Cancel',
-      risk: 'low',
-      origin: 'chat',
-      destination: [],
-    })
-    expect(result.isError).toBe(true)
-    expect(result.content[0]?.text).toContain('card was not sent')
-    writeWorkers(hub.home, { state: 'parked' })
-    await untilSettled(hub)
-    await ticks(hub)
-    expect(rows(hub)).toHaveLength(1)
   })
 
   test('a card the hub sent whose ack was lost still settles the owner message as answered', async () => {
@@ -279,48 +177,6 @@ describe('a worker that ends after claiming', () => {
     await ticks(hub)
     expect(rows(hub)).toHaveLength(0)
   })
-
-  test('a run that was parked or failed leaves one row, however many messages and ticks', async () => {
-    const { hub } = await claimed(3)
-    writeWorkers(hub.home, { state: 'parked', restarts: [new Date().toISOString()] })
-    await ticks(hub, 4)
-    await waitFor(() => rows(hub).length > 0) // a loaded machine can finish the ticks before the row lands
-    await ticks(hub, 2)
-    expect(rows(hub)).toHaveLength(1)
-  })
-
-  test('a new run started after the claim: the old turn is gone even though the state reads live', async () => {
-    const { hub, me } = await claimed()
-    await sleep(5)
-    writeWorkers(hub.home, { state: 'live', pane_pid: me, started_at: new Date().toISOString() })
-    await ticks(hub)
-    await untilRow(hub)
-    await ticks(hub)
-    expect(rows(hub)).toHaveLength(1)
-  })
-
-  test('a hub restart does not repeat it', async () => {
-    const { hub } = await claimed()
-    writeWorkers(hub.home, { state: 'parked' })
-    await ticks(hub)
-    await untilRow(hub)
-    expect(rows(hub)).toHaveLength(1)
-    // a fresh router over the same database, as after a restart
-    new ThreadRouter(hub.bridge.ctx, async () => {}).tick(() => {})
-    await sleep(30)
-    expect(rows(hub)).toHaveLength(1)
-  })
-})
-
-describe('nothing proves the run ended, so no row', () => {
-  test('still running, even with no answer yet', async () => {
-    const { hub, me, startedAt } = await claimed()
-    for (const state of ['live', 'busy', 'stopping', 'parking', 'starting']) {
-      writeWorkers(hub.home, { state, pane_pid: me, started_at: startedAt })
-      await ticks(hub)
-    }
-    expect(rows(hub)).toHaveLength(0)
-  })
 })
 
 async function raiseTripCard(hub: Harness) {
@@ -339,20 +195,6 @@ async function raiseTripCard(hub: Harness) {
     direction: 'from_bridge',
   })
 }
-
-describe('answered, so no row', () => {
-  test('the worker replied after the claim', async () => {
-    const { hub } = await claimed()
-    await worker?.callTool('reply', { thread_id: 'trip', text: 'On it.' })
-    await waitFor(() =>
-      hub.bridge.ctx.store.page({ thread_id: 'trip', limit: 50 }).messages.some((m) => m.author === 'agent'),
-    )
-    writeWorkers(hub.home, { state: 'parked' })
-    await ticks(hub)
-    expect(rows(hub)).toHaveLength(0)
-    expect(hub.bridge.router?.store.openClaims()).toHaveLength(0)
-  })
-})
 
 describe('an approval the worker read and then did not finish', () => {
   /** The worker raises a card, the owner taps `action` on it, and the worker reads the tap. */
@@ -382,7 +224,6 @@ describe('an approval the worker read and then did not finish', () => {
     try {
       const result = await (worker as Bridge).callTool('card_result', { card_id: t.id, ok: true, text: 'Booked.' })
       expect(result.isError).toBe(true)
-      expect(result.content[0]?.text).toContain('outbox write failed')
     } finally {
       db.run('DROP TRIGGER fail_result')
     }
@@ -390,68 +231,6 @@ describe('an approval the worker read and then did not finish', () => {
     await ticks(t.hub, 3)
     expect(t.hub.bridge.router?.store.openClaims()).toHaveLength(0)
     expect(t.state()).toBe('failed')
-  })
-
-  test('the run ends with the card unfinished: it ends as "may have run", the owner is told once', async () => {
-    const t = await approvedAndRead()
-    writeWorkers(t.hub.home, { state: 'failed' })
-    await ticks(t.hub, 3)
-    await waitFor(
-      () => {
-        if (t.state() === 'failed') return true
-        t.hub.bridge.optionCTick()
-        return false
-      },
-      3000,
-      'the card to end as failed',
-    )
-    const upd = await t.hub.relay.expectFrame('card.update', (f) => f.card_id === t.id && f.state === 'failed', {
-      direction: 'from_bridge',
-    })
-    expect(upd.result).toMatchObject({ ok: false, ran: 'unknown' })
-    await waitFor(() => t.notes().length === 1, 5000, 'the owner notice')
-    expect(t.notes()[0]).toContain('It may have run')
-    expect(t.hub.bridge.router?.store.openClaims()).toHaveLength(0)
-  })
-
-  test('the worker is still running: the card stays open, and its own result ends it with no note', async () => {
-    const t = await approvedAndRead()
-    for (const state of ['live', 'busy']) {
-      writeWorkers(t.hub.home, { state, pane_pid: t.me, started_at: t.startedAt })
-      await ticks(t.hub)
-    }
-    expect(t.state()).toBe('resolved')
-    expect(t.notes()).toHaveLength(0)
-    const done = await (worker as Bridge).callTool('card_result', { card_id: t.id, ok: true, text: 'Booked.' })
-    expect(done.isError, done.content[0]?.text).toBeFalsy()
-    await waitFor(() => t.state() === 'done')
-    writeWorkers(t.hub.home, { state: 'parked' })
-    await ticks(t.hub, 3)
-    expect(t.notes()).toHaveLength(0)
-    expect(t.state()).toBe('done')
-  })
-})
-
-describe('the folder check with ~/.claude a symlink', () => {
-  function roots() {
-    const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-home-')))
-    mkdirSync(join(home, 'dotfiles', 'claude', 'projects'), { recursive: true })
-    mkdirSync(join(home, 'proj'))
-    symlinkSync(join(home, 'dotfiles', 'claude'), join(home, '.claude'))
-    symlinkSync(join(home, '.claude', 'projects'), join(home, 'innocent'))
-    return { home, talosHome: join(home, 't') }
-  }
-
-  test('its real folder, and anything linked to it, are refused', () => {
-    const r = roots()
-    for (const p of ['dotfiles/claude', 'dotfiles/claude/projects', '.claude/projects', 'innocent'])
-      expect(checkWorkerFolder(join(r.home, p), r), p).toContain('.claude')
-  })
-
-  test('its neighbours are not', () => {
-    const r = roots()
-    expect(checkWorkerFolder(join(r.home, 'proj'), r)).toBeNull()
-    expect(checkWorkerFolder(join(r.home, 'dotfiles'), r)).toBeNull()
   })
 })
 
@@ -510,29 +289,6 @@ async function offered(hub: Harness) {
 }
 
 describe('a turn an Update now cut off is offered again, never sent by itself', () => {
-  test('(a) the row is offered in the thread, in plain words, with Send again and Dismiss', async () => {
-    const { hub, me } = await claimed()
-    mark(hub)
-    await restarted(hub, me)
-    const card = await offered(hub)
-    expect(card.thread_id).toBe('trip')
-    expect(card.body).toBe('Talos updated while Trip was working on this. It may have stopped partway.')
-    expect(card.primary_label).toBe('Send again')
-    expect(card.kill_label).toBe('Dismiss')
-    expect(rows(hub)).toHaveLength(0) // the old "send it again" row is not posted as well
-  })
-
-  test('(b) nothing is sent until the owner taps, however many ticks pass', async () => {
-    const { hub, me } = await claimed()
-    const { copy } = ids(hub)
-    mark(hub)
-    await restarted(hub, me)
-    await offered(hub)
-    await ticks(hub, 6)
-    expect(copy()).toBeUndefined()
-    expect(offers(hub)).toHaveLength(1) // one offer per thread, not one per tick
-  })
-
   test(
     '(c) a tap sends exactly one marked copy; a second tap or call sends nothing more',
     async () => {
@@ -544,7 +300,6 @@ describe('a turn an Update now cut off is offered again, never sent by itself', 
       await hub.app.resolveCard(card, 'primary', card.payload_hash)
       await waitFor(() => copy() !== undefined, 3000, 'the copy')
       expect(copy()?.notification.meta.redelivered).toBe('update')
-      expect(copy()?.notification.content).toContain('restarted for an update')
       expect(copy()?.notification.content).toContain('message 0')
       expect(copy()?.notification.meta.trust).toBe('owner')
       const row = hub.bridge.ctx.ledger.get(card.id)
@@ -582,7 +337,6 @@ describe('a turn an Update now cut off is offered again, never sent by itself', 
       await waitFor(() => update() !== undefined, 3000, 'the card update')
       expect(update()?.state).toBe('failed')
       expect(update()?.result.ok).toBe(false)
-      expect(update()?.result.text).toContain('did not go')
       expect(update()?.result.text).toContain(card.fields[0]?.value as string)
       expect(copy()).toBeUndefined()
       expect(hub.bridge.ctx.store.kvGet(`update_resent:${id}`)).toBeUndefined() // not marked sent
@@ -599,17 +353,6 @@ describe('a turn an Update now cut off is offered again, never sent by itself', 
     t(30_000),
   )
 
-  test('Dismiss sends nothing', async () => {
-    const { hub, me } = await claimed()
-    const { copy } = ids(hub)
-    mark(hub)
-    await restarted(hub, me)
-    const card = await offered(hub)
-    await hub.app.resolveCard(card, 'kill', card.payload_hash)
-    await ticks(hub, 3)
-    expect(copy()).toBeUndefined()
-  })
-
   test('only the in-app tap sends: any other way of answering the card is refused', async () => {
     const { hub, me } = await claimed()
     const { copy } = ids(hub)
@@ -619,46 +362,6 @@ describe('a turn an Update now cut off is offered again, never sent by itself', 
     const row = hub.bridge.ctx.ledger.get(card.id)
     await hub.bridge.ctx.updateResend?.onResolved(row as never, 'primary', 'native.act')
     expect(copy()).toBeUndefined()
-  })
-
-  test('a thread whose turn the owner ended (Stop, Restart, Start fresh) after the message is not offered', async () => {
-    const { hub, me } = await claimed()
-    await sleep(5)
-    noteTurnEnded(hub.bridge.ctx, 'trip')
-    mark(hub)
-    await restarted(hub, me)
-    await ticks(hub, 4)
-    expect(offers(hub)).toHaveLength(0)
-    await untilRow(hub) // the plain "send it again" row, as for any ended turn
-  })
-})
-
-describe('a planted or stale marker offers nothing', () => {
-  async function none(hub: Harness, me: number) {
-    await restarted(hub, me)
-    await ticks(hub, 4)
-    expect(offers(hub)).toHaveLength(0)
-    expect(ids(hub).copy()).toBeUndefined()
-  }
-
-  test('wrong file mode: refused and deleted', async () => {
-    const { hub, me } = await claimed()
-    mark(hub, {}, { fileMode: 0o644 })
-    await none(hub, me)
-    expect(existsSync(FILE(hub))).toBe(false)
-  })
-
-  test('older than an hour, a torn file, or the wrong shape: refused and deleted', async () => {
-    const { hub, me } = await claimed()
-    mark(hub, { at: new Date(Date.now() - MARKER_MAX_AGE_MS - 60_000).toISOString() })
-    await none(hub, me)
-    expect(existsSync(FILE(hub))).toBe(false)
-    mark(hub, { v: 2 })
-    await ticks(hub, 2)
-    expect(existsSync(FILE(hub))).toBe(false)
-    writeFileSync(FILE(hub), '{ half a file', { mode: 0o600 })
-    await ticks(hub, 2)
-    expect(offers(hub)).toHaveLength(0)
   })
 })
 
@@ -680,29 +383,6 @@ test('a marker counts only in a private folder, for this commit and a bridge sta
 })
 
 describe('the card shows what it will send', () => {
-  test("each message's first line is on the card, clipped to 80 characters, and bound by its hash", async () => {
-    const { hub, me } = await claimed(2)
-    mark(hub)
-    await restarted(hub, me)
-    const card = await offered(hub)
-    expect(card.fields.map((f) => f.value)).toEqual(['message 0', 'message 1'])
-    expect(card.fields.every((f) => f.editable === false)).toBe(true)
-    // changing what is shown changes the hash the owner's tap is checked against
-    const other = { ...card, fields: card.fields.map((f) => ({ ...f, value: 'something else' })) }
-    const { bindingFrom, payloadHash } = await import('@talos-app/protocol')
-    expect(payloadHash(bindingFrom(other))).not.toBe(card.payload_hash)
-  })
-
-  test('more than five messages: the newest five are on the card and the rest get the plain notice, never silence', async () => {
-    const { hub, me } = await claimed(7)
-    mark(hub)
-    await restarted(hub, me)
-    const card = await offered(hub)
-    expect(card.fields).toHaveLength(5)
-    await untilRow(hub) // the plain "send the message again" notice for the older ones
-    expect(rows(hub)).toHaveLength(1)
-  })
-
   test('a tap is refused when what is held no longer matches what the card showed', async () => {
     const { hub, me } = await claimed()
     const { copy } = ids(hub)

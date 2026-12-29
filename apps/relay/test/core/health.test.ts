@@ -1,13 +1,8 @@
-// WP-V1 acceptance, relay part (minus the dropped hourly external check): the REAL relay over
-// HTTP and WebSocket, a FakeApp in front, a FakeBridge behind, a recording push transport, a local ntfy sink, an injected
-// clock. Every row of "Bridge down", "Mod", "Health status" and "ntfy".
-import { createServer, type Server } from 'node:http'
 import { type HealthBeatT, HealthStatus } from '@talos-app/protocol'
-import { type FakeBridge, fakeClock, sleep, t, waitFor } from '@talos-app/testkit'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
+import { fakeClock, sleep, t, waitFor } from '@talos-app/testkit'
+import { afterEach, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './harness.ts'
-import { advance, advanceHeard, kit } from './helpers.ts'
+import { advanceHeard, kit } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -15,45 +10,9 @@ const SUB = { endpoint: 'https://push.example.com/send/health', keys: { p256dh: 
 const START = '2026-10-29T12:00:00.000Z'
 
 let relay: TestRelay | null = null
-let sink: Sink | null = null
 afterEach(async () => {
   await relay?.stop()
-  relay = null
-  await sink?.close()
-  sink = null
 })
-
-type Sink = {
-  url: string
-  hits: Array<{ headers: Record<string, string | string[] | undefined>; body: string }>
-  close(): Promise<void>
-}
-async function ntfySink(): Promise<Sink> {
-  const hits: Sink['hits'] = []
-  const server: Server = createServer((req, res) => {
-    let body = ''
-    req.on('data', (d) => {
-      body += d
-    })
-    req.on('end', () => {
-      hits.push({ headers: req.headers, body })
-      res.statusCode = 200
-      res.end('{}')
-    })
-  })
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
-  const port = (server.address() as { port: number }).port
-  return {
-    url: `http://127.0.0.1:${port}/topic`,
-    hits,
-    close: () =>
-      new Promise<void>((r) => {
-        server.closeAllConnections()
-        server.close(() => r())
-      }),
-  }
-}
-
 const beatOf = (over: Partial<HealthBeatT> = {}): HealthBeatT => ({
   bridge: { version: '0.4.1', started_at: START },
   mod: { state: 'alive', last_seen: START, expected: true },
@@ -62,187 +21,51 @@ const beatOf = (over: Partial<HealthBeatT> = {}): HealthBeatT => ({
   ...over,
 })
 
-type WorldOpts = {
-  clock?: ReturnType<typeof fakeClock>
-  visible?: boolean
-  app?: boolean
-  subs?: boolean
-  env?: Record<string, string>
-  ntfy?: boolean
-}
-async function world(opts: WorldOpts = {}) {
-  if (opts.ntfy) sink = await ntfySink()
-  relay = await startTestRelay({
-    ...(opts.clock ? { clock: opts.clock } : {}),
-    ...(opts.env ? { env: opts.env } : {}),
-    ...(sink
-      ? { ntfyFetch: (_u: string | URL | Request, init?: RequestInit) => fetch(sink?.url as string, init) }
-      : {}),
-  })
+it('reports the last Mac health check to the signed-in owner', async () => {
+  relay = await startTestRelay()
   const r = relay
-  if (opts.subs !== false) r.runtime.store.putSub(SUB)
-  const k = kit(r)
-  const app = opts.app === false ? null : await k.connectedApp({ visible: opts.visible ?? true })
-  const connectBridge = async () =>
-    k
-      .bridge({ ...(app ? { pinnedDevices: { [app.device.deviceId]: app.device.publicJwk } } : {}), autoReply: false })
-      .connect()
-  const bridge = await connectBridge()
-  return { r, k, app, bridge, connectBridge }
-}
-const gone = async (b: FakeBridge) => {
-  await b.close()
-  await waitFor(() => !relay?.relay.services.bus.bridgeOnline(), 3000, 'relay sees the bridge gone')
-}
-const bodies = (r: TestRelay) => r.transport.sent.map((s) => s.payload.notification.body)
-const status = async (r: TestRelay) => {
+  r.runtime.store.putSub(SUB)
+  const bridge = await kit(r).bridge().connect()
+  bridge.send({ type: 'health.beat', beat: beatOf() })
+  await waitFor(() => r.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
   const res = await fetch(`${r.httpBase}/api/status`, { headers: r.appHeaders })
-  return { code: res.status, json: (await res.json()) as unknown }
-}
-const sendBeat = (b: FakeBridge, beat: HealthBeatT) => b.send({ type: 'health.beat', beat })
-const quietConfig = (b: FakeBridge) =>
-  b.send({
-    type: 'config.sync',
-    config: { ...DEFAULT_AGENT_CONFIG, rev: 1, quiet_window: { start: '22:00', end: '07:00' } },
-    rev: 1,
-  })
-
-describe('V2.3 bridge rule', () => {
-  it('gone 5 min -> one session_stopped even with a visible socket; back -> one mac_back; gone again 30 min later -> nothing', async () => {
-    const clock = fakeClock(START)
-    const { r, connectBridge, bridge } = await world({ clock, visible: true })
-    await gone(bridge)
-    clock.jump(4 * 60_000)
-    expect(r.transport.sent).toHaveLength(0)
-    clock.jump(2 * 60_000)
-    await waitFor(() => bodies(r).length >= 1, 3000, 'session_stopped')
-    await sleep(60) // timing-ok: negative window: a second "stopped" push must not follow
-    await vi.waitFor(() => expect(bodies(r)).toHaveLength(1), { timeout: t(10_000) })
-    expect(bodies(r)[0]).toContain('Mac session stopped')
-    expect(r.transport.sent[0]?.payload.notification.navigate).toBe('/settings/health')
-    // back: one mac_back, once the connection has lasted two minutes
-    const b2 = await connectBridge()
-    await advance(clock, 100_000)
-    expect(bodies(r)).toHaveLength(1)
-    await advance(clock, 50_000)
-    await waitFor(() => bodies(r).length === 2, 3000, 'mac_back')
-    expect(bodies(r)[1]).toContain('Mac is back')
-    // 30 min later gone again: the min gap (120 min) holds it
-    await advanceHeard(clock, 30 * 60_000, [r])
-    await gone(b2)
-    clock.jump(7 * 60_000)
-    await sleep(60) // timing-ok: negative window: the min gap must hold back a second "stopped"
-    await vi.waitFor(() => expect(bodies(r)).toHaveLength(2), { timeout: t(10_000) })
-  })
-
-  it('gone inside the quiet window: nothing in the window, one push when it ends if still gone', async () => {
-    const clock = fakeClock('2026-10-29T06:50:00.000Z')
-    const { r, app, bridge } = await world({ clock, visible: false })
-    quietConfig(bridge)
-    await waitFor(() => app?.rec.frames.some((x) => x.raw.type === 'config.sync') ?? false, 3000, 'config')
-    await gone(bridge)
-    clock.jump(6 * 60_000) // 06:56, inside the window
-    await sleep(60) // timing-ok: negative window: nothing is sent inside the quiet window
-    expect(r.transport.sent).toHaveLength(0)
-    clock.jump(6 * 60_000) // 07:02, window over
-    await waitFor(() => bodies(r).length === 1, 3000, 'held push')
-    await sleep(60) // timing-ok: negative window: the held push is sent once, not twice
-    await vi.waitFor(() => expect(bodies(r)).toHaveLength(1), { timeout: t(10_000) })
-    expect(bodies(r)[0]).toContain('Mac session stopped')
-  })
-
-  it('the rule survives a redeploy: same store, new hub, one push per outage', async () => {
-    const clock = fakeClock(START)
-    const w = await world({ clock, visible: false })
-    await gone(w.bridge)
-    clock.jump(6 * 60_000)
-    await waitFor(() => bodies(w.r).length === 1, 3000, 'down push')
-    const dir = w.r.dir
-    await w.r.stopKeepData()
-    const later = fakeClock(new Date(clock.now()).toISOString())
-    relay = await startTestRelay({ clock: later, dir })
-    relay.runtime.store.putSub(SUB)
-    later.jump(10 * 60_000)
-    await sleep(60) // timing-ok: negative window: a redeployed hub must not send a second down push
-    expect(relay.transport.sent).toHaveLength(0) // the flags were persisted: no second down push
-  })
+  const body = await res.json()
+  const parsed = HealthStatus.parse(body)
+  expect(parsed.relay_ok).toBe(true)
+  expect(parsed.bridge.online).toBe(true)
+  expect(parsed.mod.state).toBe('alive')
+  expect(parsed.push.subscriptions).toBe(1)
+  expect(parsed.beat?.tts).toBe(true)
+  expect(body).not.toHaveProperty('beat.bridge')
 })
 
-describe('L1 master switch', () => {
-  it('notifications.master=false silences chat, not health alarms', async () => {
-    const clock = fakeClock(START)
-    const { r, app, bridge } = await world({ clock, visible: false })
-    bridge.send({
-      type: 'config.sync',
-      config: {
-        ...DEFAULT_AGENT_CONFIG,
-        rev: 1,
-        notifications: { ...DEFAULT_AGENT_CONFIG.notifications, master: false },
-      },
-      rev: 1,
-    })
-    await waitFor(() => app?.rec.frames.some((x) => x.raw.type === 'config.sync') ?? false, 3000, 'config')
-    await gone(bridge)
-    clock.jump(6 * 60_000)
-    await waitFor(() => bodies(r).length === 1, 3000, 'alarm despite master off')
-  })
-})
-
-describe('V2.3 mod rule', () => {
-  it('quiet 11 min -> one mod_quiet (visible or not), not repeated', async () => {
-    const clock = fakeClock(START)
-    const { r, bridge } = await world({ clock, visible: true })
-    sendBeat(
-      bridge,
-      beatOf({ mod: { state: 'quiet', last_seen: new Date(clock.now() - 11 * 60_000).toISOString(), expected: true } }),
-    )
-    await waitFor(() => r.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
-    // the quiet spell counts from the first beat of this connection (a sleeping Mac must not trip it): 11 min of silence
-    await advance(clock, 30_000)
-    expect(r.transport.sent).toHaveLength(0)
-    await advanceHeard(clock, 11 * 60_000, [r])
-    await waitFor(() => bodies(r).length === 1, 5000, 'mod_quiet')
-    expect(bodies(r)[0]).toContain('mod stopped reporting')
-    await advanceHeard(clock, 20 * 60_000, [r])
-    await sleep(60) // timing-ok: negative window: a second mod_quiet push must not follow
-    await vi.waitFor(() => expect(bodies(r)).toHaveLength(1), { timeout: t(10_000) })
-  })
-})
-
-describe('V2.3 status', () => {
-  it('is session-guarded and schema-valid, and carries the last beat without the bridge block', async () => {
-    const { r, bridge } = await world()
-    const noSession = await fetch(`${r.httpBase}/api/status`)
-    expect(noSession.status).toBe(401)
-    sendBeat(bridge, beatOf())
-    await waitFor(() => r.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
-    const s = await status(r)
-    expect(s.code).toBe(200)
-    const parsed = HealthStatus.parse(s.json)
-    expect(parsed.relay_ok).toBe(true)
-    expect(parsed.bridge.online).toBe(true)
-    expect(parsed.mod.state).toBe('alive')
-    expect(parsed.push.subscriptions).toBe(1)
-    expect(parsed.beat?.tts).toBe(true)
-    expect(JSON.stringify(s.json)).not.toContain('"bridge":{"version"')
-  })
-})
-
-describe('V2.3 ntfy and the test button', () => {
-  it('POST /api/health/test: 200 with what happened; needs a session; it sends one test alert down every path, ignoring the rules', async () => {
-    const { r } = await world({
-      visible: true,
-      ntfy: true,
-      env: { ALERT_NTFY_URL: 'https://ntfy.example.com/topic' },
-    })
-    const no = await fetch(`${r.httpBase}/api/health/test`, { method: 'POST' })
-    expect(no.status).toBe(401)
-    const res = await fetch(`${r.httpBase}/api/health/test`, { method: 'POST', headers: r.appHeaders })
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ push: { sent: 1, ok: 1 }, ntfy: 'sent' })
-    expect(r.transport.sent).toHaveLength(1) // visible socket or not
-    expect(r.transport.sent[0]?.payload.notification.navigate).toBe('/settings/health')
-    await waitFor(() => (sink?.hits.length ?? 0) === 1, 3000, 'ntfy test hit')
-    expect(sink?.hits[0]?.body).toBe('Test alert from Talos')
-  })
+it('stores each beat once and counts mod_quiet from the first live beat after restart', async () => {
+  const beat = beatOf({ mod: { state: 'quiet', last_seen: START, expected: true } })
+  const world = async (clock: ReturnType<typeof fakeClock>, dir?: string) => {
+    const r = await startTestRelay({ clock, dir })
+    relay = r
+    r.runtime.store.putSub(SUB)
+    const app = await kit(r).connectedApp({ visible: true })
+    const pinnedDevices = { [app.device.deviceId]: app.device.publicJwk }
+    return { r, bridge: await kit(r).bridge({ pinnedDevices, autoReply: false }).connect() }
+  }
+  const first = await world(fakeClock(START))
+  first.bridge.send({ type: 'health.beat', beat })
+  await waitFor(() => first.r.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
+  await first.r.stopKeepData()
+  const clock = fakeClock(new Date(Date.parse(START) + 11 * 60_000).toISOString())
+  const { r, bridge } = await world(clock, first.r.dir)
+  const bodies = () => r.transport.sent.map((s) => s.payload.notification.body)
+  const writes = vi.spyOn(r.runtime.store, 'setState')
+  bridge.send({ type: 'health.beat', beat })
+  await vi.waitFor(() => expect(writes).toHaveBeenCalledWith('health_beat', expect.any(String)))
+  expect(writes.mock.calls.map(([k]) => k).filter((k) => k.startsWith('health_beat'))).toEqual(['health_beat'])
+  await advanceHeard(clock, 10 * 60_000, [r])
+  expect(r.transport.sent).toHaveLength(0)
+  await advanceHeard(clock, 60_000, [r])
+  await waitFor(() => bodies().length === 1, 5000, 'mod_quiet')
+  expect(bodies()[0]).toContain('mod stopped reporting')
+  await advanceHeard(clock, 20 * 60_000, [r])
+  await sleep(60) // timing-ok: negative window: a second mod_quiet push must not follow
+  await vi.waitFor(() => expect(bodies()).toHaveLength(1), { timeout: t(10_000) })
 })

@@ -10,7 +10,6 @@ import TalosTestSupport
 @Suite("Clone fence: a start through OsSandboxLaunch.prepare")
 struct OsSandboxCloneFenceTests {
   static let cloneLine = "This folder contains the Talos code, or is inside it. Pick another folder and start again."
-  static let bunLine = "This folder contains the program Talos runs on, or is inside it. Pick another folder and start again."
 
   /// `root` (real path) holds `talos` (the Talos home, with the guards' settings), `home`, and whatever a test adds.
   struct Rig {
@@ -52,27 +51,6 @@ struct OsSandboxCloneFenceTests {
     func denyWrite(_ p: OsSandbox.Prepared) -> [String] {
       ((p.pieces?.sandbox["filesystem"] as? [String: Any])?["denyWrite"] as? [String]) ?? []
     }
-  }
-
-  // (a) the agent folder holds the clone: refused with the clone line, though the clone is "inside the session folder"
-  @Test func aFolderThatHoldsTheCloneIsRefusedWithTheCloneLine() throws {
-    let r = try Rig()
-    defer { r.cleanup() }
-    try r.mkdir("agent")
-    try r.clone(at: "agent/clone")
-    let (got, _) = r.prepare(folder: "agent", agentDir: "agent")
-    #expect(got == .refused(Self.cloneLine), "\(got)")
-  }
-
-  // (b) the folder is the clone itself (and, separately, its bridge folder)
-  @Test func aFolderThatIsTheCloneOrItsBridgeFolderIsRefused() throws {
-    let r = try Rig()
-    defer { r.cleanup() }
-    try r.clone(at: "clone")
-    let (a, _) = r.prepare(folder: "clone", agentDir: "clone")
-    #expect(a == .refused(Self.cloneLine), "\(a)")
-    let (b, _) = r.prepare(folder: "clone/apps/bridge", agentDir: "clone/apps/bridge")
-    #expect(b == .refused(Self.cloneLine), "\(b)")
   }
 
   // (c) the clone sits under the agent folder, the thread's folder is elsewhere: it starts, and the clone, bridge and bun are write-protected

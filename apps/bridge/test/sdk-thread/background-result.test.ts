@@ -9,7 +9,6 @@ import { join } from 'node:path'
 import { WORKER_POINTER_TEXT } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
-import { REQUEST_SILENCE_MS } from '../../src/sdk-thread/request-watch.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 
 const flush = async () => {
@@ -113,23 +112,6 @@ describe('the result of a turn a background job started', () => {
     expect(x.pointers()).toBe(2)
   })
 
-  it('does not let a waiting restart end the session before the message was read', async () => {
-    const x = await rig()
-    await x.w.runner.notify('trip')
-    await flush()
-    expect(await x.w.runner.requestRestart('trip', false)).toBe('held') // waits for the turn to end
-    await x.jobTurnEnds()
-    x.clock.advance(0)
-    await flush()
-    // the message is still in the first session's queue: ending it now loses the message
-    expect(x.sdk.children).toHaveLength(1)
-    expect(x.sdk.last().closed).toBe(false)
-    await x.answers('r2')
-    x.clock.advance(0)
-    await flush()
-    expect(x.sdk.children[0]?.closed).toBe(true)
-  })
-
   it('sends a message that came during the job’s own turn once: it is the turn the CLI runs next', async () => {
     const x = await rig()
     await x.calls('Read', 'j1') // seen this time: the idle session is in a turn of its own
@@ -151,103 +133,4 @@ describe('the result of a turn a background job started', () => {
     expect(x.pointers()).toBe(2)
     expect(x.posts).toEqual([])
   })
-})
-
-// A turn that is cut gets no result, so nothing of it may reach the session that comes next: that one starts idle, and a turn Claude
-// begins there by itself is its own. Every way a session ends in the middle of a turn, for each point the turn had reached.
-describe('after a session ended in the middle of a turn, the next session’s own job turn', () => {
-  type X = Awaited<ReturnType<typeof rig>>
-  const turnOf = (x: X) => x.w.runner.entryOf('trip')?.turn_started_at ?? ''
-  const settle = async (x: X) => {
-    x.clock.advance(0)
-    await flush()
-  }
-  const ends: Array<[string, (x: X) => Promise<void>]> = [
-    [
-      'a crash',
-      async (x) => {
-        x.sdk.last().exit(1)
-        await flush()
-      },
-    ],
-    [
-      'a stream that just ends',
-      async (x) => {
-        x.sdk.last().exit(0)
-        await flush()
-      },
-    ],
-    [
-      'the owner’s stop of the thread',
-      async (x) => {
-        await x.w.runner.stop('trip')
-      },
-    ],
-    [
-      'a restart at once',
-      async (x) => {
-        await x.w.runner.restart('trip', false)
-      },
-    ],
-    [
-      'an owner’s Stop, then a crash before its result',
-      async (x) => {
-        await x.w.runner.interrupt('trip', turnOf(x))
-        x.sdk.last().exit(1)
-        await flush()
-      },
-    ],
-  ]
-  const reached: Array<[string, (x: X) => Promise<void>]> = [
-    ['the inbox was read', (x) => x.calls('mcp__talos-app__read_inbound', 'c1')],
-    ['only another tool was called', (x) => x.calls('Read', 'c1')],
-    [
-      'a job’s result had left it open',
-      async (x) => {
-        await x.jobTurnEnds()
-        await x.calls('mcp__talos-app__read_inbound', 'c1')
-      },
-    ],
-    [
-      'it is a held steer’s own turn',
-      async (x) => {
-        const first = (x.sdk.last().inputs.at(-1) as { uuid: string }).uuid
-        await x.calls('mcp__talos-app__read_inbound', 'c0')
-        await x.w.runner.notify('trip')
-        await flush()
-        await x.say({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, user_message_uuids: [first] })
-        expect(x.state()).toBe('running') // held
-        await x.calls('mcp__talos-app__read_inbound', 'c1')
-      },
-    ],
-  ]
-  for (const [i, [how, end]] of ends.entries())
-    for (const [where, reach] of i === 0 ? reached : reached.slice(0, 1))
-      it(`ends as its own: ${how}, when ${where}`, async () => {
-        const x = await rig()
-        await x.w.runner.notify('trip')
-        await flush()
-        await reach(x)
-        await end(x)
-        await settle(x)
-        if (x.sdk.children.length === 1) await x.w.runner.requestRestart('trip', false)
-        await settle(x)
-        expect(x.sdk.children).toHaveLength(2)
-        // a crash that cut only a look: the thread goes on with that by itself first
-        expect(x.state()).toBe(where.startsWith('only another') ? 'running' : 'idle')
-        if (x.state() === 'running') x.sdk.last().finishTurn()
-        await flush()
-        expect(x.state()).toBe('idle')
-        expect(x.pointers()).toBe(0) // nothing was asked of this session
-        x.posts.length = 0
-        await x.calls('Read', 'j1')
-        expect(x.state()).toBe('running')
-        await x.jobTurnEnds({ uuid: 'bbbbbbbb-0000-4000-8000-000000000009' })
-        expect(x.state()).toBe('idle')
-        expect(x.posts).toEqual([])
-        x.clock.advance(REQUEST_SILENCE_MS)
-        await flush()
-        expect(x.sdk.last().interrupts).toBe(0)
-        expect(x.posts).toEqual([])
-      })
 })

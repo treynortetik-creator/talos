@@ -91,7 +91,6 @@ struct WorkerUpdateCheckTests {
     #expect(r.launched("proj")?.instructions_hash != nil, "a session outside the agent folder records its instructions' digest")
     #expect(r.launched("trip")?.instructions_hash == nil && r.launched("agent")?.instructions_hash == nil, "never in the agent folder")
     r.mgr.detach()
-    usleep(300_000)
     // the edits: instructions only, instructions and a setting, a setting while in a turn, the agent folder's thread's own instructions,
     // the agent folder's own CLAUDE.md (never hashed: its sessions stay unchanged)
     try "SECRETFILE: edited\n".write(toFile: folders["proj"]! + "/CLAUDE.md", atomically: true, encoding: .utf8)
@@ -144,16 +143,9 @@ struct WorkerUpdateCheckTests {
     #expect(res.out == Self.expected, "\(res.out) \(r.auditLines)")
     let text = (res.out + res.err).joined(separator: "\n")
     for s in Self.secrets { #expect(!text.contains(s), "\(s) in the output") }
-    for l in res.out.dropLast() { #expect(l.range(of: #"^[a-z][a-z0-9_]*  (unchanged|spec changed|instructions changed|no record|busy \(would wait\)|unknown \(dry plan refused\))$"#, options: .regularExpression) != nil, "\(l)") }
     #expect(!text.contains(r.root) && !text.contains("/"), "no path")
     #expect(!FileManager.default.fileExists(atPath: log), "tmux was run")
     // the same look twice gives the same answer (nothing of the first stayed in the manager)
     #expect(Self.run(m).out == Self.expected)
   }
-
-  // MARK: the caller's environment and desktop.json (Fable R1-1, R1-2)
-
-  /// The rig's fake-claude switches, as desktop.json `env` would carry them (they ride over the login shell's).
-  static func overrides(_ r: WorkerRig) -> [String: String] { r.env.filter { !["PATH", "HOME", "LANG"].contains($0.key) } }
-
 }

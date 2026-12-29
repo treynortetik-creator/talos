@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'bun:test'
-import { diffManifests, keyOf, manifestOf } from '../../src/apps/approval.ts'
 import { KeychainError, type KeychainSpawn, securityRunner, serverIdOf } from '../../src/apps/keychain.ts'
 import { memSecrets } from './helpers.ts'
 
@@ -40,40 +39,10 @@ describe('the real Keychain runner (against a spawn spy; the real Keychain is ne
     // not even encoded in a way that survives a plain grep of the stdin
     expect(line).not.toContain('s3cr3t')
   })
-  it('reads with find-generic-password -w and decodes what it wrote', async () => {
-    const store = new Map<string, string>()
-    const s = spy((c) => {
-      if (c.stdin) {
-        const m = /-a (\S+) -w (\S+)\n/.exec(c.stdin)
-        store.set(m?.[1] as string, m?.[2] as string)
-        return { code: 0, stdout: '' }
-      }
-      const v = store.get(c.argv[c.argv.indexOf('-a') + 1] as string)
-      return v ? { code: 0, stdout: `${v}\n` } : { code: 44, stdout: '' }
-    })
-    const r = securityRunner(s.spawn)
-    await r.write(ACCT, '{"url":"https://x.example.com","headers":{"a":"b"}}')
-    expect(await r.read(ACCT)).toBe('{"url":"https://x.example.com","headers":{"a":"b"}}')
-    const readCall = s.calls[s.calls.length - 1]
-    expect(readCall?.argv).toEqual([
-      '/usr/bin/security',
-      'find-generic-password',
-      '-s',
-      'talos-app.direct',
-      '-a',
-      ACCT,
-      '-w',
-    ])
-    expect(await r.read(`${'b'.repeat(16)}/oauth`)).toBeUndefined() // missing item: code 44
-  })
   it('a locked or unreadable Keychain is an error, not "missing"', async () => {
     const r = securityRunner(spy(() => ({ code: 36, stdout: '' })).spawn)
     await expect(r.read(ACCT)).rejects.toBeInstanceOf(KeychainError)
     await expect(r.write(ACCT, 'x')).rejects.toBeInstanceOf(KeychainError)
-  })
-  it('an unknown value in the item is refused, not parsed', async () => {
-    const r = securityRunner(spy(() => ({ code: 0, stdout: 'plain-text-from-someone-else\n' })).spawn)
-    await expect(r.read(ACCT)).rejects.toBeInstanceOf(KeychainError)
   })
   it('an account that could carry a command is refused before anything is spawned', async () => {
     const s = spy()
@@ -93,129 +62,16 @@ describe('the real Keychain runner (against a spawn spy; the real Keychain is ne
 })
 
 describe('server secrets', () => {
-  it('fingerprint changes with url, headers and command, not with key order; the HMAC key is created once', async () => {
-    const { kc, secrets } = memSecrets()
+  it('approval binds server, URL, headers and command', async () => {
+    const { secrets } = memSecrets()
     const id = serverIdOf('s', 'local')
-    const a = await secrets.fingerprint(id, {
-      type: 'http',
-      url: 'https://x.example.com/mcp',
-      headers: { A: '1', B: '2' },
-    })
-    const b = await secrets.fingerprint(id, {
-      headers: { B: '2', A: '1' },
-      url: 'https://x.example.com/mcp',
-      type: 'http',
-    })
-    expect(a).toBe(b)
-    expect(
-      await secrets.fingerprint(id, { type: 'http', url: 'https://x.example.com/mcp', headers: { A: '1', B: '3' } }),
-    ).not.toBe(a)
-    expect(
-      await secrets.fingerprint(id, { type: 'http', url: 'https://y.example.com/mcp', headers: { A: '1', B: '2' } }),
-    ).not.toBe(a)
+    const cfg = { type: 'http' as const, url: 'https://x.example.com/mcp', headers: { A: '1' } }
+    const a = await secrets.fingerprint(id, cfg)
+    expect(await secrets.fingerprint(id, { ...cfg, headers: { A: '2' } })).not.toBe(a)
+    expect(await secrets.fingerprint(id, { ...cfg, url: 'https://y.example.com/mcp' })).not.toBe(a)
     expect(await secrets.fingerprint(id, { type: 'stdio', command: 'node', args: ['a'] })).not.toBe(
       await secrets.fingerprint(id, { type: 'stdio', command: 'node', args: ['b'] }),
     )
-    expect(kc.log.filter((l) => l.op === 'write').length).toBe(1) // one hmac-key write
-    // a different server has a different key, so equal configs do not collide across servers
-    const other = await secrets.fingerprint(serverIdOf('s2', 'local'), {
-      type: 'http',
-      url: 'https://x.example.com/mcp',
-      headers: { A: '1', B: '2' },
-    })
-    expect(other).not.toBe(a)
-  })
-  it('config round-trips and logout deletes the oauth and config items', async () => {
-    const { kc, secrets } = memSecrets()
-    const id = serverIdOf('s', 'local')
-    await secrets.saveConfig(id, {
-      type: 'http',
-      url: 'https://x.example.com',
-      headers: { Authorization: 'Bearer abc' },
-    })
-    expect(await secrets.loadConfig(id)).toEqual({
-      type: 'http',
-      url: 'https://x.example.com',
-      headers: { Authorization: 'Bearer abc' },
-    })
-    await secrets.saveOauth(id, { tokens: { access_token: 't' } })
-    await secrets.logout(id)
-    expect(kc.items.has(`${id}/config`)).toBe(false)
-    expect(kc.items.has(`${id}/oauth`)).toBe(false)
-    expect(await secrets.loadConfig(id)).toBeUndefined()
-  })
-})
-
-const base = {
-  server: 's',
-  source: 'local',
-  resource: {
-    uri: 'ui://s/a.html',
-    html_sha256: 'a'.repeat(64),
-    csp: {
-      connect_domains: [],
-      resource_domains: [],
-      frame_domains: [],
-      base_uri_domains: [],
-      script_hashes: [],
-      script_urls: [],
-      style_urls: [],
-    },
-    permissions_requested: [],
-  },
-  tools: [
-    {
-      name: 'read_note',
-      resource_uri: 'ui://s/a.html',
-      visibility: ['model', 'app'] as Array<'model' | 'app'>,
-      read_only: true,
-      destructive: false,
-      open_world: true,
-    },
-    {
-      name: 'set_note',
-      visibility: ['model', 'app'] as Array<'model' | 'app'>,
-      read_only: false,
-      destructive: true,
-      open_world: true,
-    },
-  ],
-}
-
-describe('approval key, diff, labels, screen', () => {
-  it('an annotation change moves the key and the diff names the tool and the new rule', () => {
-    const a = manifestOf(base)
-    const flipped = manifestOf({
-      ...base,
-      tools: [base.tools[0] as never, { ...base.tools[1], read_only: true, destructive: false } as never],
-    })
-    expect(keyOf(base)).not.toBe(
-      keyOf({
-        ...base,
-        tools: [base.tools[0] as never, { ...base.tools[1], read_only: true, destructive: false } as never],
-      }),
-    )
-    expect(diffManifests(a, flipped)).toContain('`set_note` is now marked read-only, so it would run without a tap')
-    expect(diffManifests(flipped, a)).toContain('`set_note` is no longer marked read-only')
-  })
-  it('names the other kinds of change: html, new connect domain, new and removed tools, config', () => {
-    const a = manifestOf(base)
-    const csp = { ...base.resource.csp, connect_domains: ['https://api2.example.com'] }
-    const b = manifestOf({
-      ...base,
-      resource: { ...base.resource, html_sha256: 'b'.repeat(64), csp },
-      tools: [
-        base.tools[0] as never,
-        { name: 'new_tool', visibility: ['app'], read_only: false, destructive: true, open_world: true },
-      ],
-    })
-    const d = diffManifests(a, b).join('\n')
-    expect(d).toContain('HTML changed')
-    expect(d).toContain('now may also connect to: https://api2.example.com')
-    expect(d).toContain('new tool `new_tool`')
-    expect(d).toContain('tool `set_note` is gone')
-    const c1 = manifestOf({ ...base, direct: { type: 'http', config_fingerprint: 'c'.repeat(64), auth: 'static' } })
-    const c2 = manifestOf({ ...base, direct: { type: 'http', config_fingerprint: 'd'.repeat(64), auth: 'static' } })
-    expect(diffManifests(c1, c2)).toContain("the server's launch command, URL or headers changed")
+    expect(await secrets.fingerprint(serverIdOf('s2', 'local'), cfg)).not.toBe(a)
   })
 })

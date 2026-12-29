@@ -15,7 +15,7 @@ const files = import.meta.glob('../../../../packages/testkit/fixtures/captured/[
   import: 'default',
 }) as Record<string, Scenario>
 
-export const SCENARIOS: Record<string, Scenario> = Object.fromEntries(
+const SCENARIOS: Record<string, Scenario> = Object.fromEntries(
   Object.entries(files).map(([path, v]) => [path.split('/').pop()?.replace('.json', '') as string, v]),
 )
 
@@ -32,10 +32,3 @@ export const cards = (name: string): CardT[] =>
   frames(name)
     .filter((f) => f.type === 'card.create')
     .map((f) => f.card as CardT)
-export const allFrames = (): Array<{ scenario: string; frame: Record<string, unknown> & { type: string } }> =>
-  Object.keys(SCENARIOS).flatMap((scenario) => frames(scenario).map((frame) => ({ scenario, frame })))
-export const received = (): Array<{ scenario: string; frame: Record<string, unknown> & { type: string } }> =>
-  Object.entries(SCENARIOS).flatMap(([scenario, v]) =>
-    v.steps.flatMap((s) => (s.received_by_bridge ?? []).map((frame) => ({ scenario, frame: frame as never }))),
-  )
-export const cardUpdates = (name: string) => frames(name).filter((f) => f.type === 'card.update')

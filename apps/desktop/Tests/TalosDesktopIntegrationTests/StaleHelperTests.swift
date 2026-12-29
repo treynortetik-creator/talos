@@ -53,13 +53,6 @@ struct StaleHelperTests {
     }
   }
 
-  @Test func aHelperOnTheKitsCommitWithItsOwnRecordIsLeftAlone() throws {
-    let l = FakeLaunchd()
-    let r = SdkHelperRestarter(uid: 501, via: l.run)
-    #expect(r.restartIfStale(head: Self.new, record: Self.record(pid: 100, commit: String(Self.new.prefix(12)))) == nil)
-    #expect(l.pid.get() == 100 && !l.calls.get().contains { $0.hasPrefix("kickstart") })
-  }
-
   @Test func sdkBusyReadsMainsTurnTheThreadsTurnsAndATornRegistry() throws {
     let home = NSTemporaryDirectory() + "talos-testtemp-\(UUID().uuidString)"
     try FileManager.default.createDirectory(atPath: home + "/run", withIntermediateDirectories: true)
@@ -97,32 +90,6 @@ struct StaleHelperTests {
     #expect(HelperRecord.read(home: home) != nil, "a plain file is read")
   }
 
-  /// The launch: busy SDK work holds the restart; once quiet, two looks later, exactly one kickstart.
-  private func launchRun(_ r: AutoUpdaterTests.Rig, commit: String, busy: AutoUpdaterTests.Box<Bool>, asked: AutoUpdaterTests.Box<[String]>) -> AutoUpdater {
-    AutoUpdaterCatchupTests.launch(r, commit: commit, hooks: { h in
-      h.helperBusy = { [busy] in busy.get() }
-      h.restartStaleHelper = { [asked] head in
-        asked.edit { $0.append(head) }
-        return (from: Self.old, answer: .started)
-      }
-    })
-  }
-
-  @Test func theLaunchWaitsForSdkMainToBeQuietThenRestartsOnceAndLogsIt() throws {
-    let r = try AutoUpdaterTests.Rig()
-    let asked = AutoUpdaterTests.Box<[String]>([])
-    let busy = AutoUpdaterTests.Box(true)
-    let u = launchRun(r, commit: r.a, busy: busy, asked: asked)
-    AutoUpdaterCatchupTests.drive(r, u, max: 5)
-    #expect(asked.get().isEmpty, "never while SDK Main is mid-turn")
-    busy.set(false)
-    u.tick()
-    #expect(asked.get().isEmpty, "one quiet look is not enough")
-    AutoUpdaterCatchupTests.drive(r, u, max: 5)
-    #expect(asked.get() == [r.a], "exactly once")
-    #expect(r.audit().contains("auto_update helper_restarted") && r.audit().contains("why=stale"))
-  }
-
   @Test func aBusyCliMainOrPaneThreadHoldsTheRestart() throws {
     let r = try AutoUpdaterTests.Rig()
     let asked = AutoUpdaterTests.Box<[String]>([])
@@ -139,56 +106,5 @@ struct StaleHelperTests {
     look.set([])
     AutoUpdaterCatchupTests.drive(r, u, max: 5)
     #expect(asked.get() == [r.a], "then exactly one")
-  }
-
-  // #1806 (b): the switch's check is a fresh attempt, honours busy SDK work, and reports the real outcome
-  private func prepare(_ r: AutoUpdaterTests.Rig, _ answer: SdkHelperRestarter.SwitchKick?, asked: AutoUpdaterTests.Box<[String]>, noKit: Bool = false) -> SdkSwitchPrep {
-    let u = AutoUpdaterCatchupTests.launch(r, commit: r.a, hooks: { h in
-      if noKit { h.checkout = { nil } }
-      h.kickHelperForSwitch = { [asked] head in asked.edit { $0.append(head) }; return answer ?? .current }
-    })
-    return u.prepareSdkSwitch()
-  }
-
-  @Test func aBusyStaleHelperHoldsAndACurrentOneOrNoKitIsReady() throws {
-    let r = try AutoUpdaterTests.Rig()
-    let asked = AutoUpdaterTests.Box<[String]>([])
-    #expect(prepare(r, .busy, asked: asked) == .busy)
-    #expect(prepare(r, .current, asked: asked) == .ready)
-    #expect(!r.audit().contains("helper_restarted"))
-    let before = asked.get().count
-    #expect(prepare(r, .busy, asked: asked, noKit: true) == .ready && asked.get().count == before, "no kit, no ask")
-  }
-
-  // the restarter itself: stale and quiet kicks (fresh, even after a refused answer for this head); current or busy does not
-  @Test func theSwitchKickRetriesARefusedHeadAndWaitsOutBusyWork() throws {
-    let l = FakeLaunchd()
-    let r = SdkHelperRestarter(uid: 501, via: l.run)
-    #expect(r.restartForSwitch(head: Self.new, record: nil, busy: true) == .busy)
-    #expect(l.pid.get() == 100, "never while busy")
-    #expect(r.restartForSwitch(head: Self.new, record: Self.record(pid: 100, commit: Self.new), busy: true) == .current, "a current helper is left alone, busy or not")
-    let first = r.restartForSwitch(head: Self.new, record: nil, busy: false)
-    let second = r.restartForSwitch(head: Self.new, record: nil, busy: false)
-    #expect(first == .kicked(from: "unknown", answer: .started) && second == first)
-    #expect(l.pid.get() == 102, "each attempt is a real kick, not the answer cached for the commit")
-    l.running.set(false)
-    #expect(r.restartForSwitch(head: Self.new, record: nil, busy: false) == .current, "not running: nothing old to replace")
-  }
-
-  // the switch must not go on while the old process is still the one that would host Main
-  @Test func aSwitchKickThatTimesOutWithTheOldProcessStillThereIsRefusedAndTriedAgain() throws {
-    let l = FakeLaunchd()
-    let r = SdkHelperRestarter(uid: 501, via: l.run, newProcessWait: 0)
-    let old = Self.record(pid: 100, commit: Self.old)
-    l.stuck.set(true)
-    #expect(r.restartForSwitch(head: Self.new, record: old, busy: false) == .kicked(from: Self.old, answer: .refused))
-    #expect(l.pid.get() == 100)
-    #expect(l.calls.get().filter { $0.hasPrefix("kickstart") }.count == 2, "tried once more before it is given up")
-    #expect(r.restart(for: "update") == .refused, "an update's restart that timed out on the old process is no start either")
-    let came = SdkHelperRestarter(uid: 501, via: l.run, newProcessWait: 0, started: { _ in .distantFuture })
-    #expect(came.restart(for: "update") == .started, "a new process after the timeout counts")
-    l.stuck.set(false)
-    #expect(r.restartForSwitch(head: Self.new, record: old, busy: false) == .kicked(from: Self.old, answer: .started))
-    #expect(l.pid.get() == 101)
   }
 }

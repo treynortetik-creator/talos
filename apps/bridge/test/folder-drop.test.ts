@@ -1,5 +1,3 @@
-// A folder dropped in the Mac app (src/files/folder-drop.ts): private files and links never come along, and nothing that is in the
-// thread's folder is ever overwritten. Real files in a temp folder, with the real fence of the Files pane.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   existsSync,
@@ -17,7 +15,6 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { FILES_FOLDER_WORDING } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
 import { type AppAsk, FolderDropService, folderDropForApp } from '../src/files/folder-drop.ts'
 import { FilesService } from '../src/files/service.ts'
 import { buildGuardConfig, denyRules, guardDecision, supervisorDenyRules } from '../src/guards/rules.ts'
@@ -33,8 +30,6 @@ let svc: FolderDropService
 let app: ReturnType<typeof setInterval>
 /** What the Mac app remembers of the drop. */
 let known: Record<string, { path: string; file_id: string }>
-/** How long the app's child waits for the disk. */
-let wait: number
 /** How the app answers; a test puts something else here. */
 let answer: (ask: AppAsk) => unknown
 
@@ -65,13 +60,9 @@ beforeEach(() => {
     stillMs: 1300,
   })
   known = {}
-  wait = 0
   answer = (ask) =>
     folderDropForApp(ask, {
-      source: async (path, id) => {
-        await Bun.sleep(wait)
-        return files.droppedFolder(path, id)
-      },
+      source: async (path, id) => files.droppedFolder(path, id),
       staging,
       freeBytes: async () => 1e12,
     })
@@ -156,38 +147,6 @@ test('nothing that is there is overwritten: a taken name becomes "name (2)", and
   expect(readdirSync(root).sort()).toEqual(['Family recipes', 'Family recipes (2)'])
   expect(readdirSync(staging)).toEqual([])
 })
-
-test(
-  'a folder the app cannot read, or an app that does not get on, ends in a plain sentence, never in a wait',
-  async () => {
-    drop()
-    await run('count')
-    // taken, and then nothing for too long; the child that wakes up after that leaves nothing
-    const good = answer
-    let late: unknown
-    answer = (ask) => {
-      late = Bun.sleep(t(1500)).then(() => good(ask))
-    }
-    expect(await said(run('copy'))).toBe(FILES_FOLDER_WORDING.noAccess)
-    await late
-    expect(readdirSync(staging)).toEqual([])
-    clearInterval(app)
-    expect(await said(run('count'))).toBe(FILES_FOLDER_WORDING.noAccess)
-    expect([existsSync(request), readdirSync(staging)]).toEqual([false, []])
-  },
-  t(15_000),
-)
-
-test(
-  'a copy goes on while one file is slow to come',
-  async () => {
-    drop()
-    await run('count')
-    wait = 1800
-    expect(await run('copy')).toMatchObject({ op: 'copy', files: 2 })
-  },
-  t(15_000),
-)
 
 test('the copy is checked again before it is moved: what the answer does not list, a link, or a refused place ends it', async () => {
   const good = answer

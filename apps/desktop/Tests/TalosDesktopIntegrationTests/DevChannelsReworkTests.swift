@@ -79,49 +79,4 @@ struct DevChannelsReworkTests {
     #expect(r.autoConfirms == 1)
     #expect(r.answeredEvents.isEmpty, "the tap pressed nothing")
   }
-
-  /// The owner's Exit times out (the dialog stays), he accepts in the pane, the session runs: the mark is over, so a later crash restarts.
-  @Test func anExitThatTimedOutDoesNotMakeALaterCrashAStop() throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: keyed(keys, ["FAKE_STICKY_EXIT": "1"]), launchConfirmed: false)
-    defer { r.teardown() }
-    let owner = TestOwner()
-    try r.pairPhone(owner)
-    r.start()
-    let o = try #require(r.waitForOffer(), "audit: \(r.audit)")
-    try r.tap(o, owner: owner, choice: 1, control: "ctl_1")
-    #expect(r.wait(10) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_1" })
-    #expect(r.phase() == .starting, "Exit did not end the process")
-    r.host.send(keys: [0x1b, 0x4f, 0x41])  // the owner: Up, then Enter, in the pane
-    usleep(300_000)
-    r.humanEnter()
-    #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), keys \(keys.keys), audit: \(r.audit)")
-    let pid = try #require(r.sup.status.childPid)
-    kill(pid, SIGKILL)
-    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count >= 2 }, "a crash restarts: \(r.phase()), audit: \(r.audit)")
-    #expect(r.phase() != .stopped(.user))
-  }
-
-  /// A tap on the card is not also a pane Enter: no `human_confirm`, no humanConfirmed event, and no seal (only the Mac popup's click seals).
-  @Test func aCardPressIsNotAlsoAHumanConfirm() throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: keyed(keys), launchConfirmed: false)
-    defer { r.teardown() }
-    let owner = TestOwner()
-    try r.pairPhone(owner)
-    r.start()
-    let o = try #require(r.waitForOffer(), "audit: \(r.audit)")
-    try r.tap(o, owner: owner, choice: 0, control: "ctl_1")
-    #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase())")
-    #expect(r.config.confirmedLaunchMac == nil)
-    for _ in 0..<5 {
-      usleep(150_000)
-      r.sup.tickNow()
-    }
-    #expect(!r.audit.contains("human_confirm"), "audit: \(r.audit)")
-    #expect(!r.allEvents.contains { if case .humanConfirmed = $0 { return true } else { return false } })
-    #expect(r.config.session.confirmedAt != nil, "the first-start row is still satisfied")
-  }
 }

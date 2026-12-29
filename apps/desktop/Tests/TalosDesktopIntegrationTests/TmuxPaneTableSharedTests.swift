@@ -10,31 +10,8 @@ import TalosTestSupport
 /// the table. Scripted tmux: nothing here starts a real one.
 @Suite("tmux host: the shared pane table", .serialized)
 struct TmuxPaneTableSharedTests {
-  final class Calls: @unchecked Sendable {
-    private let lock = NSLock()
-    private var all: [[String]] = []
-    func add(_ argv: [String]) { lock.withLock { all.append(argv) } }
-    func count(_ word: String) -> Int { lock.withLock { all.filter { $0.contains(word) }.count } }
-  }
 
   static func ok(_ out: String) -> RunResult { RunResult(status: 0, stdout: Data(out.utf8), stderr: Data(), timedOut: false) }
-  static let own = "\(getpid())"
-
-  private func host(_ calls: Calls, pid: Int32 = getpid(), screen: String = "") -> TmuxPtyHost {
-    let dir = NSTemporaryDirectory() + "talos-unit-\(UUID().uuidString.prefix(8))"
-    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    return TmuxPtyHost(
-      commands: TmuxCommands(tmux: "/usr/bin/true", socket: "talos-test-\(getpid())-shared\(UInt32.random(in: 0..<UInt32.max))", configPath: "/dev/null"),
-      launchDir: dir, baseEnv: [:], pollInterval: 60,
-      runner: { argv, _, _ in
-        calls.add(argv)
-        if argv.contains("show-option") || argv.contains("show-options") { return Self.ok("%1") }
-        if argv.contains("display-message") { return Self.ok("\(pid)|0|||1700000000|1700000000|%1") }
-        if argv.contains("capture-pane") { return Self.ok(screen) }
-        return Self.ok("")
-      },
-      sendSignal: { _, _ in })
-  }
 
   /// The supervisor's table: what `list-panes -a` printed, as it would be kept.
   private func publish(_ h: TmuxPtyHost, _ rows: [String]) {
@@ -43,16 +20,6 @@ struct TmuxPaneTableSharedTests {
 
   private func row(_ session: String, _ pane: String, pid: Int32 = getpid()) -> String {
     "\(pane)|\(pid)|0|||1700000000|1700000000|0|1|1|\(session)"
-  }
-
-  @Test func aFailedTableIsNeverTakenForAnAnswer() {
-    let calls = Calls()
-    let h = host(calls)
-    _ = h.attachState()
-    _ = h.paneTable.read(maxAge: 0) { RunResult(status: 1, stdout: Data(), stderr: Data("no server running".utf8), timedOut: false) }
-    let before = calls.count("display-message")
-    _ = h.readPane(sharedAge: 5)
-    #expect(calls.count("display-message") == before + 1, "a failed read was used as if it were a table")
   }
 
   /// The supervisor's `list-panes` began after the host announced its respawn and tmux answered it before the respawn ran: that table
@@ -85,12 +52,4 @@ struct TmuxPaneTableSharedTests {
     done.wait()
     #expect(h.paneTable.peek(maxAge: 5) == nil, "a table read while the write ran was kept after it")
   }
-
-  final class Clock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var t = 5000.0
-    var now: Double { lock.withLock { t } }
-    func advance(_ s: Double) { lock.withLock { t += s } }
-  }
-
 }

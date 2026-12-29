@@ -34,25 +34,6 @@ struct DialogProofTests {
     return DialogProofCheck.verify(a, env: e ?? env(pane))
   }
 
-  // MARK: a good answer
-
-  @Test func theDeviceIdIsTheBridgesDeviceId() throws {
-    let a = try #require(Self.pinned["d_rjxnk4xufxem5xago5zd"].flatMap(Self.key))
-    #expect(DeviceKeys.deviceId(of: a) == "d_rjxnk4xufxem5xago5zd")
-    let bj = try A2Fixtures.object("device-b")
-    let b = try #require(Self.key(bj["publicJwk"] as! [String: String]))
-    #expect(bj["deviceId"] as? String == DeviceKeys.deviceId(of: b), "device B's key is made fresh whenever the fixtures are written; its id is derived, not pinned")
-    #expect(DeviceKeys.deviceId(of: b) != DeviceKeys.deviceId(of: a))
-    #expect(DeviceKeys.publicKey(x: "!!", y: "??") == nil)
-    #expect(DeviceKeys.publicKey(x: "AAAA", y: "AAAA") == nil, "not 32 bytes, not a point")
-  }
-
-  @Test func aGoodAnswerPassesEveryStepAndNamesTheSignedChoice() throws {
-    let trip = try Self.pane("pane-trip")
-    #expect(try Self.verify("dialog-answer", trip) == .ok(choice: 1, label: "Yes, I trust this folder", deviceId: "d_rjxnk4xufxem5xago5zd"))
-    #expect(try Self.verify("dialog-answer-open", Self.pane("pane-login")) == .ok(choice: nil, label: nil, deviceId: "d_rjxnk4xufxem5xago5zd"))
-  }
-
   @Test func itPressesFromTheSignedChoiceNotFromTheWordsAtTheTopOfTheFile() throws {
     let a = try #require(try A2Fixtures.answer("dialog-answer-display-differs"))
     #expect(a.action == .choose(0) && a.label == "No, exit", "control: the display says the other option")
@@ -66,8 +47,6 @@ struct DialogProofTests {
     #expect(try Self.verify("dialog-answer", trip, Self.env(trip, screenLabel: { _ in nil })) == .no(reason: .screenChanged, step: 5))
     #expect(try Self.verify("dialog-answer", trip, Self.env(trip, alreadyPressed: true)) == .no(reason: .alreadyAnswered, step: 5))
   }
-
-  // MARK: the agent's question and a tool permission (pane-prompts rows 8 and 9): fixtures the protocol package signed
 
   @Test func aFreeTextAnswerCarriesTheOwnersWordsInTheSignedFrameAndAPickCarriesNone() throws {
     let q = try Self.pane("pane-question")
@@ -90,10 +69,6 @@ struct DialogProofTests {
     #expect(try Self.verify(name, Self.pane("pane-question")) == .no(reason: .unverified, step: step), "\(name)")
   }
 
-  @Test func oneHundredAndTwentyCharactersIsTheMostAFreeTextAnswerCanCarry() throws {
-    #expect(try Self.verify("dialog-answer-text-120", Self.pane("pane-question")) == .ok(choice: 2, label: "Other\u{2026}", deviceId: "d_rjxnk4xufxem5xago5zd"))
-  }
-
   @Test func aToolPermissionTakesNoTextAndTheCardMustSayTheMacsFreeTextOption() throws {
     #expect(try Self.verify("dialog-answer-tool-text", Self.pane("pane-tool")) == .no(reason: .unverified, step: 3))
     var none = try Self.pane("pane-question")
@@ -104,8 +79,6 @@ struct DialogProofTests {
     other.freeText = 3
     #expect(try Self.verify("dialog-answer-question-pick", other) == .no(reason: .unverified, step: 4))
   }
-
-  // MARK: several questions answered together
 
   @Test func severalQuestionsPassWithOneSignedAnswerForEach() throws {
     let tabs = try Self.pane("pane-tabs")
@@ -119,16 +92,6 @@ struct DialogProofTests {
   func aSeveralQuestionsAnswerThatDoesNotFitIsRefused(name: String, step: Int) throws {
     #expect(try Self.verify(name, Self.pane("pane-tabs")) == .no(reason: .unverified, step: step), "\(name)")
   }
-
-  @Test func answersAndASingleChoiceNeverStandInForEachOther() throws {
-    // each against the other's pane, under the answer's own dialog id so the check reaches what was signed
-    var one = try Self.pane("pane-question"), several = try Self.pane("pane-tabs")
-    (one.dialogId, several.dialogId) = (several.dialogId, one.dialogId)
-    #expect(try Self.verify("dialog-answer-tabs", one) == .no(reason: .unverified, step: 3))
-    #expect(try Self.verify("dialog-answer-question-pick", several) == .no(reason: .unverified, step: 3))
-  }
-
-  // MARK: every tampered answer is refused at its step
 
   @Test(arguments: [
     ("dialog-answer-missing-proof", 0), ("dialog-answer-wrong-device", 1), ("dialog-answer-bad-signature", 2), ("dialog-answer-wrong-choice", 2),

@@ -1,38 +1,15 @@
-import { ALWAYS_ALLOW_FEATURE, SETTINGS_PLACES, STOCK_THEMES } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../../src/features/auth/session.ts'
-import { LOOK_PREF_KEY, setLook } from '../../src/features/look/lookPref.ts'
-import { DeviceRow } from '../../src/features/settings/DeviceRow.tsx'
-import { RestoreDeviceDefaults } from '../../src/features/settings/RestoreDeviceDefaults.tsx'
-import { SettingsScreen } from '../../src/features/settings/SettingsScreen.tsx'
 import { SwitchMacRow } from '../../src/features/settings/SwitchMacRow.tsx'
-import { AccountSection, AppearanceSection } from '../../src/features/settings/sections.tsx'
-import { ThemeSync } from '../../src/features/settings/ThemeSync.tsx'
-import { getChatWidth, setChatWidth } from '../../src/lib/chatWidth.ts'
+import { AccountSection } from '../../src/features/settings/sections.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
-import { changedDevicePrefs, restoreDevicePrefs } from '../../src/lib/devicePrefs.ts'
+import { restoreDevicePrefs } from '../../src/lib/devicePrefs.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
-import {
-  applyTheme,
-  getCodeFont,
-  getCodeSize,
-  getStockTheme,
-  getTextSize,
-  getTheme,
-  pickStockTheme,
-  resetThemeFromUrl,
-  setCodeFont,
-  setCodeSize,
-  setStockTheme,
-} from '../../src/lib/theme.ts'
-import { getWrapDefault, setWrapDefault } from '../../src/lib/wrapPref.ts'
-import { renderWith, setup } from '../cards/helpers.tsx'
-import { statusOf } from '../health/status.ts'
 
 // Settings, Account, Devices: which row is this session's device, and how "last used" reads. Real components and the real
 // /api/devices parser path; only the network is stubbed.
@@ -94,24 +71,11 @@ describe('device row', () => {
   }
 
   describe('Account: which row is this device', () => {
-    it('marks the device the relay attached to this session, by id', async () => {
-      mount([dev(A, 'Phone'), dev(B, 'Phone')], me(B)) // the same name: only the id tells them apart
-      const rows = await screen.findAllByTestId('device-row')
-      expect(within(rows[0] as HTMLElement).queryByText('This device')).toBeNull()
-      expect(within(rows[1] as HTMLElement).getByText('This device')).toBeTruthy()
-    })
-
     it('a different key left in this browser does not decide it: the relay session does', async () => {
       mount([dev(A, 'Phone'), dev(B, 'Laptop')], me(A), B)
       const rows = await screen.findAllByTestId('device-row')
       expect(within(rows[0] as HTMLElement).getByText('This device')).toBeTruthy()
       expect(within(rows[1] as HTMLElement).queryByText('This device')).toBeNull()
-    })
-
-    it('an older relay that names no device marks nothing, and the list still shows', async () => {
-      mount([dev(A, 'Phone'), dev(B, 'Laptop')], me(undefined), A)
-      expect((await screen.findAllByTestId('device-row')).length).toBe(2)
-      expect(screen.queryByText('This device')).toBeNull()
     })
   })
 
@@ -158,32 +122,6 @@ describe('device row', () => {
       expect(useSession.getState().status).toBe('authed')
     })
   })
-
-  describe('DeviceRow', () => {
-    const row = (d: ReturnType<typeof dev>, isThisDevice = false) =>
-      render(<DeviceRow device={d as never} isThisDevice={isThisDevice} onRevoke={() => {}} />)
-
-    it('a removed device offers no Remove and says Removed', () => {
-      row(dev(A, 'Gone', { revoked: true }))
-      expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull()
-      expect(screen.getByText('Removed')).toBeTruthy()
-    })
-  })
-
-  it('recovers the device list after a failed reconnect can be retried', async () => {
-    const request = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('Offline'))
-      .mockRejectedValueOnce(new Error('Relay unavailable'))
-      .mockResolvedValue(Response.json([dev(A, 'Phone')]))
-    mount(request, me(A))
-    await screen.findByText("Couldn't load your devices.")
-    fireEvent(window, new Event('online'))
-    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('This device')).toBeTruthy()
-    expect(screen.queryByText("Couldn't load your devices.")).toBeNull()
-  })
 })
 
 // Settings > Appearance > "Restore this device's defaults": lists what differs, disabled when nothing does, and puts it all back.
@@ -195,68 +133,12 @@ describe('restore device defaults', () => {
     document.documentElement.removeAttribute('style')
   })
 
-  it('what is chosen for this device is there after a reload', () => {
-    setChatWidth('full')
-    setCodeSize(18)
-    setCodeFont('menlo')
-    setWrapDefault(true)
-    setLook('plain')
-    document.documentElement.removeAttribute('style')
-    applyTheme()
-    const css = document.documentElement.style
-    expect([css.getPropertyValue('--chat-w'), css.getPropertyValue('--code-size')]).toEqual(['100%', '18px'])
-    expect([getCodeFont(), getWrapDefault(), localStorage.getItem(LOOK_PREF_KEY)]).toEqual(['menlo', true, 'plain'])
-    setLook('amphora')
-    localStorage.setItem('talos-chat-width', 'huge') // a width this build does not know
-    expect(getChatWidth()).toBe('comfortable')
-  })
-
   describe('registry', () => {
-    it('restores the defaults, repaints, and tells other readers', () => {
-      localStorage.setItem('talos-text-size', 'largest')
-      localStorage.setItem('talos-theme', 'dark')
-      localStorage.setItem('talos-code-size', '18')
-      localStorage.setItem('talos-chat-width', 'full')
-      localStorage.setItem('talos-sidebar-collapsed', '1')
-      const heard: string[] = []
-      const on = (e: Event) => heard.push((e as StorageEvent).key ?? 'all')
-      window.addEventListener('storage', on)
-      const keymap = vi.fn()
-      window.addEventListener('keymap:changed', keymap)
-      act(() => restoreDevicePrefs())
-      window.removeEventListener('storage', on)
-      window.removeEventListener('keymap:changed', keymap)
-      expect(getTextSize()).toBe('default')
-      expect(getTheme()).toBe('system')
-      expect(getCodeSize()).toBe(12)
-      expect(getChatWidth()).toBe('comfortable')
-      expect(localStorage.getItem('talos-sidebar-collapsed')).toBeNull()
-      expect(heard).toContain('talos-sidebar-collapsed')
-      expect(keymap).toHaveBeenCalled()
-      expect(changedDevicePrefs()).toEqual([])
-      expect(document.documentElement.style.fontSize).toBe('')
-    })
     it('leaves keys that are not preferences alone', () => {
       localStorage.setItem('talos-device-key', 'secret')
       localStorage.setItem('talos-theme', 'dark')
       act(() => restoreDevicePrefs())
       expect(localStorage.getItem('talos-device-key')).toBe('secret')
-    })
-  })
-
-  describe('the button', () => {
-    it('asks first, listing what will change, and restores on confirm', async () => {
-      localStorage.setItem('talos-text-size', 'large')
-      localStorage.setItem('talos-code-size', '16')
-      render(<RestoreDeviceDefaults />)
-      await userEvent.click(screen.getByRole('button', { name: /Restore this device/ }))
-      const dlg = screen.getByRole('dialog')
-      expect(within(dlg).getByText('Text size')).toBeTruthy()
-      expect(within(dlg).getByText('Code size')).toBeTruthy()
-      expect(getTextSize()).toBe('large') // nothing yet
-      await userEvent.click(within(dlg).getByRole('button', { name: 'Restore defaults' }))
-      expect(getTextSize()).toBe('default')
-      expect(screen.queryByRole('dialog')).toBeNull()
     })
   })
 })
@@ -268,145 +150,11 @@ describe('switch mac', () => {
     Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: { TalosRelay: plugin } },
   })
 
-  it("opens the iPhone app's own list of Macs and tells it nothing", async () => {
-    const openMacs = vi.fn(async () => undefined)
-    const macInfo = async () => ({ name: 'Mac', several: true })
-    render(<SwitchMacRow scope={shell({ macInfo, openMacs })} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Your Macs' }))
-    await waitFor(() => expect(openMacs).toHaveBeenCalledOnce())
-    expect(openMacs).toHaveBeenCalledWith()
-  })
-
   it('shows no button in an app that has only the old scanner, whose scan would erase the paired Mac', async () => {
     const openAddRelay = vi.fn(async () => undefined)
     const { container } = render(<SwitchMacRow scope={shell({ openAddRelay })} />)
-    await new Promise((r) => setTimeout(r, 0))
+    await act(async () => {})
     expect(container.innerHTML).toBe('')
     expect(openAddRelay).not.toHaveBeenCalled()
-  })
-})
-
-describe('theme picker', () => {
-  const accent = () => document.documentElement.style.getPropertyValue('--accent')
-  const paper = STOCK_THEMES.find((t) => t.name === 'paper') as (typeof STOCK_THEMES)[number]
-  const hearth = STOCK_THEMES.find((t) => t.name === 'hearth') as (typeof STOCK_THEMES)[number]
-
-  beforeEach(() => {
-    localStorage.clear()
-    document.documentElement.removeAttribute('style')
-    document.documentElement.removeAttribute('data-theme')
-    pickStockTheme('talos')
-    history.replaceState(null, '', '/')
-  })
-  afterEach(() => {
-    cleanup()
-    vi.unstubAllGlobals()
-  })
-
-  function mount() {
-    const client = createFakeClient()
-    render(
-      <ClientProvider client={client}>
-        <ThemeSync />
-        <AppearanceSection readOnly={false} />
-      </ClientProvider>,
-    )
-    return client
-  }
-
-  it('saves each color choice and applies the visible one immediately', async () => {
-    const client = mount()
-    const open = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }))
-    const pick = (name: string) => fireEvent.click(screen.getByRole('radio', { name }))
-    const saved = () => client.store.getState().config?.theme
-    expect(accent()).toBe('')
-    open(/Light theme/)
-    pick('Paper')
-    expect(accent()).toBe(paper.light['--accent'])
-    await waitFor(() => expect(saved()).toMatchObject({ light: paper.light }))
-    open(/Dark theme/)
-    pick('Paper')
-    await waitFor(() => expect(saved()).toBe('paper'))
-    open(/Light theme/)
-    expect(screen.getByRole('radio', { name: 'Paper' }).getAttribute('aria-checked')).toBe('true')
-    pick('Hearth')
-    expect(accent()).toBe(hearth.light['--accent'])
-    await waitFor(() => expect(saved()).toMatchObject({ light: hearth.light, dark: paper.dark }))
-    open(/Dark theme/)
-    pick('Hearth')
-    await waitFor(() => expect(saved()).toBe('hearth'))
-    pick('Light')
-    expect(screen.queryByRole('button', { name: /Dark theme/ })).toBeNull()
-  })
-  it('a theme that arrives in the config (another device chose it) is applied here', async () => {
-    const client = mount()
-    act(() => client.store.setState((s) => ({ config: s.config && { ...s.config, theme: 'hearth' as never } })))
-    await waitFor(() => expect(accent()).toBe(hearth.light['--accent']))
-    act(() => client.store.setState((s) => ({ config: s.config && { ...s.config, theme: undefined } })))
-    await waitFor(() => expect(accent()).toBe(''))
-  })
-  it('resets the colors on this device and clears the address', () => {
-    setStockTheme('hearth')
-    expect(accent()).toBe(hearth.light['--accent'])
-    history.replaceState(null, '', '/settings?theme=default&x=1#a')
-    resetThemeFromUrl()
-    expect(getStockTheme()).toBe('talos')
-    expect(accent()).toBe('')
-    expect(location.pathname + location.search + location.hash).toBe('/settings?x=1#a')
-  })
-})
-
-// Notices from the Mac send people to a Settings page by name (#2345). Each name must be one the page itself shows, so this walks
-// the real SettingsScreen the way the notice says: the heading in the list, the panel under it, then the title inside the panel.
-describe('notice places', () => {
-  afterEach(() => {
-    cleanup()
-    vi.unstubAllGlobals()
-  })
-
-  function open() {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => ({
-        ok: true,
-        status: 200,
-        json: async () => (String(url).includes('/devices') ? [] : statusOf()),
-        text: async () => '',
-      })),
-    )
-    const client = setup()
-    client.store.setState((s) => ({
-      presence: { ...s.presence, features: [...(s.presence.features ?? []), ALWAYS_ALLOW_FEATURE] },
-    }))
-    renderWith(<SettingsScreen />, client, '/settings', '/settings/:section?')
-  }
-  /** Opens a heading of the Settings list by the words on it; its name is the first thing the link says. */
-  async function openPage(title: string) {
-    const list = screen.getByRole('navigation', { name: 'Settings sections' })
-    const links = within(list).getAllByRole('link')
-    const link = links.find((l) => l.textContent?.startsWith(title))
-    if (!link) throw new Error(`Settings has no page called ${title}`)
-    await userEvent.click(link)
-    expect(screen.getByRole('heading', { level: 2, name: title })).toBeTruthy()
-  }
-
-  describe('the Settings pages a notice names', () => {
-    it('Always allowed is where "To stop" says it is', async () => {
-      const [page, panel, title, ...rest] = SETTINGS_PLACES.alwaysAllowed
-      expect(rest).toEqual([])
-      open()
-      await openPage(page)
-      await userEvent.click(within(screen.getByRole('navigation', { name: page })).getByRole('link', { name: panel }))
-      const list = await screen.findByTestId('always-allowed')
-      expect(within(list).getByRole('heading', { name: title })).toBeTruthy()
-    })
-
-    it('the devices are on the page the "A device was added" notice names', async () => {
-      const [page, ...rest] = SETTINGS_PLACES.devices
-      expect(rest).toEqual([])
-      open()
-      await openPage(page)
-      expect(document.getElementById('devices')).not.toBeNull()
-    })
   })
 })

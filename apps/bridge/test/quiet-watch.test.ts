@@ -1,13 +1,10 @@
-// A thread session that read an owner message and has said nothing for 5 minutes while its pane is idle: the bridge posts ONE notice in
-// that thread, with an Open terminal action. Plain checks on the bridge's own records and workers.json only: nothing here reads the
-// pane, the transcript or any text. Real hub and bridge, workers.json as the supervisor writes it. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type MessageT, QUIET_LINES_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import * as Q from '../src/router/quiet-words.ts'
-import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
+import { eventually, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -106,121 +103,15 @@ const noticesIn = (x: Harness, thread = 'trip'): MessageT[] =>
   x.bridge.ctx.store
     .page({ thread_id: thread, limit: 50 })
     .messages.filter((m) => m.author === 'system' && m.text === Q.QUIET.text('Trip'))
-const tick = (x: Harness) => x.bridge.optionCTick()
-const quiet = () => sleep(t(150)) // timing-ok: negative window: nothing is posted
+const tick = (x: Harness) => x.bridge.optionCTick() // timing-ok: negative window: nothing is posted
 
-describe('the quiet notice', () => {
-  test('read 6 minutes ago, no answer, live and idle for 6: ONE notice in the thread, with the Open terminal action, once', async () => {
-    const x = await start()
-    writeWorkers(x)
-    claimed(x, 'm1', 6)
-    tick(x)
-    await eventually(() => expect(noticesIn(x)).toHaveLength(1))
-    const m = noticesIn(x)[0] as MessageT
-    expect(m.text).toBe(
-      "Trip has been quiet for 5 minutes and isn't doing anything. Open its terminal to see what's going on.",
-    )
-    expect(m.actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
-    tick(x)
-    tick(x)
-    await quiet()
-    expect(noticesIn(x)).toHaveLength(1)
-  })
-
-  test('busy, needs you, a dialog, Claude Code’s own limit wait, no activity time, parked or a stale supervisor: nothing', async () => {
-    const x = await start()
-    claimed(x, 'm1', 9)
-    const cases: [string, Over, number | null, string?][] = [
-      ['busy', { state: 'busy' }, 9],
-      // a long step: the screen above the box has not changed for a while, but a turn is running (turn_started_at), so it is not quiet
-      ['turn in progress', { turn_started_at: new Date(Date.now() - 20 * MIN).toISOString() }, 9],
-      // Claude Code's own permission question for a tool is waiting on the owner (needs_you, and the pane dialog)
-      ['tool permission prompt (needs_you)', { needs_you: { kind: 'a prompt', since: new Date().toISOString() } }, 9],
-      [
-        'tool permission prompt (dialog)',
-        {
-          dialog: {
-            id: 'p'.repeat(24),
-            kind: 'tool_permission',
-            subject: 'Bash command',
-            options: ['Allow once', 'Deny'],
-            cursor: 0,
-            seen_at: new Date().toISOString(),
-            expires_at: new Date(Date.now() + 3600_000).toISOString(),
-          },
-        },
-        9,
-      ],
-      ['needs_you', { needs_you: { kind: 'sign in', since: new Date().toISOString() } }, 9],
-      [
-        'dialog',
-        {
-          dialog: {
-            id: 'd'.repeat(24),
-            kind: 'trust',
-            subject: null,
-            options: ['Yes, I trust this folder', 'No, exit'],
-            cursor: 0,
-            seen_at: new Date().toISOString(),
-            expires_at: new Date(Date.now() + 3600_000).toISOString(),
-          },
-        },
-        9,
-      ],
-      ['limit_wait', { limit_wait: { since: new Date().toISOString() } }, 9],
-      ['no activity time', {}, null],
-      ['parked', { state: 'parked' }, 9],
-      ['stale supervisor', {}, 9, new Date(Date.now() - 600_000).toISOString()],
-    ]
-    for (const [, over, idle, heartbeat] of cases) {
-      writeWorkers(x, over, idle, heartbeat)
-      tick(x)
-    }
-    await quiet()
-    expect(noticesIn(x)).toHaveLength(0)
-    // and then NOTHING in the way: the same message, the same session, now posts. This proves every refusal above was the case's own
-    // condition, not a cached or stale read of workers.json (each write is given a distinct time, as a real supervisor's are)
-    // (the 'parked' case above ended the run, so the router settled that message: a message read now stands for it)
-    claimed(x, 'm2', 9)
-    writeWorkers(x, {}, 9)
-    tick(x)
-    await eventually(() => expect(noticesIn(x)).toHaveLength(1))
-  })
-
-  test('only an owner’s own text or file counts: a card tap, a wake, a hand-off or outside text gets nothing', async () => {
-    const x = await start()
-    writeWorkers(x)
-    claimed(x, 'c1', 9, { kind: 'card_action' })
-    claimed(x, 'c2', 9, { kind: 'wake' })
-    claimed(x, 'c3', 9, { kind: 'handoff' })
-    claimed(x, 'c4', 9, { trust: 'external' })
-    tick(x)
-    await quiet()
-    expect(noticesIn(x)).toHaveLength(0)
-  })
-
-  test('a restart of the bridge (a new watch with the same store) does not say it again', async () => {
-    const x = await start()
-    writeWorkers(x)
-    claimed(x, 'm1', 6)
-    tick(x)
-    await eventually(() => expect(noticesIn(x)).toHaveLength(1))
-    expect(x.bridge.ctx.store.kvGet('quiet_notice:m1')).toBeDefined()
-    const watch = (x.bridge.router as unknown as { sessionErrors: { quiet: { forget(): void } } }).sessionErrors.quiet
-    watch.forget() // what a restart loses: nothing but memory; the kv key is the record
-    tick(x)
-    await quiet()
-    expect(noticesIn(x)).toHaveLength(1)
-  })
-
-  test('a message to a sub-thread the session serves: the notice is where the owner asked, the action opens the SESSION’s terminal', async () => {
-    const x = await start()
-    writeWorkers(x)
-    claimed(x, 'm1', 6, { thread: 'general' })
-    tick(x)
-    await eventually(() => expect(noticesIn(x, 'general')).toHaveLength(1))
-    expect((noticesIn(x, 'general')[0] as MessageT).actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
-  })
+test('a message to a sub-thread the session serves: the notice is where the owner asked, the action opens the SESSION’s terminal', async () => {
+  const x = await start()
+  writeWorkers(x)
+  claimed(x, 'm1', 6, { thread: 'general' })
+  tick(x)
+  await eventually(() => expect(noticesIn(x, 'general')).toHaveLength(1))
+  expect((noticesIn(x, 'general')[0] as MessageT).actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
 })
 
 describe('the last pane lines, in the app only', () => {

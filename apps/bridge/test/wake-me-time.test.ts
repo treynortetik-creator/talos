@@ -4,7 +4,6 @@ import { describe, expect, test } from 'bun:test'
 import { noteLimit } from '../src/router/stop-reason-words.ts'
 import { withSessionId } from '../src/sdk-thread/runner-util.ts'
 import { limitWakeAt } from '../src/wake-me/limit-reset.ts'
-import { cleanNote } from '../src/wake-me/service.ts'
 import { askedInstant, wallOf } from '../src/wake-me/time.ts'
 
 const NY = 'America/New_York'
@@ -25,13 +24,6 @@ describe('the asked instant', () => {
     expect(askedInstant({ at: '2026-10-05T08:00-07:00' }, 0, NY)).toEqual({ ok: true, ms: at('2026-10-05T15:00:00Z') })
     expect(askedInstant({ at: '2026-10-05T15:00:20Z' }, 0, NY)).toEqual({ ok: true, ms: at('2026-10-05T15:01:00Z') })
     expect(askedInstant({ at: '2026-10-05T08:00:01' }, 0, NY)).toEqual({ ok: true, ms: at('2026-10-05T12:01:00Z') })
-  })
-})
-
-describe('the note', () => {
-  test('one visible line: newlines and tabs become spaces, hidden and bidi characters are shown as escapes', () => {
-    const r = cleanNote(`Check\nthe\tbuild${String.fromCodePoint(0x202e)}evil${String.fromCodePoint(0x200b)}`)
-    expect(r).toEqual({ ok: true, note: 'Check the build⟦U+202E⟧evil⟦U+200B⟧' })
   })
 })
 

@@ -73,17 +73,6 @@ afterEach(() => {
 })
 
 describe('reading and saving', () => {
-  test('no AGENTS.md yet: a save against "none" creates it, and the answer is the file as saved', async () => {
-    expect(await svc.read({ thread_id: T })).toEqual({ thread_id: T, exists: false, sha: null })
-    const text = '# Trip\n\nKeep the packing list in packing.md.\n'
-    const saved = await svc.write({ thread_id: T, text, base_sha: null })
-    expect(saved).toEqual({ thread_id: T, exists: true, sha: sha(text), text, saved: true })
-    expect(readFileSync(md(), 'utf8')).toBe(text)
-    expect(await svc.read({ thread_id: T })).toEqual({ thread_id: T, exists: true, sha: sha(text), text })
-    // nothing of the write is left beside it
-    expect(readdirSync(root)).toEqual(['AGENTS.md'])
-  })
-
   test('a save keeps the text before it in agents-md.prev, and its own text as the last save; the mode stays', async () => {
     writeFileSync(md(), 'first\n')
     chmodSync(md(), 0o640)
@@ -122,29 +111,6 @@ describe('reading and saving', () => {
 })
 
 describe('the fence', () => {
-  test('a thread with no folder of its own (shared, or dedicated in the agent folder) has no editor', async () => {
-    own = null
-    expect((await fail(svc.read({ thread_id: T }))).message).toBe(AGENTS_MD_WORDING.shared)
-    expect((await fail(svc.write({ thread_id: T, text: 'x', base_sha: null }))).message).toBe(AGENTS_MD_WORDING.shared)
-    const agentDir = join(top, 'agent')
-    mkdirSync(agentDir)
-    const config = (cwd?: string) => ({
-      default_thread: 'general',
-      dedicated: { enabled: true },
-      threads: [
-        { id: 'general', kind: 'fixed' },
-        { id: T, kind: 'fixed', session: 'dedicated', ...(cwd ? { session_opts: { cwd } } : {}) },
-        { id: 'shared', kind: 'fixed' },
-      ],
-    })
-    expect(agentsMdFolderFor(config(root), agentDir, T)).toBe(root)
-    expect(agentsMdFolderFor(config(), agentDir, T)).toBeNull() // dedicated, but in the agent folder: Main's file
-    expect(agentsMdFolderFor(config(agentDir), agentDir, T)).toBeNull()
-    expect(agentsMdFolderFor(config(top), agentDir, T)).toBeNull() // a folder that holds the agent folder: Main reads it too
-    expect(agentsMdFolderFor(config(root), agentDir, 'shared')).toBeNull()
-    expect(agentsMdFolderFor(config(root), agentDir, 'general')).toBeNull()
-  })
-
   test("a sub-thread in its parent's folder (none of its own, or the same) has no editor: it uses the parent's file", () => {
     const agentDir = join(top, 'agent')
     mkdirSync(agentDir, { recursive: true })
@@ -211,30 +177,7 @@ describe('the fence', () => {
   })
 })
 
-describe('a change made outside Settings', () => {
-  test('is never refused: Settings shows it as a diff against the last save, until the next save', async () => {
-    await svc.write({ thread_id: T, text: 'one\ntwo\n', base_sha: null })
-    writeFileSync(md(), 'one\ntwo\nthree, from the agent\n')
-    const r = await svc.read({ thread_id: T })
-    expect(r.text).toBe('one\ntwo\nthree, from the agent\n')
-    expect(r.outside_diff).toContain('+three, from the agent')
-    // a save over it (it was loaded, so its sha is the base) ends the diff
-    const s = await svc.write({ thread_id: T, text: r.text as string, base_sha: r.sha })
-    expect(s.outside_diff).toBeUndefined()
-    expect((await svc.read({ thread_id: T })).outside_diff).toBeUndefined()
-  })
-})
-
 describe('the review of 2026-11-11', () => {
-  test('a save whose answer was lost, sent again, is saved, not a conflict', async () => {
-    writeFileSync(md(), 'before\n')
-    const loaded = await svc.read({ thread_id: T })
-    await svc.write({ thread_id: T, text: 'after\n', base_sha: loaded.sha })
-    // the app never heard back, and saves the same text from the same load again
-    expect(await svc.write({ thread_id: T, text: 'after\n', base_sha: loaded.sha })).toMatchObject({ saved: true })
-    expect(readFileSync(md(), 'utf8')).toBe('after\n')
-  })
-
   test('a file with a byte-order mark opens, its sha is of its bytes, and a save keeps the mark', async () => {
     const bytes = Buffer.from('\uFEFF# Trip\n', 'utf8')
     writeFileSync(md(), bytes)

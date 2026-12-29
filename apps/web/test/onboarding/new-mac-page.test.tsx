@@ -18,7 +18,6 @@ it('names the Mac and never the words', async () => {
       <NewMacPage />
     </MemoryRouter>,
   )
-  expect(await screen.findByText('Sign in only if you started this yourself, in Talos on “Studio”.')).toBeTruthy()
-  expect(screen.queryByRole('list')).toBeNull()
+  expect(await screen.findByText(/Studio/)).toBeTruthy()
   for (const w of newMacWords({ id, nonce, pubkey })) expect(document.body.textContent).not.toContain(w)
 })

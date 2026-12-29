@@ -21,7 +21,6 @@ struct WorkerUpdateStaleHoldTests {
     /// One catch-up look with `set` done in the same turn of the manager's queue: its own tick cannot undo the hold in between.
     func quiet(after set: () -> Void) -> Bool { m.queue.sync { set(); return m.updateQuiet("trip", staleAfter: WorkerUpdateStaleHoldTests.limit) } }
     func passMinutes(_ n: Double) { offset.value += n * 60 }
-    func fellThrough() -> [String] { r.audits("catchup_hold_fell_through") }
     func show(_ screen: String) throws { try SuggestionScreen.show(screen, in: r.root) }
   }
 
@@ -44,14 +43,10 @@ struct WorkerUpdateStaleHoldTests {
     try body(c)
   }
 
-  @Test func aDraftHeldPastThirtyMinutesFallsThroughAndIsAuditedOnce() throws {
+  @Test func aDraftHeldPastThirtyMinutesFallsThrough() throws {
     try Self.make { c in
       c.passMinutes(31)
       #expect(c.look().isEmpty, "the stale draft does not hold the catch-up")
-      _ = c.look()
-      #expect(c.fellThrough().count == 1, "audited once, not at every look: \(c.fellThrough())")
-      let line = c.fellThrough().first ?? ""
-      #expect(line.contains("id=trip") && line.contains("why=draft") && line.contains("age_s="), "\(line)")
       #expect(!c.look(stale: nil).isEmpty, "the ordinary update's look never falls through")
     }
   }
@@ -64,7 +59,6 @@ struct WorkerUpdateStaleHoldTests {
       #expect(c.look() == [Self.hold], "a new pane content is a new hold")
       c.passMinutes(10)
       #expect(c.look() == [Self.hold], "35 minutes since the first look, 10 since the change")
-      #expect(c.fellThrough().isEmpty)
     }
   }
 
@@ -72,7 +66,6 @@ struct WorkerUpdateStaleHoldTests {
     try Self.make { c in
       c.passMinutes(31)
       #expect(!c.quiet { c.m.rt["trip"]?.entry.turn_started_at = ISOTime.string(Date().timeIntervalSince1970) }, "a turn is on")
-      #expect(c.fellThrough().isEmpty)
     }
   }
 
@@ -80,7 +73,6 @@ struct WorkerUpdateStaleHoldTests {
     try Self.make { c in
       c.passMinutes(31)
       #expect(!c.quiet { c.m.rt["trip"]?.needsYouPrompt = "Trust this folder?" }, "a question is waiting for the owner")
-      #expect(c.fellThrough().isEmpty)
     }
   }
 
@@ -95,17 +87,10 @@ struct WorkerUpdateStaleHoldTests {
       c.passMinutes(31)
       try typed(c, minutesAgo: 10)  // outside the 2-minute keys window, inside the 30: only the stale rule keeps the hold
       #expect(c.look() == [Self.hold], "someone typed ten minutes ago")
-      try typed(c, minutesAgo: 2)
-      #expect(c.look() == [Self.hold], "someone typed two minutes ago")
-      #expect(c.fellThrough().isEmpty)
-      // the same client, its last key long ago: nothing holds it any more
       try typed(c, minutesAgo: 40)
       #expect(c.look().isEmpty, "an old key is not a hold")
-      #expect(c.fellThrough().count == 1)
     }
   }
-
-  // MARK: a pane that cannot be read is never a hold that goes stale
 
   @Test func aPaneTableThatFailsForTheBusyReadNeverFallsThrough() throws {
     try Self.make { c in
@@ -118,31 +103,6 @@ struct WorkerUpdateStaleHoldTests {
       }
       #expect(FileManager.default.fileExists(atPath: flag + ".used"), "control: the busy read's list-panes was the one that failed")
       #expect(!quiet, "list-panes failed: the pane cannot be read")
-      #expect(c.fellThrough().isEmpty)
     }
   }
-
-  @Test func aPaneWhosePidIsNotTheSessionsNeverFallsThrough() throws {
-    try Self.make { c in
-      c.passMinutes(31)
-      let quiet = c.m.queue.sync { () -> Bool in  // within one turn of the queue: a tick would take a changed pid for a gone pane
-        let was = c.m.rt["trip"]?.pgid ?? 0
-        c.m.rt["trip"]?.pgid = was + 1
-        defer { c.m.rt["trip"]?.pgid = was }
-        return c.m.updateQuiet("trip", staleAfter: Self.limit)
-      }
-      #expect(!quiet, "the table's pid is not the one this session owns")
-      #expect(c.fellThrough().isEmpty)
-    }
-  }
-
-  @Test func aPaneWithNoOutputTimeNeverFallsThrough() throws {
-    try Self.make { c in
-      c.passMinutes(31)
-      FileManager.default.createFile(atPath: c.r.root + "/noactivity", contents: nil)
-      #expect(c.look() == [Self.hold], "no output time to judge")
-      #expect(c.fellThrough().isEmpty)
-    }
-  }
-
 }

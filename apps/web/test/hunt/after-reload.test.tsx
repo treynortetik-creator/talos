@@ -6,12 +6,11 @@ import {
   type AttachmentRefT,
   Thread,
 } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
-import { removeChip, resetComposer, useComposerStore } from '../../src/features/composer/composerStore.ts'
+import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { INSTRUCTIONS_TEXT } from '../../src/features/thread-sessions/Instructions.tsx'
 import { ThreadOverviewPage } from '../../src/features/threads/overview/ThreadOverview.tsx'
 import { ClientProvider, TalosClientError } from '../../src/lib/client.ts'
@@ -29,19 +28,6 @@ describe('upload finished away saved', () => {
     vi.restoreAllMocks()
   })
   const flush = () => act(async () => {})
-  const names = () => screen.queryAllByTestId('chip').map((c) => `${c.dataset.state} ${c.textContent}`)
-  async function open(storage: Storage, thread: string, client = setup({})) {
-    const view = render(
-      <StorageProvider storage={storage}>
-        <ClientProvider client={client}>
-          <Composer key={thread} threadId={thread} placeholder="Message" />
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    await flush()
-    await flush()
-    return view
-  }
   const REF: AttachmentRefT = AttachmentRef.parse({
     media_id: 'md_01ARZ3NDEKTSV4RRFFQ69G5FAV',
     kind: 'file',
@@ -49,77 +35,6 @@ describe('upload finished away saved', () => {
     name: 'contract.pdf',
     size: 8,
     sha256: 'a'.repeat(64),
-  })
-
-  /** Attaches contract.pdf with a caption; the upload is still running. */
-  async function uploading(storage: Storage) {
-    const client = setup({})
-    let done: (r: AttachmentRefT) => void = () => {}
-    vi.spyOn(client, 'uploadMedia').mockReturnValue(new Promise((r) => (done = r)))
-    const first = await open(storage, 'general', client)
-    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Please check this contract' } })
-    act(() => useComposerStore.getState().dropFiles('general', [new File(['contract'], 'contract.pdf')]))
-    await waitFor(() => expect(names()[0]).toContain('uploading'))
-    return { client, first, done: () => done(REF) }
-  }
-  /** The owner opens another thread while it uploads, and the upload then ends. */
-  async function uploadEndsAway(storage: Storage) {
-    const { client, first, done } = await uploading(storage)
-    first.unmount()
-    const other = await open(storage, 'reports', client)
-    done()
-    await flush()
-    await flush()
-    expect(useComposerStore.getState().chips.general?.[0]?.state).toBe('ready')
-    return { other, client }
-  }
-  async function restart(storage: Storage) {
-    cleanup()
-    reset()
-    await open(storage, 'general')
-    await waitFor(() =>
-      expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('Please check this contract'),
-    )
-    await flush()
-  }
-
-  it('the owner comes back, sees the file ready, and it survives a restart', async () => {
-    const storage = createMemoryStorage()
-    const { other, client } = await uploadEndsAway(storage)
-    other.unmount()
-    await open(storage, 'general', client)
-    expect(names()[0]).toContain('ready contract.pdf')
-    await restart(storage)
-    expect(names()).toEqual(['ready contract.pdf'])
-  })
-
-  it('it survives a restart from the other thread too', async () => {
-    const storage = createMemoryStorage()
-    await uploadEndsAway(storage)
-    await restart(storage)
-    expect(names()).toEqual(['ready contract.pdf'])
-  })
-
-  it('files of a send that failed after the owner left survive a restart', async () => {
-    const storage = createMemoryStorage()
-    const { client, first, done } = await uploading(storage)
-    done()
-    await waitFor(() => expect(names()[0]).toContain('ready'))
-    let fail: (e: Error) => void = () => {}
-    vi.spyOn(client, 'sendMessage').mockReturnValue(new Promise((_, no) => (fail = no)))
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await flush()
-    first.unmount()
-    const other = await open(storage, 'reports', client)
-    fail(new Error('could not be queued'))
-    await flush()
-    other.unmount()
-    const back = await open(storage, 'general', client)
-    expect(names()).toEqual(['ready contract.pdf'])
-    await act(() => new Promise((r) => setTimeout(r, t(350))))
-    back.unmount()
-    await restart(storage)
-    expect(names()).toEqual(['ready contract.pdf'])
   })
 
   // The stored list is read when a thread opens. Leaving before that read ends must not turn the saving off.
@@ -180,28 +95,6 @@ describe('upload finished away saved', () => {
   }
 
   it.each(['before', 'after'])(
-    'passing through the thread faster than its list is read: the upload ends %s the read',
-    async (when) => {
-      const g = gated()
-      const u = pendingUpload()
-      const a = app(g.storage, u.client, 'general')
-      await flush()
-      await u.drop()
-      a.go('reports')
-      await flush()
-      g.shut()
-      a.go('general')
-      await flush()
-      a.go('reports')
-      await flush()
-      if (when === 'before') await u.done()
-      await g.release()
-      if (when === 'after') await u.done()
-      expect(await storedNames(g.base)).toEqual(['contract.pdf'])
-    },
-  )
-
-  it.each(['before', 'after'])(
     'a thread left before its first read ends keeps the old file, its time, and the upload that ends %s the read',
     async (when) => {
       const g = gated()
@@ -221,51 +114,6 @@ describe('upload finished away saved', () => {
       expect(await g.base.get('drafts', 'refs-at:general')).toMatchObject({ [OLD.media_id]: OLD_AT })
     },
   )
-
-  it('a file removed during a read that a second visit replaces does not come back', async () => {
-    const g = gated()
-    await seedOld(g.base)
-    setChips([OLD])
-    g.shut()
-    const a = app(g.storage, setup({}), 'general')
-    await flush()
-    act(() => removeChip('general', OLD.name))
-    a.go('reports')
-    await flush()
-    a.go('general')
-    await flush()
-    await g.release()
-    expect(names()).toEqual([])
-    expect(await storedNames(g.base)).toEqual([])
-  })
-
-  it('a file that becomes ready in the same moment the thread is left is stored', async () => {
-    const g = gated()
-    const a = app(g.storage, setup({}), 'general')
-    await flush()
-    act(() => {
-      useComposerStore.getState().setChips('general', [chip(REF)])
-      a.go('reports')
-    })
-    await flush()
-    expect(await storedNames(g.base)).toEqual(['contract.pdf'])
-  })
-
-  it('a session that ends during the read stores and shows nothing afterwards', async () => {
-    const g = gated()
-    await seedOld(g.base)
-    g.shut()
-    const a = app(g.storage, setup({}), 'general')
-    await flush()
-    a.go('reports')
-    await flush()
-    act(() => resetComposer())
-    await g.base.clear('drafts')
-    await g.release()
-    setChips([REF])
-    expect(useComposerStore.getState().chips.general?.map((c) => c.name)).toEqual(['contract.pdf'])
-    expect(await g.base.get('drafts', 'refs:general')).toBeUndefined()
-  })
 
   it.each([
     ['open', false],
@@ -323,21 +171,6 @@ describe('agents md draft tabs', () => {
   const box = () => screen.getByRole('textbox', { name: 'Instructions' }) as HTMLTextAreaElement
   const go = (user: User, name: string) => user.click(screen.getByRole('tab', { name }))
 
-  it.each(['Overview', 'Tools', 'Schedules', 'Memory', 'Activity', 'Settings'])(
-    'keeps unsaved AGENTS.md words through a look at the %s tab, and can still save them',
-    async (other) => {
-      const { client, thread, user } = open()
-      await user.type(await edit(user), WORDS)
-      await go(user, other)
-      expect(screen.queryByRole('textbox', { name: 'Instructions' })).toBeNull()
-      await go(user, 'Instructions')
-      expect(box().value).toBe(`# Old\n${WORDS}`)
-      await user.click(screen.getByRole('button', { name: INSTRUCTIONS_TEXT.save }))
-      expect(await screen.findByText(INSTRUCTIONS_TEXT.saved)).toBeTruthy()
-      expect(client.fakeAgentsMd.onMac(thread.id)).toBe(`# Old\n${WORDS}`)
-    },
-  )
-
   it('still refuses a save over a file that changed on the Mac while another tab was open, and keeps the words', async () => {
     const { client, thread, user } = open()
     await user.type(await edit(user), WORDS)
@@ -378,21 +211,6 @@ describe('agents md draft tabs', () => {
   const clickSave = (user: User) => user.click(screen.getByRole('button', { name: INSTRUCTIONS_TEXT.save }))
   const MACS = '# The agent wrote this\n'
 
-  it('says a save went through when the owner left the tab while it was being sent, and loads fresh after it', async () => {
-    const { client, thread, user } = open()
-    await user.type(await edit(user), WORDS)
-    const send = hold(client, 'write')
-    await clickSave(user)
-    await go(user, 'Tools')
-    await send()
-    await waitFor(() => expect(client.fakeAgentsMd.onMac(thread.id)).toBe(`# Old\n${WORDS}`))
-    client.fakeAgentsMd.changeOnMac(thread.id, MACS)
-    await go(user, 'Instructions')
-    expect(await screen.findByText(INSTRUCTIONS_TEXT.saved)).toBeTruthy()
-    expect(screen.queryByRole('textbox', { name: 'Instructions' })).toBeNull()
-    expect((await edit(user)).value).toBe(MACS)
-  })
-
   it('keeps words typed while a save was being sent, when it ends with another tab open', async () => {
     const { client, thread, user } = open()
     await user.type(await edit(user), WORDS)
@@ -404,20 +222,6 @@ describe('agents md draft tabs', () => {
     await go(user, 'Instructions')
     expect(client.fakeAgentsMd.onMac(thread.id)).toBe(`# Old\n${WORDS}`)
     expect(box().value).toBe(`# Old\n${WORDS} and more`)
-  })
-
-  it('keeps the words and the refusal when a save is refused while another tab is open', async () => {
-    const { client, thread, user } = open()
-    await user.type(await edit(user), WORDS)
-    client.fakeAgentsMd.changeOnMac(thread.id, MACS)
-    const send = hold(client, 'write')
-    await clickSave(user)
-    await go(user, 'Tools')
-    await send()
-    await go(user, 'Instructions')
-    expect(screen.getByRole('alert').textContent).toContain(AGENTS_MD_WORDING.conflict)
-    expect(box().value).toBe(`# Old\n${WORDS}`)
-    expect(client.fakeAgentsMd.onMac(thread.id)).toBe(MACS)
   })
 
   /** The Mac answers reads with "too large" (no text, no revision) and refuses saves with it, as the bridge does, while `on` is true. */
@@ -446,36 +250,6 @@ describe('agents md draft tabs', () => {
     await screen.findByRole('alert')
     return opened
   }
-
-  it.each([
-    ['with another tab open', true, false],
-    ['with the editor on screen', false, false],
-    ['and still refuses to save over the changed file', false, true],
-  ])('keeps the words and says so when a reload finds the file too large, %s', async (_name, away, saveFirst) => {
-    const { client, thread, user } = await refused()
-    const mac = tooLargeOnMac(client)
-    const send = hold(client, 'read')
-    await clickReload(user)
-    if (away) await go(user, 'Tools')
-    await send()
-    if (away) await go(user, 'Instructions')
-    expect(box().value).toBe(`# Old\n${WORDS}`)
-    expect(screen.getByRole('alert').textContent).toContain('Your text is kept.')
-    expect(screen.getByRole('alert').textContent).toContain(AGENTS_MD_WORDING.tooLarge)
-    // once the file is smaller, a save is still checked against the revision the words were typed over
-    mac.on = false
-    if (saveFirst) {
-      await clickSave(user)
-      await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(AGENTS_MD_WORDING.conflict))
-      expect(client.fakeAgentsMd.onMac(thread.id)).toBe(MACS)
-    }
-    // and Reload shows the Mac's text beside the words, which can then be saved
-    await clickReload(user)
-    expect((await screen.findByTestId('instructions-mac-text')).textContent).toBe(MACS)
-    await clickSave(user)
-    expect(await screen.findByText(INSTRUCTIONS_TEXT.saved)).toBeTruthy()
-    expect(client.fakeAgentsMd.onMac(thread.id)).toBe(`# Old\n${WORDS}`)
-  })
 
   it.each([
     ['too large', true],

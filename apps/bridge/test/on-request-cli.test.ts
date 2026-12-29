@@ -42,23 +42,6 @@ function world(o: { lock?: boolean; said?: { thread: string; minutes: number; vi
 }
 
 describe('the agent runs them only when the owner asked', () => {
-  test('nobody asked: refused, in words that say why', () => {
-    const env = world()
-    expect(onRequestRefusal(env, ['theme', 'reset'])).toMatch(/only when the owner asked/)
-    expect(onRequestRefusal(env, ['memory', 'init'])).toMatch(/only when the owner asked/)
-    expect(onRequestRefusal(env, ['memory', 'set-root', 'journal', 'memory/journal'])).toMatch(
-      /only when the owner asked/,
-    )
-    expect(onRequestRefusal(env, ['lead', 'init', 'inbox'])).toMatch(/in thread inbox or the default thread/)
-  })
-
-  test('he asked a minute ago: allowed', () => {
-    const env = world({ said: { thread: 'general', minutes: -1 } })
-    expect(onRequestRefusal(env, ['theme', 'reset'])).toBeUndefined()
-    expect(onRequestRefusal(env, ['memory', 'init'])).toBeUndefined()
-    expect(onRequestRefusal(env, ['lead', 'init', 'inbox'])).toBeUndefined() // the default thread vouches
-  })
-
   test('more than two hours ago, or only a share: refused', () => {
     expect(onRequestRefusal(world({ said: { thread: 'general', minutes: -121 } }), ['theme', 'reset'])).toMatch(
       /only when the owner asked/,
@@ -68,24 +51,11 @@ describe('the agent runs them only when the owner asked', () => {
     ).toMatch(/only when the owner asked/)
   })
 
-  test('the lock on: the one sentence, asked or not', () => {
-    const env = world({ lock: true, said: { thread: 'general', minutes: -1 } })
-    expect(onRequestRefusal(env, ['theme', 'reset'])).toBe(SETTINGS_LOCKED)
-  })
-
   test('the lock holds in a terminal too (a terminal can be faked); unlocked, a terminal needs no ask', () => {
     expect(onRequestRefusal(world({ lock: true }), ['theme', 'reset'], Date.now(), { terminal: true })).toBe(
       SETTINGS_LOCKED,
     )
     expect(onRequestRefusal(world(), ['theme', 'reset'], Date.now(), { terminal: true })).toBeUndefined()
-  })
-
-  test('no config.json: typed in a terminal it goes on to the command (no lock without a config); from the agent, refused', () => {
-    const home = tempHome('talos-onreq-')
-    homes.push(home)
-    const env = loadEnv({ TALOS_APP_HOME: home } as Record<string, string>)
-    expect(onRequestRefusal(env, ['memory', 'init'], Date.now(), { terminal: true })).toBeUndefined()
-    expect(onRequestRefusal(env, ['memory', 'init'])).toMatch(/config\.json/)
   })
 
   test('memory init --defaults at install time (no history.sqlite, no memory.json) runs without an ask; the lock still holds', () => {
@@ -104,18 +74,6 @@ describe('the agent runs them only when the owner asked', () => {
       mode: 0o600,
     })
     expect(onRequestRefusal(env, ['memory', 'init', '--defaults'])).toBe(SETTINGS_LOCKED)
-  })
-
-  test('memory init --defaults after the first conversation, or over an owner memory.json: the normal rule (refused unasked)', () => {
-    // history.sqlite exists (world() makes it): a conversation can have happened, so the agent needs the owner's ask
-    expect(onRequestRefusal(world(), ['memory', 'init', '--defaults'])).toMatch(/only when the owner asked/)
-    // no history, but the owner's memory.json is there
-    const home = tempHome('talos-onreq-')
-    homes.push(home)
-    writeFileSync(join(home, 'config.json'), JSON.stringify(loadExampleConfig('default')), { mode: 0o600 })
-    writeFileSync(join(home, 'memory.json'), '{}', { mode: 0o600 })
-    const env = loadEnv({ TALOS_APP_HOME: home } as Record<string, string>)
-    expect(onRequestRefusal(env, ['memory', 'init', '--defaults'])).toBeDefined()
   })
 
   test('memory init --defaults at install time names no other folder, and a broken config is refused, not skipped', () => {

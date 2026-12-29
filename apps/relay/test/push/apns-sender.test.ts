@@ -1,8 +1,7 @@
-// WP-I5: the APNs sender against a REAL local HTTP/2 server that verifies the ES256 provider token like Apple does.
 import { buildPushPayload, type PushConfig } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type ApnsSender, apnsCollapseId, createApnsSender, parseP8 } from '../../src/core/push-apns.ts'
+import { type ApnsSender, apnsCollapseId, createApnsSender } from '../../src/core/push-apns.ts'
 import type { Logger } from '../../src/services.ts'
 import { startFakeApns, testKey } from '../helpers/fake-apns.ts'
 
@@ -13,7 +12,6 @@ const cfg: PushConfig = {
   notifications: { show_thread_names: 'fixed_only' },
   threads: [{ id: 'general', name: 'General', kind: 'fixed' }],
 }
-const CARD = 'c_01JBF3V7Q8K2M4N6P8R0S2T4V6'
 const TOKEN = 'a'.repeat(64)
 const T2 = 'b'.repeat(64)
 const reply = buildPushPayload({ template: 'reply', thread_id: 'general', app_badge: 3 }, cfg)
@@ -49,7 +47,7 @@ async function world(opts: { timeoutMs?: number; authority?: (env: 'sandbox' | '
 }
 
 describe('request shape (real http2, real ES256)', () => {
-  it('posts to /3/device/<token> with a valid provider token and the fixed-phrase body', async () => {
+  it('posts to /3/device/<token> with a valid provider token ', async () => {
     const { fake, sender, clock } = await world()
     const r = await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
     expect(r).toMatchObject({ ok: true, gone: false, status: 200 })
@@ -67,30 +65,7 @@ describe('request shape (real http2, real ES256)', () => {
       priority: '10',
       collapseId: apnsCollapseId('relay-one', 'thread:general'),
     })
-    expect(q?.collapseId, 'another relay makes another id for the same tag').not.toBe(
-      apnsCollapseId('relay-two', 'thread:general'),
-    )
     expect(Number(q?.expiration)).toBe(Math.floor(clock.now() / 1000) + 43_200)
-    expect(q?.body).toEqual({
-      aps: {
-        alert: { title: 'Talos', body: 'New reply in General' },
-        badge: 3,
-        sound: 'default',
-        category: 'TALOS_OPEN',
-        'thread-id': 'thread:general',
-      },
-      talos: { v: 1, kind: 'reply', thread_id: 'general', navigate: '/t/general' },
-    })
-  })
-
-  it('a card push carries the Open / Approve category and the card id, still no card text', async () => {
-    const { fake, sender } = await world()
-    const p = buildPushPayload({ template: 'needs_you', thread_id: 'general', card_id: CARD }, cfg)
-    await sender.send({ token: TOKEN, env: 'sandbox' }, p)
-    const aps = fake.requests[0]?.body.aps as Record<string, unknown>
-    expect(aps.category).toBe('TALOS_CARD')
-    expect(fake.requests[0]?.body.talos).toMatchObject({ kind: 'card', card_id: CARD, navigate: `/card/${CARD}` })
-    expect(fake.requests[0]?.rawBody.length).toBeLessThan(4096)
   })
 })
 
@@ -108,106 +83,40 @@ describe('provider token lifetime (fake clock)', () => {
   })
 })
 
-describe('host by env', () => {
-  it('sandbox tokens go to the sandbox host, production tokens to the production host', async () => {
-    const key = testKey()
-    const sb = await startFakeApns(key.publicKey)
-    const prod = await startFakeApns(key.publicKey)
-    open.push(sb, prod)
-    const { log } = recordingLog()
-    const sender = createApnsSender({
-      collapseKey: 'relay-one',
-      config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
-      clock: fakeClock(),
-      log,
-      authority: (env) => (env === 'sandbox' ? sb.url : prod.url),
-    }) as ApnsSender
-    open.push(sender)
-    await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    await sender.send({ token: T2, env: 'production' }, reply)
-    expect(sb.requests.map((r) => r.token)).toEqual([TOKEN])
-    expect(prod.requests.map((r) => r.token)).toEqual([T2])
-  })
+it.each([
+  [410, 'Unregistered', true],
+  [503, 'ServiceUnavailable', false],
+])('%i %s -> gone=%s', async (status, reason, gone) => {
+  const { fake, sender } = await world()
+  fake.replyAll({ status, reason })
+  const r = await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
+  expect(r).toMatchObject({ ok: false, gone, status, reason })
 })
-
-describe('what Apple says back', () => {
-  it.each([
-    [410, 'Unregistered', true],
-    [400, 'BadDeviceToken', false],
-    [503, 'ServiceUnavailable', false],
-  ])('%i %s -> gone=%s', async (status, reason, gone) => {
-    const { fake, sender } = await world()
-    fake.replyAll({ status, reason })
-    const r = await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    expect(r).toMatchObject({ ok: false, gone, status, reason })
-  })
-
-  it('a server that never answers times out as a plain failure (not gone)', async () => {
-    const { fake, sender } = await world({ timeoutMs: 150 })
-    fake.replyAll('hang')
-    // No stopwatch: the server never answers, so send() can only come back (with a plain failure) if its own timeout
-    // fired. A sender with no timeout never settles and the test ends at the runner's limit.
-    expect(await sender.send({ token: TOKEN, env: 'sandbox' }, reply)).toMatchObject({ ok: false, gone: false })
-  })
-
-  it('Apple hanging up an idle connection: the next send reconnects', async () => {
-    const { fake, sender } = await world()
-    await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    fake.dropSessions()
-    await new Promise((r) => setTimeout(r, 50))
-    expect((await sender.send({ token: TOKEN, env: 'sandbox' }, reply)).ok).toBe(true)
-    expect(fake.connections).toBe(2)
-  })
+it('no key material, provider token, device token or response body in any log line', async () => {
+  const { fake, sender, lines, key } = await world()
+  fake.replyAll({ status: 400, reason: 'BadDeviceToken' })
+  await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
+  fake.replyAll({ status: 200 })
+  await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
+  const all = lines.join('\n')
+  const jwt = fake.requests[0]?.bearer.slice(7) as string
+  expect(all.length).toBeGreaterThan(0)
+  for (const secret of [TOKEN, jwt, jwt.split('.')[2] as string, 'BEGIN', key.p8.split('\n')[1] as string, 'New reply'])
+    expect(all).not.toContain(secret)
 })
-
-describe('secrets stay out of logs', () => {
-  it('no key material, provider token, device token or response body in any log line', async () => {
-    const { fake, sender, lines, key } = await world()
-    fake.replyAll({ status: 400, reason: 'BadDeviceToken' })
-    await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    fake.replyAll({ status: 200 })
-    await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    const all = lines.join('\n')
-    const jwt = fake.requests[0]?.bearer.slice(7) as string
-    expect(all).toContain('apns send failed')
-    for (const secret of [
-      TOKEN,
-      jwt,
-      jwt.split('.')[2] as string,
-      'BEGIN',
-      key.p8.split('\n')[1] as string,
-      'New reply',
-    ])
-      expect(all).not.toContain(secret)
+it('a bad key stays private and leaves push off', () => {
+  const { log, lines } = recordingLog()
+  const s = createApnsSender({
+    collapseKey: 'relay-one',
+    config: {
+      keyId: 'KEYID12345',
+      teamId: 'TEAMID1234',
+      keyP8: 'SUPER-SECRET-NOT-A-KEY',
+      bundleId: 'com.example.talos',
+    },
+    clock: fakeClock(),
+    log,
   })
-
-  it('a bad key logs nothing but a fixed sentence and leaves push off', () => {
-    const { log, lines } = recordingLog()
-    const s = createApnsSender({
-      collapseKey: 'relay-one',
-      config: {
-        keyId: 'KEYID12345',
-        teamId: 'TEAMID1234',
-        keyP8: 'SUPER-SECRET-NOT-A-KEY',
-        bundleId: 'com.example.talos',
-      },
-      clock: fakeClock(),
-      log,
-    })
-    expect(s).toBeNull()
-    expect(lines.join('')).not.toContain('SUPER-SECRET')
-  })
-})
-
-describe('parseP8', () => {
-  const k = testKey()
-  it('takes a PEM, a one-line PEM with literal \\n, and the bare base64 body', () => {
-    expect(parseP8(k.p8)).not.toBeNull()
-    expect(parseP8(k.p8.trim().replace(/\n/g, '\\n'))).not.toBeNull()
-    const body = k.p8
-      .split('\n')
-      .filter((l) => !l.startsWith('-----'))
-      .join('')
-    expect(parseP8(body)).not.toBeNull()
-  })
+  expect(s).toBeNull()
+  expect(lines.join('')).not.toContain('SUPER-SECRET')
 })

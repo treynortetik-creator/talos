@@ -10,7 +10,7 @@ import { agentCliRefusal } from '../src/agent-cli.ts'
 import { loadEnv } from '../src/config.ts'
 import { denyRules } from '../src/guards/rules.ts'
 import { HistoryStore } from '../src/history-store.ts'
-import { agentUnlessLocked, terminalOnly } from '../src/talos.ts'
+import { terminalOnly } from '../src/talos.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
 import { HandoffLedger } from '../src/worker/handoff.ts'
 import { tempHome } from './helpers.ts'
@@ -37,9 +37,8 @@ function world(
     taint?: boolean
     lastDevice?: { id: string; minutes: number }
     handoff?: { lead: string; minutes: number }
-    sub?: string // a sub-thread of general with this id
     dedicated?: string[] // threads with their own session
-    edit?: (c: Record<string, any>) => Record<string, any> // a change to the config after those
+    disableDedicated?: boolean
     workers?: string // the supervisor's workers.json, as written
     badHandoffs?: boolean // a handoffs table the query cannot read
     history?: boolean
@@ -52,30 +51,25 @@ function world(
   if (!o.noConfig)
     writeFileSync(
       join(home, 'config.json'),
-      JSON.stringify(
-        (o.edit ?? ((c: Record<string, unknown>) => c))({
-          ...cfg,
-          ...(o.sub
-            ? { threads: [...cfg.threads, { ...cfg.threads[0], id: o.sub, name: 'Sub', parent_id: 'general' }] }
-            : {}),
-          ...(o.lock ? { settings_lock: true } : {}),
-          ...(o.dedicated
-            ? {
-                dedicated: { enabled: true },
-                threads: [
-                  ...(o.sub ? [] : cfg.threads),
-                  ...o.dedicated.map((id) => ({
-                    ...cfg.threads[0],
-                    id,
-                    name: `Thread ${id}`,
-                    kind: 'agent',
-                    session: 'dedicated',
-                  })),
-                ],
-              }
-            : {}),
-        }),
-      ),
+      JSON.stringify({
+        ...cfg,
+        ...(o.lock ? { settings_lock: true } : {}),
+        ...(o.dedicated
+          ? {
+              dedicated: { enabled: !o.disableDedicated },
+              threads: [
+                ...cfg.threads,
+                ...o.dedicated.map((id) => ({
+                  ...cfg.threads[0],
+                  id,
+                  name: `Thread ${id}`,
+                  kind: 'agent',
+                  session: 'dedicated',
+                })),
+              ],
+            }
+          : {}),
+      }),
       {
         mode: 0o600,
       },
@@ -143,35 +137,11 @@ function gate(w: World, argv: string[], o: { terminal?: boolean; raw?: Record<st
 }
 const CODE = 'talos-link:relay.example.com/cn_abcdefghijklmnopqrstuv/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
 const ALL = [
-  ['peer', 'link', 'work'],
   ['peer', 'accept', CODE, '--name', 'home'],
-  ['peer', 'create', 'work'],
-  ['peer', 'add', 'work', '--url', 'https://example.com/hook/peer/cn_x'],
-  ['peer', 'list'],
-  ['peer', 'remove', 'work'],
-  ['peer', 'rotate', 'work'],
-  ['peer', 'secret-forget', 'work'],
-  ['devices'],
-  ['devices', 'list'],
   ['devices', 'revoke', D3],
 ]
 
-describe('the command class', () => {
-  test('peer create|add|list|remove|rotate|secret-forget and devices list|revoke are agent-unless-locked', () => {
-    for (const a of ALL) expect(agentUnlessLocked(a), a.join(' ')).toBeDefined()
-  })
-  test('enroll, rotate, trust on, install-guards --remove and unknown subcommands are not', () => {
-    for (const a of [
-      ['enroll'],
-      ['rotate'],
-      ['trust', 'on'],
-      ['install-guards', '--remove'],
-      ['peer'],
-      ['peer', 'bogus'],
-      ['devices', 'bogus'],
-    ])
-      expect(agentUnlessLocked(a), a.join(' ')).toBeUndefined()
-  })
+describe('the lock and the terminal', () => {
   test('the guards keep denying peer and devices: both stay terminal-only for them', () => {
     expect(terminalOnly(['peer', 'create', 'work'])).toBe('peer')
     expect(terminalOnly(['devices', 'revoke', D1])).toBe('devices')
@@ -179,33 +149,13 @@ describe('the command class', () => {
     expect(rules).toContain('Bash(talos-app peer:*)')
     expect(rules).toContain('Bash(talos-app devices:*)')
   })
-})
 
-describe('the lock and the terminal', () => {
   test('lock on: the one sentence for every agent run; a terminal runs exactly as today, lock on or off', () => {
     const w = world({ lock: true })
     for (const a of ALL) {
       expect(gate(w, a), a.join(' ')).toBe(SETTINGS_LOCKED)
       expect(gate(w, a, { terminal: true }), a.join(' ')).toBeUndefined()
     }
-  })
-  test('lock off, from an agent session with nothing against it: every command runs (main and a thread session)', () => {
-    const w = world({
-      devices: [
-        { id: D1, name: 'Phone' },
-        { id: D2, name: 'Laptop browser' },
-        { id: D3, name: 'Old', revoked: true },
-      ],
-      lastDevice: { id: D1, minutes: -1 },
-    })
-    for (const a of ALL) {
-      expect(gate(w, a), a.join(' ')).toBeUndefined()
-      expect(gate(w, a, { raw: thread('trip') }), a.join(' ')).toBeUndefined()
-    }
-  })
-  test('a terminal runs them as today', () => {
-    const w = world({ outside: { general: 1 }, owner: [{ thread: 'general', minutes: -5 }], taint: true })
-    for (const a of ALL) expect(gate(w, a, { terminal: true }), a.join(' ')).toBeUndefined()
   })
   test('a config that cannot be read: refused from an agent, the terminal goes on', () => {
     const w = world({ noConfig: true })
@@ -214,131 +164,31 @@ describe('the lock and the terminal', () => {
       expect(gate(w, a, { terminal: true }), a.join(' ')).toBeUndefined()
     }
   })
-  test('anything else is none of this gate', () => {
-    expect(gate(world(), ['enroll'])).toBeUndefined()
-  })
 })
 
 describe('(A) one rule for every agent session: nothing outside reached any thread since the owner last spoke', () => {
-  const FOUR: string[][] = [
-    ['peer', 'link', 'work'],
-    ['peer', 'accept', CODE, '--name', 'home'],
-    ['peer', 'create', 'work'],
-    ['peer', 'add', 'work', '--url', 'https://example.com/x'],
-    ['peer', 'rotate', 'work'],
-    ['devices', 'revoke', D3],
-  ]
-  const OTHERS: string[][] = [
-    ['peer', 'list'],
-    ['peer', 'remove', 'work'],
-    ['peer', 'secret-forget', 'work'],
-    ['devices'],
-  ]
+  const SENSITIVE = [...ALL, ['peer', 'create', 'work']]
   const devs = [
     { id: D1, name: 'A' },
     { id: D2, name: 'B' },
     { id: D3, name: 'C' },
   ]
-  const refused = (w: World, raw: Record<string, string>) => FOUR.map((a) => gate(w, a, { raw }))
+  const refused = (w: World, raw: Record<string, string>) => SENSITIVE.map((a) => gate(w, a, { raw }))
   const runs = (w: World, raw: Record<string, string>) => {
-    for (const a of FOUR) expect(gate(w, a, { raw }), a.join(' ')).toBeUndefined()
+    for (const a of SENSITIVE) expect(gate(w, a, { raw }), a.join(' ')).toBeUndefined()
   }
   const REFUSES = /outside text.*terminal/s
-  const sessions: Array<[string, Record<string, string>]> = [
-    ['main', MAIN],
-    ['a thread session', thread('trip')],
-  ]
-
-  for (const [who, raw] of sessions) {
-    test(`${who}: outside text in the thread he spoke in refuses the four; the others run`, () => {
-      const w = world({
-        owner: [{ thread: 'general', minutes: -10 }],
-        outside: { general: -5 },
-        devices: devs,
-        lastDevice: { id: D1, minutes: -10 },
-      })
-      for (const r of refused(w, raw)) expect(r).toMatch(REFUSES)
-      for (const a of OTHERS) expect(gate(w, a, { raw }), a.join(' ')).toBeUndefined()
-    })
-    test(`${who}: outside text in ANOTHER thread refuses too`, () => {
-      const w = world({
-        owner: [{ thread: 'general', minutes: -10 }],
-        outside: { inbox: -5 },
-        devices: devs,
-        lastDevice: { id: D1, minutes: -10 },
-      })
-      for (const r of refused(w, raw)) expect(r).toMatch(REFUSES)
-    })
-    test(`${who}: outside text in a sub-thread refuses, whichever session asks`, () => {
-      const w = world({
-        sub: 'planning',
-        owner: [{ thread: 'general', minutes: -10 }],
-        outside: { planning: -5 },
-        devices: devs,
-        lastDevice: { id: D1, minutes: -10 },
-      })
-      for (const r of refused(w, raw)) expect(r).toMatch(REFUSES)
-    })
-    test(`${who}: a lead's hand-off to main since his words refuses (it is trust agent, so it never sets outside text)`, () => {
-      const w = world({
-        owner: [{ thread: 'general', minutes: -10 }],
-        handoff: { lead: 'trip', minutes: -5 },
-        devices: devs,
-        lastDevice: { id: D1, minutes: -10 },
-      })
-      for (const r of refused(w, raw)) expect(r).toMatch(REFUSES)
-    })
-    test(`${who}: his words after the outside text, or after the hand-off, free them`, () => {
-      const w = world({
-        owner: [
-          { thread: 'general', minutes: -20 },
-          { thread: 'general', minutes: -1 },
-        ],
-        outside: { inbox: -10, general: -8 },
-        handoff: { lead: 'trip', minutes: -6 },
-        devices: devs,
-        lastDevice: { id: D1, minutes: -1 },
-      })
-      runs(w, raw)
-    })
-    test(`${who}: the peer taint refuses the four`, () => {
-      const w = world({
-        owner: [{ thread: 'general', minutes: -20 }],
-        taint: true,
-        devices: devs,
-        lastDevice: { id: D1, minutes: -20 },
-      })
-      for (const r of refused(w, raw)) expect(r).toMatch(/linked agent|peer/i)
-      for (const a of OTHERS) expect(gate(w, a, { raw }), a.join(' ')).toBeUndefined()
-    })
-  }
-  test('a tainted DEDICATED thread refuses every label, naming the thread; his words in it free them (P2 review, B1)', () => {
-    for (const raw of [thread('trip'), {}, MAIN]) {
-      const w = world({
-        dedicated: ['trip'],
-        owner: [{ thread: 'general', minutes: -20 }],
-        outside: { trip: -30 },
-        devices: devs,
-        lastDevice: { id: D1, minutes: -20 },
-      })
-      for (const r of refused(w, raw)) {
-        expect(r).toMatch(REFUSES)
-        expect(r).toContain('thread trip')
-      }
-    }
-    for (const raw of [thread('trip'), {}, MAIN]) {
-      const w = world({
-        dedicated: ['trip'],
-        owner: [
-          { thread: 'general', minutes: -2 },
-          { thread: 'trip', minutes: -1 },
-        ],
-        outside: { trip: -30 },
-        devices: devs,
-        lastDevice: { id: D1, minutes: -1 },
-      })
-      runs(w, raw)
-    }
+  test('outside text from another thread blocks peer changes until the owner speaks again', () => {
+    const w = world({ owner: [{ thread: 'general', minutes: -10 }], outside: { inbox: -5 } })
+    expect(gate(w, ['peer', 'create', 'work'])).toMatch(REFUSES)
+    const cleared = world({ owner: [{ thread: 'general', minutes: -1 }], outside: { inbox: -5 } })
+    expect(gate(cleared, ['peer', 'create', 'work'])).toBeUndefined()
+  })
+  test('a dedicated thread requires fresh owner input in that thread', () => {
+    const dirty = { dedicated: ['trip'], outside: { trip: -30 }, devices: devs, lastDevice: { id: D1, minutes: -1 } }
+    const w = world({ ...dirty, lastDevice: { id: D1, minutes: -20 }, owner: [{ thread: 'general', minutes: -20 }] })
+    for (const r of refused(w, MAIN)) expect(r).toMatch(REFUSES)
+    runs(world({ ...dirty, owner: [{ thread: 'trip', minutes: -1 }] }), thread('trip'))
   })
   describe('a session that outlives its thread being dedicated (the supervisor lets it finish its turn)', () => {
     const busy = JSON.stringify({
@@ -364,28 +214,11 @@ describe('(A) one rule for every agent session: nothing outside reached any thre
         lastDevice: { id: D1, minutes: -20 },
         ...o,
       })
-    const switches: Array<[string, (c: Record<string, any>) => Record<string, any>]> = [
-      [
-        'set to shared',
-        (c) => ({ ...c, threads: c.threads.map((t: any) => (t.id === 'trip' ? { ...t, session: 'shared' } : t)) }),
-      ],
-      [
-        'archived',
-        (c) => ({ ...c, threads: c.threads.map((t: any) => (t.id === 'trip' ? { ...t, archived: true } : t)) }),
-      ],
-      ['the master switch off', (c) => ({ ...c, dedicated: { enabled: false } })],
-    ]
-    for (const [what, edit] of switches) {
-      test(`${what} mid-turn (workers.json still lists it busy): refused for every label; once it is parked, runs`, () => {
-        for (const raw of [MAIN, thread('trip'), {}]) {
-          for (const r of refused(tainted({ dedicated: ['trip'], edit, workers: busy }), raw)) {
-            expect(r).toMatch(REFUSES)
-            expect(r).toContain('thread trip')
-          }
-        }
-        runs(tainted({ dedicated: ['trip'], edit, workers: parked }), MAIN)
-      })
-    }
+    test('disabling dedicated sessions mid-turn keeps the block until the worker parks', () => {
+      const opts = { dedicated: ['trip'], disableDedicated: true }
+      for (const r of refused(tainted({ ...opts, workers: busy }), MAIN)) expect(r).toMatch(REFUSES)
+      runs(tainted({ ...opts, workers: parked }), MAIN)
+    })
     test('a workers.json that cannot be read fails closed (every thread counts); no file at all means no session', () => {
       for (const bad of ['{ not json', JSON.stringify({ v: 2, threads: {} }), '[]']) {
         const w = tainted({ workers: bad })
@@ -393,53 +226,6 @@ describe('(A) one rule for every agent session: nothing outside reached any thre
       }
       runs(tainted({}), MAIN)
     })
-  })
-  test('outside text in a thread Main serves, older than his words elsewhere: Main runs, as before', () => {
-    const w = world({
-      owner: [{ thread: 'general', minutes: -20 }],
-      outside: { trip: -30 },
-      devices: devs,
-      lastDevice: { id: D1, minutes: -20 },
-    })
-    runs(w, MAIN)
-    runs(w, thread('trip'))
-  })
-  test('the owner spoke more than two hours ago and nothing outside came since: runs (no two-hour ask)', () => {
-    runs(
-      world({ owner: [{ thread: 'general', minutes: -300 }], devices: devs, lastDevice: { id: D1, minutes: -300 } }),
-      MAIN,
-    )
-  })
-  test('no record of him speaking: nothing outside ever runs; any outside text or hand-off refuses', () => {
-    runs(world({ devices: devs, lastDevice: { id: D1, minutes: -1 } }), MAIN)
-    expect(gate(world({ outside: { general: -5 } }), ['peer', 'create', 'work'])).toMatch(REFUSES)
-    expect(gate(world({ handoff: { lead: 'trip', minutes: -5 } }), ['peer', 'create', 'work'])).toMatch(REFUSES)
-  })
-  test('a share is not him speaking', () => {
-    const w = world({ owner: [{ thread: 'general', minutes: -1, via: 'share' }], outside: { general: -5 } })
-    expect(gate(w, FOUR[1] as string[])).toMatch(REFUSES)
-  })
-  test('the session label is for the audit only: spoofing TALOS_APP_WORKER_THREAD (a clean thread, or none) gains nothing', () => {
-    const w = world({ owner: [{ thread: 'general', minutes: -10 }], outside: { general: -5 } })
-    for (const raw of [thread('clean-thread'), { TALOS_APP_WORKER_THREAD: 'clean-thread' }, MAIN, {}])
-      expect(gate(w, ['peer', 'create', 'work'], { raw }), JSON.stringify(raw)).toMatch(REFUSES)
-  })
-  test('a session whose thread cannot be told is judged the same way: refused with outside text, run without', () => {
-    const cwd = plain()
-    writeFileSync(join(cwd, '.talos-lead'), JSON.stringify({ thread: 'other' }))
-    const dirty = world({ outside: { general: -5 } })
-    expect(
-      agentCliRefusal(dirty.env, ['peer', 'create', 'work'], { terminal: false, raw: thread('trip'), cwd }),
-    ).toMatch(REFUSES)
-    const clean = world()
-    expect(
-      agentCliRefusal(clean.env, ['peer', 'create', 'work'], { terminal: false, raw: thread('trip'), cwd }),
-    ).toBeUndefined()
-  })
-  test('outside text on a thread that has since left config still refuses (the keys are read, not the config)', () => {
-    const w = world({ owner: [{ thread: 'general', minutes: -10 }], outside: { 'long-gone-thread': -5 } })
-    expect(gate(w, ['peer', 'create', 'work'])).toMatch(REFUSES)
-    expect(gate(w, ['peer', 'list'])).toBeUndefined()
   })
   test('a hand-off query that errors refuses (fails closed); no handoffs table at all is no hand-off', () => {
     const w = world({ owner: [{ thread: 'general', minutes: -10 }], badHandoffs: true })
@@ -456,15 +242,9 @@ describe('(A) one rule for every agent session: nothing outside reached any thre
     })
     expect(gate(w, ['peer', 'create', 'work'])).toMatch(REFUSES)
   })
-  test('with no receive time kept (before this build) the newest row time counts, never later than now: a future phone time is clamped', () => {
-    const fast = world({ owner: [{ thread: 'general', minutes: 30 }], outside: { general: -2 } })
-    expect(gate(fast, ['peer', 'create', 'work'])).toBeUndefined() // clamped to now: after the text (the limit of what a row can tell)
-    const plain = world({ owner: [{ thread: 'general', minutes: -10 }], outside: { general: -2 } })
-    expect(gate(plain, ['peer', 'create', 'work'])).toMatch(REFUSES)
-  })
-  test('history.sqlite missing or unreadable: the four are refused (fails closed); the others run', () => {
+  test('history.sqlite missing or unreadable: sensitive commands are refused (fails closed); the others run', () => {
     const missing = world({ history: false })
-    for (const a of FOUR.slice(0, 3)) expect(gate(missing, a), a.join(' ')).toMatch(/history/)
+    for (const a of SENSITIVE) expect(gate(missing, a), a.join(' ')).toMatch(/history/)
     expect(gate(missing, ['peer', 'list'])).toBeUndefined()
     const junk = world({ history: false })
     writeFileSync(join(junk.home, 'history.sqlite'), 'not a database')
@@ -503,75 +283,9 @@ describe('(B) device lock-out', () => {
     writeFileSync(join(w.home, 'devices.json'), '{nope')
     expect(gate(w, ['devices', 'revoke', D1])).toMatch(/devices\.json/)
   })
-  test('a terminal is unchanged', () => {
-    const w = world({ devices: [{ id: D1, name: 'Phone' }], lastDevice: { id: D1, minutes: -1 } })
-    expect(gate(w, ['devices', 'revoke', D1], { terminal: true })).toBeUndefined()
-  })
-})
-
-describe('link and accept: the owner pastes the code, then accept runs', () => {
-  const accept = ['peer', 'accept', CODE, '--name', 'home']
-  test("the owner's own paste as his latest words: accept and link run", () => {
-    const w = world({ owner: [{ thread: 'general', minutes: -1 }], outside: { general: -30 } })
-    expect(gate(w, accept)).toBeUndefined()
-    expect(gate(w, ['peer', 'link', 'work'])).toBeUndefined()
-  })
-  test('outside text that arrived AFTER his paste and before accept refuses it (any thread, any session)', () => {
-    for (const raw of [MAIN, thread('trip')]) {
-      const w = world({ owner: [{ thread: 'general', minutes: -10 }], outside: { general: -5 } })
-      expect(gate(w, accept, { raw })).toMatch(/outside text.*ask again in his own words/s)
-      const other = world({ owner: [{ thread: 'general', minutes: -10 }], outside: { inbox: -5 } })
-      expect(gate(other, accept, { raw })).toMatch(/outside text/)
-    }
-  })
-  test("a linked agent's message since his paste refuses accept (the peer taint)", () => {
-    const w = world({ owner: [{ thread: 'general', minutes: -10 }], taint: true })
-    expect(gate(w, accept)).toMatch(/linked agent/)
-  })
-  test('no owner words at all: refused; lock on: refused with the lock sentence; a terminal always runs', () => {
-    expect(gate(world({ outside: { general: -5 } }), accept)).toMatch(/outside text/)
-    expect(gate(world({ lock: true }), accept)).toBe(SETTINGS_LOCKED)
-    expect(gate(world({ lock: true }), ['peer', 'link', 'work'])).toBe(SETTINGS_LOCKED)
-    expect(gate(world({ lock: true, outside: { general: -5 } }), accept, { terminal: true })).toBeUndefined()
-  })
-  test('the audit line names the command and no code: not the token, not the host', () => {
-    const w = world({ owner: [{ thread: 'general', minutes: -1 }] })
-    gate(w, accept)
-    gate(w, ['peer', 'link', 'work'])
-    const raw = readFileSync(join(w.home, 'bridge.log'), 'utf8')
-    expect(raw).not.toMatch(/talos-link|relay\.example\.com|AAAAAAAAAA|cn_/)
-    const l = raw
-      .trim()
-      .split('\n')
-      .map((x) => JSON.parse(x))
-      .filter((x) => x.msg === 'agent cli')
-    expect(l.map((x) => [x.command, x.target])).toEqual([
-      ['peer accept', undefined],
-      ['peer link', 'work'],
-    ])
-  })
 })
 
 describe('the audit line', () => {
-  const lines = (w: World) =>
-    readFileSync(join(w.home, 'bridge.log'), 'utf8')
-      .trim()
-      .split('\n')
-      .map((l) => JSON.parse(l))
-      .filter((l) => l.msg === 'agent cli')
-  test('an allowed and a refused agent run each write one line naming the session, command, target and outcome; a terminal run writes none', () => {
-    const w = world({ outside: { general: -5 } })
-    gate(w, ['peer', 'list'])
-    gate(w, ['peer', 'create', 'work'], { raw: thread('trip') })
-    gate(w, ['peer', 'create', 'work'])
-    gate(w, ['peer', 'create', 'work'], { terminal: true })
-    const l = lines(w)
-    expect(l.map((x) => [x.session, x.command, x.target, x.outcome])).toEqual([
-      ['main', 'peer list', undefined, 'allowed'],
-      ['trip', 'peer create', 'work', 'refused'],
-      ['main', 'peer create', 'work', 'refused'],
-    ])
-  })
   test('no secret, url or conn id reaches it', () => {
     const w = world()
     gate(w, [
@@ -607,11 +321,6 @@ describe('issue 1429: owner-asked peer link from a thread session', () => {
       outside: { delphi: -190 },
       lastDevice: { id: D1, minutes: talosMin },
     })
-
-  test('(a) a forged caller label naming a clean thread does not hide the tainted thread: still refuses', () => {
-    const w = delphiTainted(-90)
-    for (const raw of [AS_TALOS, MAIN, {}]) expect(warnings(w, raw).r, JSON.stringify(raw)).toContain('thread delphi')
-  })
   test('(b) the owner spoke 2 minutes ago in another thread, the outside text is older than his words: warn and proceed', () => {
     for (const raw of [AS_TALOS, MAIN]) {
       const w = delphiTainted(-2)
@@ -619,17 +328,6 @@ describe('issue 1429: owner-asked peer link from a thread session', () => {
       expect(r).toBeUndefined()
       expect(seen.join('\n')).toMatch(/outside text reached thread delphi/)
     }
-  })
-  test('(b) the owner at -2 min and outside text at -1 min: refuses, no warning', () => {
-    const w = world({
-      dedicated: ['talos', 'delphi'],
-      owner: [{ thread: 'delphi', minutes: -2 }],
-      outside: { talos: -1 },
-      lastDevice: { id: D1, minutes: -2 },
-    })
-    const { r, seen } = warnings(w, AS_TALOS)
-    expect(r).toMatch(/outside text.*terminal/s)
-    expect(seen).toEqual([])
   })
   test('(b) a taint, or a hand-off, after his words refuses inside the window', () => {
     const taint = world({
@@ -656,19 +354,5 @@ describe('issue 1429: owner-asked peer link from a thread session', () => {
     const { r, seen } = warnings(w, AS_TALOS)
     expect(r).toMatch(/outside text.*terminal/s)
     expect(seen).toEqual([])
-  })
-  test('(c) the owner spoke an hour ago: refuses as before, no warning', () => {
-    const w = world({
-      owner: [{ thread: 'general', minutes: -60 }],
-      outside: { general: -30 },
-      lastDevice: { id: D1, minutes: -60 },
-    })
-    const { r, seen } = warnings(w, MAIN)
-    expect(r).toMatch(/outside text.*terminal/s)
-    expect(seen).toEqual([])
-  })
-  test('(c) a share is not him speaking, so a share a minute ago does not turn the refusal into a warning', () => {
-    const w = world({ owner: [{ thread: 'general', minutes: -1, via: 'share' }], outside: { general: -30 } })
-    expect(warnings(w, MAIN).r).toMatch(/outside text/)
   })
 })

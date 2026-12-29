@@ -56,11 +56,14 @@ function rig(kinds: Kind[], after: Kind = 'answers') {
       return started
     }
   }
+  // Process identity has its own tests. This fixture owns every child it launches.
+  const startOf = (pid: number) => String(pid)
   const bridge = new MainBridge(
     () => 'build',
-    undefined,
-    (e) => w.audit.push(e),
+    startOf,
+    () => {},
     {
+      lockStartOf: startOf,
       baseMs: 20,
       makeTransport: (p) => {
         const kind = kinds[made.length] ?? after
@@ -78,10 +81,10 @@ function rig(kinds: Kind[], after: Kind = 'answers') {
   )
   const sdk = (main as unknown as { sdk: { bridge: MainBridge } }).sdk
   sdk.bridge = bridge
-  expect(takeLock(w.home)).toBe(true)
+  expect(takeLock(w.home, startOf)).toBe(true)
   cleanups.push(async () => {
     await bridge.close()
-    releaseLock(w.home)
+    releaseLock(w.home, startOf)
     for (const m of made) if (m.pid !== null && alive(m.pid)) process.kill(m.pid, 'SIGKILL') // processes this test started
   })
   const up = (n: number) => made[n]?.pid != null && bridge.owns(made[n].pid)
@@ -124,7 +127,7 @@ it(
     await waitFor(() => r.made[1]?.pid != null, 5000, 'the hanging relaunch')
     const start = r.main.start()
     await waitFor(() => r.main.status().phase === 'starting', 5000, 'the start')
-    await sleep(t(100)) // timing-ok: lets the start reach the queue behind the relaunch
+    await new Promise<void>((resolve) => setImmediate(resolve))
     expect(await atOnce(r.main.stop({ quiet: true }))).toBe('done')
     await start
     // what restart-wiring.ts does after the stop

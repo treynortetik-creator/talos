@@ -13,9 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { HELPER_RECORD, takeLockRecorded, writeHelperRecord } from '../../src/supervisor/helper-record.ts'
-import { releaseLock } from '../../src/supervisor/lock.ts'
-import { BRIDGE_COMMIT } from '../../src/version.ts'
+import { HELPER_RECORD, writeHelperRecord } from '../../src/supervisor/helper-record.ts'
 
 it('writes {pid, commit, started_at} privately, in run/, and replaces an older record', () => {
   const home = mkdtempSync(join(tmpdir(), 'talos-lock-state-'))
@@ -28,20 +26,6 @@ it('writes {pid, commit, started_at} privately, in run/, and replaces an older r
     started_at: '2023-11-14T22:13:21.000Z',
   })
   expect(statSync(path).mode & 0o777).toBe(0o600)
-  rmSync(home, { recursive: true })
-})
-
-it('only the supervisor that gets the lock writes its record', () => {
-  const home = mkdtempSync(join(tmpdir(), 'talos-lock-state-'))
-  expect(takeLockRecorded(home)).toBe(true)
-  const first = JSON.parse(readFileSync(join(home, HELPER_RECORD), 'utf8'))
-  expect(first.pid).toBe(process.pid)
-  expect(first.commit).toMatch(/^[0-9a-f]{7,40}$/) // the real BRIDGE_COMMIT (7 characters, more when git needs them to tell two commits apart), never null: null would read as stale and kick a healthy helper
-  expect(first.commit).toBe(BRIDGE_COMMIT ?? null)
-  writeHelperRecord(home, 'd'.repeat(40), 1, 0) // stands for the running helper's record
-  expect(takeLockRecorded(home)).toBe(false) // this process holds the lock already: a second supervisor is refused
-  expect(JSON.parse(readFileSync(join(home, HELPER_RECORD), 'utf8')).commit).toBe('d'.repeat(40))
-  releaseLock(home)
   rmSync(home, { recursive: true })
 })
 

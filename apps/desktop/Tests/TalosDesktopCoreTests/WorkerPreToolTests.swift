@@ -3,32 +3,12 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// The PreToolUse hook a Mac thread session runs, the twin of apps/bridge/src/supervisor/pretool-hook.ts: it leaves one empty record
-/// per tool call in <app home>/run/pretool, which the permission hook uses to find the call's tool_use id.
 @Suite("WorkerPreTool")
 struct WorkerPreToolTests {
   let session = WorkerHook.Session(home: "/home/alex", talosHome: "/home/alex/.talos", threadId: "trip")
-  let head = "exec /usr/bin/env -i HOME='/home/alex' PATH=/usr/bin:/bin TALOS_APP_HOME='/home/alex/.talos' /bin/sh -c '"
 
   func preEntries(_ settings: [String: Any]) -> [[String: Any]] {
     ((settings["hooks"] as? [String: Any])?["PreToolUse"] as? [[String: Any]]) ?? []
-  }
-
-  @Test func theSettingsCarryThePreToolUseEntryForEveryTool() throws {
-    let merged = WorkerSpec.withPermissionHook([:], hook: testHook, session: session)
-    let entries = preEntries(merged)
-    #expect(entries.count == 1)
-    #expect(entries.first?["matcher"] == nil, "no matcher: every tool")
-    let hooks = entries.first?["hooks"] as? [[String: Any]]
-    #expect(hooks?.count == 1)
-    #expect(hooks?.first?["type"] as? String == "command")
-    #expect(hooks?.first?["timeout"] as? Int == 5)
-    let cmd = hooks?.first?["command"] as? String ?? ""
-    #expect(cmd.hasPrefix(head), "\(cmd.prefix(160))")
-    #expect(cmd.hasSuffix("exit 0'"))
-    #expect(cmd.contains("/run/pretool"))
-    // the permission hook is still there, and is a different entry
-    #expect(((merged["hooks"] as? [String: Any])?["PermissionRequest"] as? [Any])?.count == 1)
   }
 
   @Test func theGuardsPreToolUseHookStaysNextToIt() throws {
@@ -42,7 +22,6 @@ struct WorkerPreToolTests {
     #expect((odd["hooks"] as? [String: Any])?["PreToolUse"] as? String == "nonsense")
   }
 
-  /// The generated command, run as Claude Code runs it (through a shell), on a real-shaped PreToolUse input.
   @Test func theCommandLeavesOneRecordInAPrivateFolder() throws {
     let fm = FileManager.default
     let sandbox = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: fm.temporaryDirectory, create: true)

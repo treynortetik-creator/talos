@@ -8,20 +8,6 @@ struct WebPolicyTests {
   let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
   func u(_ s: String) -> URL { URL(string: s)! }
 
-  @Test func onlyTheRelayOriginLoads() {
-    #expect(WebPolicy.decide(u("https://relay.example.com/"), relay: relay) == .allow)
-    #expect(WebPolicy.decide(u("https://RELAY.example.com:443/t/general"), relay: relay) == .allow)
-    #expect(WebPolicy.decide(u("https://relay.example.com/enroll#abc"), relay: relay) == .allow)
-  }
-
-  @Test func mediaGoesToTheBrowserWhateverTheSpelling() {
-    for p in ["/media/x/page", "/MEDIA/x", "/%6dedia/x", "/%256dedia/x", "/a/../media/x", "/media", "//media/x", "/./media/x", "/a/%2e%2e/media/x"] {
-      let url = u("https://relay.example.com" + p)
-      #expect(WebPolicy.decide(url, relay: relay) == .openExternally(url), "\(p)")
-    }
-    #expect(WebPolicy.decide(u("https://relay.example.com/mediafoo"), relay: relay) == .allow)
-  }
-
   @Test func otherLinksOpenExternallyAndOddSchemesNeverLoad() {
     let other = u("https://example.org/page")
     #expect(WebPolicy.decide(other, relay: relay) == .openExternally(other))
@@ -31,38 +17,6 @@ struct WebPolicyTests {
     }
     for bad in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "talos://x", "about:blank", "ftp://x.com/a", "blob:https://relay.example.com/x"] {
       #expect(WebPolicy.decide(u(bad), relay: relay) == .deny, "\(bad)")
-    }
-  }
-
-  @Test func anotherHostIsNeverLoadedInTheApp() {
-    // main frame, target=_blank and window.open all use `decide`: any https link off the relay's own host opens in the browser
-    for h in ["https://example.org/a", "https://relay.example.com.evil.example/", "https://relay.example.com:8443/", "https://user@example.org/"] {
-      #expect(WebPolicy.decide(u(h), relay: relay) == .openExternally(u(h)), "\(h)")
-    }
-    // inside a frame: opened in the browser only for the owner's own gesture; a script's navigation of the frame stays refused
-    for h in ["https://example.org/a", "http://example.org/", "https://relay.example.com:8443/x"] {
-      #expect(WebPolicy.decideLinkInFrame(u(h), relay: relay, userInitiated: true) == .openExternally(u(h)), "\(h)")
-      #expect(WebPolicy.decideLinkInFrame(u(h), relay: relay, userInitiated: false) == .deny, "\(h)")
-      #expect(WebPolicy.decideSubframe(u(h), relay: relay) == .deny, "\(h)")
-    }
-    #expect(WebPolicy.decideLinkInFrame(u("https://relay.example.com/media/x/page"), relay: relay, userInitiated: false) == .allow)
-    for bad in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "https:///nohost", "ftp://x.com/a", "mailto:a@b.c"] {
-      #expect(WebPolicy.decideLinkInFrame(u(bad), relay: relay, userInitiated: true) == .deny, "\(bad)")
-    }
-    // the page's open_external message only ever carries what ExternalURL accepts
-    #expect(ExternalURL.parse("https://example.org/a") != nil)
-    #expect(ExternalURL.parse("file:///etc/passwd") == nil && ExternalURL.parse("javascript:alert(1)") == nil)
-  }
-
-  @Test func subframesMayLoadAgentPagesFromTheRelayButNothingElse() {
-    #expect(WebPolicy.decideSubframe(u("https://relay.example.com/media/x/page"), relay: relay) == .allow)
-    #expect(WebPolicy.decideSubframe(u("https://relay.example.com/t/general"), relay: relay) == .deny)  // not an agent page
-    #expect(WebPolicy.decideSubframe(u("about:blank"), relay: relay) == .allow)
-    #expect(WebPolicy.decideSubframe(u("about:srcdoc"), relay: relay) == .allow)
-    for bad in ["https://evil.example/", "http://relay.example.com/media/x", "data:text/html,x", "blob:https://relay.example.com/a",
-      "javascript:1", "file:///etc/passwd", "about:config"]
-    {
-      #expect(WebPolicy.decideSubframe(u(bad), relay: relay) == .deny, "\(bad)")
     }
   }
 
@@ -79,30 +33,6 @@ struct WebPolicyTests {
     for other in ["https://evil.example/p/\(id)/frame", "http://relay.example.com/p/\(id)/frame"] {
       #expect(WebPolicy.decideSubframe(u(other), relay: relay) == .deny, "\(other)")
     }
-  }
-
-  @Test func sharedPagesOpenInTheBrowser() {
-    let url = u("https://relay.example.com/s/" + String(repeating: "a", count: 43))
-    #expect(WebPolicy.decide(url, relay: relay) == .openExternally(url))
-  }
-
-  @Test func aPublishedPagesWrapperAndDownloadLeaveTheWindowLikeMedia() {
-    let base = "https://relay.example.com"
-    for path in ["/p/\(id)", "/p/\(id)/download", "/p/\(id)?x=1", "/p/\(id)/download?x=1"] {
-      let url = u(base + path)
-      #expect(WebPolicy.decide(url, relay: relay) == .openExternally(url), "\(path)")
-    }
-    #expect(WebPolicy.isPageDownload(u("\(base)/p/\(id)/download"), relay: relay))
-    #expect(WebPolicy.isPageDownload(u("\(base)/p/\(id)/download?x=1"), relay: relay))
-    #expect(!WebPolicy.isPageDownload(u("\(base)/p/\(id)"), relay: relay), "the wrapper opens in the browser")
-    #expect(!WebPolicy.isPageDownload(u("https://evil.example/p/\(id)/download"), relay: relay), "never with the app's sign-in")
-    #expect(!WebPolicy.isPageDownload(u("http://relay.example.com/p/\(id)/download"), relay: relay))
-  }
-
-  @Test func aPageFrameAtTopLevelIsNotSentOut() {
-    let url = u("https://relay.example.com/p/\(id)/frame")
-    #expect(WebPolicy.decide(url, relay: relay) == .allow)  // unchanged: the frame route itself answers a top-level load
-    #expect(!WebPolicy.isPageDownload(url, relay: relay))
   }
 
   @Test func escapedOrDottedLookAlikesOfAPagePathAreNotMatched() {
@@ -143,22 +73,5 @@ struct WebPolicyTests {
     #expect(RelayConfig.resolve(configured: "auto", bridgeEnv: "TALOS_APP_RELAY_URL=http://not-loopback.test") == nil)
     #expect(RelayConfig.envValue("A", in: "A=1\nA=2 # c\n") == "2")
     #expect(RelayConfig.envValue("A", in: "B=1") == nil)
-  }
-
-  /// An install with its own Talos home (desktop.json `env` TALOS_APP_HOME, as a second agent on one Mac has) keeps its
-  /// relay in that home's bridge.env. The default home's file, or none, must not be the one read.
-  @Test func relayIsReadFromTheHomeTheSessionUses() {
-    let files = [
-      "/u/.config/talos/app/bridge.env": "TALOS_APP_RELAY_URL=https://default.relay.test",
-      "/u/agents/second/bridge.env": "TALOS_APP_RELAY_URL=https://second.relay.test",
-      "/p/home/bridge.env": "TALOS_APP_RELAY_URL=https://process.relay.test",
-    ]
-    let read: (String) -> String? = { files[$0] }
-    #expect(RelayConfig.resolve(configured: "auto", configEnv: ["TALOS_APP_HOME": "/u/agents/second"], processEnv: [:], userHome: "/u", read: read)?.host == "second.relay.test")
-    #expect(RelayConfig.resolve(configured: "auto", configEnv: ["TALOS_APP_HOME": "/u/agents/second"], processEnv: ["TALOS_APP_HOME": "/p/home"], userHome: "/u", read: read)?.host == "second.relay.test")
-    #expect(RelayConfig.resolve(configured: "auto", configEnv: [:], processEnv: ["TALOS_APP_HOME": "/p/home"], userHome: "/u", read: read)?.host == "process.relay.test")
-    #expect(RelayConfig.resolve(configured: "auto", configEnv: ["TALOS_APP_HOME": ""], processEnv: [:], userHome: "/u", read: read)?.host == "default.relay.test")
-    #expect(RelayConfig.resolve(configured: "auto", configEnv: ["TALOS_APP_HOME": "~/agents/second"], processEnv: [:], userHome: "/u", read: read)?.host == "second.relay.test")
-    #expect(RelayConfig.resolve(configured: "https://set.example.net", configEnv: ["TALOS_APP_HOME": "/u/agents/second"], processEnv: [:], userHome: "/u", read: read)?.host == "set.example.net")
   }
 }

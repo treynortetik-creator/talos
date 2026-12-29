@@ -331,6 +331,7 @@ export function createSocketState(c: SocketCtx) {
   }
   const refreshQueued = () => {
     const waitingFiles = Object.fromEntries(c.outbox.flatMap((e) => (e.files ? [[e.clientMsgId, e.files]] : [])))
+    for (const id of c.uploaded.keys()) if (!Object.hasOwn(waitingFiles, id)) c.uploaded.delete(id)
     if (store.getState().waitingFiles || Object.keys(waitingFiles).length) set(() => ({ waitingFiles }))
     setMeta({ queuedIds: c.outbox.map((e) => e.clientMsgId) })
   }

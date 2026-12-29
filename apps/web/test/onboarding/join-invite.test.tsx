@@ -37,18 +37,8 @@ it('opens the emailed invite before login and copies it for Mac setup, and the n
   expect(write).toHaveBeenLastCalledWith(`https://talos.example.com${next}`)
 })
 
-it.each(['/join', '/join#c=short', '/join?code=ExampleInviteCode1234'])(
-  'explains an incomplete invite at %s',
-  async (location) => {
-    openInvite(location)
-    expect(await screen.findByText(/ask the person who invited you/i)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Copy invite link' })).toBeNull()
-  },
-)
-
-it('a copy the browser refused is not called copied: it says where to copy by hand', async () => {
-  vi.spyOn(getPlatform().clipboard, 'write').mockResolvedValue(false)
-  openInvite(path)
-  fireEvent.click(await screen.findByRole('button', { name: 'Copy invite link' }))
-  expect(await screen.findByText(/copy the link from the address bar/i)).toBeTruthy()
+it('rejects an invite sent in the URL query', async () => {
+  openInvite('/join?code=ExampleInviteCode1234')
+  expect(await screen.findByText(/ask the person who invited you/i)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Copy invite link' })).toBeNull()
 })

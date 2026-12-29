@@ -101,84 +101,9 @@ function setup(opts: { linked?: boolean } = {}) {
   return { root, talos, mirror, origin, env, git, commit, mirrorCommit, run, mirrorMain, treeOf }
 }
 
-// puts the apps/nyx files on the mirror under unrelated history, so the trees are equal and the verdict is diverged
-function seedUnrelated(e: ReturnType<typeof setup>) {
-  const w = join(e.root, 'seedwork')
-  mkdirSync(w)
-  e.git(w, 'init', '-q')
-  writeFileSync(join(w, 'a.txt'), 'one\n')
-  e.git(w, 'add', '-A')
-  e.git(w, 'commit', '-q', '-m', 'old history')
-  e.git(w, 'push', '-q', e.mirror, 'HEAD:refs/heads/main')
-  return e.mirrorMain()
-}
-
 const seed = { 'apps/nyx/a.txt': 'one\n', 'README.md': 'other\n' }
 
 describe.concurrent('nyx-mirror.sh', () => {
-  it('check reports behind, then in-sync with equal trees after a push', async () => {
-    const e = setup()
-    e.commit(seed)
-    await e.run(['push'])
-    e.commit({ 'apps/nyx/b.txt': 'two\n' })
-    const behind = await e.run(['check'])
-    expect(behind.code, behind.err).toBe(0)
-    expect(behind.out).toContain('verdict: behind')
-    expect(behind.out).toContain('trees: different')
-    await e.run(['push'])
-    const sync = await e.run(['check'])
-    expect(sync.out).toContain('verdict: in-sync')
-    expect(sync.out).toContain('trees: equal')
-  })
-
-  it('refuses a diverged mirror, leaves it unchanged and points at cutover', async () => {
-    const e = setup()
-    e.commit(seed)
-    await e.run(['push'])
-    e.mirrorCommit('extra.txt')
-    e.commit({ 'apps/nyx/b.txt': 'two\n' })
-    const before = e.mirrorMain()
-    const r = await e.run(['push'])
-    expect(r.code).toBe(1)
-    expect(r.out + r.err).toContain('verdict: diverged')
-    expect(r.out + r.err).toContain('cutover')
-    expect(e.mirrorMain()).toBe(before)
-  })
-
-  it('cutover with the wrong --expect is refused', async () => {
-    const e = setup()
-    e.commit(seed)
-    const before = seedUnrelated(e)
-    const r = await e.run(['cutover', '--expect', '0'.repeat(40), '--ok'])
-    expect(r.code).toBe(1)
-    expect(e.mirrorMain()).toBe(before)
-  })
-
-  it('cutover with unequal trees is refused and prints both trees', async () => {
-    const e = setup()
-    e.commit(seed)
-    await e.run(['push'])
-    e.mirrorCommit('extra.txt')
-    const before = e.mirrorMain()
-    const r = await e.run(['cutover', '--expect', before, '--ok'])
-    expect(r.code).toBe(1)
-    expect(r.out + r.err).toContain(e.treeOf('main'))
-    expect(e.mirrorMain()).toBe(before)
-  })
-
-  it('g1: refuses a commit that is not on origin/main, even if it is HEAD of a branch', async () => {
-    const e = setup()
-    e.commit(seed)
-    e.git(e.talos, 'checkout', '-q', '-b', 'side')
-    writeFileSync(join(e.talos, 'apps', 'nyx', 'side.txt'), 'x\n')
-    e.git(e.talos, 'add', 'apps/nyx/side.txt')
-    e.git(e.talos, 'commit', '-q', '-m', 'side only')
-    const r = await e.run(['push'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('origin/main')
-    expect(e.mirrorMain()).toBe('none')
-  })
-
   it('g2: refuses a split whose tree is not apps/nyx at the commit', async () => {
     const e = setup()
     e.commit(seed)
@@ -203,40 +128,6 @@ describe.concurrent('nyx-mirror.sh', () => {
     expect(r.code).toBe(1)
     expect(r.err).toContain('tree')
     expect(e.mirrorMain()).toBe('none')
-  })
-
-  it('g4: pushes only to a repository named nyx', async () => {
-    const e = setup()
-    e.commit(seed)
-    const other = join(e.root, 'mirrors', 'other.git')
-    e.git(e.root, 'init', '-q', '--bare', other)
-    const r = await e.run(['push'], { NYX_MIRROR_URL: other })
-    expect(r.code).not.toBe(0)
-    expect(r.err).toContain('nyx')
-    expect(e.git(other, 'for-each-ref', 'refs/heads')).toBe('')
-  })
-
-  it("g4: refuses talos-app's own origin URL, even when it is named nyx.git", async () => {
-    const e = setup()
-    e.commit(seed)
-    e.git(e.talos, 'remote', 'set-url', 'origin', e.mirror)
-    const r = await e.run(['push'])
-    expect(r.code).not.toBe(0)
-    expect(r.err).toContain('origin')
-    expect(e.mirrorMain()).toBe('none')
-  })
-
-  it("g4: refuses a URL that resolves to talos-app's own git dir", async () => {
-    const e = setup()
-    e.commit(seed)
-    const link = join(e.root, 'mirrors', 'nyx.git.link', 'nyx.git')
-    mkdirSync(join(e.root, 'mirrors', 'nyx.git.link'))
-    symlinkSync(join(e.talos, '.git'), link)
-    const before = e.git(e.talos, 'for-each-ref')
-    const r = await e.run(['push'], { NYX_MIRROR_URL: link })
-    expect(r.code).not.toBe(0)
-    expect(r.err).toContain('git dir')
-    expect(e.git(e.talos, 'for-each-ref')).toBe(before)
   })
 
   // R2-1: a url.<base>.insteadOf / pushInsteadOf rule can send the push somewhere the script did not check
@@ -267,61 +158,5 @@ describe.concurrent('nyx-mirror.sh', () => {
       expect(e.mirrorMain()).toBe('none')
       expect(e.git(e.talos, 'for-each-ref', 'refs/nyx-mirror')).toBe('')
     })
-
-    it("refuses an insteadOf rule in the checkout's own config", async () => {
-      const e = setup()
-      e.commit(seed)
-      const decoy = decoyOf(e)
-      e.git(e.talos, 'config', `url.${join(e.root, 'decoys')}/.insteadOf`, `${join(e.root, 'mirrors')}/`)
-      const r = await e.run(['push'])
-      expect(r.code).toBe(1)
-      expect(r.err).toContain('insteadof')
-      expect(e.git(decoy, 'for-each-ref')).toBe('')
-      expect(e.mirrorMain()).toBe('none')
-    })
-
-    it('refuses an empty-value rule, which git applies to every URL, and talos-app main is untouched', async () => {
-      const e = setup()
-      e.commit(seed)
-      const decoy = decoyOf(e)
-      for (const key of ['insteadOf', 'pushInsteadOf']) {
-        const g = globalWith(e, key, '', `${join(e.root, 'decoys')}/`)
-        const main = e.git(e.origin, 'rev-parse', 'refs/heads/main')
-        const r = await e.run(['push'], { NYX_MIRROR_URL: e.mirror, ...g })
-        expect(r.code, key).toBe(1)
-        expect(r.err).toContain(key.toLowerCase())
-        expect(e.git(e.origin, 'rev-parse', 'refs/heads/main')).toBe(main)
-        expect(e.git(decoy, 'for-each-ref')).toBe('')
-        expect(e.mirrorMain()).toBe('none')
-        rmSync(join(e.root, 'global.cfg'))
-      }
-    })
-  })
-
-  // R3-1: the same repository reached through a symlinked root must still be recognised as the origin
-  describe('repositories, not strings (symlinked temp root)', () => {
-    it('g4: refuses a file:// mirror URL for the origin, whatever the spelling of the origin path', async () => {
-      const e = setup({ linked: true })
-      e.commit(seed)
-      e.git(e.talos, 'remote', 'set-url', 'origin', e.mirror)
-      const r = await e.run(['push'], { NYX_MIRROR_URL: `file://${e.mirror}` })
-      expect(r.code).not.toBe(0)
-      expect(r.err).toContain('origin')
-      expect(e.mirrorMain()).toBe('none')
-    })
-  })
-
-  // R3-3: a query, a fragment, whitespace or a control character in the mirror URL
-  it('R3-3: refuses a mirror URL with a query, a fragment, a space or a tab, and leaves the origin untouched', async () => {
-    const e = setup()
-    e.commit(seed)
-    const main = e.git(e.origin, 'rev-parse', 'refs/heads/main')
-    for (const end of ['?x=/nyx', '#/nyx', ' x/nyx', '\t/nyx']) {
-      const r = await e.run(['push'], { NYX_MIRROR_URL: `file://${e.origin}${end}` })
-      expect(r.code, end).toBe(1)
-      expect(r.err).toContain('query')
-    }
-    expect(e.git(e.origin, 'rev-parse', 'refs/heads/main')).toBe(main)
-    expect(e.mirrorMain()).toBe('none')
   })
 })

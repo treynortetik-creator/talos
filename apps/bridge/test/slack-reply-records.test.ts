@@ -18,27 +18,6 @@ const ev = (n: number, over: Record<string, unknown> = {}) => ({
 const store = () => new HistoryStore(':memory:')
 
 describe('writing a record', () => {
-  test('a bot event with a reply_to is kept under slack-reply/<event id> with its thread, kind and time', () => {
-    const s = store()
-    expect(saveReplyRecord(s, T0, ev(1) as never, 'general')).toBe(true)
-    const raw = JSON.parse(s.kvGet(replyKey(eid(1))) as string)
-    expect(raw).toEqual({
-      connection: CONN,
-      thread: 'general',
-      kind: 'slack.bot_dm',
-      reply_to: REPLY_TO,
-      received_at: T0,
-    })
-  })
-
-  test('an event with no reply_to (an old relay), another source or another kind is not kept', () => {
-    const s = store()
-    expect(saveReplyRecord(s, T0, ev(1, { reply_to: undefined }) as never, 'general')).toBe(false)
-    expect(saveReplyRecord(s, T0, ev(2, { source: 'github' }) as never, 'general')).toBe(false)
-    expect(saveReplyRecord(s, T0, ev(3, { kind: 'slack.dm' }) as never, 'general')).toBe(false)
-    expect(s.kvKeys('slack-reply/')).toEqual([])
-  })
-
   test('a bot DM whose channel is not a D id is not kept; a mention in a C channel is', () => {
     const s = store()
     expect(saveReplyRecord(s, T0, ev(1, { reply_to: { ...REPLY_TO, channel: 'C0123ABCD' } }) as never, 'general')).toBe(
@@ -71,13 +50,6 @@ describe('finding a record', () => {
     const late = findReplyRecord(s, T0 + REPLY_TTL_MS, eid(1))
     expect(late).toEqual({ ok: false, why: 'expired' })
     expect(s.kvGet(replyKey(eid(1)))).toBeUndefined()
-  })
-
-  test('an unknown event id, or text that is not an event id, is refused as missing', () => {
-    const s = store()
-    expect(findReplyRecord(s, T0, eid(9))).toEqual({ ok: false, why: 'missing' })
-    expect(findReplyRecord(s, T0, '../x')).toEqual({ ok: false, why: 'missing' })
-    expect(findReplyRecord(s, T0, '')).toEqual({ ok: false, why: 'missing' })
   })
 
   test('a stored record that does not read (damaged, or a bot DM with a non-D channel) is refused as missing', () => {

@@ -66,36 +66,37 @@ export class FileIndexer {
       .all(FILES_PER_TICK) as Array<{ media_id: string; ord: number }>
     const mark = db.query("UPDATE fts_files_v2 SET state = ? WHERE ord = ? AND media_id = ? AND state = 'pending'")
     let settled = false
-    for (const r of rows) {
+    for (let i = 0; i < rows.length; ) {
+      const ord = rows[i].ord
+      const ids: string[] = []
+      while (rows[i]?.ord === ord) ids.push(rows[i++].media_id)
       const hwm = Number(this.store.kvGet(KV_HWM) ?? 0) || 0
-      const row = db.query('SELECT 1 FROM msg_fts_v2 WHERE rowid = ?').get(r.ord)
-      if (!row) {
-        // the message itself is not indexed yet: wait, unless it is gone for good
-        if (r.ord <= hwm) {
-          mark.run('skipped', r.ord, r.media_id)
-          settled = true
-        }
-        continue
-      }
+      const indexed = db.query('SELECT 1 FROM msg_fts_v2 WHERE rowid = ?').get(ord)
+      if (!indexed && ord > hwm) continue
       settled = true
-      const text = this.read(r.media_id, this.ownRef(r.ord, r.media_id))
-      if (text === null) {
-        mark.run('skipped', r.ord, r.media_id)
-        continue
-      }
+      const files = ids.map((id) => ({ id, text: indexed ? this.read(id, this.ownRef(ord, id)) : null }))
       db.transaction(() => {
-        // The file was read outside this transaction. Another process may have wiped the index or taken the file off the
-        // message since: then it is no longer queued, and its text must not go in (after a wipe it would go in twice).
-        if (mark.run('done', r.ord, r.media_id).changes === 0) return
+        // A wipe or edit during the reads can remove some or all of the queued files.
+        const texts: string[] = []
+        for (const { id, text } of files) {
+          const changed = mark.run(text === null ? 'skipped' : 'done', ord, id).changes
+          if (changed && text !== null) texts.push(text)
+        }
+        if (!texts.length) return
         // A shared page's files are page material: their text goes where owner-only search cannot reach it. Read inside the
         // write transaction, so an edit that turns the message into a share cannot land between the read and the write.
         const shared = db
           .query("SELECT json_type(json, '$.share_content') AS t FROM messages WHERE ord = ?")
-          .get(r.ord) as { t: string | null } | null
+          .get(ord) as { t: string | null } | null
         const col = shared?.t === 'object' ? 'share_files' : 'files'
+        const separator = `\n${FILE_BREAK}\n`
+        const text = texts.join(separator)
+        // Empty files add a break only after the column has some text.
+        let start = 0
+        while (texts[start] === '') start++
         db.query(
           `UPDATE msg_fts_v2 SET ${col} = CASE WHEN ${col} = '' THEN ? ELSE ${col} || char(10) || '${FILE_BREAK}' || char(10) || ? END WHERE rowid = ?`,
-        ).run(text, text, r.ord)
+        ).run(text.slice(start * separator.length), text, ord)
       }).immediate()
     }
     if (more) return true

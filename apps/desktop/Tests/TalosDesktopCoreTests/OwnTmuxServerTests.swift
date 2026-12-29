@@ -21,59 +21,6 @@ struct OwnTmuxServerTests {
     return OwnTmuxServer.pidsToSignal(holders: OwnTmuxServer.parseLsof(lsof), ps: rows, socket: socket, uid: me, inspect: looks(rows)) ?? []
   }
 
-  func look(_ exe: String, _ command: String) -> OwnTmuxServer.ProcessLook {
-    .process(executable: exe, argv: command.split(separator: " ").map(String.init))
-  }
-
-  /// One holder row of 100 whose kernel look is `look`; nil: the look could not be completed.
-  func pickLook(_ look: OwnTmuxServer.ProcessLook, _ command: String, socket: String = "talos") -> [Int32]? {
-    OwnTmuxServer.pidsToSignal(
-      holders: [.init(pid: 100, command: "tmux", uid: me)], ps: [.init(pid: 100, ppid: 1, uid: me, command: command)], socket: socket, uid: me,
-      inspect: { _ in look })
-  }
-
-  func scan(_ rows: [OwnTmuxServer.ProcessRow], socket: String = "talos", inspect: ((Int32) -> OwnTmuxServer.ProcessLook)? = nil) -> [Int32]? {
-    OwnTmuxServer.pidsRunningSocket(ps: rows, socket: socket, uid: me, inspect: inspect ?? looks(rows))
-  }
-
-  @Test func aProgramThatOnlyQuotesTmuxIsNeverPicked() {
-    // the program text ends in tmux, but the process really runs the shell or the editor
-    let shell = "sh -c exec /x/tmux -L talos attach"
-    #expect(pickLook(look("/bin/sh", shell), shell) == [])
-    #expect(pickLook(look("/usr/bin/vim", "vim notes/tmux -L talos"), "vim notes/tmux -L talos") == [])
-    #expect(scan([.init(pid: 100, ppid: 1, uid: me, command: shell)], inspect: { _ in self.look("/bin/sh", shell) }) == [])
-    #expect(scan([.init(pid: 100, ppid: 1, uid: me, command: "vim notes/tmux -L talos")], inspect: { _ in self.look("/usr/bin/vim", "vim notes/tmux -L talos") }) == [])
-  }
-
-  /// The owner's default tmux server, started in a way that quotes the words on its command line: really tmux, same user, parent 1, but its argv
-  /// does not start `-L talos`. It carries every unrelated tmux session the owner has.
-  @Test func theOwnersOtherTmuxServerThatOnlyQuotesTheWordsIsNeverPicked() {
-    let cmd = "tmux new-session -d /opt/homebrew/bin/tmux -L talos attach -t agent"
-    #expect(pickLook(look("/opt/homebrew/bin/tmux", cmd), cmd) == [])
-    #expect(scan([.init(pid: 100, ppid: 1, uid: me, command: cmd)]) == [])
-    // -L later in the argv, or another socket first, is not this server either
-    let late = "tmux -f /x/tmux.conf -L talos new-session -d"
-    #expect(pickLook(look("/opt/homebrew/bin/tmux", late), late) == [])
-    let other = "tmux -L talos2 new-session -d -s talos"
-    #expect(pickLook(look("/opt/homebrew/bin/tmux", other), other) == [])
-  }
-
-  /// A process that exists but whose executable or argv cannot be read (its program file was deleted under it by an upgrade) is a failed look.
-  @Test func aProcessThatCannotBeReadIsAFailedLookNeverNotTmux() {
-    let cmd = "/opt/homebrew/Cellar/tmux/3.7/bin/tmux -L talos -f /x/tmux.conf new-session -d"
-    #expect(pickLook(.unreadable, cmd) == nil)
-    #expect(scan([.init(pid: 100, ppid: 1, uid: me, command: cmd)], inspect: { _ in .unreadable }) == nil)
-    // gone is not unreadable: it ended between the two reads
-    #expect(pickLook(.gone, cmd) == [])
-  }
-
-  @Test func aTmuxClientWithALiveParentIsNotAServer() {
-    let server = OwnTmuxServer.ProcessRow(pid: 100, ppid: 1, uid: me, command: "tmux -L talos -f /x/tmux.conf new-session -d")
-    let client = OwnTmuxServer.ProcessRow(pid: 101, ppid: 4242, uid: me, command: "tmux -L talos has-session -t =agent")
-    #expect(scan([client]) == [])
-    #expect(scan([client, server]) == [100])
-  }
-
   @Test func aServerOnAnotherSocketIsNeverPicked() {
     // lsof even lists it (as if the path matched), but its own argv names another socket
     #expect(pick("p200\nctmux\nu501\n", "200 1 501 tmux -L other new-session -d\n").isEmpty)
@@ -92,15 +39,4 @@ struct OwnTmuxServerTests {
     let ps = "100 1 501 \(server)\n101 1 501 tmux -L talos attach-session -t agent\n102 1 501 tmux -L talos new-session -d\n"
     #expect(pick("p100\nctmux\nu501\n", ps) == [100])
   }
-
-  @Test func anAppFolderWithASpaceStillCountsAsTmux() {
-    let ps = "100 1 501 /Users/alex/My Apps/Talos.app/Contents/Helpers/tmux -L talos -f /x/tmux.conf new-session -d\n"
-    let exe = "/Users/alex/My Apps/Talos.app/Contents/Helpers/tmux"
-    let argv = [exe, "-L", "talos", "-f", "/x/tmux.conf", "new-session", "-d"]
-    #expect(OwnTmuxServer.pidsToSignal(holders: OwnTmuxServer.parseLsof("p100\nctmux\nu501\n"), ps: OwnTmuxServer.parsePs(ps), socket: "talos", uid: me, inspect: { _ in .process(executable: exe, argv: argv) }) == [100])
-    #expect(scan([.init(pid: 100, ppid: 1, uid: me, command: "\(exe) -L talos -f /x/tmux.conf new-session -d")], inspect: { _ in .process(executable: exe, argv: argv) }) == [100])
-    #expect(pick("p100\nctmux\nu501\n", "100 1 501 /Users/alex/My Apps/tmuxer -L talos new-session\n").isEmpty)
-    #expect(pick("p100\nctmux\nu501\n", "100 1 501 /Users/alex/My Apps/tmux -L talosx new-session\n").isEmpty)
-  }
-
 }

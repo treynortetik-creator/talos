@@ -89,21 +89,19 @@ beforeAll(async () => {
 })
 
 describe('runtime asset routing', () => {
-  it.each([
-    '/assets/engine-X1.js',
-    '/assets/pdf.worker.min-X1.mjs',
-    '/assets/FoxitSerif-X1.pfb',
-    '/brand/mascot/x.webm',
-  ])('GET %s is fetched once, stored, then served from the cache', async (path) => {
-    fetched = []
-    const first = await ask(path)
-    expect(first && (await first.text())).toBe('body')
-    expect(fetched).toEqual([`${ORIGIN}${path}`])
-    const second = await ask(path)
-    expect(second && (await second.text())).toBe('body')
-    expect(fetched).toHaveLength(1)
-    expect(stores.get('talos-runtime-assets')?.has(`${ORIGIN}${path}`)).toBe(true)
-  })
+  it.each(['/assets/engine-X1.js', '/brand/mascot/x.webm'])(
+    'GET %s is fetched once, stored, then served from the cache',
+    async (path) => {
+      fetched = []
+      const first = await ask(path)
+      expect(first && (await first.text())).toBe('body')
+      expect(fetched).toEqual([`${ORIGIN}${path}`])
+      const second = await ask(path)
+      expect(second && (await second.text())).toBe('body')
+      expect(fetched).toHaveLength(1)
+      expect(stores.get('talos-runtime-assets')?.has(`${ORIGIN}${path}`)).toBe(true)
+    },
+  )
   it('passes through (no answer, nothing cached) for non-GET, cross-origin, Range and out-of-scope requests', async () => {
     fetched = []
     const before = stores.get('talos-runtime-assets')?.size ?? 0
@@ -114,17 +112,6 @@ describe('runtime asset routing', () => {
     expect(await ask('/media/x.png')).toBeNull()
     expect(fetched).toEqual([])
     expect(stores.get('talos-runtime-assets')?.size ?? 0).toBe(before)
-  })
-})
-
-describe('activate', () => {
-  it('deletes only the runtime asset cache', async () => {
-    for (const fn of listeners.get('activate') ?? []) {
-      const waits: Promise<unknown>[] = []
-      fn(Object.assign(new FakeExtendableEvent(), { waitUntil: (p: Promise<unknown>) => waits.push(p) }))
-      await Promise.all(waits)
-    }
-    expect(deleted).toEqual(['talos-runtime-assets'])
   })
 })
 

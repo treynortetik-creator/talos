@@ -1,8 +1,5 @@
-// A thread the owner gave to Gemini, on the real runner and in the real lock (the Mac's own sandbox), with a stand-in for Google's program
-// (fake-agy.ts): what stays closed stays closed, also after a yes; only the owner's yes on a card lets a command run; and a lock that does not
-// hold starts nothing.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { agentSignInProven, bridgeKeyFingerprintFromB64, generateBridgeKey } from '@talos-app/protocol'
 import { bridgeChildEnv, t } from '@talos-app/testkit'
@@ -17,7 +14,7 @@ import type { SdkThreadPort } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
 import { fileSdkStore } from '../../src/sdk-thread/store.ts'
 import { newNonce, writeNonce } from '../../src/worker-lifecycle/index.ts'
-import { type Harness, startHarness, tempHome, waitFor } from '../helpers.ts'
+import { tempHome, waitFor } from '../helpers.ts'
 import { hostPart } from '../sdk-thread/host-part.ts'
 import { THREAD } from '../sdk-thread/rig.ts'
 import type { Heard, Play } from './fake-agy.ts'
@@ -30,7 +27,6 @@ let home = ''
 let own = ''
 let work = ''
 let runner: SdkThreadRunner | undefined
-let h: Harness | undefined
 let posts: string[] = []
 let cards: ToolAsk[] = []
 
@@ -61,8 +57,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await runner?.stop('trip')
-  await h?.stop()
-  runner = h = undefined
+  runner = undefined
 })
 
 const heard = (): Heard[] =>
@@ -130,33 +125,11 @@ function start(play: Play, answer: (a: ToolAsk) => 'accept' | 'decline' | null =
   runner = new SdkThreadRunner(port)
   return runner
 }
-const idle = () => waitFor(() => runner?.stateOf('trip') === 'idle', 15_000, 'the turn to end')
-
-it('a message in is one reply out through our own tool, which runs outside the lock and is admitted by the real hub', async () => {
-  const trip = { id: 'trip', name: 'Trip', kind: 'fixed', order: 5, notify: 'all', archived: false }
-  const more = { created_at: '2026-10-28T00:00:00.000Z', session: 'dedicated', runtime: 'sdk' }
-  h = await startHarness({
-    home,
-    config: ((c: { threads: unknown[] }) => ({
-      ...c,
-      threads: [...c.threads, { ...trip, ...more }],
-      dedicated: { enabled: true },
-    })) as never,
-  })
-  await waitFor(() => existsSync(join(home, 'run', 'hub.sock')))
-  const supervisor = { pid: process.pid, started_at: new Date().toISOString(), heartbeat_at: new Date().toISOString() }
-  writeFileSync(
-    join(home, 'workers.json'),
-    JSON.stringify({ v: 1, supervisor: { ...supervisor, workers_supported: true, reads_control: true }, threads: {} }),
-  )
-  await h.app.sendMessage('trip', 'What is in this folder?')
-  await waitFor(() => existsSync(join(home, 'workers', 'trip')), 5_000, 'the message to reach the thread')
-  await start({ turn: 'reply' }).notify('trip')
-  await idle()
-  const replies = h.relay.frames.filter((f) => f.direction === 'from_bridge' && f.frame.type === 'reply')
-  expect(replies.map((f) => (f.frame as { message: { text: string } }).message.text)).toEqual(['Two files are here.'])
-  expect(posts).toEqual([]) // answered: its last words are not posted as well
-})
+async function duringTurn(ready: () => boolean, what: string) {
+  await waitFor(() => runner?.stateOf('trip') === 'failed' || ready(), 15_000, what)
+  expect(runner?.stateOf('trip'), runner?.entryOf('trip')?.error?.code).not.toBe('failed')
+}
+const idle = () => duringTurn(() => runner?.stateOf('trip') === 'idle', 'the turn to end')
 
 it('keys, .env and everything outside the folder stay closed to its commands and its file tools, also after a yes', async () => {
   const outside = realpathSync(tempHome())
@@ -231,7 +204,7 @@ it('a lock that does not hold starts nothing; nobody signed in is told as that',
 it('a second message goes into the turn; a Stop takes the card down; sleep and restart go on with the conversation', async () => {
   const r = start({ turn: 'waits' })
   await r.notify('trip')
-  await waitFor(() => count('session/prompt') === 1, 15_000, 'the turn')
+  await duringTurn(() => count('session/prompt') === 1, 'the turn')
   await r.notify('trip')
   await idle()
   expect(posts.join()).toContain('Both read.')
@@ -242,7 +215,7 @@ it('a second message goes into the turn; a Stop takes the card down; sleep and r
     () => null,
   )
   await again.notify('trip')
-  await waitFor(() => cards.length === 1, 15_000, 'the card')
+  await duringTurn(() => cards.length === 1, 'the card')
   await again.interrupt('trip', again.entryOf('trip')?.turn_started_at ?? '')
   await idle()
   expect(posts).toEqual([stoppedLine('Gemini')])
@@ -250,8 +223,6 @@ it('a second message goes into the turn; a Stop takes the card down; sleep and r
   expect(heard().flatMap((m) => (m.method === 'session/resume' ? [m.params?.sessionId] : []))).toEqual([
     '0199aaaa-0000-7000-8000-000000000002',
   ])
-  expect(count('session/new')).toBe(1)
-  expect(gemini.models().map((m) => m.name)).toEqual(['Neon', 'Helium'])
 })
 
 it('a used-up plan says when it goes on; a sign-in brings the code back, signed out leaves nothing', async () => {

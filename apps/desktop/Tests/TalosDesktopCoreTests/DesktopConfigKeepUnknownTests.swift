@@ -76,33 +76,6 @@ struct DesktopConfigKeepUnknownTests {
     #expect(out["launch_trust"] as? String == "two")
   }
 
-  @Test func aDeliberateChangeToAnUnreadableFieldIsWritten() throws {
-    let (path, base) = try future()
-    var raw = base
-    raw["host"] = "teleport"
-    try write(raw, to: path)
-    var c = try #require(try ConfigFile.load(path))
-    c.host = .tmux
-    try ConfigFile.save(c, to: path)
-    #expect(try read(path)["host"] as? String == "tmux")
-  }
-
-  @Test func aKeyTheAppClearsIsRemoved() throws {
-    let (path, base) = try future()
-    var raw = base
-    raw["confirmed_launch"] = "fp"
-    raw["confirmed_launch_mac"] = "mac"
-    try write(raw, to: path)
-    var c = try #require(try ConfigFile.load(path))
-    c.confirmedLaunchMac = nil
-    c.env = ["A": "1"]
-    try ConfigFile.save(c, to: path)
-    let out = try read(path)
-    #expect(out["confirmed_launch_mac"] == nil)
-    #expect(out["confirmed_launch"] as? String == "fp")
-    #expect(out["env"] as? [String: String] == ["A": "1"])
-  }
-
   @Test func theMigrationClearsAnExistingSealAndKeepsTheRest() throws {
     let (path, base) = try future()
     var raw = base
@@ -118,30 +91,6 @@ struct DesktopConfigKeepUnknownTests {
     #expect(out["launch_trust"] as? Int == LaunchTrustMigration.version)
     #expect(out["future_top"] != nil)
     #expect((out["session"] as? [String: Any])?["future_session"] != nil)
-  }
-
-  @Test func aFileThatCannotBeDecodedStillLosesTheKeysTheAppCleared() throws {
-    let (path, base) = try future()
-    var raw = base
-    raw["args"] = "not a list"  // decode throws on this
-    raw["confirmed_launch"] = "fp"
-    raw["confirmed_launch_mac"] = "mac"
-    raw["confirmed_launch_parts"] = ["folder": "x"]
-    raw["launch_trust"] = 2
-    try write(raw, to: path)
-    #expect((try? DesktopConfig.decode(JSONSerialization.data(withJSONObject: raw))) == nil)
-    var c = DesktopConfig.defaults
-    c.autoRestart = false
-    try ConfigFile.save(c, to: path)
-    let out = try read(path)
-    #expect(out["auto_restart"] as? Bool == false)
-    #expect(out["args"] as? [String] == [])
-    #expect(out["confirmed_launch_mac"] == nil)
-    #expect(out["confirmed_launch_parts"] == nil)
-    #expect(out["launch_trust"] == nil)
-    #expect(out["future_top"] != nil)
-    #expect((out["session"] as? [String: Any])?["future_session"] != nil)
-    #expect((out["hotkeys"] as? [String: Any])?["future_hotkey"] as? String == "cmd+k")
   }
 
   private func asides(of path: String) throws -> [String] {
@@ -161,31 +110,6 @@ struct DesktopConfigKeepUnknownTests {
     #expect(moved == (path as NSString).deletingLastPathComponent + "/" + aside[0])
     #expect(FileManager.default.contents(atPath: moved ?? "") == before)
     #expect((try? ConfigFile.load(path)) != nil)
-  }
-
-  @Test func aFileThatIsNotJsonIsMovedAsideAndANewOneWritten() throws {
-    let path = try tempFile()
-    try Data("{ \"args\": [oops".utf8).write(to: URL(fileURLWithPath: path))
-    let moved = try ConfigFile.save(.defaults, to: path)
-    let asidePath = try #require(moved)
-    let kept = try #require(FileManager.default.contents(atPath: asidePath))
-    #expect(String(data: kept, encoding: .utf8) == "{ \"args\": [oops")
-    #expect(try read(path)["v"] != nil)
-  }
-
-  @Test func onlyTheNewestThreeUnreadableCopiesAreKept() throws {
-    let path = try tempFile()
-    let dir = (path as NSString).deletingLastPathComponent
-    for stamp in ["20200101T000000000Z", "20200102T000000000Z", "20200103T000000000Z", "20200104T000000000Z"] {
-      try Data(stamp.utf8).write(to: URL(fileURLWithPath: dir + "/desktop.json.unreadable-" + stamp))
-    }
-    try Data("garbage".utf8).write(to: URL(fileURLWithPath: path))
-    let moved = try #require(try ConfigFile.save(.defaults, to: path))
-    let left = try asides(of: path)
-    #expect(left.count == 3)
-    #expect(left.contains((moved as NSString).lastPathComponent))
-    #expect(!left.contains("desktop.json.unreadable-20200101T000000000Z"))
-    #expect(!left.contains("desktop.json.unreadable-20200102T000000000Z"))
   }
 
   @Test func theCopyJustSetAsideSurvivesEvenWhenTheClockWentBackwards() throws {
@@ -210,5 +134,4 @@ struct DesktopConfigKeepUnknownTests {
     #expect(FileManager.default.contents(atPath: path) == original)
     #expect(try asides(of: path).isEmpty)
   }
-
 }

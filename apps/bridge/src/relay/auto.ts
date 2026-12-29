@@ -3,8 +3,8 @@
 // On the bridge's poll (bridge.ts `notes`), when the owner connected the relay (`talos-app relay connect`, or the Mac app set it up)
 // and auto-update is on:
 //   - at most once an hour it asks the relay which release it is on and compares it with the published releases;
-//   - only when the relay is `behind` (never a relay built from main, one ahead of the list, or when nothing can be told), and this
-//     release was not already tried, it sends ONE redeploy request and says so in the default thread ("updating to X");
+//   - only when the relay is behind, :stable is ready and this release was not already tried, it sends ONE redeploy request
+//     and says so in the default thread ("updating to X");
 //   - it then follows that one attempt (a look at most every 20 s): "is on X" when the relay says so, or "didn't update" with the plain
 //     reason when Railway or the app said no, or when the relay did not move in ten minutes;
 //   - a failed release is not tried again by itself for 24 hours, and never when the relay did not come back from it: the owner may have
@@ -14,7 +14,9 @@
 // A row that could not be posted is kept there too (with its message id) and posted at a later look, so a restart does not lose it.
 import type { RelayConnectFileT, SecretStore } from '@talos-app/protocol'
 import { newId } from '@talos-app/protocol'
+import { createGuardedFetch, type GuardedFetch } from '@talos-app/protocol/guarded-fetch'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
+import { readJsonCapped } from '../json-capped.ts'
 import { RelayHttp } from '../relay-http.ts'
 import { compareSemver, feedDeps, loadReleases, relayReleaseState } from '../release-feed.ts'
 import { openSecretStore } from '../secrets/store.ts'
@@ -41,7 +43,7 @@ const FOLLOW_EVERY_MS = 20_000
 const SEMVER = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
 
 /** `railway`: tests hand in their stand-in Railway here (relay/cli.ts RelayCliDeps), never the process-wide seam. */
-export type AutoDeps = { secrets?: SecretStore; railway?: RailwayOptions }
+export type AutoDeps = { secrets?: SecretStore; railway?: RailwayOptions; registry?: GuardedFetch }
 /** `id`: the message id, the same on every try of one notice. */
 type Post = (text: string, id?: string) => Promise<unknown>
 
@@ -65,6 +67,39 @@ export function noteRelay(
 const failedRow = (release: string, why: string): string =>
   `Your online relay didn't update to ${release}: ${why}. Run talos-app relay update to try again.`
 const noTrailingDot = (s: string): string => s.replace(/[.\s]+$/, '')
+
+// Publishing can precede the :stable move by 15 minutes. An early redeploy spends the only attempt for 24 hours.
+async function imageReady(
+  target: string,
+  updatedAt: number | undefined,
+  now: number,
+  send: GuardedFetch = createGuardedFetch(),
+): Promise<boolean> {
+  const image = 'treynortetik-creator/talos-relay'
+  const signal = AbortSignal.timeout(10_000)
+  try {
+    const res = await send(`https://ghcr.io/token?scope=repository:${image}:pull`, { signal })
+    const token = res.status === 200 && ((await readJsonCapped(res)) as { token?: unknown } | null)?.token
+    if (typeof token === 'string' && token) {
+      const accept =
+        'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+      const digest = async (tag: string) => {
+        const head = await send(`https://ghcr.io/v2/${image}/manifests/${tag}`, {
+          method: 'HEAD',
+          signal,
+          headers: { authorization: `Bearer ${token}`, accept },
+        })
+        const value = head.headers.get('docker-content-digest')
+        return head.status === 200 && value && /^sha256:[a-f0-9]{64}$/.test(value) ? value : undefined
+      }
+      const [stable, version] = await Promise.all([digest('stable'), digest(target)])
+      if (stable) return stable === version
+    }
+  } catch {
+    // If the registry request fails, fall back to the release's last update.
+  }
+  return updatedAt !== undefined && now - updatedAt >= 20 * 60_000
+}
 
 async function look(ctx: BridgeContext, post: Post, deps: AutoDeps): Promise<number> {
   if (ctx.mode !== 'live' || ctx.worker) return 0
@@ -112,6 +147,7 @@ async function look(ctx: BridgeContext, post: Post, deps: AutoDeps): Promise<num
   const verdict = relayReleaseState({ release: health.release, version: health.version }, got.versions, got.failure)
   if (verdict.state !== 'behind') return 0
   const target = verdict.latest
+  if (!(await imageReady(target, got.updated_at, now, deps.registry))) return 0
   // the owner may have turned auto-update off or disconnected while the checks above were out: no new attempt then
   const freshConn = readConnection(home)
   const fresh = freshConn?.file

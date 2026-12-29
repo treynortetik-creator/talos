@@ -16,7 +16,11 @@ vi.mock('idb', () => ({
         createObjectStore: (n: string) => void db?.set(n, new Map()),
       })
     }
-    const s = (n: string) => db?.get(n) ?? ((db?.set(n, new Map()), db?.get(n)) as Map<string, unknown>)
+    const s = (n: string) => {
+      const store = db?.get(n) ?? new Map<string, unknown>()
+      db?.set(n, store)
+      return store
+    }
     return {
       put: async (n: string, v: { id?: string }, k?: string) => void s(n).set(k ?? (v.id as string), v),
       get: async (n: string, k: string) => s(n).get(k),

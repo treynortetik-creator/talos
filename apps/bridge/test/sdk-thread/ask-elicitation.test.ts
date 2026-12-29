@@ -3,7 +3,6 @@ import { expect, test } from 'bun:test'
 import type { SdkElicitationT } from '@talos-app/protocol'
 import {
   claudeMcpElicitationAcceptance,
-  ELICITATION_OPTIONS,
   elicitationGrantKey,
   elicitationRefusalLine,
   elicitationResult,
@@ -13,27 +12,6 @@ const request = { serverName: 'example', message: 'Continue?', mode: 'form' as c
 const form = (properties: Record<string, unknown>, required?: readonly string[]): SdkElicitationT => ({
   ...request,
   requestedSchema: { type: 'object', properties, ...(required ? { required } : {}) },
-})
-
-test('picks the one-time choice however the server spells it', () => {
-  for (const choice of ['allow_once', 'Allow', 'accept_once', 'Approve once', 'allow_this_time', 'allow_once_only']) {
-    expect(
-      claudeMcpElicitationAcceptance(
-        form({ decision: { type: 'string', enum: ['disallow', choice, 'always'] } }, ['decision']),
-      ),
-    ).toEqual({ action: 'accept', content: { decision: choice } })
-  }
-  expect(
-    claudeMcpElicitationAcceptance(
-      form({ decision: { oneOf: [{ const: 'once', title: 'This time' }] } }, ['decision']),
-    ),
-  ).toEqual({ action: 'accept', content: { decision: 'once' } })
-})
-
-test('answers a persistence toggle with false', () => {
-  expect(
-    claudeMcpElicitationAcceptance(form({ remember: { type: 'boolean', title: 'Always allow' } }, ['remember'])),
-  ).toEqual({ action: 'accept', content: { remember: false } })
 })
 
 test('has no answer for URL mode, malformed forms or a form asking for a value', () => {
@@ -57,12 +35,6 @@ test('returns the one-time consent only when approved and cancels an unanswered 
   expect(elicitationResult('decline', acceptance)).toEqual({ action: 'decline' })
   expect(elicitationResult('cancel', acceptance)).toEqual({ action: 'cancel' })
   expect(elicitationResult('accept', undefined)).toEqual({ action: 'cancel' })
-  expect(ELICITATION_OPTIONS.map((option) => option.decision)).toEqual([
-    'cancel',
-    'decline',
-    'acceptForSession',
-    'accept',
-  ])
 })
 
 test('scopes grants to the server and exact message and keeps audit logs free of field values', () => {

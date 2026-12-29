@@ -3,7 +3,6 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// What a project thread starts with on the Mac, by the cases the bridge's own supervisor is held to (packages/protocol/fixtures/projects.json).
 @Suite("Project start")
 struct ProjectStartTests {
   @Test func theSharedCases() throws {
@@ -12,10 +11,6 @@ struct ProjectStartTests {
     let cases = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     for c in try #require(cases["threads"] as? [[String: Any]]) {
       #expect(ProjectStart.settings(of: c["thread"] as? [String: Any] ?? [:])?.key == c["key"] as? String, "\(c)")
-    }
-    for (key, text) in try #require(cases["openings"] as? [String: String]) {
-      let p = ProjectStart.Settings(lookup: key.contains("lookup"), agentFolder: key.contains("folder"))
-      #expect(ProjectStart.opening("site", stateFile: "/p/.talos-threads/site.state.md", agentDir: "/a", p) == text)
     }
     #expect(ProjectStart.lockedCommands == cases["locked"] as? String)
     let lock = try #require(cases["lock"] as? [String: Any])

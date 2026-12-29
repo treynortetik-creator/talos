@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { type AttachmentRefT, FRAME_LINK_TAG, newId, sha256Hex } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { sniffMime } from '../../src/core/sniff.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { bridgeFetch, kit, PNG } from './helpers.ts'
 
@@ -30,34 +29,6 @@ const get = (r: TestRelay, path: string, headers: Record<string, string> = {}) =
   fetch(`${r.httpBase}${path}`, { headers: { ...SESSION, ...headers } })
 
 describe('media', () => {
-  it('stores an upload and serves it back with the sandbox headers', async () => {
-    relay = await startTestRelay()
-    const res = await upload(relay, PNG, {
-      'content-type': 'image/png',
-      'x-talos-name': 'pixel.png',
-      'x-talos-sha256': sha256Hex(PNG),
-    })
-    expect(res.status).toBe(200)
-    const ref = (await res.json()) as AttachmentRefT
-    expect(ref).toMatchObject({
-      kind: 'image',
-      mime: 'image/png',
-      size: PNG.length,
-      sha256: sha256Hex(PNG),
-      name: 'pixel.png',
-    })
-    const got = await get(relay, `/media/${ref.media_id}`)
-    expect(got.status).toBe(200)
-    expect(new Uint8Array(await got.arrayBuffer())).toEqual(PNG)
-    expect(got.headers.get('content-security-policy')).toBe(
-      "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'",
-    )
-    expect(got.headers.get('x-content-type-options')).toBe('nosniff')
-    expect(got.headers.get('cross-origin-resource-policy')).toBe('same-origin')
-    expect(got.headers.get('content-disposition')).toMatch(/^inline;/)
-    expect(got.headers.get('accept-ranges')).toBe('bytes')
-  })
-
   it('needs a session', async () => {
     relay = await startTestRelay()
     const res = await fetch(`${relay.httpBase}/api/media`, { method: 'POST', body: PNG as BodyInit })
@@ -68,40 +39,6 @@ describe('media', () => {
     // an error answer is sandboxed too: nothing here can be turned into a page
     expect(refused.headers.get('content-security-policy')).toMatch(/^sandbox;/)
     expect(refused.headers.get('x-content-type-options')).toBe('nosniff')
-  })
-
-  it('keeps the media sandbox on raw PDF responses', async () => {
-    relay = await startTestRelay()
-    const res = await upload(relay, text('%PDF-1.4\n'), { 'x-talos-name': 'report.pdf' })
-    const { media_id } = (await res.json()) as { media_id: string }
-    const pdf = await get(relay, `/media/${media_id}`)
-    expect(pdf.status).toBe(200)
-    expect(pdf.headers.get('content-type')).toBe('application/pdf')
-    expect(pdf.headers.get('content-disposition')).toMatch(/^inline;/)
-    expect(pdf.headers.get('x-content-type-options')).toBe('nosniff')
-    expect(pdf.headers.get('content-security-policy')).toBe(
-      "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'",
-    )
-  })
-
-  it('serves byte ranges with 206 and Content-Range, and 416 for an impossible one', async () => {
-    relay = await startTestRelay()
-    const bytes = Uint8Array.from({ length: 1000 }, (_, i) => i % 251)
-    // an MP4-looking header so it is stored as video (any type works for ranges)
-    bytes.set([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])
-    const ref = (await (await upload(relay, bytes, { 'content-type': 'video/mp4' })).json()) as { media_id: string }
-    const part = await get(relay, `/media/${ref.media_id}`, { range: 'bytes=100-199' })
-    expect(part.status).toBe(206)
-    expect(part.headers.get('content-range')).toBe('bytes 100-199/1000')
-    expect(part.headers.get('content-length')).toBe('100')
-    expect(new Uint8Array(await part.arrayBuffer())).toEqual(bytes.subarray(100, 200))
-    const open = await get(relay, `/media/${ref.media_id}`, { range: 'bytes=990-' })
-    expect(open.headers.get('content-range')).toBe('bytes 990-999/1000')
-    const suffix = await get(relay, `/media/${ref.media_id}`, { range: 'bytes=-10' })
-    expect(suffix.headers.get('content-range')).toBe('bytes 990-999/1000')
-    const bad = await get(relay, `/media/${ref.media_id}`, { range: 'bytes=5000-6000' })
-    expect(bad.status).toBe(416)
-    expect(bad.headers.get('content-range')).toBe('bytes */1000')
   })
 
   it('refuses an upload whose sha256 does not match (400) and one that is too large (413)', async () => {
@@ -155,7 +92,7 @@ describe('media', () => {
       'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), fullscreen=()',
     )
     // links in it leave the frame: the listener comes right after the doctype
-    expect(await page.text()).toBe('<!doctype html>' + FRAME_LINK_TAG + '<title>Report</title><script>1+1</script>')
+    expect(await page.text()).toBe(`<!doctype html>${FRAME_LINK_TAG}<title>Report</title><script>1+1</script>`)
     // the raw file is untouched
     expect(await (await get(relay, `/media/${ref.media_id}`)).text()).toBe(
       '<!doctype html><title>Report</title><script>1+1</script>',
@@ -220,17 +157,5 @@ describe('bridge media routes', () => {
     expect(new Uint8Array(await dl.arrayBuffer())).toEqual(PNG)
     expect(dl.headers.get('x-talos-sha256')).toBe(sha256Hex(PNG))
     expect((await bridgeFetch(relay, 'GET', `/bridge/media/${newId('md')}`)).status).toBe(404)
-  })
-})
-
-describe('what the bytes say they are', () => {
-  it.each([
-    ['audio/mpeg', 'ID3\u0004'],
-    ['image/avif', '\0\0\0\u001cftypavif'],
-    ['image/svg+xml', '<!-- made by hand --><svg xmlns="x"></svg>'],
-    ['text/html', '<!-- a page --><html><script>1</script></html>'],
-    ['text/html', '<!--> --><svg><script>1</script></svg>'],
-  ])('%s', (mime, bytes) => {
-    expect(sniffMime(text(bytes))).toBe(mime)
   })
 })

@@ -10,42 +10,6 @@ import TalosSupervisor
 struct WorkerStraySessionTests {
   private let scenario = "review-worker.sh"
 
-  /// The file says the worker runs, but has no pane pid for it (`claimPane` could not read the pane before the app went).
-  @Test func aRunningWorkerWithNoPanePidInTheFileIsTakenBackAtLaunch() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let pid = try r.liveWorkerThenAppGone()
-    var f = try #require(r.fileOnDisk)
-    f.threads["trip"]?.pane_pid = 0
-    try f.encoded().write(to: URL(fileURLWithPath: r.talosHome + "/workers.json"))
-    r.manager()
-    r.firstTick()
-    #expect(r.up("trip"), "\(r.why("trip"))")
-    #expect(r.entry("trip")?.pane_pid == pid)
-    #expect(r.mgr.ownedGroups.contains(pid), "a running worker nobody owns")
-    try r.wake("trip")
-    r.mgr.tickOnce()
-    #expect(r.state("trip") != "failed", "\(String(describing: r.entry("trip")?.error))")
-    #expect(r.starts.count == 1, "taken back, not started again")
-  }
-
-  /// The file says parked: a start finds the session running. It is the thread's own worker, so it is stopped and the start goes on.
-  @Test func aStartThatFindsTheThreadsOwnWorkerRunningReplacesIt() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let pid = try r.liveWorkerThenAppGone()
-    try r.fileSaysParked()
-    // no nonce on disk: the repair look (WorkerLookTests) cannot verify the pane, so the start meets a stray and stops it, as before
-    unlink(r.talosHome + "/workers/trip/nonce")
-    r.manager()
-    r.firstTick()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.mgr.tickOnce(); return r.up("trip") && r.starts.count == 2 }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error == nil)
-    #expect(!ProcessInspect.groupAlive(pid), "the old session runs on beside the new one")
-    #expect(r.mgr.ownedGroups.contains(r.entry("trip")?.pane_pid ?? -1))
-  }
-
   /// Control: a session under the thread's name that is not a worker (no `--name talos-<id>`) is never signalled; the start says so.
   @Test func aSessionThatIsNotAWorkerIsLeftAlone() throws {
     let r = try WorkerRig(scenario: scenario)

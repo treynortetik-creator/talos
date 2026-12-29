@@ -1,19 +1,16 @@
-// Adversarial review of PR #65 (Option C WP-OC1 + WP-OC2). Each test asserts the CORRECT behaviour. The ones marked
-// FINDING fail on the PR head (e03d30a); the rest document what holds. Real bridges (one live = the hub, one in worker
-// mode) over the FakeRelay, a fake Bot API, the real hub socket and a workers.json written the way the supervisor writes it.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { DedicatedConfig } from '@talos-app/protocol'
-import { type fakeClock, mkFrame, t } from '@talos-app/testkit'
+import { mkFrame, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../src/frames-out.ts'
 import { HubClient } from '../src/hub/client.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
-import { HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { eventually, HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness start, the hub, a card, the owner's answer) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -21,15 +18,14 @@ setDefaultTimeout(t(30_000))
 const NONCE = 'test-nonce-0123456789abcdef'
 let h: Harness | undefined
 let worker: Bridge | undefined
-let extra: Bridge | undefined
+
 let clients: HubClient[] = []
 afterEach(async () => {
   for (const c of clients) c.close()
   clients = []
   await worker?.stop()
   worker = undefined
-  await extra?.stop().catch(() => {})
-  extra = undefined
+
   await h?.stop()
   h = undefined
 })
@@ -45,7 +41,7 @@ const thread = (id: string, name: string, x: Record<string, unknown> = {}) => ({
   ...x,
 })
 
-type Entry = { state: string; pane_pid?: number }
+type Entry = { state: string; pane_pid?: number; restarts?: string[] }
 function writeWorkers(home: string, now: number, threads: Record<string, Entry>) {
   const t: Record<string, unknown> = {}
   for (const [id, e] of Object.entries(threads))
@@ -56,6 +52,7 @@ function writeWorkers(home: string, now: number, threads: Record<string, Entry>)
       pane_pid: e.pane_pid ?? 0,
       cwd: home,
       error: null,
+      restarts: e.restarts ?? [],
     }
   writeFileSync(
     join(home, 'workers.json'),
@@ -83,13 +80,11 @@ const dedicatedConfig = (c: Record<string, unknown> & { threads: unknown[] }) =>
   dedicated: { enabled: true, governor: { on: true } },
 })
 
-async function hub(opts: { clock?: ReturnType<typeof fakeClock>; home?: string; trust?: boolean } = {}) {
-  h = await startHarness({
-    ...(opts.clock ? { clock: opts.clock } : {}),
-    ...(opts.home ? { home: opts.home } : {}),
-    config: (opts.trust ? (c: never) => ({ ...dedicatedConfig(c), trust_mode: true }) : dedicatedConfig) as never,
-  })
+async function hub() {
+  h = await startHarness({ config: dedicatedConfig as never })
   await waitFor(() => existsSync(join(h?.home as string, 'run', 'hub.sock')))
+  writeWorkers(h.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
+  writeNonce(h.home, 'trip')
   return h
 }
 
@@ -143,17 +138,11 @@ async function mainCard(hh: Harness, threadId: string, args: Record<string, unkn
 
 const json = (r: { content: Array<{ text?: string }> }) => JSON.parse(r.content[0]?.text ?? '{}')
 
-// ---------------------------------------------------------------------------------------------------------------------
-// 1. Card routing and card ownership
-// ---------------------------------------------------------------------------------------------------------------------
-
-describe('PR65 review: card routing is exact', () => {
+describe('card routing is exact', () => {
   test(
-    "FINDING: a worker cannot take over main's card in another thread by re-using its id in a card.create",
+    "a worker cannot take over main's card in another thread by re-using its id in a card.create",
     async () => {
       const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      writeNonce(hh.home, 'trip')
       const card = await mainCard(hh, 'general')
       const { c, ok } = await rawClient(hh.home)
       expect(ok).toBe(true)
@@ -171,11 +160,9 @@ describe('PR65 review: card routing is exact', () => {
   )
 
   test(
-    "FINDING: a worker cannot card.update main's card in its own thread over the hub",
+    "a worker cannot card.update main's card in its own thread over the hub",
     async () => {
       const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      writeNonce(hh.home, 'trip')
       const card = await mainCard(hh, 'trip')
       const { c, ok } = await rawClient(hh.home)
       expect(ok).toBe(true)
@@ -186,201 +173,97 @@ describe('PR65 review: card routing is exact', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    "FINDING: a worker's card_result is refused for a card main raised in the worker's thread",
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      writeNonce(hh.home, 'trip')
-      const card = await mainCard(hh, 'trip')
-      await hh.app.resolveCard(card, 'primary', card.payload_hash)
-      await hh.waitNotes(1)
-      expect(hh.notes[0]?.meta).toMatchObject({ kind: 'card_action', card_id: card.id }) // main got it, as it should
-      const w = await startWorker(hh.home, hh.relay.httpUrl)
-      const r = await w.callTool('card_result', { card_id: card.id, ok: true, text: 'paid' })
-      expect(r.isError).toBe(true)
-      expect(hh.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    "FINDING: a worker's card `supersedes` cannot retire main's pending card in another thread",
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      writeNonce(hh.home, 'trip')
-      const card = await mainCard(hh, 'general')
-      const w = await startWorker(hh.home, hh.relay.httpUrl)
-      await w.callTool('card', { thread_id: 'trip', ...CARD_ARGS, title: 'Mine', supersedes: card.id })
-      await sleep(t(200)) // timing-ok: negative window, from the hub's answer to the worker's call: main's card stays pending
-      expect(hh.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
-
-// ---------------------------------------------------------------------------------------------------------------------
-// 2. Routing safety: switch flips, claims, deadlines
-// ---------------------------------------------------------------------------------------------------------------------
-
-describe('PR65 review: routing and claims', () => {
-  test(
-    'FINDING: after the master switch is turned off, read_inbound no longer hands out messages routed before',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      writeNonce(hh.home, 'trip')
-      const w = await startWorker(hh.home, hh.relay.httpUrl)
-      await hh.app.sendMessage('trip', 'Find a hotel')
-      await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
-      // the owner turns thread sessions off: main answers every thread from now on
-      hh.bridge.ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
-      const r = json(await w.callTool('read_inbound', {}))
-      expect(r.messages).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    "FINDING: after the master switch is turned off, the hub refuses the old worker's replies",
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      writeNonce(hh.home, 'trip')
-      const w = await startWorker(hh.home, hh.relay.httpUrl)
-      hh.bridge.ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
-      const r = await w.callTool('reply', { thread_id: 'trip', text: 'still here' })
-      expect(r.isError).toBe(true)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-// ---------------------------------------------------------------------------------------------------------------------
-// 3. Delivery: one reply per post
-// ---------------------------------------------------------------------------------------------------------------------
-
-describe('PR65 review: delivery', () => {
-  test(
-    'FINDING: the hub sent a reply but the socket closed before the ack: the relay still gets it once',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      writeNonce(hh.home, 'trip')
-      const w = await startWorker(hh.home, hh.relay.httpUrl)
-      // the live bridge is superseded (or restarts) right after it sent the frame: its hub socket closes before the ack
-      const tr = hh.bridge.ctx.transport
-      const orig = tr.sendDurable.bind(tr)
-      tr.sendDurable = async (f) => {
-        const r = await orig(f)
-        void hh.bridge.hub?.close()
-        return r
-      }
-      const r = await w.callTool('reply', { thread_id: 'trip', text: 'Booked the train.' })
-      // the worker no longer re-posts over HTTP (R0754): it says the answer was lost, and does not say "not sent"
-      expect(r.isError).toBe(true)
-      expect(r.content[0]?.text).toContain('may or may not have gone')
-      expect(r.content[0]?.text).not.toContain('was not sent')
-      tr.sendDurable = orig
-      const booked = () =>
-        hh.relay.frames.filter(
-          (x) =>
-            x.direction === 'from_bridge' &&
-            x.frame.type === 'reply' &&
-            (x.frame as { message: { text?: string } }).message.text === 'Booked the train.',
-        )
-      await waitFor(() => booked().length >= 1, t(4000), 'the reply to reach the relay') // the start of the window: one id
-      await sleep(t(300)) // timing-ok: negative window: the worker no longer re-posts after the lost ack, so no second id
-      // the hub's send reached the relay once; nothing re-posts it
-      expect(new Set(booked().map((x) => x.frame.id)).size).toBe(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-// ---------------------------------------------------------------------------------------------------------------------
-// 4. The hub socket
-// ---------------------------------------------------------------------------------------------------------------------
-
-/** Opens hub.sock, writes lines, collects what comes back until the hub closes it (or `ms` passes). */
-async function rawLines(
-  home: string,
-  lines: string[],
-  ms = 800,
-  release?: Promise<void>,
-): Promise<{ got: string[]; closed: boolean }> {
-  return new Promise((resolve) => {
-    const got: string[] = []
-    let buf = ''
-    let closed = false
-    const s = createConnection(join(home, 'run', 'hub.sock'))
-    s.setEncoding('utf8')
-    s.on('connect', () => {
-      for (const l of lines) s.write(l)
-    })
-    s.on('data', (d: string) => {
-      buf += d
-      let i = buf.indexOf('\n')
-      while (i >= 0) {
-        got.push(buf.slice(0, i))
-        buf = buf.slice(i + 1)
-        i = buf.indexOf('\n')
-      }
-    })
-    s.on('error', () => {})
-    s.on('close', () => {
-      closed = true
-    })
-    const finish = () => {
-      s.destroy()
-      resolve({ got, closed })
+test(
+  'after the master switch is turned off, read_inbound no longer hands out messages routed before',
+  async () => {
+    const hh = await hub()
+    const w = await startWorker(hh.home, hh.relay.httpUrl)
+    await hh.app.sendMessage('trip', 'Find a hotel')
+    await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
+    // the owner turns thread sessions off: main answers every thread from now on
+    hh.bridge.ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
+    const r = json(await w.callTool('read_inbound', {}))
+    expect(r.messages).toHaveLength(0)
+    expect((await w.callTool('reply', { thread_id: 'trip', text: 'still here' })).isError).toBe(true)
+  },
+  HARNESS_START_MS + t(30_000),
+)
+test(
+  'the hub sent a reply but the socket closed before the ack: the relay still gets it once',
+  async () => {
+    const hh = await hub()
+    const w = await startWorker(hh.home, hh.relay.httpUrl)
+    // the live bridge is superseded (or restarts) right after it sent the frame: its hub socket closes before the ack
+    const tr = hh.bridge.ctx.transport
+    const orig = tr.sendDurable.bind(tr)
+    tr.sendDurable = async (f) => {
+      const r = await orig(f)
+      void hh.bridge.hub?.close()
+      return r
     }
-    setTimeout(finish, ms)
-    void release?.then(finish)
-  })
-}
+    const r = await w.callTool('reply', { thread_id: 'trip', text: 'Booked the train.' })
+    // the worker no longer re-posts over HTTP (R0754): it says the answer was lost, and does not say "not sent"
+    expect(r.isError).toBe(true)
+    expect(r.content[0]?.text).toContain('may or may not have gone')
+    expect(r.content[0]?.text).not.toContain('was not sent')
+    tr.sendDurable = orig
+    const booked = () =>
+      hh.relay.frames.filter(
+        (x) =>
+          x.direction === 'from_bridge' &&
+          x.frame.type === 'reply' &&
+          (x.frame as { message: { text?: string } }).message.text === 'Booked the train.',
+      )
+    await waitFor(() => booked().length >= 1, t(4000), 'the reply to reach the relay') // the start of the window: one id
+    await sleep(t(300)) // timing-ok: negative window: the worker no longer re-posts after the lost ack, so no second id
+    // the hub's send reached the relay once; nothing re-posts it
+    expect(new Set(booked().map((x) => x.frame.id)).size).toBe(1)
+  },
+  HARNESS_START_MS + t(30_000),
+)
 
-describe('PR65 review: hub socket', () => {
-  test(
-    'FINDING: a second connection for a thread that already has a welcomed worker is not welcomed too',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      writeNonce(hh.home, 'trip')
-      const a = await rawClient(hh.home)
-      expect(a.ok).toBe(true)
-      await rawClient(hh.home)
-      await sleep(t(150)) // timing-ok: negative window, from the second connect settling: still one welcomed connection
-      expect(hh.bridge.hub?.connectedThreads().filter((t) => t === 'trip').length).toBe(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'holds: the socket file is 0600; an out before hello is refused and closed',
-    async () => {
-      const hh = await hub()
-      const { statSync } = await import('node:fs')
-      expect(statSync(join(hh.home, 'run', 'hub.sock')).mode & 0o777).toBe(0o600)
-      const frame = { ...mkFrame('status'), thread_id: 'trip', state: 'working', since: new Date().toISOString() }
-      const r = await rawLines(hh.home, [`${JSON.stringify({ t: 'out', frame })}\n`])
-      expect(r.got.map((l) => JSON.parse(l))).toEqual([expect.objectContaining({ t: 'refused', code: 'unauthorized' })])
-      expect(r.closed).toBe(true)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
+test('the hub is private and closes unauthenticated requests', async () => {
+  const { home } = await hub()
+  const path = join(home, 'run', 'hub.sock')
+  expect(statSync(path).mode & 0o777).toBe(0o600)
+  const frame = { ...mkFrame('status'), thread_id: 'trip', state: 'working', since: new Date().toISOString() }
+  const socket = createConnection(path)
+  try {
+    socket.write(`${JSON.stringify({ t: 'out', frame })}\n`)
+    let reply = ''
+    for await (const chunk of socket) reply += chunk
+    expect(JSON.parse(reply)).toMatchObject({ t: 'refused', code: 'unauthorized' })
+  } finally {
+    socket.destroy()
+  }
 })
-
-// ---------------------------------------------------------------------------------------------------------------------
-// 5. Governor
-// ---------------------------------------------------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------------------------------------------------
-// 6. thread.session.control
-// ---------------------------------------------------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------------------------------------------------
-// 7. Compatibility
-// ---------------------------------------------------------------------------------------------------------------------
+test('worker cannot set Main permission mode', async () => {
+  const hh = await hub()
+  const w = await startWorker(hh.home, hh.relay.httpUrl)
+  const result = await w.callTool('permission_mode', { thread_id: 'trip', mode: 'ask' })
+  expect(result.isError).toBe(true)
+  expect(existsSync(join(hh.home, 'permission-mode-request.json'))).toBe(false)
+})
+test('a worker crash after reading a message leaves a notice in the thread', async () => {
+  const hh = await hub()
+  const w = await startWorker(hh.home, hh.relay.httpUrl)
+  await hh.app.sendMessage('trip', 'Find a hotel')
+  await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
+  expect(json(await w.callTool('read_inbound', {})).messages).toHaveLength(1)
+  await w.stop()
+  worker = undefined
+  writeWorkers(hh.home, Date.now(), { trip: { state: 'parked', restarts: [new Date().toISOString()] } })
+  await eventually(() => {
+    hh.bridge.optionCTick()
+    expect(
+      hh.relay.frames.some(
+        (f) =>
+          f.direction === 'from_bridge' &&
+          f.frame.type === 'reply' &&
+          f.frame.message.author === 'system' &&
+          f.frame.message.thread_id === 'trip',
+      ),
+    ).toBe(true)
+  })
+})

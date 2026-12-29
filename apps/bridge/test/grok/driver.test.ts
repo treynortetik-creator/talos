@@ -1,5 +1,3 @@
-// Grok, on its real driver and in the real lock (the Mac's own sandbox), with a stand-in for xAI's program (fake-grok.ts): what stays closed
-// stays closed, only the owner's yes lets a command run, no message switches the questions off, and a program that acts without asking is ended.
 import { expect, setDefaultTimeout, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'

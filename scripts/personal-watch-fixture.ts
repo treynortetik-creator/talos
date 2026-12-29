@@ -1,6 +1,6 @@
 // A scratch "remote", a pushing clone and a stand-in main checkout for the personal-data watch tests
 // (check-ref-personal.test.ts, personal-watch.test.ts). The value in the fake private list is invented; it is in no real list.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -111,16 +111,6 @@ const watchArgs = (e: Env, rules: string, extra: string[]) => [
 ]
 export const pass = (e: Env, extra: string[] = [], env: Record<string, string> = {}, rules = e.rules) =>
   sh(watchArgs(e, rules, extra), { cwd: e.root, env: { ...e.env, ...env } })
-/** pass, for a test that waits for it (gate-paths.test.ts) */
-export function watch(e: Env, extra: string[], env: Record<string, string>) {
-  const r = spawnSync('bash', watchArgs(e, e.rules, extra), {
-    cwd: e.root,
-    env: { ...e.env, ...env },
-    encoding: 'utf8',
-  })
-  return { code: r.status, out: r.stdout, err: r.stderr }
-}
-
 export const hits = (out: string) => out.split('\n').filter((l) => l.startsWith('personal-watch: HIT '))
 export const s12 = (sha: string) => sha.slice(0, 12)
 export const noValue = (s: string) => expect(s.toLowerCase()).not.toMatch(/quillmoor/)

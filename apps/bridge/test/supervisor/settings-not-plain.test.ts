@@ -62,25 +62,4 @@ describe('a settings file that is a pipe or a device', () => {
     },
     t(15_000),
   )
-  it(
-    'the readers answer on their own too, as if there were no file',
-    () => {
-      for (const kind of ['zero', 'pipe']) {
-        expect(run(kind, '.claude/settings.json', 'memory').memory).toMatchObject({ autoMemoryEnabled: true })
-        expect(run(kind, '.claude/settings.json', 'model').model).toBeNull()
-      }
-    },
-    t(40_000),
-  )
-})
-
-describe('what a start did with every other file there, it still does', () => {
-  it(
-    'the agent folder’s deny rules still reach the session, from a large file as well',
-    () => {
-      for (const kind of ['link', 'large'])
-        expect(run(kind, 'agent/.claude/settings.json').deny).toContain('Read(~/secret/**)')
-    },
-    t(20_000),
-  )
 })

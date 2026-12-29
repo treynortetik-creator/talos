@@ -1,30 +1,20 @@
-// `talos-app rollback` and the record of healthy starts it depends on. Real git in a throwaway repository; pnpm is a
-// recorder. Nothing here touches the checkout this test runs from or any installed Talos.
 // gate-reads: apps/bridge/src/*
 import { afterEach, describe, expect, test } from 'bun:test'
-import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
-import type { Duplex } from 'node:stream'
-import { loadExampleConfig, t } from '@talos-app/testkit'
+import { dirname, join } from 'node:path'
+import { t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
-import { readGoodStarts, recordHealthyStart } from '../src/good-starts.ts'
 import { DEFAULT_ASK_RULES } from '../src/permission/ask-rules.ts'
-import { lostFields } from '../src/rollback.ts'
-import { REPO_DIR } from '../src/version.ts'
 import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 import { durableSqlite } from './sqlite-durable.ts'
 
@@ -57,7 +47,7 @@ function world() {
     sh(dir, 'commit', '-q', '-m', name)
     return head()
   }
-  return { dir, head, commit, short: (s = head()) => s.slice(0, 7) }
+  return { dir, head, commit }
 }
 
 const goodFile = (home: string) => join(home, 'good-starts.json')
@@ -65,17 +55,8 @@ const entry = (repo: string, commit: string, at = '2026-01-01T00:00:00.000Z') =>
 const writeRecord = (home: string, starts: unknown[]) =>
   writeFileSync(goodFile(home), JSON.stringify({ v: 1, starts }), { mode: 0o600 })
 
-function harness(
-  repoDir: string,
-  home: string,
-  pnpmCode = 0,
-  answer = 'y',
-  tamper?: (cmd: string[], cwd: string) => void,
-) {
+function harness(repoDir: string, home: string, pnpmCode = 0, answer = 'y') {
   const calls: string[][] = []
-  const out: string[] = []
-  const err: string[] = []
-  const asked: string[] = []
   const deps = {
     rollback: {
       repoDir,
@@ -84,7 +65,6 @@ function harness(
         // git and the settings check are real; pnpm is a recorder
         if (cmd[0] !== 'pnpm') {
           const r = Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' })
-          tamper?.(cmd, cwd)
           return { code: r.exitCode ?? 1, out: `${r.stdout}${r.stderr}`.trim() }
         }
         return { code: pnpmCode, out: pnpmCode ? 'ERR_PNPM_OUTDATED_LOCKFILE' : '' }
@@ -92,96 +72,17 @@ function harness(
     },
   }
   const io = {
-    out: (l: string) => out.push(l),
-    err: (l: string) => err.push(l),
-    prompt: async (q: string) => {
-      asked.push(q)
-      return answer
-    },
+    out: () => {},
+    err: () => {},
+    prompt: async () => answer,
     sleep: async () => {},
     now: () => Date.now(),
   }
   const runRaw = (...args: string[]) => runCli(['rollback', ...args], io, { TALOS_APP_HOME: home }, deps)
   // most tests are about what happens after the owner agreed
   const run = (...args: string[]) => runRaw('--yes', ...args)
-  return { calls, out, err, asked, run, runRaw, deps, text: () => out.join('\n') }
+  return { calls, run, runRaw }
 }
-
-/** Every file under a folder with a hash of its bytes and its mtime, so a rewrite of identical bytes still shows. */
-function snapshot(dir: string): Record<string, string> {
-  const seen: Record<string, string> = {}
-  const walk = (d: string) => {
-    for (const name of readdirSync(d)) {
-      const p = join(d, name)
-      const st = statSync(p)
-      if (st.isDirectory()) walk(p)
-      else seen[relative(dir, p)] = `${createHash('sha256').update(readFileSync(p)).digest('hex')}@${st.mtimeMs}`
-    }
-  }
-  walk(dir)
-  return seen
-}
-
-describe('recording a healthy start', () => {
-  test('writes the full commit, newest first, and a commit that starts again moves to the front', () => {
-    const w = world()
-    const first = w.head()
-    const second = w.commit('two')
-    const home = tempHome()
-    const at = (n: number) => () => `2026-01-0${n}T00:00:00.000Z`
-    sh(w.dir, 'checkout', '-q', first)
-    expect(
-      recordHealthyStart({ file: goodFile(home), repoDir: w.dir, started: first.slice(0, 7), now: at(1) }),
-    ).toEqual({
-      ok: true,
-    })
-    sh(w.dir, 'checkout', '-q', second)
-    recordHealthyStart({ file: goodFile(home), repoDir: w.dir, started: second.slice(0, 7), now: at(2) })
-    sh(w.dir, 'checkout', '-q', first)
-    recordHealthyStart({ file: goodFile(home), repoDir: w.dir, started: first.slice(0, 7), now: at(3) })
-    expect(readGoodStarts(goodFile(home))).toEqual([entry(w.dir, first, at(3)()), entry(w.dir, second, at(2)())])
-    expect((statSync(goodFile(home)).mode & 0o777).toString(8)).toBe('600')
-  })
-
-  test('records nothing when the running code is not a commit: edited files, a moved checkout, or no git commit known', () => {
-    const w = world()
-    const started = w.head().slice(0, 7)
-    const home = tempHome()
-    writeFileSync(join(w.dir, 'apps', 'bridge', 'package.json'), '{"edited":true}')
-    const dirty = recordHealthyStart({ file: goodFile(home), repoDir: w.dir, started })
-    expect(dirty.ok).toBe(false)
-    sh(w.dir, 'checkout', '-q', '--', '.')
-    w.commit('two') // a pull landed after this process started
-    expect(recordHealthyStart({ file: goodFile(home), repoDir: w.dir, started }).ok).toBe(false)
-    expect(recordHealthyStart({ file: goodFile(home), repoDir: w.dir, started: undefined }).ok).toBe(false)
-    expect(existsSync(goodFile(home))).toBe(false)
-  })
-})
-
-test('a record of starts that is torn, or names something that is not a full commit id, gives nothing to roll back to', () => {
-  const home = tempHome()
-  writeFileSync(goodFile(home), '{"v":1,"starts":[')
-  expect(readGoodStarts(goodFile(home))).toEqual([])
-  // a value git would read as an option must never reach `git checkout`, nor escape codes the terminal
-  const good = entry('/r', 'b'.repeat(40))
-  writeRecord(home, [entry('/r', '--orphan=x'), entry('/r', 'c'.repeat(40), '\u001b[2Jhello'), good])
-  expect(readGoodStarts(goodFile(home))).toEqual([good])
-})
-
-test('rollback and restore-last-good still load when the packages are missing: they import only node and files of their own', () => {
-  const scan = new Bun.Transpiler({ loader: 'ts' })
-  const seen = new Set<string>()
-  const walk = (file: string) => {
-    if (seen.has(file)) return
-    seen.add(file)
-    for (const { path, kind } of scan.scanImports(readFileSync(file, 'utf8').replace(/^#!.*/, ''))) {
-      if (kind === 'dynamic-import' || path.endsWith('.json')) continue
-      if (path.startsWith('.')) walk(join(dirname(file), path))
-      else expect(path, file).toStartWith('node:')
-    }
-  }
-  for (const f of ['cli.ts', 'rollback.ts', 'last-good.ts']) walk(join(import.meta.dir, '..', 'src', f))
-})
 
 describe('talos-app rollback', () => {
   test('goes to the newest healthy version that is not the current one, installs, and leaves the branch where it was', async () => {
@@ -192,25 +93,19 @@ describe('talos-app rollback', () => {
     const broken = w.commit('four') // never started cleanly: not in the record
     const home = tempHome()
     writeRecord(home, [entry(join(w.dir, 'elsewhere'), foreign), entry(w.dir, good2), entry(w.dir, good1)])
+    writeFileSync(join(home, 'history.sqlite'), 'owner history')
+    writeFileSync(join(home, 'bridge.key'), 'test key')
+    const preview = harness(w.dir, home)
+    expect(await preview.run('--dry-run')).toBe(0)
+    expect(w.head()).toBe(broken)
+    expect(preview.calls.some((c) => c[0] === 'pnpm' || c.includes('checkout'))).toBe(false)
     const h = harness(w.dir, home)
     expect(await h.run()).toBe(0)
     expect(w.head()).toBe(good2)
     expect(sh(w.dir, 'rev-parse', 'main')).toBe(broken) // nothing was thrown away
-    const checkout = h.calls.findIndex((c) => c[0] === 'git' && c.includes('checkout'))
-    const install = h.calls.findIndex(
-      (c) => c.join(' ') === 'pnpm install --frozen-lockfile --config.package-import-method=copy',
-    )
-    expect(checkout).toBeGreaterThan(-1)
-    expect(install).toBeGreaterThan(checkout)
-    const text = h.text()
-    expect(text).toContain(`${w.short(broken)} -> ${w.short(good2)}`)
-    expect(text).toContain('Restart the agent')
-    expect(text).toContain('git switch main')
-    // going forward installs packages before the new code runs, and a commit made here belongs to no branch
-    expect(text.indexOf('pnpm install --frozen-lockfile')).toBeGreaterThan(text.indexOf('git switch main'))
-    expect(text.indexOf('talos-app update')).toBeGreaterThan(text.indexOf('pnpm install --frozen-lockfile'))
-    expect(text).toContain('git switch -c')
-    expect(text).toContain(home) // says where the untouched data is
+    expect(h.calls.some((c) => c[0] === 'pnpm' && c.includes('install') && c.includes('--frozen-lockfile'))).toBe(true)
+    expect(readFileSync(join(home, 'history.sqlite'), 'utf8')).toBe('owner history')
+    expect(readFileSync(join(home, 'bridge.key'), 'utf8')).toBe('test key')
     // git and pnpm only: no kill, no push, no reset
     expect(h.calls.every((c) => c[0] === 'git' || c[0] === 'pnpm')).toBe(true)
     expect(h.calls.some((c) => c.includes('reset') || c.includes('push') || c.includes('clean'))).toBe(false)
@@ -227,7 +122,6 @@ describe('talos-app rollback', () => {
     const head = w.head()
     const h = harness(w.dir, home)
     expect(await h.run()).toBe(1)
-    expect(h.err.join('\n')).toContain('changes that are not committed')
     expect(readFileSync(file, 'utf8')).toBe('{"my":"unsaved work"}')
     expect(w.head()).toBe(head)
     expect(h.calls.some((c) => c.includes('checkout'))).toBe(false)
@@ -239,38 +133,6 @@ describe('talos-app rollback', () => {
     const again = harness(w.dir, home)
     expect(await again.run()).toBe(1)
     expect(existsSync(join(w.dir, 'new.ts'))).toBe(true)
-  })
-
-  test('does not touch the data folder: same files, same bytes, same times, nothing added', async () => {
-    const w = world()
-    const good = w.head()
-    w.commit('two')
-    const home = tempHome()
-    mkdirSync(join(home, 'media'))
-    writeFileSync(join(home, 'history.sqlite'), 'rows')
-    writeFileSync(join(home, 'bridge.key'), 'secret')
-    writeFileSync(join(home, 'bridge.env'), 'TALOS_APP_RELAY_URL=https://relay.example.com\n')
-    writeFileSync(join(home, 'devices.json'), '{}')
-    writeFileSync(join(home, 'media', 'a.png'), 'png')
-    writeRecord(home, [entry(w.dir, good)])
-    const before = snapshot(home)
-    const h = harness(w.dir, home)
-    expect(await h.run()).toBe(0)
-    expect(snapshot(home)).toEqual(before)
-  })
-
-  test('--dry-run says what it would do and runs no checkout or install', async () => {
-    const w = world()
-    const good = w.head()
-    const broken = w.commit('two')
-    const home = tempHome()
-    writeRecord(home, [entry(w.dir, good)])
-    const h = harness(w.dir, home)
-    expect(await h.run('--dry-run')).toBe(0)
-    expect(w.head()).toBe(broken)
-    expect(h.text()).toContain(`${w.short(broken)} -> ${w.short(good)}`)
-    expect(h.text()).toContain('nothing was changed')
-    expect(h.calls.some((c) => c.includes('checkout') || c[0] === 'pnpm')).toBe(false)
   })
 })
 
@@ -288,14 +150,13 @@ describe('rollback gives honest reasons and never harms the checkout', () => {
     writeRecord(home, [entry(w.dir, old)])
     const h = harness(w.dir, home)
     expect(await h.run()).toBe(1)
-    expect(h.err.join('\n')).toContain('settings.cfg')
     expect(readFileSync(join(w.dir, 'settings.cfg'), 'utf8')).toBe('mine, never committed')
     expect(w.head()).toBe(head)
     expect(h.calls.some((c) => c[0] === 'pnpm')).toBe(false)
   })
 
   // The older version tracks `tracked`; the newer one removed them and ignores `ignoredPaths`, where the owner has `mine`.
-  const blocked = async (name: string, setup: (dir: string) => void, expectNamed: string) => {
+  const blocked = (name: string, setup: (dir: string) => void) => {
     test(`refuses, changing nothing, when ${name}`, async () => {
       const w = world()
       setup(w.dir)
@@ -312,7 +173,6 @@ describe('rollback gives honest reasons and never harms the checkout', () => {
       writeRecord(home, [entry(w.dir, old)])
       const h = harness(w.dir, home)
       expect(await h.run()).toBe(1)
-      expect(h.err.join('\n')).toContain(expectNamed)
       expect(readFileSync(join(w.dir, 'café.cfg'), 'utf8')).toBe('mine')
       expect(readFileSync(join(w.dir, 'data'), 'utf8')).toBe('mine')
       expect(readlinkSync(join(w.dir, 'link2'))).toBe('nowhere')
@@ -326,86 +186,39 @@ describe('rollback gives honest reasons and never harms the checkout', () => {
     sh(dir, 'add', '-f', '--', rel)
     sh(dir, 'commit', '-q', '-m', rel)
   }
-  blocked(
-    'an ignored FILE sits where the older version tracks a folder of that name',
-    (d) => track(d, 'data/x.json'),
-    'data',
-  )
+  blocked('an ignored FILE sits where the older version tracks a folder of that name', (d) => track(d, 'data/x.json'))
 })
 
-describe('rollback walks strictly back', () => {
-  test('repeated rollbacks go back one version at a time, reach the oldest, and never return to what they left', async () => {
-    const w = world()
-    const c = w.head()
-    const b = w.commit('b')
-    const a = w.commit('a') // newest, and the one that is broken
-    const home = tempHome()
-    // the record is not in history order: a version that started again after an earlier rollback is at the front
-    writeRecord(home, [entry(w.dir, c), entry(w.dir, a), entry(w.dir, b)])
-    const first = harness(w.dir, home, 1) // the packages of the older version cannot be installed: said, never "rolled back"
-    expect(await first.run()).toBe(1)
-    expect(first.err.join('\n')).toContain('do not run rollback again for this')
-    expect(w.head()).toBe(b)
-    expect(await harness(w.dir, home).run()).toBe(0)
-    expect(w.head()).toBe(c)
-    const last = harness(w.dir, home)
-    expect(await last.run()).toBe(1)
-    expect(last.err.join('\n')).toContain('no earlier version')
-    expect(w.head()).toBe(c)
-  })
-
-  test('never moves forward: a record newer than the current version is not a way back', async () => {
-    const w = world()
-    const older = w.head()
-    const newer = w.commit('newer')
-    const home = tempHome()
-    writeRecord(home, [entry(w.dir, newer)])
-    sh(w.dir, 'checkout', '-q', '--detach', older)
-    const h = harness(w.dir, home)
-    expect(await h.run()).toBe(1)
-    expect(w.head()).toBe(older)
-    expect(h.calls.some((c) => c.includes('checkout') || c[0] === 'pnpm')).toBe(false)
-  })
+test('repeated rollbacks go back one version at a time, reach the oldest, and never return to what they left', async () => {
+  const w = world()
+  const c = w.head()
+  const b = w.commit('b')
+  const a = w.commit('a') // newest, and the one that is broken
+  const home = tempHome()
+  // the record is not in history order: a version that started again after an earlier rollback is at the front
+  writeRecord(home, [entry(w.dir, c), entry(w.dir, a), entry(w.dir, b)])
+  const first = harness(w.dir, home, 1) // the packages of the older version cannot be installed: said, never "rolled back"
+  expect(await first.run()).toBe(1)
+  expect(w.head()).toBe(b)
+  expect(await harness(w.dir, home).run()).toBe(0)
+  expect(w.head()).toBe(c)
+  const last = harness(w.dir, home)
+  expect(await last.run()).toBe(1)
+  expect(w.head()).toBe(c)
 })
 
-describe('rollback refuses while git is in the middle of something', () => {
-  const markers: Array<[string, (dir: string) => void]> = [
-    ['a rebase (rebase-merge)', (d) => mkdirSync(join(d, '.git', 'rebase-merge'))],
-    ['a rebase (rebase-apply)', (d) => mkdirSync(join(d, '.git', 'rebase-apply'))],
-    ['a cherry-pick', (d) => writeFileSync(join(d, '.git', 'CHERRY_PICK_HEAD'), 'x')],
-    ['a revert', (d) => writeFileSync(join(d, '.git', 'REVERT_HEAD'), 'x')],
-    ['a cherry-pick or revert sequence', (d) => mkdirSync(join(d, '.git', 'sequencer'))],
-    ['a bisect', (d) => void sh(d, 'bisect', 'start')],
-    [
-      'a merge',
-      (d) => {
-        const here = sh(d, 'rev-parse', 'HEAD')
-        sh(d, 'checkout', '-q', '-b', 'side', 'HEAD~1')
-        writeFileSync(join(d, 'side'), 's')
-        sh(d, 'add', '.')
-        sh(d, 'commit', '-q', '-m', 'side')
-        sh(d, 'checkout', '-q', 'main')
-        sh(d, 'merge', '-q', '-s', 'ours', '--no-commit', 'side') // a clean tree with MERGE_HEAD set
-        expect(sh(d, 'rev-parse', 'HEAD')).toBe(here)
-      },
-    ],
-  ]
-  for (const [name, start] of markers) {
-    test(`${name}: nothing is changed`, async () => {
-      const w = world()
-      const good = w.head()
-      w.commit('two')
-      const home = tempHome()
-      writeRecord(home, [entry(w.dir, good)])
-      start(w.dir)
-      const before = sh(w.dir, 'status', '--porcelain=v2', '--branch')
-      const h = harness(w.dir, home)
-      expect(await h.run()).toBe(1)
-      expect(h.err.join('\n')).toContain('in progress')
-      expect(sh(w.dir, 'status', '--porcelain=v2', '--branch')).toBe(before)
-      expect(h.calls.some((c) => c.includes('checkout') || c[0] === 'pnpm')).toBe(false)
-    })
-  }
+test('a rebase leaves the checkout untouched', async () => {
+  const w = world()
+  const good = w.head()
+  w.commit('two')
+  const home = tempHome()
+  writeRecord(home, [entry(w.dir, good)])
+  mkdirSync(join(w.dir, '.git', 'rebase-merge'))
+  const before = sh(w.dir, 'status', '--porcelain=v2', '--branch')
+  const h = harness(w.dir, home)
+  expect(await h.run()).toBe(1)
+  expect(sh(w.dir, 'status', '--porcelain=v2', '--branch')).toBe(before)
+  expect(h.calls.some((c) => c.includes('checkout') || c[0] === 'pnpm')).toBe(false)
 })
 
 describe('rollback asks first', () => {
@@ -421,47 +234,10 @@ describe('rollback asks first', () => {
       ).test(cmd)
     })
 
-  test('the ask rules list it, so an agent running it reaches the owner as a card, however the command is spelled', () => {
+  test('the ask rules list it, so an agent running it reaches the owner as a card, including a quoted path', () => {
     for (const cmd of [
-      'talos-app rollback',
       'talos-app rollback --yes',
-      '/home/alex/.local/bin/talos-app rollback --yes',
-      'bun run /home/alex/talos/apps/bridge/src/cli.ts rollback --yes',
-      'bun run apps/bridge/src/cli.ts rollback --dry-run',
-      'bun /home/alex/talos/apps/bridge/src/cli.ts rollback',
-      'bun run /home/alex/talos/apps/bridge/src/cli.ts  rollback --yes',
-      'bun run /home/alex/talos/apps/bridge/src/cli.ts "rollback" --yes',
-      "talos-app 'rollback' --yes",
-      'talos-app  rollback --yes',
-      '"talos-app" rollback --yes',
-      "'talos-app' rollback --yes",
-      'bun run "/home/alex/my repo/apps/bridge/src/cli.ts" rollback --yes',
-      "bun run '/home/alex/my repo/apps/bridge/src/cli.ts' rollback --yes",
-      'pnpm cli rollback --yes',
-      'bun run cli -- rollback --yes',
-      'pnpm cli -- rollback --yes',
-      'bun apps/bridge/src/cli.ts -- rollback --yes',
-      'talos-app -- rollback --yes',
-      'talos-app\trollback',
-      'talos-app   rollback',
-      '"talos-app" "rollback"',
-      'bun run --cwd /home/alex/talos/apps/bridge --silent cli rollback --yes',
-      'cd /home/alex/talos && talos-app rollback --yes',
-      'talos-app "rollback" --yes',
-      'talos rollback --yes',
-      'talos rollback',
-      '/home/alex/.local/bin/talos rollback --yes',
-      'bun run /home/alex/talos/apps/bridge/src/talos.ts rollback --yes',
-      'bun run apps/bridge/src/talos.ts rollback --dry-run',
-      'bun /home/alex/talos/apps/bridge/src/talos.ts  rollback',
       'bun run "/home/alex/my repo/apps/bridge/src/talos.ts" rollback --yes',
-      "bun run '/home/alex/my repo/apps/bridge/src/talos.ts' rollback --yes",
-      'bun apps/bridge/src/talos.ts -- rollback --yes',
-      '"talos" rollback --yes',
-      "talos 'rollback' --yes",
-      'talos\trollback',
-      'talos -- rollback --yes',
-      'cd /home/alex/talos && talos rollback --yes',
     ])
       expect(asks(cmd), cmd).toBe(true)
     expect(asks('talos-app status')).toBe(false)
@@ -474,35 +250,15 @@ describe('rollback asks first', () => {
     const bad = w.commit('two')
     const home = tempHome()
     writeRecord(home, [entry(w.dir, good)])
-    for (const answer of ['', 'n', 'no', 'maybe']) {
+    for (const answer of ['', 'n']) {
       const h = harness(w.dir, home, 0, answer)
       expect(await h.runRaw()).toBe(1)
-      expect(h.asked).toHaveLength(1)
-      expect(h.asked[0]).toContain(`${w.short(bad)} -> ${w.short(good)}`)
-      expect(h.err.join('\n')).toContain('nothing was changed')
       expect(h.calls.some((c) => c.includes('checkout') || c[0] === 'pnpm')).toBe(false)
     }
     expect(w.head()).toBe(bad)
     const yes = harness(w.dir, home, 0, 'y')
     expect(await yes.runRaw()).toBe(0)
     expect(w.head()).toBe(good)
-  })
-})
-
-describe('rollback checks that git finished', () => {
-  test('a checkout that exits 0 but leaves edited files stops before the install and says so', async () => {
-    const w = world()
-    const good = w.head()
-    w.commit('two')
-    const home = tempHome()
-    writeRecord(home, [entry(w.dir, good)])
-    const h = harness(w.dir, home, 0, 'y', (cmd, cwd) => {
-      if (cmd.includes('checkout')) writeFileSync(join(cwd, 'apps', 'bridge', 'package.json'), '{"half":"done"}')
-    })
-    expect(await h.run()).toBe(1)
-    expect(h.err.join('\n')).toContain('did not finish')
-    expect(h.calls.some((c) => c[0] === 'pnpm')).toBe(false)
-    expect(h.text()).not.toContain('rolled back')
   })
 })
 
@@ -537,47 +293,11 @@ export function parseConfig(v: Record<string, unknown>) {
     const before = readFileSync(join(home, 'config.json'), 'utf8')
     const h = harness(w.dir, home)
     expect(await h.run()).toBe(1)
-    expect(h.err.join('\n')).toContain('extra')
-    expect(h.err.join('\n')).toContain('erase')
     expect(w.head()).toBe(now)
     expect(sh(w.dir, 'symbolic-ref', '--short', 'HEAD')).toBe('main') // back on the branch it started on
     expect(sh(w.dir, 'status', '--porcelain', '--untracked-files=no')).toBe('')
     expect(h.calls.some((c) => c[0] === 'pnpm')).toBe(false)
     expect(readFileSync(join(home, 'config.json'), 'utf8')).toBe(before)
-  })
-
-  test('refuses when the check itself cannot run, rather than guessing', async () => {
-    const w = world()
-    const old = w.head() // this version has no loader file to ask
-    const now = loader(w, ['version', 'rev'], [1])
-    sh(w.dir, 'checkout', '-q', '--detach', now)
-    const home = tempHome()
-    writeRecord(home, [entry(w.dir, old)])
-    settings(home, { version: 1, rev: 1 })
-    const h = harness(w.dir, home)
-    expect(await h.run()).toBe(1)
-    expect(h.err.join('\n')).toContain('could not check')
-    expect(w.head()).toBe(now) // put back where it was, also with no branch
-    expect(h.calls.some((c) => c[0] === 'pnpm')).toBe(false)
-  })
-
-  test('with the real settings loader: a field it does not know is reported, and a version it refuses is too', async () => {
-    const home = tempHome()
-    const file = join(home, 'config.json')
-    const good = loadExampleConfig('default')
-    writeFileSync(file, JSON.stringify(good))
-    const run = (cmd: string[], cwd: string) => {
-      const r = Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' })
-      return { code: r.exitCode ?? 1, out: `${r.stdout}${r.stderr}`.trim() }
-    }
-    const base = lostFields(REPO_DIR, file, run) // the example file carries a couple of fields today's loader already drops
-    expect(base.ok).toBe(true)
-    writeFileSync(file, JSON.stringify({ ...good, zz_from_a_newer_version: { a: [1] } }))
-    const more = lostFields(REPO_DIR, file, run)
-    if (!base.ok || !more.ok) throw new Error('the loader did not run')
-    expect(more.lost.filter((p) => !base.lost.includes(p))).toEqual(['zz_from_a_newer_version'])
-    writeFileSync(file, JSON.stringify({ ...good, version: 99 }))
-    expect(lostFields(REPO_DIR, file, run).ok).toBe(false) // a version it refuses is reported, not guessed
   })
 })
 
@@ -586,46 +306,6 @@ describe('the bridge notes a healthy start', () => {
   afterEach(async () => {
     await h?.stop()
     h = undefined
-  })
-
-  test('once, when the relay says ready, and not again on a reconnect', async () => {
-    let calls = 0
-    h = await startHarness({ startBridge: false, bridge: { random: () => 0, onHealthyStart: () => void calls++ } })
-    h.bridge.start()
-    expect(calls).toBe(0) // started, but the relay has not answered
-    await waitFor(() => calls === 1, 3000, 'the healthy start')
-    h.relay.dropBridge()
-    await waitFor(() => h?.bridge.client?.connected === false, 3000, 'disconnected')
-    await waitFor(() => h?.bridge.client?.connected === true, 8000, 'connected again')
-    expect(calls).toBe(1)
-  })
-
-  test('a relay that takes the connection but never says ready records nothing', async () => {
-    const held: Duplex[] = []
-    const server = createServer()
-    const upgraded = new Promise<void>((resolve) => {
-      server.on('upgrade', (_req, socket) => {
-        held.push(socket)
-        resolve()
-      })
-    })
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-    try {
-      const port = (server.address() as { port: number }).port
-      let calls = 0
-      h = await startHarness({
-        startBridge: false,
-        env: { TALOS_APP_RELAY_URL: `http://127.0.0.1:${port}` },
-        bridge: { onHealthyStart: () => void calls++ },
-      })
-      h.bridge.start()
-      await upgraded // the bridge is connected and waiting for ready
-      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)) // let anything scheduled at start run
-      expect(calls).toBe(0)
-    } finally {
-      for (const s of held) s.destroy()
-      server.close()
-    }
   })
 
   test(

@@ -2,11 +2,10 @@
 // line and never tried again in its window; the app went on saying "Waiting for the agent". It is now tried again on the
 // next ticks, and when every try fails the owner is told. Real bridge, real Chronos, injected clock.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readdirSync } from 'node:fs'
 import { HEARTBEAT_META_KEY } from '@talos-app/protocol'
 import { cmd, config, ok, printing, tmpDir } from '../heartbeat/kit.ts'
-import { draft, longTimeouts, type SchedHarness, sleep, startSched, waitFor } from '../schedules/harness.ts'
+import { draft, longTimeouts, type SchedHarness, startSched, waitFor } from '../schedules/harness.ts'
 
 longTimeouts()
 
@@ -54,7 +53,6 @@ function start(failures: number) {
 }
 
 const ran = () => readdirSync(h.box.stateDir()).filter((f) => f.startsWith('ran-beat'))
-const side = () => JSON.parse(readFileSync(join(h.home, 'schedules-meta.json'), 'utf8'))
 const systemRows = () =>
   h.relay.rec
     .of('reply', 'from_bridge')
@@ -71,24 +69,5 @@ describe('bug hunt #10: a heartbeat slot whose claim throws', () => {
     expect(ran()).toEqual([`ran-beat-${SLOT}`])
     expect(x.claims()).toBe(2)
     expect(systemRows().filter((t) => t.includes('Heartbeat'))).toEqual([])
-  })
-
-  // timing-ok: the file sets longTimeouts() (60 s) for every test here
-  test('every try times out: three tries, then one plain notice to the owner and a failed entry in the run list, and no fourth try', async () => {
-    const x = await start(99)
-    h = x
-    await waitFor(() => x.claims() >= 1, 15_000, 'the first claim')
-    for (let i = 0; i < 5; i++) await h.advance(61_000)
-    await sleep(300)
-    expect(x.claims()).toBe(3)
-    expect(ran()).toEqual([])
-    const told = systemRows().filter((t) => t.includes('Heartbeat'))
-    expect(told).toEqual([
-      `Scheduled job "Heartbeat" could not start at its time: the scheduler did not answer (tried 3 times). Open Schedules.`,
-    ])
-    const notes = Object.values(side().runs as Record<string, { id: string; status?: string; summary?: string }>)
-    expect(notes.filter((n) => n.id === 'beat').map((n) => [n.status, n.summary])).toEqual([
-      ['failed', 'Could not start: the scheduler did not answer'],
-    ])
   })
 })

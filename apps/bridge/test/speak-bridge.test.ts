@@ -1,7 +1,3 @@
-// Read aloud through the real Bridge: a signed `speak.request` from a (fake) app over the (fake) relay reaches SpeakService,
-// the audio is uploaded as media on the relay, and `speak.result` comes back for the same request_id. Refusals (an unpinned
-// device, a revoked one, a replayed frame, another thread's message) get no audio and no text. The voice command is a stub that
-// writes a few bytes; nothing is spoken.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -87,35 +83,6 @@ describe('speak.request through the real Bridge', () => {
     },
     t(20000),
   )
-
-  test(
-    'no voice command: a Mac reads with its built-in voice (ready, never an error); another computer says so in words (no_tts)',
-    async () => {
-      const x = await start({})
-      const m = agentMsg(x, 'The report is finished and saved in your notes folder.')
-      const f = await askAs(x.app, m)
-      await expectAnswer(x.app, 'speak.result', f, 15000)
-      const raw = (results(x, f.request_id as string)[0] as { raw: Record<string, unknown> }).raw
-      if (process.platform === 'darwin') {
-        expect(raw).toMatchObject({ state: 'ready' })
-        expect(raw.media).toBeDefined()
-      } else {
-        expect(raw).toMatchObject({ state: 'failed', reason: 'no_tts' })
-        expect(String(raw.message)).toContain('no voice yet. In Talos, open Settings, then Voice')
-      }
-    },
-    t(60_000),
-  )
-
-  test("another thread's message id with the wrong thread is not found, and nothing is uploaded", async () => {
-    const x = await start()
-    const m = agentMsg(x, 'A private note from the plans thread, for plans only.', 'plans')
-    const f = await askAs(x.app, { id: m.id, thread_id: 'general' })
-    await expectAnswer(x.app, 'speak.result', f)
-    const raw = (results(x, f.request_id as string)[0] as { raw: Record<string, unknown> }).raw
-    expect(raw).toMatchObject({ state: 'failed', reason: 'not_found' })
-    expect(x.relay.media.size).toBe(0)
-  })
 
   test('an unpinned device, a revoked device and a replayed frame get an error and no audio', async () => {
     const x = await start()

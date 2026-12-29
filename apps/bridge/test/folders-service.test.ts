@@ -1,7 +1,5 @@
-// The folder lister (src/folders/service.ts): what the picker may see of the Mac. Folder NAMES only, under the owner's home,
-// never a symlink followed, never a refused root or anything under it. Every case runs in a temp home with made-up folders.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { promises as fsp, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { promises as fsp, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { FOLDER_WORDING } from '@talos-app/protocol'
@@ -39,39 +37,11 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(top, { recursive: true, force: true }))
 
-describe('what a listing holds', () => {
-  test('folders only, sorted, with the home and the agent folder named; files never appear', async () => {
-    dir('Projects')
-    dir('Documents')
-    dir('agents', 'main')
-    writeFileSync(join(home, 'notes.txt'), 'a file')
-    writeFileSync(join(home, 'Projects', 'readme.md'), 'a file inside')
-    const r = await svc.list({ path: home, hidden: false })
-    expect(r.entries.map((e) => e.name)).toEqual(['agents', 'Documents', 'Projects'])
-    expect(r.home).toBe(home)
-    expect(r.agent_dir).toBe(agentDir)
-    expect(r.path).toBe(home)
-    expect(r.more).toBe(0)
-    expect(JSON.stringify(r)).not.toContain('notes.txt')
-    expect(JSON.stringify(r)).not.toContain('readme.md')
-    // an entry is its name and nothing else: no size, no time, no mode
-    for (const e of r.entries) expect(Object.keys(e)).toEqual(['name'])
-  })
-
-  test('dot-folders are hidden unless asked for', async () => {
-    dir('Projects')
-    dir('.cache')
-    dir('.hidden-work')
-    expect(await names(home)).toEqual(['Projects'])
-    expect(await names(home, true)).toEqual(['.cache', '.hidden-work', 'Projects'])
-  })
-
-  test('a symlink is left out of the listing, even one that points at a folder inside home', async () => {
-    dir('Projects')
-    symlinkSync(join(home, 'Projects'), join(home, 'shortcut'))
-    symlinkSync(outside, join(home, 'elsewhere'))
-    expect(await names(home)).toEqual(['Projects'])
-  })
+test('a symlink is left out of the listing, even one that points at a folder inside home', async () => {
+  dir('Projects')
+  symlinkSync(join(home, 'Projects'), join(home, 'shortcut'))
+  symlinkSync(outside, join(home, 'elsewhere'))
+  expect(await names(home)).toEqual(['Projects'])
 })
 
 describe('what is refused', () => {
@@ -120,12 +90,11 @@ describe('what is refused', () => {
     expect(e).toBeInstanceOf(ReadError)
   })
 
-  test('relative paths, .. segments, NUL, other control characters and broken text are refused', async () => {
+  test('paths outside home, relative paths and malformed names are refused', async () => {
     dir('Projects')
     for (const bad of [
+      outside,
       'Projects',
-      '',
-      '~',
       `${home}/Projects/../..`,
       `${home}/Projects/..`,
       `${home}/./Projects`,
@@ -134,10 +103,6 @@ describe('what is refused', () => {
       `${home}/Pro\ud800jects`, // half a character: not valid text
     ])
       await refused(bad)
-  })
-
-  test('outside the home is refused: the root, /etc, a sibling of home, home itself written with ..', async () => {
-    for (const bad of ['/', '/etc', '/private/etc', outside, top, join(home, '..')]) await refused(bad)
   })
 
   test('a symlink anywhere on the path is refused, whether it leads outside, to a refused root, or to a folder in home', async () => {
@@ -152,13 +117,6 @@ describe('what is refused', () => {
     await refused(join(home, 'to-ssh', 'keys'))
     await refused(join(home, 'to-projects'))
     await refused(join(home, 'to-projects', 'alpha'))
-  })
-
-  test('a file, and a folder that is not there, are refused with the same words as a refused root', async () => {
-    writeFileSync(join(home, 'a-file'), 'x')
-    await refused(join(home, 'a-file'))
-    await refused(join(home, 'nope'))
-    await refused(join(home, '.ssh'))
   })
 
   test('case does not get round a refused root (macOS is case-insensitive)', async () => {

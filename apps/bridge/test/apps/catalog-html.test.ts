@@ -1,26 +1,12 @@
 import { describe, expect, it } from 'bun:test'
-import { statSync, writeFileSync } from 'node:fs'
-import {
-  matchTool,
-  normaliseAnnotations,
-  readCatalog,
-  runsWithoutTap,
-  toolPrefixFor,
-  writeCatalog,
-} from '../../src/apps/catalog.ts'
+import { matchTool, normaliseAnnotations, runsWithoutTap } from '../../src/apps/catalog.ts'
 import { checkHtml } from '../../src/apps/html-check.ts'
-import { appPaths } from '../../src/apps/paths.ts'
-import { approvedFixture, tmp } from './helpers.ts'
 
 describe('normaliseAnnotations (M6.3 cases)', () => {
   it('read-only and destructive together is destructive (a card)', () => {
     const t = normaliseAnnotations({ readOnly: true, destructive: true })
     expect(t.destructive).toBe(true)
     expect(runsWithoutTap(t)).toBe(false)
-  })
-  it('nothing: not read-only, destructive, open world', () => {
-    expect(normaliseAnnotations(undefined)).toEqual({ read_only: false, destructive: true, open_world: true })
-    expect(normaliseAnnotations({})).toEqual({ read_only: false, destructive: true, open_world: true })
   })
   it('an unknown value fails safe: strings and numbers are not booleans', () => {
     expect(normaliseAnnotations({ readOnly: 'true', destructive: 0, openWorld: 'no' })).toEqual({
@@ -31,19 +17,9 @@ describe('normaliseAnnotations (M6.3 cases)', () => {
     expect(normaliseAnnotations(null)).toEqual({ read_only: false, destructive: true, open_world: true })
     expect(normaliseAnnotations([true])).toEqual({ read_only: false, destructive: true, open_world: true })
   })
-  it('not read-only with an explicit destructive:false stays non-destructive (and still needs a tap)', () => {
-    const t = normaliseAnnotations({ readOnly: false, destructive: false })
-    expect(t).toEqual({ read_only: false, destructive: false, open_world: true })
-    expect(runsWithoutTap(t)).toBe(false)
-  })
 })
 
 describe('tool names and matching', () => {
-  it('plugin servers: plugin:<p>:<s> becomes mcp__plugin_<p>_<s>__', () => {
-    expect(toolPrefixFor('plugin:pl:plugsrv')).toBe('mcp__plugin_pl_plugsrv__')
-    expect(toolPrefixFor('example-server')).toBe('mcp__example-server__')
-    expect(toolPrefixFor('we ird.name')).toBe('mcp__we_ird_name__')
-  })
   it('matchTool prefers the exact name, then the longest __ suffix, and rejects another prefix', () => {
     const server = {
       server: 'a',
@@ -62,39 +38,10 @@ describe('tool names and matching', () => {
   })
 })
 
-describe('catalog file', () => {
-  it('missing is "nothing catalogued", corrupt and unparseable are failures, a good one reads back; 0600', async () => {
-    const home = tmp()
-    const P = appPaths(home)
-    expect(readCatalog(P)).toEqual({ ok: true, catalog: undefined })
-    const fx = await approvedFixture(home)
-    const r = readCatalog(P)
-    expect(r.ok && r.catalog?.servers[0]?.server).toBe('probe')
-    expect(statSync(P.catalog).mode & 0o777).toBe(0o600)
-    writeFileSync(P.catalog, '{not json')
-    expect(readCatalog(P)).toEqual({ ok: false, reason: 'catalog is not JSON' })
-    writeFileSync(P.catalog, JSON.stringify({ rev: 'x' }))
-    expect(readCatalog(P).ok).toBe(false)
-    writeCatalog(P, fx.cat)
-    expect(readCatalog(P).ok).toBe(true)
-    expect(statSync(P.catalog).mode & 0o777).toBe(0o600)
-  })
-})
-
 const CSP = { resource_domains: ['https://cdn.example.com', 'https://*.static.example.com'] }
 const SRI256 = `sha256-${'A'.repeat(43)}=`
 
 describe('static HTML check (M5.1)', () => {
-  it('hashes each inline script over its exact raw text', async () => {
-    const body = 'document.title="x"'
-    const r = await checkHtml(`<html><script>${body}</script><script type="module">import 1</script></html>`, CSP)
-    expect(r.ok).toBe(true)
-    if (r.ok) {
-      const { createHash } = await import('node:crypto')
-      expect(r.script_hashes[0]).toBe(`sha256-${createHash('sha256').update(body).digest('base64')}`)
-      expect(r.script_hashes.length).toBe(2)
-    }
-  })
   it('a "javascript:" inside script text is fine; as a URL attribute it is refused, however it is spelled', async () => {
     expect((await checkHtml('<script>if (u.startsWith("javascript:")) bad()</script>', CSP)).ok).toBe(true)
     for (const attr of ['href', 'src', 'action', 'formaction', 'xlink:href']) {

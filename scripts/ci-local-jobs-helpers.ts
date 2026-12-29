@@ -1,7 +1,7 @@
 // A sandboxed run of the real scripts/ci-local.sh, shared by the ci-local-*.test.ts files: a clone of a small repo with a local "origin", a
 // fake `gh` that writes down the statuses it is asked to post, fake `pnpm` and `bun`, and a PATH that is the test's own folder alone.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
@@ -21,7 +21,7 @@ afterAll(async () => {
   const left = live.splice(0).filter((c) => c.exitCode === null && c.signalCode === null)
   const gone = left.map((c) => new Promise((r) => c.once('exit', r)))
   for (const c of left) c.kill('SIGTERM')
-  await Promise.race([Promise.all(gone), new Promise((r) => setTimeout(r, 15_000))])
+  if (left.length) await Promise.race([Promise.all(gone), new Promise((r) => setTimeout(r, 15_000))])
   for (const c of left) c.kill('SIGKILL')
   // a refusing stub was called (scripts/harness-path.ts): a test reached for a real tool that nothing had replaced
   const hits = dirs.map((T) => join(T, 'refused')).filter((f) => existsSync(f))
@@ -59,10 +59,10 @@ function origin(): string {
 }
 
 /**
- * The real script with these job functions added (`jobs`), and more code before the run asks for its slot (`pre`). `gh repo view` answers
+ * The real script with these job functions added (`jobs`). `gh repo view` answers
  * owner/repo; a runner run gives the repository in CI_REPO instead.
  */
-export function repo(jobs = '', tools: Record<string, string> = {}, pre = '') {
+export function repo(jobs = '', tools: Record<string, string> = {}) {
   const T = mkdtempSync(join(spaceFreeTmp(), 'cij-')) // hostile.sh leaves its clock shift out when the path has a space
   dirs.push(T)
   const git = gitIn(T)
@@ -73,9 +73,7 @@ export function repo(jobs = '', tools: Record<string, string> = {}, pre = '') {
   const copy = join(clone, 'scripts', 'ci-local.sh')
   writeFileSync(
     copy,
-    readFileSync(script, 'utf8')
-      .replace('\ncd "$WT"\n', () => `\n${jobs}\ncd "$WT"\n`)
-      .replace('\nT_ASKED=$(date +%s)\n', () => `\n${pre}\nT_ASKED=$(date +%s)\n`),
+    readFileSync(script, 'utf8').replace('\ncd "$WT"\n', () => `\n${jobs}\ncd "$WT"\n`),
   )
   copyCiLocalParts(join(clone, 'scripts')) // the parts ci-local.sh sources in place, and the helpers it runs from its own folder
   for (const f of ['talos-machine.sh', 'ci-swift-retry.sh', 'ci-flake-vitest.ts'])
@@ -84,16 +82,10 @@ export function repo(jobs = '', tools: Record<string, string> = {}, pre = '') {
   harnessBin(bin) // the PATH is this folder alone: real tools by name, refusing stubs for the rest (scripts/harness-path.ts)
   const home = join(T, 'home')
   mkdirSync(home)
-  const calls = join(T, 'calls')
   const tool = (name: string, body: string) => fakeTool(bin, name, `#!/bin/bash\n${body}\n`)
   tool('gh', 'case "$1" in repo) echo owner/repo ;; api) echo "$*" >> "$GH_LOG" ;; esac')
-  // Exit 1 when the line it just wrote contains $FAIL_ON.
-  const fake = (n: string) =>
-    `echo "${n} $* TALOS_VITEST_SKIP=\${TALOS_VITEST_SKIP:-}" >> "$CALLS"
-     [ -n "\${FAIL_ON:-}" ] && [[ "$* " == *"$FAIL_ON"* ]] && exit 1
-     exit 0`
-  tool('pnpm', fake('pnpm'))
-  tool('bun', `[ "$1" = --version ] && { echo 1.4.4; exit 0; }\n${fake('bun')}`) // a version question is not a call
+  tool('pnpm', 'exit 0')
+  tool('bun', '[ "$1" != --version ] || echo 1.4.4')
   for (const [n, b] of Object.entries(tools)) tool(n, b)
   const env: Record<string, string> = {
     ...withoutInherited(cleanEnv()),
@@ -105,7 +97,6 @@ export function repo(jobs = '', tools: Record<string, string> = {}, pre = '') {
     CI_SLOTS: '1',
     ...harnessEnv(T, bin, home), // PATH is the private folder alone; HOME is the test's
     GH_LOG: join(T, 'gh.log'),
-    CALLS: calls,
     TMPDIR: T,
   }
   const start = (args: string[], extra: Record<string, string> = {}) => {
@@ -117,11 +108,7 @@ export function repo(jobs = '', tools: Record<string, string> = {}, pre = '') {
         out += d
       })
     const done = new Promise<number>((r) => child.on('exit', (c, s) => r(c ?? (s ? 128 : -1))))
-    said.push(
-      () =>
-        `${args.join(' ')}: exit ${child.exitCode ?? child.signalCode ?? 'none'}\n${tree(child.pid)}\n${out.slice(-2000)}`,
-    )
-    return { child, done, out: () => out }
+    return { done, out: () => out }
   }
   const cache = join(home, '.cache/talos-ci')
   const read = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : '')
@@ -142,24 +129,7 @@ export function repo(jobs = '', tools: Record<string, string> = {}, pre = '') {
         .split('\n')
         .filter((l) => l.includes('-X POST') && l.includes(`context=${context} `) && !l.includes('state=pending')),
     at: (f: string) => join(home, f),
-    touch: (f: string) => writeFileSync(join(home, f), ''),
     log: (job: string) => read(join(cache, 'logs', `${git(clone, 'rev-parse', '--short=7', 'HEAD')}-${job}.log`)),
-    calledLines: () => read(calls).trim().split('\n'),
-    locks: () => (existsSync(join(cache, 'locks')) ? readdirSync(join(cache, 'locks')) : []),
   }
 }
 export const noStatus = ['--ref', 'HEAD', '--no-status']
-/** What each run of this file has said, how it ended and what it is waiting for: a wait that times out shows it. */
-const said: (() => string)[] = []
-const tree = (pid?: number) => {
-  const rows = execFileSync('/bin/ps', ['-Ao', 'ppid=,pid=,etime=,stat=,command='], { encoding: 'utf8' }).split('\n')
-  const under = (p: string): string[] =>
-    rows
-      .filter((l) => l.trim().split(/\s+/)[0] === p)
-      .flatMap((l) => [l.slice(0, 200), ...under(l.trim().split(/\s+/)[1] as string)])
-  return under(String(pid)).join('\n')
-}
-export const until = (cond: () => boolean) =>
-  vi.waitUntil(cond, { timeout: scaled(60_000), interval: 25 }).catch((e: Error) => {
-    throw new Error(`${e.message}\n${said.map((f) => f()).join('\n---\n')}`)
-  })

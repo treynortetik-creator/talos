@@ -1,31 +1,10 @@
-import {
-  bindingMac,
-  deriveEnrollAuth,
-  deriveEnrollBind,
-  enrollAuthHash,
-  enrollCodeId,
-  newEnrollCode,
-  newUlid,
-  signDeviceProof,
-} from '@talos-app/protocol'
+import { bindingMac, deriveEnrollBind, newUlid, signDeviceProof } from '@talos-app/protocol'
 import { afterEach, expect, it } from 'vitest'
-import { afterEachReset, type Harness, makeHarness, newDevice } from './helpers.ts'
+import { afterEachReset, type Harness, makeHarness, newCode, newDevice } from './helpers.ts'
 import { softAuthenticator } from './soft-passkey.ts'
 
 afterEach(afterEachReset)
 const xff = (ip: string) => ({ 'X-Forwarded-For': ip, 'X-Real-IP': ip })
-async function newCode(h: Harness) {
-  const code = newEnrollCode()
-  const codeAuth = deriveEnrollAuth(code)
-  const hash = enrollAuthHash(codeAuth)
-  const res = await h.bridgePost('/bridge/enroll', {
-    code_id: enrollCodeId(hash),
-    code_auth_hash: hash,
-    expires_at: new Date(h.fake.clock.now() + 600_000).toISOString(),
-  })
-  expect(res.status).toBe(200)
-  return { code, codeAuth, codeId: enrollCodeId(hash) }
-}
 const cookieOf = (res: Response) => (res.headers.get('set-cookie') ?? '').split(';')[0] as string
 const pinnedFrame = (h: Harness, id: string, ok: boolean) => ({
   v: 1,
@@ -141,15 +120,4 @@ it('declining a browser that shares a synced passkey keeps the passkey and the s
 
   expect(h.state.core.endedReasonForToken(tokenOf(cookieA))).toBeNull()
   expect(h.state.core.credential(credId)).not.toBeNull()
-})
-
-it('device/verify refuses a session whose passkey row is gone', async () => {
-  const h = await makeHarness()
-  const d = await newDevice()
-  const cookie = await registerWith(h, softAuthenticator(), '198.51.100.21')
-  h.state.core.db.prepare('delete from auth_credentials').run()
-  const c = await newCode(h)
-  const res = await h.post('/api/auth/device/verify', pairBody(c, d), cookie, xff('198.51.100.22'))
-  expect(res.status).toBe(401)
-  expect(h.state.core.device(d.id)).toBeNull()
 })

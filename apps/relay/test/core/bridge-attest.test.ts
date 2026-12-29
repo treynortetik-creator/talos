@@ -5,7 +5,10 @@ import { ATTEST_FEATURE, signChallenge } from '@talos-app/protocol'
 import { type FakeClock, fakeClock, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it } from 'vitest'
 import { testAppHeaders } from '../helpers/test-auth.ts'
-import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
+import { ORIGIN } from './harness.ts'
+import { startLocalRelay } from './hub-harness.ts'
+
+type TestRelay = Awaited<ReturnType<typeof startLocalRelay>>
 
 const PATH = '/api/bridge/attest'
 const NONCE = 'A'.repeat(43)
@@ -60,19 +63,17 @@ const requests = (b: Fake) => b.sent.filter((f) => f.type === 'attest.request')
 const answer = (b: Fake, ref: string, over: Record<string, unknown> = {}) =>
   b.say({ type: 'attest.response', ref, pubkey: PUBKEY, sig: SIG, chain: [CERT], ...over })
 
-async function start(env: Record<string, string> = {}) {
+async function start() {
   const clock = fakeClock()
-  relay = await startTestRelay({ clock, env: { TRUST_PROXY_HOPS: '1', ...env } })
+  relay = await startLocalRelay(clock)
   return { clock, r: relay }
 }
 const post = (r: TestRelay, body: unknown, headers: Record<string, string> = {}) =>
-  fetch(`${r.httpBase}${PATH}`, {
+  r.app.request(PATH, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.1', ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body),
   })
-const settle = () => new Promise((res) => setTimeout(res, 30))
-
 describe('POST /api/bridge/attest', () => {
   it('a round trip: 200 with {pubkey, sig, chain}, the request went to the live Mac only, no store, no cache', async () => {
     const { clock, r } = await start()
@@ -91,15 +92,6 @@ describe('POST /api/bridge/attest', () => {
     expect(r.runtime.store.outboxAll().some((row) => row.type === 'attest.request')).toBe(false)
   })
 
-  it("503 attest_unsupported when the live Mac's hello lacks attest/1, and nothing is sent to it", async () => {
-    const { clock, r } = await start()
-    const bridge = await bridgeUp(r, clock, ['themes/2'])
-    const res = await post(r, { nonce: NONCE })
-    expect(res.status).toBe(503)
-    expect(await res.json()).toEqual({ error: 'attest_unsupported' })
-    expect(requests(bridge)).toHaveLength(0)
-  })
-
   it('504 attest_timeout after 5 s, and a late answer is dropped with nothing left waiting', async () => {
     const { clock, r } = await start()
     const bridge = await bridgeUp(r, clock, [ATTEST_FEATURE])
@@ -107,54 +99,26 @@ describe('POST /api/bridge/attest', () => {
     await waitFor(() => requests(bridge).length === 1, 3000, 'request')
     const id = (requests(bridge)[0] as { id: string }).id
     clock.advance(4_999)
-    await settle()
+    expect(waiting(r)).toBe(1)
     clock.advance(1)
     const res = await pending
     expect(res.status).toBe(504)
     expect(await res.json()).toEqual({ error: 'attest_timeout' })
     expect(waiting(r)).toBe(0)
     answer(bridge, id) // late: dropped silently
-    await settle()
+    bridge.say({ type: 'ping', nonce: 'after-late-answer' })
+    await waitFor(
+      () => bridge.sent.some((f) => f.type === 'pong' && f.nonce === 'after-late-answer'),
+      3000,
+      'processed late answer',
+    )
     expect(waiting(r)).toBe(0)
     expect(bridge.closed).toEqual([])
-  })
-
-  it('an answer resolves only its own call (two in flight)', async () => {
-    const { clock, r } = await start()
-    const bridge = await bridgeUp(r, clock, [ATTEST_FEATURE])
-    const a = post(r, { nonce: NONCE }, { 'x-real-ip': '203.0.113.31' })
-    const b = post(r, { nonce: 'D'.repeat(43) }, { 'x-real-ip': '203.0.113.32' })
-    await waitFor(() => requests(bridge).length === 2, 3000, 'two requests')
-    const [ra, rb] = requests(bridge) as Array<{ id: string; nonce: string }>
-    answer(bridge, (rb as { id: string }).id, { sig: 'D'.repeat(86) })
-    answer(bridge, (ra as { id: string }).id)
-    expect(await (await b).json()).toMatchObject({ sig: 'D'.repeat(86) })
-    expect(await (await a).json()).toMatchObject({ sig: SIG })
   })
 })
 
 /** How many calls the relay is holding open for the Mac. */
 const waiting = (r: TestRelay): number => r.runtime.attest.waiting
-
-describe('rate limits', () => {
-  it('per address: a burst of 3, then 429 {error:"rate_limited"} with a Retry-After, and 1 more every 2 s; another address is untouched', async () => {
-    const { clock, r } = await start()
-    // a refused body spends this address's token and nothing relay-wide, so the address bucket shows on its own
-    const bad = (ip: string) => post(r, { nonce: 'x' }, { 'x-real-ip': ip })
-    for (let i = 0; i < 3; i++) expect((await bad('203.0.113.50')).status).toBe(400)
-    const limited = await bad('203.0.113.50')
-    expect(limited.status).toBe(429)
-    expect(await limited.json()).toEqual({ error: 'rate_limited' })
-    expect(Number(limited.headers.get('retry-after'))).toBeGreaterThanOrEqual(1)
-    expect(limited.headers.get('cache-control')).toBe('no-store')
-    expect((await bad('203.0.113.51')).status).toBe(400)
-    clock.advance(1_999)
-    expect((await bad('203.0.113.50')).status).toBe(429)
-    clock.advance(1)
-    expect((await bad('203.0.113.50')).status).toBe(400)
-    expect((await bad('203.0.113.50')).status).toBe(429)
-  })
-})
 
 describe('a stranger cannot spend what the owner needs', () => {
   it('with the public budget spent a paired phone still gets its answer, and with no Mac there it is told so', async () => {

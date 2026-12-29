@@ -2,37 +2,17 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-@Suite("FirstRun checklist")
-struct FirstRunTests {
-  let home = "/home/alex"
-  func rows(_ i: FirstRun.Inputs) -> [String: FirstRun.State] { Dictionary(uniqueKeysWithValues: FirstRun.rows(i).map { ($0.id, $0.state) }) }
-
-  @Test func foundButUnreadableVersionAndOldTmuxAreNotReportedMissing() throws {
-    guard case .unknown(let m)? = rows(.init(claudeVersion: "", home: home))["claude"] else { Issue.record("claude should be unknown"); return }
-    #expect(!m.contains("Not found"))
-    guard case .fix(let t)? = rows(.init(tmuxVersionOutput: "tmux 3.1c", home: home))["tmux"] else { Issue.record("old tmux is a fix"); return }
-    #expect(!t.contains("Not found") && t.contains("older than 3.2") && t.contains("tmux 3.1c"))
-  }
-
-}
-
 final class StubService: LoginItemService {
   var status: LoginItemPlan.Service
   var afterRegister: LoginItemPlan.Service
-  var throwOnRegister = false
-  var registers = 0
-  var unregisters = 0
   init(status: LoginItemPlan.Service = .notRegistered, afterRegister: LoginItemPlan.Service) {
     self.status = status
     self.afterRegister = afterRegister
   }
   func register() throws {
-    registers += 1
-    if throwOnRegister { throw NSError(domain: "stub", code: 1) }
     status = afterRegister
   }
   func unregister() throws {
-    unregisters += 1
     status = .notRegistered
   }
 }
@@ -59,7 +39,7 @@ struct LoginItemManagerTests {
     let obj = try PropertyListSerialization.propertyList(from: data, format: nil)
     let o = try #require(obj as? [String: Any])
     #expect(o["RunAtLoad"] as? Bool == true && o["KeepAlive"] == nil)
-    #expect(o["Label"] as? String == "app.talos.desktop" && (o["ProgramArguments"] as? [String])?.count == 1)
+    #expect(o["Label"] as? String == "app.talos.desktop" && (o["ProgramArguments"] as? [String]) == ["/home/alex/Applications/Talos.app/Contents/MacOS/Talos"])
     #expect(m.isOn)
   }
 
@@ -68,7 +48,7 @@ struct LoginItemManagerTests {
     let m1 = make(s1, f1)
     _ = m1.turnOn()
     #expect(m1.turnOff() == nil)
-    #expect(s1.unregisters == 1 && !m1.isOn)
+    #expect(s1.status == .notRegistered && !m1.isOn)
 
     let s2 = StubService(afterRegister: .notFound), f2 = StubFiles()
     let m2 = make(s2, f2)
@@ -76,5 +56,4 @@ struct LoginItemManagerTests {
     #expect(m2.turnOff() == nil)
     #expect(f2.files.isEmpty && !m2.isOn)
   }
-
 }

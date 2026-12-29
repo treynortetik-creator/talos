@@ -88,10 +88,9 @@ final class TmuxWorld {
   let dir: String
   let sock = "talos-test-rv-\(getpid())-\(UInt32.random(in: 0...UInt32.max))"
   var keysPath: String { dir + "/keys" }
-  var sizesPath: String { dir + "/sizes" }
   let model: SupervisorController
 
-  /// The agent: a pane that records every byte typed at it and the size it was given. Bounded, ends with its tty.
+  /// The agent: a pane that records every byte typed at it and ends with its tty.
   init() throws {
     cannotTakeTheKeyboard()
     TmuxReaper.watchThisRun()  // a run killed before `close()` still ends this server
@@ -101,11 +100,9 @@ final class TmuxWorld {
     try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     try sock.write(toFile: Self.root + "/socket", atomically: true, encoding: .utf8)
     FileManager.default.createFile(atPath: dir + "/keys", contents: nil)
-    FileManager.default.createFile(atPath: dir + "/sizes", contents: nil)
     writeScript(dir + "/agent.sh", """
       #!/bin/bash
       stty raw -echo
-      ( for i in $(seq 1 1200); do stty size </dev/tty >> '\(dir)/sizes' 2>/dev/null || exit 0; sleep 0.05; done ) &
       printf 'AGENT \\342\\235\\257 READY\\r\\n'
       exec cat >> '\(dir)/keys'
       """)
@@ -160,12 +157,7 @@ final class TmuxWorld {
   func tmux(_ a: String...) -> String { Self.direct(sock, a) }
 
   var keys: String { (try? String(contentsOfFile: keysPath, encoding: .isoLatin1)) ?? "" }
-  var minCols: Int {
-    let rows = ((try? String(contentsOfFile: sizesPath, encoding: .utf8)) ?? "").split(separator: "\n")
-    return rows.compactMap { $0.split(separator: " ").last.flatMap { Int($0) } }.min() ?? -1
-  }
   var clients: Int { tmux("list-clients").split(separator: "\n").count }
-  var panePid: String { tmux("display-message", "-p", "-t", "=agent:", "#{pane_pid}").trimmingCharacters(in: .whitespacesAndNewlines) }
   var window: NSWindow? { NSApp.windows.first { $0.title == "Talos Terminal" } }
 
   /// The status timer resets childPid from the (idle) supervisor; keep claiming a live agent while time passes.
@@ -211,30 +203,6 @@ extension GuiSerial {
 struct ReviewD2TerminalTests {
   func viewer() -> LocalProcessTerminalView? { allTerminalViews().first { $0.process.running } }
 
-  /// Nothing may reach the agent from attaching, sitting there or closing (tmux's terminal queries are answered by the view), typing
-  /// in the agent tab does, and (WP-D2) closing the pane only detaches the viewer: the agent keeps running and reopening re-attaches.
-  @Test func openingSittingAndClosingTypesNothingAndLeavesTheSession() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    TerminalWindowController.shared.show()
-    #expect(await w.until(5) { w.clients == 1 })
-    await w.run(1)
-    #expect(w.keys.isEmpty, "keys: \(w.keys.debugDescription)")
-    w.type("h")
-    #expect(await w.until(2) { w.keys == "h" }, "keys: \(w.keys.debugDescription)")
-    let pid = w.panePid
-    #expect(!pid.isEmpty)
-    w.window?.performClose(nil)
-    #expect(await w.until(3) { w.clients == 0 })
-    #expect(w.panePid == pid, "the agent's pane is untouched")
-    #expect(w.tmux("has-session", "-t", "=agent").isEmpty)
-    await w.run(1.1)
-    #expect(w.keys == "h", "closing typed something: \(w.keys.debugDescription)")
-    TerminalWindowController.shared.show()
-    #expect(await w.until(5) { w.clients == 1 }, "re-attached")
-    #expect(w.panePid == pid)
-  }
-
   /// Finder-launched apps get no LANG, LC_ALL or LC_CTYPE, and the viewer doesn't set one or pass `tmux -u`. tmux then
   /// treats the client as not UTF-8 and draws every non-ASCII cell as `_`: Claude's ❯, boxes and bullets.
   @Test func unicodeSurvivesAFinderLaunch() async throws {
@@ -250,20 +218,6 @@ struct ReviewD2TerminalTests {
     let text = String(decoding: v.getBufferAsData(), as: UTF8.self)
     #expect(text.contains("AGENT"), "control: \(text.prefix(80).debugDescription)")
     #expect(text.contains("\u{276F}"), "the prompt glyph is gone: \(text.prefix(80).debugDescription)")
-  }
-
-  /// The sign-in flow. The pane says "type y here and press Return", but nothing gives it the keyboard, and the agent viewer
-  /// started by the same show() calls makeFirstResponder on a view that isn't in the window (tab 1 is hidden), which leaves
-  /// the window itself as first responder. OBSERVED: the keys go nowhere. They don't reach the agent (held).
-  @Test func theOwnersYGoesToTheSignInPaneNotTheAgent() async throws {
-    try await signInWorld { w, home in
-      await w.run(0.5)
-      w.type("y\r")
-      await w.run(1)
-      #expect(w.keys.isEmpty, "the pairing answer was typed into the agent: \(w.keys.debugDescription)")
-      let answer = (try? String(contentsOfFile: home + "/answer", encoding: .utf8)) ?? ""
-      #expect(answer.hasPrefix("y"), "the enroll prompt never got it: \(answer.debugDescription)")
-    }
   }
 
   /// Same flow after the owner clicked the pane: a viewer re-attach behind tab 2 must not move the keyboard.

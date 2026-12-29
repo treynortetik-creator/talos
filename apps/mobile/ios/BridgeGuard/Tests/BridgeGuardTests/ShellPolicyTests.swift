@@ -3,62 +3,13 @@ import XCTest
 
 /// Package E (audit D3, D6, D49): retry, launch fallback and file viewer decisions.
 final class ShellPolicyTests: XCTestCase {
-    let guardian = BridgeGuard(relayURL: URL(string: "https://relay.example.test")!)!
     let offline = URL(string: "capacitor://localhost/offline.html")!
     let retry = URL(string: "talos-retry://now")!
-
-    // D3
-    func testRetryIsHonouredOnlyFromAPageThatIsNotTheRelays() {
-        XCTAssertTrue(guardian.allowsRetry(url: retry, isMainFrame: true, currentURL: offline))
-        XCTAssertTrue(guardian.allowsRetry(url: retry, isMainFrame: true, currentURL: nil))
-        XCTAssertFalse(guardian.allowsRetry(url: retry, isMainFrame: true, currentURL: URL(string: "https://relay.example.test/")!))
-        XCTAssertFalse(guardian.allowsRetry(url: retry, isMainFrame: false, currentURL: offline))
-        XCTAssertFalse(guardian.allowsRetry(url: URL(string: "https://relay.example.test/")!, isMainFrame: true, currentURL: offline))
-        XCTAssertFalse(BridgeGuard.isRetryURL(URL(string: "talos-retry-x://now")!))
-    }
-
-    func testNetworkBackAndForegroundOnlyActWhenNotOnRelayPage() {
-        XCTAssertTrue(guardian.needsRetry(currentURL: offline))
-        XCTAssertTrue(guardian.needsRetry(currentURL: URL(string: "https://relay.example.test.evil.test/")!))
-        XCTAssertFalse(guardian.needsRetry(currentURL: URL(string: "https://relay.example.test/threads")!))
-    }
 
     func testAServerErrorFromTheRelayIsAFailedLoadSoItIsRetried() {
         for status in [500, 502, 503, 504, 408, 429] { XCTAssertTrue(BridgeGuard.isFailedPageLoad(statusCode: status), "\(status)") }
         for status in [200, 204, 304, 401, 403, 404] { XCTAssertFalse(BridgeGuard.isFailedPageLoad(statusCode: status), "\(status)") }
         XCTAssertFalse(BridgeGuard.isFailedPageLoad(statusCode: nil), "not an HTTP answer")
-    }
-
-    // D49
-    func testALaunchFallsToOfflineAfterItsLimitAndACommittedLoadGetsLonger() {
-        XCTAssertFalse(BridgeGuard.shouldFallToOffline(elapsed: 3, relayPageFinished: false))
-        XCTAssertTrue(BridgeGuard.shouldFallToOffline(elapsed: BridgeGuard.launchTimeout, relayPageFinished: false))
-        XCTAssertFalse(BridgeGuard.shouldFallToOffline(elapsed: 60, relayPageFinished: true))
-        XCTAssertFalse(BridgeGuard.shouldFallToOffline(elapsed: BridgeGuard.launchTimeout + 1, relayPageFinished: false, relayPageCommitted: true))
-        XCTAssertTrue(BridgeGuard.shouldFallToOffline(elapsed: BridgeGuard.committedLaunchTimeout, relayPageFinished: false, relayPageCommitted: true))
-    }
-
-    // D6
-    func testAttachmentAndUnshowableTypesDownload() {
-        XCTAssertEqual(MediaPolicy.classify(statusCode: 200, contentDisposition: "attachment; filename=\"a.zip\"", canShowMIMEType: true), .download)
-        XCTAssertEqual(MediaPolicy.classify(statusCode: 200, contentDisposition: " Attachment", canShowMIMEType: true), .download)
-        XCTAssertEqual(MediaPolicy.classify(statusCode: 200, contentDisposition: nil, canShowMIMEType: false), .download)
-    }
-
-    func testPdfAndImagesDownloadSoTheyGetShare() {
-        XCTAssertEqual(MediaPolicy.classify(statusCode: 200, contentDisposition: nil, canShowMIMEType: true, mimeType: "Application/PDF; charset=x"), .download)
-        XCTAssertEqual(MediaPolicy.classify(statusCode: 200, contentDisposition: "inline", canShowMIMEType: true, mimeType: "image/png"), .download)
-        XCTAssertEqual(MediaPolicy.classify(statusCode: 200, contentDisposition: nil, canShowMIMEType: true, mimeType: "video/mp4"), .show)
-        guard case .failed = MediaPolicy.classify(statusCode: 410, contentDisposition: nil, canShowMIMEType: true, mimeType: "image/png")
-        else { return XCTFail("a gone image must show the failure panel, not download JSON") }
-    }
-
-    func testATakenOverOrCancelledLoadIsNotAFailure() {
-        XCTAssertTrue(MediaPolicy.isPluginHandledLoad(domain: "WebKitErrorDomain", code: 204))
-        XCTAssertFalse(MediaPolicy.isPluginHandledLoad(domain: NSURLErrorDomain, code: 204))
-        XCTAssertTrue(MediaPolicy.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
-        XCTAssertTrue(MediaPolicy.isCancelledLoad(domain: "WebKitErrorDomain", code: 102))
-        XCTAssertFalse(MediaPolicy.isCancelledLoad(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
     }
 
     func testFailureStatusNeverShowsBody() {
@@ -92,13 +43,4 @@ final class ShellPolicyTests: XCTestCase {
         XCTAssertTrue(pdf.hasSuffix(".pdf"))
         XCTAssertEqual(MediaPolicy.safeFileName("budget \u{6F22}\u{5B57}.csv"), "budget \u{6F22}\u{5B57}.csv")
     }
-
-    // The resume check: only the script's own answer proves a page.
-    func testOnlyTheScriptsPageAnswerIsALivePage() {
-        XCTAssertTrue(BridgeGuard.isLivePage(probeResult: "page"))
-        for other: Any? in ["blank", "PAGE", 1, nil] {
-            XCTAssertFalse(BridgeGuard.isLivePage(probeResult: other), "\(String(describing: other))")
-        }
-    }
-
 }

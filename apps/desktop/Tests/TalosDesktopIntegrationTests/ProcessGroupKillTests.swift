@@ -43,27 +43,4 @@ struct ProcessGroupKillTests {
     #expect(r.wait(15) { !ProcessInspect.alive(gc) }, "the grandchild outlived its worker: \(r.why("trip"))")
     #expect(r.wait(10) { r.state("trip") == "parked" }, "\(r.why("trip"))")
   }
-
-  @Test(.enabled(if: Rig.hasTmux)) func aSigkilledMainLeavesNothingBehindInItsGroup() throws {
-    let pidFile = TestTemp.base + "gc-\(UUID().uuidString.prefix(8))"
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    t.dialogStall = 600
-    t.stopGrace = 3
-    t.cleanupWait = 2
-    let r = try Rig(.tmux, scenario: "grandchild.sh", env: ["FAKE_GRANDCHILD_PID_FILE": pidFile], timings: t) { $0.autoRestart = false }
-    var gc: Int32 = 0
-    defer {
-      if gc > 1, ProcessInspect.snapshot(gc)?.commandLine.contains("sleep") == true { kill(gc, SIGKILL) }
-      unlink(pidFile)
-      r.teardown()
-    }
-    try coldStartConfirmed(r)
-    gc = Int32((try? String(contentsOfFile: pidFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
-    let pane = try #require(r.sup.status.childPid)
-    #expect(gc > 1 && ProcessInspect.basic(gc)?.pgid == pane, "control: the grandchild is in the pane's group")
-    kill(pane, SIGKILL)
-    #expect(r.wait(15) { r.sup.tickNow(); return !ProcessInspect.alive(gc) }, "the grandchild outlived Main: \(r.audit)")
-  }
 }

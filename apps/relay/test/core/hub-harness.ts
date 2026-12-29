@@ -1,5 +1,7 @@
-// Drives the relay hub without sockets: fake connections go into the real Hub (all modules wired by startRelay) on a fake clock,
-// and every frame the hub sends or closes is written down in order.
+// The real hub and SQLite store, driven through fake connections without a network listener.
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   type BridgeKeyPair,
   bindingFrom,
@@ -10,9 +12,37 @@ import {
   signOwnerFrame,
 } from '@talos-app/protocol'
 import { buildCard, type FakeClock, fakeClock, waitScale } from '@talos-app/testkit'
+import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import type { Conn } from '../../src/core/hub.ts'
+import { createRelayServices, runtimeOf } from '../../src/core/runtime.ts'
+import { registerModules } from '../../src/modules.ts'
+import { buildApp } from '../../src/routes.ts'
 import type { Logger } from '../../src/services.ts'
-import { startTestRelay, type TestRelay } from './harness.ts'
+import { testEnv } from '../helpers/fake-services.ts'
+import { installTestAuth } from '../helpers/test-auth.ts'
+
+export async function startLocalRelay(clock: FakeClock, log?: Logger) {
+  const bridgeKey = await generateBridgeKey()
+  const dir = mkdtempSync(join(tmpdir(), 'talos-hub-'))
+  const env = testEnv({ DATA_DIR: dir, TRUST_PROXY_HOPS: '1' })
+  const services = createRelayServices({ env, clock, disk: () => null, ...(log ? { log } : {}) })
+  const runtime = runtimeOf(services)
+  function stop() {
+    runtime.stop()
+    services.db.close()
+    resetAuthImplementation()
+    rmSync(dir, { recursive: true, force: true })
+  }
+  try {
+    installTestAuth({ bridgeKey })
+    await registerModules(services)
+    runtime.start()
+    return { dir, bridgeKey, runtime, app: buildApp(services), stop }
+  } catch (error) {
+    stop()
+    throw error
+  }
+}
 
 export const START_ISO = '2026-10-28T15:00:00.000Z'
 
@@ -43,7 +73,7 @@ export class FakeConn implements Conn {
 type Attached = { onMessage(text: string): void; onClose(): void }
 
 export type Replay = {
-  relay: TestRelay
+  relay: Awaited<ReturnType<typeof startLocalRelay>>
   clock: FakeClock
   log: LogEntry[]
   device: DeviceKey
@@ -79,12 +109,11 @@ export const frame = (type: string, fields: Record<string, unknown> = {}) => ({
 export async function startReplay(opts: { log?: Logger } = {}): Promise<Replay> {
   counter = 0
   const clock = fakeClock(START_ISO)
-  const bridgeKey = await generateBridgeKey()
-  const relay = await startTestRelay({ clock, bridgeKey, ...(opts.log ? { log: opts.log } : {}) })
+  const relay = await startLocalRelay(clock, opts.log)
+  const { bridgeKey } = relay
   const device = await createDeviceKey()
   const log: LogEntry[] = []
   const hub = relay.runtime.hub
-  hub.start()
 
   const barrier = async (a: { conn: FakeConn; at: Attached }) => {
     // A socket the hub already closed is not pinged: the hub would close it a second time, which a real socket ignores and
@@ -179,9 +208,37 @@ export async function startReplay(opts: { log?: Logger } = {}): Promise<Replay> 
     },
     signed: (f) => signOwnerFrame({ ...f, device_id: device.deviceId }, device.privateKey),
     async stop() {
-      await relay.stop()
+      relay.stop()
     },
   }
   return r
 }
 export { bindingFrom, buildCard }
+
+export const sent = (r: Replay, name: string, from = 0) =>
+  r.log.slice(from).flatMap((e) => (e.to === name && 'frame' in e ? [e.frame as Record<string, unknown>] : []))
+export const ofType = (r: Replay, name: string, type: string, from = 0) =>
+  sent(r, name, from).filter((f) => f.type === type)
+
+export function onDisk(dir: string, needles: string[]): string[] {
+  const hits: string[] = []
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name)
+      if (e.isDirectory()) walk(p)
+      else {
+        const body = readFileSync(p)
+        for (const n of needles) if (body.includes(n)) hits.push(e.name)
+      }
+    }
+  }
+  walk(dir)
+  return hits
+}
+
+export function recordingLogger() {
+  const lines: string[] = []
+  const record = (...args: unknown[]) => void lines.push(JSON.stringify(args))
+  const logger: Logger = { debug: record, info: record, warn: record, error: record, child: () => logger }
+  return { lines, logger }
+}

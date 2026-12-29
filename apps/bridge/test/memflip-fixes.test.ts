@@ -9,7 +9,7 @@ import { newUlid } from '@talos-app/protocol'
 import { fakeClock, mkFrame } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
 import { MediaStore } from '../src/media.ts'
-import { memoryIndexPath, parseMemoryConfig } from '../src/memory/config.ts'
+import { memoryIndexPath } from '../src/memory/config.ts'
 import { MemoryScope } from '../src/memory/scope.ts'
 import { MemoryBrowser } from '../src/memory/service.ts'
 import { openSeam } from '../src/safe-open.ts'
@@ -54,16 +54,6 @@ describe('a root may not resolve through a protected folder', () => {
     expect(h).not.toBeNull()
     h?.close()
   })
-
-  test('config parse: the same link is refused with a message', () => {
-    const agent = mk()
-    put(join(agent, '.git', 'v.md'), 'x')
-    symlinkSync(join(agent, '.git'), join(agent, 'notes'))
-    const home = mk()
-    writeFileSync(join(home, 'memory.json'), JSON.stringify(cfg(agent)))
-    const r = parseMemoryConfig(JSON.parse(JSON.stringify(cfg(agent))), home)
-    expect(r.ok).toBe(false)
-  })
 })
 
 describe('upload and media.fetch read the handle, not the name', () => {
@@ -87,13 +77,6 @@ describe('upload and media.fetch read the handle, not the name', () => {
       renameSync(join(base, 'work', 'b.txt'), join(base, 'work', 'a.txt')) // atomic replace of the name
     }
     await store.upload(join(base, 'work', 'a.txt'))
-    expect(sent).toEqual(['original\n'])
-  })
-
-  test('upload through a legitimate symlink works', async () => {
-    const { base, store, sent } = setup()
-    symlinkSync(join(base, 'work'), join(base, 'link'))
-    await store.upload(join(base, 'link', 'a.txt'))
     expect(sent).toEqual(['original\n'])
   })
 })

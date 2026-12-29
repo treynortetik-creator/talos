@@ -357,6 +357,7 @@ export class LiveReply {
       this.unwrite()
       return
     }
+    if (got.text === '') return
     this.lastWrite = this.now()
     const file: LiveReplyFile = {
       key: b.id,

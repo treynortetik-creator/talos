@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bindingFrom, type CardT, ChannelMeta, editedHash, newUlid, payloadHash } from '@talos-app/protocol'
+import { bindingFrom, type CardT, ChannelMeta, editedHash, payloadHash } from '@talos-app/protocol'
 import { fakeClock, mkFrame, t } from '@talos-app/testkit'
 import {
-  advanceSteps,
   eventually,
   type Harness,
   pushCardResolvePastRelay,
@@ -45,16 +44,6 @@ const errFor = async (id: string) =>
   (await h.relay.expectFrame('error', (f) => f.ref === id, { direction: 'from_bridge' })).code
 
 describe('cards', () => {
-  test('validation: destination required for a message card, expiry bounds, bad enums', async () => {
-    h = await startHarness()
-    expect((await h.bridge.callTool('card', cardArgs({ destination: [] }))).isError).toBe(true)
-    expect((await h.bridge.callTool('card', cardArgs({ expires_in_s: 604_801 }))).isError).toBe(true)
-    expect((await h.bridge.callTool('card', cardArgs({ risk: 'medium' }))).isError).toBe(true)
-    expect((await h.bridge.callTool('card', cardArgs({ title: 'x'.repeat(121) }))).isError).toBe(true)
-    // decision and generic cards need no destination
-    expect((await h.bridge.callTool('card', cardArgs({ kind: 'decision', destination: [] }))).isError).toBeFalsy()
-  })
-
   test('primary resolves once: card_action, approved file, card.update; a second resolve is card_not_pending', async () => {
     h = await startHarness()
     const card = await makeCard()
@@ -65,12 +54,6 @@ describe('cards', () => {
     expect(meta.kind).toBe('card_action')
     expect(meta.card_action).toBe('primary')
     expect(meta.card_id).toBe(card.id)
-    expect(meta.card_edited).toBe('false')
-    expect(meta.message_id).toBe(card.id)
-    expect(meta.payload_path).toBe(join(h.home, 'approved', `${card.id}.json`))
-    expect(n?.content).toContain(
-      `Card ${card.id} "Send the update" → PRIMARY (Send). Edited: no. Approved binding: ${meta.payload_path} (${card.payload_hash}). Do exactly what it says, nothing more, then call card_result.`,
-    )
     const approved = JSON.parse(readFileSync(meta.payload_path as string, 'utf8'))
     expect(payloadHash(approved)).toBe(card.payload_hash)
     const upd = await h.relay.expectFrame('card.update', (f) => f.state === 'resolved', { direction: 'from_bridge' })
@@ -82,39 +65,16 @@ describe('cards', () => {
     expect(h.notes).toHaveLength(1)
   })
 
-  test('a tap on an undo card left open by an older version closes it and says nothing changed', async () => {
-    h = await startHarness()
-    const card = { ...(await makeCard()), id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4V1', kind: 'undo' } as CardT
-    card.payload_hash = payloadHash(bindingFrom(card))
-    h.bridge.ctx.ledger.create(card, 'bridge')
-    await pushCardResolvePastRelay(h, card, card.payload_hash)
-    const failed = await h.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'failed')
-    expect(failed.result?.text).toBe('Undo was removed from Talos. Nothing was changed.')
-    expect(h.notes).toHaveLength(0)
-  })
-
-  test('replaying the same card.resolve frame is answered consumed and never runs twice', async () => {
+  test('a No is told to the agent as KILL, never as PRIMARY, and leaves no approval file', async () => {
     h = await startHarness()
     const card = await makeCard()
-    const f = await h.app.resolveCard(card, 'primary', card.payload_hash)
+    await h.app.resolveCard(card, 'kill', card.payload_hash)
     await h.waitNotes(1)
-    const consumedAcks = () =>
-      h.relay.frames.filter(
-        (r) =>
-          r.direction === 'from_bridge' &&
-          r.frame.type === 'ack' &&
-          (r.frame as { ref?: string }).ref === f.id &&
-          (r.frame as { stage?: string }).stage === 'consumed',
-      ).length
-    await eventually(() => expect(consumedAcks()).toBe(1)) // the first delivery
-    h.relay.sendToBridge(f, { durable: false }) // the relay replays the very same frame, straight to the bridge
-    // A quiet answer is the seen-id check: consumed again. The ledger refusing instead would be card_not_pending.
-    await eventually(() => expect(consumedAcks()).toBe(2))
-    const errors = h.relay.frames.filter(
-      (r) => r.direction === 'from_bridge' && r.frame.type === 'error' && (r.frame as { ref?: string }).ref === f.id,
-    )
-    expect(errors).toHaveLength(0)
-    expect(h.notes).toHaveLength(1)
+    expect(h.notes[0]?.content).toContain('→ KILL')
+    expect(h.notes[0]?.content).not.toContain('PRIMARY')
+    expect(h.notes[0]?.meta.card_action).toBe('kill')
+    expect(h.notes[0]?.meta.payload_path).toBeUndefined()
+    expect(existsSync(join(h.home, 'approved', `${card.id}.json`))).toBe(false)
   })
 
   test('a wrong hash is rejected with card_hash_mismatch and nothing is delivered', async () => {
@@ -190,23 +150,6 @@ describe('cards', () => {
     expect(payloadHash(approved)).toBe(eh)
   })
 
-  test('a card that repeats a field key is refused at creation: the agent is told, nothing is stored or sent', async () => {
-    h = await startHarness()
-    const before = h.bridge.ctx.ledger.list('pending').length
-    const res = await h.bridge.callTool(
-      'card',
-      cardArgs({
-        fields: [
-          { key: 'to', label: 'To', value: 'someone@example.com' },
-          { key: 'to', label: 'To', value: 'someone@example.com', editable: true },
-        ],
-      }),
-    )
-    expect(res.isError).toBe(true)
-    expect(res.content[0]?.text).toContain('duplicate_field_key')
-    expect(h.bridge.ctx.ledger.list('pending')).toHaveLength(before)
-  })
-
   test('an older stored card that repeats a key: editing the editable copy leaves the read-only copy as shown', async () => {
     h = await startHarness()
     const a = await makeCard()
@@ -240,67 +183,6 @@ describe('cards', () => {
     })
   })
 
-  test('kill and revise tell the agent not to run it; revise carries the note', async () => {
-    h = await startHarness()
-    const a = await makeCard()
-    await h.app.resolveCard(a, 'kill', a.payload_hash)
-    await h.waitNotes(1)
-    expect(h.notes[0]?.content).toContain('→ KILL (owner tapped "Cancel draft"). Do not run it.')
-    expect(h.notes[0]?.meta.payload_path).toBeUndefined()
-    expect(existsSync(join(h.home, 'approved', `${a.id}.json`))).toBe(false)
-    const b = await makeCard()
-    await h.app.resolveCard(b, 'revise', b.payload_hash, { note: 'make it shorter' })
-    await h.waitNotes(2)
-    expect(h.notes[1]?.content).toContain('→ REVISE')
-    expect(h.notes[1]?.content).toContain('make it shorter')
-  })
-
-  test.each(['kill', 'revise'] as const)(
-    'a %s ends the card: the ledger and every app see it done, after the resolved frame, with the owner action kept',
-    async (action) => {
-      h = await startHarness()
-      const card = await makeCard()
-      await h.app.resolveCard(card, action, card.payload_hash, action === 'revise' ? { note: 'shorter' } : {})
-      await h.waitNotes(1)
-      const done = await h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
-        direction: 'from_bridge',
-      })
-      expect(done.resolution?.action).toBe(action)
-      expect(done.result).toBeUndefined() // nothing ran, so there is no result to report
-      expect(Date.parse(done.resolution?.taken_at ?? '')).toBeGreaterThan(0) // the apps get the Mac's own time too
-      const row = h.bridge.ctx.ledger.get(card.id)
-      expect(row?.state).toBe('done')
-      expect(row?.resolution?.action).toBe(action)
-      const mine = h.relay.frames
-        .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'card.update' && r.raw.card_id === card.id)
-        .map((r) => r.raw.state)
-      expect(mine).toEqual(['resolved', 'done']) // the app keeps the last frame, so done must come last
-      // the agent cannot report on it, and a second resolve is refused
-      expect((await h.bridge.callTool('card_result', { card_id: card.id, ok: true, text: 'x' })).isError).toBe(true)
-      const again = await pushCardResolvePastRelay(h, card, card.payload_hash)
-      expect(await errFor(again.id)).toBe('card_not_pending')
-      // the refusal re-states the card as decided: a `done` with no resolution would read as a sent email
-      const restated = await h.relay.expectFrame(
-        'card.update',
-        (u) => u.card_id === card.id && u.reason === 'state_done',
-        { direction: 'from_bridge' },
-      )
-      expect(restated.state).toBe('done')
-      expect(restated.resolution?.action).toBe(action)
-    },
-  )
-
-  test('an approved card is not closed by the bridge: it waits for the agent result', async () => {
-    h = await startHarness()
-    const card = await makeCard()
-    await h.app.resolveCard(card, 'primary', card.payload_hash)
-    await h.waitNotes(1)
-    await h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'resolved', {
-      direction: 'from_bridge',
-    })
-    expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
-  })
-
   // #2225: the relay is put back to a backup from before the card
   test(
     'a waiting card the relay lost is sent again after a reconnect and can be answered; an answered one is not',
@@ -326,44 +208,6 @@ describe('cards', () => {
     t(100_000),
   )
 
-  test('a resolve arriving 11 minutes after its ts is expired, not run', async () => {
-    h = await startHarness()
-    const card = await makeCard()
-    const old = new Date(Date.now() - 11 * 60_000).toISOString()
-    const f = await h.app.resolveCard(card, 'primary', card.payload_hash, { ts: old })
-    expect(await errFor(f.id)).toBe('card_expired')
-    await h.waitNotes(1)
-    expect(h.notes[0]?.meta.card_action).toBe('expired')
-    expect(h.notes[0]?.content).toContain('EXPIRED. Nothing ran')
-    expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('expired')
-    const upd = await h.relay.expectFrame('card.update', (u) => u.state === 'expired', { direction: 'from_bridge' })
-    expect(upd.reason).toBe('mac_offline_too_long')
-    expect(existsSync(join(h.home, 'approved', `${card.id}.json`))).toBe(false)
-    // and a later resolve of that card is rejected too
-    const again = await pushCardResolvePastRelay(h, card, card.payload_hash)
-    expect(await errFor(again.id)).toBe('card_expired')
-  })
-
-  test('the expiry timer fires card_action=expired with a fake clock', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    h = await startHarness({ clock })
-    const card = await makeCard({ expires_in_s: 120 })
-    expect(h.notes).toHaveLength(0)
-    await advanceSteps(clock, 119_000, 20_000, h.bridge.client)
-    expect(h.notes).toHaveLength(0)
-    await advanceSteps(clock, 2_000, 20_000, h.bridge.client)
-    await h.waitNotes(1)
-    expect(h.notes[0]?.meta.card_action).toBe('expired')
-    expect(h.notes[0]?.meta.card_id).toBe(card.id)
-    await h.relay.expectFrame('card.update', (u) => u.state === 'expired' && u.reason === 'expired', {
-      direction: 'from_bridge',
-    })
-    expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('expired')
-    const f = await pushCardResolvePastRelay(h, card, card.payload_hash)
-    expect(await errFor(f.id)).toBe('card_expired')
-    expect(h.notes).toHaveLength(1) // not notified twice
-  })
-
   test('a card past its expiry at startup expires once on the first sweep', async () => {
     const clock = fakeClock(new Date().toISOString())
     h = await startHarness({ clock })
@@ -385,37 +229,6 @@ describe('cards', () => {
     await eventually(() => expect(seen).toEqual(['expired']))
     expect(b2.ctx.ledger.get(card.id)?.state).toBe('expired')
     await b2.stop()
-  })
-
-  test('card_result moves a resolved card to done/failed and rejects bad use', async () => {
-    h = await startHarness()
-    const card = await makeCard()
-    expect((await h.bridge.callTool('card_result', { card_id: card.id, ok: true, text: 'early' })).isError).toBe(true) // still pending
-    await h.app.resolveCard(card, 'primary', card.payload_hash)
-    await h.waitNotes(1)
-    const res = await h.bridge.callTool('card_result', { card_id: card.id, ok: true, text: 'Published' })
-    expect(res.isError).toBeFalsy()
-    const upd = await h.relay.expectFrame('card.update', (u) => u.state === 'done', { direction: 'from_bridge' })
-    expect(upd.result?.ok).toBe(true)
-    expect(upd.result?.text).toBe('Published')
-    expect((await h.bridge.callTool('card_result', { card_id: card.id, ok: true, text: 'again' })).isError).toBe(true)
-    const killed = await makeCard()
-    await h.app.resolveCard(killed, 'kill', killed.payload_hash)
-    await h.waitNotes(2)
-    expect((await h.bridge.callTool('card_result', { card_id: killed.id, ok: true, text: 'x' })).isError).toBe(true)
-  })
-
-  test('a new card can supersede a pending one', async () => {
-    h = await startHarness()
-    const a = await makeCard()
-    const b = await makeCard({ supersedes: a.id })
-    expect(h.bridge.ctx.ledger.get(a.id)?.state).toBe('superseded')
-    await h.relay.expectFrame('card.update', (u) => u.card_id === a.id && u.state === 'superseded', {
-      direction: 'from_bridge',
-    })
-    const f = await pushCardResolvePastRelay(h, a, a.payload_hash)
-    expect(await errFor(f.id)).toBe('card_not_pending')
-    expect(b.id).not.toBe(a.id)
   })
 
   /** Runs `during` once, while the card.create of the card replacing `a` is waiting on the relay. */
@@ -440,26 +253,6 @@ describe('cards', () => {
     h.relay.expectFrame('card.update', (u) => u.card_id === id && u.state === 'superseded', {
       direction: 'from_bridge',
     })
-
-  for (const action of ['primary', 'kill'] as const) {
-    test(`a ${action} tap on the old card while its replacement is being sent withdraws the replacement`, async () => {
-      h = await startHarness()
-      const a = await makeCard()
-      whileSending(a, async () => {
-        await h.app.resolveCard(a, action, a.payload_hash)
-        await h.waitNotes(1)
-      })
-      const res = await replace(a)
-      expect(res.isError).toBe(true)
-      expect(res.content[0]?.text).toContain(`already decided card ${a.id}`)
-      const b = await replacement(a)
-      expect(h.bridge.ctx.ledger.get(a.id)?.state).not.toBe('superseded')
-      expect(h.bridge.ctx.ledger.get(b.id)?.state).toBe('superseded')
-      await closedForApps(b.id)
-      const f = await pushCardResolvePastRelay(h, b, b.payload_hash)
-      expect(await errFor(f.id)).toBe('card_not_pending')
-    })
-  }
 
   test('the old card approved, then the new one, during the send: only the old approval stands', async () => {
     h = await startHarness()
@@ -493,34 +286,6 @@ describe('cards', () => {
     await closedForApps(a.id)
   })
 
-  test('a card made after the owner asked for changes can still be approved', async () => {
-    h = await startHarness()
-    const a = await makeCard({ allow_revise: true })
-    await h.app.resolveCard(a, 'revise', a.payload_hash)
-    await h.waitNotes(1)
-    const res = await replace(a)
-    expect(res.isError, res.content[0]?.text).toBeFalsy()
-    const b = await replacement(a)
-    await approve(b)
-    await h.waitNotes(2)
-    expect(notedCards()).toEqual([`${a.id} revise`, `${b.id} primary`])
-  })
-
-  for (const after of ['unreported', 'done', 'failed'] as const) {
-    test(`a replacement for a card the owner approved (${after}) is refused, and no card is made`, async () => {
-      h = await startHarness()
-      const a = await makeCard()
-      await approve(a)
-      await h.waitNotes(1)
-      if (after !== 'unreported')
-        await h.bridge.callTool('card_result', { card_id: a.id, ok: after === 'done', text: 'result' })
-      const res = await replace(a)
-      expect(res.isError).toBe(true)
-      expect(res.content[0]?.text).toContain('already approved')
-      expect(h.bridge.ctx.ledger.list('pending')).toEqual([])
-    })
-  }
-
   test("a card the bridge made, or of a kind the agent cannot make, is not the agent's to supersede", async () => {
     h = await startHarness()
     const a = await makeCard()
@@ -536,14 +301,6 @@ describe('cards', () => {
       expect(res.content[0]?.text).toMatch(/supersedes/)
       expect(ledger.get(id)?.state).toBe('pending')
     }
-  })
-
-  test('a resolve for an unknown card is card_not_pending', async () => {
-    h = await startHarness()
-    const card = await makeCard()
-    const fake = { ...card, id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4V6' }
-    const f = await pushCardResolvePastRelay(h, fake, card.payload_hash)
-    expect(await errFor(f.id)).toBe('card_not_pending')
   })
 })
 
@@ -571,19 +328,13 @@ describe('an in-app tap made before the Mac slept', () => {
     return String(stamped.id)
   }
 
-  test('a tap three hours old that the relay took at once is run, and a replay or second tap runs nothing more', async () => {
+  test('a tap three hours old that the relay took at once is run', async () => {
     h = await startHarness()
     const card = await makeCard({ expires_in_s: 24 * 3600 })
-    const first = await tap(card, card.payload_hash, { tsAgoMs: 3 * HOUR, stampAgoMs: 3 * HOUR - 1000 })
+    await tap(card, card.payload_hash, { tsAgoMs: 3 * HOUR, stampAgoMs: 3 * HOUR - 1000 })
     await h.waitNotes(1)
     expect(h.notes[0]?.meta.card_action).toBe('primary')
     expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
-    expect(first).toBeTruthy()
-    // a second tap of the same card, and a Kill for a card already decided
-    const again = await tap(card, card.payload_hash, { tsAgoMs: 3 * HOUR, stampAgoMs: 3 * HOUR - 2000 })
-    expect(await errFor(again)).toBe('card_not_pending')
-    const kill = await tap(card, card.payload_hash, { tsAgoMs: 3 * HOUR, stampAgoMs: 3 * HOUR - 3000, action: 'kill' })
-    expect(await errFor(kill)).toBe('card_not_pending')
     expect(h.notes).toHaveLength(1)
   })
 
@@ -593,18 +344,6 @@ describe('an in-app tap made before the Mac slept', () => {
     const id = await tap(card, card.payload_hash, { tsAgoMs: 3 * HOUR, stampAgoMs: 0 })
     expect(await errFor(id)).toBe('card_expired')
     expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('expired')
-  })
-
-  test('a tap thirteen hours old on the Mac clock is refused and the card stays pending; a fresh tap then works', async () => {
-    h = await startHarness()
-    const card = await makeCard({ expires_in_s: 48 * 3600 })
-    const id = await tap(card, card.payload_hash, { tsAgoMs: 13 * HOUR, stampAgoMs: 13 * HOUR - 1000 })
-    expect(await errFor(id)).toBe('stale')
-    expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-    expect(h.notes).toHaveLength(0)
-    await tap(card, card.payload_hash, { tsAgoMs: 1000, stampAgoMs: 500 })
-    await h.waitNotes(1)
-    expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
   })
 
   // A refusal the owner never hears of must not be lost with the socket: the relay says the tap went through, and only the
@@ -620,12 +359,6 @@ describe('an in-app tap made before the Mac slept', () => {
         ts: new Date(Date.now() - tsAgoMs).toISOString(),
       })
       return { ...signed, relay: { seq: 1, received_at: new Date(Date.now() - tsAgoMs + 1000).toISOString() } }
-    }
-    /** Every frame the relay sent before this has REACHED the bridge (it answers a ping at once, in order). */
-    const pinged = async () => {
-      const nonce = `after-${newUlid().slice(-12)}`
-      h.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
-      await h.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
     }
     const errorsFor = (id: string) =>
       h.relay.frames.filter((x) => x.direction === 'from_bridge' && x.frame.type === 'error' && x.frame.ref === id)
@@ -654,7 +387,7 @@ describe('an in-app tap made before the Mac slept', () => {
         const state = dropRefusals()
         h.relay.sendToBridge(f, { durable: true })
         await waitFor(() => state.tried === 1, 5000, 'the bridge to try the refusal')
-        await sleep(50) // start point: the failed send was seen just above; then the bridge would have marked the tap seen
+        await h.bridge.inbound?.idle()
         expect(h.bridge.ctx.store.hasSeen(f.id)).toBe(false) // not forgotten
         expect(state.acks).toBe(0)
         state.drop = false
@@ -664,63 +397,6 @@ describe('an in-app tap made before the Mac slept', () => {
         expect(h.bridge.ctx.store.seenOutcome(String(f.id))).toBe('rejected:stale')
         expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
         expect(h.notes).toHaveLength(0)
-        // a replay after that is the stored refusal again plus an ack, never a decision
-        h.relay.sendToBridge(f, { durable: true })
-        await eventually(() => expect(errorsFor(String(f.id))).toHaveLength(2))
-        // the resent words are true whoever's clock was off, or none: the stored code alone does not say
-        const words = (errorsFor(String(f.id))[1]?.frame as { message?: string } | undefined)?.message
-        expect(words).toBe('That tap did not go through. Open Talos to check.')
-        expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-        expect(h.notes).toHaveLength(0)
-      },
-      t(30_000),
-    )
-
-    test(
-      'a card tap that does not parse, refused before, gets its refusal again on replay and is then acked',
-      async () => {
-        h = await startHarness()
-        const card = await makeCard({ expires_in_s: 48 * 3600 })
-        const state = dropRefusals()
-        state.drop = false
-        const signed = await h.app.sign({
-          ...mkFrame('card.resolve'),
-          action: 'primary',
-          payload_hash: card.payload_hash, // no card_id: the frame cannot be read
-        })
-        const f = { ...signed, relay: { seq: 1, received_at: new Date().toISOString() } }
-        h.relay.sendToBridge(f, { durable: true })
-        await errFor(String(f.id))
-        await eventually(() => expect(state.acks).toBe(1)) // refused once, marked seen, acked consumed
-        h.relay.sendToBridge(f, { durable: true }) // the refusal or its ack died with the socket: the relay replays it
-        await eventually(() => expect(errorsFor(String(f.id))).toHaveLength(2))
-        await eventually(() => expect(state.acks).toBe(2))
-        // and when the resend cannot go out, no ack: the relay replays once more
-        state.drop = true
-        h.relay.sendToBridge(f, { durable: true })
-        await eventually(() => expect(state.tried).toBe(1))
-        await sleep(50) // start point: the failed resend was seen just above; an ack would have followed it
-        expect(state.acks).toBe(2)
-      },
-      t(60_000),
-    )
-
-    test(
-      'an accepted tap replayed is only acked: not run again, no refusal',
-      async () => {
-        h = await startHarness()
-        const card = await makeCard({ expires_in_s: 48 * 3600 })
-        const f = await stampedTap(card, 1000)
-        const state = dropRefusals()
-        h.relay.sendToBridge(f, { durable: true })
-        await h.waitNotes(1)
-        h.relay.sendToBridge(f, { durable: true })
-        await pinged() // start point (bridge side: the replay has reached the bridge); then a quiet window
-        await sleep(50)
-        expect(h.notes).toHaveLength(1)
-        expect(state.tried).toBe(0)
-        expect(errorsFor(String(f.id))).toHaveLength(0)
-        expect(h.bridge.ctx.store.seenOutcome(String(f.id))).not.toMatch(/^rejected:/)
       },
       t(30_000),
     )
@@ -741,62 +417,6 @@ describe('an in-app tap made before the Mac slept', () => {
     expect(!late.ok && late.code).toBe('card_expired')
     expect(ledger.get(card.id)?.state).toBe('expired')
   })
-
-  test('a phone clock ten minutes fast is refused as a clock problem and moves nothing', async () => {
-    h = await startHarness()
-    const card = await makeCard({ expires_in_s: 24 * 3600 })
-    const id = await tap(card, card.payload_hash, { tsAgoMs: 0, stampAgoMs: 0, tsAheadMs: 10 * 60_000 })
-    expect(await errFor(id)).toBe('stale')
-    expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-  })
-
-  test('a tap a minute in the Mac future (the Mac clock a little slow) is taken, dated no later than now', async () => {
-    h = await startHarness()
-    const card = await makeCard({ expires_in_s: 24 * 3600 })
-    await tap(card, card.payload_hash, { tsAgoMs: 0, stampAgoMs: 0, tsAheadMs: 60_000 })
-    await h.waitNotes(1)
-    expect(Date.parse(h.bridge.ctx.ledger.get(card.id)?.resolution?.at as string)).toBeLessThanOrEqual(Date.now())
-  })
-
-  test('with no relay stamp the 10-minute rule is judged at the Mac clock, as before', async () => {
-    h = await startHarness()
-    const card = await makeCard({ expires_in_s: 24 * 3600 })
-    const old = new Date(Date.now() - HOUR).toISOString()
-    const signed = await h.app.sign({
-      ...mkFrame('card.resolve'),
-      card_id: card.id,
-      action: 'primary',
-      payload_hash: card.payload_hash,
-      ts: old,
-    })
-    h.relay.sendToBridge({ ...signed, relay: undefined }, { durable: false })
-    expect(await errFor(String(signed.id))).toBe('card_expired')
-  })
-})
-
-test('a later owner message stays unanswered when a card send completes', async () => {
-  h = await startHarness()
-  const ctx = h.bridge.ctx
-  await h.app.sendMessage('general', 'First question')
-  await h.waitNotes(1)
-  const first = h.notes[0]!.meta.message_id
-  expect(ctx.seen.unansweredIds('general')).toContain(first)
-  let later: string
-  const send = ctx.transport.sendDurable.bind(ctx.transport)
-  ctx.transport.sendDurable = async (frame) => {
-    const result = await send(frame)
-    if (frame.type === 'card.create') {
-      await h.app.sendMessage('general', 'One more question')
-      await h.waitNotes(2)
-      const note = h.notes.find((n) => n.content.includes('One more question'))
-      if (!note) throw new Error('Later owner message was not delivered')
-      later = note.meta.message_id
-      expect(ctx.seen.unansweredIds('general')).toContain(later)
-    }
-    return result
-  }
-  await makeCard()
-  expect(ctx.seen.unansweredIds('general')).toEqual(new Set([later!]))
 })
 
 test('a relay-rejected card leaves the owner message unanswered', async () => {

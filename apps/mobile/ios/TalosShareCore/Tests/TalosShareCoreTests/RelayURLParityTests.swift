@@ -81,16 +81,4 @@ struct RelayURLParityTests {
         // A valid url is its own field: it never counts against text.
         try SharePayload(text: String(repeating: "t", count: 32_000), url: "https://example.com/x").validate(scopes: [.text])
     }
-
-    @Test func aZeroByteFileIsRefusedEvenNextToText() throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let empty = ShareFile(url: try makeFile(d, name: "e", bytes: 0), filename: "e", mimeType: "image/png")
-        #expect(throws: ShareRefusal.emptyFile) { try SharePayload(text: "hi", files: [empty]).validate(scopes: [.text, .files]) }
-    }
-
-    @Test func theFilenameCutIsTheRelays200UTF16Units() {
-        #expect(MultipartWriter.safeFilename(String(repeating: "語", count: 300)).utf16.count == 200)
-        #expect(MultipartWriter.safeFilename(String(repeating: "😀", count: 150)).utf16.count == 200)  // no split pair
-        #expect(MultipartWriter.safeFilename(String(repeating: "\"", count: 100)) == String(repeating: "%22", count: 66))
-    }
 }

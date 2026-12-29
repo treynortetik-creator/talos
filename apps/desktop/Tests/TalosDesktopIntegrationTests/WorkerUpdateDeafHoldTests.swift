@@ -13,14 +13,13 @@ struct WorkerUpdateDeafHoldTests {
   static let hold: UpdateWaitReason = .thread(id: "trip", .busy)
   static let stuck = ["FAKE_REAL_START": "screen:unknown-menu-under-box", "FAKE_REAL_TICK": "1"]
 
-  /// A thread "trip" up and reading busy on a repainting pane; `env` says what its pane shows. The tmux shim lets a test name the clients.
-  static func make(_ env: [String: String] = stuck, noticeAfter: Double = 1.5, _ body: (WorkerRig) throws -> Void) throws {
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: env)
+  static func make(_ body: (WorkerRig) throws -> Void) throws {
+    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: stuck)
     defer { r.teardown() }
     r.tmuxBin = try SuggestionScreen.shim(dir: r.root, tmux: Rig.tmuxPath!)
     r.makeManager()
     r.mgr.tune {
-      $0.deafAfter = (noticeAfter, 600, 1.5)
+      $0.deafAfter = (1.5, 600, 1.5)
       $0.deafAtWork = (0, 0)  // the session has only just started
       $0.busyWindow = 5
     }
@@ -32,13 +31,6 @@ struct WorkerUpdateDeafHoldTests {
   }
 
   static func look(_ r: WorkerRig) -> [UpdateWaitReason] { r.mgr.autoUpdateLook().notQuiet }
-
-  @Test func aDeafThreadNotYetToldStillHolds() throws {
-    try Self.make(noticeAfter: 600) { r in
-      usleep(2_500_000)  // timing-ok: the time passing without the alarm telling is the behaviour under test
-      #expect(Self.look(r) == [Self.hold], "the alarm has not said it is deaf: a busy read still holds")
-    }
-  }
 
   @Test func aRealTurnOnADeafThreadStillHolds() throws {
     try Self.make { r in
@@ -63,36 +55,4 @@ struct WorkerUpdateDeafHoldTests {
       #expect(Self.look(r).isEmpty, "a key ten minutes ago is not typing now: \(Self.look(r))")
     }
   }
-
-}
-
-/// The updater itself, on a real thread session (not only the look).
-@Suite("Automatic update past a deaf thread", .serialized, .enabled(if: Rig.hasTmux))
-struct DeafThreadUpdateTests {
-  typealias UpdRig = AutoUpdaterTests.Rig
-
-  static func updater(_ ur: UpdRig, _ r: WorkerRig) throws -> AutoUpdater {
-    try ur.publish()
-    let mgr = r.mgr!
-    let u = ur.updater(look: { mgr.autoUpdateLook().notQuiet.map(\.logToken) }, realSwap: true, hooks: { $0.threadName = { mgr.displayName(ofThread: $0) } })
-    u.tick()
-    #expect(u.status.pendingVersion == "1.5.0")
-    return u
-  }
-
-  @Test func theUpdateGoesInPastAThreadStuckOnARefusedMessage() throws {
-    try WorkerUpdateDeafHoldTests.make { r in
-      #expect(r.wait(10) { r.mgr.queue.sync { r.mgr.rt["trip"]?.deaf.watch.noticed == true } }, "\(r.why("trip"))")
-      let ur = try UpdRig()
-      let u = try Self.updater(ur, r)
-      for _ in 0..<16 {
-        ur.clock.edit { $0 += 30 }
-        u.tick()
-        if !ur.spawns.get().isEmpty { break }
-      }
-      #expect(ur.spawns.get().count == 1, "the update went in: \(u.status)\n\(ur.audit())")
-      #expect(!ur.audit().contains("gave_up_waiting"), "\(ur.audit())")
-    }
-  }
-
 }

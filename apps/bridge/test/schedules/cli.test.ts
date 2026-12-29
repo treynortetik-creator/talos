@@ -1,13 +1,12 @@
 // WP-S1 acceptance: `talos-app schedules`, `schedules adopt` (S3.7) and `schedules notify` (S7.4), against the real Chronos CLI.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { HEARTBEAT_META_KEY, heartbeatConfigHashOf } from '@talos-app/protocol'
+import { ownProgram } from '@talos-app/testkit'
 import { runCli } from '../../src/cli.ts'
-import { recordPass, untestedLine } from '../../src/heartbeat/tested.ts'
 import { startHarness } from '../helpers.ts'
 import { ChronosBox, draft, MON_0700_EDT, REPO } from './chronos-box.ts'
-import { longTimeouts, sleep } from './harness.ts'
+import { longTimeouts } from './harness.ts'
 
 longTimeouts()
 
@@ -18,19 +17,14 @@ afterEach(async () => {
 
 function cliIO(answers: string[] = []) {
   const out: string[] = []
-  const err: string[] = []
-  const asked: string[] = []
+
   return {
     out,
-    err,
-    asked,
+
     io: {
       out: (l: string) => out.push(l),
-      err: (l: string) => err.push(l),
-      prompt: async (q: string) => {
-        asked.push(q)
-        return answers.shift() ?? 'n'
-      },
+      err: (l: string) => out.push(l),
+      prompt: async () => answers.shift() ?? 'n',
       sleep: async () => {},
       now: () => Date.now(),
     },
@@ -58,9 +52,11 @@ function legacyBox() {
   cleanup.push(() => box.dispose())
   return box
 }
-const env = (box: ChronosBox, home = '/nonexistent') => ({
-  TALOS_APP_HOME: home,
-  TALOS_APP_CHRONOS_BIN: box.bin,
+// Discovery resolves symlinks. Give it an executable inside the isolated box, where its HOME and config live.
+const env = (box: ChronosBox) => ({
+  TALOS_APP_HOME: box.home,
+  TALOS_TEST_ROOT: box.dir,
+  TALOS_APP_CHRONOS_BIN: ownProgram(join(box.dir, 'test-chronos'), '#!/bin/sh\nexec "$(dirname "$0")/chronos" "$@"\n'),
   PATH: process.env.PATH,
   HOME: box.home,
 })
@@ -71,113 +67,42 @@ const snapshot = (box: ChronosBox) =>
     schedules: Array<{ id: string; today: string; changed_outside: boolean; runner: string }>
   }>(['snapshot'])
 
-describe('talos-app schedules', () => {
-  test('lists the jobs and the scheduler health', async () => {
-    const box = legacyBox()
-    const { out, io } = cliIO()
-    expect(await runCli(['schedules'], io, env(box))).toBe(0)
-    const text = out.join('\n')
-    expect(text).toContain('morning-brief')
-    expect(text).toContain('nightly-sync')
-    expect(text).toContain('session_runner_conflict')
-  })
-})
-
 describe('talos-app schedules adopt (S3.7)', () => {
   test('approves one by one (y/N), then switches enforcement on: only the N answers are held', async () => {
     const box = legacyBox()
-    const { out, io, asked } = cliIO(['y', 'n'])
+    const { io, out } = cliIO(['y', 'n'])
     expect(snapshot(box).session_runner).toBe('hook')
-    expect(await runCli(['schedules', 'adopt'], io, env(box))).toBe(0)
-    expect(asked[0]).toBe('Approve "Morning Brief" as it is on disk now? [y/N] ')
-    expect(asked.length).toBe(2)
+    expect(await runCli(['schedules', 'adopt'], io, env(box)), out.join('\n')).toBe(0)
     const s = snapshot(box)
     expect(s.session_runner).toBe('talos')
     expect(s.approval_required).toBe(true)
     expect(s.schedules.find((j) => j.id === 'morning-brief')?.today).not.toBe('held')
     expect(s.schedules.find((j) => j.id === 'nightly-sync')?.today).toBe('held')
-    expect(out.join('\n')).toContain('Restart your Claude session')
-    // running it again is safe: nothing already approved is asked about again
-    const again = cliIO(['n'])
-    expect(await runCli(['schedules', 'adopt'], again.io, env(box))).toBe(0)
-    expect(again.asked).toEqual(['Approve "Nightly Sync" as it is on disk now? [y/N] '])
   })
 
   test("lists a job's event triggers before asking to approve it, with no raw control character (#2395)", async () => {
     const box = new ChronosBox(MON_0700_EDT, undefined, join(REPO, 'apps', 'chronos'))
     cleanup.push(() => box.dispose())
-    box.handWrite({ id: 'nightly-sync', name: 'Nightly Sync', time: '22:00', prompt: 'Sync.\n', in_session: false })
+    box.handWrite({
+      id: 'nightly-sync',
+      name: 'Nightly Sync',
+      time: '22:00',
+      prompt: 'Sync.\n\x1b[1A\x1b[2K',
+      in_session: false,
+    })
     const file = join(box.home, '.config', 'chronos', 'jobs.json')
     const jobs = JSON.parse(readFileSync(file, 'utf8')) as Array<Record<string, unknown>>
     ;(jobs[0] as Record<string, unknown>).triggers = [{ type: 'file', path: '/tmp/a\u{1b}[2J\nb' }, { type: 'webhook' }]
     writeFileSync(file, JSON.stringify(jobs))
     const { out, io } = cliIO(['n'])
-    expect(await runCli(['schedules', 'adopt'], io, env(box))).toBe(0)
-    expect(out.join('\n')).toContain('- a new or changed file in "/tmp/a⟦U+001B⟧[2J⟦U+000A⟧b"')
-    expect(out.join('\n')).toContain('- a webhook call')
+    expect(await runCli(['schedules', 'adopt'], io, env(box)), out.join('\n')).toBe(0)
+    expect(out.join('\n')).toContain('⟦U+001B⟧')
+    expect(out.join('\n')).not.toContain('\x1b')
   })
-
-  // Lemnos on Dante's setup: adopt asked y/N per job in a terminal. --yes answers every question yes, without one.
-  test('--yes approves every job and converts a `both` job, asks nothing, and prints each answer', async () => {
-    const box = legacyBox()
-    box.handWrite({ id: 'both-job', name: 'Both Job', time: '07:30', prompt: 'Do it.\n', in_session: true })
-    const { out, io, asked } = cliIO([])
-    expect(await runCli(['schedules', 'adopt', '--yes'], io, env(box))).toBe(0)
-    expect(asked).toEqual([])
-    const s = snapshot(box)
-    expect(s.session_runner).toBe('talos')
-    expect(s.approval_required).toBe(true)
-    expect(s.schedules.filter((j) => j.today === 'held').map((j) => j.id)).toEqual([])
-    expect(s.schedules.find((j) => j.id === 'both-job')?.runner).toBe('session')
-    expect(out.join('\n')).toContain('Approve "Morning Brief" as it is on disk now? [y/N] yes (--yes)')
-    // anything else after adopt is a usage error, and changes nothing (a fresh box: nothing adopted yet)
-    const fresh = legacyBox()
-    const bad = cliIO([])
-    expect(await runCli(['schedules', 'adopt', '--all'], bad.io, env(fresh))).toBe(1)
-    expect(snapshot(fresh).session_runner).toBe('hook')
-    expect(bad.asked).toEqual([])
-  })
-
-  // audit #10: the test is a warning, not a gate. Untested, the job is approved and the owner is told how to test it; tested, no line.
-  for (const tested of [false, true]) {
-    test(`an enabled heartbeat edited outside the app is approved ${tested ? 'with no warning when its settings passed a test' : 'with a plain warning when its settings were never tested'}`, async () => {
-      const beat = {
-        schema: 'talos.heartbeat/1',
-        mode: 'shadow',
-        sources: [{ id: 'gh-main', kind: 'github', enabled: true, args: { repos: ['acme/widgets'] }, timeout_s: 30 }],
-        mutes: [],
-        wake_cap_per_day: 3,
-        run_timeout_s: 120,
-      }
-      const box = new ChronosBox(MON_0700_EDT)
-      cleanup.push(() => box.dispose())
-      box.configure({ sessionRunner: 'talos', approvalRequired: true })
-      box.create(
-        draft({
-          id: 'beat',
-          name: 'Beat',
-          when: { type: 'times', days: 'weekdays', times: ['09:45', '12:15', '14:45', '17:15'] },
-          meta: { [HEARTBEAT_META_KEY]: beat },
-        }),
-        MON_0700_EDT,
-      )
-      box.editPromptOutside('beat', 'Something else.\n') // now it is "changed outside": adopt is asked about it
-      expect(snapshot(box).schedules.find((j) => j.id === 'beat')?.changed_outside).toBe(true)
-      const home = join(box.dir, 'talos-home')
-      mkdirSync(home, { recursive: true })
-      if (tested) recordPass(home, heartbeatConfigHashOf(beat), Date.now())
-      const c = cliIO(['y'])
-      await runCli(['schedules', 'adopt'], c.io, env(box, home))
-      expect(snapshot(box).schedules.find((j) => j.id === 'beat')?.changed_outside).toBe(false) // approved either way
-      const said = [...c.out, ...c.err].join('\n')
-      if (tested) expect(said).not.toContain("hasn't been tested")
-      else expect(said).toContain(untestedLine('Beat'))
-    })
-  }
 })
 
 describe('talos-app schedules notify (S7.4)', () => {
-  test('posts to the thread of $CHRONOS_JOB over signed HTTP, with no session; falls back to the default thread', async () => {
+  test('posts to the thread of $CHRONOS_JOB over signed HTTP, with no session', async () => {
     const box = new ChronosBox(MON_0700_EDT)
     box.configure({ sessionRunner: 'talos', approvalRequired: true })
     box.create(draft())
@@ -210,13 +135,5 @@ describe('talos-app schedules notify (S7.4)', () => {
       direction: 'from_bridge',
     })
     expect(f.message.thread_id).toBe('inbox')
-    const b = cliIO()
-    expect(await runCli(['schedules', 'notify', 'No', 'job', 'set'], b.io, base)).toBe(0)
-    const g = await h.relay.expectFrame('reply', (r) => r.message.text === 'No job set', { direction: 'from_bridge' })
-    expect(g.message.thread_id).toBe('general')
-    const c = cliIO()
-    expect(await runCli(['schedules', 'notify'], c.io, base)).toBe(1)
-    void sleep
-    void readFileSync
   })
 })

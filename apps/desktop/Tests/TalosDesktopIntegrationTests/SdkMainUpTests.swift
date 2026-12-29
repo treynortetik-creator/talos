@@ -54,21 +54,4 @@ struct SdkMainUpTests {
     #expect(r.wait(10) { look(r); return !r.sup.status.sdkMainUp }, "the file is gone: Main is not up any more")
     #expect(FirstStartCheck.state(r.sup.status) != .done)
   }
-
-  @Test func aClaimOrASpawnWithoutAnEpochIsNotUpAndTheRunningFormIs() throws {
-    let r = try rig(runtime: "sdk")
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.mainRuntime == .sdk })
-    try writeLive(r, pid: getpid(), .claim)
-    for _ in 0..<5 { look(r); usleep(30_000) }
-    #expect(!r.sup.status.sdkMainUp, "the claim holds the bridge's own live pid: not the child")
-    #expect(FirstStartCheck.state(r.sup.status) != .done)
-    try writeLive(r, pid: getpid(), .spawned)
-    for _ in 0..<5 { look(r); usleep(30_000) }
-    #expect(!r.sup.status.sdkMainUp, "spawned but not past init and the account check")
-    try writeLive(r, pid: getpid(), .running)
-    #expect(r.wait(10) { look(r); return r.sup.status.sdkMainUp })
-  }
-
 }

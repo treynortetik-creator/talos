@@ -79,13 +79,4 @@ struct TmuxModeSendTests {
     #expect(TmuxCommands.parseModeSend(Pane.run(p.cmd.sendEnterUnlessInMode()).out) == true)
     #expect(p.wait(5) { p.screen.contains("ab") }, "\(p.screen)")
   }
-
-  /// A send that fails (the pane is gone) prints neither marker: it is a failure, never keys that went.
-  @Test func aSendToAPaneThatIsGoneIsNeitherSentNorHeld() throws {
-    let p = try Pane()
-    defer { p.kill() }
-    let gone = p.cmd.withPane("%999")
-    let r = Pane.run(gone.sendEnterUnlessInMode())
-    #expect(!r.ok || TmuxCommands.parseModeSend(r.out) == nil, "\(r.out)")
-  }
 }

@@ -1,13 +1,8 @@
 // Dante's setup (2026-11-19): Main ran a whole morning without `--dangerously-load-development-channels server:talos-app`.
 // Every outbound tool worked; nothing the owner sent was pushed in. The live bridge now reads its claude's launch at start,
 // says it loudly in the log, writes it to status.json (talos_channel), and `doctor` FAILs and `status` says FAIL on it.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { CHANNEL_OFF_TEXT, loadsTalosChannel, type ProcReader, talosChannelState } from '../src/claude-env.ts'
-import { runCli } from '../src/cli.ts'
-import { paths } from '../src/config.ts'
-import { readStatusFile } from '../src/status-file.ts'
-import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
+import { describe, expect, test } from 'bun:test'
+import { type ProcReader, talosChannelState } from '../src/claude-env.ts'
 
 /** A fake process tree: pid -> [parent, command line, program]. The bridge is pid 100. */
 function tree(t: Record<number, [number, string, string?]>): ProcReader {
@@ -19,24 +14,6 @@ function tree(t: Record<number, [number, string, string?]>): ProcReader {
   }
 }
 const FLAG = '--dangerously-load-development-channels server:talos-app'
-
-describe('loadsTalosChannel', () => {
-  test('server:talos-app among the development-channel values, in any form; nothing else', () => {
-    expect(loadsTalosChannel(`claude ${FLAG}`)).toBe(true)
-    expect(loadsTalosChannel('claude --dangerously-load-development-channels=server:talos-app')).toBe(true)
-    expect(
-      loadsTalosChannel('claude --dangerously-load-development-channels plugin:x@y server:talos-app --model o'),
-    ).toBe(true)
-    expect(loadsTalosChannel('claude --dangerously-load-development-channels plugin:x@y,server:talos-app')).toBe(true)
-    // after another option the values are that option's
-    expect(
-      loadsTalosChannel('claude --dangerously-load-development-channels plugin:x@y --add-dir server:talos-app'),
-    ).toBe(false)
-    // Claude Code takes only approved channels with --channels: a server of one's own needs the development flag
-    expect(loadsTalosChannel('claude --channels server:talos-app')).toBe(false)
-    expect(loadsTalosChannel('claude --dangerously-load-development-channels server:talos-app2')).toBe(false)
-  })
-})
 
 describe('talosChannelState: the claude above the bridge, read once', () => {
   const NATIVE = '/Users/alex/.local/share/claude/versions/2.1.322'
@@ -69,89 +46,5 @@ describe('talosChannelState: the claude above the bridge, read once', () => {
     expect(talosChannelState({}, under('claude', 'node'), 100)).toBe('unknown') // a Mac's ps -o comm=
     expect(talosChannelState({}, under('claude', '/opt/node22/bin/node22'), 100)).toBe('unknown')
     expect(talosChannelState({}, under('claude', ''), 100)).toBe('unknown')
-  })
-})
-
-/** A live-looking status.json written by hand, with the channel as given (undefined: an older bridge that never wrote it). */
-function liveStatus(home: string, channel?: string) {
-  const now = new Date().toISOString()
-  mkdirSync(home, { recursive: true })
-  writeFileSync(
-    paths(home).status,
-    JSON.stringify({
-      v: 1,
-      pid: process.pid,
-      instance: 'i',
-      started_at: now,
-      mode: 'live',
-      relay: { connected: true, last_connect_at: now, last_close_code: null },
-      queue_depth: 0,
-      unseen_oldest_at: null,
-      permission_relay: false,
-      permission_relay_declared: false,
-      bridge_commit: 'abc1234',
-      claude_session_marker_inherited: false,
-      governor: null,
-      last_owner_at: null,
-      ...(channel === undefined ? {} : { talos_channel: channel }),
-      updated_at: now,
-    }),
-  )
-}
-
-function io() {
-  const out: string[] = []
-  return {
-    out,
-    io: {
-      out: (l: string) => out.push(l),
-      err: () => {},
-      prompt: async () => 'n',
-      sleep: async () => {},
-      now: () => Date.now(),
-    },
-  }
-}
-
-describe('status.json talos_channel, read by doctor and status', () => {
-  const doctorRows = async (channel?: string) => {
-    const home = tempHome()
-    liveStatus(home, channel)
-    const c = io()
-    await runCli(
-      ['doctor', '--json', '--claude-dir', tempHome('talos-claude-')],
-      c.io,
-      { TALOS_APP_HOME: home },
-      {
-        processes: () => [],
-        alive: () => true,
-      },
-    )
-    return (
-      JSON.parse(c.out.join('\n')) as { checks: Array<{ level: string; name: string; detail: string }> }
-    ).checks.filter((r) => r.name === 'Talos channel')
-  }
-
-  test('doctor: FAIL with the words when the session was started without the channel; ok when on; nothing when unknown', async () => {
-    expect(await doctorRows('off')).toEqual([{ level: 'FAIL', name: 'Talos channel', detail: CHANNEL_OFF_TEXT }])
-    expect((await doctorRows('on')).map((r) => r.level)).toEqual(['ok'])
-    expect(await doctorRows(undefined)).toEqual([])
-  })
-})
-
-describe('the live bridge writes what it found at start', () => {
-  let h: Harness | undefined
-  const before = process.env.TALOS_TEST_CHANNEL
-  afterEach(async () => {
-    await h?.stop()
-    h = undefined
-    process.env.TALOS_TEST_CHANNEL = before
-  })
-
-  test('started without the channel: talos_channel off in status.json', async () => {
-    process.env.TALOS_TEST_CHANNEL = 'off'
-    h = await startHarness()
-    const home = h.home
-    await waitFor(() => readStatusFile(paths(home).status)?.talos_channel === 'off')
   })
 })

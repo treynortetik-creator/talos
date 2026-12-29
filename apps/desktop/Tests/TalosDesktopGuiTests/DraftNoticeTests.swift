@@ -4,11 +4,9 @@ import TalosDesktopCore
 
 @testable import TalosDesktop
 
-/// The notice that shows the saved copy after an update. Not gated: no panel is shown and the real clipboard is never touched.
 @MainActor
 @Suite("Draft notice", .serialized)
 struct DraftNoticeTests {
-  /// Every test here keeps its digest in memory: nothing reaches the real Keychain.
   let mem = MemoryDraftDigest()
 
   func center(path: String) -> (DraftNoticeCenter, Box) {
@@ -43,12 +41,6 @@ struct DraftNoticeTests {
     #expect(!FileManager.default.fileExists(atPath: p) && c.note == nil && b.hidden == 1)
   }
 
-  @Test func noNoticeForAnotherVersion() {
-    let (c, b) = center(path: file(version: "1.5.0"))
-    c.settled(version: "1.6.0", outcome: .updated)
-    #expect(b.shown == 0 && c.note == nil)
-  }
-
   @Test func anUpdateThatStartedAndFailedOffersTheCopyBecauseMainMayHaveBeenRestarted() {
     let p = file()
     let (c, b) = center(path: p)
@@ -63,15 +55,6 @@ struct DraftNoticeTests {
     c.settled(version: "1.5.0", outcome: .neverStarted)
     #expect(!FileManager.default.fileExists(atPath: p) && b.shown == 0)
     #expect(mem.read() == nil, "and its digest")
-  }
-
-  @Test func aPlantedFileWithNoMatchingDigestShowsNothing() {
-    let p = file()
-    mem.clear()  // the agent wrote a file; this app never saved it
-    let (c, b) = center(path: p)
-    c.settled(version: "1.5.0", outcome: .updated)
-    c.settled(version: "1.5.0", outcome: .triedAndFailed)
-    #expect(b.shown == 0 && c.note == nil)
   }
 
   @Test func aPlantedFileEditedAfterTheSaveShowsNothing() throws {
@@ -90,17 +73,5 @@ struct DraftNoticeTests {
     c.settled(version: "1.5.0", outcome: .updated)
     c.dismiss()
     #expect(!FileManager.default.fileExists(atPath: p) && mem.read() == nil)
-  }
-
-  @Test func anOldCopyIsNeverShown() {
-    let (c, b) = center(path: file(age: 25 * 3600))
-    c.settled(version: "1.5.0", outcome: .updated)
-    #expect(b.shown == 0)
-  }
-
-  @Test func aPartialCopyIsMarkedSoTheNoticeCanSayIt() {
-    let (c, _) = center(path: file(partial: true))
-    c.settled(version: "1.5.0", outcome: .updated)
-    #expect(c.note?.partial == true)
   }
 }

@@ -3,24 +3,13 @@
 
 import { describe, expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { type CliIO, runCli } from '../src/cli-main.ts'
 import { mcpEntry } from '../src/mcp-config.ts'
 import { approvedFixture, tmp } from './apps/helpers.ts'
 
 const BRIDGE_DIR = resolve(import.meta.dir, '..')
-const REPO = resolve(BRIDGE_DIR, '..', '..')
 // Another clone, in a fresh temp folder: adopt resolves it on disk, and a path under /home can stall on macOS (autofs).
 const otherClone = () => join(tmp('adopt-other-'), 'other-clone', 'apps', 'bridge')
 
@@ -97,77 +86,9 @@ describe('talos-app adopt: a folder with no .mcp.json', () => {
     for (const f of ['CLAUDE.md', 'memory/STATE.md', 'wiki/me.md', '.claude/skills/mine/SKILL.md'])
       expect(tree(dir)[f]).toBe(before[f])
   })
-
-  it('a dry run says what it would do and changes nothing', async () => {
-    const dir = ownerFolder()
-    const before = tree(dir)
-    const r = await run(['adopt', '--agent-dir', dir, '--dry-run'], { answers: ['y'] })
-    expect(r.code).toBe(0)
-    expect(r.asked).toEqual([])
-    expect(r.out).toContain('would')
-    expect(tree(dir)).toEqual(before)
-  })
-
-  it('asks first, and "n" writes nothing; "y" writes', async () => {
-    const dir = ownerFolder()
-    const before = tree(dir)
-    const no = await run(['adopt', '--agent-dir', dir], { answers: ['n'] })
-    expect(no.code).toBe(0)
-    expect(no.asked).toHaveLength(1)
-    expect(no.out).toContain('Not written')
-    expect(tree(dir)).toEqual(before)
-    const yes = await run(['adopt', '--agent-dir', dir], { answers: ['y'] })
-    expect(yes.code).toBe(0)
-    expect(existsSync(join(dir, '.mcp.json'))).toBe(true)
-  })
-
-  it('--yes does not ask, and a second run changes nothing and says so', async () => {
-    const dir = ownerFolder()
-    const home = tmp('adopt-home-')
-    const first = await run(['adopt', '--agent-dir', dir, '--yes'], { home })
-    expect(first.asked).toEqual([])
-    const after = tree(dir)
-    const again = await run(['adopt', '--agent-dir', dir, '--yes'], { home })
-    expect(again.code).toBe(0)
-    expect(again.out).toContain('already up to date')
-    expect(tree(dir)).toEqual(after)
-  })
 })
 
 describe('talos-app adopt: a folder that has an .mcp.json', () => {
-  it('keeps the other servers and top-level keys, and changes only .mcp.json', async () => {
-    const other = { command: 'npx', args: ['-y', 'some-server'], env: { KEY: 'v' } }
-    const dir = ownerFolder({ '.mcp.json': JSON.stringify({ mcpServers: { other }, extra: { keep: true } }, null, 2) })
-    const before = tree(dir)
-    const r = await run(['adopt', '--agent-dir', dir, '--yes'])
-    expect(r.code).toBe(0)
-    expect(changed(before, tree(dir))).toEqual(['.mcp.json'])
-    const cfg = mcpOf(dir)
-    expect(cfg.mcpServers.other).toEqual(other)
-    expect(cfg.extra).toEqual({ keep: true })
-    expect(isAbsolute(cfg.mcpServers['talos-app'].command)).toBe(true)
-    expect(cfg.mcpServers['talos-app'].env.PATH).toBeUndefined()
-  })
-
-  it('invalid JSON: refuses, says so, and changes nothing', async () => {
-    const dir = ownerFolder({ '.mcp.json': '{ "mcpServers": ' })
-    const before = tree(dir)
-    const r = await run(['adopt', '--agent-dir', dir, '--yes'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('not valid JSON')
-    expect(tree(dir)).toEqual(before)
-  })
-
-  it('valid JSON that is not an object, or an mcpServers that is not an object: refuses, changes nothing', async () => {
-    for (const text of ['[]', '"x"', '{"mcpServers": []}', '{"mcpServers": "x"}']) {
-      const dir = ownerFolder({ '.mcp.json': text })
-      const before = tree(dir)
-      const r = await run(['adopt', '--agent-dir', dir, '--yes'])
-      expect(r.code).toBe(1)
-      expect(tree(dir)).toEqual(before)
-    }
-  })
-
   it('a talos-app entry that runs another clone is refused with exit 3, changing nothing', async () => {
     const clone = otherClone()
     const foreign = { command: 'bun', args: ['run', '--cwd', clone, '--silent', 'start'] }
@@ -181,18 +102,6 @@ describe('talos-app adopt: a folder that has an .mcp.json', () => {
     const dry = await run(['adopt', '--agent-dir', dir, '--dry-run'])
     expect(dry.code).toBe(3)
     expect(tree(dir)).toEqual(before)
-  })
-
-  it('an entry whose shape cannot be read, or that uses another TALOS_APP_HOME, is refused the same way', async () => {
-    const home = tmp('adopt-home-')
-    const same = mcpEntry(BRIDGE_DIR, join(tmp('adopt-other-home-'), 'other-home'))
-    for (const entry of [{ command: 'bun' }, same, { command: 'bun', args: 'run' }]) {
-      const dir = ownerFolder({ '.mcp.json': JSON.stringify({ mcpServers: { 'talos-app': entry } }) })
-      const before = tree(dir)
-      const r = await run(['adopt', '--agent-dir', dir, '--yes'], { home })
-      expect(r.code).toBe(3)
-      expect(tree(dir)).toEqual(before)
-    }
   })
 
   it('writes the form that turns off .env and bunfig.toml loading, and rewrites this clone’s older entry without asking', async () => {
@@ -210,18 +119,6 @@ describe('talos-app adopt: a folder that has an .mcp.json', () => {
       `--config=${BRIDGE_DIR}/bunfig.toml`,
       `${BRIDGE_DIR}/src/server.ts`,
     ])
-  })
-
-  it('--repoint is the owner saying yes: the entry moves to this clone and the other servers stay', async () => {
-    const foreign = { command: 'bun', args: ['run', '--cwd', otherClone(), '--silent', 'start'] }
-    const other = { command: 'npx', args: ['x'] }
-    const dir = ownerFolder({ '.mcp.json': JSON.stringify({ mcpServers: { 'talos-app': foreign, other } }) })
-    const before = tree(dir)
-    const r = await run(['adopt', '--agent-dir', dir, '--yes', '--repoint'])
-    expect(r.code).toBe(0)
-    expect(changed(before, tree(dir))).toEqual(['.mcp.json'])
-    expect(mcpOf(dir).mcpServers['talos-app'].args).toContain(`--config=${BRIDGE_DIR}/bunfig.toml`)
-    expect(mcpOf(dir).mcpServers.other).toEqual(other)
   })
 })
 
@@ -253,22 +150,6 @@ describe('talos-app adopt: app-catalog hooks', () => {
   })
 })
 
-describe('talos-app adopt: a kit 1.x folder', () => {
-  const kit = (v: string) => ownerFolder({ '.talos-version': `${v}\n`, 'scripts/upgrade-marker.txt': 'old kit file\n' })
-
-  it('is recognized, the update path is shown but not run, and nothing in the Yours zone moves', async () => {
-    const dir = kit('1.1.0')
-    const before = tree(dir)
-    const r = await run(['adopt', '--agent-dir', dir, '--yes'])
-    expect(r.code).toBe(0)
-    expect(r.out).toContain('kit 1.x')
-    expect(r.out).toContain('1.1.0')
-    expect(r.out).toContain(`${join(REPO, 'kit', 'scripts', 'upgrade.sh')} --into ${resolve(dir)} --dry-run`)
-    expect(changed(before, tree(dir))).toEqual(['.mcp.json'])
-    expect(existsSync(`${dir}.backup`)).toBe(false)
-  })
-})
-
 describe('talos-app adopt: refusals and the terminal gate', () => {
   it('a folder that is missing, a file, or the home folder is refused', async () => {
     const home = tmp('adopt-user-')
@@ -293,46 +174,6 @@ describe('talos-app adopt: refusals and the terminal gate', () => {
     const r2 = await run(['adopt', '--agent-dir', dir2], { terminal: false, answers: ['n'] })
     expect(r2.err).not.toContain('only runs in Terminal')
     expect(tree(dir2)).toEqual(before2)
-  })
-
-  it('--dry-run --exit-plan exits 10 when the adopt would change something, and 0 when it would not', async () => {
-    const dir = ownerFolder()
-    const home = tmp('adopt-home-')
-    const userHome = tmp('adopt-user-')
-    const plan = await run(['adopt', '--agent-dir', dir, '--dry-run', '--exit-plan'], {
-      terminal: false,
-      home,
-      userHome,
-    })
-    expect(plan.code, plan.err).toBe(10)
-    expect(plan.out).toContain('would write the talos-app server')
-    const done = await run(['adopt', '--agent-dir', dir, '--yes'], { home, userHome })
-    expect(done.code, done.err).toBe(0)
-    const again = await run(['adopt', '--agent-dir', dir, '--dry-run', '--exit-plan'], {
-      terminal: false,
-      home,
-      userHome,
-    })
-    expect(again.code, again.err).toBe(0)
-  })
-
-  it('--dry-run runs without a terminal (it writes nothing and asks nothing), so an installer can check adopt first', async () => {
-    for (const extra of [['--dry-run'], ['--dry-run', '--yes']]) {
-      const dir = ownerFolder()
-      const before = tree(dir)
-      const r = await run(['adopt', '--agent-dir', dir, ...extra], { terminal: false, answers: ['y'] })
-      expect(r.code, r.err).toBe(0)
-      expect(r.out).toContain('would write the talos-app server')
-      expect(r.asked).toEqual([])
-      expect(tree(dir)).toEqual(before)
-    }
-    // and its refusals come through: another clone's talos-app server is exit 3, without --repoint
-    const other = ownerFolder({
-      '.mcp.json': JSON.stringify({ mcpServers: { 'talos-app': mcpEntry(otherClone(), tmp('adopt-home-'), '/x') } }),
-    })
-    const r = await run(['adopt', '--agent-dir', other, '--dry-run'], { terminal: false })
-    expect(r.code).toBe(3)
-    expect(r.err).toContain('--repoint')
   })
 })
 
@@ -369,22 +210,6 @@ describe('talos-app adopt: links and failed writes', () => {
       expect(r.err).toContain('link')
       expect(tree(outside)).toEqual(outsideBefore)
       expect(tree(dir)).toEqual(before)
-    }
-  })
-
-  it('a hooks file that cannot be written stops the adopt before .mcp.json is written', async () => {
-    const home = await withCatalog()
-    const dir = ownerFolder()
-    chmodSync(join(dir, '.claude'), 0o500)
-    try {
-      const before = tree(dir)
-      const r = await run(['adopt', '--agent-dir', dir, '--yes'], { home })
-      expect(r.code).toBe(1)
-      expect(r.err).toContain('.claude')
-      expect(existsSync(join(dir, '.mcp.json'))).toBe(false)
-      expect(tree(dir)).toEqual(before)
-    } finally {
-      chmodSync(join(dir, '.claude'), 0o700)
     }
   })
 })

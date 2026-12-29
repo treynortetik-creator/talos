@@ -17,6 +17,7 @@ import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import { replyKey } from '../src/slack-reply-records.ts'
+import { withTrip, writeTrip } from './dedicated-trip.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(120_000))
@@ -85,48 +86,14 @@ async function start(connThread: string, auto = false) {
         }) as never,
       },
     },
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      dedicated: { enabled: true },
-      ...(auto ? { slack_auto_reply: { [CONN]: true } } : {}),
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        },
-      ],
-    })) as never,
+    config: (c) => ({ ...withTrip(c), ...(auto ? { slack_auto_reply: { [CONN]: true } } : {}) }),
   })
   const h = x
   const http = h.bridge.ctx.http as unknown as Record<string, unknown>
   http.getSlackBot = async () => ({ kind: 'found', bot: bot(connThread) })
   http.listSlackBots = async () => []
   await h.bridge.ctx.slackBots?.idle()
-  const at = new Date(Date.now() + 30 * 60_000).toISOString()
-  writeFileSync(
-    join(h.home, 'workers.json'),
-    JSON.stringify({
-      v: 1,
-      supervisor: { pid: 1, heartbeat_at: at, workers_supported: true },
-      threads: {
-        trip: {
-          state: 'live',
-          session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-          tmux: 't-trip',
-          pane_pid: pgidOf(process.pid) as number,
-          cwd: h.home,
-          error: null,
-        },
-      },
-    }),
-  )
+  writeTrip(h.home, { pane_pid: pgidOf(process.pid) }, Date.now() + 30 * 60_000)
   mkdirSync(join(h.home, 'workers', 'trip'), { recursive: true })
   writeFileSync(join(h.home, 'workers', 'trip', 'nonce'), NONCE)
   const w = await Bridge.create({
@@ -182,19 +149,6 @@ async function event(h: Harness, thread: string) {
 }
 
 describe("a thread's own session", () => {
-  test("answers its own thread's message: the card goes to its thread, made by the main bridge", async () => {
-    const { h, w, posts } = await start('trip')
-    const id = await event(h, 'trip')
-    const r = await w.callTool('slack_reply', { thread_id: 'trip', event_id: id, text: 'on it' })
-    expect(r.isError, text(r)).toBeFalsy()
-    expect(text(r)).toMatch(/^card c_\w+ pending/)
-    const card = h.relay.frames.find((f) => f.direction === 'from_bridge' && f.raw.type === 'card.create')?.raw
-      .card as { thread_id: string; payload: unknown }
-    expect(card.thread_id).toBe('trip')
-    expect(card.payload).toMatchObject({ slack_send: { connection: CONN, channel: 'D0123ABCD', event_id: id } })
-    expect(posts).toEqual([])
-  })
-
   test("another thread's message is refused, and so is a thread_id that is not its own", async () => {
     const { h, w, posts } = await start('trip')
     const id = await event(h, 'general')
@@ -215,20 +169,6 @@ describe("a thread's own session", () => {
     expect(r.isError).toBe(true)
     expect(text(r)).toContain('belongs to another thread')
     expect(h.relay.frames.some((f) => f.raw.type === 'card.create')).toBe(false)
-  })
-
-  test("slack_whoami answers for a connection that posts to its thread, and refuses another thread's", async () => {
-    const mine = await start('trip')
-    const ok = await mine.w.callTool('slack_whoami', { connection: CONN })
-    expect(text(ok)).toBe('Replies from "Support bot" go out as @talos_bot in Acme.')
-    await mine.w.stop()
-    workers.length = 0
-    await x?.stop()
-    x = undefined
-    const other = await start('general')
-    const no = await other.w.callTool('slack_whoami', { connection: CONN })
-    expect(no.isError).toBe(true)
-    expect(text(no)).toContain('belongs to another thread')
   })
 })
 

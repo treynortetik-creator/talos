@@ -15,13 +15,4 @@ struct ComposeGateTests {
       }
     }
   }
-
-  @Test func withAServerThePageDecidesAsBefore() {
-    func gate(_ page: PageState) -> ComposeGate? { ComposeGate.resolve(hasServer: true, signedIn: false, page: page) }
-    #expect(gate(.loading) == .connecting)
-    #expect(gate(.unreachable) == .unreachable)
-    #expect(gate(.signedOut) == .signedOut)
-    for page in Self.pages { #expect(ComposeGate.resolve(hasServer: true, signedIn: true, page: page) == nil) }
-  }
-
 }

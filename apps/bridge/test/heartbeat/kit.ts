@@ -3,13 +3,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  HEARTBEAT_CONFIG_SCHEMA,
-  HeartbeatConfig,
-  type HeartbeatConfigT,
-  type HeartbeatResultT,
-} from '@talos-app/protocol'
-import type { fakeClock } from '@talos-app/testkit'
+import { HEARTBEAT_CONFIG_SCHEMA, HeartbeatConfig, type HeartbeatConfigT } from '@talos-app/protocol'
 import { HeartbeatRunner, type RunInput, type RunnerDeps } from '../../src/heartbeat/runner.ts'
 import { storeFile } from '../../src/heartbeat/store.ts'
 import type { Harness } from '../helpers.ts'
@@ -31,10 +25,6 @@ export function script(dir: string, name: string, body: string): string {
 
 export const ok = (items: unknown[] = [], cursor: unknown = null) =>
   JSON.stringify({ schema: 'talos.heartbeat-source/1', status: 'ok', cursor, items })
-export const errAnswer = (error: string) =>
-  JSON.stringify({ schema: 'talos.heartbeat-source/1', status: 'error', error })
-
-/** A source script that prints a fixed answer. */
 export const printing = (dir: string, name: string, answer: string) =>
   script(dir, name, `cat <<'JSON_END'\n${answer}\nJSON_END`)
 
@@ -72,8 +62,6 @@ export function config(sources: unknown[], over: Record<string, unknown> = {}): 
 
 export type Kit = {
   runner: HeartbeatRunner
-  clock: ReturnType<typeof fakeClock>
-  home: string
   run(cfg: HeartbeatConfigT, over?: Partial<RunInput>): ReturnType<HeartbeatRunner['run']>
   /** System rows that reached the relay, text only. */
   rows(): Array<{ text: string; silent: boolean }>
@@ -83,8 +71,7 @@ export type Kit = {
 }
 
 let slot = 0
-/** `h` was started with `clock`; the runner shares it. `secondMs` 200 makes a 5 s limit 1 s (the first spawn in a process takes ~200 ms). */
-export function kit(h: Harness, clock: ReturnType<typeof fakeClock>, over: Partial<RunnerDeps> = {}): Kit {
+export function kit(h: Harness, over: Partial<RunnerDeps> = {}): Kit {
   const ctx = h.bridge.ctx
   const thread = { id: ctx.config.config.default_thread, name: 'General' }
   const runner = new HeartbeatRunner({
@@ -110,8 +97,7 @@ export function kit(h: Harness, clock: ReturnType<typeof fakeClock>, over: Parti
   }
   return {
     runner,
-    clock,
-    home: h.home,
+
     run: (cfg, o = {}) =>
       runner.run({
         jobId: 'beat',
@@ -131,5 +117,3 @@ export function kit(h: Harness, clock: ReturnType<typeof fakeClock>, over: Parti
     storeBytes: (shadow = false, jobId) => read(shadow, jobId),
   }
 }
-
-export const sourceOf = (r: HeartbeatResultT, id: string) => r.sources.find((s) => s.id === id)

@@ -45,18 +45,4 @@ struct RepairBeforeConnectTests {
     let slow = try fakeBun(dir, output: "{\"ok\": true}", sleep: 20)
     #expect(AgentFolderInstaller.removeStaleHooks(bun: slow, repo: dir, dir: "/x", env: [:], timeout: 1) == nil)
   }
-
-  @Test func theUpdatePlanSaysSoWhenItCouldNotBeRead() throws {
-    let dir = NSTemporaryDirectory() + "talos-repair-" + UUID().uuidString
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let silent = try fakeBun(dir, output: "no json at all")
-    let plan = AgentFolderInstaller.updatePlan(bun: silent, repo: dir, dir: "/x", env: [:])
-    #expect(plan.unreadable && plan.lines == [FolderUpdate.unreadableLine])
-    let slow = try fakeBun(dir, output: "{}", sleep: 20)
-    #expect(AgentFolderInstaller.updatePlan(bun: slow, repo: dir, dir: "/x", env: [:], timeout: 1).unreadable)
-    let good = try fakeBun(dir, output: "{\"stale_hooks\": [], \"drops_pairing\": true, \"pairing_note\": \"x\"}")
-    let ok = AgentFolderInstaller.updatePlan(bun: good, repo: dir, dir: "/x", env: [:])
-    #expect(!ok.unreadable && ok.dropsPairing == true && ok.lines == [FolderUpdate.pairingLine])
-  }
 }

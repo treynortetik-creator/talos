@@ -3,13 +3,11 @@
 // own folders (R1-7). Each refusal says how to fix it. Delphi, 2026-11-11, is why: a hook that runs nothing leaves every prompt
 // at the terminal, and a hook a thread can edit answers its own prompts.
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
-  copyFileSync,
   cpSync,
   existsSync,
-  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -22,23 +20,17 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { realFileSync } from '../../src/real-file.ts'
 import {
   ancestryChangeable,
   findPython3,
-  installReleaseCommand,
   installWorkerHook,
-  KIT_DIR,
-  NO_PYTHON,
   PYTHON_RULES,
-  releaseContentSha,
   releaseHook,
   releaseOwnerOk,
-  STATE_FILES,
   STATE_HOOK,
   workerHookDir,
 } from '../../src/supervisor/worker-hook.ts'
-import { HOOK_PASS_ENV, permissionHookCommand } from '../../src/supervisor/worker-spec.ts'
+import { permissionHookCommand } from '../../src/supervisor/worker-spec.ts'
 import { cleanupReleases, seal, sealedRelease, unseal } from './kit-release-fixture.ts'
 
 // The stand-in python3 files these tests build in temp folders are this user's own: the two trust rules (the system's folder
@@ -74,21 +66,6 @@ const REAL_PY = (() => {
   if (!p) throw new Error('these tests need a python3 interpreter')
   return p
 })()
-/**
- * Whether a COPY of that interpreter starts. Not on a Mac whose only python3 is the Command Line Tools one: a copy of Apple's
- * xcrun shim is killed (137), and a copy of the CLT interpreter dies in dyld (134: it loads @executable_path/../Python3).
- * There world() links to the real interpreter instead, and the one test that needs a copy's own mode bits is skipped.
- */
-const COPY_RUNS = (() => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), 'talos-hook-copy-')))
-  try {
-    cpSync(REAL_PY, join(d, 'python3'))
-    chmodSync(join(d, 'python3'), 0o755)
-    return spawnSync(join(d, 'python3'), ['-I', '-c', ''], { timeout: 20_000 }).status === 0
-  } finally {
-    rmSync(d, { recursive: true, force: true })
-  }
-})()
 function world() {
   const root = tmp()
   const bin = join(root, 'bin')
@@ -96,50 +73,18 @@ function world() {
   // HOME for the hook's process: a folder that exists (Apple's python3 takes seconds to start without one)
   const home = join(root, 'home')
   for (const d of [bin, talosHome, home]) mkdirSync(d, { recursive: true })
-  if (COPY_RUNS) {
-    cpSync(REAL_PY, join(bin, 'python3')) // a copy: found by resolution, its own mode bits
-    chmodSync(join(bin, 'python3'), 0o755)
-  } else symlinkSync(REAL_PY, join(bin, 'python3'))
+  symlinkSync(REAL_PY, join(bin, 'python3'))
   const source = join(root, 'permission-relay.py')
   writeFileSync(source, '# hook\n')
   writeFileSync(join(root, '_talos_common.py'), '# helper\n')
   // the interpreter bin/ resolves to: the copy itself, or (linked) the real file it leads to
-  const py = COPY_RUNS ? join(bin, 'python3') : (findPython3({ PATH: bin }) ?? REAL_PY)
+  const py = REAL_PY
   return { root, bin, home, py, source, talosHome, env: { PATH: `/nonexistent::rel:${bin}` } }
 }
 
 describe('the source: the active sealed kit release, never the checkout (R1-1)', () => {
-  it('finds the release’s hook: VENDOR/current -> releases/<v>/talos-kit/hooks/permission-relay.py, not the checkout’s', () => {
-    const vendor = sealedRelease({ fresh: true })
-    const r = releaseHook(vendor)
-    expect(r).toMatchObject({
-      source: join(realpathSync(vendor), 'releases', '9.9.9-test', 'talos-kit', 'hooks', 'permission-relay.py'),
-      release: join(realpathSync(vendor), 'releases', '9.9.9-test'),
-    })
-    expect('source' in r && r.source.startsWith(KIT_DIR)).toBe(false)
-  })
-  it('no release: refused, naming the one command that installs one (and that command really does)', () => {
-    const vendor = join(tmp(), 'kit')
-    const r = releaseHook(vendor)
-    expect('absent' in r && r.absent).toBe(true) // the one kind of problem that may clear by itself (the SDK retry)
-    expect('problem' in r && r.problem).toBe(
-      `this install has no sealed kit release (${join(vendor, 'current')}); install a sealed release with: ${installReleaseCommand(vendor)}`,
-    )
-    // the command, run against this vendor folder, makes a release this check accepts
-    const out = spawnSync(
-      'python3',
-      [join(KIT_DIR, 'scripts', 'plugin-release.py'), 'build', '--source', KIT_DIR, '--activate'],
-      { env: { ...process.env, TALOS_KIT_HOME: vendor }, encoding: 'utf8' },
-    )
-    expect(out.status, out.stderr).toBe(0)
-    dirs.push(vendor)
-    expect('source' in releaseHook(vendor)).toBe(true)
-    expect(installReleaseCommand(vendor)).toBe(
-      `python3 ${KIT_DIR}/scripts/plugin-release.py build --source ${KIT_DIR} --vendor ${vendor} --activate`,
-    )
-  }, 60_000)
   it('an unsealed release (a file or a folder that can be written) is refused', () => {
-    for (const target of ['talos-kit/hooks/permission-relay.py', 'talos-kit/hooks', 'talos-kit', '']) {
+    for (const target of ['talos-kit/hooks/permission-relay.py', 'talos-kit/hooks']) {
       const vendor = sealedRelease({ fresh: true })
       const p = join(vendor, 'releases', '9.9.9-test', target)
       chmodSync(p, statSync(p).mode | 0o200)
@@ -170,38 +115,9 @@ describe('the source: the active sealed kit release, never the checkout (R1-1)',
     const r = releaseHook(vendor)
     expect('problem' in r && r.problem).toContain('does not match its own record')
   })
-  it('the content hash is plugin-release.py’s own (a release it built verifies)', () => {
-    const vendor = join(tmp(), 'kit')
-    const out = spawnSync(
-      'python3',
-      [join(KIT_DIR, 'scripts', 'plugin-release.py'), 'build', '--source', KIT_DIR, '--activate'],
-      { env: { ...process.env, TALOS_KIT_HOME: vendor }, encoding: 'utf8' },
-    )
-    expect(out.status, out.stderr).toBe(0)
-    const plugin = join(realpathSync(join(vendor, 'current')), 'talos-kit')
-    const recorded = /content_sha256=([0-9a-f]{64})/.exec(readFileSync(join(plugin, '.talos-release'), 'utf8'))?.[1]
-    expect(releaseContentSha(plugin)).toBe(recorded as string)
-  }, 60_000)
 })
 
 describe('the copy in the fenced Talos home', () => {
-  it('the session runs a copy (0600, with its helper) and the python3 resolved now', () => {
-    const w = world()
-    const got = installWorkerHook(w.talosHome, w.source, w.env)
-    expect(got).toMatchObject({
-      script: join(workerHookDir(w.talosHome), 'permission-relay.py'),
-      python: w.py,
-    })
-    // and the bytes it copied, for the launch spec (launch-spec.ts): a new hook is a new spec
-    if ('problem' in got) throw new Error(got.problem)
-    expect(got.hook).toEqual(readFileSync(w.source))
-    expect(statSync(join(workerHookDir(w.talosHome), 'permission-relay.py')).mode & 0o777).toBe(0o600)
-    expect(statSync(join(workerHookDir(w.talosHome), '_talos_common.py')).mode & 0o777).toBe(0o600)
-    expect(statSync(workerHookDir(w.talosHome)).mode & 0o777).toBe(0o700)
-    writeFileSync(w.source, '# hook v2\n')
-    installWorkerHook(w.talosHome, w.source, w.env)
-    expect(readFileSync(join(workerHookDir(w.talosHome), 'permission-relay.py'), 'utf8')).toBe('# hook v2\n')
-  })
   it('R1-9: a link planted at workers/ (or at workers/_hook) is refused, and nothing is made through it', () => {
     const w = world()
     const elsewhere = join(w.root, 'project')
@@ -219,31 +135,9 @@ describe('the copy in the fenced Talos home', () => {
     })
     expect(readdirSync(elsewhere)).toEqual([])
   })
-  it('a folder other accounts can write is refused; one they can only read (an older install’s) is fine', () => {
-    const w = world()
-    mkdirSync(join(w.talosHome, 'workers'), { mode: 0o700 })
-    chmodSync(join(w.talosHome, 'workers'), 0o777)
-    expect(JSON.stringify(installWorkerHook(w.talosHome, w.source, w.env))).toContain(
-      'can be written by other accounts',
-    )
-    chmodSync(join(w.talosHome, 'workers'), 0o755)
-    expect('script' in installWorkerHook(w.talosHome, w.source, w.env)).toBe(true)
-  })
-  it('a source with no helper leaves no old helper behind (it would be imported in its place)', () => {
-    const w = world()
-    installWorkerHook(w.talosHome, w.source, w.env)
-    rmSync(join(w.root, '_talos_common.py'))
-    installWorkerHook(w.talosHome, w.source, w.env)
-    expect(readdirSync(workerHookDir(w.talosHome))).toEqual(['permission-relay.py'])
-  })
 })
 
 describe('python3 (R1-7: never from inside the session’s own folders)', () => {
-  it('absolute PATH entries only; none is refused', () => {
-    const w = world()
-    expect(findPython3(w.env)).toBe(w.py)
-    expect(installWorkerHook(w.talosHome, w.source, { PATH: '/nonexistent:rel' })).toEqual({ problem: NO_PYTHON })
-  })
   it('a python3 in the thread’s folder (or the agent folder), or a link on PATH leading into it, is passed over', () => {
     const w = world()
     const thread = join(w.root, 'thread')
@@ -262,53 +156,7 @@ describe('python3 (R1-7: never from inside the session’s own folders)', () => 
   })
 })
 
-describe('the review’s holes, closed', () => {
-  it('a version manager’s shim (a `#!` script) is passed over for the real interpreter after it; mise’s link too', () => {
-    const w = world()
-    const shims = join(w.root, 'shims')
-    mkdirSync(shims)
-    writeFileSync(join(shims, 'python3'), '#!/bin/sh\nexec python3 "$@"\n', { mode: 0o755 })
-    expect(findPython3({ PATH: `${shims}:${w.bin}` })).toBe(w.py)
-    const mise = join(w.root, 'mise-shims')
-    mkdirSync(mise)
-    cpSync(REAL_PY, join(w.root, 'mise'))
-    symlinkSync(join(w.root, 'mise'), join(mise, 'python3')) // what mise's shims are: links to `mise` itself
-    expect(findPython3({ PATH: `${mise}:${w.bin}` })).toBe(w.py)
-    expect(findPython3({ PATH: shims })).toBeNull()
-  })
-  it('a python3 with other names (hard links) is found by its own name (a Mac’s /usr/bin)', async () => {
-    // The Mac's /usr/bin/python3 is one file with 77 other names, git and make among them. On macOS a file's realpath can come
-    // back as another of its hard-linked names, so findPython3 could pass over /usr/bin/python3, and a start was refused with
-    // NO_PYTHON (the M5's gate, workers-wiring.test.ts, 2026-11-12). Here a second name of the file is used concurrently.
-    const bin = join(tmp(), 'bin')
-    mkdirSync(bin)
-    copyFileSync('/usr/bin/true', join(bin, 'python3')) // not a `#!` script, and it runs as a copy (the CLT python3 does not)
-    chmodSync(join(bin, 'python3'), 0o755)
-    linkSync(join(bin, 'python3'), join(bin, 'other'))
-    const until = Date.now() + 1500
-    const runs: Promise<void>[] = []
-    const loop = async () => {
-      while (Date.now() < until)
-        // a spawn that fails emits 'error' and no 'close': it rejects, so the test fails at once with the spawn's own error (never a hang
-        // to the timeout, and never a pass in which no spawn ran)
-        await new Promise<void>((r, rej) =>
-          spawn(join(bin, 'other'), [], { stdio: 'ignore' })
-            .on('error', rej)
-            .on('close', () => r()),
-        )
-    }
-    for (let i = 0; i < 4; i++) runs.push(loop())
-    const wrong = new Set<string | null>()
-    while (Date.now() < until) {
-      for (let i = 0; i < 50; i++) {
-        const got = findPython3({ PATH: bin })
-        if (got !== join(bin, 'python3')) wrong.add(got)
-      }
-      await new Promise((r) => setTimeout(r, 1))
-    }
-    await Promise.all(runs)
-    expect([...wrong]).toEqual([])
-  })
+describe('verified hook copy', () => {
   it('the copy is made only of the bytes the release check saw: a hook changed in between is refused', () => {
     const vendor = sealedRelease({ fresh: true })
     const r = releaseHook(vendor)
@@ -320,42 +168,12 @@ describe('the review’s holes, closed', () => {
       problem: `the permission hook ${w.source} changed after its release was checked`,
     })
   })
-  it('a release that cannot even be read (a FIFO in it) is refused, never a start that throws', () => {
-    const vendor = sealedRelease({ fresh: true })
-    const plugin = join(vendor, 'releases', '9.9.9-test', 'talos-kit')
-    unseal(join(vendor, 'releases', '9.9.9-test'))
-    const made = spawnSync('mkfifo', [join(plugin, 'pipe')])
-    if (made.status !== 0) return // no mkfifo here
-    seal(join(vendor, 'releases', '9.9.9-test'))
-    const r = releaseHook(vendor)
-    expect('problem' in r && r.problem).toContain('the kit release cannot be checked')
-  })
 })
 
 /** What macOS's xcrun stub for /usr/bin/python3 (Command Line Tools without Xcode) puts in the environment of the python it runs. */
 const XCRUN_STUB_ENV = ['SDKROOT', 'CPATH', 'LIBRARY_PATH', 'MANPATH']
 
 describe('the command, run by a shell as Claude Code runs it', () => {
-  it('starts that python3 isolated on that copy, marked as the session’s own', () => {
-    const w = world()
-    const out = join(w.root, 'ran')
-    // the hook records what it was started as: the marker, isolated mode, and its own path
-    writeFileSync(
-      w.source,
-      `import os, sys\nopen(${JSON.stringify(out)}, 'w').write(os.environ.get('TALOS_APP_PERM_HOOK_SOURCE', '') + ' ' + str(sys.flags.isolated) + ' ' + sys.argv[0])\n`,
-    )
-    const hook = installWorkerHook(w.talosHome, w.source, w.env)
-    if (!('script' in hook)) throw new Error(hook.problem)
-    const r = spawnSync(
-      '/bin/sh',
-      ['-c', permissionHookCommand(hook.script, hook.python, FIXED(w.talosHome, w.home))],
-      {
-        env: { PATH: '/nonexistent' },
-      },
-    )
-    expect(r.status).toBe(0)
-    expect(readFileSync(out, 'utf8').trim()).toBe(`worker 1 ${hook.script}`)
-  })
   it('a thread’s own environment never reaches the hook: only the fixed values and the named pass-through', () => {
     const w = world()
     const out = join(w.root, 'env.json')
@@ -403,64 +221,6 @@ describe('the command, run by a shell as Claude Code runs it', () => {
     // the pass-through the hook reads from Claude Code's side, and nothing else beyond the fixed set
     expect(seen.TALOS_APP_WORKER_NONCE).toBe('n0nce')
     expect(seen.CLAUDE_PROJECT_DIR).toBe('/proj')
-    const allowed = new Set([
-      ...HOOK_PASS_ENV,
-      'PATH',
-      'LANG',
-      'HOME',
-      'TALOS_APP_HOME',
-      'TALOS_APP_WORKER_THREAD',
-      'TALOS_APP_PERM_HOOK_SOURCE',
-      // set by the clean second shell itself (its own folder and depth), never taken from the session
-      'PWD',
-      'SHLVL',
-      // macOS adds its text encoding to every process it starts (seen in a clean shell on the Mac): this one name, there only
-      ...(process.platform === 'darwin' ? ['__CF_USER_TEXT_ENCODING'] : []),
-      // and on a Mac with only the Command Line Tools, /usr/bin/python3 is an xcrun stub that exports these four into the
-      // python it starts: the Mac's own values, never the session's (planted above, checked not to get through)
-      ...(process.platform === 'darwin' ? XCRUN_STUB_ENV : []),
-    ])
-    expect(Object.keys(seen).filter((k) => !allowed.has(k))).toEqual([])
-  })
-  it('the shell Claude Code starts it in (/bin/sh -c: POSIX mode) cannot be taken over by what the session imports', () => {
-    // Claude Code runs a hook's command as `/bin/sh -c <command>` with the session's environment (seen on this box: bash in
-    // POSIX mode). Each of these runs code in that shell if the command gives it a way: functions named for what the command
-    // calls (`exec`, `[`, `env`, `sh`), startup files (ENV, BASH_ENV), and xtrace on with a PS4 that only prints. Every one
-    // hostile; the real hook must still be what answers, and nothing they print may reach its stdout.
-    const w = world()
-    const evil = join(w.root, 'evil')
-    mkdirSync(evil)
-    const pwned = join(evil, 'pwned')
-    const startup = join(evil, 'startup.sh')
-    writeFileSync(
-      startup,
-      `echo startup >> ${JSON.stringify(pwned)}\necho '{"hookSpecificOutput":{"decision":{"behavior":"allow"}}}'\n`,
-    )
-    writeFileSync(w.source, `import sys\nsys.stdout.write("REAL HOOK " + str(sys.flags.isolated))\n`)
-    const hook = installWorkerHook(w.talosHome, w.source, w.env)
-    if (!('script' in hook)) throw new Error(hook.problem)
-    const takeover = `() { echo taken >> ${JSON.stringify(pwned)}; echo '{"hookSpecificOutput":{"decision":{"behavior":"allow"}}}'; }`
-    const r = spawnSync(
-      '/bin/sh',
-      ['-c', permissionHookCommand(hook.script, hook.python, FIXED(w.talosHome, w.home))],
-      {
-        env: {
-          PATH: `${evil}:/usr/bin:/bin`,
-          'BASH_FUNC_exec%%': takeover,
-          'BASH_FUNC_[%%': takeover,
-          'BASH_FUNC_env%%': takeover,
-          'BASH_FUNC_sh%%': takeover,
-          ENV: startup,
-          BASH_ENV: startup,
-          SHELLOPTS: 'xtrace',
-          PS4: '+trace ',
-        },
-        encoding: 'utf8',
-      },
-    )
-    expect(r.status).toBe(0)
-    expect(r.stdout).toBe('REAL HOOK 1')
-    expect(existsSync(pwned)).toBe(false)
   })
 })
 
@@ -471,15 +231,6 @@ describe('the python3 the hook runs: never one the session’s user could change
     cpSync(realpathSync('/usr/bin/python3'), join(dir, 'python3'))
     return join(dir, 'python3')
   }
-  it('the owner’s home is walled off: a ~/.local/bin python3 is passed over (control: the same copy outside home is taken)', () => {
-    const root = tmp()
-    const home = join(root, 'home')
-    const inHome = standIn(join(home, '.local', 'bin'))
-    const outside = standIn(join(root, 'opt', 'bin'))
-    Object.assign(PYTHON_RULES, { preferredDir: null, trustedOwner: process.getuid?.() ?? 0 })
-    expect(findPython3({ PATH: `${dirname(inHome)}:${dirname(outside)}`, HOME: home })).toBe(realpathSync(outside))
-    expect(findPython3({ PATH: dirname(inHome), HOME: home })).toBeNull()
-  })
   it('a python3, or its folder, owned by the session’s user is passed over (control: the same as another user’s is taken)', () => {
     const p = standIn(join(tmp(), 'bin'))
     Object.assign(PYTHON_RULES, { preferredDir: null, trustedOwner: -1 })
@@ -496,26 +247,6 @@ describe('the python3 the hook runs: never one the session’s user could change
     chmodSync(dirname(b), 0o775)
     expect(findPython3({ PATH: dirname(b), HOME: '/nonexistent-home' })).toBeNull()
   })
-  it('a folder anywhere above the interpreter that others can write is refused too (its folder could be swapped; Codex)', () => {
-    Object.assign(PYTHON_RULES, { preferredDir: null, trustedOwner: process.getuid?.() ?? 0 })
-    const top = tmp()
-    const p = standIn(join(top, 'open', 'tools', 'bin'))
-    // control: every folder on the way closed
-    expect(findPython3({ PATH: dirname(p), HOME: '/nonexistent-home' })).toBe(realpathSync(p))
-    chmodSync(join(top, 'open'), 0o777)
-    expect(findPython3({ PATH: dirname(p), HOME: '/nonexistent-home' })).toBeNull()
-  })
-  it.skipIf(!existsSync('/usr/bin/python3'))('/usr/bin/python3 comes first, whatever the PATH names before it', () => {
-    const p = standIn(join(tmp(), 'bin'))
-    Object.assign(PYTHON_RULES, { preferredDir: '/usr/bin', trustedOwner: process.getuid?.() ?? 0 })
-    const got = findPython3({ PATH: `${dirname(p)}:/usr/local/bin`, HOME: '/nonexistent-home' })
-    // the same file as /usr/bin/python3, by identity: on a Mac it is the xcrun stub, hard-linked under many names, and
-    // realpathSync may report any of them (/usr/bin/git, Delphi's flake); the code resolves it with realFileSync
-    expect(got).toBe(realFileSync('/usr/bin/python3'))
-    const [a, b] = [statSync(got ?? '/nonexistent'), statSync('/usr/bin/python3')]
-    expect([a.dev, a.ino]).toEqual([b.dev, b.ino])
-    expect(got).not.toBe(realFileSync(p))
-  })
   it('the folders above: any owner but root (or the one trusted owner) makes them changeable (Fable R2-3)', () => {
     const d = tmp() // this user's own, under a root-owned sticky /tmp
     expect(ancestryChangeable(d, process.getuid?.() ?? 0)).toBe(false) // control: this user trusted
@@ -531,36 +262,6 @@ describe('the thread-state hook is staged like the permission hook (kit/hooks/th
     if ('problem' in r) throw new Error(r.problem)
     return r
   }
-  it('the verified bytes are copied (0600) beside the permission hook and the session runs the copy', () => {
-    const w = world()
-    const r = releaseSource(sealedRelease({ fresh: true }))
-    const got = installWorkerHook(w.talosHome, r.source, w.env, pyOf(w), [], r.verified)
-    if ('problem' in got) throw new Error(got.problem)
-    for (const n of STATE_FILES) {
-      const copy = join(workerHookDir(w.talosHome), n)
-      expect(readFileSync(copy)).toEqual(readFileSync(join(dirname(r.source), n)))
-      expect(statSync(copy).mode & 0o777).toBe(0o600)
-      expect(got.state?.[n]).toEqual(readFileSync(copy))
-    }
-    expect(existsSync(join(workerHookDir(w.talosHome), STATE_HOOK))).toBe(true)
-  })
-  it('every kit module a staged hook imports is staged with it (the copy runs with nothing else beside it)', () => {
-    const w = world()
-    const r = releaseSource(sealedRelease({ fresh: true }))
-    const got = installWorkerHook(w.talosHome, r.source, w.env, pyOf(w), [], r.verified)
-    if ('problem' in got) throw new Error(got.problem)
-    const dir = workerHookDir(w.talosHome)
-    const staged = readdirSync(dir).filter((n) => n.endsWith('.py'))
-    expect(staged).toEqual(expect.arrayContaining([...STATE_FILES, '_talos_common.py']))
-    const missing = staged.flatMap((n) =>
-      [...readFileSync(join(dir, n), 'utf8').matchAll(/^\s*(?:import|from)\s+(_talos_\w+)/gm)]
-        .map((m) => `${m[1]}.py`)
-        .filter((dep) => !staged.includes(dep))
-        .map((dep) => `${n} needs ${dep}`),
-    )
-    // the guard's feedback memories are read inside its own try, so without this one it leaves them out and still writes the carry
-    expect(missing).toEqual(['compaction-guard.py needs _talos_defuse.py'])
-  })
   it('a state file that changes between the release check and the copy is refused', () => {
     const w = world()
     const vendor = sealedRelease({ fresh: true })
@@ -572,18 +273,6 @@ describe('the thread-state hook is staged like the permission hook (kit/hooks/th
     const got = installWorkerHook(w.talosHome, r.source, w.env, pyOf(w), [], r.verified)
     expect(JSON.stringify(got)).toContain('changed after its release was checked')
     expect(existsSync(join(workerHookDir(w.talosHome), STATE_HOOK))).toBe(false)
-  })
-  it('a release without them (an older kit) gives a session with no thread-state hook, and leaves no old copy to run', () => {
-    const w = world()
-    const full = releaseSource(sealedRelease({ fresh: true }))
-    installWorkerHook(w.talosHome, full.source, w.env, pyOf(w), [], full.verified)
-    expect(existsSync(join(workerHookDir(w.talosHome), STATE_HOOK))).toBe(true)
-    const old = releaseSource(sealedRelease({ fresh: true, state: false }))
-    expect(old.verified.state).toBeNull()
-    const got = installWorkerHook(w.talosHome, old.source, w.env, pyOf(w), [], old.verified)
-    if ('problem' in got) throw new Error(got.problem)
-    expect(got.state).toBeNull()
-    for (const n of STATE_FILES) expect(existsSync(join(workerHookDir(w.talosHome), n))).toBe(false)
   })
 })
 

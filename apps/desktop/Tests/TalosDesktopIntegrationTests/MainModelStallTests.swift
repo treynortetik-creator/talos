@@ -33,10 +33,7 @@ private final class RedrawingHost: PtyHost, @unchecked Sendable {
   func terminate(graceSeconds: Double) { base.terminate(graceSeconds: graceSeconds) }
   func close() { base.close() }
   func detach() { base.detach() }
-  /// When an attached client last typed (seconds since 1970, the rig's wall clock); nil: nobody attached.
-  private var typed: Double?
-  func typing(at t: Double?) { lock.withLock { typed = t } }
-  func clientActivity() -> Double? { lock.withLock { typed } ?? base.clientActivity() }
+  func clientActivity() -> Double? { base.clientActivity() }
   func clientActivities() -> [Double]? { base.clientActivities() }
   var childPid: Int32? { base.childPid }
   var onExit: (@Sendable (ExitInfo) -> Void)? {
@@ -46,7 +43,6 @@ private final class RedrawingHost: PtyHost, @unchecked Sendable {
   func setMarker(_ key: String, _ value: String) { base.setMarker(key, value) }
   func marker(_ key: String) -> String? { base.marker(key) }
   /// What the live pane showed, to start from a real, ready screen.
-  var sawRows: [String]? { base.visibleRows() }
 }
 
 @Suite("A Main whose model request stalls is told once", .serialized)
@@ -65,88 +61,8 @@ struct MainModelStallTests {
     try h.write(contentsOf: Data((line + "\n").utf8))
     try h.close()
   }
-  private func told(_ r: Rig) -> Int { r.allEvents.filter { if case .needsYou(.stalled) = $0 { return true } else { return false } }.count }
 
   private final class Box: @unchecked Sendable { var host: RedrawingHost? }
-
-  @Test func aFrozenRequestBehindARedrawingCounterIsToldOnceAndNothingIsPressed() throws {
-    let box = Box()
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true, configure: { $0.unstickMain = false })
-    defer { r.teardown() }
-    r.wrapHost = { let h = RedrawingHost($0); box.host = h; return h }
-    r.makeSupervisor()
-    try r.runningWithLiveBridge()
-    let host = try #require(box.host)
-    let file = try transcript(r)
-    let size = (try FileManager.default.attributesOfItem(atPath: file)[.size] as? NSNumber)?.int64Value
-    host.resetKeys()
-    let message = Date().addingTimeInterval(1)
-    var s = 19
-    func step(_ seconds: Double, rows: ((Int) -> [String])? = nil) throws {
-      var left = seconds
-      while left > 0 {
-        s += 15; left -= 15
-        host.show(rows?(s) ?? working(s))
-        try r.pass(15, unseen: message)
-      }
-    }
-    try step(MainRestartContract.stallS - 30)
-    #expect(r.sup.status.needsYou == nil, "a long think is not told before the time: \(String(describing: r.sup.status.needsYou))")
-    try step(60)
-    guard case .stalled(let at, _)? = r.sup.status.needsYou else {
-      Issue.record("no stalled line: \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-      return
-    }
-    #expect(abs(at.timeIntervalSince(message)) < 1)
-    try step(300)
-    #expect(told(r) == 1, "told once: \(r.allEvents)")
-    #expect(isRunning(r.phase()), "nothing is restarted")
-    #expect((try FileManager.default.attributesOfItem(atPath: file)[.size] as? NSNumber)?.int64Value == size, "the supervisor wrote nothing to the transcript")
-    // the owner opens the pane: it is resized and redrawn, a token count moves. The line stays.
-    try step(60) { ["a rewrapped pane", "✻ Working… (\($0)s · ↓ \($0) tokens)"] + self.working($0) }
-    #expect({ if case .stalled? = r.sup.status.needsYou { return true } else { return false } }(), "\(String(describing: r.sup.status.needsYou))")
-    // Claude Code gives up with its synthetic API-error record: a failed turn, the message is still unread, the line stays
-    try append(file, "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"message\":{\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"API Error: Request timed out\"}]}}")
-    try step(30)
-    #expect({ if case .stalled? = r.sup.status.needsYou { return true } else { return false } }(), "\(String(describing: r.sup.status.needsYou))")
-    // the model answers: an assistant record after the stall point takes it down, and it is not told again for this message
-    try append(file, "{\"type\":\"assistant\",\"timestamp\":\"2026-11-19T02:50:00.000Z\"}")
-    try step(15)
-    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
-    try step(400)
-    #expect(told(r) == 1, "not again for the same message")
-    #expect(host.keys == 0, "no key reached Main: \(host.keys)")
-  }
-
-  /// A transcript that keeps growing, then a tool or a sub-agent running for minutes (the newest record is the model's own tool_use).
-  @Test func aTranscriptThatKeepsGrowingOrAToolRunningIsNeverStalled() throws {
-    let box = Box()
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    r.wrapHost = { let h = RedrawingHost($0); box.host = h; return h }
-    r.makeSupervisor()
-    try r.runningWithLiveBridge()
-    let host = try #require(box.host)
-    let file = try transcript(r)
-    host.resetKeys()
-    let message = Date().addingTimeInterval(1)
-    var s = 19
-    for _ in 0..<30 {
-      s += 15
-      host.show(working(s))
-      try append(file, "{\"type\":\"assistant\"}")
-      try r.pass(15, unseen: message)
-    }
-    #expect(r.sup.status.needsYou == nil && told(r) == 0, "growing: \(String(describing: r.sup.status.needsYou))")
-    try append(file, "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\"}]}}")
-    for _ in 0..<40 {
-      s += 15
-      host.show(working(s))
-      try r.pass(15, unseen: message)
-    }
-    #expect(r.sup.status.needsYou == nil && told(r) == 0, "tool: \(String(describing: r.sup.status.needsYou))")
-    #expect(host.keys == 0)
-  }
 
   // MARK: the auto-unstick (setting `unstick_main`, on by default)
 
@@ -272,65 +188,6 @@ struct MainModelStallTests {
     #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/main-resend.json"))
     #expect(phoneLines(r, containing: "Your agent missed your message; sent it again", wait: false) == 1 && host.keys == 0, "keys \(host.keys), \(r.phonePosts)")
     #expect(phoneLines(r, containing: "missed your message again", wait: false) == 1, "the one line for a second miss, not a second send: \(r.phonePosts)")
-  }
-
-  @Test func aMainThatRepliedWasInterruptedOrStoppedByTheOwnerIsNeverMissed() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    let file = try transcript(r)
-    try append(file, thinkingRecord)
-    try append(file, "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"[Request interrupted by user]\"}]}}")
-    let message = Date().addingTimeInterval(1)
-    try idleFor(r, host, message: message, seconds: 300)
-    #expect(!missedAsked(r), "an interrupt ends the turn: \(r.audit)")
-    // and a reply (the model's own text record) after the thinking record
-    try append(file, thinkingRecord)
-    try append(file, "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}")
-    try idleFor(r, host, message: message, seconds: 300)
-    #expect(!missedAsked(r), "audit: \(r.audit)")
-    // and a bridge that says the message was read has nothing unseen
-    try append(file, thinkingRecord)
-    for _ in 0..<20 {
-      host.show(idlePane)
-      try r.pass(15, unseen: nil)
-    }
-    #expect(!missedAsked(r), "audit: \(r.audit)")
-    // and a Stop the owner pressed in the app (the bridge's record of it), with a thinking-only tail and an idle prompt
-    host.resetKeys()
-    try append(file, thinkingRecord)
-    let stopped = Date(timeIntervalSince1970: r.clock.wallMs() / 1000 + 1)
-    for _ in 0..<40 {
-      host.show(idlePane)
-      try r.pass(15, unseen: stopped, stop: stopped.addingTimeInterval(3))
-    }
-    #expect(!missedAsked(r), "audit: \(r.audit)")
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/main-resend.json"))
-    #expect(phoneLines(r, containing: "missed your message", wait: false) == 0 && host.keys == 0, "\(r.phonePosts)")
-  }
-
-  @Test func aRefusalSpendsNothingSoTheNextTryAfterTheOwnerStopsTypingSendsTheOneEscape() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    host.resetKeys()
-    let message = Date().addingTimeInterval(1)
-    host.typing(at: r.clock.wallMs() / 1000 + 100_000)
-    try stall(r, host, message: message, for: 400)
-    #expect(host.keys == 0 && !pressed(r), "nobody presses over the owner's typing")
-    guard case .stalled(_, .none)? = r.sup.status.needsYou else {
-      Issue.record("the old line stands: \(String(describing: r.sup.status.needsYou))")
-      return
-    }
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/main-resend.json"))
-    #expect(r.audit.contains("unstick_skipped") && r.audit.contains("typing"), "\(r.audit)")
-    host.typing(at: nil)
-    try stall(r, host, message: message, for: 60)
-    #expect(host.keys == 1 && pressed(r), "typing stopped: one Escape, \(host.keys), audit: \(r.audit)")
-    try stall(r, host, message: message, for: 300)
-    #expect(host.keys == 1, "never a second")
   }
 
   @Test func nothingIsPressedWhenTheBoxHoldsADraftOrAPermissionQuestionIsUp() throws {

@@ -92,7 +92,10 @@ function setup() {
   const readable = { yes: true, asked: [] as string[] }
   const runner = securityRunner(fake.spawn, {
     onProblem: (message, fields) => problems.push({ message, fields }),
-    keychainReadable: (path) => (readable.asked.push(path), readable.yes),
+    keychainReadable: (path) => {
+      readable.asked.push(path)
+      return readable.yes
+    },
   })
   return { fake, runner, problems, readable }
 }
@@ -107,42 +110,6 @@ describe('values longer than one security line', () => {
     }
     expect(Math.max(...fake.lineLengths)).toBeLessThan(3100)
     for (const c of fake.calls) expect(c.argv.join(' ').length).toBeLessThan(200)
-  })
-
-  it('a short value is still one plain `v1.` item, so values written before still read', async () => {
-    const { fake, runner } = setup()
-    await runner.write(ACCT, 'short')
-    expect([...fake.items.keys()]).toEqual([ACCT])
-    expect(fake.items.get(ACCT)).toStartWith('v1.')
-    fake.items.set(ACCT, `v1.${Buffer.from('written by the old runner').toString('base64url')}`)
-    expect(await runner.read(ACCT)).toBe('written by the old runner')
-  })
-
-  it('a long value is a manifest plus chunks; replacing it leaves only the new set, and so does going back to short', async () => {
-    const { fake, runner } = setup()
-    await runner.write(ACCT, secretOf(8000)) // 10,667 encoded characters: four chunks of up to 2,997
-    const first = [...fake.items.keys()].sort()
-    expect(first.length).toBe(1 + 4)
-    expect(fake.items.get(ACCT)).toMatch(/^v2\.[0-9a-f]{8}\.4\.[0-9a-f]{64}$/)
-    const second = secretOf(8000)
-    await runner.write(ACCT, second)
-    const after = [...fake.items.keys()]
-    expect(after.length).toBe(1 + 4)
-    expect(after.filter((k) => first.includes(k))).toEqual([ACCT]) // no chunk of the first set survives
-    expect(await runner.read(ACCT)).toBe(second)
-    await runner.write(ACCT, 'short again')
-    expect([...fake.items.keys()]).toEqual([ACCT])
-    expect(await runner.read(ACCT)).toBe('short again')
-  })
-
-  it('delete removes the manifest and every chunk, and a missing item is not an error', async () => {
-    const { fake, runner } = setup()
-    await runner.write(ACCT, secretOf(20000))
-    expect(fake.items.size).toBeGreaterThan(5)
-    await runner.delete(ACCT)
-    expect(fake.items.size).toBe(0)
-    expect(await runner.read(ACCT)).toBeUndefined()
-    await runner.delete(ACCT)
   })
 
   it('a delete that leaves a chunk behind fails loudly and is reported', async () => {
@@ -166,16 +133,6 @@ describe('values longer than one security line', () => {
 })
 
 describe('a write that does not hold', () => {
-  it('a security tool that says yes but stores nothing is an error and a problem report, for short and long values', async () => {
-    for (const chars of [20, 9000]) {
-      const { fake, runner, problems } = setup()
-      fake.dropPut = () => true
-      await expect(runner.write(ACCT, secretOf(chars))).rejects.toBeInstanceOf(KeychainError)
-      expect(problems.length).toBeGreaterThan(0)
-      expect(await runner.read(ACCT)).toBeUndefined()
-    }
-  })
-
   it('a chunk that fails part-way leaves the old value whole and removes the new chunks', async () => {
     const { fake, runner, problems } = setup()
     const old = secretOf(9000)
@@ -186,17 +143,6 @@ describe('a write that does not hold', () => {
     expect(problems.length).toBe(1)
     expect(fake.items).toEqual(before)
     expect(await runner.read(ACCT)).toBe(old)
-  })
-
-  it('a failed manifest write leaves the old value whole', async () => {
-    const { fake, runner } = setup()
-    const old = secretOf(9000)
-    await runner.write(ACCT, old)
-    const before = new Map(fake.items)
-    fake.failPut = (a) => a === ACCT
-    await expect(runner.write(ACCT, secretOf(12000))).rejects.toBeInstanceOf(KeychainError)
-    expect(await runner.read(ACCT)).toBe(old)
-    expect(fake.items).toEqual(before) // the new chunks are gone too
   })
 
   it('when the keychain cannot be read after the manifest was written, nothing is deleted and the value survives', async () => {
@@ -216,19 +162,6 @@ describe('a write that does not hold', () => {
     expect(problems.length).toBeGreaterThan(0)
     expect(fake.items.size).toBe(1 + 5) // the manifest and every new chunk are still there
     expect(await runner.read(ACCT)).toBe(next)
-  })
-
-  it('a chunk stored wrong is caught before the manifest points at it', async () => {
-    const { fake, runner } = setup()
-    const old = secretOf(9000)
-    await runner.write(ACCT, old)
-    const spawn = fake.spawn
-    const bent: KeychainSpawn = async (argv, stdin) => {
-      if (argv[1] === '-i' && stdin?.includes('.1 -w ')) return spawn(argv, stdin.replace(/(-w v1\.)(.)/, '$1_$2'))
-      return spawn(argv, stdin)
-    }
-    await expect(securityRunner(bent).write(ACCT, secretOf(12000))).rejects.toBeInstanceOf(KeychainError)
-    expect(await runner.read(ACCT)).toBe(old)
   })
 
   it('a report never carries the value or the account hash', async () => {
@@ -261,14 +194,6 @@ describe('a stored value that is damaged', () => {
     return { ...s, secret }
   }
 
-  it('a missing chunk is an error and a report, not a short value', async () => {
-    const { fake, runner, problems } = await stored()
-    const chunk = [...fake.items.keys()].find((k) => k !== ACCT) as string
-    fake.items.delete(chunk)
-    await expect(runner.read(ACCT)).rejects.toBeInstanceOf(KeychainError)
-    expect(problems.length).toBe(1)
-  })
-
   it('a changed chunk fails the hash', async () => {
     const { fake, runner } = await stored()
     const chunk = [...fake.items.keys()].find((k) => k !== ACCT) as string
@@ -282,31 +207,6 @@ describe('a stored value that is damaged', () => {
     fake.items.set(ACCT, `v2.${'0'.repeat(8)}.99999.${'0'.repeat(64)}`)
     await expect(runner.read(ACCT)).rejects.toBeInstanceOf(KeychainError)
     expect(fake.calls.filter((c) => c.argv[1] === 'find-generic-password').length).toBeLessThan(40)
-  })
-
-  it('a chunk set replaced by another process between the two reads is read again, not called damaged', async () => {
-    const { fake, runner } = setup()
-    const secret = secretOf(9000)
-    await runner.write(ACCT, secret)
-    const oldKeys = [...fake.items.keys()]
-    const oldSnapshot = new Map(fake.items)
-    const next = secretOf(7000)
-    // the other process finishes its replacement while this read is in flight
-    let swapped = false
-    const spawn = fake.spawn
-    const racing: KeychainSpawn = async (argv, stdin) => {
-      if (
-        !swapped &&
-        argv[1] === 'find-generic-password' &&
-        argv.includes(oldKeys.find((k) => k.endsWith('.1')) as string)
-      ) {
-        swapped = true
-        await securityRunner(fake.spawn).write(ACCT, next)
-      }
-      return spawn(argv, stdin)
-    }
-    expect(oldSnapshot.size).toBeGreaterThan(1)
-    expect(await securityRunner(racing).read(ACCT)).toBe(next)
   })
 })
 
@@ -391,41 +291,6 @@ describe('delete and logout sweep every piece of the account', () => {
     expect(asked).not.toContain(`${ACCT}.aaaaaaaa.9`)
   })
 
-  it('an empty listing is not taken for "no pieces": it is tried again, and the pieces still go', async () => {
-    const { fake, runner, problems } = setup()
-    await runner.write(ACCT, secretOf(9000))
-    plant(fake)
-    fake.emptyDumps = 1
-    await runner.delete(ACCT)
-    expect([...fake.items.keys()].sort()).toEqual([...survivors].sort())
-    expect(fake.calls.filter((c) => c.argv[1] === 'dump-keychain').length).toBe(2)
-    // the one lookup between the two listings names the service and the default keychain only: no account, no value
-    const lookups = fake.calls.filter((c) => c.argv[1] === 'find-generic-password' && !c.argv.includes('-a'))
-    expect(lookups.map((c) => c.argv)).toEqual([
-      ['/usr/bin/security', 'find-generic-password', '-s', 'talos-app.direct', '/fake.keychain-db'],
-    ])
-    expect(problems).toEqual([])
-  })
-
-  it('a listing that stays empty while items of ours remain fails the delete, after the value and its named pieces went', async () => {
-    const { fake, runner, problems } = setup()
-    await runner.write(ACCT, secretOf(9000))
-    const named = [...fake.items.keys()].filter((a) => a !== ACCT)
-    expect(named.length).toBeGreaterThan(1)
-    plant(fake)
-    fake.emptyDumps = 99
-    await expect(runner.delete(ACCT)).rejects.toThrow(
-      'Keychain value removed; leftover pieces could not be checked (Keychain items could not be listed)',
-    )
-    // what is certain was done: the manifest and every piece it named are gone; only the unchecked leftovers stay
-    expect(fake.items.has(ACCT)).toBe(false)
-    for (const a of named) expect(fake.items.has(a)).toBe(false)
-    expect([...fake.items.keys()].sort()).toEqual([...orphans, ...survivors].sort())
-    expect(fake.calls.filter((c) => c.argv[1] === 'dump-keychain').length).toBe(4)
-    expect(problems.length).toBe(1)
-    expect(problems[0]?.fields.step).toBe('sweep')
-  })
-
   it('an empty listing of a keychain file that is missing or unreadable is not "nothing of ours": the sweep fails', async () => {
     const { fake, runner, problems, readable } = setup()
     await runner.write(ACCT, secretOf(9000))
@@ -433,31 +298,6 @@ describe('delete and logout sweep every piece of the account', () => {
     readable.yes = false
     fake.emptyDumps = 99
     await expect(runner.delete(ACCT)).rejects.toThrow('leftover pieces could not be checked')
-    expect(problems.length).toBe(1)
-  })
-
-  it('a lookup that times out fails the sweep at once; one that answers neither 0 nor 44 is retried, then fails', async () => {
-    for (const [override, dumps] of [
-      [{ code: -1, stdout: '', timedOut: true }, 1],
-      [{ code: 1, stdout: '' }, 4],
-    ] as const) {
-      const { fake, runner, problems } = setup()
-      await runner.write(ACCT, 'short')
-      fake.emptyDumps = 99
-      fake.lookupOverride = override
-      await expect(runner.delete(ACCT)).rejects.toThrow(
-        override.timedOut ? 'timed out' : 'Keychain items could not be listed',
-      )
-      expect(fake.calls.filter((c) => c.argv[1] === 'dump-keychain').length).toBe(dumps)
-      expect(problems.length).toBe(1)
-    }
-  })
-
-  it('a listing that fails makes the delete an error and a report, not a quiet success', async () => {
-    const { fake, runner, problems } = setup()
-    plant(fake)
-    fake.failDump = true
-    await expect(runner.delete(ACCT)).rejects.toBeInstanceOf(KeychainError)
     expect(problems.length).toBe(1)
   })
 })

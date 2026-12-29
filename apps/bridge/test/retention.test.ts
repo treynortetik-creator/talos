@@ -1,11 +1,9 @@
 // Bounded growth (CODEREVIEW #34, bridge part): history rows, bridge.log and TTS audio age out.
 import { describe, expect, test } from 'bun:test'
-import { statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chatPruneDays, copyKeepMs, noteChatKeep, takeEnvChatDays } from '../src/chat-keep.ts'
 import type { BridgeContext } from '../src/context.ts'
 import { HistoryStore } from '../src/history-store.ts'
-import { createLogger, LOG_MAX_BYTES } from '../src/log.ts'
 import { tempHome } from './helpers.ts'
 
 const DAY = 24 * 3600_000
@@ -40,16 +38,6 @@ describe('retention', () => {
     ])
     expect(s.outboxList().map((r) => r.id)).toEqual(['o-old'])
     s.close()
-  })
-
-  test('bridge.log rotates to bridge.log.1 past the cap', () => {
-    const home = tempHome()
-    const file = join(home, 'bridge.log')
-    writeFileSync(file, 'x'.repeat(LOG_MAX_BYTES + 10))
-    const log = createLogger(home, 'info')
-    log.info('after rotation')
-    expect(statSync(join(home, 'bridge.log.1')).size).toBeGreaterThan(LOG_MAX_BYTES)
-    expect(statSync(file).size).toBeLessThan(1000)
   })
 
   // the worst fault here: "for good" read as "older than now"

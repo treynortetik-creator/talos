@@ -3,35 +3,17 @@
 // for the commands noted beside them (a real run, see tmux-real.test.ts for the live one).
 import { describe, expect, test } from 'bun:test'
 import {
-  attachArgs,
   ControlParser,
   controlCommands,
   isAllowedControlCommand,
   keyframeBytes,
-  unescapeOutput,
   writeControl,
 } from '../../src/term/control.ts'
-import { Ring } from '../../src/term/ring.ts'
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()
 const bytes = (...parts: Array<string | number[]>) =>
   new Uint8Array(parts.flatMap((p) => (typeof p === 'string' ? [...enc.encode(p)] : p)))
-
-describe('unescapeOutput', () => {
-  test('octal escapes become the byte, a backslash is \\134, and bytes above 0x7f pass through raw', () => {
-    // printf '\033[31mred\033[0m caf\303\251 back\\slash \342\202\254\r\n' in a pane, as tmux 3.8 sent it (the line after "%output %0 ")
-    const wire = bytes(
-      '\\033[31mred\\033[0m caf',
-      [0xc3, 0xa9],
-      ' back\\134slash ',
-      [0xe2, 0x82, 0xac],
-      '\\015\\015\\012',
-    )
-    const raw = unescapeOutput(wire)
-    expect(dec.decode(raw)).toBe('\x1b[31mred\x1b[0m café back\\slash €\r\r\n')
-  })
-})
 
 describe('ControlParser', () => {
   const run = (chunks: Uint8Array[]) => {
@@ -49,35 +31,10 @@ describe('ControlParser', () => {
       expect(dec.decode((out[1] as { data: Uint8Array }).data)).toBe('second')
     }
   })
-
-  test('the reply to the attach itself (flags 0) is not an answer; the reply to our command (flags 1) is, with its lines', () => {
-    const text = bytes(
-      '%begin 1795785024 336 0\n%end 1795785024 336 0\n%session-changed $0 agent\n',
-      '%begin 1795785024 338 1\n%0 100 30\n%end 1795785024 338 1\n',
-    )
-    const ev = run([text])
-    const replies = ev.filter((e) => e.kind === 'reply') as Array<{ ok: boolean; lines: Uint8Array[] }>
-    expect(replies.length).toBe(1)
-    expect(replies[0]?.ok).toBe(true)
-    expect(replies[0]?.lines.map((l) => dec.decode(l))).toEqual(['%0 100 30'])
-  })
 })
 
 describe('keyframeBytes', () => {
   const rows = (...l: string[]) => l.map((x) => enc.encode(x))
-
-  test('origin mode and insert mode are put back last, with the cursor placed for the origin when it is set', () => {
-    const k = dec.decode(keyframeBytes(rows('a', 'b'), 3, 7, { ...flags, region: [5, 20], origin: true, insert: true }))
-    const set = k.indexOf('\x1b[6;21r')
-    expect(set).toBeGreaterThan(k.indexOf('b')) // after the rows, like the region
-    expect(k.indexOf('\x1b[?6h')).toBeGreaterThan(set)
-    expect(k).toContain('\x1b[3;4H') // row 7 is the 3rd row of the region (top row 5, 0-based): relative to the origin
-    expect(k.endsWith('\x1b[4h')).toBe(true) // insert mode after everything was drawn
-    const plain = dec.decode(keyframeBytes(rows('a'), 3, 7, { ...flags, origin: false, insert: false }))
-    expect(plain).not.toContain('\x1b[?6h')
-    expect(plain).not.toContain('\x1b[4h')
-    expect(plain).toContain('\x1b[8;4H') // an absolute cursor when the origin is off
-  })
 
   const flags = {
     alt: false,
@@ -88,22 +45,6 @@ describe('keyframeBytes', () => {
     region: null as [number, number] | null,
   }
 
-  test("the pane's own modes come back: alternate screen, a hidden cursor, a scroll region", () => {
-    const k = dec.decode(keyframeBytes(rows('x'), 2, 3, { ...flags, alt: true, cursorHidden: true, region: [2, 19] }))
-    expect(k.startsWith('\x1bc\x1b[?1049h')).toBe(true)
-    expect(k).toContain('\x1b[?25l')
-    // 1-based, AFTER the rows (set first, every row would be squeezed through it and the rows outside it left blank) and before the
-    // cursor is placed (setting a region homes the cursor)
-    const withRows = dec.decode(keyframeBytes(rows('first', 'last'), 2, 3, { ...flags, region: [2, 19] }))
-    expect(withRows.indexOf('\x1b[3;20r')).toBeGreaterThan(withRows.indexOf('last'))
-    expect(withRows.indexOf('\x1b[3;20r')).toBeLessThan(withRows.indexOf('\x1b[4;3H'))
-    expect(k).toContain('\x1b[3;20r')
-    expect(k.endsWith('\x1b[4;3H')).toBe(true)
-    // and a plain pane has none of those
-    const plain = dec.decode(keyframeBytes(rows('x'), 0, 0, flags))
-    expect(plain).not.toMatch(/\?1049h|\?25l|\d;\d+r/)
-  })
-
   test('too much history for one frame: the oldest lines go, the last rows (the screen) stay', () => {
     const many = rows(...Array.from({ length: 50 }, (_, i) => `line ${String(i).padStart(2, '0')} ${'x'.repeat(20)}`))
     const k = keyframeBytes(many, 0, 0, flags, 600)
@@ -113,19 +54,6 @@ describe('keyframeBytes', () => {
     expect(t).not.toContain('line 00')
     // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape is the point
     expect(t).toMatch(/\x1b\[3J(line \d\d x{20})/)
-  })
-})
-
-describe('Ring', () => {
-  test('absolute offsets: head counts every byte, start moves once the ring is full, and a slice wraps', () => {
-    const r = new Ring(8)
-    r.push(Uint8Array.of(1, 2, 3, 4, 5))
-    expect([r.start, r.head]).toEqual([0, 5])
-    r.push(Uint8Array.of(6, 7, 8, 9, 10))
-    expect([r.start, r.head]).toEqual([2, 10])
-    expect([...r.slice(2, 100)]).toEqual([3, 4, 5, 6, 7, 8, 9, 10])
-    expect([...r.slice(7, 2)]).toEqual([8, 9])
-    expect([...r.slice(10, 5)]).toEqual([])
   })
 })
 
@@ -172,12 +100,5 @@ describe("the control client's stdin: one writer, an allowlist", () => {
     expect(wrote).toEqual([])
     writeControl(stdin, controlCommands.size('%0'))
     expect(wrote).toEqual([`${controlCommands.size('%0')}\n`])
-  })
-
-  test("the client is a control-mode client that ignores size, and is not attached read-only (a read-only client breaks the agent's own keys)", () => {
-    const a = attachArgs({ configPath: '/c.conf', socket: 's' }, 'agent')
-    expect(a).toEqual(['-L', 's', '-f', '/c.conf', '-C', 'attach', '-f', 'ignore-size', '-t', '=agent'])
-    expect(attachArgs({ configPath: '/c.conf', socket: 's', extraArgs: ['-Z'] }, 'agent')).toContain('-Z') // a test seam: a flag tmux refuses
-    expect(a).not.toContain('-r')
   })
 })

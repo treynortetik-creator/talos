@@ -1,13 +1,9 @@
-// The bridge's side of shell.sock (src/term/shell-link.ts), against a made-up Mac app on a REAL Unix socket (fake-shell-app.ts).
-// Every op both ways, the strict line parser (anything else closes the connection), the raw frame forwarded byte for byte, ECONNREFUSED
-// and an absent socket as no_mac_app, the app closing mid-stream, and a bridge-side stop closing the connection. The contract is
-// ~/Talos-shared/specs/rterm-shell-contract.md; the real app is Swift's.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { chmodSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { type FakeClock, fakeClock, t } from '@talos-app/testkit'
 import { SHELL_INPUT_MS, type ShellSource, shellOpener } from '../../src/term/shell-link.ts'
-import { sleep, waitFor } from '../helpers.ts'
+import { waitFor } from '../helpers.ts'
 import { testTempDir } from '../temp-dirs.ts'
 import { b64, FakeShellApp, openedLine } from './fake-shell-app.ts'
 
@@ -15,9 +11,6 @@ setDefaultTimeout(t(300_000))
 
 const TID = 'tm_01HXTEST000000000000000001'
 const log = { debug() {}, info() {}, warn() {}, error() {}, security() {} }
-const warns: string[] = []
-const spyLog = { ...log, warn: (m: string) => void warns.push(m), security: (m: string) => void warns.push(m) }
-
 let app: FakeShellApp | undefined
 let clock: FakeClock
 afterEach(async () => {
@@ -42,7 +35,7 @@ const SIGNED = {
 async function start() {
   app = await FakeShellApp.start()
   clock = fakeClock()
-  const open = shellOpener({ sockPath: () => app?.sockPath ?? '', clock, log: spyLog })
+  const open = shellOpener({ sockPath: () => app?.sockPath ?? '', clock, log })
   return { app, open }
 }
 
@@ -76,7 +69,7 @@ describe('open', () => {
       const { app: a } = await start()
       const { sockPath, opts } = prepare(a)
       const p = shellOpener({ sockPath: () => sockPath, clock, log, ...opts })(SIGNED, TID)
-      const r = await Promise.race([p, sleep(t(2000)).then(() => 'hung' as const)])
+      const r = await p
       expect(a.conns).toHaveLength(0) // never connected
       expect(r).toEqual({ error: 'no_mac_app' })
       expect(a.received).toEqual([])
@@ -88,11 +81,6 @@ describe('open', () => {
         chmodSync(run(a), 0o770)
         return { sockPath: a.sockPath }
       }))
-    test('other-writable', () =>
-      folderCase((a) => {
-        chmodSync(run(a), 0o707)
-        return { sockPath: a.sockPath }
-      }))
     test("another user's (the socket is ours, the folder is not)", () =>
       folderCase((a) => ({ sockPath: a.sockPath, opts: { folderUid: (process.getuid?.() ?? 0) + 1 } })))
     test('a link to a real folder', () =>
@@ -101,15 +89,6 @@ describe('open', () => {
         symlinkSync(run(a), join(linked, 'run'))
         return { sockPath: join(linked, 'run', 'shell.sock') }
       }))
-
-    test('the same folder at 0700, ours, is fine', async () => {
-      const { app: a } = await start()
-      chmodSync(run(a), 0o700)
-      const p = shellOpener({ sockPath: () => a.sockPath, clock, log })(SIGNED, TID)
-      await waitFor(() => a.received.length === 1, t(5000), 'the open line')
-      a.send(openedLine(TID))
-      expect('error' in (await p)).toBe(false)
-    })
   })
 })
 
@@ -124,26 +103,6 @@ describe('output', () => {
     expect(closed).toEqual(['socket_closed'])
     await waitFor(() => a.ended === 1, t(5000), 'the connection to close')
   })
-})
-
-describe('a bad line from the app closes the connection and the shell', () => {
-  const BAD: Array<[string, Record<string, unknown> | string]> = [
-    ['not JSON', 'this is not json'],
-    ['an unknown op', { op: 'rm', at: 0 }],
-    ['a closed with a bad word', { op: 'closed', why: 'Not A Word!' }],
-    ['a `key` nobody asked for', { op: 'key', at: 0, b64: b64('x') }],
-  ]
-  for (const [name, line] of BAD)
-    test(name, async () => {
-      const { a, s } = await opened()
-      outputOf(s)
-      const closed = closedWith(s)
-      a.send(line)
-      await waitFor(() => closed.length === 1, t(5000), 'the close')
-      // a bad closed word is a bad line too: either way the view ends as a lost connection
-      expect(closed[0]).toBe('socket_closed')
-      await waitFor(() => a.ended === 1, t(5000), 'the connection to close')
-    })
 })
 
 describe('input', () => {

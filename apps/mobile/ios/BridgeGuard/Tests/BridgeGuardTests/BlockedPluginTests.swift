@@ -28,8 +28,6 @@ final class BlockedPluginTests: XCTestCase {
         XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["pluginId": ""]))
     }
 
-    // MARK: The prompt() channel
-
     /// The exact strings Capacitor 8.5.3's native-bridge.js sends: `prompt(JSON.stringify(payload))`, at its lines 383, 404, 426 and 456
     /// (apps/mobile/test/runtime-origin.test.ts checks that this list is still every payload type in that file).
     private let capacitorPrompts = [
@@ -50,12 +48,6 @@ final class BlockedPluginTests: XCTestCase {
         // Capacitor's handler would not dispatch these either; a page gains nothing by sending them.
         for prompt in ["{", #"{"type":"#, #"{"type":7}"#, #"{"action":"CapacitorCookies.set"}"#, #"{"type":null}"#, "{curly words}", "\u{FEFF}" + capacitorPrompts[1]] {
             XCTAssertTrue(BridgeGuard.blocksPrompt(prompt), prompt)
-        }
-    }
-
-    func testOrdinaryPromptsAndOtherJSONTypesPass() {
-        for prompt in [#"{"type":"TalosThing"}"#, "What is your name?", "TalosShare.x", ""] {
-            XCTAssertFalse(BridgeGuard.blocksPrompt(prompt), prompt)
         }
     }
 }

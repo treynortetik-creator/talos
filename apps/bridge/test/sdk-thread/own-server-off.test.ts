@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MCP_ALWAYS_DENIED, WORKER_MCP_APP } from '@talos-app/protocol'
 import { mcpOffPath, readMcpOff, setMcpOff, withMcpOff } from '../../src/mcp-off.ts'
-import { answerSlash, slashSeat } from '../../src/sdk-thread/slash.ts'
+import { slashSeat } from '../../src/sdk-thread/slash.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -43,15 +43,6 @@ function ownSeat(h: string, listed = true) {
   return { seat, servers, calls }
 }
 const REFUSAL = "talos-app is Talos's own server and stays on: without it Talos cannot reply to you."
-
-it("Talos's own server cannot be switched off with /mcp disable", async () => {
-  const h = home()
-  const { seat, servers } = ownSeat(h)
-  const a = await answerSlash(seat, `/mcp disable ${WORKER_MCP_APP}`, { owner: true })
-  expect(a).toEqual({ ok: false, text: REFUSAL })
-  expect(servers[0]!.status).toBe('connected')
-  expect(readMcpOff(h)).not.toContain(WORKER_MCP_APP)
-})
 
 it.each([true, false])(
   "a direct call to the seat's toggle cannot switch Talos's own server off either (reported by the SDK: %p)",

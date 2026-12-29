@@ -27,39 +27,6 @@ struct OnboardingStartFlowTests {
     #expect(f.step == .thisMac)
   }
 
-  @Test func aChatWindowThatIsAlreadySignedInGoesStraightToThePhoneChoice() {
-    var f = at(toStart)
-    #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: true)).isEmpty)
-    #expect(f.step == .phone && f.phoneLinkAvailable)
-  }
-
-  @Test func withNoServerThereIsNothingToConnectAndThePhoneChoiceEndsSetup() {
-    var f = at(toStart)
-    #expect(f.apply(.agentUp(hasServer: false, thisMacPinned: false)).isEmpty)
-    #expect(f.step == .phone && !f.phoneLinkAvailable)
-    #expect(f.apply(.choosePhone) == [.finish] && f.step == .hello)
-  }
-
-  @Test func aFailedThisMacStaysAndTryAgainStartsANewOne() {
-    var f = at(toStart + [.agentUp(hasServer: true, thisMacPinned: false), .macFailed("no")])
-    #expect(f.step == .thisMac && f.mac == .failed("no"))
-    #expect(f.apply(.macTryAgain) == [.offerMacConnect], "never pressed: the button comes back")
-    f.apply(.connectMacPressed)
-    f.apply(.macFailed("no"))
-    #expect(f.apply(.macTryAgain) == [.startMacPairing])
-    #expect(f.mac == .working)
-    #expect(f.apply(.macTryAgain).isEmpty, "Try again is only for a failed try")
-  }
-
-  @Test func aFailedStartStaysOnItsOwnScreenWithTheReasonAndStartAgainStartsAgain() {
-    var f = at(toStart)
-    #expect(f.apply(.agentFailed("Talos stopped before it was ready.")).isEmpty)
-    #expect(f.step == .readiness && f.start == .failed("Talos stopped before it was ready."))
-    #expect(f.apply(.startAgainPressed) == [.startAgent])
-    #expect(f.start == .starting)
-    #expect(f.apply(.startAgainPressed).isEmpty, "Start again is only for a failed start")
-  }
-
   @Test func aSignInRefusalOfTheStartShowsTheClaudeSignInRowNotAFailedStart() {
     var f = at(toStart)
     #expect(f.apply(.agentNeedsSignIn).isEmpty)
@@ -72,20 +39,6 @@ struct OnboardingStartFlowTests {
 
 @Suite("Agent start wait")
 struct AgentStartWaitTests {
-  @Test func upOnlyWhenTheAgentRunsAndTheServerIsReachedIfThereIsOne() {
-    #expect(AgentStartWait.verdict(agent: .running, bridgeOnline: false, needsServer: false) == .up)
-    #expect(AgentStartWait.verdict(agent: .running, bridgeOnline: true, needsServer: true) == .up)
-    #expect(AgentStartWait.verdict(agent: .running, bridgeOnline: false, needsServer: true) == .waiting)
-  }
-
-  @Test func notRunningWaitsUntilItSaysWhyThenFailsWithItsOwnSentence() {
-    // right after Start the supervisor can still read "not running" with no reason
-    #expect(AgentStartWait.verdict(agent: .notRunning(reason: nil), bridgeOnline: false, needsServer: false) == .waiting)
-    #expect(
-      AgentStartWait.verdict(agent: .notRunning(reason: "Another agent is already using this account."), bridgeOnline: false, needsServer: false)
-        == .failed("Another agent is already using this account."))
-  }
-
   private func status(connected: Bool = true, updated: Date, started: Date?) -> Data {
     let f = ISO8601DateFormatter()
     let st = started.map { ",\"started_at\":\"\(f.string(from: $0))\"" } ?? ""

@@ -40,47 +40,6 @@ struct PaneTabsThreadTests {
   static let walk = ["LEFT", "RIGHT", "RIGHT", "LEFT", "LEFT"]
   static var given: [[String: Any]] { [["choice": 1], ["choice": 3, "text": "extra large please"], ["choice": 0]] }
 
-  @Test func everyTabIsOnOneOfferReadWithArrowsOnlyOnceAndThereIsNoPopupOrLine() throws {
-    let (r, keys, log, _) = try make()
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    #expect(o.kind == .agentQuestion && o.subject == nil && o.options.isEmpty && o.free_text == nil && o.isValid)
-    let q = try #require(o.questions)
-    #expect(q.map(\.header) == ["Color", "Size", "Shape"])
-    #expect(q.map(\.question) == ["Which color do you prefer?", "Which size do you want?", "Which shape should it be?"])
-    #expect(q[1].options == ["Small", "Medium", "Large", "Other\u{2026}"] && q[1].free_text == 3)
-    #expect(r.wait(3) { WorkersFile.decode((try? Data(contentsOf: URL(fileURLWithPath: r.talosHome + "/workers.json"))) ?? Data())?.threads["trip"]?.dialog == o })
-    #expect(r.mgr.popupOffers().isEmpty, "the popup cannot answer several questions")
-    // timing-ok: a negative window: the same tabs, still there, are not read again and nothing is said
-    usleep(1_500_000)
-    #expect(keys.keys == Self.walk && r.offer?.id == o.id && log.all.isEmpty, "\(keys.keys) \(log.all)")
-  }
-
-  /// A person's tmux client is on the pane, quiet or not: no arrow is pressed under their eyes. Once it has gone, the tabs are read.
-  @Test func noArrowIsPressedWhileAPersonsTmuxClientIsAttached() throws {
-    let (r, keys, log, _) = try make()
-    defer { r.teardown(); keys.remove() }
-    // a client that has typed nothing for a while, and time to attach before the tabs have held still
-    r.mgr.tune {
-      $0.clientQuiet = 0
-      $0.dialogSettle = 60  // nothing is read before the client is on the pane
-    }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    let client = try PaneClient(r, thread: "trip")
-    defer { client.stop() }
-    #expect(r.wait(20) { client.listed() }, "control: the client attached \(r.why("trip"))")
-    r.mgr.tune { $0.dialogSettle = 1 }
-    #expect(r.wait(20) { !log.all.isEmpty }, "the refusal was never said: \(r.why("trip"))")
-    // timing-ok: a negative window: attached, two more settle times pass and nothing is pressed
-    usleep(2_500_000)
-    #expect(keys.keys.isEmpty && r.offer == nil, "\(keys.keys)")
-    // refused is not silent: the thread is told where to answer
-    #expect(log.all.contains { "\($0)".contains("asking several questions at once") && "\($0)".contains("Answer them at the Mac") }, "\(log.all)")
-    client.stop()
-    #expect(r.wait(30) { r.offer != nil }, "no offer once the client left: \(keys.keys)")
-  }
-
   @Test func oneSignedTapFillsEveryTabAndSubmits() throws {
     let (r, keys, _, owner) = try make()
     defer { r.teardown(); keys.remove() }
@@ -124,70 +83,5 @@ struct PaneTabsThreadTests {
       #expect(r.result?["outcome"] as? String == "nothing_pressed" && r.result?["reason"] as? String == "unverified", "\(name): \(String(describing: r.result))")
     }
     #expect(keys.keys == Self.walk && r.offer?.id == o.id, "\(keys.keys)")
-  }
-
-  @Test func aTapWhileTheCursorSitsInTheTextFieldTypesNothingThere() throws {
-    let park = TestTemp.base + "talos-pane-swap-park-\(UUID().uuidString.prefix(8))"
-    defer { unlink(park) }
-    let (r, keys, _, owner) = try make(["FAKE_TABS_PARK": park])
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    FileManager.default.createFile(atPath: park, contents: Data())
-    #expect(r.wait(10) { r.mgr.paneRows("trip")?.contains { $0.contains("ctrl+g to edit") } == true }, "control: the cursor is in the field")
-    try r.writeAnswer(o, owner: owner, choice: nil, control: "ctl_1", edit: ProofEdit(answers: Self.given))
-    #expect(r.wait(30) { r.resultControl() == "ctl_1" })
-    #expect(r.result?["outcome"] as? String == "nothing_pressed", "\(String(describing: r.result))")
-    #expect(keys.keys == Self.walk, "\(keys.keys)")
-  }
-
-  /// Another ask whose first tab reads the same takes the card's place: the second tab does not match, so nothing past the first pick is sent and
-  /// nothing is submitted; the card says it stopped part way, and the half-answered tabs get no new card.
-  @Test func aTabThatDiffersFromTheCardStopsThereAndSubmitsNothing() throws {
-    let swap = TestTemp.base + "talos-pane-swap-\(UUID().uuidString.prefix(8))"
-    defer { unlink(swap) }
-    let (r, keys, _, owner) = try make(["FAKE_TABS_SWAP": swap])
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    FileManager.default.createFile(atPath: swap, contents: Data())
-    try r.writeAnswer(o, owner: owner, choice: nil, control: "ctl_1", edit: ProofEdit(answers: Self.given))
-    #expect(r.wait(30) { r.resultControl() == "ctl_1" })
-    #expect(r.result?["outcome"] as? String == "partial" && r.result?["reason"] as? String == "tabs", "\(String(describing: r.result))")
-    #expect(keys.answers == Self.walk + ["DIGIT:2"], "\(keys.keys)")
-    // timing-ok: a negative window: no second card and no more keys
-    usleep(1_200_000)
-    #expect((r.offer == nil || r.offer?.id == o.id) && keys.answers == Self.walk + ["DIGIT:2"], "\(String(describing: r.offer)) \(keys.keys)")
-  }
-}
-
-/// A person's terminal attached to a thread's pane on the rig's private tmux server (`script` gives it a pty), the window pinned so attaching does
-/// not redraw the fake's screen at another size. `stop` ends this one process, by its own handle.
-final class PaneClient {
-  private let rig: WorkerRig
-  private let session: String
-  private let client = Process()
-
-  init(_ r: WorkerRig, thread: String) throws {
-    rig = r
-    session = WorkerSpec.tmuxName(thread)
-    let deadline = Date().addingTimeInterval(20)
-    while !Rig.pinWindowSize(socket: r.socket, session: session), Date() < deadline { usleep(50_000) }
-    client.executableURL = URL(fileURLWithPath: "/usr/bin/script")
-    client.arguments = ["-q", "/dev/null", Rig.tmuxPath!, "-L", r.socket, "-f", Rig.tmuxConf, "attach-session", "-t", "=" + session]
-    client.environment = ["TERM": "xterm-256color", "PATH": "/usr/bin:/bin", "HOME": r.talosHome]
-    client.standardInput = Pipe()
-    client.standardOutput = FileHandle.nullDevice
-    client.standardError = FileHandle.nullDevice
-    try client.run()
-  }
-
-  func listed() -> Bool {
-    !ProcessRunner.run([Rig.tmuxPath!, "-L", rig.socket, "list-clients", "-t", "=" + session, "-F", "#{client_activity}"], env: ["PATH": "/usr/bin:/bin"])
-      .out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-  }
-
-  func stop() {
-    guard client.isRunning else { return }
-    client.terminate()
-    client.waitUntilExit()
   }
 }

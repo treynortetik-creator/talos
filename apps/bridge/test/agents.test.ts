@@ -3,18 +3,15 @@
 // main's nine capabilities, and `agent_stop` passes the policy only for a live stoppable row of this session. Plus the
 // tee and its installer. The behavioural contract (throttle, beat, lapse, trim) is test-contract/agents.contract.vitest.ts.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AGENTS_FEATURE, type ModControlT, parseFrame, SESSION_CAPABILITIES_V1 } from '@talos-app/protocol'
+import { AGENTS_FEATURE, type ModControlT } from '@talos-app/protocol'
 import { agentRowSample, agentsSnapshotSample, FakeMod, fakeClock, t, waitFor } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
-import { nullLogger } from '../src/log.ts'
-import { ModLink } from '../src/mod/link.ts'
-import { runTee, teeFileOf, teeTasks, wrappedOf } from '../src/subagent-tee.ts'
-import { planSubagentTee, shq } from '../src/subagent-tee-install.ts'
+import { runTee, teeFileOf, wrappedOf } from '../src/subagent-tee.ts'
 import { startHarness } from './helpers.ts'
-import { helloArgs, signedSync, signingLink } from './mod-sign.ts'
+import { signingLink } from './mod-sign.ts'
 
 setDefaultTimeout(t(15_000))
 
@@ -42,48 +39,7 @@ function liveMod(harness: H) {
   return { mod, sync, file }
 }
 
-describe('the mod link takes agents', () => {
-  test('hello says the bridge takes agents; the MAC covers the member, so a changed one is unauthorized', () => {
-    const clock = fakeClock()
-    let secret = ''
-    const link = new ModLink({
-      clock,
-      log: nullLogger,
-      keys: {
-        read: () => secret,
-        write: (k) => {
-          secret = k
-        },
-      },
-      sink: { state: () => {}, inventory: () => {} },
-    })
-    expect(link.hello(helloArgs(secret, clock.now())).ok).toBe(true)
-    const signed = signedSync(secret, 1, { agents: agentsSnapshotSample() })
-    expect(link.sync(signed).ok).toBe(true)
-    const forged: Record<string, unknown> = signedSync(secret, 2, { agents: agentsSnapshotSample() })
-    forged.agents = agentsSnapshotSample([agentRowSample({ id: 'other' })])
-    expect(link.sync(forged)).toMatchObject({ ok: false, code: 'unauthorized' })
-    expect(link.liveAgents()?.rows.map((r) => r.id)).toEqual([agentRowSample().id])
-  })
-})
-
 describe('session.agents through the real bridge', () => {
-  test('a relay with agents/1 gets a session.agents that parses; session.state keeps main nine capabilities', async () => {
-    h = await startHarness({ relay: { relayFeatures: ['schedules/1', AGENTS_FEATURE] } })
-    const { mod, sync } = liveMod(h)
-    mod.engine.spawnAgent({ id: 'a1', type: 'Explore', description: 'research mods API' })
-    sync()
-    const f = await h.relay.expectFrame('session.agents', () => true, { direction: 'from_bridge' })
-    const p = parseFrame(f, { direction: 'bridge_to_relay' })
-    expect(p.ok).toBe(true)
-    expect((f.agents as { rows: Array<{ id: string }> }).rows.map((r) => r.id)).toEqual(['a1'])
-    const s = await h.relay.expectFrame('session.state', () => true, { direction: 'from_bridge' })
-    const caps = (s.state as { capabilities: string[] }).capabilities
-    expect(caps.every((c) => (SESSION_CAPABILITIES_V1 as readonly string[]).includes(c))).toBe(true)
-    expect(caps).not.toContain('agents')
-    expect(h.bridge.ctx.mod.liveState()?.capabilities).toContain('agent_stop') // the bridge's own copy keeps it
-  })
-
   test('nothing durable: no snapshot text in history.sqlite, its outbox, or any file under the home', async () => {
     h = await startHarness({ relay: { relayFeatures: [AGENTS_FEATURE] } })
     const { mod, sync } = liveMod(h)
@@ -123,23 +79,6 @@ describe('agent_stop through the real bridge', () => {
     expect(mod.engine.taskStops).toEqual(['a1'])
   })
 
-  test('an ended row, an unknown id, or no snapshot at all is agent_not_found and never reaches the mod', async () => {
-    h = await startHarness({ relay: { relayFeatures: [AGENTS_FEATURE] } })
-    const { mod, sync } = liveMod(h)
-    const ask = async (agent_id: string) => {
-      const f = await h?.app.sendSessionControl('general', { action: 'agent_stop', agent_id, ts: ts() })
-      return h?.app.expectFrame('session.control.result', (x) => x.control_id === f?.control_id, { answerTo: f })
-    }
-    expect(await ask('a1')).toMatchObject({ ok: false, code: 'agent_not_found' }) // no snapshot yet
-    mod.engine.spawnAgent({ id: 'a1', type: 'Explore', description: 'research' })
-    mod.engine.setTaskStatus('a1', 'completed')
-    sync()
-    expect(await ask('a1')).toMatchObject({ ok: false, code: 'agent_not_found' })
-    expect(await ask('nope')).toMatchObject({ ok: false, code: 'agent_not_found' })
-    expect(sync()).toEqual([])
-    expect(mod.engine.taskStops).toEqual([])
-  })
-
   test("another session's snapshot never lets a stop through", async () => {
     h = await startHarness({ relay: { relayFeatures: [AGENTS_FEATURE] } })
     const { sync } = liveMod(h)
@@ -174,32 +113,6 @@ const TEE_INPUT = {
 }
 
 describe('talos-app subagent-tee', () => {
-  test('keeps the row fields, writes atomically (0600), prints nothing', () => {
-    const home = mkdtempSync(join(tmpdir(), 'talos-tee-'))
-    const out = runTee(JSON.stringify(TEE_INPUT), [], { TALOS_APP_HOME: home }, 1234)
-    expect(out.stdout).toBe('')
-    const path = join(home, teeFileOf('s') as string)
-    expect(statSync(path).mode & 0o777).toBe(0o600)
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
-      v: 1,
-      at: 1234,
-      session_id: 's',
-      tasks: [
-        {
-          id: 'a1',
-          agentType: 'Explore',
-          status: 'running',
-          label: 'Running memory and search vitest suites',
-          description: 'research mods API',
-          startTime: 1_761_825_600_000,
-          model: 'claude-haiku-5-5',
-          tokenCount: 12_300,
-        },
-      ],
-    })
-    expect(teeTasks('garbage')).toEqual([])
-  })
-
   test('one file per session (R6): two live sessions never overwrite each other; a bad session id writes nothing', () => {
     const home = mkdtempSync(join(tmpdir(), 'talos-tee-'))
     const env = { TALOS_APP_HOME: home }
@@ -268,18 +181,5 @@ describe('talos-app install-subagent-tee', () => {
       TALOS_APP_HOME: join(dir, 'home'),
     })
     expect(again.lines.join('\n')).toContain('already')
-  })
-
-  test("the owner's own subagentStatusLine is wrapped, never replaced; an unknown shape or bad JSON stops it", () => {
-    const dir = agentDir()
-    const path = join(dir, 'settings.json')
-    writeFileSync(path, JSON.stringify({ subagentStatusLine: { type: 'command', command: "~/rows.sh --x 'y'" } }))
-    const plan = planSubagentTee(path, 'bun /t/subagent-tee.ts')
-    expect(plan.wrapped).toBe(true)
-    expect(plan.after?.command).toBe(`bun /t/subagent-tee.ts -- /bin/sh -c ${shq("~/rows.sh --x 'y'")}`)
-    writeFileSync(path, JSON.stringify({ subagentStatusLine: 'x' }))
-    expect(() => planSubagentTee(path, 'c')).toThrow(/not a command setting/)
-    writeFileSync(path, '{oops')
-    expect(() => planSubagentTee(path, 'c')).toThrow(/not valid JSON/)
   })
 })

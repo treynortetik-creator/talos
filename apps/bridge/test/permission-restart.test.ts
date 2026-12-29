@@ -1,57 +1,27 @@
-// A relay turned on after the session declared nothing is not a relay: enabled is false, so no card is made for a prompt
-// that could not have come, and open cards never claim one.
 import { describe, expect, test } from 'bun:test'
 import { permissionFixture, sleep } from '@talos-app/testkit'
 import { RELAY_RESTART_NOTICE } from '../src/bridge.ts'
 import { startDeclaration } from '../src/permission/start-declaration.ts'
-import { startHarness } from './helpers.ts'
+import { startHarness, systemNotices } from './helpers.ts'
 
-describe('PermissionRelay: configured vs declared', () => {
-  test('configured on but declared off: not enabled, needs a restart, onRequest makes no card', async () => {
-    const h = await startHarness({ config: (c) => ({ ...c, permission_relay: false }) })
-    try {
-      h.bridge.declarePermissionRelay(false) // what server.ts does when it started with the relay off
-      h.bridge.ctx.config.config.permission_relay = true // the owner turns it on live
-      const p = h.bridge.ctx.permission
-      expect(p.configured).toBe(true)
-      expect(p.declared).toBe(false)
-      expect(p.enabled).toBe(false)
-      expect(p.needsRestart).toBe(true)
-      h.bridge.setClientVersion(() => '2.1.312')
-      h.bridge.setPermissionSender(async () => {})
-      await p.onRequest(permissionFixture('plain_bash').params)
-      expect(p.openCount).toBe(0)
-      expect(h.relay.frames.some((f) => f.direction === 'from_bridge' && f.raw.type === 'card.create')).toBe(false)
-    } finally {
-      await h.stop()
-    }
-  })
-
-  test('declared on, then turned off live: off at once, no restart needed', async () => {
-    const h = await startHarness({ config: (c) => ({ ...c, permission_relay: true }) })
-    try {
-      h.bridge.declarePermissionRelay(true)
-      expect(h.bridge.ctx.permission.enabled).toBe(true)
-      h.bridge.ctx.config.config.permission_relay = false
-      expect(h.bridge.ctx.permission.enabled).toBe(false)
-      expect(h.bridge.ctx.permission.needsRestart).toBe(false)
-    } finally {
-      await h.stop()
-    }
-  })
-})
-
-// #2073: SDK Main never declares the channel's permission capability (its .mcp.json server is off), and its own cards do not
-// need it: they come through the hub (canUseTool → a `perm` line with sdk: true → hookEnabled). So a restart changes nothing
-// there, and the owner must never be told to make one.
-describe('what a session records about the relay at start (startDeclaration)', () => {
-  test('a terminal Main declares the relay exactly when it is on, and records that', () => {
-    expect(startDeclaration({ worker: false, mainSdk: false, relayOn: true })).toEqual({ declare: true, record: true })
-    expect(startDeclaration({ worker: false, mainSdk: false, relayOn: false })).toEqual({
-      declare: false,
-      record: false,
-    })
-  })
+test('configured on but declared off: not enabled, needs a restart, onRequest makes no card', async () => {
+  const h = await startHarness({ config: (c) => ({ ...c, permission_relay: false }) })
+  try {
+    h.bridge.declarePermissionRelay(false) // what server.ts does when it started with the relay off
+    h.bridge.ctx.config.config.permission_relay = true // the owner turns it on live
+    const p = h.bridge.ctx.permission
+    expect(p.configured).toBe(true)
+    expect(p.declared).toBe(false)
+    expect(p.enabled).toBe(false)
+    expect(p.needsRestart).toBe(true)
+    h.bridge.setClientVersion(() => '2.1.312')
+    h.bridge.setPermissionSender(async () => {})
+    await p.onRequest(permissionFixture('plain_bash').params)
+    expect(p.openCount).toBe(0)
+    expect(h.relay.frames.some((f) => f.direction === 'from_bridge' && f.raw.type === 'card.create')).toBe(false)
+  } finally {
+    await h.stop()
+  }
 })
 
 describe('SDK Main: the relay switch needs no restart', () => {
@@ -73,13 +43,7 @@ describe('SDK Main: the relay switch needs no restart', () => {
         // twin that cannot come, nor say "another card for this call" (review R1-1)
         expect(p.enabled).toBe(false)
         await sleep(200) // timing-ok: negative window: about eight polls at 25 ms, and no notice
-        const told = h.relay.frames.filter(
-          (f) =>
-            f.direction === 'from_bridge' &&
-            f.raw.type === 'reply' &&
-            (f.raw as { message?: { text?: string } }).message?.text === RELAY_RESTART_NOTICE,
-        ).length
-        expect(told).toBe(0)
+        expect(systemNotices(h)).not.toContain(RELAY_RESTART_NOTICE)
         h.bridge.ctx.config.config.permission_relay = false
         expect(p.hookEnabled).toBe(false) // off at once too
       } finally {

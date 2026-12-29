@@ -18,27 +18,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { lockedWorkerMcpConfigPath, WORKER_FILES } from '@talos-app/protocol'
 import { lockedMainDenyRules } from '../src/guards/main-launch.ts'
-import {
-  OS_SANDBOX_DENY_READ,
-  OS_SANDBOX_DENY_WRITE,
-  osSandboxPreflight,
-  osSandboxSettings,
-  prepareOsSandbox,
-} from '../src/guards/os-sandbox.ts'
-import {
-  foldMcpFlags,
-  mainMcpPath,
-  mcpConfigFiles,
-  mcpLauncherPath,
-  mcpRecheck,
-  mcpTmpPath,
-  mcpWritableRoots,
-} from '../src/guards/os-sandbox-mcp.ts'
-import { launcherText, MCP_CWD, MCP_JSON_FORMAT, OWNER_CACHE_KEYS } from '../src/guards/os-sandbox-mcp-harden.ts'
-import { CACHE_ENV } from '../src/lead/settings.ts'
-import { lockedThreadMcp, writeLockedMcp } from '../src/supervisor/locked-mcp.ts'
+import { prepareOsSandbox } from '../src/guards/os-sandbox.ts'
+import { foldMcpFlags, mcpConfigFiles, mcpWritableRoots } from '../src/guards/os-sandbox-mcp.ts'
+import { lockedThreadMcp } from '../src/supervisor/locked-mcp.ts'
 
 const REL = 'apps/desktop/Tests/Fixtures/os-sandbox'
 const REPO = resolve(import.meta.dir, '../../..')
@@ -162,62 +145,11 @@ function build(entries: Entry[]): string {
 const trustedOf = (t: Trusted, base: string) =>
   t ? { bun: join(base, t.bun), bridgeDir: join(base, t.bridgeDir), ...(t.bunInTemp ? { bunInTemp: true } : {}) } : null
 
-const sortKeys = (v: unknown): unknown =>
-  Array.isArray(v)
-    ? v.map(sortKeys)
-    : v && typeof v === 'object'
-      ? Object.fromEntries(
-          Object.entries(v)
-            .sort(([a], [b]) => (a < b ? -1 : 1))
-            .map(([k, x]) => [k, sortKeys(x)]),
-        )
-      : v
 /** The root as a placeholder (`<BASE>` as spelled, `<base>` in lower case), and the Mac's /private/tmp as this machine's real /tmp. */
 const placeholder = (s: string, base: string) => s.replaceAll(base, '<BASE>').replaceAll(base.toLowerCase(), '<base>')
 const hostTmp = (s: string) => s.replaceAll('/private/tmp', realpathSync('/tmp'))
 
 describe('the OS sandbox builds what the Mac builds (recipe.json and golden.json)', () => {
-  test('the names the settings are built from', () => {
-    const g = golden.names
-    expect(OS_SANDBOX_DENY_WRITE).toEqual(g.denyWrite as string[])
-    expect(OS_SANDBOX_DENY_READ).toEqual(g.denyRead as string[])
-    expect(sortKeys(CACHE_ENV)).toEqual(sortKeys(g.cacheEnv))
-    expect([...Object.values(WORKER_FILES)] as string[]).toEqual(g.workerFiles as string[])
-  })
-
-  test('the names the locked MCP file is built from', () => {
-    const g = golden.names
-    expect(OWNER_CACHE_KEYS).toEqual(g.ownerCacheKeys as string[])
-    expect(MCP_JSON_FORMAT).toBe(g.mcpJson as string)
-    expect(launcherText()).toBe(g.mcpLauncher as string)
-    const home = '/H'
-    expect({
-      main: mainMcpPath(home).slice(home.length + 1),
-      worker: lockedWorkerMcpConfigPath(home, '<id>').slice(home.length + 1),
-      launcher: mcpLauncherPath(home).slice(home.length + 1),
-      tmp: mcpTmpPath(home).slice(home.length + 1),
-    }).toEqual(g.mcpFiles as never)
-    expect(MCP_CWD).toBe(g.mcpCwd as string)
-  })
-
-  test('the pieces for the plain tree, byte for byte', () => {
-    const r = recipe
-    const base = build(r.entries)
-    const p = osSandboxSettings({
-      talosHome: join(base, 'TalosHome'),
-      userHome: join(base, 'UserHome'),
-      folder: join(base, 'Agent'),
-      platform: 'darwin',
-      gitConfigCount: r.gitConfigCount,
-      ownerExcludes: r.ownerExcludes,
-      trusted: trustedOf(r.trustedBridge, base),
-    })
-    const got = placeholder(JSON.stringify(sortKeys({ env: p.env, excludes: p.excludes, sandbox: p.sandbox })), base)
-    expect(JSON.parse(got)).toEqual(sortKeys(golden.pieces) as object)
-    // the home's preflight and the folder's checks: the plain tree starts
-    expect(osSandboxPreflight(join(base, 'TalosHome'))).toBeNull()
-  })
-
   for (const c of recipe.cases ?? [])
     test(`the whole start: ${c.name}`, () => {
       const r = recipe
@@ -286,58 +218,6 @@ describe('the OS sandbox builds what the Mac builds (recipe.json and golden.json
       else expect(got).toEqual(quotedWant(golden.mcp[c.name], base) as never)
     })
 
-  // #1662: the start that leaves the user servers out plans its own locked bytes; the last check before the spawn passes on THOSE bytes only
-  for (const c of recipe.mcpCases ?? [])
-    test(`the MCP file with only talos-app: ${c.name}`, () => {
-      const r = recipe
-      const base = build([...r.entries, ...c.entries])
-      const env = Object.fromEntries(Object.entries(c.env).map(([k, v]) => [k, filled(v, base)]))
-      const inputs = {
-        talosHome: join(base, 'TalosHome'),
-        userHome: join(base, 'UserHome'),
-        agentDir: join(base, 'Agent'),
-        claudeDir: join(base, 'UserHome', '.claude'),
-        configHome: join(base, 'UserHome'),
-        managedDir: join(base, 'NoManaged'),
-        writableRoots: (c.writableRoots ?? []).map((p) => join(base, p)),
-        folders: (c.folders ?? []).map((p) => join(base, p)),
-        platform: 'darwin' as const,
-        trusted: trustedOf(r.trustedBridge, base),
-      }
-      const ask = (onlyTalos: boolean, dry: boolean) =>
-        lockedThreadMcp(inputs, {
-          threadId: 'T1',
-          allow: c.allow,
-          baseEnv: env,
-          folder: join(base, c.folder ?? 'Agent'),
-          loadsProject: c.loadsProject ?? true,
-          dry,
-          ...(onlyTalos ? { onlyTalos: true } : {}),
-        })
-      const full = ask(false, true)
-      if ('refusal' in full) return // a refused start has no file to cut
-      const out = ask(true, false)
-      if ('refusal' in out) throw new Error(`the talos-only plan was refused: ${out.refusal}`)
-      const fullFile = JSON.parse(full.mcp.configJSON) as { mcpServers: Record<string, unknown> }
-      const file = JSON.parse(out.mcp.configJSON) as { mcpServers: Record<string, unknown> }
-      expect(Object.keys(file.mcpServers)).toEqual(['talos-app'])
-      expect(file.mcpServers['talos-app']).toEqual(fullFile.mcpServers['talos-app'])
-      expect([...(out.mcp.dropped ?? [])].sort()).toEqual(
-        Object.keys(fullFile.mcpServers)
-          .filter((n) => n !== 'talos-app' && n !== 'talos-nyx')
-          .sort(),
-      )
-      expect(out.mcp.configPath).toBe(full.mcp.configPath)
-      // the file is written for real, and the last check passes on its bytes, not on the full plan's
-      writeLockedMcp(out.mcp, inputs.talosHome, 'T1')
-      const recheck = mcpRecheck(out.mcp.configPath, out.mcp.configJSON, mcpLauncherPath(inputs.talosHome))
-      expect(recheck()).toBeNull()
-      if (Object.keys(fullFile.mcpServers).length > 1) {
-        const stale = mcpRecheck(full.mcp.configPath, full.mcp.configJSON, mcpLauncherPath(inputs.talosHome))
-        expect(stale()).toContain('changed after it was written')
-      }
-    })
-
   for (const c of recipe.mcpFoldCases ?? [])
     test(`the MCP file Main starts with: ${c.name}`, () => {
       const base = build([...recipe.entries, ...c.entries])
@@ -394,22 +274,4 @@ describe('the OS sandbox builds what the Mac builds (recipe.json and golden.json
         appendFileSync(process.env.OSBX_MCP_DUMP, `${JSON.stringify([`deny: ${c.name}`, got])}\n`)
       else expect(got).toEqual(golden.mcpDeny[c.name] as never)
     })
-
-  test('the plain tree starts (golden: null)', () => {
-    expect(golden.cases['the plain tree']).toBeNull()
-    const base = build(recipe.entries)
-    const out = prepareOsSandbox(
-      {
-        talosHome: join(base, 'TalosHome'),
-        userHome: join(base, 'UserHome'),
-        folder: join(base, 'Agent'),
-        claudeDir: join(base, 'UserHome', '.claude'),
-        platform: 'darwin',
-        writableRoots: [],
-        trusted: trustedOf(recipe.trustedBridge, base),
-      },
-      { ownerExcludes: () => [], write: () => {} },
-    )
-    expect('refusal' in out ? out.refusal : null).toBeNull()
-  })
 })

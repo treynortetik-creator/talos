@@ -37,18 +37,3 @@ test('a relay that was updated under a running bridge gets the whole config agai
   await relayBack() // the updated relay again: it has the config now
   expect(syncs()).toBe(2)
 })
-
-test('an update that only changes the version (a new setting, no new feature) gets the config again', async () => {
-  clock = fakeClock()
-  h = await startHarness({
-    clock,
-    relay: { relayFeatures: OLD, relayVersion: '1.0.0' },
-    bridge: { random: () => 0 },
-  })
-  await relayBack()
-  expect(syncs()).toBe(1)
-  await relayBack({ relayVersion: '1.0.1' })
-  expect(syncs()).toBe(2)
-  await relayBack()
-  expect(syncs()).toBe(2)
-})

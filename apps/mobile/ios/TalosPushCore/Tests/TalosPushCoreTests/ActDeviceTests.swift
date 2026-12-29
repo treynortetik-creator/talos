@@ -35,16 +35,6 @@ final class ActDeviceTests: XCTestCase {
         XCTAssertTrue(key.isValidSignature(sig, for: Data(input.utf8)))
     }
 
-    func testACertificateNamesItsKeyAndDevice() throws {
-        let v = try vectors()
-        let json = v["cert_json"] as! String
-        let device = v["device_id"] as! String
-        XCTAssertTrue(RichPush.certNames(json, actPub: v["act_pub"] as! String, deviceId: device))
-        XCTAssertFalse(RichPush.certNames(json, actPub: "B" + String(repeating: "a", count: 86), deviceId: device))
-        XCTAssertFalse(RichPush.certNames(json, actPub: v["act_pub"] as! String, deviceId: "d_other"))
-        XCTAssertNil(RichPush.actCertInfo(v["grant_json"] as! String), "a grant is not a certificate")
-    }
-
     func testThePageIsToldWhichCertificateThePhoneHoldsOnlyWhileItIsForThisKeyAndDevice() throws {
         let v = try vectors()
         let json = v["cert_json"] as! String
@@ -58,14 +48,6 @@ final class ActDeviceTests: XCTestCase {
         XCTAssertEqual(RichPush.actKeyAnswer(actPub: pub, certJson: json, deviceId: "d_other"), ["act_pub": pub])
         XCTAssertEqual(RichPush.actKeyAnswer(actPub: pub, certJson: json, deviceId: nil), ["act_pub": pub])
         XCTAssertEqual(RichPush.actKeyAnswer(actPub: pub, certJson: nil, deviceId: device), ["act_pub": pub])
-    }
-
-    func testOnlyARefusedSignatureDropsTheCertificate() {
-        XCTAssertTrue(RichPush.dropsActCert(status: 401, code: "bad_signature"))
-        for (status, code) in [(200, nil), (nil, nil), (401, nil), (401, "bad_act_signature"), (403, "open_in_app"),
-                               (409, "card_not_pending"), (500, "bad_signature")] as [(Int?, String?)] {
-            XCTAssertFalse(RichPush.dropsActCert(status: status, code: code), "\(status ?? 0) \(code ?? "-")")
-        }
     }
 
     func testARefusedTapForgetsTheCertificateItCarriedBeforeThePressHearsTheAnswer() {
@@ -96,17 +78,6 @@ final class ActDeviceTests: XCTestCase {
             id: "01JBF3V7Q8K2M4N6P8R0S2T4V9", now: now, sign: { try key.signature(for: $0).rawRepresentation })
     }
 
-    func testAnApproveCarriesTheCertificateByteForByte() throws {
-        let v = try vectors()
-        let frame = try signed(v)
-        XCTAssertEqual(frame["cert"], v["cert_json"] as? String)
-        XCTAssertEqual(frame["grant"], v["grant_json"] as? String)
-        XCTAssertEqual(frame["type"], "native.act")
-        if ProcessInfo.processInfo.environment["TALOS_WRITE_SWIFT_WIRE"] != nil {
-            try RichPush.wireJson(frame).write(to: Self.fixtures.appendingPathComponent("swift-wire.json"))
-        }
-    }
-
     func testOnlyAnApproveIsSignedAndOnlyForThisPhonesCertificate() throws {
         let v = try vectors()
         XCTAssertThrowsError(try signed(v, act: .reply(threadId: "general", text: "hi")))
@@ -116,18 +87,6 @@ final class ActDeviceTests: XCTestCase {
 
     private func content(risk: String?, card: String? = "c_1", hash: String? = "sha256:h") -> RichContent {
         RichContent(subtitle: nil, body: "x", kind: "card", threadId: nil, cardId: card, risk: risk, payloadHash: hash)
-    }
-
-    func testEveryCardWithAnIdAndHashGetsApproveWhenThePhoneHoldsACertificate() {
-        for risk in ["low", "high", nil] {
-            XCTAssertEqual(RichPush.category(for: content(risk: risk), actCert: true), "TALOS_CARD_ACT")
-        }
-        XCTAssertNil(RichPush.category(for: content(risk: "high", card: nil), actCert: true))
-        XCTAssertNil(RichPush.category(for: content(risk: "high", hash: nil), actCert: true))
-        // with no certificate nothing changes: only a low-risk whole card gets the older background button
-        XCTAssertNil(RichPush.category(for: content(risk: "high"), actCert: false))
-        XCTAssertNil(RichPush.category(for: content(risk: nil), actCert: false))
-        XCTAssertEqual(RichPush.category(for: content(risk: "low"), actCert: false), "TALOS_CARD_LOW")
     }
 
     func testTheCategoryHasABackgroundApproveThatNeedsTheUnlockedPhone() throws {

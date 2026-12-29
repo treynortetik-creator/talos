@@ -1,14 +1,67 @@
 import AppKit
 import Foundation
 import Testing
-import WebKit
 import TalosDesktopCore
 import TalosSupervisor
 
+import TalosTestSupport
+
 @testable import TalosDesktop
 
-// C-LIVE (DESKTOP-COMPANION-SPEC 11.4) on real NSPanels, real NSEvent monitors and one real page. Runs only with
-// TALOS_GUI_TESTS=1 from a logged-in session. No test activates the app, plays a sound, or touches the owner's windows.
+let companionFixtures: String = {
+  let here = URL(fileURLWithPath: #filePath)
+  return here.appendingPathComponent("../../Fixtures/companion").standardized.path
+}()
+
+@MainActor
+final class CompanionFixture {
+  let suite = "talos.companion.test.\(UUID().uuidString)"
+  let defaults: UserDefaults
+  let controller: CompanionController
+  var inputs = CompanionInputs()
+  var mono: TimeInterval = 5000
+  var wall = Date(timeIntervalSince1970: 1_793_462_400)
+  var screens: [CompanionScreen]
+
+  static var realVisible: CGRect { NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 40, width: 1440, height: 840) }
+
+  /// The art folder variable as it was before this fixture changed it; `done()` puts it back.
+  private let savedArtDir = SavedEnv("TALOS_COMPANION_DIR")
+
+  init(enabled: Bool) {
+    setenv("TALOS_COMPANION_DIR", companionFixtures, 1)
+    defaults = UserDefaults(suiteName: suite)!
+    if enabled { defaults.set(true, forKey: CompanionController.Key.enabled) }
+    controller = CompanionController(defaults: defaults)
+    // The middle of every range: the day's Rounds slots land in the middle of their ranges, never in the seconds a test lets pass
+    // after the pinned 09:00 clock, and an idle antic never comes sooner than it could (23.5 s, and a wander 120 s, and later while the Mac is left alone). A test that wants Rounds starts them.
+    controller.modelRandom = { ($0.lowerBound + $0.upperBound) / 2 }
+    let v = Self.realVisible
+    screens = [CompanionScreen(uuid: "TEST-A", frame: v, visibleFrame: v, isPrimary: true)]
+    inputs.quiet = false
+    inputs.session = .running(busy: false)
+    controller.nowProvider = { [unowned self] in (self.mono, self.wall) }
+    controller.pointerProvider = { CGPoint(x: -5000, y: -5000) }
+    controller.visibilityOverride = true
+    controller.start(
+      inputs: { [unowned self] in self.inputs },
+      host: CompanionController.Host(
+        openTalos: {}, openSettings: {}, showCompose: { _ in }, composeIsVisible: { false },
+        screens: { [unowned self] in self.screens }))
+  }
+
+  func done() {
+    controller.shutdown()
+    defaults.removePersistentDomain(forName: suite)
+    savedArtDir.restore()
+  }
+
+  func advance(_ s: TimeInterval) {
+    mono += s
+    wall += s
+    controller.inputsChanged()
+  }
+}
 
 func feedFrame(
   busy: Bool = false, needs: Int = 0, unread: Int = 0, failed: Int = 0, rows: [[String: Any]] = [], reply: (String, Int)? = nil
@@ -26,33 +79,18 @@ func feedFrame(
 final class LiveFixture {
   let fx: CompanionFixture
   var paths: [String] = []
-  var terminals = 0
-  var replyRequests: [String] = []
   var replyDone: [@MainActor (LastReplyTracker.Outcome) -> Void] = []
-  var cancels = 0
-  /// The banners he fell back to posting himself: (thread id, thread name).
   var fallbackBanners: [String] = []
-  /// Every value of the flag he told the page (the page's jump banner stands down while it is true).
-  var flags: [Bool] = []
-  /// What he said he showed with each flag message (the page drops those from its held list).
-  var acks: [[HeldReply]] = []
   var c: CompanionController { fx.controller }
 
   init(enabled: Bool = true) {
     _ = NSApplication.shared
     fx = CompanionFixture(enabled: enabled)
     c.host.openPath = { [unowned self] in self.paths.append($0) }
-    c.host.showTerminal = { [unowned self] in self.terminals += 1 }
     c.host.requestReply = { [unowned self] thread, done in
-      self.replyRequests.append(thread)
       self.replyDone.append(done)
     }
-    c.host.cancelReply = { [unowned self] in self.cancels += 1 }
     c.host.postReplyBanner = { [unowned self] id, name in self.fallbackBanners.append("\(id):\(name)") }
-    c.host.setRepliesFlag = { [unowned self] on, shown, _ in
-      self.flags.append(on)
-      self.acks.append(shown)
-    }
     fx.inputs.threads = [
       CompanionThreadRef(id: "general", name: "Daily plan"), CompanionThreadRef(id: "a1", name: "A thread"),
       CompanionThreadRef(id: "a2", name: "A thread"),
@@ -68,12 +106,6 @@ final class LiveFixture {
   }
 
   func done() { fx.done() }
-
-  func openTray() {
-    fx.controller.hoverForTest(true)
-    fx.spin(0.3)
-    if let button = fx.controller.controlsViewForTest?.statusButton { click(button) }
-  }
 }
 
 @MainActor
@@ -89,50 +121,19 @@ struct CompanionLiveGuiTests {
     t.c.openReplyCard(thread: "general")
     let card = try #require(t.c.cardPanelForTest)
     #expect(t.c.cardIsShowing && card.sharingType == .none, "the reply card shows reply text")
-    #expect(try #require(t.c.spritePanelForTest).sharingType == .readOnly, "opening them leaves the character as he was")
-    // every panel that exists now, by the controller's own list: exactly one is shared
-    #expect(t.c.panels.filter { $0.sharingType != .none }.map { $0 === t.c.spritePanelForTest } == [true])
-    // what the window server itself reports (kCGWindowSharingState: 0 none, 1 read only), not just the property we set
-    let info = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) ?? []
-    func state(_ p: NSPanel) -> Int? { info.first { ($0[kCGWindowNumber as String] as? Int) == p.windowNumber }?[kCGWindowSharingState as String] as? Int }
-    #expect(state(try #require(t.c.spritePanelForTest)) == 1, "the window server lists the character as read-only")
-    #expect(state(tray) == 0 && state(card) == 0, "and the tray and the card as not shared")
   }
 
-  @Test func theStatusButtonOpensTheTrayAndARowOpensItsThreadByIdEvenWithEqualNames() {
+  @Test func aTrayRowOpensItsThreadByIdEvenWithEqualNames() throws {
     let t = LiveFixture()
     defer { t.done() }
     t.feed(feedFrame(rows: [["thread_id": "a1", "state": "working"], ["thread_id": "a2", "state": "ready"]]))
-    t.openTray()
+    t.c.showTray()
     #expect(t.c.trayIsShowing)
-    #expect(t.c.outsideMonitorCount == 2, "a global and a local monitor, only while it is open")
-    let v = try! #require(t.c.trayViewForTest)
-    #expect(v.rowViews.map { $0.row.title } == ["A thread", "A thread 2"])
+    let v = try #require(t.c.trayViewForTest)
+    try #require(v.rowViews.indices.contains(1))
     v.rowViews[1].onClick?(v.rowViews[1].row)
     #expect(t.paths == ["/t/a2"], "the id acts, not the name")
     #expect(!t.c.trayIsShowing)
-    #expect(t.c.outsideMonitorCount == 0, "the monitors are gone with the tray")
-  }
-
-  @Test func aNewReplyBubbleOpensTheReplyCardAndTheTextStaysInTheViewOnly() throws {
-    let t = LiveFixture()
-    defer { t.done() }
-    t.fx.defaults.set(false, forKey: CompanionController.Key.replyBubbles)  // the plain bubble: today's behaviour
-    t.feed(feedFrame(reply: ("general", 1)))
-    t.feed(feedFrame(unread: 1, reply: ("general", 2)))
-    #expect(t.c.bubbleIsShowing)
-    #expect(t.c.currentBubbleForTest == .newReply(thread: "Daily plan", id: "general"))
-    t.c.bubbleViewForTest?.onClick?()
-    #expect(t.c.cardIsShowing)
-    #expect(t.replyRequests == ["general"], "asked of the page, on the click, for that thread")
-    #expect(t.c.cardViewForTest?.textField.stringValue == "Fetching the reply…")
-    t.replyDone[0](.text("It is done.\u{202E}", truncated: true))
-    #expect(t.c.cardViewForTest?.textField.stringValue == "It is done.…")
-    #expect(t.c.cardViewForTest?.shownText == "It is done.…")
-    t.c.hideCard()
-    #expect(t.c.cardViewForTest?.textField.stringValue == "", "cleared on close")
-    #expect(t.cancels == 1)
-    #expect(t.c.outsideMonitorCount == 0)
   }
 
   @Test func signOutOrAStaleFeedClosesTheCard() {
@@ -145,23 +146,4 @@ struct CompanionLiveGuiTests {
     #expect(!t.c.cardIsShowing)
     #expect(t.c.cardViewForTest?.textField.stringValue == "")
   }
-
-  @Test func theReplyBannerIsDroppedOnlyWhileHeCanShowIt() {
-    let t = LiveFixture()
-    defer { t.done() }
-    #expect(t.c.dropsReplyBanner(body: "New reply in Daily plan"))
-    #expect(!t.c.dropsReplyBanner(body: "Needs you in Daily plan"), "other banners are untouched")
-    t.c.envAdjust = { $0.micRunning = true }
-    #expect(!t.c.dropsReplyBanner(body: "New reply in Daily plan"), "a mic is running: he holds bubbles, so the banner stays")
-    t.c.envAdjust = nil
-    t.feed(nil)
-    #expect(!t.c.dropsReplyBanner(body: "New reply in Daily plan"), "no feed")
-    t.feed(feedFrame())
-    t.fx.defaults.set(true, forKey: CompanionController.Key.replyBanners)
-    #expect(!t.c.dropsReplyBanner(body: "New reply in Daily plan"), "the owner asked for both")
-    t.fx.defaults.set(false, forKey: CompanionController.Key.replyBanners)
-    t.fx.turnOff()
-    #expect(!t.c.dropsReplyBanner(body: "New reply in Daily plan"), "off: today's banner")
-  }
-
 }

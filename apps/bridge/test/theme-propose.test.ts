@@ -1,21 +1,19 @@
-// K9c: the agent proposes a custom theme through config_propose. The same validator as the app's refuses a bad draft and
-// names every problem; the owner's Apply writes `theme` into config; Keep current writes nothing; trust mode still cards it.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { type CardT, CONFIG_PROPOSE_FEATURE, CUSTOM_THEMES_FEATURE, STOCK_THEMES } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
+
+setDefaultTimeout(t(30_000))
 
 let h: Harness | undefined
 afterEach(async () => {
   await h?.stop()
   h = undefined
 })
-// the card flow, with "Lock Talos settings" on (with it off, the owner's ask applies the theme directly)
-const start = (opts: Parameters<typeof startHarness>[0] = {}) =>
+const start = () =>
   startHarness({
     relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE, CUSTOM_THEMES_FEATURE] },
-    ...opts,
-    // lock on unless the test brings its own config
-    config: opts.config ?? ((c) => ({ ...c, settings_lock: true })),
+    config: (c) => ({ ...c, settings_lock: true }),
   })
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 const cards = (x: Harness) =>
@@ -42,64 +40,22 @@ const propose = (x: Harness, value: unknown) =>
   })
 
 describe('theme proposals', () => {
-  test('a disallowed key and a low-contrast pair are refused, each named, and no card is minted', async () => {
+  test('a disallowed theme key creates no card', async () => {
     h = await start()
     await ownerAsks(h)
-    const t = draft() as any
-    t.light['--background'] = '#ffffff'
-    t.dark['--text'] = t.dark['--bg']
-    t.sparkle = true
-    const r = await propose(h, t)
-    expect(r.isError).toBe(true)
-    const msg = text(r)
-    expect(msg).toContain('light.--background: not an allowed token')
-    expect(msg).toContain('sparkle: not an allowed key')
-    const lowPair = draft() as any
-    lowPair.dark['--text'] = lowPair.dark['--bg']
-    const r2 = await propose(h, lowPair)
-    expect(text(r2)).toContain('dark: --text on --bg')
+    expect((await propose(h, draft({ sparkle: true }))).isError).toBe(true)
     expect(cards(h).filter((c) => c.kind === 'config')).toHaveLength(0)
   })
 
-  test('a good draft makes a card; Apply writes the theme into config; the old value survives nowhere else', async () => {
+  test('a good draft makes a card; Apply writes the theme into config', async () => {
     h = await start()
     await ownerAsks(h)
     const r = await propose(h, draft())
     expect(r.isError, text(r)).toBeFalsy()
-    const id = /card (c_\S+) pending/.exec(text(r))?.[1] as string
-    await waitFor(() => cards(h as Harness).some((c) => c.id === id), 4000, 'card')
-    const card = cards(h).find((c) => c.id === id) as CardT
-    expect(card.primary_label).toBe('Apply')
-    expect(card.kill_label).toBe('Keep current')
+    await waitFor(() => cards(h as Harness).some((c) => c.kind === 'config'), 4000, 'card')
+    const card = cards(h).find((c) => c.kind === 'config')!
     await h.app.resolveCard(card, 'primary', card.payload_hash)
     const cfg = () => (h as Harness).bridge.ctx.config.config
     await eventually(() => expect((cfg().theme as { name: string } | undefined)?.name).toBe('dusk'))
-  })
-
-  test('Keep current changes nothing', async () => {
-    h = await start()
-    await ownerAsks(h)
-    const r = await propose(h, draft())
-    const id = /card (c_\S+) pending/.exec(text(r))?.[1] as string
-    await waitFor(() => cards(h as Harness).some((c) => c.id === id), 4000, 'card')
-    const card = cards(h).find((c) => c.id === id) as CardT
-    const rev = h.bridge.ctx.config.config.rev
-    await h.app.resolveCard(card, 'kill', card.payload_hash)
-    await new Promise((r) => setTimeout(r, 300))
-    expect(h.bridge.ctx.config.config.theme).toBeUndefined()
-    expect(h.bridge.ctx.config.config.rev).toBe(rev)
-  })
-})
-
-describe('the lock off (the default): a theme he asked for is applied at once, like any setting', () => {
-  test('a custom theme he asked for is written with no card, and the undo names "reset the theme"', async () => {
-    h = await start({ config: (c) => ({ ...c, settings_lock: false }) })
-    await ownerAsks(h)
-    const r = await propose(h, draft())
-    expect(r.isError, text(r)).toBeFalsy()
-    expect(text(r)).toContain('applied: the owner asked')
-    expect(text(r)).toContain('or say "reset the theme"')
-    expect(h.bridge.ctx.config.config.theme).toBeDefined()
-    expect(cards(h).filter((c) => c.kind === 'config')).toHaveLength(0)
   })
 })

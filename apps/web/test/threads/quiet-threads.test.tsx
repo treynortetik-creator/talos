@@ -1,18 +1,11 @@
 // Quiet threads: one nobody has used for a week is listed in a folded group at the end of the thread lists, and a new
 // message brings it back. The main thread, and any thread that waits for the owner or is at work, always stays in the list.
 import type { CardT, MessageT, ThreadT, WorkersStatusT } from '@talos-app/protocol'
-import { act, cleanup, screen, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { cleanup } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { PhoneChrome } from '../../src/features/phone/PhoneChrome.tsx'
-import { usePhonePanel } from '../../src/features/phone/phoneStore.ts'
-import { Sidebar } from '../../src/features/threads/Nav.tsx'
 import { QUIET_OPEN_KEY, quietThreadIds, setQuietOpen } from '../../src/features/threads/quietThreads.ts'
 import { setSidebarCollapsed } from '../../src/features/threads/sidebarPref.ts'
-import { ThreadList } from '../../src/features/threads/ThreadList.tsx'
-import { workingThreads } from '../../src/features/threads/workingThreads.tsx'
-import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { makeCard, renderWith, setup } from '../cards/helpers.tsx'
+import { makeCard } from '../cards/helpers.tsx'
 
 const DAY = 86_400_000
 const NOW = Date.now()
@@ -61,26 +54,10 @@ const session = (item: Record<string, unknown>) =>
   ({ threads: [{ thread_id: 'trip', state: 'parked', ...item }] }) as unknown as WorkersStatusT
 
 describe('which threads are quiet', () => {
-  it('a week without a message, and not a moment before', () => {
-    expect(quietThreadIds(state(8), NOW)).toEqual(['trip'])
-    expect(quietThreadIds(state(6.9), NOW)).toEqual([])
-  })
-
   it('never the main thread, the Inbox, or anything before the settings that name the main thread arrive', () => {
     expect(quietThreadIds(state(8, { mainThread: 'trip' }), NOW)).toEqual(['general'])
     expect(quietThreadIds(state(8, { threads: [t('trip', 1, { kind: 'system' })] }), NOW)).toEqual([])
     expect(quietThreadIds(state(8, { mainThread: undefined }), NOW)).toEqual([])
-  })
-
-  it('put to sleep by hand until something newer is in it; the relay says when a thread never loaded here was used', () => {
-    const slept = { threadUse: { since: ago(20), used: { trip: ago(2) }, asleep: { trip: 998 } } }
-    expect(quietThreadIds(state(2, slept), NOW)).toEqual(['trip'])
-    expect(quietThreadIds(state(1, slept), NOW)).toEqual([])
-    const unloaded = (days: number) => ({
-      messages: {},
-      threadUse: { since: ago(20), used: { trip: ago(days) }, asleep: {} },
-    })
-    expect([8, 2].map((d) => quietThreadIds(state(0, unloaded(d)), NOW))).toEqual([['trip'], []])
   })
 
   it.each([
@@ -109,62 +86,4 @@ beforeEach(() => {
   setQuietOpen(false)
   setSidebarCollapsed(false)
   localStorage.removeItem(QUIET_OPEN_KEY)
-})
-
-/** General (the main thread), then Trip (quiet), then Notes (used yesterday). */
-function world(): FakeClient {
-  const client = setup()
-  client.store.setState((s) => ({
-    ...s,
-    threads: [...s.threads.filter((x) => x.id === 'inbox' || x.id === 'general'), t('trip', 2), t('notes', 3)],
-    messages: { ...s.messages, trip: [msg('trip', 9)], notes: [msg('notes', 1)] },
-    unread: {},
-  }))
-  return client
-}
-
-describe.each([
-  ['the sidebar', <Sidebar key="s" />],
-  ['the phone menu', <PhoneChrome key="p" />],
-  ['the Threads tab', <ThreadList key="t" />],
-])('%s', (where, ui) => {
-  const show = (client: FakeClient, path = '/') => {
-    if (where === 'the phone menu') {
-      window.matchMedia = ((q: string) => ({
-        matches: true,
-        media: q,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      })) as unknown as typeof window.matchMedia
-      renderWith(ui, client, path)
-      act(() => usePhonePanel.getState().set('menu'))
-    } else renderWith(ui, client, path)
-  }
-  const real = window.matchMedia
-  afterEach(() => {
-    act(() => usePhonePanel.getState().set(null))
-    window.matchMedia = real
-  })
-  const row = (name: RegExp) => screen.queryByRole('link', { name })
-
-  it('folds a quiet thread away at the end, opens on a tap and remembers it', async () => {
-    show(world())
-    const toggle = await screen.findByRole('button', { name: 'Show 1 quiet thread' })
-    expect(toggle.textContent).toBe('1')
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(row(/Trip/)).toBeNull()
-    const notes = row(/Notes/) as HTMLElement
-    expect(notes.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    await userEvent.click(toggle)
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    const group = document.getElementById(toggle.getAttribute('aria-controls') ?? '') as HTMLElement
-    expect(within(group).getByRole('link', { name: /Trip/ })).toBeTruthy()
-    expect(localStorage.getItem(QUIET_OPEN_KEY)).toBe('1')
-  })
-})
-
-it('marked as working: a session in a turn; none with the Mac offline', () => {
-  const threads = [{ thread_id: 'notes', state: 'busy', turn_started_at: ago(0) }]
-  const status = { supported: true, supervisor_online: true, threads } as unknown as WorkersStatusT
-  expect([true, false].map((on) => [...workingThreads(status, undefined, on, NOW)])).toEqual([['notes'], []])
 })

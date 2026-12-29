@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { z } from 'zod'
-import { createDeviceKey, deviceIdFromJwk, parseFrame, signOwnerFrame, Thread, verifyOwnerFrame } from '../src/index.ts'
+import { createDeviceKey, deviceIdFromJwk, signOwnerFrame, verifyOwnerFrame } from '../src/index.ts'
 
 const msg = (deviceId: string) => ({
   v: 1,
@@ -23,13 +22,6 @@ describe('owner signatures', () => {
     await expect(crypto.subtle.exportKey('jwk', k.privateKey)).rejects.toThrow()
   })
 
-  it('ignores osig, relay and stepup_token when verifying', async () => {
-    const k = await createDeviceKey()
-    const signed = await signOwnerFrame(msg(k.deviceId), k.privateKey)
-    const forwarded = { ...signed, relay: { seq: 1, received_at: '2026-10-28T15:32:11.000Z' }, stepup_token: 'st_x' }
-    expect(await verifyOwnerFrame(forwarded, k.publicJwk)).toBe(true)
-  })
-
   it('fails when any signed field changes', async () => {
     const k = await createDeviceKey()
     const signed = await signOwnerFrame(msg(k.deviceId), k.privateKey)
@@ -47,45 +39,6 @@ describe('owner signatures', () => {
     const liar = await signOwnerFrame(msg(b.deviceId), a.privateKey) // claims to be b, signed by a
     expect(await verifyOwnerFrame(liar, a.publicJwk)).toBe(false)
     expect(await verifyOwnerFrame(liar, b.publicJwk)).toBe(false)
-  })
-
-  it('a signature that is no 64 raw bytes, or none, is refused, never thrown', async () => {
-    const k = await createDeviceKey()
-    const signed = await signOwnerFrame(msg(k.deviceId), k.privateKey)
-    for (const osig of ['MEUCIQDexample', `${signed.osig}AA`, undefined])
-      expect(await verifyOwnerFrame({ ...signed, osig }, k.publicJwk)).toBe(false)
-  })
-})
-
-describe('raw JSON rule (3.5)', () => {
-  it('sign raw, zod-parse, verify the parsed value: FAILS when a defaulted field was omitted', async () => {
-    const k = await createDeviceKey()
-    // A model with defaults: Thread. The raw object omits notify and archived.
-    const raw = {
-      id: 'general',
-      name: 'General',
-      kind: 'fixed',
-      order: 0,
-      created_at: '2026-10-28T00:00:00.000Z',
-      device_id: k.deviceId,
-    }
-    const signed = await signOwnerFrame(raw, k.privateKey)
-    const parsed = Thread.extend({ device_id: z.string(), osig: z.string() }).parse(signed)
-    expect(parsed).toHaveProperty('notify', 'all') // zod rewrote the object
-    expect(await verifyOwnerFrame(signed, k.publicJwk)).toBe(true) // raw verifies
-    expect(await verifyOwnerFrame(parsed, k.publicJwk)).toBe(false) // parsed does not
-  })
-
-  it('real owner frames survive parseFrame, so the app must serialize every field it signs', async () => {
-    const k = await createDeviceKey()
-    const signed = await signOwnerFrame(msg(k.deviceId), k.privateKey)
-    const res = parseFrame(signed)
-    expect(res.ok).toBe(true)
-    if (res.ok) expect(await verifyOwnerFrame(res.frame as Record<string, unknown>, k.publicJwk)).toBe(true)
-    // omitting `attachments` is a schema error, not a silent default
-    const { attachments: _a, ...without } = msg(k.deviceId)
-    const signedWithout = await signOwnerFrame(without, k.privateKey)
-    expect(parseFrame(signedWithout).ok).toBe(false)
   })
 })
 

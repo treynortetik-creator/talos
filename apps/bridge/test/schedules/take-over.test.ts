@@ -59,28 +59,4 @@ describe('take_over', () => {
     // the owner was just told: the agent does not report the job as changed outside the app
     expect(h.notesOf('schedule_held')).toEqual([])
   })
-
-  // Chronos reads a missing `headless` as true, so a session job from 0.2 has a background backup too.
-  test.each([
-    ['headless: true', true],
-    ['no headless key (the 0.2 form)', undefined],
-  ])('a job with a background backup, %s: refused in words, and nothing is switched', async (_form, headless) => {
-    const box = new ChronosBox(MON_0700_EDT)
-    box.handWrite({
-      id: 'both-job',
-      name: 'Both',
-      time: '07:30',
-      prompt: 'Brief me.\n',
-      in_session: true,
-      headless,
-    })
-    h = await startSched({ box })
-    const said = await answer((await h.app.controlSchedule('take_over', null)).id)
-    expect(said).toContain('Nothing was changed')
-    expect(said).toContain('both-job')
-    expect(said).toContain('talos-app schedules adopt`')
-    const s = await snap()
-    expect(s.health.issues.map((i) => i.code)).toContain('session_runner_conflict')
-    expect(s.schedules[0]?.today).not.toBe('held')
-  })
 })

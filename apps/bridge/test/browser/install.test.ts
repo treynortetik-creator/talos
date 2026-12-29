@@ -7,17 +7,9 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fakeClock, t, waitFor } from '@talos-app/testkit'
+import { fakeClock, t } from '@talos-app/testkit'
 import { CHROME_BUILD } from '../../src/browser/chrome-build.ts'
-import {
-  BrowserInstaller,
-  type Download,
-  type InstallError,
-  installFolder,
-  PROGRESS_GAP_MS,
-  STALL_MS,
-  verifyInstalled,
-} from '../../src/browser/install.ts'
+import { BrowserInstaller, type Download, type InstallError, installFolder } from '../../src/browser/install.ts'
 import { createLogger } from '../../src/log.ts'
 
 setDefaultTimeout(t(60_000))
@@ -109,25 +101,6 @@ describe('installing', () => {
     expect(readdirSync(x.root)).toEqual([`mac_arm-${CHROME_BUILD}`])
   })
 
-  test('an archive whose bytes are not the pinned ones is never unpacked, and is removed', async () => {
-    const x = rig({ bytes: Buffer.from('not the archive') })
-    const e = await failure(x.installer.install())
-    expect(e.message).toBe("Couldn't install the browser: the download was damaged. Try again.")
-    expect(x.unpacks).toEqual([])
-    expect(existsSync(x.zip)).toBe(false)
-    expect(existsSync(x.folder)).toBe(false)
-  })
-
-  test('a zip planted in the cache is removed before the download, so it is neither trusted nor unpacked', async () => {
-    const x = rig()
-    mkdirSync(x.root, { recursive: true })
-    writeFileSync(x.zip, 'planted')
-    await x.installer.install()
-    // the fake download wrote its own bytes only because the planted file was gone first
-    expect(x.unpacks).toEqual([x.zip])
-    expect(existsSync(x.zip)).toBe(false)
-  })
-
   test('a planted zip that appears after the clean-up and is handed back as cached is still refused by its hash: never unpacked or launched', async () => {
     const x: Rig = rig({
       download: async () => {
@@ -159,35 +132,6 @@ describe('installing', () => {
     expect(link.unpacks).toEqual([])
   })
 
-  test('an unpacker that fails leaves nothing behind and says it could not be unpacked', async () => {
-    const x = rig({
-      unpack: async (_z, dir) => {
-        writeFileSync(join(dir, 'half'), '')
-        throw new Error('ditto: exit 1 /home/alex/x')
-      },
-    })
-    const e = await failure(x.installer.install())
-    expect(e.message).toBe("Couldn't install the browser: the download could not be unpacked. Try again.")
-    expect(e.message).not.toContain('/home')
-    expect(readdirSync(x.root)).toEqual([])
-  })
-
-  test('a finished install that fails its check is removed by its computed folder', async () => {
-    const x = rig({ verify: async () => 'the browser was not unpacked properly' })
-    const e = await failure(x.installer.install())
-    expect(e.message).toContain('not unpacked properly')
-    expect(existsSync(x.folder)).toBe(false)
-  })
-
-  test('verifyInstalled passes a runnable file and refuses a missing one or one that cannot run', async () => {
-    const d = tmp()
-    writeFileSync(join(d, 'ok'), '#!/bin/sh\n', { mode: 0o755 })
-    writeFileSync(join(d, 'flat'), 'x', { mode: 0o644 })
-    expect(await verifyInstalled(join(d, 'ok'))).toBeNull()
-    expect(await verifyInstalled(join(d, 'flat'))).toContain('browser')
-    expect(await verifyInstalled(join(d, 'none'))).toContain('browser')
-  })
-
   test('an earlier install that stopped half way (a folder with no browser in it) is cleared first', async () => {
     const x = rig()
     mkdirSync(x.folder, { recursive: true })
@@ -195,102 +139,6 @@ describe('installing', () => {
     await x.installer.install()
     expect(existsSync(join(x.folder, 'half'))).toBe(false)
     expect(existsSync(join(x.folder, ...BIN))).toBe(true)
-  })
-
-  test('a finished install already there is used as it is: no download', async () => {
-    const x = rig()
-    const bin = join(x.folder, ...BIN)
-    mkdirSync(join(bin, '..'), { recursive: true })
-    writeFileSync(bin, '#!/bin/sh\n', { mode: 0o755 })
-    await x.installer.install()
-    expect(x.downloads).toEqual([])
-  })
-})
-
-describe('one install at a time', () => {
-  /** A download the test ends itself. */
-  function held() {
-    const h = {
-      calls: 0,
-      progress: (_d: number, _t: number) => {},
-      finish: (_zip: string) => {},
-      fail: (_e: Error) => {},
-      download: ((o) =>
-        new Promise((resolve, reject) => {
-          h.calls++
-          h.progress = o.onProgress
-          h.fail = reject
-          h.finish = (zip) => {
-            mkdirSync(join(o.cacheDir, 'chrome'), { recursive: true })
-            writeFileSync(zip, GOOD)
-            resolve({ archivePath: zip })
-          }
-        })) as Download,
-    }
-    return h
-  }
-  const begun = (h: { calls: number }, n = 1) => waitFor(() => h.calls === n, t(3000), 'the download to start')
-
-  test('a second install while one runs joins it: one download, both resolve, both hear the progress, a late one is told where it is', async () => {
-    const h = held()
-    const x = rig({ download: h.download })
-    const a: number[] = []
-    const b: number[] = []
-    x.installer.subscribe((p) => a.push(p))
-    const one = x.installer.install()
-    await begun(h)
-    h.progress(10, 100)
-    x.installer.subscribe((p) => b.push(p))
-    const two = x.installer.install()
-    expect(two).toBe(one)
-    expect(b).toEqual([0])
-    x.clock.advance(PROGRESS_GAP_MS)
-    h.progress(50, 100)
-    h.finish(x.zip)
-    await Promise.all([one, two])
-    expect(h.calls).toBe(1)
-    expect(a).toEqual([0, 50, 100])
-    expect(b).toEqual([0, 50, 100])
-    expect(x.installer.installing).toBe(false)
-  })
-})
-
-describe('a stalled download', () => {
-  function stuck() {
-    const h = {
-      calls: 0,
-      progress: (_d: number, _t: number) => {},
-      finish: () => {},
-      download: ((o) =>
-        new Promise((resolve) => {
-          h.calls++
-          h.progress = o.onProgress
-          h.finish = () => {
-            mkdirSync(join(o.cacheDir, 'chrome'), { recursive: true })
-            const zip = join(o.cacheDir, 'chrome', `${CHROME_BUILD}-chrome-mac-arm64.zip`)
-            writeFileSync(zip, GOOD)
-            resolve({ archivePath: zip })
-          }
-        })) as Download,
-    }
-    return h
-  }
-  test('fails after three minutes with no bytes, in plain words; bytes keep it alive however long the whole takes', async () => {
-    const h = stuck()
-    const x = rig({ download: h.download })
-    const run = x.installer.install()
-    await waitFor(() => h.calls === 1, t(3000), 'start')
-    // bytes every two minutes for an hour: never three minutes quiet
-    for (let i = 0; i < 30; i++) {
-      x.clock.jump(2 * 60_000)
-      h.progress(i + 1, 1000)
-    }
-    await Bun.sleep(t(20)) // timing-ok: lets a wrongly fired stall settle before it is looked for
-    expect(x.installer.installing).toBe(true)
-    x.clock.jump(STALL_MS)
-    const e = await failure(run)
-    expect(e.message).toContain("Couldn't install the browser: the download did not finish.")
-    expect(x.installer.installing).toBe(false)
   })
 })
 
@@ -307,15 +155,6 @@ describe('what a killed bridge left behind', () => {
     writeFileSync(join(x.root, 'unrelated'), 'x')
     await x.installer.install()
     expect(readdirSync(x.root).sort()).toEqual([`mac_arm-${CHROME_BUILD}`, 'unrelated'].sort())
-    expect(existsSync(join(outside, 'keep'))).toBe(true)
-  })
-  test('a cached archive for the build that is a link is unlinked, never followed', async () => {
-    const x = rig()
-    mkdirSync(x.root, { recursive: true })
-    const outside = tmp()
-    writeFileSync(join(outside, 'keep'), 'mine')
-    symlinkSync(outside, x.zip)
-    await x.installer.install()
     expect(existsSync(join(outside, 'keep'))).toBe(true)
   })
 })

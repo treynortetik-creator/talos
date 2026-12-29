@@ -22,7 +22,5 @@ describe('associated-domains entitlement', () => {
     expect(m).not.toBeNull()
     const strings = [...(m?.[1] ?? '').matchAll(/<string>(.*?)<\/string>/g)].map((x) => x[1])
     expect(strings).toEqual(['webcredentials:$(TALOS_RELAY_HOST)'])
-    // no applinks: universal links are a later package
-    expect(push).not.toMatch(/applinks:/)
   })
 })

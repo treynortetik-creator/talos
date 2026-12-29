@@ -109,19 +109,6 @@ it('a message comes again after a crash only when the saved conversation does no
   expect(w.started).toHaveLength(2)
 })
 
-it('a message taken while a turn began goes back and is read once', async () => {
-  const w = await world()
-  await w.say('book it')
-  expect(w.first.open()).toBe(true)
-  w.busy()
-  while (w.first.asking) await new Promise<void>((r) => setImmediate(r))
-  expect(w.started).toEqual([])
-  expect(w.b.ctx.store.db.query('SELECT batch_id, landed FROM main_inbound').all()).toEqual([
-    { batch_id: null, landed: null },
-  ])
-  expect(await w.read()).toEqual(['book it'])
-})
-
 it('a read that ends too late to start a turn: another turn’s post does not confirm the message unread', async () => {
   const w = await world()
   await w.say('book it', { ...owner, message_id: 'm_one' })

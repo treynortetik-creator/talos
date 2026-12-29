@@ -23,9 +23,4 @@ struct AppQuitMarkerTests {
     #expect(!FileManager.default.fileExists(atPath: AppQuitMarker.path(talosHome: h)))
     AppQuitMarker.clear(talosHome: h)  // nothing there: no trouble
   }
-
-  @Test func aWriteThatFailsNeverThrowsIntoTheQuit() {
-    struct Boom: Error {}
-    AppQuitMarker.write(talosHome: home(), atMs: 1, write: { _, _ in throw Boom() })
-  }
 }

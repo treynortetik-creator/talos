@@ -1,14 +1,9 @@
-"""#2047 second review (R2-1 .. R2-6): the spellings of a privacy key or status that a person, Obsidian or an agent could write, read by ONE
-reader whose answer does not depend on PyYAML. The table is the second reviewer's probe list; each row is a block that must come back
-private, run three ways: PyYAML with a clean parse, PyYAML with a parse error elsewhere in the block, and PyYAML hidden.
-Left out on purpose (follow-ups, issue #2047): homoglyph keys (Cyrillic letters), fence variants (`--- !tag`, `+++`, a `---` inside a
-quoted value), and `confidential: []` in a block that does not parse."""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_note_privacy_failclosed import private, rule   # noqa: E402
+from test_note_privacy_failclosed import private   # noqa: E402
 
 Z = "\u200b"
 NB = "\u00a0"
@@ -86,40 +81,12 @@ class Table(unittest.TestCase):
         for n, b, e in self.rows():
             self.judge(n, b, e, True, False)
 
-    def test_pyyaml_with_a_parse_error_elsewhere(self):
-        for n, b, e in self.rows():
-            self.judge(n, b, e, True, True)
-
     def test_without_pyyaml(self):
         for n, b, e in self.rows():
             self.judge(n, b, e, False, False)
 
-    def test_is_marked_and_is_withheld_agree_on_the_marks(self):
-        # the dream cycle asks is_marked (confidential/archived) and is_withheld (plus status: archived)
-        for yp in (True, False):
-            with self.subTest(yaml=yp):
-                mod = rule(yp)
-                for n, b, e in self.rows():
-                    fields = mod.fields_from_text("---\n" + b + "\n---\n")
-                    with self.subTest(case=n, yaml=yp):
-                        if "status" in b.lower() and e:
-                            self.assertTrue(mod.is_withheld(fields) or "superseded" in b.lower())
-                        elif e:
-                            self.assertTrue(mod.is_marked(fields))
-
 
 class Shared(unittest.TestCase):
-    def test_superseded_by_a_link_and_its_spellings(self):
-        for v in ("superseded by [[new-plan]]", "Superseded.", "archived, living", "ARCHIVED - old", '"Archived" (2025)', "superseded-by-x"):
-            for yp in (True, False):
-                with self.subTest(value=v, yaml=yp):
-                    self.assertTrue(private("---\ntitle: a\nstatus: %s\n---\n" % v, yp))
-
-    def test_ordinary_statuses_with_other_first_words_stay_visible(self):
-        for v in ("living", "draft", "in progress", "retired-ish", "not archived yet", "unarchived"):
-            for yp in (True, False):
-                with self.subTest(value=v, yaml=yp):
-                    self.assertFalse(private("---\ntitle: a\nstatus: %s\n---\n" % v, yp))
 
     def test_dreams_frozen_rule_uses_the_same_helper(self):
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dream"))

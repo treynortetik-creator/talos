@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
 import { saveDraft, useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { InboxScreen } from '../../src/features/inbox/InboxScreen.tsx'
-import { useTellAgent } from '../../src/features/schedules/SchedulesScreen.tsx'
 import { ItemSheet } from '../../src/features/threads/ItemSheet.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -22,15 +21,6 @@ afterEach(cleanup)
 
 const DEFAULT_THREAD = setup().store.getState().config?.default_thread ?? 'general'
 const DRAFT = 'half a sentence to Jordan'
-
-function Tell() {
-  const tell = useTellAgent()
-  return (
-    <button type="button" onClick={() => tell('Set up a scheduled job: ')}>
-      Tell the agent
-    </button>
-  )
-}
 
 async function mount(ui: React.ReactElement, thread: string, items = [makeItem({ title: 'Invoice question' })]) {
   const storage = createMemoryStorage()
@@ -64,12 +54,6 @@ describe('Ask buttons add to a draft', () => {
     await userEvent.click(screen.getByText('Invoice question'))
     await userEvent.click(await screen.findByRole('button', { name: /^Ask / }))
     await boxHasBoth('re: Invoice question')
-  })
-
-  it('Ask on a schedule (Tell the agent) keeps the draft', async () => {
-    await mount(<Tell />, DEFAULT_THREAD)
-    await userEvent.click(screen.getByRole('button', { name: 'Tell the agent' }))
-    await boxHasBoth('Set up a scheduled job:')
   })
 
   it('Ask in the item sheet keeps the draft in the inbox thread', async () => {

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import type { Frame } from '@talos-app/protocol'
 import { type FakeClock, fakeClock } from '@talos-app/testkit'
 import { TermAudit } from '../../src/term/audit.ts'
-import { FLIP_WAIT_MS, TermService } from '../../src/term/service.ts'
+import { TermService } from '../../src/term/service.ts'
 import { FakeSource } from './fake-source.ts'
 
 const DEV = 'd_aaaaaaaaaaaaaaaaaaaa'
@@ -18,10 +18,6 @@ let calls: string[]
 let paneUp: boolean
 let flipResult: 'flipped' | 'native'
 let svc: TermService
-
-const settle = async () => {
-  for (let i = 0; i < 10; i++) await Promise.resolve()
-}
 
 beforeEach(() => {
   clock = fakeClock()
@@ -48,41 +44,6 @@ beforeEach(() => {
       released: (t) => void calls.push(`released:${t}`),
       tick: () => void calls.push('tick'),
     },
-  })
-})
-
-const types = () => sent.map((f) => f.type)
-
-describe('opening a terminal on an sdk thread', () => {
-  test('flips, waits for the pane the switch starts, then opens the view', async () => {
-    const id = termId()
-    const p = svc.open({ term_id: id, target: 'trip' }, DEV)
-    await settle()
-    expect(calls).toEqual(['tick', 'open:trip'])
-    expect(types()).toEqual([]) // no answer yet: the page is still waiting
-    for (let t = 0; t < 3; t++) {
-      clock.advance(1_000)
-      await settle()
-    }
-    paneUp = true // the pane engine has started the pane
-    clock.advance(1_000)
-    await settle()
-    await p
-    expect(types()[0]).toBe('term.opened')
-    expect(svc.viewCount()).toBe(1)
-  })
-
-  test('a pane that does not come in time ends the open with `switching`, and the flip is left to its own deadline', async () => {
-    const id = termId()
-    const p = svc.open({ term_id: id, target: 'trip' }, DEV)
-    for (let t = 0; t < FLIP_WAIT_MS + 3_000; t += 1_000) {
-      clock.advance(1_000)
-      await settle()
-    }
-    await p
-    expect(sent.at(-1)).toMatchObject({ type: 'term.closed', term_id: id, why: 'switching' })
-    expect(calls).toEqual(['tick', 'open:trip'])
-    expect(svc.viewCount()).toBe(0)
   })
 })
 

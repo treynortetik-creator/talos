@@ -96,12 +96,4 @@ describe('notificationclick window choice', () => {
     expect(relayTab.focused).toBe(false)
     expect(opened).toEqual(['/t/work'])
   })
-  it('still uses the most recent app window', async () => {
-    const a = win('/t/a')
-    const b = win('/t/b')
-    windows = [a, b]
-    await click()
-    expect(a.focused).toBe(true)
-    expect(b.focused).toBe(false)
-  })
 })

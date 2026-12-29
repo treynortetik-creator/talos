@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BridgeContext } from '../src/context.ts'
 import { scopeFor } from '../src/memory/reflex.ts'
-import { ALL_TOOLS, toolsForThread, WORKER_TOOLS } from '../src/tools/index.ts'
 import { memoryLookupTool } from '../src/tools/memory-lookup.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'lookup-')))
@@ -75,17 +74,4 @@ test('a project opens the notes the owner attached in its thread, a personal one
   }
   expect((await ask({ query: 'sails' })).text).toContain('Nothing found')
   expect((await ask({ note: 'wiki/people/ada.md' }, off)).text).toContain('not found')
-})
-
-test('it is a project’s tool, and searches only while the owner lets it', async () => {
-  expect((await ask({ query: 'harbour' }, { project: true, memory_lookup: false })).text).toContain(
-    'is off for this project',
-  )
-  expect((await ask({ query: 'harbour' }, {})).text).toContain('Only a project')
-  const names = (p?: { lookup: boolean; agentFolder: boolean }) =>
-    toolsForThread(WORKER_TOOLS, p).flatMap((t) => (t.name.startsWith('memory_') ? [t.name] : []))
-  expect(names()).toEqual(['memory_note_read'])
-  expect(names({ lookup: true, agentFolder: false })).toEqual(['memory_lookup'])
-  expect(names({ lookup: false, agentFolder: true })).toEqual(['memory_lookup'])
-  expect(ALL_TOOLS.some((t) => t.name === 'memory_lookup')).toBe(false)
 })

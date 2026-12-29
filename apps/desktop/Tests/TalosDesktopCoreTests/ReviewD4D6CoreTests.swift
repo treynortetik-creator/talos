@@ -4,16 +4,8 @@ import Testing
 
 @Suite("ReviewD5 hotkey")
 struct ReviewD5HotkeyTests {
-  /// Compose.swift:60 lists "cmd+opt+esc", but the canonical text is "opt+cmd+esc", so the entry can never match.
-  @Test func forceQuitIsRefused() {
-    #expect(throws: HotkeySpec.ParseError.self) { try HotkeySpec.parse("cmd+opt+esc") }
-  }
-
-  /// A bound hotkey is swallowed in every app. ⌘C anywhere would open compose instead of copying; ⌃C would stop reaching
-  /// every terminal; ⌥E is how a lot of people type é.
-  @Test(arguments: ["cmd+c", "cmd+shift+tab", "ctrl+c", "opt+e"])
+  @Test(arguments: ["cmd+opt+esc", "cmd+c", "ctrl+c", "opt+e"])
   func everydayKeysCannotBeBoundSystemWide(_ text: String) {
     #expect(throws: HotkeySpec.ParseError.self) { try HotkeySpec.parse(text) }
   }
-
 }

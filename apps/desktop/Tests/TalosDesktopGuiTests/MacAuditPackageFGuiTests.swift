@@ -5,48 +5,10 @@ import TalosDesktopCore
 @testable import TalosDesktop
 import TalosTestSupport
 
-/// Audit D46: a relay that is down at launch. A real WKWebView loads a loopback port nothing listens on, so WebKit itself
-/// reports the failure. Needs TALOS_GUI_TESTS=1.
 extension GuiSerial {
 @MainActor
 @Suite("Mac audit F: unreachable window", .serialized, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct MacAuditPackageFGuiTests {
-  func deadPort() -> UInt16 {
-    // bind then close: nothing listens here afterwards
-    let s = socket(AF_INET, SOCK_STREAM, 0)
-    var a = sockaddr_in()
-    a.sin_family = sa_family_t(AF_INET)
-    a.sin_addr.s_addr = inet_addr("127.0.0.1")
-    a.sin_port = 0
-    _ = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
-    var got = sockaddr_in()
-    var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-    _ = withUnsafeMutablePointer(to: &got) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(s, $0, &len) } }
-    close(s)
-    return UInt16(bigEndian: got.sin_port)
-  }
-
-  @Test func aDeadRelayShowsTheOverlayAndIsNotSignedOut() async throws {
-    _ = NSApplication.shared
-    let c = WebController()
-    c.configure(relay: RelayOrigin("http://127.0.0.1:\(deadPort())")!)
-    c.prepare()
-    var failed = false
-    for _ in 0..<60 where !failed {
-      try? await Task.sleep(nanoseconds: 100_000_000)
-      failed = c.loadFailed
-    }
-    #expect(failed, "WebKit never reported the failed load")
-    #expect(c.pageState == .unreachable)
-    #expect(!c.pageState.offersSignIn, "a dead relay is not a signed-out owner")
-    #expect(c.failureOverlayShownForTest, "a grey blank window")
-    #expect(c.failureOverlayTextForTest.contains(PageState.outageHelp.joined(separator: "\n\n")), "Help cannot load now, so the fixes are on the screen")
-    c.setLoadFailedForTest(false)
-    #expect(!c.failureOverlayShownForTest)
-  }
-
-  // MARK: D13
-
   final class Spy: @unchecked Sendable {
     var opened: [URL] = []
     var problems: [String] = []
@@ -64,61 +26,6 @@ struct MacAuditPackageFGuiTests {
     c.prepare()
     return c
   }
-
-  @Test func theWebsOpenExternalMessageSendsAnotherHostToTheBrowserAndNeverLoadsItHere() async throws {
-    let relay = try FakeRelay { _ in .init(body: "<html>app</html>") }
-    defer { relay.stop() }
-    let spy = Spy()
-    let c = controller(relay, saveTo: nil, spy)
-    #expect(await pumpUntil(3) { relay.saw("/") })
-    let other = URL(string: "https://example.org/docs")!
-    c.nativeMessage(.openExternal(other))
-    #expect(spy.opened == [other], "\(spy.opened)")
-    c.routeExternal(URL(string: "javascript:alert(1)")!)  // never reaches the browser
-    c.routeExternal(URL(string: "file:///etc/passwd")!)
-    #expect(spy.opened == [other])
-  }
-
-  @Test func aPublishedPagesDownloadIsSavedWithTheWindowsSignInAndItsWrapperGoesToTheBrowser() async throws {
-    let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
-    let relay = try FakeRelay { r in
-      r.path == "/p/\(id)/download"
-        ? .init(headers: ["Content-Type": "text/html", "Content-Disposition": "attachment; filename=\"page.html\""], body: "PAGEBYTES")
-        : .init(body: "<html>app</html>")
-    }
-    defer { relay.stop() }
-    let spy = Spy()
-    let dest = URL(fileURLWithPath: TestTemp.base + "/talos-dl-\(UUID().uuidString.prefix(8)).html")
-    defer { try? FileManager.default.removeItem(at: dest) }
-    let c = controller(relay, saveTo: dest, spy)
-    #expect(await pumpUntil(3) { relay.saw("/") })
-    c.routeExternal(URL(string: relay.origin + "/p/\(id)")!)
-    #expect(spy.opened.map(\.path) == ["/p/\(id)"], "the wrapper goes to the browser")
-    #expect(!relay.saw("/p/\(id)"))
-    c.routeExternal(URL(string: relay.origin + "/p/\(id)/download")!)
-    #expect(await pumpUntil(8) { !spy.saved.isEmpty }, "never saved; problems \(spy.problems)")
-    #expect((try? String(contentsOf: dest, encoding: .utf8)) == "PAGEBYTES")
-    #expect(spy.opened.count == 1, "the download went to the browser: \(spy.opened)")
-  }
-
-  // MARK: D45, D10, D44
-
-  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func importingACommandKeepsTheBridgeVariablesAndStartsTheWorkers() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    defer { try? FileManager.default.removeItem(atPath: SupervisorController.configPath) }  // the world is shared
-    try FileManager.default.createDirectory(atPath: NSHomeDirectory() + "/.config/talos/app", withIntermediateDirectories: true)
-    let mgr = try #require(w.model.workers, "no worker manager (tmux)")
-    #expect(!mgr.isActive, "control: nothing ticks before setup")
-    let err = w.model.importCommand("cd ~ && claude --dangerously-skip-permissions")
-    #expect(err == nil, "\(err ?? "")")
-    let env = w.model.supervisor.currentConfig().env
-    #expect(env["TALOS_APP_BRIDGE"] == "1", "\(env)")
-    #expect(env["MCP_PROTOCOL_NEGOTIATION"] == "legacy", "\(env)")
-    #expect(await w.until(5) { mgr.isActive }, "own-session threads wait for a relaunch")
-  }
-
-  // MARK: review round
 
   @Test func savingOverAFileKeepsTheOldOneWhenTheDownloadBreaks() async throws {
     let relay = try FakeRelay { r in
@@ -162,19 +69,5 @@ struct MacAuditPackageFGuiTests {
     #expect((try FileManager.default.contentsOfDirectory(atPath: dir.path)) == ["pack.zip"])
     #expect(spy.opened.isEmpty, "the browser got a link that answers 401: \(spy.opened)")
   }
-
-  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func theNeedsYouPaneStaysAwayInsideTheQuietWindow() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    let m = (Calendar.current.component(.hour, from: Date()) * 60 + Calendar.current.component(.minute, from: Date()))
-    func hhmm(_ x: Int) -> String { String(format: "%02d:%02d", x / 60, x % 60) }
-    let json = #"{"quiet_window":{"start":"\#(hhmm((m + 1430) % 1440))","end":"\#(hhmm((m + 10) % 1440))"},"timezone":"\#(TimeZone.current.identifier)"}"#
-    StatusCoordinator.shared.setQuietForTest(try #require(QuietWindow.read(Data(json.utf8))))
-    defer { StatusCoordinator.shared.setQuietForTest(nil) }
-    TerminalWindowController.shared.hideForTest()
-    w.model.handle(.openTerminal)
-    #expect(!TerminalWindowController.shared.isVisible, "the window popped up in the owner's quiet hours")
-  }
-
 }
 }

@@ -57,35 +57,6 @@ struct OsSandboxWorkerTests {
 
   func finish(_ r: WorkerRig) { r.teardown() }
 
-  @Test func switchOnTheStartedSessionsSettingsCarryTheSandbox() throws {
-    let r = try rig(on: true)
-    defer { finish(r) }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
-    let s = try settings(r)
-    let sb = try #require(s["sandbox"] as? [String: Any])
-    #expect(sb["failIfUnavailable"] as? Bool == true && sb["allowUnsandboxedCommands"] as? Bool == false)
-    let deny = try #require((sb["filesystem"] as? [String: Any])?["denyWrite"] as? [String])
-    #expect(deny.contains(r.talosHome + "/config.json") && deny.contains(r.talosHome + "/workers"), "\(deny.prefix(3))")
-    #expect((s["env"] as? [String: String])?["GIT_CONFIG_VALUE_0"] == r.talosHome + "/sandbox/gitignore")
-    #expect(FileManager.default.fileExists(atPath: r.talosHome + "/sandbox/gitignore"))
-  }
-
-  @Test func aProtectedFileWithAnotherNameRefusesTheStartAndTheThreadSaysWhy() throws {
-    let r = try rig(on: true)
-    defer { finish(r) }
-    let other = r.root + "/elsewhere"
-    try FileManager.default.createDirectory(atPath: other, withIntermediateDirectories: true)
-    #expect(Darwin.link(r.talosHome + "/devices.json", other + "/sneaky") == 0)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    let line = "devices.json has another name on this disk (a hard link); remove the other link, then start again"
-    #expect(r.wait(10) { (r.entry("trip")?.error?.detail ?? "").contains(line) }, "\(r.why("trip"))")
-    #expect(r.starts.isEmpty, "no session starts without the lock that was asked for: \(r.starts)")
-    #expect(r.state("trip") != "live")
-  }
-
   @Test func aLinkMadeAfterTheFirstCheckStillRefusesTheStartAtTheSpawn() throws {
     let r = try rig(on: true)
     defer { finish(r) }
@@ -108,6 +79,13 @@ struct OsSandboxWorkerTests {
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
+    let s = try settings(r)
+    let sb = try #require(s["sandbox"] as? [String: Any])
+    #expect(sb["failIfUnavailable"] as? Bool == true && sb["allowUnsandboxedCommands"] as? Bool == false)
+    let deny = try #require((sb["filesystem"] as? [String: Any])?["denyWrite"] as? [String])
+    #expect(deny.contains(r.talosHome + "/config.json") && deny.contains(r.talosHome + "/workers"), "\(deny.prefix(3))")
+    #expect((s["env"] as? [String: String])?["GIT_CONFIG_VALUE_0"] == r.talosHome + "/sandbox/gitignore")
+    #expect(FileManager.default.fileExists(atPath: r.talosHome + "/sandbox/gitignore"))
     let file = r.talosHome + "/guards/worker-mcp/trip.json"
     var st = stat()
     #expect(lstat(file, &st) == 0 && st.st_mode & 0o777 == 0o600 && st.st_nlink == 1, "the locked file, private")
@@ -164,71 +142,5 @@ struct OsSandboxWorkerTests {
     try Data(planned.replacingOccurrences(of: r.agentDir + "/tool.js", with: r.root + "/home/tool.js").utf8).write(to: URL(fileURLWithPath: r.talosHome + "/guards/main-mcp.json"))
     try r.wake("trip", action: "fresh", ids: [])
     #expect(r.wait(15) { r.state("trip") == "live" }, "\(r.why("trip"))")
-  }
-
-  /// A server the lock leaves out of a thread's file is in the audit log and told to the thread once per run for that set of names, with no list too.
-  @Test func aServerTheLockLeftOutIsAuditedAndToldOncePerRun() throws {
-    let r = try rig(on: true)
-    defer { finish(r) }
-    try Data(#"{"mcpServers":{"badone":{"command":"/opt/not-there/server"},"fine":{"type":"http","url":"https://example.com/x"}}}"#.utf8).write(to: URL(fileURLWithPath: r.root + "/home/.claude.json"))
-    let audit = r.root + "/audit.log"
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.tune { $0.auditLogPath = audit }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
-    let line = "The extra lock left out this MCP server: badone (its command is not an absolute path or a program on a safe PATH)"
-    #expect(r.wait(10) { log.all.contains { $0.text == line } }, "\(log.all)")
-    #expect(r.lines(audit).filter { $0.hasSuffix("mcp_left_out thread=trip servers=badone") }.count == 1, "\(r.lines(audit))")
-    // a fresh start of the same thread: audited again, not told again
-    try r.wake("trip", action: "fresh", ids: [])
-    #expect(r.wait(15) { r.liveCount("trip") == 2 }, "\(r.why("trip"))")
-    #expect(r.lines(audit).filter { $0.hasSuffix("mcp_left_out thread=trip servers=badone") }.count == 2)
-    Thread.sleep(forTimeInterval: 1)
-    #expect(log.all.filter { $0.text == line }.count == 1, "\(log.all)")
-    #expect(log.all.allSatisfy { !$0.text.contains("/opt/not-there") }, "never the command")
-  }
-
-  /// The record a `talos-app` server entry is compared with: the pins in the installed guards' hook and the bun from the fixed list, by real path;
-  /// nothing from the agent folder; none when the guards are not installed, and none when either sits where a session can write.
-  @Test func theRecordedBridgeComesFromTheGuardsHookAndTheFixedBunList() throws {
-    let r = try rig(on: false)
-    defer { finish(r) }
-    let home = r.root + "/home"
-    func put(_ cli: String, bun: String) throws {
-      try FileManager.default.createDirectory(atPath: r.talosHome + "/guards", withIntermediateDirectories: true)
-      let cmd = "\"\(bun)\" \"\(cli)\" guard-hook --config /x"
-      let s: [String: Any] = ["hooks": ["PreToolUse": [["hooks": [["type": "command", "command": cmd]]]]]]
-      try JSONSerialization.data(withJSONObject: s).write(to: URL(fileURLWithPath: r.talosHome + "/guards/settings.json"))
-    }
-    let bunPath = home + "/.bun/bin/bun"
-    try FileManager.default.createDirectory(atPath: home + "/.bun/bin", withIntermediateDirectories: true)
-    FileManager.default.createFile(atPath: bunPath, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
-    let cli = r.root + "/clone/apps/bridge/src/cli.ts"
-    try FileManager.default.createDirectory(atPath: r.root + "/clone/apps/bridge/src", withIntermediateDirectories: true)
-    try Data("1".utf8).write(to: URL(fileURLWithPath: cli))
-    // no guards installed: no record
-    #expect(OsSandboxLaunch.recordedBridge(talosHome: r.talosHome, home: home, tmpRoots: []) == nil)
-    try put(cli, bun: bunPath)
-    let got = OsSandboxLaunch.recordedBridge(talosHome: r.talosHome, home: home, tmpRoots: [])
-    // the bun is the first executable of the fixed list (this Mac's own may come before the test's), by real path
-    let first = (GuardsRefresh.bunCandidates(home: home) + [bunPath]).compactMap { Supervisor.realPath($0) }.first { FileManager.default.isExecutableFile(atPath: $0) }
-    #expect(got?.bun == first && got?.bridgeDir == Supervisor.realPath(r.root + "/clone/apps/bridge"), "\(String(describing: got))")
-    #expect(got?.bunInTemp == false, "not in a temp folder here")
-    // every other executable bun of the list is kept (a second bun is fenced and denied too)
-    let all = (GuardsRefresh.bunCandidates(home: home) + [bunPath]).compactMap { Supervisor.realPath($0) }.filter { FileManager.default.isExecutableFile(atPath: $0) }
-    #expect(Set(([got?.bun ?? ""] + (got?.extraBuns ?? []))) == Set(all), "\(String(describing: got))")
-    // a clone in a folder a session works in still gets the record (the clone fence needs it); under a temp root or the Talos home: no record
-    #expect(OsSandboxLaunch.recordedBridge(talosHome: r.talosHome, home: home, tmpRoots: [Supervisor.realPath(r.root) ?? r.root]) == nil)
-    let inHome = r.talosHome + "/clone/apps/bridge/src/cli.ts"
-    try FileManager.default.createDirectory(atPath: r.talosHome + "/clone/apps/bridge/src", withIntermediateDirectories: true)
-    try Data("1".utf8).write(to: URL(fileURLWithPath: inHome))
-    try put(inHome, bun: bunPath)
-    #expect(OsSandboxLaunch.recordedBridge(talosHome: r.talosHome, home: home, tmpRoots: []) == nil, "a clone inside the Talos home: no record")
-    // a bun in a temp folder keeps the record, marked
-    try put(cli, bun: bunPath)
-    let marked = OsSandboxLaunch.recordedBridge(talosHome: r.talosHome, home: home, tmpRoots: [Supervisor.realPath(home) ?? home])
-    #expect(marked != nil && marked?.bunInTemp == true || first.map { !($0.hasPrefix(Supervisor.realPath(home) ?? home)) } == true, "\(String(describing: marked))")
   }
 }

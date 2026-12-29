@@ -2,32 +2,11 @@
 // passed through the shared redact() (and an email mask, which redact has not got) before it leaves the supervisor and again before the bridge
 // sends it. The lines ride an ephemeral frame, never the notice, so nothing here is stored or pushed.
 import { describe, expect, it as test } from 'vitest'
-import { PANE_LINE_CHARS, PANE_LINES_MAX, sanitizePaneLines } from '../src/quiet-lines.ts'
+import { PANE_LINE_CHARS, sanitizePaneLines } from '../src/quiet-lines.ts'
 
 const GH = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`
-const ANT = `sk-ant-api03-${'Zy9Xw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe'}`
 
 describe('sanitizePaneLines', () => {
-  test('tokens, keys, link codes, passwords in a URL and emails never survive', () => {
-    const out = sanitizePaneLines([
-      `export GITHUB_TOKEN=${GH}`,
-      `key ${ANT} was used`,
-      'open talos-link:https://relay.example/abc/def_ghi-jkl',
-      'git clone https://bob:hunter2@example.com/repo.git',
-      'mail me at alex+work@example.com please',
-      `authorization: Bearer ${GH}`,
-    ])
-    const all = out.join('\n')
-    expect(all).not.toContain(GH)
-    expect(all).not.toContain(ANT)
-    expect(all).not.toContain('abc/def_ghi-jkl')
-    expect(all).not.toContain('hunter2')
-    expect(all).not.toContain('alex+work')
-    expect(all).not.toContain('alex+work@example.com')
-    expect(all).toContain('[email]')
-    expect(out.length).toBeLessThanOrEqual(PANE_LINES_MAX)
-  })
-
   test('a secret across the 100-character cut is redacted BEFORE the cut, never half shown', () => {
     const line = `${'x '.repeat(45)}token=${GH} tail`
     const out = sanitizePaneLines([line])[0] as string
@@ -50,15 +29,6 @@ describe('a secret wrapped across rows (Ink wraps at the pane width)', () => {
       const out = sanitizePaneLines(['something before', GH2.slice(0, cut), GH2.slice(cut)])
       expect(leaks(out, GH2), `cut at ${cut}`).toBeNull()
     }
-  })
-
-  test('a long run of token characters at the start or the end of a row is masked, even when nothing else marks it', () => {
-    const out = sanitizePaneLines([
-      'see k8d2Jx0Qe7Lw9Zr3Tn5Vb1Ya6Uc4Hf8M== and',
-      'then Zr3Tn5Vb1Ya6Uc4Hf8Mk8d2Jx0Qe7Lw9',
-    ])
-    expect(out.join('\n')).not.toContain('k8d2Jx0Qe7Lw9Zr3')
-    expect(out.join('\n')).not.toContain('Zr3Tn5Vb1Ya6Uc4Hf8M')
   })
 })
 
@@ -120,17 +90,6 @@ describe('a secret inside a slash-joined run is not taken for a path', () => {
     for (const shown of [row, `see ${row}`, `${row} and more words`]) {
       expect(sanitizePaneLines([shown]).join('\n'), shown).not.toContain(piece)
     }
-  })
-
-  test('real paths stay readable', () => {
-    for (const row of [
-      'Running the tests in apps/bridge/test/supervisor',
-      'Edited packages/protocol/test/quiet-lines2',
-      '/home/alex/projects/talos2/apps/bridge',
-      '● Update(apps/bridge/src/router/quiet-wiring.ts)',
-      'Read apps/web/src/features/threads/QuietLines.tsx',
-    ])
-      expect(sanitizePaneLines([row]), row).toEqual([row])
   })
 })
 

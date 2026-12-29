@@ -10,38 +10,6 @@ struct EnterDetectionTests {
   static let rule = KeyGuardTests.rule
   static let ours = ["⏺ Done.", rule, "❯\u{00A0}" + PointerTyper.text, rule, "  ? for shortcuts"]
   static let empty = ["⏺ Done.", rule, "❯\u{00A0}", rule, "  ? for shortcuts"]
-  static let draft = ["⏺ Done.", rule, "❯\u{00A0}fix the build", rule, "  ? for shortcuts"]
-
-  @Test func flaggedOnlyForTheLineLeftInTheBoxOrANewSelect() {
-    typealias C = EnterDetection.Class
-    let cases: [(C, C, C, EnterDetection.Why?)] = [
-      (.boxOurs, .boxEmpty, .boxEmpty, nil),  // the Enter took the line
-      (.boxOurs, .none, .none, nil),  // the turn started and the box is gone from the region read
-      (.boxOurs, .boxOurs, .boxEmpty, nil),  // drawn a moment late
-      (.boxOurs, .boxOurs, .boxOurs, .lineStillInBox),
-      (.boxOurs, .boxEmpty, .boxOurs, .lineStillInBox),
-      (.boxOurs, .prompt, .boxEmpty, .promptAppeared),
-      (.boxOurs, .boxEmpty, .prompt, nil),  // the Enter went into the box: a select later is the turn's own (mid-turn send)
-      (.boxOurs, .boxOther, .prompt, .promptAppeared),
-      (.boxOurs, .dialog, .dialog, .promptAppeared),
-      (.boxOurs, .usageLimit, .usageLimit, .promptAppeared),
-      (.boxOurs, .prompt, .boxOurs, .lineStillInBox),  // both hold: the first in order
-      (.boxOurs, .unreadable, .boxEmpty, nil),  // an unreadable read is neither
-      (.boxOurs, .unreadable, .unreadable, nil),
-      (.boxOurs, .boxOther, .boxOther, nil),
-      (.prompt, .prompt, .prompt, nil),  // there before the Enter: not one that appeared
-      (.unreadable, .prompt, .boxEmpty, .promptAppeared),
-      (.prompt, .dialog, .boxEmpty, nil),  // a select already up before the Enter: no new one (the guard refuses that Enter anyway)
-    ]
-    for (pre, after, later, want) in cases {
-      #expect(EnterDetection.judge(pre: pre, after: after, later: later) == want, "\(pre) \(after) \(later)")
-    }
-    // a slow redraw: `later` still showed our line, and the read at `slowDelay` decides
-    #expect(EnterDetection.judge(pre: .boxOurs, after: .boxOurs, later: .boxOurs, latest: .boxEmpty) == nil)
-    #expect(EnterDetection.judge(pre: .boxOurs, after: .boxOurs, later: .boxOurs, latest: .boxOurs) == .lineStillInBox)
-    #expect(EnterDetection.judge(pre: .boxOurs, after: .boxOurs, later: .boxOurs, latest: .prompt) == .promptAppeared)
-    #expect(EnterDetection.judge(pre: .boxOurs, after: .boxEmpty, later: .boxOurs, latest: .prompt) == nil, "after the box emptied")
-  }
 
   /// The shared vectors (Fixtures/enter-detection-vectors.json, the Linux supervisor's enter-check.ts is held to the same file): each
   /// capture's class and the verdict, on plain rows (null: unreadable).

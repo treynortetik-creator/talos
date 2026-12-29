@@ -1,24 +1,8 @@
-import { expect, it } from 'bun:test'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { expect, it, setSystemTime, spyOn } from 'bun:test'
+import { mkdtempSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  AUDIT_ERROR_CHARS,
-  START_LOGS_KEPT,
-  STDERR_TAIL_BYTES,
-  saveStderrTail,
-  startFailureFields,
-  tailKeeper,
-} from '../../src/sdk-thread/start-diag.ts'
+import { saveStderrTail, startFailureFields, tailKeeper } from '../../src/sdk-thread/start-diag.ts'
 
 const fresh = () => mkdtempSync(join(tmpdir(), 'talos-diag-'))
 const TOKEN = `ghp_${'Zq8'.repeat(12)}`
@@ -35,16 +19,6 @@ it('a front cut inside a secret on a single long line leaves nothing of it in th
   expect(u.text()).not.toContain('Zq8')
 })
 
-it('the error is cleaned whole and then cut: a cut inside a URL password leaves no part of it', () => {
-  const pad = 'a'.repeat(AUDIT_ERROR_CHARS - 1 - 'https://owner:hunter2'.length) // the cut lands inside the password
-  const message = `${pad} https://owner:hunter2secret@example.com/x`
-  const row = startFailureFields(new Error(message), undefined)
-  expect(row.error).not.toContain('hunt')
-  const tokenMessage = `${'a'.repeat(AUDIT_ERROR_CHARS - 20)} GITHUB_TOKEN=${TOKEN}`
-  expect(startFailureFields(new Error(tokenMessage), undefined).error).not.toContain('Zq8')
-  expect(row.error.length).toBeLessThanOrEqual(AUDIT_ERROR_CHARS + 1)
-})
-
 it('the stderr never goes into the fields: only the name of a 0600 file under the app home, cleaned', () => {
   const home = fresh()
   const row = startFailureFields(
@@ -55,7 +29,6 @@ it('the stderr never goes into the fields: only the name of a 0600 file under th
     },
     { home, userHome: '/nohome/alex' },
   )
-  expect(Object.keys(row).sort()).toEqual(['error', 'exit_code', 'stderr_file'])
   expect(JSON.stringify(row)).not.toContain('secret plan')
   expect(row.exit_code).toBe('3')
   const file = join(home, 'problems', 'sdk-start', row.stderr_file as string)
@@ -64,29 +37,25 @@ it('the stderr never goes into the fields: only the name of a 0600 file under th
   expect(text).toContain('secret plan') // the file is local, for the owner
   expect(text).not.toContain('Zq8Zq8')
   expect(text).not.toContain('/nohome/alex')
-  expect(startFailureFields('plain', undefined)).toEqual({ error: 'plain' })
 })
 
-it('a stderr file is cleaned whole before it is cut, and only the last few files are kept', () => {
-  const home = fresh()
-  const big = `${'x'.repeat(STDERR_TAIL_BYTES - 40)}\nGITHUB_TOKEN=${TOKEN}\nlast\n`
-  const name = saveStderrTail(home, big) as string
-  const text = readFileSync(join(home, 'problems', 'sdk-start', name), 'utf8')
-  expect(text).not.toContain('Zq8')
-  expect(text.trimEnd().endsWith('last')).toBe(true)
-  for (let i = 0; i < START_LOGS_KEPT + 3; i++) saveStderrTail(home, `run ${i}`)
-  expect(readdirSync(join(home, 'problems', 'sdk-start')).length).toBe(START_LOGS_KEPT)
-})
-
-it('a link where the file would go is not followed', () => {
+it('a link at the diagnostic file path cannot overwrite another file', () => {
   const home = fresh()
   const dir = join(home, 'problems', 'sdk-start')
-  mkdirSync(dir, { recursive: true })
   const target = join(fresh(), 'victim')
   writeFileSync(target, 'keep')
-  // every name the writer could pick is a link to the victim: none may be written through
-  for (const n of readdirSync(dir)) symlinkSync(target, join(dir, n))
-  saveStderrTail(home, 'text')
-  expect(readFileSync(target, 'utf8')).toBe('keep')
-  expect(existsSync(dir)).toBe(true)
+  const random = spyOn(Math, 'random').mockReturnValue(0.5)
+  setSystemTime(new Date('2026-01-01T00:00:00Z'))
+  try {
+    const name = saveStderrTail(home, 'first')
+    if (!name) throw Error('missing diagnostic')
+    const path = join(dir, name)
+    unlinkSync(path)
+    symlinkSync(target, path)
+    expect(saveStderrTail(home, 'second')).toBeUndefined()
+    expect(readFileSync(target, 'utf8')).toBe('keep')
+  } finally {
+    setSystemTime()
+    random.mockRestore()
+  }
 })

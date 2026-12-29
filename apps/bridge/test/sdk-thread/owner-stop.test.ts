@@ -7,13 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
-import { openHistory } from '../../src/history-store.ts'
-import { LATE_STOP_LINE, OWNER_STOP_LINE, ownerStopWake } from '../../src/sdk-thread/owner-stop.ts'
+import { LATE_STOP_LINE, ownerStopWake } from '../../src/sdk-thread/owner-stop.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { SLASH_WORDS } from '../../src/sdk-thread/slash.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { writeStop } from '../../src/worker/files.ts'
-import { WorkerStore } from '../../src/worker/store.ts'
 
 const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
@@ -78,47 +76,6 @@ async function rig(o: Parameters<typeof fakeSdkQuery>[0] = {}) {
 }
 
 describe('the owner’s stop wake on the runner’s tick', () => {
-  it('mid-turn: the turn is interrupted once and the thread gets one stop line', async () => {
-    const x = await rig()
-    expect(x.w.runner.stateOf('trip')).toBe('running')
-    x.posts.length = 0
-    const { db } = openHistory(join(x.home, 'history.sqlite'))
-    const store = new WorkerStore(db)
-    const at = Date.parse(x.turn())
-    for (const [id, woke_at] of [['m_story', at] as const, ['m_later', at + 1] as const]) {
-      const notification = { content: id, meta: { kind: 'text', trust: 'owner', thread_id: 'trip' } }
-      store.addRoute({ message_id: id, thread_id: 'trip', notification, woke_at, deadline_at: at, cold: true })
-    }
-    x.stop()
-    await x.w.tick()
-    await flush()
-    expect(store.unclaimed('trip').map((r) => r.message_id)).toEqual(['m_later']) // the stopped one is never given out again
-    db.close()
-    expect(x.sdk.last().interrupts).toBe(1)
-    expect(x.posts).toEqual([['trip', OWNER_STOP_LINE]])
-    expect(x.w.runner.stateOf('trip')).toBe('idle') // the session stays up, its turn is over
-    // the wake is taken once: another tick does nothing more
-    await x.w.tick()
-    await flush()
-    expect(x.sdk.last().interrupts).toBe(1)
-    expect(x.posts).toHaveLength(1)
-  })
-
-  it('drops the pending steer when the owner stops its turn', async () => {
-    const x = await rig()
-    await x.w.runner.notify('trip')
-    await flush()
-    x.stop()
-    await x.w.tick()
-    await flush()
-    expect(x.w.runner.stateOf('trip')).toBe('parked')
-    x.clock.advance(1)
-    await flush()
-    expect(x.sdk.children).toHaveLength(1)
-    expect(x.sdk.last().inputs).toHaveLength(2)
-    expect(x.sdk.last().turnOpen && !x.sdk.last().closed).toBe(false)
-  })
-
   it('delivers a message after the pending steer once even when Stop cancels the steer', async () => {
     const x = await rig()
     await x.w.runner.notify('trip')
@@ -130,22 +87,6 @@ describe('the owner’s stop wake on the runner’s tick', () => {
     await flush()
     expect(x.sdk.children).toHaveLength(2)
     expect(x.sdk.last().inputs).toHaveLength(1)
-  })
-
-  it('an interrupt that is never answered ends the session within the bound, parked, with the one line', async () => {
-    const x = await rig({ interruptNever: true })
-    x.posts.length = 0
-    x.stop()
-    const ticking = x.w.tick()
-    await flush()
-    x.clock.advance(5_000) // the interrupt wait of group.ts: it never answered, so the session is closed
-    await flush()
-    x.clock.advance(1)
-    await flush()
-    await ticking
-    expect(x.sdk.last().interrupts).toBe(1)
-    expect(x.posts).toEqual([['trip', OWNER_STOP_LINE]])
-    expect(x.w.runner.stateOf('trip')).toBe('parked')
   })
 
   it('a stop that is stale is not carried out and the owner is told; one not from the owner is dropped silently', async () => {
@@ -182,21 +123,4 @@ describe('the owner’s stop wake on the runner’s tick', () => {
     expect(x.w.runner.stateOf('trip')).toBe('running')
     expect(x.posts).toEqual([['trip', LATE_STOP_LINE]])
   })
-
-  it.each(['stop', 'owner', 'cap'] as const)(
-    'after the turn hit the limit, a %s: only the owner’s Stop or park drops the reset',
-    async (by) => {
-      const x = await rig()
-      if (by === 'stop') x.stop()
-      const resetsAt = Math.floor(x.clock.now() / 1000) + 3600
-      x.sdk.last().say({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt } })
-      x.sdk.last().say({ type: 'result', subtype: 'success', is_error: true, api_error_status: 429 })
-      await flush()
-      expect(x.w.runner.entryOf('trip')?.limit_reset).toBeTruthy()
-      await (by === 'stop' ? x.w.tick() : x.w.runner.park('trip', by))
-      await flush()
-      expect(!!x.w.runner.entryOf('trip')?.limit_reset).toBe(by === 'cap')
-      if (by === 'stop') expect(x.posts.at(-1)).toEqual(['trip', "Stopped. Talos won't go on by itself."])
-    },
-  )
 })

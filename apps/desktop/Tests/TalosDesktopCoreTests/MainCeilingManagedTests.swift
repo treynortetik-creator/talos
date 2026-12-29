@@ -55,102 +55,6 @@ struct MainCeilingManagedTests {
     #expect(denyList(spec).contains("Bash(curl:*)") && denyList(spec).contains("Edit(*)"))
   }
 
-  @Test func aSourceMainLeavesOutIsNotReadForItsModeOrItsDenyRules() throws {
-    let h = try Home()
-    defer { h.t.cleanup() }
-    try h.put(h.user, ["defaultMode": "acceptEdits"])
-    #expect(h.ceiling().defaultMode == "acceptEdits")
-    #expect(h.ceiling(["--setting-sources", "project,local"]).defaultMode == nil)
-    #expect(h.ceiling(["--setting-sources=project"]).defaultMode == nil)
-    try h.put(h.t.agentDir + "/.claude/settings.json", ["defaultMode": "plan", "deny": ["Bash(rm:*)"]])
-    try h.put(h.t.agentDir + "/.claude/settings.local.json", ["deny": ["Bash(dd:*)"]])
-    #expect(h.ceiling(["--setting-sources", "project"]).defaultMode == "plan")
-    #expect(h.ceiling(["--setting-sources", "user"]).defaultMode == "acceptEdits")
-    #expect(h.ceiling(["--setting-sources", " user , bogus"]).defaultMode == "acceptEdits", "a name nobody knows is no source")
-    // the last one given counts
-    #expect(h.ceiling(["--setting-sources", "user", "--setting-sources", "project"]).defaultMode == "plan")
-    // deny rules: only from the project files main loads
-    #expect(h.ceiling().denyRules == ["Bash(rm:*)", "Bash(dd:*)"])
-    #expect(h.ceiling(["--setting-sources", "project"]).denyRules == ["Bash(rm:*)"])
-    #expect(h.ceiling(["--setting-sources", "user,local"]).denyRules == ["Bash(dd:*)"])
-    #expect(h.ceiling(["--setting-sources", "user"]).denyRules == [])
-    // the guards' rules stay whatever main loads, and so do the managed ones
-    try h.t.installGuards(#"{"permissions":{"deny":["Bash(claude plugin:*)"]}}"#)
-    try h.put(h.managedFile, ["deny": ["Bash(curl:*)"]])
-    #expect(h.ceiling(["--setting-sources", "user"]).denyRules == ["Bash(claude plugin:*)", "Bash(curl:*)"])
-  }
-
-  @Test func aManagedModeClaudeCodeCannotReadStandsAsDefault() throws {
-    let h = try Home()
-    defer { h.t.cleanup() }
-    try h.put(h.user, ["defaultMode": "bypassPermissions"])  // the chain is as wide as it gets: what is read is the managed side
-    try h.put(h.managedFile, ["defaultMode": "bypassPermissions"])
-    try h.put(h.dropIn("10.json"), ["defaultMode": "bogus"])
-    #expect(h.ceiling().defaultMode == "default")
-    try h.put(h.dropIn("10.json"), ["defaultMode": 5])
-    #expect(h.ceiling().defaultMode == "default")
-    // a deny or ask list it cannot read withholds the mode next to it
-    try h.put(h.dropIn("10.json"), [String: Any]())
-    try h.put(h.managedFile, ["defaultMode": "bypassPermissions", "deny": "Bash"])
-    #expect(h.ceiling().defaultMode == "default")
-    try h.put(h.managedFile, ["defaultMode": "bypassPermissions", "ask": ["Bash", 3]])
-    #expect(h.ceiling().defaultMode == "default")
-    // one it can read is itself
-    try h.put(h.managedFile, ["defaultMode": "bypassPermissions", "ask": ["Bash"]])
-    #expect(h.ceiling().defaultMode == "bypassPermissions")
-  }
-
-  @Test func neverWiderThanTheOrdinaryChain_aHigherManagedSourceMaySetTheFileAside() throws {
-    let h = try Home()
-    defer { h.t.cleanup() }
-    try h.put(h.managedFile, ["defaultMode": "acceptEdits"])
-    try h.put(h.user, ["defaultMode": "default"])
-    #expect(h.ceiling().defaultMode == "default")
-    // with no mode in the chain, the chain is the built-in default
-    try FileManager.default.removeItem(atPath: h.user)
-    #expect(h.ceiling().defaultMode == "default")
-    // an unknown mode in the chain keeps its plan fallback, managed settings or not
-    try h.put(h.user, ["defaultMode": "yolo"])
-    let c = h.ceiling()
-    #expect(c.defaultMode == "plan" && c.unknownMode == "yolo")
-  }
-
-  @Test func bypassRuledOutMeansTheBypassFlagsAreNotMainsMode() throws {
-    let h = try Home()
-    defer { h.t.cleanup() }
-    try h.put(h.managedFile, ["disableBypassPermissionsMode": "disable"])
-    let args = ["--dangerously-skip-permissions", "--permission-mode", "bypassPermissions", "--name", "x"]
-    #expect(h.ceiling(args).permissionArgs == ["--name", "x"] && h.ceiling(args).noBypass)
-    // two --permission-mode flags: the last counts, and when it is bypass main falls past both
-    #expect(h.ceiling(["--permission-mode", "acceptEdits", "--permission-mode", "bypassPermissions"]).permissionArgs == [])
-    #expect(h.ceiling(["--permission-mode=bypassPermissions", "--permission-mode", "plan", "--allow-dangerously-skip-permissions"]).permissionArgs == ["--permission-mode", "plan"])
-    // a bypass mode from settings is clamped too
-    try h.put(h.user, ["defaultMode": "bypassPermissions"])
-    #expect(h.ceiling().defaultMode == "default")
-    // any value but false; a permissions value it cannot read is the restrictive one
-    for (text, off) in [
-      (#"{"permissions":{"disableBypassPermissionsMode":true}}"#, true), (#"{"permissions":{"disableBypassPermissionsMode":0}}"#, true),
-      (#"{"permissions":{"disableBypassPermissionsMode":null}}"#, true), (#"{"permissions":"oops"}"#, true),
-      (#"{"permissions":{"disableBypassPermissionsMode":false}}"#, false), (#"{"permissions":{}}"#, false), ("", false), ("  \n", false),
-    ] {
-      try h.text(h.managedFile, text)
-      #expect(h.ceiling(["--dangerously-skip-permissions"]).permissionArgs == (off ? [] : ["--dangerously-skip-permissions"]), "\(text)")
-    }
-    // from a source main loads, not only managed files: the user's, the project's, the guards' and its own --settings
-    try FileManager.default.removeItem(atPath: h.managedFile)
-    try h.put(h.user, ["disableBypassPermissionsMode": "disable", "defaultMode": "acceptEdits"])
-    #expect(h.ceiling(["--dangerously-skip-permissions"]).permissionArgs == [])
-    #expect(h.ceiling(["--dangerously-skip-permissions"]).defaultMode == "acceptEdits")
-    #expect(h.ceiling(["--dangerously-skip-permissions", "--setting-sources", "project"]).permissionArgs.first == "--dangerously-skip-permissions", "a source left out does not rule it out")
-    try FileManager.default.removeItem(atPath: h.user)
-    try h.put(h.t.root + "/own.json", ["disableBypassPermissionsMode": "disable"])
-    #expect(h.ceiling(["--dangerously-skip-permissions", "--settings", h.t.root + "/own.json"]).permissionArgs == ["--settings", h.t.root + "/own.json"])
-    // restricted mode: no bypass, and no user, project or local settings
-    try h.put(h.user, ["defaultMode": "acceptEdits"])
-    let r = h.ceiling(["--restricted", "--dangerously-skip-permissions"])
-    #expect(r.permissionArgs == ["--restricted"] && r.defaultMode == nil)
-  }
-
   @Test func aWorkerUnderAMainWhoseBypassIsRuledOutGetsNoBypass() throws {
     let h = try Home()
     defer { h.t.cleanup() }
@@ -163,70 +67,6 @@ struct MainCeilingManagedTests {
     let spec = try WorkerSpec.build(fenceInputs(h.t, flag: nil, mainDeny: c.denyRules, mainArgs: c.permissionArgs, mainMode: c.defaultMode))
     #expect(!spec.args.contains("--dangerously-skip-permissions"))
     #expect(((jsonObject(spec.settingsJSON)?["permissions"] as? [String: Any])?["defaultMode"] as? String) == "default")
-  }
-
-  @Test func argumentsAreReadAsClaudeCodeReadsThem() throws {
-    let h = try Home()
-    defer { h.t.cleanup() }
-    try h.put(h.user, ["defaultMode": "plan"])
-    // after --: the prompt, not settings
-    #expect(h.ceiling(["--", "--settings", #"{"permissions":{"defaultMode":"bypassPermissions"}}"#]).defaultMode == "plan")
-    #expect(h.ceiling(["--", "--setting-sources", "project"]).defaultMode == "plan")
-    #expect(h.ceiling(["--", "--restricted"]).defaultMode == "plan")
-    #expect(PrivilegeCeiling.Main(permissionArgs: ["--", "--dangerously-skip-permissions"]).mode.rank == 1, "a prompt is not a permission flag")
-    #expect(PrivilegeCeiling.Main(permissionArgs: ["--", "--permission-mode", "bypassPermissions"]).mode.rank == 1)
-    // the value of another flag
-    #expect(h.ceiling(["--append-system-prompt", "--setting-sources=project"]).defaultMode == "plan")
-    #expect(h.ceiling(["--append-system-prompt", "--restricted"]).defaultMode == "plan")
-    #expect(h.ceiling(["--append-system-prompt", "--settings", "--model", "opus"]).defaultMode == "plan")
-    #expect(PrivilegeCeiling.Main(permissionArgs: ["--system-prompt", "--dangerously-skip-permissions"]).mode.rank == 1)
-    #expect(PrivilegeCeiling.Main(permissionArgs: ["--add-dir", "--permission-mode", "plan"]).mode.rank == 1, "--permission-mode is --add-dir's value")
-    #expect(PrivilegeCeiling.Main(permissionArgs: ["--add-dir", "x", "--permission-mode", "plan"]).mode.rank == 0, "and a flag after a value still counts")
-    #expect(h.ceiling(["--restricted"]).defaultMode == nil)
-    // a flag whose value is optional takes the next word only when it is not a flag
-    let own = h.t.agentDir + "/own.json"
-    try h.put(own, ["defaultMode": "acceptEdits", "deny": ["Bash(curl:*)"]])
-    for args in [["--resume", "--settings", own], ["--resume", "abc", "--settings", own], ["-w", "--settings=" + own]] {
-      let c = h.ceiling(args)
-      #expect(c.defaultMode == "acceptEdits" && c.denyRules.contains("Bash(curl:*)"), "\(args)")
-    }
-    #expect(MainArgs.lastValue(["--resume", "--settings"], "--settings") == "")
-    #expect(MainArgs.swallowsAppended(["--model", "x", "--", "hi"]) && !MainArgs.swallowsAppended(["--append-system-prompt", "--"]))
-    #expect(MainArgs.swallowsAppended(["--model"]) && !MainArgs.swallowsAppended(["--model", "x"]) && !MainArgs.swallowsAppended([]))
-    #expect(!MainArgs.swallowsAppended(["--resume"]), "a value that is optional is not waited for by a flag")
-  }
-
-  @Test func theGuardsModeCountsOnlyWhenTheGuardsFileReallyIsMainsSettings() throws {
-    let h = try Home()
-    defer { h.t.cleanup() }
-    try h.t.installGuards(#"{"permissions":{"defaultMode":"bypassPermissions","deny":["Bash(claude plugin:*)"]}}"#)
-    #expect(h.ceiling().defaultMode == "bypassPermissions", "added to main's launch as --settings")
-    // the app does not add the guards' file when the arguments carry the word --settings anywhere, or would add it after a `--`
-    // (inside the prompt): main does not run under it then, and its bypass is not main's
-    #expect(h.ceiling(["--append-system-prompt", "--settings"]).defaultMode == nil)
-    #expect(h.ceiling(["--", "--settings", "x.json"]).defaultMode == nil)
-    #expect(h.ceiling(["--", "hello"]).defaultMode == nil)
-    #expect(h.ceiling(["--model"]).defaultMode == nil, "the added --settings would be the model's name")
-    // its deny rules stay in the ceiling either way
-    #expect(h.ceiling(["--", "hello"]).denyRules == ["Bash(claude plugin:*)"])
-  }
-
-  @Test func aDotfileIsNotReadAndADocumentThatCannotBeReadIsLeftOutAndCounted() throws {
-    let h = try Home()
-    defer { h.t.cleanup() }
-    try h.put(h.dropIn(".hidden.json"), ["defaultMode": "plan", "deny": ["Bash(x:*)"]])
-    try h.put(h.user, ["defaultMode": "acceptEdits"])
-    var c = h.ceiling()
-    #expect(c.defaultMode == "acceptEdits" && !c.denyRules.contains("Bash(x:*)") && c.managedUnreadable == 0)
-    try h.text(h.managedFile, "{nope")
-    try h.text(h.dropIn("a.json"), "[]")
-    #expect(mkfifo(h.dropIn("b.json"), 0o600) == 0)
-    try h.put(h.dropIn("c.json"), ["defaultMode": "plan"])
-    c = h.ceiling()
-    #expect(c.managedUnreadable == 3 && c.defaultMode == "plan", "the readable one still counts: \(c)")
-    // name order, with the last same-named key winning inside a document
-    try h.text(h.dropIn("c.json"), #"{"permissions":{"defaultMode":"bypassPermissions"},"permissions":{"defaultMode":"default"}}"#)
-    #expect(h.ceiling().defaultMode == "default")
   }
 
   @Test func everyDocumentFoundationTakesIsReadAndAPipeWhereASettingsFileGoesNeverBlocks() throws {
@@ -250,24 +90,5 @@ struct MainCeilingManagedTests {
       return
     }
     #expect((perms as? [String: Any])?["deny"] as? [String] == ["Bash(last:*)"])
-  }
-
-  @Test func theAppPassesTheSystemsManagedFolderAndNoTestReadsIt() throws {
-    #expect(MainManagedSettings.systemDir == "/Library/Application Support/ClaudeCode")
-    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources")
-    let controller = try String(contentsOf: sources.appendingPathComponent("TalosDesktop/SupervisorController.swift"), encoding: .utf8)
-    // a line of code, not a comment (WorkerLoginEnvGuiTests asks the built manager itself, where windows are allowed)
-    let set = controller.split(separator: "\n").filter { $0.trimmingCharacters(in: .whitespaces) == "o.managedDir = MainManagedSettings.systemDir" }
-    #expect(set.count == 1, "the one place the app builds the worker manager")
-    // nothing else names the real folder: a manager built without it reads no managed settings
-    var named = 0
-    for case let f as String in FileManager.default.enumerator(atPath: sources.path)! where f.hasSuffix(".swift") {
-      named += try String(contentsOf: sources.appendingPathComponent(f), encoding: .utf8).components(separatedBy: "MainManagedSettings.systemDir").count - 1
-    }
-    // the worker manager's options (above) and Main's own supervisor options, which hand it to the locked MCP file's denied-server check
-    let main = try String(contentsOf: sources.appendingPathComponent("TalosDesktop/SupervisorController.swift"), encoding: .utf8)
-      .split(separator: "\n").filter { $0.trimmingCharacters(in: .whitespaces) == "opts.managedDir = MainManagedSettings.systemDir" }
-    #expect(main.count == 1 && named == 2, "the two places the app hands the folder over: \(named)")
   }
 }

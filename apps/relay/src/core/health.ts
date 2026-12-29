@@ -37,7 +37,6 @@ export const HEALTH_POLL_MS = 15_000
 
 const STATE_KEY = 'health_watch'
 const BEAT_KEY = 'health_beat'
-const BEAT_AT_KEY = 'health_beat_at'
 
 /** How long the bridge must stay connected before an outage counts as over. */
 const BACK_STABLE_MS = 2 * 60_000
@@ -110,11 +109,9 @@ export class HealthWatch {
     registerRelayFeature(HEALTH_FEATURE)
     this.d.bus.onBridgeFrame('health.beat', (frame) => {
       const at = this.d.clock.now()
-      this.d.store.setState(BEAT_AT_KEY, String(at))
       if (!this.beatLive || this.lastBeatAt === null || at - this.lastBeatAt > BEAT_GAP_MS) this.beatLiveAt = at
       this.lastBeatAt = at
       this.beatLive = true
-      // the hub keeps the beat itself; this keeps a copy that is always parsed
       this.d.store.setState(BEAT_KEY, JSON.stringify(frame.beat))
     })
     this.arm()
@@ -282,7 +279,7 @@ export class HealthWatch {
     // the quiet spell counts from the mod's last sync OR the first beat of this connection, whichever is later: a Mac that
     // slept, or a bridge that restarted, has not had MOD_QUIET_MIN minutes of silence yet
     const heard = beat.mod.last_seen ? Date.parse(beat.mod.last_seen) : null
-    const since = Math.max(heard ?? 0, this.beatLiveAt ?? this.beatAt() ?? 0)
+    const since = Math.max(heard ?? 0, this.beatLiveAt ?? 0)
     return since > 0 && now - since > this.d.env.MOD_QUIET_MIN * 60_000
   }
 
@@ -334,10 +331,6 @@ export class HealthWatch {
     } catch {
       return null
     }
-  }
-  private beatAt(): number | null {
-    const v = Number(this.d.store.getState(BEAT_AT_KEY) ?? 0)
-    return v > 0 ? v : null
   }
 
   // ---- GET /api/status --------------------------------------------------------------------------------------------

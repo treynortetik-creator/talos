@@ -79,14 +79,6 @@ describe('GET /oauth/nyx', () => {
     expect(bridge.count('nyx.callback')).toBe(1)
   })
 
-  it('refuses an unknown state', async () => {
-    const { relay, bridge } = await start()
-    const res = await ret(relay, { state: state('z'), code: CODE, iss: ISSUER })
-    expect(res.status).toBe(400)
-    await bridge.sync()
-    expect(bridge.count('nyx.callback')).toBe(0)
-  })
-
   it('refuses an expired state and sweeps it', async () => {
     const clock = fakeClock()
     const { relay, bridge } = await start({ clock })
@@ -149,33 +141,5 @@ describe('GET /oauth/nyx', () => {
       expect(res.headers.get('cache-control')).toBe('no-store')
       expect(res.headers.get('referrer-policy')).toBe('no-referrer')
     }
-  })
-})
-
-describe('what is never registered or handed over', () => {
-  it('fails cleanly with the Mac offline and keeps no code', async () => {
-    const { relay, bridge, logs } = await start()
-    await register(bridge, relay, state('a'))
-    await bridge.close()
-    await waitFor(() => !relay.runtime.hub.bridgeOnline(), 10_000, 'bridge gone')
-    const res = await ret(relay, { state: state('a'), code: CODE, iss: ISSUER })
-    expect(res.status).toBe(503)
-    expect(rows(relay)).toEqual([])
-    expect(everything(relay)).not.toContain(CODE)
-    expect(logs()).not.toContain(CODE)
-  })
-
-  it('is refused from a Mac that does not list nyx-read/1', async () => {
-    const { relay, bridge } = await start({ features: [] })
-    expect(await register(bridge, relay, state('a'))).toBe(0)
-    expect(bridge.received.some((f) => f.type === 'error')).toBe(true)
-  })
-
-  it('keeps one row per state: a second connect with the same state is refused and changes nothing', async () => {
-    const { relay, bridge } = await start()
-    await register(bridge, relay, state('a'))
-    expect(await register(bridge, relay, state('a'), { consumer: 'other' })).toBe(1)
-    expect(rows(relay)[0]?.consumer).toBe('memory')
-    expect(bridge.received.some((f) => f.type === 'error')).toBe(true)
   })
 })

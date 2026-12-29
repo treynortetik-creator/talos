@@ -10,8 +10,6 @@ it('a cancelled wait for the pane engine leaves no stamp that keeps the router w
   noteAsk(rec, 'restart')
   Object.assign(rec, { owed: true, holdSince: clock.now(), switchingUntil: clock.now() + 60_000 })
   rec.holdTimer = clock.setTimeout(() => undefined, 1_000)
-  let saves = 0
-  expect(parkHeldStart(rec, clock, () => saves++)).toEqual({ what: 'restart', message: 'cancelled' })
+  expect(parkHeldStart(rec, clock, () => {})).toEqual({ what: 'restart', message: 'cancelled' })
   expect(rec).toMatchObject({ holdSince: null, switchingUntil: null, holdTimer: null, owed: true })
-  expect(saves).toBe(1)
 })

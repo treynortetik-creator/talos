@@ -179,12 +179,12 @@ export function fakeRelay(release: string | undefined) {
 
 const rel = (v: string) => ({ tag_name: `mac-v${v}`, draft: false, prerelease: false })
 export function fakeFeed(versions: string[]) {
-  const w = { versions, hits: 0, url: '' }
+  const w = { versions, hits: 0, url: '', dates: {} as { updated_at?: string; published_at?: string } }
   const srv = serve({
     port: 0,
     fetch() {
       w.hits++
-      return Response.json(w.versions.map(rel))
+      return Response.json(w.versions.map((v) => ({ ...rel(v), ...w.dates })))
     },
   })
   w.url = `http://127.0.0.1:${srv.port}/releases`

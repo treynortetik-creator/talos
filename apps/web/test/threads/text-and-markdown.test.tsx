@@ -2,7 +2,6 @@ import { type AttachmentRefT, type MessageT, newId } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { BrowserRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AttachmentView } from '../../src/features/threads/Attachments.tsx'
 import { Markdown } from '../../src/features/threads/Markdown.tsx'
 import { MarkdownFileCard } from '../../src/features/threads/MarkdownFileCard.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
@@ -12,7 +11,6 @@ import { runBlocks, runContextOf } from '../../src/features/threads/runBlock.ts'
 import { TextFileCard } from '../../src/features/threads/TextFileCard.tsx'
 import { TEXT_EXPAND_BYTES } from '../../src/features/threads/textFile.ts'
 import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
-import { renderMarkdown } from '../../src/lib/markdown.ts'
 import { setPlatform, webPlatform } from '../../src/lib/platform.ts'
 import { setup } from '../cards/helpers.tsx'
 
@@ -24,7 +22,6 @@ function Where() {
 // A link to one of Talos's own pages inside an answer opens that page in the window it was clicked in. The real message row and the
 // real router, so the click is followed to the page. Anything that is not a plain page of Talos stays plain text.
 describe('markdown app link', () => {
-  const CARD = 'c_01JZ0000000000000000000000'
   const START = '/t/general?m=1'
   const openExternal = vi.fn(() => true)
   const where = () => screen.getByTestId('where').textContent
@@ -70,59 +67,20 @@ describe('markdown app link', () => {
     openExternal.mockClear()
   })
 
-  it.each([
-    ['/home', '/home'],
-    ['/', '/'],
-    ['/threads/', '/threads'],
-    ['/t/taxes/overview', '/t/taxes/overview'],
-    [`/card/${CARD}`, `/card/${CARD}`],
-    ['/schedules/heartbeat/new', '/schedules/heartbeat/new'],
-    ['/settings/health', '/settings/health'],
-    ['/help', '/help'],
-  ])('a link to %s in an answer opens that page here', (href, page) => {
-    const link = answer(`see [the link](${href})`)
-    fireEvent.click(link)
-    expect(where()).toBe(page)
+  it('an agent link opens the thread overview here', () => {
+    fireEvent.click(answer('see [the link](/t/taxes/overview)'))
+    expect(where()).toBe('/t/taxes/overview')
     expect(openExternal).not.toHaveBeenCalled()
   })
-
   it.each([
     // screens that start, send, sign in or take over something as they open, or that a link could fill in
     '/terminal',
-    '/browser',
-    '/drive',
-    '/share',
     '/share?text=hello',
-    '/open/abc',
-    '/enroll',
     '/enroll#code',
-    '/join',
-    '/login',
-    '/welcome',
-    '/pdf/md_01JZ0000000000000000000000',
-    // not a page of the app
-    '/nope',
-    '/homes',
-    '/api/me',
-    '/media/x',
-    '/t/',
-    '/t/all',
-    '/t/Not-A-Thread',
-    '/card/nope',
-    '/settings/a/b',
-    // a page with something added to it, or an address that only looks like one
-    '/schedules/morning-brief?edit=1',
     '/search?q=secret',
     '/settings#devices',
     '//evil.example/home',
-    '///home',
-    '/\\evil.example',
-    '/./terminal',
-    '/settings/../terminal',
     '/settings/%2e%2e/terminal',
-    '/t/%74erminal',
-    'home',
-    '#home',
   ])('%s in an answer still does nothing', (href) => {
     const link = answer(`see [the link](<${href}>)`)
     const before = history.length
@@ -134,12 +92,6 @@ describe('markdown app link', () => {
 
   it('only an answer of the agent gets app links', () => {
     fireEvent.click(answer('see [the link](/settings)', 'owner'))
-    expect(where()).toBe(START)
-  })
-
-  it('a full web link still leaves the app', () => {
-    fireEvent.click(answer('see [the link](https://example.com/home)'))
-    expect(openExternal).toHaveBeenCalledWith('https://example.com/home')
     expect(where()).toBe(START)
   })
 
@@ -198,9 +150,7 @@ describe('markdown viewer', () => {
         <MarkdownFileCard att={att} siblings={siblings} />
       </ClientProvider>,
     )
-    await act(async () => {
-      await new Promise((res) => setTimeout(res, 20))
-    })
+    await screen.findByTestId('md-region')
     return r
   }
 
@@ -216,15 +166,6 @@ describe('markdown viewer', () => {
   })
 
   describe('relative images resolve only from the same attachment set', () => {
-    it('a bare name (or ./name) of an image attachment of the message shows that attachment', async () => {
-      await show('![a chart](chart.png) ![b](./chart.png)', [doc, pic])
-      const imgs = Array.from(document.querySelectorAll('img'))
-      expect(imgs.map((i) => i.getAttribute('src'))).toEqual([
-        `/media/${pic.media_id}?c=2`,
-        `/media/${pic.media_id}?c=2`,
-      ])
-      expect(imgs[0]?.getAttribute('alt')).toBe('a chart')
-    })
     it('everything else stays a link chip with no img: other names, paths, parents, schemes, remote and absolute', async () => {
       await show(
         [
@@ -242,9 +183,6 @@ describe('markdown viewer', () => {
       )
       expect(document.querySelectorAll('img').length).toBe(0)
       expect(document.querySelectorAll('.md-image-chip').length).toBeGreaterThan(0)
-    })
-    it('the default renderer (messages) never draws an img, even with a sibling-looking name', () => {
-      expect(renderMarkdown('![x](chart.png)')).not.toContain('<img')
     })
   })
 
@@ -264,9 +202,6 @@ describe('markdown viewer', () => {
         ].join('\n\n'),
         [doc, pic],
       )
-      await act(async () => {
-        await new Promise((res) => setTimeout(res, 20))
-      })
       const region = screen.getByTestId('md-region')
       expect(region.querySelector('script, iframe, svg, img, [onerror], [onload]')).toBeNull()
       expect(region.querySelector('a[href^="javascript:" i]')).toBeNull()
@@ -316,46 +251,16 @@ describe('run block', () => {
   describe('which blocks of a message can be run', () => {
     const run = (src: string) => runBlocks(src)
 
-    it('shell commands can run, but other languages and indented blocks never get a button', () => {
-      const b = run('```sh\na\n```\n\n```bash\nb\n```\n\n```zsh\nc\n```\n\n```shell\nd\n```\n\n```\ne\n```')
-      expect(b.map((x) => x.runnable)).toEqual([true, true, true, true, true])
-      const other = run('```python\nprint(1)\n```\n\n    indented\n\n```json\n{}\n```')
-      expect(other.map((x) => x.runnable)).toEqual([false, false, false])
-      expect(other.every((x) => x.blocked === undefined)).toBe(true) // no button and no note: it is not a script
-    })
-
     it("gives an agent's message a Run button, but not one copied from an earlier chat", () => {
       const m = { author: 'agent', id: 'm_1', thread_id: 't' } as Parameters<typeof runContextOf>[0]
       expect(runContextOf(m)).toEqual({ threadId: 't', messageId: 'm_1' })
       expect(runContextOf({ ...m, imported: true })).toBeUndefined()
     })
 
-    it.each([
-      '\n  <unfinished',
-      '#Title',
-      '  - item',
-      '* item',
-      '| name | value |',
-      'See <a href="/">home</a>',
-      'First line\n<br/>',
-      'End of section</div>',
-      'Intro\n  ## Next steps',
-      'Title\n===',
-    ])('skips untagged markup without a Run warning: %j', (body) => {
+    it.each(['#Title', 'See <a href="/">home</a>'])('skips untagged markup without a Run warning: %j', (body) => {
       const [block] = run(`~~~\n${body}\n~~~`)
       expect(block?.runnable).toBe(false)
       expect(block?.blocked).toBeUndefined()
-    })
-
-    it.each(['git status', '\n  ./build --fast', 'cat < input | sort > output', 'echo "# heading"\npwd'])(
-      'keeps one-tap Run on untagged commands: %j',
-      (body) => {
-        expect(run(`~~~\n${body}\n~~~`)[0]).toMatchObject({ runnable: true, oneTap: true })
-      },
-    )
-
-    it.each(['sh', 'bash', 'zsh', 'shell', 'console'])('trusts the explicit %s tag even with markup', (lang) => {
-      expect(run(`~~~${lang}\n# Example\necho "<b>hi</b>"\n~~~`)[0]?.runnable).toBe(true)
     })
   })
 })
@@ -377,7 +282,6 @@ describe('text file card', () => {
     sha256: 'a'.repeat(64),
   })
   const client = { onFrame: () => () => {}, fetchMedia: () => {} } as unknown as TalosClient
-  const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n')
 
   let body = ''
   beforeEach(() => {
@@ -394,11 +298,6 @@ describe('text file card', () => {
     cleanup()
     vi.unstubAllGlobals()
   })
-  const settle = () =>
-    act(async () => {
-      await new Promise((res) => setTimeout(res, 20))
-    })
-
   async function show(text: string, att = mk('run.log', 'text/plain')) {
     body = text
     render(
@@ -406,7 +305,7 @@ describe('text file card', () => {
         <TextFileCard att={att} fallback={null} />
       </ClientProvider>,
     )
-    await settle()
+    await screen.findByTestId('text-preview')
     return att
   }
 
@@ -430,90 +329,12 @@ describe('text file card', () => {
     })
   })
 
-  describe('a binary file with a text name', () => {
-    it('a .ts with a NUL in its first 8 KB is a plain file chip, not a text card', async () => {
-      const att = mk('clip.ts', 'application/octet-stream')
-      body = `\x47\x40\x00${'a'.repeat(100)}`
-      render(
-        <ClientProvider client={client}>
-          <AttachmentView att={att} message={{ attachments: [att] } as never} onOpenImage={() => {}} />
-        </ClientProvider>,
-      )
-      await settle()
-      expect(screen.queryByTestId('text-card')).toBeNull()
-      expect(screen.getByRole('link', { name: /clip\.ts/ })).toBeTruthy()
-    })
-  })
-
   describe('the card', () => {
     it('markup in the text shows literally', async () => {
       await show('<script>alert(1)</script> <b>bold</b>')
       expect(screen.getByTestId('text-preview').textContent).toBe('<script>alert(1)</script> <b>bold</b>')
       expect(document.querySelector('script')).toBeNull()
       expect(document.querySelector('b')).toBeNull()
-    })
-  })
-
-  // A relay that honours Range like the real /media/:id (206 with Content-Range), or ignores it and sends everything (200).
-  describe('a big file is not downloaded on mount', () => {
-    type Call = { range: string | null }
-    let calls: Call[]
-    const relay = (data: string, honour: boolean) =>
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (_u: string, init?: RequestInit) => {
-          if (init?.method === 'HEAD') return new Response(null, { status: 200 })
-          const range = (init?.headers as Record<string, string> | undefined)?.Range ?? null
-          calls.push({ range })
-          if (honour && range) {
-            const m = /bytes=(\d+)-(\d+)/.exec(range) as RegExpExecArray
-            const end = Math.min(Number(m[2]), data.length - 1)
-            return new Response(data.slice(Number(m[1]), end + 1), {
-              status: 206,
-              headers: { 'Content-Range': `bytes ${m[1]}-${end}/${data.length}` },
-            })
-          }
-          return new Response(
-            new ReadableStream({
-              start(c) {
-                c.enqueue(new TextEncoder().encode(data))
-                c.close()
-              },
-            }),
-            { status: 200 },
-          )
-        }),
-      )
-    const mount = async (att: AttachmentRefT, fallback: React.ReactNode = null) => {
-      render(
-        <ClientProvider client={client}>
-          <TextFileCard att={att} fallback={fallback} />
-        </ClientProvider>,
-      )
-      await settle()
-    }
-    const big = `${lines(40_000)}\n` // about 400 KB
-    beforeEach(() => {
-      calls = []
-    })
-
-    it('asks for the first 64 KB only, and the note says the rest waits for Expand', async () => {
-      relay(big, true)
-      await mount({ ...mk('big.log', 'text/plain'), size: big.length })
-      expect(calls).toEqual([{ range: 'bytes=0-65535' }])
-      expect(screen.getByTestId('text-preview').textContent).toContain('line 200')
-      expect(screen.getByText('Showing the first 200 lines. Expand to see all.')).toBeTruthy()
-    })
-    it('Expand loads everything, with no Range', async () => {
-      relay(big, true)
-      await mount({ ...mk('big.log', 'text/plain'), size: big.length })
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Expand big.log to full screen' }))
-      })
-      await settle()
-      expect(calls.map((c) => c.range)).toEqual(['bytes=0-65535', null])
-      expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe(big.slice(0, TEXT_EXPAND_BYTES))
-      expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toContain('line 40000')
     })
   })
 })

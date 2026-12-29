@@ -134,12 +134,19 @@ mkdir -p "$HOME/Library/Application Support/app.talos.desktop"; echo "$REPO" > "
 echo "$AGENT_DIR" > "$HOME/.config/talos/agent-dir"; echo "$REPO/apps/chronos" > "$REC"; echo "$R/apps/chronos/bin/chronos-tick.sh" > "$TICK"
 fresh() {
   rm -rf "$HOME/.chronos/state" "$HOME/.config/chronos/jobs"; printf '{"workspace": "%s"}\n' "$AGENT_DIR" > "$CF"; echo '[]' > "$JOBS"; CRON=""
+  if [ -f "$T/registered.json" ]; then
+    cp "$T/registered.json" "$JOBS" || exit 2
+    if [ -d "$T/jobs" ]; then cp -R "$T/jobs" "$HOME/.config/chronos/jobs" || exit 2; fi
+    return
+  fi
   python3 "$KIT/scripts/talos-jobs.py" register --agent-dir "$AGENT_DIR" --full-access >/dev/null
   python3 - "$JOBS" <<'PY'
 import json, sys
 p = sys.argv[1]; jobs = [j for j in json.load(open(p)) if j.get("kind") == "command"]
 jobs[0]["enabled"] = True; json.dump(jobs, open(p, "w"))
 PY
+  if [ -d "$HOME/.config/chronos/jobs" ]; then cp -R "$HOME/.config/chronos/jobs" "$T/jobs" || exit 2; fi
+  cp "$JOBS" "$T/registered.json" || exit 2
 }
 left() {   # NAME yes|no
   local got=no; if chronos_left_by_setup "$R/apps/chronos" python3 "$CF"; then got=yes; fi

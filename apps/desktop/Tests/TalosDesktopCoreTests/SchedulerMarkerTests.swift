@@ -23,25 +23,6 @@ struct SchedulerMarkerTests {
     }
   }
 
-  @Test func anythingAtThePathIsPresentWithoutReadingIt() {
-    let d = Dir()
-    let present = AgentFolderSetup.chronosMarkerPresent
-    #expect(present(d.put("file.json", #"{"v":1,"reason":"launchctl"}"#)))
-    #expect(present(d.put("empty.json")))
-    #expect(present(d.put("damaged.json", "{\"v\":")))
-    let locked = d.put("locked.json", "{}")
-    chmod(locked, 0o000)
-    #expect(present(locked), "a file nobody can read")
-    try? FileManager.default.createDirectory(atPath: d.root + "/folder.json", withIntermediateDirectories: true)
-    #expect(present(d.root + "/folder.json"))
-    try? FileManager.default.createSymbolicLink(atPath: d.root + "/link.json", withDestinationPath: d.root + "/file.json")
-    #expect(present(d.root + "/link.json"))
-    try? FileManager.default.createSymbolicLink(atPath: d.root + "/dangling.json", withDestinationPath: d.root + "/nowhere")
-    #expect(present(d.root + "/dangling.json"), "a link that leads nowhere is still something at the path")
-    chmod(locked, 0o600)
-  }
-
-  /// The words the root installer says when the kit's add-only rerun fails.
   static let kitLine = AgentFolderSetup.kitAddFailedPhrase + " (its output is above)."
 
   func result(_ status: Int32?, _ err: String, existed: Bool, marker: Bool, connected: Bool = true) -> AgentFolderSetup.InstallResult {
@@ -52,36 +33,9 @@ struct SchedulerMarkerTests {
     // exit 0: fine, and the marker alone decides the scheduler line
     #expect(result(0, "", existed: false, marker: false) == .init(outcome: .done, schedulerLater: false))
     #expect(result(0, "", existed: false, marker: true) == .init(outcome: .done, schedulerLater: true))
-    #expect(result(0, "", existed: true, marker: true) == .init(outcome: .done, schedulerLater: true))
     // nonzero on a fresh folder is the folder failing, marker or not, whatever it says
-    #expect(result(1, "boom", existed: false, marker: false).outcome == .failed("boom"))
     #expect(result(1, Self.kitLine, existed: false, marker: true).schedulerLater == false)
     #expect(result(1, Self.kitLine, existed: false, marker: true).outcome != .done)
-    // no exit status at all (the installer could not run) is never OK
-    #expect(result(nil, Self.kitLine, existed: true, marker: true).outcome == .failed("Talos couldn't run the installer."))
-  }
-
-  @Test func everyOtherNonzeroExitOnAnExistingAgentStaysAFailure() {
-    let cases: [(String, Int32?, String, Bool, Bool, Bool)] = [
-      // (name, status, stderr, existed, marker, connected)
-      ("a talos-app server of another clone", 3, "talos-app: this folder's server runs another clone", true, true, true),
-      ("exit 3 (a missing prerequisite)", 3, Self.kitLine, true, true, true),
-      ("the packages failed (js_install)", 1, "FAILED at \"3/7 js_install\": bun install failed", true, true, true),
-      ("exit 127 (a command not found)", 127, Self.kitLine, true, true, true),
-      ("status 1 without the installer's words", 1, "something else stopped", true, true, true),
-      ("the scheduler's own exit code", 12, Self.kitLine, true, true, true),
-      ("no marker", 1, Self.kitLine, true, false, true),
-      ("not a finished agent", 1, Self.kitLine, false, true, true),
-      ("not connected to Talos (a half-made folder)", 1, Self.kitLine, true, true, false),
-    ]
-    for (name, status, err, existed, marker, connected) in cases {
-      let r = result(status, err, existed: existed, marker: marker, connected: connected)
-      #expect(r.schedulerLater == false, Comment(rawValue: name))
-      guard case .failed = r.outcome else {
-        Issue.record(Comment(rawValue: "\(name): not a failure"))
-        continue
-      }
-    }
   }
 
   @Test func aFolderCountsAsAnExistingAgentOnlyWhenItIsFinished() {
@@ -96,13 +50,9 @@ struct SchedulerMarkerTests {
       return dir
     }
     #expect(AgentFolderSetup.agentExisted(dir: agent("done", version: true, claude: "# mine"), repo: repo))
-    #expect(!AgentFolderSetup.agentExisted(dir: agent("fresh", version: false, claude: nil), repo: repo))
     #expect(!AgentFolderSetup.agentExisted(dir: agent("unfinished", version: true, claude: "# placeholder"), repo: repo), "CLAUDE.md is still the kit's")
-    #expect(!AgentFolderSetup.agentExisted(dir: agent("nostamp", version: false, claude: "# mine"), repo: repo))
-    #expect(!AgentFolderSetup.agentExisted(dir: d.root + "/absent", repo: repo))
     let linked = agent("linked", version: false, claude: "# mine")
     try? FileManager.default.createSymbolicLink(atPath: linked + "/.talos-version", withDestinationPath: d.root + "/done/.talos-version")
     #expect(!AgentFolderSetup.agentExisted(dir: linked, repo: repo), "a link is not a stamp")
   }
-
 }

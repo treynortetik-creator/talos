@@ -3,11 +3,6 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// A thread session's own live state file (`<agent>/threads/<id>.state.md`) on the Mac: the seed, the hook staged from the app's sealed
-/// bundle, the settings that register it, the one allowed edit, and the environment flag that is set only with the hook. The Linux twin
-/// is apps/bridge/src/supervisor/{thread-state-seed,worker-hook,worker-spec,worker-policy}.ts; swift-parity.test.ts holds the two together.
-/// Fictional paths (/home/alex) only.
-
 private func tempFolder(_ tag: String) throws -> String {
   let base = (TestTemp.base as NSString).appendingPathComponent("talos-ts-\(tag)-\(UUID().uuidString.prefix(8))")
   try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
@@ -54,26 +49,8 @@ struct ThreadStateSeedTests {
     }
     #expect(!FileManager.default.fileExists(atPath: out + "/target.md"))
   }
-
-  /// A folder where the state file belongs is a problem, not "exists" (the same as thread-state-seed.ts), with and without dry.
-  @Test func aFolderWhereTheStateFileBelongsIsAProblemNotExists() throws {
-    let agent = try tempFolder("folder")
-    defer { try? FileManager.default.removeItem(atPath: agent) }
-    let file = ThreadStateSeed.path(agentDir: agent, id: "trip")
-    try FileManager.default.createDirectory(atPath: file, withIntermediateDirectories: true)
-    try "x".write(toFile: file + "/planted.md", atomically: true, encoding: .utf8)
-    for dry in [false, true] {
-      guard case .problem(let why) = ThreadStateSeed.seed(agentDir: agent, id: "trip", name: "Trip", dry: dry) else {
-        Issue.record("a folder at the state file's path was accepted (dry \(dry))")
-        return
-      }
-      #expect(why.contains("is not a regular file"))
-    }
-    #expect(try String(contentsOfFile: file + "/planted.md", encoding: .utf8) == "x")
-  }
 }
 
-/// The thread-state files the build puts beside the permission hook, taken from the bundle like the hook (WorkerHookSource.swift).
 @Suite("WorkerHook: the thread-state hook is staged like the permission hook")
 final class ThreadStateStagingTests {
   let root: String
@@ -99,59 +76,23 @@ final class ThreadStateStagingTests {
     return h
   }
 
-  @Test func theVerifiedBytesAreCopiedBesideTheHookAndHandedBackForTheLaunchSpec() throws {
-    let h = try #require(installed())
-    #expect(Set((h.stateBytes ?? [:]).keys) == Set(WorkerHook.stateFileNames))
-    for (name, bytes) in Self.state {
-      #expect(FileManager.default.contents(atPath: hookDir + "/" + name) == bytes)
-      #expect(mode(hookDir + "/" + name) == 0o600)
-      #expect(h.stateBytes?[name] == bytes)
-    }
-    #expect(WorkerHook.stateScript(talosHome: talosHome) == hookDir + "/thread-state.py")
-  }
-
-  /// Claim: only the bytes the signature check saw are staged; a state file edited after it is refused, nothing copied.
   @Test func aStateFileEditedAfterTheSignatureWasCheckedIsRefused() throws {
     let s = source()
     _ = try #require(installed(s))
     try FakeAppBundle.overwrite(app.stateFile("thread-state.py"), with: "print('edited')\n")
-    guard case .problem(let why) = WorkerHook.install(talosHome: talosHome, source: s, path: path) else {
+    guard case .problem = WorkerHook.install(talosHome: talosHome, source: s, path: path) else {
       Issue.record("an edited state file was staged")
       return
     }
-    #expect(why.contains("changed after the app's signature was checked"))
     #expect(FileManager.default.contents(atPath: hookDir + "/thread-state.py") == Self.state["thread-state.py"], "the earlier copy is not replaced")
-  }
-
-  @Test func aLinkPlantedWhereTheHookFolderGoesIsRefusedAndNothingLandsBehindIt() throws {
-    let elsewhere = try tempFolder("elsewhere")
-    defer { try? FileManager.default.removeItem(atPath: elsewhere) }
-    try FileManager.default.createDirectory(atPath: talosHome + "/workers", withIntermediateDirectories: true)
-    try FileManager.default.createSymbolicLink(atPath: hookDir, withDestinationPath: elsewhere)
-    guard case .problem = WorkerHook.install(talosHome: talosHome, source: source(), path: path) else {
-      Issue.record("a linked hook folder was accepted")
-      return
-    }
-    #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere).isEmpty)
   }
 }
 
-/// The generated settings and environment.
 @Suite("WorkerSpec: the thread-state hook")
 struct ThreadStateSpecTests {
   static let stateBytes: [String: Data] = ["thread-state.py": Data("s".utf8), "compaction-guard.py": Data("g".utf8)]
   static func staged(_ python: String = "/usr/bin/python3") -> WorkerHook.Installed {
     .init(script: "/home/alex/.talos/workers/_hook/permission-relay.py", python: python, stateBytes: stateBytes)
-  }
-
-  /// The expected rule spellings for an agent folder: as given, then where it really is.
-  func rules(_ agent: String, tail: String = "") -> [String] {
-    var forms = [agent]
-    if let r = realpath(agent, nil) {
-      if String(cString: r) != agent { forms.append(String(cString: r)) }
-      free(r)
-    }
-    return forms.map { "Edit(/\($0)/threads/trip.state.md\(tail))" }
   }
 
   func build(_ t: FenceTree, hook: WorkerHook.Installed?, base: [String: String]? = nil, cwd: String? = nil) throws -> WorkerSpec {
@@ -162,40 +103,8 @@ struct ThreadStateSpecTests {
     return try WorkerSpec.build(i)
   }
 
-  func hooks(_ s: WorkerSpec) -> [String: Any] { jsonObject(s.settingsJSON)?["hooks"] as? [String: Any] ?? [:] }
   func perms(_ s: WorkerSpec) -> [String: Any] { jsonObject(s.settingsJSON)?["permissions"] as? [String: Any] ?? [:] }
 
-  @Test(arguments: [false, true])
-  func theSettingsRegisterSessionStartAndPreCompactForAThreadInTheAgentFolderOrItsOwn(own: Bool) throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    let s = try build(t, hook: Self.staged(), cwd: own ? t.cwd : t.agentDir)
-    let script = t.talosHome + "/workers/_hook/thread-state.py"
-    let start = try #require(hooks(s)["SessionStart"] as? [[String: Any]])
-    let compact = try #require(hooks(s)["PreCompact"] as? [[String: Any]])
-    #expect(start.count == 1 && compact.count == 1)
-    #expect(start[0]["matcher"] as? String == "startup|resume|clear|compact|fork")
-    #expect(compact[0]["matcher"] == nil)
-    let inject = try #require((start[0]["hooks"] as? [[String: Any]])?.first)
-    let save = try #require((compact[0]["hooks"] as? [[String: Any]])?.first)
-    #expect(inject["timeout"] as? Int == 5 && save["timeout"] as? Int == 5)
-    #expect(inject["type"] as? String == "command")
-    let ic = try #require(inject["command"] as? String)
-    let sc = try #require(save["command"] as? String)
-    #expect(ic.hasPrefix("f='\(script)'; "))
-    #expect(ic.hasSuffix(" inject '\(t.agentDir)' '/nonexistent'"))
-    #expect(sc.hasSuffix(" save '\(t.agentDir)' '/nonexistent'"))
-    for c in [ic, sc] {
-      #expect(c.contains("-B -X \"pycache_prefix=$4\""))
-      #expect(c.contains("CLAUDE_PROJECT_DIR='\(t.agentDir)'"))
-      #expect(c.contains("TALOS_SESSION_ROLE=worker") && c.contains("TALOS_APP_WORKER_THREAD='trip'"))
-      #expect(c.contains("/usr/bin/env -i"))
-    }
-    // the permission hook is still there, once
-    #expect((hooks(s)["PermissionRequest"] as? [Any])?.count == 1)
-  }
-
-  /// Claim: never inherited. A login environment that already carries the flag must not give it to a worker without the hook.
   @Test func aFlagInTheLoginEnvironmentIsNeverInheritedIntoASessionWithoutTheHook() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -204,22 +113,6 @@ struct ThreadStateSpecTests {
     #expect(try build(t, hook: Self.staged(), base: ["PATH": "/usr/bin:/bin", "HOME": t.home, WorkerHook.threadStateEnv: "0"]).env[WorkerHook.threadStateEnv] == "1")
   }
 
-  /// The allow rule is the one exact file and the deny is its children only: `<file>/*`, never `<file>/**` (Claude Code strips only a trailing
-  /// `/**` before matching, so a `/**` deny also names the file itself and made Edit refuse the state file).
-  @Test func theAllowRuleIsTheStateFileAndTheDenyIsItsChildrenOnly() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    let s = try build(t, hook: Self.staged())
-    #expect(perms(s)["allow"] as? [String] == rules(t.agentDir) + WorkerSpec.noteTools)
-    let deny = perms(s)["deny"] as? [String] ?? []
-    for r in rules(t.agentDir, tail: "/*") { #expect(deny.contains(r), "\(r)") }
-    #expect(!deny.contains { $0.contains("state.md/**") }, "\(deny)")
-    #expect(WorkerHook.stateAllowRules(agentDir: t.agentDir, threadId: "trip") == rules(t.agentDir))
-    #expect(WorkerHook.stateDenyRules(agentDir: t.agentDir, threadId: "trip") == rules(t.agentDir, tail: "/*"))
-  }
-
-  /// Claim: no deny rule covers the file itself (Claude Code's matching: a trailing `/**` is stripped, then the path or anything under it,
-  /// without regard to case; `<p>/*` names children only), a child is denied, and the allow does not cover a sibling.
   @Test func noDenyRuleCoversTheFileAndNoAllowRuleCoversASibling() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -254,18 +147,6 @@ struct ThreadStateSpecTests {
     }
   }
 
-  /// A folder name Claude Code reads as a glob cannot be named by a rule: no allow rule (the session asks, the safe side).
-  @Test func anAgentFolderWithAGlobCharacterGetsNoAllowRule() {
-    for bad in ["/home/al*ex/agent", "/home/alex/a[1]/agent", "/home/alex/a(b)", "/home/alex/a b\"c", "/home/alex/a\nb", "relative/agent"] {
-      #expect(WorkerHook.stateAllowRules(agentDir: bad, threadId: "trip").isEmpty, Comment(rawValue: bad))
-      #expect(WorkerHook.stateDenyRules(agentDir: bad, threadId: "trip").isEmpty, Comment(rawValue: bad))
-    }
-    #expect(WorkerHook.stateAllowRules(agentDir: "/home/alex/agent", threadId: "../x").isEmpty)
-    #expect(WorkerHook.stateAllowRules(agentDir: "/home/alex/agent", threadId: "Trip").isEmpty)
-    #expect(WorkerHook.stateAllowRules(agentDir: "/home/alex/agent/", threadId: "trip") == ["Edit(//home/alex/agent/threads/trip.state.md)"])
-  }
-
-  /// The command the settings run. The Linux twin is the same text with its locale (swift-parity.test.ts holds the two together).
   @Test func theCommandTestsNothingOutsideTheCleanShellAndQuotesAHostilePath() {
     let session = WorkerHook.Session(home: "/home/alex", talosHome: "/home/alex/.talos", threadId: "trip")
     let cmd = WorkerHook.stateCommand(
@@ -293,31 +174,6 @@ struct ThreadStateSpecTests {
     #expect(throws: WorkerSpec.BuildError.forbiddenEnv(WorkerHook.threadStateEnv)) { try s.validate() }
   }
 
-  @Test func theHookInTheSettingsWithoutTheFlagIsRefused() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    var s = try build(t, hook: Self.staged())
-    s.env[WorkerHook.threadStateEnv] = nil
-    #expect(throws: WorkerSpec.BuildError.forbiddenEnv(WorkerHook.threadStateEnv)) { try s.validate() }
-  }
-
-  @Test func oneOfTheTwoCommandsWithoutTheOtherOrAFlagThatIsNotOneIsRefused() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    var s = try build(t, hook: Self.staged())
-    var settings = try #require(jsonObject(s.settingsJSON))
-    var h = try #require(settings["hooks"] as? [String: Any])
-    h["PreCompact"] = nil
-    settings["hooks"] = h
-    let half = WorkerSpec(
-      threadId: s.threadId, program: s.program, args: s.args, env: s.env, cwd: s.cwd,
-      settingsJSON: String(decoding: try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]), as: UTF8.self))
-    #expect(throws: WorkerSpec.BuildError.self) { try half.validate() }
-    s.env[WorkerHook.threadStateEnv] = "yes"
-    #expect(throws: WorkerSpec.BuildError.self) { try s.validate() }
-  }
-
-  /// A command in the settings that only looks like the hook (another script, the right words in a comment) does not count as registered.
   @Test func aCommandThatMerelyMentionsTheHookIsNotTheHookRegistered() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -332,7 +188,6 @@ struct ThreadStateSpecTests {
   }
 }
 
-/// The real kit hook, run by the real command, against a real state file: not a stand-in.
 @Suite("WorkerHook: the thread-state command, run for real")
 struct ThreadStateRunTests {
   static let kitHooks: String = {

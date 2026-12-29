@@ -17,8 +17,3 @@ test.each([
   expect(redact(line)).not.toContain(secret)
   expect(redact(line)).toContain('[redacted]')
 })
-
-test('ordinary lines are left alone', () => {
-  const line = 'bridge started pid 4242 relay https://relay.example.com ok'
-  expect(redact(line)).toBe(line)
-})

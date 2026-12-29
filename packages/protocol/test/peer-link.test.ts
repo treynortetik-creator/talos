@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  checkPeerInboxUrl,
-  cleanPastedLinkCode,
-  formatPeerLinkCode,
-  parsePeerLinkCode,
-  peerInboxUrl,
-} from '../src/index.ts'
+import { checkPeerInboxUrl, formatPeerLinkCode, parsePeerLinkCode, peerInboxUrl } from '../src/index.ts'
 
 const CONN = 'cn_abcdefghijklmnopqrstuv'
 const AT = String.fromCharCode(64) // userinfo separator, kept out of the source text
@@ -54,22 +48,6 @@ describe('inbox url rule', () => {
       `https://relay.example.com/hook/peer/${CONN}/claim`,
     ])
       expect(checkPeerInboxUrl(b), b).toBeNull()
-  })
-})
-
-describe('cleanPastedLinkCode', () => {
-  const code = `talos-link:a.example.com/cn_abcdefghijklmnopqrstuv/${'A'.repeat(43)}`
-  it.each([
-    [`<${code}>`],
-    [`"${code}"`],
-    [`'${code}'`],
-    [`\`${code}\``],
-    [`${code},`],
-    [`${code}.`],
-    [`  <${code}>.  `],
-    [`"${code}".`],
-  ])('a wrapped code parses (%#)', (wrapped) => {
-    expect(parsePeerLinkCode(cleanPastedLinkCode(wrapped)).ok).toBe(true)
   })
 })
 

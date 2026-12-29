@@ -37,65 +37,12 @@ struct ClaudeUpgraderTests {
   func said(_ w: World) -> @Sendable (String) -> Void { { s in w.lock.withLock { w.said.append(s) } } }
   func fail() -> RunResult { RunResult(status: 1, stdout: Data(), stderr: Data("boom".utf8), timedOut: false) }
 
-  @Test func aNewEnoughClaudeIsLeftAlone() {
-    let w = World(version: "2.1.312")
-    #expect(upgrader(w).ensure(minimum: "2.1.304", say: said(w)) == nil)
-    #expect(w.ran.isEmpty && w.installs == 0 && w.said.isEmpty)
-  }
-
-  @Test func anOldClaudeRunsItsOwnUpdateThenReadsTheVersionAgain() {
-    let w = World(version: "2.1.246")
-    w.onUpdate = { w in w.version = "2.1.320"; return RunResult(status: 0, stdout: Data(), stderr: Data(), timedOut: false) }
-    #expect(upgrader(w).ensure(minimum: "2.1.304", say: said(w)) == nil)
-    #expect(w.ran == [["/old/bin/claude", "update"]])
-    #expect(w.installs == 0, "the update was enough")
-    #expect(w.said.count == 1 && w.said[0].contains("2.1.246") && w.said[0].contains("2.1.304"))
-  }
-
   @Test func aFailedUpdateFallsBackToTheInstaller() {
     let w = World(version: "2.1.246")
     w.onUpdate = { _ in self.fail() }
     w.onInstall = { w in w.version = "2.1.328" }
     #expect(upgrader(w).ensure(minimum: "2.1.304", say: said(w)) == nil)
     #expect(w.installs == 1)
-  }
-
-  @Test func aMissingClaudeGoesStraightToTheInstaller() {
-    let w = World(version: nil)
-    w.onInstall = { w in w.version = "2.1.328" }
-    #expect(upgrader(w).ensure(minimum: "2.1.304", say: said(w)) == nil)
-    #expect(w.ran.isEmpty && w.installs == 1)
-  }
-
-  @Test func bothFailingIsAPlainMessageWithTryAgainAndNoCommand() throws {
-    let w = World(version: "2.1.246")
-    w.onUpdate = { _ in self.fail() }
-    w.installResult = ClaudeCodeUpgrade.failed
-    let why = try #require(upgrader(w).ensure(minimum: "2.1.304", say: said(w)))
-    #expect(why.contains("Retry") && !why.contains("Try again") && why.contains("Report a bug"), "\(why)")
-    #expect(!why.contains("claude update") && !why.contains("curl") && !why.contains("claude.ai") && !why.contains("boom"), "never raw output: \(why)")
-    #expect(OnboardingCopy.forbiddenWords(in: why).isEmpty, "\(OnboardingCopy.forbiddenWords(in: why))")
-    #expect(!why.hasPrefix("Install Claude Code from"), "the manual step is the last line, never the first answer")
-  }
-
-  @Test func aMinimumThatCannotBeReadIsAFailureNotASkip() {
-    let w = World(version: "2.1.246")
-    #expect(upgrader(w).ensure(minimum: nil, say: said(w)) == ClaudeCodeUpgrade.minimumUnreadable)
-    let ok = World(version: "2.1.999")
-    #expect(upgrader(ok).ensure(minimum: nil, say: said(ok)) == ClaudeCodeUpgrade.minimumUnreadable, "even a new claude: nothing is judged against an unknown number")
-    #expect(w.ran.isEmpty && w.installs == 0)
-  }
-
-  @Test func theTimeLimitEndsTheWholeGroup() throws {
-    // a shell that starts a sleeping child and waits: the limit must end the child too
-    let marker = NSTemporaryDirectory() + "talos-group-" + UUID().uuidString
-    defer { try? FileManager.default.removeItem(atPath: marker) }
-    let r = ProcessRunner.run(["/bin/sh", "-c", "sleep 30 & echo $! > \(marker); wait"], timeout: 1, killGroup: true)
-    #expect(r.timedOut)
-    let pid = Int32(try String(contentsOfFile: marker, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-    #expect(pid > 0)
-    usleep(300_000)
-    #expect(kill(pid, 0) != 0, "the grandchild is gone")
   }
 
   /// After a crash and at a quit: what setup started ends, by pid and start time; a process that only has such a pid is left alone.

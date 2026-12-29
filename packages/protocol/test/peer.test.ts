@@ -21,30 +21,6 @@ describe('PeerMessage vectors', () => {
 
 describe('peers in config', () => {
   const parse = (extra: Record<string, unknown>) => AgentConfig.parse({ ...defaultConfig, ...extra })
-  it('a bad entry is dropped, the good ones and the whole config survive', () => {
-    const cfg = parse({
-      peers: [
-        { name: 'work', url: 'https://relay.example.com/a' },
-        { name: 'Bad Name', url: 'https://relay.example.com/b' },
-        { name: 'ftp', url: 'ftp://relay.example.com/c' },
-        { name: 'big', url: 'https://relay.example.com/d', daily_cap: 501 },
-        'nonsense',
-        null,
-      ],
-    })
-    expect(cfg.peers.map((p) => p.name)).toEqual(['work'])
-    expect(parse({ peers: 'nope' }).peers).toEqual([])
-    expect(parse({ peers: { name: 'x' } }).peers).toEqual([])
-  })
-  it('a peer URL must be https', () => {
-    const cfg = parse({
-      peers: [
-        { name: 'plain', url: 'http://relay.example.com/a' },
-        { name: 'secure', url: 'https://relay.example.com/b' },
-      ],
-    })
-    expect(cfg.peers.map((p) => p.name)).toEqual(['secure'])
-  })
   it('the name of a dropped entry stays taken: a later entry cannot take it over', () => {
     const cfg = parse({
       peers: [

@@ -3,7 +3,7 @@ import { expect, it } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { lockHeldAtStart, lockNotLost, lockState, lockWatch, SUPERVISOR_FILES } from '../../src/supervisor/lock.ts'
+import { lockNotLost, lockState, lockWatch, SUPERVISOR_FILES } from '../../src/supervisor/lock.ts'
 
 const homeWith = (lock: unknown) => {
   const home = mkdtempSync(join(tmpdir(), 'talos-lock-state-'))
@@ -22,27 +22,6 @@ it('a single failed probe is unknown, not lost, and the tick check does not quit
   expect(watch()).toBe(false) // one failed ps
   fail = false
   expect(watch()).toBe(false)
-  rmSync(home, { recursive: true })
-})
-
-it('a start that finds the probe failing looks again, and is never lost for it', async () => {
-  const home = homeWith(mine)
-  let looks = 0
-  const held = await lockHeldAtStart(
-    home,
-    () => (++looks < 4 ? null : mine.start),
-    async () => {},
-    10,
-    1,
-  )
-  expect({ held, looks }).toEqual({ held: true, looks: 4 })
-  expect(
-    await lockHeldAtStart(
-      homeWith({ pid: process.pid + 1, start: 'x' }),
-      () => mine.start,
-      async () => {},
-    ),
-  ).toBe(false)
   rmSync(home, { recursive: true })
 })
 

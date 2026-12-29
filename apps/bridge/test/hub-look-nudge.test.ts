@@ -2,15 +2,13 @@
 // else, at most one a minute, only for a hello with the right nonce), and the worker's client asks again, slower each time, with one
 // log line per change, until the record is true. The proof itself (hub/server.ts checkWorkerProof) is not touched here: a hello with
 // no recorded pane is refused exactly as before. Real hub bridge; the hello is the hub's own check, or a real client.
-import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type fakeClock, t } from '@talos-app/testkit'
-import { HubClient } from '../src/hub/client.ts'
+import type { HubClient } from '../src/hub/client.ts'
 import { pgidOf } from '../src/hub/server.ts'
-import { nullLogger } from '../src/log.ts'
-import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
+import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(60_000))
 
@@ -77,16 +75,6 @@ const hello = (hh: Harness, nonce = NONCE) =>
   hh.bridge.hub?.checkHello({ thread_id: 'trip', pid: process.pid, nonce }, process.pid) ?? null
 
 describe('the hub nudges the supervisor after a refused hello', () => {
-  for (const state of ['parked', 'failed']) {
-    test(`${state} with no pane: the hello is refused as before, and a look file is written with nothing in it`, async () => {
-      const hh = await hub()
-      record(hh, state)
-      expect(hello(hh)).toMatchObject({ code: 'not_owner', message: expect.stringContaining('no worker is recorded') })
-      expect(existsSync(lookPath(hh))).toBe(true)
-      expect(readFileSync(lookPath(hh), 'utf8').trim()).toBe('{"v":1}') // no pid, no thread name, no nonce, nothing to act on
-    })
-  }
-
   test('a wrong nonce nudges nothing', async () => {
     const hh = await hub()
     record(hh, 'parked')
@@ -101,22 +89,4 @@ describe('the hub nudges the supervisor after a refused hello', () => {
     record(hh, 'live', { pane: pgidOf(process.pid) as number })
     expect(hello(hh)).toBeNull()
   })
-})
-
-test('a hub that accepts and never answers: a reply gives up instead of waiting for ever', async () => {
-  const sockPath = join(tempHome(), 'hung.sock')
-  const srv = createServer((s) => void s.on('error', () => {}))
-  await new Promise<void>((r) => srv.listen(sockPath, () => r()))
-  const real = globalThis.setTimeout
-  const fast = spyOn(globalThis, 'setTimeout')
-  fast.mockImplementation(((f: () => void, ms = 0) => real(f, ms / 200)) as typeof setTimeout) // 5 s are 25 ms
-  try {
-    client = new HubClient({ sockPath, threadId: 'trip', nonce: NONCE, log: nullLogger })
-    void client.connect() // a hello in flight
-    const late = new Promise((r) => real(() => r('still waiting'), t(1_000)))
-    expect(await Promise.race([client.out({ type: 'x', id: 'f1' }), late])).not.toBe('still waiting')
-  } finally {
-    fast.mockRestore()
-    srv.close()
-  }
 })

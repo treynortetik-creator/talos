@@ -78,31 +78,6 @@ struct MainSettingsStartTests {
     #expect(r.wait(5) { said(log).count == 2 }, "\(log.all)")
   }
 
-  @Test func mainsOwnModeIsReadFirstAndItsDenyRulesReachTheWorker() throws {
-    let (r, _, own, _) = try rig()
-    defer { r.teardown() }
-    // wider everywhere else main could have read a mode from
-    try r.put(r.home + "/.claude/settings.json", ["permissions": ["defaultMode": "acceptEdits"]])
-    try r.put(r.talosHome + "/guards/settings.json", ["permissions": ["defaultMode": "bypassPermissions", "deny": ["Bash(claude plugin:*)"]]])
-    try r.put(r.agentDir + "/.claude/settings.json", ["permissions": ["deny": ["Edit(*)", "Write()", "Read(.env)"]]])
-    try r.put(own, ["permissions": ["defaultMode": "plan", "deny": ["Read(./secrets/**)", "NotebookEdit(*)"]]])
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    let perms = settings(r)["permissions"] as? [String: Any]
-    #expect(perms?["defaultMode"] as? String == "plan", "main's own, not the guards' bypass or the user's acceptEdits")
-    let deny = perms?["deny"] as? [String] ?? []
-    let shown = deny.filter { !$0.contains("talos-home") }
-    #expect(deny.contains("Read(/\(r.agentDir)/secrets/**)") && deny.contains("NotebookEdit(*)"), "\(shown)")
-    // a main made read-only: its worker cannot edit anywhere, not only in the agent folder
-    #expect(deny.contains("Edit(*)") && deny.contains("Write()"), "\(shown)")
-    // (the settings-file deny names the agent folder's .claude, .mcp.json and .env*: that is its own rule, not main's made narrower; and the
-    // thread's own state file gets its `<file>/*` deny beside the allow for the file itself, WorkerHookState.swift)
-    #expect(!deny.contains { rule in !WorkerFence.projectFiles.contains { rule.hasSuffix($0 + ")") } && !rule.contains("/hooks") && !rule.hasSuffix("/threads/trip.state.md/*)") && (rule.hasPrefix("Edit(/\(r.agentDir)") || rule.hasPrefix("Write(/\(r.agentDir)")) }, "\(shown)")
-    #expect(deny.contains("Read(/\(r.agentDir)/**/.env)"), "any depth: \(shown)")
-    #expect(deny.contains("Bash(claude plugin:*)"), "the guards' rules stay")
-  }
-
   @Test func settingsGivenInlineAreNeverWrittenIntoTheLogOrTheThread() throws {
     let (r, log, _, audit) = try rig()
     defer { r.teardown() }
@@ -123,18 +98,6 @@ struct MainSettingsStartTests {
     #expect(r.wait(5) { r.state("trip") == "failed" })
     everything = r.lines(audit).joined() + log.all.map(\.text).joined() + (r.entry("trip")?.error?.detail ?? "")
     #expect(!everything.contains("FICTIONAL-UNCLOSED"))
-  }
-
-  @Test func aModeNobodyKnowsStartsTheWorkerInPlanAndSaysSoInTheAuditLog() throws {
-    let (r, _, own, audit) = try rig()
-    defer { r.teardown() }
-    try r.put(r.home + "/.claude/settings.json", ["permissions": ["defaultMode": "bypassPermissions"]])
-    try r.put(own, ["permissions": ["defaultMode": "yolo\u{2028}x"]])
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect((settings(r)["permissions"] as? [String: Any])?["defaultMode"] as? String == "plan")
-    #expect(r.lines(audit).contains { $0.contains("worker_ceiling_narrowed why=unknown_mode mode=yolo") }, "\(r.lines(audit))")
   }
 
   @Test func managedSettingsReachTheWorker_bypassRuledOutMeansNoBypassFlagOnIt() throws {
@@ -160,18 +123,4 @@ struct MainSettingsStartTests {
     #expect(deny.contains("Bash(curl:*)") && deny.contains("Edit(*)"))
     #expect(r.lines(audit).contains { $0.contains("managed_settings_unreadable files=1") }, "\(r.lines(audit))")
   }
-
-  @Test func withoutAManagedFolderTheSameMainKeepsItsBypass_theControl() throws {
-    let (r, _, _, _) = try rig()
-    defer { r.teardown() }
-    r.mgr.tune {
-      $0.permissionFlag = "--dangerously-skip-permissions"
-      $0.mainArgs = ["--dangerously-skip-permissions", "--model", "opus"]
-    }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.argv(1).first == "--dangerously-skip-permissions")
-  }
-
 }

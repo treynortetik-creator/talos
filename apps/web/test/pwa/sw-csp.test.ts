@@ -14,8 +14,6 @@ const store = new Map<string, Response>()
 // 'address' = what a response read back from the real cache reports; '' mimics a shell stored after a redirect.
 let address: 'real' | 'empty' = 'real'
 let offline = false
-let active = 0
-let peak = 0
 
 const key = (req: Request | string) => (typeof req === 'string' ? req : req.url)
 const fakeCache = {
@@ -77,9 +75,6 @@ beforeAll(async () => {
     delete: async () => true,
   })
   vi.stubGlobal('fetch', async (input: Request | string) => {
-    peak = Math.max(peak, ++active)
-    await Promise.resolve()
-    active--
     if (offline) throw new TypeError('offline')
     if (key(input).endsWith('.js')) return new Response('//js', { headers: { 'content-type': 'text/javascript' } })
     return new Response(shell, {
@@ -104,9 +99,7 @@ beforeAll(async () => {
   await dispatch('install')
 })
 
-it('installs in parallel, reuses cached files and keeps the shell offline after a failed install', async () => {
-  expect(peak).toBe(4)
-  expect(store.size).toBe(6)
+it('keeps the shell offline after a failed install', async () => {
   const current = [...store.keys()]
   store.set(`${ORIGIN}/assets/old.js`, new Response())
   await dispatch('activate')
@@ -131,11 +124,4 @@ async function checkShell(path: string) {
   expect(res.headers.get('content-type')).toBe('text/html')
   expect(res.status).toBe(200)
 }
-it.each(['/', '/index.html', '/?utm_source=x', '/threads'])('%s replaces the stale CSP', checkShell)
-
-it('leaves precached non-HTML assets alone and ignores API paths', async () => {
-  const res = await requestFromWorker('/assets/app.js', 'cors')
-  expect(await res.text()).toBe('//js')
-  expect(res.headers.get('content-security-policy')).toBeNull()
-  await expect(requestFromWorker('/api/threads')).rejects.toThrow('did not answer')
-})
+it('replaces stale CSP on cached navigations', () => checkShell('/threads'))

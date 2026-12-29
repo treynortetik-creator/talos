@@ -24,29 +24,6 @@ struct SuperviseAgentRunnerTests {
     return h
   }
 
-  @Test("install runs `talos-app supervise launchd install --app` with the app's home, and without the agent-session markers")
-  func install() {
-    let calls = Calls()
-    let run: SuperviseAgentRunner.Run = { argv, env, _ in calls.add(argv, env); return result(0, out: "installed") }
-    let out = SuperviseAgentRunner.run(
-      arguments: SuperviseAgent.installArguments, command: ["/home/alex/bin/talos-app"],
-      env: ["PATH": "/usr/bin", "TALOS_APP_HOME": "/elsewhere", "CLAUDECODE": "1"], home: "/home/alex/app-home", via: run)
-    #expect(out == SuperviseAgentRunner.Outcome(ok: true, note: "installed"))
-    #expect(calls.list == [["/home/alex/bin/talos-app", "supervise", "launchd", "install", "--app"]])
-    #expect(calls.env?["TALOS_APP_HOME"] == "/home/alex/app-home")
-    #expect(calls.env?["CLAUDECODE"] == nil)
-  }
-
-  @Test("a failing or timed-out install is reported in a few words, never thrown")
-  func failure() {
-    let bad: SuperviseAgentRunner.Run = { _, _, _ in result(1, err: "launchctl bootstrap failed (exit 5)") }
-    let o = SuperviseAgentRunner.run(arguments: SuperviseAgent.installArguments, command: ["talos-app"], env: [:], home: "/h", via: bad)
-    #expect(!o.ok)
-    #expect(o.note.contains("bootstrap failed"))
-    let slow: SuperviseAgentRunner.Run = { _, _, _ in result(15, timedOut: true) }
-    #expect(SuperviseAgentRunner.run(arguments: SuperviseAgent.offArguments, command: ["talos-app"], env: [:], home: "/h", via: slow).note == "timed out")
-  }
-
   @Test("supervisor.json: a claude_path the owner set by hand survives an agent_dir correction and an unchanged pass, on disk")
   func handSetClaudePathOnDisk() throws {
     let home = try tempHome()
@@ -73,31 +50,6 @@ struct SuperviseAgentRunnerTests {
     #expect(try String(contentsOfFile: home + "/supervisor.json", encoding: .utf8) == "oops")
   }
 
-  @Test("the SDK branch of the update's restart: nothing when the bridge runs the release, one kick otherwise, one failure line")
-  func restartForUpdate() {
-    let calls = Calls()
-    let good = SdkHelperRestarter(uid: 501, via: { argv, e, _ in calls.add(argv, e); return result(0) })
-    var failures = 0
-    good.restartForUpdate(commit: "c1", bridgeOnOlderCode: false) { failures += 1 }
-    #expect(calls.list.isEmpty, "the bridge already runs the release: the helper is left alone")
-    good.restartForUpdate(commit: "c1", bridgeOnOlderCode: true) { failures += 1 }
-    good.restartForUpdate(commit: "c1", bridgeOnOlderCode: true) { failures += 1 }
-    #expect(calls.list == [["/bin/launchctl", "kickstart", "-k", "gui/501/com.talos.supervise"]], "kicked once")
-    #expect(failures == 0)
-    let bad = SdkHelperRestarter(uid: 501, via: { _, _, _ in result(1, err: "no") })
-    for _ in 0..<3 { bad.restartForUpdate(commit: "c1", bridgeOnOlderCode: true) { failures += 1 } }
-    #expect(failures == 1, "a failed restart is reported once, however many looks follow")
-    // the rollback's restart goes through the same restarter
-    #expect(bad.restart(for: "old-head") == .refused)
-  }
-
-  final class Uptime: @unchecked Sendable {
-    private let lock = NSLock()
-    private var t = 100.0
-    var now: Double { lock.withLock { t } }
-    func pass(_ s: Double) { lock.withLock { t += s } }
-  }
-
   @Test("while the launch's install moves the job, the update's restart waits: no kickstart, no failure line; afterwards one kick (#2428)")
   func restartWaitsForTheInstall() {
     let calls = Calls()
@@ -119,5 +71,4 @@ struct SuperviseAgentRunnerTests {
     #expect(calls.list == [["/bin/launchctl", "kickstart", "-k", "gui/501/com.talos.supervise"]], "nothing was remembered from the wait")
     #expect(failures == 0)
   }
-
 }

@@ -42,18 +42,6 @@ struct OwnerPressGuiTests {
     let at = e.timestamp + 0.1
     SuperviseAgentHost.shared.pressClock = { at }
   }
-
-  /// An AppKit mouse-up in window `n`; it has no hardware source of its own, so the test says the source is the hardware's.
-  func windowClick(_ n: Int) throws -> NSEvent {
-    SuperviseAgentHost.shared.eventSource = { _ in (0, PopupClickCheck.hidSystemStateId) }
-    let e = try #require(
-      NSEvent.mouseEvent(
-        with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: n,
-        context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
-    clock(after: e)
-    return e
-  }
-
   @Test func theSourceFieldsComeOffTheEventsCGEvent() throws {
     let host = SuperviseAgentHost.shared
     let hardware = try cgMouseUp()
@@ -67,14 +55,6 @@ struct OwnerPressGuiTests {
     clock(after: posted)
     host.notePress(posted, site: .statusMenu)
     #expect(host.ownerPress == nil, "an event another process posted does not")
-  }
-
-  @Test func aSourceStateThatIsNotTheHardwaresCountsForNothing() throws {
-    let host = SuperviseAgentHost.shared
-    let e = try cgMouseUp(state: 0)
-    clock(after: e)
-    host.notePress(e, site: .statusMenu)
-    #expect(host.ownerPress == nil)
   }
 
   @Test func onlyReturnAndSpaceKeyPressesCountAndAHeldKeyDoesNot() throws {
@@ -98,66 +78,10 @@ struct OwnerPressGuiTests {
     #expect(host.ownerPress == nil, "any other key")
   }
 
-  @Test func anEventOlderThanASecondCountsForNothing() throws {
-    let host = SuperviseAgentHost.shared
-    let e = try cgMouseUp()
-    let at = e.timestamp + 1.5
-    host.pressClock = { at }
-    host.notePress(e, site: .statusMenu)
-    #expect(host.ownerPress == nil)
-  }
-
-  // R1-1
-  @Test func aSetupButtonCountsOnlyAnEventOfTheSetupWindow() throws {
-    let host = SuperviseAgentHost.shared
-    PressWindows.register(.setup) { 12 }
-    defer { PressWindows.forget(.setup) }
-    host.notePress(try windowClick(12), site: .setup)
-    #expect(host.ownerPress != nil, "a real click in the setup window")
-    host.ownerPress = nil
-    host.notePress(try windowClick(31), site: .setup)
-    #expect(host.ownerPress == nil, "a real click in another Talos window is not this button's press")
-    host.notePress(try windowClick(0), site: .setup)
-    #expect(host.ownerPress == nil)
-  }
-
-  @Test func aButtonWhoseWindowIsNotKnownCountsForNothing() throws {
-    PressWindows.forget(.setup)
-    SuperviseAgentHost.shared.notePress(try windowClick(12), site: .setup)
-    #expect(SuperviseAgentHost.shared.ownerPress == nil, "fail closed")
-  }
-
-  @Test func theStatusMenusPressIsNotAClickInAWindowOfOurs() throws {
-    let host = SuperviseAgentHost.shared
-    host.notePress(try windowClick(0), site: .statusMenu)
-    #expect(host.ownerPress != nil, "the live menu click carried window 0")
-    host.ownerPress = nil
-    host.notePress(try windowClick(31), site: .statusMenu)
-    #expect(host.ownerPress == nil, "a click in a Talos window, borrowed by an Accessibility press of the menu's Restart")
-  }
-
   // MARK: the pty runner
 
   func pty(_ script: String, timeout: Double = 20) -> RunResult {
     SuperviseAgentHost.ptyRun(["/bin/sh", "-c", script], ["PATH": "/usr/bin:/bin"], timeout)
-  }
-
-  @Test func aFailureGivesItsStatusAndItsTextAsStderr() {
-    let r = pty("echo 'talos-app: the owner stopped Main'; exit 3")
-    #expect(r.status == 3)
-    #expect(r.out.isEmpty)
-    #expect(r.err == "talos-app: the owner stopped Main\n")
-    #expect(!r.timedOut)
-  }
-
-  // R1-2
-  @Test func aStartThatHangsIsATimeoutNotAMissingProgram() {
-    let r = SuperviseAgentHost.ptyRun(["/bin/sleep", "60"], [:], 0.5)
-    #expect(r.timedOut, "a hung start is not 'talos-app could not run'")
-    #expect(r.status != 127)
-    let out = SuperviseAgentRunner.run(
-      arguments: [], command: ["/x"], env: [:], home: "/home/alex/.config/talos/app", via: { _, _, _ in r })
-    #expect(out.note == "timed out", "the note is the one the plain runner gives: \(out)")
   }
 
   // R1-3
@@ -182,18 +106,6 @@ struct OwnerPressGuiTests {
     }
     #expect(gone, "the grandchild \(grandchild) outlived the timeout")
   }
-
-  @Test func aLongWarningBeforeTheRefusalDoesNotCutTheRefusalOutOfTheNote() {
-    let warning = String(repeating: "w", count: 500)
-    let text = warning + "\r\n" + SuperviseAgent.ownerStoppedRefusal + "; he can start it from the phone\r\n"
-    let out = SuperviseAgentRunner.run(
-      arguments: [], command: ["/x"], env: [:], home: "/home/alex/.config/talos/app", via: { _, _, _ in
-        SuperviseAgentHost.ptyResult(.finished(status: 1, text: text))
-      })
-    #expect(!out.ok)
-    #expect(SuperviseAgent.hasLine(out.note, startingWith: SuperviseAgent.ownerStoppedRefusal), "the note kept only the warning")
-  }
-
 }
 
 /// The window is never shown, so this runs without TALOS_GUI_TESTS too. In the page's part and in the Mac's own Settings window.

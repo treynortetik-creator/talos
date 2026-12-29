@@ -8,7 +8,6 @@ const REC: Spawned = { pid: 4242, pgid: 4242, sid: 4242 }
 
 function fake(rounds: Array<Member[] | 'unknown'>, sid: (pid: number) => number | undefined = () => REC.sid) {
   const sent: string[] = []
-  const lines: string[] = []
   let i = 0
   const deps: Partial<LeftoverDeps> = {
     members: async () => rounds[Math.min(i++, rounds.length - 1)] as Member[] | 'unknown',
@@ -18,9 +17,8 @@ function fake(rounds: Array<Member[] | 'unknown'>, sid: (pid: number) => number 
     },
     sleep: async () => {},
     graceMs: 0,
-    log: (l) => lines.push(l),
   }
-  return { deps, sent, lines }
+  return { deps, sent }
 }
 const m = (pid: number): Member => ({ pid, pgid: REC.pgid })
 

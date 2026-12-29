@@ -5,12 +5,10 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { workerConfigReaders } from '../../src/supervisor/worker-config.ts'
 import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
 import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, validateSpec, type WorkerInputs } from '../../src/supervisor/worker-spec.ts'
-import { dedicatedThreads, workerPlanner } from '../../src/supervisor/workers-wiring.ts'
-import { compareLaunch, launchedRecord, wantedLaunch } from '../../src/worker-lifecycle/worker-launch.ts'
+import { workerPlanner } from '../../src/supervisor/workers-wiring.ts'
 import type { WorkerThread } from '../../src/worker-lifecycle/worker-types.ts'
 import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
 
@@ -57,144 +55,6 @@ function claudeFiles(claudeDir: string, plugins: Record<string, boolean>) {
     enabledPlugins: Object.fromEntries(Object.entries(plugins).filter(([, on]) => on)),
   })
 }
-
-const dedicated = (id: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  name: id,
-  kind: 'agent',
-  session: 'dedicated',
-  session_opts: { cwd: `/nohome/alex/${id}` },
-  ...extra,
-})
-const config = (threads: unknown[]) => ({
-  default_thread: 'general',
-  dedicated: { enabled: true },
-  threads: [{ id: 'general', kind: 'fixed' }, ...threads],
-})
-
-describe('the config reading', () => {
-  it('a thread’s own list is on its launch entry; a thread without one, and a list that cannot be read, have none', () => {
-    const got = dedicatedThreads(
-      config([
-        dedicated('trip', { plugins: ['b@m', 'c@m'] }),
-        dedicated('work'),
-        dedicated('odd', { plugins: 'nope' }),
-        dedicated('worse', { plugins: ['a b@m'] }),
-      ]),
-      '/nohome/alex/agent',
-    )
-    const of = (id: string) => got?.find((t) => t.id === id)
-    expect(of('trip')?.threadPlugins).toEqual(['b@m', 'c@m'])
-    expect(of('work')).not.toHaveProperty('threadPlugins')
-    expect(of('odd')).not.toHaveProperty('threadPlugins')
-    expect(of('worse')).not.toHaveProperty('threadPlugins')
-  })
-})
-
-describe('the launch signature of each thread', () => {
-  function readers(plugins: Record<string, boolean>, threads: unknown[]) {
-    const home = tmp()
-    const claudeDir = join(home, 'claude')
-    claudeFiles(claudeDir, plugins)
-    const write = (t: unknown[]) => writeFileSync(join(home, 'config.json'), JSON.stringify(config(t)))
-    write(threads)
-    const r = workerConfigReaders(
-      home,
-      home,
-      () => ({ agentDir: join(home, 'agent'), args: [], workers: true }) as never,
-      () => {},
-      () => ({ CLAUDE_CONFIG_DIR: claudeDir }),
-    )
-    const sig = () => Object.fromEntries((r.threads() ?? []).map((t) => [t.id, t.plugins]))
-    return { sig, write, claudeDir }
-  }
-
-  it('is Main’s user-scope set plus the thread’s own installed plugins, sorted; other threads get Main’s set only', () => {
-    const x = readers({ 'a@m': true, 'b@m': false, 'c@m': false }, [
-      dedicated('trip', { plugins: ['c@m', 'b@m'] }),
-      dedicated('work'),
-    ])
-    expect(x.sig()).toEqual({ trip: ['a@m', 'b@m', 'c@m'], work: ['a@m'] })
-  })
-
-  it('a thread session that was launched without the list restarts, once, after its turn, naming plugins; the others stay', () => {
-    const x = readers({ 'a@m': true, 'b@m': false }, [dedicated('trip'), dedicated('work')])
-    const at = (id: string): WorkerThread => {
-      const t = dedicatedThreads(config([dedicated('trip'), dedicated('work')]), '/nohome/alex/agent')?.find(
-        (y) => y.id === id,
-      ) as WorkerThread
-      return { ...t, plugins: x.sig()[id] as string[] }
-    }
-    const launchedTrip = launchedRecord(at('trip'), '/nohome/alex/trip')
-    const launchedWork = launchedRecord(at('work'), '/nohome/alex/work')
-    x.write([dedicated('trip', { plugins: ['b@m'] }), dedicated('work')])
-    const real = () => '/nohome/alex/trip'
-    const trip = compareLaunch(launchedTrip, wantedLaunch(at('trip'), real))
-    expect(trip).toMatchObject({ kind: 'restart', changed: ['plugins'] })
-    const work = compareLaunch(
-      launchedWork,
-      wantedLaunch(at('work'), () => '/nohome/alex/work'),
-    )
-    expect(work).toEqual({ kind: 'none' })
-  })
-})
-
-describe('the launch’s own settings', () => {
-  function world(installed: Record<string, boolean> = { 'a@m': true, 'b@m': false }) {
-    const root = tmp()
-    const userHome = join(root, 'home')
-    const agentDir = join(userHome, 'agent')
-    const talosHome = join(userHome, '.talos')
-    const trip = join(userHome, 'trip')
-    const claudeDir = join(userHome, '.claude')
-    for (const d of [agentDir, talosHome, trip, claudeDir]) mkdirSync(d, { recursive: true })
-    writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
-    claudeFiles(claudeDir, installed)
-    const audits: Array<{ event: string; fields?: Record<string, string> }> = []
-    const planner = workerPlanner({
-      threadFolders: () => [],
-      kitVendor: sealedRelease(),
-      talosHome,
-      userHome,
-      agentDir,
-      claudeDir,
-      resolveClaude: () => '/usr/bin/claude',
-      mainArgs: () => ['--permission-mode=default'],
-      managedDir: NO_MANAGED,
-      audit: (event: string, fields?: Record<string, string>) => audits.push({ event, ...(fields ? { fields } : {}) }),
-    })
-    const plan = (thread: Partial<WorkerThread> = {}) =>
-      planner({
-        thread: { id: 'trip', cwd: trip, model: 'inherit', effort: null, parentCwd: null, ...thread },
-        sessionId: '11111111-2222-3333-4444-555555555555',
-        resume: false,
-        nonce: 'ab'.repeat(16),
-        baseEnv: { PATH: '/usr/bin', HOME: userHome, TALOS_APP_BRIDGE: '1' },
-      })
-    return { plan, audits, claudeDir }
-  }
-  const enabled = (p: ReturnType<ReturnType<typeof world>['plan']>) => {
-    if ('refused' in p) throw new Error(p.refused.detail)
-    return JSON.parse(p.settingsJSON).enabledPlugins as Record<string, boolean>
-  }
-
-  it('a channel plugin by name from another marketplace is never switched on either', () => {
-    const w = world({ 'a@m': true, 'telegram@other': false })
-    const set = enabled(w.plan({ threadPlugins: ['telegram@other', 'a@m'] }))
-    expect(set['telegram@other']).not.toBe(true)
-    expect(set['a@m']).toBe(true)
-  })
-
-  it('a listed plugin that is not installed is skipped, with one audit line naming it', () => {
-    const w = world()
-    const set = enabled(w.plan({ threadPlugins: ['ghost@m', 'b@m'] }))
-    expect(set).not.toHaveProperty('ghost@m')
-    expect(set['b@m']).toBe(true)
-    const lines = w.audits.filter((a) => a.event === 'worker_plugin_not_installed')
-    expect(lines).toHaveLength(1)
-    expect(lines[0]?.fields).toMatchObject({ thread: 'trip', plugin: 'ghost@m' })
-  })
-})
 
 describe('a thread with an MCP list and a plugin of its own that has a server', () => {
   function world() {

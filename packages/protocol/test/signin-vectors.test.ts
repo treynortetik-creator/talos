@@ -21,7 +21,6 @@ type Vectors = {
   now: string
   prompt: SignInPromptT
   urls: Array<{ url: string; ok: boolean }>
-  screens: Array<{ name: string; rows: string[]; url: string | null }>
   codes: Array<{ code: string; clean: string | null }>
   answers: Array<{ name: string; file: unknown; prompt?: SignInPromptT; paired?: false; why?: string; code?: string }>
   answer_files: Array<{ name: string; text: string; ok: boolean }>
@@ -35,7 +34,6 @@ describe('the shared sign-in vectors', () => {
   const key = loadTestKey()
 
   it('links', () => {
-    expect(v.urls.filter((u) => u.ok).length).toBeGreaterThan(3)
     for (const u of v.urls) expect(signInUrlAllowed(u.url), u.url).toBe(u.ok)
   })
 

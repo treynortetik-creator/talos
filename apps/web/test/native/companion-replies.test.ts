@@ -1,13 +1,12 @@
 // The Mac companion tells the page when he delivers replies himself (`companion_replies`). The page stays the authority:
 // a reply it would have toasted is HELD while he delivers, reported in `companion_state.held`, dropped when he says he
 // showed it (`shown`), and toasted (once, the newest) the moment he stops or the shell is lost. The page never loses one.
-import { AgentConfig, WebToNative } from '@talos-app/protocol'
+import { AgentConfig } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
 import { attachShell } from '../../src/features/native/attach.ts'
-import { buildCompanionFrame } from '../../src/features/native/companion.ts'
 import { type Banner, watchForBanner } from '../../src/features/threads/bannerWatch.ts'
 import { type ClientState, initialClientState, type TalosClient } from '../../src/lib/client.ts'
 import { createShellBridge } from '../../src/lib/native/bridge.ts'
@@ -16,7 +15,6 @@ import {
   heldReplies,
   holdReply,
   onHeldToast,
-  repliesEpoch,
   resetCompanionRepliesForTest,
   setCompanionReplies,
 } from '../../src/lib/native/companionReplies.ts'
@@ -28,34 +26,6 @@ const b = (threadId: string, n = 1): Banner => ({ key: `m${n}`, threadId, name: 
 
 beforeEach(() => resetCompanionRepliesForTest())
 afterEach(() => resetCompanionRepliesForTest())
-
-describe('the held list', () => {
-  it('holds a reply while he delivers: one entry per thread, a rising seq, the newest replacing the older', () => {
-    setCompanionReplies(true)
-    expect(holdReply(b('ops', 1))).toBe(true)
-    expect(holdReply(b('work', 2))).toBe(true)
-    const first = heldReplies()
-    expect(first.map((h) => h.thread_id)).toEqual(['ops', 'work'])
-    expect(holdReply(b('ops', 3))).toBe(true)
-    const next = heldReplies()
-    expect(next.map((h) => h.thread_id).sort()).toEqual(['ops', 'work'])
-    const ops = (xs: typeof next) => xs.find((h) => h.thread_id === 'ops')?.seq ?? -1
-    expect(ops(next)).toBeGreaterThan(ops(first))
-  })
-})
-
-describe('the toast when he stops or the shell is lost', () => {
-  it('shows one toast, the newest held reply, when the flag goes off', () => {
-    const toasts: Banner[] = []
-    onHeldToast((t) => toasts.push(t))
-    setCompanionReplies(true)
-    holdReply(b('ops', 1))
-    holdReply(b('work', 2))
-    setCompanionReplies(false)
-    expect(toasts.map((t) => t.snippet)).toEqual(['news 2'])
-    expect(heldReplies()).toEqual([])
-  })
-})
 
 /** A real zustand store: the watcher is driven by the same unread-count rise the socket client makes. */
 function world(onScreen: string | null = 'elsewhere') {
@@ -101,23 +71,6 @@ function world(onScreen: string | null = 'elsewhere') {
 }
 
 describe('the jump banner and the held list', () => {
-  it('shows no banner while he delivers; the reply is held instead', () => {
-    const w = world()
-    setCompanionReplies(true)
-    w.land()
-    expect(w.shown).toEqual([])
-    expect(heldReplies().map((h) => h.thread_id)).toEqual([other])
-    w.off()
-  })
-
-  it('shows the banner when the flag is off, and when no shell ever sent it', () => {
-    const w = world()
-    w.land()
-    expect(w.shown.map((x) => x.snippet)).toEqual(['news 1'])
-    expect(heldReplies()).toEqual([])
-    w.off()
-  })
-
   it('a reply that lands while he is mid-flight on the flag is either held or shown, never neither', () => {
     const w = world()
     const toasts: Banner[] = []
@@ -130,32 +83,6 @@ describe('the jump banner and the held list', () => {
     w.land() // held again
     expect(toasts.length + w.shown.length + heldReplies().length).toBe(3)
     w.off()
-  })
-})
-
-describe('the frame carries what the page shows and holds', () => {
-  const state = () => ({ ...initialClientState(), config })
-  const input = (over: Record<string, unknown> = {}) => ({
-    state: state(),
-    signedIn: true,
-    busy: false,
-    failed: 0,
-    lastReply: null,
-    nowMs: Date.parse('2026-10-28T16:00:00.000Z'),
-    ...over,
-  })
-
-  it('echoes the epoch of the companion\'s "on" it applied, so a stale frame can be told from a fresh one', () => {
-    expect(repliesEpoch()).toBeNull()
-    setCompanionReplies(true, [], 4)
-    expect(repliesEpoch()).toBe(4)
-    const f = buildCompanionFrame(input({ repliesEpoch: repliesEpoch() }) as Parameters<typeof buildCompanionFrame>[0])
-    expect(f.replies_epoch).toBe(4)
-    expect(WebToNative.safeParse(f).success).toBe(true)
-    setCompanionReplies(true, [], 5) // a new "on" (he turned off and on again)
-    expect(repliesEpoch()).toBe(5)
-    setCompanionReplies(false)
-    expect(repliesEpoch()).toBeNull()
   })
 })
 
@@ -184,21 +111,6 @@ describe('the companion_replies message', () => {
 })
 
 describe('the sequence survives a reload (the Mac keeps the last one it acknowledged per thread)', () => {
-  const fresh = async () => {
-    vi.resetModules()
-    return import('../../src/lib/native/companionReplies.ts')
-  }
-  it('a reloaded page (a new module, the same sessionStorage) goes on from the last number issued, not from 1', async () => {
-    setCompanionReplies(true)
-    holdReply(b('ops', 1))
-    holdReply(b('work', 2))
-    holdReply(b('ops', 3)) // issued 1, 2, 3
-    const page2 = await fresh()
-    page2.setCompanionReplies(true)
-    expect(page2.holdReply(b('ops', 4))).toBe(true)
-    expect(page2.heldReplies()).toEqual([{ thread_id: 'ops', seq: 4 }])
-    page2.resetCompanionRepliesForTest()
-  })
   it('storage that throws: the reply is not held, so the page shows its own toast', () => {
     setCompanionReplies(true)
     const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {

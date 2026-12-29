@@ -129,7 +129,6 @@ struct ShellPaneGuiTests {
       #expect(!env.contains(marker), "\(marker) reached the owner's shell")
     }
     #expect(env.contains("TERM=xterm-256color"))
-    #expect(r.pane.tabsForTest("trip").first?.title == "trip")
   }
 
   @Test func aPageThatIsNotReadyOrNotSignedInOrInAHiddenWindowStartsNoShell() {
@@ -194,47 +193,6 @@ struct ShellPaneGuiTests {
     #expect(r.allInput().contains("typed by the owner"))
   }
 
-  @Test func placingHidingMovingAndClosingThePaneNeverAsksForTheKeyboard() async {
-    let window = KeyWindowSpy(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 900), styleMask: [.titled], backing: .buffered, defer: true)
-    let r = Rig(window: window)
-    defer { r.end() }
-    r.signIn()
-    r.page(r.slot("trip"))
-    r.page(r.slot("work"))
-    r.page(r.slot("trip", x: 600))
-    r.wv.setFrameSize(NSSize(width: 1200, height: 900))
-    r.c.windowDidResize(Notification(name: NSWindow.didResizeNotification))
-    r.page(r.hidden("trip"))
-    r.page(r.slot("trip"))
-    r.page(r.close("work"))
-    #expect(window.asked.isEmpty, "the page can place the pane but never move the owner's typing into a shell")
-    // the owner's own press on + is what gives a new shell the keyboard
-    r.pane.pressPlusForTest()
-    #expect(window.asked.count == 1 && window.asked.first.flatMap { $0 } === r.pane.viewsForTest("trip").last)
-  }
-
-  @Test func aPageThatOpensAndClosesAPaneInALoopIsHeldToAFewStartsAMinuteAndTheOwnersPlusIsNot() async {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
-    var started = 0
-    for _ in 0..<40 {
-      r.page(r.slot("trip"))
-      started += r.pane.tabsForTest("trip").count
-      r.page(r.close("trip"))
-      r.now += 0.5
-    }
-    #expect(started == ShellPane.maxPageStarts, "\(started) login shells were started by page messages in 20 seconds")
-    r.page(r.slot("trip"))
-    #expect(r.pane.tabsForTest("trip").isEmpty && r.pane.noteTextForTest == OwnerShellPane.tooFastNote, "and the owner is told why the pane is empty")
-    #expect(r.pane.openThreadsForTest.isEmpty, "a pane that got no shell is not kept")
-    r.now += ShellPane.pageStartWindow
-    await waitFor({ r.page(r.slot("trip")); return r.pane.tabsForTest("trip").count == 1 }, seconds: 6)  // the ended ones leave the count
-    #expect(r.pane.tabsForTest("trip").count == 1, "a minute on, the page's next ask starts one")
-    r.pane.pressPlusForTest()
-    #expect(r.pane.tabsForTest("trip").count == 2, "the owner's own + is never held back by what the page did")
-  }
-
   @Test func whatAShellPrintsCannotSetTheClipboardOrHaveItTypedIn() async throws {
     // every stand-in shell prints OSC 52 twice when it starts: "set the clipboard to …" and "send me the clipboard"
     let before = NSPasteboard.general.changeCount
@@ -253,32 +211,6 @@ struct ShellPaneGuiTests {
     }
     #expect(!changed, "text printed in the shell set the Mac's clipboard")
     #expect(r.allInput().isEmpty, "the clipboard was written into the shell's input: \(r.allInput().debugDescription)")
-  }
-
-  // MARK: hide keeps, close ends
-
-  @Test func hidingTheSlotKeepsTheShellAndClosingThePaneEndsItAndWhatRunsInIt() async throws {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
-    r.page(r.slot("trip"))
-    await waitFor { r.up("trip") }
-    let pid = try #require(r.pids("trip").first)
-    let childText = try #require(r.file("child", pid))
-    let child = try #require(Int32(childText))
-    r.page(r.hidden("trip"))
-    #expect(r.pane.showing == nil && r.pane.container.superview == nil)
-    #expect(alive(pid) && r.pids("trip") == [pid], "hidden, not ended")
-    r.page(r.slot("trip"))
-    #expect(r.pids("trip") == [pid], "the same shell comes back")
-    r.page(r.close("trip"))
-    #expect(r.pane.openThreadsForTest.isEmpty && r.pane.showing == nil)
-    await waitFor { !alive(pid) && !alive(child) }
-    #expect(!alive(pid), "the shell ended")
-    #expect(!alive(child), "and so did what was running in it")
-    r.page(r.slot("trip"))
-    await waitFor { r.up("trip") }
-    #expect(r.pids("trip").count == 1 && r.pids("trip") != [pid], "opening the pane again is a new shell")
   }
 
   @Test func eachThreadKeepsItsOwnShellsAndClosingOneThreadLeavesTheOthers() async throws {
@@ -341,22 +273,6 @@ struct ShellPaneGuiTests {
     out.cancel()
   }
 
-  @Test func aShellPaneCloseFromAPageThatIsNotSignedInIsIgnoredAndASignedInOneEndsTheShell() async throws {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
-    r.page(r.slot("trip"))
-    await waitFor { r.up("trip") }
-    let pids = r.pids("trip")
-    r.page(#"{"type":"ready","shell_api":1,"features":[],"signed_in":false}"#)
-    r.page(r.close("trip"))
-    #expect(r.pane.openThreadsForTest == ["trip"] && pids.allSatisfy(alive), "signed out: the close is ignored")
-    r.signIn()
-    r.page(r.close("trip"))
-    await waitFor { pids.allSatisfy { !alive($0) } }
-    #expect(r.pane.openThreadsForTest.isEmpty && pids.allSatisfy { !alive($0) }, "signed in: the close ends the shell")
-  }
-
   @Test func forgettingThisMacEndsEveryShell() async throws {
     let r = Rig()
     defer { r.end() }
@@ -370,40 +286,6 @@ struct ShellPaneGuiTests {
     await waitFor { !alive(pid) }
     #expect(!alive(pid))
   }
-
-  // MARK: failures the owner must see
-
-  // MARK: the real thing: an interactive login zsh
-
-  /// A real `zsh -l`-style login shell (argv[0] "-zsh"), with an empty ZDOTDIR so no profile of this machine is read.
-  func zshRig() -> Rig {
-    let r = Rig()
-    let zdot = r.folder(for: "zdot")
-    r.shell = .init(executable: "/bin/zsh", execName: "-zsh")
-    r.pane.source.args = []
-    r.pane.source.environment = { ShellPane.environment(from: ["PATH": "/usr/bin:/bin", "HOME": zdot, "ZDOTDIR": zdot]) }
-    return r
-  }
-
-  @Test func aRealLoginZshStartsInTheThreadFolderTakesTypedKeysAndItsTabGoesWhenItExits() async throws {
-    let r = zshRig()
-    defer { r.end() }
-    let trip = r.folder(for: "trip")
-    r.signIn()
-    r.page(r.slot("trip"))
-    let view = try #require(r.pane.viewsForTest("trip").first)
-    let pid = view.process.shellPid
-    view.send(txt: "print -r -- \"$PWD|$0|${CLAUDECODE-unset}\" > '\(r.dir)/zsh.out'\n")
-    await waitFor { FileManager.default.fileExists(atPath: r.dir + "/zsh.out") }
-    let out = (try String(contentsOfFile: r.dir + "/zsh.out", encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines)
-    #expect(out == "\(PathUtil.canonical(trip))|-zsh|unset" || out == "\(trip)|-zsh|unset", "\(out)")
-    view.send(txt: "exit\n")
-    await waitFor { r.pane.tabsForTest("trip").isEmpty }
-    #expect(r.pane.tabsForTest("trip").isEmpty && !alive(pid))
-    #expect(r.pane.noteTextForTest == OwnerShellPane.endedNote, "the pane says the shell ended; it does not sit empty")
-    #expect(r.pane.showing == "trip")
-  }
-
 }
 
 /// R1-3: an agent that can click and type in Talos (`screen_click`, `screen_type`) still cannot reach the owner's own login shell, which

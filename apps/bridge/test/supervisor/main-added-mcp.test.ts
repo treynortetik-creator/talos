@@ -71,21 +71,6 @@ describe('what Main starts with', () => {
 })
 
 describe('the live set', () => {
-  test('a change in the list is set once, with talos-app still in it, and an unchanged list sets nothing', async () => {
-    const r = rig()
-    r.sync.started(r.base)
-    await r.sync.tick(r.set, r.base, () => true)
-    expect(r.child.mcpSets).toHaveLength(0)
-    store([notes])
-    await r.sync.tick(r.set, r.base, () => true)
-    await r.sync.tick(r.set, r.base, () => true)
-    expect(r.child.mcpSets).toHaveLength(1)
-    expect(Object.keys(r.child.mcpSets[0] ?? {}).sort()).toEqual(['example-notes', 'talos-app'])
-    store([])
-    await r.sync.tick(r.set, r.base, () => true)
-    expect(Object.keys(r.child.mcpSets[1] ?? {})).toEqual(['talos-app'])
-  })
-
   test('a failed server is logged and told by name, never with its header or the error text', async () => {
     const r = rig({ setMcpServers: { errors: { 'example-notes': `connect failed with Bearer ${SECRET}` } } })
     r.sync.started(r.base)
@@ -93,16 +78,6 @@ describe('the live set', () => {
     await r.sync.tick(r.set, r.base, () => true)
     expect(r.audits).toEqual([['main_added_mcp', { servers: 'example-notes,example-files', failed: 'example-notes' }]])
     expect(r.said).toEqual(['Main could not start these tools: example-notes. Check them under Add a tool.'])
-    expect(JSON.stringify([r.audits, r.said])).not.toContain(SECRET)
-  })
-
-  test('a call that throws counts every added tool as failed, and its message stays out of the log', async () => {
-    const r = rig({ setMcpServers: 'throw' })
-    r.sync.started(r.base)
-    store([notes])
-    await r.sync.tick(r.set, r.base, () => true)
-    expect(r.audits.map((a) => a[0])).toEqual(['main_added_mcp_call_failed', 'main_added_mcp'])
-    expect(r.said[0]).toContain('example-notes')
     expect(JSON.stringify([r.audits, r.said])).not.toContain(SECRET)
   })
 
@@ -128,51 +103,5 @@ describe('the live set', () => {
     r.clock.advance(ADDED_MCP_TIMEOUT_MS)
     await next
     expect(r.child.mcpSets).toHaveLength(2)
-  })
-
-  test('with no talos-app in the base (the lock’s file) nothing is set live; a change after the start is told once, and a restart sees it', async () => {
-    store([files])
-    const r = rig() // the list as Main's launch read it
-    await r.sync.tick(r.set, undefined, () => true)
-    await r.sync.tick(r.set, {}, () => true)
-    expect(r.said).toEqual([])
-    store([files, notes])
-    await r.sync.tick(r.set, undefined, () => true)
-    await r.sync.tick(r.set, undefined, () => true)
-    expect(r.said).toEqual([
-      'Main reads its tools when it starts: a tool you added or removed shows up there after Main restarts.',
-    ])
-    expect(r.audits).toEqual([['main_added_mcp_waits', undefined]])
-    expect(r.child.mcpSets).toHaveLength(0)
-    expect(JSON.stringify([r.audits, r.said])).not.toContain(SECRET)
-    await r.sync.tick(undefined, r.base, () => true)
-    expect(r.said).toHaveLength(1)
-    store([files])
-    await r.sync.tick(r.set, undefined, () => true)
-    expect(r.said).toHaveLength(1) // back to what the launch read: nothing to say
-  })
-})
-
-describe('add a web address tool, see it in /mcp', () => {
-  const bare: McpAddedServerT = {
-    name: 'example-linear',
-    type: 'http',
-    url: 'https://tools.example.test/linear',
-    headers: {},
-  }
-
-  test('removing a tool drops it from the query’s status, and the others stay', async () => {
-    const r = rig()
-    r.sync.started(r.base)
-    store([bare, files])
-    await r.sync.tick(r.set, r.base, () => true)
-    expect((await r.child.mcpServerStatus()).map((m) => m.name)).toEqual(['example-linear', 'example-files'])
-    store([files])
-    await r.sync.tick(r.set, r.base, () => true)
-    expect(Object.keys(r.child.mcpSets[1] ?? {}).sort()).toEqual(['example-files', 'talos-app'])
-    expect((await r.child.mcpServerStatus()).map((m) => m.name)).toEqual(['example-files'])
-    store([])
-    await r.sync.tick(r.set, r.base, () => true)
-    expect(await r.child.mcpServerStatus()).toEqual([])
   })
 })

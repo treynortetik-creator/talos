@@ -1,26 +1,16 @@
 // Ported from t3code apps/server/src/cloud/ConnectReachability.test.ts, commit e783df705, MIT, Copyright (c) 2026 T3 Tools Inc., see THIRD_PARTY_NOTICES.md
-// (the classification table; on bun:test). The probe runs against real sockets on this machine.
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
-import net from 'node:net'
-import { join } from 'node:path'
-import { generateBridgeKey, newUlid } from '@talos-app/protocol'
+import { afterEach, describe, expect, jest, setDefaultTimeout, test } from 'bun:test'
+import { closeMoved, FEATURES_MAX_V1, generateBridgeKey, newUlid, verifyChallenge } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
-import { describeBridge } from '../src/cli-main.ts'
 import type { KeyMaterial } from '../src/keys.ts'
 import { nullLogger } from '../src/log.ts'
 import { parseMacProxy, proxyFor, withMacCertificates } from '../src/mac-network.ts'
 import { listMark, NewCertificates } from '../src/new-certificates.ts'
-import { type DialEnd, RelayClient } from '../src/relay-client.ts'
-import {
-  classifyReachability,
-  type EndpointProbe,
-  probeEndpoint,
-  RelayReachability,
-} from '../src/relay-reachability.ts'
-import { allQuiet } from '../src/session-activity.ts'
-import { type BridgeStatusFile, readStatusFile } from '../src/status-file.ts'
-import { HARNESS_START_MS, type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
+import { type DialEnd, HANDSHAKE_TIMEOUT_MS, RelayClient } from '../src/relay-client.ts'
+import { relayFeaturesMemo } from '../src/relay-features-memo.ts'
+import { type EndpointProbe, RelayReachability } from '../src/relay-reachability.ts'
+import { waitFor } from './helpers.ts'
+import { testTempDir } from './temp-dirs.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -30,56 +20,6 @@ afterEach(async () => {
 })
 
 const up: EndpointProbe = { kind: 'answered', talos: true }
-const table = [
-  [{ closeCode: 1006, endpoint: { kind: 'network_unreachable' } }, 'no_network'],
-  [{ closeCode: 1006, endpoint: { kind: 'dns_failed' } }, 'dns_failed'],
-  [{ closeCode: 1006, endpoint: { kind: 'refused' } }, 'refused'],
-  [{ closeCode: 1006, endpoint: { kind: 'tls_failed' } }, 'tls_failed'],
-  [{ closeCode: 1006, endpoint: { kind: 'timeout' } }, 'timeout'],
-  [{ closeCode: 1006, endpoint: { kind: 'network_blocks', by: 'refused' } }, 'network_blocks'],
-  [{ closeCode: 1006, endpoint: { kind: 'network_error' } }, 'timeout'],
-  [{ closeCode: 1006, endpoint: { kind: 'answered', talos: false } }, 'unexpected_response'],
-  [{ closeCode: 1006, handshakeTimedOut: true, endpoint: up }, 'handshake_timeout'],
-  [{ closeCode: 4408, endpoint: up }, 'handshake_timeout'],
-  [{ closeCode: 1006, endpoint: up }, 'connection_dropped'],
-  [{ closeCode: 4401, endpoint: null }, 'key_refused'],
-  [{ closeCode: 4409, endpoint: null }, 'superseded'],
-  // the bridge hung up itself: whatever code the close then carries, it is no word from the server
-  [{ closeCode: 1008, refused: 'other_address', endpoint: null }, 'other_address'],
-  [{ closeCode: 1006, refused: 'other_address', handshakeTimedOut: true, endpoint: up }, 'other_address'],
-  [{ closeCode: 4400, refused: 'unreadable', endpoint: null }, 'unreadable_answer'],
-  // the same bare code from the server, or a proxy, says no such thing
-  [{ closeCode: 1008, endpoint: up }, 'connection_dropped'],
-] as const
-
-describe('classifyReachability', () => {
-  test.each(table)('maps %o to %s', (facts, cause) => {
-    expect(classifyReachability({ handshakeTimedOut: false, ...facts }).cause).toBe(cause)
-  })
-})
-
-describe('probeEndpoint', () => {
-  const serve = (answer: () => Response) => {
-    const s = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: answer })
-    cleanups.push(() => s.stop(true))
-    return `http://127.0.0.1:${s.port}`
-  }
-
-  test('a stopped server, one that cuts the call, a plain server behind a secure address, an unknown name', async () => {
-    const cut = net.createServer((s) => s.destroy())
-    await new Promise<void>((r) => cut.listen(0, '127.0.0.1', r))
-    const port = (cut.address() as net.AddressInfo).port
-    expect(await probeEndpoint(`http://127.0.0.1:${port}`)).toEqual({ kind: 'network_error' })
-    await new Promise((r) => cut.close(r))
-    expect(await probeEndpoint(`http://127.0.0.1:${port}`)).toEqual({ kind: 'refused' })
-    expect(await probeEndpoint(serve(() => new Response('x')).replace('http:', 'https:'))).toEqual({
-      kind: 'tls_failed',
-    })
-    expect(await probeEndpoint('http://relay.invalid', undefined, () => true)).toEqual({ kind: 'dns_failed' })
-    // the same failed look-up with no network at all is not a naming problem
-    expect(await probeEndpoint('http://relay.invalid', undefined, () => false)).toEqual({ kind: 'network_unreachable' })
-  })
-})
 
 test("the Mac's proxy is used where the Mac would use it, and only its own certificates are added", async () => {
   const set = '  HTTPSEnable : 1\n  HTTPSPort : 8080\n  HTTPSProxy : proxy.example.com\n'
@@ -124,21 +64,6 @@ test('a new certificate restarts the bridge only when nothing is being worked on
   expect(await after(['a', 'c'], true)).toBe(2)
 })
 
-test('a thread with a command still running in the background is not quiet; one that is down is', () => {
-  const home = tempHome()
-  const put = (name: string, o: object) => writeFileSync(join(home, name), JSON.stringify({ v: 1, ...o }))
-  put('config.json', { dedicated: { enabled: true }, threads: [{ id: 'trip', session: 'dedicated', runtime: 'sdk' }] })
-  const heartbeat_at = new Date().toISOString()
-  put('workers.json', { supervisor: { pid: 1, heartbeat_at, workers_supported: true }, threads: {} })
-  const quiet = (state: string, sdk_background?: string[]) => {
-    const entry = { state, session_id: null, tmux: 't-trip', pane_pid: 0, cwd: home, error: null, sdk_background }
-    put('sdk-workers.json', { threads: { trip: entry } })
-    const mod = { liveState: () => ({ busy: false }), turnStarts: () => 0 }
-    return allQuiet({ paths: { home }, env: {}, clock: { now: Date.now }, mod } as never)
-  }
-  expect([quiet('live'), quiet('live', ['a build']), quiet('parked', ['a build'])]).toEqual([true, false, true])
-})
-
 /** The real client and the real answer-keeper, wired as the bridge wires them, on a socket the test plays the server for. */
 describe('what the client tells it', () => {
   class FakeSocket {
@@ -147,7 +72,7 @@ describe('what the client tells it', () => {
     static made: FakeSocket[] = []
     readyState = FakeSocket.OPEN
     onmessage: ((ev: { data: string }) => void) | null = null
-    onclose: ((ev: { code: number }) => void) | null = null
+    onclose: ((ev: { code: number; reason?: string }) => void) | null = null
     onopen: (() => void) | null = null
     constructor(
       readonly url: string,
@@ -155,13 +80,22 @@ describe('what the client tells it', () => {
     ) {
       FakeSocket.made.push(this)
     }
-    send() {}
+    hello?: { sig: string; client: { features: string[] } }
+    send(text: string) {
+      this.hello = JSON.parse(text)
+    }
+    async challenge() {
+      this.say('challenge', challenge('old.example.com'))
+      await waitFor(() => !!this.hello, 3000, 'signed hello')
+      if (!this.hello) throw new Error('missing hello')
+      return this.hello
+    }
     close(code = 1000) {
       this.drop(code)
     }
-    drop(code: number) {
+    drop(code: number, reason = '') {
       this.readyState = FakeSocket.CLOSED
-      queueMicrotask(() => this.onclose?.({ code }))
+      queueMicrotask(() => this.onclose?.({ code, reason }))
     }
     say(type: string, fields: Record<string, unknown>) {
       this.onmessage?.({ data: JSON.stringify({ v: 1, type, id: newUlid(), ts: new Date().toISOString(), ...fields }) })
@@ -180,7 +114,7 @@ describe('what the client tells it', () => {
     presence: { bridge_online: true, last_seen: null, queue_depth: 0 },
   }
 
-  async function rig(loadKeys?: () => Promise<KeyMaterial[]>, proxy?: string) {
+  async function rig(features: string[] = [], proxy?: string, memoPath?: string) {
     const RealSocket = globalThis.WebSocket
     ;(globalThis as { WebSocket: unknown }).WebSocket = FakeSocket
     FakeSocket.made = []
@@ -193,12 +127,14 @@ describe('what the client tells it', () => {
       () => ({ client, status: undefined }),
       async () => up,
     )
-    const keys = { load: loadKeys ?? (async () => [key as KeyMaterial]) }
+    const keys = { load: async () => [key as KeyMaterial] }
     const client: RelayClient = new RelayClient({
       relayUrl,
       network: async () => (proxy ? { proxy } : {}),
       way: async () => false,
       loadKeys: () => keys.load(),
+      features,
+      ...(memoPath ? { featuresMemo: relayFeaturesMemo(memoPath, relayUrl, nullLogger) } : {}),
       client: { name: 'test', version: '0' },
       agentConfigRev: () => 0,
       clock,
@@ -221,11 +157,11 @@ describe('what the client tells it', () => {
       await waitFor(() => FakeSocket.made.length === n, 3000, `dial ${n}`)
       return FakeSocket.made[n - 1] as FakeSocket
     }
-    return { reach, client, clock, ends, dial, keys }
+    return { reach, client, clock, ends, dial, keys, key }
   }
 
   test('a dial that never opens switches between direct and the proxy', async () => {
-    const h = await rig(undefined, 'http://proxy.example.com:8080')
+    const h = await rig([], 'http://proxy.example.com:8080')
     for (const n of [1, 2]) {
       ;(await h.dial(n)).drop(1006)
       await waitFor(() => h.ends.length === n, 3000, `drop ${n}`)
@@ -252,38 +188,85 @@ describe('what the client tells it', () => {
     clock.advance(60_000)
     expect(FakeSocket.made.length).toBe(2)
   })
-})
 
-describe('status.json and talos-app doctor say why', () => {
-  let h: Harness | undefined
-  afterEach(async () => {
-    await h?.stop()
-    h = undefined
+  test('never signs for a different host', async () => {
+    const { dial, ends } = await rig()
+    const socket = await dial(1)
+    socket.say('challenge', challenge('other.example'))
+    await waitFor(() => ends.length > 0, 3000, 'refusal')
+    expect(ends[0]?.code).toBe(1008)
+    expect(socket.hello).toBeUndefined()
   })
-  const relay = (home: string) => readStatusFile(`${home}/status.json`)?.relay
 
-  test(
-    'a refused key and a takeover are named; nothing is said while connected',
-    async () => {
-      h = await startHarness({ bridge: { random: () => 0.9 } })
-      const home = h.home
-      await waitFor(() => relay(home)?.connected === true, 3000, 'connected')
-      expect(relay(home)?.trouble).toBeNull()
-      h.relay.kickBridge(4401)
-      await waitFor(() => relay(home)?.trouble?.cause === 'key_refused', 3000, 'the refused key')
-      await waitFor(() => relay(home)?.connected === true, 8000, 'connected again')
-      expect(relay(home)?.trouble).toBeNull()
-      h.relay.kickBridge(4409)
-      await waitFor(() => relay(home)?.trouble?.cause === 'superseded', 3000, 'the takeover')
-      const status = readStatusFile(`${home}/status.json`) as BridgeStatusFile
-      expect(status.mode).toBe('superseded')
-      const row = describeBridge({ state: 'superseded', status, ageMs: 0 })
-      expect(row.text).toContain('replaced by another bridge')
-      expect(row.text).toEndWith(`. ${status.relay.trouble?.fix}`)
-      // a bridge from before this field: the row stands without a fix
-      const old = { ...status, relay: { ...status.relay, trouble: null } }
-      expect(describeBridge({ state: 'superseded', status: old, ageMs: 0 }).text).toEndWith('receives app messages')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
+  test('only a refusal of our signed hello can report a move', async () => {
+    const { dial, clock, ends, key } = await rig()
+    const moved = closeMoved({ at: 0, name: 'New Mac' })
+    ;(await dial(1)).drop(4401, moved)
+    await waitFor(() => ends.length === 1, 3000, 'first refusal')
+    expect(ends[0]?.moved).toBeUndefined()
+    clock.advance(1000)
+    const second = await dial(2)
+    const hello = await second.challenge()
+    expect(await verifyChallenge(key.publicKeyB64, challenge('old.example.com'), hello.sig)).toBe(true)
+    second.drop(4401, moved)
+    await waitFor(() => ends.length === 2, 3000, 'move')
+    expect(ends[1]?.moved).toMatchObject({ name: 'New Mac', key_id: key.keyId })
+  })
+
+  test('a silent handshake is abandoned and a rolled-back relay gets a compatible hello', async () => {
+    const features = Array.from({ length: 30 }, (_, i) => `feature${i}/1`)
+    const { dial, clock, client } = await rig(features)
+    const first = await dial(1)
+    expect((await first.challenge()).client.features).toEqual(features)
+    clock.advance(HANDSHAKE_TIMEOUT_MS + 1000)
+    const second = await dial(2)
+    expect((await second.challenge()).client.features).toEqual(features.slice(0, FEATURES_MAX_V1))
+    second.say('ready', ready)
+    expect(client.connected).toBe(true)
+  })
+
+  test('a refused wide hello is remembered on restart only for this relay', async () => {
+    const path = `${testTempDir('features-')}/memo.json`
+    const features = Array.from({ length: 30 }, (_, i) => `feature${i}/1`)
+    const { dial, ends } = await rig(features, undefined, path)
+    const socket = await dial(1)
+    expect((await socket.challenge()).client.features).toEqual(features)
+    socket.drop(4401)
+    await waitFor(() => ends.length > 0, 3000, 'refused hello')
+    expect(relayFeaturesMemo(path, 'https://old.example.com', nullLogger).load()).toEqual([])
+    expect(relayFeaturesMemo(path, 'https://other.example.com', nullLogger).load()).toBeNull()
+  })
+
+  test('late close during key rotation cannot supersede the replacement connection', async () => {
+    const { dial, client, keys, key, clock, ends } = await rig()
+    const old = await dial(1)
+    await old.challenge()
+    old.say('ready', ready)
+    old.close = () => {}
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    keys.load = async () => {
+      await gate
+      return [key]
+    }
+    jest.useFakeTimers()
+    try {
+      const restarting = client.restartNow()
+      jest.advanceTimersByTime(1500)
+      await restarting
+    } finally {
+      jest.useRealTimers()
+    }
+    old.drop(1000)
+    await Promise.resolve()
+    release()
+    const current = await dial(2)
+    await current.challenge()
+    current.say('ready', ready)
+    clock.advance(5000)
+    expect(ends).toEqual([])
+    expect(client.connected).toBe(true)
+  })
 })

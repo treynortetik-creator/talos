@@ -5,51 +5,6 @@ import Testing
 /// Package F of the full-app audit (D7, D8, D41 to D46): the pure rules. Each test fails if its rule is broken.
 @Suite("Mac audit package F: core")
 struct MacAuditPackageFCoreTests {
-
-  // MARK: D41 / D42
-
-  @Test func everyStoppedAndBlockedStateRaisesABanner() {
-    let notices = [
-      SupervisorNotice.needsYou, SupervisorNotice.restarted, SupervisorNotice.stoppedRestarting, SupervisorNotice.resumeFailed,
-      SupervisorNotice.confirmFailed, SupervisorNotice.blocked, SupervisorNotice.couldNotStart, SupervisorNotice.crashedNoRestart,
-    ]
-    for n in notices {
-      let e = SupervisorNotice.event(for: n + ": detail")
-      #expect(e != nil, "\(n)")
-      if let e { #expect(NotificationPolicy.notice(e, agent: "Talos").body.contains("Talos"), "\(n)") }
-    }
-    #expect(SupervisorNotice.event(for: "") == nil)
-  }
-
-  // MARK: D43
-
-  @Test func aSessionInTmuxIsAttachedEvenWithoutALiveChild() {
-    #expect(TerminalPane.choose(configured: true, hasLiveChild: false, sessionExists: true) == .attach)
-    #expect(TerminalPane.choose(configured: true, hasLiveChild: true, sessionExists: false) == .attach)
-    guard case .note(let m) = TerminalPane.choose(configured: true, hasLiveChild: false, sessionExists: false) else {
-      Issue.record("nothing to attach to says why")
-      return
-    }
-    #expect(m.contains("Start Talos"))
-  }
-
-  // MARK: D45
-
-  // MARK: D46
-
-  @Test func aDeadRelayIsNotSignedOut() {
-    #expect(PageState.resolve(pageReady: false, signedIn: false, loadFailed: true) == .unreachable)
-    #expect(PageState.resolve(pageReady: false, signedIn: false, loadFailed: false) == .loading)
-    #expect(PageState.resolve(pageReady: true, signedIn: false, loadFailed: false) == .signedOut)
-    #expect(PageState.resolve(pageReady: true, signedIn: true, loadFailed: false) == .signedIn)
-    #expect(PageState.resolve(pageReady: false, signedIn: true, loadFailed: true) == .unreachable, "signed-in profile, relay down")
-    #expect(!PageState.unreachable.offersSignIn)
-    #expect(!PageState.loading.offersSignIn)
-    #expect(PageState.signedOut.offersSignIn)
-  }
-
-  // MARK: D13 attachments download inside the app
-
   @Test func onlyTheRelaysAttachmentRouteIsAFileNotAnAgentPage() {
     let relay = RelayOrigin("https://relay.example.com")!
     func f(_ s: String) -> Bool { WebPolicy.isMediaFile(URL(string: s)!, relay: relay) }

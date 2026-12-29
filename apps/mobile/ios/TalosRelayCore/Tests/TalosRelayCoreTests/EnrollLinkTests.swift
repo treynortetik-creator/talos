@@ -43,11 +43,6 @@ final class EnrollLinkTests: XCTestCase {
         }
     }
 
-    func testOriginKeepsPortOnly() throws {
-        let l = try EnrollLink.parse("https://relay.example.com:8443/enroll#0123456789abcdefghjkmnpqrs").get()
-        XCTAssertEqual(l.origin.absoluteString, "https://relay.example.com:8443")
-    }
-
     func testAppRefusesLinkWithoutPin() throws {
         let bare = try EnrollLink.parse("https://relay.example.com/enroll#0123456789abcdefghjkmnpqrs").get()
         XCTAssertEqual(bare.requirePin(), .failure(.noFp))

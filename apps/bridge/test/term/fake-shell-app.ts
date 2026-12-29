@@ -12,9 +12,8 @@ export type AppLine = Record<string, unknown> & { op: string }
 export class FakeShellApp {
   readonly home: string
   readonly sockPath: string
-  /** Every line a bridge sent, parsed, with the raw text beside it (the exact bytes). */
+  /** Every line a bridge sent, parsed. */
   received: AppLine[] = []
-  rawLines: string[] = []
   conns: Socket[] = []
   /** Connections that ended (by either side). */
   ended = 0
@@ -34,7 +33,6 @@ export class FakeShellApp {
         while (nl >= 0) {
           const line = this.buf.slice(0, nl)
           this.buf = this.buf.slice(nl + 1)
-          this.rawLines.push(line)
           try {
             this.received.push(JSON.parse(line))
           } catch {
@@ -69,14 +67,6 @@ export class FakeShellApp {
   /** One line to the bridge: an object is sent as JSON, a string as it is. */
   send(line: Record<string, unknown> | string): void {
     this.conn.write(`${typeof line === 'string' ? line : JSON.stringify(line)}\n`)
-  }
-  /** Bytes with no newline added (a line cut in two, an overlong line). */
-  sendRaw(data: string | Buffer): void {
-    this.conn.write(data)
-  }
-  /** The app hangs up, with no `closed`. */
-  hangUp(): void {
-    this.conn.end()
   }
   async stop(): Promise<void> {
     for (const c of this.conns) c.destroy()

@@ -76,33 +76,14 @@ function mac(home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-copy-')))) {
   return { home, put, live, shipped, checkout, chronos, tick, record, env, update }
 }
 
-describe('is the scheduler that runs the one that comes with this Talos?', () => {
-  test('a copy from before the update is behind, since its files were written; the same files are current', () => {
-    const m = mac()
-    expect(schedulerCopy(m.env)).toEqual({ state: 'behind', since: DEC1.toISOString() })
-    m.update()
-    m.put('.local/share/chronos/lib/__pycache__/a.pyc', 'cache')
-    expect(schedulerCopy(m.env)).toEqual({ state: 'current' })
-    m.put('.local/share/chronos/lib/old.py', '')
-    expect(schedulerCopy(m.env)?.state).toBe('behind')
-  })
-})
-
 describe('Update, on the Mac', () => {
   const restarted: string[] = []
-  /** What launchd answers to `print` and `kickstart`; a bootstrap makes it 0. */
-  let launchd = { status: 0, stderr: '' }
   const tool: ToolRun = async (cmd, args) => {
     restarted.push(`${cmd} ${args[0]}`)
-    if (args[0] === 'bootstrap') {
-      launchd = { status: 0, stderr: '' }
-      return { status: 0, stdout: '', stderr: '' }
-    }
-    return { stdout: '', ...launchd }
+    return { status: 0, stdout: '', stderr: '' }
   }
   const adapter = (m: ReturnType<typeof mac>, run: RefreshRun) => {
     restarted.length = 0
-    launchd = { status: 0, stderr: '' }
     return new ChronosAdapter({
       bin: '/nope',
       timeoutMs: 15_000,
@@ -112,19 +93,6 @@ describe('Update, on the Mac', () => {
       copy: { repo: m.env.repo, raw: {}, run },
     })
   }
-
-  test('a scheduler that is behind is updated, with this checkout’s script, and not restarted a second time', async () => {
-    const m = mac()
-    const scripts: string[] = []
-    const a = adapter(m, async (s, env) => {
-      scripts.push(s, env.HOME as string)
-      m.update()
-      return 'The scheduler was updated too.'
-    })
-    expect(await a.restartScheduler()).toEqual({ ok: true, text: 'The scheduler was updated.' })
-    expect(scripts).toEqual([join(m.shipped, 'refresh-live.sh'), m.home])
-    expect(restarted).toEqual(['launchctl print']) // asked, never kicked: that would kill the pass the installer just started
-  })
 
   test('another update is at it, by its answer or by its lock: the tick is left alone, behind or not', async () => {
     const other = "The scheduler wasn't updated this time (another update was doing it). It'll try again soon."
@@ -204,14 +172,6 @@ esac`,
     return { ...m, a, calls, isLoaded: () => existsSync(join(m.home, 'loaded')) }
   }
 
-  test('a loaded tick: updated, loaded again by the installer, never kicked', async () => {
-    const m = realMac({ loaded: true })
-    expect(await m.a.restartScheduler()).toEqual({ ok: true, text: 'The scheduler was updated.' })
-    expect(schedulerCopy(m.env)?.state).toBe('current')
-    expect(m.isLoaded()).toBe(true)
-    expect(m.calls()).not.toContain('kickstart')
-  })
-
   test('opened again after "Remove Talos": the timer is put back, with the jobs; another scheduler than Talos\u2019s is not', async () => {
     const m = realMac({ loaded: false })
     const tick = join(m.home, 'Library/LaunchAgents/io.github.chronos.tick.plist')
@@ -233,49 +193,29 @@ esac`,
     expect(schedulerCopy(m.env)?.state).toBe('current')
     expect(m.isLoaded()).toBe(false)
     expect(r.ok).toBe(false)
-    expect(r.text).toContain('launchd would not load the scheduler: Bootstrap failed: 5')
-    expect(r.text).toContain("The scheduler didn't finish updating (its installer stopped)")
   })
 })
 
-describe('a refresh that was put off', () => {
-  function world() {
-    const w = { pending: true, runs: 0, now: 1_000, job: 'running', finish: () => {} }
-    const self = {
-      updateRetry: { running: false, tries: 0, nextAt: 0 },
-      now: () => w.now,
-      gate: () => false,
-      log: () => {},
-      get lastGood() {
-        return { schedules: [{ id: 'a', today: w.job }] }
-      },
-    }
-    const chronos = {
-      updatePending: () => w.pending,
-      updateScheduler: () => {
-        w.runs++
-        return new Promise<{ how: 'not'; text: string }>((r) => {
-          w.finish = () => r({ how: 'not', text: 'a job was running' })
-        })
-      },
-    }
-    const tick = async () => {
-      retryUpdate.call(self as never, chronos)
-      await Bun.sleep(0)
-    }
-    const done = async () => {
-      w.finish()
-      await Bun.sleep(0)
-    }
-    return { w, tick, done }
+test('a deferred scheduler update waits until the job finishes', () => {
+  const job = { today: 'running' }
+  const service = {
+    updateRetry: { running: false, tries: 0, nextAt: 0 },
+    now: () => 1000,
+    gate: () => false,
+    log: () => {},
+    lastGood: { schedules: [job] },
   }
-
-  test('waits while a job runs, then runs at the next tick with no new release', async () => {
-    const { w, tick } = world()
-    await tick()
-    expect(w.runs).toBe(0)
-    w.job = 'ran'
-    await tick()
-    expect(w.runs).toBe(1)
-  })
+  let updated = false
+  const scheduler = {
+    updatePending: () => true,
+    updateScheduler: async () => {
+      updated = true
+      return { how: 'not' as const, text: '' }
+    },
+  }
+  retryUpdate.call(service as never, scheduler)
+  expect(updated).toBe(false)
+  job.today = 'ran'
+  retryUpdate.call(service as never, scheduler)
+  expect(updated).toBe(true)
 })

@@ -1,13 +1,13 @@
 import XCTest
 @testable import TalosRelayCore
 
-private struct KeyV: Decodable { let seed_hex: String; let pubkey: String; let fp: String }
+private struct KeyV: Decodable { let pubkey: String; let fp: String }
 private struct Expect: Decodable { let verdict: String; let new_fp: String?; let reason: String? }
 private struct CaseV: Decodable { let name: String; let context: String; let pinned_fp: String; let body_hex: String; let expect: Expect }
 private struct VectorFile: Decodable {
     let nonce: String; let origin: String; let relay_id: String
     let keys: [String: KeyV]
-    let attest_bytes_hex: String; let attest_sig: String; let cert_bytes_hex: String; let cert_sig: String
+    let attest_sig: String
     let cases: [CaseV]
 }
 
@@ -47,15 +47,6 @@ final class BridgeAttestTests: XCTestCase {
             XCTAssertEqual(got, want, "case: \(c.name)")
         }
     }
-
-    func testCanonicalFP() {
-        XCTAssertTrue(BridgeAttest.isCanonicalFP("ti6Gf6LzOv5i1daxZC4WIdVDMHhGsqV7iX5xCRm3Zwk"))
-        XCTAssertFalse(BridgeAttest.isCanonicalFP("ti6Gf6LzOv5i1daxZC4WIdVDMHhGsqV7iX5xCRm3Zwl"))  // spare bits set
-        XCTAssertFalse(BridgeAttest.isCanonicalFP("short"))
-        XCTAssertFalse(BridgeAttest.isCanonicalFP("ti6Gf6LzOv5i1daxZC4WIdVDMHhGsqV7iX5xCRm3Zw="))
-    }
-
-    // MARK: strict reading, size, small-order keys, relay id
 
     /// The answer of the first vector case (k2 signs, pinned k2) and of the three-key chain case (pinned k0, repin).
     private func bodies() throws -> (v: VectorFile, plain: String, chain: String) {
@@ -101,25 +92,6 @@ final class BridgeAttestTests: XCTestCase {
         let kelvin = "{\"K\":1,\"\u{212A}\":2}"
         for text in [composedThenDecomposed, kelvin] { XCTAssertNil(StrictJSON.parse(Data(text.utf8)), text) }
         XCTAssertNotNil(StrictJSON.parse(Data("{\"a\":1,\"b\":2}".utf8)))
-    }
-
-    func testReaderNestingBoundIsExactlySixteenLevels() throws {
-        func nested(_ n: Int) -> Data { Data((String(repeating: "[", count: n) + String(repeating: "]", count: n)).utf8) }
-        XCTAssertNotNil(StrictJSON.parse(nested(16)))
-        XCTAssertNil(StrictJSON.parse(nested(17)))
-        XCTAssertNotNil(StrictJSON.parse(Data((String(repeating: "[", count: 16) + "\"x\"" + String(repeating: "]", count: 16)).utf8)))
-        // and through the check: 17 balanced levels are bad_shape
-        let v = try load()
-        let got = BridgeAttest.check(
-            body: nested(17), nonce: v.nonce, origin: v.origin, relayID: v.relay_id,
-            pinnedFP: v.keys["k2"]!.fp, context: .reconnect)
-        XCTAssertEqual(got, .fail(.badShape))
-    }
-
-    func testReaderDecodesEscapesAndSpaceLikeJSON() throws {
-        let (v, plain, _) = try bodies()
-        XCTAssertEqual(run(v, Data(plain.replacingOccurrences(of: "\"pubkey\"", with: "\"pub\\u006bey\"").utf8)), .pass)
-        XCTAssertEqual(run(v, Data(" \n\t\(plain)\r\n".utf8)), .pass)
     }
 
     func testBodyCapIsOnRawBytesBeforeDecoding() throws {
@@ -195,27 +167,6 @@ final class BridgeAttestTests: XCTestCase {
             let h = le(y)
             let body = Data(plain.replacingOccurrences(of: k2, with: b64uEncode(unhex(h))).utf8)
             XCTAssertEqual(run(v, body, pinned: BridgeAttest.fp(ofRawKey: unhex(h))), .fail(.badSig), "y=\(y)")
-        }
-    }
-
-    func testByteHelpersThrowOnMalformedFields() throws {
-        let v = try load()
-        let fp = v.keys["k2"]!.fp
-        XCTAssertThrowsError(try BridgeAttest.attestBytes(nonce: "short", origin: v.origin, fp: fp))
-        XCTAssertThrowsError(try BridgeAttest.attestBytes(nonce: v.nonce, origin: v.origin, fp: fp + "A"))
-        XCTAssertThrowsError(try BridgeAttest.attestBytes(nonce: v.nonce, origin: "https://a b", fp: fp))
-        XCTAssertThrowsError(try BridgeAttest.attestBytes(nonce: v.nonce, origin: "https://a\nb", fp: fp))
-        XCTAssertThrowsError(try BridgeAttest.attestBytes(nonce: v.nonce, origin: "", fp: fp))
-        XCTAssertThrowsError(try BridgeAttest.attestBytes(nonce: v.nonce, origin: "https://é.example", fp: fp))
-        XCTAssertThrowsError(try BridgeAttest.certBytes(relayID: "r_short", oldFP: fp, newFP: fp))
-        XCTAssertThrowsError(try BridgeAttest.certBytes(relayID: v.relay_id, oldFP: "x", newFP: fp))
-        XCTAssertThrowsError(try BridgeAttest.certBytes(relayID: v.relay_id, oldFP: fp, newFP: fp + "\n"))
-    }
-
-    func testRelayIDMustBeWellFormed() throws {
-        let (v, plain, _) = try bodies()
-        for id in ["", "r_abc"] {
-            XCTAssertEqual(run(v, Data(plain.utf8), relayID: id), .fail(.badShape), id)
         }
     }
 

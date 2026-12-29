@@ -87,39 +87,21 @@ async function connected(setup: (c: RelayClient) => void) {
     features: [],
   })
   await until(() => client.connected, 'ready')
-  return { client, ws, general, lines, bad }
+  return { client, ws, general, bad, lines }
 }
 
 describe('nyx sign-in on the Mac', () => {
-  test('hands a relay nyx.callback to the hook and to nothing else', async () => {
+  test('only a valid callback reaches the sign-in hook and its code stays private', async () => {
     const got: unknown[] = []
-    const { ws, general, lines } = await connected((c) => {
-      c.onNyxCallback = (cb) => got.push(cb)
-    })
-    ws.deliver('nyx.callback', { state: STATE, code: CODE, iss: ISS })
-    await until(() => got.length === 1, 'hook')
-    expect(got[0]).toEqual({ state: STATE, code: CODE, iss: ISS })
-    expect(general.some((f) => f.type === 'nyx.callback')).toBe(false)
-    expect(lines.join('')).not.toContain(CODE)
-  })
-
-  test('drops a callback when no sign-in is waiting for it, without logging the code', async () => {
-    const { ws, general, lines } = await connected(() => {})
-    ws.deliver('nyx.callback', { state: STATE, code: CODE, iss: ISS })
-    await new Promise((r) => setTimeout(r, 40))
-    expect(general.some((f) => f.type === 'nyx.callback')).toBe(false)
-    expect(lines.join('')).not.toContain(CODE)
-  })
-
-  test('drops a callback that fails the strict parse: no hook, no bad-frame report, no log of its text', async () => {
-    const got: unknown[] = []
-    const { ws, bad, lines } = await connected((c) => {
+    const { ws, general, bad, lines } = await connected((c) => {
       c.onNyxCallback = (cb) => got.push(cb)
     })
     ws.deliver('nyx.callback', { state: 'short', code: CODE, iss: ISS })
     ws.deliver('nyx.callback', { state: STATE, code: CODE, iss: ISS, extra: 1 })
-    await new Promise((r) => setTimeout(r, 40))
-    expect(got).toEqual([])
+    ws.deliver('nyx.callback', { state: STATE, code: CODE, iss: ISS })
+    await until(() => got.length > 0, 'hook')
+    expect(got).toEqual([{ state: STATE, code: CODE, iss: ISS }])
+    expect(general).toEqual([])
     expect(bad).toEqual([])
     expect(lines.join('')).not.toContain(CODE)
   })

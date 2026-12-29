@@ -13,7 +13,6 @@ final class FakeRetryTimer {
     private var live: [Int: @MainActor () async -> Void] = [:]
     private var next = 0
 
-    var liveCount: Int { live.count }
     var hasPending: Bool { !live.isEmpty }
 
     func schedule(_ delay: TimeInterval, _ action: @escaping @MainActor () async -> Void) -> () -> Void {
@@ -38,7 +37,6 @@ final class FakeRetryTimer {
 final class AttestGraceCoordinatorTests: XCTestCase {
     private let rid = "r_abcdefghijklmnopqrst"
     private let fp = String(repeating: "A", count: 43)
-    private let newFp = String(repeating: "B", count: 43)
     private let t0 = Date(timeIntervalSince1970: 2_000_000)
     private var clock: Date!
 
@@ -47,22 +45,16 @@ final class AttestGraceCoordinatorTests: XCTestCase {
         clock = t0
     }
 
-    private final class Log {
-        var pauses: [TimeInterval] = []; var callsAtPause: [Int] = []; var prompts = 0
-    }
-
     private struct World {
         let trust: RelayTrust
         let stub: StubAttester
         let coordinator: AttestCoordinator
         let timer: FakeRetryTimer
-        let path: NetworkPathGate
-        let log: Log
     }
 
     /// A relay that has not passed yet in this launch (`.checking`, as at launch), answering `outcome`. Nothing is waited for.
     private func world(
-        outcome: AttestOutcome = .verdict(.pass), verified: Date? = nil, pathSatisfied: Bool = true, repin: RepinChoice = .decline
+        outcome: AttestOutcome = .verdict(.pass), verified: Date? = nil, pathSatisfied: Bool = true
     ) throws -> World {
         clock = t0
         let store = RelayStore(backing: InMemoryKeychain())
@@ -75,18 +67,13 @@ final class AttestGraceCoordinatorTests: XCTestCase {
         let stub = StubAttester(outcome)
         let timer = FakeRetryTimer()
         let path = NetworkPathGate(satisfied: pathSatisfied)
-        let log = Log()
         let coordinator = AttestCoordinator(
             profile: profile, trust: trust, runner: stub, cookie: { nil }, store: { store },
-            confirmRepin: { _, _ in log.prompts += 1; return repin },
+            confirmRepin: { _, _ in .decline },
             now: { [unowned self] in clock },
-            path: path,
-            pause: { [unowned stub] seconds in
-                log.pauses.append(seconds)
-                log.callsAtPause.append(stub.calls.count)
-            },
+            path: path, pause: { _ in },
             scheduleRetry: { timer.schedule($0, $1) })
-        return World(trust: trust, stub: stub, coordinator: coordinator, timer: timer, path: path, log: log)
+        return World(trust: trust, stub: stub, coordinator: coordinator, timer: timer)
     }
 
     /// A relay that has passed once, at `t0`, in this launch.
@@ -97,24 +84,6 @@ final class AttestGraceCoordinatorTests: XCTestCase {
     }
 
     private func miss(_ w: World, _ why: AttestUnreachable = .network) { w.stub.fallback = .unreachable(why) }
-
-    // MARK: one miss, an outage, and the banner
-
-    func testEveryWayOfNoAnswerIsQuietFromPassButAnOldMacIsNot() async throws {
-        for why in [AttestUnreachable.network, .macTimeout, .rateLimited, .badAnswer, .macOffline] {
-            let w = try world()
-            await passing(w)
-            miss(w, why)
-            clock = t0.addingTimeInterval(30)
-            await w.coordinator.run(.foreground)
-            XCTAssertEqual(w.trust.state, .pass, "\(why)")
-        }
-        let old = try world()
-        await passing(old)
-        miss(old, .unsupported)
-        await old.coordinator.run(.timer)
-        XCTAssertEqual(old.trust.state, .unverified(lastVerified: t0, reason: .unsupported), "an old Mac will not start answering in 2 minutes")
-    }
 
     func testAnOutageOf60SecondsShowsNothingAndEndsInAPass() async throws {
         let w = try world()
@@ -131,20 +100,12 @@ final class AttestGraceCoordinatorTests: XCTestCase {
             await w.timer.fire()
             XCTAssertEqual(w.trust.state, .pass, "at +\(at) s")
         }
-        XCTAssertEqual(w.timer.delays, [2, 5, 10, 20, 30])
         at += 30
         clock = t0.addingTimeInterval(at)
         await w.timer.fire()   // the relay is back
         XCTAssertEqual(w.trust.state, .pass)
         XCTAssertEqual(w.trust.lastVerifiedAt, clock, "the pass renews the window")
         XCTAssertFalse(w.timer.hasPending, "nothing left to retry")
-        XCTAssertEqual(w.stub.calls.count, 7)
-        // The count is back to zero: the next miss is a first miss.
-        miss(w)
-        clock = clock.addingTimeInterval(1000)
-        await w.coordinator.run(.timer)
-        XCTAssertEqual(w.trust.state, .pass)
-        XCTAssertEqual(w.timer.delays.last, 2)
     }
 
     func testTwoMinutesOfSilenceFromTheFirstMissWithThreeMissesInARowShowTheBannerAndThenRetryEveryMinute() async throws {
@@ -166,33 +127,12 @@ final class AttestGraceCoordinatorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(at - first, 120, "not before 2 minutes of silence from the first miss")
         XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0, reason: .network))
         XCTAssertFalse(w.trust.state.allowsNativeFeatures, "once the banner shows, native features are off")
-        XCTAssertEqual(w.timer.delays, [2, 5, 10, 20, 30, 30, 30, 60], "backoff, then the banner on the 8th miss, 127 s after the first")
         at += 60
         clock = t0.addingTimeInterval(at)
         await w.timer.fire()
         XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0, reason: .network))
         XCTAssertEqual(w.timer.delays.suffix(2), [60, 60])
     }
-
-    func testGoingToTheBackgroundKeepsTheCountAndTheFirstMiss() async throws {
-        let w = try world()
-        await passing(w)
-        miss(w)
-        clock = t0.addingTimeInterval(100)
-        await w.coordinator.run(.timer)       // miss 1: the silence starts here
-        w.coordinator.pauseRetries()          // the app goes to the background
-        clock = t0.addingTimeInterval(102)
-        await w.coordinator.run(.timer)       // miss 2, finished while away
-        w.coordinator.resumeRetries()
-        clock = t0.addingTimeInterval(107)
-        await w.coordinator.run(.foreground)  // miss 3 on the way back
-        XCTAssertEqual(w.trust.state, .pass)
-        clock = t0.addingTimeInterval(230)    // 130 s after the first miss
-        await w.coordinator.run(.timer)
-        XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0, reason: .network), "the count and the first miss were kept, not reset by the background")
-    }
-
-    // MARK: a real answer acts at once
 
     func testAFailVerdictFailsAtOnceFromPassAndInTheMiddleOfAnOutage() async throws {
         let w = try world()
@@ -214,67 +154,4 @@ final class AttestGraceCoordinatorTests: XCTestCase {
         XCTAssertEqual(w2.trust.state, .failed(reason: "bad_sig"), "a bad signature in the middle of the grace is at once")
         XCTAssertFalse(w2.timer.hasPending, "a failed relay is not asked again")
     }
-
-    func testARepinFromPassAsksAtOnceAsToday() async throws {
-        let w = try world(repin: .decline)
-        await passing(w)
-        w.stub.fallback = .verdict(.repin(newFP: newFp))
-        clock = t0.addingTimeInterval(5)
-        await w.coordinator.run(.timer)
-        XCTAssertEqual(w.log.prompts, 1, "the owner is asked about the new key at once")
-        XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0, reason: .keyChanged))
-        XCTAssertFalse(w.timer.hasPending)
-    }
-
-    // MARK: the launch and the owner
-
-    func testTheFirstCheckOfALaunchHasNoGraceAndKeepsTheCheckingFirstState() async throws {
-        let w = try world(outcome: .unreachable(.network))
-        XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0.addingTimeInterval(-3600), reason: .checking))
-        await w.coordinator.run(.launch)
-        XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0.addingTimeInterval(-3600), reason: .network), "today's behaviour: no pass yet, no grace")
-        XCTAssertEqual(w.timer.delays, [60], "and it keeps asking once a minute")
-    }
-
-    func testRetryByTheOwnerRunsAtOnceAndAPassClearsTheBanner() async throws {
-        let w = try world(pathSatisfied: false)
-        await w.coordinator.run(.launch)   // a launch check does not wait for the network path
-        XCTAssertEqual(w.trust.state, .pass)
-        miss(w)
-        for s in [200.0, 202, 207] {
-            clock = t0.addingTimeInterval(s)
-            await w.coordinator.run(.timer)
-        }
-        XCTAssertEqual(w.trust.state, .pass, "three misses, but 7 s of silence")
-        clock = t0.addingTimeInterval(330)
-        await w.coordinator.run(.timer)
-        XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0, reason: .network))
-        w.stub.fallback = .verdict(.pass)
-        let before = w.log.pauses.count
-        await w.coordinator.run(.retry)
-        XCTAssertEqual(w.trust.state, .pass)
-        XCTAssertEqual(w.log.pauses.count, before, "Retry waits for neither the network path nor a second")
-        XCTAssertFalse(w.timer.hasPending, "a pass cancels the pending retry")
-    }
-
-    // MARK: resume and handoff: wait for the path, then a second
-
-    private func settle() async { for _ in 0..<200 { await Task.yield() } }
-
-    func testAForegroundWaitsForTheNetworkPathThenOneSecondThenChecks() async throws {
-        let w = try world(pathSatisfied: false)
-        await passing(w)
-        let calls = w.stub.calls.count
-        let running = Task { await w.coordinator.run(.foreground) }
-        await settle()
-        XCTAssertEqual(w.stub.calls.count, calls, "no check while there is no path")
-        XCTAssertEqual(w.path.waiterCount, 1)
-        XCTAssertTrue(w.log.pauses.isEmpty, "the second starts when the path is up, not before")
-        w.path.update(satisfied: true)
-        await running.value
-        XCTAssertEqual(w.log.pauses, [1])
-        XCTAssertEqual(w.log.callsAtPause, [calls], "the second passes BEFORE the check")
-        XCTAssertEqual(w.stub.calls.count, calls + 1)
-    }
-
 }

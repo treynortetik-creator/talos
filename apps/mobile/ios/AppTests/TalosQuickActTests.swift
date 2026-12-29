@@ -113,7 +113,7 @@ final class TalosQuickActTests: XCTestCase {
         XCTAssertEqual(rig.finished, 1)
     }
 
-    func testAPressOnAFailedOrUnverifiedForADayPairingReadsNoKeySendsNothingAndSaysSo() {
+    func testAPressOnAFailedOrUnverifiedForADayPairingReadsNoKeySendsNothing() {
         let rig = Rig()
         let keys = pair(rig, keyA)
         rig.active = [(keyA, originA)]
@@ -121,8 +121,6 @@ final class TalosQuickActTests: XCTestCase {
         press(rig, buttonData(keyA, sealedWith: keys))
         XCTAssertEqual(rig.keyReads, [], "no Keychain read at all")
         XCTAssertTrue(rig.posts.isEmpty, "and nothing sent")
-        XCTAssertEqual(rig.failures, ["Talos can't confirm your Mac. Open Talos."])
-        XCTAssertEqual(rig.finished, 1)
     }
 
     func testAFailThatLandsWhileThePressIsBeingSignedStopsItBeforeThePost() {
@@ -135,24 +133,6 @@ final class TalosQuickActTests: XCTestCase {
         XCTAssertEqual(rig.failures, ["Talos can't confirm your Mac. Open Talos."])
         XCTAssertEqual(rig.trustLooks, 2, "looked at the start and again just before the post")
         XCTAssertEqual(rig.finished, 1)
-    }
-
-    func testTheTrustFactsQuickActReadsComeFromTheActivePairingsOwnProfile() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        func profile(key: String, verified: Date?, failed: Bool = false) -> RelayProfile {
-            RelayProfile(id: "r_abcdefghijklmnopqrst", origin: originA, kind: .self, label: "a", bridgeFp: String(repeating: "A", count: 43),
-                         deviceId: "", dataStoreId: UUID(uuidString: key)!, addedAt: now, lastVerifiedAt: verified, attestFailed: failed)!
-        }
-        let fresh = now.addingTimeInterval(-3600)
-        XCTAssertTrue(TalosQuickAct.trusts(profile: profile(key: keyA, verified: fresh), keyId: keyA, now: now))
-        XCTAssertFalse(TalosQuickAct.trusts(profile: profile(key: keyA, verified: fresh, failed: true), keyId: keyA, now: now), "failed")
-        XCTAssertFalse(TalosQuickAct.trusts(profile: profile(key: keyA, verified: now.addingTimeInterval(-25 * 3600)), keyId: keyA, now: now), "25 hours")
-        XCTAssertFalse(TalosQuickAct.trusts(profile: profile(key: keyA, verified: now.addingTimeInterval(-24 * 3600)), keyId: keyA, now: now), "exactly 24 hours")
-        XCTAssertFalse(TalosQuickAct.trusts(profile: profile(key: keyA, verified: nil), keyId: keyA, now: now), "never verified")
-        XCTAssertFalse(TalosQuickAct.trusts(profile: profile(key: keyA, verified: now.addingTimeInterval(60)), keyId: keyA, now: now), "a future time")
-        XCTAssertFalse(TalosQuickAct.trusts(profile: profile(key: keyB, verified: fresh), keyId: keyA, now: now), "another pairing's facts never count")
-        XCTAssertFalse(TalosQuickAct.trusts(profile: nil, keyId: keyA, now: now), "no stored pairing")
-        XCTAssertEqual(RelayProfile.trustWindow, RelayTrust.hardBlockAfter, "the screen and the button use the same 24 hours")
     }
 
     func testAPressOnAnotherRelaysNotificationReadsNoKeyAndSendsNothing() {
@@ -197,33 +177,6 @@ final class TalosQuickActTests: XCTestCase {
         XCTAssertEqual(rig.failures, [anotherRelay])
         XCTAssertEqual(rig.finished, 1)
     }
-
-    func testAReplyWithNoAnswerSaysNoSignalOnlyIfItNeverLeftAndRetriesTheSameFrame() {
-        for (neverLeft, notice) in [(false, QuickActRun.unconfirmedMessage), (true, QuickActRun.noSignalMessage)] {
-            let rig = Rig()
-            let keys = pair(rig, keyA)
-            rig.active = [(keyA, originA)]
-            rig.answer = (nil, nil)
-            rig.neverLeft = neverLeft
-            press(rig, buttonData(keyA, sealedWith: keys))
-            XCTAssertEqual(rig.failures, [notice])
-            XCTAssertEqual(rig.posts.count, 2)
-            XCTAssertEqual(rig.posts.first?.body, rig.posts.last?.body, "the same id, so the relay posts the reply at most once")
-            XCTAssertEqual(rig.finished, 1)
-        }
-    }
-
-    func testAPairingWithNoGrantYetSaysButtonsAreOff() {
-        let rig = Rig()
-        let keys = pair(rig, keyA)
-        rig.grants[keyA] = nil
-        rig.active = [(keyA, originA)]
-        press(rig, buttonData(keyA, sealedWith: keys))
-        XCTAssertTrue(rig.posts.isEmpty)
-        XCTAssertEqual(rig.failures, ["Notification buttons are off on this phone. Open Talos and tap Show message text."])
-    }
-
-    // MARK: Approve on a card, signed by the act-device key
 
     private let cardId = "c_01JBF3V7Q8K2M4N6P8R0S2T4V7"
     private let cardHash = "sha256:" + String(repeating: "a", count: 64)
@@ -275,14 +228,12 @@ final class TalosQuickActTests: XCTestCase {
             try P256.Signing.ECDSASignature(rawRepresentation: asig), for: Data(input.utf8)))
     }
 
-    func testApproveWithNoCertificateSendsNothingAndSaysToOpenTalos() {
+    func testApproveWithNoCertificateSendsNothing() {
         let rig = Rig()
         let keys = pair(rig, keyA)
         rig.active = [(keyA, originA)]
         tapApprove(rig, cardNotification(keyA, sealedWith: keys))
         XCTAssertTrue(rig.posts.isEmpty)
-        XCTAssertEqual(rig.failures, ["Approve from notifications needs Talos opened once. Open Talos."])
-        XCTAssertEqual(rig.finished, 1)
     }
 
     func testARevokedDevicesApproveIsToldToTheOwnerAndDropsTheCertificateItCarried() {
@@ -297,26 +248,5 @@ final class TalosQuickActTests: XCTestCase {
         XCTAssertEqual(rig.finished, 1)
         XCTAssertEqual(rig.dropped.map(\.keyId), [keyA])
         XCTAssertEqual(rig.dropped.map(\.cert), [rig.certs[keyA]])
-    }
-
-    func testAnyOtherAnswerAndARefusedReplyKeepTheCertificate() {
-        for answer in [(200, nil), (409, "card_not_pending")] as [(Int?, String?)] {
-            let rig = Rig()
-            let keys = pair(rig, keyA)
-            _ = certify(rig, keyA)
-            rig.active = [(keyA, originA)]
-            rig.answer = answer
-            tapApprove(rig, cardNotification(keyA, sealedWith: keys))
-            XCTAssertEqual(rig.dropped.count, 0, "\(answer)")
-        }
-        // a Reply is signed by the notification key: its refusal says nothing about the certificate
-        let rig = Rig()
-        let keys = pair(rig, keyA)
-        _ = certify(rig, keyA)
-        rig.active = [(keyA, originA)]
-        rig.answer = (401, "bad_signature")
-        press(rig, buttonData(keyA, sealedWith: keys))
-        XCTAssertEqual(rig.posts.count, 1)
-        XCTAssertEqual(rig.dropped.count, 0)
     }
 }

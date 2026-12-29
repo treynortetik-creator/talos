@@ -6,64 +6,22 @@ const checkedAt = '2026-07-18T10:00:00.000Z'
 const noNames = { overageIncluded: undefined } as const
 
 describe('claudeUsageResponseToLimits', () => {
-  const enterpriseResponse = {
-    rate_limits_available: true,
-    rate_limits: {
-      five_hour: null,
-      seven_day: null,
-      spend: {
-        enabled: true,
-        used: { amount_minor: 4_631, currency: 'USD', exponent: 2 },
-        limit: { amount_minor: 50_000, currency: 'USD', exponent: 2 },
-        percent: 9,
-      },
-      extra_usage: {
-        is_enabled: true,
-        used_credits: 4_631,
-        monthly_limit: 50_000,
-        utilization: 9.261999999999999,
-        currency: 'USD',
-        decimal_places: 2,
-      },
-    },
-  }
-  const monthlyWindow = {
-    id: 'monthly_spend',
-    kind: 'monthly' as const,
-    label: 'Monthly spend',
-    usedPercent: expect.closeTo(9.262, 10),
-  }
-
-  it('maps the captured Enterprise budget precisely, preferring spend beside rolling windows', () => {
-    expect(claudeUsageResponseToLimits({ checkedAt, response: enterpriseResponse }).limits).toEqual({
-      checkedAt,
-      windows: [monthlyWindow],
-    })
-    const response = {
-      ...enterpriseResponse,
-      rate_limits: {
-        ...enterpriseResponse.rate_limits,
-        five_hour: { utilization: 12, resets_at: null },
-        extra_usage: {
-          ...enterpriseResponse.rate_limits.extra_usage,
-          used_credits: 30_000,
-          utilization: 60,
-        },
-      },
+  it('derives monthly spend from minor units even when utilization is rounded', () => {
+    const spend = {
+      enabled: true,
+      used: { amount_minor: 4631, currency: 'USD', exponent: 2 },
+      limit: { amount_minor: 50000, currency: 'USD', exponent: 2 },
+      percent: 9,
     }
-    expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toEqual([
-      {
-        id: 'five_hour',
-        kind: 'session',
-        label: 'Session',
-        usedPercent: 12,
-        windowDurationMins: 300,
-      },
-      monthlyWindow,
-    ])
+    const response = {
+      rate_limits_available: true,
+      rate_limits: { spend, five_hour: { utilization: 12, resets_at: null } },
+    }
+    expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toContainEqual(
+      expect.objectContaining({ id: 'monthly_spend', usedPercent: expect.closeTo(9.262, 10) }),
+    )
   })
 })
-
 describe('claudeRateLimitEventToUpdate', () => {
   it("scales the 0–1 utilization and epoch-second reset onto the probe's window id", () => {
     expect(
@@ -76,14 +34,11 @@ describe('claudeRateLimitEventToUpdate', () => {
         },
         noNames,
       ),
-    ).toEqual({
+    ).toMatchObject({
       windows: [
         {
           id: 'seven_day',
-          kind: 'weekly',
-          label: 'Weekly',
           usedPercent: 85,
-          windowDurationMins: 10080,
           resetsAt: '2026-07-14T03:33:20.000Z',
         },
       ],

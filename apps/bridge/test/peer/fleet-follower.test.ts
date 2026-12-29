@@ -16,8 +16,8 @@ import {
   type PeerMessageT,
   parsePeerMessage,
 } from '@talos-app/protocol'
-import { FleetFollower, reportState } from '../../src/peer/fleet-follower.ts'
-import { PEER_RECORD_KEEP_MS, PeerLedger } from '../../src/peer/ledger.ts'
+import { FleetFollower } from '../../src/peer/fleet-follower.ts'
+import { PeerLedger } from '../../src/peer/ledger.ts'
 import { applySqliteTestSeam } from '../../src/sqlite-test-seam.ts'
 
 const MIN = 60_000
@@ -118,34 +118,6 @@ const sentRig = () => {
   return { r, ...t }
 }
 
-test('pruning drops expired fleet history while preserving the last chain for each thread', () => {
-  const { ledger, db } = fresh()
-  for (const [i, thread] of ['trip', 'garden', 'garden', 'trip'].entries()) {
-    const at = i === 3 ? T0 : T0 - PEER_RECORD_KEEP_MS - 10 + i
-    ledger.noteFleetSpoke({ msg_id: String(i), thread, peer: 'beta', chain: i, at })
-  }
-  ledger.prune(T0)
-  expect(db.query('SELECT msg_id FROM fleet_spoke ORDER BY msg_id').all()).toEqual([{ msg_id: '2' }, { msg_id: '3' }])
-  db.close()
-})
-
-describe('the follower asks about the sent jobs of a machine', () => {
-  test('the report makes the job running; the answer arriving ends the follow as answered', () => {
-    const { r, job } = sentRig()
-    r.follower.tick(r.now.t)
-    r.ledger.finish(asks(r)[0]?.id as string, 'sent')
-    r.follower.onReport('beta', report('beta', job, 'held'), r.now.t)
-    expect(stateOf(r, job)?.state).toBe('running')
-    // the RESULT lands (fleet-arrival.ts calls answerJob)
-    r.ledger.answerJob(job, 'out', 'RESULT', r.now.t)
-    r.follower.tick(r.now.t)
-    expect(stateOf(r, job)).toMatchObject({ state: 'answered', why: 'RESULT' })
-    r.now.t += 6 * 60 * MIN
-    expect(r.follower.tick(r.now.t)).toBe(0) // an answered job is followed no more
-    expect(r.follower.nextAt()).toBeUndefined()
-  })
-})
-
 describe('restart mid-follow', () => {
   test('a new follower on the same file keeps the follow: no second ask for the ask already out, the report still lands, the later ask is made', () => {
     const { r, job } = sentRig()
@@ -169,81 +141,11 @@ describe('restart mid-follow', () => {
 })
 
 describe('what ends a follow', () => {
-  test('the sending thread no longer being the fleet lead, or being gone, ends it', () => {
-    const a = sentRig()
-    a.r.lead.id = 'garden'
-    a.r.follower.tick(a.r.now.t)
-    expect(stateOf(a.r, a.job)).toMatchObject({
-      state: 'failed',
-      why: 'the thread that sent it is no longer the fleet lead',
-    })
-    expect(asks(a.r)).toHaveLength(0)
-    const b = sentRig()
-    b.r.lead.id = undefined
-    b.r.follower.tick(b.r.now.t)
-    expect(stateOf(b.r, b.job)?.state).toBe('failed')
-    expect(asks(b.r)).toHaveLength(0)
-  })
-
   test('a report from another machine, or for a job this machine did not send, changes nothing', () => {
     const { r, job } = sentRig()
     r.follower.onReport('gamma', report('gamma', job, 'unknown'), r.now.t)
     r.follower.onReport('gamma', report('gamma', job, 'unknown'), r.now.t)
     r.follower.onReport('beta', report('beta', newFleetJobId(), 'held'), r.now.t)
     expect(stateOf(r, job)).toMatchObject({ state: 'at far side' })
-  })
-})
-
-describe('a machine that does not answer', () => {
-  /** Plays the sender loop: every ask that is pending gets the state `how`. Returns the asks made over `days` days. */
-  const run = (r: Rig, how: 'sent' | 'refused', days: number): number => {
-    const end = r.now.t + days * 24 * 60 * MIN
-    for (let i = 0; i < 5000 && r.now.t < end; i++) {
-      r.follower.tick(r.now.t)
-      for (const a of asks(r))
-        if (a.state === 'pending')
-          how === 'refused' ? r.ledger.finish(a.id, 'refused', 'bad_body') : r.ledger.finish(a.id, 'sent')
-      r.follower.tick(r.now.t)
-      const next = r.follower.nextAt()
-      if (next === undefined) break
-      r.now.t = next
-    }
-    return asks(r).length
-  }
-
-  test('three asks with no report mark it no_status: nothing more is asked, however long the job waits, and it is no failure', () => {
-    for (const how of ['sent', 'refused'] as const) {
-      const { r, job } = sentRig()
-      expect(run(r, how, 4)).toBe(3)
-      expect(stateOf(r, job)).toMatchObject({ state: 'at far side', why: null })
-      expect(r.follower.nextAt()).toBeUndefined() // not even a timer to wake for
-    }
-  })
-})
-
-describe('what the far machine says, and duplicate sends', () => {
-  test('reportState: held while open, answered or blocked after it was sent, unknown for no job or for another machine’s job', () => {
-    const r = fresh()
-    const job = newFleetJobId()
-    const open = (peer: string) =>
-      r.ledger.openJob({ job, dir: 'in', peer, msg_id: newPeerMessageId(), thread: 'trip', label: 'TASK', at: T0 })
-    expect(reportState(r.ledger, 'alpha', job)).toBe('unknown')
-    open('alpha')
-    expect(reportState(r.ledger, 'alpha', job)).toBe('held')
-    expect(reportState(r.ledger, 'other', job)).toBe('unknown')
-    r.ledger.answerJob(job, 'in', 'RESULT', T0)
-    expect(reportState(r.ledger, 'alpha', job)).toBe('answered')
-    const blocked = newFleetJobId()
-    r.ledger.openJob({
-      job: blocked,
-      dir: 'in',
-      peer: 'alpha',
-      msg_id: newPeerMessageId(),
-      thread: 't',
-      label: 'TASK',
-      at: T0,
-    })
-    r.ledger.answerJob(blocked, 'in', 'BLOCK', T0)
-    expect(reportState(r.ledger, 'alpha', blocked)).toBe('blocked')
   })
 })

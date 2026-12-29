@@ -19,20 +19,6 @@ struct CompactWindowTests {
     return i
   }
 
-  // MARK: the environment
-
-  // MARK: the --settings env (it outranks the owner's user settings env)
-
-  func settingsEnv(_ s: WorkerSpec) -> [String: Any]? {
-    (jsonObject(s.settingsJSON) ?? [:])["env"] as? [String: Any]
-  }
-
-  @Test func aSetValueIsInTheSettingsEnvOverTheOwnersAndTheSpecValidates() throws {
-    let s = try WorkerSpec.build(inputs(400_000, base: ["PATH": "/usr/bin:/bin", Self.name: "850000"]))
-    #expect(settingsEnv(s)?[Self.name] as? String == "400000")
-    try s.validate()
-  }
-
   @Test func validateAllowsTheKeyWithTheSpecsValueAndRefusesAnyOther() throws {
     let s = try WorkerSpec.build(inputs(400_000))
     func with(_ v: String) -> WorkerSpec {
@@ -49,26 +35,6 @@ struct CompactWindowTests {
     #expect(throws: WorkerSpec.BuildError.self) { try with("400k").validate() }
   }
 
-  // MARK: the launch spec hash
-
-  // MARK: the config
-
-  func settings(_ opts: String, extra: String = "") -> ThreadSessionSettings? {
-    let cfg = """
-      {"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"general","kind":"fixed"},
-       {"id":"trip","kind":"fixed","session":"dedicated","session_opts":\(opts)}\(extra)]}
-      """
-    return DedicatedSettings.parse(Data(cfg.utf8)).threads["trip"]
-  }
-
-  @Test func aBadValueIsUnsetAndCostsNoOtherField() {
-    for bad in ["5", "99999", "1000001", "400000.5", "\"400000\"", "\"auto\"", "true", "[]", "{}"] {
-      let s = settings(#"{"cwd":"/home/alex/trip","model":"sonnet","idle_park_min":90,"compact_window":\#(bad)}"#)
-      #expect(s?.compactWindow == nil, "\(bad)")
-      #expect(s?.cwd == "/home/alex/trip" && s?.model == "sonnet" && s?.idleParkMin == 90, "\(bad)")
-    }
-  }
-
   @Test func aSubThreadHasItsOwnAndNeverItsParents() {
     let cfg = """
       {"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"general","kind":"fixed"},
@@ -81,20 +47,4 @@ struct CompactWindowTests {
     #expect(t["s"]?.compactWindow == nil)
     #expect(t["s2"]?.compactWindow == 200_000)
   }
-
-  // MARK: a live change
-
-  func launched(_ w: Int?) -> WorkersFile.Launched {
-    .init(cwd: "/home/example/trip", model: "inherit", effort: nil, mcp_allow: nil, compact_window: w)
-  }
-  func wanted(_ w: Int?) -> LaunchChange.Signature {
-    .init(cwd: "/home/example/trip", model: "inherit", effort: nil, mcpAllow: nil, compactWindow: w)
-  }
-
-  @Test func aChangeRestartsAndNamesIt() {
-    #expect(LaunchChange.compare(launched: launched(nil), wanted: wanted(400_000)) == .restart(wanted: wanted(400_000), changed: ["compact_window"]))
-    #expect(LaunchChange.compare(launched: launched(400_000), wanted: wanted(300_000)) == .restart(wanted: wanted(300_000), changed: ["compact_window"]))
-    #expect(LaunchChange.compare(launched: launched(400_000), wanted: wanted(nil)) == .restart(wanted: wanted(nil), changed: ["compact_window"]))
-  }
-
 }

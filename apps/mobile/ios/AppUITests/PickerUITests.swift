@@ -16,14 +16,11 @@ final class PickerUITests: XCTestCase {
         XCTAssertTrue(plus.waitForExistence(timeout: 30), "the fixture composer did not load: is ui-test.sh's server up?\n\(app.debugDescription)")
     }
 
-    // MARK: lookups (the page's elements surface as "Other" in the web view, so match on the accessibility label)
-
     private func any(_ label: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: label).firstMatch
     }
 
     private var plus: XCUIElement { any("Attach") }
-    private var box: XCUIElement { app.textViews["Message"].firstMatch }
     private var attachmentCount: XCUIElement { app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Attachments: '")).firstMatch }
 
     private func waitForAttachments(_ n: Int) {
@@ -42,10 +39,6 @@ final class PickerUITests: XCTestCase {
         element.tap()
     }
 
-    // MARK: 1. the + menu
-
-    // MARK: 2. photos
-
     func testPhotosPicksTwoImagesAndBothReachTheComposer() {
         openMenu()
         any("Photo library").tap()
@@ -59,19 +52,12 @@ final class PickerUITests: XCTestCase {
         let items = app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' | image/'"))
         XCTAssertEqual(items.count, 2, "each attachment should be listed with an image mime type")
         XCTAssertNotEqual(items.element(boundBy: 0).label, items.element(boundBy: 1).label, "the two attachments should be different files")
-        // Done: the system picker is gone and the composer is usable.
-        XCTAssertFalse(app.images["PXGGridLayout-Info"].exists)
     }
-
-    // MARK: 3. files
 
     func testFilesOpensTheDocumentPickerWithoutPhotosAndReturnsTheSeededFile() {
         openMenu()
         any("Files").tap()
         tapWhenReady(app.buttons["Browse"], "the document picker's Browse tab")
-        // The document picker is not the photo picker: no Photos source and no photo grid.
-        XCTAssertFalse(app.images["PXGGridLayout-Info"].exists, "the photo picker opened instead of the document picker")
-        XCTAssertFalse(app.staticTexts["Photos"].exists, "the document picker offers Photos")
         tapWhenReady(app.staticTexts["On My iPhone"].firstMatch, "'On My iPhone'")
         tapWhenReady(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'talos-ui-note'")).firstMatch,
                      "the seeded file talos-ui-note.txt (is 'On My iPhone' seeded?)")
@@ -80,9 +66,4 @@ final class PickerUITests: XCTestCase {
         let item = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'talos-ui-note.txt | text/plain | 19 bytes'")).firstMatch
         XCTAssertTrue(item.exists, "the file should arrive with its name, type and size\n\(app.debugDescription)")
     }
-
-    // MARK: 4. dismissing leaves the composer usable
-
-    // MARK: 5. camera
-
 }

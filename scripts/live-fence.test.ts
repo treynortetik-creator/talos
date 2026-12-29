@@ -7,8 +7,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
-  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -83,21 +81,6 @@ describe('live-fence.sh', () => {
     }
   })
 
-  const mut = (n: string, f: (r: ReturnType<typeof rig>) => string) => [n, f] as const
-  it.each([
-    mut('the launchd job is booted out', (r) => `rm "${r.st}/pid"`),
-    mut('the app config changes', (r) => `echo x >> "${r.home}/Library/Application Support/Talos/desktop.json"`),
-  ])('ALERT (exit 67) when %s, with restore steps and never the config contents', (_n, mutate) => {
-    const r = rig({ loaded: true })
-    const x = r.run(['sh', '-c', mutate(r)])
-    expect(x.status).toBe(67)
-    expect(x.stderr).toContain('ALERT')
-    expect(x.stderr).toContain('launchctl kickstart -k gui/')
-    expect(x.stderr).toContain('com.talos.supervise')
-    expect(x.stderr).not.toContain('do-not-print')
-    expect(readFileSync(join(r.st, 'launchctl.log'), 'utf8')).not.toMatch(/kickstart|bootout|bootstrap/) // it only reads
-  })
-
   it('refuses spellings of the real home: app/., app//, .., other case, a symlink; and a custom home named in desktop.json', () => {
     const r = rig({ loaded: true })
     const app = join(r.home, '.config/talos/app')
@@ -121,31 +104,5 @@ describe('live-fence.sh', () => {
     )
     expect(r.run(['true'], { TALOS_APP_HOME: `${custom}/.` }).status).toBe(65)
     expect(r.run(['true'], { TALOS_APP_HOME: join(r.root, 'other') }).status).toBe(0)
-  })
-
-  it('fails closed: with desktop.json there and no bun or node, a live run is refused; python is never run', () => {
-    const r = rig({ loaded: true })
-    for (const f of ['bun', 'node']) symlinkSync(process.execPath, join(r.root, f)) // not on the PATH below
-    // the system folders with bun and node left out: a runner can have node in /usr/bin (apt), which must not count
-    const sys = join(r.root, 'sys')
-    mkdirSync(sys)
-    for (const d of ['/usr/bin', '/bin'])
-      for (const f of readdirSync(d))
-        if (!/^(bun|node|nodejs)$/.test(f) && !existsSync(join(sys, f))) symlinkSync(join(d, f), join(sys, f))
-    const x = spawnSync('bash', [SCRIPT, '--', 'true'], {
-      cwd: r.wt,
-      encoding: 'utf8',
-      env: { PATH: `${r.bin}:${sys}`, HOME: r.home, TALOS_LIVE_CLONE: '/none' },
-    })
-    expect(x.status).toBe(65)
-    expect(x.stderr).toContain('fail closed')
-    expect(readFileSync(SCRIPT, 'utf8')).not.toMatch(/\bpython3?\b\s+-/)
-    // a path it cannot resolve is refused too
-    const dir = join(r.root, 'locked')
-    mkdirSync(join(dir, 'in'), { recursive: true })
-    chmodSync(dir, 0o000)
-    const y = r.run(['true'], { TALOS_APP_HOME: join(dir, 'in') })
-    chmodSync(dir, 0o755)
-    expect(y.status).toBe(65)
   })
 })

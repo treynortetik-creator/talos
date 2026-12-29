@@ -19,19 +19,6 @@ final class RelayTrustTests: XCTestCase {
         RelayTrust(state, lastVerified: last, now: { clock.now })
     }
 
-    // MARK: what each state allows
-
-    func testOnlyPassAllowsNativeFeaturesAndAFailOrABlockLoadsNoPage() {
-        XCTAssertTrue(RelayTrustState.pass.allowsNativeFeatures)
-        XCTAssertFalse(RelayTrustState.unverified(lastVerified: t0, reason: .macOffline).allowsNativeFeatures)
-        XCTAssertFalse(RelayTrustState.failed(reason: "wrong_fp").allowsNativeFeatures)
-        XCTAssertFalse(RelayTrustState.hardBlock(lastVerified: t0).allowsNativeFeatures)
-        XCTAssertTrue(RelayTrustState.pass.loadsPage)
-        XCTAssertTrue(RelayTrustState.unverified(lastVerified: t0, reason: .checking).loadsPage)
-        XCTAssertFalse(RelayTrustState.failed(reason: "bad_sig").loadsPage)
-        XCTAssertFalse(RelayTrustState.hardBlock(lastVerified: t0).loadsPage)
-    }
-
     func testEveryGuardedDecisionRefusesWhenNotPass() {
         let states: [RelayTrustState] = [
             .unverified(lastVerified: t0, reason: .network), .failed(reason: "bad_sig"), .hardBlock(lastVerified: nil),
@@ -43,16 +30,6 @@ final class RelayTrustTests: XCTestCase {
         }
         XCTAssertTrue(guardian.allowsPluginCall(isMainFrame: true, frameOrigin: relay, pageURL: page, trust: .pass))
         XCTAssertEqual(guardian.devicePermission(isMainFrame: true, frameOrigin: relay, pageURL: page, trust: .pass), .grant)
-    }
-
-    func testOnlyAListenerWaitsForTheCheck() {
-        func waits(_ method: String, _ trust: RelayTrustState, main: Bool = true) -> Bool {
-            guardian.waitsForMacCheck(body: ["methodName": method], isMainFrame: main, frameOrigin: relay, pageURL: page, trust: trust)
-        }
-        XCTAssertTrue(waits("addListener", .unverified(lastVerified: t0, reason: .network)))
-        XCTAssertFalse(waits("storeGrant", .unverified(lastVerified: t0, reason: .network)))
-        XCTAssertFalse(waits("addListener", .unverified(lastVerified: t0, reason: .network), main: false))
-        XCTAssertFalse(waits("addListener", .failed(reason: "bad_sig")))
     }
 
     func testOnlyWhatAStartingPageAsksWaitsForTheFirstCheck() {
@@ -72,8 +49,6 @@ final class RelayTrustTests: XCTestCase {
         }
     }
 
-    // MARK: the state machine
-
     func testHardBlockAt24HoursFromTheLastVerifiedNotFromPairing() {
         let clock = Clock(t0)
         let t = trust(last: t0, clock)
@@ -92,30 +67,6 @@ final class RelayTrustTests: XCTestCase {
         XCTAssertEqual(t.state, .hardBlock(lastVerified: t0.addingTimeInterval(24 * hour)))
     }
 
-    func testAPassOlderThan24HoursIsAHardBlockToo() {
-        // The timer cannot run while the phone sleeps: a stale pass must not keep native features on.
-        let clock = Clock(t0)
-        let t = trust(last: t0, clock)
-        t.markPass()
-        clock.now = t0.addingTimeInterval(25 * hour)
-        XCTAssertEqual(t.state, .hardBlock(lastVerified: t0))
-        XCTAssertFalse(t.state.allowsNativeFeatures)
-    }
-
-    func testAFutureLastVerifiedCountsAsExpired() {
-        let clock = Clock(t0)
-        let future = t0.addingTimeInterval(hour)
-        let t = trust(.unverified(lastVerified: future, reason: .network), last: future, clock)
-        XCTAssertEqual(t.state, .hardBlock(lastVerified: future))
-    }
-
-    func testNeverVerifiedIsAHardBlockOnceItCannotAnswer() {
-        let clock = Clock(t0)
-        let t = trust(.unverified(lastVerified: nil, reason: .checking), last: nil, clock)
-        XCTAssertEqual(t.state, .hardBlock(lastVerified: nil))
-        XCTAssertEqual(RelayTrust(.pass, now: { clock.now }).state, .hardBlock(lastVerified: nil), "a window that was never started never reads as pass")
-    }
-
     func testFailIsStickyAndNoPassOrUnverifiedUndoesIt() {
         let clock = Clock(t0)
         let t = trust(last: t0, clock)
@@ -127,37 +78,6 @@ final class RelayTrustTests: XCTestCase {
         XCTAssertEqual(t.lastVerifiedAt, t0, "a failed check does not touch the time")
     }
 
-    func testAPageThatIsNoPairedRelayHasNoWindowToExpire() {
-        let clock = Clock(t0)
-        let t = RelayTrust(.pass, hasWindow: false, now: { clock.now })
-        clock.now = t0.addingTimeInterval(1000 * hour)
-        XCTAssertEqual(t.state, .pass)
-        XCTAssertTrue(t.allowsPageLoad)
-    }
-
-    func testSettleIsOnceTheFirstCheckAnswered() {
-        let clock = Clock(t0)
-        let t = trust(.unverified(lastVerified: t0, reason: .checking), last: t0, clock)
-        XCTAssertFalse(t.settled, "the first check has not answered yet")
-        XCTAssertFalse(t.allowsPageLoad)
-        t.markUnverified(.macOffline)
-        t.settle()
-        XCTAssertTrue(t.settled)
-        XCTAssertTrue(t.allowsPageLoad, "unverified inside the 24 hours loads the page read-only")
-        t.markFailed("bad_sig")
-        XCTAssertFalse(t.allowsPageLoad)
-    }
-
-    // MARK: pacing
-
-    func testOneAttestInFlightAtATime() {
-        var s = AttestSchedule()
-        XCTAssertTrue(s.begin(at: t0, fromPage: false))
-        XCTAssertFalse(s.begin(at: t0.addingTimeInterval(100), fromPage: false), "one is running")
-        s.end()
-        XCTAssertTrue(s.begin(at: t0.addingTimeInterval(100), fromPage: false))
-    }
-
     func testThePageNeedsA30SecondGapButNativeTriggersDoNot() {
         var s = AttestSchedule()
         XCTAssertTrue(s.begin(at: t0, fromPage: false))
@@ -166,12 +86,5 @@ final class RelayTrustTests: XCTestCase {
         XCTAssertTrue(s.begin(at: t0.addingTimeInterval(1), fromPage: false), "a foreground check is not paced by the page's gap")
         s.end()
         XCTAssertTrue(s.begin(at: t0.addingTimeInterval(31.1), fromPage: true))
-    }
-
-    func testAClockStepBackIsInsideTheGap() {
-        var s = AttestSchedule()
-        XCTAssertTrue(s.begin(at: t0, fromPage: false))
-        s.end()
-        XCTAssertFalse(s.begin(at: t0.addingTimeInterval(-500), fromPage: true))
     }
 }

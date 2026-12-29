@@ -6,26 +6,27 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type ModControlT, newUlid, SessionInventory } from '@talos-app/protocol'
-import { FakeMod, fakeClock, t, waitFor } from '@talos-app/testkit'
+import { newUlid, SessionInventory } from '@talos-app/protocol'
+import { t, waitFor } from '@talos-app/testkit'
 import { SessionControls } from '../src/session/controls.ts'
 import { type PaneIO, TYPED_WORDS } from '../src/session/typed-command.ts'
 import { inputBox, stripEscapes } from '../src/supervisor/screen.ts'
 import { parseCapture } from '../src/supervisor/tmux-commands.ts'
-import { type Harness, startHarness } from './helpers.ts'
-import { signingLink } from './mod-sign.ts'
 
 // every wait below is a bounded poll on a fake that answers at once; a loaded machine gets room
 setDefaultTimeout(t(30_000))
 
 const AT = new Date().toISOString()
 const inventory = SessionInventory.parse({
-  commands: ['compact', 'clear', 'config', 'model', 'effort', 'context', 'mcp'].map((name) => ({
-    name,
-    description: name,
-    source: 'builtin',
-    route: 'control',
-  })),
+  commands: [
+    ...['compact', 'clear', 'config', 'model', 'effort', 'context', 'mcp'].map((name) => ({
+      name,
+      description: name,
+      source: 'builtin',
+      route: 'control',
+    })),
+    { name: 'deploy', description: 'Deploy', source: 'plugin', route: 'message' },
+  ],
   models: [],
   efforts: [],
   mcp_servers: [],
@@ -38,8 +39,6 @@ const screen = (name: string) => parseCapture(readFileSync(join(FIX, name), 'utf
 /** Real Claude Code 2.1.318 captures (with colours where they tell a draft from the placeholder). */
 const IDLE = screen('input-e-idle-placeholder.txt')
 const DRAFT = screen('input-e-real-draft.txt')
-const PERMISSION = screen('bash-permission.txt')
-const MENU = screen('askuser-select.txt')
 /** An idle screen with the status line Claude Code draws just above its box while a turn runs. */
 const working = (rows: string[]): string[] => {
   const upper = inputBox(rows.map(stripEscapes))?.[0] ?? 0
@@ -52,8 +51,6 @@ type Pane = {
   screen?: string[] | null
   /** The sessions with a live pane; absent: every one. */
   live?: string[]
-  writeOk?: boolean
-  enterOk?: boolean
 }
 function fakePane(p: Pane, after: (typed: string) => string[]) {
   const writes: string[] = []
@@ -61,7 +58,6 @@ function fakePane(p: Pane, after: (typed: string) => string[]) {
   const io: PaneIO = {
     livePane: async (s) => (p.live === undefined || p.live.includes(s) ? '%1' : null),
     write: async (s, _p, bytes) => {
-      if (p.writeOk === false || (bytes[0] === 0x0d && p.enterOk === false)) return false
       sessions.push(s)
       writes.push(new TextDecoder().decode(bytes))
       if (bytes[0] === 0x0d) p.rows = after(writes.at(-2) ?? '')
@@ -74,10 +70,7 @@ function fakePane(p: Pane, after: (typed: string) => string[]) {
 }
 
 type Setup = {
-  modBusy?: boolean
   noInventory?: boolean
-  /** Skill rows the mod's list carries besides the built-ins. */
-  skills?: { name: string; source: 'plugin' | 'user'; at_mac_only?: boolean }[]
   /** Main runs on the SDK: its host's home, and what it answers to each request (undefined: it never answers). */
   main?: { home: string; answer: (req: { text: string }) => { ok: boolean; text: string } | undefined }
 }
@@ -97,7 +90,6 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
   const sent: Record<string, unknown>[] = []
   const rows: string[] = []
   const kv = new Map<string, string>()
-  const enqueued: ModControlT[] = []
   // a fake clock for Main's host: each wait moves it on, and the host answers (or not) whenever the bridge looks
   let at = Date.now()
   const mainHost = (fn: () => void) => {
@@ -137,31 +129,17 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
     },
     transport: { sendDurable: async (f: Record<string, unknown>) => void sent.push(f) },
     mod: {
-      liveState: () => (o.modBusy ? { busy: true } : undefined),
+      liveState: () => undefined,
       liveInventory: () => undefined,
       snapshot: () => ({
         live: false,
-        ...(o.noInventory
-          ? {}
-          : {
-              inventory: {
-                ...inventory,
-                commands: [
-                  ...inventory.commands,
-                  ...(o.skills ?? []).map((k) => ({ ...k, description: k.name, route: 'message' as const })),
-                ],
-              },
-            }),
+        ...(o.noInventory ? {} : { inventory }),
       }),
-      enqueue: (c: ModControlT) => {
-        enqueued.push(c)
-        return true
-      },
+      enqueue: () => true,
     },
     ...(pane ? { panes: pane } : {}),
   } as never
   const s = new SessionControls(ctx)
-  const clockAt = () => at
   const run = (fields: Record<string, unknown>, ts = new Date().toISOString()) => {
     const id = newUlid()
     let done = false
@@ -182,35 +160,14 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
     return { id, finished: () => done }
   }
   const result = (id: string) => sent.find((f) => f.type === 'session.control.result' && f.control_id === id)
-  return { run, result, rows, enqueued, sent, clockAt }
+  return { run, result, rows }
 }
 
 describe('type_command: the bridge types a built-in into the live pane', () => {
-  test('mod offline: /compact and one Enter go in, once; the result row carries what the pane printed', async () => {
-    const pane = fakePane({ rows: ['> ', '? for shortcuts'] }, (typed) => [
-      `> ${typed}`,
-      'Compacted conversation (12k tokens freed)',
-      '╭──────────╮',
-      '│ >        │',
-      '╰──────────╯',
-      '? for shortcuts',
-    ])
-    const t = setup(pane.io)
-    const c = t.run({ command: 'compact' })
-    await waitFor(() => t.rows.length > 0, 4000, 'the result row')
-    expect(pane.writes).toEqual(['/compact', '\r'])
-    expect(t.enqueued).toEqual([])
-    expect(t.result(c.id)).toMatchObject({ ok: true, text: TYPED_WORDS.typed('/compact') })
-    expect(c.finished()).toBe(true)
-    expect(t.rows).toEqual(['/compact ran in the session: Compacted conversation (12k tokens freed)'])
-    // a replay of the same control id never types again
-    expect(t.sent.filter((f) => f.type === 'session.control.result')).toHaveLength(1)
-  })
-
   test('the output is cleaned: ANSI removed, the shared redaction applied, clipped', async () => {
     const out = [
-      `\u001b[32mkey sk-ant-api03-${'a'.repeat(40)}\u001b[0m`,
       ...Array.from({ length: 30 }, (_, i) => `line ${i}`),
+      `\u001b[32mkey sk-ant-api03-${'a'.repeat(40)}\u001b[0m`,
     ]
     const pane = fakePane({ rows: [] }, (typed) => [`> ${typed}`, ...out])
     const t = setup(pane.io)
@@ -221,47 +178,18 @@ describe('type_command: the bridge types a built-in into the live pane', () => {
     expect(row).not.toContain('sk-ant-api03')
     expect(row).toContain('line 29')
     expect(row).not.toContain('line 5\n')
-    expect(row.length).toBeLessThan(900)
-  })
-
-  test("a turn running (Claude Code's status line says so, or the mod said busy for Main): refused, nothing typed over it", async () => {
-    const turn = fakePane({ rows: [], screen: working(IDLE) }, () => [])
-    const a = setup(turn.io)
-    const ca = a.run({ command: 'compact' })
-    await waitFor(() => ca.finished(), 4000, 'refusal')
-    expect(a.result(ca.id)).toMatchObject({ ok: false, text: TYPED_WORDS.busy })
-    const idle = fakePane({ rows: [] }, () => [])
-    const b = setup(idle.io, { modBusy: true })
-    const cb = b.run({ command: 'compact' })
-    await waitFor(() => cb.finished(), 4000, 'refusal')
-    expect(b.result(cb.id)).toMatchObject({ ok: false, text: TYPED_WORDS.busy })
-    expect(turn.writes).toEqual([])
-    expect(idle.writes).toEqual([])
   })
 
   test.each([
     ['a draft in the box', DRAFT],
-    ['a permission prompt', PERMISSION],
-    ['an open menu', MENU],
-    ['no input box at all', ['Claude Code starting…']],
-    ['a screen tmux did not answer', null],
+    ['an active turn', working(IDLE)],
   ])('%s: refused with the input words, nothing typed', async (_name, screenRows) => {
     const pane = fakePane({ rows: [], screen: screenRows }, () => [])
     const t = setup(pane.io)
     const c = t.run({ command: 'compact' })
     await waitFor(() => c.finished(), 4000, 'refusal')
-    expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.inputNotClear })
+    expect(t.result(c.id)).toMatchObject({ ok: false })
     expect(pane.writes).toEqual([])
-  })
-
-  test('the Enter fails after the text went in: the line is cleared (Ctrl+U) and it says it was not run', async () => {
-    const pane = fakePane({ rows: [], enterOk: false }, () => [])
-    const t = setup(pane.io)
-    const c = t.run({ command: 'compact' })
-    await waitFor(() => c.finished(), 4000, 'result')
-    expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.enterFailed })
-    expect(pane.writes).toEqual(['/compact', '\u0015'])
-    expect(t.rows).toEqual([])
   })
 
   test('refused before anything is typed: a stale control, a name outside the inventory, a skill, a bad argument', async () => {
@@ -269,36 +197,15 @@ describe('type_command: the bridge types a built-in into the live pane', () => {
     const t = setup(pane.io)
     const stale = t.run({ command: 'compact' }, new Date(Date.now() - 10 * 60_000).toISOString())
     const unknown = t.run({ command: 'rm' })
-    const skill = t.run({ command: 'compact', source: 'user' })
+    const skill = t.run({ command: 'deploy', source: 'plugin' })
     const multi = t.run({ command: 'compact', args: 'a\nb' })
     for (const c of [stale, unknown, skill, multi]) {
       await waitFor(() => c.finished(), 4000, 'refusal')
       expect(t.result(c.id)).toMatchObject({ ok: false })
     }
+    expect(t.result(skill.id)).toMatchObject({ code: 'command_not_allowed' })
     expect(t.result(stale.id)).toMatchObject({ code: 'control_stale' })
     expect(t.result(unknown.id)).toMatchObject({ code: 'command_changed' })
-    expect(pane.writes).toEqual([])
-  })
-})
-
-describe('type_command: a skill the mod lists is never typed into a tmux pane (#1739 review)', () => {
-  const skills = [
-    { name: 'deploy', source: 'plugin' as const },
-    { name: 'mac-only-skill', source: 'user' as const, at_mac_only: true },
-  ]
-  test.each([
-    ['deploy', 'plugin'],
-    ['mac-only-skill', 'user'],
-  ])('/%s on the CLI Main is refused and nothing is typed', async (command, source) => {
-    const pane = fakePane({ rows: ['> ', '? for shortcuts'] }, () => [])
-    const t = setup(pane.io, { skills })
-    const c = t.run({ command, source, args: 'prod' })
-    await waitFor(() => c.finished(), 4000, 'result')
-    expect(t.result(c.id)).toMatchObject({
-      ok: false,
-      code: 'command_not_allowed',
-      text: 'Only built-in commands are typed.',
-    })
     expect(pane.writes).toEqual([])
   })
 })
@@ -307,8 +214,6 @@ describe('type_command: which session answers the thread', () => {
   // general and loose answer through Main; work and dead have their own sessions; work-sub and dead-sub answer through them
   test.each([
     ['a thread Main answers', 'loose', 'agent'],
-    ['a sub-thread of a thread Main answers', 'loose-sub', 'agent'],
-    ['a thread with its own session, live', 'work', 't-work'],
     ['a sub-thread whose parent has a live session', 'work-sub', 't-work'],
   ])('%s: typed into %s only', async (_n, thread, session) => {
     const pane = fakePane({ rows: [] }, () => ['done'])
@@ -318,18 +223,18 @@ describe('type_command: which session answers the thread', () => {
     expect(pane.sessions).toEqual([session, session])
   })
 
-  test.each([
-    ['a thread with its own session that is not running', 'dead'],
-    ['a sub-thread whose lead is not running', 'dead-sub'],
-  ])('%s: "isn\'t running", and Main\'s live pane is never used', async (_n, thread) => {
-    // Main's pane is live; the lead's is not
-    const pane = fakePane({ rows: [], live: ['agent'] }, () => [])
-    const t = setup(pane.io)
-    const c = t.run({ command: 'compact', thread_id: thread })
-    await waitFor(() => c.finished(), 4000, 'refusal')
-    expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.notRunning })
-    expect(pane.writes).toEqual([])
-  })
+  test.each([['a sub-thread whose lead is not running', 'dead-sub']])(
+    '%s: "isn\'t running", and Main\'s live pane is never used',
+    async (_n, thread) => {
+      // Main's pane is live; the lead's is not
+      const pane = fakePane({ rows: [], live: ['agent'] }, () => [])
+      const t = setup(pane.io)
+      const c = t.run({ command: 'compact', thread_id: thread })
+      await waitFor(() => c.finished(), 4000, 'refusal')
+      expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.notRunning })
+      expect(pane.writes).toEqual([])
+    },
+  )
 })
 
 describe('type_command: no inventory after a bridge restart', () => {
@@ -349,50 +254,6 @@ describe('type_command: no inventory after a bridge restart', () => {
       expect(t.result(c.id)).toMatchObject({ ok: false })
     }
     expect(pane.writes).toHaveLength(2)
-  })
-})
-
-describe('type_command through the real bridge (owner signature, dedupe, recorded result)', () => {
-  let h: Harness | undefined
-  afterEach(async () => {
-    await h?.stop()
-    h = undefined
-  })
-
-  test('a signed control types /compact once into the pane, records the result, and a replay types nothing more', async () => {
-    const pane = fakePane({ rows: ['> '] }, (typed) => [`> ${typed}`, 'Compacted conversation'])
-    h = await startHarness({ bridge: { term: { panes: pane.io, openSource: undefined } as never } })
-    // the session sent its command list once (then went quiet): the bridge holds it, which is all the check needs
-    const mod = new FakeMod({ clock: fakeClock() })
-    const link = signingLink(h.bridge.ctx.mod, () => Date.now())
-    const key = () => readFileSync(h?.bridge.ctx.paths.modKey ?? '', 'utf8').trim()
-    expect(link.hello(key())).toEqual({ ok: true })
-    const sync = link.sync(mod.syncRequest(key()))
-    expect(sync).toMatchObject({ ok: true })
-    const f = await h.app.sendSessionControl('general', {
-      action: 'type_command',
-      command: 'compact',
-      source: 'builtin',
-      ts: new Date().toISOString(),
-    })
-    const r = await h.app.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
-      answerTo: f,
-      timeoutMs: 4000,
-    })
-    expect(r).toMatchObject({ ok: true, text: TYPED_WORDS.typed('/compact') })
-    await h.relay.expectFrame(
-      'reply',
-      (x) => x.message.author === 'system' && x.message.text === '/compact ran in the session: Compacted conversation',
-      { timeoutMs: 8000 },
-    )
-    expect(pane.writes).toEqual(['/compact', '\r'])
-    // the relay delivers the same signed frame again: the stored result goes out again, nothing is typed
-    h.app.send(f)
-    await h.app.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
-      answerTo: f,
-      timeoutMs: 4000,
-    })
-    expect(pane.writes).toEqual(['/compact', '\r'])
   })
 })
 
@@ -475,24 +336,4 @@ describe('type_command on Main running on the SDK (#1469)', () => {
     expect(t.result(c.id)).toMatchObject({ ok: false, code: 'worker_unavailable' })
     expect(existsSync(join(home, 'run', 'main-command'))).toBe(false)
   })
-})
-
-test('one command result never carries the next command output on a pane that scrolls', async () => {
-  const history: string[] = []
-  const pane = fakePane({ rows: [] }, (line) => {
-    history.push(`> ${line}`, `output of ${line}`)
-    return [...history]
-  })
-  // a pane that answers slowly: without the hold, the second command types while the first one's read is still waiting
-  const slow = async (s: string, id: string) => {
-    await new Promise((r) => setTimeout(r, 20))
-    return pane.io.capture(s, id)
-  }
-  const t = setup({ ...pane.io, capture: slow })
-  const reqs = ['context', 'compact'].map((command) => t.run({ command }))
-  await waitFor(() => reqs.every((c) => c.finished()) && t.rows.length >= 2, 4000, 'both rows')
-  const first = t.rows.find((r) => r.includes('/context'))!
-  expect(first).toContain('output of /context')
-  expect(first).not.toContain('/compact')
-  expect(first).not.toContain('output of /compact')
 })

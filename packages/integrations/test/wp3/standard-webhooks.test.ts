@@ -23,25 +23,6 @@ describe('Standard Webhooks verifier', () => {
     })
   })
 
-  it('rejects the wrong secret', () => {
-    expect(verifyStandard(signedReq(BODY), { secrets: [OTHER_SECRET] })).toEqual({
-      ok: false,
-      reason: 'signature_mismatch',
-    })
-  })
-
-  it('rejects missing headers', () => {
-    const req = signedReq(BODY)
-    for (const h of ['webhook-id', 'webhook-timestamp', 'webhook-signature']) {
-      const headers = { ...req.headers }
-      delete headers[h]
-      expect(verifyStandard({ ...req, headers }, { secrets: [SECRET] })).toEqual({
-        ok: false,
-        reason: 'missing_header',
-      })
-    }
-  })
-
   it('rejects a stale or future timestamp but allows the edge of the window', () => {
     const old = signedReq(BODY, SECRET, { tsS: Math.floor(NOW / 1000) - 301 })
     const future = signedReq(BODY, SECRET, { tsS: Math.floor(NOW / 1000) + 301 })

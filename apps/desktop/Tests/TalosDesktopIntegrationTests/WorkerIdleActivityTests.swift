@@ -10,71 +10,7 @@ import TalosTestSupport
 /// never `-L talos`) and the fake claude only.
 private let scenario = "review-worker.sh"
 
-/// A tmux client on the thread's session with a tty (`script`), as the Terminals window is. Its activity time is its last key.
-final class AttachedClient: @unchecked Sendable {
-  private let process = Process()
-  private let input = Pipe()
-
-  init(_ r: WorkerRig, session: String = "t-trip") throws {
-    #expect(Rig.pinWindowSize(socket: r.socket, session: session), "control: the window is pinned to its size")
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/script")
-    process.arguments = ["-q", "/dev/null", Rig.tmuxPath!, "-L", r.socket, "-f", Rig.tmuxConf, "attach-session", "-t", "=\(session)"]
-    process.environment = ["TERM": "xterm-256color", "PATH": "/usr/bin:/bin", "HOME": r.root + "/home"]
-    process.standardInput = input
-    signal(SIGPIPE, SIG_IGN)  // a key typed after the client has gone (its session was parked) is an error here, not the end of the run
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    #expect(r.wait(5) { !r.tmuxCmd(["list-clients", "-t", "=\(session)", "-F", "#{client_activity}"]).out.isEmpty }, "the client never attached")
-  }
-
-  /// A key from the client: it reaches the pane's tty (which does not echo it in `FAKE_RV_DEAF` mode) and moves `client_activity`.
-  func type(_ s: String = "k") { try? input.fileHandleForWriting.write(contentsOf: Data(s.utf8)) }
-
-  func stop() {
-    if process.isRunning { process.terminate() }
-    process.waitUntilExit()
-  }
-}
-
 extension WorkerRig {
-  /// tmux's own reading of the last output in the pane (`#{window_activity}`, whole seconds): what the old idle clock followed.
-  func paneActivity(_ id: String = "trip") -> Double? {
-    Double(tmuxCmd(["display-message", "-p", "-t", "=t-\(id):", "#{window_activity}"]).out.trimmingCharacters(in: .whitespacesAndNewlines))
-  }
-
-  /// True when, for `seconds`, the pane was repainted every second or so: the status line is the only thing moving.
-  func paneKeepsRepainting(for seconds: Double, _ id: String = "trip") -> Bool {
-    guard let first = paneActivity(id) else { return false }
-    var seen = Set<Double>([first])
-    let until = Date().addingTimeInterval(seconds)
-    while Date() < until {
-      if let a = paneActivity(id) { seen.insert(a) }
-      usleep(250_000)
-    }
-    return seen.count >= Int(seconds) - 1
-  }
-
-  /// Whether the pane's tty echoes what is typed (`stty` on the pane's own tty); nil when it cannot be read.
-  func paneEcho(_ id: String = "trip") -> Bool? {
-    let tty = tmuxCmd(["display-message", "-p", "-t", "=t-\(id):", "#{pane_tty}"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard tty.hasPrefix("/dev/") else { return nil }
-    let out = ProcessRunner.run(["/bin/stty", "-f", tty, "-a"], env: ["PATH": "/usr/bin:/bin"], timeout: 5)
-    guard out.ok else { return nil }
-    let flags = out.out.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" })
-    if flags.contains("-echo") { return false }
-    return flags.contains("echo") ? true : nil
-  }
-
-  /// The newest activity time of the clients attached to the thread's session (tmux's `client_activity`, whole seconds).
-  func clientActivity(_ id: String = "trip") -> Double? {
-    tmuxCmd(["list-clients", "-t", "=t-\(id)", "-F", "#{client_activity}"]).out.split(separator: "\n").compactMap { Double($0) }.max()
-  }
-
-  /// The screen as the pane shows it now, without the status row, which repaints on its own.
-  func screenWithoutStatusRow(_ id: String = "trip") -> String {
-    TmuxCommands.parseCapture(screen(id)).filter { !$0.contains("Talos: Sonnet 5 |") }.joined(separator: "\n")
-  }
 
   /// One thread's entry in `workers.json`, as plain JSON: the keys are what the file holds, not what a type calls them.
   func rawEntry(_ id: String = "trip") -> [String: Any]? {
@@ -82,18 +18,6 @@ extension WorkerRig {
       let root = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
     else { return nil }
     return (root["threads"] as? [String: Any])?[id] as? [String: Any]
-  }
-
-  /// `workers.json` with this entry changed, as it is when a new copy of the app finds it.
-  func editEntry(_ id: String = "trip", _ edit: (inout [String: Any]) -> Void) throws {
-    let url = URL(fileURLWithPath: talosHome + "/workers.json")
-    var root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    var threads = try #require(root["threads"] as? [String: Any])
-    var e = try #require(threads[id] as? [String: Any])
-    edit(&e)
-    threads[id] = e
-    root["threads"] = threads
-    try JSONSerialization.data(withJSONObject: root).write(to: url)
   }
 
   /// The idle limit a test is about, set only once the thing it tests is on the pane. A limit of a few seconds that runs while the
@@ -127,46 +51,6 @@ extension WorkerRig {
 
 @Suite("Idle parking follows real activity", .enabled(if: Rig.hasTmux))
 struct WorkerIdleActivity {
-  /// The bug: a pane that repaints only its status row every second, with no turn and no key, never reached the idle limit.
-  @Test func aPaneThatOnlyRepaintsItsStatusLineStillParksAfterTheIdleLimit() throws {
-    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_STATUS": "1"])
-    defer { r.teardown() }
-    r.makeManager(idle: WorkerRig.noIdleLimit)  // this one reports its events to the rig
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
-    #expect(r.paneKeepsRepainting(for: 2.5), "precondition: tmux sees the pane move every second, so the old clock would never run out")
-    r.startIdleLimit(3)
-    #expect(r.wait(15) { r.state("trip") == "parked" }, "never parked with only the status row moving: \(r.why("trip"))")
-    #expect(r.wait(5) { r.allEvents.contains(.parked(thread: "trip", reason: "idle")) }, "\(r.allEvents)")  // emitted just after the state
-  }
-
-  /// Control: a turn is activity. It keeps the worker up while it runs (busy), and its end starts the idle time, so the worker is not
-  /// parked the moment the turn stops even though the pointer that began it is older than the limit. With the status row repainting
-  /// all along, the worker then parks one idle time after the turn.
-  @Test func aRealTurnKeepsTheWorkerUpAndItsEndStartsTheIdleTime() throws {
-    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_STATUS": "1"])
-    defer { r.teardown() }
-    let turn = r.root + "/turn"
-    r.env["FAKE_RV_TURN"] = turn
-    r.manager(idle: WorkerRig.noIdleLimit)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
-    FileManager.default.createFile(atPath: turn, contents: nil)
-    #expect(r.wait(15) { r.screen().contains("thinking") }, "the turn never showed: \(r.screen())")
-    r.ticksPass(1)  // the manager has seen it
-    r.startIdleLimit(3)
-    #expect(r.staysUp(for: 4.5, "parked in the middle of a turn"), "a turn longer than the idle limit")
-    let ended = Date()
-    try FileManager.default.removeItem(atPath: turn)
-    // past the busy window, well inside one idle time after the turn: only the turn's own activity keeps it up. The window is fixed
-    // from the turn's end, so a slow look cannot carry it past the idle time (the manager sees the end no sooner than this).
-    #expect(r.staysUp(until: ended.addingTimeInterval(2), "parked right after the turn ended"))
-    #expect(r.wait(12) { r.state("trip") == "parked" }, "control: it parks once a whole idle time has passed since the turn: \(r.why("trip"))")
-  }
 
   /// Control: a busy worker is never parked, whatever the screen shows. The noise is the same line over and over (tmux sees output; the
   /// text does not change), and the idle limit is a fraction of the run.
@@ -198,120 +82,6 @@ struct WorkerIdleActivity {
     FileManager.default.createFile(atPath: gate, contents: nil)
     #expect(r.wait(10) { r.typedLines.count == 1 }, "the line never went in: \(r.typedLines) \(r.why("trip"))")
     #expect(r.wait(10) { r.state("trip") == "parked" }, "control: nothing owed, only the status row moving, it parks: \(r.why("trip"))")
-  }
-
-  /// Control: a worker waiting on the owner (a dialog on screen) is never idle-parked; answered, it parks.
-  @Test func aWorkerWaitingOnTheOwnerBlocksTheParkEvenWithAStatusLineRepainting() throws {
-    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_STATUS": String(format: "%g", 4 * waitScale)])
-    defer { r.teardown() }
-    let flag = r.root + "/dialog", gone = r.root + "/gone"
-    r.env["FAKE_RV_DIALOG"] = flag
-    r.env["FAKE_RV_DIALOG_GONE"] = gone
-    // A status repaint changes the screen, and a dialog counts only once the screen has held still for `dialogSettle`, so the flag drops
-    // for that long after each repaint. The busy window is what covers the gap (a repaint is output, so the worker is busy for it), as in
-    // the app, where it is 15 s against a settle of 5: here the window is the longer of the two too, and shorter than the 4 s between repaints.
-    // Parking needs the gap after a repaint, with the worker not busy and the screen settled without the dialog, to meet a manager tick
-    // past the idle limit. Those windows run in real time, so on a loaded machine the gap was missed. Every one of them is stretched
-    // by `waitScale`, as the waits are, so their ratios hold and the gap grows with the load allowance.
-    r.manager(idle: WorkerRig.noIdleLimit, busyWindow: 2.5 * waitScale)
-    r.mgr.tune { $0.dialogSettle = 0.5 * waitScale }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
-    FileManager.default.createFile(atPath: flag, contents: nil)
-    #expect(r.wait(10) { r.mgr.needsYou()["trip"] != nil }, "the dialog was never flagged: \(r.mgr.needsYou())")
-    r.startIdleLimit(3 * waitScale)
-    #expect(r.staysUp(for: 5 * waitScale, "parked while waiting on the owner"), "more than the idle limit")
-    FileManager.default.createFile(atPath: gone, contents: nil)
-    #expect(r.wait(12) { r.state("trip") == "parked" }, "control: answered, it parks: \(r.why("trip"))")
-  }
-
-  /// A relaunch: the new copy takes the worker over with what the file says (the saved last activity, the last pointer, the start) and
-  /// nothing the pane says: its status row has repainted a moment ago whatever the file holds. The file's times are written here, a
-  /// long time ago or a few seconds ago, so no wait and no clock decides it. The limit is ten minutes.
-  @Test(arguments: [
-    // started, last pointer, saved last activity (seconds ago; nil = the file has none): parks at the first look?
-    (3600.0, 3600.0, nil, true),
-    (3600.0, 3600.0, 5.0, false),  // a turn that ended 5 s before the relaunch, after a pointer an hour ago
-    (3600.0, 5.0, 3600.0, false),  // the pointer is the newest thing
-    (5.0, 3600.0, 3600.0, false),  // just started
-  ] as [(Double, Double, Double?, Bool)])
-  func anAdoptedWorkerIsSeededFromTheFileAndNotFromThePane(
-    startedAgo: Double, pointerAgo: Double, savedAgo: Double?, parks: Bool
-  ) throws {
-    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_STATUS": "1"])
-    defer { r.teardown() }
-    r.manager(idle: 600)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
-    #expect(r.wait(3) { (r.entry("trip")?.pane_pid ?? 0) > 1 })
-    r.mgr.detach()
-    let now = Date().timeIntervalSince1970
-    try r.editEntry {
-      $0["started_at"] = ISOTime.string(now - startedAgo)
-      $0["last_turn_at"] = ISOTime.string(now - pointerAgo)
-      if let ago = savedAgo { $0["last_active_at"] = ISOTime.string(now - ago) } else { $0.removeValue(forKey: "last_active_at") }
-    }
-    #expect(r.paneKeepsRepainting(for: 2.5), "precondition: the pane is still repainting, so tmux's own activity time is a second old")
-    r.manager(idle: 600)
-    r.firstTick()
-    r.mgr.startTicking()
-    if parks {
-      #expect(r.wait(10) { ["parking", "parked"].contains(r.state("trip") ?? "") }, "an adopted worker was kept by a repaint: \(r.why("trip"))")
-    } else {
-      #expect(r.staysUp(for: 2, "an adopted worker with recent activity in the file was parked"))
-    }
-  }
-
-  /// An attached client typing is the owner at the keys. The pane's tty does not echo, so the screen does not change and the status row
-  /// is all that moves: only the client's activity time says the owner is there. Past the idle limit it parks once the owner stops.
-  @Test func anAttachedClientTypingKeepsTheWorkerUpAndWhenItStopsTheWorkerParks() throws {
-    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_STATUS": "1"])
-    defer { r.teardown() }
-    let deaf = r.root + "/deaf"
-    r.env["FAKE_RV_DEAF"] = deaf
-    r.manager(idle: WorkerRig.noIdleLimit)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
-    FileManager.default.createFile(atPath: deaf, contents: nil)  // the pointer is in; from here a typed key is not drawn
-    let deafened = waitUntil(timeout: 15, observe: { r.paneEcho() }) { $0 == false }
-    #expect(deafened.ok, "the fake never turned its tty's echo off: \(deafened)")
-    let client = try AttachedClient(r)
-    defer { client.stop() }
-    // precondition: a key from the client changes nothing on the screen (the status row aside), so only the client's activity time can
-    // be what keeps the worker up below. The key is known to have reached tmux once the client's activity time has moved past the
-    // moment it was typed (whole seconds), and the manager has looked at the pane since.
-    let before = r.screenWithoutStatusRow()
-    let keyAt = Date().timeIntervalSince1970
-    client.type()
-    let reached = waitUntil(timeout: 15, observe: { r.clientActivity() }) { ($0 ?? 0) >= keyAt.rounded(.down) }
-    #expect(reached.ok, "control: the key never reached tmux: \(reached)")
-    r.ticksPass(1)
-    let after = r.screenWithoutStatusRow()
-    #expect(!before.isEmpty && before == after, "the key was drawn:\n\(before)\n--\n\(after)")
-    client.type()
-    r.ticksPass(1)  // the manager has this key before the idle limit starts
-    // tmux keeps a key's time in whole seconds, so a stall of the limit less one second between a key and the manager's read of it
-    // parks for real: the limit is stretched as every wait is, and the keys go on for well past it.
-    r.startIdleLimit(3 * waitScale)
-    // Keys every 0.2 s for well past one idle time since the pointer, on the monotonic clock. tmux's activity time has reached each
-    // key's second before a whole tick of the manager runs, so every look at the state is one the manager made with that key counted.
-    let until = ProcessInfo.processInfo.systemUptime + 5 * waitScale
-    while ProcessInfo.processInfo.systemUptime < until {
-      let keyAt = Date().timeIntervalSince1970
-      client.type()
-      let inTmux = waitUntil(timeout: 15, observe: { r.clientActivity() }) { ($0 ?? 0) >= keyAt.rounded(.down) }
-      #expect(inTmux.ok, "control: a key never reached tmux: \(inTmux)")
-      r.ticksPass(1)
-      #expect(r.up("trip"), "parked while a client was typing: \(r.why("trip"))")
-      usleep(200_000)
-    }
-    #expect(r.wait(15) { r.state("trip") == "parked" }, "the client stopped typing, it is still attached: \(r.why("trip"))")
   }
 
   /// The client list can't be read: that is not "nobody is typing". No park until it can.

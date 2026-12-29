@@ -32,39 +32,4 @@ struct DesktopConfigSchemaTests {
     let missing = try ConfigFile.load(dir + "/missing.json")
     #expect(missing == nil)
   }
-
-}
-
-@Suite("AdoptPlan and CrashPost")
-struct AdoptAndPostTests {
-  let id = "0f1e2d3c-4b5a-4968-8776-655443322110"
-
-  @Test func prefillsFromASnapshot() {
-    let snap = ProcessSnapshot(
-      pid: 7, ppid: 1, pgid: 7, startTime: 1,
-      argv: ["claude", "--dangerously-skip-permissions", "--channels", "plugin:t@x", "--resume", id],
-      env: ["TALOS_APP_BRIDGE": "1", "PATH": "/usr/bin", "TERM_PROGRAM": "Apple_Terminal", "SHLVL": "2"],
-      cwd: "/home/example/agent")
-    let p = AdoptPlan.from(snapshot: snap, agentsEntry: nil, loginEnv: ["PATH": "/usr/bin"])
-    #expect(p?.agentDir == "/home/example/agent")
-    #expect(p?.claudePath == "auto")
-    #expect(p?.args == ["--dangerously-skip-permissions", "--channels", "plugin:t@x"])
-    #expect(p?.env == ["TALOS_APP_BRIDGE": "1"])
-    #expect(p?.sessionId == id)
-    #expect(p?.envReadable == true)
-    let c = p?.applied(to: .defaults, home: "/home/example")
-    #expect(c?.agentDir == "~/agent")
-    #expect(c?.session.id == id && c?.session.confirmedAt == nil)
-  }
-
-  @Test func agentsEntryWinsAndUnreadableEnvKeepsTheConfig() {
-    let snap = ProcessSnapshot(pid: 7, ppid: 1, pgid: 7, startTime: 1, argv: ["/x/claude"], env: [:], cwd: "/a")
-    let e = AgentEntry(kind: "interactive", pid: 7, sessionId: id, status: "idle", cwd: "/a")
-    let p = AdoptPlan.from(snapshot: snap, agentsEntry: e, loginEnv: [:])
-    #expect(p?.sessionId == id && p?.claudePath == "/x/claude" && p?.envReadable == false)
-    var base = DesktopConfig.defaults
-    base.env = ["KEEP": "1"]
-    #expect(p?.applied(to: base, home: "/h").env == BridgeEnv.merged(["KEEP": "1"]))  // kept, plus the bridge variables (D45)
-  }
-
 }

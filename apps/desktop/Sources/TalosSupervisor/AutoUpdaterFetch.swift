@@ -180,7 +180,9 @@ public enum ProcTable {
 /// The updater's file helpers: a file's size and sha256, and the detached swap.
 extension AutoUpdater {
   static func fileSize(_ path: String) -> Int? {
-    (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue
+    var st = stat()
+    guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_uid == getuid() else { return nil }
+    return Int(st.st_size)
   }
 
   /// Lowercase hex sha256 of a file, read in pieces.

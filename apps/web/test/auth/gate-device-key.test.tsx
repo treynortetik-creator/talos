@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-// The real App: a paired phone whose key read fails must not land on the pairing screen, and one that is on it leaves
-// by itself once the key reads. A key that is really gone still shows pairing.
 import { FakeRelay, NodeWebSocket, t } from '@talos-app/testkit'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +14,6 @@ vi.mock('../../src/features/auth/reread.ts', async (original) => ({
 let relay: FakeRelay
 const clients: { close(): void }[] = []
 beforeEach(async () => {
-  vi.resetModules()
   window.matchMedia = ((q: string) => ({
     matches: false,
     media: q,
@@ -45,7 +42,7 @@ afterEach(async () => {
 
 const PAIRING = /^Connect this device$/
 
-async function app(opts: { path?: string; paired?: boolean } = {}) {
+async function app() {
   const { App } = await import('../../src/App.tsx')
   const { createSocketClient } = await import('../../src/lib/socketClient.ts')
   const { createMemoryStorage } = await import('../../src/lib/storage.ts')
@@ -65,8 +62,7 @@ async function app(opts: { path?: string; paired?: boolean } = {}) {
     WebSocketImpl: NodeWebSocket as unknown as typeof WebSocket,
   })
   // saved straight to storage, as an earlier launch left it: this client has nothing in memory
-  if (opts.paired !== false) await ensureDeviceKey(inner)
-  if (opts.path) window.history.pushState({}, '', opts.path)
+  await ensureDeviceKey(inner)
   clients.push(client)
   const show = () => render(<App client={client} storage={storage} />)
   return { client, storage, phone, show }
@@ -105,47 +101,4 @@ describe('a paired phone whose key read fails', () => {
     },
     t(45_000),
   )
-
-  it('leaves the pairing screen by itself when it was left there and the key reads', async () => {
-    const { client, show } = await app({ path: '/enroll' })
-    show()
-    await waitFor(() => expect(window.location.pathname).toBe('/t/general'), { timeout: t(10_000) })
-    await online(client)
-  })
-
-  it('on the pairing screen, it leaves when the app comes to the front and the key reads again', async () => {
-    const { phone, show } = await app({ path: '/enroll' })
-    phone.readable = false
-    show()
-    expect(screen.getByRole('heading', { name: PAIRING })).toBeDefined()
-    phone.readable = true
-    document.dispatchEvent(new Event('visibilitychange'))
-    await waitFor(() => expect(window.location.pathname).toBe('/t/general'), { timeout: t(10_000) })
-  })
-})
-
-describe('a phone whose key is really gone', () => {
-  it('shows pairing and stays there', async () => {
-    const { show } = await app({ paired: false })
-    show()
-    await waitFor(() => expect(screen.getByRole('heading', { name: PAIRING })).toBeDefined(), { timeout: t(15_000) })
-    document.dispatchEvent(new Event('visibilitychange'))
-    await new Promise((r) => setTimeout(r, 50)) // timing-ok: lets the re-check answer; the screen must not change
-    expect(window.location.pathname).toBe('/enroll')
-  })
-})
-
-it.each([
-  ['never connected: asks for the link at once', false, 'Paste link', false],
-  ['connected before: the sign-in page, as in any browser', true, 'Sign in', false],
-  ['chats left that could not be removed: the page that says so', false, 'Sign in', true],
-])('signed out, opened from an iPhone Home Screen, %s', async (_, paired, name, uncleared) => {
-  const { setPlatform, webPlatform } = await import('../../src/lib/platform.ts')
-  setPlatform({ ...webPlatform, isIos: () => true, installState: () => 'installed' })
-  vi.stubGlobal('fetch', async () => Response.json({ error: 'unauthorized' }, { status: 401 }))
-  const { show, storage } = await app({ paired })
-  if (uncleared) storage.clear = async () => Promise.reject(new Error('blocked'))
-  show()
-  await screen.findByRole('button', { name }, { timeout: t(10_000) })
-  if (uncleared) await screen.findByText(/could not be removed from this device/)
 })

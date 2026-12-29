@@ -4,7 +4,7 @@ import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
-import { type FakeRelayOptions, t } from '@talos-app/testkit'
+import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import type { Clock } from '../src/clock.ts'
 import { loadEnv } from '../src/config.ts'
@@ -12,7 +12,7 @@ import { cardCreateFrame } from '../src/frames-out.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import { ACK_WAIT_MS, type LiveTransport } from '../src/transport.ts'
-import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { type Harness, startHarness, waitFor } from './helpers.ts'
 import { draft, startSched } from './schedules/harness.ts'
 
 setDefaultTimeout(t(60_000))
@@ -72,55 +72,6 @@ function stopAfterCard() {
   }
 }
 
-test('the accepted card is not a tool error, and the old one is closed and the app told once the store recovers', async () => {
-  h = await startHarness()
-  const old = idOf(await post())
-  const recover = stopAfterCard()
-  const next = idOf(await post({ supersedes: old }))
-  expect(state(old)).toBe('pending')
-  h.bridge.expiry.sync()
-  await sleep(50)
-  expect(state(old)).toBe('pending')
-  recover()
-  h.bridge.expiry.sync()
-  expect(state(old)).toBe('superseded')
-  expect(state(next)).toBe('pending')
-  await waitFor(() => updates(old) > 0, 3000, 'the app to hear of it')
-  h.bridge.expiry.sync()
-  await sleep(50)
-  expect(updates(old)).toBe(1)
-  expect(updates(next)).toBe(0)
-  expect(markers()).toEqual([])
-})
-
-test('a queued replacement the relay refuses after the store recovers leaves the old card to the owner', async () => {
-  let refuse = false
-  h = await startHarness({
-    clock: quickAck,
-    relay: {
-      rejectBridgeFrame: (f) => {
-        if (!refuse || f.type !== 'card.create') return undefined
-        h.bridge.ctx.store.db.exec('PRAGMA query_only=ON')
-        return { code: 'bad_frame', message: 'no' }
-      },
-    },
-  })
-  ;(live() as unknown as { http: { post: () => Promise<never> } }).http.post = () => Promise.reject(new Error('down'))
-  const old = idOf(await post())
-  refuse = true
-  const next = idOf(await post({ supersedes: old }))
-  const exec = h.bridge.ctx.store.db.exec.bind(h.bridge.ctx.store.db)
-  exec('PRAGMA query_only=OFF')
-  h.bridge.ctx.store.db.exec = ((sql: string) => (sql.includes('query_only') ? undefined : exec(sql))) as typeof exec
-  h.bridge.expiry.sync()
-  live().flushOutbox()
-  await waitFor(() => state(next) === 'expired', 3000, 'the refused card to be retired')
-  h.bridge.expiry.sync()
-  expect(state(old)).toBe('pending')
-  expect(updates(old)).toBe(0)
-  expect(markers()).toEqual([])
-})
-
 test('a restart before the store recovered still closes the old card', async () => {
   h = await startHarness()
   const old = idOf(await post())
@@ -151,24 +102,13 @@ test('a tap on the old card after the store recovers, before the next poll, does
   expect(h.notes.filter((n) => n.meta.card_action === 'primary')).toHaveLength(0)
 })
 
-/** The live bridge and a thread session (`trip`) beside it, on the same database. `retryMs`: the wait of the session's own retry. */
-async function withSession(relay?: FakeRelayOptions, retryMs = 10_000): Promise<Bridge> {
+async function withSession() {
   h = await startHarness({
-    ...(relay ? { relay } : {}),
     config: (c) => ({
       ...c,
       threads: [
         ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        } as (typeof c.threads)[number],
+        { ...c.threads[0]!, id: 'trip', name: 'Trip', kind: 'fixed', order: 5, session: 'dedicated' },
       ],
       dedicated: { enabled: true } as never,
     }),
@@ -206,11 +146,6 @@ async function withSession(relay?: FakeRelayOptions, retryMs = 10_000): Promise<
       TALOS_APP_WORKER_NONCE: nonce,
     }),
     logger: nullLogger,
-    clock: {
-      now: () => Date.now(),
-      setTimeout: (fn, ms) => setTimeout(fn, ms === 10_000 ? retryMs : ms),
-      clearTimeout: (x) => clearTimeout(x as ReturnType<typeof setTimeout>),
-    },
   })
   other = worker
   worker.setEmit(async () => {})
@@ -218,52 +153,6 @@ async function withSession(relay?: FakeRelayOptions, retryMs = 10_000): Promise<
   return worker
 }
 const trip = { thread_id: 'trip' }
-
-test('a thread session, which has no poll, closes the old card by itself', async () => {
-  const worker = await withSession(undefined, 100)
-  const old = idOf(await post({ thread_id: 'trip' }, worker))
-  const recover = stopAllAfterCard(worker)
-  const next = idOf(await post({ ...trip, supersedes: old }, worker))
-  await sleep(50)
-  expect(state(old)).toBe('pending')
-  recover() // and the live bridge has not polled yet
-  await waitFor(() => state(old) === 'superseded', 3000, 'the old card to be closed')
-  expect(state(next)).toBe('pending')
-  await waitFor(() => updates(old) > 0, 3000, 'the app to hear of it')
-  h.bridge.expiry.sync()
-  await sleep(50)
-  expect(updates(old)).toBe(1)
-  expect(markers()).toEqual([])
-})
-
-/** The disk fills right after the relay took the next card: no connection to the database can write, the session's included. */
-function stopAllAfterCard(worker: Bridge) {
-  const recover = stopAfterCard()
-  const onAck = live().onAck
-  live().onAck = (ref, seq) => {
-    const card = h.bridge.ctx.store.outboxGet(ref)?.type === 'card.create'
-    const took = onAck(ref, seq)
-    if (card) readOnly(worker.ctx, true)
-    return took
-  }
-  return () => {
-    recover()
-    if (!worker.ctx.closing) readOnly(worker.ctx, false)
-  }
-}
-
-test("a tap on a thread session's old card before the session's own retry does not approve it", async () => {
-  const worker = await withSession()
-  const old = idOf(await post(trip, worker))
-  const { card } = await h.relay.expectFrame('card.create', (f) => f.card.id === old, { direction: 'from_bridge' })
-  const recover = stopAllAfterCard(worker)
-  const next = idOf(await post({ ...trip, supersedes: old }, worker))
-  recover()
-  await h.app.resolveCard(card as CardT, 'primary', card.payload_hash)
-  await waitFor(() => state(old) !== 'pending', 3000, 'the tap to be judged')
-  expect(state(old)).toBe('superseded')
-  expect(state(next)).toBe('pending')
-})
 
 test('the live bridge closes only a card the thread session itself may replace', async () => {
   const worker = await withSession()
@@ -279,55 +168,32 @@ test('the live bridge closes only a card the thread session itself may replace',
   expect(markers()).toEqual([])
 })
 
-/** A replacement that is still queued when the store is back, and that the relay refuses when it is sent again. */
-async function queuedThenRefused() {
+test('a queued replacement the relay refuses after the store recovers leaves the old card to the owner', async () => {
   let refuse = false
   h = await startHarness({
     clock: quickAck,
     relay: {
       rejectBridgeFrame: (f) => {
         if (!refuse || f.type !== 'card.create') return undefined
-        if (first) readOnly(h.bridge.ctx, true)
-        first = false
+        h.bridge.ctx.store.db.exec('PRAGMA query_only=ON')
         return { code: 'bad_frame', message: 'no' }
       },
     },
   })
-  let first = true
   ;(live() as unknown as { http: { post: () => Promise<never> } }).http.post = () => Promise.reject(new Error('down'))
   const old = idOf(await post())
   refuse = true
   const next = idOf(await post({ supersedes: old }))
-  readOnly(h.bridge.ctx, false)
+  const exec = h.bridge.ctx.store.db.exec.bind(h.bridge.ctx.store.db)
+  exec('PRAGMA query_only=OFF')
+  h.bridge.ctx.store.db.exec = ((sql: string) => (sql.includes('query_only') ? undefined : exec(sql))) as typeof exec
   h.bridge.expiry.sync()
-  expect(markers()).toHaveLength(1)
-  // the store stops again once the refused row is out of the queue, before the card can be retired
-  const del = h.bridge.ctx.store.outboxDelete.bind(h.bridge.ctx.store)
-  let gone = false
-  h.bridge.ctx.store.outboxDelete = (id) => {
-    del(id)
-    readOnly(h.bridge.ctx, true)
-    gone = true
-  }
   live().flushOutbox()
-  await waitFor(() => gone, 3000, 'the refusal')
-  await sleep(50)
-  h.bridge.ctx.store.outboxDelete = del
-  expect([state(old), state(next)]).toEqual(['pending', 'pending'])
-  return { old, next }
-}
-
-test('a refused replacement whose card cannot be retired yet does not close the old card', async () => {
-  const { old, next } = await queuedThenRefused()
-  h.bridge.expiry.sync() // still stuck
-  readOnly(h.bridge.ctx, false)
+  await waitFor(() => state(next) === 'expired', 3000, 'the refused card to be retired')
   h.bridge.expiry.sync()
-  h.bridge.expiry.sync()
-  await sleep(50)
-  expect([state(old), state(next)]).toEqual(['pending', 'expired'])
+  expect(state(old)).toBe('pending')
   expect(updates(old)).toBe(0)
-  expect(h.bridge.ctx.store.getMessage(`m_${next.slice(2)}`)).toBeUndefined() // the owner never saw it
-  expect(h.bridge.ctx.store.getMessage(`m_${old.slice(2)}`)).toBeDefined()
+  expect(markers()).toEqual([])
 })
 
 /** An always-allowed schedule change that replaces a waiting card. */

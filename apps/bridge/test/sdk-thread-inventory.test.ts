@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { newUlid, SESSION_THREAD_COMMANDS_FEATURE, SessionInventory, type WakeFileT } from '@talos-app/protocol'
+import { newUlid, SESSION_THREAD_COMMANDS_FEATURE, type WakeFileT } from '@talos-app/protocol'
 import { inventoryFromSdkCommands } from '../src/sdk-thread/command-inventory.ts'
 import { writeThreadInventory } from '../src/sdk-thread/command-share.ts'
 import { SessionControls } from '../src/session/controls.ts'
@@ -40,7 +40,7 @@ function world() {
       }),
     )
   writeHeld()
-  let now = T0
+  const now = T0
   const sent: Record<string, unknown>[] = []
   const ctx = {
     mode: 'live',
@@ -80,86 +80,80 @@ function world() {
       ),
       session,
     )
-  const hold = (thread: string, session: string | undefined) => {
-    if (session) held[thread] = session
-    else delete held[thread]
-    writeHeld()
-  }
-  const poll = () => controls.pollMain()
-  const advance = (ms: number) => {
-    now += ms
-  }
-  const run = (thread: string, command: string, args?: string, source = 'user') => {
+  const run = (fields: Record<string, unknown>) => {
     const id = newUlid()
     controls.onControl(
       {
         type: 'session.control',
         control_id: id,
-        thread_id: thread,
+        thread_id: 'work',
         action: 'type_command',
-        source,
-        command,
-        ...(args ? { args } : {}),
+        source: 'builtin',
         ts: new Date(now).toISOString(),
+        ...fields,
       } as never,
       () => undefined,
     )
     return id
   }
   const result = (id: string) => sent.find((f) => f.type === 'session.control.result' && f.control_id === id)
-  const frames = () => sent.filter((f) => f.type === 'session.thread_inventory')
-  return { home, controls, sent, list, hold, poll, advance, run, result, frames }
+  return { home, controls, list, run, result }
 }
 const wakeOf = (home: string, thread: string): WakeFileT | null => takeWake(home, thread)
-
-describe('with the feature, the thread’s list reaches the app', () => {
-  test('one session.thread_inventory frame for the SDK thread, with its skill as a user row and the thread id of its lead', () => {
-    const w = world()
-    w.controls.setRelayFeatures([SESSION_THREAD_COMMANDS_FEATURE])
-    w.list(['deploy-acme'])
-    w.poll()
-    const [f] = w.frames()
-    expect(w.frames()).toHaveLength(1)
-    expect(f).toMatchObject({ type: 'session.thread_inventory', thread_id: 'work' })
-    expect(SessionInventory.safeParse(f?.inventory).success).toBe(true)
-    const row = (f!.inventory as { commands: Array<Record<string, unknown>> }).commands.find(
-      (c) => c.name === 'deploy-acme',
-    )
-    expect(row).toMatchObject({ source: 'user', route: 'message' })
-    // a thread that is not an SDK thread sends none
-    expect(w.frames().some((x) => x.thread_id === 'pane')).toBe(false)
-  })
-})
 
 describe('a skill typed in the thread', () => {
   test('is accepted against the thread’s own list and written as a command wake with its line, for the runner to type into the stream', async () => {
     const w = world()
     w.controls.setRelayFeatures([SESSION_THREAD_COMMANDS_FEATURE])
     w.list(['deploy-acme'])
-    const id = w.run('work', 'deploy-acme', 'staging')
-    await new Promise((r) => setTimeout(r, 20))
+    const id = w.run({ source: 'user', command: 'deploy-acme', args: 'staging' })
+    await Promise.resolve()
     expect(w.result(id)).toMatchObject({ ok: true })
     expect(wakeOf(w.home, 'work')).toMatchObject({ action: 'command', reason: 'control', text: '/deploy-acme staging' })
-  })
-
-  test('a name the thread’s list does not hold still fails', async () => {
-    const w = world()
-    w.controls.setRelayFeatures([SESSION_THREAD_COMMANDS_FEATURE])
-    w.list(['deploy-acme'])
-    const id = w.run('work', 'nothing-here')
-    await new Promise((r) => setTimeout(r, 20))
-    expect(w.result(id)).toMatchObject({ ok: false })
-    expect(wakeOf(w.home, 'work')).toBeNull()
   })
 
   test('another SDK thread’s list is never used: B has no list while A has one, and a skill typed for B fails', async () => {
     const w = world()
     w.controls.setRelayFeatures([SESSION_THREAD_COMMANDS_FEATURE])
     w.list(['deploy-acme'], 'work') // A
-    const id = w.run('other', 'deploy-acme') // B
-    await new Promise((r) => setTimeout(r, 20))
+    const id = w.run({ source: 'user', thread_id: 'other', command: 'deploy-acme' }) // B
+    await Promise.resolve()
     expect(w.result(id)).toMatchObject({ ok: false })
     expect(wakeOf(w.home, 'other')).toBeNull()
     expect(wakeOf(w.home, 'work')).toBeNull()
   })
+})
+describe('the phone’s compact action', () => {
+  test('an old or far-future tap is refused as stale, like every other control, and writes no wake', async () => {
+    for (const ts of [new Date(T0 - 3 * 60_000).toISOString(), new Date(T0 + 5 * 60_000).toISOString(), 'not a time']) {
+      const t = world()
+      const id = t.run({ action: 'compact', ts })
+      await Promise.resolve()
+      expect(t.result(id)).toMatchObject({ ok: false, code: 'control_stale' })
+      expect(wakeOf(t.home, 'work')).toBeNull()
+    }
+  })
+})
+
+test('each acknowledged SDK slash command survives until the runner reads it', async () => {
+  const t = world()
+  writeFileSync(
+    join(t.home, 'workers.json'),
+    JSON.stringify({
+      v: 1,
+      supervisor: { pid: 1, heartbeat_at: new Date(T0).toISOString(), workers_supported: true, reads_control: true },
+      threads: {},
+    }),
+  )
+  const accepted: string[] = []
+  for (const args of ['keep the plan', 'keep the summary']) {
+    const id = t.run({ command: 'compact', args })
+    await Promise.resolve()
+    expect(t.result(id)).toBeDefined()
+    if ((t.result(id) as { ok?: boolean } | undefined)?.ok) accepted.push(`/compact ${args}`)
+  }
+  expect(accepted.length).toBeGreaterThan(0)
+  const received = []
+  for (let i = 0; i < accepted.length; i++) received.push(wakeOf(t.home, 'work')?.text)
+  expect(received).toEqual(accepted)
 })

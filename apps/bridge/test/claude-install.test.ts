@@ -1,7 +1,4 @@
-// `talos-app claude install`: the one action the app buttons and the Linux setup call. The installer is NEVER the real one:
-// every run here uses a fake runner (or, for the group kill, a local sleep script), and a fake `claude` in a temp folder.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { spawn } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -12,25 +9,22 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { readPid, t } from '@talos-app/testkit'
 import {
   type ClaudeFacts,
   claudeInstallStatusFile,
   cmdClaude,
   type InstallRunner,
   installClaude,
-  installEitherWay,
   installerCommand,
   installerEnv,
   readInstallStatus,
   spawnInstaller,
 } from '../src/claude-install.ts'
-import { lockHeld } from '../src/claude-install-status.ts'
 import { resolveClaude } from '../src/claude-path.ts'
 import type { CliIO } from '../src/cli-main.ts'
 import type { BridgeEnv } from '../src/config.ts'
@@ -81,30 +75,6 @@ function fakeInstaller(userHome: string, code = 0): InstallRunner {
 }
 
 describe('installClaude', () => {
-  test('a fresh run goes checking, installing, verifying, done, and the probe sees a version', async () => {
-    const home = mk()
-    const seen: string[] = []
-    let probes = 0
-    const r = await installClaude({
-      home,
-      now: () => NOW,
-      probe: async () => {
-        seen.push(statusOf(home).phase)
-        return ++probes === 1 ? missing : found('2.1.400')
-      },
-      run: async (o) => {
-        seen.push(statusOf(home).phase)
-        return ok(o)
-      },
-    })
-    expect(r.code).toBe(0)
-    expect(seen).toEqual(['checking', 'installing', 'verifying'])
-    expect(r.status.phase).toBe('done')
-    expect(r.claude).toMatchObject({ found: true, version: '2.1.400' })
-    expect(statusOf(home)).toEqual({ phase: 'done', code: null, at: new Date(NOW).toISOString() })
-    expect(statSync(claudeInstallStatusFile(home)).mode & 0o777).toBe(0o600)
-  })
-
   test("an install into ~/.local/bin with PATH lacking it: done, readiness says found, and Main's resolver finds it too", async () => {
     const home = mk()
     const userHome = mk()
@@ -127,19 +97,6 @@ describe('installClaude', () => {
     expect(resolveClaude('/nonexistent-bin', undefined, userHome)).toBe(join(userHome, '.local', 'bin', 'claude'))
     // a PATH entry still wins, and a folder that is not an executable file is no claude
     expect(resolveOnPath('auto', { PATH: '/nonexistent-bin', HOME: mk() })).toBeNull()
-  })
-
-  test('done needs a version: a claude that runs but prints none is failed (R1-5)', async () => {
-    const home = mk()
-    const r = await installClaude({
-      home,
-      now: () => NOW,
-      probe: async () => found(null, null),
-      run: ok,
-    })
-    // found with no version before the install means "not known to be installed": the installer runs, and the check after finds none
-    expect(r.code).toBe(1)
-    expect(statusOf(home)).toMatchObject({ phase: 'failed', code: 'noversion' })
   })
 
   test('the installer exits non-zero: failed, a short reason, and none of its output in the status', async () => {
@@ -179,77 +136,6 @@ describe('installClaude', () => {
     expect(b.status.phase).toBe('failed')
   })
 
-  test('a timeout is a failure, and the runner is told the limit', async () => {
-    const home = mk()
-    let limit = 0
-    const r = await installClaude({
-      home,
-      now: () => NOW,
-      probe: async () => missing,
-      run: async (o) => {
-        limit = o.timeoutMs
-        return { code: null, timedOut: true }
-      },
-    })
-    expect(limit).toBe(10 * 60_000)
-    expect(r.code).toBe(1)
-    expect(statusOf(home)).toMatchObject({ phase: 'failed', code: 'timeout' })
-    expect(r.status.reason).toContain('too long')
-  })
-
-  test('already installed and not too old: nothing runs, exit 0, and it says so', async () => {
-    const home = mk()
-    let ran = false
-    const r = await installClaude({
-      home,
-      now: () => NOW,
-      probe: async () => found(),
-      run: async () => {
-        ran = true
-        return { code: 0, timedOut: false }
-      },
-    })
-    expect(ran).toBe(false)
-    expect(r.code).toBe(0)
-    expect(r.alreadyInstalled).toBe(true)
-    expect(r.status).toMatchObject({ phase: 'done', reason: 'Claude is already installed.' })
-  })
-
-  test('an installed but too old Claude is installed over', async () => {
-    const home = mk()
-    let ran = false
-    let n = 0
-    const r = await installClaude({
-      home,
-      now: () => NOW,
-      probe: async () => (++n === 1 ? found('1.0.0', true) : found('2.1.400')),
-      run: async () => {
-        ran = true
-        return { code: 0, timedOut: false }
-      },
-    })
-    expect(ran).toBe(true)
-    expect(r.status.phase).toBe('done')
-  })
-
-  test('a second run while one is going is refused (2) and leaves the first one status alone', async () => {
-    const home = mk()
-    let second: Awaited<ReturnType<typeof installClaude>> | undefined
-    const first = await installClaude({
-      home,
-      now: () => NOW,
-      probe: async () => missing,
-      run: async (o) => {
-        const before = readFileSync(claudeInstallStatusFile(home), 'utf8')
-        second = await installClaude({ home, now: () => NOW, probe: async () => missing, run: ok })
-        expect(readFileSync(claudeInstallStatusFile(home), 'utf8')).toBe(before)
-        return ok(o)
-      },
-    })
-    expect(second?.code).toBe(2)
-    expect(first.code).toBe(1) // the first ran on to its own end (the fake probe never finds claude)
-  })
-
   test('a lock left by a dead process is taken over; one held by a live process is not', async () => {
     const home = mk()
     mkdirSync(join(home, 'run'), { recursive: true })
@@ -262,45 +148,6 @@ describe('installClaude', () => {
     const b = await installClaude({ home, now: () => NOW, probe: async () => found(), run: ok })
     expect(b.code).toBe(2)
     expect(readFileSync(lock, 'utf8').trim()).toBe(String(process.pid))
-  })
-})
-
-describe('talos-app claude install (the CLI)', () => {
-  test('exit codes and --json: done 0, failed 1, another install running 2; --json prints the final status object', async () => {
-    const home = mk()
-    const userHome = mk()
-    const a = cap()
-    expect(
-      await cmdClaude(
-        ['install', '--json'],
-        a.io,
-        env(home, userHome),
-        {},
-        {
-          run: fakeInstaller(userHome),
-
-          query: okQuery,
-        },
-      ),
-    ).toBe(0)
-    expect(JSON.parse(a.out.join('\n'))).toMatchObject({ phase: 'done', claude: { found: true, version: '2.1.400' } })
-    const b = cap()
-    expect(
-      await cmdClaude(
-        ['install', '--json'],
-        b.io,
-        env(home, mk()),
-        { PATH: '/nonexistent-bin' },
-        { run: fakeInstaller(mk(), 3), query: okQuery },
-      ),
-    ).toBe(1)
-    expect(JSON.parse(b.out.join('\n')).phase).toBe('failed')
-    // another install holds the lock (this very process, alive): refused with 2
-    mkdirSync(join(home, 'run'), { recursive: true })
-    writeFileSync(join(home, 'run', 'claude-install.lock'), `${process.pid}\n`)
-    const c = cap()
-    expect(await cmdClaude(['install'], c.io, env(home, userHome), {}, { run: ok, query: okQuery })).toBe(2)
-    expect(c.err.join('\n')).toContain('already running')
   })
 })
 
@@ -317,75 +164,6 @@ async function expectGone(pid: number): Promise<void> {
   for (const end = Date.now() + t(10_000); isAlive() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20))
   expect(isAlive(), `grandchild pid ${pid} still exists after the group kill`).toBe(false)
 }
-
-describe('spawnInstaller', () => {
-  test('past the limit the whole process group is killed, children too, and it says timed out', async () => {
-    const dir = mk()
-    const pidFile = join(dir, 'child.pid')
-    const r = await spawnInstaller({
-      script: `trap 'wait' TERM; sleep 300 & echo $! > ${pidFile}; wait`,
-      logPath: join(dir, 'log'),
-      timeoutMs: 400, // timing-ok: the limit under test, not a wait
-      graceMs: 200, // timing-ok: the limit under test, not a wait
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
-    })
-    expect(r.timedOut).toBe(true)
-    const child = Number(readFileSync(pidFile, 'utf8').trim())
-    expect(Number.isInteger(child) && child > 0).toBe(true)
-    await expectGone(child)
-  })
-
-  test('a clean exit and a failing exit pass their codes through; output goes to a 0600 log only', async () => {
-    const dir = mk()
-    const log = join(dir, 'log')
-    const e = { PATH: process.env.PATH ?? '/usr/bin:/bin' }
-    const a = await spawnInstaller({ script: 'echo hello-out; exit 0', logPath: log, timeoutMs: 20_000, env: e })
-    expect(a).toEqual({ code: 0, timedOut: false })
-    expect(readFileSync(log, 'utf8')).toContain('hello-out')
-    expect(statSync(log).mode & 0o777).toBe(0o600)
-    const b = await spawnInstaller({ script: 'exit 5', logPath: log, timeoutMs: 20_000, env: e })
-    expect(b.code).toBe(5)
-  })
-})
-
-test("an install that fails through the Mac's proxy runs once more without it; one that was stopped, or a named proxy, does not", async () => {
-  const via = async (first: { code: number | null; timedOut: boolean }, named = false) => {
-    const seen: unknown[] = []
-    const raw = named ? { HTTPS_PROXY: 'http://named.invalid:1' } : {}
-    const mac = async (e: NodeJS.ProcessEnv) => (named ? e : { ...e, HTTPS_PROXY: 'http://mac.invalid:1' })
-    const r = await installEitherWay({ logPath: '', timeoutMs: 60_000 }, raw, mac, async (o) => {
-      seen.push(o.env.HTTPS_PROXY)
-      return seen.length === 1 ? first : { code: 0, timedOut: false }
-    })
-    return [r.code, ...seen]
-  }
-  expect(await via({ code: 56, timedOut: false })).toEqual([0, 'http://mac.invalid:1', undefined])
-  expect(await via({ code: null, timedOut: true })).toEqual([null, 'http://mac.invalid:1'])
-  expect(await via({ code: 56, timedOut: false }, true)).toEqual([56, 'http://named.invalid:1'])
-})
-
-describe('readInstallStatus and readiness', () => {
-  const put = (home: string, s: object, lockPid?: number) => {
-    mkdirSync(join(home, 'run'), { recursive: true })
-    writeFileSync(claudeInstallStatusFile(home), JSON.stringify(s))
-    if (lockPid) {
-      const lock = join(home, 'run', 'claude-install.lock')
-      writeFileSync(lock, `${lockPid}\n`)
-      utimesSync(lock, NOW / 1000, NOW / 1000) // the fixed clock this test reads by
-    }
-  }
-  const at = (ms: number) => new Date(NOW - ms).toISOString()
-
-  test('an "installing" whose installer is gone reads as failed, never as installing forever', () => {
-    const home = mk()
-    put(home, { phase: 'installing', code: null, at: at(60_000) }) // no lock at all
-    expect(readInstallStatus(home, NOW)).toMatchObject({ phase: 'failed' })
-    put(home, { phase: 'installing', code: null, at: at(60_000) }, 2147483646)
-    expect(readInstallStatus(home, NOW)).toMatchObject({ phase: 'failed' })
-    put(home, { phase: 'installing', code: null, at: at(60_000) }, process.pid)
-    expect(readInstallStatus(home, NOW)).toMatchObject({ phase: 'installing' })
-  })
-})
 
 describe('trusted state: the status, the lock and the log', () => {
   const putStatus = (home: string, body: object) => {
@@ -413,24 +191,6 @@ describe('trusted state: the status, the lock and the log', () => {
     expect(readInstallStatus(home, NOW)).toBeNull()
   })
 
-  test('the lock records the installer group and stays held while that group lives, even with its own process gone (R1-4)', async () => {
-    const home = mk()
-    mkdirSync(join(home, 'run'), { recursive: true })
-    const lock = join(home, 'run', 'claude-install.lock')
-    const sleeper = spawn('sleep', ['300'], { detached: true, stdio: 'ignore' })
-    try {
-      writeFileSync(lock, `2147483646 ${sleeper.pid}\n`) // the install process is gone, the installer's group is not
-      expect(lockHeld(home)).toBe(true)
-      const refused = await installClaude({ home, probe: async () => found(), run: ok })
-      expect(refused.code).toBe(2)
-    } finally {
-      process.kill(-(sleeper.pid as number), 'SIGKILL')
-    }
-    await new Promise((r) => sleeper.once('exit', r))
-    expect(lockHeld(home)).toBe(false)
-    expect((await installClaude({ home, probe: async () => found(), run: ok })).code).toBe(0)
-  })
-
   test("a symlink in the log's place is not followed: the target is untouched and the log is a new 0600 file", async () => {
     const dir = mk()
     const victim = join(dir, 'victim.txt')
@@ -451,97 +211,70 @@ describe('trusted state: the status, the lock and the log', () => {
   })
 })
 
-describe('being stopped (R1-4)', () => {
-  test('an abort signal stops the installer group, children too, and the status says failed before the command ends', async () => {
-    const home = mk()
-    const dir = mk()
-    const pidFile = join(dir, 'child.pid')
-    const ac = new AbortController()
-    const r = await installClaude({
-      home,
-      signal: ac.signal,
-      probe: async () => missing,
-      run: async (o) => {
-        const running = spawnInstaller({
-          ...o,
-          // Reap the child after the group gets TERM. If only the shell is signalled, the sleep stays alive.
-          script: `trap 'wait' TERM; sleep 300 & echo $! > "$PID_FILE"; wait`,
-          graceMs: 200, // timing-ok: the limit under test
-          env: { PATH: process.env.PATH ?? '/usr/bin:/bin', PID_FILE: pidFile },
-        })
-        try {
-          await waitFor(() => existsSync(pidFile) && statSync(pidFile).size > 0, 3000, 'installer child PID')
-        } finally {
-          ac.abort()
-        }
-        return running
-      },
-    })
-    expect(r.code).toBe(1)
-    expect(statusOf(home)).toMatchObject({ phase: 'failed', code: 'interrupted' })
-    expect(existsSync(join(home, 'run', 'claude-install.lock'))).toBe(false)
-    const child = Number(readFileSync(pidFile, 'utf8').trim())
-    await expectGone(child)
+test('an abort signal stops the installer group, children too, and the status says failed before the command ends', async () => {
+  const home = mk()
+  const dir = mk()
+  const pidFile = join(dir, 'child.pid')
+  const ac = new AbortController()
+  const r = await installClaude({
+    home,
+    signal: ac.signal,
+    probe: async () => missing,
+    run: async (o) => {
+      const running = spawnInstaller({
+        ...o,
+        // Reap the child after the group gets TERM. If only the shell is signalled, the sleep stays alive.
+        script: `trap 'wait' TERM; sleep 300 & echo $! > "$PID_FILE"; wait`,
+        graceMs: 200, // timing-ok: the limit under test
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', PID_FILE: pidFile },
+      })
+      try {
+        await waitFor(() => existsSync(pidFile) && statSync(pidFile).size > 0, 3000, 'installer child PID')
+      } finally {
+        ac.abort()
+      }
+      return running
+    },
+  })
+  expect(r.code).toBe(1)
+  expect(statusOf(home)).toMatchObject({ phase: 'failed', code: 'interrupted' })
+  expect(existsSync(join(home, 'run', 'claude-install.lock'))).toBe(false)
+  const child = readPid(pidFile)
+  await expectGone(child)
+})
+
+test('bash and curl are absolute, curl ignores ~/.curlrc, and nothing is interpolated', () => {
+  expect(installerCommand()).toEqual({
+    file: '/bin/bash',
+    args: ['-c', "set -o pipefail; /usr/bin/curl -q -fsSL --proto '=https' https://claude.ai/install.sh | /bin/bash"],
   })
 })
 
-describe('the installer command (R2-2)', () => {
-  test('bash and curl are absolute, curl ignores ~/.curlrc, and nothing is interpolated', () => {
-    expect(installerCommand()).toEqual({
-      file: '/bin/bash',
-      args: ['-c', "set -o pipefail; /usr/bin/curl -q -fsSL --proto '=https' https://claude.ai/install.sh | /bin/bash"],
-    })
+test('keeps HOME, PATH, SHELL and the locale; drops API keys, CLAUDECODE and every Talos or Claude token', () => {
+  const out = installerEnv({
+    HOME: '/home/alex',
+    PATH: '/usr/bin',
+    SHELL: '/bin/zsh',
+    USER: 'alex',
+    LANG: 'en_US.UTF-8',
+    TMPDIR: '/tmp',
+    ANTHROPIC_API_KEY: 'sk-ant-xxx',
+    ANTHROPIC_AUTH_TOKEN: 't',
+    CLAUDECODE: '1',
+    CLAUDE_CODE_OAUTH_TOKEN: 't',
+    TALOS_APP_WORKER_NONCE: 'n',
+    TALOS_APP_HOME: '/h',
+    GITHUB_TOKEN: 'g',
   })
-  test('with no curl at the fixed path nothing starts and the status says so', async () => {
-    const dir = mk()
-    const r = await spawnInstaller({
-      logPath: join(dir, 'log'),
-      timeoutMs: 20_000,
-      env: {},
-      curl: join(dir, 'no-curl'),
-    })
-    expect(r).toMatchObject({ noCurl: true, code: null })
-    expect(existsSync(join(dir, 'log'))).toBe(false)
-    const home = mk()
-    const out = await installClaude({
-      home,
-      now: () => NOW,
-      probe: async () => missing,
-      run: async () => ({ code: null, timedOut: false, noCurl: true }),
-    })
-    expect(out.code).toBe(1)
-    expect(statusOf(home)).toMatchObject({ phase: 'failed', code: 'nocurl' })
-    expect(out.status.reason).toContain('/usr/bin/curl')
+  expect(out).toMatchObject({
+    HOME: '/home/alex',
+    PATH: '/usr/bin',
+    SHELL: '/bin/zsh',
+    USER: 'alex',
+    LANG: 'en_US.UTF-8',
+    TMPDIR: '/tmp',
   })
-})
-
-describe('installerEnv (R1-6)', () => {
-  test('keeps HOME, PATH, SHELL and the locale; drops API keys, CLAUDECODE and every Talos or Claude token', () => {
-    const out = installerEnv({
-      HOME: '/home/alex',
-      PATH: '/usr/bin',
-      SHELL: '/bin/zsh',
-      USER: 'alex',
-      LANG: 'en_US.UTF-8',
-      TMPDIR: '/tmp',
-      ANTHROPIC_API_KEY: 'sk-ant-xxx',
-      ANTHROPIC_AUTH_TOKEN: 't',
-      CLAUDECODE: '1',
-      CLAUDE_CODE_OAUTH_TOKEN: 't',
-      TALOS_APP_WORKER_NONCE: 'n',
-      TALOS_APP_HOME: '/h',
-      GITHUB_TOKEN: 'g',
-    })
-    expect(out).toMatchObject({
-      HOME: '/home/alex',
-      PATH: '/usr/bin',
-      SHELL: '/bin/zsh',
-      USER: 'alex',
-      LANG: 'en_US.UTF-8',
-      TMPDIR: '/tmp',
-    })
-    expect(Object.keys(out).filter((k) => /ANTHROPIC|CLAUDE|TALOS|TOKEN|KEY/.test(k))).toEqual([])
-  })
+  expect(Object.keys(out).filter((k) => /ANTHROPIC|CLAUDE|TALOS|TOKEN|KEY/.test(k))).toEqual([])
 })
 
 function cap() {

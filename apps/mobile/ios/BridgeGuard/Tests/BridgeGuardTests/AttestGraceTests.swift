@@ -16,5 +16,4 @@ final class AttestGraceTests: XCTestCase {
         for _ in 1...2 { _ = future.missed(lastVerified: at(500), now: at(0), inGrace: true) }
         XCTAssertTrue(future.missed(lastVerified: at(500), now: at(0), inGrace: true).showUnverified, "a clock that stepped back, as the 24-hour rule reads it")
     }
-
 }

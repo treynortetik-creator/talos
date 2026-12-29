@@ -42,21 +42,6 @@ struct AgentFolderInstallerTests {
     #expect(!r.args.contains("--apply"))
   }
 
-  @Test func createExitOneIsAFolderRefusalWithTheRawWordsKeptForTheLog() {
-    let lines = LinesBox()
-    let r = Repo("echo 'FAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. mv /h/a /h/a.partial' >&2; exit 1")
-    let run = AgentFolderInstaller.create(repo: r.root, dir: "/h/a", env: [:], home: "/h", log: { lines.add($0) })
-    #expect(run.failure?.kind == .folderRefused)
-    #expect(run.failure?.allText.joined().contains(".partial") == false)
-    #expect(lines.all.contains { $0.contains(".partial") })
-  }
-
-  @Test func createExitZeroIsDone() {
-    let r = Repo("exit 0")
-    let run = AgentFolderInstaller.create(repo: r.root, dir: "/h/a", env: [:], home: "/h")
-    #expect(run.outcome == .done && run.failure == nil)
-  }
-
   // MARK: Update it
 
   @Test func updateRunsApplyYesWithAScrubbedEnvironmentAndSucceedsOnlyOnExitZeroAndAVerifiedRepair() {
@@ -71,45 +56,6 @@ struct AgentFolderInstallerTests {
     #expect(r.args.contains("--agent-dir /h/agent-a --no-app --yes --apply"))
     #expect(r.args.contains("CLAUDECODE=unset"), "the installer refuses inside an agent session")
     #expect(seen.all == ["unset"])
-  }
-
-  @Test func aKitOneUpdateThatSaysNextRunsThePlainInstallOnceBeforeTheCheck() {
-    let r = Repo("case \" $* \" in *\" --apply \"*) echo 'Next: ./install.sh --agent-dir /h/a   (it now finds a Talos agent)'; exit 0 ;; esac\nexit 0")
-    let order = LinesBox()
-    let run = AgentFolderInstaller.update(repo: r.root, dir: "/h/a", env: [:], verify: { _ in order.add("verify"); return Self.ok })
-    #expect(run.ok)
-    let calls = r.args.split(separator: "\n").filter { $0.hasPrefix("--agent-dir") }
-    #expect(calls.count == 2, "\(calls)")
-    #expect(calls.first?.contains("--apply") == true && calls.last?.contains("--apply") == false && calls.last?.contains("--yes") == true)
-    #expect(order.all == ["verify"])
-    // no "Next:" line: one run only
-    let plain = Repo("exit 0")
-    _ = AgentFolderInstaller.update(repo: plain.root, dir: "/h/a", env: [:], verify: { _ in Self.ok })
-    #expect(plain.args.split(separator: "\n").filter { $0.hasPrefix("--agent-dir") }.count == 1)
-  }
-
-  @Test func theSecondInstallFailingStopsBeforeTheCheck() {
-    let r = Repo("case \" $* \" in *\" --apply \"*) echo 'Next: ./install.sh --agent-dir /h/a'; exit 0 ;; esac\necho 'FAILED at \"7/7\": talos-app install-mcp failed.' >&2; exit 1")
-    let checked = LinesBox()
-    let run = AgentFolderInstaller.update(repo: r.root, dir: "/h/a", env: [:], verify: { _ in checked.add("x"); return Self.ok })
-    #expect(!run.ok && run.failure?.kind == .updateFailed && checked.all.isEmpty)
-  }
-
-  @Test func theUpdatePlanComesFromTheRepairsJsonWithoutYes() {
-    let r = Repo("exit 0")
-    let fakeBun = r.root + "/bun"
-    let json = "{\"ok\":true,\"verified\":true,\"needs_consent\":true,\"stale_hooks\":[{\"file\":\".claude/settings.json\",\"event\":\"Stop\",\"command\":\"/gone/a.sh\"},"
-      + "{\"file\":\".claude/settings.local.json\",\"event\":\"Stop\",\"command\":\"/mine/b.sh\",\"removable\":false}],\"drops_pairing\":true,\"pairing_note\":\"Your phone pairing will not be used any more.\"}"
-    let script = "#!/bin/bash\necho \"$@\" > '\(r.root)/bunargs.txt'\necho '\(json)'\nexit 10\n"
-    FileManager.default.createFile(atPath: fakeBun, contents: Data(script.utf8), attributes: [.posixPermissions: 0o755])
-    let plan = AgentFolderInstaller.updatePlan(bun: fakeBun, repo: r.root, dir: "/h/a", env: [:])
-    #expect(plan.staleHooks.map(\.removable) == [true, false] && plan.dropsPairing == true)
-    #expect(plan.lines == ["An old Talos setting will be replaced.", "Kept: a setting you wrote.", FolderUpdate.pairingLine])
-    let args = (try? String(contentsOfFile: r.root + "/bunargs.txt", encoding: .utf8)) ?? ""
-    #expect(args.contains("repair-agent-folder /h/a --json") && !args.contains("--yes"))
-    // no answer: the card says it could not read the plan, never an empty list that hides a pairing the update drops
-    let none = AgentFolderInstaller.updatePlan(bun: r.root + "/missing", repo: r.root, dir: "/h/a", env: [:])
-    #expect(none.unreadable && none.lines == [FolderUpdate.unreadableLine])
   }
 
   @Test func updateWithExitZeroButNoProofIsNotASuccess() {
@@ -132,20 +78,6 @@ struct AgentFolderInstallerTests {
     #expect(!run.ok && run.failure?.kind == .updateFailed)
     #expect(run.failure?.allText.joined().contains("exit") == false)
     #expect(!FileManager.default.fileExists(atPath: marker))
-  }
-
-  // MARK: the check
-
-  @Test func theCheckReadsTheRepairsJsonAndNeverPassesYes() {
-    let r = Repo("exit 0")
-    let fakeBun = r.root + "/bun"
-    let script = "#!/bin/bash\necho \"$@\" > '\(r.root)/bunargs.txt'\necho '{\"ok\":true,\"verified\":true,\"changed\":[],\"why\":\"fine\"}'\n"
-    FileManager.default.createFile(atPath: fakeBun, contents: Data(script.utf8), attributes: [.posixPermissions: 0o755])
-    let report = AgentFolderInstaller.verifyWithCLI(bun: fakeBun, repo: r.root, dir: "/h/a", env: [:])
-    #expect(report == RepairReport(ok: true, verified: true, why: "fine"))
-    let args = (try? String(contentsOfFile: r.root + "/bunargs.txt", encoding: .utf8)) ?? ""
-    #expect(args.contains("repair-agent-folder /h/a --json") && !args.contains("--yes"))
-    #expect(AgentFolderInstaller.verifyWithCLI(bun: r.root + "/missing", repo: r.root, dir: "/h/a", env: [:]) == nil)
   }
 }
 

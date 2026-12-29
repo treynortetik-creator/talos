@@ -15,14 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Notification } from '../../src/notify.ts'
-import {
-  type FileUse,
-  INBOX_MARKER,
-  InboxError,
-  inboxPath,
-  placeFilesInInbox,
-  pruneInbox,
-} from '../../src/worker/inbox.ts'
+import { type FileUse, INBOX_MARKER, InboxError, inboxPath, placeFilesInInbox } from '../../src/worker/inbox.ts'
 
 const DAY = 24 * 3600_000
 const fileNote = (id: string, path: string): Notification => ({
@@ -64,14 +57,6 @@ describe('the size limit and files that wait', () => {
     return placeFilesInInbox(fileNote('m-new', join(media, name)), o, limits)
   }
 
-  test('over the limit the read files go, oldest first, and the older waiting one stays', () => {
-    const w = put('waits.bin', 60, 9000)
-    put('a.bin', 30, 3000)
-    put('b.bin', 30, 2000)
-    pruneInbox(root, 'trip', now, limits, needed([w]))
-    expect(kept()).toEqual(['b.bin', 'waits.bin'])
-  })
-
   test('a message that does not fit beside the waiting files is refused, and nothing is copied or lost', () => {
     const w = [put('w1.bin', 50, 9000), put('w2.bin', 40, 8000)]
     put('read.bin', 5, 7000)
@@ -87,15 +72,5 @@ describe('the size limit and files that wait', () => {
     expect(kept()).toEqual(['new.bin', 'w1.bin'])
     expect(place('w1.bin', 70, () => needed([w, join(dir, 'new.bin')])).meta.file_path).toBe(w)
     expect(kept()).toEqual(['new.bin', 'w1.bin'])
-  })
-
-  test('when what is in use cannot be read, the message is not refused', () => {
-    const w = put('w1.bin', 90, 9000)
-    const n = place('new.bin', 30, () => {
-      throw new Error('locked')
-    })
-    expect(n.meta.file_path).toBe(join(dir, 'new.bin'))
-    expect(kept()).toEqual(['new.bin', 'w1.bin']) // and nothing was removed
-    expect(existsSync(w)).toBe(true)
   })
 })

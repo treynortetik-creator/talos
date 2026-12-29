@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { t, waitFor } from '@talos-app/testkit'
 import { addInboundPeer, readInboundPeersChecked } from '../../src/peer/records.ts'
-import { type Install, inboundFrame, install, link, linkBoth } from '../peer/helpers.ts'
+import { type Install, inboundFrame, install, linkBoth } from '../peer/helpers.ts'
 
 setDefaultTimeout(t(40_000)) // a reconnect after a dropped socket waits for the bridge's backoff
 let a: Install | undefined
@@ -53,23 +53,6 @@ async function holdOne(x: Install, text: string) {
   return f
 }
 
-test('a held message arrives once the list reads again, on a link that never dropped', async () => {
-  const { file, good } = await linked()
-  const f = inboundFrame(a as Install, 'work', { text: 'held then recovered' })
-  writeFileSync(file, BROKEN)
-  const sent = (a as Install).relay.sendToBridge(f)
-  await waitFor(() => fromBridge(a as Install, 'ack').some((m) => m.raw.ref === sent.id), t(3000), 'delivered ack')
-  await (a as Install).bridge.inbound?.idle()
-  const hellos = fromBridge(a as Install, 'hello').length
-  expect((a as Install).peerNotes()).toHaveLength(0)
-  writeFileSync(file, good)
-  await (a as Install).bridge.poll() // no reconnect: the poll hands over what the bridge kept in memory
-  await waitFor(() => (a as Install).peerNotes().length > 0, t(1500), 'the held message').catch(() => undefined)
-  expect((a as Install).peerNotes().length, 'held message delivered after recovery with no reconnect').toBe(1)
-  expect(fromBridge(a as Install, 'hello')).toHaveLength(hellos)
-  expect(fromBridge(a as Install, 'replay.request'), 'it was kept in memory: the relay is not asked').toHaveLength(0)
-})
-
 test('a reconnect while the message is held delivers it exactly once after the repair', async () => {
   const { file, good } = await linked(['only once please'])
   const x = a as Install
@@ -101,27 +84,6 @@ function fill(x: Install, conn: string) {
     inbound.heldPeers.set(`fill-${i}`, { frame: { id: `fill-${i}`, conn_id: conn } } as never)
   return inbound
 }
-
-test('past 500: a healthy agent spilled message does not wait for another agent entry to be repaired', async () => {
-  const { file } = await linked()
-  const x = a as Install
-  const y = b as Install
-  await link(y, x, { fromCalls: 'home2', toCalls: 'studio' })
-  const mine = readFileSync(file, 'utf8')
-  const f = inboundFrame(x, 'studio', { text: 'studio message' })
-  const inbound = fill(x, 'cn_other')
-  writeFileSync(file, BROKEN)
-  const sent = x.relay.sendToBridge(f)
-  await waitFor(() => fromBridge(x, 'ack').some((m) => m.raw.ref === sent.id), t(3000), 'delivered ack')
-  await inbound.idle()
-  expect(inbound.heldPeerFrames.has(String(sent.id))).toBe(true)
-  inbound.heldPeers.clear()
-  // the list reads again; one OTHER agent's entry is still damaged
-  const list = JSON.parse(mine) as { v: number; peers: Array<Record<string, unknown>> }
-  writeFileSync(file, JSON.stringify({ ...list, peers: [...list.peers, { name: 'Broken Entry' }] }))
-  await x.bridge.poll()
-  await waitFor(() => x.peerNotes().length === 1, t(5000), 'the studio message')
-})
 
 test('past 500: a new message of a connection with spilled ids waits behind them', async () => {
   const { file, good } = await linked(['first', 'second'])

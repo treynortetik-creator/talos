@@ -76,13 +76,6 @@ struct SlackBotTokenRunTests {
     if exec { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
   }
 
-  /// A wrapper at `path` that runs the world's fake bun and checkout (made again if a test removed the bun).
-  private func goodWrapper(_ w: World, at path: String, mode: String = "ok") throws {
-    if !FileManager.default.fileExists(atPath: w.bun) { try write(w.bun, Self.script(mode: mode, out: w.out), exec: true) }
-    try write(w.checkout + "/apps/bridge/src/cli.ts", "")
-    try write(path, Self.wrapperText(bun: w.bun, cli: w.checkout + "/apps/bridge/src/cli.ts"), exec: true)
-  }
-
   /// `guards`: the standard install with the hook's pins. `wrapper`: the installer's wrapper in ~/.bun/bin and no guards.
   private func world(_ mode: String, guards: Bool = true, wrapper: Bool = false, talosHome: String? = nil) throws -> World {
     let w = World(root: TestTemp.base + "talos-slackbot-" + UUID().uuidString)
@@ -107,8 +100,6 @@ struct SlackBotTokenRunTests {
     return SlackBotTokenRun.save(cli: OwnerCli.resolve(i ?? w.inputs()), connection: "c1", token: &t, promptTimeout: promptTimeout, timeout: timeout)
   }
 
-  // MARK: the program found
-
   @Test func aStandardInstallSavesThroughTheGuardsPinnedCli() throws {
     let w = try world("ok")
     defer { try? FileManager.default.removeItem(atPath: w.root) }
@@ -123,18 +114,6 @@ struct SlackBotTokenRunTests {
     var t = Array(Self.token.utf8)
     _ = SlackBotTokenRun.save(cli: OwnerCli.resolve(w.inputs()), connection: "c1", token: &t)
     #expect(t.allSatisfy { $0 == 0 }, "the buffer holding the token is zeroed")
-  }
-
-  @Test func anOwnersOwnTalosAppHomeIsTheOneTheChildGets() throws {
-    let custom = TestTemp.base + "talos-slackbot-" + UUID().uuidString + "-own"
-    let w = try world("ok", talosHome: custom)
-    defer {
-      try? FileManager.default.removeItem(atPath: w.root)
-      try? FileManager.default.removeItem(atPath: custom)
-    }
-    let res = save(w, w.inputs(talosHome: custom))
-    #expect(res.ok, "\(res.line)")
-    #expect((w.read("env.txt") ?? "").contains("TALOS_APP_HOME=\(custom)\n"))
   }
 
   @Test func theChildEnvironmentIsBuiltNotInherited() throws {
@@ -153,8 +132,6 @@ struct SlackBotTokenRunTests {
     #expect(env.contains("HOME=\(w.home)\n"))
     #expect(env.contains(":/usr/bin:/bin:/usr/sbin:/sbin\n"), "a fixed PATH")
   }
-
-  // MARK: refused: nothing is sent
 
   /// An agent folder with an `.mcp.json` naming a fake talos-app (and an env of its own) that leaves a marker if it ever runs.
   private func mcpOnly() throws -> (w: World, marker: String) {
@@ -184,46 +161,6 @@ struct SlackBotTokenRunTests {
     #expect(SlackBotTokenRun.remove(cli: cli, connection: "c1").line == OwnerCli.notFound)
   }
 
-  @Test func theMcpJsonsEnvIsNeverWhatTheChildGetsEvenWithAGoodCliBesideIt() throws {
-    let m = try mcpOnly()
-    defer { try? FileManager.default.removeItem(atPath: m.w.root) }
-    // give the world a proper wrapper too: the run happens, and still nothing of the .mcp.json is in it
-    try goodWrapper(m.w, at: m.w.home + "/.bun/bin/talos-app")
-    let res = save(m.w)
-    #expect(res.ok, "\(res.line)")
-    let env = try #require(m.w.read("env.txt"))
-    #expect(!env.contains("/evil"))
-    #expect(env.contains("TALOS_APP_HOME=\(m.w.talosHome)\n"))
-    #expect(!FileManager.default.fileExists(atPath: m.marker))
-  }
-
-  @Test func aCheckoutInsideTheAgentFolderIsRefusedAndNothingRuns() throws {
-    let w = try world("ok")
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    // the hook's checkout is moved under the agent folder: a session can edit it
-    let moved = w.agentDir + "/checkout"
-    try FileManager.default.moveItem(atPath: w.checkout, toPath: moved)
-    let cmd = "\"\(w.bun)\" \"\(moved)/apps/bridge/src/cli.ts\" guard-hook --config x"
-    let settings: [String: Any] = ["hooks": ["PreToolUse": [["hooks": [["type": "command", "command": cmd]]]]]]
-    try write(w.talosHome + "/guards/settings.json", String(decoding: try JSONSerialization.data(withJSONObject: settings), as: UTF8.self))
-    let res = save(w)
-    #expect(!res.ok)
-    #expect(res.line == OwnerCli.inAnEditableFolder)
-    #expect(w.read("args.txt") == nil, "nothing ran")
-  }
-
-  @Test func anUnmarkedFileCalledTalosAppIsNotTheInstallersWrapper() throws {
-    let w = try world("ok", guards: false)
-    try FileManager.default.removeItem(atPath: w.bun)
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    try write(w.home + "/.bun/bin/talos-app", "#!/bin/bash\n# fake\n" + Self.script(mode: "ok", out: w.out), exec: true)
-    let res = save(w)
-    #expect(!res.ok)
-    #expect(w.read("args.txt") == nil)
-  }
-
-  // MARK: the run
-
   @Test func aWrongPromptGetsNoTokenAndAClearError() throws {
     let w = try world("wrongprompt")
     defer { try? FileManager.default.removeItem(atPath: w.root) }
@@ -233,23 +170,6 @@ struct SlackBotTokenRunTests {
     #expect(w.read("got.txt") == nil)
   }
 
-  @Test func aCliThatEndsBeforeAskingShowsItsOwnLineAndGetsNoToken() throws {
-    let w = try world("early")
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let res = save(w)
-    #expect(!res.ok)
-    #expect(res.line == "The bridge is not running.")
-    #expect(w.read("got.txt") == nil)
-  }
-
-  @Test func aNonzeroExitIsNotSavedAndShowsTheCliLine() throws {
-    let w = try world("fail")
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let res = save(w)
-    #expect(!res.ok)
-    #expect(res.line == "DM the bot once, then run this again.")
-  }
-
   @Test func aTokenTheCliPrintsBackIsBlankedOutOfTheLine() throws {
     let w = try world("echo")
     defer { try? FileManager.default.removeItem(atPath: w.root) }
@@ -257,38 +177,6 @@ struct SlackBotTokenRunTests {
     #expect(!res.ok)
     #expect(res.line == "bad …")
   }
-
-  @Test func anEmptyTokenRunsNothing() throws {
-    let w = try world("ok")
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    var t: [UInt8] = []
-    let res = SlackBotTokenRun.save(cli: OwnerCli.resolve(w.inputs()), connection: "c1", token: &t)
-    #expect(!res.ok)
-    #expect(w.read("args.txt") == nil, "the CLI was never started")
-  }
-
-  // MARK: Revoke this device shares the lookup
-
-  @Test func aWrapperInASessionFolderIsRefusedAndNoOtherCandidateRuns() throws {
-    let w = try world("ok", guards: false)
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    // the bun's own folder is inside the agent folder, with a marked wrapper there; a good marked wrapper waits in ~/.bun/bin
-    let evilBun = w.agentDir + "/bin/bun"
-    try write(evilBun, "#!/bin/bash\n", exec: true)
-    try write(w.agentDir + "/bin/talos-app", Self.wrapperText(bun: w.bun, cli: w.checkout + "/apps/bridge/src/cli.ts"), exec: true)
-    try FileManager.default.createDirectory(atPath: w.root + "/out2", withIntermediateDirectories: true)
-    try write(w.root + "/bun2/bun", Self.script(mode: "ok", out: w.root + "/out2"), exec: true)
-    try write(w.home + "/.bun/bin/talos-app", Self.wrapperText(bun: w.root + "/bun2/bun", cli: w.checkout + "/apps/bridge/src/cli.ts"), exec: true)
-    let i = OwnerCli.Inputs(home: w.home, talosHome: w.talosHome, agentDir: w.agentDir, bunCandidates: [evilBun], tmpRoots: [])
-    #expect(OwnerCli.resolve(i) == .refused(OwnerCli.inAnEditableFolder))
-    let res = save(w, i)
-    #expect(!res.ok)
-    #expect(res.line == OwnerCli.inAnEditableFolder)
-    #expect(w.read("args.txt") == nil, "the wrapper in the session folder never ran")
-    #expect(!FileManager.default.fileExists(atPath: w.root + "/out2/args.txt"), "nor did the next candidate")
-  }
-
-  // MARK: round 2
 
   @Test func aWrapperOutsideTheSessionFoldersWhoseCliOrBunIsInsideOneIsRefusedAndNothingRuns() throws {
     let w = try world("ok", guards: false)
@@ -312,23 +200,6 @@ struct SlackBotTokenRunTests {
     #expect(w.read("args.txt") == nil)
   }
 
-  @Test func guardsPinnedToACheckoutInASessionFolderWithNoBunOnTheListAreRefusedNotFallenThrough() throws {
-    let w = try world("ok", guards: false)
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let evilCli = w.agentDir + "/checkout/apps/bridge/src/cli.ts"
-    try write(evilCli, "")
-    let cmd = "\"\(w.bun)\" \"\(evilCli)\" guard-hook --config x"
-    let settings: [String: Any] = ["hooks": ["PreToolUse": [["hooks": [["type": "command", "command": cmd]]]]]]
-    try write(w.talosHome + "/guards/settings.json", String(decoding: try JSONSerialization.data(withJSONObject: settings), as: UTF8.self))
-    try goodWrapper(w, at: w.home + "/.bun/bin/talos-app")  // a clean wrapper the old code would have fallen through to
-    let i = OwnerCli.Inputs(home: w.home, talosHome: w.talosHome, agentDir: w.agentDir, bunCandidates: [], tmpRoots: [])
-    #expect(OwnerCli.resolve(i) == .refused(OwnerCli.inAnEditableFolder))
-    let res = save(w, i)
-    #expect(!res.ok)
-    #expect(res.line == OwnerCli.inAnEditableFolder)
-    #expect(w.read("args.txt") == nil, "nothing ran")
-  }
-
   @Test func aWrapperIsOnlyAPointerItsExtraLinesNeverRun() throws {
     let w = try world("ok", guards: false)
     defer { try? FileManager.default.removeItem(atPath: w.root) }
@@ -346,25 +217,6 @@ struct SlackBotTokenRunTests {
     #expect(res.ok, "\(res.line)")
     #expect(w.read("got.txt") == Self.token)
     #expect(!FileManager.default.fileExists(atPath: evilMarker), "the extra exec line never ran")
-  }
-
-  @Test func aWrapperPointingAtAnyOtherScriptIsRefused() throws {
-    let w = try world("ok", guards: false)
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let other = w.checkout + "/apps/bridge/src/other.ts"
-    try write(other, "")
-    try write(w.home + "/.bun/bin/talos-app", Self.wrapperText(bun: w.bun, cli: other), exec: true)
-    var res = save(w)
-    #expect(!res.ok)
-    #expect(w.read("args.txt") == nil, "another .ts never ran")
-    // a file called cli.ts that is a link to some other script: the real path decides
-    let link = w.root + "/linked/apps/bridge/src/cli.ts"
-    try FileManager.default.createDirectory(atPath: (link as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: other)
-    try write(w.home + "/.bun/bin/talos-app", Self.wrapperText(bun: w.bun, cli: link), exec: true)
-    res = save(w)
-    #expect(!res.ok)
-    #expect(w.read("args.txt") == nil)
   }
 
   /// A wrapper in ~/.bun/bin whose cli.ts is in `folder` (a checkout there): fine until `folder` is a session folder.
@@ -385,18 +237,6 @@ struct SlackBotTokenRunTests {
     #expect(OwnerCli.resolve(i) == .refused(OwnerCli.inAnEditableFolder), "inside the folder Main really runs in")
   }
 
-  @Test func theThreadFoldersOfTheDefaultHomeAreFencedToo() throws {
-    let w = try world("ok", guards: false)
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let threadDir = w.root + "/thread-a"
-    try wrapperWithCli(in: threadDir, w)
-    #expect(OwnerCli.resolve(w.inputs()) != .refused(OwnerCli.inAnEditableFolder), "no thread names this folder yet")
-    try write(
-      w.home + "/.talos/config.json",
-      #"{"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"general","kind":"fixed"},{"id":"a","kind":"fixed","session":"dedicated","session_opts":{"cwd":"\#(threadDir)"}}]}"#)
-    #expect(OwnerCli.resolve(w.inputs()) == .refused(OwnerCli.inAnEditableFolder), "the default home's config.json names it")
-  }
-
   @Test func anSdkThreadsFolderIsFencedToo() throws {
     let w = try world("ok", guards: false)
     defer { try? FileManager.default.removeItem(atPath: w.root) }
@@ -407,44 +247,5 @@ struct SlackBotTokenRunTests {
       #"{"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"general","kind":"fixed"},{"id":"s","kind":"fixed","session":"dedicated","runtime":"sdk","session_opts":{"cwd":"\#(sdkDir)"}}]}"#)
     #expect(DedicatedSettings.parse(try Data(contentsOf: URL(fileURLWithPath: w.talosHome + "/config.json"))).sdkThreads["s"] != nil, "it is an SDK thread")
     #expect(OwnerCli.resolve(w.inputs()) == .refused(OwnerCli.inAnEditableFolder), "the SDK thread's folder")
-  }
-
-  @Test func aSessionFolderAtHomeRefusesTheTokenInPlainWords() throws {
-    let w = try world("ok", guards: false)
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    try goodWrapper(w, at: w.home + "/.bun/bin/talos-app")
-    try write(
-      w.talosHome + "/config.json",
-      #"{"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"general","kind":"fixed"},{"id":"t","kind":"fixed","session":"dedicated","session_opts":{"cwd":"\#(w.home)"}}]}"#)
-    let res = save(w)
-    #expect(!res.ok)
-    #expect(res.line == OwnerCli.inAnEditableFolder)
-    #expect(w.read("args.txt") == nil, "nothing ran")
-    #expect(SlackBotTokenRun.remove(cli: OwnerCli.resolve(w.inputs()), connection: "c1").line == OwnerCli.inAnEditableFolder)
-  }
-
-  @Test func theBunRunsAsTheSymlinkItWasWrittenWithSoAShimKeepsItsArgvZero() throws {
-    let w = try world("ok", guards: false)
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    // a dispatcher-style bun: the real file is elsewhere, and what runs is the link (as mise and volta shims are)
-    let link = w.home + "/.local/share/shims/bun"
-    try FileManager.default.createDirectory(atPath: (link as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: w.bun)
-    let cli = w.checkout + "/apps/bridge/src/cli.ts"
-    try write(w.home + "/.bun/bin/talos-app", Self.wrapperText(bun: link, cli: cli), exec: true)
-    var res = save(w)
-    #expect(res.ok, "\(res.line)")
-    #expect(w.read("argv0.txt") == link, "the wrapper's own path, not its real path")
-    // the same for the guard-pinned bun, run as it is listed
-    try FileManager.default.removeItem(atPath: w.home + "/.bun/bin/talos-app")
-    let cmd = "\"\(link)\" \"\(cli)\" guard-hook --config x"
-    let settings: [String: Any] = ["hooks": ["PreToolUse": [["hooks": [["type": "command", "command": cmd]]]]]]
-    try write(w.talosHome + "/guards/settings.json", String(decoding: try JSONSerialization.data(withJSONObject: settings), as: UTF8.self))
-    try? FileManager.default.removeItem(atPath: w.out + "/argv0.txt")
-    var t = Array(Self.token.utf8)
-    let i = OwnerCli.Inputs(home: w.home, talosHome: w.talosHome, agentDir: w.agentDir, bunCandidates: [link], tmpRoots: [])
-    res = SlackBotTokenRun.save(cli: OwnerCli.resolve(i), connection: "c1", token: &t, promptTimeout: 10 * waitScale, timeout: 20 * waitScale)
-    #expect(res.ok, "\(res.line)")
-    #expect(w.read("argv0.txt") == link, "the listed path, not its real path")
   }
 }

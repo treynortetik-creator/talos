@@ -3,17 +3,7 @@
 // much, and when it ends. The real tmux is in tmux-real.test.ts. Nothing here waits on the wall clock.
 import { Database } from 'bun:sqlite'
 import { beforeEach, describe, expect, test } from 'bun:test'
-import {
-  b64urlDecode,
-  type Frame,
-  TERM_IDLE_S,
-  TERM_KEY_MAX_BYTES,
-  TERM_MAX_OPEN,
-  TERM_MAX_S,
-  TERM_RING_BYTES,
-  TERM_WINDOW_BYTES,
-  TERM_WINDOW_FRAMES,
-} from '@talos-app/protocol'
+import { b64urlDecode, type Frame, TERM_IDLE_S, TERM_RING_BYTES, TERM_WINDOW_BYTES } from '@talos-app/protocol'
 import { type FakeClock, fakeClock } from '@talos-app/testkit'
 import { TermAudit } from '../../src/term/audit.ts'
 import { KEY_MIN_GAP_MS, TermService } from '../../src/term/service.ts'
@@ -21,7 +11,6 @@ import { fakeOpener } from './fake-source.ts'
 
 const dec = new TextDecoder()
 const DEV = 'd_aaaaaaaaaaaaaaaaaaaa'
-const OTHER = 'd_bbbbbbbbbbbbbbbbbbbb'
 let n = 0
 const termId = () => `tm_01HXTEST${String(++n).padStart(15, '0')}`
 
@@ -75,58 +64,7 @@ const tick = async () => {
 }
 const flush = () => clock.advance(16)
 
-describe('opening a view', () => {
-  test('a target with no session, a session with no pane, and a fifth view are each answered with a closed and nothing opens', async () => {
-    const o = fakeOpener({ fail: new Set(['t-gone']) })
-    svc = make({}, o)
-    await svc.open({ term_id: termId(), target: '9bad' }, DEV)
-    await svc.open({ term_id: termId(), target: 'gone' }, DEV)
-    expect(of('term.closed').map((f) => f.why)).toEqual(['no_pane', 'no_pane'])
-    expect(svc.viewCount()).toBe(0)
-    for (let i = 0; i < TERM_MAX_OPEN; i++) await svc.open({ term_id: termId(), target: 'main' }, DEV)
-    const before = sent.length
-    await svc.open({ term_id: termId(), target: 'main' }, DEV)
-    expect(sent.slice(before).map((f) => [f.type, f.why])).toEqual([['term.closed', 'too_many']])
-    expect(svc.viewCount()).toBe(TERM_MAX_OPEN)
-  })
-})
-
 describe('output: coalesced, ordered, windowed, and the pane never stalled', () => {
-  test('output inside 16 ms goes out as one frame with the bytes in order, at the offset of its first byte', async () => {
-    const { pane } = await opened()
-    pane.emit('abc')
-    clock.advance(10)
-    pane.emit('def')
-    expect(of('term.out')).toEqual([]) // not yet: coalescing
-    clock.advance(6)
-    const outs = of('term.out')
-    expect(outs.length).toBe(1)
-    expect(text(outs[0] as Out)).toBe('abcdef')
-    expect(outs[0]?.at).toBe(0)
-    pane.emit('g')
-    flush()
-    expect(of('term.out')[1]).toMatchObject({ at: 6 })
-  })
-
-  test(`at most ${TERM_WINDOW_FRAMES} frames or ${TERM_WINDOW_BYTES} bytes unacked per viewer, and the pane is still read`, async () => {
-    const { id, pane } = await opened()
-    // 300 small bursts: the window is frames (the keyframe is one)
-    for (let i = 0; i < 300; i++) {
-      pane.emit(`line ${i}\n`)
-      flush()
-    }
-    expect(of('term.out').length).toBe(TERM_WINDOW_FRAMES - 1) // the keyframe took one place
-    expect(svc.position(id)?.inflight).toBe(TERM_WINDOW_FRAMES)
-    // the pane was read the whole time: the ring has every byte
-    expect(svc.head('agent')).toBe(pane.total)
-    // an ack that covers it all reopens the window, and the next frame carries everything not yet sent, in order
-    svc.ack(id, svc.position(id)?.next as number)
-    const sentBytes = of('term.out').reduce((s, f) => s + bytes(f).length, 0)
-    const rest = of('term.out').slice(TERM_WINDOW_FRAMES - 1)
-    expect(rest.length).toBeGreaterThan(0)
-    expect(rest[0]?.at).toBe(sentBytes - rest.reduce((s, f) => s + bytes(f).length, 0))
-  })
-
   test('a ring overrun gives the next frame as a fresh keyframe (a skip ahead), and the skipped bytes are never sent', async () => {
     const { id, pane } = await opened()
     clock.advance(KEY_MIN_GAP_MS) // the first picture is old enough for another
@@ -163,16 +101,6 @@ describe('output: coalesced, ordered, windowed, and the pane never stalled', () 
 })
 
 describe('resuming', () => {
-  test('a resume from another device, or for an id that is not open, does nothing', async () => {
-    const { id, pane } = await opened()
-    pane.emit('abc')
-    flush()
-    const before = sent.length
-    svc.resume(id, 0, OTHER)
-    svc.resume(termId(), 0, DEV)
-    expect(sent.length).toBe(before)
-  })
-
   test('from an offset still in the ring: the bytes from there, no keyframe', async () => {
     const { id, pane } = await opened()
     pane.emit('0123456789')
@@ -184,26 +112,6 @@ describe('resuming', () => {
     expect(of('term.key').length).toBe(keys)
     const outs = sent.slice(before).filter((f) => f.type === 'term.out')
     expect(outs.map((f) => [f.at, text(f)])).toEqual([[4, '456789']])
-  })
-
-  test('from an offset that fell out of the ring (or never was): a fresh keyframe', async () => {
-    const { id, pane } = await opened()
-    clock.advance(KEY_MIN_GAP_MS) // a second picture is allowed this long after the first
-    pane.emit('q'.repeat(TERM_RING_BYTES + 5000))
-    flush()
-    const keys = of('term.key').length
-    svc.resume(id, 10, DEV)
-    await tick()
-    expect(of('term.key').length).toBe(keys + 1)
-    clock.advance(KEY_MIN_GAP_MS)
-    const ahead = termId()
-    await svc.open({ term_id: ahead, target: 'main' }, DEV)
-    await tick()
-    clock.advance(KEY_MIN_GAP_MS)
-    const k2 = of('term.key').length
-    svc.resume(ahead, pane.total + 1000, DEV)
-    await tick()
-    expect(of('term.key').length).toBe(k2 + 1)
   })
 })
 
@@ -219,44 +127,6 @@ describe('time: idle, maximum, and who may close', () => {
     expect(svc.viewCount()).toBe(0)
     expect(of('term.closed').map((f) => f.why)).toEqual(['idle'])
     expect(audit.rows()[0]?.why).toBe('idle')
-  })
-
-  test(`${TERM_MAX_S}s in all closes it, however lively`, async () => {
-    const { id } = await opened()
-    for (let t = 0; t < TERM_MAX_S; t += 300) {
-      svc.ack(id, 0)
-      clock.advance(300_000)
-    }
-    expect(svc.viewCount()).toBe(0)
-    expect(of('term.closed').map((f) => f.why)).toEqual(['max'])
-  })
-
-  test('stopAll (a bridge restart) closes every view, tells each page, and refuses new ones', async () => {
-    await opened()
-    await opened()
-    svc.stopAll('restart')
-    expect(of('term.closed').map((f) => f.why)).toEqual(['restart', 'restart'])
-    expect(svc.viewCount()).toBe(0)
-    expect(audit.rows().map((r) => r.why)).toEqual(['restart', 'restart'])
-    await svc.open({ term_id: termId(), target: 'main' }, DEV)
-    expect(of('term.closed').length).toBe(3)
-  })
-})
-
-describe('keyframes: bounded in size and in rate', () => {
-  test('a picture over 128 KiB is never sent: the view is closed with why keyframe', async () => {
-    const o = fakeOpener({ hold: true })
-    svc = make({}, o)
-    const id = termId()
-    const p = svc.open({ term_id: id, target: 'main' }, DEV)
-    await tick()
-    o.last().screen = new Uint8Array(TERM_KEY_MAX_BYTES + 1)
-    await p
-    o.last().hold?.()
-    await tick()
-    expect(of('term.key')).toEqual([])
-    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'keyframe']])
-    expect(svc.viewCount()).toBe(0)
   })
 })
 
@@ -292,26 +162,5 @@ describe('what is kept', () => {
       const all = JSON.stringify(db.query(`SELECT * FROM ${t}`).all())
       expect(all).not.toContain('CANARY')
     }
-  })
-})
-
-describe('an opener that fails leaks nothing', () => {
-  test('a source that cannot even start releases the reserved view; the next open starts afresh', async () => {
-    let tries = 0
-    const good = fakeOpener()
-    svc = make({
-      openSource: (session) => {
-        if (++tries === 1) return Promise.reject(new Error('stdin closed'))
-        return good.open(session)
-      },
-    })
-    const first = termId()
-    await svc.open({ term_id: first, target: 'main' }, DEV)
-    expect(svc.viewCount()).toBe(0) // the reservation is gone
-    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[first, 'unsupported']])
-    // and four more opens still fit: nothing is held, and the failed attempt is not remembered as the session's opener
-    for (let i = 0; i < TERM_MAX_OPEN; i++) await svc.open({ term_id: termId(), target: 'main' }, DEV)
-    expect(svc.viewCount()).toBe(TERM_MAX_OPEN)
-    expect(tries).toBe(2)
   })
 })

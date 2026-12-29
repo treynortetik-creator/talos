@@ -162,7 +162,7 @@ export const bridgeFrames = {
         const text = JSON.stringify(raw)
         const gone = frame.state === 'gone'
         for (const a of this.apps.values())
-          if (a.authed && !a.limited && a.replyPartial && (gone || a.visible)) a.conn.send(text)
+          if (a.authed && !a.limited && a.replyPartial && (gone || a.visible)) a.conn.send(text, true)
         return
       }
       case 'session.thread_inventory': {
@@ -208,8 +208,6 @@ export const bridgeFrames = {
       case 'secret.result':
         return this.ephemeral.onResponse(frame, raw)
       case 'health.beat':
-        // WP-V1 (core/health.ts) reads it through a bridge handler; the relay keeps the last one
-        this.d.store.setState('health_beat', JSON.stringify(frame.beat))
         // Main's state is in presence (the app's sign-in banner): a change goes out at once
         if (noteBridgeMain(this.d.store, frame.beat.main)) {
           this.broadcastPresence()
@@ -251,7 +249,7 @@ export const bridgeFrames = {
             page.has_more = true
           }
         }
-        if (a?.authed) a.conn.send(JSON.stringify(page))
+        if (a?.authed) a.conn.send(JSON.stringify(page), true)
         return
       }
       case 'reply':

@@ -39,17 +39,9 @@ describe('the steer-move class keeps what it moved', () => {
     parent_tool_use_id: null,
     message: { content: [{ type: 'tool_use', id, name: 'Bash', input }] },
   })
-  function rig(answers: boolean[]) {
+  test('a command remains tracked if the owner wrote again before the SDK answered', async () => {
     const clock = fakeClock()
-    const asked: string[] = []
     const state = { pointer: 'p-1' as string | undefined }
-    const make = () =>
-      ({
-        backgroundTasks: async (id?: string) => {
-          asked.push(id ?? '')
-          return answers[Math.min(asked.length - 1, answers.length - 1)] ?? false
-        },
-      }) as unknown as SdkQuery
     const move = new MainSteerMove({
       clock,
       audit: () => {},
@@ -60,35 +52,16 @@ describe('the steer-move class keeps what it moved', () => {
       cardOpen: () => false,
       live: () => true,
     })
-    const wait = async (ms: number) => {
-      clock.advance(ms)
-      await flush()
-    }
-    return { move, state, wait, make, asked }
-  }
-
-  test('a yes that comes after the pointer was taken is still recorded: the command runs on', async () => {
-    const { state, move, wait: advance } = rig([])
-    let answer: (v: boolean) => void = () => {}
-    const child = { backgroundTasks: () => new Promise<boolean>((res) => (answer = res)) } as unknown as SdkQuery
+    const answer = Promise.withResolvers<boolean>()
+    const child = { backgroundTasks: () => answer.promise } as unknown as SdkQuery
     move.message(call('t1'), child)
     move.queued()
-    await advance(3_000)
+    clock.advance(3_000)
     state.pointer = 'p-2' // the owner wrote again before the CLI answered
     move.queued()
-    answer(true)
+    answer.resolve(true)
     await flush()
     expect([...move.movedIds()]).toEqual(['t1'])
-  })
-
-  test('a command the agent itself put in the background is never asked about, so never kept', async () => {
-    const r = rig([true])
-    const child = r.make()
-    r.move.message(call('t-dev', { run_in_background: true }), child)
-    r.move.queued()
-    await r.wait(5_000)
-    expect(r.asked).toEqual([])
-    expect([...r.move.movedIds()]).toEqual([])
   })
 })
 

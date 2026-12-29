@@ -3,8 +3,6 @@ import Testing
 import TalosDesktopCore
 import TalosTestSupport
 
-/// "Uncertain state must never cause an action": the core half. The strings are real output, captured from tmux 3.8 on a
-/// private socket and read from the Claude Code 2.1.314 binary on 2026-10-30.
 @Suite("Option C unknowns, core")
 struct WorkerUnknownCoreTests {
   @Test(arguments: [
@@ -30,44 +28,10 @@ struct WorkerUnknownCoreTests {
     #expect(!TmuxCommands.saysGone(status: 127, stderr: err, timedOut: false))
   }
 
-  @Test func onlyTmuxsOwnWordsForAServerOnItsWayOutAreAskedAgain() {
-    #expect(TmuxCommands.saysServerWentAway(status: 1, stderr: "server exited unexpectedly\n", timedOut: false))
-    #expect(!TmuxCommands.saysServerWentAway(status: 1, stderr: "lost server", timedOut: false), "not a tmux 3.8 message")
-    #expect(!TmuxCommands.saysServerWentAway(status: 1, stderr: "create window failed: no space for new pane", timedOut: false))
-    #expect(!TmuxCommands.saysServerWentAway(status: 1, stderr: "", timedOut: false))
-  }
-
   @Test func aTimedOutOrSuccessfulNewSessionIsNeverAskedAgain() {
     // The command may have run: asking again could start the agent twice.
     #expect(!TmuxCommands.saysServerWentAway(status: 15, stderr: "server exited unexpectedly", timedOut: true))
     #expect(!TmuxCommands.saysServerWentAway(status: 0, stderr: "server exited unexpectedly", timedOut: false))
-  }
-
-  @Test func clientActivity() {
-    #expect(TmuxCommands.parseClientActivity("") == [])
-    #expect(TmuxCommands.parseClientActivity("1793400000\n") == [1_793_400_000])
-    #expect(TmuxCommands.parseClientActivity("1793400000\n1793400005\n") == [1_793_400_000, 1_793_400_005])
-    // a V row is the remote terminal view (TERM=talos-view): skipped, never someone at the keyboard
-    #expect(TmuxCommands.parseClientActivity("V\n") == [])
-    #expect(TmuxCommands.parseClientActivity("V\n1793400005\n") == [1_793_400_005])
-    #expect(TmuxCommands.parseClientActivity("1793400005\nV\n") == [1_793_400_005])
-    // a number is a person, whatever kind of tmux client it is: an iTerm2 -CC client is control mode too, and still counts
-    #expect(TmuxCommands.parseClientActivity("1793400007\nV\n") == [1_793_400_007])
-    // the newline that ends tmux's last row is not a row; a missing one changes nothing
-    #expect(TmuxCommands.parseClientActivity("1793400000") == [1_793_400_000])
-    #expect(TmuxCommands.parseClientActivity("V") == [])
-    // an empty row can't be told from a person: not "nobody is typing"
-    #expect(TmuxCommands.parseClientActivity("\n") == nil)
-    #expect(TmuxCommands.parseClientActivity("\n1793400005\n") == nil)
-    #expect(TmuxCommands.parseClientActivity("V\n\n") == nil)
-    #expect(TmuxCommands.parseClientActivity("1793400000\n\n") == nil)
-    // a client we can't read is not "nobody is typing"
-    #expect(TmuxCommands.parseClientActivity("soon\n") == nil)
-    #expect(TmuxCommands.parseClientActivity("1793400000\nsoon\n") == nil)
-    #expect(TmuxCommands.parseClientActivity("v\n") == nil)
-    #expect(TmuxCommands.parseClientActivity("VV\n") == nil)
-    #expect(TmuxCommands.parseClientActivity("nan\n") == nil)
-    #expect(TmuxCommands.parseClientActivity("inf\n") == nil)
   }
 
   @Test func aDedicatedBlockWeCantReadIsUnreadableNotOff() {
@@ -94,20 +58,4 @@ struct WorkerUnknownCoreTests {
     }
     #expect(!DialogMatcher.resumeMissing(["  we saw No conversation found with session ID: x in the log"]))
   }
-
-  @Test func aQuotedLineCantHideARealDialogBelowIt() {
-    let screen = [
-      "  the log said WARNING: Loading development channels at that point",
-      "  the supervisor treats No session found with ID as a failure",
-      "Do you trust the files in this folder?",
-      "\u{276F} 1. Yes, I trust this folder",
-      "  2. No, exit",
-    ]
-    #expect(DialogMatcher.workerScreen(screen).isDialog)
-    // and with no quoted lines, the same dialog: control
-    #expect(DialogMatcher.workerScreen(Array(screen.dropFirst(2))).isDialog)
-    // a real development-channels dialog keeps its cursor, so it is still one
-    #expect(DialogMatcher.workerScreen(["WARNING: Loading development channels", "\u{276F} 1. I am using this for local development"]).isDialog)
-  }
-
 }

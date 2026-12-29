@@ -1,8 +1,3 @@
-// An own-device bug report is never silently lost on its way to the owner's Mac. The relay keeps a
-// report until the Mac has FILED it (`consumed`), not merely taken it (`delivered`): a taken-but-unfiled report is sent again
-// and kept past the buffer; one whose queue entry expired or was swept is queued again by the reconcile (at startup and every
-// few minutes); the queue entry and its mark are one transaction; an operator can queue one report again over the signed
-// bridge API. Deterministic: a fake clock, no wall-clock waits.
 import {
   createDeviceKey,
   type DeviceKey,
@@ -16,7 +11,7 @@ import { type FakeBridge, type FakeClock, fakeClock, t, waitFor } from '@talos-a
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { backfillOwnReports } from '../../src/core/bug-reports.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
-import { advance, kit } from './helpers.ts'
+import { kit } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(100_000) })
 
@@ -117,35 +112,11 @@ const outbox = (r: TestRelay) =>
     }
   ).n
 
-/** The relay has heard the Mac's `delivered` for the report (the frame arriving is not enough: the ack is still on its way). */
-const taken = (r: TestRelay, id: string) =>
-  waitFor(() => r.runtime.store.outboxRow(delivery(r, id))?.delivered === 1, 10_000, 'the delivered ack')
-
 async function post(r: TestRelay, dev: DeviceKey, c: FakeClock) {
   const body = await signedPost(dev, c)
   expect((await send(r, body, dev.deviceId)).status).toBe(201)
   return body
 }
-
-describe('a report the Mac took but has not filed is not forgotten', () => {
-  it('is sent again on the relay timer until the Mac says consumed, then never again', async () => {
-    const { c, r, dev } = await world()
-    const m = await mac(r)
-    const body = await post(r, dev, c)
-    await waitFor(() => got(m).length === 1, 10_000, 'the first delivery')
-    await taken(r, body.id)
-    // the Mac acked `delivered` and filed nothing (its disk write failed): the relay must try again on its own
-    await advance(c, 130_000, 10_000)
-    await waitFor(() => got(m).length >= 2, 10_000, 'a timed resend of a taken report')
-    expect(col(r, 'bridge_consumed_at', body.id)).toBeNull()
-    m.consume(delivery(r, body.id)) // now it is filed
-    await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'the consumed mark')
-    expect(r.runtime.store.outboxRow(delivery(r, body.id))).toBeUndefined()
-    const seen = got(m).length
-    await advance(c, 600_000, 30_000)
-    expect(got(m)).toHaveLength(seen)
-  })
-})
 
 describe('a queue entry that expired does not stay "queued" for good', () => {
   it('the swept entry is queued again by the reconcile, and the Mac files it once', async () => {

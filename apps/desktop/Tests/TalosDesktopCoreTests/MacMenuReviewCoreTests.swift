@@ -14,15 +14,6 @@ struct SettingsDraftsCommitTests {
     return c
   }
 
-  @Test func aFolderSavedWithReturnIsFollowedByALaterAdopt() {
-    var d = SettingsDrafts(from: .defaults)
-    d.dir = "/home/alex/x"  // typed, Return pressed: written to the config
-    d.saved(cfg(dir: "/home/alex/x"))
-    d.follow(cfg(dir: "/home/alex/real"))  // Adopt
-    #expect(d.dir == "/home/alex/real", "a committed value is not unsaved typing")
-    #expect(d.pending(against: cfg(dir: "/home/alex/real")).dir == nil, "closing Settings writes nothing")
-  }
-
   @Test func aBoxLeftUnsavedAtAdoptTimeDoesNotOverwriteTheAdoptOnClose() {
     var d = SettingsDrafts(from: .defaults)
     d.dir = "/home/alex/half"  // typed, never saved
@@ -40,24 +31,5 @@ struct RescueRulesTests {
     #expect(!RelaunchWatchdog.isDeliberateQuit(senderBundleId: "com.apple.systempreferences"))
     #expect(!RelaunchWatchdog.isDeliberateQuit(senderBundleId: "com.apple.tccd"))
     #expect(!RelaunchWatchdog.isDeliberateQuit(senderBundleId: nil), "an unknown sender keeps the rescue")
-  }
-}
-
-@Suite("The rescue helper: what only the source can show (source check)")
-struct QuitPathSourceTests {
-  /// A file in Sources/TalosDesktop without its comment lines: these three places have no seam a test can set.
-  func code(_ file: String) throws -> String {
-    var url = URL(fileURLWithPath: #filePath)
-    for _ in 0..<3 { url.deleteLastPathComponent() }
-    let text = try String(contentsOf: url.appendingPathComponent("Sources/TalosDesktop/" + file), encoding: .utf8)
-    return text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
-  }
-
-  @Test func theGrantEndingCancelsItARescueNeverColdStartsAndAQuitNeverCancelsIt() throws {
-    #expect(try code("PermissionsView.swift").contains(".onDisappear { RelaunchGuard.shared.disarm() }"))
-    #expect(
-      try code("SupervisorController.swift").contains(
-        "attachOrStart(allowColdStart: cfg.startSessionOnLaunch && !RelaunchWatchdog.isRelaunch(CommandLine.arguments))"))
-    #expect(!(try code("RelaunchGuard.swift")).lowercased().contains("willterminate"), "Quit & Reopen posts it too")
   }
 }

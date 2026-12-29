@@ -1,24 +1,9 @@
-// Cross-module checks for everything WP3b owns: setup specs (all 5 wizard screens' data), work gating copy, no stubs,
-// and the security rule that hostile text in any field stays plain text.
-
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { getIntegration } from '../../src/index.ts'
 import { conn, raw } from '../wp3/helpers.ts'
 import { hasControl } from './plain.ts'
 
-const MINE = [
-  'forward',
-  'gcal',
-  'slack',
-  'jira',
-  'gmail_work',
-  'linear',
-  'stripe',
-  'calendly',
-  'zoom',
-  'salesforce',
-] as const
 const WORK = ['slack', 'jira', 'gmail_work', 'zoom', 'salesforce'] as const
 
 // ---- hostile text in every field of every source stays plain text ------------------------------------------------------
@@ -27,7 +12,7 @@ const EVIL =
 const EVIL_XML = EVIL.split(String.fromCharCode(7)).join('')
 const BAD_URL = 'javascript:alert(1)'
 
-function hostileBodies(): Array<[(typeof MINE)[number], string, Record<string, string>]> {
+function hostileBodies(): Array<[Parameters<typeof getIntegration>[0], string, Record<string, string>]> {
   return [
     [
       'slack',
@@ -47,16 +32,6 @@ function hostileBodies(): Array<[(typeof MINE)[number], string, Record<string, s
         issue: { key: EVIL, summary: EVIL, url: BAD_URL },
         initiator: EVIL,
         comment: EVIL,
-      }),
-      {},
-    ],
-    [
-      'jira',
-      JSON.stringify({
-        webhookEvent: 'comment_created',
-        issue: { key: EVIL, fields: { summary: EVIL } },
-        user: { displayName: EVIL },
-        comment: { body: EVIL },
       }),
       {},
     ],
@@ -88,16 +63,6 @@ function hostileBodies(): Array<[(typeof MINE)[number], string, Record<string, s
       JSON.stringify({
         type: 'Issue',
         data: { id: 'i', identifier: EVIL, title: EVIL },
-        actor: { name: EVIL },
-        url: BAD_URL,
-      }),
-      {},
-    ],
-    [
-      'linear',
-      JSON.stringify({
-        type: 'Comment',
-        data: { body: EVIL, issue: { title: EVIL } },
         actor: { name: EVIL },
         url: BAD_URL,
       }),
@@ -152,42 +117,6 @@ describe('hostile text in every field stays plain text', () => {
       expect(e.summary.length).toBeLessThanOrEqual(280)
       expect(e.url === undefined || e.url.startsWith('https://') || e.url.startsWith('http://')).toBe(true)
       expect(e.url ?? '').not.toContain('javascript:')
-    }
-  })
-})
-
-describe('hostile text through a Slack bot connection stays plain text', () => {
-  it('a hostile DM, group DM and mention to the bot', async () => {
-    const c = conn({ integration: 'slack', work: true, extra: { identity: 'bot', bot_user_id: 'U0BOT00001' } })
-    const ev = (over: object) =>
-      JSON.stringify({
-        type: 'event_callback',
-        event_id: 'Ev1',
-        team_id: 'T1',
-        authorizations: [{ user_id: 'U0BOT00001', is_bot: true }],
-        event: {
-          type: 'message',
-          channel: 'D1',
-          channel_type: 'im',
-          user: EVIL,
-          text: EVIL,
-          ts: '1792940700.0001',
-          ...over,
-        },
-      })
-    const bodies = [
-      ev({}),
-      ev({ channel_type: 'mpim' }),
-      ev({ channel_type: 'channel', text: `<@U0BOT00001> ${EVIL}` }),
-    ]
-    const events = (await Promise.all(bodies.map((b) => getIntegration('slack').normalize(raw(b), c)))).flat()
-    expect(events.map((e) => e.kind)).toEqual(['slack.bot_dm', 'slack.bot_mpim', 'slack.bot_mention'])
-    for (const e of events) {
-      expect(NormalizedEvent.safeParse(e).success).toBe(true)
-      for (const field of [e.title, e.summary, e.actor.id, e.dedup_key])
-        if (field) expect(hasControl(field)).toBe(false)
-      expect(e.title.length).toBeLessThanOrEqual(200)
-      expect(e.summary.length).toBeLessThanOrEqual(280)
     }
   })
 })

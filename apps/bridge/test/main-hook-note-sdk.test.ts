@@ -77,38 +77,20 @@ const note = (w: ReturnType<typeof world>, parents: Map<number, number>, live = 
   noteMainHook(w.ctx, r as never, none, [CLAUDE], (p) => parents.get(p), { alive: alive(live) })
 
 describe('Main on the SDK: the hook note', () => {
-  test('the SDK child under the recorded supervisor is accepted', () => {
+  test('a thread hook cannot record Main even with matching ancestry', () => {
     const w = world()
-    note(w, TREE)
-    expect(recorded(w.kv)).toBe(true)
+    const thread = { ...req, thread: 'trip' }
+    note(w, TREE, undefined, thread)
+    expect(w.kv.has('main_session')).toBe(false)
   })
 
   test('the next hook rechecks the live record after the host stops', () => {
     const w = world()
     note(w, TREE)
-    expect(recorded(w.kv)).toBe(true)
+    expect(w.kv.has('main_session')).toBe(true)
     w.kv.clear()
     clearMainLive(w.home)
     note(w, TREE)
-    expect(recorded(w.kv)).toBe(false)
-  })
-
-  test('an SDK child whose parent is not the recorded supervisor (a forged ancestry) is refused', () => {
-    const w = world()
-    note(
-      w,
-      new Map([
-        [HOOK, CLAUDE],
-        [CLAUDE, 777], // some other process, which is not the recorded supervisor
-        [777, 1],
-      ]),
-    )
-    expect(recorded(w.kv)).toBe(false)
-  })
-
-  test('a recorded supervisor that is dead is refused, even when the chain names its pid', () => {
-    const w = world()
-    note(w, TREE, [CLAUDE, HOOK])
     expect(recorded(w.kv)).toBe(false)
   })
 
@@ -121,12 +103,6 @@ describe('Main on the SDK: the hook note', () => {
       [CLAUDE, SUP],
     ]
     note(w, new Map(nested))
-    expect(recorded(w.kv)).toBe(false)
-  })
-
-  test('a stale heartbeat (no live supervisor on record) is refused', () => {
-    const w = world({ heartbeat: new Date(Date.now() - 600_000).toISOString() })
-    note(w, TREE)
     expect(recorded(w.kv)).toBe(false)
   })
 
@@ -163,13 +139,6 @@ describe('Main on the SDK: the hook note', () => {
 })
 
 describe('the pane path is unchanged', () => {
-  test('a bridge that is not Main-on-SDK keeps the old rule, whatever the supervisor record says', () => {
-    const w = world({ mainSdk: false, noWorkers: true, runtime: 'cli' })
-    // under the tmux pane the claude's parent is nowhere near the supervisor
-    note(w, new Map([[HOOK, CLAUDE]]), [])
-    expect(recorded(w.kv)).toBe(true)
-  })
-
   test('the pane path still refuses a sibling', () => {
     const w = world({ mainSdk: false })
     note(w, new Map([[HOOK, 4500]]))

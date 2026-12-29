@@ -1,28 +1,14 @@
 // The owner's ask through supervisor-control (cli.ts claimControl): exactly the words `talos-app supervise` writes, from a small
 // regular file, taken once; anything else is removed unread, audited, and never acted on (Fable R1-2 on the Linux restart port).
-import { afterEach, describe, expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONTROL_WORDS, claimControl } from '../../src/supervisor/cli.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 function setup() {
-  const d = mkdtempSync(join(tmpdir(), 'talos-control-'))
-  dirs.push(d)
+  const d = testTempDir('talos-control-')
   const audit: Array<[string, Record<string, string> | undefined]> = []
   return {
     d,

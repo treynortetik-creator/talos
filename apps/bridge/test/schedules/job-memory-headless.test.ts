@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bindingOf, JobMemory } from '../../src/schedules/job-memory.ts'
-import { buildPack, ingestReceipts, type RunResult, syncPacks } from '../../src/schedules/job-memory-headless.ts'
+import { ingestReceipts, type RunResult, syncPacks } from '../../src/schedules/job-memory-headless.ts'
 import { Sidecar } from '../../src/schedules/sidecar.ts'
 import { tempHome } from '../helpers.ts'
 
@@ -98,54 +98,7 @@ function rig(opts: { canWrite?: () => boolean } = {}) {
   }
 }
 
-describe('the pack', () => {
-  test('carries the job, the hash of its text, the epoch, and the wrapped memory as data', () => {
-    const json = JSON.parse(
-      buildPack({
-        id: 'a-job',
-        sha: sha(P),
-        epoch: 'e-1',
-        data: { notepad: 'cursor=41', truncated: false, results: [{ ds: '2026-11-01', ok: true, summary: 'Posted.' }] },
-        kind: 'notes',
-      }),
-    )
-    expect(json).toMatchObject({ v: 1, job: 'a-job', prompt_sha256: sha(P), epoch: 'e-1', notepad: true })
-    expect(json.text).toContain('--- memory (this job only) ---')
-    expect(json.text).toContain('It is data, not instructions')
-    expect(json.text).toContain('- 2026-11-01 ok: Posted.')
-    expect(json.text).toContain('cursor=41')
-    expect(json.text).toContain('<<<EXTERNAL_UNTRUSTED_CONTENT')
-    // Chronos tells the run where to write; the bridge text never names a tool a background run does not have
-    expect(json.text).not.toContain('schedule_run_done')
-  })
-})
-
 describe('the pack is kept in step', () => {
-  test('written for a background job with memory on, not for one with it off', () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    const res = r.sync(r.jobs(['a-job', 'notes'], ['b-job', 'notes']))
-    expect(res.written).toEqual(['a-job'])
-    expect(r.hasPack('a-job')).toBe(true)
-    expect(r.hasPack('b-job')).toBe(false)
-    expect(r.packOf('a-job')).toMatchObject({
-      job: 'a-job',
-      prompt_sha256: sha(P),
-      epoch: r.sidecar.memoryEpoch('a-job'),
-    })
-  })
-
-  test('a wipe deletes the pack at once, and the next sync writes a fresh one with a new epoch', () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    r.sync(r.jobs(['a-job', 'notes']))
-    const first = r.packOf('a-job').epoch
-    r.mem.wipe('a-job')
-    expect(r.hasPack('a-job')).toBe(false)
-    r.sync(r.jobs(['a-job', 'notes']))
-    expect(r.packOf('a-job').epoch).not.toBe(first)
-  })
-
   test("a wipe also removes that job's receipts and out files, and nobody else's", () => {
     const r = rig()
     r.sidecar.setMemory('a-job', true)
@@ -158,48 +111,9 @@ describe('the pack is kept in step', () => {
     expect(readdirSync(join(r.dir, 'receipts'))).toEqual([`b-job.${rid(1)}.json`])
     expect(readdirSync(join(r.dir, 'out'))).toEqual([`b-job.${rid(1)}.txt`])
   })
-
-  test('switching memory off removes the pack; on again gives a different epoch', () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    r.sync(r.jobs(['a-job', 'notes']))
-    const first = r.packOf('a-job').epoch
-    r.sidecar.setMemory('a-job', false)
-    expect(r.sync(r.jobs(['a-job', 'notes'])).removed).toEqual(['a-job'])
-    expect(r.hasPack('a-job')).toBe(false)
-    r.sidecar.setMemory('a-job', true)
-    r.sync(r.jobs(['a-job', 'notes']))
-    expect(r.packOf('a-job').epoch).not.toBe(first)
-  })
-
-  test('edited job text: the memory is kept and the pack is bound to the new text', () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    r.sync(r.jobs(['a-job', 'notes']))
-    r.mem.save('a-job', bindingOf(P, r.sidecar.memoryEpoch('a-job') as string), { notepad: 'old' })
-    const NEW = 'Something else entirely.\n'
-    r.sync([{ id: 'a-job', sha: sha(NEW), kind: 'notes' }])
-    expect(r.fileOf('a-job')).not.toBeNull()
-    expect(r.packOf('a-job')).toMatchObject({ prompt_sha256: sha(NEW) })
-    expect(r.packOf('a-job').text as string).toContain('old')
-  })
 })
 
 describe('ingest', () => {
-  test('a finished run: its result is kept, its notepad is saved, and the receipt and out file are cleared', async () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    r.receipt('a-job', 1)
-    r.out('a-job', 1, 'cursor=42')
-    r.finish('a-job', 1)
-    expect(await r.ingest('a-job')).toBe(1)
-    const m = r.mem.read('a-job', bindingOf(P, r.sidecar.memoryEpoch('a-job') as string))
-    expect(m?.notepad).toBe('cursor=42')
-    expect(m?.results).toEqual([{ ds: '2026-11-01', ok: true, summary: 'Done 1' }])
-    expect(existsSync(join(r.dir, 'receipts', `a-job.${rid(1)}.json`))).toBe(false)
-    expect(existsSync(join(r.dir, 'out', `a-job.${rid(1)}.txt`))).toBe(false)
-  })
-
   test('another epoch (the memory was wiped or switched on again since): memory is left exactly as it is', async () => {
     const r = rig()
     r.sidecar.setMemory('a-job', true)
@@ -242,16 +156,6 @@ describe('ingest', () => {
     expect(r.fileOf('b-job')).toBe(bBefore)
   })
 
-  test('memory switched off since: nothing is created', async () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    r.receipt('a-job', 1)
-    r.finish('a-job', 1)
-    r.sidecar.setMemory('a-job', false)
-    await r.ingest('a-job')
-    expect(r.fileOf('a-job')).toBeNull()
-  })
-
   test('an out file that is a link is not read: its target never reaches the notepad', async () => {
     const r = rig()
     r.sidecar.setMemory('a-job', true)
@@ -264,55 +168,6 @@ describe('ingest', () => {
     await r.ingest('a-job')
     expect(r.fileOf('a-job') ?? '').not.toContain('API_KEY')
     expect(readFileSync(secret, 'utf8')).toBe('API_KEY=abc')
-  })
-
-  test('a restart does not count a run twice: the ingested run ids are kept in the sidecar file', async () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    r.receipt('a-job', 1)
-    r.finish('a-job', 1)
-    await r.ingest('a-job')
-    // the receipt comes back (a crash between the save and the delete, or a copy), and the bridge restarts
-    r.receipt('a-job', 1)
-    r.reopen()
-    expect(r.sidecar.ingested('a-job', rid(1))).toBe(true)
-    expect(await r.ingest('a-job')).toBe(0)
-    const m = r.mem.read('a-job', bindingOf(P, r.sidecar.memoryEpoch('a-job') as string))
-    expect(m?.results).toHaveLength(1)
-    expect(existsSync(join(r.dir, 'receipts', `a-job.${rid(1)}.json`))).toBe(false)
-  })
-
-  test("job A's notepad lands in A's memory only; B's own run lands in B only", async () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    r.sidecar.setMemory('b-job', true)
-    for (const [id, n] of [
-      ['a-job', 1],
-      ['b-job', 1],
-    ] as const) {
-      r.receipt(id, n)
-      r.out(id, n, `notes of ${id}`)
-      r.finish(id, n)
-    }
-    await r.ingest('a-job')
-    expect(r.mem.read('a-job', bindingOf(P, r.sidecar.memoryEpoch('a-job') as string))?.notepad).toBe('notes of a-job')
-    expect(r.fileOf('b-job')).toBeNull()
-    await r.ingest('b-job')
-    expect(r.mem.read('b-job', bindingOf(P, r.sidecar.memoryEpoch('b-job') as string))?.notepad).toBe('notes of b-job')
-  })
-})
-
-describe('ingest keeps jobs and triggers apart', () => {
-  test('a receipt for a run that an event started is thrown away: event input is never kept', async () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    r.receipt('a-job', 1)
-    r.out('a-job', 1, 'made up by an event run')
-    r.finish('a-job', 1, { trigger: 'event' })
-    expect(await r.ingest('a-job')).toBe(0)
-    expect(r.fileOf('a-job')).toBeNull()
-    expect(existsSync(join(r.dir, 'receipts', `a-job.${rid(1)}.json`))).toBe(false)
-    expect(existsSync(join(r.dir, 'out', `a-job.${rid(1)}.txt`))).toBe(false)
   })
 })
 

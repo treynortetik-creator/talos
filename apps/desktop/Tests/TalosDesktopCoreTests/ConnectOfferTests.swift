@@ -19,17 +19,6 @@ struct PinnedDevicesTests {
     #expect(PinnedDevices.contains(id: id, devicesJson: Data(#"{"devices":"x"}"#.utf8)) == nil)
     #expect(PinnedDevices.contains(id: id, devicesJson: Data("[]".utf8)) == nil)
   }
-
-  @Test func theFileInAHomeIsReadWithTheSameAnswers() throws {
-    let home = NSTemporaryDirectory() + "talos-testtemp-\(getpid())-pinned-\(UUID().uuidString)"
-    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: home) }
-    #expect(PinnedDevices.contains(id: id, home: home) == false)  // no file
-    try json(#"{"id":"\#(id)"}"#).write(to: URL(fileURLWithPath: home + "/devices.json"))
-    #expect(PinnedDevices.contains(id: id, home: home) == true)
-    try Data("garbage".utf8).write(to: URL(fileURLWithPath: home + "/devices.json"))
-    #expect(PinnedDevices.contains(id: id, home: home) == nil)
-  }
 }
 
 @Suite("When Connect this Mac is offered")

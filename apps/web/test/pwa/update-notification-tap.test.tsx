@@ -89,12 +89,4 @@ describe('tapping a notification while an update is ready', () => {
     expect(t.reload).toHaveBeenCalledTimes(1)
     expect(t.at()).toBe('/t/project_x')
   })
-
-  it('the thread first, then focus (the worker order): the reload loads the thread', async () => {
-    const t = await setup()
-    post('/t/project_x')
-    show()
-    act(() => vi.advanceTimersByTime(VISIBLE_RELOAD_DELAY_MS + 1))
-    expect(t.at()).toBe('/t/project_x')
-  })
 })

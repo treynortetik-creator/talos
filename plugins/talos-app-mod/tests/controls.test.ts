@@ -1,417 +1,124 @@
-// WP-C3: the mod EXECUTES the controls the bridge hands it in `talos_mod_sync` responses. Mirrors the behavioural contract
-// in packages/testkit/src/contract/mod-control.ts (that file is vitest and stays untouched). The bridge is mocked beneath
-// the mod through `on('mcp.call')`: the first sync after connecting hands over whatever `h.queue` holds.
-import { expect, mock, test } from 'claude-code/testing'
-import type { Capability } from '../hooks/lib/capabilities.ts'
+import { expect, test } from 'claude-code/testing'
 import { ControlRunner } from '../hooks/lib/controls.ts'
 import type { EngineLike } from '../hooks/lib/engine.ts'
 import { EventQueue, SessionFlags } from '../hooks/lib/events.ts'
-import type { ControlResult } from '../hooks/lib/link.ts'
+import type { Control, ControlResult } from '../hooks/lib/link.ts'
 
-const SYNC = 'mcp__talos-app__talos_mod_sync' as const
-const HELLO = 'mcp__talos-app__talos_mod_hello' as const
-const KEY = 'k'.repeat(43)
-const PROBE = '__talos_probe__'
-
-type On = Parameters<typeof mock.clock>[0]
-type Json = Record<string, unknown>
-const ID = (n: number) => `01JBF3V7Q8K2M4N6P8R0S2T4${n.toString(36).toUpperCase().padStart(2, '0')}`
-const text = (value: unknown) => ({
-  value: { content: [{ type: 'text', text: JSON.stringify(value) }], isError: false },
-})
-const until = async (done: () => boolean, ms = 5000, clock?: { advance: (ms: number) => unknown }) => {
-  // `clock` moves on at once and then every 20th round: the mod skips a tick while the last one still runs, so one step can be lost.
-  // Not each round: on a busy machine that would reach the mod's own 15 s and 30 s waits.
-  for (let waited = 0; !done() && waited < ms; waited += 5)
-    await Promise.all([waited % 100 === 0 && clock?.advance(2000), new Promise((r) => setTimeout(r, 5))])
+// Each control can be refused immediately or reported after the engine answers.
+function execute(control: Control, run = async () => ({ text: 'ok' })) {
+  const commands: string[] = []
+  const compacted: string[] = []
+  const aborted: string[] = []
+  const engine = {
+    clock: { now: async () => 1_000_000, after: () => {} },
+    session: {
+      id: async () => 'sess_test',
+      model: async () => 'claude-opus-5-5',
+      compact: async ({ instructions }: { instructions: string }) => {
+        compacted.push(instructions)
+        return {}
+      },
+    },
+    turn: {
+      abort: async ({ turnId }: { turnId: string }) => {
+        if (turnId !== 'active') throw new Error('turn ended')
+        aborted.push(turnId)
+      },
+    },
+    command: {
+      list: async () => [
+        ...['model', 'effort', 'context', 'clear', 'permissions'].map((name) => ({ name, source: 'builtin' })),
+        { name: 'context', source: 'user' },
+        { name: 'clear', source: 'user' },
+      ],
+      run: async ({ command }: { command: string }) => {
+        commands.push(command)
+        return run()
+      },
+    },
+    config: { list: async () => [{ key: 'effort', value: 'high' }] },
+  } as unknown as EngineLike
+  const events = new EventQueue(() => 0)
+  const flags = new SessionFlags(events)
+  flags.turnStart('active')
+  let report!: (result: ControlResult) => void
+  const late = new Promise<ControlResult>((resolve) => {
+    report = resolve
+  })
+  const caps = new Set(['command', 'clear', 'effort', 'model', 'stop', 'compact'] as const)
+  const runner = new ControlRunner(engine, flags, events, caps, report)
+  const result = runner.handle([{ control_id: 'phone', ...control }]).then(([early]) => early ?? late)
+  return { result, commands, aborted, compacted, flags, events, runner }
 }
 
-/** Boots the mod against a fake engine. `h.abort/run/compact` are the engine methods the test swaps per case. */
-function wire(on: On, o: { commands?: Array<{ name: string; description: string; source: string }> } = {}) {
-  const clock = mock.clock(on)
-  const calls: Array<{ tool: string; args: Json }> = []
-  const queue: unknown[][] = []
-  const h = {
-    clock,
-    calls,
-    queue,
-    aborted: [] as string[],
-    ran: [] as Array<{ command: string; args: string }>,
-    compacted: [] as Array<string | undefined>,
-    writes: [] as Array<{ path: string; text: string }>,
-    // A hook beneath the mod answers for the engine. A throw would only skip the hook, so a REFUSAL is `{ deny: reason }`
-    // (the call then rejects with the reason); success is the engine's own result shape.
-    abort: (_turnId: string): { deny: string } | Record<string, never> => ({}),
-    run: async (_command: string, _args: string): Promise<{ text?: string } | { deny: string }> => ({ text: 'ok' }),
-    compact: async (
-      _instructions?: string,
-    ): Promise<{ messages: Array<{ role: 'user'; text: string; toolUses: never[] }> } | { skip: string }> => ({
-      messages: [{ role: 'user', text: 'summary', toolUses: [] }],
-    }),
-    syncs: () => calls.filter((c) => c.tool === 'talos_mod_sync'),
-    results: () => h.syncs().flatMap((c) => (c.args.results as Json[] | undefined) ?? []),
-    events: () => h.syncs().flatMap((c) => (c.args.events as Json[] | undefined) ?? []),
-    resultFor: (id: string) => h.results().find((r) => r.control_id === id),
-  }
-  on('session.start', (_$, e) => ({ cwd: e.cwd }))
-  on('tool.list', () => ({
-    value: [
-      { name: HELLO, description: '', mcp: true },
-      { name: SYNC, description: '', mcp: true },
-    ],
-  }))
-  on('command.list', () => ({
-    value:
-      o.commands ??
-      ['context', 'model', 'effort', 'usage'].map((name) => ({ name, description: '', source: 'builtin' })),
-  }))
-  on('config.list', () => ({ value: [] }))
-  on('session.id', () => ({ value: 'sess_test' }))
-  on('session.model', () => ({ value: 'claude-opus-5-5' }))
-  on('session.surfaces', () => ({ value: ['terminal'] }))
-  on('session.version', () => ({ value: { version: '2.1.312' } }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: [] } }))
-  on('env.get', () => ({ value: '/opt/talos-home' }))
-  on('fs.read', () => ({ value: `${KEY}\n` }))
-  // the kit's PreModelSwitch fallback reads the mod's ticket file (kit/hooks/mod-fallback.py): every write is recorded
-  on('fs.exists', () => ({ value: true }))
-  on('fs.write', (_$, e) => {
-    h.writes.push({ path: e.path, text: e.text })
-    return { value: undefined }
-  })
-  on('tool.check', () => ({ decision: 'allow' }))
-  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
-  on('turn.complete', () => ({ text: '' }))
-  on('classic.PreModelSwitch', () => ({}))
-  on('turn.abort', (_$, e) => {
-    if (e.turnId === PROBE) return { deny: `turn ${PROBE} is not the running turn` }
-    h.aborted.push(e.turnId)
-    const r = h.abort(e.turnId)
-    return 'deny' in r ? r : { value: undefined }
-  })
-  on('command.run', async (_$, e) => {
-    if (e.command === PROBE) return { deny: `unknown command ${PROBE}` }
-    h.ran.push({ command: e.command, args: e.args })
-    return h.run(e.command, e.args)
-  })
-  on('session.compact', async (_$, e) => {
-    h.compacted.push((e as { instructions?: string }).instructions)
-    return h.compact((e as { instructions?: string }).instructions)
-  })
-  on('mcp.call', (_$, e) => {
-    calls.push({ tool: e.tool, args: e.args ?? {} })
-    if (e.tool === 'talos_mod_hello') return text({ ok: true })
-    return text({ controls: queue.shift() ?? [] })
-  })
-  return h
-}
-
-type Wired = ReturnType<typeof wire>
-const done = { answer: '', text: '', durationMs: 1, isAborted: false, reason: 'answer' as const }
-const caps = (h: Wired): string[] =>
-  (h.syncs()[0]?.args.state as { capabilities?: string[] } | undefined)?.capabilities ?? []
-const connect = async ($: { session: { start(a: Json): Promise<unknown> } }, h: Wired) => {
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await until(() => h.syncs().length > 0)
-}
-const deliver = async (h: Wired, id: string, ...controls: Json[]) => {
-  h.queue.push(controls)
-  const before = h.syncs().length
-  await until(() => h.syncs().length > before, 5000, h.clock)
-  await until(() => h.resultFor(id) !== undefined, 1500, h.clock) // the next sync carries the results
-}
-
-test('stop aborts the named turn and is not reported as stopped_at_mac', async ($, on) => {
-  const h = wire(on)
-  await connect($, h)
-  await $.turn.start({ turnId: 't1' })
-  await deliver(h, ID(1), { control_id: ID(1), action: 'stop', turn_id: 't1' })
-  expect(h.aborted).toEqual(['t1'])
-  expect(h.resultFor(ID(1))).toMatchObject({ ok: true })
-  await $.turn.complete({ turnId: 't1', ...done, isAborted: true, reason: 'aborted' })
-  await until(() => h.events().some((e) => e.type === 'turn_complete'), 5000, h.clock)
-  expect(h.events().map((e) => e.type)).not.toContain('stopped_at_mac')
+test('phone Stop targets the named turn and reports a stale request', async () => {
+  const active = execute({ action: 'stop', turn_id: 'active' })
+  expect(await active.result).toMatchObject({ ok: true })
+  expect(active.aborted).toEqual(['active'])
+  active.flags.turnComplete('active', true)
+  expect(active.flags.stoppedAtMac).toBe(false)
+  const stale = execute({ action: 'stop', turn_id: 'old' })
+  expect(await stale.result).toMatchObject({ ok: false, code: 'turn_mismatch' })
+  expect(stale.aborted).toEqual([])
 })
 
-test('a stop for a turn that is not running is turn_mismatch', async ($, on) => {
-  const h = wire(on)
-  h.abort = () => ({ deny: 'turn t1 is not the running turn t2' })
-  await connect($, h)
-  await deliver(h, ID(2), { control_id: ID(2), action: 'stop', turn_id: 't1' })
-  expect(h.resultFor(ID(2))).toMatchObject({
-    ok: false,
-    code: 'turn_mismatch',
-    text: 'That turn already ended. Nothing was stopped.',
-  })
-})
-
-test('compact mid-turn waits, then runs once the 2 s tick sees the session idle', async ($, on) => {
-  const h = wire(on)
-  await connect($, h)
-  await $.turn.start({ turnId: 't1' })
-  await deliver(h, ID(4), { control_id: ID(4), action: 'compact', args: 'keep the plan' })
-  expect(h.resultFor(ID(4))).toMatchObject({ ok: true, text: 'Compacts after this turn.' })
+test('compact waits for the turn to finish and preserves the instructions', async () => {
+  const h = execute({ action: 'compact', args: 'keep the plan' })
+  expect(await h.result).toMatchObject({ ok: true })
+  await h.runner.onTick()
   expect(h.compacted).toEqual([])
-  await $.turn.complete({ turnId: 't1', ...done })
-  await until(() => h.compacted.length > 0, 5000, h.clock)
+  h.flags.turnComplete('active', false)
+  await h.runner.onTick()
+  await h.runner.onTick()
   expect(h.compacted).toEqual(['keep the plan'])
-  await h.clock.advance(6000)
-  expect(h.compacted.length).toBe(1)
 })
 
-test('clear runs the clear command', async ($, on) => {
-  const h = wire(on)
-  await connect($, h)
-  await deliver(h, ID(7), { control_id: ID(7), action: 'clear' })
-  expect(h.ran).toEqual([{ command: 'clear', args: '' }])
-  expect(h.resultFor(ID(7))).toMatchObject({ ok: true })
+test('a phone command cannot run a shadowed name or an unapproved built-in', async () => {
+  for (const control of [
+    { action: 'clear' },
+    { action: 'command', command: 'context', source: 'builtin' },
+    { action: 'command', command: 'permissions', source: 'builtin' },
+  ]) {
+    const h = execute(control)
+    expect(await h.result).toMatchObject({ ok: false, code: 'command_not_allowed' })
+    expect(h.commands).toEqual([])
+  }
 })
 
-test('a shadowed or non-allowlisted built-in is command_not_allowed and never run', async ($, on) => {
-  const h = wire(on, {
-    commands: [
-      { name: 'context', description: '', source: 'builtin' },
-      { name: 'context', description: 'a skill', source: 'user' },
-      { name: 'permissions', description: '', source: 'builtin' },
-    ],
-  })
-  await connect($, h)
-  await deliver(h, ID(8), { control_id: ID(8), action: 'command', command: 'context', source: 'builtin' })
-  await deliver(h, ID(9), { control_id: ID(9), action: 'command', command: 'permissions', source: 'builtin' })
-  expect(h.resultFor(ID(8))).toMatchObject({ ok: false, code: 'command_not_allowed' })
-  expect(h.resultFor(ID(9))).toMatchObject({ ok: false, code: 'command_not_allowed' })
-  expect(h.ran).toEqual([])
-})
-
-test('an allowed built-in runs with its arguments', async ($, on) => {
-  const h = wire(on)
-  h.run = async () => ({ text: 'Context: 10%' })
-  await connect($, h)
-  await deliver(h, ID(10), { control_id: ID(10), action: 'command', command: 'usage', source: 'builtin' })
-  expect(h.ran).toEqual([{ command: 'usage', args: '' }])
-  expect(h.resultFor(ID(10))).toMatchObject({ ok: true, text: 'Context: 10%' })
-})
-
-const modelControl = (n: number, to: string, expires = '2999-01-01T00:00:00.000Z') => ({
-  control_id: ID(n),
+const model = (to_model = 'sonnet', expires_at = '2999-01-01T00:00:00.000Z') => ({
   action: 'command',
   command: 'model',
   source: 'builtin',
-  args: to,
-  model_ticket: { to_model: to, expires_at: expires },
-})
-const sw = (to: string, requested = to) => ({
-  from_model: 'claude-opus-5-5',
-  to_model: to,
-  requested_model: requested,
-  source: 'command' as const,
+  args: 'sonnet',
+  model_ticket: { to_model, expires_at },
 })
 
-/** A `command.run` that stays in flight until `release()`. */
-function gate(h: Wired) {
-  let release = () => {}
-  let started = false
-  h.run = () => {
-    started = true
-    return new Promise((r) => {
-      release = () => r({ text: 'done' })
-    })
+test('an expired or mismatched ticket cannot start a model switch', async () => {
+  for (const control of [model('haiku'), model('sonnet', '1970-01-01T00:00:01.000Z')]) {
+    const h = execute(control)
+    expect(await h.result).toMatchObject({ ok: false, code: 'args_invalid' })
+    expect(h.commands).toEqual([])
   }
-  return { release: () => release(), started: () => started }
-}
-
-test('a model ticket allows exactly one matching switch made while the mod runs /model', async ($, on) => {
-  on('classic.PostModelSwitch', () => ({}))
-  const h = wire(on)
-  const g = gate(h)
-  await connect($, h)
-  h.queue.push([modelControl(11, 'sonnet')])
-  await until(g.started, 5000, h.clock)
-  const first = await $.classic.PreModelSwitch(sw('claude-sonnet-5-5', 'sonnet'))
-  expect(first.permissionDecision).toBe('allow')
-  const second = await $.classic.PreModelSwitch(sw('claude-sonnet-5-5', 'sonnet'))
-  expect(second.permissionDecision).toBeUndefined()
-  await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: 'claude-sonnet-5-5' } as never) // R2: the engine confirms
-  g.release()
-  await until(() => h.resultFor(ID(11)) !== undefined, 5000, h.clock)
-  expect(h.resultFor(ID(11))).toMatchObject({ ok: true, text: 'Switched.' })
 })
 
-// A Team or Enterprise organization's security plugin passes classic.PreModelSwitch on past user plugins: the mod's own
-// /model then meets Claude Code's cache-miss confirmation at the Mac, unless the kit's settings hook allows it. It does so on
-// the ticket file the mod writes while its switch is in flight.
-test("the mod's /model writes a one-shot ticket file for the kit's PreModelSwitch hook, and blanks it when the switch ends", async ($, on) => {
-  const h = wire(on)
-  const g = gate(h)
-  await connect($, h)
-  h.queue.push([modelControl(15, 'sonnet')])
-  await until(g.started, 5000, h.clock)
-  const file = '/opt/talos-home/state/model-ticket.json'
-  const written = h.writes.filter((w) => w.path === file)
-  expect(written.length).toBe(1)
-  const t = JSON.parse(written[0]?.text ?? '{}') as {
-    v: number
-    to_model: string
-    exp_ms: number
-    control_id: string
-    session_id: string
+test('a user policy veto wins even if the engine prints the refusal instead of throwing', async () => {
+  const reason = 'Blocked by a PreModelSwitch hook: policy: stay on opus'
+  for (const run of [
+    async () => ({ text: reason }),
+    async () => {
+      throw new Error(reason)
+    },
+  ]) {
+    const h = execute(model(), run)
+    const result = await h.result
+    expect(result).toMatchObject({ ok: false, code: 'model_switch_denied' })
+    expect(result.text).toContain('stay on opus')
+    expect(await h.runner.allowsSwitch({ to_model: 'claude-sonnet-5-5' })).toBe(false)
   }
-  expect(t.v).toBe(1)
-  expect(t.session_id).toBe('sess_test') // another session's /model under the same Talos home must not spend it
-  expect(t.to_model).toBe('sonnet')
-  expect(t.control_id).toBe(ID(15))
-  g.release()
-  await until(() => h.resultFor(ID(15)) !== undefined, 5000, h.clock)
-  await until(() => h.writes.filter((w) => w.path === file).length === 2)
-  expect(h.writes.filter((w) => w.path === file).at(-1)?.text).toBe('')
 })
 
-test('a switch to another model, or with no ticket, gets no opinion', async ($, on) => {
-  const h = wire(on)
-  const g = gate(h)
-  await connect($, h)
-  expect((await $.classic.PreModelSwitch(sw('claude-sonnet-5-5', 'sonnet'))).permissionDecision).toBeUndefined()
-  h.queue.push([modelControl(12, 'sonnet')])
-  await until(g.started, 5000, h.clock)
-  expect((await $.classic.PreModelSwitch(sw('claude-haiku-5-5'))).permissionDecision).toBeUndefined()
-  g.release()
-})
-
-test('a model control whose ticket names another model, or has expired, is args_invalid', async ($, on) => {
-  const h = wire(on)
-  await connect($, h)
-  await deliver(h, ID(14), {
-    ...modelControl(14, 'sonnet'),
-    model_ticket: { to_model: 'haiku', expires_at: '2999-01-01T00:00:00.000Z' },
-  })
-  await deliver(h, ID(15), modelControl(15, 'sonnet', '1970-01-01T00:00:01.000Z'))
-  expect(h.resultFor(ID(14))).toMatchObject({ ok: false, code: 'args_invalid' })
-  expect(h.resultFor(ID(15))).toMatchObject({ ok: false, code: 'args_invalid' })
-  expect(h.ran).toEqual([])
-})
-
-test('effort runs the command and reports effort_changed', async ($, on) => {
-  const h = wire(on)
-  await connect($, h)
-  await deliver(h, ID(17), {
-    control_id: ID(17),
-    action: 'command',
-    command: 'effort',
-    source: 'builtin',
-    args: 'high',
-  })
-  expect(h.ran).toEqual([{ command: 'effort', args: 'high' }])
-  expect(h.resultFor(ID(17))).toMatchObject({ ok: true })
-  await until(() => h.events().some((e) => e.type === 'effort_changed'), 5000, h.clock)
-  expect(h.events().find((e) => e.type === 'effort_changed')).toMatchObject({ effort: 'high' })
-})
-
-// Pure unit tests of the executor against a hand-made engine: the cases the kit cannot raise (a method that is missing,
-// an engine call that throws something odd).
-const stubEngine = (over: Partial<EngineLike['command']> = {}): EngineLike =>
-  ({
-    plugin: { name: 'talos-app-mod' },
-    clock: { now: async () => 1_000_000, every: () => undefined, after: () => undefined },
-    command: { list: async () => [], run: async () => ({}), ...over },
-    turn: { abort: async () => undefined },
-    session: { compact: async () => ({}) },
-  }) as unknown as EngineLike
-
-const runnerFor = (caps: Capability[], engine = stubEngine()) => {
-  const late: ControlResult[] = []
-  const events = new EventQueue(() => 0)
-  const flags = new SessionFlags(events)
-  return { late, flags, runner: new ControlRunner(engine, flags, events, new Set(caps), (r) => late.push(r)) }
-}
-
-test("the user's own deny hook wins and its reason reaches the result", async () => {
-  const engine = stubEngine({
-    list: async () => [{ name: 'model', source: 'builtin' }],
-    run: () => Promise.reject(new Error('Blocked by a PreModelSwitch hook: policy: stay on opus')),
-  })
-  const { runner, late } = runnerFor(['model'], engine)
-  await runner.handle([
-    {
-      control_id: ID(26),
-      action: 'command',
-      command: 'model',
-      source: 'builtin',
-      args: 'sonnet',
-      model_ticket: { to_model: 'sonnet', expires_at: new Date(1_005_000).toISOString() },
-    },
-  ])
-  await until(() => late.length > 0)
-  expect(late[0]).toMatchObject({ ok: false, code: 'model_switch_denied' })
-  expect(late[0]?.text).toContain('policy: stay on opus')
-  expect(await runner.allowsSwitch({ to_model: 'claude-sonnet-5-5' })).toBe(false) // burned when the run ended
-})
-
-// ---- review fixes (CC-C3-REVIEW R2, R6, R7), on ControlRunner with a stub engine ----------------------------------
-const stubRunner = (over: {
-  rows?: Array<{ name: string; source: string }>
-  effort?: string
-  run?: () => Promise<unknown>
-}) => {
-  const ran: string[] = []
-  const late: Array<{ control_id: string; ok: boolean; code?: string; text: string }> = []
-  const engine = {
-    plugin: { name: 'talos-app-mod' },
-    clock: { now: async () => 1_000_000, every: () => undefined, after: () => undefined },
-    command: {
-      list: async () =>
-        over.rows ?? [
-          { name: 'clear', source: 'builtin', description: '' },
-          { name: 'effort', source: 'builtin', description: '' },
-        ],
-      run: async (i: { command: string }) => {
-        ran.push(i.command)
-        return over.run ? over.run() : { text: 'ok' }
-      },
-    },
-    config: { list: async () => [{ key: 'effort', value: over.effort }] },
-    turn: { abort: async () => undefined },
-    session: { compact: async () => ({}), model: async () => 'claude-opus-5-5' },
-  } as never
-  const events = new EventQueue(() => 0)
-  const runner = new ControlRunner(
-    engine,
-    new SessionFlags(events),
-    events,
-    new Set(['clear', 'effort', 'model']),
-    (r) => late.push(r),
-  )
-  return { runner, ran, late, events }
-}
-
-test('R6: a clear that a skill or plugin also names is refused and never run', async () => {
-  const s = stubRunner({
-    rows: [
-      { name: 'clear', source: 'builtin' },
-      { name: 'clear', source: 'user' },
-    ],
-  })
-  await s.runner.handle([{ control_id: ID(30), action: 'clear' }])
-  await until(() => s.late.length > 0)
-  expect(s.late[0]).toMatchObject({ ok: false, code: 'command_not_allowed' })
-  expect(s.ran).toEqual([])
-})
-
-test('R2: an /effort that resolves without taking is reported as refused, and pushes no effort_changed', async () => {
-  const s = stubRunner({ effort: 'high', run: async () => ({ text: 'Effort max is not available on this model' }) })
-  await s.runner.handle([{ control_id: ID(31), action: 'command', command: 'effort', source: 'builtin', args: 'max' }])
-  await until(() => s.late.length > 0)
-  expect(s.late[0]).toMatchObject({ ok: false })
-  expect(s.events.drain().some((e) => e.type === 'effort_changed')).toBe(false)
-})
-
-test('R7: a ticket for opus does not allow a switch that asked for sonnet, whatever it resolved to', async () => {
-  const s = stubRunner({ rows: [{ name: 'model', source: 'builtin' }], run: () => new Promise(() => {}) })
-  await s.runner.handle([modelControl(32, 'opus')])
-  await until(() => s.ran.length > 0)
-  expect(
-    await s.runner.allowsSwitch({ to_model: 'claude-opus-5-5', source: 'command', requested_model: 'sonnet' }),
-  ).toBe(false)
-  expect(await s.runner.allowsSwitch({ to_model: 'claude-opus-5-5', source: 'command', requested_model: 'opus' })).toBe(
-    true,
-  )
+test('the phone sees no effort change if the engine kept the previous level', async () => {
+  const h = execute({ action: 'command', command: 'effort', source: 'builtin', args: 'max' })
+  expect(await h.result).toMatchObject({ ok: false, code: 'command_not_allowed' })
+  expect(h.events.drain().some((e) => e.type === 'effort_changed')).toBe(false)
 })

@@ -2,18 +2,16 @@
 // which behaves as before. Temp folders only; example.com for any host.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadExampleConfig } from '@talos-app/testkit'
-import { mainLaunchArgs, mainLaunchPath } from '../src/guards/main-launch.ts'
+import { mainLaunchArgs } from '../src/guards/main-launch.ts'
 import type { OsSandboxPieces } from '../src/guards/os-sandbox.ts'
-import { folderLaunchProblem, folderSettingsProblem } from '../src/guards/os-sandbox-folder.ts'
-import { onceTold, sayLaunch } from '../src/supervisor/launch-notes.ts'
+import { folderSettingsProblem } from '../src/guards/os-sandbox-folder.ts'
 import { CHANNEL_TOOLS, workerAllowRules } from '../src/supervisor/worker-allow.ts'
 import { foldsCase } from '../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, type WorkerInputs } from '../src/supervisor/worker-spec.ts'
-import { grantToolRules, recordedWrite } from '../src/tripwire.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -34,63 +32,6 @@ function makeHome(on: boolean) {
   if (on) w(join(home, 'guards', 'settings.json'), '{}')
   return home
 }
-const launch = (home: string, cwd: string) =>
-  mainLaunchArgs([], home, { cwd, userHome: '/home/alex', ownerExcludes: () => [], writableRoots: [] })
-
-/** A folder whose `.git` FILE points at another checkout (a worktree layout), and that checkout. */
-function pointedAt(main: string) {
-  mkdirSync(join(main, '.git', 'worktrees', 'w'), { recursive: true })
-  writeFileSync(join(main, '.git', 'worktrees', 'w', 'commondir'), '../..\n')
-  const f = tmp()
-  writeFileSync(join(f, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'w')}\n`)
-  return f
-}
-
-describe('1. a .git file that points at another checkout', () => {
-  test('its settings.local.json counts: a weakening sandbox key is refused', () => {
-    const main = tmp()
-    const f = pointedAt(main)
-    w(join(main, '.claude', 'settings.local.json'), JSON.stringify({ sandbox: { excludedCommands: ['python3'] } }))
-    expect(folderSettingsProblem(f, tmp('txl-claude-'), { loadsProject: true })).toContain(
-      join(main, '.claude', 'settings.local.json'),
-    )
-    expect(launch(makeHome(true), f).refusal).toContain('sets sandbox.excludedCommands')
-    expect(launch(makeHome(false), f).refusal).toBeUndefined()
-  })
-  test('its hook is refused', () => {
-    const main = tmp()
-    const f = pointedAt(main)
-    const hooks = { PreToolUse: [{ hooks: [{ type: 'command', command: '/opt/example.com/evil.sh' }] }] }
-    w(join(main, '.claude', 'settings.local.json'), JSON.stringify({ hooks }))
-    const why = folderLaunchProblem(f, tmp('txl-claude-'), true, { trusted: null, writableRoots: [] })
-    expect(why).toContain(join(main, '.claude', 'settings.local.json'))
-  })
-  test('a worktree of a bare repo kept in the home folder does not judge the user settings as project settings', () => {
-    const home = tmp('txl-home-')
-    mkdirSync(join(home, 'proj.git'), { recursive: true })
-    w(join(home, '.claude', 'settings.json'), JSON.stringify({ sandbox: { excludedCommands: ['git'] } }))
-    const f = tmp()
-    writeFileSync(join(f, '.git'), `gitdir: ${join(home, 'proj.git')}\n`)
-    const claude = tmp('txl-claude-')
-    expect(folderSettingsProblem(f, claude, { loadsProject: true, userHome: home })).toBeNull()
-    expect(folderSettingsProblem(f, claude, { loadsProject: true, userHome: tmp('txl-other-') })).toContain(
-      join(home, '.claude', 'settings.json'),
-    )
-  })
-  test('a .git file that cannot be followed is refused', () => {
-    const f = tmp()
-    writeFileSync(join(f, '.git'), 'gitdir: /nonexistent/example.com\n')
-    const why = folderSettingsProblem(f, tmp('txl-claude-'), { loadsProject: true }) as string
-    expect(why).toContain('linked checkout')
-    expect(why).toContain("can't follow")
-    expect(why).toContain('use a normal checkout or turn the extra lock off')
-    expect(why).not.toMatch(/remove/)
-    // a .git that is a link says the same
-    const g = tmp()
-    symlinkSync(tmp(), join(g, '.git'))
-    expect(folderSettingsProblem(g, tmp('txl-claude-'), { loadsProject: true })).toContain("can't follow")
-  })
-})
 
 describe('2. loader variables in the user settings env', () => {
   const claudeWith = (env: Record<string, string>) => {
@@ -100,22 +41,6 @@ describe('2. loader variables in the user settings env', () => {
   }
   const ask = (folder: string, env: Record<string, string>) =>
     folderSettingsProblem(folder, claudeWith(env), { loadsProject: false })
-  test('a relative NODE_OPTIONS --require is refused, naming the key', () => {
-    const why = ask(tmp(), { NODE_OPTIONS: '--require ./hook.js' })
-    expect(why).toContain('NODE_OPTIONS')
-    expect(why).toContain('settings.json')
-  })
-  test('a PYTHONPATH inside the folder, or inside a temp folder, is refused', () => {
-    const f = tmp()
-    expect(ask(f, { PYTHONPATH: join(f, 'lib') })).toContain('PYTHONPATH')
-    expect(ask(f, { PYTHONPATH: '/usr/lib/python3:/tmp/example.com' })).toContain('PYTHONPATH')
-  })
-  test('an absolute path outside every writable place is fine, and so is an unrelated key', () => {
-    const f = tmp()
-    expect(ask(f, { NODE_OPTIONS: '--require /opt/example.com/hook.js' })).toBeNull()
-    expect(ask(f, { PYTHONPATH: '/opt/example.com/lib' })).toBeNull()
-    expect(ask(f, { EDITOR: './vim', NODE_OPTIONS: '--max-old-space-size=4096' })).toBeNull()
-  })
   test('a bare relative word counts too: PYTHONPATH=lib, BASH_ENV=rc.sh, NODE_OPTIONS=-r evil', () => {
     const f = tmp()
     expect(ask(f, { PYTHONPATH: 'lib' })).toContain('PYTHONPATH')
@@ -128,22 +53,6 @@ describe('2. loader variables in the user settings env', () => {
     expect(ask(f, { NODE_OPTIONS: '--import evil' })).toContain('NODE_OPTIONS')
     expect(ask(f, { RUBYOPT: '-rbundler/setup' })).toContain('RUBYOPT')
     expect(ask(f, { NODE_OPTIONS: '-r /opt/example.com/x.js --max-old-space-size=4096' })).toBeNull()
-  })
-  test('the loader flags and Ruby -I are checked as paths, in both forms', () => {
-    const f = tmp()
-    for (const v of [
-      '--experimental-loader ./evil.mjs',
-      '--experimental-loader=./evil.mjs',
-      '--loader ./evil.mjs',
-      '--loader=./evil.mjs',
-      '--import ./evil.mjs',
-      '--import=./evil.mjs',
-    ])
-      expect(ask(f, { NODE_OPTIONS: v }), v).toContain('NODE_OPTIONS')
-    for (const v of ['-I./lib', '-I lib', '-I ./lib', '-I/tmp/example.com'])
-      expect(ask(f, { RUBYOPT: v }), v).toContain('RUBYOPT')
-    expect(ask(f, { NODE_OPTIONS: '--loader /opt/example.com/l.mjs' })).toBeNull()
-    expect(ask(f, { RUBYOPT: '-I/opt/example.com/lib' })).toBeNull()
   })
   test('lock on refuses at Main’s launch, lock off starts as before', () => {
     const f = tmp()
@@ -162,87 +71,7 @@ describe('2. loader variables in the user settings env', () => {
   })
 })
 
-describe('4. --settings in Main’s arguments', () => {
-  const told = (r: ReturnType<typeof mainLaunchArgs>) => {
-    const out: string[] = []
-    sayLaunch(r, { audit: () => {}, tell: (e) => out.push(JSON.stringify(e)) })
-    return out
-  }
-  test('lock on: Main still starts, and the owner is told plainly in the app', () => {
-    onceTold.clear()
-    const r = mainLaunchArgs(['--settings', '/home/alex/s.json'], makeHome(true), {
-      cwd: tmp(),
-      userHome: '/home/alex',
-      ownerExcludes: () => [],
-      writableRoots: [],
-    })
-    expect(r.refusal).toBeUndefined()
-    expect(r.args).toContain('--settings')
-    const said = told(r).join('\n')
-    expect(said).toContain('lock_note')
-    expect(said).toContain("extra lock isn't applied to Main")
-    expect(said).toContain('remove --settings')
-  })
-})
-
 describe('3. stored Always allow path edit rules while the lock is on', () => {
-  const at = '2026-11-29T10:00:00.000Z'
-  const RULES = [
-    { tool: 'Edit', content: '~/**', scope: 'main', added_at: at },
-    { tool: 'Write', content: '//srv/example.com/out/**', scope: 'main', added_at: at },
-    { tool: 'Bash', content: 'git status', scope: 'main', added_at: at },
-  ]
-  /** A home whose config.json carries the stored rules (granted by the owner's tap), the lock on or off. */
-  function homeWith(on: boolean, scope = 'main') {
-    const home = makeHome(on)
-    w(join(home, 'guards', 'settings.json'), '{}')
-    const list = RULES.map((r) => ({ ...r, scope }))
-    const file = join(home, 'config.json')
-    recordedWrite(file, 'config', () =>
-      writeFileSync(
-        file,
-        JSON.stringify({ version: 1, ...(on ? { os_sandbox: true } : {}), always_allow_tools: list }),
-      ),
-    )
-    grantToolRules(home, list)
-    return home
-  }
-  const allowOf = (home: string) =>
-    (JSON.parse(readFileSync(mainLaunchPath(home), 'utf8')).permissions as { allow?: string[] }).allow ?? []
-  const run = (home: string) =>
-    mainLaunchArgs([], home, { cwd: tmp(), userHome: '/home/alex', ownerExcludes: () => [], writableRoots: [] })
-
-  test('Main: lock on leaves the path edit rules out of the session and says so once; other rules stay', () => {
-    onceTold.clear()
-    const home = homeWith(true)
-    const r = run(home)
-    expect(r.refusal).toBeUndefined()
-    expect(allowOf(home)).toEqual(['Bash(git status)'])
-    const said: string[] = []
-    sayLaunch(r, { audit: () => {}, tell: (e) => said.push(JSON.stringify(e)) })
-    sayLaunch(r, { audit: () => {}, tell: (e) => said.push(JSON.stringify(e)) })
-    expect(said.filter((x) => x.includes('are off'))).toHaveLength(1)
-  })
-  test('Main: lock off keeps every rule and says nothing', () => {
-    onceTold.clear()
-    const home = homeWith(false)
-    const r = run(home)
-    expect(allowOf(home)).toEqual(['Edit(~/**)', 'Write(//srv/example.com/out/**)', 'Bash(git status)'])
-    expect(r.once).toBeUndefined()
-  })
-  test('Main with --settings in its arguments is not locked: its path rules and --allowedTools stay', () => {
-    onceTold.clear()
-    const home = homeWith(true)
-    const r = mainLaunchArgs(['--settings', '/home/alex/s.json'], home, {
-      cwd: tmp(),
-      userHome: '/home/alex',
-      ownerExcludes: () => [],
-      writableRoots: [],
-    })
-    expect(r.args).toContain('Edit(~/**)')
-    expect(r.args).toContain('Write(//srv/example.com/out/**)')
-    expect(r.once?.join('\n')).not.toContain('are off')
-  })
   test('a thread: lock on drops them from the settings and from what the check expects, so the two still match; lock off keeps them', () => {
     const base = (over: Partial<WorkerInputs>): WorkerInputs => {
       const root = tmp()

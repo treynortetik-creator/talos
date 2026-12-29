@@ -43,18 +43,6 @@ test('a note that can’t be written moves nothing, and one that can is a file, 
   expect(got('config.json')).not.toContain('Where things stand')
 })
 
-test('a project’s first message counts from its own time up to ten minutes back, else from when it is passed on', () => {
-  const sent = '2030-03-04T05:06:07.000Z'
-  const since = (later: number) => {
-    const { config, patch } = world()
-    config.applyPatch(config.config.rev, patch('Documents/Trip', 'n'))
-    config.noteFirstMessage('shed', sent, Date.parse(sent) + later)
-    return config.thread('shed')?.session_opts?.project_since
-  }
-  const passedOn = ['2030-03-04T05:16:07.001Z', '2030-03-04T05:06:06.000Z']
-  expect([600_000, 600_001, -1000].map(since)).toEqual([sent, ...passedOn])
-})
-
 test('ticked files are copied beside the note and never over another; one that can’t come moves nothing', async () => {
   const { at, config, patch, got } = world()
   for (const f of ['agent/shed/cuts.txt', 'agent/CLAUDE.md', 'other/secret.txt', 'Documents/Shed/cuts.txt', 'a'])

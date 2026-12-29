@@ -1,5 +1,5 @@
 // #726 R1-1: a typed session command that fails after the owner switched threads must not write into the other thread's box.
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
@@ -33,8 +33,8 @@ afterEach(() => {
   useComposerStore.setState(useComposerStore.getInitialState())
 })
 
-describe('a typed command that fails after a thread switch', () => {
-  it('leaves the other thread’s box alone and keeps the command for its own thread', async () => {
+describe('a typed command that fails', () => {
+  async function startCommand() {
     const client = createFakeClient()
     const storage = createMemoryStorage()
     const ui = (id: string) => (
@@ -48,6 +48,11 @@ describe('a typed command that fails after a thread switch', () => {
     const { rerender } = render(ui('thread-a'))
     await userEvent.type(box(), '/compact')
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    return { box, rerender, ui }
+  }
+
+  it('keeps the refused command in its own thread', async () => {
+    const { box, rerender, ui } = await startCommand()
     rerender(ui('thread-b'))
     await userEvent.type(box(), 'hi')
     await act(async () => held.finish({ kind: 'error', text: 'Not now.', local: true }))
@@ -56,21 +61,18 @@ describe('a typed command that fails after a thread switch', () => {
   })
 
   it('puts nothing back when a sign-out wiped the composer while the command ran', async () => {
-    const client = createFakeClient()
-    const storage = createMemoryStorage()
-    const ui = (
-      <StorageProvider storage={storage}>
-        <ClientProvider client={client}>
-          <Composer threadId="thread-a" />
-        </ClientProvider>
-      </StorageProvider>
-    )
-    const { rerender } = render(ui)
-    await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), '/compact')
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const { rerender } = await startCommand()
     rerender(<div />) // the sign-out unmounts the box ...
     resetComposer() // ... and wipes what the composer held
     await act(async () => held.finish({ kind: 'error', text: 'Not now.', local: true }))
     expect(useComposerStore.getState().sendFailure['thread-a']).toBeUndefined()
+  })
+  it('keeps both the command and what was typed while it ran', async () => {
+    const { box: getBox } = await startCommand()
+    const box = getBox()
+    expect(box.value).toBe('')
+    await userEvent.type(box, 'newer words')
+    held.finish({ kind: 'error', text: 'Not now.', local: true })
+    await waitFor(() => expect(box.value).toBe('/compact\n\nnewer words'))
   })
 })

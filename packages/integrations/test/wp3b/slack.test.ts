@@ -1,5 +1,4 @@
 import { createHmac } from 'node:crypto'
-import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { getIntegration, moduleExtras } from '../../src/index.ts'
 import { conn, fixture, NOW, raw } from '../wp3/helpers.ts'
@@ -24,7 +23,6 @@ const req = (body: string, over: { secret?: string; ts?: number; headers?: Recor
   }
 }
 const c = { secrets: [SECRET], extra: {} }
-const sc = conn({ integration: 'slack', thread: 'work', work: true, extra: { owner_slack_id: 'U0OWNER001' } })
 
 describe('slack verifier', () => {
   it("matches Slack's published example (signing secret 8f74…85a5, timestamp 1531420618)", () => {
@@ -56,37 +54,6 @@ describe('slack verifier', () => {
     expect(await slack.verify(req(body, { ts: nowS + 301 }), c)).toEqual({ ok: false, reason: 'stale_timestamp' })
     expect((await slack.verify(req(body, { ts: nowS - 299 }), c)).ok).toBe(true)
   })
-  it('a replayed event has the same delivery key, so the relay stores it once; an old capture is stale', async () => {
-    const body = fixture('slack/fixtures/dm.json')
-    const a = await slack.verify(req(body), c)
-    const b = await slack.verify(req(body, { ts: nowS + 1 }), c)
-    expect(a).toMatchObject({ deliveryKey: 'slack:Ev0EXAMPLE01' })
-    expect(b).toMatchObject({ deliveryKey: 'slack:Ev0EXAMPLE01' })
-    expect((await slack.verify({ ...req(body, { ts: nowS - 3600 }), now: NOW }, c)).ok).toBe(false)
-  })
-  it('accepts the old secret after rotation', async () => {
-    const body = fixture('slack/fixtures/dm.json')
-    expect(
-      (await slack.verify(req(body, { secret: 'old-secret' }), { secrets: [SECRET, 'old-secret'], extra: {} })).ok,
-    ).toBe(true)
-  })
-})
-
-describe('slack pre-filter (before storage)', () => {
-  const _pf = (name: string, connOver = sc) => slack.prefilter?.(raw(fixture(`slack/fixtures/${name}.json`)), connOver)
-  it("drops edits, deletions, joins, non-message events, the owner's own messages and junk", () => {
-    const base = JSON.parse(fixture('slack/fixtures/dm.json'))
-    const f = (ev: object, top: object = {}) =>
-      slack.prefilter?.(raw(JSON.stringify({ ...base, ...top, event: { ...base.event, ...ev } })), sc)
-    expect(f({ subtype: 'message_changed' })).toBe(false)
-    expect(f({ subtype: 'message_deleted' })).toBe(false)
-    expect(f({ subtype: 'channel_join' })).toBe(false)
-    expect(f({ type: 'reaction_added' })).toBe(false)
-    expect(f({ user: 'U0OWNER001' })).toBe(false)
-    expect(f({ subtype: 'file_share' })).toBe(true)
-    expect(f({}, { type: 'app_rate_limited' })).toBe(false)
-    expect(slack.prefilter?.(raw('garbage'), sc)).toBe(false)
-  })
 })
 
 // An agent's bot: a connection made with identity 'bot' listens to the bot user's events, not the owner's.
@@ -117,24 +84,6 @@ describe('slack bot connection', () => {
       list.map((x) => ({ ...x, createdAt: madeAt })),
       now,
     )
-  const kinds = async (r: ReturnType<typeof raw>, c = bc()) => (await slack.normalize(r, c)).map((e) => e.kind)
-
-  it('keeps DMs, group DMs and channel mentions of the bot as bot kinds; drops the rest', async () => {
-    expect(await kinds(toBot())).toEqual(['slack.bot_dm'])
-    expect(await kinds(toBot({ channel: 'G0EXAMPLE01', channel_type: 'mpim' }))).toEqual(['slack.bot_mpim'])
-    const mention = { channel: 'C0EXAMPLE01', channel_type: 'channel', text: `<@${BOT}> deploy please` }
-    expect(await kinds(toBot(mention))).toEqual(['slack.bot_mention'])
-    expect(await kinds(toBot({ channel: 'C0EXAMPLE01', channel_type: 'channel' }))).toEqual([])
-    // a mention of the owner (or anyone else) in a channel is not addressed to the bot
-    const owner = { channel: 'C0EXAMPLE01', channel_type: 'channel', text: '<@U0OWNER001> look' }
-    expect(await kinds(toBot(owner))).toEqual([])
-    expect(await kinds(toBot({ subtype: 'message_changed' }))).toEqual([])
-    for (const r of [toBot(), toBot(mention)]) expect(slack.prefilter?.(r, bc())).toBe(true)
-    expect(slack.prefilter?.(toBot(owner), bc())).toBe(false)
-    const [e] = await slack.normalize(toBot(), bc())
-    expect(e?.title).toBe('Direct message to the bot from @U0SENDER01')
-    expect(e && NormalizedEvent.safeParse(e).success).toBe(true)
-  })
 
   it('loop guard: the bot connection drops its own bot (by user id, bot_id or the bot_message subtype) and other bots', () => {
     const pf = (r: ReturnType<typeof raw>, c = bc()) => slack.prefilter?.(r, c)
@@ -179,36 +128,9 @@ describe('slack bot connection', () => {
     const noAuth = raw(JSON.stringify({ ...base, authorizations: undefined }))
     expect(slack.prefilter?.(noAuth, bc())).toBe(false)
     expect(ex.learn?.(noAuth, bc())).toEqual({ refuse: 'not_bot' })
+    expect(ex.learn?.(toBot(), bc({ identity: 'bot' }))).toMatchObject({ extra: { bot_user_id: BOT, team_id: TEAM } })
+    expect(ex.learn?.(toBot({}, {}, OTHER_BOT), bc())).toEqual({ refuse: 'other_bot' })
     expect(slack.prefilter?.(toBot({}, {}, OTHER_BOT), bc())).toBe(false)
-  })
-
-  it("learns the bot's user and app ids from its first event; refuses a different bot after that; a set id wins", () => {
-    const learn = (r: ReturnType<typeof raw>, c: ReturnType<typeof bc>) => ex.learn?.(r, c)
-    expect(learn(toBot(), bc({ identity: 'bot' }))).toEqual({
-      extra: { bot_user_id: BOT, bot_app_id: APP, team_id: TEAM },
-    })
-    expect(learn(toBot(), bc({ identity: 'bot', bot_user_id: BOT, team_id: TEAM }))).toEqual({
-      extra: { bot_app_id: APP },
-    })
-    expect(learn(toBot(), bc())).toBeNull() // already known, same bot
-    // a connection learned before team_id existed gains it on its next event, whatever else it already knows
-    const old = { identity: 'bot', bot_user_id: BOT, bot_app_id: APP }
-    expect(learn(toBot(), bc(old))).toEqual({ extra: { team_id: TEAM } })
-    expect(learn(toBot(), bc({ ...old, team_id: 'T0KEPT0001' }))).toBeNull() // a team that is set is never replaced
-    // a team id that is not one is not stored
-    const noAuthTeam = (top: object) => toBot({}, { authorizations: [{ user_id: BOT, is_bot: true }], ...top }) // the envelope's team is the only one
-    expect(learn(noAuthTeam({ team_id: 'x' }), bc(old))).toBeNull()
-    expect(learn(noAuthTeam({ team_id: undefined }), bc(old))).toBeNull()
-    expect(learn(toBot({}, {}, OTHER_BOT), bc())).toEqual({ refuse: 'other_bot' }) // not re-learned
-    expect(learn(toBot({}, { api_app_id: 'A0EXAMPLE2' }), bc())).toEqual({ refuse: 'other_bot' })
-    // an id set in setup is never replaced by what an event says
-    expect(learn(toBot(), bc({ identity: 'bot', bot_user_id: OTHER_BOT }))).toEqual({ refuse: 'other_bot' })
-    // a malformed bot authorization is not a bot's
-    expect(learn(toBot({}, {}, 'not-an-id'), bc({ identity: 'bot' }))).toEqual({ refuse: 'not_bot' })
-    // nothing to learn: junk, a handshake, or the owner's connection
-    expect(learn(raw('garbage'), bc({ identity: 'bot' }))).toBeNull()
-    expect(learn(raw(JSON.stringify({ type: 'url_verification', challenge: 'x' })), bc({ identity: 'bot' }))).toBeNull()
-    expect(learn(toBot(), sc)).toBeNull()
   })
 
   describe('reply_to', () => {

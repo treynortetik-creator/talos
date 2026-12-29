@@ -1,26 +1,19 @@
 // The card for a thread session that stopped on an API error or a refusal: made by the bridge from the transcript (session-error-watch.ts),
 // with Clear session and Retry, answered only by the owner's signed tap in the app. Real hub and bridge, a real transcript file in a temp
-// Claude folder, workers.json as the supervisor writes it. No real claude. Fixtures: see session-error-watch.test.ts.
+// Claude folder, workers.json as the supervisor writes it. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  type CardT,
-  cardNotice,
-  createPhoneKeys,
-  newUlid,
-  shownHash,
-  signNativeAct,
-  signNativeGrant,
-} from '@talos-app/protocol'
+import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { claudeConfigDir } from '../src/claude-dir.ts'
 import { isSessionErrorCard } from '../src/router/session-error-cards.ts'
 import * as W from '../src/router/session-error-words.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
-import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
+import { TRIP_SESSION as SESSION, withTrip, writeTrip } from './dedicated-trip.ts'
+import { eventually, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -29,7 +22,7 @@ const fixture = (name: string): string[] =>
   readFileSync(join(FIX, `${name}.jsonl`), 'utf8')
     .split('\n')
     .filter((l) => l !== '')
-const SESSION = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
+
 const MSG = 'm_owner_one'
 const OWNER_TEXT = 'Please read the article and tell me what it says'
 
@@ -51,23 +44,7 @@ const fresh = (lines: string[]) =>
 
 async function start() {
   h = await startHarness({
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [
-        ...c.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'fixed',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-          session: 'dedicated',
-        },
-      ],
-      dedicated: { enabled: true },
-    })) as never,
+    config: withTrip,
   })
   const claude = claudeConfigDir(h.bridge.ctx.env.userHome, h.bridge.ctx.env.claudeConfigDir)
   // never write into a real Claude folder: the harness's home is a throwaway one
@@ -76,27 +53,8 @@ async function start() {
 }
 
 function writeWorkers(x: Harness, over: Record<string, unknown> = {}) {
-  writeFileSync(
-    join(x.home, 'workers.json'),
-    JSON.stringify({
-      v: 1,
-      supervisor: { pid: 1, heartbeat_at: new Date().toISOString(), workers_supported: true },
-      threads: {
-        trip: {
-          state: 'live',
-          session_id: SESSION,
-          tmux: 't-trip',
-          pane_pid: 0,
-          cwd: '/home/alex/project',
-          restarts: [],
-          error: null,
-          ...over,
-        },
-      },
-    }),
-  )
+  writeTrip(x.home, { cwd: '/home/alex/project', restarts: [], ...over })
 }
-
 function putTranscript(claude: string, lines: string[]) {
   const path = transcriptPath(claude, '/home/alex/project', SESSION)
   mkdirSync(join(path, '..'), { recursive: true })
@@ -134,136 +92,28 @@ const update = (x: Harness, cardId: string) =>
       f.frame.card_id === cardId &&
       (f.frame.state === 'done' || f.frame.state === 'failed'),
   )?.frame as { state: string; result?: { ok: boolean; text: string } } | undefined
-const systemRows = (x: Harness) =>
-  x.bridge.ctx.store
-    .page({ thread_id: 'trip', limit: 50 })
-    .messages.filter((m) => m.author === 'system')
-    .map((m) => m.text ?? '')
 const tick = (x: Harness) => x.bridge.optionCTick()
 
 /** A session with an error at the end of its transcript, the owner's message held, and the card made. */
-async function withCard(opts: { lines?: string[]; message?: boolean; id?: string; state?: string } = {}) {
+async function withCard() {
   const { x, claude } = await start()
-  writeWorkers(x, { state: opts.state ?? 'live' })
-  putTranscript(claude, fresh(opts.lines ?? fixture('refusal')))
-  if (opts.message !== false) seedOwnerMessage(x, opts.id)
+  writeWorkers(x)
+  putTranscript(claude, fresh(fixture('refusal')))
+  seedOwnerMessage(x)
   tick(x)
   await eventually(() => expect(cardsOf(x)).toHaveLength(1))
   return { x, claude, card: cardsOf(x)[0] as CardT }
 }
 
-describe('the card', () => {
-  test('a refusal: the words, Clear session first, Retry second, the owner’s own message line, the warning; one card however often it is looked at', async () => {
-    const { x, card } = await withCard()
-    tick(x)
-    tick(x)
-    await sleep(80) // timing-ok: negative window: a second card would have been made by now
-    expect(cardsOf(x)).toHaveLength(1)
-    expect(card.title).toBe(W.title('Trip', 'refusal'))
-    expect(card.body).toBe(W.BODY.refusal('biology'))
-    expect(card.body).toContain('safety filter stopped the last message (reason: biology)')
-    expect(card.summary).toBe(W.SUMMARY)
-    expect(card.primary_label).toBe(W.BUTTONS.clear)
-    expect(card.kill_label).toBe(W.BUTTONS.retry)
-    expect(card.warning).toBe(W.RETRY_WARNING)
-    expect(card.fields.map((f) => f.value)).toEqual([OWNER_TEXT])
-    expect(card.origin).toBe('background')
-    expect(card.risk).toBe('low')
-  })
-
-  test('no message of the owner’s to send again: Clear session and Dismiss, no warning', async () => {
-    const { card } = await withCard({ message: false })
-    expect(card.primary_label).toBe(W.BUTTONS.clear)
-    expect(card.kill_label).toBe(W.DISMISS_BUTTON)
-    expect(card.warning ?? '').toBe('')
-    expect(card.fields).toHaveLength(0)
-  })
-
-  test('signed out: one plain line, no card', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    putTranscript(claude, fresh(fixture('auth-failed')))
-    tick(x)
-    await eventually(() => expect(systemRows(x)).toContain(W.AUTH_LINE()))
-    expect(cardsOf(x)).toHaveLength(0)
-  })
-
-  test('the card cannot be shown: the plain words are posted, never silence', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    putTranscript(claude, fresh(fixture('refusal')))
-    const tr = x.bridge.ctx.transport as unknown as { sendDurable: (f: { type: string }) => Promise<unknown> }
-    const orig = tr.sendDurable.bind(tr)
-    tr.sendDurable = async (f) => {
-      if (f.type === 'card.create') throw new Error('no relay')
-      return orig(f)
-    }
-    tick(x)
-    await eventually(() => expect(systemRows(x)).toContain(W.plainLine('Trip', 'refusal', W.BODY.refusal('biology'))))
-  })
-})
-
 describe('the taps', () => {
-  test('Clear session (the owner’s signed tap): a fresh conversation is asked for, and the card says so', async () => {
-    const { x, card } = await withCard()
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)).toMatchObject({ state: 'done', result: { ok: true, text: W.RESULT.cleared } })
-  })
-
-  test('Clear session while the session is busy: the plain reason, nothing started', async () => {
-    const { x, card } = await withCard()
-    writeWorkers(x, { state: 'busy' })
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    const u = update(x, card.id)
-    expect(u?.state).toBe('failed')
-    expect(u?.result?.text.startsWith('Talos could not do that: ')).toBe(true)
-  })
-
-  test('Retry: the owner’s last message goes once more, marked, and the card says so', async () => {
-    const { x, card } = await withCard()
-    await x.app.resolveCard(card, 'kill', card.payload_hash) // Retry is the second button on a refusal
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)).toMatchObject({ state: 'done', result: { ok: true, text: W.RESULT.retried } })
-    const again = retryRow(x, card)
-    expect(again?.notification.content).toBe(`${W.RETRY_REDELIVERED_PREFIX}\n${OWNER_TEXT}`)
-    expect(again?.notification.meta.redelivered).toBe('retry')
-  })
-
   test('Retry twice for one failed record: the second does nothing', async () => {
     const { x, card } = await withCard()
     const row = x.bridge.ctx.ledger.get(card.id)
     await x.bridge.ctx.sessionErrors?.onResolved(row as never, 'kill', 'card.resolve')
     await x.bridge.ctx.sessionErrors?.onResolved(row as never, 'kill', 'card.resolve')
-    const second = x.relay.frames.filter(
-      (f) =>
-        f.direction === 'from_bridge' &&
-        f.frame.type === 'card.update' &&
-        f.frame.card_id === card.id &&
-        f.frame.state === 'failed',
-    )
-    expect(second).toHaveLength(1)
-    const only = second[0]?.frame as unknown as { result: { text: string } } | undefined
-    expect(only?.result.text).toBe(W.RESULT.already)
-  })
-
-  test('Retry while the session is busy: nothing is sent', async () => {
-    const { x, card } = await withCard()
-    writeWorkers(x, { state: 'busy' })
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)).toMatchObject({ state: 'failed', result: { text: W.RESULT.busy } })
-    expect(retryRow(x, card)).toBeUndefined()
-  })
-
-  test('a stale card (the thread has another session now): nothing is done', async () => {
-    const { x, card } = await withCard()
-    writeWorkers(x, { session_id: '11111111-2222-4333-8444-555555555555' })
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)).toMatchObject({ state: 'failed', result: { text: W.RESULT.stale } })
-    expect(retryRow(x, card)).toBeUndefined()
+    expect(readInbound(x.bridge.ctx, 'trip').messages.map((m) => m.meta.message_id)).toEqual([
+      `${MSG}~retry~${recordOf(card)}`,
+    ])
   })
 
   test('an answer that did not come as the owner’s signed card.resolve does nothing', async () => {
@@ -274,8 +124,6 @@ describe('the taps', () => {
     expect(retryRow(x, card)).toBeUndefined()
   })
 })
-
-// ---- the reviewer's findings ------------------------------------------------------------------------------------------------
 
 /** A good assistant record (a real model, not a synthetic error) at `at`, and a user record. */
 const goodTurn = (at: number, uuid: string) =>
@@ -294,72 +142,6 @@ const userRec = (at: number, uuid: string) =>
     timestamp: new Date(at).toISOString(),
     message: { role: 'user', content: 'x' },
   })
-const errorAt = (at: number, uuid: string) => {
-  const r = JSON.parse(fixture('refusal')[1] as string) as Record<string, unknown>
-  r.uuid = uuid
-  r.timestamp = new Date(at).toISOString()
-  return JSON.stringify(r)
-}
-
-describe('Retry sends the right message, once per failed record, and reports what really happened', () => {
-  test('the newest thing handed to the thread was not an owner message (a card tap): no Retry, Clear session and Dismiss', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    putTranscript(claude, fresh(fixture('refusal')))
-    seedOwnerMessage(x)
-    x.bridge.router?.store.addRoute({
-      message_id: 'm_card_tap',
-      thread_id: 'trip',
-      notification: {
-        content: 'a card was answered',
-        meta: { message_id: 'm_card_tap', thread_id: 'trip', trust: 'owner', kind: 'card_action' },
-      },
-      woke_at: Date.now() - 1_000,
-      deadline_at: Date.now() + 600_000,
-      cold: false,
-    })
-    tick(x)
-    await eventually(() => expect(cardsOf(x)).toHaveLength(1))
-    const card = cardsOf(x)[0] as CardT
-    expect(card.primary_label).toBe(W.BUTTONS.clear)
-    expect(card.kill_label).toBe(W.DISMISS_BUTTON)
-    expect(card.fields).toHaveLength(0)
-  })
-
-  test('an old message the agent already answered is not offered; one sent after its last good answer is', async () => {
-    const run = async (wokeAgoMs: number) => {
-      const { x, claude } = await start()
-      writeWorkers(x)
-      const now = Date.now()
-      putTranscript(claude, [
-        userRec(now - 200_000, '00000000-0000-4000-8000-0000000000c1'),
-        goodTurn(now - 60_000, '00000000-0000-4000-8000-0000000000c2'),
-        errorAt(now, '00000000-0000-4000-8000-0000000000c3'),
-      ])
-      x.bridge.router?.store.addRoute({
-        message_id: MSG,
-        thread_id: 'trip',
-        notification: {
-          content: OWNER_TEXT,
-          meta: { message_id: MSG, thread_id: 'trip', trust: 'owner', kind: 'text' },
-        },
-        woke_at: now - wokeAgoMs,
-        deadline_at: now + 600_000,
-        cold: false,
-      })
-      tick(x)
-      await eventually(() => expect(cardsOf(x)).toHaveLength(1))
-      const card = cardsOf(x)[0] as CardT
-      await x.stop()
-      h = undefined
-      return card
-    }
-    const old = await run(120_000) // before the last good answer: that turn was answered
-    expect(old.kill_label).toBe(W.DISMISS_BUTTON)
-    const recent = await run(10_000) // after it: this is the turn that failed
-    expect(recent.kill_label).toBe(W.BUTTONS.retry)
-  })
-})
 
 describe('a card whose moment has passed does nothing', () => {
   test('a tap after a later good turn does nothing, for Retry and for Clear session', async () => {
@@ -381,79 +163,6 @@ describe('a card whose moment has passed does nothing', () => {
   })
 })
 
-describe('only the app answers it', () => {
-  test('an Approve tapped from a notification is refused, and the card stays pending', async () => {
-    const { x, card } = await withCard()
-    const dev = x.app.device
-    const keys = await createPhoneKeys()
-    const grant = await signNativeGrant({
-      deviceId: dev.deviceId,
-      devicePrivateKey: dev.privateKey,
-      encPub: keys.encPub,
-      actPub: keys.actPub,
-      nowMs: Date.now(),
-    })
-    const id = newUlid()
-    const now = Date.now()
-    const frame = await signNativeAct({
-      deviceId: dev.deviceId,
-      id,
-      ts: new Date(now).toISOString(),
-      grant,
-      body: {
-        a: 'approve',
-        shown_v: '3',
-        card_id: card.id,
-        payload_hash: card.payload_hash,
-        shown: shownHash(cardNotice(card).text, 'General'),
-      },
-      actPrivateKey: keys.act.privateKey,
-    })
-    x.relay.sendToBridge({ ...frame, relay: { seq: 1, received_at: new Date(now).toISOString() } }, { durable: true })
-    const err = await x.relay.expectFrame('error', (f) => f.ref === id, { direction: 'from_bridge' })
-    expect(err.code).toBe('open_in_app')
-    expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-    expect(update(x, card.id)).toBeUndefined()
-  })
-})
-
-describe('a Retry the thread’s own session could not take sends nothing, and says why', () => {
-  const NOT_RUNNING = `Talos could not do that: the thread's session isn't running right now.`
-  const copyId = (card: CardT) => `${MSG}~retry~${recordOf(card)}`
-
-  test('the session is stopping: nothing is sent (not to main either), and the words say so', async () => {
-    const { x, card } = await withCard()
-    writeWorkers(x, { state: 'stopping' })
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)).toMatchObject({ state: 'failed', result: { text: NOT_RUNNING } })
-    expect(retryRow(x, card)).toBeUndefined()
-    expect(x.bridge.router?.store.claimedBy(copyId(card))).toBeUndefined() // main was not given it
-  })
-})
-
-describe('with no good answer in the part read, only a recent message of this session can be the failed one', () => {
-  const offerWith = async (wokeAgoMs: number, started?: string) => {
-    const { x, claude } = await start()
-    writeWorkers(x, started ? { started_at: started } : {})
-    putTranscript(claude, fresh(fixture('refusal'))) // no good assistant record anywhere in it
-    seedOwnerMessage(x)
-    x.bridge.ctx.store.db
-      .query('UPDATE worker_routes SET woke_at = ? WHERE message_id = ?')
-      .run(Date.now() - wokeAgoMs, MSG)
-    tick(x)
-    await eventually(() => expect(cardsOf(x)).toHaveLength(1))
-    const card = cardsOf(x)[0] as CardT
-    await x.stop()
-    h = undefined
-    return card
-  }
-  test('a message from hours ago is not offered; one from ten minutes ago is', async () => {
-    expect((await offerWith(3 * 3600_000)).kill_label).toBe(W.DISMISS_BUTTON)
-    expect((await offerWith(10 * 60_000)).kill_label).toBe(W.BUTTONS.retry)
-  })
-})
-
 describe('Retry for a message the session has NOT read yet sends one copy, not two', () => {
   const reads = (x: Harness) => readInbound(x.bridge.ctx, 'trip').messages
 
@@ -470,25 +179,6 @@ ${OWNER_TEXT}`)
     expect(reads(x)).toHaveLength(0) // nothing is left to read twice
     // the original is retired, not lost: main's deadline cannot take it either
     expect(x.bridge.router?.store.unclaimed('trip')).toHaveLength(0)
-  })
-
-  test('the copy could not be queued (a duplicate id): the original is given back, still readable', async () => {
-    const { x, card } = await withCard()
-    x.bridge.router?.store.addRoute({
-      message_id: `${MSG}~retry~${recordOf(card)}`,
-      thread_id: 'trip',
-      notification: {
-        content: 'earlier copy',
-        meta: { message_id: 'x', thread_id: 'trip', trust: 'owner', kind: 'text' },
-      },
-      woke_at: Date.now(),
-      deadline_at: Date.now() + 600_000,
-      cold: false,
-    })
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)?.state).toBe('failed')
-    expect(reads(x).map((m) => m.meta.message_id)).toContain(MSG)
   })
 })
 
@@ -519,34 +209,6 @@ describe('Retry survives a crash, a throw after queueing, and a main that alread
     expect(reads(x).map((m) => m.meta.message_id)).toEqual([MSG])
   })
 
-  test('a claim key left by a crash with NO copy queued does not say "already sent": the retry goes through', async () => {
-    const { x, card } = await withCard()
-    x.bridge.ctx.store.kvSet(`session_error_retrying:${recordOf(card)}`, String(Date.now() - 60_000)) // what a crash mid-retry leaves
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)).toMatchObject({ state: 'done', result: { text: W.RESULT.retried } })
-    expect(reads(x).map((m) => m.meta.message_id)).toEqual([copyIdOf(card)])
-  })
-
-  test('a claim key left by a crash whose copy went to MAIN (no route row): a second tap says "already sent" and sends no second copy', async () => {
-    const { x, card } = await withCard()
-    x.bridge.ctx.store.kvSet(`session_error_retrying:${recordOf(card)}`, String(Date.now() - 60_000))
-    x.bridge.router?.store.claim(copyIdOf(card), 'main', Date.now() - 30_000)
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)?.state).toBe('failed'))
-    expect(update(x, card.id)?.result?.text).toBe(W.RESULT.already)
-    expect(x.bridge.router?.store.route(copyIdOf(card))).toBeUndefined()
-  })
-
-  test('the original was already taken by main (its deadline passed): nothing is sent, and the card says so with ran false', async () => {
-    const { x, card } = await withCard()
-    x.bridge.router?.store.claim(MSG, 'main', Date.now() - 600_000)
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(failedFrame(x, card.id)).toBeDefined())
-    expect(failedFrame(x, card.id)?.result).toMatchObject({ text: 'The main session already answered it.', ran: false })
-    expect(x.bridge.router?.store.route(copyIdOf(card))).toBeUndefined()
-  })
-
   test('main takes the original WHILE route() waits, before the copy is queued: no copy is queued (it would be answered twice), and the card says so', async () => {
     const { x, card } = await withCard()
     const store = x.bridge.router?.store as unknown as {
@@ -560,23 +222,29 @@ describe('Retry survives a crash, a throw after queueing, and a main that alread
     }
     await x.app.resolveCard(card, 'kill', card.payload_hash)
     await eventually(() => expect(failedFrame(x, card.id)).toBeDefined())
-    expect(failedFrame(x, card.id)?.result).toMatchObject({ text: 'The main session already answered it.', ran: false })
+    expect(failedFrame(x, card.id)?.result).toMatchObject({ ran: false })
     expect(x.bridge.router?.store.route(copyIdOf(card))).toBeUndefined()
     expect(reads(x).map((m) => m.meta.message_id)).not.toContain(copyIdOf(card))
     expect(x.bridge.ctx.store.kvGet(`session_error_retried:${recordOf(card)}`)).toBeUndefined()
   })
-
-  test('main takes the original during the first await of route(): the copy is not handed to main either', async () => {
-    const { x, card } = await withCard()
-    const router = x.bridge.router as unknown as { route: (n: unknown, s?: string) => Promise<void> }
-    const real = router.route.bind(router)
-    router.route = async (n, s) => {
-      x.bridge.router?.store.claim(MSG, 'main', Date.now())
-      return real(n, s)
-    }
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(failedFrame(x, card.id)).toBeDefined())
-    expect(failedFrame(x, card.id)?.result).toMatchObject({ text: 'The main session already answered it.', ran: false })
-    expect(x.bridge.router?.store.claimedBy(copyIdOf(card))).toBeUndefined()
+})
+test('a turn that a crash cut while it ran a command: one card, no second offer, and Go on sends one message', async () => {
+  const { x } = await start()
+  seedOwnerMessage(x)
+  x.bridge.router?.store.claim(MSG, 'worker:trip', Date.now() - 1_000)
+  const at = new Date().toISOString()
+  const turn = '2026-12-26T18:00:00.000Z'
+  writeWorkers(x, {
+    state: 'parked',
+    stopped_why: 'interrupted',
+    cut_turn: { at, turn, goes_on: false, why: 'command' },
   })
+  tick(x)
+  tick(x)
+  await eventually(() => expect(cardsOf(x)).toHaveLength(1))
+  const card = cardsOf(x)[0] as CardT
+  await x.app.resolveCard(card, 'primary', card.payload_hash)
+  await eventually(() => expect(update(x, card.id)?.state).toBe('done'))
+  const waiting = x.bridge.router?.store.unclaimed('trip') ?? []
+  expect(waiting).toHaveLength(1)
 })

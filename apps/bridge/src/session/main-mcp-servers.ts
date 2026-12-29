@@ -1,6 +1,6 @@
 // The tool servers of an SDK Main, from its host to the app. Main's host (supervisor/main-sdk.ts) is its own process: it writes the
 // SDK's `mcpServerStatus()` answer to one small file when the session starts and after every /mcp command, and the bridge reads
-// that file and sends `session.mcp_servers` (ephemeral, kept nowhere, sent again now and then so a late app is filled in).
+// that file and sends `session.mcp_servers` (never stored; the relay holds the last one in memory while the Mac is connected; sent again now and then so a late app is filled in).
 // A tmux Main has no host and no file: its tools stay with the mod's inventory.
 import { join } from 'node:path'
 import { MCP_SERVERS_HEARTBEAT_MS, type McpServerEntryT, McpServerList } from '@talos-app/protocol'

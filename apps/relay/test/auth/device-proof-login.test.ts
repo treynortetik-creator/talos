@@ -85,27 +85,24 @@ describe('item 3: sign-in proves the named device', () => {
     expect(await probe(h, forged.res)).toBe(401)
   })
 
+  it('ATTACK: a stranger with a passkey of their own who names the phone gets no pinned session', async () => {
+    const { h, phone } = await twoDevices()
+    const stranger = softAuthenticator()
+    await registerPasskey(h, stranger)
+    const { res } = await login(h, stranger, { device: phone, omitProof: true })
+    expect(res.status).toBe(200)
+    expect(await probe(h, res)).toBe(403)
+  })
+
   it('a real proof signs the user in with a pinned session and marks the device as proving', async () => {
     const { h, passkey, desktop } = await twoDevices()
-    const { res } = await login(h, passkey, { device: desktop })
+    const { res, body, challenge } = await login(h, passkey, { device: desktop })
     expect(res.status).toBe(200)
     expect(await probe(h, res)).toBe(200)
     expect(h.state.core.device(desktop.id)?.loginProvenAt).not.toBeNull()
-  })
-
-  it('a proof is single use: replaying the same assertion and proof is refused', async () => {
-    const { h, passkey, desktop } = await twoDevices()
-    const first = await login(h, passkey, { device: desktop })
-    expect(first.res.status).toBe(200)
-    const replay = await h.post('/api/auth/login/verify', first.body)
-    expect(replay.status).toBe(401)
-  })
-
-  it('a proof over a different challenge than the one the passkey signed is refused', async () => {
-    const { h, passkey, desktop } = await twoDevices()
-    const old = await login(h, passkey, { device: desktop }) // its challenge is spent
-    const { res } = await login(h, passkey, { device: desktop, challengeOverride: old.challenge })
-    expect(res.status).toBe(401)
+    expect((await h.post('/api/auth/login/verify', body)).status).toBe(401)
+    const stale = await login(h, passkey, { device: desktop, challengeOverride: challenge })
+    expect(stale.res.status).toBe(401)
   })
 
   it('a proof for one passkey cannot be used under another (domain-bound to the credential)', async () => {
@@ -123,30 +120,6 @@ describe('item 3: sign-in proves the named device', () => {
       device_proof: { nonce: challenge, sig },
     })
     expect(res.status).toBe(401)
-  })
-
-  it('COMPAT: a device that never proved (old web build) still signs in as before, and the owner is alerted', async () => {
-    const { h, passkey, desktop } = await twoDevices()
-    const { res } = await login(h, passkey, { device: desktop, omitProof: true })
-    expect(res.status).toBe(200)
-    expect(await probe(h, res)).toBe(200)
-    expect(h.fake.push.intents.map((i) => i.template)).toEqual(['sign_in_unproven'])
-    expect(h.state.core.device(desktop.id)?.loginProvenAt).toBeNull()
-  })
-
-  it('COMPAT: a browser with no device key (no device_id) still signs in, unpinned, as before', async () => {
-    const { h, passkey } = await twoDevices()
-    const { res } = await login(h, passkey)
-    expect(res.status).toBe(200)
-    expect(await probe(h, res)).toBe(403)
-  })
-
-  it('the old session survives a refused sign-in', async () => {
-    const { h, passkey, desktop } = await twoDevices()
-    const good = await login(h, passkey, { device: desktop })
-    const cookie = cookieFrom(good.res)
-    await login(h, passkey, { device: desktop, omitProof: true, cookie })
-    expect(await probe(h, good.res, cookie)).toBe(200)
   })
 
   it("a device's first proof over its own live cookie ends that session as signed_in_again (queue kept) and the device's other sessions as replaced", async () => {

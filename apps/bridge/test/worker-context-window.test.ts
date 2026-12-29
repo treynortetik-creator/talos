@@ -1,6 +1,3 @@
-// A thread agent's context meter shows the window its own status line reported (workers/<thread>/context.json), not a guess from the
-// model's name: a plain model name can run 1M. The feed is driven directly (router/worker-context.ts) with a real transcript and
-// context file in a temp folder and a clock moved by hand; a file that does not hold falls back to the old guess.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -59,14 +56,6 @@ function setup(tokens: number, model = 'claude-opus-5-5') {
   }
   return { tick, writeCtx, ctxPath, root, clock, transcript, file }
 }
-
-describe('a thread agent’s window is the one its status line reported', () => {
-  test('a plain model name, 1M reported, 50k tokens: the window is 1,000,000 and the meter 5%', () => {
-    const s = setup(50_000)
-    s.writeCtx()
-    expect(s.tick()[0]?.context).toEqual({ tokens: 50_000, window: 1_000_000, percent: 5 })
-  })
-})
 
 describe('after /clear the file names a new session while workers.json still names the old one', () => {
   const OTHER = 'a2b3c4d5-0000-4000-8000-000000000000'

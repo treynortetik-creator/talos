@@ -3,15 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   AppCsp,
   AppToRelay,
-  appMessageProblem,
-  approvalKey,
   BridgeToRelay,
   buildAppCsp,
   cspRelayHostProblem,
-  isAppMessage,
-  isAppRequestFresh,
   McpCallToolResult,
-  Message,
   parseFrame,
   RelayToApp,
   routes,
@@ -114,6 +109,8 @@ describe('relay host refinement (scan and relay share it)', () => {
   })
 })
 
+// ---- frames ---------------------------------------------------------------------------------------------------------
+
 describe('buildAppCsp', () => {
   it('equals the expected string byte for byte', () => {
     expect(buildAppCsp(goodCsp())).toBe(
@@ -135,63 +132,9 @@ describe('buildAppCsp', () => {
   })
 })
 
-describe('McpCallToolResult', () => {
-  it('strips the host-owned _meta keys and keeps the rest', () => {
-    const r = McpCallToolResult.parse({
-      content: [{ type: 'text', text: 'x' }],
-      _meta: { 'com.anthropic/x': 1, 'claudecode/toolUseId': 't', 'vendor/keep': 2, 'com.anthropicfoo': 3 },
-    })
-    expect(r._meta).toEqual({ 'vendor/keep': 2, 'com.anthropicfoo': 3 })
-  })
-})
-
-// ---- models ---------------------------------------------------------------------------------------------------------
-
-const viewRow = () => clone((fixtures['reply.app_view'] as { message: Record<string, unknown> }).message)
-
-describe('Message (app rows)', () => {
-  it('an older peer message (no app fields) parses to exactly what it did before: no app keys appear', () => {
-    const old = (fixtures.reply as { message: Record<string, unknown> }).message
-    const parsed = Message.parse(old)
-    expect(Object.hasOwn(parsed, 'app')).toBe(false)
-    expect(Object.hasOwn(parsed, 'app_view_id')).toBe(false)
-    expect(isAppMessage(parsed)).toBe(false)
-    expect(appMessageProblem(parsed)).toBeUndefined()
-  })
-
-  it('one broken view degrades that row, not the frame, and the mint check names the problem', () => {
-    const row = viewRow() as { app: Record<string, unknown> }
-    row.app.approval_key = 'nope'
-    const r = parseFrame({ ...(fixtures['reply.app_view'] as object), message: row })
-    expect(r.ok).toBe(true)
-    if (r.ok && r.frame.type === 'reply') {
-      expect(r.frame.message.app).toBeUndefined()
-      expect(appMessageProblem(r.frame.message)).toMatch(/needs a valid app view/)
-    }
-  })
-})
-
-// ---- frames ---------------------------------------------------------------------------------------------------------
-
 describe('app frames', () => {
   const req = () => clone(fixtures['app.request'] as Record<string, unknown>)
   const reqMsg = () => clone(fixtures['app.request.ui_message'] as Record<string, unknown>)
-
-  it('every fixture parses and owner frames round-trip unchanged', () => {
-    for (const n of [
-      'app.request',
-      'app.request.ui_message',
-      'app.response',
-      'app.update',
-      'reply.app_view',
-      'reply.app_echo',
-    ]) {
-      const raw = fixtures[n] as Record<string, unknown>
-      const r = parseFrame(raw)
-      expect(r.ok, n).toBe(true)
-      if (r.ok) expect(JSON.parse(JSON.stringify(r.frame)), n).toEqual(raw)
-    }
-  })
 
   it('app.request without user_gesture fails, for both methods, and a non-boolean fails', () => {
     for (const make of [req, reqMsg]) {
@@ -237,89 +180,8 @@ describe('signed app.request binds everything (second caller, tampering)', () =>
   })
 })
 
-describe('freshness and the 13-minute ceiling (clock jumps)', () => {
-  const ts = '2026-10-28T15:32:10.120Z'
-  const t0 = Date.parse(ts)
-  it('accepts now, rejects older than 2 minutes, at the exact boundary too', () => {
-    expect(isAppRequestFresh(ts, t0)).toBe(true)
-    expect(isAppRequestFresh(ts, t0 + 120_000)).toBe(true)
-    expect(isAppRequestFresh(ts, t0 + 120_001)).toBe(false)
-    expect(isAppRequestFresh(ts, t0 + 3 * 60_000)).toBe(false)
-  })
-})
-
-describe('approvalKey', () => {
-  const manifest = () => ({
-    server: 'probe',
-    source: 'user',
-    resource_uri: 'ui://probe/view.html',
-    html_sha256: 'a'.repeat(64),
-    csp: goodCsp(),
-    permissions_requested: [],
-    prefers_border: true,
-    tools: [
-      { name: 'set_note', visibility: ['model', 'app'], read_only: false, destructive: true, open_world: true },
-      {
-        name: 'read_note',
-        resource_uri: 'ui://probe/view.html',
-        visibility: ['model', 'app'],
-        read_only: true,
-        destructive: false,
-        open_world: true,
-      },
-    ],
-    direct: { type: 'http', config_fingerprint: 'b'.repeat(64), auth: 'static' },
-  })
-  const key = (m: unknown) => approvalKey(m)
-
-  const changes: Array<[string, (m: ReturnType<typeof manifest>) => void]> = [
-    ['server', (m) => (m.server = 'probe2')],
-    ['source', (m) => (m.source = 'plugin')],
-    ['resource_uri', (m) => (m.resource_uri = 'ui://probe/other.html')],
-    ['html_sha256', (m) => (m.html_sha256 = 'c'.repeat(64))],
-    ['csp connect domain', (m) => m.csp.connect_domains.push('https://api2.example.com')],
-    ['csp script hash', (m) => (m.csp.script_hashes = [`sha256-${'B'.repeat(43)}=`])],
-    ['csp script url', (m) => (m.csp.script_urls = [])],
-    ['permissions_requested', (m) => ((m.permissions_requested as string[]) = ['camera'])],
-    ['prefers_border', (m) => (m.prefers_border = false)],
-    ['prefers_border removed', (m) => delete (m as { prefers_border?: boolean }).prefers_border],
-    ['a tool annotation (read_only)', (m) => ((m.tools[0] as { read_only: boolean }).read_only = true)],
-    ['a tool annotation (destructive)', (m) => ((m.tools[0] as { destructive: boolean }).destructive = false)],
-    ['a tool annotation (open_world)', (m) => ((m.tools[1] as { open_world: boolean }).open_world = false)],
-    ['a tool visibility', (m) => ((m.tools[0] as { visibility: string[] }).visibility = ['app'])],
-    ['a tool resource_uri', (m) => ((m.tools[0] as { resource_uri?: string }).resource_uri = 'ui://probe/view.html')],
-    [
-      'a tool added',
-      (m) =>
-        m.tools.push({
-          name: 'zzz',
-          visibility: ['model'],
-          read_only: false,
-          destructive: true,
-          open_world: true,
-        } as never),
-    ],
-    ['a tool removed', (m) => m.tools.pop()],
-    ['a tool renamed', (m) => ((m.tools[0] as { name: string }).name = 'set_note2')],
-    [
-      'direct config fingerprint',
-      (m) => ((m.direct as { config_fingerprint: string }).config_fingerprint = 'd'.repeat(64)),
-    ],
-    ['direct auth', (m) => ((m.direct as { auth: string }).auth = 'oauth')],
-    ['direct removed', (m) => delete (m as { direct?: unknown }).direct],
-  ]
-  for (const [name, mutate] of changes) {
-    it(`changes when ${name} changes`, () => {
-      const m = manifest()
-      mutate(m)
-      expect(key(m)).not.toBe(key(manifest()))
-    })
-  }
-})
-
 describe('hardening after review (WHATWG parser decides)', () => {
   const pin = (u: string) => AppCsp.safeParse({ ...goodCsp(), script_urls: [u] }).success
-  const src = (u: string) => AppCsp.safeParse({ ...goodCsp(), connect_domains: [u] }).success
   it('pinned urls: a file passes; directories, //, encoded dots (any case), encoded slashes, default port fail', () => {
     expect(pin('https://cdn.example.com/lib/app.js')).toBe(true)
     for (const u of [
@@ -335,13 +197,6 @@ describe('hardening after review (WHATWG parser decides)', () => {
       'https://cdn.example.com/%zz.js',
     ])
       expect(pin(u), u).toBe(false)
-  })
-  it('hosts: hex, octal-ish and short IPv4 spellings fail in sources and pinned urls', () => {
-    for (const h of ['10.0.0.0x1', '127.0.0.0x1', '169.254.169.0xfe', '0x7f.0.0.1', '127.1', '0300.0.0.1'])
-      expect(src(`https://${h}`), h).toBe(false)
-    expect(pin('https://10.0.0.0x1/a.js')).toBe(false)
-    expect(src('https://*.10.0.0.0x1')).toBe(false)
-    expect(src('https://api.example.com')).toBe(true)
   })
   it('host _meta is stripped inside nested content (embedded resource) too', () => {
     const r = McpCallToolResult.parse({

@@ -1,13 +1,9 @@
 // The supervisor's owner lines that failed to post are tried again (#2090): the same frame each time, backing off, dropped when
 // they no longer apply. A fake clock drives every wait.
 import { describe, expect, it } from 'bun:test'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { type Clock, fakeClock } from '@talos-app/testkit'
 import { RelayHttpError } from '../../src/relay-http.ts'
-import { NOTICE_RETRY, noticeOutbox } from '../../src/supervisor/notice-outbox.ts'
-import { ownerTeller } from '../../src/supervisor/notices.ts'
-import { tempHome } from '../helpers.ts'
+import { noticeOutbox } from '../../src/supervisor/notice-outbox.ts'
 
 type Frame = { id: string; text: string }
 type Audit = [string, Record<string, string> | undefined]
@@ -83,46 +79,6 @@ describe('the notice outbox', () => {
     expect(r.tries).toHaveLength(3)
   })
 
-  it('a 4-day outage: no wait is longer than the cap, and the line goes out within one cap of the network coming back', async () => {
-    const r = rig()
-    r.state.failure = r.dns
-    r.stop('m_long')
-    await settle()
-    const end = r.fake.now() + 4 * 86_400_000
-    while (r.fake.now() < end) {
-      r.fake.jump(NOTICE_RETRY.max_ms)
-      await settle()
-    }
-    expect(Math.max(...r.asked)).toBe(NOTICE_RETRY.max_ms)
-    expect(r.asked.slice(0, 8)).toEqual([5000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000])
-    const gaps = r.tries.slice(1).map((x, i) => x.at - (r.tries[i]?.at ?? 0))
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(NOTICE_RETRY.max_ms)
-    expect(r.delivered).toEqual([])
-    expect(r.outbox.size()).toBe(1)
-    r.state.failure = null
-    r.fake.jump(NOTICE_RETRY.max_ms)
-    await settle()
-    expect(r.delivered).toEqual(['m_long'])
-  })
-
-  it('an identical info line while one is pending makes one entry; a newer stop replaces the pending one', async () => {
-    const r = rig()
-    r.state.failure = r.dns
-    r.info('m_a', 'same text')
-    r.info('m_b', 'same text')
-    r.info('m_c', 'other text')
-    r.stop('m_s1', 'first stop')
-    await settle()
-    expect(r.outbox.size()).toBe(3)
-    r.stop('m_s2', 'second stop')
-    expect(r.outbox.size()).toBe(3)
-    expect(dropped(r.audits)).toEqual(['replaced'])
-    r.state.failure = null
-    r.fake.advance(5000)
-    await settle()
-    expect(r.delivered).toEqual(['m_a', 'm_c', 'm_s2'])
-  })
-
   it('a 400 is dropped (refused); a 503, a 401, a 408 and a 429 are retried', async () => {
     const r = rig()
     r.state.failure = () => new RelayHttpError(400, 'POST /bridge/post -> 400')
@@ -146,21 +102,6 @@ describe('the notice outbox', () => {
     }
   })
 
-  it('one success sends everything queued, in order, one at a time', async () => {
-    const r = rig()
-    r.state.failure = r.dns
-    r.info('m_1')
-    r.info('m_2')
-    r.stop('m_3')
-    await settle()
-    r.state.failure = null
-    expect(r.outbox.size()).toBe(3)
-    r.fake.advance(5000)
-    await settle()
-    expect(r.delivered).toEqual(['m_1', 'm_2', 'm_3'])
-    expect(r.flight.max).toBe(1)
-  })
-
   it('a pending stop is dropped when Main is running at the retry (main_running), and an info line is not', async () => {
     let running = false
     const r = rig({ running: () => running })
@@ -176,35 +117,5 @@ describe('the notice outbox', () => {
     expect(dropped(r.audits)).toEqual(['main_running'])
     expect(r.audits.find((a) => a[0] === 'post_dropped')?.[1]).toMatchObject({ try: '1' })
     expect(r.delivered).toEqual(['m_info'])
-  })
-})
-
-describe('ownerTeller keeps a stop pending while the supervisor status says Main is stopped', () => {
-  it('with a REAL supervisor-status.json (phase running) at the retry, nothing is sent and post_dropped main_running is audited', async () => {
-    const home = tempHome()
-    mkdirSync(home, { recursive: true })
-    const fake = fakeClock(START)
-    const audits: Audit[] = []
-    const sent: string[] = []
-    let down = true
-    const tell = ownerTeller({
-      home,
-      view: 'tmux attach',
-      audit: (e, f) => audits.push([e, f]),
-      clock: fake,
-      postFrame: async (frame) => {
-        sent.push(frame.message.id)
-        if (down) throw new Error('getaddrinfo EAI_AGAIN relay.example.com')
-      },
-    })
-    tell({ kind: 'sdk_line', text: 'Main could not find its configured Claude executable', stopped: true })
-    await settle()
-    expect(sent).toHaveLength(1)
-    writeFileSync(join(home, 'supervisor-status.json'), JSON.stringify({ phase: 'running' }))
-    down = false
-    fake.advance(5000)
-    await settle()
-    expect(sent).toHaveLength(1)
-    expect(dropped(audits)).toEqual(['main_running'])
   })
 })

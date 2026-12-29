@@ -166,6 +166,8 @@ export class Inbound {
   }
   /** Per-session lanes for frames that must wait behind an owner message still being handed over (inbound-lanes.ts). */
   readonly lanes = new KeyedChain()
+  readonly downloads = new Map<string, Promise<unknown>>()
+  downloadBytes = 0
   private collecting: false | 'empty' | 'replay' = false
   private collected: Item[] = []
   /** Devices whose revocation could not be written on arrival (since the last `ready`): their later messages are refused. */

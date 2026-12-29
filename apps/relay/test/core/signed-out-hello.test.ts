@@ -1,6 +1,3 @@
-// Hunt: a socket whose upgrade passed the session check but whose hello arrives AFTER "sign out everywhere" (or sign-out)
-// is not closed by that sign-out's revalidateApps (it skips sockets that have not said hello), and the hello path never
-// re-checks the session: the signed-out device gets the full `ready`, its catch-up and live frames until the next ping.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -100,15 +97,10 @@ for (const how of ['sign out everywhere', 'sign out'] as const) {
     relay.services.bus.revalidateApps()
     // ...and the app's hello, sent the moment the socket opened, arrives just after
     ws.send(helloOf(key.deviceId))
-    await new Promise((r) => setTimeout(r, t(500)))
+    await vi.waitFor(() => expect(closed).toBe(4401), { timeout: t(3000) })
     const ready = got.find((f) => f.type === 'ready')
     expect(core.db.prepare('select count(*) from auth_sessions').pluck().get()).toBe(0)
-    expect(
-      Boolean(ready && 'threads' in ready && 'open_cards' in ready),
-      'the full owner ready (threads, open cards, config) went to a signed-out socket',
-    ).toBe(false)
-    expect(ready, `signed-out socket got ready: ${JSON.stringify(ready)?.slice(0, 200)}`).toBeUndefined()
-    expect(closed).toBe(4401)
+    expect(ready).toBeUndefined()
   })
 }
 
@@ -140,7 +132,6 @@ it('a link over HTTPS answers only its own session, takes a batch once, gives `r
     expect((await post(path, body, token, 'https://evil.example.com')).status).toBe(403)
   }
   for (let i = 0; i < 2; i++) expect((await post('/send', batch)).status).toBe(204) // the second as after a lost answer
-  await new Promise((r) => setTimeout(r, t(200)))
   type Answer = { frames: string[]; close?: { code: number } }
   const poll = async (n: number) => (await (await post('/poll', { id, n })).json()) as Answer
   const types = (a: Answer) => a.frames.map((f) => (JSON.parse(f) as { type: string }).type)

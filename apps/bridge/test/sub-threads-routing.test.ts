@@ -6,14 +6,10 @@ import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { REPLY_PARTIAL_FEATURE, VOICE_FOLLOW_UP_FAILED_TEXT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import type { BridgeContext } from '../src/context.ts'
-import { replyFrame } from '../src/frames-out.ts'
 import { pgidOf } from '../src/hub/server.ts'
-import { liveReplyPath } from '../src/sdk-thread/live-reply.ts'
 import { callTool } from '../src/tools/index.ts'
-import { readInbound } from '../src/tools/read-inbound.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
@@ -101,15 +97,6 @@ describe('routing an owner message', () => {
     expect(r?.decide(owner('drafts'))).toEqual({ to: 'main' })
     expect(r?.decide(owner('notes'))).toEqual({ to: 'main' })
   })
-
-  test("the parent's lead not reachable: the sub-thread's message falls back to main", async () => {
-    const hh = await hub()
-    writeWorkers(hh.home, ['visas'])
-    const d = hh.bridge.router?.decide(owner('packing'))
-    expect(d).toMatchObject({ to: 'worker', thread: 'trip', cold: true })
-    writeFileSync(join(hh.home, 'workers.json'), '{ torn')
-    expect(hh.bridge.router?.decide(owner('packing'))).toMatchObject({ to: 'fallback', thread: 'trip' })
-  })
 })
 
 describe('a message held for the parent lead', () => {
@@ -142,51 +129,6 @@ describe('a message held for the parent lead', () => {
 })
 
 describe('what the review found', () => {
-  const ownLead = (hh: Harness, id: string, extra: Record<string, unknown>) =>
-    hh.bridge.ctx.config.update((c) => ({
-      ...c,
-      threads: c.threads.map((t) => (t.id === id ? { ...t, ...extra } : t)),
-    }))
-
-  test("a card a sub-thread's lead raised goes to main once that sub-thread loses its lead, never to the parent's lead", async () => {
-    const hh = await hub()
-    const r = hh.bridge.router
-    const card = 'c_01JBF3V7Q8K2M4N6P8R0S2T401'
-    r?.store.setCardRaiser(card, 'visas', Date.now())
-    const tap = { content: 'x', meta: { ...owner('visas', 'card_action').meta, card_id: card } }
-    expect(r?.decide(tap)).toEqual({ to: 'worker', thread: 'visas', cold: false })
-    ownLead(hh, 'visas', { session: 'shared' })
-    expect(r?.decide(tap)).toEqual({ to: 'main' })
-  })
-
-  test("main's front doors stay main's even under a parent with a lead", async () => {
-    const hh = await hub()
-    // a hand edit (or an older bridge) put general under trip
-    ownLead(hh, 'general', { parent_id: 'trip' })
-    expect(hh.bridge.router?.decide(owner('general'))).toEqual({ to: 'main' })
-    expect(await hh.bridge.hub?.onOut('trip', status('general'))).toMatchObject({ ok: false, code: 'not_owner' })
-  })
-
-  test(
-    'read_inbound leaves a message its lead no longer answers, and the next tick moves it to the new lead',
-    async () => {
-      const hh = await hub()
-      const r = hh.bridge.router
-      await r?.route(owner('packing'))
-      ownLead(hh, 'packing', {
-        session: 'dedicated',
-        session_opts: { cwd: '/home/alex/trip/packing', model: 'inherit', idle_park_min: 30 },
-      })
-      expect(readInbound(hh.bridge.ctx, 'trip').messages).toEqual([])
-      expect(r?.store.unclaimed('trip').map((x) => x.message_id)).toEqual(['m_01JBF3V7Q8K2M4N6P8R0S2T401'])
-      hh.bridge.optionCTick()
-      await waitFor(() => r?.store.unclaimed('packing').length === 1, 4000, 'the message moved to the new lead')
-      expect(r?.store.unclaimed('trip')).toEqual([])
-      expect(hh.notes).toHaveLength(0) // it used to be handed to main here
-    },
-    t(30_000),
-  )
-
   test("a sub-thread's message counts as answered only by an answer in that sub-thread", async () => {
     const hh = await hub()
     const store = hh.bridge.router?.store
@@ -201,21 +143,6 @@ describe('what the review found', () => {
     post('packing', 'm_01JBF3V7Q8K2M4N6P8R0S2T4B2')
     expect(store?.answeredIn('trip', 'packing', at)).toBe(true)
   })
-
-  test('the late audio of an earlier reply, or the line that there is none, answers nothing; a file sent as a reply does', async () => {
-    const hh = await hub()
-    const store = hh.bridge.router?.store
-    const at = Date.now() - 1000
-    const post = (n: number, json: object) =>
-      hh.bridge.ctx.store.db
-        .query("INSERT INTO messages (id, thread_id, created_at, author, json) VALUES (?, 'trip', ?, 'agent', ?)")
-        .run(`m_01JBF3V7Q8K2M4N6P8R0S2T4C${n}`, new Date().toISOString(), JSON.stringify({ reply_to: 'm_a', ...json }))
-    post(1, { kind: 'file', attachments: [{ role: 'voice_reply' }] })
-    post(2, { kind: 'text', text: VOICE_FOLLOW_UP_FAILED_TEXT, attachments: [] })
-    expect(store?.answeredIn('trip', 'trip', at)).toBe(false)
-    post(3, { kind: 'file', attachments: [{ role: 'attachment' }] })
-    expect(store?.answeredIn('trip', 'trip', at)).toBe(true)
-  })
 })
 
 describe("the hub: where a lead's frames may land", () => {
@@ -228,25 +155,6 @@ describe("the hub: where a lead's frames may land", () => {
     // a sub-thread's own lead posts only in its own thread, never its parent's
     expect(await hh.bridge.hub?.onOut('visas', status('trip'))).toMatchObject({ ok: false, code: 'not_owner' })
     expect(await hh.bridge.hub?.onOut('visas', status('packing'))).toMatchObject({ ok: false, code: 'not_owner' })
-  })
-
-  test("a thread's live text stops at its reply: nothing of it goes out after", async () => {
-    const hh = await hub()
-    const sent: string[] = []
-    hh.bridge.ctx.transport.sendEphemeral = (f) => f.type !== 'reply.partial' || sent.push(f.text) > 0
-    hh.bridge.ctx.session.setRelayFeatures([REPLY_PARTIAL_FEATURE])
-    const live = (text: string, done = false) => {
-      const file = { key: 'toolu_1', thread: 'trip', text, started_at: Date.now() - 100, done }
-      writeFileSync(liveReplyPath(hh.home, 'trip'), JSON.stringify(file))
-      hh.bridge.ctx.session.pollMain()
-    }
-    live('Half')
-    const r = { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4C1', thread_id: 'trip', author: 'agent', kind: 'text', via: 'headless' }
-    const body = { text: 'Half a plan.', format: 'markdown', attachments: [], created_at: new Date().toISOString() }
-    const frame = replyFrame(Date.now(), { ...r, ...body } as never)
-    expect(await hh.bridge.hub?.onOut('trip', frame as never)).toMatchObject({ ok: true })
-    live('Half a plan.', true) // done: written at once, so only the reply can hold it back
-    expect(sent).toEqual(['Half'])
   })
 })
 

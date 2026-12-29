@@ -307,12 +307,19 @@ export class FileMediaStore implements MediaStore {
     }).ref
   }
 
-  read(id: string): { bytes: Uint8Array; row: MediaRow } | null {
+  read(id: string): { bytes: Uint8Array; row: MediaRow } | null
+  read(id: string, head: boolean): { bytes: Uint8Array | null; row: MediaRow } | null
+  read(id: string, head = false) {
     const row = this.store.getMediaRow(id)
     if (!row || row.evicted) return null
     try {
-      const bytes = this.crypto.decrypt(readFileSync(this.blobPath(id, row.blob_name)), `media:${id}`)
-      return { bytes, row }
+      const path = this.blobPath(id, row.blob_name)
+      const aad = `media:${id}`
+      if (head) {
+        this.crypto.verifyFile(path, row.size, aad)
+        return { bytes: null, row }
+      }
+      return { bytes: this.crypto.decrypt(readFileSync(path), aad), row }
     } catch {
       return null
     }

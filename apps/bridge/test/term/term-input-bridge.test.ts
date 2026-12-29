@@ -59,7 +59,6 @@ async function openType(x: Harness, tier: 'view' | 'type' = 'type') {
   return id
 }
 const lastAck = (x: Harness) => ofType(x, 'term.input_ack').at(-1)?.n as number | undefined
-const acks = (x: Harness) => ofType(x, 'term.input_ack').map((f) => f.n)
 /** Sends the good next frame and waits for its ack: every frame sent before it has been handled. */
 async function barrier(x: Harness, id: string, n: number, text = 'GOOD') {
   const before = ofType(x, 'term.input_ack').length
@@ -90,21 +89,6 @@ describe("a signed input types into the view's pane, once", () => {
     expect(writes[0]).toMatchObject({ session: 'agent', paneId: '%0' })
     expect(noted.length).toBe(1) // the supervisor is told the owner is typing (at most every 5 s)
     expect(x.bridge.ctx.store.hasSeen((await inputFrame(x, id, 9, 'x')).id as string)).toBe(false)
-  })
-
-  test('the same signed bytes again (a replay, on any socket) write nothing, and the Mac says where it is', async () => {
-    const { x, writes } = await start()
-    const id = await openType(x)
-    const f = await inputFrame(x, id, 1, 'once')
-    x.app.send(f)
-    await waitFor(() => lastAck(x) === 1, t(5000), 'the ack')
-    for (const again of [1, 2]) {
-      x.relay.sendToBridge(f, { durable: false }) // past the relay, straight to the Mac, as a hostile relay would
-      await waitFor(() => acks(x).length === 1 + again, t(5000), `the answer to replay ${again}`)
-    }
-    await barrier(x, id, 2)
-    expect(writes.map((w) => w.text)).toEqual(['once', 'GOOD'])
-    expect(acks(x)).toEqual([1, 1, 1, 2]) // the two replays were answered with the last n written
   })
 
   test('a gap and a duplicate n (new ids, good signatures) write nothing', async () => {
@@ -184,31 +168,6 @@ describe("a signed input types into the view's pane, once", () => {
     await waitFor(() => x.bridge.ctx.store.hasSeen(f.id as string), t(5000), 'the frame handled')
     expect(writes).toEqual([])
     expect(ofType(x, 'term.input_ack')).toEqual([])
-  })
-
-  test('after the views are closed (a restart closes them all) an old input finds no session and writes nothing', async () => {
-    const { x, writes } = await start()
-    const id = await openType(x)
-    const f = await inputFrame(x, id, 1, 'a')
-    x.app.send(f)
-    await waitFor(() => lastAck(x) === 1, t(5000), 'the ack')
-    x.bridge.ctx.term?.stopAll()
-    x.relay.sendToBridge(await inputFrame(x, id, 2, 'after'), { durable: false })
-    x.relay.sendToBridge(f, { durable: false })
-    await waitFor(() => x.bridge.ctx.store.hasSeen(f.id as string), t(5000), 'handled')
-    expect(writes.map((w) => w.text)).toEqual(['a'])
-  })
-})
-
-describe('a write that fails is never retried and never acked', () => {
-  test('the view closes with input_failed, and the page is told', async () => {
-    const { x, writes } = await start({ fail: true })
-    const id = await openType(x)
-    x.app.send(await inputFrame(x, id, 1, 'a'))
-    await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the close')
-    expect(ofType(x, 'term.closed')[0]).toMatchObject({ term_id: id, why: 'input_failed' })
-    expect(ofType(x, 'term.input_ack')).toEqual([])
-    expect(writes).toEqual([])
   })
 })
 

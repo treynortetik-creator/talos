@@ -50,8 +50,7 @@ it('flag:PUBLIC_PAGE_LINKS only the owner shares a frozen page until it ends', a
       body: JSON.stringify(await action(s, dev, page, `page.${verb}`, verb === 'share' ? data : { scope: 'link' })),
     })
   const media = { bytes, claimedMime: 'text/html', name: 'test.html', origin: 'bridge' as const }
-  const pinned = rt.media.save({ ...media, appCsp: fromSpecCsp({}).csp })
-  expect((await post(pinned.ref.media_id)).status).toBe(404)
+  expect((await post(rt.media.save({ ...media, appCsp: fromSpecCsp({}).csp }).ref.media_id)).status).toBe(404)
   const link = PageLink.parse(await (await post(id)).json())
   expect(Date.parse(link.expires_at ?? '') - Date.parse(link.shared_at)).toBe(30 * 86_400_000)
   expect(await (await app.request('/api/page-links', { headers })).json()).toEqual([link])
@@ -72,10 +71,9 @@ it('flag:PUBLIC_PAGE_LINKS only the owner shares a frozen page until it ends', a
   expect(await (await post(id, 'share', edit('test words'))).json()).toEqual({ ...link, protected: true })
   expect(await (await app.request(link.url)).text()).not.toContain('<iframe')
   const unlock = (password: string) => app.request(link.url, { method, body: new URLSearchParams({ password }) })
-  const opened = await unlock('test words')
-  expect(opened.headers.get('set-cookie')).toContain(`Path=${new URL(link.url).pathname}`)
-  const cookie = opened.headers.get('set-cookie')?.split(';')[0] ?? ''
-  const visit = async () => (await app.request(link.url, { headers: { cookie } })).text()
+  const cookie = (await unlock('test words')).headers.get('set-cookie') ?? ''
+  expect(cookie).toContain(`Path=${new URL(link.url).pathname}`)
+  const visit = async () => (await app.request(link.url, { headers: { cookie: cookie.split(';')[0] } })).text()
   expect(await visit()).toBe(html)
   expect((await post(id, 'share', edit('other words'))).status).toBe(200)
   expect(await visit()).toContain('Enter the password')
@@ -83,6 +81,8 @@ it('flag:PUBLIC_PAGE_LINKS only the owner shares a frozen page until it ends', a
   expect(await (await unlock('wrong')).text()).toContain('Too many tries. Try again in 15 minutes.')
   expect((await unlock('other words')).status).toBe(429)
   expect(await (await post(id, 'share', edit())).json()).toEqual(link)
+  const { status, headers: h } = await unlock('other words')
+  expect([status, h.get('location'), h.get('set-cookie')]).toEqual([303, new URL(link.url).pathname, null])
   expect(await (await app.request(link.url)).text()).toBe(html)
   const missing = async (url: string) => {
     const r = await app.request(url)
@@ -90,6 +90,11 @@ it('flag:PUBLIC_PAGE_LINKS only the owner shares a frozen page until it ends', a
   }
   const unknown = await missing(`/s/${'a'.repeat(43)}`)
   expect(unknown).toEqual([404, expect.stringMatching(/name="viewport".*<p>This page isn't shared anymore\.<\/p>$/)])
+  const ends = db.prepare('update core_page_links set expires_at = ? where page_id = ?')
+  ends.run(Date.now() - 1, id) // past its end, before any sweep
+  expect(await missing(link.url)).toEqual(unknown)
+  ends.run(Date.now() + 60_000, id)
+  expect((await app.request(link.url)).status).toBe(200)
   expect((await post(id, 'unshare')).status).toBe(200)
   expect(await missing(link.url)).toEqual(unknown)
   const file = rt.media.save(media).ref

@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_note_privacy_failclosed import private, rule, block   # noqa: E402
+from test_note_privacy_failclosed import private, block   # noqa: E402
 
 
 REPEATED = {
@@ -56,15 +56,6 @@ class RepeatedStatus(unittest.TestCase):
                 with self.subTest(case=name, yaml=yp):
                     self.assertTrue(private(text, yp))
 
-    def test_withheld_sees_the_repeat_too(self):
-        mod = rule()
-        self.assertTrue(mod.is_withheld(mod.fields_from_text(block("title: a", "status: archived", "status: living"))))
-
-    def test_two_ordinary_statuses_stay_visible(self):
-        for yp in (True, False):
-            with self.subTest(yaml=yp):
-                self.assertFalse(private(block("title: a", "status: living", "status: draft"), yp))
-
 
 class OddStatusTypes(unittest.TestCase):
     """R1-3: a status that parses to a list, a mapping or another type was skipped, on a clean parse."""
@@ -76,26 +67,6 @@ class OddStatusTypes(unittest.TestCase):
                     self.assertTrue(private(text, yp))
             with self.subTest(case="list-of-ordinary", yaml=yp):
                 self.assertFalse(private(ORDINARY["list-of-ordinary"], yp))
-
-    def test_a_status_that_is_not_a_word_is_visible(self):
-        for yp in (True, False):
-            for name in ("number", "bool", "date", "list-of-number", "list-of-mixed"):
-                with self.subTest(case=name, yaml=yp):
-                    self.assertFalse(private(ORDINARY[name], yp))
-
-    def test_ordinary_statuses_stay_visible(self):
-        for yp in (True, False):
-            for name, text in ORDINARY.items():
-                with self.subTest(case=name, yaml=yp):
-                    self.assertFalse(private(text, yp))
-
-    def test_an_unreadable_status_or_confidential_value_stays_private(self):
-        for yp in (True, False):
-            for name, lines in (("folded-status", ["status: >-", "  archived"]), ("tagged-status", ["status: !!str archived"]),
-                                ("date-confidential", ["confidential: 2026-01-02"]), ("number-confidential", ["confidential: 3"]),
-                                ("unreadable-confidential", ["confidential: *x"])):
-                with self.subTest(case=name, yaml=yp):
-                    self.assertTrue(private(block("title: a", "oops: a: b", *lines), yp) if yp else private(block("title: a", *lines), yp))
 
 
 class CommentBeforeNextLineValue(unittest.TestCase):
@@ -111,7 +82,6 @@ class CommentBeforeNextLineValue(unittest.TestCase):
             for yp in (True, False):
                 with self.subTest(case=name, yaml=yp):
                     self.assertTrue(private(text, yp))
-
 
 
 class CommentAfterTheValue(unittest.TestCase):

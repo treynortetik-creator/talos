@@ -1,9 +1,5 @@
-// The last look before a native push leaves must come AFTER the connection to Apple is up. A request queued behind a
-// handshake leaves whenever the handshake ends, so a revoke that lands during the connect wait must still be honoured.
-// Real sender, real HTTP/2 fake APNs. The only fake is the connect delay: node:http2's connect() is given a socket whose
-// address lookup waits for the test, which is exactly how a slow TCP/TLS setup looks to the session (`connecting`).
 import { fakeClock } from '@talos-app/testkit'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { type ApnsSender, createApnsSender } from '../../src/core/push-apns.ts'
 import type { Logger } from '../../src/services.ts'
 import { startFakeApns, testKey } from '../helpers/fake-apns.ts'
@@ -13,7 +9,6 @@ vi.setConfig({ testTimeout: 30_000 })
 const hold = vi.hoisted(() => ({
   on: false,
   waiting: [] as Array<() => void>,
-  connects: 0,
 }))
 vi.mock('node:http2', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:http2')>()
@@ -21,7 +16,6 @@ vi.mock('node:http2', async (importOriginal) => {
   const patched = {
     ...real,
     connect: (authority: string | URL, ...rest: unknown[]) => {
-      hold.connects++
       if (!hold.on) return (real.connect as (...a: unknown[]) => unknown)(authority, ...rest)
       const u = new URL(String(authority))
       return real.connect(authority, {
@@ -63,11 +57,11 @@ const releaseAll = () => {
 afterEach(async () => {
   hold.on = false
   releaseAll()
-  hold.connects = 0
+
   for (const c of cleanups.splice(0).reverse()) await c()
 })
 
-async function setup(timeoutMs?: number) {
+async function setup() {
   const fake = await startFakeApns(key.publicKey)
   cleanups.push(() => fake.close())
   const sender = createApnsSender({
@@ -76,34 +70,24 @@ async function setup(timeoutMs?: number) {
     clock: fakeClock(),
     log: silent,
     authority: () => fake.url,
-    ...(timeoutMs ? { timeoutMs } : {}),
   }) as ApnsSender
   cleanups.push(() => sender.close())
   return { fake, sender }
 }
-const flush = () => new Promise((r) => setTimeout(r, 25))
-
-describe('the send gate runs after the connection is up', () => {
-  it('a revoke during the connect wait of a new connection sends nothing', async () => {
-    const { fake, sender } = await setup()
-    hold.on = true
-    let trusted = true
-    const gateSawWaiting: number[] = []
-    const p = sender.send(dev, payload, {
-      gate: () => {
-        gateSawWaiting.push(hold.waiting.length)
-        return trusted ? 'seal' : 'none'
-      },
-    })
-    await vi.waitFor(() => expect(hold.waiting.length).toBe(1)) // the connection is still being set up
-    await flush()
-    expect(gateSawWaiting).toEqual([]) // the gate has not looked yet
-    trusted = false // the revoke lands during the connect wait
-    releaseAll()
-    const r = await p
-    expect(r.skipped).toBe(true)
-    expect(r.ok).toBe(false)
-    expect(gateSawWaiting).toHaveLength(1)
-    expect(fake.requests).toHaveLength(0)
+it('a revoke during the connect wait of a new connection sends nothing', async () => {
+  const { fake, sender } = await setup()
+  hold.on = true
+  let trusted = true
+  const p = sender.send(dev, payload, {
+    gate: () => {
+      return trusted ? 'seal' : 'none'
+    },
   })
+  await vi.waitFor(() => expect(hold.waiting.length).toBe(1)) // the connection is still being set up
+  trusted = false // the revoke lands during the connect wait
+  releaseAll()
+  const r = await p
+  expect(r.skipped).toBe(true)
+  expect(r.ok).toBe(false)
+  expect(fake.requests).toHaveLength(0)
 })

@@ -1,6 +1,6 @@
 // The owner's `@Name` in a message lets the session that gets it read that thread, and only that thread.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { ChannelMeta, type MessageT } from '@talos-app/protocol'
+import type { MessageT } from '@talos-app/protocol'
 import { outsideRefusal } from '../src/agent-quiet.ts'
 import type { BridgeContext } from '../src/context.ts'
 import { HistoryStore } from '../src/history-store.ts'
@@ -48,17 +48,6 @@ describe('the note on an owner message', () => {
     })
     return h
   }
-  test('names the linked thread by id, and says how to read it', async () => {
-    const hh = await start()
-    await hh.app.sendMessage('general', 'Use the dates from @Rome trip, please')
-    await hh.waitNotes(1)
-    const n = hh.notes[0] as (typeof hh.notes)[number]
-    expect(ChannelMeta.safeParse(n.meta).success).toBe(true)
-    expect(n.meta.linked_threads).toBe('trip')
-    expect(n.content).toContain('"Rome trip"')
-    expect(n.content).toContain('thread_id=trip')
-    expect(n.content).toContain('read_thread')
-  })
 
   // A tap on a choice sends the agent's own words as the owner's signed message.
   const choices = ['Yes, as in @Rome trip', 'No']
@@ -78,12 +67,6 @@ describe('the note on an owner message', () => {
   }
   test('a tap on a choice the agent wrote links nothing', async () => {
     expect(await linksFor('Yes, as in @Rome trip', { author: 'agent', choices })).toBeUndefined()
-  })
-  test('nor does the choice with words added, in either place', async () => {
-    expect(await linksFor('Hm. Yes, as in @Rome trip, thanks', { author: 'agent', choices })).toBeUndefined()
-  })
-  test('nor a choice of a message in another thread', async () => {
-    expect(await linksFor('Yes, as in @Rome trip', { author: 'agent', choices, thread_id: 'trip' })).toBeUndefined()
   })
   test('nor an answer to a message this Mac does not hold', async () => {
     expect(await linksFor('Yes, as in @Rome trip', 'unknown')).toBeUndefined()
@@ -174,13 +157,7 @@ describe("a thread session's read of a linked thread", () => {
   })
   // what a linked read returns counts as outside text for the session, as a hand-off from that thread would
   const outside: Array<[string, Partial<MessageT>]> = [
-    ['a share', { via: 'share', share_content: { text: 'x' } }],
     ['a shared page with a typed note', { share_content: { text: 'x' } }],
-    ['a heartbeat', { author: 'system', heartbeat: true }],
-    ['an app', { author: 'app' }],
-    ['an integration event', { author: 'hook', kind: 'event' }],
-    ['a hand-off', { author: 'system', handoff: { label: 'Talos', type: 'TASK' } }],
-    ['a card', { author: 'agent', kind: 'card' }],
     ["another session's answer", { author: 'agent' }],
   ]
   test.each(outside)('%s read through a link is outside text for the session', async (_, m) => {

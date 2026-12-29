@@ -71,6 +71,15 @@ export type AppConnCtx = {
   ): Promise<boolean | FrameRejected | 'skipped'>
 }
 
+function sendReady(ctx: AppConnCtx, a: AppConn): void {
+  ctx.sendApp(a, ctx.ready(!a.limited, appReader(a), a.pingMs))
+  if (a.limited) return
+  const lists = ctx.ephemeral.threadLists
+  if (lists.mainTools) a.conn.send(lists.mainTools)
+  if (a.threadCommands) for (const text of lists.texts()) a.conn.send(text)
+  if (a.helloSeq > 0) ctx.sendCatchup(a, ctx.d.store.wentBack.catchupFrom(a.helloSeq))
+}
+
 export const appConnFrames = {
   attachApp(
     this: AppConnCtx,
@@ -218,8 +227,7 @@ export const appConnFrames = {
     }
     if (!sessionPinned(a.session)) return true
     a.limited = false
-    this.sendApp(a, this.ready(true, appReader(a), a.pingMs))
-    if (a.helloSeq > 0) this.sendCatchup(a, this.d.store.wentBack.catchupFrom(a.helloSeq))
+    sendReady(this, a)
     return true
   },
 
@@ -249,10 +257,7 @@ export const appConnFrames = {
     a.secretCard = frame.client.features?.includes(SECRET_CARD_FEATURE) === true
     a.messageFiles = frame.client.features?.includes(MESSAGE_FILES_FEATURE) === true
     a.catchupSnapshot = frame.client.features?.includes(CATCHUP_SNAPSHOT_FEATURE) === true
-    this.sendApp(a, this.ready(!a.limited, appReader(a), a.pingMs))
-    // the lists the Mac already sent, for an app that listed the feature (never to one that did not, nor to an unpaired socket)
-    if (!a.limited && a.threadCommands) for (const text of this.ephemeral.threadLists.texts()) a.conn.send(text)
-    if (!a.limited && frame.last_seq > 0) this.sendCatchup(a, this.d.store.wentBack.catchupFrom(frame.last_seq))
+    sendReady(this, a)
   },
 }
 

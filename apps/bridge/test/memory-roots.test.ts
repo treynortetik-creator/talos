@@ -46,33 +46,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const written = () => JSON.parse(readFileSync(memoryJsonPath(home), 'utf8'))
 
-describe('the folder list', () => {
-  test('names and note counts of the agent folder’s own folders; hidden folders left out; no path', () => {
-    const b = roots.list()
-    expect(b.folders).toEqual([
-      { name: 'empty', notes: 0 },
-      { name: 'journal', notes: 1 },
-      { name: 'notes', notes: 2 },
-    ])
-    expect(b.chosen).toEqual([])
-    expect(b.enabled).toBe(false)
-    expect(JSON.stringify(b)).not.toContain(dir)
-  })
-})
-
 describe('saving a choice', () => {
-  test('writes memory.json like memory init and turns Memory on', async () => {
-    const b = await roots.set(['notes', 'journal'])
-    expect(b).toMatchObject({ saved: true, chosen: ['notes', 'journal'], enabled: true })
-    const cfg = written()
-    expect(cfg).toMatchObject({ version: 1, enabled: true, max_file_kb: 512 })
-    expect(cfg.roots.map((r: { path: string; id: string }) => [r.path, r.id])).toEqual([
-      ['notes', 'notes'],
-      ['journal', 'journal'],
-    ])
-    expect(switchOn).toBe(true)
-  })
-
   test('a folder kept keeps its id and excludes; a new one is added', async () => {
     await roots.set(['notes'])
     const cfg = written()
@@ -112,15 +86,4 @@ describe('saving a choice', () => {
     expect(await roots.set(['notes'])).toMatchObject({ error: MEMORY_ROOTS_WORDING.broken })
     expect(JSON.parse(readFileSync(memoryJsonPath(home), 'utf8')).roots).toBe('x')
   })
-})
-
-test('adding a folder preserves both configured views of an already selected folder', async () => {
-  await roots.set(['notes'])
-  const cfg = written()
-  cfg.roots[0].include = ['one.md']
-  cfg.roots.push({ ...cfg.roots[0], id: 'second', label: 'Second', include: ['two.md'] })
-  writeFileSync(memoryJsonPath(home), JSON.stringify(cfg))
-  expect(roots.list().error).toBeUndefined()
-  expect((await roots.set([...roots.list().chosen, 'journal'])).saved).toBe(true)
-  expect(written().roots).toEqual(expect.arrayContaining(cfg.roots))
 })

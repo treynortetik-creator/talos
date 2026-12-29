@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 // The relay drops a device's push address when the device pairs again under a new passkey (#2212). The real App must send
 // it again by itself on the next open, although the browser never lost its subscription, or the owner silently gets no pushes.
-import { FakeRelay, NodeWebSocket, t } from '@talos-app/testkit'
+import { t } from '@talos-app/testkit'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { FakeWs, resetFakeSockets } from '../helpers/fake-ws.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 
 const SUB = { endpoint: 'https://push.example.com/abc', keys: { p256dh: 'p', auth: 'a' } }
-let relay: FakeRelay
+
 let posts: unknown[] = []
 const clients: { close(): void }[] = []
 
@@ -25,7 +27,7 @@ beforeEach(async () => {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia
   Element.prototype.scrollIntoView = () => {}
-  relay = await new FakeRelay().start()
+  resetFakeSockets()
   posts = []
   vi.stubGlobal(
     'fetch',
@@ -43,7 +45,6 @@ afterEach(async () => {
   for (const c of clients.splice(0)) c.close()
   vi.unstubAllGlobals()
   window.localStorage.clear()
-  await relay.stop()
 })
 
 async function open(path: string) {
@@ -60,10 +61,10 @@ async function open(path: string) {
   await ensureDeviceKey(storage)
   const client = createSocketClient({
     storage,
-    wsUrl: `${relay.wsBase}/ws`,
+    wsUrl: 'ws://fake.invalid/ws',
     backoff: { baseMs: 20, maxMs: 40 },
     isOnline: () => true,
-    WebSocketImpl: NodeWebSocket as unknown as typeof WebSocket,
+    WebSocketImpl: FakeWs as unknown as typeof WebSocket,
   })
   clients.push(client)
   window.history.pushState({}, '', path)
@@ -74,14 +75,5 @@ it('coming home from the pairing screen sends the push address again, with no re
   await open('/enroll')
   // pairing ends at "/", which goes straight on to the main thread
   await waitFor(() => expect(window.location.pathname).toMatch(/^\/($|t\/|threads)/), { timeout: t(10_000) })
-  await waitFor(() => expect(posts).toContainEqual(SUB), { timeout: t(10_000) })
-})
-
-it('every later open sends it again too', async () => {
-  const first = await open('/')
-  await waitFor(() => expect(posts).toContainEqual(SUB), { timeout: t(10_000) })
-  first.unmount()
-  posts = []
-  await open('/')
   await waitFor(() => expect(posts).toContainEqual(SUB), { timeout: t(10_000) })
 })

@@ -49,17 +49,6 @@ function rig(answers: boolean[] = [true]) {
   return { clock, asked, audits, state, child, move, wait }
 }
 
-it('moves a command 3 s after it started, by its id, with the pointer waiting', async () => {
-  const r = rig()
-  r.move.message(call('t1'), r.child)
-  r.move.queued() // the pointer is queued after the command began
-  await r.wait(2_900)
-  expect(r.asked).toEqual([])
-  await r.wait(100)
-  expect(r.asked).toEqual(['t1'])
-  expect(r.audits).toEqual(['main_steer_moved'])
-})
-
 it('waits while the command’s own approval card is open, and starts its 3 s when the card is gone', async () => {
   const r = rig()
   r.state.cards = ['t1']

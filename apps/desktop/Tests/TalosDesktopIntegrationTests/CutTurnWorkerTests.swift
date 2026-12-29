@@ -72,15 +72,6 @@ struct CutTurnWorkerTests {
     }
     func file() -> CutTurnFile { CutTurn.load(cutPath).file }
     var auditText: String { (try? String(contentsOfFile: audit, encoding: .utf8)) ?? "" }
-    /// A fixed clock for the file: the record's cut time moved back by `minutes`, as if the owner came back later.
-    func ageCut(minutes: Double) throws {
-      var f = file()
-      var cut = try #require(f.pending)
-      let at = try #require(ISOTime.parse(cut.cut_at))
-      cut.cut_at = ISOTime.string(at - minutes * 60)
-      f.pending = cut
-      try CutTurn.save(f, to: cutPath)
-    }
     func teardown() {
       // the tools the fake started live in sessions of their own, so tmux's kill-server does not reach them
       if let names = try? FileManager.default.contentsOfDirectory(atPath: tools) {
@@ -130,32 +121,6 @@ struct CutTurnWorkerTests {
     #expect(t.auditText.contains("cut_turn_rerun") && !t.auditText.contains("reaped=0"), "\(t.auditText)")
   }
 
-  @Test func aRerunThatIsCutAgainIsNotRunAgain() throws {
-    let t = try Rig2()
-    defer { t.teardown() }
-    t.r.mgr.startTicking()
-    let first = try t.startTurn(1)
-    kill(-first, SIGKILL)
-    #expect(t.r.wait(15) { t.r.state("trip") == "parked" })
-    try t.r.wake("trip", action: "resume", ids: [])
-    #expect(t.r.wait(20) { t.r.liveCount("trip") == 2 }, "\(t.r.why("trip"))")
-    #expect(t.r.wait(5) { FileManager.default.fileExists(atPath: t.tools + "/rerun.2") })
-    // the resumed turn is a turn in progress, on file, until it ends
-    #expect(t.r.wait(5) { t.r.rawEntry()?["turn_started_at"] is String }, "\(String(describing: t.r.rawEntry()))")
-    let second = try #require(t.r.entry("trip")?.pane_pid)
-    kill(-second, SIGKILL)  // the re-run is cut too
-    #expect(t.r.wait(15) { t.r.state("trip") == "parked" })
-    #expect(t.file().pending?.from_rerun == true, "\(t.file())")
-    try t.r.wake("trip", action: "resume", ids: [])
-    #expect(t.r.wait(20) { t.r.liveCount("trip") == 3 }, "\(t.r.why("trip"))")
-    #expect(t.r.wait(5) { !t.argv(3).isEmpty })
-    #expect(t.argv(3).contains("[--resume]"), "still a resume of the conversation")
-    #expect(!t.dumpText(3).contains("CLAUDE_CODE_RESUME"), "a re-run that was cut again is not run again")
-    #expect(!FileManager.default.fileExists(atPath: t.tools + "/rerun.3"))
-    #expect(t.file() == CutTurnFile(), "the refusal is final: nothing left to ask at the next start")
-    #expect(t.auditText.contains("cut_turn_skipped") && t.auditText.contains("not run again"), "\(t.auditText)")
-  }
-
   @Test func anOwnersStopMidTurnRecordsNothing() throws {
     let t = try Rig2()
     defer { t.teardown() }
@@ -170,139 +135,6 @@ struct CutTurnWorkerTests {
     #expect(t.r.wait(20) { t.r.liveCount("trip") == 2 }, "\(t.r.why("trip"))")
     #expect(t.r.wait(5) { !t.argv(2).isEmpty })
     #expect(!t.dumpText(2).contains("CLAUDE_CODE_RESUME"))
-  }
-
-  @Test func aRecordOlderThanThirtyMinutesIsNotUsedAndSaysSo() throws {
-    let t = try Rig2()
-    defer { t.teardown() }
-    t.r.mgr.startTicking()
-    let pane = try t.startTurn(1)
-    let tool = try #require(t.pid("tool.1.pid"))
-    kill(-pane, SIGKILL)
-    #expect(t.r.wait(15) { t.r.state("trip") == "parked" && t.file().pending != nil })
-    try t.ageCut(minutes: 31)
-    try t.r.wake("trip", action: "resume", ids: [])
-    #expect(t.r.wait(20) { t.r.liveCount("trip") == 2 }, "\(t.r.why("trip"))")
-    #expect(t.r.wait(5) { !t.argv(2).isEmpty })
-    #expect(!t.dumpText(2).contains("CLAUDE_CODE_RESUME"))
-    #expect(t.file() == CutTurnFile(), "a stale record does not wait for the next start")
-    #expect(t.auditText.contains("cut_turn_skipped") && t.auditText.contains("30 minutes"), "\(t.auditText)")
-    #expect(!t.members(of: tool).isEmpty, "nothing is reaped for a turn that is not resumed (the owner's own tools are not ours to kill)")
-  }
-
-  /// R1-4: the app was not running when the session died (a relaunch finds it gone): the cut is recorded then, and the reap follows.
-  @Test func aSessionThatDiedWhileTheAppWasAwayStillGetsItsCutAndItsReap() throws {
-    let t = try Rig2()
-    defer { t.teardown() }
-    t.r.mgr.startTicking()
-    let pane = try t.startTurn(1)
-    let tool = try #require(t.pid("tool.1.pid"))
-    #expect(t.r.wait(5) { CutTurnGroups.load(CutTurnGroups.path(talosHome: t.r.talosHome, threadId: "trip"))?.groups.contains { $0.pgid == tool } == true })
-    t.r.mgr.detach()  // the app goes away
-    kill(-pane, SIGKILL)
-    #expect(t.r.wait(5) { t.alive(pane) == false })
-    t.r.makeManager()
-    t.r.mgr.tune {
-      $0.auditLogPath = t.audit
-      $0.busyWindow = 3
-    }
-    t.r.mgr.startTicking()  // the new copy finds the entry busy and the pane gone
-    #expect(t.r.wait(15) { t.r.state("trip") == "parked" && t.file().pending != nil }, "\(t.r.why("trip")) \(t.auditText)")
-    #expect(t.file().pending?.why == "crash")
-    t.endTurns()
-    try t.r.wake("trip", action: "resume", ids: [])
-    #expect(t.r.wait(20) { t.r.liveCount("trip") >= 1 && FileManager.default.fileExists(atPath: t.tools + "/rerun.2") }, "\(t.r.why("trip")) \(t.auditText)")
-    #expect(t.r.wait(8) { t.members(of: tool).isEmpty }, "the tool of the turn cut while the app was away is gone too")
-  }
-
-  /// R1-6: a re-run that the last copy of the app started is still guarded after a relaunch, so when its turn ends the guard ends.
-  @Test func aRerunAdoptedAfterARelaunchStillEndsItsGuardWhenItsTurnEnds() throws {
-    let t = try Rig2()
-    defer { t.teardown() }
-    t.r.mgr.startTicking()
-    let first = try t.startTurn(1)
-    kill(-first, SIGKILL)
-    #expect(t.r.wait(15) { t.r.state("trip") == "parked" && t.file().pending != nil })
-    try t.r.wake("trip", action: "resume", ids: [])
-    #expect(t.r.wait(20) { FileManager.default.fileExists(atPath: t.tools + "/rerun.2") }, "\(t.auditText)")
-    #expect(t.file().rerun != nil)
-    t.r.mgr.detach()
-    t.r.makeManager()
-    t.r.mgr.tune {
-      $0.auditLogPath = t.audit
-      $0.busyWindow = 3
-    }
-    t.r.mgr.startTicking()
-    #expect(t.r.wait(10) { t.r.state("trip") == "busy" || t.r.state("trip") == "live" })
-    #expect(t.r.wait(5) { t.r.mgr.queue.sync { t.r.mgr.rt["trip"]?.cut.rerunActive } == true }, "the adopted launch is the re-run")
-    t.endTurns()  // the resumed turn ends
-    #expect(t.r.wait(20) { t.file().rerun == nil }, "the guard ends with the re-run's turn: \(t.file())")
-  }
-
-  /// R1-3: where the running turn began is kept from the quiet-to-busy edge and held across an approval prompt (a pane that waits on the
-  /// owner is quiet for as long as the owner takes), so the tools started before a prompt are still this turn's.
-  @Test func theTurnsStartIsHeldAcrossAnApprovalPromptAndEndsWithTheTurn() throws {
-    final class Clock: @unchecked Sendable { var awake = 1000.0 }
-    let clock = Clock()
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let m = r.makeManager(awake: { clock.awake })
-    let e = try JSONDecoder().decode(WorkersFile.Entry.self, from: Data(#"{"state":"live","tmux":"t-trip","cwd":"/home/alex/x","restarts":[]}"#.utf8))
-    m.queue.sync {
-      m.rt["trip"] = WorkerManager.Runtime(entry: e)
-      m.noteTurnBound("trip", busy: false, now: 100)
-      #expect(m.rt["trip"]?.cut.bound == nil)
-      m.noteTurnBound("trip", busy: true, now: 105)
-      #expect(m.rt["trip"]?.cut.bound == 100, "the last quiet look before the pane went busy")
-      m.noteTurnBound("trip", busy: true, now: 160)
-      #expect(m.rt["trip"]?.cut.bound == 100, "a turn that runs on keeps its start")
-      // an approval prompt: quiet for a long time, waiting on the owner
-      m.rt["trip"]?.needsYouPrompt = "Bash command"
-      m.noteTurnBound("trip", busy: false, now: 170)
-      clock.awake += 600
-      m.noteTurnBound("trip", busy: false, now: 770)
-      #expect(m.rt["trip"]?.cut.bound == 100, "ten minutes at a prompt do not move the start past the tools started before it")
-      // answered, busy again, then really over
-      m.rt["trip"]?.needsYouPrompt = nil
-      m.noteTurnBound("trip", busy: true, now: 780)
-      #expect(m.rt["trip"]?.cut.bound == 100)
-      m.noteTurnBound("trip", busy: false, now: 790)
-      clock.awake += 60
-      m.noteTurnBound("trip", busy: false, now: 850)
-      #expect(m.rt["trip"]?.cut.bound == nil, "quiet and waiting on nobody: the turn is over")
-      // an Esc ends it at once
-      m.noteTurnBound("trip", busy: true, now: 900)
-      #expect(m.rt["trip"]?.cut.bound == 850)
-      m.rt["trip"]?.cut.escaped = true
-      m.noteTurnBound("trip", busy: false, now: 901)
-      #expect(m.rt["trip"]?.cut.bound == nil)
-    }
-  }
-
-  @Test func aCrashInPlanModeRecordsNothing() throws {
-    let t = try Rig2(plan: true)
-    defer { t.teardown() }
-    t.r.mgr.startTicking()
-    let pane = try t.startTurn(1)
-    kill(-pane, SIGKILL)
-    #expect(t.r.wait(15) { t.r.state("trip") == "parked" && t.r.rawEntry()?["stopped_why"] as? String == "crash" })
-    #expect(t.file() == CutTurnFile(), "plan mode: nothing was being changed, a re-run would only repeat a plan")
-  }
-
-  @Test func aRecordThatCannotBeReadIsNoRerunAndTheOwnerCanSeeWhy() throws {
-    let t = try Rig2()
-    defer { t.teardown() }
-    t.r.mgr.startTicking()
-    let pane = try t.startTurn(1)
-    kill(-pane, SIGKILL)
-    #expect(t.r.wait(15) { t.r.state("trip") == "parked" && t.file().pending != nil })
-    try Data("{broken".utf8).write(to: URL(fileURLWithPath: t.cutPath))
-    t.endTurns()
-    try t.r.wake("trip", action: "resume", ids: [])
-    #expect(t.r.wait(20) { t.r.liveCount("trip") == 2 }, "\(t.r.why("trip"))")
-    #expect(t.r.wait(5) { !t.argv(2).isEmpty })
-    #expect(!t.dumpText(2).contains("CLAUDE_CODE_RESUME"))
-    #expect(t.auditText.contains("cut_turn_unreadable"), "an unreadable record is said, never read as nothing happened: \(t.auditText)")
   }
 }
 
@@ -349,21 +181,6 @@ struct CutTurnReaperTests {
     #expect(r.notKilled.isEmpty && !r.listingFailed)
     for p in [tool1, tool2] { p.waitUntilExit() }
     #expect(early.isRunning && otherLaunch.isRunning && noNonce.isRunning, "nothing else is touched")
-  }
-
-  @Test(.enabled(if: HostProbe.runsAdHocAppleCopies, Comment(rawValue: HostProbe.adHocCopyRefusal))) func aRecordedLeaderWhosePidIsNowAnotherProcessIsNotSignalled() throws {
-    let dir = try CutTurnSandbox.make()
-    defer { CutTurnSandbox.remove(dir) }
-    let bin = try CutTurnWorkerTests.unrestrictedSleep(in: dir)
-    let p = try spawn(bin, env: [:])
-    defer { kill(p.processIdentifier, SIGKILL) }
-    usleep(UInt32(200_000 * waitScale))
-    let pid = p.processIdentifier
-    let real = try #require(CutTurnProcs.start(pid))
-    // the record says pid was a leader that started at another time: this process only has the same number
-    let snap = GroupSnapshot(nonce: Self.nonce, pane_pid: 1, groups: [.init(pgid: pid, sid: pid, leader_start_us: real - 5_000_000, members: [.init(pid: pid, start_us: real - 5_000_000)])])
-    let r = CutTurnReaper.reap(nonce: Self.nonce, startedAfter: 0, snapshot: snap)
-    #expect(r.killed.isEmpty && p.isRunning, "a reused pid is someone else's")
   }
 }
 

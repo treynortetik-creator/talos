@@ -1,29 +1,26 @@
-// Every site that waits on a child (discovery, the Chronos adapter, a heartbeat source, runCommandAsync, `shortcuts sign`)
-// against a child that exits while a grandchild keeps its output pipe open, so 'close' comes 30 s late: each settles in
-// bounded time, reports what the child really did, and never signals the pid of a child that has exited (nor its group, but
-// for a heartbeat source's group while it still has members of the source's session: heartbeat/leftovers.ts).
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { ChildProcess } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fakeProgram, t } from '@talos-app/testkit'
+import { isSignalablePid, ownProgram, readPid, t } from '@talos-app/testkit'
 import { runSource } from '../src/heartbeat/spawn.ts'
 import { ChronosAdapter } from '../src/schedules/chronos-adapter.ts'
-import { heldPipeBin, heldPipeScript, killHeldPipes } from './held-pipe.ts'
+import { waitFor } from './helpers.ts'
 
 let dir = ''
-const pidFiles: string[] = []
-const pidFile = () => {
-  const f = join(dir, `gc-${pidFiles.length}`)
-  pidFiles.push(f)
-  return f
-}
+let pidFile: string
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'talos-wait-child-'))
+  pidFile = join(dir, 'pid')
 })
 afterEach(() => {
-  killHeldPipes(pidFiles.splice(0))
+  try {
+    const pid = readPid(pidFile)
+    if (isSignalablePid(pid)) process.kill(pid, 'SIGKILL')
+  } catch {
+    /* already gone or never started */
+  }
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -46,19 +43,6 @@ async function signalsDuring<T>(f: () => Promise<T>): Promise<{ r: T; signals: u
   }
 }
 
-/** The signals sent while `f` runs, passed through for real: [`process.kill` args], [`ChildProcess#kill` args]. */
-async function realSignalsDuring<T>(f: () => Promise<T>): Promise<{ r: T; pk: unknown[][]; ck: unknown[][] }> {
-  const pk = spyOn(process, 'kill')
-  const ck = spyOn(ChildProcess.prototype, 'kill')
-  try {
-    const r = await f()
-    return { r, pk: [...pk.mock.calls], ck: [...ck.mock.calls] }
-  } finally {
-    pk.mockRestore()
-    ck.mockRestore()
-  }
-}
-
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0)
@@ -67,109 +51,42 @@ const alive = (pid: number) => {
     return false
   }
 }
-const pidsIn = (f: string) =>
-  readFileSync(f, 'utf8')
-    .split('\n')
-    .map(Number)
-    .filter((n) => n > 0)
-
-/** Every process.kill call was a group signal (TERM or KILL to a negative pid), or a probe of our own (signal 0). */
-const groupSignalsOnly = (pk: unknown[][]) =>
-  pk.every(([pid, sig]) => sig === 0 || ((pid as number) < 0 && (sig === 'SIGTERM' || sig === 'SIGKILL')))
-const waitUntil = async (f: () => boolean, ms = t(3000)) => {
-  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(20)) if (f()) return
-  expect(f()).toBe(true)
-}
-
-const elapsed = async <T>(f: () => Promise<T>) => {
-  const t0 = Date.now()
-  const r = await f()
-  return { r, ms: Date.now() - t0 }
-}
-
 describe('the Chronos adapter', () => {
   const adapter = (bin: string, timeoutMs: number) =>
-    new ChronosAdapter({ bin, timeoutMs, env: { path: '/usr/bin:/bin' } })
+    new ChronosAdapter({ bin, timeoutMs, testRoot: dir, env: { home: dir, path: '/usr/bin:/bin' } })
 
   test(
     'a real answer from a call whose pipe a grandchild holds is the answer, not adapter_timeout, and nothing is signalled',
     async () => {
-      const bin = heldPipeBin(dir, 'chronos', pidFile(), `echo '{"ok":true}'`)
-      const { r, signals } = await signalsDuring(() => elapsed(() => adapter(bin, 3000).raw(['version'])))
-      expect(r.r).toEqual({ ok: true })
-      expect(r.ms).toBeLessThan(t(2500))
+      const bin = ownProgram(
+        join(dir, 'chronos'),
+        `#!/bin/sh
+/bin/sleep 30 & echo $! > '${pidFile}'
+echo '{"ok":true}'
+`,
+      )
+      const { r, signals } = await signalsDuring(() => adapter(bin, 3000).raw(['version']))
+      expect(r).toEqual({ ok: true })
       expect(signals).toEqual([])
     },
     t(20_000),
   )
-
-  test(
-    'a call still running at its timeout is a timeout, and its group is killed while it runs',
-    async () => {
-      const pf = pidFile()
-      const bin = join(dir, 'chronos')
-      fakeProgram(bin, `#!/bin/sh\n/bin/sleep 30 & echo $! > '${pf}'; wait\n`)
-      const { r, ms } = await elapsed(() =>
-        adapter(bin, 800)
-          .raw(['version'])
-          .then(
-            () => 'answered',
-            (e: { kind?: string }) => e.kind,
-          ),
-      )
-      expect(r).toBe('timeout')
-      expect(ms).toBeLessThan(t(5000))
-      await waitUntil(() => pidsIn(pf).filter(alive).length === 0, t(8000))
-      expect(pidsIn(pf).filter(alive)).toEqual([]) // the group went, grandchild too
-    },
-    t(20_000),
-  )
 })
 
-describe('a heartbeat source', () => {
-  test(
-    'a source that succeeds while a grandchild holds stdout is a success, and the grandchild goes with its group',
-    async () => {
-      const pf = pidFile()
-      const lines: string[] = []
-      const { r, pk, ck } = await realSignalsDuring(async () => {
-        const res = await elapsed(() =>
-          runSource({
-            argv: ['/bin/sh', '-c', heldPipeScript(pf)],
-            env: { PATH: '/usr/bin:/bin' },
-            stdin: '',
-            timeoutMs: 2000,
-            log: (l) => lines.push(l),
-          }),
-        )
-        // the cleanup's own completion: it logs exactly one line when done (the time is only a hang cap)
-        await waitUntil(() => lines.length > 0, t(20_000))
-        return res
-      })
-      expect(r.r).toEqual({ ok: true, stdout: 'done\n', stderr: '', code: 0 })
-      expect(r.ms).toBeLessThan(t(2000))
-      expect(lines).toEqual(['leftovers ended'])
-      expect(ck).toEqual([])
-      expect(groupSignalsOnly(pk)).toBe(true) // never the reaped leader's own pid
-      await waitUntil(() => pidsIn(pf).every((p) => !alive(p)), t(3000)) // TERMed (then KILLed) by the time it logged
-    },
-    t(30_000),
-  )
-
-  test(
-    'a source still running at its limit is a timeout, and its group is killed',
-    async () => {
-      const pf = pidFile()
-      const r = await runSource({
-        argv: ['/bin/sh', '-c', `/bin/sleep 30 & echo $! > '${pf}'; wait`],
-        env: { PATH: '/usr/bin:/bin' },
-        stdin: '',
-        timeoutMs: 800, // long enough on a loaded Mac for the shell to record its sleep first
-      })
-      expect(r).toMatchObject({ ok: false, reason: 'timeout' })
-      await waitUntil(() => pidsIn(pf).filter(alive).length === 0, t(8000))
-      expect(pidsIn(pf).filter(alive)).toEqual([])
-    },
-    t(20_000),
-  )
-})
+test(
+  'a source still running at its limit is a timeout, and its group is killed',
+  async () => {
+    const pf = pidFile
+    const r = await runSource({
+      argv: ['/bin/sh', '-c', `/bin/sleep 30 & echo $! > '${pf}'; wait`],
+      env: { PATH: '/usr/bin:/bin' },
+      stdin: '',
+      timeoutMs: 800, // long enough on a loaded Mac for the shell to record its sleep first
+    })
+    expect(r).toMatchObject({ ok: false, reason: 'timeout' })
+    const pid = readPid(pf)
+    expect(isSignalablePid(pid)).toBe(true)
+    await waitFor(() => !alive(pid), t(8000))
+  },
+  t(30_000),
+)

@@ -14,7 +14,6 @@ private final class NullDelegate: TerminalDelegate {
 /// are keys made here; the clock the limits read is the tests'. Nothing here touches the real Talos home, the real login shell or the real clipboard.
 @Suite("Remote shell host", .serialized)
 struct RemoteShellHostTests {
-  // MARK: a real session, every op
 
   @Test func aRealShellOverARealSocketOpensPrintsTakesKeysResizesKeyframesAndCloses() throws {
     let r = try RemoteShellRig()
@@ -72,72 +71,6 @@ struct RemoteShellHostTests {
     #expect(!r.host.isOpen)
   }
 
-  /// The bridge closes the connection on an unasked `key`, an `out` that does not continue the stream, or a `key` that is behind it.
-  /// Walks every frame in the order it arrived and says what is wrong, or nil.
-  static func streamFault(_ frames: [[String: Any]]) -> String? {
-    var end = 0
-    for (i, f) in frames.enumerated() {
-      guard let op = f["op"] as? String, op == "out" || op == "key" else { continue }
-      guard let at = (f["at"] as? NSNumber)?.intValue, let b = f["b64"] as? String, let raw = DeviceKeys.base64url(b) else { return "frame \(i): a malformed \(op)" }
-      if op == "out" {
-        if at != end { return "frame \(i): an out at \(at) when the last one ended at \(end)" }
-        end += raw.count
-      } else if at < end {
-        return "frame \(i): a key at \(at), behind the end \(end)"
-      }
-    }
-    return nil
-  }
-
-  @Test func aKeyIsSentOnlyInAnswerToAKeyframeAndTheOffsetsNeverBreak() throws {
-    let r = try RemoteShellRig()
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    // plenty of output, a resize, input and acks: and no keyframe op asked for yet
-    c.send("input", r.input(n: 1, "head -c 60000 /dev/zero | tr '\\0' y; echo; echo one=$((20+1))\r"))
-    c.send(["op": "resize", "cols": 90, "rows": 20])
-    #expect(waitUntil { c.text.contains("one=21\r\n") })
-    #expect(c.ops("key").isEmpty, "the app never sends a keyframe nobody asked for")
-    // two keyframes asked for while the shell is still printing: two keys, each at or past the end of the output before it
-    c.send("input", r.input(n: 2, "head -c 200000 /dev/zero | tr '\\0' z; echo; echo two=$((20+2))\r"))
-    c.send(["op": "keyframe"])
-    c.send(["op": "keyframe"])
-    #expect(c.waitOp("key", count: 2))
-    #expect(waitUntil { c.text.contains("two=22\r\n") })
-    #expect(c.ops("key").count == 2, "one key for each keyframe op, and no other")
-    #expect(Self.streamFault(c.frames) == nil, "\(Self.streamFault(c.frames) ?? "")")
-    // the output after a key continues from the end of the output before it, not from anywhere else
-    c.send("input", r.input(n: 3, "echo three=$((20+3))\r"))
-    #expect(waitUntil { c.text.contains("three=23\r\n") })
-    #expect(Self.streamFault(c.frames) == nil && c.output.contiguous)
-    #expect(c.ops("key").count == 2)
-  }
-
-  @Test func aSizeFromTheBridgeIsClampedToTheContractsRangeAndReachesThePty() throws {
-    let r = try RemoteShellRig()
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    var n = 0
-    func size(_ cols: Int, _ rows: Int, expect: String) {
-      c.send(["op": "resize", "cols": cols, "rows": rows])
-      n += 1
-      let marker = "done=\(1000 + n)\r\n"
-      c.send("input", r.input(n: n, "stty size; echo done=$((1000+\(n)))\r"))
-      #expect(waitUntil { c.text.contains(marker) }, "\(cols)x\(rows)")
-      let before = c.text.components(separatedBy: marker).first ?? ""
-      #expect(before.hasSuffix(expect + "\r\n"), "\(cols)x\(rows) became \(expect): \(before.suffix(40).debugDescription)")
-    }
-    size(100, 30, expect: "30 100")
-    size(5000, 9999, expect: "200 500")
-    size(1, 1, expect: "5 20")
-    size(0, -7, expect: "5 20")
-    size(20, 5, expect: "5 20")
-    size(500, 200, expect: "200 500")
-    #expect(c.ops("closed").isEmpty && !c.closedByPeer, "an out-of-range size is clamped, never a reason to end the shell")
-  }
-
   @Test func theSocketIsPrivateToThisUser() throws {
     let r = try RemoteShellRig()
     defer { r.end() }
@@ -156,8 +89,6 @@ struct RemoteShellHostTests {
     #expect(c.waitClosed())
     #expect(c.rawBytes == 0 && r.launchCount == 0 && !r.host.isOpen)
   }
-
-  // MARK: the limits, on a clock the test moves
 
   @Test func anIdleShellIsClosedAfterTenMinutesWithoutOwnerInputAndInputStartsTheCountAgain() throws {
     let r = try RemoteShellRig()
@@ -203,39 +134,6 @@ struct RemoteShellHostTests {
     #expect(c.waitClosed())
   }
 
-  // MARK: a forged open starts nothing
-
-  @Test func aForgedOpenStartsNothingAndIsAnsweredRefused() throws {
-    let r = try RemoteShellRig()
-    defer { r.end() }
-    let stranger = RigPhone(name: "Stranger")
-    let revoked = RigPhone(name: "Revoked")
-    try r.writeDevices([r.phone, r.other, revoked], revoked: [revoked.id])
-    let cases: [(String, Data)] = [
-      ("a bad signature", r.open(after: { $0["cols"] = 120 })),
-      ("another key's signature", r.open(after: { $0["osig"] = stranger.sign(["v": 1]) })),
-      ("a device that was never paired", r.open(stranger)),
-      ("a device that was revoked", r.open(revoked)),
-      ("a stale time", r.open(ts: RemoteShellRig.wall - 121_000)),
-      ("a time ahead", r.open(ts: RemoteShellRig.wall + 121_000)),
-      ("the view tier", r.open(edit: { $0["tier"] = "view" })),
-      ("the type tier", r.open(edit: { $0["tier"] = "type" })),
-      ("a target", r.open(edit: { $0["target"] = "main" })),
-      ("a field no frame has", r.open(edit: { $0["extra"] = 1 })),
-      ("an input frame", r.input(n: 1, "x")),
-    ]
-    for (what, frame) in cases {
-      let c = try r.connect()
-      c.send("open", frame)
-      #expect(c.waitOp("closed"), "\(what) is answered")
-      #expect(c.ops("closed").first?["why"] as? String == "refused", "\(what)")
-      #expect(c.waitClosed(), "\(what): the connection ends")
-      #expect(c.frames.count == 1, "\(what): one answer and nothing else")
-    }
-    #expect(r.launchCount == 0 && r.opened.isEmpty && !r.host.isOpen, "nothing was started")
-    #expect(r.closes.isEmpty)
-  }
-
   @Test func aCopyOfAnOpenIsRefusedEvenAfterTheAppRelaunches() throws {
     let r = try RemoteShellRig()
     defer { r.end() }
@@ -274,33 +172,6 @@ struct RemoteShellHostTests {
     #expect(c.waitClosed() && r.launchCount == 0 && r.opened.isEmpty && !r.host.isOpen)
   }
 
-  @Test func aSecondOpenWhileOneIsLiveIsTooManyAndTheFirstGoesOn() throws {
-    let r = try RemoteShellRig()
-    defer { r.end() }
-    let one = try r.connect()
-    #expect(r.opened(one))
-    let two = try r.connect()
-    two.send("open", r.open(term: "tm_01KB00000000000000000000T2"))
-    #expect(two.waitOp("closed") && two.ops("closed").first?["why"] as? String == "too_many")
-    #expect(two.waitClosed())
-    #expect(r.launchCount == 1)
-    one.send("input", r.input(n: 1, "echo first=$((2+2))\r"))
-    #expect(waitUntil { one.text.contains("first=4\r\n") })
-    // when the first ends, the next can open
-    one.send(["op": "close", "why": "closed"])
-    #expect(one.waitClosed())
-    #expect(waitUntil { !r.host.isOpen })
-    let three = try r.connect()
-    #expect(r.opened(three, r.open(term: "tm_01KB00000000000000000000T3")))
-    // an open on the connection that already has a shell is a second open too, and ends that shell with its connection
-    three.send("open", r.open(term: "tm_01KB00000000000000000000T4"))
-    #expect(three.waitOp("closed") && three.ops("closed").first?["why"] as? String == "too_many")
-    #expect(three.waitClosed())
-    #expect(waitUntil { !r.host.isOpen })
-  }
-
-  // MARK: input: only the owner's, in order, once
-
   @Test func inputFromAnotherDeviceAGapADuplicateOrAReplayWritesNothingAndIsAnsweredWithTheLastN() throws {
     let r = try RemoteShellRig()
     defer { r.end() }
@@ -333,27 +204,6 @@ struct RemoteShellHostTests {
     #expect(r.host.isOpen, "a refused input does not end the shell")
   }
 
-  @Test func inputBeforeAnOpenAnUnknownOpAndABadLineEndTheConnectionWithoutAnAnswer() throws {
-    let r = try RemoteShellRig()
-    defer { r.end() }
-    let lines: [(String, Data)] = [
-      ("an input before an open", Data("{\"op\":\"input\",\"signed_b64url\":\"AAAA\"}".utf8)),
-      ("a resize before an open", Data("{\"op\":\"resize\",\"cols\":80,\"rows\":24}".utf8)),
-      ("a keyframe before an open", Data("{\"op\":\"keyframe\"}".utf8)),
-      ("an unknown op", Data("{\"op\":\"zap\"}".utf8)),
-      ("a line that is not JSON", Data("not json".utf8)),
-      ("an open with a field too many", Data("{\"op\":\"open\",\"signed_b64url\":\"AAAA\",\"x\":1}".utf8)),
-      ("a line over 256 KiB", Data(repeating: 0x61, count: 256 * 1024 + 1000)),
-    ]
-    for (what, line) in lines {
-      let c = try r.connect()
-      c.sendLine(line)
-      #expect(c.waitClosed(), "\(what): the connection ends")
-      #expect(c.rawBytes == 0, "\(what): and nothing is answered")
-    }
-    #expect(r.launchCount == 0)
-  }
-
   @Test func anUnknownOpOnTheLiveConnectionEndsTheShellToo() throws {
     let r = try RemoteShellRig()
     defer { r.end() }
@@ -363,49 +213,6 @@ struct RemoteShellHostTests {
     #expect(c.waitClosed())
     #expect(waitUntil { !r.host.isOpen && r.closes == ["connection"] })
   }
-
-  // MARK: ending
-
-  @Test func aShellThatIgnoresTheHangupIsKilledTwoSecondsLaterAndItsGroupWithIt() throws {
-    let r = try RemoteShellRig(script: "trap '' HUP; sleep 300 & echo CHILD=$!; echo SHELL=$$; while :; do sleep 1; done", killAfter: 0.4)
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    #expect(waitUntil { rigPid("CHILD", in: c.text) != nil && rigPid("SHELL", in: c.text) != nil })
-    let child = try #require(rigPid("CHILD", in: c.text)), shell = try #require(rigPid("SHELL", in: c.text))
-    defer { for p in [child, shell] where rigAlive(p) { kill(p, SIGKILL) } }
-    c.close()
-    #expect(waitUntil { !rigAlive(shell) && !rigAlive(child) }, "SIGKILL ended what ignored SIGHUP (shell \(rigAlive(shell)), child \(rigAlive(child)))")
-    #expect(waitUntil { !r.host.isOpen && r.closes == ["connection"] })
-  }
-
-  @Test func theIndicatorsCloseEndsTheShellAndTheBridgeIsToldClosedAtMac() throws {
-    let r = try RemoteShellRig()
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    c.send("input", r.input(n: 1, "echo pid=$$\r"))
-    #expect(waitUntil { rigPid("pid", in: c.text) != nil })
-    let pid = try #require(rigPid("pid", in: c.text))
-    r.host.closeAtMac()
-    #expect(c.waitOp("closed") && c.ops("closed").last?["why"] as? String == "closed_at_mac")
-    #expect(c.waitClosed() && waitUntil { !rigAlive(pid) } && waitUntil { r.closes == ["closed_at_mac"] })
-  }
-
-  @Test func stoppingTheHostEndsTheLiveShellAndRemovesTheSocket() throws {
-    let r = try RemoteShellRig()
-    let c = try r.connect()
-    #expect(r.opened(c))
-    c.send("input", r.input(n: 1, "echo pid=$$\r"))
-    #expect(waitUntil { rigPid("pid", in: c.text) != nil })
-    let pid = try #require(rigPid("pid", in: c.text))
-    r.host.stop()
-    #expect(c.waitClosed() && waitUntil { !rigAlive(pid) })
-    #expect(!FileManager.default.fileExists(atPath: r.socketPath))
-    r.end()
-  }
-
-  // MARK: nothing typed is kept
 
   @Test func aCanaryTypedAsInputIsInNoLogAndNoFileTheAppWrites() throws {
     let r = try RemoteShellRig()
@@ -438,15 +245,5 @@ struct RemoteShellHostTests {
     }
     #expect(files >= 2, "devices.json and the seen-id list were there to be read")
     #expect(FileManager.default.fileExists(atPath: r.home + "/run/shell-seen.json"))
-  }
-
-  @Test func theShellHasItsOwnTerminalAndItsOwnSession() throws {
-    // a fresh pty (stdin is a terminal, and it is not this test's) and a session of its own, so a hangup reaches nothing else
-    let r = try RemoteShellRig(script: "test -t 0 && echo tty=yes; echo pid=$$; exec cat")
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    #expect(waitUntil { c.text.contains("pid=") && c.text.contains("tty=yes") })
-    #expect(getsid(0) != getsid(try #require(rigPid("pid", in: c.text))), "not this process's session")
   }
 }

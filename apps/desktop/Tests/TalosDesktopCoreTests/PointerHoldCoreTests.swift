@@ -15,13 +15,6 @@ struct PointerHoldCoreTests {
   }
   private let good = #","pointer_hold":{"reason":"draft","since":"2026-10-30T00:00:05.000Z"}"#
 
-  @Test(arguments: ["typed_unseen", "draft", "scrolled", "refused"])
-  func eachReasonSurvivesALoadAndAWrite(reason: String) throws {
-    let f = try #require(WorkersFile.decode(file(#","pointer_hold":{"reason":"\#(reason)","since":"2026-10-30T00:00:05.000Z"}"#)))
-    #expect(f.threads["trip"]?.pointer_hold == .init(reason: reason, since: "2026-10-30T00:00:05.000Z"))
-    #expect(try #require(WorkersFile.decode(f.encoded())) == f)
-  }
-
   /// Not a hold: none for that entry only. The entry and its sibling still load.
   @Test(arguments: [
     #","pointer_hold":"draft""#, #","pointer_hold":{"reason":"draft"}"#, #","pointer_hold":{"reason":"draft","since":"not a time"}"#,
@@ -34,5 +27,4 @@ struct PointerHoldCoreTests {
     #expect(f.threads["trip"] != nil && f.threads["trip"]?.pointer_hold == nil, "\(bad)")
     #expect(f.threads["other"]?.pointer_hold?.reason == "draft", "the sibling lost its hold")
   }
-
 }

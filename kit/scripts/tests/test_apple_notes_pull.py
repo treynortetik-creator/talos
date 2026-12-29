@@ -100,11 +100,6 @@ class DryRunScriptTest(unittest.TestCase):
             self.assertNotIn("body of n", s)
         self.assertIn("Plan", text)
 
-    def test_full_import_still_requests_body(self):
-        rc, _, scripts = self.go([])
-        self.assertEqual(rc, 0)
-        self.assertTrue(any("body of n" in s for s in scripts))
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -433,6 +433,7 @@ public final class AutoUpdater: @unchecked Sendable {
     if on, !ownsPending, claimCheckNow() { return manualCheckLocked(manual: false) }
     if !on { _ = claimCheckNow() }  // switched off: the request is answered by the window's own words, never left to pile up
     guard on else {
+      unlink(retryZip)
       if !saidOff { audit("off") }
       saidOff = true
       switch phase {
@@ -555,6 +556,14 @@ public final class AutoUpdater: @unchecked Sendable {
     try? FileManager.default.removeItem(atPath: (r.zip as NSString).deletingLastPathComponent)
   }
 
+  var retryZip: String { dir + "/retry.zip" }
+
+  func keepZipForRetry(_ m: ReleaseManifest) {
+    let folder = dir + "/" + m.version
+    rename(folder + "/" + m.zipName, retryZip)
+    try? FileManager.default.removeItem(atPath: folder)
+  }
+
   // MARK: the check
 
   /// `manual`: the owner pressed (Try again, Check for Updates): a release that failed in the last day, or is paused after a rollback, is tried.
@@ -622,7 +631,10 @@ public final class AutoUpdater: @unchecked Sendable {
     switch d {
     case .install: hooks.onRelease(ReleaseNotes(version: m.version, tag: m.tag))
     case .tooOld: return refuse(m, .tooOld)
-    case .upToDate, .downgrade, .unknownRunning: return setStatus(agentCodeBehind() ? .finishUpdate(version: running) : .upToDate(version: running))
+    case .upToDate:
+      unlink(retryZip)
+      fallthrough
+    case .downgrade, .unknownRunning: return setStatus(agentCodeBehind() ? .finishUpdate(version: running) : .upToDate(version: running))
     }
     if !manual, AutoUpdate.skipped(skippedVersions(), version: m.version, now: hooks.wall()) {  // the owner's own press tries it once
       audit("skipped_version", ["version": m.version])
@@ -667,9 +679,6 @@ public final class AutoUpdater: @unchecked Sendable {
     // the zip, into a folder of the updater's own, from the same feed as the manifest
     let folder = dir + "/" + m.version
     try? FileManager.default.removeItem(atPath: folder)
-    // The archive needs room for the source while the app download is still on disk.
-    let need = m.size + (download ? options.minFreeForSource : 0)
-    if let free = diskFree(), free < need { return needsRoom(m.version, bytes: need) }
     do {
       try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       chmod(dir, 0o700)
@@ -678,24 +687,34 @@ public final class AutoUpdater: @unchecked Sendable {
     }
     let zip = folder + "/" + m.zipName
     let version = m.version, size = m.size  // the size is the signed manifest's, so it is known before the first byte
-    setStatus(.downloading(version: version, progress: DownloadProgress(received: 0, total: size)))
-    let progress: @Sendable (Int) -> Void = { [weak self] in self?.downloaded(version, $0, of: size) }
-    guard let zURL = AutoUpdate.fileURL(base, m.zipName), hooks.download(zURL, zip, size, options.downloadTimeout, progress) else {
-      try? FileManager.default.removeItem(atPath: folder)
-      audit("download_failed", ["version": m.version])
-      return quiet ? clearAndRetrySoon() : fail(AutoUpdate.downloadFailedLine)
+    func matches() -> Bool { Self.fileSize(zip) == size && Self.sha256(zip) == m.zipSha256 }
+    let reused = rename(retryZip, zip) == 0 && matches()
+    if !reused { try? FileManager.default.removeItem(atPath: zip) }
+    let need = (reused ? 0 : size) + (download ? options.minFreeForSource : 0)
+    if let free = diskFree(), free < need {
+      if reused { keepZipForRetry(m) }
+      return needsRoom(version, bytes: need)
+    }
+    if !reused {
+      setStatus(.downloading(version: version, progress: DownloadProgress(received: 0, total: size)))
+      let progress: @Sendable (Int) -> Void = { [weak self] in self?.downloaded(version, $0, of: size) }
+      guard let zURL = AutoUpdate.fileURL(base, m.zipName), hooks.download(zURL, zip, size, options.downloadTimeout, progress) else {
+        try? FileManager.default.removeItem(atPath: folder)
+        audit("download_failed", ["version": m.version])
+        return quiet ? clearAndRetrySoon() : fail(AutoUpdate.downloadFailedLine)
+      }
     }
     setStatus(.verifying(version: version))
-    guard Self.fileSize(zip) == m.size, Self.sha256(zip) == m.zipSha256 else {
+    guard reused || matches() else {
       try? FileManager.default.removeItem(atPath: folder)
       return refuse(m, .sha256)
     }
     var plan: ArchivePlan?
     if download {
-      guard let p = archivePlan(m, zip: zip, folder: folder, quiet: quiet) else { return }
+      guard let p = archivePlan(m, zip: zip, folder: folder, quiet: quiet) else { return keepZipForRetry(m) }
       plan = p
     } else if !gitReleaseChecks(m, co, zip: zip, folder: folder) {
-      return
+      return keepZipForRetry(m)
     }
     audit("ready", ["version": m.version])
     // the 2 hours count from here, the moment it could have gone

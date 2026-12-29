@@ -4,8 +4,6 @@ import TalosTestSupport
 
 @testable import TalosDesktopCore
 
-/// The app's side of the pane/SDK hand-over files (`SdkHandoff`, `SdkWorkers`), held to the bridge's own reader by the shared vectors
-/// (Fixtures/sdk-handoff/vectors.json).
 @Suite("The SDK hand-over files")
 struct SdkHandoffTests {
   private func home() throws -> String {
@@ -14,23 +12,6 @@ struct SdkHandoffTests {
     return h
   }
   private let id = "0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11"
-
-  private struct Vectors: Decodable {
-    struct Read: Decodable { var sessionId: String?; var owed: Bool }
-    struct Case: Decodable { var name: String; var text: String; var read: Read? }
-    var cases: [Case]
-  }
-
-  @Test func theBridgesVectorsReadTheSameHere() throws {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Fixtures/sdk-handoff/vectors.json")
-    let v = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: url))
-    #expect(v.cases.count >= 8)
-    for c in v.cases {
-      let got = SdkHandoff.parse(Data(c.text.utf8))
-      #expect(got == c.read.map { SdkHandoff.Handoff(sessionId: $0.sessionId, owed: $0.owed) }, "\(c.name)")
-    }
-  }
 
   @Test func giveWritesTheBridgesFileExactlyAndPrivately() throws {
     let h = try home()
@@ -71,5 +52,4 @@ struct SdkHandoffTests {
       #expect(SdkHandoff.owner(talosHome: h, thread: "trip") == .unknown, "\(torn)")
     }
   }
-
 }

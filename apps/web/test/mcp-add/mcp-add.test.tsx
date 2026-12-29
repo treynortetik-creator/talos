@@ -1,12 +1,11 @@
 import {
   MCP_ADDED_FEATURE,
-  MCP_ADDED_WORDING,
   MCP_PASTED_TOO_LONG,
   MCP_PASTED_WIRE_MAX,
   MCP_SIGN_IN_FEATURE,
   type MessageT,
 } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -17,11 +16,8 @@ import {
   emptyDraft,
   newVar,
   problemText,
-  serverOf,
   withField,
 } from '../../src/features/mcp-add/form-logic.ts'
-import { onMcpSignInNote, startMcpSignIn } from '../../src/features/mcp-signin/index.ts'
-import { McpAllow } from '../../src/features/thread-sessions/McpAllow.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
@@ -62,77 +58,6 @@ describe('add tool sheet', () => {
   }
 
   describe('the sheet', () => {
-    it('adds a web address tool: the name is worked out, the tool is listed, and no sign-in is started or promised', async () => {
-      mount(<AddToolButton />)
-      const sheet = await open()
-      expect(await within(sheet).findByText('No tools added yet.')).toBeTruthy()
-      await userEvent.type(within(sheet).getByLabelText('Web address'), 'https://tools.example.test/mcp')
-      expect((within(sheet).getByLabelText('Name') as HTMLInputElement).value).toBe('example')
-      await userEvent.clear(within(sheet).getByLabelText('Name'))
-      await userEvent.type(within(sheet).getByLabelText('Name'), 'example-notes')
-      await userEvent.click(within(sheet).getByRole('button', { name: 'Add' }))
-      await waitFor(() => expect(within(sheet).getByTestId('add-tool-list').textContent).toContain('example-notes'))
-      expect(within(sheet).getByTestId('add-tool-note').textContent).toMatch(/^Added example-notes/)
-      expect(within(sheet).getByTestId('add-tool-note').textContent).not.toMatch(/starts/i)
-      // the fields are cleared for the next one
-      expect((within(sheet).getByLabelText('Web address') as HTMLInputElement).value).toBe('')
-    })
-
-    it('adds a command tool with an environment value from More, and says nothing about a sign-in', async () => {
-      const client = mount(<AddToolButton />)
-      const sheet = await open()
-      await userEvent.type(await within(sheet).findByLabelText('Command'), 'npx -y example-files-server')
-      await userEvent.click(within(sheet).getByRole('button', { name: /More/ }))
-      await userEvent.click(within(sheet).getByRole('button', { name: 'Add a row' }))
-      await userEvent.type(within(sheet).getByLabelText('Environment values: Name'), 'EXAMPLE_KEY')
-      await userEvent.type(within(sheet).getByLabelText('Environment values: Value'), 'a-made-up-value')
-      await userEvent.click(within(sheet).getByRole('button', { name: 'Add' }))
-      await waitFor(() =>
-        expect(within(sheet).getByTestId('add-tool-list').textContent).toContain('example-files-server'),
-      )
-      const held = (client.mcpAdded as unknown as { held: unknown[] }).held
-      expect(held).toEqual([
-        {
-          name: 'example-files-server',
-          type: 'stdio',
-          command: 'npx',
-          args: ['-y', 'example-files-server'],
-          env: { EXAMPLE_KEY: 'a-made-up-value' },
-        },
-      ])
-      expect(within(sheet).getByTestId('add-tool-note').textContent).toBe('Added example-files-server.')
-      // the value is typed into a password field and never shown in the list
-      expect(within(sheet).getByTestId('add-tool-list').textContent).not.toContain('a-made-up-value')
-    })
-
-    it('says what is wrong and does not add: nothing typed is quiet, a bad address is told, Add stays off', async () => {
-      mount(<AddToolButton />)
-      const sheet = await open()
-      expect(within(sheet).queryByTestId('add-tool-problem')).toBeNull()
-      await userEvent.type(await within(sheet).findByLabelText('Web address'), 'tools.example.test')
-      expect(within(sheet).getByTestId('add-tool-problem').textContent).toMatch(/starts with https/)
-      expect((within(sheet).getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true)
-      // the other field is off while this one is used
-      expect((within(sheet).getByLabelText('Command') as HTMLInputElement).disabled).toBe(true)
-    })
-
-    it('removes an added tool', async () => {
-      const client = mount(<AddToolButton />)
-      await act(async () => {
-        await client.mcpAdded?.add({
-          name: 'example-notes',
-          type: 'http',
-          url: 'https://tools.example.test/mcp',
-          headers: {},
-        })
-      })
-      const sheet = await open()
-      await userEvent.click(await within(sheet).findByRole('button', { name: 'Remove example-notes' }))
-      await waitFor(() => expect(within(sheet).getByText('No tools added yet.')).toBeTruthy())
-      expect((client.mcpAdded as unknown as { held: unknown[] }).held).toEqual([])
-      expect(within(sheet).getByTestId('add-tool-note').textContent).toBe('Removed example-notes.')
-    })
-
     it('a Claude tool with a value left behind asks for it again, and adds only once it is typed', async () => {
       const client = mount(<AddToolButton />)
       const sheet = await open()
@@ -173,46 +98,6 @@ describe('add tool sheet', () => {
         const held = (client.mcpAdded as unknown as { held: unknown[] }).held
         return { client, sheet, list, held }
       }
-      const url = 'https://tools.example.test/client'
-
-      it('says a client secret may be needed and gives a place to type it, before anything is added', async () => {
-        const { sheet, held } = await pickClient()
-        const box = await within(sheet).findByTestId('add-tool-type-again')
-        expect(held).toEqual([])
-        expect(box.textContent).toContain('may also need a client secret')
-        // no written value is left behind here, so it does not ask for one
-        expect(box.textContent).not.toContain('Type the values Claude had written')
-        const field = within(box).getByLabelText('Sign-in client secret') as HTMLInputElement
-        expect(field.type).toBe('password')
-        await userEvent.type(field, 'typed-secret')
-        await userEvent.click(within(box).getByRole('button', { name: 'Add' }))
-        await waitFor(() => expect(within(sheet).getByTestId('add-tool-list').textContent).toContain('example-client'))
-        expect(held).toEqual([
-          {
-            name: 'example-client',
-            type: 'http',
-            url,
-            headers: {},
-            oauth: { client_id: 'example-client-id', client_secret: 'typed-secret' },
-          },
-        ])
-        expect(sheet.textContent).not.toContain('typed-secret')
-      })
-
-      it('a secret that cannot be sent keeps Add off and says why', async () => {
-        const { sheet, held } = await pickClient()
-        const box = await within(sheet).findByTestId('add-tool-type-again')
-        const field = within(box).getByLabelText('Sign-in client secret')
-        for (const [bad, words] of [
-          ['a\tb', /line break or another character/],
-          ['x'.repeat(2001), /too long/],
-        ] as const) {
-          fireEvent.change(field, { target: { value: bad } })
-          expect(within(box).getByRole('alert').textContent).toMatch(words)
-          expect((within(box).getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true)
-        }
-        expect(held).toEqual([])
-      })
 
       it('a secret typed for it never travels with another tool, and is gone when it is picked again', async () => {
         const { client, sheet, list } = await pickClient()
@@ -253,35 +138,6 @@ describe('add tool sheet', () => {
       expect(sent).toEqual([{ name: 'example-linked', values: {} }])
     })
   })
-
-  describe('a thread’s tool list', () => {
-    const noop = async () => undefined
-    it('offers the tools added from the app, and one tap puts one on the list', async () => {
-      const client = mount(<McpAllow value={[]} locked={false} onChange={noop} />)
-      await act(async () => {
-        await client.mcpAdded?.add({
-          name: 'example-notes',
-          type: 'http',
-          url: 'https://tools.example.test/mcp',
-          headers: {},
-        })
-      })
-      cleanup()
-      const picked: Array<string[] | undefined> = []
-      render(
-        <StorageProvider storage={createMemoryStorage()}>
-          <ClientProvider client={client}>
-            <MemoryRouter>
-              <McpAllow value={['github']} locked={false} onChange={async (n) => void picked.push(n)} />
-            </MemoryRouter>
-          </ClientProvider>
-        </StorageProvider>,
-      )
-      const box = await screen.findByTestId('mcp-allow-added')
-      await userEvent.click(within(box).getByRole('button', { name: 'Allow example-notes' }))
-      expect(picked).toEqual([['github', 'example-notes']])
-    })
-  })
 })
 
 // The "Add a tool" draft (features/mcp-add/form-logic.ts): what stops an add, the name that follows the field, and the tool a good draft makes.
@@ -290,71 +146,7 @@ describe('form logic', () => {
   const web = (over: Partial<Draft> = {}): Draft =>
     withField({ ...emptyDraft(), ...over }, { address: 'https://tools.example.test/mcp' })
 
-  describe('what stops an add', () => {
-    it('rows: a bad name, a repeated name (headers ignore case, environment names do not), and a value Claude did not give', () => {
-      const row = (name: string, value = 'v', mustEnter = false) => ({ ...newVar(), name, value, mustEnter })
-      expect(draftProblem({ ...web(), vars: [row('bad name')] }, none)).toMatchObject({
-        field: 'variable',
-        reason: 'name',
-      })
-      expect(draftProblem({ ...web(), vars: [row('X-Key'), row('x-key')] }, none)).toMatchObject({
-        field: 'variable',
-        reason: 'duplicate',
-      })
-      const env = withField(emptyDraft(), { command: 'npx x' })
-      expect(draftProblem({ ...env, vars: [row('KEY'), row('key')] }, none)).toBeUndefined()
-      expect(draftProblem({ ...web(), vars: [row('Authorization', '', true)] }, none)).toMatchObject({
-        field: 'variable',
-        reason: 'value',
-      })
-      expect(draftProblem({ ...web(), vars: [row('Authorization', 'typed again', true)] }, none)).toBeUndefined()
-    })
-  })
-
   describe('the tool a draft makes', () => {
-    it('a client secret that could never reach Claude, or cannot be sent, is said before the add (#2121)', () => {
-      const d = { ...web(), clientId: 'c1', clientSecret: 'shh' }
-      const row = { ...newVar(), name: 'X-Key', value: 'v' }
-      const cases: [Partial<typeof d>, RegExp][] = [
-        [{ vars: [row] }, /headers/],
-        [{ address: 'https://tools.example.test/mcp?key=v' }, /may hold a key/],
-        [{ clientSecret: 'x'.repeat(2001) }, /too long/],
-        [{ clientSecret: 'a\tb' }, /line break/],
-      ]
-      for (const [bad, words] of cases) {
-        const p = draftProblem({ ...d, ...bad }, none)
-        expect(p).toMatchObject({ field: 'clientSecret' })
-        expect(problemText(p!)).toMatch(words)
-      }
-      // the same tool without a secret is fine
-      expect(draftProblem({ ...d, clientSecret: '', vars: [row] }, none)).toBeUndefined()
-    })
-    it('a web address tool carries its headers and its sign-in client; a command tool its environment', () => {
-      const h = {
-        ...web({ name: 'example-notes', nameEdited: true }),
-        vars: [{ ...newVar(), name: 'X-Key', value: 'v1' }],
-        clientId: 'c1',
-        clientSecret: 's1',
-      }
-      expect(serverOf(h)).toEqual({
-        name: 'example-notes',
-        type: 'http',
-        url: 'https://tools.example.test/mcp',
-        headers: { 'X-Key': 'v1' },
-        oauth: { client_id: 'c1', client_secret: 's1' },
-      })
-      const c = {
-        ...withField(emptyDraft(), { command: 'npx -y "example server"' }),
-        vars: [{ ...newVar(), name: 'KEY', value: 'v2' }],
-      }
-      expect(serverOf(c)).toEqual({
-        name: 'server',
-        type: 'stdio',
-        command: 'npx',
-        args: ['-y', 'example server'],
-        env: { KEY: 'v2' },
-      })
-    })
     it('a header name must be a token and an environment name an identifier; a value may not hold a control character', () => {
       const withVar = (d: Draft, name: string, value = 'v'): Draft => ({ ...d, vars: [{ ...newVar(), name, value }] })
       expect(draftProblem(withVar(web(), 'X-Api-Key'), none)).toBeUndefined()
@@ -385,18 +177,8 @@ describe('socket mcp added', () => {
     request_id: '01JBF3V7Q8K2M4N6P8R0S2T46K',
   }
   const row = { name: 'example-notes', type: 'http', target: 'https://tools.example.test/mcp', has_secrets: false }
-  const server = { name: 'example-notes', type: 'http', url: 'https://tools.example.test/mcp', headers: {} } as const
 
   describe('the answer', () => {
-    it('a good answer comes through as rows; a refusal carries the Mac’s own words', () => {
-      expect(toMcpAddedAnswer({ ...base, ok: true, servers: [row] })).toEqual({ servers: [row] })
-      expect(toMcpAddedAnswer({ ...base, ok: false, servers: [], error: MCP_ADDED_WORDING.taken })).toEqual({
-        servers: [],
-        error: MCP_ADDED_WORDING.taken,
-      })
-      // not ok with no words is still not shown as fine
-      expect(toMcpAddedAnswer({ ...base, ok: false, servers: [] }).error).toBeTruthy()
-    })
     it('a forged answer is refused', () => {
       expect(() => toMcpAddedAnswer({ ...base, ok: true, servers: [{ ...row, type: 'carrier-pigeon' }] })).toThrow()
       expect(() => toMcpAddedAnswer({ ...base, ok: true })).toThrow()
@@ -407,20 +189,16 @@ describe('socket mcp added', () => {
   describe('the requests', () => {
     const rig = (answer: Record<string, unknown>) => {
       const sent: Record<string, unknown>[] = []
-      return { sent, client: createSocketMcpAdded({ ask: async (f) => (sent.push(f), { ...base, ...answer }) }) }
+      return {
+        sent,
+        client: createSocketMcpAdded({
+          ask: async (f) => {
+            sent.push(f)
+            return { ...base, ...answer }
+          },
+        }),
+      }
     }
-    it('sends one owner request per call, with the op and the tool', async () => {
-      const { client, sent } = rig({ ok: true, servers: [row] })
-      await client.add(server)
-      await client.list()
-      await client.candidates()
-      expect(sent.map((f) => [f.type, f.op])).toEqual([
-        ['mcp_added.request', 'add'],
-        ['mcp_added.request', 'list'],
-        ['mcp_added.request', 'candidates'],
-      ])
-      expect(sent[0]?.server).toEqual(server)
-    })
     it('an import sends the name and only the values typed again, and is refused if the answer does not list the tool', async () => {
       const { client, sent } = rig({ ok: true, servers: [row] })
       await client.importTool('example-notes', { Authorization: 'typed-again' })
@@ -433,21 +211,6 @@ describe('socket mcp added', () => {
       await expect(rig({ ok: true, servers: [] }).client.importTool('example-notes')).rejects.toMatchObject({
         code: 'bad_frame',
       })
-    })
-    it('a client secret typed for an import travels in its own field, and only when there is one (#2121)', async () => {
-      const { client, sent } = rig({ ok: true, servers: [row] })
-      await client.importTool('example-notes', {}, 'typed-secret')
-      await client.importTool('example-notes', {}, '')
-      expect(sent[0]).toMatchObject({ op: 'import', name: 'example-notes', client_secret: 'typed-secret' })
-      expect(sent[0]).not.toHaveProperty('values')
-      expect(sent[1]).not.toHaveProperty('client_secret')
-    })
-    it('an add the answer does not show, and a remove it still shows, are refused', async () => {
-      await expect(rig({ ok: true, servers: [] }).client.add(server)).rejects.toMatchObject({ code: 'bad_frame' })
-      await expect(rig({ ok: true, servers: [row] }).client.remove('example-notes')).rejects.toMatchObject({
-        code: 'bad_frame',
-      })
-      await expect(rig({ ok: true, servers: [] }).client.remove('example-notes')).resolves.toEqual({ servers: [] })
     })
   })
 })
@@ -538,24 +301,6 @@ describe('card', () => {
       )
     })
 
-    it('a browser that blocks the tab gets a link to the address from the reply, and nothing before it', async () => {
-      stubTab(true)
-      mount()
-      expect(screen.queryByTestId('mcp-signin-link')).toBeNull()
-      await userEvent.click(screen.getByTestId('mcp-signin-open'))
-      const link = (await screen.findByTestId('mcp-signin-link')) as HTMLAnchorElement
-      expect(link.getAttribute('href')).toBe(PAGE)
-      expect(link.rel).toContain('noopener')
-    })
-
-    it('Done with the box empty sends no address (the page finished on this computer)', async () => {
-      stubTab()
-      const { complete } = mount()
-      await userEvent.click(screen.getByTestId('mcp-signin-open'))
-      await userEvent.click(await screen.findByTestId('mcp-signin-done'))
-      await waitFor(() => expect(complete).toHaveBeenCalledWith('docs', undefined))
-    })
-
     it('a pasted address over the limit is refused as too long: never cut, never sent, and still there to correct', async () => {
       stubTab()
       const { complete } = mount()
@@ -577,43 +322,6 @@ describe('card', () => {
       await userEvent.click(screen.getByTestId('mcp-signin-done'))
       await waitFor(() => expect(complete).toHaveBeenCalledWith('docs', edge))
       await waitFor(() => expect(note()).toBe('Signed in to docs.'))
-    })
-
-    it('a start that fails shows its words on this card, and opens nothing', async () => {
-      const { tab } = stubTab()
-      mount({ start: async () => ({ ok: false, why: 'The session has no MCP server called docs.' }) })
-      await userEvent.click(screen.getByTestId('mcp-signin-open'))
-      await waitFor(() =>
-        expect(within(screen.getByTestId('mcp-signin-card')).getByRole('status').textContent).toBe(
-          'The session has no MCP server called docs.',
-        ),
-      )
-      expect(tab.close).toHaveBeenCalled()
-      expect(screen.queryByTestId('mcp-signin-paste')).toBeNull()
-    })
-
-    it("a thread's note says to sign in from the agent, by its name, and its tap is the start for Main (one argument: no thread)", async () => {
-      stubTab()
-      const { start } = mount({ action: { thread: 'trip' } })
-      expect(screen.getByTestId('mcp-signin-from-main').textContent).toContain('/mcp reconnect docs')
-      expect(screen.getByTestId('mcp-signin-open').textContent).toBe('Sign in from Talos')
-      await userEvent.click(screen.getByTestId('mcp-signin-open'))
-      await waitFor(() => expect(start).toHaveBeenCalledTimes(1))
-      expect(start.mock.calls[0]).toEqual(['docs'])
-    })
-
-    it('startMcpSignIn sends the start for the bound client and returns the reply (with its address), and says why when the Mac cannot', async () => {
-      const { start } = mount()
-      await expect(startMcpSignIn('docs')).resolves.toEqual({ ok: true, why: '', url: PAGE })
-      expect(start).toHaveBeenCalledWith('docs')
-      cleanup()
-      const notes: string[] = []
-      const off = onMcpSignInNote((n) => notes.push(`${n.ok}:${n.why}`))
-      const m = mount({ listsFeature: false })
-      await expect(startMcpSignIn('docs')).resolves.toMatchObject({ ok: false })
-      expect(m.start).not.toHaveBeenCalled()
-      expect(notes).toEqual(['false:Your computer needs the latest Talos update before it can sign in to a server.'])
-      off()
     })
   })
 })

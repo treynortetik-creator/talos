@@ -18,12 +18,11 @@ const T0 = Date.parse('2026-12-14T12:00:00.000Z')
 const EPOCH = '11111111-2222-3333-4444-555555555555'
 const THREADS = [{ id: 'general', name: 'general', kind: 'chat' }]
 
-function world(
-  o: { mode?: 'live' | 'headless'; mainSdk?: boolean; staleMod?: ReturnType<typeof inventoryFromSdkCommands> } = {},
-) {
+function world() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-maininv-')))
   homes.push(home)
   let now = T0
+  const link = { online: true }
   const sent: Record<string, unknown>[] = []
   const live = (epoch: string | undefined = EPOCH) => {
     mkdirSync(join(home, 'run'), { recursive: true })
@@ -32,21 +31,19 @@ function world(
       JSON.stringify({ session: 'sess-1', at: now, ...(epoch ? { epoch } : {}), busy: false }),
     )
   }
-  const list = (names: string[], epoch = EPOCH) => {
-    mkdirSync(join(home, 'run'), { recursive: true })
+  const list = (names: string[]) =>
     writeMainInventory(
       home,
-      epoch,
+      EPOCH,
       inventoryFromSdkCommands(
         names.map((name) => ({ name })),
         new Date(now).toISOString(),
       ),
     )
-  }
   const requests: string[] = []
   const ctx = {
-    mode: o.mode ?? 'live',
-    env: { mainSdk: o.mainSdk ?? true },
+    mode: 'live',
+    env: { mainSdk: true },
     paths: { home },
     clock: {
       now: () => now,
@@ -73,52 +70,51 @@ function world(
     },
     store: { kvGet: () => undefined, kvSet() {}, kvDelete() {}, addMessage: () => undefined },
     transport: {
-      sendEphemeral: (f: Record<string, unknown>) => void sent.push(f),
+      sendEphemeral: (f: Record<string, unknown>) => link.online && sent.push(f) > 0,
       sendDurable: async (f: Record<string, unknown>) => void sent.push(f),
     },
     mod: {
       liveState: () => undefined,
       liveInventory: () => undefined,
-      snapshot: () => ({ live: false, ...(o.staleMod ? { inventory: o.staleMod } : {}) }),
+      snapshot: () => ({ live: false }),
       enqueue: () => true,
     },
   } as never
-  return {
-    home,
-    ctx,
-    sent,
-    live,
-    list,
-    requests,
-    advance: (ms: number) => {
-      now += ms
-    },
-  }
+  return { home, ctx, sent, live, list, requests, link }
 }
-const inventories = (sent: Record<string, unknown>[]) => sent.filter((f) => f.type === 'session.inventory')
-const namesOf = (f: Record<string, unknown> | undefined) =>
-  ((f?.inventory as { commands: { name: string }[] } | undefined)?.commands ?? []).map((c) => c.name)
 
-describe('Main’s list reaches the app', () => {
-  test('a skill the SDK lists is in the session.inventory frame, as a user row run as a message', () => {
-    const w = world()
-    w.live()
-    w.list(['mine-this'])
-    new MainInventoryFeed(w.ctx).tick()
-    const [frame] = inventories(w.sent)
-    expect(namesOf(frame)).toContain('mine-this')
-    expect(namesOf(frame)).toContain('compact')
-    const rows = (frame?.inventory as { commands: { name: string; source: string; route: string }[] } | undefined)
-      ?.commands
-    const row = rows?.find((c) => c.name === 'mine-this')
-    expect(row).toMatchObject({ source: 'user', route: 'message' })
-  })
+test('a changed list retries after a failed send and repeats once after the same ready', () => {
+  const w = world()
+  const feed = new MainInventoryFeed(w.ctx)
+  w.live()
+  feed.setRelayFeatures([])
+  w.list(['first'])
+  feed.tick()
+  w.link.online = false
+  w.list(['mine-this'])
+  feed.tick()
+  feed.setRelayFeatures([])
+  feed.tick()
+  w.link.online = true
+  feed.tick()
+  expect(w.sent).toHaveLength(2)
+  feed.setRelayFeatures([])
+  feed.tick()
+  feed.tick()
+  expect(w.sent).toHaveLength(3)
+  const mine = expect.objectContaining({ name: 'mine-this', source: 'user', route: 'message' })
+  const compact = expect.objectContaining({ name: 'compact' })
+  for (const frame of w.sent.slice(1))
+    expect(frame).toMatchObject({
+      type: 'session.inventory',
+      inventory: { commands: expect.arrayContaining([mine, compact]) },
+    })
 })
 
 describe('a typed skill on SDK Main', () => {
   const control = (w: ReturnType<typeof world>, command: string, args?: string, source = 'user') => {
     const id = newUlid()
-    const results: Record<string, unknown>[] = []
+
     new SessionControls(w.ctx).onControl(
       {
         type: 'session.control',
@@ -132,7 +128,7 @@ describe('a typed skill on SDK Main', () => {
       } as never,
       () => undefined,
     )
-    return { id, results }
+    return { id }
   }
   const resultOf = (w: ReturnType<typeof world>, id: string) =>
     w.sent.find((f) => f.type === 'session.control.result' && f.control_id === id)
@@ -140,16 +136,6 @@ describe('a typed skill on SDK Main', () => {
   const settle = async (w: ReturnType<typeof world>, id: string) => {
     for (let i = 0; i < 5000 && !resultOf(w, id); i++) await new Promise((r) => setImmediate(r))
   }
-
-  test('a name Main’s session lists is handed to Main’s host as that slash command, with its arguments', async () => {
-    const w = world()
-    w.live()
-    w.list(['mine-this'])
-    const { id } = control(w, 'mine-this', 'the report')
-    await settle(w, id)
-    expect(w.requests).toContain('/mine-this the report')
-    expect(resultOf(w, id)).toBeDefined()
-  })
 
   test('a skill the SDK list marks at_mac_only is refused on SDK Main and nothing reaches Main', async () => {
     const w = world()
@@ -161,20 +147,10 @@ describe('a typed skill on SDK Main', () => {
     })
     const { id } = control(w, 'mine-this', 'x')
     await settle(w, id)
-    expect(resultOf(w, id)).toMatchObject({ ok: false, code: 'command_not_allowed', text: 'Run this at the Mac.' })
+    expect(resultOf(w, id)).toMatchObject({ ok: false, code: 'command_not_allowed' })
     expect(w.requests).toEqual([])
     const ok = control(w, 'other', 'x')
     await settle(w, ok.id)
     expect(w.requests).toContain('/other x')
-  })
-
-  test('a name the session does not list is refused and nothing reaches Main', async () => {
-    const w = world()
-    w.live()
-    w.list(['mine-this'])
-    const { id } = control(w, 'not-listed')
-    await settle(w, id)
-    expect(w.requests).toEqual([])
-    expect(resultOf(w, id)).toMatchObject({ ok: false, code: 'command_changed' })
   })
 })

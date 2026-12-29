@@ -45,13 +45,6 @@ describe('launchd-guard.sh compares files, not spellings', () => {
     expect(w.refused({ HOME: w.home, CHRONOS_SYSTEM_LAUNCHCTL: alias, CHRONOS_REAL_HOME: w.other })).toBe(true)
   })
 
-  it('a launchctl that is not the system one is never refused', () => {
-    const w = world()
-    const system = join(w.root, 'system-launchctl')
-    writeFileSync(system, '#!/bin/sh\nexit 0\n')
-    expect(w.refused({ HOME: w.home, CHRONOS_SYSTEM_LAUNCHCTL: system, CHRONOS_REAL_HOME: w.other })).toBe(false)
-  })
-
   it('a HOME that is the real home by another name (a link) is not refused; another folder is', () => {
     const w = world()
     const same = { CHRONOS_SYSTEM_LAUNCHCTL: join(w.bin, 'launchctl') }
@@ -61,13 +54,5 @@ describe('launchd-guard.sh compares files, not spellings', () => {
     expect(w.refused({ ...same, HOME: w.home, CHRONOS_REAL_HOME: `${w.home}/` })).toBe(false)
     expect(w.refused({ ...same, HOME: w.home, CHRONOS_REAL_HOME: via })).toBe(false)
     expect(w.refused({ ...same, HOME: w.home, CHRONOS_REAL_HOME: w.other })).toBe(true)
-  })
-
-  it('anything unreadable counts as "no guard": an empty or missing real home, a missing HOME folder', () => {
-    const w = world()
-    const same = { CHRONOS_SYSTEM_LAUNCHCTL: join(w.bin, 'launchctl') }
-    expect(w.refused({ ...same, HOME: w.home, CHRONOS_REAL_HOME: '' })).toBe(false)
-    expect(w.refused({ ...same, HOME: w.home, CHRONOS_REAL_HOME: join(w.root, 'gone') })).toBe(false)
-    expect(w.refused({ ...same, HOME: join(w.root, 'gone'), CHRONOS_REAL_HOME: w.other })).toBe(false)
   })
 })

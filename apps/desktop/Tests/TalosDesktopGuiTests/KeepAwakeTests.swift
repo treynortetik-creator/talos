@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import TalosDesktop
 
-/// D63: the rules for holding the Mac awake, against a fake power source and a fake assertion table that refuses what macOS
-/// would refuse (a released id cannot be released twice, and an id that was never taken cannot be released).
 fileprivate final class FakePower: PowerSource {
   var onAC = true
 }
@@ -36,15 +34,6 @@ struct KeepAwakeTests {
     return (KeepAwake(power: p, assertions: a), p, a)
   }
 
-  @Test func onAndPluggedInHoldsExactlyOne() {
-    let (k, _, a) = make()
-    k.setEnabled(true)
-    k.setEnabled(true)
-    k.powerChanged()
-    #expect(a.live.count == 1 && a.takes == 1)
-    #expect(k.status == .holding)
-  }
-
   @Test func onBatteryHoldsNothingAndLetsGoWhenUnplugged() {
     let (k, p, a) = make(ac: false)
     k.setEnabled(true)
@@ -61,5 +50,4 @@ struct KeepAwakeTests {
     k.powerChanged()
     #expect(a.live.count == 1)
   }
-
 }

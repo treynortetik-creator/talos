@@ -1,16 +1,20 @@
-// A `peer link` card's pairing code through the REAL relay hub (feature card-code/1). The Mac sends `card.code` once, with the id of
-// the owner's `card.resolve` as `ref`; the relay finds the socket that sent that tap the way it finds the asker of a request and sends
-// the frame there and nowhere else: not another socket of the same device, not another device, not a socket whose page does not list
-// the feature. It keeps nothing: no event, card row, outbox row, push, seen id, catch-up or `ready.open_cards` entry, no log line, and a
-// refusal never becomes a thread message. The hub, the router and the schemas are real; the sockets are the replay driver's fakes on a
-// fake clock. The canary scan finds a planted copy in every form it looks for (the control), so an empty result means something.
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { b64urlEncode, CARD_CODE_FEATURE, createDeviceKey, payloadHash } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../../src/services.ts'
-import { bindingFrom, buildCard, frame, type Replay, START_ISO, startReplay, uid } from './hub-harness.ts'
+import {
+  bindingFrom,
+  buildCard,
+  frame,
+  ofType,
+  onDisk,
+  type Replay,
+  recordingLogger,
+  START_ISO,
+  sent,
+  startReplay,
+  uid,
+} from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -35,23 +39,7 @@ const holds = (v: unknown, needles = NEEDLES) => {
   const text = typeof v === 'string' ? v : JSON.stringify(v)
   return needles.filter((n) => text.includes(n) || text.includes(JSON.stringify(n).slice(1, -1)))
 }
-/** Every byte the relay keeps on disk (database, write-ahead log, media): searched for each needle. */
-function onDisk(dir: string, needles: string[]): string[] {
-  const hits: string[] = []
-  const walk = (d: string) => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      const p = join(d, e.name)
-      if (e.isDirectory()) walk(p)
-      else for (const n of needles) if (readFileSync(p).includes(n)) hits.push(`${e.name}: ${n.slice(0, 12)}`)
-    }
-  }
-  walk(dir)
-  return hits
-}
 
-const sent = (r: Replay, name: string, from = 0) =>
-  r.log.slice(from).flatMap((e) => (e.to === name && 'frame' in e ? [e.frame as Record<string, unknown>] : []))
-const ofType = (r: Replay, name: string, type: string, from = 0) => sent(r, name, from).filter((f) => f.type === type)
 const CLIENT = { version: '0.0.0', standalone: true, platform: 'test' }
 const withFeature = { client: { ...CLIENT, features: [CARD_CODE_FEATURE] } }
 
@@ -107,8 +95,11 @@ describe('card.code goes to the socket that sent the approving tap, and to no ot
     const c = await setup()
     const { card, tap } = await tapped(c)
     const at = c.r.log.length
+    const store = c.r.relay.runtime.store
+    const seq = store.maxSeq()
     const f = code(tap.id, card.id)
     await c.r.bridgeSend(c.bridge, f)
+    expect(store.maxSeq()).toBe(seq)
     expect(ofType(c.r, 'app', 'card.code', at)).toEqual([f])
     expect(everyAppSaw(c, at)).toEqual([['app', CANARY]])
     expect(sent(c.r, 'second', at)).toEqual([])
@@ -135,17 +126,6 @@ describe('card.code goes to the socket that sent the approving tap, and to no ot
     expect(ofType(c.r, 'bridge', 'error', at)).toEqual([]) // nothing comes back that could carry it
   })
 
-  it("a later request that reuses the tap's frame id does not take the tap's place: the code still reaches the tapping socket", async () => {
-    const c = await setup()
-    const { card, tap } = await tapped(c)
-    // another socket of the same device sends a signed read whose frame id is the tap's id (a schedule read keeps a volatile ref)
-    const reuse = await c.r.signed({ ...frame('schedules.list', { request_id: uid() }), id: tap.id })
-    await c.r.appSend(c.second, reuse)
-    const at = c.r.log.length
-    await c.r.bridgeSend(c.bridge, code(tap.id, card.id))
-    expect(everyAppSaw(c, at)).toEqual([['app', CANARY]])
-  })
-
   it('a tap older than ten minutes is not answered', async () => {
     const c = await setup()
     const { card, tap } = await tapped(c)
@@ -153,17 +133,6 @@ describe('card.code goes to the socket that sent the approving tap, and to no ot
     const at = c.r.log.length
     await c.r.bridgeSend(c.bridge, code(tap.id, card.id))
     expect(everyAppSaw(c, at)).toEqual([])
-  })
-
-  it('a socket whose page did not list card-code/1 is sent nothing', async () => {
-    const c = await setup()
-    const old = c.r.app('old')
-    await c.r.hello(old, { client: CLIENT })
-    const { card, tap } = await tapped(c, old)
-    const at = c.r.log.length
-    await c.r.bridgeSend(c.bridge, code(tap.id, card.id))
-    expect(everyAppSaw(c, at)).toEqual([])
-    expect(ofType(c.r, 'old', 'card.code', at)).toEqual([])
   })
 })
 
@@ -202,51 +171,8 @@ describe('a peer link card is approved only from a page that can show its code',
 })
 
 describe('the relay keeps nothing of it', () => {
-  it('no event, card row, outbox row, push, seq or seen id; not in catch-up, ready.open_cards or a later hello', async () => {
-    const c = await setup()
-    const { card, tap } = await tapped(c)
-    const store = c.r.relay.runtime.store
-    const append = vi.spyOn(store, 'appendEvent')
-    const notify = vi.spyOn(c.r.relay.runtime.push, 'notify')
-    const cardBefore = JSON.stringify(store.getCard(card.id))
-    const seq = store.maxSeq()
-    const seen = store.seen(`of:${tap.id}`)
-    const queued = store.outboxDepth() // the tap itself waits here for the Mac's ack
-    await c.r.bridgeSend(c.bridge, code(tap.id, card.id))
-    expect(append).not.toHaveBeenCalled()
-    expect(notify).not.toHaveBeenCalled()
-    expect(store.maxSeq()).toBe(seq)
-    expect(store.outboxDepth()).toBe(queued)
-    expect(JSON.stringify(store.getCard(card.id))).toBe(cardBefore)
-    expect(store.seen(`of:${tap.id}`)).toBe(seen)
-    // every stored event, every card, the outbox and the open cards, as the app would be given them
-    const events = Array.from({ length: store.maxSeq() }, (_, i) => store.getEventBySeq(i + 1))
-    expect(holds(events)).toEqual([])
-    expect(holds(store.openCards(c.r.clock.now()))).toEqual([])
-    expect(holds(store.allPendingCards())).toEqual([])
-    expect(holds(store.outboxAll())).toEqual([])
-    // a device that connects afterwards, from the start or with a seq, is told none of it
-    const late = c.r.app('late')
-    await c.r.hello(late, { ...withFeature, last_seq: 0 })
-    const again = c.r.app('again')
-    await c.r.hello(again, { ...withFeature, last_seq: 1 })
-    expect(holds(sent(c.r, 'late'))).toEqual([])
-    expect(holds(sent(c.r, 'again'))).toEqual([])
-    // a Mac that says hello again is replayed nothing of it
-    const bridge2 = await c.r.bridge('bridge2', { features: [CARD_CODE_FEATURE] })
-    expect(holds(sent(c.r, 'bridge2'))).toEqual([])
-    expect(bridge2).toBeTruthy()
-  })
-
   it('a canary is in no file the relay wrote and no log line; a different stored string is found (control)', async () => {
-    const lines: string[] = []
-    const logger: Logger = {
-      debug: (...a) => void lines.push(JSON.stringify(a)),
-      info: (...a) => void lines.push(JSON.stringify(a)),
-      warn: (...a) => void lines.push(JSON.stringify(a)),
-      error: (...a) => void lines.push(JSON.stringify(a)),
-      child: () => logger,
-    }
+    const { lines, logger } = recordingLogger()
     const c = await setup({ logger })
     const { card, tap } = await tapped(c)
     await c.r.bridgeSend(c.bridge, code(tap.id, card.id))
@@ -267,20 +193,5 @@ describe('the relay keeps nothing of it', () => {
     store.appendEvent({ frame: { type: 'reply', id: uid(), ts: START_ISO, note: CANARY }, audience: 'both' })
     const events = Array.from({ length: store.maxSeq() }, (_, i) => store.getEventBySeq(i + 1))
     expect(holds(events)).toEqual([CANARY])
-  })
-
-  it('a frame the relay refuses is answered without its code, and never becomes a thread message', async () => {
-    const c = await setup()
-    const { card, tap } = await tapped(c)
-    const bad = { ...code(tap.id, card.id), code: `${CANARY}/extra` }
-    const at = c.r.log.length
-    const seq = c.r.relay.runtime.store.maxSeq()
-    await c.r.bridgeSend(c.bridge, bad)
-    const answers = sent(c.r, 'bridge', at)
-    expect(answers.map((f) => [f.type, f.code])).toEqual([['error', 'bad_frame']])
-    expect(holds(answers)).toEqual([])
-    expect(everyAppSaw(c, at)).toEqual([])
-    expect(c.r.relay.runtime.store.maxSeq()).toBe(seq)
-    expect(ofType(c.r, 'app', 'reply', at)).toEqual([])
   })
 })

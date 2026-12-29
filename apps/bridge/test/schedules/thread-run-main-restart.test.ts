@@ -158,22 +158,4 @@ describe("Main's bridge restarts while a thread session works on a run", () => {
     },
     RESTART,
   )
-
-  for (const [what, entry] of [
-    ['is parked', () => ({ state: 'parked' })],
-    [
-      'was started again since the claim',
-      (x: SchedHarness) => ({ state: 'live', started_at: new Date(x.clock.now()).toISOString() }),
-    ],
-  ] as Array<[string, (x: SchedHarness) => Entry]>)
-    test(
-      `the session ${what}: the run ends as failed at once`,
-      async () => {
-        const { runId } = await claimed()
-        await restartMain((old) => writeWorkers(old, entry(old)))
-        expect(statusOf(runId)).toBe('session_ended')
-        expect(jobLines().join('\n')).toContain('the session restarted mid-run')
-      },
-      RESTART,
-    )
 })

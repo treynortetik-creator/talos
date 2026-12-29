@@ -23,10 +23,11 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-OUT="$HERE/.build/release" ARCH=universal NOTARIZE=1
+OUT="$HERE/.build/release" ARCH=universal NOTARIZE=1 SNAPSHOT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) [ $# -ge 2 ] || { echo "release-app: --out needs a folder" >&2; exit 64; }; OUT="$2"; shift 2 ;;
+    --snapshot) [ $# -ge 2 ] || exit 64; SNAPSHOT="$2"; shift 2 ;;
     --arch)
       [ $# -ge 2 ] || { echo "release-app: --arch needs universal or arm64" >&2; exit 64; }
       case "$2" in universal|arm64) ARCH="$2" ;; *) echo "release-app: --arch is universal or arm64, not $2" >&2; exit 64 ;; esac
@@ -44,9 +45,9 @@ ID="${TALOS_RELEASE_SIGN_ID:-}"
 [ "$ID" != "-" ] || die "a release cannot be signed ad hoc; TALOS_RELEASE_SIGN_ID must name a real identity" 65
 IDS="$(security find-identity -v -p codesigning 2>/dev/null || true)"  # read whole: a grep -q pipe can SIGPIPE under pipefail
 case "$IDS" in *"\"$ID\""*) true ;; *) false ;; esac \
-  || die "no valid codesigning identity called \"$ID\" in this Mac's keychains (security find-identity -v -p codesigning)" 65
+  || die "no valid codesigning identity matching TALOS_RELEASE_SIGN_ID in this Mac's keychains (security find-identity -v -p codesigning)" 65
 if [ "$NOTARIZE" = 1 ]; then
-  case "$ID" in "Developer ID Application: "*) ;; *) die "only a \"Developer ID Application\" identity can be notarized; use --no-notarize for a trial with \"$ID\"" 65 ;; esac
+  case "$ID" in "Developer ID Application: "*) ;; *) die "only a \"Developer ID Application\" identity can be notarized; use --no-notarize for a trial" 65 ;; esac
   for v in ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID; do [ -n "${!v:-}" ] || die "set $v (the App Store Connect API key notarytool uses), or pass --no-notarize" 65; done
   [ -f "$ASC_KEY_PATH" ] && [ -r "$ASC_KEY_PATH" ] || die "ASC_KEY_PATH does not name a readable file" 65
   xcrun --find notarytool >/dev/null 2>&1 || die "xcrun notarytool is not available (it comes with the Command Line Tools 13 or newer)" 65
@@ -62,12 +63,19 @@ PUB_COMMIT="${TALOS_PUBLIC_COMMIT:-}"
 if [ "$NOTARIZE" = 1 ] || [ -n "$PUB_COMMIT" ]; then
   [[ "$PUB_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "set TALOS_PUBLIC_COMMIT to the 40-digit public commit the tag names (the app pins it)" 65
   PKG_VERSION="$(node -p 'require(process.argv[1]).version' "$REPO/package.json")"
-  PUB_URL="${TALOS_PUBLIC_REPO_URL:-https://github.com/treynortetik-creator/talos}"
-  case "$PUB_URL" in https://*) ;; *) die "TALOS_PUBLIC_REPO_URL must be an https address" 65 ;; esac
-  TAGLINES="$(GIT_TERMINAL_PROMPT=0 git -c protocol.allow=never -c protocol.https.allow=always ls-remote --tags "$PUB_URL" "refs/tags/mac-v$PKG_VERSION" "refs/tags/mac-v$PKG_VERSION^{}" </dev/null 2>/dev/null)" \
-    || die "could not read the tags of $PUB_URL to check mac-v$PKG_VERSION" 65
-  TAGSHA="$(printf '%s\n' "$TAGLINES" | awk -v t="refs/tags/mac-v$PKG_VERSION" '$2==t"^{}"{p=$1} $2==t{l=$1} END{print (p!=""?p:l)}')"
-  [ "$TAGSHA" = "$PUB_COMMIT" ] || die "the public tag mac-v$PKG_VERSION names '${TAGSHA:-nothing}', not $PUB_COMMIT; push the public snapshot and its tag first" 65
+  if [ -n "$SNAPSHOT" ]; then
+    # The cut pins this local commit before CI finishes. Only the later tag push and manifest signing use the public repo.
+    [ "$(git -C "$SNAPSHOT" rev-parse HEAD)" = "$PUB_COMMIT" ] &&
+      [ "$(git -C "$SNAPSHOT" log -1 --format='%(trailers:key=Talos-Source,valueonly)')" = "$(git -C "$REPO" rev-parse HEAD)" ] ||
+      die "the snapshot is not the public commit for this checkout" 65
+  else
+    PUB_URL="${TALOS_PUBLIC_REPO_URL:-https://github.com/treynortetik-creator/talos}"
+    case "$PUB_URL" in https://*) ;; *) die "TALOS_PUBLIC_REPO_URL must be an https address" 65 ;; esac
+    TAGLINES="$(GIT_TERMINAL_PROMPT=0 git -c protocol.allow=never -c protocol.https.allow=always ls-remote --tags "$PUB_URL" "refs/tags/mac-v$PKG_VERSION" "refs/tags/mac-v$PKG_VERSION^{}" </dev/null 2>/dev/null)" \
+      || die "could not read the tags of $PUB_URL to check mac-v$PKG_VERSION" 65
+    TAGSHA="$(printf '%s\n' "$TAGLINES" | awk -v t="refs/tags/mac-v$PKG_VERSION" '$2==t"^{}"{p=$1} $2==t{l=$1} END{print (p!=""?p:l)}')"
+    [ "$TAGSHA" = "$PUB_COMMIT" ] || die "the public tag mac-v$PKG_VERSION names '${TAGSHA:-nothing}', not $PUB_COMMIT; push the public snapshot and its tag first" 65
+  fi
 fi
 
 mkdir -p "$OUT"
@@ -79,20 +87,23 @@ SRC_SHA=""
 if [ -n "$PUB_COMMIT" ]; then
   SRC_TAR="$OUT/talos-source-mac-v$PKG_VERSION.tar.gz"
   SRC_TMP="$(mktemp -d "${TMPDIR:-/tmp}/talos-source-XXXXXX")"
-  GIT_TERMINAL_PROMPT=0 git -c protocol.allow=never -c protocol.https.allow=always clone --quiet "$PUB_URL" "$SRC_TMP/pub" </dev/null \
-    || { rm -rf "$SRC_TMP"; die "could not clone $PUB_URL to make the source tarball" 65; }
-  git -C "$SRC_TMP/pub" cat-file -e "$PUB_COMMIT^{commit}" || { rm -rf "$SRC_TMP"; die "the public repository has no commit $PUB_COMMIT" 65; }
+  if [ -z "$SNAPSHOT" ]; then
+    GIT_TERMINAL_PROMPT=0 git -c protocol.allow=never -c protocol.https.allow=always clone --quiet "$PUB_URL" "$SRC_TMP/pub" </dev/null \
+      || { rm -rf "$SRC_TMP"; die "could not clone $PUB_URL to make the source tarball" 65; }
+    SNAPSHOT="$SRC_TMP/pub"
+  fi
+  git -C "$SNAPSHOT" cat-file -e "$PUB_COMMIT^{commit}" || { rm -rf "$SRC_TMP"; die "the public repository has no commit $PUB_COMMIT" 65; }
   # Leave out the Mac build, original art and tests. Keep workspace manifests and the web build inputs for refresh-local.sh.
   # CloneProvisioner puts these folders back from the pinned commit on a Mac with git.
-  git -C "$SRC_TMP/pub" show "$PUB_COMMIT:apps/desktop/scripts/source-omit.txt" > "$SRC_TMP/omit" \
+  git -C "$SNAPSHOT" show "$PUB_COMMIT:apps/desktop/scripts/source-omit.txt" > "$SRC_TMP/omit" \
     || { rm -rf "$SRC_TMP"; die "missing source folder list" 65; }
   SKIP=()
   while IFS= read -r folder || [ -n "$folder" ]; do
-    [[ "$folder" =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$ ]] && [ "$(git -C "$SRC_TMP/pub" cat-file -t "$PUB_COMMIT:$folder")" = tree ] \
+    [[ "$folder" =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$ ]] && [ "$(git -C "$SNAPSHOT" cat-file -t "$PUB_COMMIT:$folder")" = tree ] \
       || { rm -rf "$SRC_TMP"; die "invalid source folder: $folder" 65; }
     SKIP+=(":(top,exclude)$folder")
   done < "$SRC_TMP/omit"
-  git -C "$SRC_TMP/pub" archive --format=tar --prefix="talos-$PKG_VERSION/" "$PUB_COMMIT" -- . "${SKIP[@]}" | gzip -n -9 > "$SRC_TAR" \
+  git -C "$SNAPSHOT" archive --format=tar --prefix="talos-$PKG_VERSION/" "$PUB_COMMIT" -- . "${SKIP[@]}" | gzip -n -9 > "$SRC_TAR" \
     || { rm -rf "$SRC_TMP"; die "git archive failed" 65; }
   rm -rf "$SRC_TMP"
   SRC_SHA="$(shasum -a 256 "$SRC_TAR" | awk '{print $1}')"
@@ -100,11 +111,17 @@ if [ -n "$PUB_COMMIT" ]; then
   say "source tarball $(basename "$SRC_TAR"): sha256 $SRC_SHA"
 fi
 BUILD_DIR="$OUT/work"
-rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR"
-BUILD_ARGS=(--release --out "$BUILD_DIR" --no-checkout-stamp --hardened --bundle-tools --universal --also-arm64)
-say "building both apps (hardened runtime, signed by the identity in TALOS_RELEASE_SIGN_ID)"
-TALOS_SOURCE_COMMIT="$PUB_COMMIT" TALOS_SOURCE_SHA256="$SRC_SHA" TALOS_SIGN_ID="$ID" TALOS_REQUIRE_SIGN_ID=1 bash "$HERE/scripts/build-app.sh" "${BUILD_ARGS[@]}"
+GIT_SHA="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
+STAMP="$NOTARIZE $GIT_SHA $PUB_COMMIT $SRC_SHA $(printf '%s' "$ID" | shasum -a 256)"
+if [ "$NOTARIZE" = 0 ] || [ ! -f "$BUILD_DIR/signed" ] || [ "$(cat "$BUILD_DIR/signed")" != "$STAMP" ]; then
+  rm -rf "$BUILD_DIR"
+  mkdir -p "$BUILD_DIR"
+  BUILD_ARGS=(--release --out "$BUILD_DIR" --no-checkout-stamp --hardened --bundle-tools --universal --also-arm64)
+  say "building both apps (hardened runtime, signed by the identity in TALOS_RELEASE_SIGN_ID)"
+  TALOS_SOURCE_COMMIT="$PUB_COMMIT" TALOS_SOURCE_SHA256="$SRC_SHA" TALOS_SIGN_ID="$ID" TALOS_REQUIRE_SIGN_ID=1 bash "$HERE/scripts/build-app.sh" "${BUILD_ARGS[@]}"
+  echo "$STAMP" >"$BUILD_DIR/signed.tmp"
+  mv "$BUILD_DIR/signed.tmp" "$BUILD_DIR/signed"
+fi
 
 # install.sh compares these requirements on update and rollback. Both copies must also carry the same version and source.
 designated() { codesign -d -r- "$1" 2>&1 | grep designated; }
@@ -119,33 +136,12 @@ for APP in "$UNIVERSAL" "$THIN"; do
   bash "$HERE/scripts/path-leak-check.sh" "$APP" "$REPO" || die "the build carries paths of this Mac (see the line above); nothing was sent to Apple" 1
 done
 
-notarize() {  # notarize <file> <what it is>: sends it to Apple and waits; anything but Accepted stops the release
-  local RESULT STATUS SUB_ID
-  say "sending the $2 to Apple's notary service and waiting for its answer (usually a few minutes)"
-  # Only the key's path, id and issuer go on the command line; its contents stay in the file.
-  RESULT="$WORK/notary-$2.json"
-  if ! xcrun notarytool submit "$1" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
-      --wait --timeout 45m --output-format json > "$RESULT"; then
-    die "notarytool submit failed (its answer is in $RESULT)"
-  fi
-  STATUS="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String(r.status||""))' "$RESULT")"
-  SUB_ID="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String(r.id||""))' "$RESULT")"
-  if [ "$STATUS" != Accepted ]; then
-    if [[ "$SUB_ID" =~ ^[A-Za-z0-9-]+$ ]]; then
-      xcrun notarytool log "$SUB_ID" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" "$WORK/notary-log-$2.json" >/dev/null 2>&1 || true
-    fi
-    die "Apple did not accept the $2 (status: ${STATUS:-none}); the reasons are in $WORK/notary-log-$2.json"
-  fi
-  say "notarized the $2 (submission $SUB_ID)"
-}
-
-# Finish the smaller image first so the one build manifest records both final hashes.
+SUBMITS=() IMAGES=()
 ARCHES=(arm64)
 [ "$ARCH" != universal ] || ARCHES+=(universal)
 for ARCH in "${ARCHES[@]}"; do
-  WORK="$BUILD_DIR"
-  [ "$ARCH" != arm64 ] || WORK="$BUILD_DIR/arm64"
-  APP="$WORK/Talos.app"
+  APP="$UNIVERSAL"
+  [ "$ARCH" != arm64 ] || APP="$THIN"
   say "checking the $ARCH app"
   # The signature, read back: strict and deep, the hardened runtime flag, a secure timestamp, a team, no clone path inside.
   codesign --verify --strict --deep --verbose=1 "$APP" || die "codesign --verify --strict --deep failed on the build"
@@ -214,16 +210,31 @@ for ARCH in "${ARCHES[@]}"; do
 
   VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
   BUILD_NUM="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
-  GIT_SHA="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
+  if [ "$NOTARIZE" = 1 ]; then
+    SUBMIT="$BUILD_DIR/$ARCH.zip"
+    if [ ! -f "$SUBMIT" ]; then
+      rm -f "$SUBMIT.tmp"
+      ditto -c -k --keepParent "$APP" "$SUBMIT.tmp"
+      mv "$SUBMIT.tmp" "$SUBMIT"
+    fi
+    SUBMITS+=("$SUBMIT")
+  fi
+done
+if [ "$NOTARIZE" = 1 ]; then
+  bash "$HERE/scripts/release-notarize.sh" "$OUT/notary" build "${SUBMITS[@]}"
+fi
+for ARCH in "${ARCHES[@]}"; do
   BASE="Talos-$VERSION-$ARCH"
   [ "$NOTARIZE" = 1 ] || BASE="$BASE-UNNOTARIZED"
-  DMG="$OUT/$BASE.dmg"
-
+  DMG="$BUILD_DIR/$BASE.dmg"
+  APP="$UNIVERSAL"
+  [ "$ARCH" != arm64 ] || APP="$THIN"
   STAPLED=false
   if [ "$NOTARIZE" = 1 ]; then
-    SUBMIT="$WORK/submit.zip"
-    ditto -c -k --keepParent "$APP" "$SUBMIT"
-    notarize "$SUBMIT" build
+    # Stapling mutates its input. A retry always starts with the bytes Apple approved.
+    rm -rf "$BUILD_DIR/stapled"
+    ditto -x -k "$BUILD_DIR/$ARCH.zip" "$BUILD_DIR/stapled"
+    APP="$BUILD_DIR/stapled/Talos.app"
     xcrun stapler staple "$APP" || die "stapler could not staple the ticket to the app"
     xcrun stapler validate "$APP" || die "the stapled ticket does not validate"
     STAPLED=true
@@ -233,7 +244,6 @@ for ARCH in "${ARCHES[@]}"; do
     codesign --verify --strict --deep "$APP" || die "the app no longer verifies after stapling"
   fi
 
-  rm -f "$DMG" "$DMG.sha256"
   if [ "$ARCH" = universal ]; then
     ZIP="$OUT/$BASE.zip"
     rm -f "$ZIP" "$ZIP.sha256" "$OUT/$BASE.manifest.json"
@@ -241,11 +251,22 @@ for ARCH in "${ARCHES[@]}"; do
     SHA="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
     printf '%s  %s\n' "$SHA" "$(basename "$ZIP")" > "$ZIP.sha256"
   fi
-  # The disk image, around the same stapled app. (release-cut.sh takes what is printed after this line as the reason when it fails.)
-  say "making the disk image"
-  bash "$HERE/scripts/make-dmg.sh" "$APP" "$DMG" "$ID" || die "could not make the disk image (see the line above)"
+  # Both images mount under the same Finder volume name. Make them one at a time, then submit both.
+  if [ ! -f "$DMG" ]; then
+    say "making the disk image"
+    bash "$HERE/scripts/make-dmg.sh" "$APP" "$BUILD_DIR/pending.dmg" "$ID" || die "could not make the disk image (see the line above)"
+    mv "$BUILD_DIR/pending.dmg" "$DMG"
+  fi
+  IMAGES+=("$DMG")
+done
+if [ "$NOTARIZE" = 1 ]; then
+  bash "$HERE/scripts/release-notarize.sh" "$OUT/notary" disk-image "${IMAGES[@]}"
+fi
+for image in "${IMAGES[@]}"; do
+  DMG="$OUT/${image##*/}"
+  rm -f "$DMG" "$DMG.sha256"
+  cp "$image" "$DMG"
   if [ "$NOTARIZE" = 1 ]; then
-    notarize "$DMG" disk-image
     xcrun stapler staple "$DMG" || die "stapler could not staple the ticket to the disk image"
     xcrun stapler validate "$DMG" || die "the disk image's stapled ticket does not validate"
     ASSESS="$(spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG" 2>&1)" || die "Gatekeeper refuses the disk image: $ASSESS"
@@ -254,7 +275,7 @@ for ARCH in "${ARCHES[@]}"; do
   DMGSHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
   printf '%s  %s\n' "$DMGSHA" "$(basename "$DMG")" > "$DMG.sha256"
   say "image:    $DMG"
-  if [ "$ARCH" = arm64 ]; then
+  if [ "$image" = "${IMAGES[0]}" ]; then
     ARM_DMG="$(basename "$DMG")"
     ARM_SHA="$DMGSHA"
   fi

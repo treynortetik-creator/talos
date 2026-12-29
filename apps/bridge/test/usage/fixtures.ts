@@ -4,31 +4,27 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 export const SESSION = 'aaaaaaaa-0000-4000-8000-000000000001'
-export const SESSION_B = 'aaaaaaaa-0000-4000-8000-000000000002'
 
 export type Line = {
   msg: number
-  req?: number
   at: string
-  session?: string
   entrypoint?: string
   input?: number
   cacheNew?: number
   cacheRead?: number
   output?: number
-  model?: string
 }
 
 export function assistantLine(l: Line): string {
   return `${JSON.stringify({
     type: 'assistant',
     timestamp: l.at,
-    requestId: `req_${l.req ?? l.msg}`,
-    sessionId: l.session ?? SESSION,
+    requestId: `req_${l.msg}`,
+    sessionId: SESSION,
     ...(l.entrypoint ? { entrypoint: l.entrypoint } : {}),
     message: {
       id: `msg_${l.msg}`,
-      model: l.model ?? 'claude-example-1',
+      model: 'claude-example-1',
       usage: {
         input_tokens: l.input ?? 10,
         cache_creation_input_tokens: l.cacheNew ?? 0,

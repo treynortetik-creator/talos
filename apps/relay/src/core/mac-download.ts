@@ -1,5 +1,4 @@
-// Where the invite page's "Download Talos for Mac" leads: the disk image of the newest release. Its file name carries the version, so the
-// release feed is asked which one that is. Nothing about the visitor or the invite goes into that question or into the address.
+// Talos-Intel.dmg is the universal image. It works on either kind of Mac without asking which one the visitor has.
 
 const RELEASES = 'https://github.com/treynortetik-creator/talos/releases'
 /** The page that lists the release's files: where the button leads when the feed cannot be read. */
@@ -11,7 +10,7 @@ const KEEP_FAILED_MS = 60_000
 export function macDiskImage(feed: unknown): string | null {
   const version = (feed as { version?: unknown } | null)?.version
   if (typeof version !== 'string' || !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version)) return null
-  return `${RELEASES}/download/mac-v${version}/Talos-${version}-universal.dmg`
+  return `${RELEASES}/download/mac-v${version}/Talos-Intel.dmg`
 }
 
 async function ask(): Promise<string | null> {

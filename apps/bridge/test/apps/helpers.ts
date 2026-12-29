@@ -1,7 +1,6 @@
 // Shared fixtures for the MCP-apps bridge tests: a memory Keychain, a scripted status source built from the REAL probe
 // server's output, an approved-catalog builder, and a terminal that answers from a script. Nothing here touches the
 // owner's Keychain, ~/.claude, or a real `claude`.
-import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -74,31 +73,6 @@ export async function probeStdio(env: ProbeEnv = {}) {
   return { client: c, close: () => c.close() }
 }
 
-export async function probeHttp(env: ProbeEnv = {}) {
-  const child: ChildProcess = spawn(process.execPath, [PROBE, '--http', '0'], {
-    env: { PATH: process.env.PATH ?? '', ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  const port = await new Promise<number>((resolve, reject) => {
-    let buf = ''
-    child.stdout?.on('data', (d) => {
-      buf += String(d)
-      const m = /PROBE_LISTENING (\d+)/.exec(buf)
-      if (m) resolve(Number(m[1]))
-    })
-    child.on('error', reject)
-    child.on('exit', () => reject(new Error('probe exited before listening')))
-  })
-  return {
-    port,
-    url: `http://127.0.0.1:${port}/mcp`,
-    origin: `http://127.0.0.1:${port}`,
-    setGen: (n: number) => fetch(`http://127.0.0.1:${port}/__gen/${n}`),
-    kill: () => child.kill('SIGKILL'),
-    child,
-  }
-}
-
 /** A tool as Claude Code's SDK reports it: annotations in `{readOnly, destructive, openWorld}`, `destructive:false` omitted. */
 export function sdkToolOf(t: { name: string; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }) {
   const a = t.annotations ?? {}
@@ -113,51 +87,43 @@ export function sdkToolOf(t: { name: string; annotations?: Record<string, unknow
   }
 }
 
+const probes = new Map<string, ReturnType<typeof loadProbe>>()
 export async function readProbe(env: ProbeEnv = {}) {
+  const key = JSON.stringify(env)
+  const probe = probes.get(key) ?? loadProbe(env)
+  probes.set(key, probe)
+  return structuredClone(await probe)
+}
+async function loadProbe(env: ProbeEnv) {
   const p = await probeStdio(env)
-  const tools = (await p.client.listTools()).tools
-  const res = await p.client.readResource({ uri: 'ui://probe/view.html' })
-  await p.close()
-  return { tools: tools.map((t) => sdkToolOf(t as never)), contents: res.contents as unknown as RawContent[] }
+  try {
+    const tools = (await p.client.listTools()).tools
+    const res = await p.client.readResource({ uri: 'ui://probe/view.html' })
+    return { tools: tools.map((t) => sdkToolOf(t as never)), contents: res.contents as unknown as RawContent[] }
+  } finally {
+    await p.close()
+  }
 }
 
 // ---- a scripted status source ----------------------------------------------------------------------------------------
 
 export class ScriptedSource implements McpStatusSource {
-  modelTurns = 0
-  closed = false
-  started = 0
-  statusCalls = 0
-  reconnects: string[] = []
-  readCalls: string[] = []
   constructor(
     public version: string | undefined,
     public servers: RawServer[],
     public contents: Record<string, RawContent[]>,
-    /** called on each status() so a test can turn pending into connected */
-    public onStatus?: (n: number) => void,
-    public readError?: Error,
   ) {}
   async start() {
-    this.started++
     return { claudeCodeVersion: this.version }
   }
   async status() {
-    this.statusCalls++
-    this.onStatus?.(this.statusCalls)
     return this.servers
   }
-  async reconnect(name: string) {
-    this.reconnects.push(name)
-  }
+  async reconnect() {}
   async readResource(server: string, uri: string) {
-    this.readCalls.push(`${server}:${uri}`)
-    if (this.readError) throw this.readError
     return { contents: this.contents[`${server}:${uri}`] ?? [] }
   }
-  close() {
-    this.closed = true
-  }
+  close() {}
 }
 
 export function stdioConfig(extra: Record<string, unknown> = {}) {

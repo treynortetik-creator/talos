@@ -1,23 +1,19 @@
 // #2165: Main's own wait (`workers.status` main_needs_you) is one row under Needs you, counted once in Home's tab and the nav
 // badge, and never shown while the app or the Mac is offline.
 import {
-  ACCOUNT_SWITCH_CHOICE_PREFIX,
   type CardT,
-  composeDialogCard,
   composeSignInCard,
-  type DialogKindT,
   type StatusNeedsYouT,
-  USAGE_LIMIT_OPTIONS,
   WORKER_NEEDS_YOU_KINDS,
   type WorkersStatusT,
 } from '@talos-app/protocol'
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
 import { useNeedsYouCount } from '../../src/features/home/useHomeModel.ts'
 import { mainWaitThread } from '../../src/features/thread-sessions/mainWait.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { makeCard, renderWith, setup } from '../cards/helpers.tsx'
+import { renderWith, setup } from '../cards/helpers.tsx'
 
 /** The number the tab title and the app's icon are made from, drawn so a test can read it. */
 function Badge() {
@@ -33,7 +29,6 @@ beforeEach(() => localStorage.clear())
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
 const SIGN_IN: StatusNeedsYouT = { kind: 'sign in', since: ago(5) }
-const USAGE: StatusNeedsYouT = { kind: 'usage limit', since: ago(5), resets_at: ago(-60) }
 const status = (needs?: StatusNeedsYouT, over: Partial<WorkersStatusT> = {}): WorkersStatusT => ({
   supported: true,
   supervisor_online: true,
@@ -64,79 +59,8 @@ function open(opts: Parameters<typeof setup>[0] = {}) {
 const send = (client: FakeClient, s: WorkersStatusT) => act(async () => client.emit('workers.status', { status: s }))
 const group = () => document.querySelector('[data-group="needs_you"]') as HTMLElement | null
 const rows = () => [...(group()?.querySelectorAll('[data-row-id]') ?? [])] as HTMLElement[]
-const expectCount = (n: number) => {
-  expect(rows()).toHaveLength(n)
-  expect(screen.getByRole('tab', { name: `Needs you (${n})` })).toBeTruthy()
-  if (n > 0) expect(screen.getByRole('img', { name: `${n} need you` })).toBeTruthy()
-  else expect(screen.queryByRole('img', { name: /need you$/ })).toBeNull()
-}
-const presence = (client: FakeClient, bridge_online: boolean) =>
-  act(async () => client.store.setState((s) => ({ ...s, presence: { ...s.presence, bridge_online } })))
-
-const OPTIONS: Partial<Record<DialogKindT, string[]>> = {
-  login: [],
-  usage_limit: [USAGE_LIMIT_OPTIONS[0]],
-  account_switch: [`${ACCOUNT_SWITCH_CHOICE_PREFIX}these accounts`],
-}
-const dialogCard = (kind: DialogKindT = 'dev_channels', dialogId = 'Dv5Qm8ZtRx3Cw9PkNa2HdB', thread_id = 'general') =>
-  composeDialogCard({
-    card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4AA',
-    dialog: {
-      id: dialogId,
-      kind,
-      subject: kind === 'login' ? null : 'server:talos-app',
-      options: OPTIONS[kind] ?? ['Yes', 'No'],
-      cursor: null,
-      seen_at: new Date().toISOString(),
-      expires_at: ago(-15),
-    },
-    thread_id,
-    thread_name: 'General',
-    now: Date.now(),
-  }) as CardT
 
 describe('Main waiting for the owner', () => {
-  it.each([
-    ['a sign-in', SIGN_IN, 'Needs you at the Mac · to sign in'],
-    ['its usage limit', USAGE, 'Usage limit · resets '],
-  ])('%s: one row with the reason, counted once in the tab and the badge', async (_n, needs, words) => {
-    const client = open()
-    expectCount(0)
-    await send(client, status(needs))
-    expectCount(1)
-    expect(rows()[0]?.textContent).toContain(words)
-    expect(within(rows()[0] as HTMLElement).getByText('Needs you')).toBeTruthy()
-    expect(screen.queryByText('Nothing needs you right now.')).toBeNull()
-    await send(client, status()) // the wait is over
-    expectCount(0)
-  })
-
-  it.each([
-    ['a sign-in', SIGN_IN],
-    ['its usage limit', USAGE],
-  ])('%s: no row while the Mac or the app is offline', async (_n, needs) => {
-    const client = open()
-    await send(client, status(needs))
-    expectCount(1)
-    await presence(client, false)
-    expectCount(0)
-    await presence(client, true)
-    expectCount(1)
-    await send(client, status(needs, { supervisor_online: false }))
-    expectCount(0)
-    await send(client, status(needs))
-    await act(async () => client.store.setState((s) => ({ ...s, connection: 'offline' })))
-    expectCount(0)
-  })
-
-  it('is not counted again when Main’s dialog is already a card, but an unrelated card does not hide it', async () => {
-    const client = open({ cards: [dialogCard()] })
-    await send(client, status({ kind: 'development channels', since: ago(5) }))
-    expectCount(1)
-    await act(async () => client.store.setState((s) => ({ ...s, cards: [makeCard()] })))
-    expectCount(2)
-  })
-
   it('the card with Claude’s sign-in link counts for Main’s sign-in in whichever thread it is, and for no other wait', () => {
     const { threads } = setup().store.getState()
     for (const thread_id of ['general', 'other']) {

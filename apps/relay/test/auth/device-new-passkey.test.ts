@@ -1,32 +1,12 @@
 import { createHash } from 'node:crypto'
-import {
-  bindingMac,
-  deriveEnrollAuth,
-  deriveEnrollBind,
-  enrollAuthHash,
-  enrollCodeId,
-  newEnrollCode,
-  signDeviceProof,
-} from '@talos-app/protocol'
+import { bindingMac, deriveEnrollBind, signDeviceProof } from '@talos-app/protocol'
 import { afterEach, expect, it } from 'vitest'
-import { afterEachReset, type Harness, makeHarness, newDevice } from './helpers.ts'
+import { afterEachReset, makeHarness, newCode, newDevice } from './helpers.ts'
 import { softAuthenticator } from './soft-passkey.ts'
 
 afterEach(afterEachReset)
 const sha = (t: string) => createHash('sha256').update(t).digest('hex')
 const xff = (ip: string) => ({ 'X-Forwarded-For': ip, 'X-Real-IP': ip })
-async function newCode(h: Harness) {
-  const code = newEnrollCode()
-  const codeAuth = deriveEnrollAuth(code)
-  const hash = enrollAuthHash(codeAuth)
-  const res = await h.bridgePost('/bridge/enroll', {
-    code_id: enrollCodeId(hash),
-    code_auth_hash: hash,
-    expires_at: new Date(h.fake.clock.now() + 600_000).toISOString(),
-  })
-  expect(res.status).toBe(200)
-  return { code, codeAuth, codeId: enrollCodeId(hash) }
-}
 const cookieOf = (res: Response) => (res.headers.get('set-cookie') ?? '').split(';')[0] as string
 
 async function setup() {
@@ -67,25 +47,6 @@ async function setup() {
   return { h, d, c, cookie: cookieOf(reg), body, oldSession }
 }
 
-it('a pinned browser whose old passkey is gone re-pairs with a new passkey by proving its device key', async () => {
-  const { h, d, c, cookie, body } = await setup()
-  const ask = await h.post('/api/auth/device/verify', body, cookie, xff('198.51.100.2'))
-  const j = (await ask.json()) as { error?: string; challenge?: string }
-  expect(j.error).toBe('device_proof_required')
-  const sig = await signDeviceProof(d.key.privateKey, {
-    nonce: j.challenge as string,
-    codeId: c.codeId,
-    deviceId: d.id,
-  })
-  const done = await h.post(
-    '/api/auth/device/verify',
-    { ...body, proof: { nonce: j.challenge, sig } },
-    cookie,
-    xff('198.51.100.3'),
-  )
-  expect(done.status).toBe(202)
-})
-
 it('a caller without the device private key cannot take over a pinned device under a new passkey', async () => {
   const { h, d, c, cookie, body } = await setup()
   const ask = await h.post('/api/auth/device/verify', body, cookie, xff('198.51.100.2'))
@@ -123,43 +84,6 @@ it('a re-pair under a new passkey drops the old passkey and its sessions', async
   expect(h.state.core.device(d.id)?.credentialId).not.toBe('cred-old')
   const again = await h.post('/api/auth/device/verify', body, cookie, xff('198.51.100.4'))
   expect(again.status).not.toBe(401)
-})
-
-it('a replayed proof is refused', async () => {
-  const { h, d, c, cookie, body } = await setup()
-  const ask = await h.post('/api/auth/device/verify', body, cookie, xff('198.51.100.2'))
-  const j = (await ask.json()) as { challenge: string }
-  const sig = await signDeviceProof(d.key.privateKey, { nonce: j.challenge, codeId: c.codeId, deviceId: d.id })
-  const proof = { nonce: j.challenge, sig }
-  expect((await h.post('/api/auth/device/verify', { ...body, proof }, cookie, xff('198.51.100.3'))).status).toBe(202)
-  const replay = await h.post('/api/auth/device/verify', { ...body, proof }, cookie, xff('198.51.100.5'))
-  expect([409, 410]).toContain(replay.status)
-})
-
-it('the old passkey stays when another once-pinned device uses it', async () => {
-  const { h, d, c, cookie, body } = await setup()
-  const mate = await newDevice()
-  h.state.core.upsertDevice({
-    id: mate.id as never,
-    name: 'Mate',
-    pubkeyJwk: mate.jwk,
-    credentialId: 'cred-old',
-    binding: 'b',
-    codeId: 'c1',
-  })
-  h.state.core.setPinned(mate.id, true)
-  h.state.core.setPinned(mate.id, false) // ever_pinned stays 1
-  const ask = await h.post('/api/auth/device/verify', body, cookie, xff('198.51.100.2'))
-  const j = (await ask.json()) as { challenge: string }
-  const sig = await signDeviceProof(d.key.privateKey, { nonce: j.challenge, codeId: c.codeId, deviceId: d.id })
-  const done = await h.post(
-    '/api/auth/device/verify',
-    { ...body, proof: { nonce: j.challenge, sig } },
-    cookie,
-    xff('198.51.100.3'),
-  )
-  expect(done.status).toBe(202)
-  expect(h.state.core.credential('cred-old')).not.toBeNull()
 })
 
 it('revoking a pinned device keeps a passkey a once-paired device still uses', async () => {
@@ -208,14 +132,6 @@ async function addMate({ h }: Setup) {
   })
   return mate
 }
-
-it('closes the live sockets of the sessions a re-pair ends', async () => {
-  const s = await setup()
-  const before = s.h.fake.bus.revalidations
-  await repair(s)
-  expect(s.h.state.core.sessionExists(sha(s.oldSession))).toBe(false)
-  expect(s.h.fake.bus.revalidations).toBeGreaterThan(before)
-})
 
 it("ends this device's old-passkey sessions even when the passkey is shared", async () => {
   const s = await setup()

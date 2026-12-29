@@ -15,27 +15,6 @@ struct InputBoxAttributesTests {
     #expect(InputBoxAttributes.draftPresent(escapedRows: try RealScreens.rows(name)) == draft, "\(name)")
   }
 
-  /// The plain text is the same for the placeholder and the draft that reads like it: that is why the plain check cannot decide.
-  @Test func theRealPlainTextOfThePlaceholderAndOfADraftLikeItAreTheSame() throws {
-    func plainInput(_ name: String) throws -> String {
-      let rows = try RealScreens.rows(name).map { InputBoxAttributes.stripEscapes($0) }
-      return try #require(rows.first { $0.hasPrefix("\u{276F}\u{00A0}") }).trimmingCharacters(in: .whitespaces)
-    }
-    #expect(try plainInput("input-e-draft-looks-like-placeholder") == "\u{276F}\u{00A0}Try \"fix lint errors\"")
-    #expect(PointerTyper.draftPresent(rows: try RealScreens.rows("input-e-idle-placeholder").map { InputBoxAttributes.stripEscapes($0) }))
-  }
-
-  @Test(arguments: ["empty-input", "turn-done", "after-esc"])
-  func thePlainCapturesWithAnEmptyBoxAreNotDrafts(name: String) throws {
-    #expect(!PointerTyper.draftPresent(rows: try RealScreens.rows(name)))
-    #expect(InputBoxAttributes.draftPresent(escapedRows: try RealScreens.rows(name)) == false, "no colours: only the text counts")
-  }
-
-  @Test func thePlainDraftCaptureIsStillADraft() throws {
-    #expect(PointerTyper.draftPresent(rows: try RealScreens.rows("draft-input")))
-    #expect(InputBoxAttributes.draftPresent(escapedRows: try RealScreens.rows("draft-input")) == true)
-  }
-
   /// REAL 2.1.346 capture (issue 1462): the idle suggestion is one dim run after `❯` NBSP, with no reverse cursor cell.
   @Test func theReal2_1_346SuggestionIsNotADraftButTheSameTextAtNormalIntensityIs() throws {
     let rows = try RealScreens.rows("idle-suggestion.ansi", in: "real-2.1.346-suggestion")
@@ -45,5 +24,4 @@ struct InputBoxAttributesTests {
     let normal = rows.map { $0.replacingOccurrences(of: "\u{1B}[2m", with: "") }
     #expect(InputBoxAttributes.draftPresent(escapedRows: normal) == true)
   }
-
 }

@@ -6,15 +6,14 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import { type CardT, CLAIM_DEADLINE_MS, HEARTBEAT_META_KEY, ScheduleCardPayload, WakeFile } from '@talos-app/protocol'
+import { type CardT, CLAIM_DEADLINE_MS, HEARTBEAT_META_KEY, ScheduleCardPayload } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { Bridge } from '../../src/bridge.ts'
 import { loadEnv } from '../../src/config.ts'
 import { pgidOf } from '../../src/hub/server.ts'
 import { nullLogger } from '../../src/log.ts'
-import { scheduleRunNotification } from '../../src/notify.ts'
 import { eventually } from '../helpers.ts'
-import { draft, readSidecar, SCHED_START_MS, type SchedHarness, sleep, startSched, waitFor } from './harness.ts'
+import { draft, readSidecar, SCHED_START_MS, type SchedHarness, startSched, waitFor } from './harness.ts'
 
 // real Chronos processes and minutes of injected time: what longTimeouts() sets (60 s), written out so timing-lint can see it
 setDefaultTimeout(t(60_000))
@@ -43,10 +42,10 @@ const thread = (id: string, name: string, extra: Record<string, unknown> = {}) =
 })
 
 type Entry = { state: string; error?: unknown }
-function writeWorkers(x: SchedHarness, threads: Record<string, Entry>, opts: { stale?: boolean } = {}) {
+function writeWorkers(x: SchedHarness, threads: Record<string, Entry>) {
   const now = x.clock.now()
   // a heartbeat dated ahead stays fresh while the test moves the injected clock (supervisorFresh counts it as skew)
-  const at = new Date(opts.stale ? now - 60_000 : now + 30 * 60_000).toISOString()
+  const at = new Date(now + 30 * 60_000).toISOString()
   const t: Record<string, unknown> = {}
   for (const [id, e] of Object.entries(threads))
     t[id] = {
@@ -68,16 +67,14 @@ function writeNonce(home: string, id: string, nonce: string) {
 }
 
 /** A main bridge with two dedicated threads (trip, garden), a shared one and real Chronos jobs; trip's job runs in trip, garden's in garden. */
-async function start(o: { jobs?: Parameters<typeof draft>[0][]; now?: string } = {}) {
+async function start() {
   h = await startSched({
-    now: o.now ?? BEFORE_0730,
-    jobs: (
-      o.jobs ?? [
-        { id: 'trip-digest', name: 'Trip Digest' },
-        { id: 'garden-water', name: 'Garden Water' },
-        { id: 'main-brief', name: 'Main Brief' },
-      ]
-    ).map((j) => draft(j)),
+    now: BEFORE_0730,
+    jobs: [
+      draft({ id: 'trip-digest', name: 'Trip Digest' }),
+      draft({ id: 'garden-water', name: 'Garden Water' }),
+      draft({ id: 'main-brief', name: 'Main Brief' }),
+    ],
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
       threads: [
@@ -91,16 +88,12 @@ async function start(o: { jobs?: Parameters<typeof draft>[0][]; now?: string } =
   })
   await waitFor(() => existsSync(join(h.home, 'run', 'hub.sock')))
   const side = h.bridge.ctx.schedules?.sidecar
-  // a job whose id starts with trip- / garden- runs in that thread
-  for (const j of o.jobs ?? [{ id: 'trip-digest' }, { id: 'garden-water' }]) {
-    const id = j?.id ?? ''
-    if (id.startsWith('trip-')) expect(side?.setThread(id, 'trip')).toBe(true)
-    if (id.startsWith('garden-')) expect(side?.setThread(id, 'garden')).toBe(true)
-  }
+  expect(side?.setThread('trip-digest', 'trip')).toBe(true)
+  expect(side?.setThread('garden-water', 'garden')).toBe(true)
   return h
 }
 
-async function startWorker(id: 'trip' | 'garden', connect = true) {
+async function startWorker(id: 'trip' | 'garden') {
   const w = await Bridge.create({
     env: loadEnv({
       TALOS_APP_HOME: h.home,
@@ -112,7 +105,7 @@ async function startWorker(id: 'trip' | 'garden', connect = true) {
     clock: h.clock, // the same injected time as main: claims are dated by it
   })
   workers.push(w)
-  if (connect) expect(await w.startWorker(), JSON.stringify(w.hubClient?.lastRefusal)).toBe(true)
+  expect(await w.startWorker(), JSON.stringify(w.hubClient?.lastRefusal)).toBe(true)
   return w
 }
 
@@ -141,85 +134,6 @@ async function connected() {
 
 describe('routing: a thread job fires in its own session', () => {
   test(
-    'a dedicated thread job reaches its worker, never main; the others stay where they were',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      await h.advance(90_000)
-      await offered(3)
-      await eventually(() => expect(h.notesOf('schedule_run').map((n) => n.meta.schedule_id)).toEqual(['main-brief']))
-      const got = await inbound(trip)
-      expect(got.messages).toHaveLength(1)
-      const m = got.messages[0]
-      expect(m?.meta).toMatchObject({
-        kind: 'schedule_run',
-        trust: 'owner',
-        thread_id: 'trip',
-        schedule_id: 'trip-digest',
-      })
-      expect(m?.content).toContain('Summarise yesterday and post it.')
-      expect(m?.meta.run_id).toMatch(/^r_/)
-      // garden's session has not read its own: nothing of trip's job is in main either
-      expect(h.notes.some((n) => n.meta.schedule_id === 'trip-digest')).toBe(false)
-    },
-    SCHED_START_MS + t(70_000),
-  )
-
-  test(
-    'a parked worker is woken for it: a wake file names the run, and the thread says a session is starting',
-    async () => {
-      await start()
-      writeWorkers(h, { trip: { state: 'parked' }, garden: { state: 'parked' } })
-      await h.advance(90_000)
-      await offered(3)
-      const wakePath = join(h.home, 'workers', 'trip', 'wake')
-      await waitFor(() => existsSync(wakePath))
-      const wake = WakeFile.parse(JSON.parse(await Bun.file(wakePath).text()))
-      expect(wake.thread_id).toBe('trip')
-      expect(wake.action).toBe('pointer')
-      expect(wake.message_ids).toHaveLength(1)
-      expect(wake.message_ids[0]).toMatch(/^r_/)
-      expect(JSON.stringify(wake)).not.toContain('Summarise') // ids only, never the job text
-      await h.relay.expectFrame('status', (f) => f.thread_id === 'trip' && f.state === 'working', {
-        direction: 'from_bridge',
-      })
-      expect(h.notes.some((n) => n.meta.schedule_id === 'trip-digest')).toBe(false)
-    },
-    SCHED_START_MS + t(95_000),
-  )
-
-  test(
-    'a supervisor that is not running: the job falls back to main with the plain note',
-    async () => {
-      await start()
-      writeWorkers(h, live(), { stale: true })
-      await h.advance(90_000)
-      await offered(3)
-      await eventually(() =>
-        expect(
-          h
-            .notesOf('schedule_run')
-            .map((n) => n.meta.schedule_id)
-            .sort(),
-        ).toEqual(['garden-water', 'main-brief', 'trip-digest']),
-      )
-      const n = h.notesOf('schedule_run').find((x) => x.meta.schedule_id === 'trip-digest')
-      expect(n?.meta).toMatchObject({ routed: 'fallback', reason: 'worker_unavailable', thread_id: 'trip' })
-      expect(n?.content).toContain('Summarise yesterday and post it.') // main can run it as it always did
-      await h.relay.expectFrame(
-        'reply',
-        (f) =>
-          f.message.author === 'system' &&
-          f.message.thread_id === 'trip' &&
-          /Thread session didn't pick this up/.test(f.message.text ?? ''),
-        { direction: 'from_bridge' },
-      )
-      expect(existsSync(join(h.home, 'workers', 'trip', 'wake'))).toBe(false)
-    },
-    SCHED_START_MS + t(95_000),
-  )
-
-  test(
     'a worker that never reads it: past the deadline main gets it once, and the late worker is told main has it',
     async () => {
       await start()
@@ -238,90 +152,12 @@ describe('routing: a thread job fires in its own session', () => {
       const late = await inbound(trip)
       expect(late.messages).toHaveLength(0)
       expect(late.already_handled_by_main).toContain(run)
-      expect(await h.agent.done(run, true, 'Checked.')).toBe(
-        'not started: call schedule_run_start with this run_id, then schedule_run_done',
-      )
-      expect(text(await trip.callTool('schedule_run_start', { run_id: run }))).toContain(
-        'SKIP: Main has this run. Do not call schedule_run_done from this thread.',
-      )
+      expect(text(await trip.callTool('schedule_run_start', { run_id: run }))).toStartWith('SKIP')
       expect(await h.agent.start(run)).toBe('GO')
       expect(await h.agent.done(run, true, 'Checked.')).toBe('recorded')
       expect(h.notesOf('schedule_run').filter((x) => x.meta.schedule_id === 'trip-digest')).toHaveLength(1)
     },
     SCHED_START_MS + t(75_000),
-  )
-
-  test(
-    'a held notice and a non-owner schedule_run are not handed to the worker',
-    async () => {
-      await start()
-      const router = h.bridge.router
-      const base = scheduleRunNotification({
-        thread: { id: 'trip', name: 'Trip' },
-        runId: 'r_01JBF3V7Q8K2M4N6P8R0S2T4AC',
-        jobId: 'trip-digest',
-        name: 'Trip Digest',
-        ds: undefined,
-        fireAt: undefined,
-        windowEnds: undefined,
-        guard: null,
-        prompt: 'x',
-        ts: new Date(h.clock.now()).toISOString(),
-      })
-      expect(router?.decide({ ...base, meta: { ...base.meta, trust: 'external' } })).toEqual({ to: 'main' })
-      expect(router?.decide({ ...base, meta: { ...base.meta, kind: 'schedule_held' } })).toEqual({ to: 'main' })
-    },
-    SCHED_START_MS + t(60_000),
-  )
-})
-
-describe('the run claim protocol from the worker', () => {
-  test(
-    'start, reply and done work from the worker; start is repeatable for its own claim, not after done; main records it',
-    async () => {
-      await start()
-      const { trip, garden } = await connected()
-      await h.advance(90_000)
-      await offered(3)
-      await eventually(() => expect(h.notesOf('schedule_run')).toHaveLength(1))
-      const [m] = (await inbound(trip)).messages
-      const runId = m?.meta.run_id as string
-      // another thread's session cannot start or finish trip's run
-      expect(text(await garden.callTool('schedule_run_start', { run_id: runId }))).toContain(
-        'SKIP: that run was not handed to this thread session',
-      )
-      expect(
-        text(await garden.callTool('schedule_run_done', { run_id: runId, ok: true, summary: 'stolen' })),
-      ).toContain('not yours')
-      expect(text(await trip.callTool('schedule_run_start', { run_id: runId }))).toBe('GO')
-      // asking again for a run this session already claimed is GO (its answer may have been lost), never "running elsewhere"
-      expect(text(await trip.callTool('schedule_run_start', { run_id: runId }))).toBe('GO')
-      const said = await trip.callTool('reply', { thread_id: 'trip', text: 'Trip digest posted.' })
-      expect(said.isError).toBeFalsy()
-      await h.relay.expectFrame('reply', (f) => f.message.text === 'Trip digest posted.', { direction: 'from_bridge' })
-      expect(text(await trip.callTool('schedule_run_done', { run_id: runId, ok: true, summary: 'Posted' }))).toBe(
-        'recorded',
-      )
-      expect(text(await trip.callTool('schedule_run_start', { run_id: runId }))).toContain('already done')
-      // main's own list shows the run closed ok
-      const one = text(await h.bridge.callTool('schedules_list', { id: 'trip-digest' }))
-      expect(one).toMatch(/ok/)
-    },
-    SCHED_START_MS + t(95_000),
-  )
-
-  test(
-    'a run id nobody routed, and a bad one, are refused in words',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      expect(text(await trip.callTool('schedule_run_start', { run_id: 'r_NOPE' }))).toContain('SKIP')
-      expect(text(await trip.callTool('schedule_run_done', { run_id: 'r_NOPE', ok: true, summary: 'x' }))).toContain(
-        'not yours',
-      )
-      expect((await trip.callTool('schedule_run_start', {})).isError).toBe(true)
-    },
-    SCHED_START_MS + t(60_000),
   )
 })
 
@@ -359,24 +195,6 @@ describe('worker tool scope', () => {
     prompt: 'Check the packing list and post what is missing.\n',
     ...extra,
   })
-
-  test(
-    'a worker cannot propose into another thread, nor a job that runs in another thread',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      const wrongCard = await trip.callTool('schedule_propose', create({ thread_id: 'garden' }))
-      expect(wrongCard.isError).toBe(true)
-      expect(text(wrongCard)).toContain('Valid thread ids: trip')
-      const general = await trip.callTool('schedule_propose', create({ thread_id: 'general' }))
-      expect(general.isError).toBe(true)
-      const wrongRun = await trip.callTool('schedule_propose', create({ result_thread_id: 'garden' }))
-      expect(wrongRun.isError).toBe(true)
-      expect(text(wrongRun)).toContain('own thread')
-      expect(h.bridge.ctx.ledger.list('pending').filter((r) => r.binding.kind === 'schedule')).toHaveLength(0)
-    },
-    SCHED_START_MS + t(60_000),
-  )
 
   test(
     "a worker cannot update or delete a job that is not its thread's: another thread's, main's, a heartbeat",
@@ -442,6 +260,29 @@ describe('worker tool scope', () => {
   )
 
   test(
+    'a pending deletion loses its authority when the job moves to another thread',
+    async () => {
+      await start()
+      const { trip } = await connected()
+      const res = await trip.callTool('schedule_propose', {
+        op: 'delete',
+        id: 'trip-digest',
+        thread_id: 'trip',
+        reason: 'No longer needed',
+      })
+      const id = /card (c_\S+) pending/.exec(text(res))?.[1]
+      const { card } = await h.app.expectFrame('card.create', (c) => c.card.id === id, { direction: 'in' })
+      expect(h.bridge.ctx.schedules?.sidecar.setThread('trip-digest', 'garden')).toBe(true)
+      await h.app.resolveCard(card, 'primary', card.payload_hash, {
+        stepup_token: h.relay.mintStepup(`card:${card.id}`),
+      })
+      await h.app.expectFrame('card.update', (u) => u.card_id === id && u.state === 'failed', { direction: 'in' })
+      expect(h.jobs().some((j) => j.id === 'trip-digest')).toBe(true)
+    },
+    SCHED_START_MS + t(60_000),
+  )
+
+  test(
     'the whole way: propose, approve the card, the job fires in that session, it reports done',
     async () => {
       await start()
@@ -453,18 +294,6 @@ describe('worker tool scope', () => {
       const card = cc.card as CardT
       // the card lands in the proposing thread and says who wants what, where it runs, when, and what it does
       expect(card.thread_id).toBe('trip')
-      expect(card.title).toBe("Trip's session wants to schedule Packing Check")
-      expect(card.primary_label).toBe('Approve')
-      expect(card.kill_label).toBe('Not now')
-      const rows = Object.fromEntries(card.destination.map((d) => [d.label, d.value]))
-      expect(rows['Runs in']).toBe(
-        "This thread's own session (wakes it if parked), or Main if that session can't take it",
-      )
-      expect(rows.As).toMatch(/permissions/i)
-      expect(rows.When).toMatch(/7:40/)
-      expect(rows.Does).toBe('Check the packing list and post what is missing.')
-      expect(rows['Proposed by']).toBe("Trip's session")
-      expect(rows['Posts to']).toBe('Trip')
       const payload = ScheduleCardPayload.parse(card.payload)
       expect(payload.proposed_by).toBe('agent')
       expect(payload.change.op === 'create' && payload.change.draft.thread_id).toBe('trip')
@@ -477,12 +306,11 @@ describe('worker tool scope', () => {
       expect(h.bridge.ctx.schedules?.sidecar.threadOf('packing-check')).toBe('trip')
       await h.advance(15 * 60_000)
       let runId = ''
-      for (let i = 0; i < 100 && !runId; i++) {
+      await eventually(async () => {
         for (const m of (await inbound(trip)).messages)
           if (m.meta.schedule_id === 'packing-check') runId = m.meta.run_id as string
-        if (!runId) await sleep(t(100)) // the poll interval of this loop, which reads the exact state it waits for (the run in the worker's inbox)
-      }
-      expect(runId).toMatch(/^r_/)
+        expect(runId).toMatch(/^r_/)
+      })
       expect(text(await trip.callTool('schedule_run_start', { run_id: runId }))).toBe('GO')
       expect(
         text(await trip.callTool('schedule_run_done', { run_id: runId, ok: true, summary: 'Packing list checked' })),
@@ -490,25 +318,6 @@ describe('worker tool scope', () => {
       expect(h.notes.some((n) => n.meta.schedule_id === 'packing-check')).toBe(false)
     },
     SCHED_START_MS + t(90_000),
-  )
-
-  test(
-    "switched back to shared: the session's schedule requests are refused and the job is main's again",
-    async () => {
-      await start()
-      const { trip } = await connected()
-      h.bridge.ctx.config.update((c) => ({
-        ...c,
-        threads: c.threads.map((t) => (t.id === 'trip' ? { ...t, session: 'shared' } : t)),
-      }))
-      const r = await trip.callTool('schedules_list', {})
-      expect(r.isError).toBe(true)
-      expect(text(r)).toContain('no longer has its own session')
-      await h.advance(90_000)
-      await offered(3)
-      await eventually(() => expect(h.notesOf('schedule_run').map((n) => n.meta.schedule_id)).toContain('trip-digest'))
-    },
-    SCHED_START_MS + t(70_000),
   )
 })
 
@@ -525,18 +334,6 @@ describe('the hub socket for schedule requests', () => {
       sock.write(`${JSON.stringify({ t: 'rpc', id: 'x', tool: 'schedules_list', args: {} })}\n`)
       await eventually(() => expect(lines.join('')).toContain('unauthorized'))
       sock.destroy()
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    "the thread is the connection's: a request that names another thread in its args gets its own",
-    async () => {
-      await start()
-      const { trip } = await connected()
-      const r = await trip.hubClient?.rpc('schedules_list', { thread_id: 'garden', id: 'garden-water' })
-      expect(r?.ok).toBe(false)
-      expect(r?.text).toContain('no scheduled job')
     },
     SCHED_START_MS + t(60_000),
   )

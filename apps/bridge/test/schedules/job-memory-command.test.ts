@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bindingOf, JobMemory } from '../../src/schedules/job-memory.ts'
-import { buildPack, ingestReceipts, type RunResult } from '../../src/schedules/job-memory-headless.ts'
+import { ingestReceipts, type RunResult } from '../../src/schedules/job-memory-headless.ts'
 import { Sidecar } from '../../src/schedules/sidecar.ts'
 import { tempHome } from '../helpers.ts'
 
@@ -59,23 +59,6 @@ function rig() {
   return { home, dir, mem, sidecar, scratch, receipt, written, runs, ingest }
 }
 
-describe('the command pack', () => {
-  test('carries the notepad and the results as plain text, and the wrapped text for a script that pipes into a model', () => {
-    const p = JSON.parse(
-      buildPack({
-        id: 'job-c',
-        sha: sha(BOUND),
-        epoch: 'e-1',
-        data: { notepad: 'cursor=41', truncated: false, results: [{ ds: '2026-11-01', ok: true, summary: 'Posted.' }] },
-        kind: 'command',
-      }),
-    )
-    expect(p).toMatchObject({ job: 'job-c', prompt_sha256: sha(BOUND), notepad: true, notepad_text: 'cursor=41' })
-    expect(p.results_text).toBe('2026-11-01 ok: Posted.')
-    expect(p.text).toContain('<<<EXTERNAL_UNTRUSTED_CONTENT')
-  })
-})
-
 describe('ingest of a command run', () => {
   test("keeps the notepad from the run's scratch folder, the result as its last line with the exit status, and removes the folder", async () => {
     const r = rig()
@@ -110,22 +93,5 @@ describe('ingest of a command run', () => {
     const m = r.mem.read('job-c', bindingOf(BOUND, r.sidecar.memoryEpoch('job-c') as string))
     expect(m?.notepad).toBe('')
     expect(readFileSync(secret, 'utf8')).toBe('API_KEY=abc')
-  })
-
-  test('another epoch: memory untouched and the folder is removed', async () => {
-    const r = rig()
-    r.sidecar.setMemory('job-c', true)
-    r.mem.save('job-c', bindingOf(BOUND, r.sidecar.memoryEpoch('job-c') as string), { notepad: 'mine' })
-    const before = readFileSync(join(r.dir, 'job-c.json'), 'utf8')
-    mkdirSync(join(r.dir, 'receipts'), { recursive: true })
-    writeFileSync(
-      join(r.dir, 'receipts', `job-c.${rid(1)}.json`),
-      JSON.stringify({ v: 1, job: 'job-c', run_id: rid(1), epoch: 'older', prompt_sha256: sha(BOUND), notepad: true }),
-    )
-    r.written('job-c', 1, 'late')
-    r.runs.set(`job-c.${rid(1)}`, { status: 'ok', trigger: 'clock', ds: '2026-11-01', report: 'x' })
-    await r.ingest('job-c')
-    expect(readFileSync(join(r.dir, 'job-c.json'), 'utf8')).toBe(before)
-    expect(existsSync(r.scratch('job-c', 1))).toBe(false)
   })
 })

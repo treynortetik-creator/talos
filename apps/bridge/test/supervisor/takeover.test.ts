@@ -1,13 +1,6 @@
 // The takeover check (pure) and its Linux probes.
 import { describe, expect, it } from 'bun:test'
-import {
-  argvHoldsChannels,
-  checkTakeover,
-  interactiveEntry,
-  type Proc,
-  parseAgents,
-  type TakeoverInputs,
-} from '../../src/supervisor/takeover.ts'
+import { checkTakeover, type Proc, type TakeoverInputs } from '../../src/supervisor/takeover.ts'
 
 const proc = (pid: number, over: Partial<Proc> = {}): Proc => ({
   pid,
@@ -24,36 +17,6 @@ const base = (over: Partial<TakeoverInputs> = {}): TakeoverInputs => ({
   agents: [],
   proc: () => null,
   ...over,
-})
-
-describe('claude agents --json', () => {
-  it('reads the entries as Claude Code 2.1.322 prints them; anything else is unreadable', () => {
-    const text = JSON.stringify([
-      {
-        pid: 11385,
-        cwd: '/nohome/alex',
-        kind: 'interactive',
-        startedAt: 1,
-        sessionId: 's1',
-        name: 'Hestia',
-        status: 'busy',
-      },
-      { pid: 'x', kind: 'background' },
-      'junk',
-    ])
-    const list = parseAgents(text)
-    expect(list).toEqual([
-      { kind: 'interactive', pid: 11385, sessionId: 's1', status: 'busy', cwd: '/nohome/alex' },
-      { kind: 'background', pid: null, sessionId: null, status: null, cwd: null },
-    ])
-    expect(interactiveEntry(list ?? [], 11385)?.sessionId).toBe('s1')
-    expect(
-      parseAgents(JSON.stringify({ agents: [{ kind: 'interactive', pid: 3, sessionId: 'ABC' }] }))?.[0]?.sessionId,
-    ).toBe('abc')
-    expect(parseAgents(JSON.stringify({ sessions: [] }))).toEqual([])
-    expect(parseAgents('not json')).toBeNull()
-    expect(parseAgents('{}')).toBeNull()
-  })
 })
 
 describe('the takeover check', () => {
@@ -87,11 +50,5 @@ describe('the takeover check', () => {
     expect(
       checkTakeover(base({ ourPgids: new Set([401]), bridgePid: { record, ours: true, holder }, proc: g })),
     ).toEqual([])
-  })
-  it('the channel flag in every form', () => {
-    expect(argvHoldsChannels(['--channels', 'plugin:telegram'])).toBe(true)
-    expect(argvHoldsChannels(['--channels=plugin:x'])).toBe(true)
-    expect(argvHoldsChannels(['--dangerously-load-development-channels', 'a,server:talos-app'])).toBe(true)
-    expect(argvHoldsChannels(['--model', 'opus'])).toBe(false)
   })
 })

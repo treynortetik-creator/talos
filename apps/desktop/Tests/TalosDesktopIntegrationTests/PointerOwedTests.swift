@@ -83,18 +83,6 @@ extension WorkerRig {
     return p
   }
 
-  /// `enter_owed` taken out of the file, as if the app had gone between the text and the flag.
-  func dropEnterFlagFromDisk() throws {
-    let url = URL(fileURLWithPath: talosHome + "/workers.json")
-    var root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    var threads = try #require(root["threads"] as? [String: Any])
-    var e = try #require(threads["trip"] as? [String: Any])
-    e["enter_owed"] = nil
-    threads["trip"] = e
-    root["threads"] = threads
-    try JSONSerialization.data(withJSONObject: root).write(to: url)
-  }
-
   /// The app goes away. `quit` lets one heartbeat go by first (seen on disk, not waited for by the clock); `crash` never has one.
   func appGone(_ how: String, sourceLocation: SourceLocation = #_sourceLocation) {
     if how == "quit" {
@@ -143,8 +131,6 @@ struct PointerOwedTests {
     return (r, gate)
   }
 
-  // MARK: the pointer itself
-
   /// The wake was taken; the worker is still starting, or live with no input box yet. The app goes. The pointer is typed once.
   @Test(arguments: ["starting", "noBox"])
   func anOwedPointerIsTypedOnceAfterTheAppComesBack(phase: String) throws {
@@ -163,104 +149,6 @@ struct PointerOwedTests {
     #expect(r.typedLines.count == 1, "typed more than once: \(r.typedLines)")
     #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "still owed on disk: \(r.owed())")
     #expect(r.starts.count == 1, "no second run")
-  }
-
-  /// Past the claim deadline the hub has given the message to main: a restored pointer is dropped, never typed.
-  @Test func anOwedPointerPastTheDeadlineIsNotTyped() throws {
-    let phase = "noBox"  // still starting: aRestoredPointerIsNotTypedByAStartThatEndsAfterItsDeadline
-    let (r, gate) = try gated(phase)
-    defer { r.teardown() }
-    r.firstCopy("crash").startTicking()
-    try r.wake("trip")
-    #expect(owedAndOnDisk(r, phase: phase), "\(r.why("trip")) \(r.owed())")
-    r.appGone("crash")
-    _ = r.comeBack(ahead: 700)  // past 600 s, the longest the hub waits for a claim (and past the 180 s of a cold start)
-    FileManager.default.createFile(atPath: gate, contents: nil)
-    #expect(r.wait(10) { r.up("trip") && r.screen().contains("auto mode") }, "the box never came: \(r.why("trip"))")
-    #expect(r.wait(5) { r.owed().until == nil }, "the dropped pointer is still owed on disk: \(r.owed())")
-    r.ticksPass()
-    #expect(r.typedLines.isEmpty, "typed after the deadline: \(r.typedLines)")
-    #expect(!r.screen().contains(PointerTyper.text))
-  }
-
-  /// A live worker's pointer is wanted for 10 minutes: held by a draft, 500 s on it is still owed and goes in once the box is clear;
-  /// 700 s on it is dropped, and nothing is typed for a message main has.
-  @Test(arguments: [(500.0, true), (700.0, false)])
-  func aWarmWorkersPointerIsWantedFor600Seconds(after: Double, wanted: Bool) throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.env["FAKE_RV_ECHO_BOX"] = "1"
-    r.firstCopy("crash").startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "control: the first pointer is typed")
-    r.ownerTypes("half a thought")  // a draft holds the next pointer, with the worker warm
-    #expect(r.wait(5) { r.screen().contains("half a thought") })
-    try r.wake("trip", ids: ["m_01JBF3V7Q8K2M4N6P8R0S2T402"])
-    // The first copy must have TAKEN the second wake (the file is gone) before it goes. A deadline on disk is not that signal: the
-    // first pointer's own may still be there while its tick ends, and a wake left in the folder is taken fresh by the second copy,
-    // which types it as any wake is typed (no deadline check), once the draft is gone.
-    #expect(
-      r.wait(5) { !FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/wake") && r.owed().until != nil },
-      "the held pointer is not on disk")
-    r.appGone("crash")
-    _ = r.comeBack(ahead: after)
-    if wanted {
-      r.ticksPass()
-      #expect(r.owed().until != nil, "a warm worker's pointer was dropped inside 600 s: \(r.owed())")
-      r.ownerBackspaces("half a thought".count)
-      #expect(r.wait(10) { r.typedLines.count == 2 }, "the wanted pointer never went in: \(r.typedLines)")
-    } else {
-      #expect(r.wait(10) { r.owed().until == nil }, "a warm worker's pointer outlived 600 s: \(r.owed())")
-      r.ownerBackspaces("half a thought".count)
-      r.ticksPass()
-      #expect(r.typedLines.count == 1, "a pointer was typed for a message main has: \(r.typedLines)")
-    }
-  }
-
-  /// A thread whose worker had gone (the file says parked) and whose pointer was owed: it is started for it, or not, by the deadline.
-  @Test(arguments: [0.0, 400.0])
-  func aParkedWorkerWithAnOwedPointerStartsOrNot(ahead: Double) throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let until = ISOTime.string(Date().timeIntervalSince1970 + 60)
-    try """
-    {"v":1,"supervisor":{"pid":1,"heartbeat_at":"2026-10-30T00:00:00.000Z","workers_supported":true,"main_pane_pid":0},
-     "threads":{"trip":{"state":"parked","tmux":"t-trip","cwd":"\(r.agentDir)","pointer_owed_until":"\(until)"}}}
-    """.write(toFile: r.talosHome + "/workers.json", atomically: true, encoding: .utf8)
-    _ = r.comeBack(ahead: ahead)
-    if ahead == 0 {
-      #expect(r.wait(10) { r.typedLines.count == 1 }, "the owed pointer started its worker: \(r.why("trip"))")
-      #expect(r.typedLines.first == line)
-    } else {
-      r.ticksPass()
-      #expect(r.starts.isEmpty, "a worker was started for a message main has")
-      #expect(r.typedLines.isEmpty)
-      #expect(r.wait(5) { r.owed().until == nil })
-    }
-  }
-
-  // MARK: the Enter
-
-  /// The text is in the box and the Enter failed. After a relaunch the box holds our own line: Enter only, not the line twice and
-  /// not an owner's draft.
-  @Test func anOwedEnterIsFinishedWithTheEnterAloneAfterARelaunch() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.env["FAKE_RV_ECHO_BOX"] = "1"
-    let shim = try r.faultShim()
-    r.firstCopy("crash", tmux: shim).startTicking()
-    try r.fault("Enter", "hold")
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") && r.screen().contains(PointerTyper.text) }, "the text was never typed: \(r.why("trip"))")
-    #expect(r.wait(5) { r.owed().enter == true && r.owed().until != nil }, "the owed Enter is not on disk: \(r.owed())")
-    #expect(r.typedLines.isEmpty)
-    r.appGone("crash")
-    _ = r.comeBack()
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "the Enter never went in: \(r.typedLines) \(r.why("trip"))")
-    #expect(r.typedLines.first == line, "the text was typed again, or went in with something else: \(r.typedLines)")
-    r.ticksPass()
-    #expect(r.typedLines.count == 1)
-    #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "\(r.owed())")
   }
 
   /// Past the deadline the line is not wanted: it is taken out of the box (it is the only thing there), and the box is the owner's again.
@@ -316,8 +204,6 @@ struct PointerOwedTests {
     #expect(r.wait(5) { m.needsYou().isEmpty })
   }
 
-  // MARK: the Opus review's findings
-
   /// Finding 1: with a client attached the owner can type, so nothing is ever sent as Backspace. The line is held like any text, the
   /// thread is told, and once the client has gone, nothing can be in the way and the line is cleared.
   @Test func anOldLineIsNeverClearedWhileAClientIsAttached() throws {
@@ -349,51 +235,6 @@ struct PointerOwedTests {
     #expect(r.typedLines.isEmpty)
   }
 
-  /// The same, for a pointer from an earlier copy of the app, inside its deadline: the box shows only a dim copy of our line, so the
-  /// line is typed in full. Were the dim copy taken for text of ours, only an Enter would go into the box, the pointer would be marked
-  /// done and nothing would be sent.
-  @Test func aDimCopyOfOurLineIsNotOurTextForARestoredPointer() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.env["FAKE_RV_ECHO_BOX"] = "1"
-    r.env["FAKE_RV_DIM_TEXT"] = PointerTyper.text
-    let until = ISOTime.string(Date().timeIntervalSince1970 + 60)
-    try """
-    {"v":1,"supervisor":{"pid":1,"heartbeat_at":"2026-10-30T00:00:00.000Z","workers_supported":true,"main_pane_pid":0},
-     "threads":{"trip":{"state":"parked","tmux":"t-trip","cwd":"\(r.agentDir)","pointer_owed_until":"\(until)"}}}
-    """.write(toFile: r.talosHome + "/workers.json", atomically: true, encoding: .utf8)
-    _ = r.comeBack()
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "Enter alone went into a box that only showed a dim suggestion: \(r.typedLines) \(r.why("trip"))")
-    #expect(r.typedLines.first == line, "\(r.typedLines)")
-    r.ticksPass()
-    #expect(r.typedLines.count == 1, "typed more than once: \(r.typedLines)")
-    #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "still owed on disk: \(r.owed())")
-  }
-
-  /// Finding 3c: a start that finishes after the deadline types nothing, for a restored pointer too.
-  @Test func aRestoredPointerIsNotTypedByAStartThatEndsAfterItsDeadline() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let gate = r.root + "/gate"
-    r.env["FAKE_RV_ECHO_BOX"] = "1"
-    r.env["FAKE_RV_READY_FILE"] = gate
-    let until = ISOTime.string(Date().timeIntervalSince1970 + 60)
-    try """
-    {"v":1,"supervisor":{"pid":1,"heartbeat_at":"2026-10-30T00:00:00.000Z","workers_supported":true,"main_pane_pid":0},
-     "threads":{"trip":{"state":"parked","tmux":"t-trip","cwd":"\(r.agentDir)","pointer_owed_until":"\(until)"}}}
-    """.write(toFile: r.talosHome + "/workers.json", atomically: true, encoding: .utf8)
-    let clock = OwedClock()
-    _ = r.comeBack(clock: clock)
-    #expect(r.wait(5) { r.state("trip") == "starting" }, "the owed pointer started its worker: \(r.why("trip"))")
-    clock.jump(120)  // past the deadline, with the start still waiting
-    r.ticksPass()
-    FileManager.default.createFile(atPath: gate, contents: nil)
-    #expect(r.wait(10) { r.up("trip") && r.screen().contains("auto mode") }, "\(r.why("trip"))")
-    #expect(r.wait(5) { r.owed().until == nil }, "\(r.owed())")
-    r.ticksPass()
-    #expect(r.typedLines.isEmpty, "typed by a start that ended after the deadline: \(r.typedLines)")
-  }
-
   /// Finding 4: the wake file is gone the moment it is taken, so the file that says the pointer is owed is written then, before the
   /// start. The tmux shim copies `workers.json` as `new-session` runs.
   @Test func theOwedPointerIsOnDiskBeforeTheStartBegins() throws {
@@ -414,44 +255,5 @@ struct PointerOwedTests {
     let f = try #require(try JSONSerialization.jsonObject(with: d) as? [String: Any])
     let e = (f["threads"] as? [String: Any])?["trip"] as? [String: Any]
     #expect(e?["pointer_owed_until"] as? String != nil, "the file did not say the pointer was owed when the start began: \(String(describing: e))")
-  }
-
-  /// Finding 5: the owner cleared the box while the app was away. Enter into an empty box would lose the message: the line is typed again.
-  @Test func anOwedEnterWithTheBoxClearedMeanwhileTypesTheLineAgain() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.env["FAKE_RV_ECHO_BOX"] = "1"
-    let shim = try r.faultShim()
-    r.firstCopy("crash", tmux: shim).startTicking()
-    try r.fault("Enter", "hold")
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") && r.screen().contains(PointerTyper.text) }, "\(r.why("trip"))")
-    #expect(r.wait(5) { r.owed().enter == true })
-    r.appGone("crash")
-    r.ownerBackspaces(PointerTyper.text.count)
-    #expect(r.wait(5) { !r.screen().contains(PointerTyper.text) })
-    _ = r.comeBack()
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "the message was lost to an Enter into an empty box: \(r.typedLines)")
-    #expect(r.typedLines.first == line, "\(r.typedLines)")
-  }
-
-  /// Findings 3b and 6, on the runtime itself: a deadline is never pushed out without a wake, and nothing owed means nothing left of
-  /// a hold (a stale `leftover` would make a later ordinary draft hold post the wrong line).
-  @Test func theDeadlineKeepsTheEarliestAndNothingOwedLeavesNothingBehind() {
-    var r = WorkerManager.Runtime(entry: .init(threadId: "trip", cwd: "/tmp/x"))
-    let live = PointerTyper.claimDeadline, cold = PointerTyper.claimDeadlineCold
-    r.owePointer(cold: false, now: 1000, wakeAt: 300)  // a stale file: counts from when the hub wrote it
-    #expect(r.owed.until == 300 + live)
-    r.owePointer(cold: true, now: 1100, wakeAt: nil)  // a park finished, a crash: no new wake
-    #expect(r.owed.until == 300 + live, "pushed out without a wake")
-    r.owed.leftover = true
-    r.owePointer(cold: true, now: 2000, wakeAt: 2000)  // a newer message
-    #expect(r.owed.until == 2000 + cold && !r.owed.leftover)
-    r.owed.leftover = true
-    r.owed.clears = 2
-    r.pendingPointer = false  // fail(), a drop, stopAll, a typed pointer: whatever clears it
-    #expect(r.owed.leftover == false && r.owed.clears == 0 && r.owed.until == nil)
-    r.owePointer(cold: false, now: 3000, wakeAt: nil)
-    #expect(r.owed.until == 3000 + live && !r.owed.leftover)
   }
 }

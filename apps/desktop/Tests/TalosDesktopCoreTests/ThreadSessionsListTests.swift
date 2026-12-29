@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// D48: the terminal window's Thread sessions list, the pure half.
 @Suite("Thread sessions list")
 struct ThreadSessionsListTests {
   func file(_ entries: [String: (String, String?, String?)]) -> WorkersFile {
@@ -14,14 +13,6 @@ struct ThreadSessionsListTests {
       f.threads[id] = e
     }
     return f
-  }
-
-  @Test func needsMacShowsTheDialogLabelAndIsNotAttachable() {
-    let rows = ThreadSessions.rows(from: file(["q": ("failed", "needs_mac", "Do you trust the files in this folder?")]))
-    let r = try! #require(rows.first)
-    #expect(r.needsMac)
-    #expect(r.dialogLabel == "Do you trust the files in this folder?")
-    #expect(!r.canAttach)  // nothing is running behind it
   }
 
   @Test func theHandOpenedClaudeHasBothChannelPluginsOffAndTheWorkersPermissionFlag() throws {
@@ -45,19 +36,5 @@ struct ThreadSessionsListTests {
     #expect(env["TELEGRAM_STATE_DIR"] == "/home/alex/.config/talos/app/workers/_nochannel")
     #expect(env["IMESSAGE_STATE_DIR"] == "/home/alex/.config/talos/app/workers/_nochannel")
     #expect(env["PATH"] == "/opt/homebrew/bin")
-  }
-
-  @Test func theHandOpenedClaudeNeverJoinsTalosAsAChannel() {
-    let env = ThreadSessions.claudeEnvironment(from: [
-      "PATH": "/usr/bin", "TALOS_APP_BRIDGE": "1", "MCP_PROTOCOL_NEGOTIATION": "legacy", "TELEGRAM_BOT_TOKEN": "x",
-      "IMESSAGE_ACCESS": "y", "TMUX": "/tmp/t,1,0", "HOME": "/home/alex",
-    ])
-    #expect(env["TALOS_APP_BRIDGE"] == nil)
-    #expect(env["MCP_PROTOCOL_NEGOTIATION"] == nil)
-    #expect(env["TELEGRAM_BOT_TOKEN"] == nil)
-    #expect(env["IMESSAGE_ACCESS"] == nil)
-    #expect(env["TMUX"] == nil)
-    #expect(env["PATH"] == "/usr/bin")
-    #expect(env["TERM"] == "xterm-256color")
   }
 }

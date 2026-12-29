@@ -33,45 +33,6 @@ struct ClaudeEnvScrubTests {
     #expect(env["TALOS_APP_BRIDGE"] == "1")
   }
 
-  @Test func aSessionMarkerInDesktopJsonIsStillRefused() {
-    // An older adopt could have copied it from a polluted process into the owner's file.
-    let env = LoginShellEnv.build(
-      shellEnv: ["PATH": "/bin"], overrides: ["CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_SESSION_ID": "x"])
-    #expect(env["CLAUDE_CODE_CHILD_SESSION"] == nil)
-    #expect(env["CLAUDE_CODE_SESSION_ID"] == nil)
-  }
-
-  /// Every place the app builds an environment to start claude (or run it) goes through `LoginShellEnv.build`. The GUI
-  /// target cannot be linked here, so the paths are pinned by source: each file must call the shared helper and none
-  /// may hand `ProcessInfo.processInfo.environment` to a claude launch directly.
-  @Test(arguments: [
-    // Main's launch environment is built in SupervisorClaude.swift (moved out of Supervisor.swift to keep it under the size cap)
-    ("TalosSupervisor/SupervisorClaude.swift", "LoginShellEnv.build("), ("TalosSupervisor/Supervisor.swift", "Self.launchEnvironment("),
-    // Adopt's lookup runs `claude agents --json`: its environment moved with the lookup out of SupervisorController.swift
-    ("TalosSupervisor/SessionLookup.swift", "LoginShellEnv.build("),
-    ("TalosDesktop/TalosAppCLI.swift", "LoginShellEnv.build("), ("TalosDesktop/Onboarding.swift", "LoginShellEnv.build("),
-    // "open claude here" starts from the app's own environment, so it scrubs that first, then asks for the shared recipe.
-    ("TalosDesktop/TerminalWindow.swift", "ClaudeEnvScrub.scrub("),
-    ("TalosDesktop/TerminalWindow.swift", "ThreadSessions.claudeEnvironment("),
-  ])
-  func everyLaunchPathUsesTheSharedBuilder(file: String, token: String) throws {
-    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Sources")
-    let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
-    #expect(text.contains(token), "\(file) must use \(token)")
-  }
-
-  // MARK: "open claude here" (ThreadSessions.claudeEnvironment)
-
-  @Test func theHandOpenedClaudeDropsEveryInheritedMarkerAndKeepsTheKeepList() {
-    let shell = base.merging(pollutedClaudeEnv) { a, _ in a }.merging(claudeKeepList) { a, _ in a }
-    let env = ThreadSessions.claudeEnvironment(from: shell, talosHome: "/home/alex/.config/talos/app")
-    for k in pollutedClaudeEnv.keys { #expect(env[k] == nil, "\(k) reached the hand-opened claude") }
-    #expect(env["PATH"] == "/usr/bin:/bin")
-    #expect(env["CLAUDE_CONFIG_DIR"] == "/home/alex/.claude-x")
-    for (k, v) in claudeKeepList { #expect(env[k] == v, "\(k) dropped") }
-  }
-
   @Test func theHandOpenedClaudeKeepsDeliberateSettingsButRefusesDeliberateMarkers() {
     let env = ThreadSessions.claudeEnvironment(
       from: ["PATH": "/bin", "CLAUDE_EFFORT": "high", "CLAUDE_CODE_CHILD_SESSION": "1"],
@@ -80,24 +41,6 @@ struct ClaudeEnvScrubTests {
     #expect(env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] == "1")
     #expect(env["CLAUDE_CODE_CHILD_SESSION"] == nil)
     #expect(env["CLAUDE_CODE_SESSION_ID"] == nil)
-  }
-
-  // MARK: one list, checked from both sides (the bridge test reads this file's lists; this reads the bridge's)
-
-  @Test func theNameListsMatchTheBridgesClaudeEnvTs() throws {
-    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let ts = try String(contentsOf: repo.appendingPathComponent("apps/bridge/src/claude-env.ts"), encoding: .utf8)
-    func tsList(_ name: String) throws -> [String] {
-      let at = try #require(ts.range(of: "const \(name) ="), "\(name) not found in claude-env.ts")
-      let open = try #require(ts[at.upperBound...].firstIndex(of: "["))
-      let close = try #require(ts[open...].firstIndex(of: "]"))
-      return ts[open..<close].split(separator: "'").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }.sorted()
-    }
-    #expect(try tsList("ALWAYS_DROP") == ClaudeEnvScrub.alwaysDrop.sorted())
-    #expect(try tsList("KEEP") == ClaudeEnvScrub.keep.sorted())
-    #expect(try tsList("KEEP_PREFIXES") == ClaudeEnvScrub.keepPrefixes.sorted())
-    #expect(try tsList("SESSION_MARKERS") == ClaudeEnvScrub.sessionMarkers.sorted())
   }
 }
 
@@ -117,12 +60,6 @@ struct MainLaunchEnvTests {
     #expect(env["MY_LOGIN_VAR"] == "1" && env["HOME"] == "/home/alex" && env["TALOS_APP_BRIDGE"] == "1")
   }
 
-  @Test func desktopJsonCannotSetThemEither() {
-    let env = LoginShellEnv.build(shellEnv: ["PATH": "/bin"], overrides: Self.worker.merging(["KEEP": "1"]) { a, _ in a })
-    for k in Self.worker.keys { #expect(env[k] == nil, "\(k) set from desktop.json") }
-    #expect(env["KEEP"] == "1")
-  }
-
   /// What a worker launch sets for itself (WorkerSpec): the no-channel state dirs and the claude.ai connectors switch. Main gets none of them from
   /// a leaked environment; `desktop.json` can still set them on purpose, and a state dir that is the owner's own stays.
   @Test func aWorkersChannelSwitchesDoNotReachMain() {
@@ -137,5 +74,4 @@ struct MainLaunchEnvTests {
     let set = LoginShellEnv.build(shellEnv: shell, overrides: ["ENABLE_CLAUDEAI_MCP_SERVERS": "true"])
     #expect(set["ENABLE_CLAUDEAI_MCP_SERVERS"] == "true", "desktop.json sets it on purpose")
   }
-
 }

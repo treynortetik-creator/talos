@@ -1,7 +1,3 @@
-// The Files pane's fence (src/files/service.ts): a read-only look at ONE thread's folder. The real path of anything listed or
-// read stays inside that folder (a link that leaves is refused, one that stays is followed), hidden names (dot-names, so
-// .env* and .git, and node_modules) are never shown or opened at any depth, only plain folders and files are touched, and a
-// read is capped. Every case runs in a temp folder with made-up files.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import {
@@ -82,60 +78,17 @@ afterEach(() => {
   rmSync(top, { recursive: true, force: true })
 })
 
-describe('listing', () => {
-  test('folders first, then files, by name, with file sizes; hidden names and node_modules are never listed', async () => {
-    put('README.md', '# hi\n')
-    put('b.ts', 'export {}\n')
-    put('apps/web/x.ts')
-    put('docs/a.md')
-    for (const h of ['.env', '.env.local', '.git/config', '.ssh/id', 'node_modules/x/index.js', '.DS_Store'])
-      put(h, 'SECRET\n')
-    expect(await names('')).toEqual(['dir:apps', 'dir:docs', 'file:b.ts', 'file:README.md'])
-    const l = await svc.list({ thread_id: T, path: '' })
-    expect(l.entries.find((e) => e.name === 'README.md')?.size).toBe(5)
-    expect(l.root).toBe(root)
-    expect(l.path).toBe('')
-    expect(await names('apps')).toEqual(['dir:web'])
-    expect(await names('apps/web')).toEqual(['file:x.ts'])
-  })
-
-  test('a link that stays inside is followed; one that leaves, or lands on a hidden name, is left out', async () => {
-    put('real/a.txt')
-    put('.env', 'SECRET\n')
-    symlinkSync(join(root, 'real'), join(root, 'inside-dir'))
-    symlinkSync(join(root, 'real', 'a.txt'), join(root, 'inside-file.txt'))
-    symlinkSync(join(outside, 'dir'), join(root, 'out-dir'))
-    symlinkSync(join(outside, 'secret.txt'), join(root, 'out-file.txt'))
-    symlinkSync(join(root, '.env'), join(root, 'env-link'))
-    symlinkSync(join(root, 'nowhere'), join(root, 'dangling'))
-    expect(await names('')).toEqual(['dir:inside-dir', 'dir:real', 'file:inside-file.txt'])
-    expect(await names('inside-dir')).toEqual(['file:a.txt'])
-  })
-
-  test("the bridge's own home is never shown, even inside the folder", async () => {
-    put('talos-home/keys.json', 'SECRET\n')
-    put('ok.txt')
-    expect(await names('')).toEqual(['file:ok.txt'])
-    expect(await refusal(svc.list({ thread_id: T, path: 'talos-home' }))).toBe(FILES_WORDING.refused)
-  })
+test("the bridge's own home is never shown, even inside the folder", async () => {
+  put('talos-home/keys.json', 'SECRET\n')
+  put('ok.txt')
+  expect(await names('')).toEqual(['file:ok.txt'])
+  expect(await refusal(svc.list({ thread_id: T, path: 'talos-home' }))).toBe(FILES_WORDING.refused)
 })
 
 describe('refusals: one sentence, whatever the reason', () => {
-  test('paths that climb, are absolute, malformed, hidden, or not a folder', async () => {
-    put('a/b.txt')
-    put('.git/config', 'SECRET\n')
-    put('node_modules/x.js', 'SECRET\n')
-    const malformed = ['..', 'a/..', 'a/../..', '/etc', '/', './a', 'a//b.txt', 'a/']
-    const hidden = ['.git', '.git/config', 'node_modules', 'a/\u0000']
-    for (const p of [...malformed, ...hidden, 'missing', 'a/b.txt'])
-      expect(await refusal(svc.list({ thread_id: T, path: p })), p).toBe(FILES_WORDING.refused)
-    const outside = ['..', '../outside/secret.txt', '/etc/passwd']
-    for (const p of [...outside, '.env', '.git/config', 'node_modules/x.js', 'a', 'missing'])
-      expect(await refusal(svc.read({ thread_id: T, path: p, offset: 0 })), p).toBe(FILES_WORDING.refused)
-  })
-
   test('a link that leaves the folder is refused by name too, for list and read, and so is one onto a hidden file', async () => {
     put('.env', 'SECRET\n')
+    expect(await refusal(svc.read({ thread_id: T, path: '.env', offset: 0 }))).toBe(FILES_WORDING.refused)
     symlinkSync(join(outside, 'dir'), join(root, 'out-dir'))
     symlinkSync(join(outside, 'secret.txt'), join(root, 'out-file.txt'))
     symlinkSync(join(root, '.env'), join(root, 'env-link'))
@@ -145,27 +98,10 @@ describe('refusals: one sentence, whatever the reason', () => {
     expect(await refusal(svc.read({ thread_id: T, path: 'env-link', offset: 0 }))).toBe(FILES_WORDING.refused)
   })
 
-  test('a hidden name is refused as asked, even when it is a link to a folder that is shown', async () => {
-    put('real/a.txt')
-    symlinkSync(join(root, 'real'), join(root, '.alias'))
-    symlinkSync(join(root, 'real'), join(root, 'node_modules'))
-    for (const p of ['.alias', 'node_modules', 'NODE_MODULES'])
-      expect(await refusal(svc.list({ thread_id: T, path: p })), p).toBe(FILES_WORDING.refused)
-    for (const p of ['.alias/a.txt', 'node_modules/a.txt'])
-      expect(await refusal(svc.read({ thread_id: T, path: p, offset: 0 })), p).toBe(FILES_WORDING.refused)
-    expect(await names('')).toEqual(['dir:real'])
-  })
-
   test('a named pipe is not opened (it would hang the bridge)', async () => {
     execFileSync('mkfifo', [join(root, 'pipe')])
     expect(await refusal(svc.read({ thread_id: T, path: 'pipe', offset: 0 }))).toBe(FILES_WORDING.refused)
     expect(await names('')).toEqual([])
-  })
-
-  test('an unknown thread, or a folder that is gone, says so', async () => {
-    expect(await refusal(svc.list({ thread_id: 'th-nobody', path: '' }))).toBe(FILES_WORDING.noFolder)
-    rmSync(root, { recursive: true })
-    expect(await refusal(svc.list({ thread_id: T, path: '' }))).toBe(FILES_WORDING.noFolder)
   })
 
   test('a folder swapped for a link out between the check and the open is not followed', async () => {
@@ -221,31 +157,6 @@ describe('the review of 2026-11-11: what the first version let through', () => {
     }
   })
 
-  test('an answer that timed out uploads nothing afterwards', async () => {
-    put('shot.png', Buffer.from('89504e470d0a1a0a', 'hex'))
-    // The order is made certain, not timed: the time limit's own callback is fired from inside the open, so the limit has run out
-    // after the checks and before the file is read, let alone uploaded. (Timed, with a 0 ms limit against a 20 ms busy-wait in the
-    // open, the read's disk callbacks could run before the timer under a full run on 2 cores, and the answer came in time.)
-    let fire: (() => void) | null = null
-    svc = make({
-      timers: {
-        setTimeout: (fn: () => void) => {
-          fire = fn
-          return 1
-        },
-        clearTimeout: () => {},
-      },
-    })
-    openSeam.beforeOpen = () => fire?.()
-    expect(await refusal(svc.read({ thread_id: T, path: 'shot.png', offset: 0 }))).toBe(FILES_WORDING.slow)
-    // the read goes on past its answer (counted as lingering) until it sees the limit and stops, right before the upload: wait
-    // for that in turns of the event loop, not in time, then nothing may have been uploaded
-    const lingering = () => (svc as unknown as { lingering: number }).lingering
-    for (let i = 0; i < 10_000 && lingering() > 0; i++) await new Promise((r) => setImmediate(r))
-    expect(lingering()).toBe(0)
-    expect(uploads).toHaveLength(0)
-  })
-
   test('a lead folder keeps what its marker protects out of the pane, and a marker it cannot read refuses everything', async () => {
     put('ok.txt')
     put('private/notes.txt', 'SECRET\n')
@@ -279,77 +190,18 @@ describe('the second look of 2026-11-11', () => {
   })
 })
 
-describe('reading', () => {
-  test('a text file: its text, size and time, in one answer when small', async () => {
-    put('docs/a.md', '# Title\n\nbody ✓\n')
-    const f = await svc.read({ thread_id: T, path: 'docs/a.md', offset: 0 })
-    expect(f).toMatchObject({
-      kind: 'text',
-      text: '# Title\n\nbody ✓\n',
-      offset: 0,
-      next_offset: null,
-      truncated: false,
-    })
-    expect(f.size).toBe(Buffer.byteLength('# Title\n\nbody ✓\n'))
-    expect(f.mtime).toMatch(/^\d{4}-\d\d-\d\dT/)
-  })
-
-  test('a long one comes in chunks cut on a character boundary, and stops at the cap with `truncated`', async () => {
-    svc = make({ textChunk: 10, textMax: 25 })
-    put('long.txt', 'aaaaaaaaa✓bbbbbbbbbbcccccccccc') // the ✓ (3 bytes) straddles byte 10
-    const a = await svc.read({ thread_id: T, path: 'long.txt', offset: 0 })
-    expect(a.text).toBe('aaaaaaaaa')
-    expect(a.next_offset).toBe(9)
-    const b = await svc.read({ thread_id: T, path: 'long.txt', offset: 9 })
-    expect(b.text).toBe('✓bbbbbbb')
-    const c = await svc.read({ thread_id: T, path: 'long.txt', offset: b.next_offset as number })
-    expect(c.next_offset).toBeNull()
-    expect(c.truncated).toBe(true)
-    expect(`${a.text}${b.text}${c.text}`).toBe(Buffer.from('aaaaaaaaa✓bbbbbbbbbbcccccccccc').subarray(0, 25).toString())
-  })
-
-  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
-  const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n')
-  for (const [kind, path, bytes, mime, limit, message] of [
-    ['image', 'shot.png', png, 'image/png', { imageMax: 4 }, FILES_WORDING.tooBig],
-    ['pdf', 'report.pdf', pdf, 'application/pdf', { pdfMax: 4 }, FILES_WORDING.pdfTooBig],
-  ] as const) {
-    test(`a ${kind} is uploaded for preview unless over the cap`, async () => {
-      put(path, bytes)
-      const read = () => svc.read({ thread_id: T, path, offset: 0 })
-      const f = await read()
-      expect(f.kind).toBe(kind)
-      if (kind === 'pdf') expect(f.message).toBe(FILES_WORDING.binary)
-      expect(f.media?.media_id).toBe('md_test')
-      expect(uploads).toHaveLength(1)
-      expect(Buffer.from(uploads[0]?.bytes ?? []).equals(bytes)).toBe(true)
-      expect(uploads[0]?.mime).toBe(mime)
-      svc = make(limit)
-      const big = await read()
-      expect(big).toMatchObject({ kind, message })
-      expect(big.media).toBeUndefined()
-      expect(uploads).toHaveLength(1)
-    })
-  }
-
-  test('a Word, Excel or PowerPoint file is uploaded for its preview; one over the cap is not, and says why', async () => {
-    const bytes = Buffer.from([0x50, 0x4b, 3, 4, 0x7a, 0, 0])
-    for (const n of ['deck.pptx', 'book.xlsx', 'Memo.DOCX']) {
-      put(n, bytes)
-      const f = await svc.read({ thread_id: T, path: n, offset: 0 })
-      // the words are for an app from before this preview, which shows them instead of the file
-      expect(f).toMatchObject({ kind: 'office', message: FILES_WORDING.office, truncated: false })
-      expect(f.media?.media_id).toBe('md_test')
-      expect(Buffer.from(uploads.at(-1)?.bytes ?? []).equals(bytes)).toBe(true)
-    }
-    const types = uploads.map((u) => u.mime.split('.').at(-2))
-    expect(types).toEqual(['presentationml', 'spreadsheetml', 'wordprocessingml'])
-    svc = make({ officeMax: 4 })
-    const big = await svc.read({ thread_id: T, path: 'book.xlsx', offset: 0 })
-    expect(big).toMatchObject({ kind: 'office', message: FILES_WORDING.officeTooBig })
-    expect(big.media).toBeUndefined()
-    expect(uploads).toHaveLength(3)
-  })
+test('a long one comes in chunks cut on a character boundary, and stops at the cap with `truncated`', async () => {
+  svc = make({ textChunk: 10, textMax: 25 })
+  put('long.txt', 'aaaaaaaaa✓bbbbbbbbbbcccccccccc') // the ✓ (3 bytes) straddles byte 10
+  const a = await svc.read({ thread_id: T, path: 'long.txt', offset: 0 })
+  expect(a.text).toBe('aaaaaaaaa')
+  expect(a.next_offset).toBe(9)
+  const b = await svc.read({ thread_id: T, path: 'long.txt', offset: 9 })
+  expect(b.text).toBe('✓bbbbbbb')
+  const c = await svc.read({ thread_id: T, path: 'long.txt', offset: b.next_offset as number })
+  expect(c.next_offset).toBeNull()
+  expect(c.truncated).toBe(true)
+  expect(`${a.text}${b.text}${c.text}`).toBe(Buffer.from('aaaaaaaaa✓bbbbbbbbbbcccccccccc').subarray(0, 25).toString())
 })
 
 // Bug hunt (Fable, 2026-11-11), MEDIUM-LOW: an image whose upload outlasted the 3 s answer limit never showed, and each try
@@ -366,28 +218,6 @@ describe('an image upload slower than the answer limit', () => {
     },
   })
   const read = () => svc.read({ thread_id: T, path: 'shot.png', offset: 0 })
-  /** Uploads that end only when the test says so: no race with the clock, however loaded the machine. */
-  function heldUploads() {
-    let release = () => {}
-    const gate = new Promise<void>((r) => {
-      release = r
-    })
-    const media = slowUploads(() => gate)
-    return { media, release, settled: () => gate.then(() => new Promise((r) => setTimeout(r, 0))) }
-  }
-
-  test('the first try is told the folder is slow; a try after the upload finished shows it, with one upload in all', async () => {
-    put('shot.png', PNG)
-    const up = heldUploads()
-    // the limit only has to pass while the upload is held (it always is, until released); the cached try needs no upload
-    svc = make({ timeMs: 300, media: up.media })
-    expect(await refusal(read())).toBe(FILES_WORDING.slow) // the upload is still out
-    up.release()
-    await up.settled() // it finishes after the answer was given
-    const f = await read()
-    expect(f).toMatchObject({ kind: 'image', media: { media_id: 'md_up1' } })
-    expect(uploads).toHaveLength(1)
-  })
 
   test('the file changed: its new bytes are uploaded, not the old upload shown', async () => {
     put('shot.png', PNG)

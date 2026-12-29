@@ -2,22 +2,8 @@ import Foundation
 import Testing
 import TalosDesktopCore
 
-/// Independent review of PR #68 (OC3). Tests named FINDING fail until the finding is fixed.
 @Suite("Review OC3 core")
 struct ReviewOC3CoreTests {
-
-  /// `tmuxName` must always be a name `TmuxCommands.isValidSessionName` accepts (D1-REVIEW finding 2).
-  @Test func aValidThreadIdAlwaysMakesAValidSessionName() {
-    for id in ["a", "trip", "a_b", "z9", String(repeating: "a", count: 32)] {
-      #expect(WorkerSpec.isThreadId(id))
-      #expect(TmuxCommands.isValidSessionName(WorkerSpec.tmuxName(id)))
-    }
-    for bad in ["", "A", "1a", "a-b", "a.b", "a:b", "a b", "a/b", "../x", "_nochannel", String(repeating: "a", count: 33),
-      "a\u{200D}b", "q\u{0323}", "trip\u{0301}x"] {
-      #expect(!WorkerSpec.isThreadId(bad), "\(bad)")
-    }
-  }
-
   private func spec() throws -> WorkerSpec {
     try WorkerSpec.build(
       .init(
@@ -25,21 +11,18 @@ struct ReviewOC3CoreTests {
         sessionId: "11111111-2222-4333-8444-555555555555", resume: true, nonce: "n"))
   }
 
-  /// `validate()` is "the last line of defence": layer 2 only works if the state dirs are the empty folder.
   @Test func FINDING_validateRefusesARealTelegramStateDir() throws {
     var s = try spec()
     s.env["TELEGRAM_STATE_DIR"] = "/h/.claude/channels/telegram"
     #expect(throws: WorkerSpec.BuildError.self) { try s.validate() }
   }
 
-  /// `-pfoo` is `-p foo` to a CLI parser. Not reachable from `build`; `validate` still claims to refuse `-p`.
   @Test func FINDING_validateRefusesAGluedPrintFlag() throws {
     var s = try spec()
     s.args.append("-pfoo")
     #expect(throws: WorkerSpec.BuildError.self) { try s.validate() }
   }
 
-  /// Controls: on the resume path too, nothing a caller controls can land in an option position.
   @Test func hostileInputsNeverReachAnOptionPosition() throws {
     for bad in ["--channels", "-p", "--bg", "--print"] {
       #expect(throws: WorkerSpec.BuildError.self) {

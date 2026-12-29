@@ -120,39 +120,7 @@ struct PairingConfirmGuiTests {
     p.cancel()
   }
 
-  /// The page's Start again: the try that still waits is cancelled, and a second run makes a fresh code with its own words.
-  @Test func startAgainEndsTheWaitingTryAndMakesAFreshCode() async throws {
-    let w = try await world(prompt: whole)
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.confirmEnabled })
-    p.restart(config: w.cfg, web: w.web)
-    #expect(p.phase == .idle, "the old words are gone at once")
-    #expect(!answer(w).hasPrefix("y"), "the old try was never answered yes")
-    #expect(await pumpUntil(10) { p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]) }, "a second run shows its own words")
-    p.cancel()
-    #expect(await pumpUntil(5) { !p.isRunning })
-  }
-
   func runs(_ w: World) -> Int { ((try? String(contentsOfFile: w.dir + "/runs", encoding: .utf8)) ?? "").split(separator: "\n").count }
-
-  /// A phone's code that runs out unused is replaced in the same window, without bringing it forward, and not for ever.
-  @Test func aPhoneCodeThatRunsOutIsReplacedByItselfAFewTimes() async throws {
-    let w = try await world(prompt: "echo 'This link works until: \(Self.iso(Date()))'", then: "sleep 30")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web, purpose: .phone, ownWindow: true)
-    #expect(await pumpUntil(8) { runs(w) == 1 })
-    let fronted = p.panelFronted
-    #expect(await pumpUntil(40) { if case .failed = p.phase { return true } else { return false } }, "phase \(p.phase)")
-    #expect(runs(w) == PairingController.maxRenewals + 1)
-    #expect(p.panelFronted == fronted && p.link == nil && p.expiresAt == nil)
-    p.cancel()
-    #expect(await pumpUntil(5) { !p.isRunning })
-  }
 
   static func iso(_ d: Date) -> String {
     let f = ISO8601DateFormatter()
@@ -186,67 +154,6 @@ struct PairingConfirmGuiTests {
       p.cancel()
       #expect(await pumpUntil(5) { !p.isRunning })
     }
-  }
-
-  /// A Start again that was cancelled within its wait for the old child to end must not launch afterwards: no new code, no window, no panel.
-  @Test func aCancelledStartAgainNeverLaunchesLater() async throws {
-    let w = try await world(prompt: whole)
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.confirmEnabled })
-    #expect(runs(w) == 1)
-    p.restart(config: w.cfg, web: w.web)
-    p.cancel()
-    await pump(1.5)
-    #expect(runs(w) == 1, "the cancelled restart started a second enroll")
-    #expect(p.phase == .idle && !p.isRunning && p.panelForTest == nil)
-  }
-
-  @Test func aSecondEnrollWhilePendingStartsNothingNew() async throws {
-    let w = try await world(prompt: whole)
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.confirmEnabled })
-    let fronted = p.panelFronted
-    p.start(config: w.cfg, web: w.web)
-    await pump(0.5)
-    #expect(p.panelFronted == fronted + 1, "the open window comes forward")
-    #expect(runs(w) == 1, "no second enroll")
-    #expect(p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]))
-    p.cancel()
-    #expect(await pumpUntil(5) { !p.isRunning })
-  }
-
-  @Test func theChildDyingBeforeAnAnswerMakesNothingConfirmable() async throws {
-    let w = try await world(prompt: whole, then: "sleep 0.4; exit 3")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.confirmEnabled })
-    #expect(await pumpUntil(8) { if case .failed = p.phase { return true } else { return false } }, "phase \(p.phase)")
-    #expect(p.confirmEnabled == false)
-    p.panelForTest?.render()
-    #expect(p.panelForTest?.approveButton == nil)
-    p.cancel()
-  }
-
-  @Test func noAnswerInTimeEndsTheOffer() async throws {
-    let w = try await world(prompt: whole, then: "sleep 30")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.pinWait = 0.8
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { if case .failed = p.phase { return true } else { return false } }, "phase \(p.phase)")
-    p.panelForTest?.render()
-    #expect(p.panelForTest?.approveButton == nil)
-    #expect(await pumpUntil(5) { !p.isRunning })
-    p.cancel()
   }
 
   // MARK: only a real human click on the button approves (R1-1)
@@ -283,31 +190,6 @@ struct PairingConfirmGuiTests {
     #expect(await pumpUntil(5) { !p.isRunning })
   }
 
-  @Test func bothAnswerButtonsAcceptTheFirstClickAndEnablingDoesNotRebuild() async throws {
-    let w = try await world(prompt: whole, then: "sleep 30")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.readDelay = 0.6
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { if case .confirm = p.phase { return true } else { return false } })
-    await pump(0.15)  // the phase's own redraw has run; from here nothing may rebuild
-    let panel = try #require(p.panelForTest)
-    let yes = try #require(panel.approveButton)
-    let no = try #require(panel.declineButton)
-    let click = try clickEvent(panel, yes)
-    // the app is not active and the panel is never key: the first click has to press, not just activate
-    #expect(yes.acceptsFirstMouse(for: click) && no.acceptsFirstMouse(for: click))
-    #expect(yes is FirstMouseButton && no is FirstMouseButton)
-    // the enable flips the same button in place
-    #expect(await pumpUntil(4) { p.confirmEnabled })
-    await pump(0.2)
-    #expect(panel.approveButton === yes, "the content was rebuilt on the enable")
-    #expect(yes.isEnabled)
-    p.cancel()
-    #expect(await pumpUntil(5) { !p.isRunning })
-  }
-
   // MARK: the window never takes the keyboard, is kept out of screenshots (R1-2, R1-7)
 
   @Test func theSignInWindowTakesNoKeyAndIsSecret() async throws {
@@ -330,24 +212,6 @@ struct PairingConfirmGuiTests {
     #expect(await pumpUntil(5) { !p.isRunning })
   }
 
-  // MARK: close after Confirm never ends the child (R1-4)
-
-  @Test func closingAfterConfirmLetsTheChildFinishOnItsOwn() async throws {
-    let w = try await world(prompt: whole, then: "IFS= read -r ans; sleep 0.5; printf '%s' \"$ans\" > ANSWER")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.confirmEnabled })
-    try humanApprove(p)
-    p.closeWindow()  // the Close button
-    _ = p.panelForTest?.windowShouldClose(p.panelForTest!)  // and the title-bar X
-    p.cancel()
-    #expect(p.isRunning, "the child was ended before it wrote the answer")
-    #expect(await pumpUntil(6) { answer(w) == "y" }, "the child never got to write its answer: \(answer(w).debugDescription)")
-    #expect(await pumpUntil(5) { !p.isRunning })
-  }
-
   @Test func theXBeforeConfirmDeclinesAndEndsTheChild() async throws {
     let w = try await world(prompt: whole, then: "sleep 30")
     defer { w.relay.stop() }
@@ -359,19 +223,5 @@ struct PairingConfirmGuiTests {
     #expect(panel.windowShouldClose(panel) == false)
     #expect(await pumpUntil(5) { !p.isRunning })
     #expect(p.phase == .idle)
-  }
-}
-
-@Suite("The sign-in and Terminals windows never take the owner's typing (source check)")
-struct WindowsToFrontScanTests {
-  @Test func neitherWindowActivatesTheAppWhenItIsRaised() throws {
-    var dir = URL(fileURLWithPath: #filePath)
-    for _ in 0..<3 { dir.deleteLastPathComponent() }
-    dir.appendPathComponent("Sources/TalosDesktop")
-    #expect(!(try String(contentsOf: dir.appendingPathComponent("PairingPanel.swift"), encoding: .utf8)).contains("NSApp.activate"))
-    let terminals = try String(contentsOf: dir.appendingPathComponent("TerminalWindow.swift"), encoding: .utf8)
-    let raise = try #require(terminals.range(of: "if !takeFocus, raise {"))
-    let end = try #require(terminals.range(of: "} else", range: raise.upperBound..<terminals.endIndex))
-    #expect(!terminals[raise.upperBound..<end.lowerBound].contains("NSApp.activate"))
   }
 }

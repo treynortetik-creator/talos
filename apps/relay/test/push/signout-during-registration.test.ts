@@ -1,8 +1,8 @@
-// Hunt: a sign-out that lands while a push registration body is still arriving.
 import { createPhoneKeys, newUlid, signActDeviceCert, signNativeGrant, signOwnerFrame } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { actDevice } from '../../src/core/act-device-store.ts'
+import { buildApp } from '../../src/routes.ts'
 import { testKey } from '../helpers/fake-apns.ts'
 import { type Owner, type RealRelay, startRealRelay } from '../review/real-relay.ts'
 
@@ -20,33 +20,32 @@ afterEach(async () => {
   r = null
 })
 
-async function heldPost(rel: RealRelay, o: Owner, path: string, bodyObj: unknown) {
-  const body = JSON.stringify(bodyObj)
-  let finish: () => void = () => {}
-  const held = new ReadableStream<Uint8Array>({
-    start(ctrl) {
-      ctrl.enqueue(new TextEncoder().encode(body.slice(0, 10)))
-      finish = () => {
-        ctrl.enqueue(new TextEncoder().encode(body.slice(10)))
-        ctrl.close()
-      }
+async function signOutDuringPost(rel: RealRelay, o: Owner, path: string, value: unknown) {
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        expect((await rel.post('/api/auth/logout', {}, o)).status).toBe(204)
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(value)))
+        controller.close()
+      },
     },
-  })
-  const pending = fetch(`${rel.httpBase}${path}`, {
-    method: 'POST',
-    headers: {
-      Origin: 'https://relay.example.com',
-      'X-Talos-CSRF': '1',
-      'content-type': 'application/json',
-      Cookie: o.cookie,
-    },
-    body: held,
-    duplex: 'half',
-  } as RequestInit)
-  expect((await fetch(`${rel.httpBase}/api/push/apns`, { headers: { Cookie: o.cookie } })).status).toBe(200)
-  return { pending, finish }
+    { highWaterMark: 0 },
+  )
+  const res = await buildApp(rel.relay.services).request(
+    new Request(`${rel.httpBase}${path}`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://relay.example.com',
+        'X-Talos-CSRF': '1',
+        'content-type': 'application/json',
+        Cookie: o.cookie,
+      },
+      body,
+      duplex: 'half',
+    } as RequestInit),
+  )
+  expect(res.status).toBe(401)
 }
-
 describe('sign-out while a push registration is still arriving', () => {
   it('APNs token registration: a signed-out phone must not keep getting pushes', async () => {
     r = await startRealRelay({ env: APNS_ENV })
@@ -64,10 +63,7 @@ describe('sign-out while a push registration is still arriving', () => {
       },
       a.device.privateKey,
     )
-    const { pending, finish } = await heldPost(r, a, '/api/push/apns', frame)
-    expect((await r.post('/api/auth/logout', {}, a)).status).toBe(204)
-    finish()
-    await pending
+    await signOutDuringPost(r, a, '/api/push/apns', frame)
     // After logout the phone must have no push token on the relay.
     expect(r.runtime.store.listPushDevices().map((d) => d.deviceId)).toEqual([])
   })
@@ -83,10 +79,7 @@ describe('sign-out while a push registration is still arriving', () => {
       actPub: phone.actPub,
       nowMs: Date.now(),
     })
-    const { pending, finish } = await heldPost(r, a, '/api/push/grant', grant)
-    expect((await r.post('/api/auth/logout', {}, a)).status).toBe(204)
-    finish()
-    await pending
+    await signOutDuringPost(r, a, '/api/push/grant', grant)
     expect(r.runtime.store.nativeGrant(a.device.deviceId)).toBeNull()
   })
 
@@ -100,12 +93,7 @@ describe('sign-out while a push registration is still arriving', () => {
       actPub: enclave.actPub,
       nowMs: Date.now(),
     })
-    const { pending, finish } = await heldPost(r, a, '/api/push/act-device', cert)
-    expect((await r.post('/api/auth/logout', {}, a)).status).toBe(204)
-    finish()
-    const res = await pending
-    expect(res.status).toBe(401)
-    expect(await res.json()).toEqual({ error: 'unauthorized' }) // not `bad_signature`: the certificate itself was fine
+    await signOutDuringPost(r, a, '/api/push/act-device', cert)
     expect(actDevice(r.runtime.store, a.device.deviceId)).toBeNull()
   })
 })

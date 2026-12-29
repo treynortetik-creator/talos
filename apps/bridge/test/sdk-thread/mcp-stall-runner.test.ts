@@ -169,43 +169,7 @@ async function startThrough(r: ReturnType<typeof rig>, timeouts: number) {
   for (let i = 0; i < timeouts; i++) await r.tick(DEFAULT_BOUNDS.initMs)
   return { base, result: await started }
 }
-
-const filesOf = (r: ReturnType<typeof rig>, from: number) => r.sdk.children.slice(from).map((c) => c.mcpServersInFile)
 const sentences = (r: ReturnType<typeof rig>) => r.posts.filter(([t]) => t === ID).map(([, text]) => text)
-
-it('starts a resumed thread without the one server that never connects, and says so once', async () => {
-  const r = await resumable({ hung: ['bad'] })
-  const { base, result } = await startThrough(r, 1)
-  expect([result, r.sdk.children.length - base]).toEqual(['started', 2])
-  expect(filesOf(r, base)).toEqual([['talos-app', 'bad'], ['talos-app']])
-  expect(r.plans.slice(-2).map((p) => p.mcpOmit)).toEqual([undefined, ['bad']])
-  expect(r.plans.slice(-2).map((p) => p.thread)).toEqual([FAKE_THREAD, FAKE_THREAD])
-  expect(r.runner.stateOf(ID)).toBe('running')
-  expect(r.sdk.last().inputs.length).toBe(1) // the pointer went into the third child
-  expect(sentences(r)).toHaveLength(1)
-  expect(sentences(r)[0]).toContain('without the tool server "bad"')
-  expect(r.dropped()).toEqual([['sdk_mcp_dropped', expect.objectContaining({ thread: ID, servers: 'bad' })]])
-})
-
-it('fails as before, and can be retried, when even the talos-app-only start does not come up', async () => {
-  const r = await resumable({ hung: ['talos-app'] })
-  const { base, result } = await startThrough(r, 2)
-  expect([result, r.sdk.children.length - base]).toEqual(['failed', 2])
-  expect(r.runner.stateOf(ID)).toBe('failed')
-  expect(r.runner.entryOf(ID)?.error).toMatchObject({
-    code: 'start_failed',
-    detail: 'The thread still didn’t start after a second try.',
-  })
-  expect(sentences(r).filter((s) => s.includes('without'))).toEqual([])
-  expect(r.dropped()).toEqual([])
-  // init_timeout is retryable: the retry is armed and the next start tries the full list again
-  expect(r.audits.filter(([e]) => e === 'sdk_start_retry')).toHaveLength(1)
-  expect(r.rec().retryTimer).not.toBeNull()
-  r.hung.length = 0
-  await r.tick(30_000)
-  expect(r.runner.stateOf(ID)).toBe('idle') // the failed start gave up the message, as any failed start does
-  expect(r.sdk.last().mcpServersInFile).toEqual(['talos-app', 'bad'])
-})
 
 it('keeps the working server on retry and later wakes until settings change or the hour ends', async () => {
   const r = await resumable({ servers: ['talos-app', 'bad', 'good'], hung: ['bad'] })

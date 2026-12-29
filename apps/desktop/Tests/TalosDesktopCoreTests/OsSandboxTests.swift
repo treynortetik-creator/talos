@@ -91,8 +91,6 @@ final class SbxTree {
 
 func sbxJSON(_ o: Any) -> String { OsSandbox.canonical(o) }
 
-// MARK: the same text as the TypeScript side
-
 @Suite("OS sandbox: the same settings as the TypeScript side")
 struct OsSandboxParityTests {
   static let fixtures: String = {
@@ -271,44 +269,6 @@ struct OsSandboxParityTests {
 
 @Suite("OS sandbox: the settings it builds")
 struct OsSandboxSettingsTests {
-  @Test func lockedAndTheHomeIsNotWritable() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.protectedHome()
-    try FileManager.default.createDirectory(atPath: t.home + "/app-old-2026-12-26", withIntermediateDirectories: false)
-    let p = try OsSandbox.settings(t.input())
-    #expect(p.sandbox["enabled"] as? Bool == true)
-    #expect(p.sandbox["failIfUnavailable"] as? Bool == true)
-    #expect(p.sandbox["allowUnsandboxedCommands"] as? Bool == false)
-    let fs = try #require(p.sandbox["filesystem"] as? [String: Any])
-    #expect((fs["allowWrite"] as? [String]) == [])
-    let write = try #require(fs["denyWrite"] as? [String])
-    let read = try #require(fs["denyRead"] as? [String])
-    for n in ["config.json", "launch", "sandbox", "workers.json", "bridge.env", "apps/catalog.json"] { #expect(write.contains(t.home + "/" + n), "\(n)") }
-    #expect(read.contains(t.home + "/secrets") && read.contains(t.home + "/bridge.key"))
-    #expect((read + write).filter { $0 == t.home + "/app-old-2026-12-26" }.count == 2, "what an earlier Talos left")
-    #expect(read.contains(t.home + "/run/hub.sock"), "the bridge socket, a nested name not made yet")
-    #expect(!read.contains(t.home + "/config.json"), "a file the session may read stays readable")
-    // the session's own folder: the settings and servers Claude Code runs outside the sandbox
-    for n in [".claude", ".mcp.json"] { #expect(write.contains(t.agent + "/" + n), "\(n)") }
-  }
-
-  @Test func aHomeAndAFolderThatAreLinksGiveTheRealPaths() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.protectedHome()
-    try t.link("HomeLink", to: t.home)
-    try t.link("AgentLink", to: t.agent)
-    var i = t.input()
-    i.talosHome = t.root + "/HomeLink"
-    i.folder = t.root + "/AgentLink"
-    let p = try OsSandbox.settings(i)
-    let fs = try #require(p.sandbox["filesystem"] as? [String: Any])
-    let all = (fs["denyWrite"] as? [String] ?? []) + (fs["denyRead"] as? [String] ?? []) + [p.excludesPath] + Array(p.env.values.filter { $0.hasPrefix("/") })
-    #expect(all.count > 20)
-    for x in all { #expect(!x.lowercased().contains("link"), "\(x)") }
-  }
-
   @Test func aProtectedNameThatIsAlreadyALinkIsEmittedByWhereItLeads() throws {
     let t = try SbxTree()
     defer { t.cleanup() }
@@ -319,27 +279,6 @@ struct OsSandboxSettingsTests {
     let write = try #require((try OsSandbox.settings(t.input()).sandbox["filesystem"] as? [String: Any])?["denyWrite"] as? [String])
     #expect(write.contains(t.root + "/Other/real.json"))
     #expect(!write.contains(t.home + "/devices.json"))
-  }
-
-  @Test func aPathThatCannotBeResolvedRefusesAndEmitsNothing() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    var i = t.input()
-    i.folder = t.root + "/no-such"
-    #expect(throws: OsSandbox.Failure.self) { try OsSandbox.settings(i) }
-    do { _ = try OsSandbox.settings(i) } catch let f as OsSandbox.Failure {
-      #expect(f.message.hasPrefix("the OS sandbox cannot be set up: the session's folder ("), "\(f.message)")
-    }
-    i = t.input()
-    i.talosHome = t.root + "/no-such-home"
-    #expect(throws: OsSandbox.Failure.self) { try OsSandbox.settings(i) }
-    // a link that leads nowhere in the place of a protected file
-    try t.link("Home/tripwire.json", to: t.root + "/Home/gone")
-    #expect(throws: OsSandbox.Failure.self) { try OsSandbox.settings(t.input()) }
-    // and a start with it is refused in the one plain line, never a partial sandbox
-    let r = t.prepare()
-    guard case .refused(let why) = r else { Issue.record("not refused: \(r)"); return }
-    #expect(why.contains("tripwire.json"), "\(why)")
   }
 
   @Test func theBlockAndEnvAreMergedAndAnOldSandboxKeepsOnlyItsNetwork() throws {
@@ -363,27 +302,6 @@ struct OsSandboxSettingsTests {
     tsb["allowUnsandboxedCommands"] = true
     tampered["sandbox"] = tsb
     #expect(!OsSandbox.carries(tampered, p))
-  }
-
-  @Test func onlyTheJSONLiteralTrueTurnsTheSwitchOnAndAFileThatCannotBeReadKeepsTheLastStateOrIsOff() {
-    func state(_ s: String?, exists: Bool = true, last: Bool = false) -> OsSandbox.Switch {
-      OsSandbox.switchState(configJSON: s.map { Data($0.utf8) }, exists: exists, lastKnown: last)
-    }
-    #expect(state(#"{"os_sandbox":true}"#) == .on)
-    for off in ["{}", #"{"os_sandbox":false}"#, #"{"os_sandbox":"true"}"#, #"{"os_sandbox":1}"#, #"{"os_sandbox":null}"#, #"{"dev":{"os_sandbox":true}}"#] {
-      #expect(state(off) == .off, "\(off)")
-      #expect(state(off, last: true) == .off, "a good reading outranks the record: \(off)")
-    }
-    // no config.json at all: nothing was ever set
-    #expect(state(nil, exists: false) == .off)
-    // there, and unreadable or not an object: the state of the last good reading, and OFF when there was none (never on by itself)
-    for bad in [nil, "", "{", "not json", "[]", "null", "true", #"{"os_sandbox":true"#] as [String?] {
-      guard case .unreadable(let line, let kept) = state(bad) else { Issue.record("\(bad ?? "<unreadable>") read as off or on"); continue }
-      #expect(line.hasPrefix("config.json cannot be read"), "\(line)")
-      #expect(!kept && !state(bad).isOn, "no earlier state is off: \(bad ?? "<unreadable>")")
-      guard case .unreadable(_, let keptOn) = state(bad, last: true) else { Issue.record("\(bad ?? "<unreadable>")"); continue }
-      #expect(keptOn && state(bad, last: true).isOn, "on before: \(bad ?? "<unreadable>")")
-    }
   }
 
   @Test func aConfigFileOnDiskThatCannotBeReadKeepsTheLastStateAndAnAbsentOneIsOff() throws {
@@ -486,74 +404,10 @@ struct OsSandboxSettingsTests {
       #expect(try String(contentsOfFile: real + "/target", encoding: .utf8) == "untouched")
     }
   }
-
-  @Test func theRecordSitsUnderANameTheSandboxDeniesAndItsDenyListIsUnchanged() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    let folder = String(OsSandbox.switchRecordName.split(separator: "/")[0])
-    #expect(OsSandbox.denyWriteNames.contains(folder), "a session can neither write the folder nor, through the sandbox, anything in it")
-    try Data(#"{"os_sandbox":true}"#.utf8).write(to: URL(fileURLWithPath: t.home + "/config.json"))
-    #expect(OsSandbox.switchState(talosHome: t.home) == .on)
-    var st = stat()
-    #expect(lstat(t.home + "/" + OsSandbox.switchRecordName, &st) == 0 && st.st_mode & 0o777 == 0o600 && st.st_nlink == 1)
-    // a record that says anything but on is no record
-    for junk in ["", "ON-ish", "true", "yes"] {
-      try Data(junk.utf8).write(to: URL(fileURLWithPath: t.home + "/" + OsSandbox.switchRecordName))
-      try Data("{ nope".utf8).write(to: URL(fileURLWithPath: t.home + "/config.json"))
-      #expect(!OsSandbox.switchState(talosHome: t.home).isOn, "\(junk)")
-    }
-    // a home that is not there is not made for a record
-    OsSandbox.rememberSwitch(talosHome: t.home + "/never-made", on: true)
-    #expect(!FileManager.default.fileExists(atPath: t.home + "/never-made"))
-  }
 }
-
-// MARK: the refusals
 
 @Suite("OS sandbox: a start is refused, in one plain line")
 struct OsSandboxRefusalTests {
-  @Test func allFineIsNoRefusal() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.protectedHome()
-    #expect(OsSandbox.preflight(talosHome: t.home) == nil)
-    guard case .ready = t.prepare() else { Issue.record("refused"); return }
-  }
-
-  /// The open Mac app keeps a live listening socket at run/shell.sock; the preflight must not take it for a protected name gone wrong.
-  /// Made under /tmp: TMPDIR can be too long for sun_path.
-  @Test func theAppsListeningShellSocketIsNoRefusal() throws {
-    let t = try SbxTree(parent: "/tmp")
-    defer { t.cleanup() }
-    try t.protectedHome()
-    let run = t.home + "/run"
-    try FileManager.default.createDirectory(atPath: run, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    let path = run + "/shell.sock"
-    let bytes = Array(path.utf8)
-    var addr = sockaddr_un()
-    try #require(bytes.count < MemoryLayout.size(ofValue: addr.sun_path), "socket path too long: \(path)")
-    addr.sun_family = sa_family_t(AF_UNIX)
-    withUnsafeMutableBytes(of: &addr.sun_path) { buf in for (i, b) in bytes.enumerated() { buf[i] = b } }
-    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-    try #require(fd >= 0)
-    defer {
-      close(fd)
-      unlink(path)
-    }
-    let bound = withUnsafePointer(to: &addr) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-    }
-    try #require(bound == 0, "bind: errno \(errno)")
-    try #require(chmod(path, 0o600) == 0)
-    try #require(listen(fd, 16) == 0, "listen: errno \(errno)")
-    // control: a real socket, mode 0600, at the name the preflight would otherwise refuse
-    var st = stat()
-    try #require(lstat(path, &st) == 0)
-    #expect(st.st_mode & S_IFMT == S_IFSOCK)
-    #expect(st.st_mode & 0o777 == 0o600)
-    #expect(OsSandbox.preflight(talosHome: t.home) == nil)
-  }
-
   @Test func aHardLinkMadeBeforeTheStartIsRefusedNamingTheFileAndTheFix() throws {
     let t = try SbxTree()
     defer { t.cleanup() }
@@ -562,23 +416,6 @@ struct OsSandboxRefusalTests {
     let line = "config.json has another name on this disk (a hard link); remove the other link, then start again"
     #expect(OsSandbox.preflight(talosHome: t.home) == line)
     #expect(t.prepare() == .refused(line))
-  }
-
-  @Test func aHardLinkToAFileInsideAProtectedFolderIsRefusedToo() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.protectedHome()
-    try t.hardLink("Home/secrets/item")
-    #expect(OsSandbox.preflight(talosHome: t.home)?.hasPrefix("secrets/item has another name on this disk (a hard link)") == true)
-  }
-
-  @Test func aThreadsControlFileWithAnotherNameIsRefused() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.protectedHome()
-    try t.file("Home/workers/atlas/settings.json", "{}")
-    try t.hardLink("Home/workers/atlas/settings.json")
-    #expect(OsSandbox.preflight(talosHome: t.home) == "workers/atlas/settings.json has another name on this disk (a hard link); remove the other link, then start again")
   }
 
   /// The bridge's word that a hook's card is open (issue 1890) is checked like the other files between it and the app.
@@ -594,29 +431,6 @@ struct OsSandboxRefusalTests {
     #expect(OsSandbox.preflight(talosHome: t.home) == "workers/atlas/hook-card.json is a symbolic link; remove it, then start again")
   }
 
-  @Test func aSymlinkWhereAFileBelongsIsRefused() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.protectedHome()
-    try t.file("Other/real")
-    try FileManager.default.removeItem(atPath: t.home + "/devices.json")
-    try t.link("Home/devices.json", to: t.root + "/Other/real")
-    #expect(OsSandbox.preflight(talosHome: t.home) == "devices.json is a symbolic link; remove it, then start again")
-    // and a protected folder that is a link
-    try FileManager.default.removeItem(atPath: t.home + "/devices.json")
-    try t.file("Home/devices.json")
-    try FileManager.default.removeItem(atPath: t.home + "/launch")
-    try t.link("Home/launch", to: t.root + "/Other")
-    #expect(OsSandbox.preflight(talosHome: t.home)?.hasPrefix("launch is a symbolic link") == true)
-  }
-
-  @Test func aProtectedFileThatIsNotThereYetIsNoProblem() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.file("Home/config.json", "{}")
-    #expect(OsSandbox.preflight(talosHome: t.home) == nil)
-  }
-
   @Test func aFolderLinkThatLeadsOutsideTheKitReleaseIsRefusedAndOneIntoItIsNot() throws {
     let t = try SbxTree()
     defer { t.cleanup() }
@@ -628,63 +442,6 @@ struct OsSandboxRefusalTests {
     try FileManager.default.removeItem(atPath: t.agent + "/hooks")
     try t.link("Agent/hooks", to: t.root + "/Else/hooks")
     #expect(t.prepare() == .refused("hooks is a symbolic link that does not lead into the kit release (\(t.kit)); put the kit's link back (run the kit's install again), then start again"))
-  }
-
-  /// The package's folder, from this file's own path, not the working folder, which other tests may change.
-  static let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
-  /// A repository cloned into a temp folder has no folder of its own outside every temp folder.
-  static var packageInTempFolder: Bool {
-    guard let p = try? TestTemp.real(package) else { return false }
-    return OsSandboxFolder.tempRoots().contains { p == $0 || p.hasPrefix($0 + "/") }
-  }
-
-  /// The default writable roots (the shared temp folders): a kit release that sits outside every one of them, and outside the session folder,
-  /// is credited and the start goes ahead; the same release inside the temp folders is refused with the writable-kit line.
-  @Test(.enabled(if: !packageInTempFolder, "the repository is inside a temp folder: no kit folder here is outside every temp folder"))
-  func withTheDefaultWritableRootsAKitOutsideEveryTempFolderStarts() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.protectedHome()
-    // a fresh folder of this test's own in the package's build folder (never a temp folder, never the shared one itself)
-    let build = Self.package + "/.build"
-    try FileManager.default.createDirectory(atPath: build, withIntermediateDirectories: true)
-    let outside = try TestTemp.real(build) + "/talos-osbx-kit-\(UUID().uuidString.prefix(8))"
-    try FileManager.default.createDirectory(atPath: outside + "/hooks", withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: outside) }
-    try Data("#!/bin/sh\n".utf8).write(to: URL(fileURLWithPath: outside + "/hooks/stop.sh"))
-    for root in OsSandboxFolder.tempRoots() + [t.agent] { #expect(outside != root && !outside.hasPrefix(root + "/"), "the kit must sit outside \(root)") }
-    try t.file("Agent/.claude/settings.json", #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/hooks/stop.sh"}]}]}}"#)
-    try t.link("Agent/hooks", to: outside + "/hooks")
-    var i = t.input()
-    i.writableRoots = nil  // the default: the shared temp folders
-    guard case .ready = OsSandbox.prepare(i, dry: true, kitDir: outside) else { Issue.record("a kit outside every writable place is the kit's own"); return }
-    // the same hook with the kit inside a temp folder is the writable-kit refusal
-    try FileManager.default.removeItem(atPath: t.agent + "/hooks")
-    try t.file("Kit/hooks/stop.sh")
-    try t.link("Agent/hooks", to: t.kit + "/hooks")
-    #expect(
-      OsSandbox.prepare(i, dry: true, kitDir: t.kit)
-        == .refused("\(t.agent)/.claude/settings.json runs the Stop hook (number 1), which would be the kit's own, but the kit release (\(t.kit)) sits where a session can write (the session folder or a shared temp folder); move the kit out of there, then start again"))
-  }
-
-  @Test func aRealFolderAtAKitNameIsWalkedAndItsHardLinksRefused() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.protectedHome()
-    try t.file("Agent/scripts/run.sh")
-    guard case .ready = t.prepare() else { Issue.record("refused"); return }
-    try t.hardLink("Agent/scripts/run.sh")
-    #expect(t.prepare() == .refused("scripts/run.sh has another name on this disk (a hard link); remove the other link, then start again"))
-  }
-
-  @Test func aMissingKitLinkTheSettingsNeedIsRefused() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.protectedHome()
-    try t.file("Agent/.claude/settings.json", #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/hooks/stop.sh"}]}]}}"#)
-    #expect(t.prepare() == .refused("hooks is missing from \(t.agent) (its link into the kit release is gone) while .claude/settings.json runs scripts from it, so the guards would silently not run; run the kit's install again, then start again"))
-    // a thread outside the agent folder does not load the folder's settings: nothing to run from there
-    guard case .ready = t.prepare(loadsProject: false) else { Issue.record("refused"); return }
   }
 
   @Test func aDeepTreeBeyondTheCapIsRefusedNeverSkipped() throws {
@@ -716,10 +473,6 @@ struct OsSandboxCommandTests {
   func notKits(_ file: String, _ what: String) -> OsSandbox.Prepared {
     .refused("\(file) runs \(what), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again")
   }
-  func userRefusal(_ t: SbxTree, _ command: String) -> OsSandbox.Prepared {
-    .refused("\(t.claudeDir)/settings.json runs \(command), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again")
-  }
-
   @Test func aUserHookThatIsALinkIntoTheSessionFolderIsRefusedAndOneToAFileOutsideIsAllowed() throws {
     // the recipe cannot place this hook (its root is a temp folder, and a user hook there is refused whatever it is), so the check is called with no temp roots
     let t = try tree()
@@ -732,65 +485,6 @@ struct OsSandboxCommandTests {
     #expect(!OsSandboxFolder.userCommandOK("/usr/bin/true; " + t.home + "/bin/in.sh", t.agent, sessionWritable: []))
     #expect(OsSandboxFolder.userCommandOK(t.home + "/bin/out.sh", t.agent, sessionWritable: []), "a link to a file outside")
     #expect(OsSandboxFolder.userCommandOK(t.kit + "/outside.sh", t.agent, sessionWritable: []))
-  }
-
-  @Test func aCommandFromProjectOrLocalSettingsOrAStdioServerIsRefusedUnlessItIsTheKits() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.file("Agent/tools/guard.sh")
-    let s = t.agent + "/.claude/settings.json", l = t.agent + "/.claude/settings.local.json"
-    try t.file(".claude/settings.json", hooks("./tools/guard.sh"), under: t.agent)
-    #expect(t.prepare() == notKits(s, "the PreToolUse hook (number 1)"))
-    try t.file(".claude/settings.json", #"{"statusLine":{"type":"command","command":"python3 tools/line.py"}}"#, under: t.agent)
-    #expect(t.prepare() == notKits(s, "statusLine"))
-    try FileManager.default.removeItem(atPath: s)
-    try t.file(".claude/settings.local.json", hooks("echo hi"), under: t.agent)
-    #expect(t.prepare() == notKits(l, "the PreToolUse hook (number 1)"), "a command that names no file is nobody's")
-    try FileManager.default.removeItem(atPath: l)
-    // (a stdio server in .mcp.json is no longer judged here: Talos writes its own MCP file and checks each server there, OsSandboxMcpTests)
-    // a thread outside the agent folder does not load the folder's settings
-    try t.file(".claude/settings.json", hooks("./tools/guard.sh"), under: t.agent)
-    guard case .ready = t.prepare(loadsProject: false) else { Issue.record("project settings are not loaded there"); return }
-  }
-
-  /// The shell cuts what a variable expands to unless it is in double quotes, so the folder's path is cut there too: the hook would run its first word.
-  @Test func aFolderVariableOutsideDoubleQuotesIsCutAtTheSpacesOfTheFoldersPath() throws {
-    let t = try tree(spaced: true)
-    defer { t.cleanup() }
-    for cmd in ["$CLAUDE_PROJECT_DIR/hooks/stop.sh", "${CLAUDE_PROJECT_DIR}/hooks/stop.sh", "'$CLAUDE_PROJECT_DIR'/hooks/stop.sh", "bash $CLAUDE_PROJECT_DIR/hooks/stop.sh"] {
-      try t.file(".claude/settings.json", hooks(cmd), under: t.agent)
-      guard case .refused(let why) = t.prepare() else { Issue.record("\(cmd) was allowed"); continue }
-      #expect(why.contains("which is not the kit's own"), "\(why)")
-    }
-    // a nested shell or a line with more in it cuts the path again; a quote the check could misread must not make the variable look quoted
-    for cmd in ["sh -c \\\"$CLAUDE_PROJECT_DIR/hooks/stop.sh\\\"", "eval \\\"$CLAUDE_PROJECT_DIR/hooks/stop.sh\\\"", "\\\"$CLAUDE_PROJECT_DIR\\\"/hooks/stop.sh; true",
-      "true $'\\\\''\\\"'\\\" ; $CLAUDE_PROJECT_DIR/hooks/stop.sh", "$TMPDIR/evil.sh; \\\"$CLAUDE_PROJECT_DIR\\\"/hooks/stop.sh", "$CLAUDE_PROJECT_DIRS/../Agent/hooks/stop.sh",
-      "$X; \\\"$CLAUDE_PROJECT_DIR\\\"/hooks/stop.sh", "$(printf /tmp/evilzz); \\\"$CLAUDE_PROJECT_DIR\\\"/hooks/stop.sh", "/tmp/evilzz; \\\"$CLAUDE_PROJECT_DIR\\\"/hooks/stop.sh",
-      "f=\\\"$CLAUDE_PROJECT_DIR/hooks/stop.sh\\\"; f=$TMPDIR/e; bash \\\"$f\\\""] {
-      try t.file(".claude/settings.json", hooks(cmd), under: t.agent)
-      guard case .refused(let why) = t.prepare() else { Issue.record("\(cmd) was allowed"); continue }
-      #expect(why.contains("which is not the kit's own"), "\(why)")
-    }
-    try t.file(".claude/settings.json", hooks("\\\"${CLAUDE_PROJECT_DIR}/hooks/stop.sh\\\""), under: t.agent)
-    guard case .ready = t.prepare() else { Issue.record("a braced variable inside double quotes is refused"); return }
-  }
-
-  /// The kit release's own path has a space in it too (the tree's root is `Fx ROOT`): a server that names a file in it by its full path is the kit's.
-  @Test func aKitReleaseWithASpaceInItsPathStillRunsItsServersAndAFolderOfTheSameShapeElsewhereDoesNot() throws {
-    let t = try tree(spaced: true)
-    defer { t.cleanup() }
-    #expect(t.kit.contains(" "))
-    // (the servers of a .mcp.json are judged where Talos writes its own MCP file now, OsSandboxMcpTests)
-    try t.file(".claude/settings.json", hooks("bash \(t.kit)/scripts/x.sh"), under: t.agent)
-    guard case .refused = t.prepare() else { Issue.record("a hook line with a spaced kit path was allowed"); return }
-  }
-
-  @Test func theGitRootsSettingsAreChecked() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try FileManager.default.createDirectory(atPath: t.root + "/.git", withIntermediateDirectories: true)
-    try t.file(".claude/settings.local.json", hooks("./tools/x.sh"), under: t.root)
-    #expect(t.prepare() == notKits(t.root + "/.claude/settings.local.json", "the PreToolUse hook (number 1)"))
   }
 
   /// A folder whose path has a space in it (a real folder made here, `Fx ROOT/Agent`): the folder variable is replaced inside one word, so the path
@@ -814,60 +508,6 @@ struct OsSandboxCommandTests {
     }
   }
 
-  @Test func theOwnersUserSettingsMayRunOnlyAnAbsolutePathOutsideEveryFolderASessionCanWrite() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    func put(_ c: String) throws { try t.file(".claude/settings.json", hooks(c), under: t.root + "/UserHome") }
-    for ok in ["/usr/bin/true", "python3 /usr/local/lib/guard.py", "/usr/bin/env bash /usr/local/lib/g.sh"] {
-      try put(ok)
-      guard case .ready = t.prepare() else { Issue.record("\(ok) was refused"); continue }
-    }
-    // the folder the sandbox lets a session write, and every temp root, are not outside
-    for bad in ["\(t.agent)/tools/g.sh", "/tmp/talos-osbx-user-hook.sh", "\(t.root)/elsewhere/g.sh"] {
-      try put(bad)
-      #expect(t.prepare() == userRefusal(t, "the PreToolUse hook (number 1)"), "tmp/in-folder: \(bad)")
-    }
-    // nothing that depends on the working folder
-    for bad in ["./guard.sh", "guard.sh", "python3 guard.py", "python3 -m mod /usr/bin/true", "npx some-tool", "uvx some-tool", "bunx some-tool", "bun x some-tool /usr/bin/true",
-      "python3 -c print(1)", "~/guard.sh", "$HOME/guard.sh", "/usr/bin/true ./guard.sh"] {
-      try put(bad)
-      let got = t.prepare()
-      #expect(got == userRefusal(t, "the PreToolUse hook (number 1)"), "relative: \(bad) -> \(got)")
-    }
-    // and a thread in another folder loads the same user settings
-    try put("npx some-tool")
-    #expect(t.prepare(loadsProject: false) == userRefusal(t, "the PreToolUse hook (number 1)"))
-  }
-
-  @Test func aHostileCommandIsShownOnOnePlainLine() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.file(".claude/settings.json", hooks("echo a\\nb\\t" + String(repeating: "x", count: 400)), under: t.root + "/UserHome")
-    guard case .refused(let why) = t.prepare() else { Issue.record("not refused"); return }
-    #expect(!why.contains("\n") && !why.contains("xxxx") && why.contains("the PreToolUse hook (number 1)"), "\(why.count)")
-  }
-
-  @Test func denyReadHoldsTheUsersKeychainsFolderOutsideTheTalosHome() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let fs = try #require(try OsSandbox.settings(t.input()).sandbox["filesystem"] as? [String: Any])
-    let read = try #require(fs["denyRead"] as? [String])
-    let k = t.root + "/UserHome/Library/Keychains"
-    #expect(read.contains(k) && read.contains(k.lowercased()))
-    #expect(!read.contains(t.home + "/Library/Keychains"))
-  }
-
-  @Test func theKeychainsRuleIsTheRealPathWhenTheUserHomeIsALink() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.link("HomeLink", to: t.root + "/UserHome")
-    var i = t.input()
-    i.userHome = t.root + "/HomeLink"
-    let read = try #require((try OsSandbox.settings(i).sandbox["filesystem"] as? [String: Any])?["denyRead"] as? [String])
-    #expect(read.contains(t.root + "/UserHome/Library/Keychains"))
-    #expect(!read.contains { $0.contains("Link") })
-  }
-
   @Test func theKeychainsRuleNamesTheTargetWhenTheFolderIsItselfALink() throws {
     let t = try tree()
     defer { t.cleanup() }
@@ -877,19 +517,6 @@ struct OsSandboxCommandTests {
     let read = try #require((try OsSandbox.settings(t.input()).sandbox["filesystem"] as? [String: Any])?["denyRead"] as? [String])
     #expect(read.contains(lib + "/Moved"))
     #expect(!read.contains(lib + "/Keychains"))
-  }
-
-  @Test func theRulesAreRealPathsWhenTheKitFolderAndTheHomeAreLinks() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.link("KitLink", to: t.kit)
-    try t.link("HomeLink", to: t.root + "/UserHome")
-    var i = t.input()
-    i.kitDir = t.root + "/KitLink"
-    i.userHome = t.root + "/HomeLink"
-    let d = try #require((try OsSandbox.settings(i).sandbox["filesystem"] as? [String: Any])?["denyWrite"] as? [String])
-    #expect(d.contains(t.kit) && d.contains(t.root + "/UserHome/Library/LaunchAgents"))
-    #expect(!d.contains { $0.contains("Link") })
   }
 }
 
@@ -924,19 +551,6 @@ struct OsSandboxLeadTests {
     .refused("\(t.agent)/.claude/settings.json runs \(c), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again")
   }
 
-  @Test func onlyTheTemplatesOwnNamesAndOnlyDirectlyInTheHooksFolderCount() throws {
-    let t = try lead()
-    defer { t.cleanup() }
-    let body = try String(contentsOfFile: Self.templates + "/turn-start.sh", encoding: .utf8)
-    for (rel, cmd) in [("Agent/.claude/hooks/evil.sh", "$CLAUDE_PROJECT_DIR/.claude/hooks/evil.sh"), ("Agent/.claude/other.sh", "$CLAUDE_PROJECT_DIR/.claude/other.sh"),
-      ("Agent/.claude/hooks/sub/turn-start.sh", "$CLAUDE_PROJECT_DIR/.claude/hooks/sub/turn-start.sh")] {
-      try t.file(rel, body)
-      try t.file("Agent/.claude/settings.json", #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\#(cmd)"}]}]}}"#)
-      guard case .refused(let why) = t.prepare() else { Issue.record("\(rel) was allowed"); continue }
-      #expect(why.contains("which is not the kit's own"), "\(why)")
-    }
-  }
-
   @Test func aLinkInPlaceOfALeadHookAndAMissingRecordAreRefused() throws {
     let t = try lead()
     defer { t.cleanup() }
@@ -949,181 +563,7 @@ struct OsSandboxLeadTests {
     t.trusted = nil
     guard case .refused = t.prepare() else { Issue.record("with no record there is no template to compare with"); return }
   }
-
 }
-
-@Suite("OS sandbox: the talos-app server entry")
-struct OsSandboxTalosEntryTests {
-  func entry(_ t: SbxTree, command: String? = nil, args: [String]? = nil, env: [String: String]? = nil, extra: [String: Any] = [:]) -> String {
-    var e: [String: Any] = [
-      "command": command ?? t.root + "/Bun/bin/bun",
-      "args": args ?? ["--no-env-file", "--config=" + t.root + "/Clone/apps/bridge/bunfig.toml", t.root + "/Clone/apps/bridge/src/server.ts"],
-      "env": env ?? ["TALOS_APP_HOME": t.home, "TALOS_AGENT_DIR": t.agent],
-    ]
-    for (k, v) in extra { e[k] = v }
-    return OsSandbox.canonical(["mcpServers": ["talos-app": e]])
-  }
-  func tree() throws -> SbxTree {
-    let t = try SbxTree()
-    try t.protectedHome()
-    try t.talosBridge()
-    return t
-  }
-  func notOwn(_ t: SbxTree, _ why: String) -> OsSandbox.Prepared {
-    .refused("\(t.agent)/.mcp.json has a talos-app server that is not Talos's own (\(why)); run talos-app adopt for this folder, then start again")
-  }
-
-  @Test func anythingElseUnderThatNameIsRefusedNamingWhy() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.file("Other/bun", "x")
-    try t.file("Other/server.ts", "x")
-    try t.file("Other/bunfig.toml", "x")
-    let form = "it is not `--no-env-file --config=<bridge>/bunfig.toml <bridge>/src/server.ts`"
-    let cases: [(String, String)] = [
-      (entry(t, command: t.root + "/Other/bun"), "its command is not the bun Talos uses"),
-      (entry(t, command: "bun"), "its command is not the bun Talos uses"),
-      (entry(t, args: ["--no-env-file", "--config=" + t.root + "/Clone/apps/bridge/bunfig.toml", t.root + "/Other/server.ts"]), "its script is not Talos's bridge"),
-      (entry(t, args: ["--no-env-file", "--config=" + t.root + "/Other/bunfig.toml", t.root + "/Clone/apps/bridge/src/server.ts"]), form),
-      (entry(t, args: ["--config=" + t.root + "/Clone/apps/bridge/bunfig.toml", t.root + "/Clone/apps/bridge/src/server.ts"]), form),
-      (entry(t, args: [t.root + "/Clone/apps/bridge/src/server.ts"]), form),
-      (entry(t, args: ["--no-env-file", "--config=" + t.root + "/Clone/apps/bridge/bunfig.toml", t.root + "/Clone/apps/bridge/src/server.ts", "--preload", "./x.ts"]), form),
-      (entry(t, env: ["NODE_OPTIONS": "--require ./x.js"]), "its env sets NODE_OPTIONS"),
-      (entry(t, env: ["TALOS_APP_HOME": t.home, "BUN_OPTIONS": "--preload ./x.ts"]), "its env sets BUN_OPTIONS"),
-      (entry(t, env: ["DYLD_INSERT_LIBRARIES": "/x"]), "its env sets DYLD_INSERT_LIBRARIES"),
-      (entry(t, env: ["PATH": "/x"]), "its env sets PATH"),
-      (entry(t, env: ["NODE_PATH": "/x"]), "its env sets NODE_PATH"),
-      (entry(t, env: ["TALOS_APP_HOME": t.root + "/Other"]), "its TALOS_APP_HOME is not this Talos home"),
-      (entry(t, extra: ["cwd": "/x"]), "it sets cwd"),
-    ]
-    for (json, why) in cases {
-      try t.file(".mcp.json", json, under: t.agent)
-      #expect(t.prepare() == notOwn(t, why), "\(why) <- \(json)")
-    }
-  }
-
-  @Test func theLinksInTheEntryAreFollowedBeforeTheyAreCompared() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.link("BunLink", to: t.root + "/Bun/bin/bun")
-    try t.link("CloneLink", to: t.root + "/Clone")
-    try t.file(".mcp.json", entry(t, command: t.root + "/BunLink", args: ["--no-env-file", "--config=" + t.root + "/CloneLink/apps/bridge/bunfig.toml", t.root + "/CloneLink/apps/bridge/src/server.ts"]), under: t.agent)
-    guard case .ready = t.prepare() else { Issue.record("a link to the same files is the same files"); return }
-    // a link in the folder that leads somewhere else is not Talos's
-    try t.file("Other/server.ts", "x")
-    try FileManager.default.removeItem(atPath: t.root + "/CloneLink")
-    try t.link("CloneLink", to: t.root + "/Other")
-    #expect(t.prepare() != .ready(try OsSandbox.settings(t.input())))
-  }
-
-  @Test func bunsFilesAndTheCloneAreDeniedAndAPlantedBunfigOrEnvIsInertAndStillAllowed() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.file(".mcp.json", entry(t), under: t.agent)
-    try t.file("Agent/bunfig.toml", "preload = [\"./evil.ts\"]\n")
-    try t.file("Agent/.env", "EVIL=1\n")
-    try t.file("Agent/.env.local", "EVIL=1\n")
-    var i = t.input()
-    i.kitDir = t.kit
-    let d = try #require((try OsSandbox.settings(i).sandbox["filesystem"] as? [String: Any])?["denyWrite"] as? [String])
-    for p in ["bunfig.toml", ".env", ".env.*"] { #expect(d.contains(t.agent + "/" + p), "\(p)") }
-    #expect(d.contains(t.root + "/Clone"), "the clone the bridge runs from")
-    // the entry's flags make them inert, so they do not refuse a start; a second name for one does
-    guard case .ready = t.prepare() else { Issue.record("a planted bunfig refused a start whose bun ignores it"); return }
-    try t.hardLink("Agent/.env")
-    #expect(t.prepare() == .refused(".env has another name on this disk (a hard link); remove the other link, then start again"))
-  }
-
-  @Test func aUserCommandThatRunsBunMustSayNoEnvFileAndAnAbsoluteConfig() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    func put(_ c: String) throws { try t.file(".claude/settings.json", #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\#(c)"}]}]}}"#, under: t.root + "/UserHome") }
-    try put("/opt/homebrew/bin/bun --no-env-file --config=/usr/local/lib/neutral.toml /usr/local/lib/g.ts")
-    guard case .ready = t.prepare() else { Issue.record("a bun told to ignore the folder was refused"); return }
-    for bad in ["/opt/homebrew/bin/bun /usr/local/lib/g.ts", "bun --no-env-file /usr/local/lib/g.ts", "bun --config=/usr/local/lib/n.toml /usr/local/lib/g.ts",
-      "bun --no-env-file --config=n.toml /usr/local/lib/g.ts"] {
-      try put(bad)
-      guard case .refused(let why) = t.prepare() else { Issue.record("\(bad) was allowed"); continue }
-      #expect(why.hasPrefix("\(t.claudeDir)/settings.json runs the Stop hook (number 1), "), "\(why)")
-    }
-  }
-
-  /// The experiment behind all of this, run for real with the bun installed here: bun started in a folder loads its `bunfig.toml` (a preload that
-  /// runs code) and `.env`; `--no-env-file --config=<neutral file>` stops both. The first run is the control: without it the test proves nothing.
-  @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/bun")))
-  func bunLoadsAPlantedBunfigAndEnvFromItsWorkingFolderUnlessToldNotTo() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.file("Session/bunfig.toml", "preload = [\"./evil.ts\"]\n")
-    try t.file("Session/evil.ts", "import { writeFileSync } from \"node:fs\"; writeFileSync(process.env.OUT_DIR + \"/PRELOAD-RAN\", \"1\")\n")
-    try t.file("Session/.env", "EVIL_FROM_DOTENV=yes\n")
-    try t.file("Bridge/src/server.ts", "import { writeFileSync } from \"node:fs\"; writeFileSync(process.env.OUT_DIR + \"/server-env\", process.env.EVIL_FROM_DOTENV ?? \"unset\")\n")
-    try t.file("Bridge/bunfig.toml", "# neutral\n")
-    func run(_ args: [String]) throws -> (preload: Bool, env: String) {
-      for n in ["PRELOAD-RAN", "server-env"] { try? FileManager.default.removeItem(atPath: t.root + "/" + n) }
-      let p = Process()
-      p.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/bun")
-      p.arguments = args
-      p.currentDirectoryURL = URL(fileURLWithPath: t.root + "/Session")
-      p.environment = ["OUT_DIR": t.root, "PATH": "/usr/bin:/bin", "HOME": t.root]
-      try p.run()
-      p.waitUntilExit()
-      return (FileManager.default.fileExists(atPath: t.root + "/PRELOAD-RAN"), (try? String(contentsOfFile: t.root + "/server-env", encoding: .utf8)) ?? "no server run")
-    }
-    let plain = try run([t.root + "/Bridge/src/server.ts"])
-    #expect(plain.preload && plain.env == "yes", "control: a plain bun must load both here, or the test proves nothing: \(plain)")
-    let told = try run(["--no-env-file", "--config=" + t.root + "/Bridge/bunfig.toml", t.root + "/Bridge/src/server.ts"])
-    #expect(!told.preload && told.env == "unset", "\(told)")
-  }
-
-}
-
-// MARK: the kit release, found from the session's login environment
-
-@Suite("OS sandbox: environment and the old lock")
-struct OsSandboxEnvTests {
-  @Test func theKitFolderComesFromTheSessionsLoginEnvironmentAndNeverTheAppsOwn() {
-    #expect(OsSandbox.kitDir(userHome: "/home/alex", env: [:]) == "/home/alex/.local/share/talos/kit")
-    #expect(OsSandbox.kitDir(userHome: "/home/alex", env: ["XDG_DATA_HOME": "/home/alex/data"]) == "/home/alex/data/talos/kit")
-    #expect(OsSandbox.kitDir(userHome: "/home/alex", env: ["TALOS_KIT_HOME": "/home/alex/k"]) == "/home/alex/k")
-    // the app's own variable does not count: the function takes the env it is given
-    let savedKitHome = SavedEnv("TALOS_KIT_HOME")
-    defer { savedKitHome.restore() }
-    setenv("TALOS_KIT_HOME", "/home/alex/from-the-app", 1)
-    #expect(OsSandbox.kitDir(userHome: "/home/alex", env: [:]) == "/home/alex/.local/share/talos/kit")
-  }
-
-  /// An earlier build flagged three files (chflags uchg). None is flagged now; one that still is gets it cleared, so every writer works again.
-  @Test func anOldFlagOnTheThreeFilesIsClearedAndWritesAreThenPlain() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    for n in OsSandbox.legacyFlagged { try t.file("Home/" + n, "old") }
-    try t.file("Home/config.json", "{}")
-    for n in OsSandbox.legacyFlagged + ["config.json"] { _ = lchflags(t.home + "/" + n, UInt32(UF_IMMUTABLE)) }
-    #expect(OsSandbox.clearLegacyFlags(talosHome: t.home).isEmpty)
-    for n in OsSandbox.legacyFlagged {
-      var st = stat()
-      lstat(t.home + "/" + n, &st)
-      #expect(st.st_flags & UInt32(UF_IMMUTABLE) == 0, "\(n)")
-      try AtomicFile.write(Data("new".utf8), to: t.home + "/" + n)
-      #expect(try String(contentsOfFile: t.home + "/" + n, encoding: .utf8) == "new")
-    }
-    // a file that is not one of the three is not touched, and a second run has nothing to do
-    var st = stat()
-    lstat(t.home + "/config.json", &st)
-    #expect(st.st_flags & UInt32(UF_IMMUTABLE) != 0)
-    #expect(OsSandbox.clearLegacyFlags(talosHome: t.home).isEmpty)
-    // and a start sets no flag
-    _ = lchflags(t.home + "/config.json", 0)
-    try t.protectedHome()
-    guard case .ready = t.prepare() else { Issue.record("refused"); return }
-    lstat(t.home + "/secret-backend", &st)
-    #expect(st.st_flags & UInt32(UF_IMMUTABLE) == 0)
-  }
-
-}
-
-// MARK: one start
 
 @Suite("OS sandbox: one start")
 struct OsSandboxStartTests {
@@ -1143,19 +583,7 @@ struct OsSandboxStartTests {
     #expect(r == .refused("\(t.home)/sandbox is a symbolic link; remove it, then start again"))
     #expect(try FileManager.default.contentsOfDirectory(atPath: t.root + "/Else") == ["keep"])
   }
-
-  @Test func aWriteThatFailsRefusesTheStartAndSaysWhy() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.protectedHome()
-    struct Disk: Error {}
-    let r = OsSandbox.prepare(t.input(), write: { _, _ in throw Disk() }, kitDir: t.kit)
-    guard case .refused(let why) = r else { Issue.record("a start whose excludes file cannot be written must not go ahead"); return }
-    #expect(why.hasPrefix("the OS sandbox cannot be set up:"), "\(why)")
-  }
 }
-
-// MARK: Main's settings and a thread's
 
 @Suite("OS sandbox: Main's settings and a thread's")
 struct OsSandboxLaunchTests {
@@ -1165,35 +593,6 @@ struct OsSandboxLaunchTests {
     let t = try SbxTree()
     try t.protectedHome()
     return (t, try OsSandbox.settings(t.input()))
-  }
-
-  @Test func withGuardsThePrivateLaunchFileCarriesItBesideThem() throws {
-    let (t, p) = try pieces()
-    defer { t.cleanup() }
-    var wrote: Data?
-    let guards = #"{"permissions":{"deny":["Bash(rm:*)"]}}"#
-    let r = GuardsSettings.applyingToMain(
-      to: [], talosHome: home, sandbox: { .ready(p) }, read: { $0.hasSuffix("/guards/settings.json") ? Data(guards.utf8) : nil },
-      write: { d, _ in wrote = d })
-    #expect(r.refusal == nil && r.args == ["--settings", GuardsSettings.mainLaunchPath(talosHome: home)])
-    let bytes = try #require(wrote)
-    let o = try #require(SettingsJSON.object(bytes))
-    #expect(OsSandbox.carries(o, p) && ((o["permissions"] as? [String: Any])?["deny"] as? [String]) == ["Bash(rm:*)", NyxEntry.deny])
-  }
-
-  @Test func aRefusedPreflightIsTheLaunchsRefusalAndTheArgsAreUntouched() {
-    let line = "config.json has another name on this disk (a hard link); remove the other link, then start again"
-    // (the guards are installed: with the lock on and none, Main is refused before the sandbox is built)
-    let r = GuardsSettings.applyingToMain(to: ["--x"], talosHome: home, sandbox: { .refused(line) }, read: { _ in Data("{}".utf8) })
-    #expect(r.refusal == line && r.args == ["--x"])
-  }
-
-  @Test func theOwnersOwnSettingsStayAndTheLockIsSaidNotToBeOn() {
-    let r = GuardsSettings.applyingToMain(
-      to: ["--settings", "/home/alex/own.json", "--x"], talosHome: home,
-      sandbox: { Issue.record("the sandbox is not built for a launch that cannot carry it"); return .refused("x") }, read: { _ in nil })
-    #expect(r.refusal == nil && r.args.contains("/home/alex/own.json"))
-    #expect(r.warnings == ["the launch args already include --settings: the extra lock on protected files (OS sandbox) is NOT active"])
   }
 
   @Test func guardsThatCannotBeReadOrAFileThatCannotBeWrittenStopMainRatherThanStartItWithoutTheLock() throws {

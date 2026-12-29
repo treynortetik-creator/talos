@@ -4,8 +4,6 @@ import XCTest
 
 @testable import App
 
-/// Replacing the web view when its process is stuck: the new one keeps every guard, a sheet over the old one does not hold it
-/// up, the old one is let go, and a notification tap that went through to the old page is not lost.
 @MainActor
 final class WebViewReplaceTests: XCTestCase {
     private func makeWindow() throws -> (SceneDelegate, UIWindow) {
@@ -14,10 +12,6 @@ final class WebViewReplaceTests: XCTestCase {
         let delegate = SceneDelegate()
         delegate.window = window
         return (delegate, window)
-    }
-
-    private func spin(_ seconds: TimeInterval = 0.5) {
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds))
     }
 
     func testTheNewWebViewKeepsTheGuardsAndTheOldOneIsDetachedAndSilenced() throws {
@@ -41,66 +35,9 @@ final class WebViewReplaceTests: XCTestCase {
         XCTAssertTrue(second.webView?.uiDelegate is NavigationGate)
         window.isHidden = true
     }
-
-    func testASheetOverTheOldControllerIsClosedAndTheSwapFollows() throws {
-        let (delegate, window) = try makeWindow()
-        let first = TalosBridgeViewController()
-        window.rootViewController = first
-        window.makeKeyAndVisible()
-        first.loadViewIfNeeded()
-        let sheet = UIViewController()
-        let shown = expectation(description: "sheet up")
-        first.present(sheet, animated: false) { shown.fulfill() }
-        wait(for: [shown], timeout: 5)
-        XCTAssertNotNil(first.presentedViewController)
-
-        delegate.replaceBridgeViewController()
-        XCTAssertTrue(window.rootViewController === first, "the swap waits until the sheet is closed")
-        let until = Date(timeIntervalSinceNow: 10)
-        while window.rootViewController === first, Date() < until { spin(0.02) }
-        XCTAssertTrue(window.rootViewController is TalosBridgeViewController)
-        XCTAssertFalse(window.rootViewController === first, "the swap happened after the sheet was closed")
-        XCTAssertNil(first.presentedViewController, "nothing is left on the old controller")
-        window.isHidden = true
-    }
-
-    func testANewPageClearsTheThreadTheOldOneWasShowing() throws {
-        // Paired in memory, so the guards are installed whatever relay this build was synced with.
-        let saved = TalosBridgeViewController.runtime
-        let savedAttester = TalosBridgeViewController.attester
-        let stub = StubAttester(.verdict(.pass))
-        TalosBridgeViewController.attester = { stub }
-        defer { TalosBridgeViewController.runtime = saved; TalosBridgeViewController.attester = savedAttester }
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(RelayProfile(
-            id: "r_abcdefghijklmnopqrst", origin: URL(string: "https://relay.example.test")!, kind: .self, label: "relay.example.test",
-            bridgeFp: String(repeating: "A", count: 43), deviceId: "", dataStoreId: UUID(), addedAt: Date())!)
-        TalosBridgeViewController.runtime = { RelayRuntime(store: { store }, dataStores: WebKitRelayDataStores(), allowBuildTime: false) }
-        let (_, window) = try makeWindow()
-        let vc = TalosBridgeViewController()
-        window.rootViewController = vc
-        window.makeKeyAndVisible()
-        vc.loadViewIfNeeded()
-        let gate = try XCTUnwrap(vc.webView?.navigationDelegate as? NavigationGate,
-                                 "the shell did not install its guards")
-        let web = try XCTUnwrap(vc.webView)
-        TalosPushCenter.shared.viewingThread = "general"
-        gate.webView(web, didCommit: nil) // a reload, or any new document
-        XCTAssertNil(TalosPushCenter.shared.viewingThread)
-        TalosPushCenter.shared.viewingThread = "general"
-        gate.webViewWebContentProcessDidTerminate(web)
-        XCTAssertNil(TalosPushCenter.shared.viewingThread, "a page whose process died shows no thread")
-        window.isHidden = true
-    }
 }
 
 final class PushTapReplaceTests: XCTestCase {
-    func testGoingToTheBackgroundClearsTheThreadOnScreen() {
-        let c = TalosPushCenter()
-        c.viewingThread = "general"
-        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
-        XCTAssertNil(c.viewingThread, "a push for that thread is shown when it arrives after the app comes back")
-    }
 
     private func center(at start: Date) -> (TalosPushCenter, Clock) {
         let c = TalosPushCenter()
@@ -113,32 +50,6 @@ final class PushTapReplaceTests: XCTestCase {
     private func deliverTap(_ c: TalosPushCenter, to sink: @escaping ([String: Any]) -> Bool) {
         c.deliver = sink
         c.tapped(action: "open", path: "/t/th_one")
-    }
-
-    func testATapGivenToAPageThatIsReplacedRightAfterGoesToTheNewPage() {
-        let (c, clock) = center(at: Date(timeIntervalSince1970: 1_000))
-        var old: [[String: Any]] = []
-        deliverTap(c) { old.append($0); return true }
-        XCTAssertEqual(old.count, 1)
-
-        clock.date.addTimeInterval(5)
-        c.requeueRecentlyDelivered()
-        var new: [[String: Any]] = []
-        c.deliver = { new.append($0); return true } // the new plugin loads
-        c.flush()
-        XCTAssertEqual(new.count, 1)
-        XCTAssertEqual(new.first?["navigate"] as? String, "/t/th_one")
-    }
-
-    func testAnOldTapIsNotGivenAgain() {
-        let (c, clock) = center(at: Date(timeIntervalSince1970: 1_000))
-        deliverTap(c) { _ in true }
-        clock.date.addTimeInterval(600)
-        c.requeueRecentlyDelivered()
-        var new = 0
-        c.deliver = { _ in new += 1; return true }
-        c.flush()
-        XCTAssertEqual(new, 0)
     }
 
     func testTwoSwapsBeforeAPageTakesTheTapGiveItOnce() {

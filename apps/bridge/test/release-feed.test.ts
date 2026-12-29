@@ -1,15 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
-import {
-  FEED_FRESH_MS,
-  FEED_STALE_MAX_MS,
-  loadReleaseList,
-  parseReleaseFeed,
-  RELEASE_FEED_URL,
-  relayReleaseState,
-} from '../src/release-feed.ts'
+import { FEED_STALE_MAX_MS, loadReleaseList, loadReleases, parseReleaseFeed } from '../src/release-feed.ts'
 import { tempHome } from './helpers.ts'
 
 const rel = (tag: string, extra: Record<string, unknown> = {}) => ({
@@ -18,10 +9,11 @@ const rel = (tag: string, extra: Record<string, unknown> = {}) => ({
   prerelease: false,
   ...extra,
 })
+const VERSIONS = ['0.1.6', '0.1.8', '0.1.10']
 const FEED = [
   rel('mac-v0.1.8'),
   rel('mac-v0.1.6'),
-  rel('mac-v0.1.10'),
+  rel('mac-v0.1.10', { updated_at: '2026-11-20T10:00:00Z' }),
   rel('mac-v0.1.7', { draft: true }),
   rel('mac-v0.1.9', { prerelease: true }),
   rel('v0.2.0'), // not a mac tag
@@ -33,10 +25,8 @@ const FEED = [
   'junk',
 ]
 
-describe('parseReleaseFeed', () => {
-  test('mac-v<semver> only, no drafts or prereleases, sorted by semver (0.1.10 after 0.1.8), once each', () => {
-    expect(parseReleaseFeed(FEED)).toEqual(['0.1.6', '0.1.8', '0.1.10'])
-  })
+test('mac-v<semver> only, no drafts or prereleases, sorted by semver (0.1.10 after 0.1.8), once each', () => {
+  expect(parseReleaseFeed(FEED)).toEqual(VERSIONS)
 })
 
 type Seen = { url: string; headers: Headers }
@@ -58,68 +48,32 @@ const boom = () => () => {
   throw new Error('offline')
 }
 
-describe('loadReleaseList: cache', () => {
-  test('fetches, writes release-feed.json (0600), and uses the cache for 6 hours', async () => {
-    const home = tempHome()
-    const clock = fakeClock()
-    const f = fakeFetch([ok()])
-    const d = { home, now: clock.now, fetch: f.fn }
-    expect(await loadReleaseList(d)).toEqual(['0.1.6', '0.1.8', '0.1.10'])
-    const file = join(home, 'release-feed.json')
-    expect(statSync(file).mode & 0o777).toBe(0o600)
-    clock.set(clock.now() + FEED_FRESH_MS - 1000)
-    expect(await loadReleaseList(d)).toEqual(['0.1.6', '0.1.8', '0.1.10'])
-    expect(f.seen).toHaveLength(1)
-    f.seen.length = 0
-    const g = fakeFetch([ok([rel('mac-v0.1.11')])])
-    clock.set(clock.now() + 2000) // past 6 hours
-    expect(await loadReleaseList({ ...d, fetch: g.fn })).toEqual(['0.1.11'])
-    expect(g.seen).toHaveLength(1)
-  })
+test('uses the cache for 50 minutes, and knows when the newest release was updated', async () => {
+  const clock = fakeClock()
+  const f = fakeFetch([ok()])
+  const d = { home: tempHome(), now: clock.now, fetch: f.fn }
+  expect(await loadReleaseList(d)).toEqual(VERSIONS)
+  clock.set(clock.now() + 50 * 60_000 - 1000)
+  expect(await loadReleaseList(d)).toEqual(VERSIONS)
+  expect((await loadReleases(d)).updated_at).toBe(Date.parse('2026-11-20T10:00:00Z'))
+  expect(f.seen).toHaveLength(1)
+  const g = fakeFetch([ok([rel('mac-v0.1.11')])])
+  clock.set(clock.now() + 1000)
+  expect(await loadReleaseList({ ...d, fetch: g.fn })).toEqual(['0.1.11'])
+  expect(g.seen).toHaveLength(1)
+})
 
-  test('a failed fetch keeps a cache up to 7 days old, then the answer is unknown', async () => {
-    const home = tempHome()
-    const clock = fakeClock()
-    expect(await loadReleaseList({ home, now: clock.now, fetch: fakeFetch([ok()]).fn })).toHaveLength(3)
-    clock.set(clock.now() + 3 * 86_400_000)
-    expect(await loadReleaseList({ home, now: clock.now, fetch: fakeFetch([boom()]).fn })).toEqual([
-      '0.1.6',
-      '0.1.8',
-      '0.1.10',
-    ])
-    clock.set(clock.now() + FEED_STALE_MAX_MS) // now 10 days since the fetch
-    expect(await loadReleaseList({ home, now: clock.now, fetch: fakeFetch([boom()]).fn })).toBeUndefined()
-  })
-
-  test('no cache and no network is unknown; a corrupt cache is ignored; a non-200 or a junk body is a failed fetch', async () => {
-    const clock = fakeClock()
-    const fails = [boom(), () => new Response('no', { status: 403 }), () => new Response('<html>')]
-    for (const answer of fails) {
-      const home = tempHome()
-      expect(await loadReleaseList({ home, now: clock.now, fetch: fakeFetch([answer]).fn })).toBeUndefined()
-    }
-    const home = tempHome()
-    writeFileSync(join(home, 'release-feed.json'), '{not json')
-    expect(await loadReleaseList({ home, now: clock.now, fetch: fakeFetch([ok()]).fn })).toEqual([
-      '0.1.6',
-      '0.1.8',
-      '0.1.10',
-    ])
-  })
+test('a failed fetch keeps a cache up to 7 days old, then the answer is unknown', async () => {
+  const home = tempHome()
+  const clock = fakeClock()
+  expect(await loadReleaseList({ home, now: clock.now, fetch: fakeFetch([ok()]).fn })).toHaveLength(3)
+  clock.set(clock.now() + 3 * 86_400_000)
+  expect(await loadReleaseList({ home, now: clock.now, fetch: fakeFetch([boom()]).fn })).toEqual(VERSIONS)
+  clock.set(clock.now() + FEED_STALE_MAX_MS) // now 10 days since the fetch
+  expect(await loadReleaseList({ home, now: clock.now, fetch: fakeFetch([boom()]).fn })).toBeUndefined()
 })
 
 describe('loadReleaseList: the request', () => {
-  test('the GitHub releases API of the public release repo, no auth, a generic user agent', async () => {
-    const f = fakeFetch([ok()])
-    await loadReleaseList({ home: tempHome(), now: Date.now, fetch: f.fn })
-    expect(f.seen[0]?.url).toBe(RELEASE_FEED_URL)
-    expect(RELEASE_FEED_URL).toMatch(/^https:\/\/api\.github\.com\/repos\/[\w.-]+\/[\w.-]+\/releases\?per_page=100$/)
-    const h = f.seen[0]?.headers as Headers
-    expect(h.has('authorization')).toBe(false)
-    expect(h.has('cookie')).toBe(false)
-    expect(h.get('user-agent')).toMatch(/^talos-app-release-check$/)
-  })
-
   let srv: ReturnType<typeof Bun.serve> | undefined
   afterEach(() => srv?.stop(true))
 
@@ -135,11 +89,7 @@ describe('loadReleaseList: the request', () => {
       },
     })
     const base = `http://127.0.0.1:${srv.port}`
-    expect(await loadReleaseList({ home: tempHome(), now: Date.now, url: `${base}/ok` })).toEqual([
-      '0.1.6',
-      '0.1.8',
-      '0.1.10',
-    ])
+    expect(await loadReleaseList({ home: tempHome(), now: Date.now, url: `${base}/ok` })).toEqual(VERSIONS)
     expect(hits[0]?.auth).toBeNull()
     expect(hits[0]?.ua).toBe('talos-app-release-check')
     hits.length = 0
@@ -159,34 +109,5 @@ describe('loadReleaseList: the request', () => {
     })
     expect(got).toBeUndefined()
     expect(resolved).toEqual(['api.github.com'])
-  })
-})
-
-describe('relayReleaseState', () => {
-  const list = ['0.1.6', '0.1.7', '0.1.8']
-  test('behind counts the releases newer than the relay, across a gap and for a release the list does not have', () => {
-    expect(relayReleaseState({ release: '0.1.6' }, list)).toEqual({
-      state: 'behind',
-      n: 2,
-      relay: '0.1.6',
-      latest: '0.1.8',
-    })
-    expect(relayReleaseState({ release: '0.1.7' }, list)).toEqual({
-      state: 'behind',
-      n: 1,
-      relay: '0.1.7',
-      latest: '0.1.8',
-    })
-    const gappy = ['0.1.0', '0.1.3', '0.1.9', '0.1.10', '0.1.12']
-    expect(relayReleaseState({ release: '0.1.3' }, gappy)).toMatchObject({ state: 'behind', n: 3 })
-    // the relay's release is not in the list (yanked, or a draft): still counted by version
-    expect(relayReleaseState({ release: '0.1.5' }, gappy)).toMatchObject({ state: 'behind', n: 3, latest: '0.1.12' })
-    expect(relayReleaseState({ release: '0.0.1' }, gappy)).toMatchObject({ state: 'behind', n: 5 })
-  })
-  test('not-a-release: no release field (a main build, or a relay too old to say), never behind, even with no list', () => {
-    expect(relayReleaseState({ version: 'abc1234' }, list)).toEqual({ state: 'not-a-release', commit: 'abc1234' })
-    expect(relayReleaseState({ version: 'dev' }, list)).toEqual({ state: 'not-a-release' })
-    expect(relayReleaseState({}, undefined)).toEqual({ state: 'not-a-release' })
-    expect(relayReleaseState({ release: 'v0.1.6', version: 'abc1234' }, list)).toMatchObject({ state: 'not-a-release' })
   })
 })

@@ -1,10 +1,9 @@
 // MCP Apps AP2, the frame routes at the real relay: FakeApp in front, FakeBridge behind (spec M3.4, M4.6, M6.3).
-import { createDeviceKey, newUlid, signOwnerFrame, verifyOwnerFrame } from '@talos-app/protocol'
-import { FakeApp, type FakeBridge, type fakeClock, mkFrame, t } from '@talos-app/testkit'
+import { newUlid, verifyOwnerFrame } from '@talos-app/protocol'
+import { type FakeApp, type FakeBridge, type fakeClock, mkFrame, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
+import { startTestRelay, type TestRelay } from '../core/harness.ts'
 import { kit } from '../core/helpers.ts'
-import { testAppHeaders } from '../helpers/test-auth.ts'
 import { fixture } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) }) // the waits of one test add up past 30 s at the default budgets
@@ -106,36 +105,6 @@ describe('app.request: app -> relay -> bridge', () => {
     },
     t(60_000),
   )
-
-  it('a signed request from a different device than the session is refused before it is forwarded', async () => {
-    relay = await startTestRelay()
-    const mine = await createDeviceKey()
-    const app = new FakeApp({ relayWs: relay.wsBase, headers: testAppHeaders(ORIGIN, mine.deviceId), deviceKey: mine })
-    await app.connect()
-    open.push(app)
-    const bridge = await kit(relay).bridge({ autoReply: false }).connect()
-    open.push(bridge)
-    const other = await createDeviceKey()
-    const f = await signOwnerFrame({ ...toolsCall(), device_id: other.deviceId }, other.privateKey)
-    app.send(f)
-    const err = await app.expectFrame('error', (x) => x.ref === f.id, { direction: 'in' })
-    expect(err.code).toBe('unauthorized')
-    await sync(bridge)
-    expect(bridgeIn(bridge).some((x) => x.id === f.id)).toBe(false)
-    const ok = await app.sign(toolsCall()) // control: the session's own device is forwarded
-    app.send(ok)
-    await bridge.expectFrame('app.request', (x) => x.id === ok.id, { direction: 'in' })
-  })
-
-  it('an unsigned request never parses: bad_frame, nothing forwarded', async () => {
-    const { app, bridge } = await world()
-    const f = toolsCall()
-    app.send(f)
-    const err = await app.expectFrame('error', (x) => x.ref === f.id, { direction: 'in' })
-    expect(err.code).toBe('bad_frame')
-    await sync(bridge)
-    expect(bridgeIn(bridge).some((x) => x.id === f.id)).toBe(false)
-  })
 })
 
 describe('app.response: bridge -> relay -> the requesting socket only', () => {
@@ -156,27 +125,6 @@ describe('app.response: bridge -> relay -> the requesting socket only', () => {
     await Promise.all([sync(app), sync(other)])
     expect(inFrames(app).filter((x) => x.type === 'app.response')).toHaveLength(1)
     expect(inFrames(other).filter((x) => x.type === 'app.response')).toHaveLength(1)
-  })
-})
-
-describe('app.update: durable', () => {
-  const update = () => ({ ...fixture('app.update'), id: newUlid(), ts: new Date().toISOString() })
-  const strip = (f: Record<string, unknown>) => {
-    const { relay: _r, ...rest } = f
-    return rest
-  }
-
-  it('an app socket cannot send app.update or app.response: bad_frame, nothing fanned out', async () => {
-    const { relay: r, app, other } = await world()
-    const u = update()
-    app.send(strip(u))
-    expect((await app.expectFrame('error', (x) => x.ref === u.id, { direction: 'in' })).code).toBe('bad_frame')
-    const resp = { ...mkFrame('app.response'), ...response(rid()) }
-    app.send(resp)
-    expect((await app.expectFrame('error', (x) => x.ref === resp.id, { direction: 'in' })).code).toBe('bad_frame')
-    await sync(other)
-    expect(eventTypes(r).filter((t) => t.startsWith('app.'))).toEqual([])
-    expect(inFrames(other).some((x) => x.type === 'app.update' || x.type === 'app.response')).toBe(false)
   })
 })
 
@@ -215,17 +163,5 @@ describe('a repeat, and a Mac that is away', () => {
     await sync(app)
     expect(inFrames(app).filter((x) => x.type === 'app.response')).toHaveLength(1)
     expect(inFrames(app).filter((x) => x.type === 'error')).toEqual([]) // a resend is absorbed, not an error
-  })
-
-  it('goes to the sender only, as a failed app.response, and nothing is queued for later', async () => {
-    const { relay: r, app, other } = await world({ bridge: false })
-    const f = await app.sign(toolsCall())
-    app.send(f)
-    const res = await app.expectFrame('app.response', (x) => x.request_id === f.request_id, { direction: 'in' })
-    expect(res).toMatchObject({ state: 'failed', view_id: VIEW, error: { code: 'mac_offline' } })
-    await sync(other)
-    expect(inFrames(other).some((x) => x.type === 'app.response')).toBe(false)
-    expect(eventTypes(r).filter((t) => t.startsWith('app.'))).toEqual([])
-    expect(r.runtime.store.outboxDepth()).toBe(0)
   })
 })

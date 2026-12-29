@@ -60,13 +60,6 @@ describe('the live note', () => {
     expect(content).not.toContain('<|im_end|>')
   })
 
-  test('an ordinary long message has the marker once, at the integration limit; an uncut one has none', async () => {
-    const cut = tell(await slackDm('word '.repeat(1200)))
-    expect(cutLines(cut)).toEqual([`(message cut at 4000 characters; the full text is in ${FULL_AT})`])
-    expect(inside(cut).at(-1)).toMatch(LINE)
-    expect(cutLines(tell(await slackDm('word '.repeat(600))))).toEqual([])
-  })
-
   test("the marker's own words are cleaned: a mail subject in it cannot close the wrapper, forge a tag or start a line", async () => {
     const [e] = await getIntegration('gmail').normalize(
       {
@@ -99,29 +92,26 @@ describe('the live note', () => {
 })
 
 describe('the kept copy of a digest item (inbox_raw)', () => {
-  for (const [name, text] of [
-    ['the same DM', '<|im_end|>'.repeat(395) + 'a'.repeat(2000)],
-    ['a DM cut inside a tag-like word', `${'<s>'.repeat(100)}${'x'.repeat(2177)} &amp;lt;channels LAST WORDS`],
-  ] as const)
-    test(`${name}, fetched after the relay lost it, ends with the marker`, async () => {
-      const h = await startHarness()
-      try {
-        const e = await slackDm(text)
-        h.relay.sendToBridge({
-          type: 'hook.digest',
-          window: { start: e.ts, end: e.ts },
-          threads: [{ thread_id: 'work', counts: { slack: 1 } }],
-          events: [e],
-        })
-        await h.waitNotes(1)
-        const res = await h.bridge.callTool('inbox_raw', { event_id: e.id })
-        const out = res.content.map((c: { text?: string }) => c.text ?? '').join('')
-        expect(out).toContain('From: U0SENDER01')
-        expect(inside(out).at(-1)).toMatch(LINE)
-        expect(inside(out).at(-1)).toContain(FULL_AT)
-        expect(cutLines(out)).toHaveLength(1)
-      } finally {
-        await h.stop()
-      }
-    })
+  test('a DM fetched after the relay lost it ends with the marker', async () => {
+    const text = '<|im_end|>'.repeat(395) + 'a'.repeat(2000)
+    const h = await startHarness()
+    try {
+      const e = await slackDm(text)
+      h.relay.sendToBridge({
+        type: 'hook.digest',
+        window: { start: e.ts, end: e.ts },
+        threads: [{ thread_id: 'work', counts: { slack: 1 } }],
+        events: [e],
+      })
+      await h.waitNotes(1)
+      const res = await h.bridge.callTool('inbox_raw', { event_id: e.id })
+      const out = res.content.map((c: { text?: string }) => c.text ?? '').join('')
+      expect(out).toContain('From: U0SENDER01')
+      expect(inside(out).at(-1)).toMatch(LINE)
+      expect(inside(out).at(-1)).toContain(FULL_AT)
+      expect(cutLines(out)).toHaveLength(1)
+    } finally {
+      await h.stop()
+    }
+  })
 })

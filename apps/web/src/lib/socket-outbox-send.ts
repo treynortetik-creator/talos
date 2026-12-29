@@ -8,6 +8,7 @@ import {
   signOwnerFrame,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
+import { mediaHref, mediaUrl, relayAnswer } from '../features/threads/media.ts'
 import { TalosClientError } from './client.ts'
 import { HttpError } from './http.ts'
 import { holdUntilAck } from './reloadHold.ts'
@@ -42,9 +43,12 @@ export function createOutboxSend(c: SocketCtx) {
       throw new Error('Invalid queued message')
     const { pending_media, ...fields } = frame
     const attachments: AttachmentRefT[] = [...frame.attachments]
+    const current = () => live() && c.key === key && store.getState().devicePinned && !discarding.has(e.clientMsgId)
+    if (!current()) return
+    const uploaded = c.uploaded.get(e.clientMsgId) ?? new Map<string, AttachmentRefT>()
+    c.uploaded.set(e.clientMsgId, uploaded)
     const controller = new AbortController()
     c.pendingUpload = { id: e.clientMsgId, controller }
-    const current = () => live() && c.key === key && store.getState().devicePinned && !discarding.has(e.clientMsgId)
     // A second tab can have discarded this message during sleep or during an upload.
     const stillHere = async () => {
       const saved = await storage.get<OutboxEntry>('outbox', e.id)
@@ -65,13 +69,30 @@ export function createOutboxSend(c: SocketCtx) {
         if (!(await stillHere())) return
         c.set(() => ({ fileProgress: { id: e.clientMsgId, current: i + 1, total: pending_media.length } }))
         try {
-          const ref = await uploadWithStallLimit({ uploadMedia: c.uploadMediaNow }, file, {
-            name: file.name,
-            uploadId: id,
-            expectedHash: a.sha256,
-            signal: controller.signal,
-          })
+          let confirmed = uploaded.get(id)
+          if (confirmed) {
+            const res = await relayAnswer(mediaHref(mediaUrl(id)), controller.signal, c.opts.fetchImpl)
+            if (!(await stillHere())) return
+            if (
+              res?.status !== 200 ||
+              res.redirected ||
+              res.headers.get('etag') !== `"${a.sha256}"` ||
+              res.headers.get('content-length') !== String(a.size)
+            )
+              confirmed = undefined
+          }
+          const ref = await uploadWithStallLimit(
+            { uploadMedia: (blob, m) => c.uploadMediaNow(blob, m, confirmed) },
+            file,
+            {
+              name: file.name,
+              uploadId: id,
+              expectedHash: a.sha256,
+              signal: controller.signal,
+            },
+          )
           attachments[index] = c.ownerAttachment(ref)
+          if (ref.media_id === id) uploaded.set(id, attachments[index])
         } catch (err) {
           if (
             controller.signal.aborted ||

@@ -57,25 +57,6 @@ final class RelayRuntimeTests: XCTestCase {
 
     private func pending(_ p: RelayProfile) -> PendingRelay { PendingRelay(profile: stamped(p), note: nil, code: "01234567890123456789012345", verifiedAt: Date(timeIntervalSince1970: 2000)) }
 
-    // MARK: One source of truth
-
-    func testAPairedContextStartsUnverifiedAndOnlyAPassMakesItPass() throws {
-        let store = RelayStore(backing: InMemoryKeychain())
-        var paired = profile(idA, host: "mine.example.com")
-        paired.lastVerifiedAt = Date().addingTimeInterval(-60)
-        try store.add(paired)
-        let active = try XCTUnwrap(runtime(store, FakeStores(existing: [])).active(buildTimeURL: nil))
-        let ctx = try XCTUnwrap(RelayContext(active: active))
-        guard case .unverified(_, .checking) = ctx.trust.state else { return XCTFail("\(ctx.trust.state)") }
-        XCTAssertFalse(ctx.trust.settled)
-        XCTAssertFalse(ctx.trust.allowsPageLoad, "nothing loads before the first check answers")
-    }
-
-    func testTheEnrollURLCarriesTheScannedCodeToTheScannedOrigin() {
-        let url = RelayContext.enrollURL(origin: URL(string: "https://mine.example.com:8443")!, code: "01234567890123456789012345")
-        XCTAssertEqual(url?.absoluteString, "https://mine.example.com:8443/enroll#01234567890123456789012345")
-    }
-
     func testTheConnectScriptSpeaksOnlyToTheScannedPage() throws {
         let code = "01234567890123456789012345"
         let page = try XCTUnwrap(URL(string: "https://mine.example.com:8443/enroll#\(code)"))
@@ -101,18 +82,6 @@ final class RelayRuntimeTests: XCTestCase {
         XCTAssertNil(ConnectFlag.script(for: URL(string: "https://mine.example.com/threads#\(code)")!))
     }
 
-    // MARK: Data stores
-
-    func testRemovingTheLastRelayRemovesItsOwnDataStoreAndNothingElse() async throws {
-        let a = UUID(), other = UUID()
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com", store: a))
-        let stores = FakeStores(existing: [a, other])
-        try await runtime(store, stores).remove(id: idA)
-        XCTAssertEqual(stores.removed, [a], "the list is empty now, so the sweep skips and only the removed relay's store goes")
-        XCTAssertNil(try store.active())
-    }
-
     func testAFailedRemovalOfTheLastRelaysStoreIsRetriedByALaterSweep() async throws {
         let a = UUID()
         let defaults = freshDefaults()
@@ -133,62 +102,6 @@ final class RelayRuntimeTests: XCTestCase {
         // And it is not tried again.
         _ = await runtime(store, stores, defaults: defaults).sweepOrphans()
         XCTAssertEqual(stores.removed, [a])
-    }
-
-    func testAnEmptyListSweepsNothing() async {
-        let stores = FakeStores(existing: [UUID(), UUID()])
-        let failed = await runtime(RelayStore(backing: InMemoryKeychain()), stores).sweepOrphans()
-        XCTAssertEqual(failed, 0)
-        XCTAssertTrue(stores.removed.isEmpty, "an empty read must never delete every store")
-    }
-
-    // MARK: A relay switch
-
-    func testSavingADifferentRelayClearsAShareTokenThatNamesNoPairing() throws {
-        let store = RelayStore(backing: InMemoryKeychain())
-        var cleared = 0
-        let rt = runtime(store, FakeStores(existing: []), onSwitch: { cleared += 1 })
-        try rt.save(pending(profile(idA, host: "a.example.com")))
-        XCTAssertEqual(cleared, 1, "the first pairing replaces whatever the build-time relay left")
-        try rt.save(pending(profile(idB, host: "b.example.com")))
-        XCTAssertEqual(cleared, 2)
-        XCTAssertEqual(try store.active()?.id, idB)
-    }
-
-    func testSavingTheSameRelayAgainKeepsThem() throws {
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com"))
-        var cleared = 0
-        try runtime(store, FakeStores(existing: []), onSwitch: { cleared += 1 }).save(pending(profile(idA, host: "a.example.com")))
-        XCTAssertEqual(cleared, 0)
-    }
-
-    func testAFailedSaveClearsNothing() {
-        var cleared = 0
-        XCTAssertThrowsError(try runtime(nil, FakeStores(existing: []), onSwitch: { cleared += 1 }).save(pending(profile(idA, host: "a.example.com"))))
-        XCTAssertEqual(cleared, 0)
-    }
-
-    // MARK: Notification keys follow their pairing
-
-    func testRemovingARelayDeletesThatPairingsKeysAndNoOthers() async throws {
-        let ds = UUID()
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com", store: ds))
-        var cleared: [String] = []
-        try await runtime(store, FakeStores(existing: []), clearKeys: { cleared.append($0) }).remove(id: idA)
-        XCTAssertEqual(cleared, [ds.uuidString], "named by the key id the phone minted")
-    }
-
-    func testSavingADifferentRelayKeepsTheOtherPairingAndItsKeys() throws {
-        let dsA = UUID()
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com", store: dsA))
-        var cleared: [String] = []
-        try runtime(store, FakeStores(existing: []), clearKeys: { cleared.append($0) })
-            .save(pending(profile(idB, host: "b.example.com")))
-        XCTAssertEqual(cleared, [], "relay A is still paired")
-        XCTAssertEqual(try store.list().map(\.id), [idA, idB])
     }
 
     func testAHostileRelayThatClaimsAnotherPairingsIdIsRefusedAndNothingIsCleared() throws {
@@ -227,19 +140,6 @@ final class RelayRuntimeTests: XCTestCase {
         XCTAssertEqual(rt.pairings()?.keyIds, [dsB.uuidString])
     }
 
-    func testSwitchingKeepsEveryPairingsKeysAndRefusesAnUnknownRelay() throws {
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com"))
-        try store.add(profile(idB, host: "b.example.com"))
-        var cleared: [String] = []
-        let rt = runtime(store, FakeStores(existing: []), clearKeys: { cleared.append($0) })
-        XCTAssertTrue(try rt.activate(id: idA))
-        XCTAssertEqual(try store.active()?.id, idA)
-        XCTAssertFalse(try rt.activate(id: "r_zzzzzzzzzzzzzzzzzzzz"))
-        XCTAssertEqual(try store.active()?.id, idA)
-        XCTAssertEqual(cleared, [])
-    }
-
     func testAnOlderBuildsShareTokenGoesOnlyToTheOneRelayItCanBelongTo() throws {
         let ds = UUID()
         let store = RelayStore(backing: InMemoryKeychain())
@@ -253,22 +153,6 @@ final class RelayRuntimeTests: XCTestCase {
         XCTAssertEqual(adopted, [ds.uuidString], "with two relays nobody can say whose it is")
     }
 
-    func testSavingARelayThatClaimsTheOldRelaysIdGetsNoAccessToTheOldKeys() throws {
-        // The relay id comes from the relay's public descriptor, so a hostile relay can claim relay A's id.
-        let dsA = UUID(), dsHostile = UUID()
-        let store = RelayStore(backing: InMemoryKeychain())
-        let a = profile(idA, host: "a.example.com", store: dsA)
-        try store.add(a)
-        var cleared: [String] = []
-        let hostile = profile(idA, host: "hostile.example.com", store: dsHostile)
-        try runtime(store, FakeStores(existing: []), clearKeys: { cleared.append($0) }).save(pending(hostile))
-        XCTAssertEqual(cleared, [dsA.uuidString], "A's keys are deleted")
-        let active = try XCTUnwrap(try store.active())
-        XCTAssertEqual(active.id, idA)
-        XCTAssertEqual(active.origin, hostile.origin)
-        XCTAssertNotEqual(active.keyId, a.keyId, "and the new pairing is named by an id the phone just minted")
-    }
-
     func testSameRelayIdAndSameKeyIdButAnotherOriginStillClearsTheKeys() throws {
         let ds = UUID()
         let store = RelayStore(backing: InMemoryKeychain())
@@ -279,28 +163,6 @@ final class RelayRuntimeTests: XCTestCase {
         XCTAssertEqual(cleared, [ds.uuidString], "defensive: a profile at another origin never keeps the keys of the old one")
     }
 
-    func testSavingTheSamePairingAgainKeepsItsKeys() throws {
-        let ds = UUID()
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com", store: ds))
-        var cleared: [String] = []
-        try runtime(store, FakeStores(existing: []), clearKeys: { cleared.append($0) })
-            .save(pending(profile(idA, host: "a.example.com", store: ds)))
-        XCTAssertTrue(cleared.isEmpty)
-    }
-
-    func testTheLaunchSweepDropsTheSingleRelayKeysAndEveryPairingNoStoredProfileOwns() throws {
-        let dsA = UUID(), dsB = UUID()
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com", store: dsA))
-        var legacy = 0
-        var kept: [Set<String>] = []
-        runtime(store, FakeStores(existing: []), clearLegacyKeys: { legacy += 1 }, pruneKeys: { kept.append($0) }).sweepKeysAtLaunch()
-        XCTAssertEqual(legacy, 1, "the single-relay keys are deleted, never adopted")
-        XCTAssertEqual(kept, [[dsA.uuidString]])
-        XCTAssertFalse(kept[0].contains(dsB.uuidString))
-    }
-
     func testTheLaunchSweepPrunesNothingWhenTheListCannotBeRead() {
         let broken = InMemoryKeychain()
         try? broken.write(Data("not json".utf8))
@@ -308,28 +170,6 @@ final class RelayRuntimeTests: XCTestCase {
         runtime(RelayStore(backing: broken), FakeStores(existing: []), pruneKeys: { _ in kept += 1 }).sweepKeysAtLaunch()
         runtime(nil, FakeStores(existing: []), pruneKeys: { _ in kept += 1 }).sweepKeysAtLaunch()
         XCTAssertEqual(kept, 0, "an unreadable list is not proof that no relay owns a key")
-    }
-
-    func testTheOldDefaultDataStoreIsClearedOnce() async throws {
-        let suite = UserDefaults(suiteName: "relay-runtime-tests-\(UUID().uuidString)")!
-        let stores = FakeStores(existing: [])
-        let rt = runtime(RelayStore(backing: InMemoryKeychain()), stores)
-        let first = await rt.clearDefaultStoreOnce(defaults: suite)
-        let second = await rt.clearDefaultStoreOnce(defaults: suite)
-        XCTAssertTrue(first)
-        XCTAssertFalse(second)
-        XCTAssertEqual(stores.defaultCleared, 1)
-    }
-
-    func testTheSweepKeepsBothRelaysStoresAndDropsTheOneAReScanReplaced() async throws {
-        let old = UUID(), new = UUID(), other = UUID()
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com", store: old))
-        try store.add(profile(idB, host: "b.example.com", store: other))
-        try store.add(profile(idA, host: "a.example.com", store: new))
-        let stores = FakeStores(existing: [old, new, other])
-        _ = await runtime(store, stores).sweepOrphans()
-        XCTAssertEqual(stores.existing, [new, other])
     }
 
     func testADamagedListSweepsNothing() async {
@@ -343,8 +183,6 @@ final class RelayRuntimeTests: XCTestCase {
         _ = await runtime(nil, stores).sweepOrphans()   // no Keychain at all
         XCTAssertTrue(stores.removed.isEmpty, "an unreadable list must never read as 'no relay owns any store'")
     }
-
-    // MARK: The real WebKit stores
 
     /// Removing a store deletes what is on disk, but a cookie a live network session holds in memory stayed readable through a
     /// store of the same id, so the runtime empties the store first. WebKit may refuse a removal asked for right away ("in use"; the

@@ -29,6 +29,8 @@ def check(name, cond, detail=""):
         print("  ok   %s" % name)
     else:
         fails += 1
+        if os.environ.get("TALOS_PROBE_FAIL_FAST") == "1":
+            raise SystemExit(1)
         print("  FAIL %s%s" % (name, ("\n       " + str(detail)[:400]) if detail else ""))
 
 
@@ -117,15 +119,6 @@ def crashed(r):
     return r.returncode not in (0, 2) or "Traceback" in r.stderr
 
 
-# ---------------------------------------------------------------- every registration runs
-bad = []
-for (script, args) in sorted(cmds):
-    r = run(script, args, {"session_id": "g1", "prompt": "hello", "tool_name": "Bash", "tool_input": {"command": "ls"},
-                           "last_assistant_message": "done"}, extra={"TALOS_TG_CLAIM_FORCE": "1"})
-    if crashed(r):
-        bad.append((script, args, r.returncode, r.stderr[-200:]))
-check("every registered hook command runs from the release without a crash (%d commands)" % len(cmds), not bad, bad)
-
 # ---------------------------------------------------------------- the ones that read the agent
 r = run("session-start.py", "", {"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"})
 ctx = ""
@@ -149,6 +142,15 @@ check("wiki-gazetteer (script) builds from the agent's wiki into the agent's sta
       os.path.isfile(os.path.join(SD, "gazetteer.json")) and "wiki/people/dana-ruiz.md" in r.stdout, r.stdout[:200] + r.stderr[:200])
 r = run("append-only-guard.py", "", {"tool_name": "Write", "tool_input": {"file_path": os.path.join(agent, "memory", "decisions-ledger.md"), "content": "x"}})
 check("append-only-guard sees the agent's ledger (a whole-file shrink asks)", decision(r) == "ask", r.stdout[:200] + r.stderr[:200])
+# ---------------------------------------------------------------- every registration runs
+bad = []
+for (script, args) in sorted(cmds):
+    r = run(script, args, {"session_id": "g1", "prompt": "hello", "tool_name": "Bash", "tool_input": {"command": "ls"},
+                           "last_assistant_message": "done"}, extra={"TALOS_TG_CLAIM_FORCE": "1"})
+    if crashed(r):
+        bad.append((script, args, r.returncode, r.stderr[-200:]))
+check("every registered hook command runs from the release without a crash (%d commands)" % len(cmds), not bad, bad)
+
 bad_note = "---\ntitle: N\n---\n# N\n[[a]] [[b]]\n<!-- TIMELINE:APPEND-ONLY -->\n- **2026-09-23** | this transcript | @me — Coached Pat\nwhile she deleted the legacy classes. Confidence: high"
 r = run("timeline-guard.py", "", {"tool_name": "Write", "tool_input": {"file_path": os.path.join(agent, "wiki", "people", "new.md"), "content": bad_note}})
 check("timeline-guard runs the release's wiki-lint on a write inside the agent's wiki (a wrapped entry is refused)", decision(r) == "deny", r.stdout[:200] + r.stderr[:200])

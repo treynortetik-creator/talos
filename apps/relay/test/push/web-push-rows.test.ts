@@ -10,6 +10,7 @@ import {
   signDeviceProof,
 } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
+import { buildApp } from '../../src/routes.ts'
 import { softAuthenticator } from '../auth/soft-passkey.ts'
 import { type Owner, type RealRelay, startRealRelay } from '../review/real-relay.ts'
 
@@ -60,19 +61,10 @@ describe('a web push subscription belongs to the device that made it', () => {
     await subscribe(r, a, EP_A)
     await subscribe(r, b, EP_B)
     expect((await stepupRevoke(r, b, a)).status).toBe(204)
+    expect((await r.post('/api/push/subscribe', sub(EP_A), a)).status).toBe(401)
     expect(endpoints(r)).toEqual([EP_B])
     await r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
     expect(r.transport.sent.map((s) => s.endpoint)).toEqual([EP_B])
-  })
-
-  it('a revoked device cannot get its subscription back by subscribing again', async () => {
-    r = await startRealRelay()
-    const a = await r.owner()
-    const b = await r.owner()
-    await subscribe(r, a, EP_A)
-    expect((await stepupRevoke(r, b, a)).status).toBe(204)
-    expect((await r.post('/api/push/subscribe', sub(EP_A), a)).status).toBe(401)
-    expect(endpoints(r)).toEqual([])
   })
 
   it("subscribing the same endpoint from another device moves it, so the old device's revoke no longer ends it", async () => {
@@ -92,38 +84,34 @@ describe('a web push subscription belongs to the device that made it', () => {
     r = await startRealRelay()
     const a = await r.owner()
     const b = await r.owner()
-    const body = JSON.stringify(sub(EP_A))
-    let finish: () => void = () => {}
-    const held = new ReadableStream<Uint8Array>({
-      start(ctrl) {
-        ctrl.enqueue(new TextEncoder().encode(body.slice(0, 10)))
-        finish = () => {
-          ctrl.enqueue(new TextEncoder().encode(body.slice(10)))
-          ctrl.close()
-        }
+    const rel = r
+    const body = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          expect((await stepupRevoke(rel, b, a)).status).toBe(204)
+          controller.enqueue(new TextEncoder().encode(JSON.stringify(sub(EP_A))))
+          controller.close()
+        },
       },
-    })
-    const pending = fetch(`${r.httpBase}/api/push/subscribe`, {
-      method: 'POST',
-      headers: {
-        Origin: 'https://relay.example.com',
-        'X-Talos-CSRF': '1',
-        'content-type': 'application/json',
-        Cookie: a.cookie,
-      },
-      body: held,
-      duplex: 'half',
-    } as RequestInit)
-    // A round trip on another connection: by the time it answers, the server has seen the held request's headers and
-    // run its session check, and is waiting on the body.
-    expect((await fetch(`${r.httpBase}/api/push/apns`, { headers: { Cookie: a.cookie } })).status).toBe(200)
-    expect((await stepupRevoke(r, b, a)).status).toBe(204)
-    finish()
-    expect((await pending).status).toBe(401)
-    expect(endpoints(r)).toEqual([])
+      { highWaterMark: 0 },
+    )
+    const res = await buildApp(rel.relay.services).request(
+      new Request(`${rel.httpBase}/api/push/subscribe`, {
+        method: 'POST',
+        headers: {
+          Origin: 'https://relay.example.com',
+          'X-Talos-CSRF': '1',
+          'content-type': 'application/json',
+          Cookie: a.cookie,
+        },
+        body,
+        duplex: 'half',
+      } as RequestInit),
+    )
+    expect(res.status).toBe(401)
+    expect(endpoints(rel)).toEqual([])
   })
 })
-
 describe('a web push subscription of a device that is not pinned', () => {
   it('gets no push after the Mac declined the device, and gets it again once pinned', async () => {
     r = await startRealRelay()

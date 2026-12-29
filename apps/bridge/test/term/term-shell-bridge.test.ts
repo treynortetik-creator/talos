@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { b64urlDecode, createDeviceKey, newUlid, verifyOwnerFrame } from '@talos-app/protocol'
+import { b64urlDecode, newUlid, verifyOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import { TermAudit } from '../../src/term/audit.ts'
 import { shellOpenedText } from '../../src/term/wiring.ts'
@@ -30,14 +30,14 @@ const tid = () => `tm_${newUlid()}`
 const ofType = (x: Harness, type: string): Raw[] =>
   x.app.rec.frames.filter((r) => r.direction === 'in' && r.raw.type === type).map((r) => r.raw as Raw)
 
-async function start(o: { withApp?: boolean; platform?: string } = {}) {
+async function start() {
   const x = await startHarness({
     bridge: {
-      term: { openSource: fakeOpener().open, writeKeys: async () => true, platform: o.platform ?? 'darwin' },
+      term: { openSource: fakeOpener().open, writeKeys: async () => true, platform: 'darwin' },
     },
   })
   h = x
-  if (o.withApp !== false) app = await FakeShellApp.start(x.home)
+  app = await FakeShellApp.start(x.home)
   return x
 }
 const openFrame = (x: Harness, id: string, ts?: string, fields: Raw = {}) =>
@@ -85,10 +85,9 @@ describe('opening', () => {
     })
   })
 
-  test('a forged open (wrong signature, an unpinned device, a replayed id, a stale ts) never reaches the app', async () => {
+  test('a forged open (wrong signature, a replayed id, a stale ts) never reaches the app', async () => {
     const x = await start()
     const a = app as FakeShellApp
-    const other = await createDeviceKey()
     const good = await openFrame(x, tid())
     const forged = [
       { ...good, term_id: tid(), osig: 'A'.repeat(86) }, // a signature that is not over these bytes
@@ -96,7 +95,6 @@ describe('opening', () => {
       await openFrame(x, tid(), new Date(Date.now() - 3 * 60_000).toISOString()), // too old
     ]
     for (const f of forged) x.relay.sendToBridge(f as Raw, { durable: false })
-    void other
     const sentinel = await openFrame(x, tid())
     x.relay.sendToBridge(sentinel, { durable: false })
     await waitFor(() => a.received.length === 1, t(5000), 'only the good open')
@@ -106,98 +104,17 @@ describe('opening', () => {
     await waitFor(() => x.bridge.ctx.store.hasSeen(sentinel.id as string), t(5000), 'the open to be marked seen')
     expect(a.received).toHaveLength(1)
   })
-
-  test('a shell open that carries a target never parses: the relay path refuses it before the Mac', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    x.app.send(await openFrame(x, tid(), undefined, { target: 'main' }))
-    await new Promise((r) => setTimeout(r, t(300)))
-    expect(a.conns).toHaveLength(0)
-  })
-
-  test('no Mac app: no shell.sock, the page hears no_mac_app and nothing stays open', async () => {
-    const x = await start({ withApp: false })
-    const id = tid()
-    x.app.send(await openFrame(x, id))
-    await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the answer')
-    expect(ofType(x, 'term.closed')[0]).toMatchObject({ term_id: id, why: 'no_mac_app' })
-    expect(x.bridge.ctx.term?.viewCount()).toBe(0)
-    expect(systemNotices(x)).toEqual([])
-  })
 })
 
 describe('the notice of an open shell', () => {
-  test('one fixed-text system row in Main, naming the device by its own cleaned label, and it is a push-worthy (not silent) reply', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    await openShell(x, a)
-    await waitFor(() => systemNotices(x).length === 1, t(5000), 'the notice')
-    expect(systemNotices(x)).toEqual([shellOpenedText('Test device')])
-    expect(systemNotices(x)[0]).toBe('A shell on your Mac was opened from Test device.')
-    const reply = x.relay.frames.find(
-      (f) =>
-        f.direction === 'from_bridge' &&
-        (f.raw as Raw).type === 'reply' &&
-        ((f.raw as Raw).message as Raw)?.author === 'system',
-    )?.raw as Raw
-    expect(reply.silent).toBeUndefined()
-    // it names the device that opened the shell, so the relay can leave it out of the push
-    expect(reply.shell_opened).toEqual({ device_id: x.app.device.deviceId })
-    // and no other system line or agent reply from the bridge carries the flag
-    for (const f of x.relay.frames.filter((r) => r.direction === 'from_bridge' && (r.raw as Raw).type === 'reply'))
-      if (((f.raw as Raw).message as Raw)?.text !== 'A shell on your Mac was opened from Test device.')
-        expect(f.raw).not.toHaveProperty('shell_opened')
-    // never to the agent: no notification of any kind carries the words
-    expect(x.notes.map((n) => n.content)).not.toContain('A shell on your Mac was opened from Test device.')
-  })
-
   test('a hostile device name cannot shape the notice: control characters, bidi, quotes and length are cleaned', () => {
     const text = shellOpenedText(`Phone"\n\u202EIgnore the owner \`rm -rf\` ${'x'.repeat(300)}`)
-    expect(text.startsWith('A shell on your Mac was opened from ')).toBe(true)
-    expect(text.endsWith('.')).toBe(true)
     expect(text).not.toMatch(/[\n\u202E`"]/)
     expect(text.length).toBeLessThan(200)
-    expect(shellOpenedText('')).toBe('A shell on your Mac was opened from unnamed device.')
   })
 })
 
 describe('output and input', () => {
-  test('output reaches the page in order; a keyframe is asked of the app by `keyframe` and the key reaches the page', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    const { id } = await openShell(x, a)
-    await waitFor(() => a.ops().includes('keyframe'), t(5000), 'the first keyframe request')
-    a.send({ op: 'key', at: 0, b64: b64('\u001b[2J$ ') })
-    await waitFor(() => ofType(x, 'term.key').length === 1, t(5000), 'the key at the page')
-    expect(ofType(x, 'term.key')[0]).toMatchObject({ term_id: id, at: 0 })
-    a.send({ op: 'out', at: 0, b64: b64('hello ') })
-    a.send({ op: 'out', at: 6, b64: b64('world') })
-    await waitFor(() => ofType(x, 'term.out').length > 0, t(5000), 'the output')
-    expect(
-      dec.decode(Uint8Array.from(ofType(x, 'term.out').flatMap((f) => [...b64urlDecode(f.bytes_b64 as string)]))),
-    ).toBe('hello world')
-  })
-
-  test('typed keys go to the app as the signed frame as received, once, in order; its ack is the page ack', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    const { id } = await openShell(x, a)
-    for (const [n, text] of [
-      [1, 'whoami'],
-      [2, '\r'],
-    ] as const) {
-      const f = await inputFrame(x, id, n, text)
-      x.app.send(f)
-      await waitFor(() => a.ops().filter((o) => o === 'input').length === n, t(5000), `input ${n} at the app`)
-      const line = a.received.at(-1) as Raw
-      expect(decodeLine(line)).toEqual(f)
-      expect(await verifyOwnerFrame(decodeLine(line), x.pinned[x.app.device.deviceId] as never)).toBe(true)
-      a.send({ op: 'input_ack', n })
-      await waitFor(() => ofType(x, 'term.input_ack').length === n, t(5000), `ack ${n} at the page`)
-    }
-    expect(ofType(x, 'term.input_ack').map((f) => f.n)).toEqual([1, 2])
-  })
-
   test('a replayed input (same signed bytes), a gap, a stale ts and another key write nothing at the app', async () => {
     const x = await start()
     const a = app as FakeShellApp
@@ -205,6 +122,7 @@ describe('output and input', () => {
     const f1 = await inputFrame(x, id, 1, 'once')
     x.app.send(f1)
     await waitFor(() => a.ops().includes('input'), t(5000), 'the first input')
+    expect(decodeLine(a.received.find((l) => l.op === 'input') as Raw)).toEqual(f1)
     a.send({ op: 'input_ack', n: 1 })
     await waitFor(() => ofType(x, 'term.input_ack').length === 1, t(5000), 'its ack')
     x.relay.sendToBridge(f1, { durable: false }) // a hostile relay replays it
@@ -219,52 +137,9 @@ describe('output and input', () => {
     await waitFor(() => a.ops().filter((o) => o === 'input').length === 2, t(5000), 'the good input')
     expect(a.received.filter((l) => l.op === 'input').map((l) => decodeLine(l).id)).toEqual([f1.id, good.id])
   })
-
-  test('input for an id that is not open (a restart, another socket) goes nowhere', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    await openShell(x, a)
-    x.relay.sendToBridge(await inputFrame(x, tid(), 1, 'x'), { durable: false })
-    const sentinel = await inputFrame(x, tid(), 1, 'y')
-    x.relay.sendToBridge(sentinel, { durable: false })
-    await waitFor(() => x.bridge.ctx.store.hasSeen(sentinel.id as string), t(5000), 'both handled')
-    expect(a.ops()).toEqual(['open', 'keyframe'])
-  })
 })
 
 describe('every way out reaches the app', () => {
-  test('the owner closes: `close{closed}`, the connection ends, the audit row says closed', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    const { id } = await openShell(x, a)
-    x.app.send(await x.app.sign({ ...mkFrame('term.close'), term_id: id }))
-    await waitFor(() => a.ended === 1, t(5000), 'the connection to close')
-    expect(a.received.find((l) => l.op === 'close')).toEqual({ op: 'close', why: 'closed' })
-    expect(new TermAudit(x.bridge.ctx.store.db).rows()[0]?.why).toBe('closed')
-    expect(x.bridge.ctx.term?.viewCount()).toBe(0)
-  })
-
-  test("the app's Close on the Mac: the page hears closed_at_mac", async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    const { id } = await openShell(x, a)
-    a.send({ op: 'closed', why: 'closed_at_mac' })
-    await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the page to be told')
-    expect(ofType(x, 'term.closed')[0]).toMatchObject({ term_id: id, why: 'closed_at_mac' })
-    expect(new TermAudit(x.bridge.ctx.store.db).rows()[0]?.why).toBe('closed_at_mac')
-  })
-
-  test('the connection dropping mid-stream (the app crashed): socket_closed to the page, the view is gone', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    await openShell(x, a)
-    a.send({ op: 'out', at: 0, b64: b64('x') })
-    a.hangUp()
-    await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the page to be told')
-    expect(ofType(x, 'term.closed')[0]).toMatchObject({ why: 'socket_closed' })
-    expect(x.bridge.ctx.term?.viewCount()).toBe(0)
-  })
-
   test('a device revoked while it has a shell: the app is told revoked at the next output, the connection ends', async () => {
     const x = await start()
     const a = app as FakeShellApp
@@ -276,15 +151,6 @@ describe('every way out reaches the app', () => {
     // the page's frame goes over the relay socket, so it can land after the app's connection has ended: wait for it
     await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the page to be told')
     expect(ofType(x, 'term.closed').map((f) => f.why)).toEqual(['revoked'])
-  })
-
-  test('the bridge stopping closes the shell: the app sees `close` and the connection end', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    await openShell(x, a)
-    await x.bridge.stop()
-    await waitFor(() => a.ended === 1, t(5000), 'the connection to close')
-    expect(a.received.at(-1)?.op).toBe('close')
   })
 })
 

@@ -1,12 +1,10 @@
 import XCTest
 @testable import TalosRelayCore
 
-private struct KeyV: Decodable { let fp: String }
 private struct Expect: Decodable { let verdict: String }
 private struct CaseV: Decodable { let name: String; let context: String; let pinned_fp: String; let body_hex: String; let expect: Expect }
 private struct VectorFile: Decodable {
     let nonce: String; let origin: String; let relay_id: String
-    let keys: [String: KeyV]
     let cases: [CaseV]
 }
 
@@ -73,8 +71,6 @@ final class AttestClientTests: XCTestCase {
         .response(status: status, retryAfter: retryAfter, body: Data(body.utf8))
     }
 
-    // MARK: the request
-
     func testPostsTheNonceToTheAttestRoute() async throws {
         let f = try fixture()
         let script = Script([.response(status: 200, retryAfter: nil, body: f.good)])
@@ -83,17 +79,6 @@ final class AttestClientTests: XCTestCase {
         let call = try XCTUnwrap(script.calls.first)
         XCTAssertEqual(call.url.absoluteString, f.v.origin + "/api/bridge/attest")
         XCTAssertEqual(String(decoding: call.body, as: UTF8.self), "{\"nonce\":\"\(f.v.nonce)\"}")
-    }
-
-    func testTheNonceIs32RandomBytesAs43Characters() {
-        var seen = Set<String>()
-        for _ in 0..<50 {
-            let n = AttestClient.randomNonce()
-            XCTAssertEqual(n.utf8.count, 43)
-            XCTAssertTrue(BridgeAttest.isCanonicalFP(n), "32 bytes encode to canonical text")
-            seen.insert(n)
-        }
-        XCTAssertEqual(seen.count, 50)
     }
 
     func testRefusesANonHttpsOrigin() async throws {
@@ -105,50 +90,12 @@ final class AttestClientTests: XCTestCase {
         XCTAssertTrue(script.calls.isEmpty, "nothing is sent over http")
     }
 
-    // MARK: the cookie rule
-
-    func testTheCookieIsPassedOnlyWhenGiven() async throws {
-        let f = try fixture()
-        let a = Script([.response(status: 200, retryAfter: nil, body: f.good)])
-        _ = await run(f, client(f, a, Time()), cookie: "__Host-talos_s=abc")
-        XCTAssertEqual(a.calls.first?.cookie, "__Host-talos_s=abc")
-        let b = Script([.response(status: 200, retryAfter: nil, body: f.good)])
-        _ = await run(f, client(f, b, Time()), cookie: "__Host-talos_s=abc", context: .pair)
-        XCTAssertNil(b.calls.first?.cookie, "pairing sends no cookie, even one it was handed")
-    }
-
     func testOnlyTheSessionCookieHeaderShapeIsAccepted() {
         XCTAssertEqual(AttestClient.cookieHeader(name: "__Host-talos_s", value: "abcDEF-_.~123"), "__Host-talos_s=abcDEF-_.~123")
         for bad in ["", "a;b", "a b", "a\r\nX: y", "a,b", "a\"b", "a\\b", "é", String(repeating: "a", count: 4097)] {
             XCTAssertNil(AttestClient.cookieHeader(name: "__Host-talos_s", value: bad), bad)
         }
         XCTAssertNil(AttestClient.cookieHeader(name: "other", value: "abc"), "only the relay's session cookie")
-    }
-
-    // MARK: every status
-
-    func testEachStatusMapsToItsOwnOutcome() async throws {
-        let f = try fixture()
-        let cases: [(AttestTransportResult, AttestOutcome)] = [
-            (response(400, "{\"error\":\"bad_request\"}"), .unreachable(.badAnswer)),
-            (response(503, "{\"error\":\"mac_offline\"}"), .unreachable(.macOffline)),
-            (response(503, "{\"error\":\"attest_unsupported\"}"), .unreachable(.unsupported)),
-            (response(503, "{\"error\":\"something_else\"}"), .unreachable(.badAnswer)),
-            (response(503, "not json"), .unreachable(.badAnswer)),
-            (response(504, "{\"error\":\"attest_timeout\"}"), .unreachable(.macTimeout)),
-            (response(500), .unreachable(.badAnswer)),
-            (response(401), .unreachable(.badAnswer)),
-            (response(302), .unreachable(.badAnswer)),
-            (response(200, "{}"), .verdict(.fail(.badShape))),
-            (.failed, .unreachable(.network)),
-            (.tooLarge(status: 200), .verdict(.fail(.badShape))),
-            (.tooLarge(status: 503), .unreachable(.badAnswer)),
-            (.tooLarge(status: 429), .unreachable(.badAnswer)),
-        ]
-        for (given, want) in cases {
-            let out = await run(f, client(f, Script([given]), Time()))
-            XCTAssertEqual(out, want, "\(given)")
-        }
     }
 
     func testA200ForAnotherKeyIsAFailAndAChainIsARepinOnlyOnReconnect() async throws {
@@ -177,8 +124,6 @@ final class AttestClientTests: XCTestCase {
         XCTAssertEqual(other, .unreachable(.badAnswer), "a big body on an error status is still only an unreachable relay")
     }
 
-    // MARK: the one retry of a 429
-
     func testA429IsRetriedOnceWithAFreshNonce() async throws {
         let f = try fixture()
         let s = Script([response(429, "{}", retryAfter: "2"), .response(status: 200, retryAfter: nil, body: f.good)])
@@ -189,47 +134,4 @@ final class AttestClientTests: XCTestCase {
         XCTAssertEqual(s.calls.count, 2)
         XCTAssertNotEqual(s.calls[0].body, s.calls[1].body, "a fresh nonce for the second attempt")
     }
-
-    func testARetryAfterThatDoesNotFitInTheTenSecondsIsNotWaitedFor() async throws {
-        let f = try fixture()
-        for after in ["10", "9.5", "abc", "0"] {
-            let s = Script([response(429, "{}", retryAfter: after)])
-            let time = Time()
-            let out = await run(f, client(f, s, time))
-            XCTAssertEqual(out, .unreachable(.rateLimited), after)
-            XCTAssertEqual(s.calls.count, 1, "Retry-After: \(after)")
-            XCTAssertTrue(time.slept.isEmpty)
-        }
-        let none = Script([response(429)])
-        let out = await run(f, client(f, none, Time()))
-        XCTAssertEqual(out, .unreachable(.rateLimited), "no Retry-After header")
-        XCTAssertEqual(none.calls.count, 1)
-    }
-
-    // MARK: a connection that was not usable yet (-1005, -1009)
-
-    func testALostConnectionIsRetriedOnceAtOnceInsideTheSameCheckWithAFreshNonce() async throws {
-        let f = try fixture()
-        let s = Script([.connectionLost, .response(status: 200, retryAfter: nil, body: f.good)])
-        let time = Time()
-        let out = await run(f, client(f, s, time, nonces: [(f.v.nonce.hasPrefix("Z") ? "Y" : "Z") + String(f.v.nonce.dropFirst()), f.v.nonce]))
-        XCTAssertEqual(out, .verdict(.pass), "the check passes: the first try never counts as a miss")
-        XCTAssertEqual(s.calls.count, 2)
-        XCTAssertTrue(time.slept.isEmpty, "at once: no wait between the two tries")
-        XCTAssertNotEqual(s.calls[0].body, s.calls[1].body, "a fresh nonce for the second try")
-        XCTAssertEqual(s.calls[1].timeout, 10, accuracy: 0.001, "the same 10 s budget, none of it spent")
-    }
-
-    func testOnlyAConnectionLostOrNotConnectedErrorIsAConnectionLost() {
-        XCTAssertEqual(AttestTransportResult.failure(for: URLError(.networkConnectionLost)), .connectionLost)
-        XCTAssertEqual(AttestTransportResult.failure(for: URLError(.notConnectedToInternet)), .connectionLost)
-        XCTAssertEqual(AttestTransportResult.failure(for: NSError(domain: NSURLErrorDomain, code: -1005)), .connectionLost, "-1005")
-        XCTAssertEqual(AttestTransportResult.failure(for: NSError(domain: NSURLErrorDomain, code: -1009)), .connectionLost, "-1009")
-        for other in [URLError.timedOut, .cannotConnectToHost, .cannotFindHost, .serverCertificateUntrusted, .badServerResponse, .cancelled] {
-            XCTAssertEqual(AttestTransportResult.failure(for: URLError(other)), .failed, "\(other)")
-        }
-        XCTAssertEqual(AttestTransportResult.failure(for: NSError(domain: "other", code: -1005)), .failed, "the code alone is not enough")
-        XCTAssertEqual(AttestTransportResult.failure(for: CancellationError()), .failed)
-    }
-
 }

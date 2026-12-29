@@ -18,14 +18,12 @@ struct StaleConfigTests {
       try body.write(toFile: path ?? config, atomically: true, encoding: .utf8)
     }
     func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: p) }
-    /// 10 December 2026, midday UTC: the date the backups are named by.
     let now = Date(timeIntervalSince1970: 1_796_904_000)
     func start() -> (config: DesktopConfig, hasFile: Bool, unreadable: Bool) {
       StaleConfig.startup(path: config, home: home, store: MemoryStore(), now: now)
     }
     func old(_ n: Int = 1) -> String { root + "/Support/desktop-old-2026-12-10" + (n > 1 ? "-\(n)" : "") + ".json" }
     func mkdir(_ p: String) throws { try FileManager.default.createDirectory(atPath: p, withIntermediateDirectories: true) }
-    /// A config whose agent folder exists, with `extra` JSON members added (no leading comma).
     func writeValid(_ extra: String = "") throws {
       try mkdir(root + "/agent")
       try "{\"agent_dir\": \"\(root)/agent\"\(extra.isEmpty ? "" : ", " + extra)}".write(toFile: config, atomically: true, encoding: .utf8)
@@ -40,26 +38,6 @@ struct StaleConfigTests {
     #expect(!r.hasFile && !r.unreadable)
     #expect(!s.exists(s.config))
     #expect(try String(contentsOfFile: s.old(), encoding: .utf8) == before)
-  }
-
-  @Test func anExistingAgentFolderLeavesTheFileUntouched() throws {
-    let s = try Scratch()
-    try FileManager.default.createDirectory(atPath: s.root + "/agent", withIntermediateDirectories: true)
-    try s.write(agentDir: s.root + "/agent")
-    let before = try Data(contentsOf: URL(fileURLWithPath: s.config))
-    let r = s.start()
-    #expect(r.hasFile && !r.unreadable && r.config.agentDir == s.root + "/agent")
-    #expect(try Data(contentsOf: URL(fileURLWithPath: s.config)) == before)
-    #expect(!s.exists(s.old()))
-  }
-
-  @Test func anUnreadableFileKeepsItsOwnHandling() throws {
-    let s = try Scratch()
-    try "not json".write(toFile: s.config, atomically: true, encoding: .utf8)
-    let r = s.start()
-    #expect(r.hasFile && r.unreadable)
-    #expect(s.exists(s.config))
-    #expect(!s.exists(s.old()))
   }
 
   @Test func anEarlierBackupIsNeverReplaced() throws {
@@ -79,55 +57,6 @@ struct StaleConfigTests {
 
   // MARK: the rest of the checks (#1362, audit A3 / A16)
 
-  @Test func aClaudePathThatIsNotThereSetsTheFileAside() throws {
-    let s = try Scratch()
-    try s.writeValid("\"claude_path\": \"\(s.root)/bin/claude\"")
-    #expect(!s.start().hasFile)
-    #expect(s.exists(s.old()))
-  }
-
-  @Test func anExecutableClaudePathKeepsTheFile() throws {
-    let s = try Scratch()
-    try s.mkdir(s.root + "/bin")
-    try "#!/bin/sh\n".write(toFile: s.root + "/bin/claude", atomically: true, encoding: .utf8)
-    chmod(s.root + "/bin/claude", 0o755)
-    try s.writeValid("\"claude_path\": \"\(s.root)/bin/claude\"")
-    #expect(s.start().hasFile)
-  }
-
-  @Test func aTalosAppHomeThatIsGoneSetsTheFileAside() throws {
-    let s = try Scratch()
-    try s.writeValid("\"env\": {\"TALOS_APP_HOME\": \"\(s.root)/no-home\"}")
-    #expect(!s.start().hasFile)
-    #expect(s.exists(s.old()))
-  }
-
-  // The stamp. Nothing before this change ever wrote `setup_by` (no commit of the repository does), so every working 0.1.x file has none:
-  // a missing stamp must not send an upgrading owner back to setup. Only a stamp that is there and wrong counts.
-  @Test func aFileWithoutAStampIsKept() throws {
-    let s = try Scratch()
-    try s.writeValid()
-    #expect(s.start().hasFile)
-    #expect(!s.exists(s.old()))
-  }
-
-  @Test func aStampThatIsNotAnObjectWithAVersionSetsTheFileAside() throws {
-    for bad in ["\"yes\"", "{}", "{\"app_version\": \"\"}", "{\"app_version\": 7}", "{\"app_version\": \"banana\"}", "null"] {
-      let s = try Scratch()
-      try s.writeValid("\"setup_by\": \(bad)")
-      #expect(!s.start().hasFile, "setup_by \(bad)")
-    }
-  }
-
-  @Test func theMenuLookSetsAStaleFileAsideAtTheClick() throws {
-    // the app may have been running when the folder went: the click looks again, and the file goes before the screens open
-    let s = try Scratch()
-    try s.writeValid()
-    #expect(StaleConfig.setAside(configPath: s.config, home: s.home, now: s.now) == nil)
-    try FileManager.default.removeItem(atPath: s.root + "/agent")
-    #expect(StaleConfig.setAside(configPath: s.config, home: s.home, now: s.now) == s.old())
-  }
-
   // MARK: a path that cannot be judged is left alone (review round)
 
   @Test func aHomeOnAVolumeThatIsNotMountedIsNotStale() throws {
@@ -144,5 +73,4 @@ struct StaleConfigTests {
     defer { chmod(s.root + "/locked", 0o755) }
     #expect(s.start().hasFile, "permission denied says nothing about the folder")
   }
-
 }

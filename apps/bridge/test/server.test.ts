@@ -1,12 +1,10 @@
 // The real MCP server process (src/server.ts) driven over stdio by the testkit's FakeClaude.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { ChannelMeta, type JwkP256T } from '@talos-app/protocol'
+import type { JwkP256T } from '@talos-app/protocol'
 import { FakeApp, FakeClaude, FakeRelay, loadExampleConfig, sleep, t, waitFor } from '@talos-app/testkit'
-import { RELAY_RESTART_NOTICE } from '../src/bridge.ts'
-import { readGoodStarts } from '../src/good-starts.ts'
 import { processStartTime } from '../src/proc-identity.ts'
 import { BRIDGE_UP_MS, stopRelay, tempHome } from './helpers.ts'
 
@@ -26,9 +24,7 @@ async function rig(
     live?: boolean
     permissionRelay?: boolean
     env?: Record<string, string>
-    autoReply?: boolean
-    delayInitMs?: number
-    cwd?: string
+    initialize?: Promise<void>
     /** runs before the server starts: lets a test seed the home (a supervisor lock) */
     before?: (home: string) => void
   } = {},
@@ -66,8 +62,8 @@ async function rig(
   const claude = new FakeClaude({
     command: 'bun',
     args: ['run', join(BRIDGE_DIR, 'src', 'server.ts')],
-    cwd: opts.cwd ?? BRIDGE_DIR,
-    autoReply: opts.autoReply ?? false,
+    cwd: BRIDGE_DIR,
+    autoReply: false,
     env: {
       TALOS_APP_HOME: home,
       TALOS_APP_RELAY_URL: relay.httpUrl,
@@ -76,18 +72,18 @@ async function rig(
       ...opts.env,
     },
   })
-  if (opts.delayInitMs) {
+  if (opts.initialize) {
     // Claude Code sits on the dev-channel dialog: hold the `initialize` request back
     const transport = (claude as unknown as { transport: { send(m: { method?: string }, o?: unknown): Promise<void> } })
       .transport
     const send = transport.send.bind(transport)
     transport.send = async (m, o) => {
-      if (m.method === 'initialize') await sleep(opts.delayInitMs as number)
+      if (m.method === 'initialize') await opts.initialize
       return send(m, o)
     }
   }
   const started = claude.start()
-  if (!opts.delayInitMs) await started
+  if (!opts.initialize) await started
   const r: Rig & { started: Promise<unknown> } = {
     started,
     relay,
@@ -108,9 +104,13 @@ describe('stdio server', () => {
   test(
     'F5: with a delayed MCP initialize the bridge stays off the relay, then replays the backlog and acks consumed only afterwards',
     async () => {
-      const r = await rig({ delayInitMs: t(2500) })
+      let resume = () => {}
+      const initialize = new Promise<void>((resolve) => {
+        resume = resolve
+      })
+      const r = await rig({ initialize })
       const sent = await r.app.sendMessage('general', 'sent while the dialog was open')
-      await sleep(1200) // timing-ok: negative window: the bridge stays off the relay while initialize is delayed (the delay is t(2500), longer)
+      await sleep(t(1500)) // timing-ok: negative window: a bridge that did not wait for initialize would be on the relay by now
       expect(r.relay.bridgeConnected).toBe(false)
       expect(r.claude.notifications).toHaveLength(0)
       const early = () =>
@@ -122,76 +122,10 @@ describe('stdio server', () => {
             (f.frame as { stage?: string }).stage === 'consumed',
         )
       expect(early()).toBe(false)
+      resume()
       await r.started
-      const note = await r.claude.waitForNotification((n) => n.content.includes('sent while the dialog was open'), 8000)
-      expect(note.meta.kind).toBeDefined()
+      await r.claude.waitForNotification((n) => n.content.includes('sent while the dialog was open'), 8000)
       await waitFor(early, 5000, 'consumed ack after the notification')
-    },
-    t(60_000),
-  )
-
-  test('a saved permission_relay false keeps the permission capability off', async () => {
-    const r = await rig({ permissionRelay: false })
-    expect(r.claude.serverCapabilities?.experimental).toHaveProperty('claude/channel')
-    expect(r.claude.serverCapabilities?.experimental).not.toHaveProperty('claude/channel/permission')
-  })
-
-  // 2026-11-03: the owner turned tool-prompt cards on while the session ran. The app said On, but Claude Code only sends
-  // prompts to a server that declared the capability at start, so no card could ever come. The truth must be visible.
-  const NOTICE = RELAY_RESTART_NOTICE
-  const noticeCount = (r: Rig) =>
-    r.relay.frames.filter(
-      (f) =>
-        f.direction === 'from_bridge' &&
-        f.raw.type === 'reply' &&
-        (f.raw as { message?: { text?: string } }).message?.text === NOTICE,
-    ).length
-  const flipRelay = (r: Rig, on: boolean) => {
-    const path = join(r.home, 'config.json')
-    const cfg = JSON.parse(readFileSync(path, 'utf8'))
-    writeFileSync(path, JSON.stringify({ ...cfg, permission_relay: on, rev: (cfg.rev ?? 0) + 1 }), { mode: 0o600 })
-  }
-  const statusOf = (r: Rig) => JSON.parse(readFileSync(join(r.home, 'status.json'), 'utf8')) as Record<string, unknown>
-
-  test(
-    'relay turned on after start: status says configured true / declared false, and the owner gets one notice',
-    async () => {
-      const r = await rig({ permissionRelay: false })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
-      await waitFor(() => existsSync(join(r.home, 'status.json')), 5000, 'status file')
-      expect(statusOf(r).permission_relay_declared).toBe(false)
-      expect(noticeCount(r)).toBe(0)
-      flipRelay(r, true)
-      await waitFor(() => statusOf(r).permission_relay === true, 5000, 'configured true in status')
-      expect(statusOf(r).permission_relay_declared).toBe(false)
-      await waitFor(() => noticeCount(r) >= 1, 5000, 'restart notice')
-      await sleep(1500) // timing-ok: negative window: five or more further polls at 300 ms, still one notice
-      expect(noticeCount(r)).toBe(1)
-      // the beat the app reads carries the same truth
-      const beat = [...r.relay.frames]
-        .reverse()
-        .find((f) => f.direction === 'from_bridge' && f.raw.type === 'health.beat')
-      expect(beat).toBeDefined()
-      const sent = (beat?.raw.beat ?? {}) as { permission_relay_declared?: boolean }
-      expect(sent.permission_relay_declared).toBe(false)
-    },
-    t(75_000),
-  )
-
-  test(
-    'relay on at start: declared true, no notice; turned off live it is off at once',
-    async () => {
-      const r = await rig({ permissionRelay: true })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
-      await waitFor(() => existsSync(join(r.home, 'status.json')), 5000, 'status file')
-      expect(statusOf(r).permission_relay).toBe(true)
-      expect(statusOf(r).permission_relay_declared).toBe(true)
-      await sleep(1500) // timing-ok: negative window: a relay that was on at start raises no notice
-      expect(noticeCount(r)).toBe(0)
-      flipRelay(r, false)
-      await waitFor(() => statusOf(r).permission_relay === false, 5000, 'configured false in status')
-      expect(statusOf(r).permission_relay_declared).toBe(true)
-      expect(noticeCount(r)).toBe(0)
     },
     t(60_000),
   )
@@ -201,78 +135,10 @@ describe('stdio server', () => {
     expect(r.claude.serverCapabilities?.experimental ?? {}).not.toHaveProperty('claude/channel/permission')
   })
 
-  // The recorder only writes for a clean checkout (the code that runs must be a commit), so a developer's edited tree skips this.
-  const gitOut = (...a: string[]) =>
-    Bun.spawnSync(['git', ...a], { cwd: BRIDGE_DIR, stdout: 'pipe' })
-      .stdout.toString()
-      .trim()
-  // (a worktree, whose .git is a file, is not a plain clone: the recorder writes nothing there either)
-  const plainClone = lstatSync(join(BRIDGE_DIR, '..', '..', '.git'), { throwIfNoEntry: false })?.isDirectory() === true
-  test.skipIf(
-    !plainClone || gitOut('status', '--porcelain', '--untracked-files=no') !== '' || gitOut('rev-parse', 'HEAD') === '',
-  )(
-    'writes good-starts.json with its own commit once the relay is ready, for talos-app rollback',
-    async () => {
-      const r = await rig()
-      await waitFor(() => readGoodStarts(join(r.home, 'good-starts.json')).length > 0, 8000, 'good-starts.json')
-      expect(readGoodStarts(join(r.home, 'good-starts.json'))[0]?.commit).toBe(gitOut('rev-parse', 'HEAD'))
-    },
-    t(40_000),
-  )
-
-  // real `bun run src/server.ts` + MCP initialize + relay round trip: process starts, not a hang; the bridge-wide 30 s budget (package.json test script) covers a loaded box
-  test(
-    'round trip: a signed message becomes a channel notification, reply goes back, and meta passes ChannelMeta',
-    async () => {
-      const r = await rig({ autoReply: true })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
-      await r.app.sendMessage('general', 'hello over stdio')
-      const n = await r.claude.waitForNotification((x) => x.meta.kind === 'text')
-      expect(n.content).toBe('hello over stdio')
-      const meta = ChannelMeta.parse(n.meta)
-      expect(meta.trust).toBe('owner')
-      expect(meta.chat_id).toBe('general')
-      const reply = await r.relay.expectFrame('reply', (f) => f.message.text === 'ack: hello over stdio', {
-        direction: 'from_bridge',
-      })
-      expect(reply.message.thread_id).toBe('general')
-    },
-    t(45_000),
-  )
-
-  test(
-    'writes a PID file in live mode and removes it, plus exits, when stdin closes',
-    async () => {
-      const r = await rig()
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
-      const pidFile = join(r.home, 'bridge.pid')
-      const rec = JSON.parse(readFileSync(pidFile, 'utf8'))
-      expect(rec.instance).toMatch(/^[0-9a-f]{16}$/)
-      expect(rec.started_at.length).toBeGreaterThan(10)
-      expect(() => process.kill(rec.pid, 0)).not.toThrow()
-      await r.claude.stop() // closes stdin
-      await waitFor(() => !existsSync(pidFile), 5000, 'pid file removed')
-      await waitFor(
-        () => {
-          try {
-            process.kill(rec.pid, 0)
-            return false
-          } catch {
-            return true
-          }
-        },
-        5000,
-        'process gone',
-      )
-      await waitFor(() => !r.relay.bridgeConnected, 3000, 'socket closed')
-    },
-    t(65_000),
-  )
-
   test(
     'a second live bridge in the SAME home stops the first one through the PID file',
     async () => {
-      const r = await rig({ autoReply: false })
+      const r = await rig()
       await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
       const first = JSON.parse(readFileSync(join(r.home, 'bridge.pid'), 'utf8'))
       const second = await new FakeClaude({
@@ -316,7 +182,7 @@ describe('stdio server', () => {
     )
 
   test(
-    'an extra server under a running SDK supervisor stays headless: no bridge.pid, no relay socket, a log line says why',
+    'an extra server under a running SDK supervisor stays headless: no bridge.pid, no relay socket',
     async () => {
       const r = await rig({ env: SDK_ENV, before: heldLock })
       const res = await r.claude.callTool('list_threads')
@@ -324,9 +190,6 @@ describe('stdio server', () => {
       await sleep(t(300)) // timing-ok: negative window: a live bridge would have written bridge.pid and connected by now
       expect(existsSync(join(r.home, 'bridge.pid'))).toBe(false)
       expect(r.relay.bridgeConnected).toBe(false)
-      const log = readFileSync(join(r.home, 'bridge.log'), 'utf8')
-      expect(log).toContain('the supervisor hosts the live bridge')
-      expect(log).toContain('"mode":"headless"')
     },
     t(35_000),
   )

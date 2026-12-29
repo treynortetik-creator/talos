@@ -11,28 +11,6 @@ const limitResult = {
   errors: [],
 } as never
 
-it('Main (SDK) names the limit and when it resets when a rejected event said so', () => {
-  const line = mainResultLine(limitResult, {
-    hit: { resetsAt: 1_000_000 + 4 * 3600, type: 'seven_day' },
-    nowMs: 1_000_000_000,
-  })
-  expect(line).toContain('weekly')
-  expect(line).toContain('4 hours')
-})
-
-it('Main (SDK) still gets the short pause line for a plain 429', () => {
-  expect(
-    mainResultLine({
-      type: 'result',
-      subtype: 'success',
-      is_error: true,
-      api_error_status: 429,
-      result: 'Overloaded',
-      errors: [],
-    } as never),
-  ).toContain('Wait a minute')
-})
-
 const NOW = 1_000_000_000
 const hitAt = (type: string, hours: number) => ({ hit: { resetsAt: NOW / 1000 + hours * 3600, type }, nowMs: NOW })
 

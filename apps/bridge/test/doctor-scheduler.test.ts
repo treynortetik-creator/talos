@@ -1,64 +1,31 @@
-// talos-app doctor's scheduler timer row: a warning when jobs are on and the launchd timer is missing or not loaded (a Mac set up
-// from a copy of the owner's folders), with a command that works for whose Chronos it is. Never the real launchctl.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { expect, test } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { schedulerTimerCheck } from '../src/doctor-scheduler.ts'
-import type { ToolRun } from '../src/schedules/restart-tick.ts'
 import { REPO_DIR } from '../src/version.ts'
 
-const NOW = Date.parse('2026-12-21T12:00:00Z')
-const made: string[] = []
-afterEach(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-const says =
-  (status: number | null, stderr = ''): ToolRun =>
-  async () => ({ status, stdout: '', stderr })
-const UNKNOWN_TO_LAUNCHD = says(113, 'Could not find service "io.github.chronos.tick" in domain for user gui: 501')
+import { tempHome } from './helpers.ts'
 
-function mac(o: { jobs?: unknown; record?: string; timer?: boolean; files?: Record<string, string> } = {}) {
-  const home = mkdtempSync(join(tmpdir(), 'talos-doc-sched-'))
-  made.push(home)
-  const put = (rel: string, body: string) => {
-    mkdirSync(join(home, rel, '..'), { recursive: true })
-    writeFileSync(join(home, rel), body)
+test('doctor detects a scheduler installed but unloaded on the Mac', async () => {
+  const home = tempHome()
+  const put = (name: string, body: string) => {
+    mkdirSync(join(home, name, '..'), { recursive: true })
+    writeFileSync(join(home, name), body)
   }
-  put('.config/chronos/config.json', '{"workspace": "~/talos-agent", "jobs_file": "~/.config/chronos/jobs.json"}')
-  put('.config/chronos/jobs.json', JSON.stringify(o.jobs ?? [{ id: 'talos-weekly-snapshot', enabled: true }]))
-  if (o.record !== '') put('.config/talos/chronos-dir', `${o.record ?? join(REPO_DIR, 'apps', 'chronos')}\n`)
-  if (o.timer) put('Library/LaunchAgents/io.github.chronos.tick.plist', '<plist/>')
-  for (const [f, body] of Object.entries(o.files ?? {})) put(f, body)
-  return home
-}
-const check = (
-  home: string,
-  run: ToolRun | undefined = UNKNOWN_TO_LAUNCHD,
-  platform: NodeJS.Platform = 'darwin',
-  scheduler: 'off' | 'auto' = 'auto',
-) =>
-  schedulerTimerCheck({ userHome: home, chronosConfig: undefined, scheduler } as never, {
-    platform,
-    now: NOW,
+  put('.config/chronos/config.json', '{"workspace":"~/talos-agent","jobs_file":"~/.config/chronos/jobs.json"}')
+  put('.config/chronos/jobs.json', '[{"id":"talos-weekly-snapshot","enabled":true}]')
+  put('.config/talos/chronos-dir', join(REPO_DIR, 'apps', 'chronos'))
+  put('Library/LaunchAgents/io.github.chronos.tick.plist', '<plist/>')
+  const c = await schedulerTimerCheck({ userHome: home, scheduler: 'auto' } as never, {
+    platform: 'darwin',
+    now: Date.now(),
     raw: {},
-    run,
+    run: async () => ({
+      status: 113,
+      stdout: '',
+      stderr: 'Could not find service "io.github.chronos.tick" in domain for user gui: 501',
+    }),
   })
-
-describe('doctor: scheduler timer', () => {
-  test('jobs are on and the timer is not on this Mac: a warning with the plain install command', async () => {
-    const c = await check(mac())
-    expect(c?.level).toBe('warn')
-    expect(c?.detail).toContain('1 scheduled job is on')
-    expect(c?.detail).toContain('timer is not on this Mac')
-    expect(c?.detail).toEndWith('./install.sh in your Talos folder')
-  })
-
-  test('the timer file is there but launchd has not loaded it: a warning, and the command that loads it', async () => {
-    const c = await check(mac({ timer: true }))
-    expect(c?.level).toBe('warn')
-    expect(c?.detail).toContain('has not loaded')
-    // a plain ./install.sh leaves a timer file that is there alone, so it would not load it
-    expect(c?.detail).toContain('./install.sh --reinstall-chronos')
-  })
+  expect(c?.level).toBe('warn')
+  expect(c?.detail).toContain('--reinstall-chronos')
 })

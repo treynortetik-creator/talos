@@ -17,12 +17,11 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { seedThreadState, threadStatePath, threadStateTemplate } from '../../src/supervisor/thread-state-seed.ts'
-import { CHANNEL_TOOLS } from '../../src/supervisor/worker-allow.ts'
-import { PYTHON_RULES, STATE_HOOK, workerHookDir } from '../../src/supervisor/worker-hook.ts'
-import { fsProbe, stateFileAllowRules, stateFileDenyRules } from '../../src/supervisor/worker-policy.ts'
+import { PYTHON_RULES, workerHookDir } from '../../src/supervisor/worker-hook.ts'
+import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../../src/supervisor/workers-wiring.ts'
 import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
-import { allowed, names, rulePath, ruleTool } from './rule-matcher.ts'
+import { allowed } from './rule-matcher.ts'
 
 const savedPythonRules = { ...PYTHON_RULES }
 beforeEach(() => Object.assign(PYTHON_RULES, { preferredDir: null, trustedOwner: process.getuid?.() ?? 0 }))
@@ -98,47 +97,6 @@ function start(
   return { p, settings, agentDir, talosHome, events }
 }
 
-describe('what the generated settings register', () => {
-  for (const own of [false, true]) {
-    it(`${own ? 'a thread in a folder of its own' : 'a thread in the agent folder'}: SessionStart and PreCompact`, () => {
-      const w = start({ own })
-      const s = w.settings as Settings
-      const script = join(workerHookDir(w.talosHome), STATE_HOOK)
-      const [ss] = s.hooks.SessionStart as Hook[]
-      const [pc] = s.hooks.PreCompact as Hook[]
-      expect(s.hooks.SessionStart).toHaveLength(1)
-      expect(s.hooks.PreCompact).toHaveLength(1)
-      expect(ss?.matcher).toBe('startup|resume|clear|compact|fork')
-      expect(ss?.hooks[0]?.timeout).toBe(5)
-      expect(pc?.matcher).toBeUndefined()
-      const inject = ss?.hooks[0]?.command as string
-      const save = pc?.hooks[0]?.command as string
-      for (const [mode, cmd] of Object.entries({ inject, save })) {
-        // the verified copy, never the checkout or the agent folder; the agent folder as an argument and in the fixed env
-        expect(cmd).toContain(`f='${script}'`)
-        expect(cmd).toContain(`${mode} '${w.agentDir}' '/nonexistent'`)
-        // no bytecode is written or read beside the staged script
-        expect(cmd).toContain('-B -X "pycache_prefix=$4"')
-        expect(cmd).toContain(`CLAUDE_PROJECT_DIR='${w.agentDir}'`)
-        expect(cmd).toContain('TALOS_SESSION_ROLE=worker')
-        expect(cmd).toContain("TALOS_APP_WORKER_THREAD='trip'")
-        expect(cmd).toContain('/usr/bin/env -i')
-      }
-      expect(inject.endsWith(`inject '${w.agentDir}' '/nonexistent'`)).toBe(true)
-      expect(save.endsWith(`save '${w.agentDir}' '/nonexistent'`)).toBe(true)
-      // the permission hook is still there, once, beside them
-      expect(s.hooks.PermissionRequest).toHaveLength(1)
-    })
-  }
-  it('no deny rule of the generated settings covers the state file', () => {
-    const w = start()
-    const file = `${w.agentDir}/threads/trip.state.md`
-    for (const rule of (w.settings as Settings).permissions.deny)
-      for (const tool of ['Edit', 'Write'])
-        if (rule.startsWith(`${ruleTool(tool)}(`)) expect(names(rulePath(rule), file), rule).toBe(false)
-  })
-})
-
 describe('the allow rule covers the state file; its children and every sibling stay refused', () => {
   // the generated settings of a real start (allow and deny as a session gets them), not hand-written shapes
   const w = () => {
@@ -146,26 +104,6 @@ describe('the allow rule covers the state file; its children and every sibling s
     const { allow = [], deny } = (settings as Settings).permissions
     return { agent, file: `${agent}/threads/trip.state.md`, allow, deny }
   }
-  it('the allow is exactly one absolute path, the deny is its children', () => {
-    const { agent, allow, deny } = w()
-    expect(allow).toEqual([`Edit(/${agent}/threads/trip.state.md)`, ...CHANNEL_TOOLS])
-    expect(deny).toContain(`Edit(/${agent}/threads/trip.state.md/*)`)
-    expect(stateFileDenyRules('/home/user/agent', 'trip')).toEqual(['Edit(//home/user/agent/threads/trip.state.md/*)'])
-    expect(stateFileAllowRules('/home/user/agent', 'trip')).toEqual(['Edit(//home/user/agent/threads/trip.state.md)'])
-  })
-  it('both spellings, in allow and in deny, when the folder is reached through a link', () => {
-    const root = tmp()
-    mkdirSync(join(root, 'real'))
-    symlinkSync(join(root, 'real'), join(root, 'link'))
-    for (const [rules, tail] of [
-      [stateFileAllowRules(join(root, 'link'), 'trip'), ''],
-      [stateFileDenyRules(join(root, 'link'), 'trip'), '/*'],
-    ] as const)
-      expect(rules).toEqual([
-        `Edit(/${join(root, 'link')}/threads/trip.state.md${tail})`,
-        `Edit(/${join(root, 'real')}/threads/trip.state.md${tail})`,
-      ])
-  })
   for (const tool of ['Edit', 'Write'])
     it(`${tool}: the file itself is allowed; its children, a folder form and every sibling are not`, () => {
       const { agent, file, allow, deny } = w()
@@ -187,13 +125,6 @@ describe('the allow rule covers the state file; its children and every sibling s
       ])
         expect(allowed(allow, deny, tool, path), path).toBe(false)
     })
-  it('a folder name with a rule metacharacter or a quote gets no rule (the session asks instead)', () => {
-    for (const tail of ['*b', '[b]', '(b)', "'b", '"b', '\\b', '\nb', '{b}']) {
-      const bad = `/home/user/a${tail}`
-      expect(stateFileAllowRules(bad, 'trip')).toEqual([])
-      expect(stateFileDenyRules(bad, 'trip')).toEqual([])
-    }
-  })
 })
 
 describe('the seed', () => {

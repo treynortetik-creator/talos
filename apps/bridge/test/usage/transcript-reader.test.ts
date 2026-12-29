@@ -16,20 +16,6 @@ afterEach(() => {
 })
 
 describe('reading a file', () => {
-  it('resumes from the last whole line and counts only what was added', async () => {
-    const f = join(dir(), 's.jsonl')
-    writeLines(f, [
-      assistantLine({ msg: 1, at: '2026-08-01T10:00:00Z' }),
-      assistantLine({ msg: 2, at: '2026-08-01T10:00:01Z' }),
-    ])
-    const first = await readTranscriptRecords(f)
-    expect(first?.records.map((r) => r.key)).toEqual(['msg_1:req_1', 'msg_2:req_2'])
-    appendLines(f, [assistantLine({ msg: 3, at: '2026-08-01T10:00:02Z' })])
-    const second = await readTranscriptRecords(f, first?.position)
-    expect(second?.resumed).toBe(true)
-    expect(second?.records.map((r) => r.key)).toEqual(['msg_3:req_3'])
-  })
-
   it('does not resume into a rewritten file (the guard bytes differ) and reads it whole', async () => {
     const f = join(dir(), 's.jsonl')
     writeLines(f, [

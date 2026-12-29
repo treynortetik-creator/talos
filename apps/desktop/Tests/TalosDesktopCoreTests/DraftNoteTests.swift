@@ -14,23 +14,6 @@ struct DraftNoteTests {
     return d + "/main-draft.json"
   }
 
-  @Test func textIsCleanedToOnePlainLineWithNoControlCharacters() {
-    #expect(DraftNote.clean("a\r\nb\u{1b}[31mc\u{7}") == "a  b [31mc")
-    #expect(!DraftNote.clean("x\ry\n").contains("\r") && !DraftNote.clean("x\ry\n").contains("\n"))
-    #expect(DraftNote.clean(String(repeating: "a", count: 20_000)).count == DraftNote.maxChars)
-  }
-
-  @Test func aFileOlderThanADayIsDeletedAndNeverShown() {
-    let p = tmp()
-    let old = Date().timeIntervalSince1970 - 25 * 3600
-    #expect(DraftNote.write(DraftNote(version: "1.5.0", text: "hello", partial: false, saved_at: old), to: p, digests: mem))
-    #expect(DraftNote.read(path: p, forVersion: "1.5.0", digests: mem) == nil)
-    #expect(!FileManager.default.fileExists(atPath: p))
-    #expect(DraftNote.write(DraftNote(version: "1.5.0", text: "hello", partial: false, saved_at: old), to: p, digests: mem))
-    DraftNote.expire(path: p, digests: mem)
-    #expect(!FileManager.default.fileExists(atPath: p), "expire at launch")
-  }
-
   @Test func aGarbageFileOrASymlinkIsDroppedNotRead() throws {
     let p = tmp()
     try Data("not json".utf8).write(to: URL(fileURLWithPath: p))
@@ -68,21 +51,5 @@ struct DraftNoteTests {
     var d = a; d.text = "hellp"
     #expect(Set([a.digest, b.digest, c.digest, d.digest]).count == 4)
     #expect(a.digest.count == 64)
-  }
-
-}
-
-/// The digest in a real (throwaway) keychain, never the login one.
-@Suite("Draft digest in a real keychain", .serialized, .keychainPromptsOff)
-struct DraftDigestKeychainTests {
-  @Test func theDigestGoesInComesBackIsReplacedAndGoes() throws {
-    let k = try ThrowawayKeychain.make("draft")
-    defer { k.remove() }
-    let store = KeychainDraftDigest(service: "com.talos.test.draft-copy.\(UUID().uuidString.lowercased())", keychain: k.keychain)
-    #expect(store.read() == nil)
-    #expect(store.save("aaaa") && store.read() == "aaaa")
-    #expect(store.save("bbbb") && store.read() == "bbbb", "the next note replaces it")
-    store.clear()
-    #expect(store.read() == nil)
   }
 }

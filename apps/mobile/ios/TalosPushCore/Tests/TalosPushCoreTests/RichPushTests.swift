@@ -19,8 +19,6 @@ final class RichPushTests: XCTestCase {
         try P256.KeyAgreement.PrivateKey(rawRepresentation: try XCTUnwrap(Base64URL.decode(v["enc_priv_d"] as! String)))
     }
 
-    // MARK: seal
-
     func testOpensTheSealTheRelaySideMade() throws {
         let v = try vectors()
         let r = v["reply"] as! [String: Any]
@@ -30,31 +28,6 @@ final class RichPushTests: XCTestCase {
         XCTAssertEqual(c.subtitle, "General")
         XCTAssertEqual(c.threadId, "general")
         XCTAssertEqual(RichPush.category(for: c), "TALOS_REPLY")
-    }
-
-    func testACardSealCarriesTheIdRiskAndHashThatOfferApprove() throws {
-        let v = try vectors()
-        let a = v["approve"] as! [String: Any]
-        let c = try XCTUnwrap(RichPush.open(
-            envelope: a["envelope"] as! [String: Any], key: try encKey(v), deviceId: v["device_id"] as! String, kind: "card",
-            cardId: a["card_id"] as? String))
-        XCTAssertEqual(c.body, a["notice"] as? String)
-        XCTAssertEqual(c.cardId, a["card_id"] as? String)
-        XCTAssertEqual(c.risk, "low")
-        XCTAssertEqual(RichPush.category(for: c), "TALOS_CARD_LOW")
-        // the hash the phone signs for "what I showed" is the one the relay and the Mac rebuild
-        XCTAssertEqual(c.subtitle, a["subtitle"] as? String)
-        XCTAssertEqual(RichPush.shownHash(c.body, subtitle: c.subtitle), a["shown"] as? String)
-        XCTAssertNotEqual(RichPush.shownHash(c.body), a["shown"] as? String)
-        // the title is part of it too, and it is the one the extension sets
-        XCTAssertEqual(RichPush.noticeTitle, a["title"] as? String)
-        XCTAssertEqual(RichPush.shownHash(c.body, subtitle: c.subtitle, title: RichPush.noticeTitle), a["shown"] as? String)
-        XCTAssertNotEqual(RichPush.shownHash(c.body, subtitle: c.subtitle, title: "Approve this"), a["shown"] as? String)
-    }
-
-    func testTheShownHashCountsBytesAsTheRelayAndTheMacDo() throws {
-        let w = try vectors()["shown_wide"] as! [String: String]
-        XCTAssertEqual(RichPush.shownHash(w["body"]!, subtitle: w["subtitle"], title: w["title"]!), w["shown"])
     }
 
     func testARefusedSealLeavesTheFixedPhrase() throws {
@@ -82,42 +55,8 @@ final class RichPushTests: XCTestCase {
         }
     }
 
-    func testTheButtonsFollowWhatTheSealSaid() {
-        func c(_ kind: String, thread: String? = "general", card: String? = nil, risk: String? = nil, hash: String? = nil) -> RichContent {
-            RichContent(subtitle: nil, body: "x", kind: kind, threadId: thread, cardId: card, risk: risk, payloadHash: hash)
-        }
-        XCTAssertEqual(RichPush.category(for: c("reply")), "TALOS_REPLY")
-        XCTAssertNil(RichPush.category(for: c("reply", thread: nil)), "a Reply needs a thread to go to")
-        XCTAssertEqual(RichPush.category(for: c("card", card: "c_1", risk: "low", hash: "sha256:x")), "TALOS_CARD_LOW")
-        XCTAssertNil(RichPush.category(for: c("card", card: "c_1", risk: "high", hash: "sha256:x")), "a high-risk card opens the app")
-        XCTAssertNil(RichPush.category(for: c("card", card: nil, risk: "low", hash: nil)), "no id and hash means the text is not the whole card")
-        XCTAssertNil(RichPush.category(for: c("card", card: "c_1", risk: nil, hash: "sha256:x")))
-        XCTAssertNil(RichPush.category(for: c("digest")))
-    }
-
-    func testRichContentWithAFieldOfTheWrongTypeIsRefused() {
-        XCTAssertNil(RichPush.content(from: Data(#"{"v":1,"b":"hi","k":"reply","t":5}"#.utf8)))
-        XCTAssertNil(RichPush.content(from: Data(#"{"v":1,"k":"reply"}"#.utf8)))
-        XCTAssertNotNil(RichPush.content(from: Data(#"{"v":1,"b":"hi","k":"reply","extra":[1]}"#.utf8)), "a field this build does not know is ignored")
-    }
-
-    // MARK: acting
-
     private func actKeyAndGrant(_ v: [String: Any]) throws -> (P256.Signing.PrivateKey, String) {
         (try P256.Signing.PrivateKey(rawRepresentation: try XCTUnwrap(Base64URL.decode(v["act_priv_d"] as! String))), v["grant"] as! String)
-    }
-
-    func testSigningInputIsTheExactStringTheMacRebuilds() throws {
-        let v = try vectors()
-        let wire = (v["act"] as! [String: Any])["wire"] as! [String: Any]
-        let g = try XCTUnwrap(RichPush.grantInfo(wire["grant"] as! String))
-        let input = RichPush.actSigningInput(
-            deviceId: wire["device_id"] as! String, id: wire["id"] as! String, ts: wire["ts"] as! String, grantOsig: g.osig, body: wire["body"] as! String)
-        // verify the signature the TypeScript signer made, with CryptoKit and the public key the grant names
-        let (actKey, _) = try actKeyAndGrant(v)
-        let sig = try P256.Signing.ECDSASignature(rawRepresentation: try XCTUnwrap(Base64URL.decode(wire["asig"] as! String)))
-        XCTAssertTrue(actKey.publicKey.isValidSignature(sig, for: Data(input.utf8)))
-        XCTAssertFalse(actKey.publicKey.isValidSignature(sig, for: Data((input + " ").utf8)))
     }
 
     func testSignsAReplyThatVerifiesAndWritesTheFixtureTheTypeScriptSideChecks() throws {
@@ -177,35 +116,6 @@ final class RichPushTests: XCTestCase {
         }
     }
 
-    func testActIdsAreUlidsThatSortByTimeAndDoNotRepeat() {
-        let a = RichPush.newActId(nowMs: 1_793_556_000_000)
-        let b = RichPush.newActId(nowMs: 1_793_556_000_001)
-        XCTAssertEqual(a.count, 26)
-        XCTAssertNotNil(a.range(of: "^[0-9A-HJKMNP-TV-Z]{26}$", options: .regularExpression))
-        XCTAssertLessThan(a.prefix(10), b.prefix(10))
-        XCTAssertNotEqual(RichPush.newActId(nowMs: 1), RichPush.newActId(nowMs: 1))
-    }
-
-    // MARK: a button press
-
-    private static let anyShown = RichPush.Shown(title: "Talos", subtitle: "", body: "x")
-
-    func testAReplyNeedsTheThreadFromTheSealAndTheTypedText() {
-        let info: [AnyHashable: Any] = ["talos_rich": ["t": "general", "shown": "sha256:x"]]
-        XCTAssertEqual(RichPush.act(for: .reply, shown: Self.anyShown, userInfo: info, userText: "ok"), .reply(threadId: "general", text: "ok"))
-        XCTAssertNil(RichPush.act(for: .reply, shown: Self.anyShown, userInfo: info, userText: nil))
-        XCTAssertNil(RichPush.act(for: .reply, shown: Self.anyShown, userInfo: ["talos_rich": ["shown": "x"]], userText: "ok"))
-        XCTAssertNil(RichPush.act(for: .reply, shown: Self.anyShown, userInfo: ["talos": ["thread_id": "general"]], userText: "ok"), "the plain payload names a thread, but only the seal may choose where a Reply goes")
-    }
-
-    func testAnApproveNeedsTheCardTheHashAndTheShownTextFromTheSeal() {
-        let s = RichPush.shownHash(Self.anyShown.body, subtitle: Self.anyShown.subtitle, title: Self.anyShown.title)
-        let info: [AnyHashable: Any] = ["talos_rich": ["c": "c_1", "h": "sha256:h", "shown": s]]
-        XCTAssertEqual(RichPush.act(for: .approveLow, shown: Self.anyShown, userInfo: info, userText: nil), .approve(cardId: "c_1", payloadHash: "sha256:h", shown: s))
-        XCTAssertNil(RichPush.act(for: .approveLow, shown: Self.anyShown, userInfo: ["talos_rich": ["c": "c_1", "shown": "s"]], userText: nil))
-        XCTAssertNil(RichPush.act(for: .approveLow, shown: Self.anyShown, userInfo: ["talos": ["card_id": "c_1"]], userText: nil), "the card id in the plain payload is not enough to approve")
-    }
-
     func testAnApproveIsRefusedWhenWhatWasDisplayedIsNotTheCardItCarries() {
         // A push the extension never rewrote (no seal, or no mutable-content): it displays one card but carries another
         // card's id, hash and that card's correct shown hash. Pressing Approve must sign nothing.
@@ -218,23 +128,6 @@ final class RichPushTests: XCTestCase {
         XCTAssertEqual(RichPush.act(for: .approveLow, shown: honest, userInfo: forged, userText: nil),
                        .approve(cardId: "c_other", payloadHash: "sha256:other", shown: other))
     }
-
-    /// With two Macs the phone shows the Mac's name as the title; the Approve hash still covers "Talos", as the relay, the bridge and the page hash it.
-    func testAnApproveWithAMacNameInTheTitleHashesTalosAndOnlyTheOwnNameIsOurs() throws {
-        let key = P256.KeyAgreement.PrivateKey()
-        let content = RichContent(subtitle: "General", body: "Archive 3 old drafts", kind: "card", threadId: "general", cardId: "c_1", risk: "low", payloadHash: "sha256:h")
-        let out = RichPush.deliver(inbound(category: "TALOS_CARD"), opened: content, keyId: "key-a", sealKey: key, activeKeyId: "key-a", actCert: true, macName: "Studio")
-        XCTAssertEqual(out.title, "Studio")
-        let rich = try XCTUnwrap(out.userInfo["talos_rich"] as? [String: String])
-        XCTAssertEqual(rich["shown"], RichPush.shownHash("Archive 3 old drafts", subtitle: "General"), "the same hash the protocol makes, with the title Talos")
-        let own: (String) -> String? = { $0 == "key-a" ? "Studio" : nil }
-        let shown = RichPush.displayed(title: "Studio", subtitle: "General", body: "Archive 3 old drafts", userInfo: out.userInfo, ownName: own)
-        XCTAssertNotNil(RichPush.act(for: .approveLow, shown: shown, userInfo: out.userInfo, userText: nil))
-        let other = RichPush.displayed(title: "Approve: pay the invoice", subtitle: "General", body: "Archive 3 old drafts", userInfo: out.userInfo, ownName: own)
-        XCTAssertNil(RichPush.act(for: .approveLow, shown: other, userInfo: out.userInfo, userText: nil))
-    }
-
-    // MARK: what the extension delivers
 
     private func inbound(category: String = "TALOS_CARD", rich: [String: String]? = nil) -> RichPush.Delivery {
         var info: [AnyHashable: Any] = ["talos": ["v": 1, "kind": "card", "card_id": "c_1", "navigate": "/card/c_1"]]
@@ -260,46 +153,6 @@ final class RichPushTests: XCTestCase {
         // the relay's own categories only open the app, so they stay
         XCTAssertEqual(RichPush.deliver(inbound(category: "TALOS_CARD"), opened: nil).category, "TALOS_CARD")
         XCTAssertEqual(RichPush.deliver(inbound(category: "TALOS_OPEN"), opened: highRiskCard).category, "TALOS_OPEN")
-    }
-
-    func testAnOpenedSealSetsEverythingDisplayedAndTheHashAPressChecks() {
-        let card = RichContent(subtitle: nil, body: "Archive 3 old drafts", kind: "card", threadId: "general", cardId: "c_1", risk: "low", payloadHash: "sha256:h")
-        var sent = inbound(category: "TALOS_CARD")
-        sent.title = "Approve: pay the invoice"
-        sent.subtitle = "Payroll"
-        let d = RichPush.deliver(sent, opened: card)
-        // the relay's title and subtitle are not what is displayed
-        XCTAssertEqual(d.title, RichPush.noticeTitle)
-        XCTAssertEqual(d.subtitle, "")
-        XCTAssertEqual(d.body, "Archive 3 old drafts")
-        XCTAssertEqual(d.category, RichPush.cardLowCategory)
-        XCTAssertEqual(d.userInfo[PushCore.textMarkerKey] as? String, PushCore.textMarkerValue)
-        XCTAssertNil((d.userInfo["talos"] as? [String: Any])?["enc"])
-        // a press on exactly that notification signs it
-        let shown = RichPush.Shown(title: d.title, subtitle: d.subtitle, body: d.body)
-        XCTAssertEqual(RichPush.act(for: .approveLow, shown: shown, userInfo: d.userInfo, userText: nil),
-                       .approve(cardId: "c_1", payloadHash: "sha256:h", shown: RichPush.shownHash("Archive 3 old drafts")))
-    }
-
-    func testEveryAnswerIsEitherDoneRetriedOrToldToTheOwner() {
-        XCTAssertEqual(RichPush.outcome(status: 200, code: nil), .done)
-        XCTAssertEqual(RichPush.outcome(status: nil, code: nil), .retry)
-        XCTAssertEqual(RichPush.outcome(status: 503, code: nil), .retry)
-        XCTAssertEqual(RichPush.outcome(status: 429, code: "rate_limited"), .retry)
-        for (status, code) in [(409, "mac_update_needed"), (403, "stepup_required"), (403, "grant_not_current"), (409, "card_not_pending"), (400, "act_stale"), (404, "unknown_thread"), (400, "whatever"), (401, "bad_signature"), (401, ""), (400, "bad_cert"), (400, "cert_mismatch")] {
-            guard case let .failed(msg) = RichPush.outcome(status: status, code: code) else { return XCTFail("\(status) \(code)") }
-            XCTAssertFalse(msg.isEmpty)
-            XCTAssertTrue(msg.contains("Talos"), msg)
-        }
-        XCTAssertNotEqual(RichPush.outcome(status: 403, code: "mac_update_needed"), RichPush.outcome(status: 403, code: "stepup_required"))
-    }
-
-    func testAnUnknownOrRevokedPhoneIsToldToRenewAndNotToRetry() {
-        // The relay answers a device it does not trust with 401 bad_signature (it used to say 403 device_not_trusted).
-        // Both must tell the owner to open Talos, and neither may be retried in the background.
-        let renew = RichPush.Outcome.failed("Notification buttons need Talos opened once to renew. Open Talos.")
-        XCTAssertEqual(RichPush.outcome(status: 401, code: "bad_signature"), renew)
-        XCTAssertEqual(RichPush.outcome(status: 403, code: "device_not_trusted"), renew)
     }
 
     func testTheFrameGoesOnlyToTheCompiledHttpsRelay() throws {

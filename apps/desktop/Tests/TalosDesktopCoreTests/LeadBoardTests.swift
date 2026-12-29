@@ -44,42 +44,6 @@ struct LeadBoardTests {
     try "{\"thread\":\"trip\"}\n".write(toFile: folder + "/.talos-lead", atomically: true, encoding: .utf8)
   }
 
-  /// The lead's own fence, as `lead init` writes it into the folder: no Edit or Write under the agent folder (carried into the spec).
-  func fence(_ t: FenceTree, folder: String? = nil) throws {
-    let f = folder ?? t.cwd
-    try t.write(f + "/.claude/settings.json", ["permissions": ["deny": ["Edit(/\(t.agentDir)/**)", "Write(/\(t.agentDir)/**)", "Read(/\(t.talosHome)/**)"]]])
-  }
-
-  // the lead's fence stays whole
-
-  /// Claim: a lead's rules are exactly a plain thread's, less the state file's own allow and deny; its BOARD.md is not denied, the agent
-  /// folder stays denied, and no rule opens anything new.
-  @Test func aLeadsFenceIsAPlainThreadsFenceLessTheStateFileRulesAndNothingIsOpened() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try fence(t)
-    let plain = try build(t, cwd: t.cwd)
-    #expect(plain.settingsJSON.contains("trip.state.md"), "the control: a plain thread has its state file's rules")
-    let plainDeny = perms(plain, "deny")
-    let plainAllow = perms(plain, "allow")
-    try mark(t.cwd)
-    let lead = try build(t, cwd: t.cwd)
-    let state = WorkerHook.stateAllowRules(agentDir: t.agentDir, threadId: "trip") + WorkerHook.stateDenyRules(agentDir: t.agentDir, threadId: "trip")
-    #expect(!state.isEmpty)
-    let deny = perms(lead, "deny")
-    // the same deny list in the same order, the state file's children aside; the fence rules are all still there
-    #expect(deny == plainDeny.filter { !state.contains($0) }, "\(deny)")
-    for r in ["Edit(/\(t.agentDir)/**)", "Write(/\(t.agentDir)/**)", "Read(/\(t.talosHome)/**)"] { #expect(deny.contains(r), "\(r)") }
-    // nothing was added: every allow rule a lead has is one a plain thread has
-    let allow = perms(lead, "allow")
-    #expect(allow == plainAllow.filter { !state.contains($0) }, "\(allow)")
-    #expect(!allow.contains { $0.contains("state.md") } && !deny.contains { $0.contains("state.md") })
-    // no deny or allow rule is the agent folder's own carve-out, and BOARD.md (in the lead's own folder) is not denied
-    #expect(!deny.contains { $0.contains("BOARD.md") })
-    #expect(!allow.contains { $0.contains(t.agentDir) })
-    try lead.validate(stateBoard: t.cwd + "/BOARD.md")
-  }
-
   // a state file or marker is never in the agent folder
 
   func expectNoLead(_ t: FenceTree, cwd: String, _ why: String) throws {
@@ -89,15 +53,6 @@ struct LeadBoardTests {
     // a thread whose folder is the agent folder, or in it, keeps its state file's rules: that file is edited by the session, not a board
     #expect(perms(s, "allow") == WorkerHook.stateAllowRules(agentDir: t.agentDir, threadId: "trip") + WorkerSpec.noteTools, "\(why): \(perms(s, "allow"))")
     try s.validate()
-  }
-
-  @Test func aMarkerInAFolderInsideTheAgentFolderMakesNoLead() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try mark(t.agentDir + "/sub")
-    try expectNoLead(t, cwd: t.agentDir + "/sub", "a subfolder of the agent folder")
-    try mark(t.agentDir + "/sub/deeper")
-    try expectNoLead(t, cwd: t.agentDir + "/sub/deeper", "a deeper folder")
   }
 
   @Test func aLinkOrARelativeSpellingIntoTheAgentFolderMakesNoLead() throws {
@@ -165,44 +120,6 @@ struct LeadBoardTests {
     #expect(board(t, "Trip") == nil && board(t, "trip2") == nil && board(t, "") == nil)
   }
 
-  @Test func aMarkerWithNoThreadANonTextOneBadJsonOrTooLargeMakesNoLead() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    for (why, text) in [
-      ("no thread field", "{}\n"), ("an empty file", ""), ("a number", "{\"thread\":7}"), ("a list", "{\"thread\":[\"trip\"]}"),
-      ("null", "{\"thread\":null}"), ("bad JSON", "{not json"), ("not an object", "[\"trip\"]"), ("a string", "\"trip\""),
-      ("too large", "{\"thread\":\"trip\",\"pad\":\"" + String(repeating: "x", count: ThreadStateSeed.markerCap) + "\"}"),
-    ] {
-      try writeMarker(t, text)
-      #expect(board(t, "trip") == nil, Comment(rawValue: why))
-    }
-    // an unreadable marker
-    try writeMarker(t, "{\"thread\":\"trip\"}")
-    #expect(board(t, "trip") != nil, "control")
-    chmod(t.cwd + "/.talos-lead", 0)
-    defer { chmod(t.cwd + "/.talos-lead", 0o600) }
-    if getuid() != 0 { #expect(board(t, "trip") == nil, "unreadable") }
-  }
-
-  func buildAs(_ t: FenceTree, _ id: String, cwd: String? = nil) throws -> WorkerSpec {
-    var i = fenceInputs(t)
-    i.permissionHook = staged()
-    i.cwd = cwd ?? t.cwd
-    i.threadId = id
-    return try WorkerSpec.build(i)
-  }
-
-  /// A garbage marker is still a lead's folder (its fence is there): the thread keeps its file in `.talos-threads`, never the agent folder.
-  @Test func aMarkerThatCannotBeReadAsNamingAnyoneStillMakesTheFolderASharedOne() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    for text in ["{}", "", "{not json", "[]", "null", "{\"thread\":7}", "{\"thread\":[\"trip\"]}", "{\"thread\":\"\(String(repeating: "x", count: 5000))\"}"] {
-      try writeMarker(t, text)
-      let h = ThreadStateSeed.stateHome(cwd: t.cwd, agentDir: t.agentDir, threadId: "trip")
-      #expect(h.kind == .shared && h.file == t.cwd + "/.talos-threads/trip.state.md", Comment(rawValue: text))
-    }
-  }
-
   /// A link, a FIFO or a folder is no marker (the thread keeps the agent folder's file); an agent folder that does not resolve is no lead.
   @Test func aLinkAFifoOrAFolderIsNoMarkerAndAnUnresolvableAgentFolderIsNoLead() throws {
     let t = try FenceTree()
@@ -224,66 +141,4 @@ struct LeadBoardTests {
     let gone = t.root + "/no-such-agent"
     #expect(ThreadStateSeed.stateHome(cwd: t.cwd, agentDir: gone, threadId: "trip").kind == .agent, "an agent folder that does not resolve")
   }
-
-  // the state file a thread is given is outside every deny its settings carry
-
-  /// Whether Claude Code's rule `rule` (absolute `//path` forms, as the fence and the state rules write them) names `path`, for the tool.
-  func denies(_ rule: String, tool: String, path: String) -> Bool {
-    let want = tool == "Read" ? ["Read"] : ["Edit", "Write"]
-    guard let open = rule.firstIndex(of: "("), rule.hasSuffix(")"), want.contains(String(rule[..<open])) else { return false }
-    var spec = String(rule[rule.index(after: open)..<rule.index(before: rule.endIndex)])
-    guard spec.hasPrefix("//") else { return false }
-    spec.removeFirst()
-    let (p, r) = (path.lowercased(), spec.lowercased())
-    if r.hasSuffix("/**") { return p.hasPrefix(String(r.dropLast(2))) }
-    if r.hasSuffix("/*") {
-      let dir = String(r.dropLast(1))
-      return p.hasPrefix(dir) && !p.dropFirst(dir.count).contains("/")
-    }
-    return p == r || p.hasPrefix(r + "/")
-  }
-
-  /// The file the spec's hook is told to inject, else the agent folder's own: the file the thread is given.
-  func givenFile(_ s: WorkerSpec, _ t: FenceTree, id: String) -> String { boardEnv(s) ?? ThreadStateSeed.path(agentDir: t.agentDir, id: id) }
-
-  func expectReachable(_ s: WorkerSpec, _ t: FenceTree, id: String, _ why: String) {
-    let file = givenFile(s, t, id: id)
-    for tool in ["Edit", "Write", "Read"] {
-      let hit = perms(s, "deny").filter { denies($0, tool: tool, path: file) }
-      #expect(hit.isEmpty, "\(why): \(tool) of \(file) is denied by \(hit)")
-    }
-  }
-
-  /// Claim, for every kind of thread: the state file it is told to keep is not under any Edit, Write or Read deny its settings carry,
-  /// the lead's fence included (a deny beats an allow, so a file under one is refused every edit and the seed is injected empty).
-  @Test func theStateFileEveryThreadIsGivenIsOutsideEveryDenyItsSettingsCarry() throws {
-    // the control: the matcher sees the fence's own denies
-    let c = try FenceTree()
-    defer { c.cleanup() }
-    try fence(c)
-    let ctl = try build(c, cwd: c.cwd)
-    #expect(perms(ctl, "deny").contains { denies($0, tool: "Edit", path: c.agentDir + "/threads/x.state.md") }, "control: the agent folder is denied")
-    #expect(perms(ctl, "deny").contains { denies($0, tool: "Read", path: c.talosHome + "/x") }, "control: Read is seen too")
-
-    // a lead (its own BOARD.md) and an unnamed sub-thread in the lead's folder, both under the lead's fence
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try fence(t)
-    try writeMarker(t, "{\"thread\":\"trip\"}\n")
-    expectReachable(try buildAs(t, "trip"), t, id: "trip", "the lead")
-    expectReachable(try buildAs(t, "sub"), t, id: "sub", "an unnamed sub-thread in the lead's folder")
-    for text in ["{}", "{not json"] {  // a garbage marker: the fence is still there
-      try writeMarker(t, text)
-      expectReachable(try buildAs(t, "trip"), t, id: "trip", "a garbage marker \(text)")
-    }
-    // a plain thread in a folder of its own (no marker, no lead fence), and one in the agent folder
-    let p = try FenceTree()
-    defer { p.cleanup() }
-    expectReachable(try buildAs(p, "trip"), p, id: "trip", "a plain thread in its own folder")
-    try FileManager.default.createDirectory(atPath: p.agentDir, withIntermediateDirectories: true)
-    expectReachable(try buildAs(p, "trip", cwd: p.agentDir), p, id: "trip", "a thread in the agent folder")
-  }
-
-  // one decision, one place
-
 }

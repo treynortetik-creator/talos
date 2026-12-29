@@ -1,33 +1,15 @@
-// "Behind the curtain" paging by seq and its live tail: the store pages backwards from the newest, the runner mirrors streaming text to a
-// live file the bridge process reads, and the service answers the new fields only to an ask that carries one (an older app never sees them).
-import { afterEach, describe, expect, it } from 'bun:test'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, it } from 'bun:test'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { WorkerEntry } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { fileSdkStore } from '../../src/sdk-thread/store.ts'
-import { livePath, readLive, TraceStore, tracePath } from '../../src/sdk-thread/trace.ts'
+import { livePath, TraceStore, tracePath } from '../../src/sdk-thread/trace.ts'
 import { threadTraceService } from '../../src/sdk-thread/trace-service.ts'
-
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
+import { testTempDir } from '../temp-dirs.ts'
 
 function setup(n = 0) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-trace-page-')))
-  dirs.push(home)
+  const home = realpathSync(testTempDir('talos-trace-page-'))
   const clock = fakeClock()
   const store = new TraceStore({ home, now: () => clock.now(), clock, flushMs: 50 })
   for (let i = 1; i <= n; i++)
@@ -35,11 +17,6 @@ function setup(n = 0) {
   return { home, clock, store }
 }
 const texts = (p: { events: readonly object[] }) => p.events.map((e) => (e as { text?: unknown }).text)
-const delta = (text: string) => ({
-  type: 'stream_event',
-  event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
-})
-const start = { type: 'stream_event', event: { type: 'message_start', message: { id: 'a1' } } }
 
 describe('paging by seq', () => {
   it('before_seq walks back page by page with no gap and no repeat, to the start', () => {
@@ -53,43 +30,6 @@ describe('paging by seq', () => {
       before = p.prev_seq as number
     }
     expect(seen).toEqual(['m1', 'm2', 'm3', 'm4', 'm5'])
-  })
-})
-
-describe('the live tail', () => {
-  it('streaming text is mirrored to a live file the other process can read, and gone once the message is kept', () => {
-    const { home, clock, store } = setup()
-    store.append('main', start)
-    store.append('main', delta('The sea '))
-    store.append('main', delta('is wide'))
-    clock.advance(60)
-    expect(readLive(home, 'main', clock.now())).toEqual(['The sea is wide'])
-    store.append('main', {
-      type: 'assistant',
-      message: { id: 'a1', content: [{ type: 'text', text: 'The sea is wide.' }] },
-    })
-    expect(readLive(home, 'main', clock.now())).toEqual([])
-    expect(readdirSync(join(home, 'threads')).filter((n) => n.includes('live'))).toEqual([])
-  })
-})
-
-describe('the service', () => {
-  const sdk = (home: string, id = 'main') =>
-    fileSdkStore(home).save(id, {
-      entry: WorkerEntry.parse({ state: 'live', tmux: `t-${id}`, cwd: '/nohome/alex/main', runtime: 'sdk' }),
-      owed: false,
-      start: null,
-    })
-  const base = { thread_id: 'main', after_seq: 0, limit: 50 }
-  const ask = (o: Record<string, unknown> = {}) => ({ ...base, ...o }) as never
-
-  it('a thread that is not on the SDK gets an empty page and no live text, even with a live file', () => {
-    const { home, clock } = setup(1)
-    sdk(home)
-    mkdirSync(join(home, 'threads'), { recursive: true })
-    writeFileSync(livePath(home, 'other'), JSON.stringify({ at: clock.now(), texts: ['secret'] }))
-    const a = threadTraceService(home, () => clock.now()).page(ask({ thread_id: 'other', live: true }))
-    expect(a).toEqual({ thread_id: 'other', events: [], next_seq: 0, has_more: false })
   })
 })
 
@@ -119,5 +59,75 @@ describe('a roll in the middle of a read', () => {
       },
     })
     expect(store.read('main').map((e) => e.seq)).toEqual([1, 2, 3, 4])
+  })
+})
+
+it('a non-SDK thread exposes neither saved nor live text', () => {
+  const { home, clock, store } = setup()
+  fileSdkStore(home).save('main', {
+    entry: WorkerEntry.parse({ state: 'live', tmux: 't-main', cwd: '/nohome/alex/main', runtime: 'sdk' }),
+    owed: false,
+    start: null,
+  })
+  store.append('other', { type: 'assistant', message: { content: [{ type: 'text', text: 'private' }] } })
+  mkdirSync(join(home, 'threads'), { recursive: true })
+  writeFileSync(livePath(home, 'other'), JSON.stringify({ at: clock.now(), texts: ['secret'] }))
+  const page = threadTraceService(home, () => clock.now()).page({
+    thread_id: 'other',
+    after_seq: 0,
+    limit: 50,
+    live: true,
+  } as never)
+  expect(page).toEqual({ thread_id: 'other', events: [], next_seq: 0, has_more: false })
+})
+
+const lines = (home: string, thread = 'main') =>
+  readFileSync(tracePath(home, thread), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as Record<string, unknown>)
+const delta = (id: string, index: number, text: string) => ({
+  type: 'stream_event',
+  event: { type: 'content_block_delta', index, delta: { type: 'text_delta', text } },
+  message_id: id,
+})
+const start = (id: string) => ({ type: 'stream_event', event: { type: 'message_start', message: { id } } })
+const asst = (id: string, ...content: unknown[]) => ({ type: 'assistant', message: { id, role: 'assistant', content } })
+
+describe('a tool item carries the state of its ask', () => {
+  it('writes the ask as an approval_request, then the answer, and the tool result carries the answer', () => {
+    const { home, store } = setup()
+    store.append(
+      'main',
+      asst('m1', { type: 'tool_use', id: 'tu1', name: 'Write', input: { file_path: 'a', content: 'x' } }),
+    )
+    store.approval('main', { requestId: 'req1', toolUseId: 'tu1', tool: 'Write', state: 'pending', prompt: 'Write a?' })
+    store.approval('main', { requestId: 'req1', toolUseId: 'tu1', tool: 'Write', state: 'accept' })
+    store.append('main', {
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'ok' }] },
+    })
+    const ls = lines(home)
+    expect(ls.find((l) => l.decision === 'accept')).toMatchObject({ requestId: 'req1', toolUseId: 'tu1' })
+    expect(ls.find((l) => l.type === 'tool' && l.status === 'completed')).toMatchObject({ approval: 'accept' })
+  })
+})
+
+describe('partial text is folded', () => {
+  it('keeps a stream that broke as an interrupted message, cut at the size cap, before the error', () => {
+    const { home, store } = setup()
+    store.append('main', start('m1'))
+    store.append('main', delta('m1', 0, 'é'.repeat(40_000))) // 80 KB
+    store.error('main', 'child died')
+    const ls = lines(home)
+    expect(ls.map((l) => [l.type, l.status])).toEqual([
+      ['assistant_message', 'interrupted'],
+      ['error', 'failed'],
+    ])
+    const text = ls[0]?.text as string
+    expect(text).toStartWith('é')
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(32 * 1024)
+    expect(ls[0]).toMatchObject({ truncated: true })
+    expect(store.live('main')).toEqual([])
   })
 })

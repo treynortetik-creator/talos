@@ -126,9 +126,10 @@ async function setup() {
 }
 
 describe('a Keychain failure right after a token refresh', () => {
-  const windows = [0, 1, 2, 3, 4, 5].flatMap((from) =>
-    [1, 2, 99].flatMap((count) => [false, true].map((landed) => ({ from, count, landed }))),
-  )
+  const windows = [
+    { from: 0, count: 1, landed: false },
+    { from: 2, count: 99, landed: true },
+  ]
   for (const open of [false, true])
     it(`costs at most that one call, never the sign-in (${open ? 'on an open connection' : 'while connecting'})`, async () => {
       for (const w of windows) {

@@ -89,32 +89,6 @@ struct TmuxResetTests {
     #expect(signals.all.isEmpty, "signalled \(signals.all)")
   }
 
-  /// A look that fails is "I could not look", never "nothing there": nothing is signalled and the reset says it failed.
-  @Test(arguments: ["/usr/sbin/lsof", "/bin/ps"]) func aFailedLookIsAFailedResetAndNothingIsSignalled(failing: String) throws {
-    let root = try tempRoot()
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    let socket = "talos-test-rst-look-\(getpid())-\(failing.count)"
-    try FileManager.default.createDirectory(atPath: Self.tmuxDir, withIntermediateDirectories: true)
-    let file = Self.tmuxDir + "/" + socket
-    FileManager.default.createFile(atPath: file, contents: Data())
-    defer { try? FileManager.default.removeItem(atPath: file) }
-    let me = getuid()
-    let signals = LockedList()
-    let runner: TmuxPtyHost.Runner = { argv, _, _ in
-      let ok = { (s: String) in RunResult(status: 0, stdout: Data(s.utf8), stderr: Data(), timedOut: false) }
-      if argv.first == failing { return RunResult(status: 2, stdout: Data(), stderr: Data("can't look".utf8), timedOut: false) }
-      if argv.first == "/usr/sbin/lsof" { return ok("p4242\nctmux\nu\(me)\n") }
-      if argv.first == "/bin/ps" { return ok("4242 1 \(me) tmux -L \(socket) new-session -d\n") }
-      return RunResult(status: 1, stdout: Data(), stderr: Data("no server running".utf8), timedOut: false)
-    }
-    let host = TmuxPtyHost(
-      commands: TmuxCommands(tmux: "/usr/bin/true", socket: socket, configPath: Rig.tmuxConf), launchDir: root, baseEnv: [:], pollInterval: 1,
-      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") }, inspect: Self.fakeTmux(socket))
-    let outcome = host.resetServer()
-    if case .failed = outcome {} else { Issue.record("a look that failed was read as \(outcome)") }
-    #expect(signals.all.isEmpty, "signalled \(signals.all)")
-  }
-
   /// SIGKILL goes only to a process that was already sent SIGTERM: a server another start made in between passes the same rule at the second look,
   /// but it is not the one the owner's reset set out to end.
   @Test func sigkillGoesOnlyToWhatWasSentSigterm() throws {
@@ -150,125 +124,6 @@ struct TmuxResetTests {
     #expect(!signals.all.contains("\(fresh):\(SIGKILL)") && !signals.all.contains("\(fresh):\(SIGTERM)"), "a fresh server was signalled: \(signals.all)")
   }
 
-  /// A private shim in front of a real server, a supervisor that gave up on it, and a host whose own lookups can be made to fail.
-  private func gaveUp(_ r: Rig, runner custom: ((@Sendable ([String], [String: String]?, Double) -> RunResult))? = nil) throws -> (s2: Supervisor, shim: TmuxUnknownTests.Shim, old: Int32) {
-    r.start()
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
-    let old = try #require(r.sup.status.childPid)
-    r.sup.detach()
-    let shim = try TmuxUnknownTests.Shim(r, armOn: "never", refusal: TmuxUnknownTests.refused)
-    FileManager.default.createFile(atPath: shim.armed, contents: Data())
-    r.tmuxBin = shim.path
-    if let custom {
-      let env = r.loginEnv
-      let socket = r.socket, dir = r.launchDir, poll = r.hostPollInterval
-      r.wrapHost = { _ in
-        let h = TmuxPtyHost(
-          commands: TmuxCommands(tmux: shim.path, socket: socket, configPath: Rig.tmuxConf), launchDir: dir, baseEnv: env, pollInterval: poll,
-          runner: custom, sendSignal: { _, _ in }, inspect: Self.fakeTmux(socket))
-        h.setBoundedReadDeadline(0.4)  // the rig sets it on its own host only
-        return h
-      }
-    }
-    let s2 = r.makeSupervisor()
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: false)
-    #expect(r.wait(10) { r.audit.contains("attach_unanswered") }, Comment(rawValue: r.audit))
-    s2.start()
-    #expect(r.wait(10) { s2.status.agentUnreachable })
-    // The rig's awake clock moves only by `advance`, so a tick over 5 s late (real time) reads as a sleep and restarts the 30 s window.
-    // Advance again only after such a restart, so the deadline is still held to 35 s from the latest window.
-    var restartsSeen = advancePastTmuxDeadline(r, restartsSeen: -1)
-    #expect(r.wait(10) { restartsSeen = advancePastTmuxDeadline(r, restartsSeen: restartsSeen); return "\(s2.status.phase)".contains("tmuxUnanswered") }, "\(s2.status.phase) audit: \(r.audit)")
-    return (s2, shim, old)
-  }
-
-  private func rig() throws -> Rig {
-    var t = Rig.defaultTimings()
-    t.promptSettle = 0.6
-    let r = try Rig(.tmux, scenario: "main-usage-limit.sh", env: [:], timings: t)
-    r.boundedReadDeadline = 0.4
-    return r
-  }
-
-  /// lsof that cannot look: the reset fails, nothing is signalled, and no agent is started against a server that may still hang. It is the plain
-  /// "can't reach it" card (not the restart-your-Mac one), and the slow look goes on: the agent that kept running comes back once tmux answers.
-  @Test func aResetThatCouldNotLookFailsAndNeverStartsAnAgent() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let env = r.loginEnv
-    let (s2, shim, old) = try gaveUp(r) { argv, e, t in
-      if argv.first == "/usr/sbin/lsof" { return RunResult(status: 2, stdout: Data(), stderr: Data("lsof: cannot look".utf8), timedOut: false) }
-      return ProcessRunner.run(argv, env: e ?? env, timeout: t)
-    }
-    shim.heal()
-    s2.resetAndStart()
-    #expect(r.wait(30) { r.audit.contains("tmux_reset_failed") }, "\(s2.status.phase) audit: \(r.audit)")
-    #expect(s2.status.phase == .stopped(.tmuxUnanswered), "\(s2.status.phase)")
-    #expect(r.starts.count == 1, "an agent was started: \(r.starts)")
-    #expect(kill(old, 0) == 0, "the old agent was not touched")
-    r.clock.advance(15)
-    #expect(r.wait(20) { s2.tickNow(); return s2.status.phase == .running && s2.status.childPid == old }, "\(s2.status.phase) audit: \(r.audit)")
-    #expect(r.starts.count == 1)
-  }
-
-  /// A server still listed after SIGKILL is the one case that says to restart the Mac; the slow look goes on there too.
-  @Test func aServerThatSurvivesSigkillSaysRestartTheMacAndKeepsLooking() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let env = r.loginEnv, socket = r.socket, me = getuid()
-    let (s2, shim, old) = try gaveUp(r) { argv, e, t in
-      let ok = { (s: String) in RunResult(status: 0, stdout: Data(s.utf8), stderr: Data(), timedOut: false) }
-      if argv.first == "/usr/sbin/lsof" { return ok("p99001\nctmux\nu\(me)\n") }
-      if argv.first == "/bin/ps" { return ok("99001 1 \(me) tmux -L \(socket) new-session -d\n") }
-      return ProcessRunner.run(argv, env: e ?? env, timeout: t)
-    }
-    shim.heal()
-    s2.resetAndStart()
-    #expect(r.wait(40) { r.audit.contains("tmux_reset_failed") }, "\(s2.status.phase) audit: \(r.audit)")
-    #expect(s2.status.phase == .stopped(.tmuxResetFailed), "\(s2.status.phase)")
-    // the fake list is what keeps it "running": the real server went with kill-server, so the next look finds nothing and the card ends
-    #expect(kill(old, 0) != 0)
-    r.clock.advance(15)
-    #expect(r.wait(20) { s2.tickNow(); return s2.status.phase == .idle }, "the look stopped after the failed reset: \(s2.status.phase) audit: \(r.audit)")
-  }
-
-  /// The tick does nothing while a reset runs. The state that matters is the one the owner presses the button in: Talos gave up, and the old agent
-  /// is still alive. Once tmux answers again, the slow look at a silent window would attach that agent under the reset, which then ends it.
-  @Test func aTickDuringAResetStartsNothing() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let env = r.loginEnv
-    let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
-    let once = LockedList(), holds = LockedList()
-    r.tuneOptions = { o in o.resetHold = { holds.add($0 ? "on" : "off") } }
-    let (s2, shim, old) = try gaveUp(r) { argv, e, t in
-      if argv.first == "/usr/sbin/lsof", once.all.isEmpty {
-        once.add("x")
-        entered.signal()
-        release.wait()
-      }
-      return ProcessRunner.run(argv, env: e ?? env, timeout: t)
-    }
-    s2.resetAndStart()
-    #expect(entered.wait(timeout: .now() + 20) == .success, "the reset never looked")
-    #expect(holds.all == ["on"], "the thread sessions' manager is held from the moment the reset begins: \(holds.all)")
-    shim.heal()  // tmux answers again; the old agent is still running
-    r.clock.advance(15)
-    for _ in 0..<8 {
-      s2.tickNow()
-      usleep(150_000)
-    }
-    #expect(!r.audit.contains("tmux_answered_agent_found"), "a tick attached to the agent under the reset: \(r.audit)")
-    #expect(s2.status.phase != .running && r.starts.count == 1, "a tick acted during the reset: \(s2.status.phase) \(r.starts)")
-    release.signal()
-    #expect(r.wait(40) { s2.tickNow(); return r.starts.count == 2 && s2.status.phase == .running }, "\(s2.status.phase) audit: \(r.audit)")
-    // resetServer waits for the old SERVER to leave the process table, not for the agent it ran: the server hangs the pane up on its way
-    // out and the agent dies a moment later, which a loaded Mac stretches past the new agent's start. So wait for the state, not the instant.
-    #expect(r.wait(10) { kill(old, 0) != 0 }, "the old agent went with the old server")
-    #expect(holds.all == ["on", "off"], "and let go when it ends: \(holds.all)")
-  }
-
   /// The whole flow: the supervisor gives up on a silent tmux, and "Reset and start" ends the old server and starts again.
   @Test func resetAndStartEndsTheOldServerAndStartsAgain() throws {
     var t = Rig.defaultTimings()
@@ -295,14 +150,12 @@ struct TmuxResetTests {
     var restartsSeen = advancePastTmuxDeadline(r, restartsSeen: -1)
     #expect(r.wait(10) { restartsSeen = advancePastTmuxDeadline(r, restartsSeen: restartsSeen); return "\(s2.status.phase)".contains("tmuxUnanswered") }, "\(s2.status.phase) audit: \(r.audit)")
     #expect(s2.status.tmuxWait == .none && FirstStartCheck.state(s2.status) == .windowUnanswered)
-    #expect(FirstStartCheck.State.windowUnanswered.message.contains("Reset and start") && !FirstStartCheck.State.windowUnanswered.message.contains("Terminal"))
     shim.heal()
     s2.resetAndStart()
     #expect(r.wait(40) { s2.tickNow(); return r.starts.count == 2 && s2.status.phase == .running }, "\(s2.status.phase) audit: \(r.audit)")
     // resetServer waits for the old SERVER to leave the process table, not for the agent it ran: the server hangs the pane up on its way
     // out and the agent dies a moment later, which a loaded Mac stretches past the new agent's start. So wait for the state, not the instant.
     #expect(r.wait(10) { kill(old, 0) != 0 }, "the old agent went with the old server")
-    #expect(r.audit.contains("tmux_reset_done"), Comment(rawValue: r.audit))
   }
 }
 

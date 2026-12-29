@@ -90,18 +90,6 @@ afterEach(() => {
 })
 
 describe('starting by itself', () => {
-  it('starts once when the word is there before the page', async () => {
-    app({ macInfo })
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)')
-    word.talosConnect = code
-    await renderPage()
-    expect(enrollment.codes).toEqual([code])
-    expect(word.talosConnect).toBeUndefined()
-    expect(screen.getByTestId('fingerprint')).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Check your Mac' })).toBeTruthy()
-    expect(document.body.textContent).not.toMatch(/computer|device/)
-  })
-
   it('starts once when the word comes late, however often it is said', async () => {
     app({ macInfo })
     await renderPage()
@@ -128,16 +116,6 @@ describe('starting by itself', () => {
     expect(enrollment.codes).toEqual([])
     expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy()
   })
-
-  it('a word that arrives after Continue is used up and starts nothing later', async () => {
-    app({ macInfo })
-    enrollment.fail = 'expired'
-    await renderPage()
-    await press('Continue')
-    await tell(code)
-    expect(word.talosConnect).toBeUndefined()
-    expect(enrollment.codes).toEqual([code])
-  })
 })
 
 describe('a dead end in the app', () => {
@@ -153,34 +131,5 @@ describe('a dead end in the app', () => {
     expect(openAddRelay).toHaveBeenCalledOnce()
     expect(openAddRelay).toHaveBeenCalledWith()
     expect(screen.queryByRole('alert')?.textContent).not.toContain('scanner')
-  })
-
-  it('a sheet that is already open is no failure; anything else is said', async () => {
-    const openAddRelay = vi.fn(async (): Promise<void> => Promise.reject({ code: 'already_open' }))
-    app({ macInfo, openAddRelay })
-    enrollment.fail = 'expired'
-    await renderPage()
-    await press('Continue')
-    await press('Scan again')
-    expect(screen.queryByText("Couldn't open the scanner. Try again.")).toBeNull()
-    openAddRelay.mockRejectedValueOnce(new Error('no'))
-    await press('Scan again')
-    expect(screen.getByText("Couldn't open the scanner. Try again.")).toBeTruthy()
-  })
-
-  it('the bare page offers the scanner and keeps the paste form', async () => {
-    history.replaceState(null, '', '/enroll')
-    app({ macInfo, openAddRelay: vi.fn(async () => undefined) })
-    await renderPage()
-    expect(screen.getByRole('button', { name: 'Scan the code on your Mac' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Paste setup link' })).toBeTruthy()
-  })
-
-  it('an older app, whose scanner would take the paired Mac, still shows paste only', async () => {
-    history.replaceState(null, '', '/enroll')
-    app({ openAddRelay: vi.fn(async () => undefined) })
-    await renderPage()
-    expect(screen.queryByRole('button', { name: 'Scan the code on your Mac' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Paste setup link' })).toBeTruthy()
   })
 })

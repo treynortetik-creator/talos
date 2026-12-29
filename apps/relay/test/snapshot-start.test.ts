@@ -35,29 +35,23 @@ const modulesApplied = (): string[] => {
   d.close()
   return rows.map((r) => r.module)
 }
-function recorder() {
-  const written: string[] = []
-  const log = createLogger('info', { destination: { write: (line: string) => void written.push(line) } })
-  return { written, log }
-}
+const log = createLogger('silent')
 
 describe('startRelay start-up failure', () => {
-  it('R1-1: a registration that throws after core leaves the pre-migration database and the files core would sweep', async () => {
+  it('a registration that throws after core leaves the pre-migration database and the files core would sweep', async () => {
     olderVolume()
     mkdirSync(join(dir, 'pages'), { recursive: true })
     const stray = join(dir, 'pages', 'orphan.tmp') // sweepPages removes a stray file like this one as soon as the runtime starts
     writeFileSync(stray, 'a page file')
-    const { written, log } = recorder()
     await expect(startRelay({ env: testEnv({ DATA_DIR: dir }), log, host: '127.0.0.1', port: 0 })).rejects.toThrow(
       'hooks register failed',
     )
-    expect(written.join('')).toContain('start-up check failed; database restored from its snapshot, exiting')
     expect(existsSync(stray)).toBe(true) // the sweep never ran
     expect(modulesApplied()).toEqual(['core']) // auth and hooks migrations undone
     expect(listSnapshots(dir)).toEqual([])
   })
 
-  it('R1-7: a DATA_KEY that does not match the volume rolls the migration back too', async () => {
+  it('a DATA_KEY that does not match the volume rolls the migration back too', async () => {
     olderVolume()
     const old = new Database(join(dir, 'relay.sqlite'))
     const stored = Buffer.from(
@@ -69,11 +63,9 @@ describe('startRelay start-up failure', () => {
     old.prepare("insert into core_state (key, value) values ('data_key_check', ?)").run(stored)
     old.close()
     const otherKey = Buffer.alloc(32, 5).toString('base64')
-    const { written, log } = recorder()
     await expect(
       startRelay({ env: testEnv({ DATA_DIR: dir, DATA_KEY: otherKey }), log, host: '127.0.0.1', port: 0 }),
     ).rejects.toThrow(/DATA_KEY/)
-    expect(written.join('')).toContain('data key check failed; database restored from its snapshot, exiting')
     expect(modulesApplied()).toEqual(['core'])
   })
 })

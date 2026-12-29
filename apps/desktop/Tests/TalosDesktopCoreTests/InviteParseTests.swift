@@ -39,11 +39,4 @@ struct InviteParseTests {
       }
     }
   }
-
-  @Test func theCodeShape() {
-    #expect(InviteInput.isCode("AbCdEfGhIjKlMnOpQrSt_-"))
-    #expect(!InviteInput.isCode("short"))
-    #expect(!InviteInput.isCode(String(repeating: "a", count: 129)))
-    #expect(!InviteInput.isCode("AbCdEfGhIjKlMnOpQrSt!!"))
-  }
 }

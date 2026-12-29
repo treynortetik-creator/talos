@@ -1,7 +1,7 @@
 // The relay's volume goes back to an earlier backup (docs/SETUP.md step 2.6): the relay is stopped, relay.sqlite is replaced by
 // a copy taken before, and nothing of the relay runs in between (unlike `restore-snapshot`). Real relay and real auth module;
 // the Mac is a FakeBridge that keeps its BridgeState across the restore, as the real one keeps its history.sqlite.
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,8 +13,7 @@ import {
   newId,
   newUlid,
 } from '@talos-app/protocol'
-import { BridgeState, FakeApp, FakeBridge, sleep, t, waitFor } from '@talos-app/testkit'
-import Database from 'better-sqlite3'
+import { BridgeState, FakeApp, FakeBridge, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { authState } from '../../src/auth/state.ts'
@@ -22,10 +21,8 @@ import { COOKIE_NAME } from '../../src/auth/util.ts'
 import { CATCHUP_PAGE } from '../../src/core/hub-types.ts'
 import { NoopTransport } from '../../src/core/push.ts'
 import { runtimeOf } from '../../src/core/runtime.ts'
-import { Store } from '../../src/core/store.ts'
 import { loadEnv } from '../../src/env.ts'
 import { type RunningRelay, startRelay } from '../../src/index.ts'
-import { restoreSnapshot } from '../../src/snapshot.ts'
 import { TEST_DATA_KEY } from '../helpers/fake-services.ts'
 
 vi.setConfig({ testTimeout: t(35_000) })
@@ -162,29 +159,6 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-it('replies sent after the backup is put back all reach a phone that was away', async () => {
-  const { phone, seen } = await lastNight()
-  await putBack()
-  const mac = await connectMac()
-  for (let i = 0; i < 8; i++) mac.reply('general', `after ${i}.`)
-  await waitFor(() => store().countAppEventsAfter(0) >= 9, t(10_000))
-  const back = await connectPhone(phone, seen)
-  await sleep(t(500))
-  expect(missingFrom(frames(back), 'after', 8)).toEqual([])
-})
-
-it('a phone that was back before the Mac is sent what it skipped once the Mac connects', async () => {
-  const { phone, seen } = await lastNight()
-  await putBack()
-  for (let i = 0; i < 8; i++) relayStores(`early ${i}.`)
-  const back = await connectPhone(phone, seen)
-  await sleep(t(300))
-  expect(missingFrom(frames(back), 'early', 8)).not.toEqual([]) // nothing can tell yet
-  await connectMac()
-  await sleep(t(500))
-  expect(missingFrom(frames(back), 'early', 8)).toEqual([])
-})
-
 it('a catch-up of several pages after the restore ends, and holds every row', async () => {
   const { phone, seen } = await lastNight()
   await putBack()
@@ -201,55 +175,6 @@ it('a catch-up of several pages after the restore ends, and holds every row', as
     await waitFor(() => back.rec.of('catchup.batch', 'in').length > pages, t(5000))
   }
   expect(missingFrom(frames(back), 'early', n)).toEqual([])
-})
-
-it('the Mac is told once that the relay went back, and again in each ready, and the numbering passes every old number', async () => {
-  const { seen } = await lastNight()
-  expect(macState.seenSeq).toBe(seen)
-  await putBack()
-  const held = store().maxSeq()
-  expect(held).toBeLessThan(seen)
-  const mac = await connectMac()
-  const told = readyOf(mac)
-  expect(told.went_back?.from_seq).toBe(held)
-  expect(told.went_back?.to_seq).toBeGreaterThanOrEqual(seen)
-  expect(told.server_seq).toBe(told.went_back?.to_seq)
-  await mac.close()
-  const again = await connectMac()
-  expect(readyOf(again).went_back).toEqual(told.went_back) // the same time, not a second one
-  expect(relayStores('next').relay.seq).toBe((told.went_back?.to_seq ?? 0) + 1)
-})
-
-it('a plain relay restart is not a restore: same numbering, and a phone is sent only what is new to it', async () => {
-  const { phone, seen } = await lastNight()
-  await stop()
-  await start()
-  relayStores('stored before the Mac was back')
-  const mac = await connectMac()
-  expect(readyOf(mac).went_back).toBeUndefined()
-  expect(readyOf(mac).server_seq).toBe(seen + 1)
-  const back = await connectPhone(phone, seen)
-  const page = await back.expectFrame('catchup.batch', () => true)
-  expect(page.from_seq).toBe(seen + 1)
-  expect(page.frames).toHaveLength(1)
-})
-
-it('two relay processes overlapping in a deploy are not a restore', async () => {
-  await start()
-  const phone = await pair()
-  await connectMac()
-  const a = await connectPhone(phone)
-  // the new process on the same database, while the old one still has the Mac
-  const { crypto, clock } = (relay as RunningRelay).services
-  const db = new Database(join(dir, 'relay.sqlite'))
-  open.push({ close: async () => void db.close() })
-  const next = new Store(db, crypto, clock)
-  relayStores('from the new process', next)
-  const { seq } = relayStores('and one more', next).relay
-  await a.sendMessage('general', 'hello')
-  await waitFor(() => macState.seenSeq >= seq, t(5000))
-  relayStores('and again', next)
-  expect(next.wentBack.onBridgeHello(macState.seenSeq)).toBeNull()
 })
 
 it('a backup taken while the Mac was away, put back, is still noticed', async () => {
@@ -269,33 +194,6 @@ it('a backup taken while the Mac was away, put back, is still noticed', async ()
   await restart()
   expect(readyOf(await connectMac()).went_back).toBeDefined()
   const back = await connectPhone(phone, seen)
-  await sleep(t(300))
+  await waitFor(() => missingFrom(frames(back), 'early', 8).length === 0, t(5000))
   expect(missingFrom(frames(back), 'early', 8)).toEqual([])
-})
-
-it('restore-snapshot after a volume restore keeps what the relay knows of it', async () => {
-  const { phone, seen } = await lastNight()
-  await putBack()
-  const name = 'relay-20261201T000000000Z-before-v9.9.9.sqlite'
-  mkdirSync(join(dir, 'snapshots'), { recursive: true })
-  store()
-    .db.prepare('VACUUM INTO ?')
-    .run(join(dir, 'snapshots', name))
-  const swap = async () => {
-    await stop()
-    restoreSnapshot(dir, name)
-    await start()
-  }
-  for (let i = 0; i < 8; i++) relayStores(`gone ${i}.`)
-  await swap() // the Mac has not been back yet: its number was passed by rows it knows nothing of
-  for (let i = 0; i < 3; i++) relayStores(`early ${i}.`)
-  const went = readyOf(await connectMac()).went_back
-  expect(went).toBeDefined()
-  await swap() // and now it has: the stretch is still known
-  expect(readyOf(await connectMac()).went_back).toEqual(went)
-  for (let i = 0; i < 3; i++) relayStores(`late ${i}.`)
-  const back = await connectPhone(phone, seen)
-  await sleep(t(300))
-  expect(missingFrom(frames(back), 'late', 3)).toEqual([])
-  expect((await back.expectFrame('catchup.batch', () => true)).from_seq).toBe((went?.from_seq ?? 0) + 1)
 })

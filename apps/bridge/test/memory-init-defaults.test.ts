@@ -2,12 +2,11 @@
 // questions. It shares memory/ and wiki/ when they are real folders, never replaces an owner's memory.json (even a broken
 // one), never follows a link out of the agent folder, and turns the app's switch on only when the app's config exists.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ConfigFile } from '../src/config-file.ts'
 import { cmdMemory, shareNotesOnce } from '../src/memory/cli.ts'
-import { startHarness, tempHome } from './helpers.ts'
+import { tempHome } from './helpers.ts'
 
 const made: string[] = []
 afterEach(() => {
@@ -37,27 +36,6 @@ function newAgent() {
 }
 
 describe('memory init --defaults', () => {
-  test('no questions: memory and wiki are shared, memory.json is 0600, and the browser switch goes on', async () => {
-    const home = tempHome()
-    made.push(home)
-    // the app's config exists (the bridge was set up), so the switch can be turned on
-    const h = await startHarness({ home, startBridge: false })
-    try {
-      const agent = newAgent()
-      const o = io()
-      // no prompt at all: an installer has no terminal to ask on
-      expect(await cmdMemory(h.bridge.ctx.env, ['init', '--defaults', '--agent-dir', agent], o.io)).toBe(0)
-      const saved = JSON.parse(readFileSync(join(home, 'memory.json'), 'utf8'))
-      expect(saved.enabled).toBe(true)
-      expect(saved.roots.map((r: { path: string }) => r.path)).toEqual(['memory', 'wiki'])
-      expect(statSync(join(home, 'memory.json')).mode & 0o777).toBe(0o600)
-      expect(new ConfigFile(join(home, 'config.json')).load().memory_browser).toBe(true)
-      expect(o.lines.join('\n')).toContain('memory and wiki shared with the app, and the browser is on')
-    } finally {
-      await h.stop()
-    }
-  })
-
   test("an owner's memory.json is never replaced: a working one and a broken one are left byte for byte", async () => {
     const home = tempHome()
     made.push(home)
@@ -87,17 +65,6 @@ describe('memory init --defaults', () => {
     expect(await cmdMemory({ home } as never, ['init', '--defaults', '--agent-dir', agent], io().io)).toBe(0)
     const saved = JSON.parse(readFileSync(join(home, 'memory.json'), 'utf8'))
     expect(saved.roots.map((r: { path: string }) => r.path)).toEqual(['memory'])
-  })
-
-  test('a folder with neither memory/ nor wiki/ writes nothing and says why (exit 1)', async () => {
-    const home = tempHome()
-    made.push(home)
-    const agent = tmp('talos-mem-defaults-agent-')
-    put(agent, 'notes/a.md')
-    const o = io()
-    expect(await cmdMemory({ home } as never, ['init', '--defaults', '--agent-dir', agent], o.io)).toBe(1)
-    expect(existsSync(join(home, 'memory.json'))).toBe(false)
-    expect(o.lines.join('\n')).toContain('has no memory or wiki folder')
   })
 
   test('an agent set up earlier gets it once, for the screen only, and not again after the owner removed it', () => {

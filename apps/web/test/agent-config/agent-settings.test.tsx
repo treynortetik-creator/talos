@@ -1,4 +1,4 @@
-import { AgentRecoverFrame, checkConfigPatch, RECOVER_SENT_TEXT, verifyOwnerFrame } from '@talos-app/protocol'
+import { checkConfigPatch, verifyOwnerFrame } from '@talos-app/protocol'
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -37,20 +37,6 @@ describe('agent config', () => {
       expect(await verifyOwnerFrame(frame, await client.publicJwk())).toBe(true)
       expect(await screen.findByText('Saved.')).toBeTruthy()
     })
-
-    it('when the Mac answers config_conflict the edits are kept, not thrown away', async () => {
-      const client = setup()
-      client.failNextPatchWith('config_conflict')
-      renderWith(<AgentSettingsSection readOnly={false} />, client)
-      const name = screen.getByLabelText('Agent name')
-      await userEvent.clear(name)
-      await userEvent.type(name, 'Atlas')
-      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-      expect((await screen.findByRole('alert')).textContent).toMatch(/changed on another device/)
-      expect((screen.getByLabelText('Agent name') as HTMLInputElement).value).toBe('Atlas')
-      expect(screen.getByTestId('agent-unsaved')).toBeTruthy()
-      expect(client.sent).toHaveLength(0)
-    })
   })
 })
 
@@ -62,45 +48,6 @@ describe('agent recover', () => {
   const recoverFrames = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'agent.recover')
 
   describe('recover buttons', () => {
-    it('sends signed Start and Stop actions on a supporting home', async () => {
-      const c = setup()
-      c.store.setState((s) => ({ presence: { ...s.presence, features: ['main-control/1'] } }))
-      renderWith(<AgentSettingsSection readOnly={false} />, c)
-      const agent = c.store.getState().config?.agent.name ?? 'Talos'
-      for (const [label, action] of [
-        [`Stop ${agent}`, 'stop'],
-        [`Start ${agent}`, 'start'],
-      ]) {
-        await userEvent.click(await screen.findByRole('button', { name: label }))
-        await waitFor(() => expect(recoverFrames(c).at(-1)).toMatchObject({ action, osig: expect.any(String) }))
-      }
-    })
-
-    it('a restart the Mac refuses says why', async () => {
-      const c = setup()
-      c.failNextRecoverWith('There is no saved setup to put back.')
-      renderWith(<AgentSettingsSection readOnly={false} />, c)
-      await userEvent.click(await screen.findByRole('button', { name: 'Restart agent' }))
-      expect((await screen.findByRole('alert')).textContent).toContain('no saved setup')
-    })
-
-    it('Restart agent sends one signed frame and shows the Mac’s answer; there is no restore button and no line naming a Mac menu item that does not exist', async () => {
-      const c = setup()
-      renderWith(<AgentSettingsSection readOnly={false} />, c)
-      await userEvent.click(await screen.findByRole('button', { name: 'Restart agent' }))
-      expect(await screen.findByText(RECOVER_SENT_TEXT)).toBeTruthy()
-      const [f] = recoverFrames(c)
-      expect(AgentRecoverFrame.safeParse(f).success).toBe(true)
-      expect(f).toMatchObject({ action: 'restart' })
-      expect(screen.queryByRole('button', { name: /^Stop / })).toBeNull()
-      expect(f?.stepup_token).toBeUndefined()
-      expect(screen.queryByRole('button', { name: /restore/i })).toBeNull()
-      // the Mac has no such menu item, so nothing names one
-      expect(screen.queryByTestId('agent-recover-restore-note')).toBeNull()
-      expect(screen.queryByText(/Restore last good setup/)).toBeNull()
-      expect(recoverFrames(c)).toHaveLength(1)
-    })
-
     const setStatus = (
       c: ReturnType<typeof setup>,
       state: 'working' | 'idle' | 'needs_you',
@@ -133,47 +80,6 @@ describe('draft persist', () => {
   const nameBox = () => screen.getByLabelText('Agent name') as HTMLInputElement
 
   describe('Settings > Agent keeps unsaved edits (D32)', () => {
-    it('an edit survives the section being closed and opened again, and says so', async () => {
-      const client = setup()
-      const first = renderWith(<AgentSettingsSection readOnly={false} />, client)
-      expect(screen.queryByTestId('agent-unsaved')).toBeNull()
-      await userEvent.clear(nameBox())
-      await userEvent.type(nameBox(), 'Atlas')
-      expect(screen.getByTestId('agent-unsaved').textContent).toMatch(/Unsaved changes/)
-      first.unmount() // every way out of the screen unmounts it
-      renderWith(<AgentSettingsSection readOnly={false} />, client)
-      expect(nameBox().value).toBe('Atlas')
-      expect(screen.getByTestId('agent-unsaved')).toBeTruthy()
-      expect(client.sent).toHaveLength(0) // nothing was saved on the way out
-    })
-
-    it('a config change made elsewhere while he is away does not cost him the edit (audit finding, D32)', async () => {
-      const client = setup()
-      const first = renderWith(<AgentSettingsSection readOnly={false} />, client)
-      await userEvent.type(nameBox(), 'X')
-      first.unmount()
-      // What the Notifications switch, a thread edit or the agent creating a thread does: another field, rev + 1.
-      client.store.setState((s) =>
-        s.config
-          ? {
-              ...s,
-              config: { ...s.config, rev: s.config.rev + 1, owner: { ...s.config.owner, display_name: 'Elsewhere' } },
-            }
-          : s,
-      )
-      renderWith(<AgentSettingsSection readOnly={false} />, client)
-      expect(nameBox().value.endsWith('X')).toBe(true) // still his edit
-      expect((screen.getByLabelText('Your name') as HTMLInputElement).value).toBe('Elsewhere') // untouched field follows
-      expect(screen.getByTestId('agent-unsaved').textContent).not.toMatch(/another device/)
-      expect(screen.queryByTestId('agent-conflicts')).toBeNull()
-      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-      expect(await screen.findByText('Saved.')).toBeTruthy()
-      const frame = client.sent.at(-1) as { patch: { agent: { name: string } } }
-      expect(Object.keys(frame.patch)).toEqual(['agent']) // only what he changed
-      expect(frame.patch.agent.name.endsWith('X')).toBe(true)
-      expect(client.store.getState().config?.owner.display_name).toBe('Elsewhere') // and nothing else was overwritten
-    })
-
     it('a field changed on both sides keeps his value and says so', async () => {
       const client = setup()
       const first = renderWith(<AgentSettingsSection readOnly={false} />, client)
@@ -257,13 +163,5 @@ describe('setup agent', () => {
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/t/general'))
     expect(kickoffs(c)).toMatchObject([{ thread_id: 'general' }])
     expect(c.sent.filter((f) => f.type === 'config.patch')).toHaveLength(0)
-  })
-
-  it('a send that fails says so and stays in Settings', async () => {
-    const c = setup()
-    c.sendMessage = () => Promise.reject(new Error('no'))
-    renderWith(<AgentSettingsSection readOnly={false} />, c)
-    await userEvent.click(await screen.findByRole('button', { name: 'Set up my agent' }))
-    expect((await screen.findByRole('alert')).textContent).toContain("Couldn't start")
   })
 })

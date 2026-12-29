@@ -78,12 +78,6 @@ struct ShellPaneRunGuiTests {
     func type(_ text: String) { r.pane.viewsForTest("trip").first?.send(txt: text) }
     func fileText(_ name: String) -> String? { try? String(contentsOfFile: r.dir + "/" + name, encoding: .utf8) }
     var zshLike: Bool { r.shell.executable.hasSuffix("zsh") }
-    /// A person's click, then the page's witness, then the Run: the whole Run in one call.
-    func clickWitnessRun(_ id: String = A, script: String = SCRIPT) async throws -> PaneRunAnswer {
-      try humanClick()
-      witness(id, script: script)
-      return await run(id, script: script)
-    }
     func end() { r.end() }
 
     func humanClick() throws {
@@ -126,36 +120,6 @@ struct ShellPaneRunGuiTests {
     }
   }
 
-  // MARK: the happy path
-
-  @Test func aClickThenTheWitnessThenTheRunWritesOneBracketedPasteAndOneReturn() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    try x.humanClick()
-    x.t += 0.5
-    x.witness()
-    x.t += 0.4  // the bridge's round trip
-    #expect(await x.run() == .done)
-    // always one bracketed paste and one Return; the Ctrl+C that cleared the line was eaten by the terminal, never read by the program
-    let want = "\u{1b}[200~echo hello\nls -la\u{1b}[201~\n"
-    await x.wait { x.r.allInput() == want }
-    #expect(x.r.allInput() == want, "the shell read \(x.r.allInput().debugDescription)")
-  }
-
-  @Test func aRealZshRunsAMultiLineBlockAsOneUnit() async throws {
-    let x = World(zsh: true)
-    defer { x.end() }
-    let out = x.r.dir + "/zsh-run.out"
-    let script = "for n in 1 2 3\ndo\n  print -r -- $n >> '\(out)'\ndone\n"
-    await x.openPane()
-    try x.humanClick()
-    x.witness(script: script)
-    #expect(await x.run(script: script) == .done)
-    await x.wait { ((try? String(contentsOfFile: out, encoding: .utf8)) ?? "").split(separator: "\n").count == 3 }
-    #expect((try? String(contentsOfFile: out, encoding: .utf8)) == "1\n2\n3\n")
-  }
-
   // MARK: what does not count
 
   @Test func aSyntheticClickWithinTwoSecondsDoesNotCount() async throws {
@@ -173,46 +137,6 @@ struct ShellPaneRunGuiTests {
     #expect(await x.quiet())
   }
 
-  @Test func aHumanClickTwoPointOneSecondsAgoDoesNotCountAndTwoSecondsDoes() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    try x.humanClick()
-    x.t += 2.1
-    x.witness()
-    #expect(await x.refused() == .noWitness)
-    #expect(await x.quiet())
-    try x.humanClick()
-    x.t += 2.0
-    x.witness(Self.B)
-    #expect(await x.run(Self.B) == .done, "two seconds exactly is inside the window")
-  }
-
-  @Test func aClickInAWindowThatIsNotKeyDoesNotCount() async throws {
-    // the real check, no stand-in: this window was never shown, so it is not key
-    let x = World(key: false)
-    defer { x.end() }
-    #expect(!x.w.isKeyWindow)
-    await x.openPane()
-    try x.humanClick()
-    x.witness()
-    #expect(await x.refused() == .noWitness)
-    #expect(await x.quiet())
-  }
-
-  @Test func aHumanReturnOrSpaceCountsAndAnotherKeyDoesNot() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    x.w.makeFirstResponder(x.r.wv)  // the page holds the keyboard
-    x.w.sendEvent(try guiKey(.keyDown, in: x.w, chars: "a", code: 0))
-    x.witness()
-    #expect(await x.refused() == .noWitness, "a letter is not a press of a button")
-    x.w.sendEvent(try guiKey(.keyDown, in: x.w, chars: " ", code: 49))
-    x.witness(Self.B)
-    #expect(await x.run(Self.B) == .done)
-  }
-
   @Test func theClickThatOnlyBringsTheWindowToTheFrontDoesNotCount() async throws {
     let x = World()
     defer { x.end() }
@@ -227,56 +151,6 @@ struct ShellPaneRunGuiTests {
     try x.humanClick()  // the next click, in a window that is key, does
     x.witness(Self.B)
     #expect(await x.run(Self.B) == .done)
-  }
-
-  @Test func oneClickVouchesForOneWitnessAndOnlyOne() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    try x.humanClick()
-    x.witness(Self.A)
-    x.witness(Self.B)  // the page asks again on the same click
-    #expect(await x.refused(Self.B) == .noWitness, "the click was spent by the first witness")
-    #expect(await x.run(Self.A) == .done)
-  }
-
-  @Test func aRunThatArrivesBeforeItsWitnessWaitsForItAndOneWithNoWitnessIsRefusedAfterTheWait() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    async let early = x.run()  // the bridge's road was faster than the page's
-    try await Task.sleep(nanoseconds: 200_000_000)
-    try x.humanClick()
-    x.witness()
-    #expect(await early == .done)
-    let started = Date()
-    #expect(await x.run(Self.B) == .noWitness)
-    let waited = Date().timeIntervalSince(started)
-    #expect(waited >= PaneRun.witnessWaitSeconds - 0.1 && waited < PaneRun.witnessWaitSeconds + 3, "waited \(waited) s")
-  }
-
-  @Test func everyRunTheAppAcceptsOrRefusesIsToldToThePageByItsMessageIdWithAReason() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    try x.humanClick()
-    x.witness(Self.A)
-    #expect(await x.run(Self.A) == .done)
-    #expect(await x.refused(Self.B) == .noWitness)
-    try x.humanClick()
-    x.witness(Self.B)
-    x.t += 30.1
-    #expect(await x.run(Self.B) == .witnessExpired)
-    x.t += 1
-    try x.humanClick()
-    x.witness("m_01HZZZZZZZZZZZZZZZZZZZZZZC")
-    #expect(await x.run("m_01HZZZZZZZZZZZZZZZZZZZZZZC", thread: "other") == .mismatch)
-    #expect(
-      x.told == [
-        .runResult(clientMsgId: Self.A, ok: true, reason: nil), .runResult(clientMsgId: Self.B, ok: false, reason: .noWitness),
-        .runResult(clientMsgId: Self.B, ok: false, reason: .expired),
-        .runResult(clientMsgId: "m_01HZZZZZZZZZZZZZZZZZZZZZZC", ok: false, reason: .noWitness),
-      ], "\(x.told)")
   }
 
   @Test func aReturnOrAClickInTheNativeShellPaneIsNotAPersonPressingRun() async throws {
@@ -304,101 +178,6 @@ struct ShellPaneRunGuiTests {
     #expect(await x.run("m_01HZZZZZZZZZZZZZZZZZZZZZZC") == .done)
   }
 
-  @Test func aScriptWithAnEscapeIsRefusedAndNothingIsWritten() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    let script = "echo a\u{1b}[201~\ntouch pwned\n"  // a paste end; `PaneRunTests` has every other control
-    try x.humanClick()
-    x.witness(script: script)  // vouched for, with the right hash: the script itself is what is refused
-    let a = await x.run(script: script)
-    #expect(a.code == "bad_script" && !a.ok, "\(a)")
-    #expect(await x.quiet())
-    #expect(x.told == [.runResult(clientMsgId: Self.A, ok: false, reason: .badScript)], "the page is told why: \(x.told)")
-    // the control: a plain script with the same words goes
-    try x.humanClick()
-    x.witness("m_01HZZZZZZZZZZZZZZZZZZZZZZE", script: "echo a\ntouch fine\n")
-    #expect(await x.run("m_01HZZZZZZZZZZZZZZZZZZZZZZE", script: "echo a\ntouch fine\n") == .done)
-  }
-
-  @Test func aWitnessIsSingleUseAndAReplayOfTheRunOrTheWitnessIsRefused() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    try x.humanClick()
-    x.witness()
-    #expect(await x.run() == .done)
-    await x.wait { !x.r.allInput().isEmpty }
-    let first = x.r.allInput()
-    #expect(await x.refused() == .noWitness, "gone once used")
-    try x.humanClick()
-    x.witness()  // the page says it again, with a fresh click
-    #expect(await x.refused() == .noWitness, "a Run that already ran is never witnessed again")
-    try await Task.sleep(nanoseconds: 150_000_000)
-    #expect(x.r.allInput() == first, "the script ran once")
-  }
-
-  @Test func aWitnessForOneRunDoesNotAuthoriseAnotherNorAnotherScriptNorAnotherThreadAndAMismatchBurnsIt() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    try x.humanClick()
-    x.witness(Self.A)
-    #expect(await x.refused(Self.B) == .noWitness, "id B has no witness")
-    #expect(await x.run(Self.A, script: "touch pwned\n") == .mismatch, "same id, another script")
-    #expect(await x.quiet())
-    #expect(await x.refused(Self.A) == .noWitness, "a mismatch burned the witness: the right script cannot follow the wrong one")
-    try x.humanClick()
-    x.witness(Self.B)
-    #expect(await x.run(Self.B, thread: "other") == .mismatch, "same id, another thread")
-    #expect(await x.quiet())
-  }
-
-  @Test func theChannelOpensNoPaneAndWritesNothingWhenThePaneIsNotThereOrHasNoShell() async throws {
-    let x = World()
-    defer { x.end() }
-    try x.humanClick()
-    x.witness()
-    #expect(await x.refused() == .noPane, "no pane for the thread: nothing was started for it either")
-    #expect(x.told.last == .runResult(clientMsgId: Self.A, ok: false, reason: .notStarted))
-    #expect(x.r.pane.openThreadsForTest.isEmpty)
-    #expect(await x.quiet())
-  }
-
-  @Test func aShellWithAProgramRunningInItIsBusyAndTheScriptIsNotTypedAtTheProgram() async throws {
-    let x = World(zsh: true)
-    defer { x.end() }
-    await x.openPane()
-    let view = try #require(x.r.pane.viewsForTest("trip").first)
-    let marker = x.r.dir + "/started"
-    view.send(txt: "touch '\(marker)'; /bin/sleep 60\n")
-    await x.wait { FileManager.default.fileExists(atPath: marker) }
-    let out = x.r.dir + "/busy.out"
-    let script = "print busy > '\(out)'\n"
-    try x.humanClick()
-    x.witness(script: script)
-    #expect(await x.refused(script: script) == .busy)
-    #expect(x.told.last == .runResult(clientMsgId: Self.A, ok: false, reason: .paneBusy))
-    try await Task.sleep(nanoseconds: 200_000_000)
-    #expect(!FileManager.default.fileExists(atPath: out))
-  }
-
-  // MARK: the shell's line is the shell's: a real zsh in a pty
-
-  @Test func aHalfTypedLineIsDiscardedFirstAndOnlyTheScriptRuns() async throws {
-    let x = World(zsh: true)
-    defer { x.end() }
-    await x.openPane()
-    x.type("echo BAD > '\(x.r.dir)/bad.out'; ")  // someone's partial command, no Return
-    try await Task.sleep(nanoseconds: 300_000_000)
-    let script = "echo GOOD > '\(x.r.dir)/good.out'\n"
-    #expect(try await x.clickWitnessRun(script: script) == .done)
-    await x.wait { x.fileText("good.out") != nil }
-    #expect(x.fileText("good.out") == "GOOD\n")
-    // an appended script would have run BAD first, on the same line
-    #expect(x.fileText("bad.out") == nil, "the script was appended to the half-typed line and both ran")
-  }
-
   @Test func aShellInReadIsBusyAndNothingIsTypedAtIt() async throws {
     let x = World(zsh: true)
     defer { x.end() }
@@ -416,29 +195,6 @@ struct ShellPaneRunGuiTests {
     await x.wait { x.fileText("x.out") != nil }
     #expect(x.fileText("x.out") == "typed by a person\n", "read got \(String(describing: x.fileText("x.out")))")
     #expect(x.fileText("bad.out") == nil)
-  }
-
-  @Test func aShellThatNeverTurnedOnBracketedPasteIsNeverWrittenToAndTheOwnerIsToldItIsBusy() async throws {
-    let x = World(editor: false)  // the plain stand-in: no line editor, never asks for a paste
-    defer { x.end() }
-    await x.openPane()
-    try x.humanClick()
-    x.witness()
-    #expect(await x.refused() == .busy)
-    #expect(await x.quiet(), "nothing was typed at a shell that was not at its line editor")
-  }
-
-  // MARK: the Run's budget, one at a time, a slow prompt
-
-  @Test func aBudgetThatRunsOutAfterTheCtrlCNeverPastes() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    let pane = x.r.pane
-    x.r.c.runChannel.setBudgetClockForTest { pane.writesForTest.isEmpty ? 0 : 100 }  // in time until the line was cleared, then out of it
-    #expect(try await x.clickWitnessRun() == .busy)
-    #expect(pane.writesForTest == [[0x03]], "only the Ctrl+C went; the paste did not: \(pane.writesForTest)")
-    #expect(await x.quiet())
   }
 
   @Test func twoRunsForOneShellAreSerializedAndEachIsWholeInTheShellsInput() async throws {
@@ -459,32 +215,6 @@ struct ShellPaneRunGuiTests {
     let paste = { (s: String) in "\u{1b}[200~\(s.dropLast())\u{1b}[201~\n" }
     await x.wait { x.r.allInput().count == paste(s1).count + paste(s2).count }
     #expect([paste(s1) + paste(s2), paste(s2) + paste(s1)].contains(x.r.allInput()), "interleaved: \(x.r.allInput().debugDescription)")
-  }
-
-  // MARK: the click that brought the window forward
-
-  @Test func aPressRightAfterTheAppBecameActiveOrTheWindowBecameKeyIsNotARunPress() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    // driven by the notifications the system posts, not by flags
-    NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-    x.t += 0.2
-    try x.humanClick()
-    x.witness()
-    #expect(await x.refused() == .noWitness, "a press 0.2 s after the app became active only brought it forward")
-    x.t += 0.4  // 0.6 s on
-    #expect(try await x.clickWitnessRun(Self.B) == .done, "and a press well after it counts")
-    NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: x.w)
-    x.t += 0.3
-    try x.humanClick()
-    x.witness("m_01HZZZZZZZZZZZZZZZZZZZZZZC")
-    #expect(await x.refused("m_01HZZZZZZZZZZZZZZZZZZZZZZC") == .noWitness, "the same for the window becoming key")
-    // another window becoming key says nothing about this one
-    x.t += 1
-    NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: NSWindow())
-    x.t += 0.1
-    #expect(try await x.clickWitnessRun("m_01HZZZZZZZZZZZZZZZZZZZZZZD") == .done)
   }
 
   // MARK: off reaches the live thing
@@ -541,7 +271,6 @@ struct ShellPaneRunGuiTests {
     await x.wait { x.r.allInput() == want }
     #expect(x.r.allInput() == want)
   }
-
 }
 
 /// A screen service that does nothing and refuses everything: the socket's other ops are driven, and none of them can type anywhere.

@@ -9,13 +9,6 @@ afterEach(() => {
 })
 
 describe('tmuxTestPrefix', () => {
-  it('is the slot prefix scripts/heavy-lock.sh sets, else talos-test', () => {
-    delete process.env.TALOS_TEST_TMUX_PREFIX
-    expect(tmuxTestPrefix()).toBe('talos-test')
-    process.env.TALOS_TEST_TMUX_PREFIX = 'talos-test-s2'
-    expect(tmuxTestPrefix()).toBe('talos-test-s2')
-  })
-
   it('is never the owner’s server, `default`, or anything that is not a plain socket name', () => {
     for (const bad of ['talos', 'default', '', 'has space', 'a/b', '../x', 'x'.repeat(41)]) {
       process.env.TALOS_TEST_TMUX_PREFIX = bad

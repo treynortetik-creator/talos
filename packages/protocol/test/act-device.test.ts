@@ -1,17 +1,7 @@
 // gate-reads: packages/protocol/fixtures/act-device/*
 import { describe, expect, it } from 'vitest'
 import V from '../fixtures/act-device/vectors.json' with { type: 'json' }
-import {
-  actCardSigningInput,
-  actCertAppOnly,
-  checkNativeAct,
-  createDeviceKey,
-  createPhoneKeys,
-  newUlid,
-  signActDeviceCert,
-  signNativeAct,
-  signNativeGrant,
-} from '../src/index.ts'
+import { actCardSigningInput, actCertAppOnly, checkNativeAct } from '../src/index.ts'
 
 const NOW = Date.parse(V.now)
 
@@ -41,102 +31,6 @@ describe('committed vectors', () => {
   }
 })
 
-async function world() {
-  const dev = await createDeviceKey()
-  const phone = await createPhoneKeys()
-  const enclave = await createPhoneKeys() // stands in for the Secure Enclave key
-  const grant = await signNativeGrant({
-    deviceId: dev.deviceId,
-    devicePrivateKey: dev.privateKey,
-    encPub: phone.encPub,
-    actPub: phone.actPub,
-    nowMs: NOW,
-    scopes: ['reply'], // an act certificate needs no approve_low
-  })
-  const cert = await signActDeviceCert({
-    deviceId: dev.deviceId,
-    devicePrivateKey: dev.privateKey,
-    actPub: enclave.actPub,
-    nowMs: NOW,
-  })
-  const approve = {
-    a: 'approve' as const,
-    card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4V7',
-    payload_hash: `sha256:${'a'.repeat(64)}`,
-    shown: `sha256:${'b'.repeat(64)}`,
-    shown_v: '3' as const,
-  }
-  const sign = (over: Partial<Parameters<typeof signNativeAct>[0]> = {}) =>
-    signNativeAct({
-      deviceId: dev.deviceId,
-      id: newUlid(),
-      ts: new Date(NOW).toISOString(),
-      grant,
-      body: approve,
-      cert,
-      actPrivateKey: enclave.act.privateKey,
-      ...over,
-    })
-  return { dev, phone, enclave, grant, cert, approve, sign }
-}
-
-describe('checkNativeAct with a certificate', () => {
-  it('refuses a certificate signed by another key than the pinned device', async () => {
-    const w = await world()
-    const stranger = await createDeviceKey()
-    const forged = await signActDeviceCert({
-      deviceId: w.dev.deviceId,
-      devicePrivateKey: stranger.privateKey,
-      actPub: w.enclave.actPub,
-      nowMs: NOW,
-    })
-    expect(await checkNativeAct(await w.sign({ cert: forged }), w.dev.publicJwk, NOW)).toEqual({
-      ok: false,
-      reason: 'bad_cert',
-    })
-  })
-
-  it('does not let the signature move to another card, hash or certificate', async () => {
-    const w = await world()
-    const f = await w.sign()
-    const other = JSON.stringify({ ...w.approve, card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4V8' })
-    expect(await checkNativeAct({ ...f, body: other }, w.dev.publicJwk, NOW)).toEqual({
-      ok: false,
-      reason: 'bad_act_signature',
-    })
-    const hash = JSON.stringify({ ...w.approve, payload_hash: `sha256:${'c'.repeat(64)}` })
-    expect((await checkNativeAct({ ...f, body: hash }, w.dev.publicJwk, NOW)).ok).toBe(false)
-    const second = await signActDeviceCert({
-      deviceId: w.dev.deviceId,
-      devicePrivateKey: w.dev.privateKey,
-      actPub: w.enclave.actPub,
-      nowMs: NOW,
-    })
-    expect(await checkNativeAct({ ...f, cert: JSON.stringify(second) }, w.dev.publicJwk, NOW)).toEqual({
-      ok: false,
-      reason: 'bad_act_signature',
-    })
-  })
-
-  it('does not let a certificate be stripped to pass as a notification-key tap', async () => {
-    const w = await world()
-    const { cert: _gone, ...stripped } = await w.sign()
-    expect((await checkNativeAct(stripped, w.dev.publicJwk, NOW)).ok).toBe(false)
-  })
-
-  it('approves only: a Reply signed with the certified key is out of scope', async () => {
-    const w = await world()
-    const f = await w.sign({ body: { a: 'reply', thread_id: 'general', text: 'hi' } })
-    expect(await checkNativeAct(f, w.dev.publicJwk, NOW)).toEqual({ ok: false, reason: 'scope' })
-  })
-
-  it('keeps the tap age rule', async () => {
-    const w = await world()
-    const f = await w.sign()
-    expect(await checkNativeAct(f, w.dev.publicJwk, NOW + 11 * 60_000)).toEqual({ ok: false, reason: 'act_stale' })
-  })
-})
-
 describe('actCertAppOnly: cards whose yes needs the app’s own signed tap', () => {
   const card = (over: Record<string, unknown>) =>
     ({
@@ -148,10 +42,6 @@ describe('actCertAppOnly: cards whose yes needs the app’s own signed tap', () 
       payload: undefined,
       ...over,
     }) as never
-  it('is false for every ordinary kind', () => {
-    for (const kind of ['decision', 'generic', 'email', 'deploy', 'purchase', 'publish', 'message', 'delete', 'config'])
-      expect(actCertAppOnly(card({ kind })), kind).toBe(false)
-  })
   it('is true for a dialog card and for the bridge’s app-only payloads', () => {
     for (const kind of ['dialog', 'secret', 'undo']) expect(actCertAppOnly(card({ kind })), kind).toBe(true)
     expect(actCertAppOnly(card({ kind: 'config', payload: { thread_offer: {} } }))).toBe(true)

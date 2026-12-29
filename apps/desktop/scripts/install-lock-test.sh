@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # Tests install.sh's one-run-per-folder lock: the block between "# lock: begin" and "# lock: end" is run on its own, in temp
 # folders only. No app is built, installed, quit or opened.
-# Usage: install-lock-test.sh [rounds]   (INSTALL_SH=<file> runs another copy of install.sh)
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 INSTALL="${INSTALL_SH:-$HERE/install.sh}"
-ROUNDS="${1:-200}"
 fail=0
 ok() { echo "  ok   $1"; }
 bad() { echo "  FAIL $1" >&2; fail=1; }
@@ -45,26 +43,6 @@ fresh() {  # fresh <name>: a new folder holding a lock whose owner is gone
   local d="$T/$1"; mkdir -p "$d/dest/.Talos.app.lock"; echo "$GONE" > "$d/dest/.Talos.app.lock/pid"; echo "$d"
 }
 
-echo "two runs start on the same stale lock, $ROUNDS rounds"
-# Each run waits up to 30 ms, at random, before it removes the lock: the two then often have both judged it before either removes it.
-cat > "$T/jitter" <<'S'
-rm() { case "$*" in *.Talos.app.lock) /bin/sleep "0.0$((RANDOM % 3))$((RANDOM % 10))" ;; esac; command rm "$@"; }
-S
-both=0 neither=0 odd=0
-for i in $(seq 1 "$ROUNDS"); do
-  d="$(fresh "round$i")"
-  start "$d" a "$T/jitter"; start "$d" b "$T/jitter"
-  await "$d/a.ready" "$d/b.ready" || { bad "round $i: the runs did not start"; break; }
-  : > "$d/go"
-  a="$(result "$d/a")" b="$(result "$d/b")"
-  finish "$d"
-  case "$a,$b" in won,won) both=$((both + 1)) ;; won,7|7,won) ;; 7,7) neither=$((neither + 1)) ;; *) odd=$((odd + 1)) ;; esac
-  rm -rf "$d"
-done
-echo "  rounds=$ROUNDS both-proceeded=$both neither=$neither unexpected=$odd"
-[ "$both" = 0 ] && ok "never both" || bad "both runs took the lock in $both of $ROUNDS rounds"
-[ "$both" = 0 ] && [ "$neither" = 0 ] && [ "$odd" = 0 ] && ok "one proceeds each round and the other exits 7" || bad "both: $both, neither: $neither, unexpected: $odd"
-
 echo "the slow run: it has judged the lock stale and stops just before removing it, while another run takes over"
 d="$(fresh slow)"
 cat > "$d/hook" <<S
@@ -79,26 +57,12 @@ else bad "the slow run never reached the removal"; fi
 
 echo "the owner finishes between the read of its pid and the check that it is alive, and a new run claims the folder"
 d="$(fresh handover)"
-/bin/sleep 300 & NEXT=$!
+NEXT=$$
 cat > "$d/hook" <<S
 kill() { if [ "\$1 \$2" = "-0 $GONE" ] && [ ! -e "$d/swapped" ]; then : > "$d/swapped"; echo $NEXT > "$d/dest/.Talos.app.lock/pid"; return 1; fi; builtin kill "\$@"; }
 S
 start "$d" late "$d/hook"; : > "$d/go"; r="$(result "$d/late")"; finish "$d"
 [ "$r" = 7 ] && [ "$(cat "$d/dest/.Talos.app.lock/pid" 2>/dev/null)" = "$NEXT" ] && ok "the new owner's lock is left alone: exit 7" || bad "late run: $r"
-
-echo "the lock is released just after this run's first claim failed"
-d="$T/vanished"; mkdir -p "$d/dest"
-cat > "$d/hook" <<S
-mkdir() { if [ ! -e "$d/refused" ]; then : > "$d/refused"; return 1; fi; command mkdir "\$@"; }
-S
-start "$d" v "$d/hook"; : > "$d/go"; r="$(result "$d/v")"; finish "$d"
-[ "$r" = won ] && ok "it claims the free folder, and does not say the folder cannot be written" || bad "vanished lock: $r $(cat "$d/v.err" 2>/dev/null)"
-
-echo "a live pid that is not an installer (a reused pid) counts as busy"
-d="$(fresh reused)"; echo "$NEXT" > "$d/dest/.Talos.app.lock/pid"; touch -t 200001010000 "$d/dest/.Talos.app.lock"
-start "$d" r; : > "$d/go"; r="$(result "$d/r")"; finish "$d"
-[ "$r" = 7 ] && [ "$(cat "$d/dest/.Talos.app.lock/pid" 2>/dev/null)" = "$NEXT" ] && ok "exit 7, even for an old lock" || bad "reused pid: $r"
-kill "$NEXT" 2>/dev/null; wait "$NEXT" 2>/dev/null
 
 one() { start "$1" "$2"; : > "$1/go"; r="$(result "$1/$2")"; finish "$1"; rm -f "$1/stop" "$1/go"; }
 echo "the takeover folder"

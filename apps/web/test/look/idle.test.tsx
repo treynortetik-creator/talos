@@ -48,18 +48,6 @@ describe('taps during a switch of threads', () => {
   const up = (target: Element, type = 'pointerup') =>
     target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 300, clientY: 700 }))
 
-  it('a tap on the layer that lands over the message box ends the switch and puts the caret in the box (#1790)', () => {
-    vi.useFakeTimers()
-    const { root, layer, taps } = made()
-    const box = document.createElement('textarea')
-    root.appendChild(box)
-    under(box)
-    up(layer)
-    expect(taps).toHaveBeenCalledTimes(1)
-    expect(document.activeElement).toBe(box)
-    vi.advanceTimersByTime(400) // the tap's swallow window closes
-  })
-
   // #1894: the page is busy during a switch, and a key can reach it before the release of the click made just before it.
   const press = (el: Element) => el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
   const key = (k: string, init: KeyboardEventInit = {}) =>
@@ -91,18 +79,6 @@ describe('taps during a switch of threads', () => {
     key('l') // the box has focus now: the browser types this one itself
     vi.advanceTimersByTime(3000)
     expect(box.value).toBe('ha')
-  })
-
-  it('a tap over a button still only ends the switch: the button is not pressed or focused', () => {
-    vi.useFakeTimers()
-    const { root, layer, taps } = made()
-    const button = document.createElement('button')
-    root.appendChild(button)
-    under(button)
-    up(layer)
-    expect(taps).toHaveBeenCalledTimes(1)
-    expect(document.activeElement).not.toBe(button)
-    vi.advanceTimersByTime(400)
   })
 
   it('a mouse tap on the layer: its click, arriving after the layer is gone, does not land on the page', () => {

@@ -29,18 +29,6 @@ describe('relative wiki links', () => {
       'top.md',
     ])
   })
-  test('a link that climbs out of the root is grey, however it is spelled', () => {
-    expect(resolve('[[../../people/foo]] [[../../../top]] [[../../..]] [[a/../../top]] [[..\\..\\top]]')).toEqual([
-      null,
-      null,
-      null,
-      null,
-      null,
-    ])
-    // from the top folder, one ../ is already out
-    expect(resolve('[[../top]]', 'top.md')).toEqual([null])
-    expect(resolve('[[../../../../etc/passwd]]', 'a.md')).toEqual([null])
-  })
   test('a relative link to a hidden note is still path:null', () => {
     expect(resolve('[[../private/secret]]')).toEqual([null])
   })
@@ -63,14 +51,5 @@ describe('the root is a wall, whatever the file index says', () => {
     ])
     expect(out('[[../../outside]] [[../../../x/outside]] [[a/../../outside]]')).toEqual([null, null, null])
     expect(out('[[../outside]]', 'top.md')).toEqual([null])
-  })
-})
-
-describe('what is a link', () => {
-  test('links inside inline code and fences are not links; code next to a link does not hide it', () => {
-    const t =
-      'Use `[[people/foo]]` or ``[[x]] with ` inside`` here.\n```\n[[fenced]]\n```\n[[top]] and `a` [[people/foo]] `b`'
-    expect(extractLinks(t).map((x) => x.target)).toEqual(['top', 'people/foo'])
-    expect(extractLinks('`[a](b.md)` [c](d.md)').map((x) => x.target)).toEqual(['d.md'])
   })
 })

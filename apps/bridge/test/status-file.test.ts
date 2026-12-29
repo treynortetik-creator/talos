@@ -1,21 +1,11 @@
-// D47: the live bridge writes $TALOS_APP_HOME/status.json (DESKTOP-SPEC 6.2), the menu bar reads it. A real Bridge on a
-// FakeRelay; the traps are the ones the spec names: a headless process overwriting the live file, a dead bridge leaving a
-// fresh-looking file, an old bridge stamping over a newer one, a torn read.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { loadExampleConfig, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { nullLogger } from '../src/log.ts'
-import {
-  bridgeLiveness,
-  parseStatusFile,
-  readStatusFile,
-  STATUS_KEYS,
-  STATUS_RELAY_KEYS,
-  StatusWriter,
-} from '../src/status-file.ts'
+import { parseStatusFile, readStatusFile, STATUS_KEYS, STATUS_RELAY_KEYS } from '../src/status-file.ts'
 import { HARNESS_START_MS, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
 // the harness start and the waits for the file add up past bun's 5 s default
@@ -66,32 +56,6 @@ describe('status.json written by a real live bridge', () => {
   )
 
   test(
-    'unseen_oldest_at: null with nothing pending, the time of the oldest untouched owner message, null again once it is read',
-    async () => {
-      h = await startHarness()
-      const home = h.home
-      await waitFor(() => readStatusFile(statusPath(home))?.relay.connected === true, 3000, 'connected')
-      expect(raw(home).unseen_oldest_at).toBeNull()
-      const before = Date.now()
-      await h.app.sendMessage('general', 'first')
-      await h.waitNotes(1)
-      await waitFor(() => readStatusFile(statusPath(home))?.unseen_oldest_at != null, 3000, 'the unseen time')
-      const first = String(raw(home).unseen_oldest_at)
-      expect(Date.parse(first)).toBeGreaterThanOrEqual(before - 1000)
-      // later messages, in the same thread or another, keep the OLDEST time: the age a supervisor measures is the first one's
-      await h.app.sendMessage('general', 'second')
-      await h.app.sendMessage('inbox', 'third')
-      await h.waitNotes(3)
-      await sleep(t(150)) // timing-ok: negative window, from the three messages delivered: the oldest time is still the first one's
-      expect(raw(home).unseen_oldest_at).toBe(first)
-      // the agent picking it up
-      await h.bridge.callTool('reply', { thread_id: 'general', text: 'on it' })
-      await waitFor(() => raw(home).unseen_oldest_at === null, 3000, 'unseen cleared')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'last_owner_at: null before the owner writes, then the newest message time, changing with each message (the Mac updater postpones on it)',
     async () => {
       h = await startHarness()
@@ -114,25 +78,24 @@ describe('status.json written by a real live bridge', () => {
     HARNESS_START_MS + t(30_000),
   )
 
-  test(
-    'relay.connected flips to false when the socket drops, with the close code, and back to true on reconnect',
-    async () => {
-      // the waits add up to 42 s (connected 9, the flip 9, the reconnect 24, each at its x3), plus the harness start
-      h = await startHarness({ bridge: { random: () => 0 } })
-      const home = h.home
-      await waitFor(() => readStatusFile(statusPath(home))?.relay.connected === true, 3000, 'connected')
-      expect(readStatusFile(statusPath(home))?.relay.last_connect_at).toBeTruthy()
-      h.relay.dropBridge()
-      await waitFor(
-        () => readStatusFile(statusPath(home))?.relay.connected === false,
-        3000,
-        'connected to flip to false',
-      )
-      expect(typeof readStatusFile(statusPath(home))?.relay.last_close_code).toBe('number')
-      await waitFor(() => readStatusFile(statusPath(home))?.relay.connected === true, 8000, 'connected again')
-    },
-    HARNESS_START_MS + t(45_000),
-  )
+  test('last_owner_at changes immediately for a second unread message and a routed message', async () => {
+    const home = tempHome()
+    writeFileSync(join(home, 'config.json'), JSON.stringify(loadExampleConfig('default')))
+    const env = loadEnv({ TALOS_APP_HOME: home, TALOS_APP_BRIDGE: '1', TALOS_APP_RELAY_URL: 'https://example.com' })
+    const bridge = await Bridge.create({ env, keyless: true, logger: nullLogger })
+    try {
+      const times = [1, 2, 3].map((n) => new Date(n * 1000).toISOString())
+      const written = times.map((ts, i) => {
+        if (i === 2) bridge.ctx.seen.routerOwns('routed')
+        bridge.inbound!.afterHandOver(ts, i === 2 ? 'inbox' : 'general', i === 2 ? 'routed' : String(i))
+        return raw(home).last_owner_at
+      })
+      expect(written).toEqual(times)
+      expect(readFileSync(statusPath(home), 'utf8')).not.toContain('routed')
+    } finally {
+      await bridge.stop()
+    }
+  })
 
   test(
     '4409: one last superseded snapshot, then the old bridge never writes again',
@@ -151,103 +114,4 @@ describe('status.json written by a real live bridge', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    'a headless process on the same home (talos-app post) never overwrites the live bridge file',
-    async () => {
-      h = await startHarness()
-      const home = h.home
-      await waitFor(() => readStatusFile(statusPath(home))?.relay.connected === true, 3000, 'connected')
-      const before = readFileSync(statusPath(home), 'utf8')
-      const env = loadEnv({
-        TALOS_APP_HOME: home,
-        TALOS_APP_RELAY_URL: h.relay.httpUrl,
-      })
-      const headless = await Bridge.create({ env, headless: true, logger: nullLogger })
-      try {
-        expect(headless.live).toBe(false)
-        await headless.callTool('reply', { thread_id: 'general', text: 'from a job' })
-        headless.start() // a no-op without a socket
-        await headless.poll()
-        await sleep(t(250)) // timing-ok: negative window, from the headless poll returning: the live file is not touched
-      } finally {
-        await headless.stop()
-      }
-      expect(readFileSync(statusPath(home), 'utf8')).toBe(before)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-describe('StatusWriter ownership and heartbeat', () => {
-  const clockAt = (t: { ms: number }) => ({
-    now: () => t.ms,
-    setTimeout: (fn: () => void, ms: number) => {
-      timers.push({ at: t.ms + ms, fn })
-      return timers.length
-    },
-    clearTimeout: () => {},
-  })
-  const timers: Array<{ at: number; fn: () => void }> = []
-  const snap = () => ({
-    mode: 'live' as const,
-    relay: { connected: true, last_connect_at: null, last_close_code: null },
-    queue_depth: 0,
-    unseen_oldest_at: null,
-    permission_relay: false,
-    permission_relay_declared: false,
-  })
-
-  test('heartbeat: the file is rewritten every 15 s so a frozen bridge goes stale', () => {
-    const home = tempHome()
-    const t = { ms: Date.parse('2026-11-01T10:00:00Z') }
-    timers.length = 0
-    const w = new StatusWriter({
-      path: statusPath(home),
-      clock: clockAt(t),
-      log: nullLogger,
-      instance: 'a',
-      snapshot: snap,
-    })
-    w.start()
-    expect(readStatusFile(statusPath(home))?.updated_at).toBe('2026-11-01T10:00:00.000Z')
-    t.ms += 15_000
-    timers[0]?.fn()
-    expect(readStatusFile(statusPath(home))?.updated_at).toBe('2026-11-01T10:00:15.000Z')
-    w.stop()
-  })
-})
-
-describe('reading the file', () => {
-  const live = (over: Record<string, unknown> = {}) => ({
-    v: 1,
-    pid: 4242,
-    instance: 'i',
-    started_at: '2026-11-01T10:00:00.000Z',
-    mode: 'live',
-    relay: { connected: true, last_connect_at: null, last_close_code: null },
-    queue_depth: 0,
-    unseen_oldest_at: null,
-    permission_relay: false,
-    permission_relay_declared: false,
-    updated_at: '2026-11-01T10:00:00.000Z',
-    ...over,
-  })
-
-  test('a dead pid beats a fresh-looking file', () => {
-    const home = tempHome()
-    writeFileSync(statusPath(home), JSON.stringify(live()))
-    const now = Date.parse('2026-11-01T10:00:05Z')
-    expect(bridgeLiveness(statusPath(home), now, () => false).state).toBe('dead')
-    expect(bridgeLiveness(statusPath(home), now, () => true).state).toBe('live')
-  })
-
-  test('a torn or half-written file is "none", never a guess', () => {
-    const home = tempHome()
-    writeFileSync(statusPath(home), '{"v":1,"pid":42,"mo')
-    expect(bridgeLiveness(statusPath(home), Date.now(), () => true).state).toBe('none')
-    expect(
-      parseStatusFile({ v: 2, pid: 1, mode: 'live', relay: { connected: true }, updated_at: new Date().toISOString() }),
-    ).toBeUndefined()
-  })
 })

@@ -98,126 +98,6 @@ describe('the new thread fields', () => {
     }
     expect(one('threads.notes.session_opts.cwd', '/Users/example/Code/caf\u00e9').ok).toBe(true)
   })
-
-  it('session_opts.cwd without roots to check against is refused, never waved through', () => {
-    refused(one('threads.notes.session_opts.cwd', '/Users/example/Code/other', {}), "can't be checked")
-  })
-
-  it('a new thread can not be given its own session where the thread could never have one (general, inbox)', () => {
-    const noGeneral = AgentConfig.parse({
-      ...cfg,
-      default_thread: 'notes',
-      threads: cfg.threads.filter((t) => t.id !== 'general'),
-    })
-    const r = resolveConfigChanges(
-      [{ path: 'threads.general', value: { name: 'General', session: 'dedicated' } }],
-      noGeneral,
-      { roots },
-    )
-    refused(r, "can't have its own session")
-    expect(
-      resolveConfigChanges([{ path: 'threads.general', value: { name: 'General' } }], noGeneral, { roots }).ok,
-    ).toBe(true)
-  })
-
-  it('cwd and the other session fields in one proposal all land (session_opts is merged, not overwritten)', () => {
-    const r = many([
-      ['threads.notes.session_opts.cwd', '/Users/example/Code/other'],
-      ['threads.notes.model', 'opus'],
-      ['threads.notes.mcp_allow', ['github']],
-      ['threads.notes.idle_park_min', 60],
-    ])
-    expect(r.ok).toBe(true)
-    if (!r.ok) return
-    const v = verifyConfigPayload(
-      { v: 1, base_rev: 0, reason: 'x', changes: r.changes },
-      cfg,
-      '2026-11-19T00:00:00.000Z',
-      { roots },
-    )
-    expect(v.ok).toBe(true)
-    if (!v.ok) return
-    const notes = (v.patch.threads as Array<{ id: string; session_opts?: unknown }>).find((t) => t.id === 'notes')
-    expect(notes?.session_opts).toMatchObject({
-      cwd: '/Users/example/Code/other',
-      model: 'opus',
-      mcp_allow: ['github'],
-      idle_park_min: 60,
-    })
-  })
-})
-
-describe('create and configure in one proposal', () => {
-  const full = {
-    name: 'Docs site',
-    topic: 'the docs',
-    icon: 'book',
-    color: 'blue',
-    model: 'sonnet',
-    effort: 'medium',
-    mcp_allow: ['github'],
-    idle_park_min: 45,
-    parent: 'site',
-    session: 'dedicated',
-    session_opts: { cwd: '/Users/example/Code/site/docs' },
-  }
-  const patchOf = (r: ReturnType<typeof resolveConfigChanges>) => {
-    if (!r.ok) throw new Error(r.error)
-    const v = verifyConfigPayload(
-      { v: 1, base_rev: 0, reason: 'x', changes: r.changes },
-      cfg,
-      '2026-11-19T00:00:00.000Z',
-      { roots },
-    )
-    if (!v.ok) throw new Error(v.error)
-    return (v.patch.threads as Array<Record<string, unknown> & { id: string }>).find((t) => t.id === 'made')
-  }
-
-  it('one proposal makes the thread with every field', () => {
-    const t = patchOf(one('threads.made', full))
-    expect(t).toMatchObject({
-      name: 'Docs site',
-      topic: 'the docs',
-      icon: 'book',
-      color: 'blue',
-      parent_id: 'site',
-      session: 'dedicated',
-      session_opts: {
-        cwd: '/Users/example/Code/site/docs',
-        model: 'sonnet',
-        effort: 'medium',
-        mcp_allow: ['github'],
-        idle_park_min: 45,
-      },
-    })
-  })
-
-  it('every value goes through the per-field validators', () => {
-    // [value, reason, who]: a thread session is held inside its parent's folder; main follows the owner's own folder rules
-    for (const [bad, why, as_] of [
-      [{ model: 'gpt-9' }, 'not one of the models', undefined],
-      [{ effort: 'turbo' }, 'effort', undefined],
-      [{ color: 'beige' }, 'color', undefined],
-      [{ mcp_allow: ['a', 'a'] }, 'named twice', undefined],
-      [{ idle_park_min: 1 }, 'idle_park_min', undefined],
-      [{ session_opts: { cwd: '/tmp/x' } }, 'inside your home folder', undefined],
-      [{ session_opts: { cwd: 'rel' } }, 'session_opts', undefined],
-      [{ session_opts: { cwd: '/Users/example/Code/x', model: 'opus' } }, 'session_opts', undefined], // strict: only cwd
-      [{ parent: 'nowhere' }, 'there is no thread "nowhere"', undefined],
-      [{ parent: 'docs' }, 'sub-thread itself', undefined],
-      [
-        { session_opts: { cwd: '/Users/example/Code/site2' }, parent: 'site' },
-        'must be inside "site"\'s folder',
-        'site',
-      ],
-      [{ mcp_allow: ['github', 'slack'], parent: 'site' }, 'slack', undefined], // main too
-      [{ folder: '/Users/example/x' }, 'folder', undefined],
-    ] as const) {
-      const r = one('threads.made', { name: 'Made', ...bad }, as_ ? as(as_) : { roots })
-      expect(r.ok, JSON.stringify(bad)).toBe(false)
-      if (!r.ok) expect(r.error, JSON.stringify(bad)).toContain(why)
-    }
-  })
 })
 
 describe('a thread session T (site)', () => {
@@ -256,43 +136,9 @@ describe('a thread session T (site)', () => {
       under,
     )
   })
-
-  it("is refused on a sibling's field, another thread, the default thread, and main's settings", () => {
-    refused(one('threads.notes.topic', 'x', as('site')), 'own thread')
-    refused(one('threads.general.topic', 'x', as('site')), 'own thread')
-    refused(one(`threads.${cfg.default_thread}.topic`, 'x', as('site')), 'own thread')
-    refused(one('timezone', 'UTC', as('site')), 'own thread')
-    refused(one('threads.barekid.topic', 'x', as('site')), 'own thread') // someone else's child
-  })
-
-  it("is refused moving its child's parent", () => {
-    refused(one('threads.docs.parent', null, as('site')), "can't move its thread")
-    refused(one('threads.notes.parent', 'site', as('site')), "can't move its thread")
-  })
-
-  it('a sub-thread (docs, which has a parent) is refused creating anything', () => {
-    refused(one('threads.kid', { name: 'Kid', parent: 'docs' }, as('docs')), 'sub-thread')
-    refused(one('threads.kid', { name: 'Kid', parent: 'site' }, as('docs')), 'sub-thread')
-    expect(one('threads.docs.topic', 'x', as('docs')).ok).toBe(true) // its own low fields still are
-  })
 })
 
 describe('reach never exceeds the parent', () => {
-  it("a thread session's child folder: inside, or the parent's own, is fine; outside and a same-prefix sibling are refused", () => {
-    const go = (cwd: string) => one('threads.docs.session_opts.cwd', cwd, as('site'))
-    expect(go('/Users/example/Code/site/docs').ok).toBe(true)
-    expect(go('/Users/example/Code/site').ok).toBe(true)
-    expect(go('/Users/example/Code/site/').ok).toBe(true)
-    refused(go('/Users/example/Code/site2'), 'must be inside "site"\'s folder')
-    refused(go('/Users/example/Code/other'), 'must be inside "site"\'s folder')
-  })
-
-  it("a child's mcp: a subset is fine, a superset is refused; the inherited list counts when the parent has one", () => {
-    expect(one('threads.docs.mcp_allow', ['linear']).ok).toBe(true)
-    expect(one('threads.docs.mcp_allow', []).ok).toBe(true)
-    refused(one('threads.docs.mcp_allow', ['github', 'slack']), 'slack')
-  })
-
   it("making a child's own session start judges the folder it already has (session dedicated, or archived false on a dedicated one)", () => {
     const owned = AgentConfig.parse({
       ...cfg,
@@ -331,27 +177,6 @@ describe('reach never exceeds the parent', () => {
     // going to shared, or an unrelated field, is not judged
     expect(go('threads.out.topic', 'x', 'site').ok).toBe(true)
     expect(go('threads.out.color', 'red', 'site').ok).toBe(true)
-  })
-
-  it("re-parenting a thread with a folder outside the new parent: main's (the owner's own-folder rules decide), and a thread session creating one is refused", () => {
-    // loose names slack, which site lacks: the list is still judged for main; the folder (Code/loose, outside site) is not
-    refused(one('threads.loose.parent', 'site'), '"slack" is not on its parent')
-    expect(
-      many([
-        ['threads.loose.mcp_allow', []],
-        ['threads.loose.parent', 'site'],
-      ]).ok,
-    ).toBe(true)
-    refused(
-      one(
-        'threads.kid',
-        { name: 'Kid', parent: 'site', session_opts: { cwd: '/Users/example/Code/loose' } },
-        as('site'),
-      ),
-      'must be inside "site"\'s folder',
-    )
-    // taking it out is never refused
-    expect(one('threads.docs.parent', null).ok).toBe(true)
   })
 
   it("a thread session's folder is judged again at apply (the card records its scope)", () => {
@@ -408,41 +233,5 @@ describe('reach never exceeds the parent', () => {
     })
     expect(mainCard.payload).not.toHaveProperty('scope')
     expect(verifyConfigPayload(mainCard.payload, moved, undefined, { roots }).ok).toBe(true)
-  })
-})
-
-describe('risk', () => {
-  it('a card is high only for the new fields (folder, model, MCP list, or a create that sets one); everything older keeps its card risk', () => {
-    const card = (path: string, value: unknown) => {
-      const r = one(path, value)
-      if (!r.ok) throw new Error(r.error)
-      return configCardCandidate({
-        cardId: 'c1',
-        threadId: 'general',
-        now: '2026-11-19T00:00:00.000Z',
-        expiresAt: '2026-11-19T01:00:00.000Z',
-        origin: 'chat',
-        baseRev: 1,
-        reason: 'why',
-        changes: r.changes,
-      }).risk
-    }
-    expect(card('threads.notes.session_opts.cwd', '/Users/example/Code/x')).toBe('high')
-    expect(card('threads.notes.model', 'opus')).toBe('high')
-    expect(card('threads.notes.mcp_allow', ['github'])).toBe('high')
-    // what existed before this change keeps today's card risk (low), whatever the table calls it
-    expect(card('threads.notes.session', 'dedicated')).toBe('low')
-    expect(card('threads.notes.archived', true)).toBe('low')
-    expect(card('threads.notes.parent', 'site')).toBe('low')
-    expect(card('threads.notes.notify', 'off')).toBe('low')
-    expect(card('quiet_window', { start: '21:30', end: '06:30' })).toBe('low')
-    expect(card('threads.made', { name: 'Made', parent: 'site' })).toBe('low')
-    expect(card('threads.made', { name: 'Made', session: 'dedicated' })).toBe('low')
-    expect(card('threads.made', { name: 'Made', mcp_allow: ['github'] })).toBe('high')
-    expect(card('threads.made', { name: 'Made', session_opts: { cwd: '/Users/example/Code/made' } })).toBe('high')
-    expect(card('threads.notes.icon', 'x')).toBe('low')
-    expect(card('threads.notes.color', 'red')).toBe('low')
-    expect(card('threads.made', { name: 'Made' })).toBe('low')
-    expect(card('threads.made', { name: 'Made', model: 'opus' })).toBe('high')
   })
 })

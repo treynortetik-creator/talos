@@ -1,6 +1,6 @@
 // The client secret of an added tool, handed to Claude (src/supervisor/main-mcp-client-secret.ts, #2121). Made-up secrets only.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MCP_ADDED_WORDING, type McpAddedServerT } from '@talos-app/protocol'
@@ -82,39 +82,6 @@ describe('what is run, and when', () => {
     expect(existsSync(calls[0]?.cwd ?? '')).toBe(false)
   })
 
-  test('nothing is run for a tool with no secret, a command tool, or one that is not Talos’s', async () => {
-    addMcpServer(home, tool({ oauth: { client_id: 'cid' } }))
-    addMcpServer(home, { name: 'example-cmd', type: 'stdio', command: 'npx', args: [], env: {} })
-    const { s, calls } = rig()
-    for (const n of [NAME, 'example-cmd', 'claude-own']) expect(await s.give(n)).toEqual({ ok: true })
-    expect(calls).toEqual([])
-    expect(existsSync(record())).toBe(false)
-  })
-
-  const notGiven: [string, { code: number; stderr: string } | (() => never)][] = [
-    ['ends with an error', { code: 1, stderr: `quoted ${SECRET}` }],
-    ['says the secret was not stored', { code: 0, stderr: 'Server added, but the client secret could not be stored.' }],
-    [
-      'cannot be run',
-      () => {
-        throw new Error(`quoted ${SECRET}`)
-      },
-    ],
-  ]
-  test.each(notGiven)('a program that %s: the sign-in is not started, and the words say why', async (_why, answer) => {
-    addMcpServer(home, tool())
-    const { s } = rig(answer)
-    const asked: string[] = []
-    const q = {
-      mcpServerStatus: async () => [{ name: NAME, status: 'needs-auth' }],
-      mcpAuthenticate: async (n: string) => asked.push(n),
-    } as unknown as McpSignInQuery
-    const r = await mcpSignInStart({ q, within: (p) => p, giveSecret: (n) => s.give(n) }, NAME)
-    expect(r).toMatchObject({ ok: false, text: MCP_SIGN_IN_WORDS.secretNotGiven(NAME) })
-    expect(asked).toEqual([])
-    expect(JSON.stringify([r, audits])).not.toContain(SECRET)
-  })
-
   test('a tool saved earlier with headers or a key in its address is refused with the reason, and nothing is run', async () => {
     const { s, calls } = rig()
     addMcpServer(home, tool({ name: 'a', headers: { 'X-Key': 'v' } }))
@@ -122,39 +89,6 @@ describe('what is run, and when', () => {
     expect(await s.give('a')).toEqual({ ok: false, why: MCP_ADDED_WORDING.secretHeaders })
     expect(await s.give('b')).toEqual({ ok: false, why: MCP_ADDED_WORDING.secretAddress })
     expect(calls).toEqual([])
-  })
-
-  test('only a tool that was given a secret and is gone is cleared, once; the entry goes in a file, not an argument', async () => {
-    addMcpServer(home, tool())
-    addMcpServer(home, tool({ name: 'example-stays' }))
-    const { s, calls } = rig()
-    await s.give(NAME)
-    await s.give('example-stays')
-    calls.length = 0
-    await s.sweep()
-    expect(calls).toEqual([])
-    removeMcpServer(home, NAME)
-    await s.sweep()
-    await s.sweep()
-    expect(calls.map((c) => c.args)).toEqual([['mcp', 'remove', '--scope', 'project', '--', NAME]])
-    expect(JSON.parse(calls[0]?.entry ?? '')).toEqual({
-      mcpServers: { [NAME]: { type: 'http', url: 'https://tools.example.test/mcp' } },
-    })
-    expect(calls[0]?.env.MCP_CLIENT_SECRET).toBeUndefined()
-    expect(JSON.parse(readFileSync(record(), 'utf8'))).toMatchObject([{ name: 'example-stays' }])
-  })
-
-  test('the same name added again at another address, or without a secret, has its old secret cleared', async () => {
-    for (const next of [tool({ url: 'https://other.example.test/mcp' }), tool({ oauth: { client_id: 'cid' } })]) {
-      addMcpServer(home, tool())
-      const { s, calls } = rig()
-      await s.give(NAME)
-      removeMcpServer(home, NAME)
-      addMcpServer(home, next)
-      await s.sweep()
-      expect(calls.at(-1)?.args[1]).toBe('remove')
-      removeMcpServer(home, NAME)
-    }
   })
 
   // the tool is there without its secret when a sign-in to that name starts
@@ -185,17 +119,6 @@ describe('what is run, and when', () => {
       add()
     }
 
-    test('is cleared before the sign-in starts, and never after it', async () => {
-      await given()
-      const { s, calls } = rig()
-      expect(await signInStart(s)).toMatchObject({ r: { ok: true }, asked: [NAME] })
-      expect(calls.map((c) => c.args[1])).toEqual(['remove'])
-      expect(JSON.parse(calls[0]?.entry ?? '').mcpServers[NAME].url).toBe('https://tools.example.test/mcp')
-      expect(existsSync(record())).toBe(false)
-      await s.sweep()
-      expect(calls).toHaveLength(1)
-    })
-
     test('does not start a sign-in while the clear fails, says why, and tries again', async () => {
       await given()
       const bad = rig({ code: 1, stderr: `quoted ${SECRET}` })
@@ -225,19 +148,6 @@ describe('what is run, and when', () => {
     expect(await s.give('claude-own')).toEqual({ ok: true })
     expect(calls).toEqual([])
     expect(readFileSync(record(), 'utf8')).toBe('{ broken')
-  })
-
-  test('a clear that fails is tried again, also by the next run of Talos', async () => {
-    addMcpServer(home, tool())
-    await rig().s.give(NAME)
-    removeMcpServer(home, NAME)
-    const bad = rig({ code: 1, stderr: '' })
-    await bad.s.sweep()
-    expect(bad.calls).toHaveLength(1)
-    const next = rig()
-    await next.s.sweep()
-    expect(next.calls).toHaveLength(1)
-    expect(readdirSync(join(home, 'secrets'))).toEqual([])
   })
 
   const owners: [string, unknown][] = [

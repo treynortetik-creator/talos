@@ -28,7 +28,10 @@ import { noteSharedPage } from './trust.ts'
  */
 export function bumpLastOwnerTs(ctx: BridgeContext, ts: string): void {
   const prev = ctx.store.kvGet('last_owner_ts')
-  if (prev === undefined || !(Date.parse(prev) > Date.parse(ts))) ctx.store.kvSet('last_owner_ts', ts)
+  if (prev === undefined || !(Date.parse(prev) > Date.parse(ts))) {
+    ctx.store.kvSet('last_owner_ts', ts)
+    ctx.seen.onChange?.()
+  }
   ctx.browser?.wake() // the thread may need it: closed only to free memory (browser/view.ts)
 }
 
@@ -90,18 +93,42 @@ function openedProjectForm(ctx: BridgeContext, f: Of<'message'>): boolean {
   return true
 }
 
+// getMedia holds both the chunks and their joined copy. Limit extra downloads so each message can still make progress.
+const PARALLEL_DOWNLOAD_BYTES = 16 * 1024 * 1024
+
 export const messagesFrames = {
   async fetchAttachments(this: Inbound, refs: AttachmentRefT[], threadId?: string, source: AttachmentSource = 'owner') {
     const files: Array<{ path: string; mime: string; name: string }> = []
     const notes: string[] = []
+    const { downloads } = this
+    const pending = []
+    let own = 0
     for (const ref of refs) {
-      try {
-        const d = await this.ctx.media.download(ref)
-        files.push({ path: d.path, mime: d.mime, name: ref.name })
-      } catch (e) {
-        // a failed size/hash check is dropped for good; any other failure is kept so the agent can retry it
-        notes.push(attachmentDropNote(this.ctx, ref, e, threadId, source))
-      }
+      const size = Math.max(0, ref.size)
+      while (
+        downloads.has(ref.media_id) ||
+        (own > 0 && (downloads.size >= 3 || this.downloadBytes + size > PARALLEL_DOWNLOAD_BYTES))
+      )
+        await Promise.race(downloads.values())
+      own++
+      this.downloadBytes += size
+      const task = this.ctx.media
+        .download(ref)
+        .then(
+          ({ path, mime }) => ({ file: { path, mime, name: ref.name } }),
+          (error: unknown) => ({ ref, error }),
+        )
+        .finally(() => {
+          own--
+          downloads.delete(ref.media_id)
+          this.downloadBytes -= size
+        })
+      downloads.set(ref.media_id, task)
+      pending.push(task)
+    }
+    for (const result of await Promise.all(pending)) {
+      if ('file' in result) files.push(result.file)
+      else notes.push(attachmentDropNote(this.ctx, result.ref, result.error, threadId, source))
     }
     return { files, notes }
   },

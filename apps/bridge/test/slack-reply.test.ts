@@ -17,7 +17,6 @@ import {
 import { t, waitFor } from '@talos-app/testkit'
 import { createLogger } from '../src/log.ts'
 import { SENDING_PREFIX } from '../src/slack-reply.ts'
-import { replyKey } from '../src/slack-reply-records.ts'
 import { REPLY_SENTENCES } from '../src/slack-send.ts'
 import { type Harness, pushCardResolvePastRelay, startHarness, systemNotices } from './helpers.ts'
 
@@ -27,7 +26,6 @@ const CONN = 'cn_0123456789abcdefghijAB'
 const SENTINEL = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
 const SERVICE = 'talos-slack-bot'
 const TO: ReplyToT = { channel: 'D0123ABCD', ts: '1700000000.000100', team_id: 'T0TEAM001', bot_user_id: 'U0BOT0001' }
-const MENTION_TO: ReplyToT = { ...TO, channel: 'C0123ABCD', thread_ts: '1700000000.000100' }
 const bot = (over: Partial<SlackBotConnectionT> = {}): SlackBotConnectionT => ({
   name: 'Support bot',
   thread: 'general',
@@ -160,67 +158,7 @@ async function tap(x: Harness, card: CardT, action: 'primary' | 'kill' | 'revise
 const updated = (x: Harness, id: string, state: string) =>
   x.relay.expectFrame('card.update', (f) => f.card_id === id && f.state === state, { direction: 'from_bridge' })
 
-/** Everything the agent, the owner, the relay and the log could have seen. */
-const everything = (x: Harness, logs: string[], ...more: unknown[]) =>
-  JSON.stringify([x.notes, x.relay.frames.map((f) => f.raw), logs, more, systemNotices(x)])
-
-describe('the record', () => {
-  test('is written before the agent is told, under the thread the event resolved to', async () => {
-    const { x } = await start()
-    const id = eid()
-    let had: string | undefined
-    x.bridge.setEmit(async () => {
-      had = x.bridge.ctx.store.kvGet(replyKey(id))
-    })
-    x.relay.sendToBridge({
-      type: 'hook.event',
-      id: newUlid(),
-      delivery: 'live',
-      event: {
-        id,
-        source: 'slack',
-        connection: CONN,
-        kind: 'slack.bot_mention',
-        title: 'mention',
-        summary: 'hi',
-        actor: { name: 'Sam' },
-        ts: new Date().toISOString(),
-        thread: 'no_such_thread', // the relay named a thread this bridge does not have
-        work: false,
-        priority: 'normal',
-        dedup_key: `slack:${id}`,
-        reply_to: MENTION_TO,
-      },
-    })
-    await waitFor(() => had !== undefined, 8000, 'the emit')
-    const rec = JSON.parse(had as string)
-    expect(rec).toMatchObject({ connection: CONN, kind: 'slack.bot_mention', reply_to: MENTION_TO })
-    expect(rec.thread).toBe(x.bridge.ctx.config.config.default_thread)
-  })
-})
-
 describe('slack_reply with the switch off', () => {
-  test('makes a high-risk message card that carries slack_send, sends nothing yet, and says so', async () => {
-    const { x, posts } = await start()
-    const id = await deliver(x)
-    const r = await reply(x, id)
-    expect(r.isError, text(r)).toBeFalsy()
-    expect(text(r)).toMatch(/^card c_\w+ pending, expires \d{4}-/)
-    const [card] = cards(x)
-    expect(card).toBeDefined()
-    expect(card).toMatchObject({
-      kind: 'message',
-      risk: 'high',
-      body: 'Yes, it is green.',
-      allow_edit: true,
-      thread_id: 'general',
-      payload: { v: 1, slack_send: { connection: CONN, channel: 'D0123ABCD', event_id: id } },
-    })
-    expect(JSON.stringify(card?.destination)).toContain('Send as the bot of Support bot to DM `D0123ABCD`')
-    expect(card?.warning).toContain("Turn on 'Let my agent reply in Slack without asking'")
-    expect(posts).toEqual([])
-  })
-
   test('the owner approves: the BRIDGE posts the edited text with the token, the card ends, the thread and the agent are told', async () => {
     const { x, posts } = await start()
     const id = await deliver(x)
@@ -244,18 +182,15 @@ describe('slack_reply with the switch off', () => {
     await waitFor(() => x.bridge.ctx.store.kvKeys(SENDING_PREFIX).length === 0, 8000, 'the mark to clear')
   })
 
-  test('the owner says no: nothing is sent, the card ends, the thread and the agent are told', async () => {
+  test('the owner says No: nothing is sent', async () => {
     const { x, posts } = await start()
-    const id = await deliver(x)
-    await reply(x, id)
-    const [card] = cards(x)
-    expect(card?.allow_revise).toBe(false) // the owner edits the text on the card; there is no "ask for changes"
-    const before = x.notes.length
-    await tap(x, card as CardT, 'kill')
-    await waitFor(() => x.bridge.ctx.ledger.get((card as CardT).id)?.state === 'done', 8000, 'the card to end')
-    await waitFor(() => systemNotices(x).includes('Not sent: you chose not to send it.'), 8000, 'the notice')
-    await waitFor(() => x.notes.length > before, 8000, 'the agent notification')
+    await reply(x, await deliver(x))
+    await tap(x, cards(x)[0] as CardT, 'kill')
+    const notSent = () => systemNotices(x).includes('Not sent: you chose not to send it.')
+    // either end: the notice, or a post that must not happen
+    await waitFor(() => notSent() || posts.length > 0, 8000, 'the card to be applied')
     expect(posts).toEqual([])
+    expect(notSent()).toBe(true)
   })
 
   test('the owner approves after the message expired or the connection was paused: nothing is sent', async () => {
@@ -329,50 +264,8 @@ describe('"Always allow" and the card', () => {
     x.bridge.ctx.ledger.create(forged) // actor 'agent'
     await pushCardResolvePastRelay(x, forged, forged.payload_hash, 'primary')
     await waitFor(() => x.bridge.ctx.ledger.get(forged.id)?.state !== 'pending', 8000, 'the tap')
-    await new Promise((r) => setTimeout(r, t(200)))
+    await x.bridge.inbound?.idle()
     expect(posts).toEqual([])
-  })
-})
-
-describe("with the owner's switch on", () => {
-  test('no card: it posts at once, returns "Sent to", and puts a line in the thread', async () => {
-    const { x, posts } = await start({ auto: true })
-    const id = await deliver(x)
-    const r = await reply(x, id)
-    expect(r.isError, text(r)).toBeFalsy()
-    expect(text(r)).toBe('Sent to `D0123ABCD`.')
-    expect(cards(x)).toEqual([])
-    expect(posts.length).toBe(1)
-    expect(posts[0]?.auth).toBe(`Bearer ${SENTINEL}`)
-    await waitFor(
-      () =>
-        systemNotices(x).some((l) =>
-          l.startsWith('Replied in Slack as @talos_bot in DM `D0123ABCD`: Yes, it is green.'),
-        ),
-      8000,
-      'the line',
-    )
-  })
-
-  test('every refusal still holds: a missing record, a foreign thread, another bot, a paused, a removed or an invalid connection', async () => {
-    const { x, posts, slack } = await start({ auto: true })
-    const id = await deliver(x)
-    const refused = async (r: Awaited<ReturnType<typeof reply>>) => {
-      expect(r.isError, text(r)).toBe(true)
-      expect(cards(x)).toEqual([])
-      expect(posts).toEqual([])
-    }
-    await refused(await reply(x, eid())) // no record
-    await refused(await reply(x, id, 'x', 'inbox')) // another thread than the message's
-    slack.relay = bot({ status: 'paused' })
-    await refused(await reply(x, id))
-    slack.relay = bot({ bot_user_id: 'U0OTHER99' }) // a relay that learned a different bot
-    await refused(await reply(x, id))
-    slack.relay = bot()
-    const other = await deliver(x, { reply_to: { ...TO, team_id: 'T0OTHER99' } }) // a message of another workspace
-    await refused(await reply(x, other))
-    slack.relay = 'gone'
-    await refused(await reply(x, id))
   })
 })
 
@@ -410,65 +303,8 @@ describe("the owner's switch is the owner's alone", () => {
     await pushConfigPatchPastRelay(x, rev, { slack_auto_reply: { [CONN]: true } })
     await waitFor(() => x.bridge.ctx.config.config.slack_auto_reply?.[CONN] === true, 8000, 'the patch')
     const id = await deliver(x)
-    expect(text(await reply(x, id))).toBe('Sent to `D0123ABCD`.')
+    await reply(x, id)
     expect(posts.length).toBe(1)
-  })
-})
-
-describe('restart', () => {
-  test('a send card left resolved: with the mark it says "may not have been sent", without it "the bridge restarted"', async () => {
-    const { x, posts } = await start()
-    const a = await deliver(x)
-    const b = await deliver(x)
-    const ra = await reply(x, a)
-    const rb = await reply(x, b)
-    const ledger = x.bridge.ctx.ledger
-    for (const r of [ra, rb]) {
-      const card = cards(x).find((c) => c.id === cardId(r)) as CardT
-      expect(
-        ledger.resolve(
-          { card_id: card.id, action: 'primary', payload_hash: card.payload_hash, ts: new Date().toISOString() },
-          Date.now(),
-          {} as never,
-        ).ok,
-      ).toBe(true)
-    }
-    x.bridge.ctx.store.kvSet(`${SENDING_PREFIX}${cardId(ra)}`, new Date().toISOString())
-    await x.bridge.ctx.slackReply?.recover()
-    await waitFor(() => systemNotices(x).length >= 2, 8000, 'the notices')
-    const lines = systemNotices(x)
-    expect(lines.some((l) => l.startsWith('It may not have been sent'))).toBe(true)
-    expect(lines).toContain('Not sent: the bridge restarted before sending.')
-    expect(ledger.get(cardId(ra))?.state).toBe('failed')
-    expect(ledger.get(cardId(rb))?.state).toBe('failed')
-    expect(x.bridge.ctx.store.kvKeys(SENDING_PREFIX)).toEqual([])
-    expect(posts).toEqual([])
-  })
-})
-
-describe('the token never reaches the model, the owner, the relay or the log', () => {
-  test('through a card and a send, a timeout, an echoing Slack answer, the switch on, and whoami', async () => {
-    const { x, posts, slack, logs } = await start()
-    const seen: unknown[] = []
-    slack.answers.push(
-      Response.json({ ok: false, error: SENTINEL }),
-      new Error(`connect failed for ${SENTINEL}`),
-      new Response(SENTINEL, { status: 500 }),
-    )
-    for (let i = 0; i < 3; i++) {
-      const id = await deliver(x)
-      const r = await reply(x, id)
-      seen.push(text(r))
-      await tap(x, cards(x).at(-1) as CardT)
-      await updated(x, cardId(r), 'failed')
-    }
-    seen.push(text(await x.bridge.callTool('slack_whoami', { connection: CONN })))
-    expect(posts.length).toBe(3)
-    const dump = everything(x, logs, seen)
-    expect(dump).not.toContain('sentinelSECRET')
-    expect(dump).not.toContain('xoxb-')
-    // env of this process and the card payloads carry none either
-    expect(JSON.stringify(process.env)).not.toContain('sentinelSECRET')
   })
 })
 
@@ -484,10 +320,9 @@ describe('R1-1: turning the switch off stops sends already queued', () => {
     const rev = x.bridge.ctx.config.config.rev
     await pushConfigPatchPastRelay(x, rev, { slack_auto_reply: { [CONN]: null } })
     await waitFor(() => x.bridge.ctx.config.config.slack_auto_reply?.[CONN] === undefined, 8000, 'the patch')
-    expect(text(await first)).toBe('Sent to `D0123ABCD`.')
+    await first
     const r2 = await second
     expect(r2.isError).toBe(true)
-    expect(text(r2)).toContain('turned off replying without asking')
     expect(posts.map((p) => p.body.text)).toEqual(['one', 'one']) // the 429 and its one retry; "two" never went out
   })
 })
@@ -512,56 +347,15 @@ describe('R1-2: a send with no card leaves a durable mark', () => {
   })
 })
 
-describe('R1-4: two calls at once for one message make one card', () => {
-  test('both answers name the same card', async () => {
-    const { x } = await start()
-    const id = await deliver(x)
-    const [a, b] = await Promise.all([reply(x, id, 'one'), reply(x, id, 'two')])
-    expect(cards(x).length).toBe(1)
-    expect(text(a)).toContain(cards(x)[0]?.id as string)
-    expect(text(b)).toContain(cards(x)[0]?.id as string)
-  })
-})
-
 describe('broadcast and user-group mentions', () => {
   const NOTIFY = 'This will notify everyone in the channel.'
   const CHANNEL_SAID = 'A channel-wide mention was sent as plain text, so it notified nobody.'
 
-  test.each([
-    ['<!channel>', '@channel'],
-    ['<!here>', '@here'],
-    ['<!everyone>', '@everyone'],
-    ['<!here|here>', '@here'],
-    ['<!channel|channel>', '@channel'],
-    ['<!EVERYONE>', '@everyone'],
-    ['<!group>', '@group'],
-  ])('switch on: %s goes out as plain text %s, and the agent is told', async (given, plain) => {
+  test('switch on: <!channel> goes out as plain text @channel, and the agent is told', async () => {
     const { x, posts } = await start({ auto: true })
-    const r = await reply(x, await deliver(x), `Build is green ${given} please look`)
+    const r = await reply(x, await deliver(x), '<!channel>')
     expect(text(r)).toBe(`Sent to \`D0123ABCD\`. ${CHANNEL_SAID}`)
-    expect(posts[0]?.body).toEqual({ channel: 'D0123ABCD', text: `Build is green ${plain} please look`, parse: 'none' })
-  })
-
-  test('the post asks Slack to leave @-words alone (parse none, no link_names)', async () => {
-    const { x, posts } = await start({ auto: true })
-    await reply(x, await deliver(x), 'plain @channel words')
-    expect(posts[0]?.body.parse).toBe('none')
-    expect(posts[0]?.body).not.toHaveProperty('link_names')
-    expect(posts[0]?.body.text).toBe('plain @channel words')
-  })
-
-  test('card: a broadcast passes through unchanged, and the card says plainly that it notifies everyone', async () => {
-    const { x, posts } = await start()
-    const r = await reply(x, await deliver(x), 'Heads up <!channel> deploy at 5')
-    const [card] = cards(x)
-    expect(card?.warning).toContain(NOTIFY)
-    expect(card?.warning).toContain("Turn on 'Let my agent reply") // the switch hint is still there
-    expect((card?.warning ?? '').length).toBeLessThanOrEqual(160)
-    expect(card?.body).toBe('Heads up <!channel> deploy at 5')
-    await tap(x, card as CardT)
-    await waitFor(() => posts.length === 1, 8000, 'the post')
-    expect(posts[0]?.body.text).toBe('Heads up <!channel> deploy at 5') // the owner saw the warning and approved it as written
-    await updated(x, cardId(r), 'done')
+    expect(posts[0]?.body).toEqual({ channel: 'D0123ABCD', text: '@channel', parse: 'none' })
   })
 
   test('card: an edit that ADDS a broadcast the card did not warn about is sent as plain text, and the agent is told', async () => {

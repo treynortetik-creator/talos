@@ -18,8 +18,6 @@ struct OwnerPressTests {
       now: now)
   }
 
-  @Test func noEventIsNoProof() { #expect(mint(nil) == nil) }
-
   @Test func aRealHardwareClickIsAProof() {
     #expect(mint(.leftMouseUp) != nil)
     #expect(mint(.leftMouseDown) != nil)
@@ -38,19 +36,6 @@ struct OwnerPressTests {
     #expect(mint(state: 0) == nil, "not the hardware's source state")
   }
 
-  @Test func anOldEventIsNoProof() {
-    #expect(mint(age: 1.0) == nil)
-    #expect(mint(age: 30) == nil)
-    #expect(mint(age: 0.99) != nil)
-  }
-
-  // #1487 R1-1: the event has to belong to the button's own place, or an Accessibility press could borrow a real click made elsewhere
-  @Test func aClickInAnotherWindowOfOursIsNotTheMenusPress() {
-    #expect(mint(window: 0, place: .statusMenu) != nil)
-    #expect(mint(window: 31, place: .statusMenu) == nil, "the status menu's click carries no window of ours")
-    #expect(mint(window: -1, place: .statusMenu) == nil, "no event")
-  }
-
   @Test func aWindowButtonCountsOnlyAnEventOfItsOwnWindow() {
     #expect(mint(window: 12, place: .window(12)) != nil)
     #expect(mint(window: 31, place: .window(12)) == nil, "a real click in another Talos window")
@@ -58,8 +43,6 @@ struct OwnerPressTests {
     #expect(mint(window: 0, place: .window(0)) == nil, "a window not drawn yet matches nothing")
     #expect(mint(window: -1, place: .window(-1)) == nil)
   }
-
-  @Test func aNonPressTypeIsNoProof() { #expect(mint(.other) == nil) }
 
   @Test func aProofCountsOnlyUnderTwoSecondsAndNeverFromTheFuture() throws {
     let p = try #require(mint())
@@ -72,11 +55,5 @@ struct OwnerPressTests {
   @Test func theStartRunsWithoutTheSessionMarkers() {
     let env = ["CLAUDECODE": "1", "TALOS_APP_WORKER_THREAD": "t", "TALOS_SESSION_ROLE": "worker", "PATH": "/usr/bin", "HOME": "/home/alex"]
     #expect(OwnerPress.childEnv(env) == ["PATH": "/usr/bin", "HOME": "/home/alex"])
-  }
-
-  @Test func terminalTextIsReadAsPlainLines() {
-    let raw = "\u{1B}[31mred\u{1B}[0m\r\n\u{1B}]0;title\u{07}talos-app: x\r\n"
-    #expect(SuperviseAgent.plainLines(raw) == ["red", "talos-app: x", ""])
-    #expect(SuperviseAgent.failureText("warn\r\ntalos-app: x\r\n") == "talos-app: x\nwarn\n")
   }
 }

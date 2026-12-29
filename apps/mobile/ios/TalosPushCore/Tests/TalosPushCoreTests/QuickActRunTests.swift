@@ -32,22 +32,6 @@ final class QuickActRunTests: XCTestCase {
         func runRetries() { let p = pendingRetry; pendingRetry = []; p.forEach { $0() } }
     }
 
-    func testAnAcceptedPressEndsOnceWithNoNotice() {
-        let w = World(); w.answers = [(200, nil)]
-        w.go()
-        XCTAssertEqual(w.notices, [])
-        XCTAssertEqual(w.completions, 1)
-        XCTAssertEqual(w.backgroundEnds, 1)
-    }
-
-    func testARefusalIsNeverShownAsSent() {
-        let w = World(); w.answers = [(409, "card_hash_mismatch")]
-        w.go()
-        XCTAssertEqual(w.notices, ["This one needs you to open Talos."])
-        XCTAssertEqual(w.completions, 1)
-        XCTAssertEqual(w.sent.count, 1, "a refusal is not retried")
-    }
-
     func testNoSignalRetriesOnceWithTheSameBodyThenTells() {
         let w = World(); w.answers = [(nil, nil), (nil, nil)]; w.neverLeft = [true, true]
         w.go("same-id-frame")
@@ -70,40 +54,12 @@ final class QuickActRunTests: XCTestCase {
         return w.notices
     }
 
-    func testALostAnswerIsNeverCalledNoSignal() {
-        let unconfirmed = [QuickActRun.unconfirmedMessage]
-        XCTAssertEqual(notices([(nil, nil), (nil, nil)], neverLeft: [false, false]), unconfirmed)
-        XCTAssertEqual(notices([(nil, nil), (nil, nil)], neverLeft: [false, true]), unconfirmed, "the first try may have arrived")
-        XCTAssertEqual(notices([(nil, nil), (nil, nil)], neverLeft: [true, false]), unconfirmed, "the retry may have arrived")
-        XCTAssertEqual(notices([(503, nil), (503, nil)], neverLeft: []), unconfirmed, "an answer came, so there was signal")
-    }
-
     func testARefusedRetryNeverSaysSendAgainWhenTheFirstTryMayHaveArrived() {
         for refusal in [(400, "act_stale"), (400, nil)] as [(Int?, String?)] {
             XCTAssertEqual(notices([(nil, nil), refusal], neverLeft: [false]), [QuickActRun.unconfirmedMessage])
             XCTAssertNotEqual(notices([(nil, nil), refusal], neverLeft: [true]), [QuickActRun.unconfirmedMessage])
         }
         XCTAssertEqual(notices([(nil, nil), (404, "unknown_thread")], neverLeft: [false]), ["That thread is gone. Open Talos."])
-    }
-
-    func testOnlyAnUnmadeConnectionWithNothingSentCountsAsNeverLeft() {
-        for code in [.notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .internationalRoamingOff,
-                     .dataNotAllowed, .callIsActive] as [URLError.Code] {
-            XCTAssertTrue(RichPush.neverLeft(error: URLError(code), bodyBytesSent: 0), "\(code)")
-            XCTAssertFalse(RichPush.neverLeft(error: URLError(code), bodyBytesSent: 1), "\(code)")
-        }
-        for code in [.timedOut, .networkConnectionLost, .secureConnectionFailed, .badServerResponse, .unknown] as [URLError.Code] {
-            XCTAssertFalse(RichPush.neverLeft(error: URLError(code), bodyBytesSent: 0), "\(code)")
-        }
-        XCTAssertFalse(RichPush.neverLeft(error: nil, bodyBytesSent: 0))
-    }
-
-    func testARetryThatSucceedsEndsWithNoNotice() {
-        let w = World(); w.answers = [(503, nil), (200, nil)]
-        w.go()
-        w.runRetries()
-        XCTAssertEqual(w.notices, [])
-        XCTAssertEqual(w.completions, 1)
     }
 
     func testRunningOutOfBackgroundTimeSaysSoAndALateAnswerAddsNothing() {

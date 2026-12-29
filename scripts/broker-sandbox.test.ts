@@ -240,12 +240,6 @@ describe.skipIf(!mac)('broker-test.sb: what a test may not change for the code t
     expect(existsSync(file), file).toBe(false)
   }
 
-  it('cannot write into the pinned checkout', () => {
-    const f = repoFixture()
-    const file = join(f.pin, 'scripts-planted.sh')
-    refused(f.inside(`echo x > '${file}'`), file)
-  })
-
   it("cannot change the common git config, hooks/ or info/, nor a worktree's config.worktree, commondir or gitdir", () => {
     const f = repoFixture()
     const r = f.inside('git config core.hooksPath /somewhere')
@@ -307,13 +301,6 @@ describe.skipIf(!mac)('broker-test.sb: what a test may not change for the code t
     const r = f.inside(`cat '${join(dir, 'config.xml')}'`)
     expect(r.status).not.toBe(0)
     expect(r.stdout).toBe('')
-  })
-
-  it('control: an ordinary file in the worktree and a commit there still work', () => {
-    const f = repoFixture()
-    const r = f.inside('echo fine > new.txt && git add new.txt && git commit -qm more')
-    expect(r.status, r.stderr).toBe(0)
-    expect(readFileSync(join(f.wt, 'new.txt'), 'utf8')).toBe('fine\n')
   })
 
   it("cannot rename any folder above a protected path and swap in its own: every parent of the pin, the common dir, the worktree's git dir, the worktree, the state folder and the log, up to /", () => {

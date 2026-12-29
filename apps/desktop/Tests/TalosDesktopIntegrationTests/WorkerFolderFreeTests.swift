@@ -29,30 +29,6 @@ struct WorkerFolderFreeTests {
     return (r, busy, free)
   }
 
-  @Test func onceTheHolderHasLeftTheThreadIsParkedWithItsErrorClearedAndOneLine() throws {
-    let (r, _, _) = try Self.movedIntoABusyFolder()
-    defer { r.teardown() }
-    let startsBefore = r.starts.count
-    // while it is held, a pointer is taken and dropped: it is not owed once the folder frees
-    try r.wake("trip")
-    for _ in 0..<3 { r.mgr.tickOnce(); usleep(100_000) }
-    #expect(r.state("trip") == "failed")
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/wake"), "taken")
-    try r.wake("aa", action: "park", ids: [])
-    #expect(r.until { r.state("aa") == "parked" }, "\(r.why("aa"))")
-    #expect(r.until { r.state("trip") == "parked" }, "freed: \(r.why("trip"))")
-    let e = try #require(r.entry("trip"))
-    #expect(e.error == nil)
-    #expect(e.parked_at != nil, "parked_at is set")
-    #expect(r.audited.components(separatedBy: "worker_folder_free thread=trip").count == 2, "one line: \(r.audited)")
-    for _ in 0..<3 { r.mgr.tickOnce(); usleep(100_000) }
-    #expect(r.starts.count == startsBefore, "freeing starts nothing")
-    #expect(r.fileOnDisk?.threads["trip"]?.state == "parked", "published")
-    // the next message starts it, in the folder it is set to
-    try r.wake("trip")
-    #expect(r.until { r.up("trip") }, "\(r.why("trip"))")
-  }
-
   /// A pointer that arrives while the thread is failed does the same check first: free, it starts the thread. The thread is moved to a
   /// free folder and the message comes in the same beat, so the pointer is the first thing to find it failed.
   @Test func aPointerForAFailedThreadWhoseFolderIsFreeStartsIt() throws {

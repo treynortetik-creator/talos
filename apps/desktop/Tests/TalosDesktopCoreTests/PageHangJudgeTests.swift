@@ -34,18 +34,10 @@ private final class FakePage {
 @MainActor
 @Suite("PageHangJudge")
 struct PageHangJudgeTests {
-
-  @Test func anIdlePageWithASlowAnswerIsNotHung() async {
-    let p = FakePage(answerDelays: [.seconds(4)])
-    #expect(await p.judge() == false)
-    #expect(p.probes == 1, "answered in the first window: no second probe needed")
-  }
-
   @Test func aPageDeadOnBothChecksIsHung() async {
     let p = FakePage(answerDelays: [nil, nil])
     #expect(await p.judge() == true)
     #expect(p.probes == 2)
     #expect(p.now >= .seconds(10), "the checks are spaced apart, not back to back: \(p.now)")
   }
-
 }

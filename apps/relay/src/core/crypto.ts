@@ -1,25 +1,52 @@
 // AES-256-GCM field and file encryption (spec 5.4). Blob layout: 12-byte IV | ciphertext | 16-byte tag.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import type { CryptoService } from '../services.ts'
 
 export function createCryptoService(dataKeyB64: string): CryptoService {
   const key = Buffer.from(dataKeyB64, 'base64')
   if (key.length !== 32) throw new Error('DATA_KEY must decode to 32 bytes')
+  function decipher(iv: Uint8Array, aad: string) {
+    const d = createDecipheriv('aes-256-gcm', key, iv)
+    d.setAAD(Buffer.from(aad))
+    return d
+  }
   return {
     encrypt(plain, aad) {
       const iv = randomBytes(12)
       const c = createCipheriv('aes-256-gcm', key, iv)
       c.setAAD(Buffer.from(aad))
-      const ct = Buffer.concat([c.update(plain), c.final()])
-      return new Uint8Array(Buffer.concat([iv, ct, c.getAuthTag()]))
+      return Buffer.concat([iv, c.update(plain), c.final(), c.getAuthTag()])
     },
     decrypt(blob, aad) {
-      const b = Buffer.from(blob)
-      if (b.length < 28) throw new Error('ciphertext too short')
-      const d = createDecipheriv('aes-256-gcm', key, b.subarray(0, 12))
-      d.setAAD(Buffer.from(aad))
-      d.setAuthTag(b.subarray(b.length - 16))
-      return new Uint8Array(Buffer.concat([d.update(b.subarray(12, b.length - 16)), d.final()]))
+      if (blob.length < 28) throw new Error('ciphertext too short')
+      const d = decipher(blob.subarray(0, 12), aad)
+      d.setAuthTag(blob.subarray(-16))
+      const plain = d.update(blob.subarray(12, -16))
+      d.final()
+      return plain
+    },
+    verifyFile(path, size, aad) {
+      const fd = openSync(path, 'r')
+      try {
+        if (fstatSync(fd).size !== size + 28) throw new Error('wrong ciphertext size')
+        const buf = Buffer.allocUnsafe(Math.min(size + 28, 128 * 1024))
+        const read = (length: number) => {
+          let offset = 0
+          while (offset < length) {
+            const n = readSync(fd, buf, offset, length - offset, null)
+            if (!n) throw new Error('ciphertext too short')
+            offset += n
+          }
+          return buf.subarray(0, length)
+        }
+        const d = decipher(read(12), aad)
+        for (let left = size; left > 0; left -= buf.length) d.update(read(Math.min(left, buf.length)))
+        d.setAuthTag(read(16))
+        d.final()
+      } finally {
+        closeSync(fd)
+      }
     },
   }
 }
@@ -28,7 +55,7 @@ const enc = new TextEncoder()
 const dec = new TextDecoder()
 
 export function sealJson(crypto: CryptoService, value: unknown, aad: string): Buffer {
-  return Buffer.from(crypto.encrypt(enc.encode(JSON.stringify(value)), aad))
+  return crypto.encrypt(enc.encode(JSON.stringify(value)), aad)
 }
 
 export function openJson<T = unknown>(crypto: CryptoService, blob: Uint8Array, aad: string): T {

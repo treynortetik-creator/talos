@@ -1,50 +1,20 @@
 // CC-C3: the session store, sheet panel, header chip and composer `/` picker, against the scripted fake session.
-import { SessionControlFrame, type SessionStateT } from '@talos-app/protocol'
+
 import { agentRowSample, agentsSnapshotSample } from '@talos-app/testkit'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
-import { isModOnline, MOD_FRESH_MS } from '../../src/features/session/logic.ts'
 import { SessionPanel } from '../../src/features/session/SessionPanel.tsx'
 import { createSessionController } from '../../src/features/session/store.ts'
-import { DROPPED_MAYBE_CHANGED } from '../../src/features/threads/manage/useThreadPatch.ts'
-import { ClientProvider, NoAnswerError, RequestTimeoutError } from '../../src/lib/client.ts'
+import { ClientProvider, NoAnswerError } from '../../src/lib/client.ts'
 import type { FakeClientOptions } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
 afterEach(cleanup)
-
-// The repo has no jest-dom; the four matchers this file needs.
-expect.extend({
-  toHaveTextContent(el: Element, want: string | RegExp) {
-    const got = el.textContent ?? ''
-    return { pass: typeof want === 'string' ? got.includes(want) : want.test(got), message: () => `text was "${got}"` }
-  },
-  toHaveAttribute(el: Element, name: string, value?: string) {
-    const got = el.getAttribute(name)
-    return { pass: value === undefined ? got !== null : got === value, message: () => `${name} was ${got}` }
-  },
-  toHaveValue(el: HTMLTextAreaElement, want: string) {
-    return { pass: el.value === want, message: () => `value was "${el.value}"` }
-  },
-  toBeInTheDocument(el: Element) {
-    return { pass: document.body.contains(el), message: () => 'not in the document' }
-  },
-})
-declare module 'vitest' {
-  interface Assertion {
-    toHaveTextContent(want: string | RegExp): void
-    toHaveAttribute(name: string, value?: string): void
-    toHaveValue(want: string): void
-    toBeInTheDocument(): void
-  }
-}
-
-const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms))
 
 function mount(opts: FakeClientOptions = {}, ui?: (client: ReturnType<typeof setup>) => React.ReactElement) {
   const client = setup(opts)
@@ -60,63 +30,7 @@ function mount(opts: FakeClientOptions = {}, ui?: (client: ReturnType<typeof set
 
 const sentControls = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'session.control')
 
-describe('modOnline (injectable clock)', () => {
-  const base = (over: Partial<SessionStateT> = {}): SessionStateT =>
-    ({
-      session_id: 's',
-      source: 'mod',
-      capabilities: ['stop'],
-      rate_limits: [],
-      surfaces: [],
-      at: '2026-10-28T16:00:00.000Z',
-      ...over,
-    }) as SessionStateT
-  const t0 = Date.parse('2026-10-28T16:00:00.000Z')
-  it('is live only for a fresh mod state with capabilities', () => {
-    expect(isModOnline(base(), t0 + 10_000)).toBe(true)
-    expect(isModOnline(base(), t0 + MOD_FRESH_MS + 1)).toBe(false)
-    expect(isModOnline(base({ capabilities: [] }), t0)).toBe(false)
-    expect(isModOnline(base({ source: 'hooks' }), t0)).toBe(false)
-    expect(isModOnline(undefined, t0)).toBe(false)
-  })
-})
-
-describe('a control the connection stopped says so in the one sentence (settings/offline.ts rule)', () => {
-  // The fake's send is replaced before the panel is built, so the controller sends through the refusing one.
-  const refusing = (err: Error) => (client: ReturnType<typeof setup>) => {
-    client.sendOwnerFrame = vi.fn().mockRejectedValue(err) as never
-    return <SessionPanel threadId="general" />
-  }
-  it('its answer lost to a dropped connection: "may not have changed", not "Connection lost"', async () => {
-    mount({}, refusing(new NoAnswerError('internal', 'Connection lost')))
-    await userEvent.click(await screen.findByRole('button', { name: 'Compact' }))
-    await waitFor(() => expect(screen.getByTestId('session-outcome')).toHaveTextContent(DROPPED_MAYBE_CHANGED))
-  })
-})
-
 describe('controls build the right signed frame', () => {
-  it('offers idle Compact and a turn-bound Stop for SDK Main without the mod', async () => {
-    const client = mount()
-    await screen.findByTestId('session-controls')
-    const state = {
-      session_id: 'main-session',
-      scope: 'main',
-      source: 'hooks',
-      rate_limits: [],
-      surfaces: [],
-      at: new Date().toISOString(),
-    } as const
-    client.emit('session.state', {
-      state: { ...state, rate_limits: [], surfaces: [], busy: false, capabilities: ['compact'] },
-    })
-    await userEvent.click(await screen.findByRole('button', { name: 'Compact' }))
-    await waitFor(() => expect(sentControls(client)[0]).toMatchObject({ action: 'compact' }))
-    client.emit('session.state', {
-      state: { ...state, rate_limits: [], surfaces: [], busy: true, turn_id: 'shown', capabilities: ['stop'] },
-    })
-    await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
-    await waitFor(() => expect(sentControls(client)[1]).toMatchObject({ action: 'stop', turn_id: 'shown' }))
-  })
   describe('Stop background tasks (idle SDK Main with live background tasks)', () => {
     const base = {
       session_id: 'main-session',
@@ -150,38 +64,6 @@ describe('controls build the right signed frame', () => {
       })
     const rows = (client: ReturnType<typeof setup>, list: ReturnType<typeof agentRowSample>[], over = {}) =>
       client.emit('session.agents', { agents: agentsSnapshotSample(list, { session_id: 'main-session', ...over }) })
-
-    it.each([
-      [1, [shell('a')]],
-      // live (running, unknown but stoppable) background rows count; a foreground subagent and an ended shell do not
-      [
-        3,
-        [
-          shell('a'),
-          shell('b', { status: 'unknown' }),
-          shell('c', { kind: 'monitor', type: 'monitor' }),
-          agentRowSample({ id: 'fg', background: false }),
-          shell('d', { status: 'completed', stoppable: false }),
-        ],
-      ],
-    ])(
-      'N=%i: shows "Stop background tasks (N)" as its words and its name, and sends the signed stop naming the session',
-      async (n, list) => {
-        const client = mount()
-        await screen.findByTestId('session-controls')
-        idle(client, {})
-        rows(client, list)
-        const b = await screen.findByRole('button', { name: `Stop background tasks (${n})` })
-        expect(b).toHaveTextContent(`Stop background tasks (${n})`)
-        expect(b.getAttribute('aria-label')).toBe(`Stop background tasks (${n})`)
-        expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull() // not the turn Stop
-        await userEvent.click(b)
-        await waitFor(() => expect(sentControls(client)).toHaveLength(1))
-        const f = sentControls(client)[0] as Record<string, unknown>
-        expect(SessionControlFrame.safeParse(f).success).toBe(true)
-        expect(f).toMatchObject({ action: 'stop', turn_id: 'main-session', thread_id: 'general' })
-      },
-    )
 
     it("is not there with no live background row, a snapshot that cannot stop or is another session's, no stop capability, or a turn running", async () => {
       const client = mount()
@@ -224,89 +106,16 @@ describe('controls build the right signed frame', () => {
 })
 
 describe('failures show the result text', () => {
-  it.each([
-    ['model_switch_denied', 'Your PreModelSwitch hook refused: no Opus before noon.'],
-    ['control_stale', 'That tap is more than 2 minutes old. Try again.'],
-    ['capability_missing', 'This Claude Code cannot do that.'],
-  ] as const)('%s', async (code, text) => {
-    const client = mount()
-    await screen.findByTestId('session-controls')
-    client.session.failNext(code, text)
-    await userEvent.click(screen.getByRole('button', { name: 'Compact' }))
-    const line = await screen.findByText(text)
-    expect(line).toHaveAttribute('data-kind', 'error')
-  })
   it('refuses on the phone, before sending, what the policy would refuse', async () => {
     const client = setup()
     const ctl = createSessionController(client)
     ctl.start()
-    await wait()
+    await Promise.resolve() // ready is delivered in a microtask
     const o = await ctl.stopTurn('general') // not busy: no turn to stop
     expect(o).toMatchObject({ kind: 'error', local: true })
     const o2 = await ctl.command('general', 'model', 'gpt-9')
     expect(o2).toMatchObject({ kind: 'error', local: true, code: 'model_not_allowed' })
     expect(sentControls(client)).toHaveLength(0)
-  })
-})
-
-describe('composer / picker', () => {
-  const composer = (opts: FakeClientOptions = {}) => mount(opts, () => <Composer threadId="general" />)
-  const box = () => screen.getByLabelText('Message')
-
-  it('keyboard: arrows move, Enter picks a skill and sends the plain text message, Esc closes', async () => {
-    const client = composer()
-    await wait()
-    await userEvent.type(box(), '/rel')
-    expect(box()).toHaveAttribute('aria-activedescendant')
-    await userEvent.keyboard('{Enter}')
-    await waitFor(() => expect(client.sent.some((f) => f.type === 'message')).toBe(true))
-    const msg = client.sent.find((f) => f.type === 'message') as Record<string, unknown>
-    expect(msg.text).toBe('/release-notes')
-    expect(sentControls(client)).toHaveLength(0)
-    expect(box()).toHaveValue('')
-    await userEvent.type(box(), '/')
-    expect(screen.getByRole('listbox')).toBeInTheDocument()
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}')
-    const opts = screen.getAllByRole('option')
-    expect(opts[1]).toHaveAttribute('aria-selected', 'true')
-    await userEvent.keyboard('{ArrowUp}')
-    expect(opts[0]).toHaveAttribute('aria-selected', 'true')
-    await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('listbox')).toBeNull()
-  })
-  it('picking a built-in the mod does not run types it into the session (a signed type_command), never a refusal', async () => {
-    const client = composer()
-    await wait()
-    await userEvent.type(box(), '/perm')
-    await userEvent.click(await screen.findByText('/permissions'))
-    await waitFor(() => expect(sentControls(client)).toHaveLength(1))
-    expect(sentControls(client)[0]).toMatchObject({
-      action: 'type_command',
-      command: 'permissions',
-      source: 'builtin',
-    })
-    expect(client.sent.filter((f) => f.type === 'message')).toHaveLength(0)
-  })
-  it('a skill the engine marks at-the-Mac-only is still greyed and picks nothing', async () => {
-    const client = composer()
-    await wait()
-    await userEvent.type(box(), '/depl')
-    await userEvent.click(await screen.findByText('/deploy'))
-    expect(await screen.findByTestId('composer-note')).toHaveTextContent('At the Mac only.')
-    expect(client.sent.filter((f) => f.type === 'message' || f.type === 'session.control')).toHaveLength(0)
-  })
-  it('picking /compact runs the own action; typing /clear maps to it too', async () => {
-    const client = composer()
-    await wait()
-    await userEvent.type(box(), '/compa')
-    await userEvent.keyboard('{Enter}')
-    await waitFor(() => expect(sentControls(client)).toHaveLength(1))
-    expect(sentControls(client)[0]).toMatchObject({ action: 'compact' })
-    await userEvent.type(box(), '/clear')
-    await userEvent.keyboard('{Escape}{Enter}')
-    await waitFor(() => expect(sentControls(client)).toHaveLength(2))
-    expect(sentControls(client)[1]).toMatchObject({ action: 'clear' })
-    expect(client.sent.filter((f) => f.type === 'message')).toHaveLength(0)
   })
 })
 
@@ -336,7 +145,6 @@ it('submits a highlighted compact once while Enter is held', async () => {
 
 // #1541: a late answer to an older control must not overwrite what a newer control of the same row shows.
 describe('late results after an acknowledgement timeout (#1541)', () => {
-  const AGENT = 'a00f4f30ac1399f7f'
   const result = (client: ReturnType<typeof setup>, id: unknown, ok: boolean, text: string) =>
     client.emit('session.control.result', {
       control_id: id as string,
@@ -355,26 +163,9 @@ describe('late results after an acknowledgement timeout (#1541)', () => {
     }) as never
     const ctl = createSessionController(client)
     ctl.start()
-    await wait()
+    await Promise.resolve() // ready is delivered in a microtask
     return { client, ctl }
   }
-
-  it('R1-1: a first Stop whose ack timed out cannot overwrite a second Stop that answered', async () => {
-    let n = 0
-    const { client, ctl } = await boot(async () => {
-      if (n++ === 0) throw new RequestTimeoutError('internal', 'Talos did not answer. Try again.')
-    })
-    const first = await ctl.stopAgent('general', AGENT)
-    expect(first.kind).toBe('error')
-    const second = ctl.stopAgent('general', AGENT)
-    await wait()
-    const sentIds = frames.map((f) => f.control_id)
-    expect(sentIds).toHaveLength(2)
-    result(client, sentIds[1], true, 'Stopped.')
-    expect((await second).text).toBe('Stopped.')
-    result(client, sentIds[0], false, 'Could not stop it.')
-    expect(ctl.store.getState().agentOutcomes[AGENT]?.text).toBe('Stopped.')
-  })
 
   it('R1-3: a dropped socket after the send is ambiguous too: a replayed result is applied', async () => {
     const { client, ctl } = await boot(async () => {

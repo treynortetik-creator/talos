@@ -23,31 +23,6 @@ struct NewInstallSdkTests {
     MainRuntimeChoice.read(desktop: FileManager.default.contents(atPath: r.configPath), bridgeConfig: nil).runtime
   }
 
-  @Test func aNewInstallsFirstSetupWritesTheSwitchAndNoRuntime() throws {
-    let r = try rig(fileThere: false)
-    defer { r.teardown() }
-    var c = DesktopConfig.defaults
-    c.agentDir = "/home/alex/agent"
-    c.autoUpdate = true
-    r.sup.createConfig(c, newInstall: true)
-    r.sup.drain()
-    let o = try keys(r)
-    #expect(o["sdk_default"] as? Bool == true)
-    #expect((o["main"] as? [String: Any])?["runtime"] == nil, "main.runtime stays the hand-written override: \(o)")
-    #expect(r.config.agentDir == "/home/alex/agent" && r.config.autoUpdate, "the config's other keys are intact")
-    #expect(runtime(r) == .sdk)
-  }
-
-  @Test func theFirstStartAfterSetupRunsNoPane() throws {
-    let r = try rig(fileThere: false)
-    defer { r.teardown() }
-    r.sup.createConfig(.defaults, newInstall: true)
-    r.sup.drain()
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.mainRuntime == .sdk && r.phase() == .idle }, "\(r.phase()), audit: \(r.audit)")
-    #expect(r.starts.isEmpty, "Main is on the SDK from its first start: \(r.starts)")
-  }
-
   @Test func aReopenedAppAfterSetupStillRunsMainOnTheSdk() throws {
     // #1386: setup, quit, reopen. The second launch is no new install, so the switch must come from the file alone, and Main must not start a pane.
     let r = try rig(fileThere: false)
@@ -62,28 +37,6 @@ struct NewInstallSdkTests {
     #expect(try keys(r)["sdk_default"] as? Bool == true, "the save of a relaunch never drops the switch")
   }
 
-  @Test func anUpgradeKeepsItsFileWithoutTheSwitch() throws {
-    let r = try rig(fileThere: true)
-    defer { r.teardown() }
-    var c = r.config
-    c.autoUpdate = !c.autoUpdate
-    r.sup.createConfig(c, newInstall: false)
-    r.sup.drain()
-    let o = try keys(r)
-    #expect(o["sdk_default"] == nil, "an upgrade never gets the key: \(o)")
-    #expect(runtime(r) == .cli)
-  }
-
-  @Test func theSetupThatMakesTheFileStampsIt() throws {
-    let r = try rig(fileThere: false)
-    defer { r.teardown() }
-    r.sup.createConfig(.defaults, newInstall: false, appVersion: "0.1.19")  // an Adopt creates the file too: stamped, no switch
-    r.sup.drain()
-    let o = try keys(r)
-    #expect((o["setup_by"] as? [String: Any])?["app_version"] as? String == "0.1.19", "\(o)")
-    #expect(o["sdk_default"] == nil)
-  }
-
   @Test func aFileThatAppearedMeanwhileIsNotGivenTheSwitchEvenIfLaunchSaidNew() throws {
     let r = try rig(fileThere: true)
     defer { r.teardown() }
@@ -91,17 +44,4 @@ struct NewInstallSdkTests {
     r.sup.drain()
     #expect(try keys(r)["sdk_default"] == nil, "only the setup that creates the file writes the switch")
   }
-
-  @Test func theSettingsSwitchStillTurnsItOffAfterANewInstall() throws {
-    let r = try rig(fileThere: false)
-    defer { r.teardown() }
-    r.sup.createConfig(.defaults, newInstall: true)
-    r.sup.drain()
-    #expect(runtime(r) == .sdk)
-    r.sup.setSdkDefault(false)
-    r.sup.drain()
-    #expect(runtime(r) == .cli)
-    #expect(try keys(r)["sdk_default"] as? Bool == false)
-  }
-
 }

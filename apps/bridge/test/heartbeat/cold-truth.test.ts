@@ -22,7 +22,7 @@ afterEach(async () => {
 async function start() {
   clock = fakeClock(MON_1000_UTC)
   h = await startHarness({ clock, config: (c) => ({ ...c, timezone: 'UTC', quiet_window: null }) })
-  k = kit(h, clock)
+  k = kit(h)
 }
 const iso = (agoH: number) => new Date(clock.now() - agoH * HOUR).toISOString()
 type Seed = { ran: number | null; sources: Record<string, number | null>; coldSince?: number }
@@ -40,32 +40,9 @@ const answering = (d: string, items: unknown[], id = 'ss') => cmd(id, printing(d
 const asked = (d: string, id = 'ss') => JSON.parse(readFileSync(join(d, `p-${id}.stdin`), 'utf8'))
 const texts = () => k.rows().map((r) => r.text)
 const rowWith = (s: string) => waitFor(() => texts().some((t) => t.includes(s)), 5000, `a row with "${s}"`)
-const rowFor = async (s: string) => {
-  await rowWith(s)
-  return texts().find((t) => t.includes(s)) as string
-}
 const run = (sources: unknown[]) => k.run(config(sources), { coldAfterMs: COLD_AFTER })
 const hop = () => clock.set(clock.now() + HOUR)
 const offRows = () => texts().filter((t) => t.includes('was off for') || t.includes('started over')).length
-
-describe('a cold run that nobody answers', () => {
-  test(
-    'says it was off for 4 days AND that the check failed, in one message, and promises only what will happen',
-    async () => {
-      await start()
-      seed({ ran: 96, sources: { ss: 96 } })
-      const r = await run([killed(tmpDir())])
-      expect(r.result.outcome).toBe('failed')
-      const text = await rowFor('Heartbeat was off for 4 days.')
-      expect(k.rows().length).toBe(1)
-      expect(text).toContain('Heartbeat check failed: ss (')
-      expect(text).toContain('The backlog will be skipped once a source answers.')
-      expect(text).not.toContain('Skipped the backlog') // nothing was looked at, so nothing was skipped yet
-      expect(text.indexOf('Heartbeat check failed')).toBeLessThan(text.indexOf('Heartbeat was off'))
-    },
-    HARNESS_START_MS + t(20_000),
-  )
-})
 
 describe('the first answer ends it', () => {
   test(

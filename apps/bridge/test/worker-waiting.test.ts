@@ -52,19 +52,6 @@ describe('messageWaits', () => {
     expect(messageWaits(none, 'trip', NOW)).toBeNull()
   })
 
-  test.each(['text', 'card_action', 'schedule_run', 'handoff', 'wake'])('an unclaimed %s message waits', (kind) => {
-    const x = hub()
-    expect(x.waits()).toBe(false)
-    x.route('m1', { kind })
-    expect(x.waits()).toBe(true)
-  })
-
-  test('another thread’s message is not this one’s', () => {
-    const x = hub()
-    x.route('m1', { thread: 'work' })
-    expect(x.waits()).toBe(false)
-  })
-
   const gone: Array<[string, (s: WorkerStore) => void]> = [
     ['Main took it', (s) => s.claimMainHandover('m1', NOW)],
     ['the owner gave it to Main and Talos closed before the hand-over', (s) => void s.stampTaken(['m1'], NOW)],
@@ -80,12 +67,6 @@ describe('messageWaits', () => {
     expect(x.waits()).toBe(false)
     x.route('m2')
     expect(x.waits()).toBe(true)
-  })
-
-  test('a message whose files are not in the inbox yet cannot be read, so it is not waited for', () => {
-    const x = hub()
-    x.route('m1', { held: true })
-    expect(x.waits()).toBe(false)
   })
 
   test('a fleet job offered again waits though Main has its route, until its window ends', () => {

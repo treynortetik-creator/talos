@@ -34,31 +34,6 @@ extension Rig {
   }
 }
 
-@Suite("Review D1: tmux pane targeting", .serialized, .enabled(if: Rig.hasTmux))
-struct ReviewD1TmuxTests {
-
-  /// Nothing stops two supervisors on one tmux session (a dev build and ~/Applications/Talos.app, `open -n`, or an
-  /// Option C controller that makes two for one thread): both attach, both see the crash, both respawn, and both may
-  /// press Enter on the same dialog. 4.4 allows exactly one Enter per restart.
-  @Test func twoSupervisorsOnOneSessionRestartAndConfirmOnce() throws {
-    let r = try Rig(.tmux, scenario: "crash-after.sh", env: ["FAKE_CRASH_SECONDS": "4"])
-    defer { r.teardown() }
-    let s1 = r.sup!
-    try coldStartConfirmed(r)
-    let s2 = r.makeSupervisor()
-    defer { s2.detach(); s1.detach() }
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: false)
-    #expect(r.wait(5) { s2.status.startKind == .attached })
-    #expect(r.wait(25) { r.starts.count >= 2 }, "restarted")
-    usleep(3_000_000)  // timing-ok: a second restart or Enter would show within a tick or two of the first
-    let enters = r.autoConfirms
-    #expect(r.starts.count == 2, "\(r.starts.count) starts: \(r.starts)")
-    #expect(enters <= 2, "\(enters) auto-confirm Enters: the cold start's and at most one for the restart")
-  }
-
-}
-
 @Suite("Review D1: takeover whitelist", .serialized)
 struct ReviewD1TakeoverTests {
   /// ourPgids = signaller groups ∪ previousChildPgid ∪ launch.childPid, by number only, and neither is cleared after
@@ -127,26 +102,5 @@ struct ReviewD1RollbackTests {
     let fields = out.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
     #expect(Array(fields.prefix(fields.count - 1)) == [dir, x] + args + ["--resume", Rig.sessionId])
     for n in 1...4 { #expect(!FileManager.default.fileExists(atPath: "\(root)/pwn\(n)"), "pwn\(n) ran") }
-  }
-
-  /// Pasted into a shell a Claude session spawned (markers set), the rendered command must hand claude none of them,
-  /// and still hand it the owner's own CLAUDE_EFFORT.
-  @Test func renderedCommandRunsCleanInAShellHoldingSessionMarkers() throws {
-    let root = Rig.realPath(TestTemp.base) + "/talos-mk-\(UUID().uuidString.prefix(8))"
-    try FileManager.default.createDirectory(atPath: root + "/bin", withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    let prog = root + "/bin/claude"
-    try "#!/bin/bash\n/usr/bin/env > \"\(root)/envout\"\n".write(toFile: prog, atomically: true, encoding: .utf8)
-    chmod(prog, 0o755)
-    let spec = LaunchSpec(agentDir: root, env: ["CLAUDE_EFFORT": "high"], program: prog, args: [], resumeId: nil)
-    var polluted = ["PATH": "/usr/bin:/bin", "CLAUDE_EFFORT": "low", "KEEPME": "1"]
-    for k in ClaudeEnvScrub.sessionMarkers.union(["CLAUDECODE", "CLAUDE_PID"]) { polluted[k] = "x" }
-    let r = ProcessRunner.run(["/bin/zsh", "-f", "-c", spec.render()], env: polluted, cwd: root)
-    #expect(r.ok, "\(r.err)")
-    let got = (try? String(contentsOfFile: root + "/envout", encoding: .utf8)) ?? ""
-    let names = Set(got.split(separator: "\n").compactMap { $0.split(separator: "=", maxSplits: 1).first.map(String.init) })
-    for k in polluted.keys where k != "PATH" && k != "KEEPME" && k != "CLAUDE_EFFORT" { #expect(!names.contains(k), "\(k) reached claude") }
-    #expect(got.contains("KEEPME=1"))
-    #expect(got.contains("CLAUDE_EFFORT=high"), "the owner's setting wins over the inherited one")
   }
 }

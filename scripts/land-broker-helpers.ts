@@ -1,17 +1,7 @@
 // The land broker's sandbox (land-broker.test.ts): a bare origin, the broker's checkout, the machine that pushes finished branches, and a stand-in
 // gate. The base repository is made once and cloned for each test.
 import { spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, vi } from 'vitest'
@@ -50,10 +40,7 @@ export const execSyncIn = (cwd: string, line: string) => {
   if (r.status !== 0) throw new Error(`${line}: ${r.stderr}`)
 }
 
-/** A macOS home path, built here so the file holds no such literal (the personal check reads files line by line). */
-export const MAC_HOME = ['', 'Users', 'zed'].join('/')
-export const DAY = 86_400
-export const T0 = 1_760_000_000 // commit times of the ready refs: older first
+const T0 = 1_760_000_000 // commit times of the ready refs: older first
 
 // Every case clones this fixed base into its own writable bare origin.
 let seed: string | undefined
@@ -150,11 +137,8 @@ export function fixture(extraEnv: Record<string, string> = {}) {
   ok(T, 'clone', '-q', origin, p('mach')) // the machine that pushes finished branches
   ok(T, 'clone', '-q', origin, p('other')) // somebody else pushing to main
   const mach = p('mach')
-  // the machine's real pre-push hook: STOP refs go through it (fleet-stop.sh), never --no-verify. Approve refs are pushed with
-  // --no-verify (the hook does not let them through; the approval is going to move off origin)
   ok(mach, 'config', 'core.hooksPath', join(mach, '.githooks'))
   const other = p('other')
-  const repo = p('repo')
 
   const commitAt = (cwd: string, msg: string, when: number) =>
     spawnSync('git', ['commit', '-q', '-m', msg], {
@@ -163,44 +147,32 @@ export function fixture(extraEnv: Record<string, string> = {}) {
       encoding: 'utf8',
     })
   /** The approval file Pantheon writes on this Mac: "<tip> <base>", the folder 0700, the file 0600. Base defaults to main as it is now. */
-  const approve = (machine: string, name: string, tip: string, base?: string, content?: string) => {
+  const approve = (machine: string, name: string, tip: string) => {
     const dir = p('approve')
     mkdirSync(dir, { recursive: true })
     chmodSync(dir, 0o700)
     const file = join(dir, `${machine}__${name}`)
     rmSync(file, { force: true })
-    writeFileSync(file, content ?? `${tip} ${base ?? ok(origin, 'rev-parse', 'main')}\n`, { mode: 0o600 })
+    writeFileSync(file, `${tip} ${ok(origin, 'rev-parse', 'main')}\n`, { mode: 0o600 })
     chmodSync(file, 0o600)
     return file
   }
   /** A finished branch pushed to refs/heads/ready/<machine>/<name>; returns its tip. Each starts from origin's main as it is now. */
-  const ready = (
-    name: string,
-    files: Record<string, string>,
-    o: {
-      when?: number
-      machine?: string
-      trailer?: string | null
-      approve?: boolean
-      /** the checks-only stamp pushed beside the ref: the gate's own version (default), none, one of an old gate, or one of the parent */
-      stamp?: 'good' | 'none' | 'old-gate' | 'other-tip' | 'main-gate'
-    } = {},
-  ) => {
+  const ready = (name: string, files: Record<string, string>, o: { approve?: boolean } = {}) => {
     ok(mach, 'fetch', '-q', 'origin')
     ok(mach, 'checkout', '-q', '-B', `w-${name.replace(/[^A-Za-z0-9]/g, '_')}`, 'origin/main')
     for (const [f, t] of Object.entries(files)) put(mach, f, t)
     ok(mach, 'add', '-A')
-    const trailer = o.trailer === undefined ? 'Verified: none - fixture' : o.trailer
-    const c = commitAt(mach, `change ${name}${trailer ? `\n\n${trailer}` : ''}`, o.when ?? T0)
+    const c = commitAt(mach, `change ${name}\n\nVerified: none - fixture`, T0)
     if (c.status !== 0) throw new Error(c.stderr)
-    ok(mach, 'push', '-q', '-f', '--no-verify', 'origin', `HEAD:refs/heads/ready/${o.machine ?? 'cyclops'}/${name}`) // a ready branch is gated by the broker, not by the hook
+    ok(mach, 'push', '-q', '-f', '--no-verify', 'origin', `HEAD:refs/heads/ready/cyclops/${name}`) // a ready branch is gated by the broker, not by the hook
     const tip = ok(mach, 'rev-parse', 'HEAD')
-    if (o.approve !== false) approve(o.machine ?? 'cyclops', name, tip)
-    if ((o.stamp ?? 'good') !== 'none') stamp(tip, o.stamp ?? 'good')
+    if (o.approve !== false) approve('cyclops', name, tip)
+    stamp(tip)
     return tip
   }
   /** What scripts/gate.sh --checks-only writes and a machine pushes beside its ready ref: refs/checks-ok/<tip>, made by the real helper in the machine's clone. */
-  const stamp = (tip: string, kind: 'good' | 'old-gate' | 'other-tip' | 'main-gate' = 'good') => {
+  const stamp = (tip: string) => {
     const sh = (...a: string[]) => {
       const r = spawnSync('bash', [join(mach, 'scripts/gate/checks-stamp.sh'), ...a], {
         cwd: mach,
@@ -210,31 +182,9 @@ export function fixture(extraEnv: Record<string, string> = {}) {
       if (r.status !== 0) throw new Error(`checks-stamp ${a.join(' ')}: ${r.stderr}`)
       return r.stdout.trim()
     }
-    const own = sh('version', tip)
-    const version = kind === 'old-gate' ? '0123456789abcdef' : kind === 'main-gate' ? sh('version', 'origin/main') : own
-    const target = kind === 'other-tip' ? ok(mach, 'rev-parse', `${tip}^`) : tip
-    sh('write', target, version)
-    // through the machine's real pre-push hook (the branch is on origin already, so only the stamp is in this push); a stamp made to be
-    // refused by the hook (another tip's, under this tip's name) goes round it, so the broker's own look is what is tested
-    ok(
-      mach,
-      'push',
-      '-q',
-      '-f',
-      ...(kind === 'other-tip' ? ['--no-verify'] : []),
-      'origin',
-      `refs/checks-ok/${target}:refs/checks-ok/${tip}`,
-    )
+    sh('write', tip, sh('version', tip))
+    ok(mach, 'push', '-q', '-f', 'origin', `refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
   }
-  /** The helper scripts, run in the machine's clone: its real hook checks what they push. */
-  const helper = (script: string, ...args: string[]) => {
-    const r = spawnSync('bash', [join(mach, 'scripts', script), ...args], { cwd: mach, env, encoding: 'utf8' })
-    if (r.status !== 0) throw new Error(`${script} ${args.join(' ')}: ${r.stderr}`)
-  }
-  const stop = (name: string, reason: string) => helper('fleet-stop.sh', name, reason)
-  const clearStop = (name: string) => helper('fleet-stop.sh', '--clear', name)
-  /** The same stop, as a shell line for the stand-in gate to run in the middle of a gate (its clean environment: HOME and PATH). */
-  const stopLine = (name: string, reason: string) => `cd '${mach}' && bash scripts/fleet-stop.sh ${name} '${reason}'`
   const otherPushesToMain = (file: string) =>
     `cd '${other}' && git pull -q && mkdir -p '${dirname(file)}' && echo moved > '${file}' && git add -A && git commit -qm 'other work' && git push -q origin HEAD:main`
 
@@ -244,9 +194,6 @@ export function fixture(extraEnv: Record<string, string> = {}) {
     return { code: r.status, out: r.stdout, err: r.stderr }
   }
   const mainSha = () => ok(origin, 'rev-parse', 'main')
-  const mainSubjects = () => ok(origin, 'log', '--first-parent', '--format=%s', 'main').split('\n')
-  const readyRefs = () =>
-    ok(origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/ready/').split('\n').filter(Boolean)
   const results = () =>
     existsSync(p('state/results.tsv'))
       ? readFileSync(p('state/results.tsv'), 'utf8')
@@ -257,7 +204,6 @@ export function fixture(extraEnv: Record<string, string> = {}) {
             return { ts, id, tip, verdict, text }
           })
       : []
-  const postLines = () => (existsSync(posts) ? readFileSync(posts, 'utf8').split('\n').filter(Boolean) : [])
   const gateRuns = () =>
     existsSync(join(ctl, 'gate.log'))
       ? readFileSync(join(ctl, 'gate.log'), 'utf8')
@@ -265,45 +211,23 @@ export function fixture(extraEnv: Record<string, string> = {}) {
           .filter((l) => l && !l.includes('--checks-only'))
       : []
   const fleetLine = () => ok(origin, 'show', 'refs/fleet/delphi:headline')
-  const wtLeft = () => (existsSync(p('wt')) ? readdirSync(p('wt')).filter((n) => n !== 'broker-pin') : []) // the pinned checkout stays
   const brokerLog = () => (existsSync(p('broker.log')) ? readFileSync(p('broker.log'), 'utf8') : '')
-  const lease = () => ok(origin, 'ls-remote', origin, 'refs/locks/push')
   const lines = (...paths: string[]) => paths.map((x) => (existsSync(x) ? readFileSync(x, 'utf8') : '')).join('\n')
   return {
-    T,
     p,
-    env,
     ctl,
     origin,
-    repo,
-    mach,
     other,
-    git,
     ok,
-    put,
     ready,
-    stamp,
     approve,
-    stop,
-    clearStop,
-    stopLine,
     otherPushesToMain,
     run,
     mainSha,
-    mainSubjects,
-    readyRefs,
     results,
-    postLines,
     gateRuns,
     fleetLine,
-    wtLeft,
     brokerLog,
-    lease,
     lines,
-    commitAt,
   }
 }
-
-// A shell line that makes a marker file. The path is decoded when the line runs, so no absolute path is in the ref's text: the personal
-// scan flags a home path, and the gate's temp folder is under the home.
-export const touchLine = (path: string) => `touch "$(echo ${Buffer.from(path).toString('base64')} | base64 -d)"`

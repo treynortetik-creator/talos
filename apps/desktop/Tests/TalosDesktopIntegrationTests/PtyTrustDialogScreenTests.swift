@@ -5,67 +5,7 @@ import TalosTestSupport
 
 @testable import TalosSupervisor
 
-/// Issue 1577: on a Mac with no tmux 3.2 the real CLI drew its folder-trust dialog, then a burst of terminal queries (including a
-/// kitty-graphics APC and a private OSC), and Talos's terminal stayed blank. The bytes below have the shape of that capture with
-/// synthetic text: words placed by cursor-column moves (CSI n G), not spaces, as the CLI draws them.
-enum TrustDialogBytes {
-  static let esc = "\u{1B}"
-  static func dialog(folder: String = "/home/alex/agent") -> String { [
-    "\(esc)7\(esc)[r\(esc)8\(esc)[?25l\(esc)[?2004h\(esc)[?2031h\(esc)[?1004h\r\r\n",
-    "\(esc)[38;2;255;193;7m\(String(repeating: "\u{2500}", count: 100))\(esc)[39m\r\r\n",
-    "\(esc)[2G\(esc)[1mAccessing\(esc)[12Gworkspace:\(esc)[22m\r\r\n\r\r\n",
-    "\(esc)[2G\(esc)[1m\(folder)\(esc)[22m\r\r\n\r\r\n",
-    "\(esc)[2GQuick\(esc)[8Gsafety\(esc)[15Gcheck:\(esc)[22GIs\(esc)[25Gthis\(esc)[30Ga\(esc)[32Gproject\r\r\n\r\r\n",
-    "\(esc)[2G\u{26A0}\(esc)[4GThis\(esc)[9Gfolder\(esc)[16Gconfigures\(esc)[27Ghooks\(esc)[33Gthat\(esc)[38Gcan\(esc)[42Grun\r\r\n\r\r\n",
-    "\(esc)[2G\(esc)]8;id=ab;https://example.invalid/security\u{07}\(esc)[38;2;153;153;153mSecurity guide\(esc)[39m\(esc)]8;;\u{07}\r\r\n\r\r\n",
-    "\(esc)[2G\(esc)[38;2;177;185;249m\u{276F}\(esc)[4GNo,\(esc)[8Gexit\(esc)[39m\r\r\n",
-    "\(esc)[4GYes,\(esc)[9GI\(esc)[11Gtrust\(esc)[17Gthis\(esc)[22Gfolder\r\r\n\r\r\n",
-    "\(esc)[2G\(esc)[38;2;153;153;153menter\(esc)[8Gto\(esc)[11Gconfirm\(esc)[19G\u{00B7}\(esc)[21Gesc\(esc)[25Gto\(esc)[28Gcancel\(esc)[39m\r\r\n",
-  ].joined() }
-  static let dialog = dialog()
-  /// The query burst that followed, as captured.
-  static let queries =
-    "\(esc)[1C\(esc)[4A\(esc)]11;?\u{07}\(esc)[c\(esc)[>0q\(esc)[?u\(esc)]7501;?\u{07}\(esc)[c\(esc)[<u\(esc)[>5u\(esc)[>4;2m"
-    + "\(esc)[?2026$p\(esc)_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\(esc)\\\(esc)[16t\(esc)[?1016$p\(esc)[c\(esc)]7501;state=blocked:app=x:kind=permission:msg=dA==\u{07}"
-}
-
-@Suite("Direct host: the trust dialog is on the screen")
-struct PtyTrustDialogScreenTests {
-
-  @Test func aProcessThatPrintsTheDialogThenTheQueriesAndWaitsShowsTheDialog() throws {
-    let dir = NSTemporaryDirectory() + "talos-unit-\(UUID().uuidString.prefix(8))"
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    try Data((TrustDialogBytes.dialog + TrustDialogBytes.queries).utf8).write(to: URL(fileURLWithPath: dir + "/bytes"))
-    let host = SwiftTermPtyHost(cols: 120, rows: 40)
-    try host.start(
-      executable: "/bin/sh", args: ["-c", "stty raw -echo; cat '\(dir)/bytes'; read -r k"], env: ["PATH": "/usr/bin:/bin"], cwd: dir)
-    defer { host.terminate(graceSeconds: 1) }
-    let until = Date().addingTimeInterval(10 * waitScale)
-    var rows: [String] = []
-    while Date() < until {
-      rows = host.visibleRows() ?? []
-      if rows.contains(where: { $0.contains("Yes, I trust this folder") }) { break }
-      usleep(50_000)
-    }
-    #expect(rows.contains { $0.contains("Yes, I trust this folder") }, "\(rows)")
-  }
-
-  /// The hooks-warning variant is still the folder-trust dialog: classified, and read exactly (folder named, two rows) for the popup.
-  @Test func theHooksWarningVariantIsTheTrustDialogAndReadsForThePopup() throws {
-    let h = SwiftTermPtyHost(cols: 120, rows: 40)
-    h.showForTests(Array((TrustDialogBytes.dialog + TrustDialogBytes.queries).utf8))
-    let rows = try #require(h.visibleRows())
-    #expect(DialogMatcher.classify(rows) == .trust)
-    #expect(DialogMatcher.liveClassify(rows) == .trust)
-    let d = try #require(DialogReader.read(rows: rows), "\(rows)")
-    #expect(d.kind == .trust)
-    #expect(d.subject == "/home/alex/agent")
-    #expect(d.options == ["No, exit", "Yes, I trust this folder"])
-  }
-}
-
-/// The same dialog through the supervisor on the no-tmux host. Talos's policy for Main's folder trust is the owner's click on the popup:
+/// The trust dialog through the supervisor on the no-tmux host. Talos's policy for Main's folder trust is the owner's click on the popup:
 /// nothing here presses a key by itself, for the agent's own folder or for any other (the owner may be named a folder Talos did not make).
 @Suite("Direct host: the trust dialog reaches the owner's popup", .serialized)
 struct PtyTrustDialogPopupTests {

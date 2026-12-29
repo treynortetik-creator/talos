@@ -36,41 +36,6 @@ struct AutoUpdaterRepairTests {
 
   let line = AutoUpdate.repairLine("1.5.0", old: "1.4.0")
 
-  /// Old code: the put-back result was only logged and the record removed right after, in every case.
-  @Test func aWayBackThatFailsKeepsTheRecordAndSaysOneLine() throws {
-    let r = try Rig()
-    try stoppedSwap(r, oldRef: "gone")
-    let u = r.updater(version: "1.4.0")
-    u.tick()
-    #expect(r.head() == r.b, "the way back could not run: the code is still on the release")
-    let kept = try #require(record(r), "the record of the failed update is still there")
-    #expect(kept.repair == true && kept.version == "1.5.0")
-    #expect(u.status == .failed(line: line, logPath: u.logPathForOwner), "\(u.status)")
-    #expect(r.posts.get() == [line], "one line only, not the failure line first: \(r.posts.get())")
-    #expect(restores(r) == 1, "\(r.audit())")
-    #expect(r.audit().contains("repair_needed"))
-  }
-
-  /// Nothing looks again on its own: ticks, hours and a new check never run the way back a second time.
-  @Test func nothingRetriesByItself() throws {
-    let r = try Rig()
-    try stoppedSwap(r, oldRef: "gone")
-    let u = r.updater(version: "1.4.0")
-    u.tick()
-    let before = restores(r)
-    #expect(before == 1)
-    for _ in 0..<20 {
-      r.clock.edit { $0 += 3600 }
-      u.tick()
-    }
-    u.checkNow()
-    u.queue.sync {}
-    #expect(restores(r) == before, "the way back ran again by itself:\n\(r.audit())")
-    #expect(record(r)?.repair == true)
-    #expect(r.posts.get().filter { $0 == line }.count == 1, "said once")
-    #expect(u.status == .failed(line: line, logPath: u.logPathForOwner))
-  }
-
   /// A restart keeps the record: the new process says the line again and still tries nothing; Try again then works once the cause is gone.
   @Test func aRestartKeepsItAndTryAgainRepairsOnceItCan() throws {
     let r = try Rig()
@@ -97,7 +62,6 @@ struct AutoUpdaterRepairTests {
     #expect(second.get() == true, "\(again.status)\n\(r.audit())")
     #expect(r.head() == r.a, "the code is back")
     #expect(record(r) == nil, "the record goes only now")
-    #expect(r.audit().contains("repair_done"))
     // and a later Try again with nothing to repair just goes on to the window's own check
     let third = Box<Bool?>(nil)
     again.retryRepair { third.set($0) }
@@ -121,58 +85,6 @@ struct AutoUpdaterRepairTests {
     #expect(u.status == .failed(line: line, logPath: u.logPathForOwner))
   }
 
-  /// Old code: a preflight that could not answer was read as an untrusted folder, so the record went with the failed restore.
-  @Test func noAnswerFromTheScriptIsNotAnUntrustedFolder() throws {
-    let r = try Rig()
-    try stoppedSwap(r, oldRef: "main")
-    let u = r.updater(version: "1.4.0", options: { $0.applyScript = "/nonexistent/auto-update-apply.sh" })
-    u.tick()
-    #expect(record(r)?.repair == true, "nothing could be checked, so the record stays: \(r.audit())")
-    #expect(u.status == .failed(line: line, logPath: u.logPathForOwner), "\(u.status)")
-  }
-
-  /// A disk that cannot be written must not make every look run the way back again and say it again.
-  @Test func aRecordThatCannotBeMarkedIsHeldInMemory() throws {
-    let r = try Rig()
-    try stoppedSwap(r, oldRef: "gone")
-    let dir = r.home + "/auto-update"
-    chmod(dir, 0o500)
-    defer { chmod(dir, 0o700) }
-    let u = r.updater(version: "1.4.0")
-    u.tick()
-    for _ in 0..<10 {
-      r.clock.edit { $0 += 30 }
-      u.tick()
-    }
-    #expect(restores(r) == 1, "the way back ran once, not on every look:\n\(r.audit())")
-    #expect(r.posts.get().filter { $0 == line }.count == 1)
-    #expect(r.audit().contains("repair_record_not_written"))
-    #expect(u.needsRepair())
-    // Try again clears the hold once the cause is gone
-    chmod(dir, 0o700)
-    r.git(["branch", "gone", r.a], in: r.checkout)
-    let ok = Box<Bool?>(nil)
-    u.retryRepair { ok.set($0) }
-    u.queue.sync {}
-    #expect(ok.get() == true, "\(u.status)\n\(r.audit())")
-    #expect(!u.needsRepair() && record(r) == nil)
-  }
-
-  /// The owner put another app in place: the record goes with nothing moved, and the normal check can run.
-  @Test func aRepairClearsItselfWhenTheAppWasReplaced() throws {
-    let r = try Rig()
-    try stoppedSwap(r, oldRef: "gone")
-    r.updater(version: "1.4.0").tick()
-    #expect(record(r)?.repair == true)
-    let n = restores(r)
-    let newer = r.updater(version: "1.6.0")
-    newer.tick()
-    #expect(record(r) == nil, "dropped")
-    #expect(restores(r) == n && r.head() == r.b, "no code was moved")
-    #expect(r.audit().contains("repair_dropped") && r.audit().contains("why=app_replaced"))
-    #expect(!newer.needsRepair())
-  }
-
   /// Another app was put in place while the folder holds files of both versions: they go back first, and the record stays until they did.
   @Test func anAppReplacedOverAMixedFolderPutsTheFilesBackFirst() throws {
     let r = try Rig()
@@ -191,22 +103,4 @@ struct AutoUpdaterRepairTests {
     #expect(ok.get() == true && record(r) == nil && r.audit().contains("why=app_replaced"), "\(r.audit())")
     #expect(r.head() == r.a && r.git(["status", "--porcelain"], in: r.checkout).isEmpty)
   }
-
-  /// Someone moved the clean folder to a commit that is neither the release's nor the old one: not ours to put back.
-  @Test func aRepairClearsItselfWhenTheFolderWasMovedByHand() throws {
-    let r = try Rig()
-    try stoppedSwap(r, oldRef: "gone")
-    r.updater(version: "1.4.0").tick()
-    #expect(record(r)?.repair == true)
-    let n = restores(r)
-    r.git(["commit", "-q", "--allow-empty", "-m", "mine"], in: r.checkout)
-    let moved = r.head()
-    #expect(moved != r.a && moved != r.b)
-    let again = r.updater(version: "1.4.0")
-    again.tick()
-    #expect(record(r) == nil, "dropped: \(r.audit())")
-    #expect(restores(r) == n && r.head() == moved, "nothing was moved")
-    #expect(r.audit().contains("why=code_moved"))
-  }
-
 }

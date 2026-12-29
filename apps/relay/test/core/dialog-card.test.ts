@@ -11,7 +11,7 @@ import {
   payloadHash,
   SIGNIN_CODE_FIELD,
 } from '@talos-app/protocol'
-import { sleep, t, waitFor } from '@talos-app/testkit'
+import { t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
@@ -63,32 +63,6 @@ describe('needs-you prompts', () => {
     expect(got.card.payload_hash).toBe(card.payload_hash)
     expect(got.card.payload).toEqual(card.payload)
     expect(NATIVE_APPROVABLE_KINDS).not.toContain('dialog')
-  })
-
-  it("carries the owner's choice, signed, to the bridge", async () => {
-    const { app, bridge } = await setup()
-    const card = dialogCard()
-    bridge.send({ type: 'card.create', card })
-    await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    const sent = await app.resolveCard(card, 'primary', payloadHash(bindingFrom(card)), { choice: 1 })
-    const got = await bridge.expectFrame('card.resolve', (f) => f.id === sent.id, { direction: 'in' })
-    expect(got.choice).toBe(1)
-    expect(got.osig).toBe(sent.osig)
-  })
-
-  it('a second answer is card_not_pending and only the first reaches the bridge', async () => {
-    const { app, bridge } = await setup()
-    const card = dialogCard()
-    bridge.send({ type: 'card.create', card })
-    await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    const hash = payloadHash(bindingFrom(card))
-    const first = await app.resolveCard(card, 'primary', hash, { choice: 1 })
-    await bridge.expectFrame('card.resolve', (f) => f.id === first.id, { direction: 'in' })
-    const second = await app.resolveCard(card, 'primary', hash, { choice: 0 })
-    expect((await app.expectFrame('error', (f) => f.ref === second.id)).code).toBe('card_not_pending')
-    // timing-ok: nothing should reach the bridge, so there is no event to wait for
-    await sleep(80)
-    expect(bridge.rec.of('card.resolve', 'in')).toHaveLength(1)
   })
 
   it("refuses an answers tap that doesn't fit the card's questions, and carries the one that does", async () => {

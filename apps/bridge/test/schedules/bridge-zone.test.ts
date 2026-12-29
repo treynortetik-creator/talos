@@ -1,9 +1,7 @@
-// The app and the tick must name one slot for one moment. launchd runs the tick with no TZ, so Chronos reads the Mac's own zone;
-// a TZ in bridge.env, or in the shell the bridge started from, must not make the bridge's Chronos calls read another one (#2086).
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeProgram, t } from '@talos-app/testkit'
+import { ownProgram, t } from '@talos-app/testkit'
 import { loadEnv } from '../../src/config.ts'
 import type { ChronosAdapter } from '../../src/schedules/chronos-adapter.ts'
 import { discover } from '../../src/schedules/discovery.ts'
@@ -30,16 +28,12 @@ function shippedBox(): ChronosBox {
   const s = readFileSync(`${b.bin}-body`, 'utf8')
   const next = s.replace(` TZ='${TZ}'`, '')
   expect(next).not.toBe(s)
-  fakeProgram(b.bin, next)
+  ownProgram(b.bin, next)
   b.configure({ sessionRunner: 'talos' })
   return b
 }
 
-/**
- * The bridge's own Chronos adapter, from a bridge.env and the environment the bridge was started in (`shellTz`), the way a start
- * builds it. The test process's own TZ is not changed (a bun test file cannot put its time zone back); that a TZ in the real
- * process never reaches the Chronos child is chronos-adapter-identity.test.ts, in a process of its own.
- */
+// Keep the executable, config and HOME inside this test’s own Chronos folder.
 async function bridgeAdapter(b: ChronosBox, file: string, shellTz?: string): Promise<ChronosAdapter> {
   const home = testTempDir('talos-bridge-zone-')
   writeFileSync(join(home, 'bridge.env'), `${file}\n`, { mode: 0o600 })
@@ -48,6 +42,7 @@ async function bridgeAdapter(b: ChronosBox, file: string, shellTz?: string): Pro
     HOME: b.home,
     PATH: process.env.PATH,
     TALOS_APP_CHRONOS_BIN: b.bin,
+    TALOS_TEST_ROOT: b.dir,
     ...(shellTz ? { TZ: shellTz } : {}),
   })
   const d = await discover(env, {

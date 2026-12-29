@@ -1,18 +1,9 @@
-import { afterEach, expect, test } from 'bun:test'
-import { join } from 'node:path'
+import { expect, test } from 'bun:test'
 import { type FrameOf, type MessageT, newId, newUlid } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
-import { type HistoryStore, openHistory } from '../src/history-store.ts'
+import { openHistory } from '../src/history-store.ts'
 import { createSearchService } from '../src/search/install.ts'
-import { tempHome } from './helpers.ts'
 
-const stores: HistoryStore[] = []
-afterEach(() => {
-  for (const s of stores.splice(0))
-    try {
-      s.close()
-    } catch {}
-})
 const F0 = { thread_ids: [], from: 'any', has_file: null, after: null, before: null } as const
 const q = (text: string, over: Record<string, unknown> = {}) =>
   ({
@@ -22,7 +13,7 @@ const q = (text: string, over: Record<string, unknown> = {}) =>
     filters: F0,
     sort: 'relevance',
     cursor: null,
-    limit: 2,
+    limit: 50,
     ...over,
   }) as unknown as FrameOf<'search.query'>
 const msg = (text: string): MessageT =>
@@ -38,34 +29,49 @@ const msg = (text: string): MessageT =>
     created_at: new Date().toISOString(),
   }) as MessageT
 
-test('relevance paging: a transcript arriving between pages repeats no hit and drops none', async () => {
-  const s = openHistory(join(tempHome(), 'h.sqlite'))
-  stores.push(s)
+test('paging keeps the first 200 matches in order and rechecks each page against the current messages', async () => {
+  const s = openHistory(':memory:')
   const svc = createSearchService(s)
-  const strong = [
-    msg('zebra once with some other words around it one'),
-    msg('zebra once with some other words around it two'),
-  ]
-  const weak = [
-    msg('zebra and a lot of other words here to dilute the score of this one a great deal more'),
-    msg('zebra and many many other words too that dilute this score quite a bit further still ok'),
-  ]
-  const voice = msg(
-    'voice note zebra plus lots and lots of other filler words that make it rank last of all here ok fine',
-  )
-  for (const m of [...strong, ...weak, voice]) s.addMessage(m)
-  while (svc.tick()) {}
-  const p1 = await svc.query(q('zebra'))
-  // the voice note's transcript lands (or a text file's contents get indexed) while the owner reads page 1
-  s.updateTranscript(voice.id, { text: 'zebra zebra zebra zebra zebra zebra' } as never)
-  const seen = [...p1.hits.map((h) => h.message_id)]
-  let cursor = p1.next_cursor
-  while (cursor) {
-    const p = await svc.query(q('zebra', { cursor }))
-    seen.push(...p.hits.map((h) => h.message_id))
-    cursor = p.next_cursor
+  const rows = Array.from({ length: 200 }, (_, i) => msg(i % 7 > 2 ? 'zebra with a longer tail of words' : 'zebra'))
+  for (const m of rows) s.addMessage(m)
+  const filters = { ...F0, thread_ids: ['general'], from: 'owner' }
+  const page = (cursor: string | null) => svc.query(q('zebra', { filters, cursor }))
+  const first = await page(null)
+  const walk = async () => {
+    const hits = [...first.hits]
+    let cursor = first.next_cursor
+    while (cursor) {
+      const more = await page(cursor)
+      hits.push(...more.hits)
+      cursor = more.next_cursor
+    }
+    return hits.map((h) => h.message_id)
   }
-  expect(new Set(seen).size).toBe(seen.length)
-  expect(seen).toContain(voice.id)
-  expect(seen.length).toBe(5)
+  s.addMessage(msg('zebra'))
+  // the short ones rank first, newest first within each group: not the order the messages came in
+  rows.reverse().sort((a, b) => (a.text?.length ?? 0) - (b.text?.length ?? 0))
+  const ranked = rows.map((m) => m.id)
+  expect(await walk()).toEqual(ranked)
+  s.updateTranscript(ranked[100]!, { text: 'zebra zebra zebra zebra' } as never)
+  s.addMessage({ ...rows[101]!, text: 'horse' })
+  s.deleteMessage(ranked[102]!)
+  s.db.query("UPDATE messages SET thread_id = 'inbox' WHERE id = ?").run(ranked[103]!)
+  s.addMessage({ ...rows[104]!, via: 'share' })
+  ranked.splice(101, 4)
+  expect(await walk()).toEqual(ranked)
+  s.close()
+})
+
+test('relevance: the match count is not stuck at 200 when more messages match', async () => {
+  const s = openHistory(':memory:')
+  const svc = createSearchService(s)
+  for (let i = 0; i < 250; i++) s.addMessage(msg(`invoice number ${i}`))
+  while (svc.tick()) {}
+  const newest = await svc.query(q('invoice', { sort: 'newest' }))
+  const relevance = await svc.query(q('invoice'))
+  expect(newest.total_estimate).toBe(250)
+  expect(relevance.total_estimate).toBe(250)
+  const page2 = await svc.query(q('invoice', { cursor: relevance.next_cursor }))
+  expect(page2.total_estimate).toBe(250)
+  s.close()
 })

@@ -5,7 +5,7 @@
 // link, real damaged file. A plain restart (no reset) is the control group and behaves as before.
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ModControlT } from '@talos-app/protocol'
 import { type FakeClock, FakeMod, fakeClock } from '@talos-app/testkit'
@@ -13,7 +13,8 @@ import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
-import { advanceSteps, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
+import { withTrip, writeTrip } from './dedicated-trip.ts'
+import { advanceSteps, type Harness, sleep, startHarness, tempHome } from './helpers.ts'
 import { signingLink } from './mod-sign.ts'
 import { durableSqlite } from './sqlite-durable.ts'
 
@@ -54,59 +55,22 @@ function liveMod(bridge: Bridge, now: () => number) {
   return sync
 }
 
-const thread = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  name,
-  kind: 'fixed',
-  order: 5,
-  notify: 'all',
-  archived: false,
-  created_at: '2026-10-28T00:00:00.000Z',
-  ...extra,
-})
-function writeWorkers(home: string, heartbeatMs: number) {
-  writeFileSync(
-    join(home, 'workers.json'),
-    JSON.stringify({
-      v: 1,
-      supervisor: {
-        pid: 1,
-        heartbeat_at: new Date(heartbeatMs).toISOString(),
-        workers_supported: true,
-        reads_control: true,
-      },
-      threads: {
-        trip: {
-          state: 'live',
-          session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-          tmux: 't-trip',
-          pane_pid: pgidOf(process.pid),
-          cwd: home,
-          error: null,
-        },
-      },
-    }),
-  )
+function writeWorkers(home: string, now: number) {
+  writeTrip(home, { pane_pid: pgidOf(process.pid) }, now, true)
 }
-
-async function start(extra: Parameters<typeof startHarness>[0] = {}) {
+async function start() {
   h = await startHarness({
     home: tempHome('talos-hist-ctl-'),
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-      ...c,
-      threads: [...c.threads, thread('trip', 'Trip', { session: 'dedicated' })],
-      dedicated: { enabled: true },
-    })) as never,
-    ...extra,
+    config: withTrip,
   })
   return h
 }
 
 /** Stops the first bridge, optionally damages its history, and starts a second one on the same relay and a clock of its own. */
-async function restart(x: Harness, damaged: boolean) {
+async function restart(x: Harness) {
   await x.bridge.stop()
   Bun.gc(true) // the stopped bridge's database handle must really be gone before its file is damaged and moved
-  if (damaged) smashRoot(join(x.home, 'history.sqlite'), 'messages')
+  smashRoot(join(x.home, 'history.sqlite'), 'messages')
   const clock = fakeClock(new Date().toISOString())
   const env = loadEnv({
     TALOS_APP_HOME: x.home,
@@ -118,12 +82,7 @@ async function restart(x: Harness, damaged: boolean) {
   b2 = b
   b.start()
   // the bridge's timers are on the injected clock: nudge it until the socket is up
-  const t0 = Date.now()
-  while (!b.client?.connected) {
-    if (Date.now() - t0 > 20_000) throw new Error('the second bridge did not connect')
-    clock.advance(50)
-    await sleep(20)
-  }
+  await ticking(clock, () => !!b.client?.connected, 'reconnect')
   // frames the app signs from here on carry the second bridge's time
   const app = x.app as unknown as { sign: (f: Record<string, unknown>) => Promise<Record<string, unknown>> }
   const realSign = app.sign.bind(x.app)
@@ -151,21 +110,6 @@ const results = (x: Harness, controlId: string) =>
 const wake = (x: Harness) => join(x.home, 'workers', 'trip', 'control')
 
 describe('an owner control replayed after the history was reset', () => {
-  test('session.control clear, dispatched before the crash, is not handed to the mod again; it is answered as stale', async () => {
-    await start()
-    const sync = liveMod((h as Harness).bridge, () => Date.now())
-    const f = await (h as Harness).app.sendSessionControl('general', { action: 'clear' })
-    const first: ModControlT[] = []
-    await waitFor(() => first.push(...sync()) > 0, 5000, 'the first dispatch')
-    expect(first.map((c) => c.action)).toEqual(['clear'])
-    const { b, clock } = await restart(h as Harness, true)
-    const syncAgain = liveMod(b, () => clock.now())
-    ;(h as Harness).relay.sendToBridge(f as never)
-    await ticking(clock, () => results(h as Harness, f.control_id as string).length > 0, 'the answer')
-    expect(results(h as Harness, f.control_id as string)[0]).toMatchObject({ ok: false, code: 'control_stale' })
-    expect(syncAgain()).toEqual([])
-  })
-
   test('thread.session.control fresh, already acted on, does not write a second wake; it is answered as stale', async () => {
     await start()
     writeWorkers((h as Harness).home, Date.now())
@@ -177,7 +121,7 @@ describe('an owner control replayed after the history was reset', () => {
     })
     expect(existsSync(wake(h as Harness))).toBe(true)
     rmSync(wake(h as Harness)) // the supervisor takes wakes
-    const { clock } = await restart(h as Harness, true)
+    const { clock } = await restart(h as Harness)
     writeWorkers((h as Harness).home, clock.now())
     ;(h as Harness).relay.sendToBridge(f as never)
     await ticking(
@@ -190,7 +134,7 @@ describe('an owner control replayed after the history was reset', () => {
 
   test('controls signed after the reset run: one signed inside the 2 minutes of phone clock is still refused, one after them runs', async () => {
     await start()
-    const { b, clock } = await restart(h as Harness, true)
+    const { b, clock } = await restart(h as Harness)
     await advanceSteps(clock, 60_000, 20_000, b.client) // a minute after the reset: inside the margin
     const early = await (h as Harness).app.sendSessionControl('general', { action: 'clear' })
     await ticking(clock, () => results(h as Harness, early.control_id as string).length > 0, 'the early answer')

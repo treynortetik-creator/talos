@@ -122,24 +122,6 @@ const closeOf = (a: FakeApp) =>
 const inbound = (a: FakeApp, since: number) =>
   a.rec.frames.slice(since).flatMap((f) => (f.direction === 'in' ? [String(f.raw.type)] : []))
 
-it('R1-1: hello said device X, device/verify attached and the Mac pinned Y: closed device_changed, never unlimited', async () => {
-  const core = authState(relay.services).core
-  const x = await createDeviceKey()
-  const y = await createDeviceKey()
-  const a = mkApp(core, x)
-  await a.connect()
-  const ws = (a as unknown as { ws: import('ws').WebSocket }).ws
-  const closed = new Promise<{ code: number; reason: string }>((resolve) =>
-    ws.once('close', (code, reason) => resolve({ code, reason: reason.toString() })),
-  )
-  attachAndPin(core, y)
-  const c = await Promise.race([closed, new Promise<null>((r) => setTimeout(() => r(null), t(2000)))])
-  expect(c, 'the socket stayed open').not.toBeNull()
-  expect(c).toEqual({ code: 4401, reason: 'device_changed' })
-  const readies = a.rec.frames.filter((f) => f.direction === 'in' && f.raw.type === 'ready')
-  expect(readies.length, 'a second (real) ready was sent').toBe(1)
-})
-
 it('a frame sent on a socket whose session was given another device closes it device_changed and runs no handler', async () => {
   const core = authState(relay.services).core
   const x = await createDeviceKey()

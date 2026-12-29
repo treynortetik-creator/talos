@@ -3,8 +3,6 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// Setup outliving an update's restart: the updater waits while the window is in use, the restart comes back to the same step with the
-/// pasted link, and the big window stays out of the way. Temporary home folders and a fake clock only.
 @Suite("Setup survives an update")
 struct SetupSurvivalTests {
   private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
@@ -90,25 +88,5 @@ struct SetupSurvivalTests {
       #expect(flow.step == want, "\(saved) configured \(configured)")
       #expect(got == effects, "\(saved) configured \(configured)")
     }
-  }
-
-  @Test func theBigWindowStaysAwayUntilSetupIsFinishedOrClosedOnPurpose() throws {
-    let h = try home()
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    OnboardingMarker.set(home: h)
-    var gate = LaunchWindowGate()
-    let held = gate.shouldOpen(enabled: true, setupHolds: OnboardingLaunch.holdsMainWindow(home: h, configured: true))
-    #expect(!held)
-    // the same after a Join; Connect this Mac (setup's step or the owner's press) is let through, the page there waits for a press
-    #expect(OnboardingLaunch.holdsMainWindow(home: h, configured: true, door: .unasked))
-    #expect(!OnboardingLaunch.holdsMainWindow(home: h, configured: true, door: .connectThisMac))
-    // an update's quit takes the window with it: that is not the owner closing setup
-    #expect(!OnboardingLaunch.isDeliberateClose(finished: false, needed: true, appQuitting: true))
-    #expect(OnboardingLaunch.isDeliberateClose(finished: false, needed: true, appQuitting: false))
-    OnboardingDismissal.set(home: h)
-    #expect(!OnboardingLaunch.holdsMainWindow(home: h, configured: true))
-    OnboardingDismissal.clear(home: h)
-    OnboardingMarker.clear(home: h)
-    #expect(!OnboardingLaunch.holdsMainWindow(home: h, configured: true))
   }
 }

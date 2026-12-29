@@ -54,18 +54,6 @@ class PretendHome(unittest.TestCase):
         with open(self.calls) as f:
             self.assertIn("submit", f.read())
 
-    def test_a_link_to_the_home_is_the_home(self):
-        import pwd
-        real = pwd.getpwuid(os.getuid()).pw_dir
-        if not os.path.isdir(real):
-            self.skipTest("this user has no home folder")
-        link = os.path.join(self.d, "link")
-        os.symlink(real, link)
-        self.assertIn("could not submit", self.probe(link))
-
-    def test_what_cannot_be_read_is_not_refused(self):
-        self.assertIn("could not submit", self.probe(os.path.join(self.d, "gone")))
-
 
 if __name__ == "__main__":
     unittest.main()

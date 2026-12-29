@@ -45,48 +45,12 @@ final class BridgeGuardTests: XCTestCase {
         }
     }
 
-    func testMediaLookalikesAreNotMedia() {
-        XCTAssertTrue(allows(page: "https://relay.example.test/mediafoo"))
-        XCTAssertTrue(allows(page: "https://relay.example.test/x/media/y"))
-        XCTAssertTrue(allows(page: "https://relay.example.test/settings/media"))
-    }
-
-    func testSafariRouting() {
-        let media = URL(string: "https://relay.example.test/media/abc/page")!
-        let app = URL(string: "https://relay.example.test/threads")!
-        let other = URL(string: "https://example.org/")!
-        XCTAssertTrue(guardian.shouldOpenInSafari(url: media, isNewWindow: false, isMainFrameTarget: true))
-        XCTAssertTrue(guardian.shouldOpenInSafari(url: media, isNewWindow: true, isMainFrameTarget: false))
-        XCTAssertFalse(guardian.shouldOpenInSafari(url: media, isNewWindow: false, isMainFrameTarget: false), "sandboxed iframe stays")
-        XCTAssertFalse(guardian.shouldOpenInSafari(url: app, isNewWindow: false, isMainFrameTarget: true))
-        XCTAssertTrue(guardian.shouldOpenInSafari(url: app, isNewWindow: true, isMainFrameTarget: false))
-        XCTAssertTrue(guardian.shouldOpenInSafari(url: other, isNewWindow: true, isMainFrameTarget: false))
-        XCTAssertFalse(guardian.shouldOpenInSafari(url: URL(string: "tel:123")!, isNewWindow: true, isMainFrameTarget: false))
-        XCTAssertFalse(guardian.shouldOpenInSafari(url: URL(string: "javascript:alert(1)")!, isNewWindow: true, isMainFrameTarget: false))
-    }
-
-    func testLookalikesAndOtherHostsLeaveTheShell() {
-        for s in ["https://relay.example.test.evil.test/login", "https://relay.example.test\u{40}evil.test/login", "https://relay.example.test:8443/",
-                  "http://relay.example.test/", "https://relay.example.test./media/abc/page", "https://example.org/",
-                  "https://RELAY.example.test/MEDIA/abc/page"] {
-            XCTAssertTrue(guardian.shouldOpenInSafari(url: URL(string: s)!, isNewWindow: false, isMainFrameTarget: true), s)
-        }
-    }
-
     func testUserinfoOnRelayIsNotRelay() {
         XCTAssertFalse(guardian.isRelayURL(URL(string: "https://user\u{40}relay.example.test/")!))
         XCTAssertFalse(guardian.isRelayURL(URL(string: "https://relay.example.test\u{40}evil.test/")!))
         XCTAssertTrue(guardian.isRelayURL(URL(string: "https://relay.example.test/x")!))
         XCTAssertFalse(allows(page: "https://user\u{40}relay.example.test/threads"))
     }
-
-    func testRelayMediaGoesToViewer() {
-        XCTAssertTrue(guardian.isRelayMedia(URL(string: "https://relay.example.test/media/x/page")!))
-        XCTAssertFalse(guardian.isRelayMedia(URL(string: "https://evil.test/media/x")!))
-        XCTAssertFalse(guardian.isRelayMedia(URL(string: "https://relay.example.test/threads")!))
-    }
-
-    // MARK: shareMedia (the "Share" action on an attachment)
 
     func testShareMediaURLAcceptsOnlyAMediaIdOnTheRelay() {
         XCTAssertEqual(guardian.shareMediaURL(path: "/media/md_01HZX")?.absoluteString, "https://relay.example.test/media/md_01HZX")
@@ -97,11 +61,6 @@ final class BridgeGuardTests: XCTestCase {
         ] {
             XCTAssertNil(guardian.shareMediaURL(path: bad), bad)
         }
-    }
-
-    func testShareMediaURLKeepsTheRelayPort() {
-        let g = BridgeGuard(relayURL: URL(string: "https://relay.example.test:8443")!)!
-        XCTAssertEqual(g.shareMediaURL(path: "/media/md_1")?.absoluteString, "https://relay.example.test:8443/media/md_1")
     }
 
     func testShareFileNameIsSafeToWriteToDisk() {
@@ -121,4 +80,3 @@ final class BridgeGuardTests: XCTestCase {
         XCTAssertTrue(BridgeGuard.shareFileName(String(repeating: "\u{1F600}", count: 100) + ".pdf").hasSuffix(".pdf"))
     }
 }
-

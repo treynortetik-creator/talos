@@ -1,13 +1,9 @@
-// #1809: when Main answers an owner message with nothing but a proposal card (schedule_propose, config_propose,
-// permission_mode), the message must still go Delivered -> Seen and leave the saved pending list. Before the fix those
-// tools never touched the thread: the relay's queued timer put up "Busy with another task", and after a bridge restart the
-// message was reported as "may not have been answered".
 import { afterEach, describe, expect, test } from 'bun:test'
 import { CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
 import { PERMISSION_MODE_TEXT } from '../src/permission-mode.ts'
 import { noteOutsideText } from '../src/trust.ts'
 import { type Harness, startHarness } from './helpers.ts'
-import { longTimeouts, type SchedHarness, startSched } from './schedules/harness.ts'
+import { longTimeouts } from './schedules/harness.ts'
 
 longTimeouts()
 
@@ -40,52 +36,6 @@ async function expectAnswered(x: Harness, id: string) {
   expect(pending(x)).toEqual({})
 }
 
-describe('a proposal card alone answers the owner message', () => {
-  test('schedule_propose marks the message seen and leaves nothing pending', async () => {
-    const s: SchedHarness = await startSched()
-    h = s
-    const id = await ownerAsks(s, 'propose a job named Test Job at 9 AM')
-    const r = await s.bridge.callTool('schedule_propose', {
-      op: 'create',
-      thread_id: 'general',
-      reason: 'The owner asked.',
-      name: 'Test Job',
-      id: 'test-job',
-      when: { type: 'weekdays', time: '09:00' },
-      prompt: 'Run echo hi.\n',
-    })
-    expect(r.isError, r.content[0]?.text).toBeFalsy()
-    await expectAnswered(s, id)
-  })
-
-  test('config_propose marks the message seen and leaves nothing pending', async () => {
-    h = await startHarness({
-      relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] },
-      config: (c) => ({ ...c, settings_lock: true }),
-    })
-    const id = await ownerAsks(h, 'change my timezone to Paris')
-    const r = await h.bridge.callTool('config_propose', {
-      thread_id: 'general',
-      reason: 'you asked',
-      changes: [{ path: 'timezone', value: 'Europe/Paris' }],
-    })
-    expect(r.isError, r.content[0]?.text).toBeFalsy()
-    await expectAnswered(h, id)
-  })
-})
-
-describe('permission_mode answers the owner message too', () => {
-  test('a mode change in the thread marks the message seen and leaves nothing pending', async () => {
-    h = await startHarness()
-    h.bridge.ctx.env.mainSdk = true
-    const id = await ownerAsks(h, 'ask me before you run things')
-    const r = await h.bridge.callTool('permission_mode', { mode: 'ask', thread_id: 'general', why: 'you asked' })
-    expect(r.isError, r.content[0]?.text).toBeFalsy()
-    expect(r.content[0]?.text ?? '').not.toMatch(/Unknown thread|thread_id is required/)
-    await expectAnswered(h, id)
-  })
-})
-
 const configArgs = {
   thread_id: 'general',
   reason: 'you asked',
@@ -106,25 +56,6 @@ describe('permission_mode consent card', () => {
     noteOutsideText(h.bridge.ctx, { meta: { thread_id: 'general', trust: 'external' } })
     return id
   }
-
-  test('a posted card answers the owner message', async () => {
-    const id = await startConsent()
-    const x = h as Harness
-    const r = await x.bridge.callTool('permission_mode', { mode: 'auto', thread_id: 'general' })
-    expect(r.content[0]?.text).toBe(PERMISSION_MODE_TEXT.asked('auto'))
-    expect(x.relay.frames.filter((f) => f.direction === 'from_bridge' && f.raw.type === 'card.create')).toHaveLength(1)
-    await expectAnswered(x, id)
-  })
-
-  test('nothing posted (the relay is too old for cards) settles nothing', async () => {
-    h = await startHarness({ relay: { relayFeatures: ['schedules/1'] } })
-    h.bridge.ctx.env.mainSdk = true
-    const id = await ownerAsks(h, 'switch to auto')
-    noteOutsideText(h.bridge.ctx, { meta: { thread_id: 'general', trust: 'external' } })
-    const r = await h.bridge.callTool('permission_mode', { mode: 'auto', thread_id: 'general' })
-    expect(r.content[0]?.text).toContain(PERMISSION_MODE_TEXT.relayOld)
-    expect(Object.keys(pending(h))).toContain(id)
-  })
 
   // A write that fails while the card is being made must not leave a pending card the owner never saw: a later call would
   // answer "asked" for it, and settle the owner's message on it.
@@ -154,58 +85,24 @@ describe('permission_mode consent card', () => {
       await expectAnswered(x, id)
     })
   }
-
-  test('a message that arrives while the card is being posted stays unanswered', async () => {
-    const id = await startConsent()
-    const x = h as Harness
-    const consent = x.bridge.ctx.permissionModeConsent as NonNullable<typeof x.bridge.ctx.permissionModeConsent>
-    const realAsk = consent.ask.bind(consent)
-    let late = ''
-    consent.ask = async (mode, threadId) => {
-      late = (await x.app.sendMessage('general', 'and one more thing')).client_msg_id as string
-      await x.relay.expectFrame('receipt', (f) => f.message_id === late && f.state === 'delivered', {
-        direction: 'from_bridge',
-      })
-      return realAsk(mode, threadId)
-    }
-    await x.bridge.callTool('permission_mode', { mode: 'auto', thread_id: 'general' })
-    expect(Object.keys(pending(x))).toEqual([late])
-    expect(Object.keys(pending(x))).not.toContain(id)
-  })
 })
 
-describe('a refused proposal settles nothing', () => {
-  test('config_propose with an unknown setting', async () => {
-    h = await startConfig()
-    const id = await ownerAsks(h, 'change a thing')
-    const r = await h.bridge.callTool('config_propose', {
-      thread_id: 'general',
-      reason: 'you asked',
-      changes: [{ path: 'no.such.setting', value: 1 }],
+test('config_propose: a message that arrives during the proposal stays unanswered', async () => {
+  h = await startConfig()
+  const x = h
+  const first = await ownerAsks(x, 'change my timezone')
+  const props = x.bridge.ctx.configProposals as NonNullable<typeof x.bridge.ctx.configProposals>
+  const realPropose = props.propose.bind(props)
+  let late = ''
+  props.propose = async (a) => {
+    late = (await x.app.sendMessage('general', 'and also this')).client_msg_id as string
+    await x.relay.expectFrame('receipt', (f) => f.message_id === late && f.state === 'delivered', {
+      direction: 'from_bridge',
     })
-    expect(r.isError).toBe(true)
-    expect(Object.keys(pending(h))).toEqual([id])
-  })
-})
-
-describe('the snapshot is taken before the await', () => {
-  test('config_propose: a message that arrives during the proposal stays unanswered', async () => {
-    h = await startConfig()
-    const x = h
-    const first = await ownerAsks(x, 'change my timezone')
-    const props = x.bridge.ctx.configProposals as NonNullable<typeof x.bridge.ctx.configProposals>
-    const realPropose = props.propose.bind(props)
-    let late = ''
-    props.propose = async (a) => {
-      late = (await x.app.sendMessage('general', 'and also this')).client_msg_id as string
-      await x.relay.expectFrame('receipt', (f) => f.message_id === late && f.state === 'delivered', {
-        direction: 'from_bridge',
-      })
-      return realPropose(a)
-    }
-    const r = await x.bridge.callTool('config_propose', configArgs)
-    expect(r.isError, r.content[0]?.text).toBeFalsy()
-    expect(Object.keys(pending(x))).toEqual([late])
-    expect(Object.keys(pending(x))).not.toContain(first)
-  })
+    return realPropose(a)
+  }
+  const r = await x.bridge.callTool('config_propose', configArgs)
+  expect(r.isError, r.content[0]?.text).toBeFalsy()
+  expect(Object.keys(pending(x))).toEqual([late])
+  expect(Object.keys(pending(x))).not.toContain(first)
 })

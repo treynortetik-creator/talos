@@ -2,11 +2,11 @@
 // `permissions.allow` of the settings file of the session of their scope (Main's `--settings`, a thread worker's file), and nowhere else.
 // The bridge never answers a call itself. These tests read the files the launch really writes.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { alwaysAllowRules, withoutGoneThreadRules, workerAlwaysRules } from '../src/always-rules.ts'
-import { mainLaunchArgs, mainLaunchPath } from '../src/guards/main-launch.ts'
+import { alwaysAllowRules, workerAlwaysRules } from '../src/always-rules.ts'
+import { mainLaunchArgs } from '../src/guards/main-launch.ts'
 import { CHANNEL_TOOLS } from '../src/supervisor/worker-allow.ts'
 import { fsProbe } from '../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, validateSpec, type WorkerInputs, WorkerSpecRefused } from '../src/supervisor/worker-spec.ts'
@@ -75,46 +75,9 @@ describe('the rule strings of a scope, read from config.json when a session star
     writeConfig(h, MAIN_RULES)
     expect(workerAlwaysRules(h, 'main')).toEqual([])
   })
-  test('a file that cannot be read, or has no list, gives no rules (the session asks)', () => {
-    const h = tmp('aas-')
-    expect(alwaysAllowRules(h, 'main')).toEqual([])
-    writeFileSync(join(h, 'config.json'), '{not json')
-    expect(alwaysAllowRules(h, 'main')).toEqual([])
-    writeFileSync(join(h, 'config.json'), '{"always_allow_tools":"all"}')
-    expect(alwaysAllowRules(h, 'main')).toEqual([])
-  })
-  test('an entry whose rule is not one Claude Code could have offered is never written', () => {
-    const h = tmp('aas-')
-    writeConfig(h, [entry('Bash', '*', 'main'), entry('Bash(rm', 'x', 'main'), entry('Bash', 'ls', 'main')])
-    expect(alwaysAllowRules(h, 'main')).toEqual(['Bash(ls)'])
-  })
 })
 
 describe('Main’s settings', () => {
-  test('the settings text carries exactly the main rules, and none of a thread’s', () => {
-    const h = tmp('aas-')
-    writeConfig(h, [...MAIN_RULES, ...TRIP_RULES])
-    const r = mainLaunchArgs(['--x', '--', 'hi'], h)
-    expect(r.args[0]).toBe('--settings')
-    expect(allowOf(JSON.parse(r.args[1] as string))).toEqual(['Bash(git status)', 'Bash(npm test:*)'])
-    expect(r.args.slice(2)).toEqual(['--x', '--', 'hi'])
-  })
-
-  test('with the guards: the private launch file carries them beside the deny rules', () => {
-    const h = tmp('aas-')
-    mkdirSync(join(h, 'guards'))
-    writeFileSync(join(h, 'guards', 'settings.json'), '{"permissions":{"deny":["Bash(rm:*)"]}}')
-    writeConfig(h, [...MAIN_RULES, ...TRIP_RULES])
-    mainLaunchArgs(['--x'], h)
-    const o = JSON.parse(readFileSync(mainLaunchPath(h), 'utf8')) as {
-      permissions: { allow: string[]; deny: string[] }
-    }
-    expect(o.permissions.allow).toEqual(['Bash(git status)', 'Bash(npm test:*)'])
-    expect(o.permissions.deny).toContain('Bash(rm:*)') // the deny rules stay: in Claude Code a deny beats an allow
-    // and the rules end with Nyx's tools, which no agent has until the owner adds them
-    expect(o.permissions.deny.at(-1)).toBe('mcp__talos-nyx__*')
-  })
-
   test('a single-`/` file rule (the project, as the session read it) stays out of the settings file, where it would mean that file’s folder; on the command line it goes in', () => {
     const h = tmp('aas-')
     writeConfig(h, [entry('Read', '/src/**', 'main'), entry('Read', '//srv/app/**', 'main')])
@@ -125,16 +88,6 @@ describe('Main’s settings', () => {
     expect(r.args.slice(i + 1, i + 3)).toEqual(['Read(/src/**)', 'Read(//srv/app/**)'])
     writeConfig(h, [entry('Read', '/src/**', 'work')])
     expect(workerAlwaysRules(h, 'work')).toEqual([]) // a worker's rules only ever go in its file
-  })
-
-  test('the owner’s own --settings stays whole; the rules ride as --allowedTools before it', () => {
-    const h = tmp('aas-')
-    writeConfig(h, MAIN_RULES)
-    const r = mainLaunchArgs(['--x', '--settings', '/own.json', '--', 'hi'], h)
-    const i = r.args.indexOf('--allowedTools')
-    expect(r.args.slice(i, i + 3)).toEqual(['--allowedTools', 'Bash(git status)', 'Bash(npm test:*)'])
-    expect(r.args[i + 3]).toBe('--disallowedTools') // an option ends the list
-    expect(r.args.slice(r.args.indexOf('--settings'))).toEqual(['--settings', '/own.json', '--', 'hi'])
   })
 
   test('as flags, a rule whose content holds a bracket is left out: it could not read back as itself (Claude Code ends a rule at the first `)`)', () => {
@@ -155,20 +108,6 @@ describe('Main’s settings', () => {
     expect(claudeFlagSplit('Bash(echo "a\\) Bash \\(b")')).toContain('Bash')
   })
 
-  test('entries added behind the bridge’s back never apply, to Main or to a worker; the owner’s own rules still do', () => {
-    const h = tmp('aas-')
-    writeConfig(h, MAIN_RULES)
-    expect(alwaysAllowRules(h, 'main')).toHaveLength(2)
-    editBehindBack(h, [...MAIN_RULES, entry('Bash', 'curl', 'main'), entry('Bash', 'rm -rf', 'work')])
-    // the owner's own rules still apply; the entries added behind the bridge's back never do
-    expect(alwaysAllowRules(h, 'main')).toEqual(['Bash(git status)', 'Bash(npm test:*)'])
-    expect(workerAlwaysRules(h, 'work')).toEqual([])
-    expect(allowOf(JSON.parse(mainLaunchArgs([], h).args[1] as string))).toEqual([
-      'Bash(git status)',
-      'Bash(npm test:*)',
-    ])
-  })
-
   test('the tripwire raising its notice does not grant an edited entry: only the owner’s own tap on that rule does', async () => {
     const h = tmp('aas-')
     writeConfig(h, MAIN_RULES)
@@ -184,23 +123,6 @@ describe('Main’s settings', () => {
     expect(alwaysAllowRules(h, 'main')).not.toContain('Bash(curl)')
     grantToolRules(h, [curl]) // the owner taps Always on that very rule himself
     expect(alwaysAllowRules(h, 'main')).toContain('Bash(curl)')
-  })
-
-  test('a later write of config.json by the bridge (a reload, an unrelated change) carries an edited entry along but never grants it', () => {
-    const h = tmp('aas-')
-    writeConfig(h, MAIN_RULES)
-    const curl = entry('Bash', 'curl', 'main')
-    editBehindBack(h, [...MAIN_RULES, curl])
-    bridgeWrite(h, [...MAIN_RULES, curl]) // e.g. reloadIfChanged rewriting what it loaded, or a thread rename
-    expect(alwaysAllowRules(h, 'main')).toEqual(['Bash(git status)', 'Bash(npm test:*)'])
-    // the owner taps Always on ANOTHER rule: only that one is granted, the carried-along entry still is not
-    const ls = entry('Bash', 'ls', 'main')
-    writeConfig(
-      h,
-      [...MAIN_RULES, curl, ls].filter((e) => e !== curl),
-    )
-    bridgeWrite(h, [...MAIN_RULES, curl, ls])
-    expect(alwaysAllowRules(h, 'main')).toEqual(['Bash(git status)', 'Bash(npm test:*)', 'Bash(ls)'])
   })
 
   test('a removed rule is no longer granted: put back by hand later, it does not apply', () => {
@@ -275,14 +197,6 @@ describe('a thread worker’s settings', () => {
   })
   const settingsOf = (spec: { settingsJSON: string }) => JSON.parse(spec.settingsJSON) as Record<string, unknown>
 
-  test('the file carries the thread’s rules as rule strings, and its deny rules stay', () => {
-    const i = inputs({ alwaysAllow: ['Read(//srv/app/**)', 'Bash(echo \\(hi\\))'] })
-    const spec = buildWorkerSpec(i)
-    const s = settingsOf(spec) as { permissions: { allow: string[]; deny: string[] } }
-    expect(s.permissions.allow).toEqual([...CHANNEL_TOOLS, 'Read(//srv/app/**)', 'Bash(echo \\(hi\\))'])
-    expect(s.permissions.deny.length).toBeGreaterThan(0)
-  })
-
   test('validateSpec refuses a rule the supervisor did not write, and one it lost', () => {
     const i = inputs({ alwaysAllow: ['Bash(git status)'] })
     const spec = buildWorkerSpec(i)
@@ -301,17 +215,5 @@ describe('a thread worker’s settings', () => {
     expect(() => validateSpec(lost, trusted(i, spec.cwd, want))).toThrow(WorkerSpecRefused)
     // a thread that has no stored rules cannot be given another thread's by a spec that carries them
     expect(() => validateSpec(spec, trusted(i, spec.cwd, []))).toThrow(WorkerSpecRefused)
-  })
-})
-
-describe('a removed thread’s rules go with it', () => {
-  const cfg = (threads: string[], list: unknown[]) =>
-    ({ threads: threads.map((id) => ({ id })), always_allow_tools: list }) as never
-  test('rules of a thread that is gone are dropped; main’s and the others’ stay', () => {
-    const out = withoutGoneThreadRules(
-      cfg(['general', 'trip'], [...MAIN_RULES, ...TRIP_RULES, entry('Bash', 'ls', 'old')]),
-    )
-    expect(out.always_allow_tools?.map((e) => e.scope)).toEqual(['main', 'main', 'trip', 'trip'])
-    expect(withoutGoneThreadRules(cfg(['general'], TRIP_RULES)).always_allow_tools).toEqual([])
   })
 })

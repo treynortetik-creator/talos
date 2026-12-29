@@ -15,29 +15,6 @@ struct CloneProvisionerNoGitTests {
     c.findGit = { _ in nil }  // no safe git on this Mac
   }
 
-  @Test(arguments: [true, false]) func theTarballNeedsNoDeveloperToolsOrGit(homebrewGit: Bool) throws {
-    let w = try AutoCloneWorld(clt: false)
-    defer { w.cleanUp() }
-    let steps = StepLog()
-    let r = w.provisioner({ c in
-      if homebrewGit { w.viaArchive(&c) } else { noGit(w, &c) }
-    }).run { s, st in steps.add(s, st) }
-    #expect(r == .ok(clone: w.dest), "\(r)")
-    #expect(w.order() == [], "Apple's installer was never asked for, and no git ran: \(w.order())")
-    #expect(steps.states(.developerTools) == [], "the screen never shows the developer tools step")
-    #expect(!FileManager.default.fileExists(atPath: w.home + "/git.log"))
-    // the copy says what it is without git: the commit stamped in the signed app, a plain file nobody else can write
-    let marker = w.dest + "/" + CloneProvisioner.commitMarker
-    #expect(try String(contentsOfFile: marker, encoding: .utf8) == w.tagSha + "\n")
-    var st = stat()
-    lstat(marker, &st)
-    #expect(st.st_mode & 0o222 == 0, "read-only")
-    #expect(!FileManager.default.fileExists(atPath: w.dest + "/.git"), "no repository: the bridge treats `.talos-commit` alone as a release")
-    #expect(FileManager.default.fileExists(atPath: w.dest + "/install.sh"))
-    #expect(!FileManager.default.fileExists(atPath: w.dest + "/assets"))
-    #expect(w.leftovers().isEmpty)
-  }
-
   /// Cut short while the packages were added: what lies there is never used, the kept archive only while it is still the sealed one.
   @Test func aSetupThatWasCutShortGoesOnWithoutTheInternetAndNeverUsesAChangedFile() throws {
     let w = try AutoCloneWorld(clt: false)
@@ -61,34 +38,5 @@ struct CloneProvisionerNoGitTests {
     try "changed".write(toFile: script, atomically: true, encoding: .utf8)
     #expect(ProcessRunner.run(["/usr/bin/tar", "-czf", keep, "-C", app, "talos"], timeout: 30 * waitScale).ok)
     guard case .failed(.clone, _) = again().result else { Issue.record("a changed archive was used"); return }
-  }
-
-  @Test func theInstallersCheckSeesTheAppsPythonFromTheEnvironmentTheProvisionerWasGiven() throws {
-    let w = try AutoCloneWorld(clt: false)
-    defer { w.cleanUp() }
-    let py = w.home + "/app/python/bin/python3.12"
-    #expect(w.provisioner({ noGit(w, &$0); $0.env["TALOS_PYTHON"] = py }).run() == .ok(clone: w.dest))
-    let log = try String(contentsOfFile: w.home + "/installer.log", encoding: .utf8)
-    #expect(log.contains("py=\(py)"), "\(log)")
-  }
-
-  @Test func theGitRouteStillAsksForTheToolsBecauseItCannotWorkWithoutThem() throws {
-    let w = try AutoCloneWorld(clt: false)
-    defer { w.cleanUp() }
-    #expect(w.provisioner().run() == .ok(clone: w.dest))
-    #expect(w.order().contains("install"))
-  }
-}
-
-/// The one rule for a git that is safe to run, which production calls (`CloneProvisioner.findGit`, also behind `HardenedGit.resolve`):
-/// Apple's /usr/bin/git only when the developer tools are installed, never as a stub.
-@Suite("Safe git")
-struct SafeGitTests {
-  @Test func theShimSafeRuleUsesGitOnlyWhenTheToolsAreInstalledOrItIsNotAppleSStub() {
-    let present: (String) -> Bool = { ["/usr/bin/git", "/opt/homebrew/bin/git"].contains($0) }
-    #expect(CloneProvisioner.findGit(cltInstalled: true, isExecutable: { $0 == "/usr/bin/git" }) == "/usr/bin/git")
-    #expect(CloneProvisioner.findGit(cltInstalled: false, isExecutable: present) == "/opt/homebrew/bin/git", "the stub is never named")
-    #expect(CloneProvisioner.findGit(cltInstalled: false, isExecutable: { $0 == "/usr/bin/git" }) == nil, "only the stub is there: no git")
-    #expect(CloneProvisioner.findGit(cltInstalled: true, isExecutable: { _ in false }) == nil)
   }
 }

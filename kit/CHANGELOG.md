@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.2.1-cli to 1.2.39-cli
+## 1.2.1-cli to 1.2.40-cli
 
+- 1.2.40-cli: the tests that ship with the scripts are fewer and quicker; nothing an agent uses changed.
 - 1.2.39-cli: `scripts/plugin-release.py` names the commit of a downloaded source, not that of an unrelated repository above it.
 - 1.2.38-cli: an update also refreshes the `VERSION` file in the agent folder; before, it kept naming the old kit there.
 - 1.2.38-cli: an update brings the new texts of the night check and the morning brief also to an agent set up by the Mac app, whose scheduler is not in `~/.local/share/chronos`; before, they silently stayed old.

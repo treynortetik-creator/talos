@@ -71,18 +71,15 @@ extension AutoUpdater {
     // the checkout's own install.sh is never run: HEAD must be in the release's history, and the script that checks the zip is the
     // RELEASE commit's (read out of the object store by a hardened `git show`), not a file an agent could have edited in the folder
     if let why = historyProblem(co, m.gitSha) {
-      try? FileManager.default.removeItem(atPath: folder)
       refuse(m, why)
       return false
     }
     guard let install = extractInstallScript(co, m.gitSha, into: folder) else {
-      try? FileManager.default.removeItem(atPath: folder)
       refuse(m, .checkout)
       return false
     }
     // (install.sh finds dirname, tr, cat and more by name: the fixed environment keeps the login PATH's folders out of it)
     guard let checkEnv = applyEnv(deps: false) else {
-      try? FileManager.default.removeItem(atPath: folder)
       refuse(m, .checkout)
       return false
     }
@@ -90,7 +87,6 @@ extension AutoUpdater {
       ["/bin/bash", install, "--from-release", zip, "--sha256", m.zipSha256, "--team", m.teamId, "--check-only"], checkEnv,
       options.checkTimeout)
     guard r.ok else {
-      try? FileManager.default.removeItem(atPath: folder)
       audit("app_check_failed", ["exit": "\(r.status)", "timed_out": r.timedOut ? "1" : "0", "said": String(r.err.suffix(300))])
       refuse(m, AutoUpdate.installFailure(exit: r.status), space: AutoUpdate.spaceDetail(fromInstallError: r.err))
       return false

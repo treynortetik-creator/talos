@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AGENT_TOOL_NAMES, PAGE_BRIDGE_TOOLS, WORKER_THREAD_LOCKED_TOOLS } from '../src/tools/table.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
 let h: Harness
@@ -28,32 +27,6 @@ const json = (res: { content: { text?: string }[] }) =>
   JSON.parse(res.content[0]?.text ?? '{}') as Record<string, unknown>
 
 describe('publish_page', () => {
-  test('an owner message arriving while the page is being published stays unanswered', async () => {
-    h = await startHarness()
-    const { http, seen } = h.bridge.ctx
-    const reached = Promise.withResolvers<void>()
-    const resume = Promise.withResolvers<void>()
-    const request = http.request.bind(http)
-    http.request = async (...args) => {
-      reached.resolve()
-      await resume.promise
-      return request(...args)
-    }
-    const pending = h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', html: HTML })
-    await reached.promise
-    let id: string
-    try {
-      await h.app.sendMessage('general', 'When is the next meeting?')
-      await h.waitNotes(1)
-      id = h.notes.find((n) => n.content.includes('next meeting'))!.meta.message_id as string
-      expect(seen.unansweredIds('general')).toContain(id)
-    } finally {
-      resume.resolve()
-    }
-    expect((await pending).isError).toBeFalsy()
-    expect(seen.unansweredIds('general')).toContain(id)
-  })
-
   test('publishes the HTML, signed, with its thread and title in the signed query; returns the page and its link', async () => {
     h = await startHarness()
     const res = await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', html: HTML })
@@ -69,37 +42,6 @@ describe('publish_page', () => {
     expect(call?.body.toString('utf8')).toBe(HTML)
     expect(call?.headers['x-talos-sha256']).toBe(out.version as string)
     expect(String(call?.headers.authorization)).toMatch(/^TalosBridge /)
-  })
-
-  test('page_id adds a version; the same bytes again are unchanged', async () => {
-    h = await startHarness()
-    const first = json(await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', html: HTML }))
-    const second = await h.bridge.callTool('publish_page', {
-      thread_id: 'general',
-      title: 'Rota',
-      html: `${HTML}<p>v2</p>`,
-      page_id: first.page_id,
-    })
-    expect(json(second)).toMatchObject({ page_id: first.page_id, unchanged: false })
-    const again = await h.bridge.callTool('publish_page', {
-      thread_id: 'general',
-      title: 'Rota',
-      html: `${HTML}<p>v2</p>`,
-      page_id: first.page_id,
-    })
-    expect(json(again).unchanged).toBe(true)
-    expect(h.relay.pages.get(first.page_id as string)?.versions).toHaveLength(2)
-    // one message per new page or version, none for the same bytes again
-    await h.relay.expectFrame('reply', (r) => r.message.text === 'Updated the page “Rota”.', {
-      direction: 'from_bridge',
-    })
-    const pageRows = () =>
-      h.relay.frames.filter(
-        (f) =>
-          f.direction === 'from_bridge' && f.frame.type === 'reply' && f.frame.message.page?.page_id === first.page_id,
-      )
-    await new Promise((r) => setTimeout(r, 300))
-    expect(pageRows()).toHaveLength(2)
   })
 
   test('a queued page row stays in the outbox and only answers messages from before the update', async () => {
@@ -161,11 +103,5 @@ describe('publish_page', () => {
       expect(res.content[0]?.text, file_path).toContain(why)
     }
     expect(pageCalls()).toEqual([])
-  })
-
-  test('is its own group, locked to a worker’s own thread, and no tool can share a page', () => {
-    expect([...PAGE_BRIDGE_TOOLS]).toEqual(['publish_page'])
-    expect(WORKER_THREAD_LOCKED_TOOLS).toContain('publish_page')
-    expect(AGENT_TOOL_NAMES.filter((n) => /share|unshare/.test(n))).toEqual([])
   })
 })

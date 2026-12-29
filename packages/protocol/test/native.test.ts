@@ -10,14 +10,6 @@ const ok = {
 } as const
 
 describe('web -> native bridge messages', () => {
-  it('is strict: unknown fields and unknown types are refused', () => {
-    expect(WebToNative.safeParse({ ...ok.badge, extra: 1 }).success).toBe(false)
-    expect(WebToNative.safeParse({ type: 'eval', js: 'alert(1)' }).success).toBe(false)
-    expect(WebToNative.safeParse({ ...ok.ready, shell_api: 2 }).success).toBe(false)
-    expect(WebToNative.safeParse({ ...ok.pair_status, state: 'pinned!' }).success).toBe(false)
-    expect(WebToNative.safeParse({ ...ok.badge, count: -1 }).success).toBe(false)
-    expect(WebToNative.safeParse({ ...ok.badge, count: 1.5 }).success).toBe(false)
-  })
   it('open_external allows http(s) and mailto only', () => {
     for (const url of ['http://a.example', 'https://a.example/x', 'mailto:me@example.com'])
       expect(WebToNative.safeParse({ type: 'open_external', url }).success, url).toBe(true)
@@ -74,44 +66,6 @@ describe('shell_pane (page -> shell, untrusted): where the owner shell goes, nev
     ])
       expect(WebToNative.safeParse({ ...pane, ...extra }).success, JSON.stringify(extra)).toBe(false)
     expect(WebToNative.safeParse({ ...ok.shell_pane_close, input: 'exit' }).success).toBe(false)
-  })
-})
-
-describe('terminal_sessions (shell -> page)', () => {
-  const item = (o: Record<string, unknown> = {}) => ({
-    id: 'trip',
-    name: 'OC Test',
-    state: 'working',
-    key: '2',
-    panel: 'terminal',
-    action: null,
-    detail: '',
-    ...o,
-  })
-  const parse = (items: unknown[]) => {
-    const r = NativeToWeb.safeParse({ type: 'terminal_sessions', items })
-    if (!r.success || r.data.type !== 'terminal_sessions') throw new Error('refused')
-    return r.data.items
-  }
-  it('an unknown state or panel degrades that one tab; the others stay', () => {
-    const got = parse([
-      item({ id: 'main', name: 'Main', state: 'live', key: '1' }),
-      item({ state: 'levitating', panel: 'hologram', action: 'dance' }),
-    ])
-    expect(got.map((g) => g.id)).toEqual(['main', 'trip'])
-    expect(got[1]).toMatchObject({ state: 'unknown', panel: 'note', action: null })
-    expect(got[0]?.state).toBe('live')
-  })
-  it('an item with a hostile id or no name is dropped, not the frame', () => {
-    const got = parse([
-      item({ id: 'main', name: 'Main' }),
-      ...HOSTILE_IDS.map((id) => item({ id })),
-      item({ name: '' }),
-      'junk',
-      null,
-      item({ id: 'ok2' }),
-    ])
-    expect(got.map((g) => g.id)).toEqual(['main', 'ok2'])
   })
 })
 

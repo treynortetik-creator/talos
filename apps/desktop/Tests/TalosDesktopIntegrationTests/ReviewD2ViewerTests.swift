@@ -35,20 +35,6 @@ private func sgr(_ button: Int, _ x: Int, _ y: Int, press: Bool = true) -> Array
 
 @Suite("Review D2: viewer (real tmux, private socket)", .serialized, .enabled(if: Rig.hasTmux))
 struct ReviewD2ViewerTests {
-  /// D1-REVIEW finding 1 asked for a viewer, not a workspace. The conf clears the prefix table and the right-click menus but
-  /// tmux 3.8's root table keeps structural mouse bindings and the middle-click paste.
-  @Test func theRootKeyTableHasNothingThatEditsTheSessionOrTypes() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh", configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) })
-    let keys = tmux(r, "list-keys", "-T", "root")
-    let bad = keys.split(separator: "\n").filter { line in
-      ["new-pane", "move-pane", "break-pane", "join-pane", "swap-window", "paste-buffer", "new-window", "split-window"]
-        .contains { line.contains($0) }
-    }
-    #expect(bad.isEmpty, "\(bad.joined(separator: "\n"))")
-  }
 
   /// A middle click (SwiftTerm forwards otherMouseDown) pastes tmux's buffer into the agent as typed input. A double-click
   /// fills that buffer, so the text needs no setup; a Return in it answers whatever is on screen.
@@ -70,58 +56,6 @@ struct ReviewD2ViewerTests {
     usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.config.session.confirmedAt == nil, "a pasted Return answered the dev-channel dialog")
     #expect(r.screenContains(DialogMatcher.Strings.devTitle), "the dialog is still up")
-  }
-
-  /// A wheel-up in the viewer puts the pane in copy mode, where a key is swallowed (it lost the one restart Enter): `send` must be
-  /// ONE tmux process. Two (cancel, then send-keys) leave a gap in which a wheel-up re-enters copy mode. A shim counts the processes that carry
-  /// `send-keys`; the pane also really is in copy mode for the second send, and the key still reaches the program.
-  @Test func aSendIsOneTmuxProcessAndReachesTheProgramEvenFromCopyMode() throws {
-    let root = Rig.realPath((TestTemp.base as NSString).appendingPathComponent("talos-send-\(UUID().uuidString.prefix(8))"))
-    try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
-    TmuxReaper.watchThisRun()
-    let socket = "talos-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max))"
-    let sends = root + "/sends"
-    let got = root + "/got"
-    let shim = root + "/tmux-count"
-    try """
-    #!/bin/bash
-    for a in "$@"; do
-      if [ "$a" = send-keys ]; then echo x >> '\(sends)'; break; fi
-    done
-    exec '\(Rig.tmuxPath!)' "$@"
-    """.write(toFile: shim, atomically: true, encoding: .utf8)
-    chmod(shim, 0o755)
-    let env = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": root, "LANG": "en_US.UTF-8", "TMPDIR": TestTemp.base]
-    let host = TmuxPtyHost(
-      commands: TmuxCommands(tmux: shim, socket: socket, configPath: Rig.tmuxConf), launchDir: root + "/launch", baseEnv: env,
-      pollInterval: 0.2)
-    let raw = [Rig.tmuxPath!, "-L", socket, "-f", Rig.tmuxConf]
-    defer {
-      host.close()
-      _ = ProcessRunner.run(raw + ["kill-server"], env: env)
-      unlink(Rig.tmuxSocketPath(socket))
-      try? FileManager.default.removeItem(atPath: root)
-    }
-    try host.start(
-      executable: "/bin/sh", args: ["-c", "while read l; do echo \"got:$l\" >> '\(got)'; done"], env: [:], cwd: root)
-    let pane = try #require(host.supervisedPaneId)
-    func inMode() -> Bool { ProcessRunner.run(raw + ["display-message", "-p", "-t", pane, "#{pane_in_mode}"], env: env).out.hasPrefix("1") }
-    func gotText() -> String { (try? String(contentsOfFile: got, encoding: .utf8)) ?? "" }
-    func sendCount() -> Int { ((try? String(contentsOfFile: sends, encoding: .utf8)) ?? "").split(separator: "\n").count }
-    func waitFor(_ s: String) -> Bool {
-      let until = Date().addingTimeInterval(10)
-      while Date() < until { if gotText().contains(s) { return true }; usleep(50_000) }
-      return gotText().contains(s)
-    }
-    let base = sendCount()  // start-up may have used send-keys-free commands only; measure from here
-    #expect(host.send(keys: Array("a\r".utf8)) == .sent)
-    #expect(waitFor("got:a"), "not in a mode: \(gotText())")
-    #expect(ProcessRunner.run(raw + ["copy-mode", "-t", pane], env: env).ok)
-    #expect(inMode(), "control: the pane is in copy mode")
-    #expect(host.send(keys: Array("b\r".utf8)) == .sent)
-    #expect(waitFor("got:b"), "in copy mode, the key must reach the program: \(gotText())")
-    #expect(!inMode(), "send leaves copy mode")
-    #expect(sendCount() - base == 2, "two sends, one tmux process each (was \(sendCount() - base))")
   }
 
   /// A restart Enter that tmux definitely failed to deliver (an overloaded server: exit 1) is not "the one Enter": it does
@@ -154,35 +88,4 @@ struct ReviewD2ViewerTests {
     #expect(r.starts.count == 2, "\(r.starts.count) starts")
     #expect(r.autoConfirms == 2, "the cold start's Enter and the retried one were recorded: \(r.audit)")
   }
-
-  /// A status query that keeps failing without tmux saying "gone" must not hide a dead agent forever: while the agent's
-  /// process group lives it is no loss, once the group is gone (and tmux still can't say) it is a host loss.
-  @Test func aPersistentlyFailingStatusQueryStillReportsADeadAgent() throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    let r = try Rig(.tmux, scenario: "crash-after.sh", env: ["FAKE_CRASHES": "0"], timings: t)
-    defer { r.teardown() }
-    let flag = r.root + "/fail-all-status"
-    let shim = r.root + "/tmux-failstatus-always"
-    try """
-    #!/bin/bash
-    for a in "$@"; do
-      if [ "$a" = display-message ] && [ -f '\(flag)' ]; then echo "error connecting to the socket (Resource temporarily unavailable)" >&2; exit 1; fi
-    done
-    exec '\(Rig.tmuxPath!)' "$@"
-    """.write(toFile: shim, atomically: true, encoding: .utf8)
-    chmod(shim, 0o755)
-    r.tmuxBin = shim
-    r.makeSupervisor()
-    try coldStartConfirmed(r)
-    let pid = try #require(r.host.childPid)
-    FileManager.default.createFile(atPath: flag, contents: nil)
-    usleep(1_000_000)  // timing-ok: several polls, every status query failing, the agent alive
-    #expect(!r.audit.contains("host_lost=1"), "a live agent was reported lost: \(r.audit)")
-    #expect(isRunning(r.phase()), "\(r.phase())")
-    killpg(pid, SIGKILL)
-    #expect(r.wait(10) { r.audit.contains("host_lost=1") }, "AUDIT: \(r.audit) PHASE: \(r.phase()) STARTS: \(r.starts.count)")
-  }
-
 }

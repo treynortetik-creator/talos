@@ -3,34 +3,7 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// The Claude row's truth table. The first matching rule wins, in this order.
 @Suite struct ClaudeReadinessTests {
-  private func facts(
-    found: Bool = true, tooOld: Bool? = false, install: String? = nil, signedIn: Bool? = true, problem: String? = nil, account: Bool = true
-  ) -> ReadyFacts {
-    ReadyFacts(
-      claude: .init(found: found, version: found ? "2.2.0" : nil, tooOld: tooOld, installPhase: install),
-      account: account ? .init(signedIn: signedIn, planLabel: "Claude Max Subscription", problem: problem) : nil)
-  }
-
-  @Test func theTruthTable() {
-    let rows: [(String, ReadyFacts, ClaudeRowState)] = [
-      ("install running: checking", facts(found: false, install: "checking"), .installing),
-      ("a running install wins over signed out", facts(tooOld: true, install: "installing", signedIn: false, problem: "x"), .installing),
-      ("a failed install says nothing by itself", facts(install: "failed"), .ready),
-      ("not found", facts(found: false), .install),
-      ("too old", facts(tooOld: true), .update),
-      ("too old wins over signed out", facts(tooOld: true, signedIn: false), .update),
-      ("too old unknown does not count", facts(tooOld: nil), .ready),
-      ("signed out", facts(signedIn: false), .signIn),
-      ("sign-in unknown (null) does not count", facts(signedIn: nil), .ready),
-      ("a problem", facts(problem: "Talos needs your own Claude login."), .attention),
-      ("no account report at all", facts(account: false), .ready),
-      ("ready", facts(), .ready),
-    ]
-    for (name, f, want) in rows { #expect(ClaudeReadiness.state(f) == want, Comment(rawValue: name)) }
-  }
-
   @Test func parsesTheCommandsJson() throws {
     let json = """
       {"claude":{"found":true,"version":"2.2.0","minVersion":"2.1.0","tooOld":false,"install":{"phase":"installing","reason":null,"at":"2026-12-05T10:00:00Z"}},

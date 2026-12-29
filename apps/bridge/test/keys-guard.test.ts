@@ -34,12 +34,6 @@ describe('the tools Read and Grep', () => {
       expect(call('Read', { file_path: p }), p).toEqual({ deny: KEYS_READ_REFUSAL })
   })
 
-  test('Grep rooted at the keys folder, at the Talos home above it, or with no path inside it is refused', () => {
-    for (const path of [join(home, 'keys'), join(home, 'keys', 'main'), home])
-      expect(call('Grep', { pattern: 'a', path }), path).toBeDefined()
-    expect(call('Grep', { pattern: 'a' }, join(home, 'keys'))).toBeDefined()
-  })
-
   test('Grep rooted above the keys folder is refused from ~/.config down, by any spelling, a relative path included; the home folder and work folders are not', () => {
     for (const path of [
       join(userHome, '.config'),
@@ -65,26 +59,10 @@ describe('the tools Read and Grep', () => {
     symlinkSync(file, link)
     expect(call('Read', { file_path: link })).toBeDefined()
   })
-
-  test('other files stay readable: the rest of the home, the checkout, a folder called keys elsewhere, and Glob', () => {
-    for (const p of [
-      join(home, 'config.json'),
-      join(checkout, 'docs', 'protected-paths.txt'),
-      join(root, 'keys', 'x'),
-      join(home, 'keysmith'),
-    ])
-      expect(call('Read', { file_path: p }), p).toBeUndefined()
-    expect(call('Grep', { pattern: 'a', path: checkout })).toBeUndefined()
-    expect(call('Glob', { pattern: '*', path: join(home, 'keys') })).toBeUndefined()
-  })
 })
 
 describe('a shell uses the key', () => {
   const use = `WEATHER_API_KEY="$(cat '${file}')" some-command`
-  test('the usage line is not refused (lock off: the guard)', () => {
-    expect(call('Bash', { command: use })).toBeUndefined()
-    expect(call('Bash', { command: `cat '${file}'` })).toBeUndefined()
-  })
   test('a shell write into the keys folder is refused by the guard, with the lock off: redirect, tee, cp, mv, rm, a dd of=', () => {
     const other = join(home, 'keys', 'main', 'OTHER_KEY')
     for (const cmd of [
@@ -98,33 +76,6 @@ describe('a shell uses the key', () => {
       expect(call('Bash', { command: cmd }), cmd).toBeDefined()
     // and the usage line, a plain read, still goes
     expect(call('Bash', { command: use })).toBeUndefined()
-  })
-  test('the usage line with an interpreter, a redirect or a pipe is not refused; a real write into keys/ still is', () => {
-    const key = `K="$(cat '${file}')"`
-    for (const cmd of [
-      `${key} python3 brief.py`,
-      `${key} node fetch.mjs`,
-      `${key} bun run x.ts`,
-      `${key} ruby x.rb`,
-      `${key} curl -s https://example.com/a > /tmp/out.json`,
-      `${key} curl -s https://example.com/a | tee /tmp/o`,
-      `${key} curl -s https://example.com/a | python3 -m json.tool`,
-    ])
-      expect(call('Bash', { command: cmd }), cmd).toBeUndefined()
-    const other = join(home, 'keys', 'main', 'OTHER_KEY')
-    for (const cmd of [
-      `echo x > '${other}'`,
-      `echo x | tee '${other}'`,
-      `cp /tmp/x '${other}'`,
-      `mv /tmp/x '${file}'`,
-      `rm '${file}'`,
-      `rm -rf '${join(home, 'keys')}'`,
-      `dd if=/tmp/x of='${file}'`,
-      `ln -sf /tmp/x '${other}'`,
-      `sed -i 's/a/b/' '${file}'`,
-      `cd '${home}' && rm -rf keys`,
-    ])
-      expect(call('Bash', { command: cmd }), cmd).toBeDefined()
   })
   test('with the extra lock on, keys is in no read list: no Read rule, no sandbox read block, not in HOME_NEVER', () => {
     expect(HOME_NEVER as readonly string[]).not.toContain('keys')

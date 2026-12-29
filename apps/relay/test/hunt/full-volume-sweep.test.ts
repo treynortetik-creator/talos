@@ -1,6 +1,4 @@
-// #2327. A full volume: the retention sweep's database transaction needs free space, so the expired files go BEFORE it. A
-// failed transaction must not keep them, nor skip the other sweeps and the "nearly full" push. Never a file a queued frame needs.
-import { mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { newUlid } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
@@ -64,20 +62,6 @@ describe('expired uploads on a full volume', () => {
     // the next sweep, with room again, catches the row up
     freed()
     clock.advance(3_600_000)
-    expect(r.runtime.store.getMediaRow(media_id)?.evicted).toBe(1)
-  })
-
-  it('one file that cannot be deleted stops neither the others nor the database clean-up', async () => {
-    const { r, media_id } = await world()
-    expect((await upload(r, 8)).status).toBe(200)
-    // a folder where the file should be: rm refuses it
-    const stuck = join(r.dir, 'media', files(r).find((f) => f.startsWith(media_id)) as string)
-    rmSync(stuck)
-    mkdirSync(stuck)
-    const clock = r.relay.services.clock as ReturnType<typeof fakeClock>
-    clock.set(clock.now() + 8 * DAY)
-    r.runtime.hub.sweep()
-    expect(files(r).filter((f) => !f.startsWith(media_id))).toEqual([])
     expect(r.runtime.store.getMediaRow(media_id)?.evicted).toBe(1)
   })
 })

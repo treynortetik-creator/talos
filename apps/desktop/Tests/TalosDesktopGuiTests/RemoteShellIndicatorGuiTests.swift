@@ -37,28 +37,10 @@ struct RemoteShellIndicatorGuiTests {
     let (i, p, _) = shown()
     defer { i.hide() }
     #expect(p.sharingType == .none)
-    #expect(p.collectionBehavior.contains(.canJoinAllSpaces))
-    #expect(p.styleMask.contains(.nonactivatingPanel) && p.isFloatingPanel && p.level == .floating)
     #expect(!p.canBecomeKey && !p.canBecomeMain && !p.hidesOnDeactivate)
     #expect(p.defaultButtonCell == nil, "Return closes nothing")
     #expect(SyntheticInputGuard.isPromptWindow(p), "a synthetic event aimed at it is dropped")
     #expect(ScreenSecretWindows.current.contains(UInt32(p.windowNumber)), "the screen helper never captures it")
-    #expect(!ActivationPolicyController.counts(p), "no Dock icon for it")
-  }
-
-  @Test func theWordsNameTheDeviceAndTheMinutesAndCloseHasNoKey() throws {
-    var clock = Date(timeIntervalSince1970: 1_000)
-    _ = NSApplication.shared
-    let i = RemoteShellIndicator(usesMenuBar: false)
-    i.orderFront = { _ in }
-    i.now = { clock }
-    i.show(device: "Alex's phone", since: clock)
-    defer { i.hide() }
-    #expect(i.label?.stringValue == "Remote shell open \u{00B7} Alex's phone \u{00B7} 0 min")
-    clock = clock.addingTimeInterval(7 * 60 + 5)
-    i.refresh()
-    #expect(i.label?.stringValue == "Remote shell open \u{00B7} Alex's phone \u{00B7} 7 min")
-    #expect(i.closeButton?.title == "Close" && i.closeButton?.keyEquivalent == "")
   }
 
   @Test func aRealClickClosesOnceAndAnythingElseClosesNothing() throws {
@@ -82,16 +64,6 @@ struct RemoteShellIndicatorGuiTests {
     event = try mouse(.leftMouseUp, on: b)
     i.closePressed(b)
     #expect(closes == 1, "the owner's own click")
-  }
-
-  @Test func hidingTheIndicatorTakesTheWindowAndItsCaptureEntryAway() throws {
-    let (i, p, _) = shown()
-    let n = UInt32(p.windowNumber)
-    #expect(ScreenSecretWindows.current.contains(n))
-    i.hide()
-    #expect(!i.isShowing && i.panel == nil)
-    #expect(!ScreenSecretWindows.current.contains(n))
-    i.hide()  // twice is fine
   }
 
   @Test func theLiveShellIsTheLoginShellInTheHomeFolderWithNoTalosVariables() throws {

@@ -39,8 +39,6 @@ SYNTHETIC screens, not captures: each is a real capture from `../real-2.1.318` w
   `real-dev-channels/dev-channels-capture.txt` with the cursor row drawn at each of its two positions (the bypass cursor row coloured as the real
   trust and MCP dialogs colour theirs, `ESC[38;5;153m` ... `ESC[39m`). They are what `fake-claude/dialog-real.sh` (`FAKE_DLG=bypass|dev`) prints so
   the card and popup answer paths can be driven with arrow keys on a real tmux pane.
-- `bypass-disclaimer-partial.txt`: the real bypass disclaimer with its `Yes, I accept` row removed (written by hand, 2026-11-19): a disclaimer the reader
-  must refuse, so the thread gets the no-card line and no card.
 - `askuser-cursor-on-text.txt`, `askuser-typed.txt`, `askuser-cursor-on-chat.txt`, `askuser-multi.txt`, `bash-permission-two-rows.txt`,
   `edit-permission.txt`: written by hand with `sed` (2026-11-20) from `../real-2.1.318/askuser-select.txt`, `bash-permission.txt` and
   `write-permission.txt`; not captures. The first three move the `❯` to row 3 (`Type something.`), put typed text in that row (the way the
@@ -53,8 +51,6 @@ SYNTHETIC screens, not captures: each is a real capture from `../real-2.1.318` w
 - `generic-select.txt`: written by hand, not a capture: the title and choices of Claude Code 2.1.332's export menu (read from the binary's strings), drawn as
   a plain numbered menu (a frame rule, the title, two numbered rows with nothing under them, the select footer), for the generic menu card
   (`PaneGeneric`).
-- `perm-subagent-rm-quotes-login.txt`: `../real-2.1.322/perm-subagent-rm-120x40.txt` with one row, `  Select login method:`, added at line 13, as a transcript
-  that quotes the sign-in question above a real permission prompt: the prompt must still be told (`PromptRelayTests`).
 - `renderer-offer.txt`, `autocompact-offer.txt`: written by hand (issue 1439), not captures. Claude Code 2.1.346's one-time "Try the new fullscreen renderer?" (`1. Yes, try it` / `2. Not now`) and "Auto will now compact near 400k tokens…" (`Apply` / `Keep 1M`) questions, drawn from the words in the owner's report. The body text and footers are guesses.
 - `autocompact-two-keep.txt`: written by hand (issue 1439), not a capture: `autocompact-offer.txt` with a third row that could also be the "keep" one, so Talos cannot tell which is the no-change answer and must offer a card, pressing nothing.
 - `renderer-offer-346.txt`, `dev-channels-lowercase-footer.txt`: written by hand from the tester's screenshot of Claude Code 2.1.346 (0.1.24): the renderer offer with its bullets, a frame rule above and the footer in LOWER case (`enter to confirm · esc to cancel`); the development-channels warning with that footer. For `QuietNoticeTests`, `DevChannelsCaptureTests` and the Main rig tests.

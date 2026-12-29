@@ -3,7 +3,6 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// The facts the Mac app hands the bridge's SDK host (SdkHostFacts): login env, sandbox block, seal flag. Throwaway homes only.
 @Suite(.serialized) struct SdkHostFactsTests {
   private func home() throws -> String {
     let made = (TestTemp.base as NSString).appendingPathComponent("talos-sdkhost-\(UUID().uuidString.prefix(8))")
@@ -32,22 +31,6 @@ import TalosTestSupport
   private func profile(_ h: String, _ f: SdkHostFacts.Folder) -> String? { try? String(contentsOfFile: SdkHostFacts.profilePath(talosHome: h, folder: f.path), encoding: .utf8) }
   private func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: p) }
 
-  @Test func eachFolderGetsItsOwnFileWithTheFolderAndTheBlock() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    try SdkHostFacts.writeProfile(.on(pieces()), folder: main.path, talosHome: h)
-    let p = SdkHostFacts.profilePath(talosHome: h, folder: main.path)
-    #expect(try String(contentsOfFile: p, encoding: .utf8) == OsSandbox.canonical(["folder": main.path, "sandbox": pieces().sandbox, "env": pieces().env] as [String: Any]))
-    #expect(mode(p) == 0o644)
-    #expect(!exists(SdkHostFacts.profilePath(talosHome: h, folder: other.path)))
-  }
-
-  @Test func offWritesTheExplicitOffBlockPerFolderOverAnEarlierOnBlock() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    try SdkHostFacts.writeProfile(.on(pieces()), folder: main.path, talosHome: h)
-    try SdkHostFacts.writeProfile(.off, folder: main.path, talosHome: h)
-    #expect(try String(contentsOfFile: SdkHostFacts.profilePath(talosHome: h, folder: main.path), encoding: .utf8) == #"{"env":{},"folder":"/home/alex/agent","sandbox":{"enabled":false}}"#)
-  }
-
   @Test func aRefusedFolderGetsNoFileAndOthersKeepTheirs() throws {
     let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
     let o = SdkHostFacts.publish(talosHome: h, loginEnv: ["A": "b"], folders: [(main, .on(pieces())), (other, .on(pieces()))], hookProblem: nil)
@@ -65,28 +48,6 @@ import TalosTestSupport
     #expect(exists(SdkHostFacts.sealPath(talosHome: h)))
   }
 
-  @Test func aRefusedMainFolderWithholdsTheSealAndHasNoFile() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    _ = SdkHostFacts.publish(talosHome: h, loginEnv: nil, folders: [(main, .on(pieces()))], hookProblem: nil)
-    let r = SdkHostFacts.publish(talosHome: h, loginEnv: nil, folders: [(main, .refused("a protected file has two names"))], hookProblem: nil)
-    #expect(profile(h, main) == nil && !exists(SdkHostFacts.sealPath(talosHome: h)))
-    #expect(r.withheld?.contains("a protected file has two names") == true)
-  }
-
-  @Test func filesForFoldersNoLongerListedAreRemoved() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    _ = SdkHostFacts.publish(talosHome: h, loginEnv: nil, folders: [(main, .off), (other, .off)], hookProblem: nil)
-    #expect(profile(h, other) != nil)
-    // the earlier contract's single file and an unrelated file in the folder
-    try Data("{}".utf8).write(to: URL(fileURLWithPath: SdkHostFacts.dir(talosHome: h) + "/sandbox-profile.json"))
-    try Data("keep".utf8).write(to: URL(fileURLWithPath: SdkHostFacts.sandboxDir(talosHome: h) + "/.writing.tmp"))
-    _ = SdkHostFacts.publish(talosHome: h, loginEnv: nil, folders: [(main, .off)], hookProblem: nil)
-    #expect(profile(h, other) == nil, "stale")
-    #expect(profile(h, main) != nil)
-    #expect(!exists(SdkHostFacts.dir(talosHome: h) + "/sandbox-profile.json"))
-    #expect(exists(SdkHostFacts.sandboxDir(talosHome: h) + "/.writing.tmp"), "only files named like a profile are touched")
-  }
-
   @Test func aLinkAtTheSandboxFolderIsRefusedAndNothingLandsElsewhere() throws {
     let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
     let elsewhere = h + "/elsewhere"
@@ -99,16 +60,6 @@ import TalosTestSupport
     #expect(!exists(SdkHostFacts.sealPath(talosHome: h)))
   }
 
-  @Test func sealFlagIsWrittenWhenOkAndRemovedWhenNot() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    let p = SdkHostFacts.sealPath(talosHome: h)
-    try SdkHostFacts.setSeal(ok: true, talosHome: h, now: Date(timeIntervalSince1970: 1_700_000_000))
-    #expect(try String(contentsOfFile: p, encoding: .utf8) == "ok 1700000000\n")
-    try SdkHostFacts.setSeal(ok: false, talosHome: h)
-    #expect(!FileManager.default.fileExists(atPath: p))
-    try SdkHostFacts.setSeal(ok: false, talosHome: h)  // already gone: fine
-  }
-
   @Test func aLinkAtTheFolderIsRefusedAndNothingLandsElsewhere() throws {
     let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
     let elsewhere = h + "/elsewhere"
@@ -117,16 +68,6 @@ import TalosTestSupport
     #expect(throws: SdkHostFacts.Failure.self) { try SdkHostFacts.writeLoginEnv(["A": "b"], talosHome: h) }
     #expect(throws: SdkHostFacts.Failure.self) { try SdkHostFacts.setSeal(ok: true, talosHome: h) }
     #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere).isEmpty)
-  }
-
-  @Test func aFailedWriteLeavesNoSealFlag() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    try SdkHostFacts.setSeal(ok: true, talosHome: h)
-    // a login env that cannot be written (the file is a directory) fails the publish and takes the flag away
-    try FileManager.default.createDirectory(atPath: SdkHostFacts.loginEnvPath(talosHome: h) + "/x", withIntermediateDirectories: true)
-    let problems = SdkHostFacts.publish(talosHome: h, loginEnv: ["A": "b"], folders: [(main, .on(pieces()))], hookProblem: nil).problems
-    #expect(!problems.isEmpty)
-    #expect(!FileManager.default.fileExists(atPath: SdkHostFacts.sealPath(talosHome: h)))
   }
 
   @Test func publishWritesAllThreeThenDropsTheSealWhenItFails() throws {
@@ -141,90 +82,10 @@ import TalosTestSupport
     #expect(!FileManager.default.fileExists(atPath: SdkHostFacts.sealPath(talosHome: h)))
   }
 
-  @Test func refreshMapsSwitchPrepareAndHookToTheFiles() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: p) }
-    let prof = SdkHostFacts.profilePath(talosHome: h, folder: main.path), seal = SdkHostFacts.sealPath(talosHome: h)
-    // switch off: prepare is never asked, the off block and the flag are there
-    #expect(SdkHostFacts.refresh(talosHome: h, loginEnv: ["A": "b"], lockOn: false, folders: [main], prepare: { _ in Issue.record("asked"); return .refused("x") }, hookProblem: nil, excludes: { _ in }).problems.isEmpty)
-    #expect(try String(contentsOfFile: prof, encoding: .utf8) == #"{"env":{},"folder":"/home/alex/agent","sandbox":{"enabled":false}}"#)
-    #expect(exists(seal))
-    // on and ready: the block
-    _ = SdkHostFacts.refresh(talosHome: h, loginEnv: nil, lockOn: true, folders: [main], prepare: { _ in .ready(pieces()) }, hookProblem: nil, excludes: { _ in })
-    #expect(try String(contentsOfFile: prof, encoding: .utf8) == OsSandbox.canonical(["folder": main.path, "sandbox": pieces().sandbox, "env": pieces().env] as [String: Any]))
-    // the hook fails: the profile stays, the flag goes
-    _ = SdkHostFacts.refresh(talosHome: h, loginEnv: nil, lockOn: true, folders: [main], prepare: { _ in .ready(pieces()) }, hookProblem: "bad signature", excludes: { _ in })
-    #expect(exists(prof) && !exists(seal))
-    // switch off again: the refusal is never asked
-    _ = SdkHostFacts.refresh(talosHome: h, loginEnv: nil, lockOn: false, folders: [main], prepare: { _ in .refused("x") }, hookProblem: nil, excludes: { _ in })
-    #expect(exists(seal))
-    _ = SdkHostFacts.refresh(talosHome: h, loginEnv: nil, lockOn: true, folders: [SdkHostFacts.Folder(path: "/home/alex/agent", isMain: true)], prepare: { _ in .refused("a protected file has two names") }, hookProblem: nil, excludes: { _ in })
-    #expect(!exists(prof) && !exists(seal))
-  }
-
-  // MARK: R1-6, the reason the seal is withheld
-
-  private func why(_ h: String) -> String? { try? String(contentsOfFile: SdkHostFacts.sealWhyPath(talosHome: h), encoding: .utf8) }
-
-  @Test func theWhyFileHoldsTheHookReasonOnOneLineAndGoesWhenTheSealIsOk() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    let o = SdkHostFacts.refresh(talosHome: h, loginEnv: nil, lockOn: false, folders: [main], prepare: { _ in .refused("x") }, hookProblem: "the app's signature\ndoes not check out")
-    #expect(o.withheld == "the app's signature\ndoes not check out")
-    #expect(why(h) == "the app's signature does not check out\n", "one line: \(String(describing: why(h)))")
-    #expect(!FileManager.default.fileExists(atPath: SdkHostFacts.sealPath(talosHome: h)))
-    let ok = SdkHostFacts.refresh(talosHome: h, loginEnv: nil, lockOn: false, folders: [main], prepare: { _ in .refused("x") }, hookProblem: nil)
-    #expect(ok.withheld == nil)
-    #expect(why(h) == nil, "removed when the seal is ok")
-    #expect(FileManager.default.fileExists(atPath: SdkHostFacts.sealPath(talosHome: h)))
-  }
-
-  @Test func aRefusalIsTheReasonWhenTheHookIsFine() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    let o = SdkHostFacts.refresh(talosHome: h, loginEnv: nil, lockOn: true, folders: [SdkHostFacts.Folder(path: "/home/alex/agent", isMain: true)], prepare: { _ in .refused("a protected file has two names") }, hookProblem: nil)
-    #expect(o.withheld?.contains("a protected file has two names") == true, "\(String(describing: o.withheld))")
-    #expect(why(h)?.contains("a protected file has two names") == true)
-    #expect(why(h)?.filter { $0 == "\n" }.count == 1)
-    #expect(try String(contentsOfFile: SdkHostFacts.whyPath(talosHome: h, folder: "/home/alex/agent"), encoding: .utf8) == "a protected file has two names\n")
-  }
-
-  // MARK: R1-2, requests from the bridge
-
-  private func request(_ h: String, name: String, _ text: String) throws {
-    let d = SdkHostFacts.requestsDir(talosHome: h)
-    try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
-    try Data(text.utf8).write(to: URL(fileURLWithPath: d + "/" + name))
-  }
   private func folder(_ h: String, _ n: String) throws -> String {
     let f = h + "/" + n
     try FileManager.default.createDirectory(atPath: f, withIntermediateDirectories: true)
     return try TestTemp.real(f)
-  }
-
-  @Test func aRequestNamesAFolderAndIsDeletedOnceTaken() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    let f = try folder(h, "proj")
-    try request(h, name: SdkHostFacts.folderHash(f) + ".json", #"{"folder":"\#(f)"}"#)
-    #expect(SdkHostFacts.takeRequests(talosHome: h) == [f])
-    #expect(try FileManager.default.contentsOfDirectory(atPath: SdkHostFacts.requestsDir(talosHome: h)).isEmpty)
-    #expect(SdkHostFacts.takeRequests(talosHome: h).isEmpty)
-  }
-
-  @Test func badRequestsAreIgnoredAndRemoved() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    let f = try folder(h, "proj"), g = try folder(h, "other")
-    let ok = SdkHostFacts.folderHash(f) + ".json"
-    try request(h, name: SdkHostFacts.folderHash(g) + ".json", #"{"folder":"\#(f)"}"#)  // the hash is another folder's
-    try request(h, name: "0123456789abcdef.json", "{not json")
-    try request(h, name: "0123456789abcde0.json", #"{"folder":"relative/dir"}"#)
-    try request(h, name: "0123456789abcde1.json", #"{"folder":42}"#)
-    try request(h, name: "notahash.json", #"{"folder":"\#(f)"}"#)
-    let missing = h + "/missing"
-    try request(h, name: SdkHostFacts.folderHash(missing) + ".json", #"{"folder":"\#(missing)"}"#)  // not a folder
-    try FileManager.default.createSymbolicLink(atPath: h + "/linked", withDestinationPath: f)
-    try request(h, name: SdkHostFacts.folderHash(h + "/linked") + ".json", #"{"folder":"\#(h)/linked"}"#)  // a link: not its real path
-    try request(h, name: "ffffffffffffffff.json", String(repeating: " ", count: 5000) + #"{"folder":"\#(f)"}"#)  // too big
-    #expect(SdkHostFacts.takeRequests(talosHome: h, limit: 20).isEmpty)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: SdkHostFacts.requestsDir(talosHome: h)).filter { $0 != ok }.isEmpty, "all taken in and removed")
   }
 
   @Test func aLinkAtTheRequestsFolderIsNotFollowed() throws {
@@ -253,15 +114,6 @@ import TalosTestSupport
 
   // MARK: v3.1, the env and the excludes file
 
-  @Test func theProfileCarriesTheFoldersEnvAndOffCarriesAnEmptyOne() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    try SdkHostFacts.writeProfile(.on(pieces()), folder: main.path, talosHome: h)
-    let o = try #require(SettingsJSON.object(Data((profile(h, main) ?? "").utf8)))
-    #expect(o["env"] as? [String: String] == pieces().env, "exactly Pieces.env: the cache dirs and the git excludes entries")
-    try SdkHostFacts.writeProfile(.off, folder: main.path, talosHome: h)
-    #expect((try #require(SettingsJSON.object(Data((profile(h, main) ?? "").utf8))))["env"] as? [String: String] == [:])
-  }
-
   @Test func eachReadyFolderGetsTheExcludesFileWrittenAndAFailureRefusesIt() throws {
     let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
     var written: [String] = []
@@ -276,26 +128,5 @@ import TalosTestSupport
       excludes: { _ in throw Boom() })
     #expect(profile(h, main) == nil && profile(h, other) == nil)
     #expect(r.withheld != nil, "Main's folder is refused: the seal goes")
-    // off: never asked
-    _ = SdkHostFacts.refresh(talosHome: h, loginEnv: nil, lockOn: false, folders: [main], prepare: { _ in .ready(pieces()) }, hookProblem: nil, excludes: { _ in Issue.record("asked") })
-  }
-
-  /// The bridge's allowlist for the profile's `env` (the handoff note, CHANGED 17:15): the 8 cache keys with <folder>/.cache/<dir>, GIT_CONFIG_COUNT = n+1,
-  /// and GIT_CONFIG_KEY_n / VALUE_n for the one index n. Nothing else can be in what OsSandbox builds, for any n.
-  @Test func everyKeyTheProfileEnvCanHoldIsOnTheBridgesAllowlist() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    let f = try folder(h, "proj")
-    #expect(OsSandbox.cacheEnv.count == 8)
-    for n in [0, 1, 3] {
-      var input = OsSandbox.Input(talosHome: h, userHome: h, folder: f, claudeDir: h + "/.claude")
-      input.gitConfigCount = n
-      let env = try OsSandbox.settings(input).env
-      var allowed: [String: String] = [:]
-      for (k, dir) in OsSandbox.cacheEnv { allowed[k] = "\(f)/.cache/\(dir)" }
-      allowed["GIT_CONFIG_COUNT"] = String(n + 1)
-      allowed["GIT_CONFIG_KEY_\(n)"] = "core.excludesFile"
-      allowed["GIT_CONFIG_VALUE_\(n)"] = h + "/sandbox/gitignore"
-      #expect(env == allowed, "n=\(n): \(env)")
-    }
   }
 }

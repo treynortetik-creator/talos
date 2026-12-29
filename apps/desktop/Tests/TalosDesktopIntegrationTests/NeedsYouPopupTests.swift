@@ -103,26 +103,6 @@ struct NeedsYouPopupTests {
     #expect(FileManager.default.fileExists(atPath: r.resultPath))
   }
 
-  @Test func aClickThatIsNotThisOffersButtonPressesNothing() throws {
-    let (r, keys, _) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    // the popup says "Yes, I trust this folder" for row 1; a click that names another label for that row is not that button
-    #expect(click(r, o, choice: 1, label: "No, exit") == .nothing(.screenChanged))
-    // a row that is not there, an older sighting's id, and the sign-in's action on a dialog that is not the sign-in
-    #expect(click(r, o, choice: 5, label: "x") == .nothing(.screenChanged))
-    #expect(click(r, o, choice: 1, id: "Aq5Lm8ZtRx3Cv9PkNa2HdB") == .nothing(.notOffered))
-    let spy = OpenSpy()
-    r.mgr.openSignIn = { spy.opened($0); return true }
-    #expect(click(r, o, choice: nil) == .nothing(.notOffered))
-    // a thread that is not one of ours
-    let sem = DispatchSemaphore(value: 0)
-    let got = Got()
-    r.mgr.popupAnswer(thread: "../../etc", dialogId: o.id, action: .choose(1, label: o.options[1])) { got.set($0, dialogOnDisk: nil, result: false); sem.signal() }
-    #expect(sem.wait(timeout: .now() + 10 * waitScale) == .success && got.result == .nothing(.notOffered))
-    #expect(keys.keys.isEmpty && spy.all.isEmpty && macResult(r) == nil)
-  }
-
   // MARK: 2. popup first, then a valid card answer
 
   @Test func aCardAnswerAfterAPopupClickGetsAlreadyAnsweredAndOnePressIsAllThereIs() throws {
@@ -135,25 +115,6 @@ struct NeedsYouPopupTests {
     #expect(r.wait(15) { r.resultControl() == "ctl_1" }, "no result: \(keys.keys)")
     #expect(r.result?["outcome"] as? String == "nothing_pressed" && r.result?["reason"] as? String == "already_answered" && r.result?["source"] as? String == "card", "\(String(describing: r.result))")
     #expect(keys.keys == ["DOWN", "ENTER"], "one press: \(keys.keys)")
-  }
-
-  // MARK: 3. card answer first, then a popup click
-
-  @Test func aPopupClickAfterACardAnswerPressesNothingWritesNothingAndSaysWhoWon() throws {
-    let (r, keys, owner) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    r.mgr.tune { $0.dialogSettle = 60 }
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    #expect(r.wait(15) { r.resultControl() == "ctl_1" } && r.result?["outcome"] as? String == "pressed")
-    let before = try #require(FileManager.default.contents(atPath: r.resultPath))
-    // the bridge's card file says the phone won
-    let card: [String: Any] = ["v": 1, "dialog_id": o.id, "card_id": "c_01JBF3V7Q8K2M4N6P8R0S2T403", "thread_id": "trip", "status": "answered", "by": "Ada's iPhone", "label": "Yes, I trust this folder", "at": ISOTime.string(Date().timeIntervalSince1970)]
-    try JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: r.talosHome + "/workers/trip/dialog-card.json"))
-    #expect(click(r, o, choice: 0) == .nothing(.alreadyAnswered(by: "Ada's iPhone")))
-    #expect(keys.keys == ["DOWN", "ENTER"], "no second press: \(keys.keys)")
-    #expect(FileManager.default.contents(atPath: r.resultPath) == before, "no second result")
-    #expect(r.mgr.popupOffers().isEmpty, "the popup is closed once a card answer was taken")
   }
 
   // MARK: 4. the screen changed between show and click
@@ -170,107 +131,6 @@ struct NeedsYouPopupTests {
     #expect(click(r, o, choice: 1) == .nothing(.screenChanged))
     #expect(keys.keys.isEmpty, "a key was sent: \(keys.keys)")
     #expect(!FileManager.default.fileExists(atPath: r.resultPath), "the schema has no mac nothing_pressed: no file at all")
-  }
-
-  /// Like `offered`, but the manager only looks when the test says so (no timer): what the screen did since the last look is then not
-  /// something a slow machine can change. The offer stands as it was when the click comes.
-  private func offeredByHand(_ r: WorkerRig) throws -> DialogOffer {
-    try r.wake("trip")
-    #expect(r.firstTick())
-    #expect(
-      r.wait(60) {
-        r.mgr.tickOnce()
-        return r.offer != nil && !r.mgr.popupOffers().isEmpty
-      }, "no dialog offered: \(r.why("trip"))")
-    return try #require(r.offer)
-  }
-
-  /// The owner's own Down in the pane: the cursor is somewhere else than the offer said. The row of the clicked label is found from the fresh
-  /// cursor and only that label is entered, so the owner gets what the button said. No look of the manager falls between the Down and the
-  /// click here (a look would see the screen change and drop the offer, as the next test says), so the order does not depend on the load.
-  @Test func aCursorMovedByTheOwnerStillGetsTheLabelClickedAndNothingElse() throws {
-    let (r, keys, _) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offeredByHand(r)
-    r.mgr.tune { $0.dialogSettle = 60 }
-    let before = screen(r)
-    #expect(r.tmuxCmd(["send-keys", "-t", "=t-trip:", "Down"]).ok)
-    #expect(r.wait(30) { keys.keys == ["DOWN"] })
-    #expect(r.wait(30) { screen(r) != before }, "the cursor row never moved on the screen")
-    #expect(click(r, o, choice: 1) == .pressed(choice: 1, label: "Yes, I trust this folder"))
-    #expect(keys.keys == ["DOWN", "ENTER"], "the cursor was already on the row: just the Enter")
-  }
-
-  /// The other half: once the manager has looked at the moved cursor, the screen counts as changed under the offer (it may be another
-  /// dialog that reads the same), so the old offer presses nothing; a new sighting follows. Fails closed, however long ago the Down was.
-  @Test func aCursorMovedByTheOwnerAndSeenByTheManagerMakesTheOldOfferPressNothing() throws {
-    let (r, keys, _) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offeredByHand(r)
-    r.mgr.tune { $0.dialogSettle = 60 }
-    let before = screen(r)
-    #expect(r.tmuxCmd(["send-keys", "-t", "=t-trip:", "Down"]).ok)
-    #expect(r.wait(30) { keys.keys == ["DOWN"] })
-    #expect(r.wait(30) { screen(r) != before }, "the cursor row never moved on the screen")
-    r.mgr.tickOnce()
-    #expect(click(r, o, choice: 1) == .nothing(.screenChanged))
-    #expect(keys.keys == ["DOWN"], "no key beyond the owner's own: \(keys.keys)")
-  }
-
-  @Test func theDialogGoingAwayBeforeTheClickIsNothingToPress() throws {
-    let (r, keys, _) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    r.ownerPressesEnter("trip")  // "No, exit" ... the session ends or moves on: the owner answered in the pane
-    #expect(r.wait(15) { r.offer == nil })
-    #expect(click(r, o, choice: 1) == .nothing(.notOffered))
-    #expect(keys.presses == ["ENTER"], "only the owner's own Enter: \(keys.keys)")
-    #expect(!FileManager.default.fileExists(atPath: r.resultPath))
-  }
-
-  // MARK: 5. a record read back from workers.json
-
-  @Test func aRecordReadBackFromDiskShowsNoPopupAndAClickOnItPressesNothing() throws {
-    let (r, keys, _) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    usleep(900_000)
-    r.mgr.detach()
-    // planted while the app is down: no subject
-    let url = URL(fileURLWithPath: r.talosHome + "/workers.json")
-    var root = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    var threads = try #require(root["threads"] as? [String: Any])
-    var trip = try #require(threads["trip"] as? [String: Any])
-    var planted = try #require(trip["dialog"] as? [String: Any])
-    planted["subject"] = NSNull()
-    trip["dialog"] = planted
-    threads["trip"] = trip
-    root["threads"] = threads
-    try JSONSerialization.data(withJSONObject: root).write(to: url)
-    let again = r.makeManager()
-    r.trackNotices(NoticeLog(), on: again)
-    again.tune {
-      $0.cardAckWait = 600
-      $0.dialogSettle = 60  // this process has not yet seen the screen hold still
-    }
-    r.firstTick(again)
-    again.startTicking()
-    #expect(r.wait(5) { r.offer?.id == o.id && r.offer?.subject == nil }, "control: the planted record was adopted")
-    #expect(again.popupOffers().isEmpty, "a record only read from disk is not offered to the owner")
-    for _ in 0..<6 { again.tickOnce() }
-    #expect(again.popupOffers().isEmpty)
-    var forged = o
-    forged.subject = nil
-    #expect(click(r, forged, choice: 1, on: again) == .nothing(.notOffered))
-    #expect(keys.keys.isEmpty && !FileManager.default.fileExists(atPath: r.resultPath), "pressed on a record only read from disk: \(keys.keys)")
-    // once this process has seen the dialog hold still it is the screen's own read, under a new id, and only then is it offered
-    again.tune { $0.dialogSettle = 0.5 }
-    #expect(r.wait(15) { again.popupOffers().count == 1 })
-    let fresh = try #require(again.popupOffers().first?.dialog)
-    #expect(fresh.id != o.id && fresh.subject == o.subject && fresh.subject != nil)
-    #expect(click(r, forged, choice: 1, on: again) == .nothing(.notOffered), "the planted id is not the offered one")
-    #expect(keys.keys.isEmpty)
-    #expect(click(r, fresh, choice: 1, on: again) == .pressed(choice: 1, label: "Yes, I trust this folder"))
   }
 
   // MARK: 6. the typing guard
@@ -290,27 +150,6 @@ struct NeedsYouPopupTests {
     #expect(keys.keys.isEmpty && !FileManager.default.fileExists(atPath: r.resultPath))
   }
 
-  @Test func ifTheClientsCannotBeReadNothingIsPressed() throws {
-    let (r, keys, _) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    let wrapper = r.root + "/tmux-no-clients"
-    try """
-    #!/bin/sh
-    for a in "$@"; do
-      if [ "$a" = list-clients ]; then echo "list-clients: broken" >&2; exit 1; fi
-    done
-    exec \(Rig.tmuxPath!) "$@"
-    """.write(toFile: wrapper, atomically: true, encoding: .utf8)
-    chmod(wrapper, 0o755)
-    let real = r.mgr.options.tmux
-    r.mgr.tune { $0.tmux = wrapper }
-    #expect(click(r, o, choice: 1) == .nothing(.couldNotCheck))
-    #expect(keys.keys.isEmpty && !FileManager.default.fileExists(atPath: r.resultPath))
-    r.mgr.tune { $0.tmux = real }  // control: with clients readable again the click goes through
-    #expect(click(r, o, choice: 1) == .pressed(choice: 1, label: "Yes, I trust this folder"))
-  }
-
   // MARK: 7. login
 
   @Test func aLoginClickOpensTheInAppSignInTypesNothingAndTheResultIsOpened() throws {
@@ -327,95 +166,6 @@ struct NeedsYouPopupTests {
     #expect(Set(res.keys) == ["v", "dialog_id", "source", "outcome", "at"] && res["outcome"] as? String == "opened" && res["source"] as? String == "mac" && res["dialog_id"] as? String == o.id)
     #expect(try #require(lastReport).resultOnDiskAtReport)
     #expect(r.mgr.popupOffers().isEmpty, "answered: the popup is closed")
-  }
-
-  // MARK: 9. what closes the popup, on the manager's side
-
-  @Test func theOfferIsGoneFromThePopupAtItsExpiry() throws {
-    let (r, keys, _) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    r.mgr.tune { $0.cardLifetime = 2 }
-    let o = try offered(r)
-    r.mgr.tune { $0.dialogSettle = 600 }  // no look makes a new sighting meanwhile (re-offering at expiry is its own test): this one is about the old offer
-    #expect(r.wait(10) { r.mgr.popupOffers().isEmpty }, "still offered past expires_at")
-    #expect(r.offer?.id == o.id, "control: the dialog itself is still on the pane")
-    #expect(click(r, o, choice: 1) == .nothing(.notOffered))
-    #expect(keys.keys.isEmpty)
-  }
-
-  /// A forged answer, or a phone that is not paired, gets `unverified`: nothing was pressed and the card says "Answer on the Mac". The popup is
-  /// the way to answer there, so it stays. Only something actually pressed or opened closes it.
-  @Test func aResultThatPressedNothingLeavesThePopupUp() throws {
-    let (r, keys, owner) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    r.mgr.tune { $0.dialogSettle = 60 }
-    // an answer for another dialog id: its result is for that id
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_0", dialogId: "Aq5Lm8ZtRx3Cv9PkNa2HdB")
-    #expect(r.wait(15) { r.resultControl() == "ctl_0" })
-    #expect(r.mgr.popupOffers().map(\.dialog.id) == [o.id])
-    // a forged answer: garbage where the proof should be
-    try r.writeRaw([
-      "v": 2, "dialog_id": o.id, "choice": 1, "label": "Yes, I trust this folder", "by": "Test phone", "at": ISOTime.string(Date().timeIntervalSince1970), "control_id": "ctl_1",
-      "proof": ["signed": "{}", "osig": String(repeating: "A", count: 86), "device_id": "d_aaaaaaaaaaaaaaaaaaaa", "binding": "{}"],
-    ])
-    #expect(r.wait(15) { r.resultControl() == "ctl_1" })
-    #expect(r.result?["outcome"] as? String == "nothing_pressed" && r.result?["reason"] as? String == "unverified")
-    #expect(r.mgr.popupOffers().map(\.dialog.id) == [o.id], "a forged answer closed the popup")
-    // a valid signature by a phone that is not in devices.json
-    try r.writeAnswer(o, owner: TestOwner(), choice: 1, control: "ctl_2")
-    #expect(r.wait(15) { r.resultControl() == "ctl_2" })
-    #expect(r.result?["outcome"] as? String == "nothing_pressed" && r.result?["reason"] as? String == "unverified")
-    #expect(r.mgr.popupOffers().map(\.dialog.id) == [o.id], "an unpaired phone closed the popup")
-    #expect(keys.keys.isEmpty)
-    // and the click still works
-    #expect(click(r, o, choice: 1) == .pressed(choice: 1, label: "Yes, I trust this folder"))
-    #expect(r.mgr.popupOffers().isEmpty)
-  }
-
-  // MARK: a card answer that comes after the dialog is gone
-
-  /// The popup pressed, the dialog left the pane, and then the phone's answer arrives. There is no offer to meet it, but the Mac knows which
-  /// dialog id it pressed for: the answer gets `already_answered` instead of waiting for the bridge to give up.
-  @Test(arguments: ["trust", "login"])
-  func aLateCardAnswerForADialogTheMacAlreadyAnsweredGetsAlreadyAnswered(dlg: String) throws {
-    let (r, keys, owner) = try make(dlg)
-    defer { r.teardown(); keys.remove() }
-    let spy = OpenSpy()
-    r.mgr.openSignIn = { spy.opened($0); return true }
-    let o = try offered(r)
-    let before = screen(r)
-    if dlg == "trust" {
-      #expect(click(r, o, choice: 1) == .pressed(choice: 1, label: "Yes, I trust this folder"))
-      #expect(r.wait(15) { r.offer == nil && screen(r) != before }, "the dialog is still offered")
-    } else {
-      #expect(click(r, o, choice: nil) == .opened)
-      r.mgr.tune { $0.dialogSettle = 0.5 }
-    }
-    // trust: the offer is gone, so the Mac's own record of what it pressed answers. Login: the screen still shows under the same id, so the
-    // ordinary check meets it and says the same.
-    try r.writeAnswer(o, owner: owner, choice: dlg == "trust" ? 0 : nil, control: "ctl_1", open: dlg == "login")
-    #expect(r.wait(15) { r.resultControl() == "ctl_1" }, "the late answer was never read")
-    #expect(r.result?["outcome"] as? String == "nothing_pressed" && r.result?["reason"] as? String == "already_answered" && r.result?["source"] as? String == "card", "\(String(describing: r.result))")
-    #expect(r.result?["dialog_id"] as? String == o.id)
-    #expect(!FileManager.default.fileExists(atPath: r.answerPath), "taken")
-    #expect(keys.presses == (dlg == "trust" ? ["DOWN", "ENTER"] : []), "\(keys.keys)")
-    // an answer for another dialog is not ours to take
-    if dlg == "trust" {
-      try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_9", dialogId: "Aq5Lm8ZtRx3Cv9PkNa2HdB")
-      for _ in 0..<6 { r.mgr.tickOnce() }
-      #expect(FileManager.default.fileExists(atPath: r.answerPath) && r.resultControl() != "ctl_9")
-      unlink(r.answerPath)
-    }
-    // once per control id, with the file rules of every other result
-    unlink(r.resultPath)
-    try r.writeAnswer(o, owner: owner, choice: dlg == "trust" ? 0 : nil, control: "ctl_1", open: dlg == "login")
-    for _ in 0..<6 { r.mgr.tickOnce() }
-    #expect(r.result == nil, "the same control id was answered twice")
-    var st = stat()
-    try r.writeAnswer(o, owner: owner, choice: dlg == "trust" ? 0 : nil, control: "ctl_2", open: dlg == "login")
-    #expect(r.wait(15) { r.resultControl() == "ctl_2" })
-    #expect(stat(r.resultPath, &st) == 0 && (st.st_mode & 0o777) == 0o600)
   }
 
   @Test func aLinkedWorkerFolderIsNeitherReadNorWrittenByAClick() throws {

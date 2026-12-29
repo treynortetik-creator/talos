@@ -147,6 +147,7 @@ export function createClientSession(
     close(closeOpts) {
       c.closed = true
       c.pendingUpload?.controller.abort()
+      c.uploaded.clear()
       if (store.getState().waitingFiles) set(() => ({ waitingFiles: {} }))
       if (!closeOpts?.keepQueue) {
         c.outbox = []

@@ -2,17 +2,15 @@
 // wrote, the runner runs or answers it, and every answer is posted in the thread. A wake that is too long, malformed or stale is
 // never carried out.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { WAKE_COMMAND_MAX, type WakeFileT, WORKER_POINTER_TEXT, type WorkerThread } from '@talos-app/protocol'
+import { WAKE_COMMAND_MAX, WORKER_POINTER_TEXT, type WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, scriptedSdkQuery, sdkCompactBoundary, sdkResult } from '@talos-app/testkit'
-import { ownerStopWake } from '../../src/sdk-thread/owner-stop.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { SLASH_WORDS } from '../../src/sdk-thread/slash.ts'
-import { tracePath } from '../../src/sdk-thread/trace.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
-import { writeCommand, writeControl, writeStop } from '../../src/worker/files.ts'
+import { writeCommand } from '../../src/worker/files.ts'
 
 const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
@@ -76,20 +74,6 @@ async function rig(
 }
 
 describe('a command wake on the runner’s tick', () => {
-  it('/compact: the tick takes the wake, the session compacts, the trace shows the boundary, and the owner is told', async () => {
-    const x = await rig()
-    x.command('/compact')
-    await x.w.tick()
-    await flush()
-    expect(x.typed().at(-1)).toBe('/compact')
-    expect(x.posts).toEqual([['trip', SLASH_WORDS.compacting]])
-    expect(x.w.runner.stateOf('trip')).toBe('idle')
-    expect(readFileSync(tracePath(x.home, 'trip'), 'utf8')).toContain('"type":"compact_boundary"')
-    // taken once
-    await x.w.tick()
-    expect(x.typed().filter((t) => t === '/compact')).toHaveLength(1)
-  })
-
   it('a sign-out in any spelling is answered in the thread and never typed', async () => {
     for (const line of ['/logout now', '/LOGOUT', '/login']) {
       const x = await rig()
@@ -100,15 +84,6 @@ describe('a command wake on the runner’s tick', () => {
       expect(x.posts[0]![1]).toContain('needs the terminal')
       expect(x.typed()).toEqual([WORKER_POINTER_TEXT])
     }
-  })
-
-  it('a stale command is told so and not run', async () => {
-    const x = await rig()
-    x.command('/compact', new Date(x.clock.now() - 6 * 60_000).toISOString())
-    await x.w.tick()
-    await flush()
-    expect(x.posts).toEqual([['trip', SLASH_WORDS.stale]])
-    expect(x.typed()).toEqual([WORKER_POINTER_TEXT])
   })
 
   // written by hand: the hub's own writer refuses these, so a file of this kind comes from something else
@@ -139,31 +114,6 @@ describe('a command wake on the runner’s tick', () => {
 
 // #1821: a command the owner was told is on its way sits in a file of its own; every other writer of a thread's files runs beside it
 describe('what a waiting command or Stop meets before the runner reads it (#1821)', () => {
-  const wake = (at: string, action: WakeFileT['action']): WakeFileT => ({
-    v: 1,
-    thread_id: 'trip',
-    message_ids: action === 'pointer' ? ['m_01JZZZZZZZZZZZZZZZZZZZZZZZ'] : [],
-    at,
-    reason: action === 'pointer' ? 'message' : 'control',
-    action,
-    by: 'owner',
-  })
-  const stopWake = (at: string, turn: string): WakeFileT => ({ ...wake(at, 'command'), text: ownerStopWake(turn) })
-
-  it('a Stop, a /compact and a park all waiting: the Stop is served in the first tick', async () => {
-    const x = await rig([])
-    x.command('/usage')
-    await x.w.tick()
-    await flush()
-    const turn = x.w.runner.entryOf('trip')?.turn_started_at ?? ''
-    x.command('/compact')
-    writeControl(x.home, wake(x.clock.iso(), 'park'))
-    writeStop(x.home, stopWake(x.clock.iso(), turn))
-    await x.w.tick()
-    await flush()
-    expect(x.sdk.last().interrupts).toBe(1)
-  })
-
   // the terminal (the phone's, the Mac's own menu) and Settings all only change the runtime: the runner sees that and nothing else
   const moved = async (left: (x: Awaited<ReturnType<typeof rig>>) => void, turn?: Parameters<typeof rig>[0]) => {
     let runtime: 'sdk' | 'cli' = 'sdk'

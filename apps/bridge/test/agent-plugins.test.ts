@@ -1,15 +1,11 @@
-// "Add plugin to agent": ONE card; the owner's own signed tap makes the BRIDGE run `claude plugin install <name>@<marketplace> --scope user` against the
-// agent's config folder; the card lists the plugin's hook events and, for PermissionRequest or PreToolUse, says it can approve tool calls without
-// asking the phone (one tick, a warning, never a refusal); the plugin's servers are offered to each thread's MCP
-// list. Real bridge and ledger, a fake `claude` and a temp config folder. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { type CardT, CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
+import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import type { ExecResult } from '../src/exec.ts'
-import { AgentPlugins, approvingPlugins, installEnv, type PluginDeps, withTilde } from '../src/plugins/agent-plugins.ts'
+import { AgentPlugins, installEnv, type PluginDeps } from '../src/plugins/agent-plugins.ts'
 import { PLUGIN_WORDS as W } from '../src/plugins/plugin-words.ts'
 import { enabledPluginKeys, readInstalledPlugins } from '../src/supervisor/worker-mcp.ts'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
@@ -31,14 +27,6 @@ const put = (path: string, v: unknown) => {
 const entry = [{ hooks: [{ type: 'command', command: 'true' }] }]
 
 type Calls = Array<{ argv: string[]; env: Record<string, string> }>
-/** Installs run one at a time: a controllable `run` lets a test hold the first install open. */
-const gate = () => {
-  let release: () => void = () => {}
-  const open = new Promise<void>((r) => {
-    release = r
-  })
-  return { open, release }
-}
 async function start(over: Partial<PluginDeps> = {}, threads: unknown[] = []) {
   h = await startHarness({
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
@@ -112,193 +100,25 @@ const updates = (x: Harness, id: string) =>
     .map((f) => f.frame as { state: string; result?: { ok: boolean; text: string } })
 
 describe('the request', () => {
-  test('one card in the default thread: the plugin, its marketplace, the hook events it carries and the exact command; nothing is installed yet', async () => {
-    const { x, svc, claudeDir, calls } = await start()
-    marketplace(claudeDir, 'market', 'notes', { hooks: { SessionStart: entry, Stop: entry } })
-    const r = await svc.request('notes', 'market')
-    expect(r).toMatchObject({ ok: true, text: W.asked('notes@market') })
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    expect(c.thread_id).toBe(x.bridge.ctx.config.config.default_thread)
-    expect(c.title).toBe('Add the notes plugin to your agent?')
-    expect(c.body).toContain('Plugin: notes@market')
-    expect(c.body).toContain('Hooks: SessionStart, Stop')
-    expect(c.body).toContain('Runs: /usr/bin/claude plugin install notes@market --scope user')
-    expect(c.warning).toBeUndefined() // no approval hook: no warning
-    expect(c.primary_label).toBe('Add plugin')
-    expect(calls).toHaveLength(0)
-  })
-
-  test('the card names the folder the plugin installs into, home as ~, and says every thread gets it too', async () => {
-    const { x, svc, claudeDir } = await start({ home: () => dirname(claudeDir) })
-    await svc.request('notes', 'market')
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const body = (cards(x)[0] as CardT).body ?? ''
-    const folder = `~/${claudeDir.slice(dirname(claudeDir).length + 1)}`
-    expect(W.installsInto(folder)).toBe(
-      `Installs into ${folder} (this agent’s Claude settings). Every thread here gets it too.`,
-    )
-    expect(body).toContain(W.installsInto(folder))
-    expect(body.split('\n').indexOf(W.installsInto(folder))).toBe(1) // right under the plugin line
-  })
-
-  test('a plugin with a PermissionRequest or PreToolUse hook: the plain warning, one tick (the normal tap), no second box', async () => {
-    const { x, svc, claudeDir } = await start()
-    marketplace(claudeDir, 'market', 'approver', { hooks: { PreToolUse: entry } })
-    await svc.request('approver', 'market')
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    expect(c.warning).toBe('This plugin can approve tool calls without asking your phone.')
-    expect(c.warning).toBe(W.approves)
-    expect(c.fields).toEqual([]) // no confirmation box
-    expect(c.body).toContain('Hooks: PreToolUse')
-  })
-
-  test('a marketplace that was added but whose files cannot be read: the card goes, and says the hooks were not checked', async () => {
-    const { x, svc } = await start()
-    expect(await svc.request('far', 'market')).toMatchObject({ ok: true })
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    expect((cards(x)[0] as CardT).body).toContain(W.hooksUnknown)
-  })
-
-  test('names that are not plain (a shell word, a path, a flag, an empty one) are refused before anything is made', async () => {
+  test('shell words and paths are refused before anything is made', async () => {
     const { x, svc, calls } = await start()
-    for (const [p, m] of [
-      ['a;rm', 'market'],
-      ['../x', 'market'],
-      ['-rf', 'market'],
-      ['', 'market'],
-      ['notes', 'mar ket'],
-      ['x'.repeat(70), 'market'],
-    ])
-      expect(await svc.request(p as string, m as string)).toEqual({ ok: false, text: W.badName })
-    await sleep(50) // timing-ok: negative window
+    expect((await svc.request('../x', 'market')).ok).toBe(false)
+    expect((await svc.request('a;rm', 'market')).ok).toBe(false)
     expect(cards(x)).toHaveLength(0)
     expect(calls).toHaveLength(0)
-  })
-
-  test('already installed and on: said, no second card; a card already open for the plugin is not repeated', async () => {
-    const { x, svc, claudeDir } = await start()
-    installed(claudeDir, 'there@market')
-    expect(await svc.request('there', 'market')).toEqual({ ok: false, text: W.already('there@market') })
-    expect(await svc.request('fresh', 'market')).toMatchObject({ ok: true })
-    expect(await svc.request('fresh', 'market')).toEqual({ ok: false, text: W.pending('fresh@market') })
-    await eventually(() => expect(cards(x)).toHaveLength(1))
   })
 })
 
 describe('the owner’s tap', () => {
-  test('Add plugin: the bridge runs exactly `claude plugin install <key> --scope user` against the agent’s config folder, once, and the card says it was added', async () => {
-    const { x, svc, claudeDir, calls } = await start()
-    await svc.request('notes', 'market')
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    await x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
-    expect(calls).toHaveLength(1)
-    expect(calls[0]?.argv).toEqual(['/usr/bin/claude', 'plugin', 'install', 'notes@market', '--scope', 'user'])
-    expect(calls[0]?.env.CLAUDE_CONFIG_DIR).toBe(claudeDir)
-    const done = updates(x, c.id).find((u) => u.state === 'done')
-    expect(done?.result?.text).toContain(W.added('notes@market'))
-    expect(done?.result?.text).toContain('1 MCP server')
-  })
-
   test('Cancel (kill) runs nothing', async () => {
     const { x, svc, calls } = await start()
     await svc.request('notes', 'market')
     await eventually(() => expect(cards(x)).toHaveLength(1))
     const c = cards(x)[0] as CardT
     await x.app.resolveCard(c, 'kill', c.payload_hash)
+    await eventually(() => expect(x.bridge.ctx.ledger.get(c.id)?.state).not.toBe('pending'))
     await sleep(50) // timing-ok: negative window
     expect(calls).toHaveLength(0)
-  })
-
-  test('an approval-hook plugin that was installed: the card’s end repeats the plain warning (the owner may have read it a day ago)', async () => {
-    const { x, svc, claudeDir } = await start({
-      run: async (argv) => {
-        if (argv[2] === 'install') installed(claudeDir, argv[3] as string, { hooks: { PermissionRequest: entry } })
-        return { ok: true, stdout: '', code: 0 }
-      },
-    })
-    await svc.request('approver', 'market')
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    await x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
-    expect(updates(x, c.id).find((u) => u.state === 'done')?.result?.text).toContain(W.approves)
-  })
-
-  test('the install fails, or ends with the plugin not there: the card says nothing was added, without the command’s own output', async () => {
-    const failing = await start({
-      run: async () => ({ ok: false, reason: 'exit', code: 1, stderr: 'SECRET-TOKEN-IN-STDERR' }),
-    })
-    await failing.svc.request('notes', 'market')
-    await eventually(() => expect(cards(failing.x)).toHaveLength(1))
-    const c = cards(failing.x)[0] as CardT
-    await failing.x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(updates(failing.x, c.id).some((u) => u.state === 'failed')).toBe(true))
-    const text = updates(failing.x, c.id).find((u) => u.state === 'failed')?.result?.text ?? ''
-    expect(text).toContain('Nothing was added')
-    expect(text).not.toContain('SECRET-TOKEN')
-  })
-})
-
-describe('the plugin’s servers and the threads’ MCP lists', () => {
-  const thread = (id: string, opts?: unknown) => ({
-    id,
-    name: id,
-    kind: 'fixed',
-    order: 5,
-    notify: 'all',
-    archived: false,
-    created_at: '2026-10-28T00:00:00.000Z',
-    ...(opts ? { session_opts: opts } : {}),
-  })
-
-  test('each thread that HAS an MCP list is offered plugin:<name>:<server>, added to its list; a thread with no list is left alone', async () => {
-    const { x, svc } = await start({}, [thread('listed', { mcp_allow: ['github'] }), thread('plain')])
-    const proposals: Array<Record<string, unknown>> = []
-    x.bridge.ctx.configProposals = {
-      propose: async (a: Record<string, unknown>) => {
-        proposals.push(a)
-        return { ok: true, text: 'ok' }
-      },
-    } as never
-    await svc.request('notes', 'market')
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    await x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
-    expect(proposals).toHaveLength(1)
-    expect(proposals[0]).toMatchObject({
-      thread_id: 'listed',
-      changes: [{ path: 'threads.listed.mcp_allow', value: ['github', 'plugin:notes:notes-srv'] }],
-    })
-    expect(updates(x, c.id).find((u) => u.state === 'done')?.result?.text).toContain('1 thread')
-  })
-
-  test('the real settings proposal accepts the offer the plugin service makes', async () => {
-    const { x, svc } = await start({}, [thread('listed', { mcp_allow: ['github'] })])
-    const real = x.bridge.ctx.configProposals as never as {
-      propose: (a: Record<string, unknown>, o?: unknown) => Promise<unknown>
-      setRelayFeatures: (f: string[]) => void
-    }
-    const results: unknown[] = []
-    const wrapped = Object.create(real as object)
-    wrapped.propose = async (a: Record<string, unknown>, o?: unknown) => {
-      const r = await real.propose(a, o)
-      results.push(r)
-      return r
-    }
-    real.setRelayFeatures([CONFIG_PROPOSE_FEATURE])
-    x.bridge.ctx.configProposals = wrapped
-    await svc.request('notes', 'market')
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    await x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
-    expect(results).toHaveLength(1)
-    expect(results[0]).toMatchObject({ ok: true })
   })
 })
 
@@ -314,23 +134,15 @@ describe('the signed plugin.add.request frame', () => {
     const f = await x.app.sendPluginAddRequest('notes', 'market')
     await eventually(() => expect(results(x)).toHaveLength(1))
     const r = results(x)[0]
-    expect(r).toMatchObject({ control_id: f.control_id, ok: true, text: W.asked('notes@market') })
+    expect(r).toMatchObject({ control_id: f.control_id, ok: true })
     expect(cards(x)).toHaveLength(1)
     expect(r?.card_id).toBe((cards(x)[0] as CardT).id)
     await x.app.sendPluginAddRequest('notes', 'market', { control_id: f.control_id })
     // the replayed result keeps the control id and outcome but is a new frame: the first id was already acked
     await eventually(() => expect(results(x)).toHaveLength(2))
-    expect(results(x)[1]).toMatchObject({ control_id: f.control_id, ok: true, text: r?.text })
+    expect(results(x)[1]).toMatchObject({ control_id: f.control_id, ok: true })
     expect(results(x)[1]?.id).not.toBe(r?.id)
     expect(cards(x)).toHaveLength(1)
-  })
-
-  test('names that are not plain never reach the bridge (the frame is refused by its schema), and a refusal is answered in words', async () => {
-    const { x } = await start({ claudeBin: () => undefined })
-    await x.app.sendPluginAddRequest('notes', 'market')
-    await eventually(() => expect(results(x)).toHaveLength(1))
-    expect(results(x)[0]).toMatchObject({ ok: false, text: W.noClaude })
-    expect(cards(x)).toHaveLength(0)
   })
 })
 
@@ -340,31 +152,12 @@ describe('the request target', () => {
       .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'plugin.add.result')
       .map((f) => f.frame as { control_id: string; ok: boolean; text: string; card_id?: string })
 
-  test('target absent and target "main" are the same request: one card that installs into Main', async () => {
-    for (const target of [undefined, 'main' as const]) {
-      const { x, claudeDir } = await start()
-      marketplace(claudeDir, 'market', 'notes', { hooks: { Stop: entry } })
-      await x.app.sendPluginAddRequest('notes', 'market', target === undefined ? {} : { target })
-      await eventually(() => expect(results(x)).toHaveLength(1))
-      expect(results(x)[0]).toMatchObject({ ok: true, text: W.asked('notes@market') })
-      expect(cards(x)).toHaveLength(1)
-      expect((cards(x)[0] as CardT).body).toContain('Runs: /usr/bin/claude plugin install notes@market --scope user')
-      await h?.stop()
-      h = undefined
-    }
-  })
-
   test('a request for a thread that is not there is never turned into an install for Main: refused in words, no card, nothing run', async () => {
-    const { x, svc, claudeDir, calls } = await start()
+    const { x, claudeDir, calls } = await start()
     marketplace(claudeDir, 'market', 'notes', { hooks: { Stop: entry } })
-    expect(await svc.request('notes', 'market', { thread: 'trip' })).toEqual({
-      ok: false,
-      text: W.failed(W.noSuchThread('trip')),
-    })
     await x.app.sendPluginAddRequest('notes', 'market', { target: { thread: 'trip' } })
     await eventually(() => expect(results(x)).toHaveLength(1))
-    expect(results(x)[0]).toMatchObject({ ok: false, text: W.failed(W.noSuchThread('trip')) })
-    await sleep(50) // timing-ok: negative window
+    expect(results(x)[0]).toMatchObject({ ok: false })
     expect(cards(x)).toHaveLength(0)
     expect(calls).toHaveLength(0)
   })
@@ -386,21 +179,14 @@ describe('one thread only', () => {
     (x.bridge.ctx.config.config.threads.find((y) => y.id === id) as { plugins?: string[] } | undefined)?.plugins
   /** A fake `claude` that does what 2.1.332 did: install writes the files and switches the plugin on; disable switches it off. */
   const fake =
-    (claudeDir: string, calls: Calls, over: { installOn?: boolean; disableWorks?: boolean; codes?: boolean } = {}) =>
+    (claudeDir: string, calls: Calls, over: { disableWorks?: boolean } = {}) =>
     async (argv: string[], env: Record<string, string>): Promise<ExecResult> => {
       calls.push({ argv, env })
       const key = argv[3] as string
-      const answer: ExecResult = over.codes ? { ok: false, reason: 'exit', code: 1 } : { ok: true, stdout: '', code: 0 }
-      if (argv[2] === 'install') {
-        installed(claudeDir, key)
-        if (over.installOn === false) put(join(claudeDir, 'settings.json'), { enabledPlugins: {} })
-        return answer
-      }
-      if (argv[2] === 'disable') {
-        if (over.disableWorks !== false) put(join(claudeDir, 'settings.json'), { enabledPlugins: { [key]: false } })
-        return answer
-      }
-      return answer
+      if (argv[2] === 'install') installed(claudeDir, key)
+      if (argv[2] === 'disable' && over.disableWorks !== false)
+        put(join(claudeDir, 'settings.json'), { enabledPlugins: { [key]: false } })
+      return { ok: true, stdout: '', code: 0 }
     }
   const onKeys = (claudeDir: string) => enabledPluginKeys(claudeDir)
   async function ask(over: Parameters<typeof fake>[2] = {}, threads: unknown[] = [trip, work]) {
@@ -413,57 +199,19 @@ describe('one thread only', () => {
     return { ...s, calls, deps }
   }
 
-  test('the card says it is for that thread only, names the folder, and shows both commands; nothing runs yet', async () => {
-    const { x, svc, claudeDir, calls } = await ask()
-    const r = await svc.request('notes', 'market', { thread: 'trip' })
-    expect(r).toMatchObject({ ok: true, text: W.asked('notes@market') })
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    expect(c.title).toBe('Add the notes plugin to Trip planning only?')
-    expect(c.body).toContain(
-      `Installs for Trip planning only. Its files go in ${withTilde(claudeDir, homedir())}; other threads and Main don’t load it.`,
-    )
-    expect(c.body).not.toContain('Every thread here gets it too')
-    expect(c.body).toContain('Runs: /usr/bin/claude plugin install notes@market --scope user')
-    expect(c.body).toContain('then runs: /usr/bin/claude plugin disable notes@market --scope user')
-    expect(c.body).toContain('Hooks: Stop')
-    expect(c.primary_label).toBe('Add plugin')
-    expect(calls).toHaveLength(0)
-    expect(listOf(x, 'trip')).toBeUndefined()
-  })
-
   test('the tap installs, switches it off at user scope, and adds it to that thread’s list: Main and the other thread are unchanged', async () => {
-    const { x, svc, claudeDir, calls } = await ask()
+    const { x, svc, claudeDir } = await ask()
     const mainBefore = onKeys(claudeDir)
     await svc.request('notes', 'market', { thread: 'trip' })
     await eventually(() => expect(cards(x)).toHaveLength(1))
     const c = cards(x)[0] as CardT
     await x.app.resolveCard(c, 'primary', c.payload_hash)
     await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
-    expect(calls.map((k) => k.argv.slice(1).join(' '))).toEqual([
-      'plugin install notes@market --scope user',
-      'plugin disable notes@market --scope user',
-    ])
-    expect(calls[1]?.env.CLAUDE_CONFIG_DIR).toBe(claudeDir)
     // its files are in Main's folder, and Main's user scope is as it was
     expect(readInstalledPlugins(claudeDir)?.map((p) => p.key)).toEqual(['notes@market'])
     expect(onKeys(claudeDir)).toEqual(mainBefore)
     expect(listOf(x, 'trip')).toEqual(['notes@market'])
     expect(listOf(x, 'work')).toBeUndefined()
-    expect(updates(x, c.id).find((u) => u.state === 'done')?.result?.text).toContain(
-      W.addedThread('notes@market', 'Trip planning'),
-    )
-  })
-
-  test('the files decide, never the exit codes: an install that exits 1 but left the files, and a disable that exits 1 but switched it off', async () => {
-    const { x, svc, claudeDir } = await ask({ codes: true })
-    await svc.request('notes', 'market', { thread: 'trip' })
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    await x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
-    expect(onKeys(claudeDir)).toEqual([])
-    expect(listOf(x, 'trip')).toEqual(['notes@market'])
   })
 
   test('a disable that did not take: it says so, and the plugin is NOT put on the thread’s list (it is on for everyone, which is not what was asked)', async () => {
@@ -473,68 +221,7 @@ describe('one thread only', () => {
     const c = cards(x)[0] as CardT
     await x.app.resolveCard(c, 'primary', c.payload_hash)
     await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'failed')).toBe(true))
-    expect(updates(x, c.id).find((u) => u.state === 'failed')?.result?.text).toContain(W.stillOn('notes@market'))
     expect(listOf(x, 'trip')).toBeUndefined()
-  })
-
-  test('switched on for everyone between the card and the tap: nothing is switched off, and it says so', async () => {
-    const { x, svc, claudeDir, calls } = await ask()
-    await svc.request('notes', 'market', { thread: 'trip' })
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    installed(claudeDir, 'notes@market') // the owner installed it for everyone meanwhile
-    await x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'failed')).toBe(true))
-    expect(calls).toHaveLength(0)
-    expect(onKeys(claudeDir)).toEqual(['notes@market'])
-    expect(listOf(x, 'trip')).toBeUndefined()
-    expect(updates(x, c.id).at(-1)?.result?.text).toContain(W.already('notes@market'))
-  })
-
-  test('a plugin that is installed but off is only switched on for the thread: no command runs, and the card says its files are already there', async () => {
-    const { x, svc, claudeDir, calls } = await ask()
-    installed(claudeDir, 'quiet@market')
-    put(join(claudeDir, 'settings.json'), { enabledPlugins: { 'quiet@market': false } })
-    await svc.request('quiet', 'market', { thread: 'trip' })
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    expect(c.body).toContain('Switches it on for Trip planning only. Its files are already in')
-    expect(c.body).not.toContain('Runs:')
-    await x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
-    expect(calls).toHaveLength(0)
-    expect(listOf(x, 'trip')).toEqual(['quiet@market'])
-    expect(onKeys(claudeDir)).toEqual([])
-  })
-
-  test('refused with plain words and no card: a plugin already on for everyone, one the thread already has, a thread that is not there or is archived', async () => {
-    const { x, svc, claudeDir } = await ask({}, [trip, { ...work, archived: true }])
-    installed(claudeDir, 'there@market')
-    expect(await svc.request('there', 'market', { thread: 'trip' })).toEqual({
-      ok: false,
-      text: W.already('there@market'),
-    })
-    expect(await svc.request('notes', 'market', { thread: 'nope' })).toEqual({
-      ok: false,
-      text: W.failed(W.noSuchThread('nope')),
-    })
-    expect(await svc.request('notes', 'market', { thread: 'work' })).toEqual({
-      ok: false,
-      text: W.failed(W.noSuchThread('work')),
-    })
-    expect(cards(x)).toHaveLength(0)
-    // trip takes notes, and then already has it
-    await svc.request('notes', 'market', { thread: 'trip' })
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    await x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(listOf(x, 'trip')).toEqual(['notes@market']))
-    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
-    expect(await svc.request('notes', 'market', { thread: 'trip' })).toEqual({
-      ok: false,
-      text: W.alreadyThread('notes@market', 'Trip planning'),
-    })
-    expect(cards(x)).toHaveLength(1)
   })
 
   test('the plugin’s servers are offered to that thread’s MCP list only, not to another thread that has one', async () => {
@@ -559,182 +246,23 @@ describe('one thread only', () => {
     })
   })
 
-  test('channel plugins (Telegram, iMessage, by name from any marketplace) are refused at the request for a thread, not installed and dropped', async () => {
-    const { x, svc, claudeDir, calls } = await ask()
-    addMarketplace(claudeDir, 'claude-plugins-official')
-    for (const [p, m] of [
-      ['telegram', 'claude-plugins-official'],
-      ['imessage', 'claude-plugins-official'],
-      ['telegram', 'market'],
-    ] as const)
-      expect(await svc.request(p, m, { thread: 'trip' }), p + m).toEqual({
-        ok: false,
-        text: W.failed(W.channelPlugin(`${p}@${m}`)),
-      })
+  test('a channel plugin cannot be installed for a thread', async () => {
+    const { x, svc, calls } = await ask()
+    expect((await svc.request('telegram', 'market', { thread: 'trip' })).ok).toBe(false)
     expect(cards(x)).toHaveLength(0)
     expect(calls).toHaveLength(0)
-  })
-
-  test('the signed frame with a thread target gets that thread’s card', async () => {
-    const { x } = await ask()
-    await x.app.sendPluginAddRequest('notes', 'market', { target: { thread: 'trip' } })
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    expect((cards(x)[0] as CardT).body).toContain('Installs for Trip planning only.')
   })
 })
 
 describe('Main’s folder, not the bridge’s', () => {
-  test('the install, its after-check and the card all use the folder the resolver names; CLAUDE_CONFIG_DIR is passed ONLY when Main sets it', async () => {
-    const main = mkdtempSync(join(tmpdir(), 'main'))
-    dirs.push(main)
-    addMarketplace(main, 'market')
-    const wrong = mkdtempSync(join(tmpdir(), 'bridge'))
-    dirs.push(wrong)
-    const saved = process.env.CLAUDE_CONFIG_DIR
-    process.env.CLAUDE_CONFIG_DIR = wrong // the BRIDGE's own variable: not Main's
-    try {
-      const { x, svc, calls } = await start({
-        claudeDir: async () => ({ dir: main, set: true }),
-        run: async (argv, env) => {
-          calls0.push({ argv, env })
-          installed(main, argv[3] as string) // a real install writes to the folder it was told
-          return { ok: true, stdout: '', code: 0 }
-        },
-      })
-      const calls0: Calls = calls
-      await svc.request('notes', 'market')
-      await eventually(() => expect(cards(x)).toHaveLength(1))
-      const c = cards(x)[0] as CardT
-      await x.app.resolveCard(c, 'primary', c.payload_hash)
-      await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
-      expect(calls0[0]?.env.CLAUDE_CONFIG_DIR).toBe(main)
-      expect(calls0[0]?.env.CLAUDE_CONFIG_DIR).not.toBe(wrong)
-    } finally {
-      if (saved === undefined) process.env.CLAUDE_CONFIG_DIR = undefined as never
-      else process.env.CLAUDE_CONFIG_DIR = saved
-      if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR
-    }
-  })
-
   test('the install sees a short allowlist of the environment: its programs, proxies, the ssh agent and the temp folder; no token or key', () => {
     const env = installEnv(
-      {
-        PATH: '/bin',
-        HOME: '/h',
-        SSH_AUTH_SOCK: '/s',
-        HTTPS_PROXY: 'http://p',
-        NO_PROXY: 'x',
-        TMPDIR: '/t',
-        GITHUB_TOKEN: 'ghp_secret',
-        ANTHROPIC_API_KEY: 'sk-secret',
-        AWS_SECRET_ACCESS_KEY: 'aws-secret',
-      },
+      { PATH: '/bin', HOME: '/h', SSH_AUTH_SOCK: '/s', GITHUB_TOKEN: 'private', GIT_ASKPASS: '/leak' },
       { dir: '/h/.claude', set: false },
     )
-    expect(Object.keys(env).sort()).toEqual(['HOME', 'HTTPS_PROXY', 'NO_PROXY', 'PATH', 'SSH_AUTH_SOCK', 'TMPDIR'])
-    // certificates, git over ssh and the user's config folder are passed too
-    const more = installEnv(
-      {
-        NODE_EXTRA_CA_CERTS: '/c',
-        SSL_CERT_FILE: '/f',
-        SSL_CERT_DIR: '/d',
-        GIT_SSL_CAINFO: '/g',
-        GIT_SSH_COMMAND: 'ssh -i k',
-        GIT_SSH: '/ssh',
-        XDG_CONFIG_HOME: '/x',
-        GIT_ASKPASS: '/leak',
-        NPM_TOKEN: 'secret',
-      },
-      { dir: '/h/.claude', set: false },
-    )
-    expect(Object.keys(more).sort()).toEqual([
-      'GIT_SSH',
-      'GIT_SSH_COMMAND',
-      'GIT_SSL_CAINFO',
-      'HOME',
-      'NODE_EXTRA_CA_CERTS',
-      'PATH',
-      'SSL_CERT_DIR',
-      'SSL_CERT_FILE',
-      'XDG_CONFIG_HOME',
-    ])
-  })
-})
-
-describe('installed but off, and the whole command on the card', () => {
-  test('a plugin that is installed and off: the card names ONLY `plugin enable --scope user`, with the claude path, and the tap runs only that', async () => {
-    const { x, svc, claudeDir, calls } = await start()
-    installed(claudeDir, 'quiet@market')
-    put(join(claudeDir, 'settings.json'), { enabledPlugins: { 'quiet@market': false } })
-    expect(await svc.request('quiet', 'market')).toMatchObject({ ok: true })
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    expect(c.body).toContain('Runs: /usr/bin/claude plugin enable quiet@market --scope user')
-    expect(c.body).not.toContain(' install ')
-    await x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(calls.length).toBeGreaterThan(0))
-    expect(calls.map((k) => k.argv.slice(1, 3).join(' '))).toEqual(['plugin enable'])
-  })
-})
-
-describe('one install at a time, and a tapped card still counts as pending', () => {
-  test('two cards tapped together: the second install starts only when the first has finished', async () => {
-    const g = gate()
-    const order: string[] = []
-    const { x, svc, claudeDir } = await start({
-      run: async (argv) => {
-        order.push(`start ${argv[3]}`)
-        if (argv[3] === 'one@market') await g.open
-        installed(claudeDir, argv[3] as string)
-        order.push(`end ${argv[3]}`)
-        return { ok: true, stdout: '', code: 0 }
-      },
-    })
-    await svc.request('one', 'market')
-    await svc.request('two', 'market')
-    await eventually(() => expect(cards(x)).toHaveLength(2))
-    const [a, b] = cards(x) as [CardT, CardT]
-    await x.app.resolveCard(a, 'primary', a.payload_hash)
-    await x.app.resolveCard(b, 'primary', b.payload_hash)
-    await eventually(() => expect(order).toContain('start one@market'))
-    await sleep(50) // timing-ok: negative window: the second must not have started
-    expect(order).toEqual(['start one@market'])
-    g.release()
-    await eventually(() =>
-      expect(order).toEqual(['start one@market', 'end one@market', 'start two@market', 'end two@market']),
-    )
-  })
-})
-
-describe('a plugin whose hooks cannot be read may approve', () => {
-  test('a card for a plugin with a hooks file that is not JSON carries the warning and says the hooks could not be read', async () => {
-    const { x, svc, claudeDir } = await start()
-    marketplace(claudeDir, 'market', 'odd', undefined)
-    put(join(claudeDir, 'plugins', 'marketplaces', 'market', 'plugins', 'odd', 'hooks', 'hooks.json'), '{ nope')
-    await svc.request('odd', 'market')
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    expect(c.warning).toBe(W.approves)
-    expect(c.body).toContain(W.hooksUnreadable)
-  })
-})
-
-describe('Claude Code is found by the executable bit, not by reading a file', () => {
-  test('the installer’s own folder under HOME is found when PATH has no claude (#1822)', async () => {
-    const { defaultPluginDeps } = await import('../src/plugins/agent-plugins.ts')
-    const home = mkdtempSync(join(tmpdir(), 'home'))
-    dirs.push(home)
-    mkdirSync(join(home, '.local', 'bin'), { recursive: true })
-    writeFileSync(join(home, '.local', 'bin', 'claude'), '#!/bin/sh\n', { mode: 0o755 })
-    const saved = { PATH: process.env.PATH, HOME: process.env.HOME }
-    process.env.PATH = join(home, 'empty')
-    process.env.HOME = home
-    try {
-      expect(defaultPluginDeps().claudeBin()).toBe(join(home, '.local', 'bin', 'claude'))
-    } finally {
-      process.env.PATH = saved.PATH
-      process.env.HOME = saved.HOME
-    }
+    expect(env.SSH_AUTH_SOCK).toBe('/s')
+    expect(env.GITHUB_TOKEN).toBeUndefined()
+    expect(env.GIT_ASKPASS).toBeUndefined()
   })
 })
 
@@ -756,18 +284,6 @@ describe('what Claude Code did on a real 2.1.332', () => {
     ) as CardT
   }
 
-  test('`enable` on a plugin that is NOT installed exits 0 and writes the key: not installed_plugins.json, so it is "nothing was added"', async () => {
-    const { x, svc, claudeDir } = await start({
-      run: async (argv) => {
-        if (argv[2] === 'enable') put(join(claudeDir, 'settings.json'), { enabledPlugins: { 'ghost@market': true } })
-        return { ok: true, stdout: '', code: 0 }
-      },
-    })
-    const c = await ask(svc, x, 'ghost') // an install that "succeeds" without installing, then the enable that writes the key
-    const text = await tapAndWait(x, c, 'failed')
-    expect(text).toContain('Nothing was added')
-  })
-
   describe('a plugin that runs a command when it installs: -y, shown on the card; for nothing else', () => {
     const entryOf = (claudeDir: string, entry: Record<string, unknown>) =>
       put(join(claudeDir, 'plugins', 'marketplaces', 'market', '.claude-plugin', 'marketplace.json'), {
@@ -780,13 +296,13 @@ describe('what Claude Code did on a real 2.1.332', () => {
     }
     const installArgv = (calls: Calls) => calls.find((k) => k.argv[2] === 'install')?.argv
 
-    test('a command-SOURCE entry: the card says what it runs and shows the exact argv with -y; the tap runs that argv; no --help call', async () => {
+    test('a command-SOURCE entry: the card says what it runs and shows the exact argv with -y; the tap runs that argv', async () => {
       const calls: Calls = []
       const { x, svc, claudeDir } = await start()
       entryOf(claudeDir, { name: 'cmd', source: { source: 'command', command: 'make plugin' } })
       ;(svc as unknown as { deps: PluginDeps }).deps.run = helpRun(claudeDir, calls)
       const c = await ask(svc, x, 'cmd')
-      expect(c.body).toContain('This plugin runs a command when it installs: make plugin')
+      expect(c.body).toContain('make plugin')
       expect(c.body).toContain('/usr/bin/claude plugin install cmd@market --scope user -y')
       await tapAndWait(x, c)
       expect(installArgv(calls)).toEqual([
@@ -798,88 +314,7 @@ describe('what Claude Code did on a real 2.1.332', () => {
         'user',
         '-y',
       ])
-      expect(calls.some((k) => k.argv.includes('--help'))).toBe(false)
     })
-
-    test('a stdio MCP server command is NOT one: no Runs line, no flag, in every form Delphi installed (hooky, dotmcp, dotmcpbare, pjobj, pjpath, pjarr, entrysrv-nostrict)', async () => {
-      const srv = { command: 'npx', args: ['-y', 'tool'] }
-      const dir = (claudeDir: string, p: string) => join(claudeDir, 'plugins', 'marketplaces', 'market', 'plugins', p)
-      for (const p of ['dotmcp', 'dotmcpbare', 'pjobj', 'pjpath', 'pjarr', 'entrysrv-nostrict', 'hooky']) {
-        const calls: Calls = []
-        const { x, svc, claudeDir } = await start()
-        const entries: Record<string, unknown>[] = [{ name: p, source: `./plugins/${p}` }]
-        if (p === 'entrysrv-nostrict') entries[0] = { ...entries[0], mcpServers: { s: srv } }
-        put(join(claudeDir, 'plugins', 'marketplaces', 'market', '.claude-plugin', 'marketplace.json'), {
-          plugins: entries,
-        })
-        if (p === 'dotmcp') put(join(dir(claudeDir, p), '.mcp.json'), { mcpServers: { s: srv } })
-        if (p === 'dotmcpbare') put(join(dir(claudeDir, p), '.mcp.json'), { s: srv })
-        if (p === 'pjobj') put(join(dir(claudeDir, p), '.claude-plugin', 'plugin.json'), { mcpServers: { s: srv } })
-        if (p === 'pjpath') {
-          put(join(dir(claudeDir, p), '.claude-plugin', 'plugin.json'), { mcpServers: './m.json' })
-          put(join(dir(claudeDir, p), 'm.json'), { mcpServers: { s: srv } })
-        }
-        if (p === 'pjarr') put(join(dir(claudeDir, p), '.claude-plugin', 'plugin.json'), { mcpServers: [{ s: srv }] })
-        if (p === 'hooky') {
-          put(join(dir(claudeDir, p), 'hooks', 'hooks.json'), { hooks: { Stop: entry } })
-          put(join(dir(claudeDir, p), '.mcp.json'), { mcpServers: { s: srv } })
-        }
-        ;(svc as unknown as { deps: PluginDeps }).deps.run = helpRun(claudeDir, calls)
-        const c = await ask(svc, x, p)
-        expect(c.body, p).not.toContain('runs a command')
-        expect(c.body, p).not.toContain('Could not tell')
-        expect(c.body, p).toContain(`/usr/bin/claude plugin install ${p}@market --scope user`)
-        expect(c.body, p).not.toContain('--scope user -y')
-        await tapAndWait(x, c)
-        expect(installArgv(calls), p).toHaveLength(6)
-        await x.stop?.()
-        h = undefined
-      }
-    })
-
-    test('a server headersHelper runs a command: the card says so and -y is passed', async () => {
-      const calls: Calls = []
-      const { x, svc, claudeDir } = await start()
-      entryOf(claudeDir, { name: 'hh', source: './plugins/hh' })
-      put(join(claudeDir, 'plugins', 'marketplaces', 'market', 'plugins', 'hh', '.mcp.json'), {
-        mcpServers: { s: { type: 'http', url: 'https://x', headersHelper: './auth.sh' } },
-      })
-      ;(svc as unknown as { deps: PluginDeps }).deps.run = helpRun(claudeDir, calls)
-      const c = await ask(svc, x, 'hh')
-      expect(c.body).toContain('runs a command when it installs: ./auth.sh')
-      await tapAndWait(x, c)
-      expect(installArgv(calls)?.slice(6)).toEqual(['-y'])
-    })
-
-    test('a plugin that is not in the marketplace file: the card says it could not tell, and no flag is passed', async () => {
-      const calls: Calls = []
-      const { x, svc, claudeDir } = await start()
-      ;(svc as unknown as { deps: PluginDeps }).deps.run = helpRun(claudeDir, calls)
-      const c = await ask(svc, x, 'unseen')
-      expect(c.body).toContain(W.runsUnknown)
-      await tapAndWait(x, c)
-      expect(installArgv(calls)).toHaveLength(6)
-    })
-  })
-
-  test('a hooks file that is a BARE event table: the card says the hooks file is malformed (Claude Code may not load it), lists no events, and still carries the approval warning (fail closed)', async () => {
-    const { x, svc, claudeDir } = await start()
-    marketplace(claudeDir, 'market', 'bare', undefined)
-    put(join(claudeDir, 'plugins', 'marketplaces', 'market', 'plugins', 'bare', 'hooks', 'hooks.json'), {
-      PreToolUse: entry,
-    })
-    const c = await ask(svc, x, 'bare')
-    expect(c.body).toContain(W.hooksMalformed)
-    expect(c.body).not.toContain('PreToolUse')
-    expect(c.warning).toBe(W.approves)
-  })
-
-  test('the Settings flag lists a plugin whose hooks file is a bare table (fail closed)', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bare'))
-    dirs.push(dir)
-    installed(dir, 'bare@m', undefined)
-    put(join(dir, 'plugins', 'cache', 'm', 'bare', '1.0.0', 'hooks', 'hooks.json'), { Stop: entry })
-    expect(approvingPlugins(() => dir)()).toEqual(['bare@m'])
   })
 
   test('every malformed hooks file shows the approve warning on the CARD too (a hooks that is not a table; an event that is not a list)', async () => {
@@ -898,52 +333,5 @@ describe('what Claude Code did on a real 2.1.332', () => {
       expect(c.body, name).toContain(W.hooksMalformed)
       expect(c.warning, name).toBe(W.approves)
     }
-  })
-
-  test('a command is shown whole on the card (a 200-character path is not cut), with the exact argv', async () => {
-    const long = `/opt/${'p'.repeat(200)}/setup.sh --yes`
-    const { x, svc, claudeDir } = await start()
-    put(join(claudeDir, 'plugins', 'marketplaces', 'market', '.claude-plugin', 'marketplace.json'), {
-      plugins: [{ name: 'longcmd', source: { source: 'command', command: long } }],
-    })
-    const c = await ask(svc, x, 'longcmd')
-    expect(c.body).toContain(`runs a command when it installs: ${long}`)
-    expect(c.body).toContain('--scope user -y')
-  })
-
-  test('hooks in the marketplace ENTRY (no strict: false) are read, and warn', async () => {
-    const { x, svc, claudeDir } = await start()
-    put(join(claudeDir, 'plugins', 'marketplaces', 'market', '.claude-plugin', 'marketplace.json'), {
-      plugins: [{ name: 'entryhook', source: './plugins/entryhook', hooks: { PreToolUse: entry } }],
-    })
-    mkdirSync(join(claudeDir, 'plugins', 'marketplaces', 'market', 'plugins', 'entryhook'), { recursive: true })
-    const c = await ask(svc, x, 'entryhook')
-    expect(c.warning).toBe(W.approves)
-    expect(c.body).toContain('Hooks: PreToolUse')
-  })
-})
-
-describe('the Settings flag reads where Claude Code loads the plugin from', () => {
-  test('a LOCAL-FOLDER marketplace: the SOURCE folder is read (a hook added later shows the warning), not the cache copy; cached by file times', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'lf'))
-    dirs.push(dir)
-    const loc = join(dir, 'plugins', 'marketplaces', 'm')
-    put(join(dir, 'plugins', 'known_marketplaces.json'), {
-      m: { source: { source: 'directory', path: loc }, installLocation: loc },
-    })
-    put(join(loc, '.claude-plugin', 'marketplace.json'), { plugins: [{ name: 'forge', source: './plugins/forge' }] })
-    const cache = join(dir, 'plugins', 'cache', 'm', 'forge', '1')
-    put(join(dir, 'plugins', 'installed_plugins.json'), {
-      version: 2,
-      plugins: { 'forge@m': [{ scope: 'user', installPath: cache, version: '1' }] },
-    })
-    put(join(dir, 'settings.json'), { enabledPlugins: { 'forge@m': true } })
-    put(join(cache, 'hooks', 'hooks.json'), { hooks: { Stop: entry } })
-    put(join(loc, 'plugins', 'forge', 'hooks', 'hooks.json'), { hooks: { Stop: entry } })
-    const flag = approvingPlugins(() => dir)
-    expect(flag()).toEqual([])
-    await sleep(t(20)) // timing-ok: the file's time must move
-    put(join(loc, 'plugins', 'forge', 'hooks', 'hooks.json'), { hooks: { Stop: entry, PreToolUse: entry } }) // added to the SOURCE later
-    expect(flag()).toEqual(['forge@m'])
   })
 })

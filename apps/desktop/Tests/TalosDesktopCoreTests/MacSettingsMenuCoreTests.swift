@@ -2,10 +2,6 @@ import Foundation
 import Testing
 
 @testable import TalosDesktopCore
-import TalosTestSupport
-
-// The top menu, Help, sign-in help, the Blocked text, the Settings text boxes and the Quit & Reopen helper
-// (fix/mac-settings-menu, from the owner's first real Mac run, 2026-11-01).
 
 @Suite("Settings text boxes follow the config")
 struct SettingsDraftsTests {
@@ -24,80 +20,30 @@ struct SettingsDraftsTests {
     #expect(d.relay == "https://half-typed")
     #expect(d.dir == "/home/alex/agent", "the untouched box still follows")
   }
-
 }
 
-@Suite("Quit & Reopen helper", .serialized)
+@Suite("Quit & Reopen helper")
 struct RelaunchWatchdogTests {
-  /// A fake `open` that writes the app path it was given into a marker file.
-  func rig() throws -> (dir: URL, opener: String, marker: URL) {
-    let dir = TestTemp.url.appendingPathComponent("relaunch-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let marker = dir.appendingPathComponent("opened")
-    let opener = dir.appendingPathComponent("fake-open.sh")
-    try "#!/bin/sh\necho \"$1 $2 $3\" > '\(marker.path)'\n".write(to: opener, atomically: true, encoding: .utf8)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: opener.path)
-    return (dir, opener.path, marker)
+  @Test(arguments: [false, true])
+  func relaunchAfterExitUnlessTheDeadlinePassed(expired: Bool) throws {
+    let app = "/Applications/Fake.app"
+    var args = RelaunchWatchdog.arguments(pid: 42, app: app, maxSeconds: expired ? 0 : 10, settleSeconds: "0", opener: "/bin/echo")
+    // Simulate the old app exiting during the first poll, with a fixed clock.
+    args[1] = """
+      alive=yes
+      kill() { [ "$2" = 42 ] && [ "$alive" = yes ]; }
+      date() { echo 100; }
+      sleep() { alive=no; }
+      """ + "\n" + args[1]
+    let helper = Process()
+    helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+    helper.arguments = args
+    let output = Pipe()
+    helper.standardOutput = output
+    try helper.run()
+    let opened = output.fileHandleForReading.readDataToEndOfFile()
+    helper.waitUntilExit()
+    #expect(helper.terminationStatus == 0)
+    #expect(String(decoding: opened, as: UTF8.self) == (expired ? "" : "\(app) --args \(RelaunchWatchdog.relaunchFlag)\n"))
   }
-
-  func victim() throws -> Process {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/bin/sleep")
-    p.arguments = ["60"]
-    try p.run()
-    return p
-  }
-
-  func wait(_ s: Double, _ cond: () -> Bool) -> Bool {
-    let end = Date().addingTimeInterval(s)
-    while Date() < end { if cond() { return true }; Thread.sleep(forTimeInterval: 0.05) }
-    return cond()
-  }
-
-  @Test func opensTheAppAfterTheAppIsKilled() throws {
-    let r = try rig()
-    defer { try? FileManager.default.removeItem(at: r.dir) }
-    let v = try victim()
-    defer { if v.isRunning { v.terminate() } }
-    let w = try #require(
-      RelaunchWatchdog.start(pid: v.processIdentifier, app: "/Applications/Fake.app", settleSeconds: "0.1", opener: r.opener))
-    defer { if w.isRunning { w.terminate() } }
-    Thread.sleep(forTimeInterval: 0.3)  // timing-ok: a negative window, nothing may come in it
-    #expect(!FileManager.default.fileExists(atPath: r.marker.path), "nothing opens while the app is alive")
-    kill(v.processIdentifier, SIGKILL)  // what macOS does for Quit & Reopen
-    #expect(wait(8) { FileManager.default.fileExists(atPath: r.marker.path) }, "the app was not reopened")
-    let said = (try? String(contentsOf: r.marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-    // The reopened app is told it is a rescue, so it never cold-starts an agent by itself.
-    #expect(said == "/Applications/Fake.app --args \(RelaunchWatchdog.relaunchFlag)")
-  }
-
-  @Test func aQuitTheOwnerAskedForNeverReopens() throws {
-    let r = try rig()
-    defer { try? FileManager.default.removeItem(at: r.dir) }
-    let v = try victim()
-    let w = try #require(
-      RelaunchWatchdog.start(pid: v.processIdentifier, app: "/Applications/Fake.app", settleSeconds: "0.1", opener: r.opener))
-    w.terminate()  // the quit path ends the helper first
-    w.waitUntilExit()
-    // the helper is already reaped (waitUntilExit above), so nothing is left to write the marker once the app dies: no wait needed
-    #expect(!w.isRunning)
-    kill(v.processIdentifier, SIGKILL)
-    v.waitUntilExit()
-    #expect(!FileManager.default.fileExists(atPath: r.marker.path))
-  }
-
-  @Test func givesUpAfterTheDeadline() throws {
-    let r = try rig()
-    defer { try? FileManager.default.removeItem(at: r.dir) }
-    let v = try victim()
-    defer { if v.isRunning { v.terminate() } }
-    let w = try #require(
-      RelaunchWatchdog.start(pid: v.processIdentifier, app: "/Applications/Fake.app", maxSeconds: 1, settleSeconds: "0.1", opener: r.opener))
-    #expect(wait(6) { !w.isRunning }, "the helper must end on its own")
-    // the helper was seen to exit above, so nothing is left to write the marker once the app dies: no wait needed
-    kill(v.processIdentifier, SIGKILL)
-    v.waitUntilExit()
-    #expect(!FileManager.default.fileExists(atPath: r.marker.path))
-  }
-
 }

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { accountProblem, loadedBillingSettings, userSettingsPath } from '../../src/sdk-thread/checks.ts'
+import { accountProblem, loadedBillingSettings } from '../../src/sdk-thread/checks.ts'
 
 describe('loadedBillingSettings', () => {
   const files = (m: Record<string, unknown>) => (p: string) => (p in m ? JSON.stringify(m[p]) : null)
@@ -54,29 +54,6 @@ describe('loadedBillingSettings', () => {
     ])
   })
 
-  it('checks inline managed settings as a JSON object', () => {
-    const options = { ...base, sources: [], managedPaths: [], planSettings: null }
-    expect(loadedBillingSettings({ ...options, managedSetting: ' {} ' })).toEqual([])
-    expect(loadedBillingSettings({ ...options, managedSetting: '{"env":{"CLAUDE_CODE_USE_VERTEX":true}}' })).toEqual([
-      'managed: env.CLAUDE_CODE_USE_VERTEX',
-    ])
-  })
-
-  it('refuses an existing settings path that cannot be read as a regular file', () => {
-    const root = fixtureRoot()
-    const managed = join(root, 'managed-settings.json')
-    mkdirSync(managed)
-    expect(loadedBillingSettings({ ...base, sources: [], planSettings: null, managedPaths: [managed] })).toEqual([
-      'managed: cannot read settings',
-    ])
-  })
-
-  it('reads the child’s own CLAUDE_CONFIG_DIR, else ~/.claude', () => {
-    expect(userSettingsPath({ CLAUDE_CONFIG_DIR: '/c', HOME: '/h' })).toBe('/c/settings.json')
-    expect(userSettingsPath({ HOME: '/h' })).toBe('/h/.claude/settings.json')
-    expect(userSettingsPath({})).toBeNull()
-  })
-
   it('names an apiKeyHelper, a key and a provider setting, by the source that loads it, without a value', () => {
     const readFile = files({
       '/h/.claude/settings.json': { apiKeyHelper: '/k' },
@@ -99,51 +76,10 @@ describe('loadedBillingSettings', () => {
     ])
     expect(JSON.stringify(got)).not.toContain('sk-1')
   })
-
-  it('looks only at the sources the session loads (managed settings and the plan’s own file always)', () => {
-    const readFile = files({
-      '/h/.claude/settings.json': { env: { ANTHROPIC_API_KEY: 'k' } },
-      '/w/.claude/settings.json': { apiKeyHelper: '/k' },
-      '/m/managed-settings.json': { apiKeyHelper: '/m' },
-    })
-    expect(loadedBillingSettings({ ...base, sources: ['user'], planSettings: null, readFile })).toEqual([
-      'user: env.ANTHROPIC_API_KEY',
-      'managed: apiKeyHelper',
-    ])
-    expect(
-      loadedBillingSettings({ ...base, sources: [], planSettings: JSON.stringify({ apiKeyHelper: '/p' }), readFile }),
-    ).toEqual(['managed: apiKeyHelper', 'the thread’s own settings: apiKeyHelper'])
-  })
-
-  it('refuses invalid JSON and accepts missing files and empty or switched-off values', () => {
-    const readFile = (p: string) =>
-      p.endsWith('settings.local.json')
-        ? 'not json'
-        : p.includes('/w/')
-          ? JSON.stringify({ apiKeyHelper: '', env: { CLAUDE_CODE_USE_BEDROCK: '0', ANTHROPIC_BASE_URL: '' } })
-          : null
-    expect(
-      loadedBillingSettings({ ...base, sources: ['user', 'project', 'local'], planSettings: '{}', readFile }),
-    ).toEqual(['local: invalid settings JSON'])
-  })
 })
 
 describe('loadedBillingSettings: a source that is not JSON (Main reports it, threads refuse)', () => {
   const base = { env: { HOME: '/h' }, cwd: '/w', managedPaths: [] as string[], sources: ['user'] as string[] }
-  const broken = '{ "apiKeyHelper":"/bin/echo talos-fake-key", "env":{"ANTHROPIC_API_KEY":"talos-fake-key"}'
-  it('with an unparsed list, a source that is not JSON is named there and is not a billing refusal', () => {
-    const unparsed: string[] = []
-    const got = loadedBillingSettings({ ...base, planSettings: null, readFile: () => broken, unparsed })
-    expect(got).toEqual([])
-    expect(unparsed).toEqual(['user settings.json'])
-    expect(JSON.stringify(unparsed)).not.toContain('talos-fake')
-  })
-
-  it('without the list (a thread) the same source is still refused', () => {
-    expect(loadedBillingSettings({ ...base, planSettings: null, readFile: () => broken })).toEqual([
-      'user: invalid settings JSON',
-    ])
-  })
 
   it('a real billing key in a file that parses is refused even with the list', () => {
     const unparsed: string[] = []

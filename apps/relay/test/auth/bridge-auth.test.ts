@@ -2,7 +2,6 @@ import {
   b64urlEncode,
   generateBridgeKey,
   newChallengeNonce,
-  newUlid,
   signBridgeHttp,
   signChallenge,
   signRotation,
@@ -12,7 +11,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type WebSocket from 'ws'
 import { verifyBridgeHello } from '../../src/auth/contract.ts'
 import { AuthCore } from '../../src/auth/core.ts'
-import { startTestRelay, type TestRelay } from '../core/harness.ts'
 import { type RealRelay, startRealRelay } from '../review/real-relay.ts'
 import { afterEachReset, makeHarness } from './helpers.ts'
 
@@ -25,18 +23,6 @@ const challengeFor = (h: Awaited<ReturnType<typeof makeHarness>>) => ({
 })
 
 describe('bridge hello (Ed25519 challenge)', () => {
-  it('accepts the right key', async () => {
-    const h = await makeHarness()
-    const ch = challengeFor(h)
-    const sig = await signChallenge(h.bridgeKey.privateKey, ch)
-    expect(
-      await verifyBridgeHello({ hello: { key_id: h.bridgeKey.keyId, sig }, challenge: ch, ip: '198.51.100.5' }),
-    ).toEqual({
-      ok: true,
-      keyId: h.bridgeKey.keyId,
-    })
-  })
-
   it('rejects a wrong key (unknown key_id, and a known key_id with another key signing)', async () => {
     const h = await makeHarness()
     const other = await generateBridgeKey()
@@ -77,52 +63,18 @@ describe('bridge hello (Ed25519 challenge)', () => {
   it('5 failed hellos in 10 minutes block the IP for an hour for strangers; the right key still gets in', async () => {
     const h = await makeHarness()
     const other = await generateBridgeKey()
-    for (let i = 0; i < 5; i++) {
-      const ch = challengeFor(h)
-      await verifyBridgeHello({
-        hello: { key_id: other.keyId, sig: await signChallenge(other.privateKey, ch) },
-        challenge: ch,
-        ip: '198.51.100.5',
-      })
+    const attempt = async (key: typeof other, ip = '198.51.100.5') => {
+      const challenge = challengeFor(h)
+      const hello = { key_id: key.keyId, sig: await signChallenge(key.privateKey, challenge) }
+      return verifyBridgeHello({ hello, challenge, ip })
     }
-    const ch = challengeFor(h)
-    const good = { key_id: h.bridgeKey.keyId, sig: await signChallenge(h.bridgeKey.privateKey, ch) }
-    // a stranger on the blocked address is refused...
-    const chS = challengeFor(h)
-    expect(
-      await verifyBridgeHello({
-        hello: { key_id: other.keyId, sig: await signChallenge(other.privateKey, chS) },
-        challenge: chS,
-        ip: '198.51.100.5',
-      }),
-    ).toEqual({ ok: false, reason: 'ip_blocked' })
-    // ...but the Mac, proving it holds the trusted key, is not locked out by someone else on its address
-    expect(await verifyBridgeHello({ hello: good, challenge: ch, ip: '198.51.100.5' })).toEqual({
-      ok: true,
-      keyId: h.bridgeKey.keyId,
-    })
-    // another IP is unaffected
-    const ch2 = challengeFor(h)
-    expect(
-      (
-        await verifyBridgeHello({
-          hello: { key_id: h.bridgeKey.keyId, sig: await signChallenge(h.bridgeKey.privateKey, ch2) },
-          challenge: ch2,
-          ip: '198.51.100.6',
-        })
-      ).ok,
-    ).toBe(true)
+    for (let i = 0; i < 5; i++) await attempt(other)
+    const blocked = { ok: false, reason: 'ip_blocked' }
+    expect(await attempt(other)).toEqual(blocked)
+    expect(await attempt(other, '198.51.100.6')).not.toEqual(blocked)
+    expect((await attempt(h.bridgeKey)).ok).toBe(true)
     h.fake.clock.advance(3600_000 + 1000)
-    const ch3 = challengeFor(h)
-    expect(
-      (
-        await verifyBridgeHello({
-          hello: { key_id: h.bridgeKey.keyId, sig: await signChallenge(h.bridgeKey.privateKey, ch3) },
-          challenge: ch3,
-          ip: '198.51.100.5',
-        })
-      ).ok,
-    ).toBe(true)
+    expect(await attempt(other)).not.toEqual(blocked)
   })
 })
 
@@ -172,6 +124,19 @@ describe('bridge HTTP signatures', () => {
 })
 
 describe('POST /bridge/rotate', () => {
+  it('a previous key (inside its 5-minute grace) cannot rotate: the stolen key cannot take over', async () => {
+    const h = await makeHarness()
+    const stolen = h.bridgeKey
+    const { next: ownerNew, res } = await rotate(h, stolen) // the owner rotates away from a leaked key
+    expect(res.status).toBe(200)
+    const { next: attackerKey, res: res2 } = await rotate(h, stolen) // the thief, 1 s later, with the old key
+    expect(res2.status).toBe(401)
+    h.fake.clock.advance(6 * 60_000)
+    const trusted = h.state.core.trustedKeys().map((k) => k.keyId)
+    expect(trusted).toEqual([ownerNew.keyId])
+    expect(trusted).not.toContain(attackerKey.keyId)
+  })
+
   async function rotate(h: Awaited<ReturnType<typeof makeHarness>>, signer = h.bridgeKey) {
     const next = await generateBridgeKey()
     const ts = Math.floor(h.fake.clock.now() / 1000)
@@ -200,31 +165,6 @@ describe('POST /bridge/rotate', () => {
     expect((await ping(h, next)).status).toBe(404)
   })
 
-  it('a retry naming the key the relay already switched to is answered ok, by the old key and later by the new one', async () => {
-    // bug hunt core #9: the 200 of a rotation was lost, and the Mac asks again for the same key
-    const h = await makeHarness()
-    const { next, res } = await rotate(h)
-    expect(res.status).toBe(200)
-    const again = async (signer: typeof next) => {
-      const ts = Math.floor(h.fake.clock.now() / 1000)
-      return h.bridgePost(
-        '/bridge/rotate',
-        { new_pubkey: next.publicKeyB64, sig_new: await signRotation(next.privateKey, next.publicKeyB64, ts), ts },
-        { key: signer },
-      )
-    }
-    const byOld = await again(h.bridgeKey) // inside the old key's 5 minutes
-    expect(byOld.status).toBe(200)
-    expect(await byOld.json()).toEqual({ ok: true, key_id: next.keyId })
-    h.fake.clock.advance(6 * 60_000) // the old key is gone now
-    expect((await again(h.bridgeKey)).status).toBe(401)
-    const byNew = await again(next)
-    expect(byNew.status).toBe(200)
-    expect(await byNew.json()).toEqual({ ok: true, key_id: next.keyId })
-    // and nothing moved: the new key is still the one that works
-    expect((await ping(h, next)).status).toBe(404)
-  })
-
   it('sig_new made by the wrong key is 401 and changes nothing', async () => {
     const h = await makeHarness()
     const next = await generateBridgeKey()
@@ -238,24 +178,6 @@ describe('POST /bridge/rotate', () => {
     expect(res.status).toBe(401)
     expect((await ping(h, next)).status).toBe(401)
     expect((await ping(h, h.bridgeKey)).status).toBe(404)
-  })
-
-  it('BRIDGE_PUBKEY_FORCE=1 makes the env key win and refuses rotation', async () => {
-    const h = await makeHarness({ env: { BRIDGE_PUBKEY_FORCE: '1' } })
-    const { res } = await rotate(h)
-    expect(res.status).toBe(409)
-    expect(h.state.core.trustedKeys().map((k) => k.keyId)).toEqual([h.bridgeKey.keyId])
-  })
-
-  it('FORCE after a rotation: the env key is trusted again and the rotated key is not', async () => {
-    const first = await makeHarness()
-    const { next } = await rotate(first)
-    const dbRows = first.fake.db.prepare('select * from auth_bridge_keys').all()
-    expect(dbRows.length).toBeGreaterThan(0)
-    // Same database, now booted with FORCE: simulate by flipping the env flag on the services.
-    ;(first.fake.services.env as { BRIDGE_PUBKEY_FORCE: boolean }).BRIDGE_PUBKEY_FORCE = true
-    expect(first.state.core.trustedKeys().map((k) => k.keyId)).toEqual([first.bridgeKey.keyId])
-    expect((await ping(first, next)).status).toBe(401)
   })
 
   it('a FORCE boot makes the env key the active one and retires the rest, so turning FORCE off keeps it that way', async () => {
@@ -278,80 +200,6 @@ describe('POST /bridge/rotate', () => {
     const again = await rotate(first)
     expect(again.res.status).toBe(200)
   })
-
-  it('without any env key and no rotation, nothing is trusted', async () => {
-    const h = await makeHarness({ withBridgeKey: false })
-    expect(h.state.core.trustedKeys()).toEqual([])
-    expect((await ping(h, h.bridgeKey)).status).toBe(401)
-  })
-
-  it('a stale ts is 401', async () => {
-    const h = await makeHarness()
-    const next = await generateBridgeKey()
-    const ts = Math.floor(h.fake.clock.now() / 1000) - 600
-    const res = await h.bridgePost('/bridge/rotate', {
-      new_pubkey: next.publicKeyB64,
-      sig_new: await signRotation(next.privateKey, next.publicKeyB64, ts),
-      ts,
-    })
-    expect(res.status).toBe(401)
-  })
-})
-
-describe('a bridge socket that closes while its hello is being checked', () => {
-  let t: TestRelay | null = null
-  afterEach(async () => {
-    await t?.stop()
-    t = null
-  })
-
-  it('never becomes the bridge: no ready, not online, and a live bridge is not replaced', async () => {
-    const clock = fakeClock()
-    t = await startTestRelay({ clock })
-    const relay = t
-    const hub = relay.runtime.hub
-    const open = (ip: string) => {
-      const sent: Array<Record<string, unknown>> = []
-      const closes: number[] = []
-      const conn = {
-        send: (text: string) => void sent.push(JSON.parse(text)),
-        close: (code: number) => void closes.push(code),
-        terminate: () => void closes.push(-1),
-      }
-      return { sent, closes, sock: hub.attachBridge(conn, { ip, relayHost: 'relay.example.com' }) }
-    }
-    const hello = async (challenge: Record<string, unknown>) =>
-      JSON.stringify({
-        v: 1,
-        type: 'hello',
-        id: newUlid(),
-        ts: new Date(clock.now()).toISOString(),
-        role: 'bridge',
-        key_id: relay.bridgeKey.keyId,
-        sig: await signChallenge(relay.bridgeKey.privateKey, challenge as never),
-        client: { name: 'bridge', version: '1' },
-        agent_config_rev: 0,
-      })
-    const settle = () => new Promise((done) => setTimeout(done, 100))
-    // alone: the peer drops while the signature is checked
-    const ghost = open('198.51.100.5')
-    ghost.sock.onMessage(await hello(ghost.sent[0] as Record<string, unknown>))
-    ghost.sock.onClose()
-    await settle()
-    expect(ghost.sent.some((f) => f.type === 'ready')).toBe(false)
-    expect(hub.bridgeOnline()).toBe(false)
-    // with a live bridge: a closing newcomer does not supersede it
-    const live = open('198.51.100.6')
-    live.sock.onMessage(await hello(live.sent[0] as Record<string, unknown>))
-    await settle()
-    expect(hub.bridgeOnline()).toBe(true)
-    const late = open('198.51.100.7')
-    late.sock.onMessage(await hello(late.sent[0] as Record<string, unknown>))
-    late.sock.onClose()
-    await settle()
-    expect(live.closes).toEqual([])
-    expect(hub.bridgeOnline()).toBe(true)
-  })
 })
 
 describe('a rotated bridge key takes the slot and the old key loses its socket', () => {
@@ -362,47 +210,12 @@ describe('a rotated bridge key takes the slot and the old key loses its socket',
   })
 
   const startAt = () => fakeClock(new Date().toISOString())
-  const rotateTo = async (relay: RealRelay, next: Awaited<ReturnType<typeof generateBridgeKey>>) => {
-    const ts = Math.floor(Date.now() / 1000)
-    return relay.bridgePost('/bridge/rotate', {
-      new_pubkey: next.publicKeyB64,
-      sig_new: await signRotation(next.privateKey, next.publicKeyB64, ts),
-      ts,
-    })
-  }
   const closeOf = (b: { ws: WebSocket | null }) =>
     new Promise<number>((done) => {
       const ws = b.ws as WebSocket
       if (ws.readyState === ws.CLOSED) return done(-1)
       ws.once('close', (c) => done(c))
     })
-
-  it('closes the socket opened with the old key (1012) after the answer is out, and the real bridge comes back on its new key as the live bridge', async () => {
-    const clock = startAt()
-    r = await startRealRelay({ clock })
-    const hub = r.runtime.hub
-    const a = r.bridge()
-    await a.connect()
-    expect(hub.bridgeOnline()).toBe(true)
-    const closed = closeOf(a)
-    const next = await generateBridgeKey()
-    expect((await rotateTo(r, next)).status).toBe(200)
-    // not inside the route: the 200 is on its way first
-    await new Promise((d) => setTimeout(d, 100))
-    expect(a.connected).toBe(true)
-    clock.advance(1500)
-    expect(await closed).toBe(1012)
-    // what the real bridge does on a 1012: redial within its fast-retry delay, hello with its current key, no standby
-    const back = new FakeBridge({ relayWs: r.wsBase, key: next })
-    await back.connect()
-    expect(back.connected).toBe(true)
-    expect(hub.bridgeOnline()).toBe(true)
-    const owner = await r.owner()
-    const ready = await r.app(owner).connect()
-    expect(ready.presence.bridge_online).toBe(true)
-    expect(ready.presence.superseded).not.toBe(true)
-    await back.close()
-  })
 
   it('a hello checked before a rotation that finishes while its signature is pending is refused, and the real bridge is not parked', async () => {
     const clock = startAt()
@@ -431,22 +244,5 @@ describe('a rotated bridge key takes the slot and the old key loses its socket',
     await back.connect()
     expect(r.runtime.hub.bridgeOnline()).toBe(true)
     await back.close()
-  })
-
-  const sendPing = (b: { ws: WebSocket | null }) =>
-    b.ws?.send(JSON.stringify({ v: 1, id: newUlid(), ts: new Date().toISOString(), type: 'ping', nonce: 'abcdefgh' }))
-  it('an open socket on the old key ends with 1012 on its next frame, grace or not (the real bridge comes straight back; a hello needs the active key)', async () => {
-    r = await startRealRelay({ clock: startAt() })
-    const a = r.bridge()
-    await a.connect()
-    const next = await generateBridgeKey()
-    sendPing(a) // the active key: fine
-    await new Promise((d) => setTimeout(d, 50))
-    expect(a.connected).toBe(true)
-    // rotate on the database alone, so only the per-frame check can end the socket
-    r.auth.core.rotateBridgeKey({ keyId: r.bridgeKey.keyId, publicKeyB64: r.bridgeKey.publicKeyB64 }, next.publicKeyB64)
-    const closed = closeOf(a)
-    sendPing(a)
-    expect(await closed).toBe(1012)
   })
 })

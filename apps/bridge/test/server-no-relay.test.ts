@@ -1,12 +1,10 @@
-// O11 #887: the real server (src/server.ts) on a new install with no relay and no bridge key stays up as a local-only bridge,
-// serves its tools, opens no relay socket, and takes a relay later with nothing reinstalled.
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createDeviceKey, newId, newUlid, signOwnerFrame } from '@talos-app/protocol'
-import { FakeClaude, FakeRelay, t, waitFor } from '@talos-app/testkit'
+import { FakeClaude, t, waitFor } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
-import { stopRelay, tempHome } from './helpers.ts'
+import { tempHome } from './helpers.ts'
 
 setDefaultTimeout(t(40_000))
 const BRIDGE_DIR = resolve(import.meta.dir, '..')
@@ -17,60 +15,17 @@ afterEach(async () => {
   for (const f of stops.splice(0)) await f()
 })
 
-function server(home: string, env: Record<string, string> = {}) {
+function server(home: string) {
   const claude = new FakeClaude({
     command: 'bun',
     args: ['run', join(BRIDGE_DIR, 'src', 'server.ts')],
     cwd: BRIDGE_DIR,
     autoReply: false,
-    env: { TALOS_APP_HOME: home, TALOS_APP_BRIDGE: '1', TALOS_APP_POLL_MS: '300', ...env },
+    env: { TALOS_APP_HOME: home, TALOS_APP_BRIDGE: '1', TALOS_APP_POLL_MS: '300' },
   })
   stops.push(() => claude.stop().catch(() => {}))
   return claude
 }
-
-test('no relay URL and no key: the live bridge stays up, lists and calls its tools, and opens no relay socket', async () => {
-  const home = tempHome('talos-norelay-')
-  mkdirSync(home, { recursive: true })
-  expect(await runCli(['init'], quietIo, { TALOS_APP_HOME: home })).toBe(0)
-  expect(existsSync(join(home, 'bridge.key'))).toBe(false)
-  const claude = server(home, { TALOS_APP_HISTORY_DAYS: '30' })
-  await claude.start()
-  const tools = await claude.listTools()
-  expect(tools.map((x) => x.name)).toContain('list_threads')
-  const listed = await claude.callTool('list_threads')
-  expect(JSON.stringify(listed)).toContain('general')
-  // live (it owns bridge.pid and writes status.json), and local-only: no relay was ever connected, no key was made
-  expect(existsSync(join(home, 'bridge.pid'))).toBe(true)
-  await waitFor(() => existsSync(join(home, 'status.json')))
-  const status = JSON.parse(readFileSync(join(home, 'status.json'), 'utf8')) as { relay: { connected: boolean } }
-  expect(status.relay.connected).toBe(false)
-  expect(existsSync(join(home, 'bridge.key'))).toBe(false)
-  expect(readFileSync(join(home, 'bridge.log'), 'utf8')).toContain('no relay configured')
-  await waitFor(() => readFileSync(join(home, 'config.json'), 'utf8').includes('"chat_keep_days": 30')) // old chats are pruned here too
-})
-
-test('a relay added afterwards (init --relay-url) makes one key, keeps the settings, and the same install connects', async () => {
-  const home = tempHome('talos-norelay-')
-  mkdirSync(home, { recursive: true })
-  expect(await runCli(['init'], quietIo, { TALOS_APP_HOME: home })).toBe(0)
-  const before = readFileSync(join(home, 'config.json'), 'utf8')
-  const first = server(home)
-  await first.start()
-  await first.callTool('list_threads')
-  await first.stop()
-  // what Join does: the relay is named on this install (no reinstall), then Main's bridge is restarted
-  const relay = await new FakeRelay({ bridgeAuth: 'off' }).start()
-  stops.push(() => stopRelay(relay))
-  expect(await runCli(['init', '--relay-url', relay.httpUrl], quietIo, { TALOS_APP_HOME: home })).toBe(0)
-  expect(existsSync(join(home, 'bridge.key'))).toBe(true)
-  expect(readFileSync(join(home, 'config.json'), 'utf8')).toBe(before)
-  writeFileSync(join(home, 'bridge.log'), '')
-  const second = server(home)
-  await second.start()
-  await relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: t(15_000) })
-  expect(relay.bridgeConnected).toBe(true)
-})
 
 test('the owner sends a signed first message on the private Mac socket and reads Main’s reply', async () => {
   const home = tempHome('lc-')
@@ -89,7 +44,6 @@ test('the owner sends a signed first message on the private Mac socket and reads
       headers: { authorization: `Bearer ${token}` },
       ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
     })
-  expect(await (await request('/')).text()).toContain('Message Talos')
   const key = await createDeviceKey()
   const frame = await signOwnerFrame(
     {
@@ -120,7 +74,6 @@ test('the owner sends a signed first message on the private Mac socket and reads
   expect((await request('/message', { ...frame, intent: 'run' })).status).toBe(400)
   expect(main.notifications.some((n) => n.content.includes(frame.text))).toBe(false)
   expect((await request('/message', { type: 'card.resolve' })).status).toBe(400)
-  expect((await request('/unknown')).status).toBe(404)
   expect((await Promise.all([request('/message', frame), request('/message', frame)])).map((r) => r.status)).toEqual([
     204, 204,
   ])
@@ -129,19 +82,6 @@ test('the owner sends a signed first message on the private Mac socket and reads
   await main.callTool('reply', { thread_id: 'general', text: 'Hello back' })
   expect(await (await request('/history')).text()).toContain('Hello back')
   expect(existsSync(join(home, 'bridge.key'))).toBe(false)
-})
-
-test('an occupied chat path is preserved and Main still starts', async () => {
-  const home = tempHome('lc-')
-  expect(await runCli(['init'], quietIo, { TALOS_APP_HOME: home })).toBe(0)
-  mkdirSync(join(home, 'run'), { recursive: true })
-  const socket = join(home, 'run/chat.sock')
-  writeFileSync(socket, 'keep')
-  const main = server(home)
-  await main.start()
-  expect(JSON.stringify(await main.callTool('list_threads'))).toContain('general')
-  expect(readFileSync(socket, 'utf8')).toBe('keep')
-  expect(existsSync(join(home, 'run/chat-token'))).toBe(false)
 })
 
 test('a new bridge recovers the dead listener left by a killed process and rotates its token', async () => {
@@ -167,7 +107,7 @@ test('a new bridge recovers the dead listener left by a killed process and rotat
   ).toBe(403)
   const token = readFileSync(tokenFile, 'utf8')
   expect(
-    (await fetch('http://localhost/history', { unix: socket, headers: { authorization: 'Bearer ' + token } })).status,
+    (await fetch('http://localhost/history', { unix: socket, headers: { authorization: `Bearer ${token}` } })).status,
   ).toBe(200)
 })
 

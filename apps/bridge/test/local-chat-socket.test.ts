@@ -1,9 +1,9 @@
 import { expect, it } from 'bun:test'
-import { lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { lstatSync, mkdtempSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { bindingFrom, composePermissionCard, createDeviceKey, newUlid, signOwnerFrame } from '@talos-app/protocol'
+import { createDeviceKey, newUlid, signOwnerFrame } from '@talos-app/protocol'
 import { Inbound } from '../src/inbound.ts'
 import { startLocalChat } from '../src/local-chat.ts'
 
@@ -18,12 +18,13 @@ const tcpOpen = (port: number) =>
   })
 
 it('the no-relay chat listens on its Unix socket only, even with PORT set', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'talos-chat-'))
+  const home = mkdtempSync(join(tmpdir(), 'lc-'))
   const before = process.env.PORT
   process.env.PORT = '8123'
   const ctx = { paths: { hubDir: join(home, 'run') }, closing: false } as never
-  const chat = await startLocalChat(ctx, {} as never)
+  let chat: Awaited<ReturnType<typeof startLocalChat>> | undefined
   try {
+    chat = await startLocalChat(ctx, {} as never)
     expect(chat).toBeDefined()
     const sock = join(home, 'run', 'chat.sock')
     expect(lstatSync(sock).isSocket()).toBe(true)
@@ -65,25 +66,4 @@ it("without a server only the Mac app's own signed answer decides a schedule car
   expect(await answer(other, 'permission', undefined, 0, true)).toEqual([403, ''])
   expect(await answer(mac, 'schedule', 'https://relay.example')).toEqual([503, ''])
   expect(await answer(mac, 'schedule', undefined, 180_000)).toEqual([403, ''])
-})
-
-it('the small window shows what the page shows', async () => {
-  const run = join(mkdtempSync(join(tmpdir(), 'talos-chat-')), 'run')
-  const request = { request_id: 'abcde', tool_name: 'Bash', description: '', input_preview: 'rm -rf build' }
-  const client_version = '99.0.0'
-  const card = composePermissionCard({ request, card_id: 'c_1', thread_id: 'g', now: Date.now(), client_version })
-  const row = { id: 'c_1', binding: bindingFrom(card), expires_at: card.expires_at }
-  const permission = { askedHere: () => true, windowLooked: () => {}, cardOf: () => card }
-  const config = { config: { default_thread: 'g' }, thread: () => undefined }
-  const ctx = { paths: { hubDir: run }, clock: { now: () => 0 }, permission, config, ledger: { list: () => [row] } }
-  const chat = await startLocalChat(ctx as never, {} as never)
-  try {
-    const headers = { authorization: `Bearer ${readFileSync(join(run, 'chat-token'), 'utf8')}` }
-    const got = await fetch('http://localhost/card?asks=1', { unix: join(run, 'chat.sock'), headers } as never)
-    const finds = expect.arrayContaining(["Deletes files. Can't be undone."])
-    expect(await got.json()).toEqual({ card: row.binding, seen: { title: 'Delete a folder?', finds } })
-  } finally {
-    chat?.close()
-    rmSync(join(run, '..'), { recursive: true, force: true })
-  }
 })

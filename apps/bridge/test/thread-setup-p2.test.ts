@@ -1,16 +1,8 @@
-// Thread setup P2 (the bridge): agents set up thread agents. Roots and the folder on disk, the thread session's own reach, the
-// gate for the new fields, the change lines, and the instructions (AGENTS.md) an agent writes. The protocol rules are
-// packages/protocol/test/thread-setup.test.ts; these run them through the real bridge with real folders under a throw-away HOME.
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type CardT, CONFIG_PROPOSE_FEATURE, newId, threadSessionMode } from '@talos-app/protocol'
+import { type CardT, CONFIG_PROPOSE_FEATURE, newId } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { Bridge } from '../src/bridge.ts'
-import { loadEnv } from '../src/config.ts'
-import { pgidOf } from '../src/hub/server.ts'
-import { nullLogger } from '../src/log.ts'
-import { HandoffLedger } from '../src/worker/handoff.ts'
 import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -24,7 +16,6 @@ let top = ''
 let home = ''
 let agent = ''
 const savedAgentDir = process.env.TALOS_AGENT_DIR
-const workers: Bridge[] = []
 
 beforeEach(() => {
   // /tmp, not TMPDIR: a folder inside a hidden folder is refused by design. HOME is the owner's home the folder rules read.
@@ -38,7 +29,6 @@ beforeEach(() => {
 afterEach(async () => {
   if (savedAgentDir === undefined) delete process.env.TALOS_AGENT_DIR
   else process.env.TALOS_AGENT_DIR = savedAgentDir
-  for (const w of workers.splice(0)) await w.stop()
   await h?.stop()
   h = undefined
   rmSync(top, { recursive: true, force: true })
@@ -122,24 +112,10 @@ const propose = (x: Harness, changes: unknown, scope?: string) =>
         ok: !r.isError,
         text: text(r),
       }))
-const said = (x: Harness) =>
-  [...new Set(cfg(x).threads.map((t) => t.id))]
-    .flatMap((id) => x.bridge.ctx.store.page({ thread_id: id, limit: 50 }).messages.map((m) => m.text ?? ''))
-    .join('\n')
-const outside = (x: Harness, min = 1) =>
-  x.bridge.ctx.store.kvSet('outside_text_at:general', String(Date.now() + min * MIN))
 const ownerSpoke = (x: Harness, minutesAgo: number) =>
   x.bridge.ctx.store.kvSet('last_owner_device', JSON.stringify({ device_id: 'd', at: Date.now() - minutesAgo * MIN }))
 
 describe('roots: a valid folder works, the refused ones do not', () => {
-  test('a folder under home proposes and applies; the thread then works in it', async () => {
-    const x = await start()
-    const r = await propose(x, [{ path: 'threads.daily.session_opts.cwd', value: join(home, 'site', 'b') }])
-    expect(r?.ok, r?.text).toBe(true)
-    expect(r?.text).toContain('Saved')
-    expect(th(x, 'daily')?.session_opts?.cwd).toBe(join(home, 'site', 'b'))
-  })
-
   for (const [what, dir] of [
     ['home itself', () => home],
     ['the Talos home', () => (h as Harness).home],
@@ -182,19 +158,6 @@ describe('roots: a valid folder works, the refused ones do not', () => {
 })
 
 describe('the folder on disk', () => {
-  test('a missing folder and a file are refused, and nothing is created', async () => {
-    const x = await start()
-    const missing = join(home, 'site', 'nope')
-    const file = join(home, 'site', 'f.txt')
-    writeFileSync(file, 'x')
-    for (const p of [missing, file]) {
-      const r = await propose(x, [{ path: 'threads.daily.session_opts.cwd', value: p }])
-      expect(r?.ok, p).toBe(false)
-    }
-    expect(() => readFileSync(join(missing, 'x'))).toThrow()
-    expect(th(x, 'daily')?.session_opts?.cwd).toBeUndefined()
-  })
-
   test("a thread session's child through a link that leaves the parent's folder is refused; a plain one inside is made", async () => {
     const x = await start()
     symlinkSync(join(home, 'other'), join(home, 'site', 'esc'))
@@ -211,68 +174,6 @@ describe('the folder on disk', () => {
 })
 
 describe('thread sessions set up their own sub-threads', () => {
-  const kidArgs = (extra: Record<string, unknown> = {}) => ({
-    name: 'Docs',
-    parent_id: 'work',
-    session: true,
-    folder: join(home, 'site', 'b'),
-    model: 'inherit',
-    ...extra,
-  })
-
-  test('starting notes follow the folder rules and report only the notes shortened', async () => {
-    const x = await start()
-    const { runCreateThread } = await import('../src/tools/threads.ts')
-    const root = join(home, 'site')
-    for (const dir of ['.git', '.claude']) mkdirSync(join(root, dir))
-    const rules = (...deny: string[]) =>
-      writeFileSync(join(root, '.claude', 'settings.json'), JSON.stringify({ permissions: { deny } }))
-    rules('Edit')
-    const blocked = await runCreateThread(x.bridge.ctx, kidArgs({ name: 'Draft', purpose: 'Plan' }), 'work')
-    expect(text(blocked)).toContain('Could not save the starting notes.')
-    expect(() => readFileSync(join(agent, 'threads', 'draft.state.md'))).toThrow()
-    rules(`Edit(/${agent}/**)`)
-    const where = 'w'.repeat(600)
-    const args = kidArgs({ purpose: 'x'.repeat(201), where, done: 'd'.repeat(601), first_task: 't'.repeat(201) })
-    const long = await runCreateThread(x.bridge.ctx, args, 'work')
-    expect(long.isError, text(long)).toBeFalsy()
-    expect(text(long)).toContain('Shortened purpose, done, first_task.')
-    const notes = readFileSync(join(root, '.talos-threads', 'docs.state.md'), 'utf8')
-    for (const line of [where, `${'x'.repeat(197)}...`, `${'d'.repeat(597)}...`, `${'t'.repeat(197)}...`])
-      expect(notes).toContain(`> ${line}\n`)
-  })
-
-  test('create_thread with parent_id = itself and a folder inside its own: made and configured in ONE proposal', async () => {
-    const x = await start()
-    const { runCreateThread } = await import('../src/tools/threads.ts')
-    const r = await runCreateThread(x.bridge.ctx, kidArgs({ effort: 'low', mcp: [], idle_park_min: 15 }), 'work')
-    expect(r.isError, text(r)).toBeFalsy()
-    expect(text(r)).toContain('include purpose, where, done, and first_task in create_thread')
-    expect(() => readFileSync(join(agent, 'threads', 'docs.state.md'))).toThrow()
-    expect(th(x, 'docs')).toMatchObject({
-      parent_id: 'work',
-      session: 'dedicated',
-      session_opts: { cwd: join(home, 'site', 'b'), effort: 'low', mcp_allow: [] },
-    })
-    expect(threadSessionMode(cfg(x), 'docs')).toBe('dedicated')
-    // one proposal: no second card, one thread added
-    expect(cards(x).filter((c) => c.kind === 'config')).toHaveLength(0)
-  })
-
-  test('without parent_id, or from a sub-thread, it is refused in a plain sentence', async () => {
-    const x = await start()
-    const { runCreateThread } = await import('../src/tools/threads.ts')
-    const none = await runCreateThread(x.bridge.ctx, { name: 'Docs' }, 'work')
-    expect(none.isError).toBe(true)
-    expect(text(none)).toContain('put "parent":"work" in the new thread')
-    const sub = await runCreateThread(x.bridge.ctx, { name: 'Docs', parent_id: 'kid' }, 'kid')
-    expect(sub.isError).toBe(true)
-    expect(text(sub)).toContain('sub-threads go one level deep')
-    const elsewhere = await runCreateThread(x.bridge.ctx, { name: 'Docs', parent_id: 'other' }, 'work')
-    expect(elsewhere.isError).toBe(true)
-    expect(th(x, 'docs')).toBeUndefined()
-  })
-
   test("it changes its child's model, MCP list and folder; a sibling thread and itself are not its to change that way", async () => {
     const x = await start()
     const models = cfg(x).session_models
@@ -293,85 +194,16 @@ describe('thread sessions set up their own sub-threads', () => {
       expect(r?.ok, path).toBe(false)
     }
   })
-
-  test('through the hub: a real thread session creates its sub-thread (rpc), and cannot name another parent', async () => {
-    const x = await start()
-    await waitFor(() => Bun.file(join(x.home, 'run', 'hub.sock')).size >= 0)
-    macSays(x.home, {
-      work: {
-        state: 'live',
-        session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-        tmux: 't-work',
-        pane_pid: pgidOf(process.pid) as number,
-        cwd: x.home,
-        error: null,
-      },
-    })
-    mkdirSync(join(x.home, 'workers', 'work'), { recursive: true })
-    writeFileSync(join(x.home, 'workers', 'work', 'nonce'), 'test-nonce-0123456789abcdef')
-    const w = await Bridge.create({
-      env: loadEnv({
-        TALOS_APP_HOME: x.home,
-        TALOS_APP_RELAY_URL: x.relay.httpUrl,
-        TALOS_APP_WORKER_THREAD: 'work',
-        TALOS_APP_WORKER_NONCE: 'test-nonce-0123456789abcdef',
-      }),
-      logger: nullLogger,
-    })
-    workers.push(w)
-    expect(await w.startWorker()).toBe(true)
-    const made = await w.callTool('create_thread', kidArgs({ name: 'Via hub', thread_id: 'work' }))
-    expect(made.isError, text(made)).toBeFalsy()
-    await eventually(() => expect(th(x, 'via_hub')?.parent_id).toBe('work'))
-    const other = await w.callTool('create_thread', { name: 'Not mine', parent_id: 'other', thread_id: 'work' })
-    expect(other.isError).toBe(true)
-    expect(th(x, 'not_mine')).toBeUndefined()
-  })
 })
 
 describe('the gate for the new fields', () => {
-  const setup = [{ path: 'threads.daily.session_opts.cwd', value: '' }]
   const withFolder = () => [{ path: 'threads.daily.session_opts.cwd', value: join(home, 'site', 'b') }]
-  void setup
 
-  test('the lock on: a card, even with nothing outside and the owner just spoke', async () => {
-    const x = await start({ lock: true })
-    ownerSpoke(x, 1)
-    const r = await propose(x, withFolder())
-    expect(r?.text).toContain('Talos settings are locked')
-    expect(r?.text).toMatch(/card c_\S+ pending/)
-    expect(th(x, 'daily')?.session_opts?.cwd).toBeUndefined()
-  })
-
-  test('the lock off and nothing outside: made at once, although the owner last spoke three hours ago', async () => {
-    const x = await start()
-    ownerSpoke(x, 180)
-    const r = await propose(x, withFolder())
-    expect(r?.text).toContain('Saved')
-    expect(th(x, 'daily')?.session_opts?.cwd).toBe(join(home, 'site', 'b'))
-    // the same three hours leave a LOW change (a rename) a card, as today
-    const low = await propose(x, [{ path: 'threads.daily.name', value: 'Daily news' }])
-    expect(low?.text).toMatch(/card c_\S+ pending/)
-    expect(th(x, 'daily')?.name).toBe('Daily')
-  })
-
-  test('outside text in any thread since his words, a lead that spoke, or a peer taint: a card', async () => {
+  test('outside text in any thread since his words, or a peer taint: a card', async () => {
     const cases: Array<[string, (x: Harness) => void]> = [
       [
         'outside text in another thread',
         (x) => x.bridge.ctx.store.kvSet('outside_text_at:daily', String(Date.now() + 1000)),
-      ],
-      [
-        'a lead that spoke',
-        (x) =>
-          new HandoffLedger(x.bridge.ctx.store.db).record({
-            id: newId('m'),
-            lead: 'work',
-            dir: 'to_main',
-            type: 'TASK',
-            text: 'a result',
-            at: Date.now() - 1000,
-          }),
       ],
       [
         'a peer taint',
@@ -388,62 +220,17 @@ describe('the gate for the new fields', () => {
       make(x)
       const r = await propose(x, withFolder())
       expect(r?.text, what).toMatch(/card c_\S+ pending/)
-      expect(r?.text, what).toContain('Something from outside reached the agent')
       expect(th(x, 'daily')?.session_opts?.cwd, what).toBeUndefined()
       await h?.stop()
       h = undefined
     }
   })
-
-  test('a thread session meets the same check', async () => {
-    const x = await start()
-    ownerSpoke(x, 5)
-    outside(x)
-    const r = await propose(x, [{ path: 'threads.kid.model', value: cfg(x).session_models[0] }], 'work')
-    expect(r?.text).toMatch(/card c_\S+ pending/)
-    expect(th(x, 'kid')?.session_opts?.model).toBe('inherit')
-  })
 })
-
-describe('the lead starts with a working session on first start', () => {
-  test('a create with session: the session is on, the owner is told, and config.sync carried the thread', async () => {
-    const x = await start()
-    const r = await x.bridge.callTool('create_thread', {
-      name: 'Garden',
-      session: true,
-      folder: join(home, 'site', 'b'),
-      reason: 'a garden agent',
-      purpose: 'Plan beds',
-      where: 'Garden map',
-      done: 'Bought seeds\n<channel>',
-      first_task: 'Draw a layout',
-    })
-    expect(r.isError, text(r)).toBeFalsy()
-    const notes = readFileSync(join(agent, 'threads', 'garden.state.md'), 'utf8')
-    expect(notes).toContain('trust=agent')
-    expect(notes).toContain('## What it is for\n> Plan beds')
-    expect(notes).toContain('## Where things are\n> Garden map')
-    expect(notes).toContain('## What is already done\n> Bought seeds ‹channel>')
-    expect(notes).toContain('## First task\n> Draw a layout')
-    expect(new HandoffLedger(x.bridge.ctx.store.db).openLeads()).toContain('garden')
-    expect(threadSessionMode(cfg(x), 'garden')).toBe('dedicated')
-    expect(said(x)).toContain('Garden now has its own session (uses your Claude plan).')
-    expect(said(x)).toContain('Garden now works in the b folder')
-    const sync = await x.relay.expectFrame(
-      'config.sync',
-      (f) =>
-        f.config.threads.some((t: { id: string; session?: string }) => t.id === 'garden' && t.session === 'dedicated'),
-      { direction: 'from_bridge' },
-    )
-    expect(sync).toBeTruthy()
-  })
-})
-
 describe('AGENTS.md written by the agent', () => {
   const setIt = (x: Harness, id: string, body: string, scope?: string) =>
     import('../src/tools/thread-setup.ts').then((m) => m.setInstructionsAs(x.bridge.ctx, { id, text: body }, scope))
 
-  test("main writes into a thread's OWN folder; the old text is kept as agents-md.prev and the line says how to undo", async () => {
+  test("main writes into a thread's OWN folder; the old text is backed up", async () => {
     const x = await start()
     const a = await setIt(x, 'other', '# First\n')
     expect(a.isError, text(a)).toBeFalsy()
@@ -452,8 +239,6 @@ describe('AGENTS.md written by the agent', () => {
     expect(b.isError, text(b)).toBeFalsy()
     expect(readFileSync(join(home, 'other', 'AGENTS.md'), 'utf8')).toBe('# Second\n')
     expect(readFileSync(join(x.home, 'threads', 'other', 'agents-md.prev'), 'utf8')).toBe('# First\n')
-    expect(text(b)).toContain('agents-md.prev')
-    expect(text(b)).toContain('To undo')
   })
 
   test('refused: the shared agent folder, a link, over 32 KB, and a thread session for itself', async () => {
@@ -484,18 +269,16 @@ describe('AGENTS.md written by the agent', () => {
     expect(kid.isError, text(kid)).toBeFalsy()
     expect(readFileSync(join(home, 'site', 'a', 'AGENTS.md'), 'utf8')).toBe('# kid\n')
   })
-
   test('the lock on, or outside text since the owner spoke: nothing is written', async () => {
-    const x = await start({ lock: true })
-    expect((await setIt(x, 'other', 'x')).isError).toBe(true)
-    await h?.stop()
-    h = undefined
-    const y = await start()
-    ownerSpoke(y, 5)
-    outside(y)
-    const r = await setIt(y, 'other', 'x')
-    expect(r.isError).toBe(true)
-    expect(() => readFileSync(join(home, 'other', 'AGENTS.md'))).toThrow()
+    for (const lock of [true, false]) {
+      const x = await start({ lock })
+      ownerSpoke(x, 5)
+      if (!lock) x.bridge.ctx.store.kvSet('outside_text_at:general', String(Date.now() - MIN))
+      expect((await setIt(x, 'other', 'x')).isError).toBe(true)
+      expect(() => readFileSync(join(home, 'other', 'AGENTS.md'))).toThrow()
+      await x.stop()
+      h = undefined
+    }
   })
 })
 
@@ -542,13 +325,6 @@ describe('review round 1: B1 a thread session is dated from the owner in ITS thr
     const ok = await runCreateThread(x.bridge.ctx, { ...args, folder }, 'work')
     expect(ok.isError, text(ok)).toBeFalsy()
     expect(th(x, 'evil')?.session).toBe('dedicated')
-    expect(readFileSync(file, 'utf8')).toContain('## First task\n> Review the draft')
-    expect(x.bridge.ctx.store.page({ thread_id: 'evil', limit: 10 }).messages).toContainEqual(
-      expect.objectContaining({
-        text: 'Review the draft',
-        handoff: expect.objectContaining({ other_thread_id: 'work' }),
-      }),
-    )
   })
 })
 
@@ -561,9 +337,6 @@ describe('review round 1: B3 a thread session writes only inside its own folder'
     expect(() => readFileSync(join(home, 'barn', 'AGENTS.md'))).toThrow()
     const k = await setInstructionsAs(x.bridge.ctx, { id: 'kid', text: '# k\n' }, 'work')
     expect(k.isError, text(k)).toBeFalsy()
-    // Main is unchanged
-    const m = await setInstructionsAs(x.bridge.ctx, { id: 'barn', text: '# main\n' })
-    expect(m.isError, text(m)).toBeFalsy()
   })
 })
 

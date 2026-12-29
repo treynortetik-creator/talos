@@ -22,4 +22,3 @@ export const step = (scenario: string, i: number): Step => {
 export const resultsOf = (scenario: string, i: number) =>
   step(scenario, i).sent_by_bridge[0] as FrameOf<'search.results'>
 export const pageOf = (scenario: string, i: number) => step(scenario, i).sent_by_bridge[0] as FrameOf<'history.page'>
-export const allSteps = (): Step[] => Object.values(SCENARIOS).flatMap((s) => s.steps)

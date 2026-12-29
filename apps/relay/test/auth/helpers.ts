@@ -122,14 +122,7 @@ export async function makeHarness(
 
 /** Registers a passkey through a fresh one-time code, as `talos-app enroll` and the enroll screen do. `cookie` is a live session the request carries. */
 export async function registerPasskey(h: Harness, passkey: ReturnType<typeof softAuthenticator>, cookie?: string) {
-  const codeAuth = deriveEnrollAuth(newEnrollCode())
-  const hash = enrollAuthHash(codeAuth)
-  const r = await h.bridgePost('/bridge/enroll', {
-    code_id: enrollCodeId(hash),
-    code_auth_hash: hash,
-    expires_at: new Date(h.fake.clock.now() + 600_000).toISOString(),
-  })
-  expect(r.status).toBe(200)
+  const { codeAuth } = await newCode(h)
   const xff = { 'X-Forwarded-For': '203.0.113.7' }
   const opts = await h.post('/api/auth/enroll/options', { code_auth: codeAuth }, undefined, xff)
   const { challenge } = (await opts.json()) as { challenge: string }
@@ -149,4 +142,17 @@ export async function newDevice() {
 
 export function afterEachReset(): void {
   resetAuthImplementation()
+}
+
+export async function newCode(h: Harness) {
+  const code = newEnrollCode()
+  const codeAuth = deriveEnrollAuth(code)
+  const hash = enrollAuthHash(codeAuth)
+  const res = await h.bridgePost('/bridge/enroll', {
+    code_id: enrollCodeId(hash),
+    code_auth_hash: hash,
+    expires_at: new Date(h.fake.clock.now() + 600_000).toISOString(),
+  })
+  expect(res.status).toBe(200)
+  return { code, codeAuth, hash, codeId: enrollCodeId(hash) }
 }

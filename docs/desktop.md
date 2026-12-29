@@ -75,11 +75,11 @@ apps/desktop/scripts/install.sh --from-release <https URL or path> --sha256 <sha
 - **Its own Python.** On a Mac without Apple's tools the app copies its Python to `<Talos home>/python` and puts it first on `PATH` (`TALOS_PYTHON` names the real one). It has no pip and cannot load compiled packages from a venv: use uv, which brings its own.
 - **"Allow Talos to update itself?"** is asked at launch about a recorded clone nobody has said yes to yet. It needs a real click. Not now hides it until the next release or launch. While the first setup runs it stays away: setup's own page asks.
 - When the scheduler could not be added, setup still finishes and says so once ([`SETUP.md`](SETUP.md), "When the scheduler could not be added").
-- The two first-install images come from one build. `Talos-<version>-arm64.dmg` also ships as `Talos.dmg`.
-  `Talos-<version>-universal.dmg` also ships as `Talos-Intel.dmg` and runs on either kind of Mac.
+- The two first-install images come from one build. The smaller Apple silicon image ships only as `Talos.dmg`.
+  `Talos-Intel.dmg` runs on either kind of Mac. Older relays link to the same image as `Talos-<version>-universal.dmg`.
   Before signing, the build copies the app, keeps only the arm64 part of Talos, bun, tmux and Python in that copy,
   and removes the Intel database module. Both apps go through the same signing and checks. Each app and its image
-  are notarized and stapled. Each versioned image has its own `.sha256`. Use `--arch arm64` for just the smaller image.
+  are notarized and stapled. Each download has its own `.sha256`. Use `--arch arm64` for just the smaller image.
 - Updates and `install.sh --from-release` use the universal ZIP. The signed `latest.json` stays the same.
   Both apps have the same version, build number and signing requirement. An update needs a newer version.
   Rollback can restore the saved copy on the same Mac.

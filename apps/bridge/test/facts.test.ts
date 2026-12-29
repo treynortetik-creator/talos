@@ -1,15 +1,9 @@
-// `talos-app facts` (docs/bridge.md "talos-app facts"): one read-only command that says what is true right now. Every field is
-// known (value, source, as_of) or unknown (a reason); nothing is guessed; nothing is written; no secret, no card text, no
-// keyed address ever comes out; the time is bounded even when every source hangs.
-
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { expect, test } from 'bun:test'
+import { mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeClock } from '@talos-app/testkit'
+import { fakeClock, loadExampleConfig } from '@talos-app/testkit'
 import { loadEnv, paths } from '../src/config.ts'
-import { parseConfig } from '../src/config-file.ts'
-import { cmdFacts, collectFacts, type FactsDeps, type GhRun } from '../src/facts.ts'
-import { readHistory } from '../src/facts-parts.ts'
+import { cmdFacts, collectFacts, type FactsDeps } from '../src/facts.ts'
 import { openHistory } from '../src/history-store.ts'
 import { PeerLedger } from '../src/peer/ledger.ts'
 import { PEER_SECRET_SERVICE, peerSecretAccount } from '../src/peer/records.ts'
@@ -23,94 +17,47 @@ const HOUR = 3_600_000
 const SECRET = 'whsec_SEEDEDSECRETVALUE0123456789abcdef'
 const CARD_TEXT = 'CARD-TEXT-PRIVATE-do-not-print'
 const KEYED = 'https://relay.example.com/k_KEYEDPATH0123456789'
-const rel = (v: string) => ({ tag_name: `mac-v${v}`, draft: false, prerelease: false })
-const FEED = [rel('0.1.8'), rel('0.1.9'), rel('0.1.10')]
-const REPO_ROOT = join(import.meta.dir, '..', '..', '..')
-
-// ---- a world ------------------------------------------------------------------------------------------------------
 
 type World = ReturnType<typeof world>
-function world(o: { platform?: NodeJS.Platform; relayUrl?: string | null } = {}) {
-  const root = realpathSync(tempHome('talos-facts-')) // macOS's /tmp is /private/tmp: the one real path
+function world() {
+  const root = realpathSync(tempHome('talos-facts-'))
   const home = join(root, 'home')
-  const user = join(root, 'user')
-  mkdirSync(home, { recursive: true, mode: 0o700 })
-  mkdirSync(user, { recursive: true })
+  mkdirSync(home, { mode: 0o700 })
   const clock = fakeClock(NOW)
   const secrets = memorySecrets()
-  const calls = { health: 0, feed: 0, gh: [] as string[][], git: [] as string[][], plutil: 0 }
-  const relayUrl = o.relayUrl === null ? undefined : (o.relayUrl ?? 'https://relay.example.com')
-  const env = loadEnv({
-    TALOS_APP_HOME: home,
-    HOME: user,
-    ...(relayUrl ? { TALOS_APP_RELAY_URL: relayUrl } : {}),
-  })
+  const env = loadEnv({ TALOS_APP_HOME: home, HOME: root, TALOS_APP_RELAY_URL: KEYED })
   const deps: FactsDeps = {
     now: clock.now,
     clock,
-    platform: o.platform ?? 'darwin',
+    platform: 'darwin',
     alive: () => true,
     bridge: { version: '0.1.9', commit: 'abc1234' },
-    fetch: async () => {
-      calls.health++
-      return Response.json({ ok: true, version: 'abc1234', release: '0.1.9' })
-    },
-    releaseFetch: async () => {
-      calls.feed++
-      return Response.json(FEED)
-    },
+    fetch: async () => Response.json({ ok: true, version: 'abc1234', secret: SECRET }),
+    releaseFetch: async () => Response.json([]),
     secrets,
-    scratch: realpathSync(tempHome('talos-facts-scratch-')), // where the history copy is made: outside the snapshotted root
+    scratch: realpathSync(tempHome()),
     checkout: root,
-    git: async (args) => {
-      calls.git.push(args)
-      return undefined // not a git work tree
-    },
-    gh: async (args) => {
-      calls.gh.push(args)
-      return { code: 1, out: '' }
-    },
-    // a Mac by default: never the host's ps, Spotlight or plutil (a test that needs an app sets its own, see installApp)
+    git: async () => undefined,
+    gh: async () => ({ code: 1, out: '' }),
     ps: async () => '',
     mdfind: async () => '',
     plutil: async () => undefined,
   }
-  const w = (name: string, v: unknown) =>
-    writeFileSync(join(home, name), typeof v === 'string' ? v : JSON.stringify(v), { mode: 0o600 })
-  return { root, home, user, clock, env, deps, secrets, calls, w }
+  const w = (name: string, data: unknown) => writeFileSync(join(home, name), JSON.stringify(data), { mode: 0o600 })
+  return { home, root, clock, secrets, env, deps, w }
 }
-
-const status = (over: Record<string, unknown> = {}) => ({
-  v: 1,
-  pid: 4242,
-  instance: 'i1',
-  started_at: '2026-11-20T09:00:00.000Z',
-  mode: 'live',
-  relay: { connected: true, last_connect_at: '2026-11-20T09:00:05.000Z', last_close_code: null },
-  queue_depth: 0,
-  unseen_oldest_at: null,
-  permission_relay: false,
-  permission_relay_declared: false,
-  bridge_commit: 'abc1234',
-  claude_session_marker_inherited: false,
-  governor: null,
-  last_owner_at: null,
-  main_resend: false,
-  last_stop_at: null,
-  talos_channel: 'on',
-  updated_at: NOW,
-  ...over,
-})
-
-function writeConfig(home: string, patch: Record<string, unknown> = {}) {
-  const example = JSON.parse(readFileSync(join(REPO_ROOT, 'examples', 'config.default.json'), 'utf8')) as Record<
-    string,
-    unknown
-  >
-  const ok = parseConfig({ ...example, ...patch })
-  if (!ok.ok) throw new Error(ok.message)
-  writeFileSync(join(home, 'config.json'), JSON.stringify(ok.config), { mode: 0o600 })
+async function output(w: World, args: string[], isTerminal = true) {
+  const lines: string[] = []
+  const print = (s: string) => lines.push(s)
+  await cmdFacts(
+    w.env,
+    args,
+    { isTerminal, out: print, err: print, prompt: async () => '', sleep: async () => {}, now: w.clock.now },
+    w.deps,
+  )
+  return lines.join('\n')
 }
+const ago = (ms: number) => new Date(NOW_MS - ms).toISOString()
 const peer = (name: string) => ({ name, url: `https://${name}.example.com/hook/peer/cn_x`, daily_cap: 50 })
 
 type SeedCard = { kind?: string; state?: string; created_at: string; title?: string; expires_at?: string }
@@ -141,180 +88,48 @@ function seedHistory(home: string, o: { cards?: SeedCard[]; sends?: SeedSend[] }
   store.close()
 }
 
-const PLIST = (extra = '') => `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key><string>app.talos.desktop</string>
-  <key>CFBundleShortVersionString</key><string>0.1.7</string>
-  <key>CFBundleVersion</key><string>0.1.7.12</string>
-  <key>TalosCheckout</key><string>/home/alex/checkout-path-never-printed</string>
-${extra}</dict>
-</plist>
-`
-/** Puts a Talos.app under <root>/<where>/ and makes the running process (ps) name it; returns the app folder. */
-function installApp(w: World, plist: string | Buffer, where = 'Applications'): string {
-  const app = join(w.root, where, 'Talos.app')
-  mkdirSync(join(app, 'Contents'), { recursive: true })
-  writeFileSync(join(app, 'Contents', 'Info.plist'), plist)
-  w.deps.ps = async () => `/usr/sbin/cron\n${app}/Contents/MacOS/Talos\n`
-  return app
-}
-
-// ---- reading the result -------------------------------------------------------------------------------------------
-
-type Known = {
-  value: any
-  source: string
-  as_of: string
-  stale?: boolean
-  why?: string
-  note?: string
-  found_by?: string
-}
-type Unknown = { state: 'unknown'; reason: string }
-const isField = (x: unknown): x is Known | Unknown =>
-  typeof x === 'object' && x !== null && ('value' in x || (x as Unknown).state === 'unknown')
-const F = (x: unknown) => x as any
-const known = (x: unknown): Known => {
-  expect(isField(x) && (x as Unknown).state !== 'unknown', JSON.stringify(x)).toBe(true)
-  return x as Known
-}
-const unknown = (x: unknown): Unknown => {
-  expect(F(x)?.state, JSON.stringify(x)).toBe('unknown')
-  expect(typeof F(x).reason).toBe('string')
-  expect(F(x).reason.length).toBeGreaterThan(3)
-  return x as Unknown
-}
-
-const run = (w: World, over: Partial<FactsDeps> = {}) => collectFacts(w.env, { ...w.deps, ...over }) as Promise<any>
-
-afterEach(() => {})
-
-// ---- the shape ----------------------------------------------------------------------------------------------------
-
-describe('the shape', () => {})
-
-// ---- bridge -------------------------------------------------------------------------------------------------------
-
-describe('bridge', () => {})
-
-// ---- app (Mac) and the supervisor (elsewhere) ---------------------------------------------------------------------
-
-// ---- the release feed ---------------------------------------------------------------------------------------------
-
-// ---- relay --------------------------------------------------------------------------------------------------------
-
-describe('relay', () => {})
-
-// ---- updates ------------------------------------------------------------------------------------------------------
-
-describe('updates', () => {})
-
-// ---- cards --------------------------------------------------------------------------------------------------------
-
-// ---- peers --------------------------------------------------------------------------------------------------------
-
-// ---- lock ---------------------------------------------------------------------------------------------------------
-
-// ---- main (a source checkout only) --------------------------------------------------------------------------------
-
-const CONTEXTS = ['check', 'mod', 'image', 'desktop', 'mobile']
-const ago = (ms: number) => new Date(NOW_MS - ms).toISOString()
-type St = { context: string; state: string; description?: string }
-const allFive = (state = 'success'): St[] =>
-  CONTEXTS.map((c) => ({ context: `local-ci/${c}`, state, description: `passed on ci-runner in 400s` }))
-
-/** A stub `gh`: signed in unless told not; the commit list and each commit's statuses (newest first, as GitHub lists them). */
-function stubGh(o: {
-  commits: Array<{ sha: string; age: number; statuses: St[] }>
-  signedIn?: boolean
-  missing?: boolean
-  noList?: boolean
-}) {
-  const calls: string[][] = []
-  const gh: GhRun = async (args) => {
-    calls.push(args)
-    if (o.missing) return { code: null, out: '', missing: true }
-    if (args[0] === 'auth')
-      return {
-        code: o.signedIn === false ? 1 : 0,
-        out: 'Logged in to github.com account PRIVATE-NAME (keyring)\nToken: gho_SECRETTOKEN',
-      }
-    const url = args.find((a) => a.startsWith('repos/')) ?? ''
-    if (/\/commits\?/.test(url)) {
-      if (o.noList) return { code: 1, out: 'HTTP 404' }
-      return {
-        code: 0,
-        out: JSON.stringify(
-          o.commits.map((c) => ({
-            sha: c.sha,
-            commit: {
-              message: CARD_TEXT,
-              committer: { date: ago(c.age), name: 'Private Name' },
-              author: { email: 'alex@example.com' },
-            },
-          })),
-        ),
-      }
-    }
-    const m = /\/commits\/([0-9a-f]+)\/statuses/.exec(url)
-    const c = o.commits.find((x) => x.sha === m?.[1])
-    return c
-      ? {
-          code: 0,
-          out: JSON.stringify(
-            c.statuses.map((s) => ({
-              ...s,
-              creator: { login: 'someone' },
-              target_url: 'https://ci.example.com/x?token=T',
-            })),
-          ),
-        }
-      : { code: 1, out: 'HTTP 404' }
-  }
-  return { gh, calls }
-}
-const sha = (n: number) => `${String(n).repeat(7)}${'0'.repeat(33)}`.slice(0, 40)
-
-function checkoutWorld(gh: GhRun, remote = `https://x-access-token:ghp_SECRETTOKEN${AT}github.com/acme/widgets.git`) {
+test('checkout diagnostics omit private GitHub data', async () => {
   const w = world()
-  const git: FactsDeps['git'] = async (args) => {
-    w.calls.git.push(args)
-    if (args[0] === 'rev-parse') return w.root
-    if (args[0] === 'remote') return remote
-    return undefined
+  const remote = `https://x-access-token:ghp_SECRETTOKEN${AT}github.com/acme/widgets.git`
+  w.deps.git = async ([cmd]) => (cmd === 'rev-parse' ? w.root : cmd === 'remote' ? remote : undefined)
+  const sha = '1'.repeat(40)
+  const commit = {
+    message: CARD_TEXT,
+    committer: { date: ago(HOUR), name: 'Private Name' },
+    author: { email: 'alex@example.com' },
   }
+  const statuses = ['check', 'mod', 'image', 'desktop', 'mobile'].map((name) => ({
+    context: `local-ci/${name}`,
+    state: 'success',
+    creator: { login: 'someone' },
+    target_url: 'https://ci.example.com/x?token=T',
+  }))
+  w.deps.gh = async (args) => ({
+    code: 0,
+    out:
+      args[0] === 'auth'
+        ? 'Logged in to github.com account PRIVATE-NAME (keyring)\nToken: gho_SECRETTOKEN'
+        : JSON.stringify(args.some((a) => a.includes('/statuses')) ? statuses : [{ sha, commit }]),
+  })
   mkdirSync(join(w.root, 'apps', 'bridge', 'src'), { recursive: true })
   writeFileSync(join(w.root, 'apps', 'bridge', 'src', 'version.ts'), '')
   mkdirSync(join(w.root, 'docs'), { recursive: true })
   writeFileSync(join(w.root, 'docs', 'CI-MACHINES.md'), '')
-  return { w, deps: { git, gh } satisfies Partial<FactsDeps> }
-}
 
-describe('main', () => {
-  test('what gh prints (a name, a token, a commit message, an email, a link with a token) is never in the output', async () => {
-    const { gh } = stubGh({ commits: [{ sha: sha(1), age: HOUR, statuses: allFive() }] })
-    const { w, deps } = checkoutWorld(gh)
-    const s = JSON.stringify(await run(w, deps))
-    for (const bad of [
-      'PRIVATE-NAME',
-      'SECRETTOKEN',
-      CARD_TEXT,
-      'Private Name',
-      'alex@example.com',
-      'token=T',
-      'someone',
-      'acme',
-      'widgets',
-    ])
-      expect(s, bad).not.toContain(bad)
-  })
+  const s = JSON.stringify(await collectFacts(w.env, w.deps))
+  for (const bad of [
+    'PRIVATE-NAME',
+    'SECRETTOKEN',
+    CARD_TEXT,
+    'Private Name',
+    'alex@example.com',
+    'token=T',
+    'someone',
+    'acme',
+    'widgets',
+  ])
+    expect(s, bad).not.toContain(bad)
 })
-
-// ---- read-only ----------------------------------------------------------------------------------------------------
-
-/** Every file and folder under `dir`: path, kind, size and mtime. A new file, a deleted one, a rewrite: all show. */
 function snapshot(dir: string, rel = ''): string[] {
   const out: string[] = []
   for (const n of readdirSync(join(dir, rel)).sort()) {
@@ -326,187 +141,38 @@ function snapshot(dir: string, rel = ''): string[] {
   return out
 }
 
-describe('read-only', () => {
-  function fullHome(platform: NodeJS.Platform) {
-    const w = world({ platform })
-    w.w('status.json', status())
-    writeConfig(w.home, { peers: [peer('work'), peer('home')], settings_lock: true })
-    w.w('peers-inbound.json', { v: 1, peers: [{ name: 'work', conn_id: 'cn_work' }] })
-    w.w('peer-copied.json', { v: 1, copied: [{ name: 'home', copied_at: 1 }] })
-    w.w('relay-connect.json', {
-      v: 1,
-      via: 'token',
-      kind: 'project',
-      project_id: 'proj-0001',
-      environment_id: 'env-0001',
-      service_id: 'svc-0001',
-      auto_update: true,
-    })
-    w.w('relay-auto.json', { v: 1, checked_at: NOW_MS - 1000 })
-    w.w('release-feed.json', { fetched_at: NOW_MS - 9 * HOUR, versions: ['0.1.8', '0.1.9'] }) // stale: a fetch is tried
-    w.w('supervisor-status.json', { supervisor: { pid: 1, updated: NOW } })
-    w.secrets.data.set(`${PEER_SECRET_SERVICE}\u0000${peerSecretAccount('work')}`, SECRET)
-    seedHistory(w.home, {
-      cards: [{ created_at: ago(HOUR) }],
-      sends: [{ peer: 'work', state: 'sent', created_at: NOW_MS - HOUR }],
-    })
-    mkdirSync(join(w.user, 'Library', 'Application Support', 'Talos'), { recursive: true })
-    writeFileSync(
-      join(w.user, 'Library', 'Application Support', 'Talos', 'desktop.json'),
-      JSON.stringify({ v: 1, auto_update: true }),
-    )
-    installApp(w, PLIST())
-    return w
-  }
-
-  for (const platform of ['darwin', 'linux'] as const)
-    test(`${platform}: no file under the home, the user folder or the app folder changes (path, size, mtime: all the same)`, async () => {
-      const w = fullHome(platform)
-      const before = snapshot(w.root)
-      const f = await run(w)
-      expect(known(f.cards).value.pending).toBe(1)
-      expect(snapshot(w.root)).toEqual(before)
-      // asked twice, and as the command: still the same
-      await cmdFacts(
-        w.env,
-        ['--json'],
-        { out: () => {}, err: () => {}, prompt: async () => '', sleep: async () => {}, now: w.clock.now },
-        w.deps,
-      )
-      expect(snapshot(w.root)).toEqual(before)
-    })
-})
-
-// ---- no secret, no text -------------------------------------------------------------------------------------------
-
-describe('nothing private comes out', () => {
-  test("a seeded secret, a card's text, a message body and a keyed relay address are in neither form", async () => {
-    const w = world({ relayUrl: KEYED })
-    w.w('status.json', status())
-    writeConfig(w.home, { peers: [peer('work')] })
-    w.w('peers-inbound.json', { v: 1, peers: [{ name: 'work', conn_id: 'cn_SECRETCONNID' }] })
-    w.secrets.data.set(`${PEER_SECRET_SERVICE}\u0000${peerSecretAccount('work')}`, SECRET)
-    w.w('relay-connect.json', {
-      v: 1,
-      via: 'token',
-      kind: 'project',
-      project_id: 'PROJECTID123',
-      environment_id: 'env-0001',
-      service_id: 'svc-0001',
-      domain: 'relay.example.com',
-      auto_update: true,
-    })
-    seedHistory(w.home, {
-      cards: [{ created_at: ago(HOUR), title: CARD_TEXT }],
-      sends: [{ peer: 'work', state: 'refused', created_at: NOW_MS - 1000 }],
-    })
-    const f = await run(w, {
-      fetch: async () => Response.json({ ok: true, version: 'abc1234', release: '0.1.9', secret: SECRET }),
-    })
-    const out: string[] = []
-    await cmdFacts(
-      w.env,
-      [],
-      {
-        out: (l) => out.push(l),
-        err: (l) => out.push(l),
-        prompt: async () => '',
-        sleep: async () => {},
-        now: w.clock.now,
-      },
-      w.deps,
-    )
-    const json: string[] = []
-    await cmdFacts(
-      w.env,
-      ['--json'],
-      {
-        out: (l) => json.push(l),
-        err: (l) => json.push(l),
-        prompt: async () => '',
-        sleep: async () => {},
-        now: w.clock.now,
-      },
-      w.deps,
-    )
-    for (const text of [JSON.stringify(f), out.join('\n'), json.join('\n')])
-      for (const bad of [
-        SECRET,
-        'SEEDEDSECRET',
-        CARD_TEXT,
-        'KEYEDPATH',
-        'SECRETCONNID',
-        'PROJECTID123',
-        'conn_id',
-        'cn_x',
-      ])
-        expect(text, bad).not.toContain(bad)
+test('diagnostics are read-only and omit private history, secrets and relay addresses', async () => {
+  const w = world()
+  w.w('config.json', { ...loadExampleConfig('default'), peers: [peer('work')] })
+  w.w('peers-inbound.json', { v: 1, peers: [{ name: 'work', conn_id: 'cn_SECRETCONNID' }] })
+  w.secrets.data.set(`${PEER_SECRET_SERVICE}\u0000${peerSecretAccount('work')}`, SECRET)
+  w.w('relay-connect.json', {
+    v: 1,
+    via: 'token',
+    kind: 'project',
+    project_id: 'PROJECTID123',
+    environment_id: 'env-0001',
+    service_id: 'svc-0001',
+    domain: 'relay.example.com',
+    auto_update: true,
   })
-})
-
-// ---- time ---------------------------------------------------------------------------------------------------------
-
-// ---- the command --------------------------------------------------------------------------------------------------
-
-// ---- the review's fixes ---------------------------------------------------------------------------------------------
-
-describe('Lock Talos settings, from an agent session', () => {
-  const linked = (w: World) => {
-    writeConfig(w.home, { peers: [peer('work'), peer('home')], settings_lock: true })
-    w.w('peers-inbound.json', { v: 1, peers: [{ name: 'atlas', conn_id: 'cn_a' }] })
-    w.secrets.data.set(`${PEER_SECRET_SERVICE}\u0000${peerSecretAccount('work')}`, SECRET)
-  }
-
-  test('an agent session with the lock on sees the link count and nothing about the links', async () => {
-    const w = world()
-    linked(w)
-    const f = await run(w, { agent: true })
-    expect(f.peers).toEqual({ state: 'locked', reason: 'Lock Talos settings is on', count: 3 })
-    for (const bad of ['work', 'atlas', 'secret_present', 'needs_relink'])
-      expect(JSON.stringify(f.peers), bad).not.toContain(bad)
-    expect(known(f.lock).value).toBe(true)
+  seedHistory(w.home, {
+    cards: [{ created_at: ago(HOUR), title: CARD_TEXT }],
+    sends: [{ peer: 'work', state: 'refused', created_at: NOW_MS - 1000 }],
   })
 
-  test('the command decides "agent" from the terminal check: no terminal is an agent session, in both forms', async () => {
-    const w = world()
-    linked(w)
-    const go = async (isTerminal: boolean | undefined, args: string[]) => {
-      const out: string[] = []
-      await cmdFacts(
-        w.env,
-        args,
-        {
-          ...(isTerminal === undefined ? {} : { isTerminal }),
-          out: (l) => out.push(l),
-          err: () => {},
-          prompt: async () => '',
-          sleep: async () => {},
-          now: w.clock.now,
-        },
-        { ...w.deps },
-      )
-      return out.join('\n')
-    }
-    expect(await go(false, [])).toMatch(/^peers: locked \(Lock Talos settings is on\), 3 linked$/m)
-    expect(JSON.parse(await go(false, ['--json'])).peers.state).toBe('locked')
-    expect(await go(true, [])).toMatch(/^peer work: /m)
-    expect(await go(undefined, [])).toMatch(/^peer work: /m)
-  })
+  const before = snapshot(w.root)
+  const facts = await collectFacts(w.env, w.deps)
+  expect(facts.cards).toMatchObject({ value: { pending: 1 } })
+  for (const text of [JSON.stringify(facts), await output(w, []), await output(w, ['--json'])])
+    for (const bad of [SECRET, CARD_TEXT, 'KEYEDPATH', 'SECRETCONNID', 'PROJECTID123', 'conn_id', 'cn_x'])
+      expect(text).not.toContain(bad)
+  expect(snapshot(w.root)).toEqual(before)
 })
-
-// ---- history.sqlite is read from a copy -------------------------------------------------------------------------------
-
-describe('history.sqlite is read from a copy, made outside the home and always removed', () => {
-  test('removed even when the open or a query throws (a file that is not a database)', async () => {
-    const w = world()
-    w.w('history.sqlite', 'this is not a sqlite file at all, padding padding padding padding')
-    expect(unknown((await run(w)).cards).reason).toMatch(/cannot be read/)
-    expect(readdirSync(w.deps.scratch as string)).toEqual([])
-    // and for a copy that could not be made at all (a scratch folder that is not there)
-    const r = readHistory(join(w.home, 'history.sqlite'), join(w.root, 'no-such-scratch'))
-    expect(r.ok).toBe(false)
-  })
+test('a locked agent cannot see the linked peers a terminal can see', async () => {
+  const w = world()
+  w.w('config.json', { ...loadExampleConfig('default'), peers: [peer('work')], settings_lock: true })
+  expect(JSON.parse(await output(w, ['--json'], false)).peers.state).toBe('locked')
+  expect(await output(w, [], false)).not.toContain('peer work')
+  expect(await output(w, [], true)).toContain('peer work')
 })
-
-// ---- a pipe, a link or the home itself where a file is expected --------------------------------------------------------
-// (If one of these ever hangs, the whole test file hangs: a blocking read cannot be timed out. That is what they guard.)

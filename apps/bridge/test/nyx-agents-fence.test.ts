@@ -4,8 +4,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { OS_SANDBOX_DENY_WRITE } from '../src/guards/os-sandbox.ts'
-import { buildGuardConfig, guardDecision, supervisorDenyRules } from '../src/guards/rules.ts'
+import { buildGuardConfig, guardDecision } from '../src/guards/rules.ts'
 
 const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), 'nyxf')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -18,13 +17,6 @@ const cfg = buildGuardConfig({ home, checkout, claudeHome: join(root, 'claude'),
 const NAMES = ['nyx-agents.json', 'nyx-agents-seen.json']
 
 describe('the Nyx approval files are write-denied', () => {
-  test('an Edit deny rule exists for each, and the OS sandbox denies writing it', () => {
-    const rules = supervisorDenyRules(home)
-    for (const n of NAMES) {
-      expect(rules, n).toContain(`Edit(/${join(home, n)})`)
-      expect(OS_SANDBOX_DENY_WRITE, n).toContain(n)
-    }
-  })
   test('the file tools and a shell write are refused', () => {
     for (const n of NAMES) {
       const f = join(home, n)

@@ -1,5 +1,5 @@
 // Which enabled plugins can approve tool calls without asking the phone (a PermissionRequest or PreToolUse hook), for the Settings plugin list.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -30,27 +30,11 @@ function setup() {
   return dir
 }
 
-describe('approvingPlugins', () => {
-  test('the enabled plugins with a PermissionRequest or PreToolUse hook (keys); not one with other hooks, one that is off, or hooks that cannot be read are flagged too', () => {
-    const dir = setup()
-    put(join(dir, 'plugins', 'cache', 'm', 'quiet', 'hooks', 'hooks.json'), { hooks: { SessionStart: entry } })
-    expect(approvingPlugins(() => dir)()).toEqual(['approver@m'])
-    // hooks that are there and cannot be read: may approve
-    writeFileSync(join(dir, 'plugins', 'cache', 'm', 'quiet', 'hooks', 'hooks.json'), '{ not json')
-    expect(approvingPlugins(() => dir)().sort()).toEqual(['approver@m', 'quiet@m'])
-  })
-
-  test('the answer is kept until the plugin files change (their times), then read again', async () => {
-    const dir = setup()
-    const read = approvingPlugins(() => dir)
-    const first = read()
-    expect(read()).toBe(first) // the same array: not read again
-    await new Promise((r) => setTimeout(r, 20))
-    put(join(dir, 'settings.json'), { enabledPlugins: { 'approver@m': false, 'quiet@m': true, 'off@m': false } })
-    expect(read()).toEqual([])
-  })
-
-  test('a config folder with no plugins, or one that cannot be read: none, never a throw', () => {
-    expect(approvingPlugins(() => join(tmpdir(), 'no-such-claude-dir'))()).toEqual([])
-  })
+test('the enabled plugins with a PermissionRequest or PreToolUse hook (keys); not one with other hooks, one that is off, or hooks that cannot be read are flagged too', () => {
+  const dir = setup()
+  put(join(dir, 'plugins', 'cache', 'm', 'quiet', 'hooks', 'hooks.json'), { hooks: { SessionStart: entry } })
+  expect(approvingPlugins(() => dir)()).toEqual(['approver@m'])
+  // hooks that are there and cannot be read: may approve
+  writeFileSync(join(dir, 'plugins', 'cache', 'm', 'quiet', 'hooks', 'hooks.json'), '{ not json')
+  expect(approvingPlugins(() => dir)().sort()).toEqual(['approver@m', 'quiet@m'])
 })

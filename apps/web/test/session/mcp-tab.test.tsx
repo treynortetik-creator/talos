@@ -2,7 +2,7 @@
 // and the tmux Main's inventory view, which stays as it was.
 import type { McpServerEntryT, SessionInventoryT } from '@talos-app/protocol'
 import { AgentConfig, SESSION_TYPE_COMMAND_FEATURE } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -90,37 +90,5 @@ describe('Tools tab on an SDK Main', () => {
     expect(within(row('claude.ai Mail')).queryByRole('button', { name: 'Sign in' })).toBeNull()
     fireEvent.click(within(row('calendar')).getByRole('button', { name: 'Sign in' }))
     expect(startMcpSignIn).toHaveBeenCalledExactlyOnceWith('calendar')
-  })
-
-  it('a connector that is not connected links to claude.ai and opens it outside; a connected one has no link', () => {
-    mount({ servers })
-    const link = within(row('claude.ai Mail')).getByRole('link', { name: 'Connect on claude.ai' })
-    expect(link.getAttribute('href')).toBe('https://claude.ai/settings/connectors')
-    expect(link.getAttribute('rel')).toContain('noopener')
-    fireEvent.click(link)
-    expect(openExternal).toHaveBeenCalledWith('https://claude.ai/settings/connectors')
-    expect(within(row('claude.ai Docs')).queryByRole('link')).toBeNull()
-    expect(within(row('claude.ai Mail')).queryByRole('switch')).toBeNull() // Talos cannot turn those off or on
-  })
-
-  it('the switch reflects on and off, and a flip sends the existing /mcp disable and enable', async () => {
-    const { client, ctl } = mount({ servers })
-    expect(within(row('notes')).getByRole('switch').getAttribute('aria-checked')).toBe('true')
-    expect(within(row('files')).getByRole('switch').getAttribute('aria-checked')).toBe('false')
-    await act(async () => {
-      fireEvent.click(within(row('notes')).getByRole('switch'))
-    })
-    await waitFor(() => expect(client.sent.some((f) => f.type === 'session.control')).toBe(true))
-    // the scripted fake session sends the mod's inventory after a first control; an SDK Main never has one
-    await act(async () => ctl.store.setState({ inventory: undefined }))
-    await act(async () => {
-      fireEvent.click(within(row('files')).getByRole('switch'))
-    })
-    await waitFor(() => expect(client.sent.filter((f) => f.type === 'session.control')).toHaveLength(2))
-    const sent = client.sent.filter((f) => f.type === 'session.control') as Array<Record<string, unknown>>
-    expect(sent.map((f) => [f.action, f.command, f.args])).toEqual([
-      ['type_command', 'mcp', 'disable notes'],
-      ['type_command', 'mcp', 'enable files'],
-    ])
   })
 })

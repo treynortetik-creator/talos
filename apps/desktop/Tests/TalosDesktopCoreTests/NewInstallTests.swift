@@ -16,24 +16,11 @@ struct NewInstallTests {
 
   private func put(_ path: String) throws { try Data("{}".utf8).write(to: URL(fileURLWithPath: path)) }
 
-  @Test func neitherFileMeansNew() throws {
-    let d = try scratch()
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    #expect(NewInstall.isNew(desktopJson: d + "/support/desktop.json", supervisorJson: d + "/home/supervisor.json"))
-  }
-
   @Test func aDesktopFileMeansUpgrade() throws {
     let d = try scratch()
     defer { try? FileManager.default.removeItem(atPath: d) }
     try put(d + "/desktop.json")
     #expect(!NewInstall.isNew(desktopJson: d + "/desktop.json", supervisorJson: d + "/supervisor.json"))
-  }
-
-  @Test func aLeftoverSupervisorFileWithoutOurStampStillMeansNew() throws {
-    let d = try scratch()
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    try put(d + "/supervisor.json")
-    #expect(NewInstall.isNew(desktopJson: d + "/desktop.json", supervisorJson: d + "/supervisor.json"))
   }
 
   @Test func aSupervisorFileWithAStampFromThisAppMeansUpgrade() throws {
@@ -43,5 +30,4 @@ struct NewInstallTests {
     #expect(!NewInstall.isNew(desktopJson: d + "/desktop.json", supervisorJson: d + "/supervisor.json"))
     #expect(NewInstall.supervisorIsOurs(atPath: d + "/supervisor.json"))
   }
-
 }

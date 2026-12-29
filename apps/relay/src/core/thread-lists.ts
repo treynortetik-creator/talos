@@ -11,6 +11,7 @@ export const MAX_KEPT_THREAD_LISTS = 64
 export const KEPT_THREAD_LIST_MS = 120_000
 
 export class ThreadLists {
+  mainTools?: string
   private readonly kept = new Map<string, { text: string; at: number }>()
 
   constructor(private readonly clock: Pick<Clock, 'now'>) {}
@@ -27,6 +28,7 @@ export class ThreadLists {
   }
 
   clear(): void {
+    this.mainTools = undefined
     this.kept.clear()
   }
 

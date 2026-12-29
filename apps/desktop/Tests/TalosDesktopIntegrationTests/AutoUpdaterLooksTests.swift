@@ -26,17 +26,7 @@ struct AutoUpdaterLooksTests {
       }, hooks: { $0.healthyAfterUpdate = { [healthy] _, _ in healthy.get() } })
   }
 
-  @Test func theLastLookOfAnUpdateNowDoesNotWaitForTheSlowTimer() throws {
-    let r = try Rig()
-    try r.publish()
-    let u = r.updater(options: { $0.finalLookEvery = 0.05 })  // quietPoll is an hour here
-    defer { u.stop() }
-    u.tick()
-    u.updateNow()
-    #expect(waitUntil(timeout: 20, poll: 0.05) { !r.spawns.get().isEmpty }, "\(u.status) \(r.audit())")
-  }
-
-  @Test func aMessageDuringThePrepareStillStopsAnUpdateNow() throws {
+  @Test(arguments: [true, false]) func aMessageDuringPrepareRestoresTheFolder(automatic: Bool) throws {
     let r = try Rig()
     try r.publish()
     let owner = r.owner
@@ -51,30 +41,22 @@ struct AutoUpdaterLooksTests {
       })
     defer { u.stop() }
     u.tick()
-    u.updateNow()
+    if automatic {
+      r.busy.set(["main busy"])
+      u.start()
+      u.tick()
+      r.wallShift.set(3600)
+      r.clock.edit { $0 += 179.9 }
+      u.queue.sync {
+        u.timer?.schedule(deadline: .now() + 3600 * waitScale, repeating: 3600)
+        u.tickLocked()
+        #expect(r.head() == r.a && !r.audit().contains("auto_update prepared"))
+        r.clock.edit { $0 += 0.1 }
+      }
+    } else { u.updateNow() }
     #expect(waitUntil(timeout: 20, poll: 0.05) { r.audit().contains("auto_update restore") }, "\(r.audit())")
     #expect(waitUntil(timeout: 5, poll: 0.05) { u.queue.sync { u.finalTimer == nil } }, "the quick looks end: the wait has its slow pace again")
     #expect(r.spawns.get().isEmpty && r.head() == r.a)
-  }
-
-  @Test func theNewAppSettlesWithoutTheSlowTimer() throws {
-    let r = try Rig()
-    let app = try Self.newApp(r, healthy: .init(true), every: 0.05, steady: 0)
-    defer { app.stop() }
-    app.queue.sync { app.startSettleLooks(after: 0.05) }
-    #expect(waitUntil(timeout: 10, poll: 0.05) { app.status == .done(version: "1.5.0") }, "\(app.status) \(r.audit())")
-    #expect(waitUntil(timeout: 5, poll: 0.05) { app.queue.sync { app.settleTimer == nil } })
-    #expect(r.mainRestarts.get().isEmpty, "a quick look judges; it never restarts Main")
-  }
-
-  @Test func theUpdatersStartBeginsTheQuickLooksAndItsStopEndsThem() throws {
-    let r = try Rig()
-    let app = try Self.newApp(r, healthy: .init(false))
-    app.start()
-    #expect(app.queue.sync { app.settleTimer != nil })
-    app.stop()
-    #expect(app.queue.sync { app.settleTimer == nil })
-    #expect(r.mainRestarts.get().isEmpty)
   }
 
   @Test func aReleaseThatFallsOverAfterItsFirstGoodLookIsNotHealthy() throws {

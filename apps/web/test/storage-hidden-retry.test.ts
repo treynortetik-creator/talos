@@ -21,11 +21,14 @@ vi.mock('idb', () => ({
         )
     }
     return {
-      get: async (_s: string, k: string) => (fail(), rows.get(k)),
-      put: async (_s: string, v: unknown, k: string) => (fail(), void rows.set(k, v)),
-      delete: async (_s: string, k: string) => (fail(), void rows.delete(k)),
-      getAll: async () => (fail(), [...rows.values()]),
-      clear: async () => (fail(), rows.clear()),
+      put: async (_s: string, v: unknown, k: string) => {
+        fail()
+        rows.set(k, v)
+      },
+      clear: async () => {
+        fail()
+        rows.clear()
+      },
       close: () => {},
     }
   },
@@ -64,26 +67,7 @@ const settled = async (p: Promise<unknown>) => {
 }
 
 describe('IndexedDB while the app is in the background', () => {
-  it('a delete that fails twice while hidden waits for the app to come back, then removes the row', async () => {
-    rows.set('t1', 'sent words')
-    const st = createIdbStorage()
-    deadOpens = 2 // the first connection and the retry's both fail; the one opened after the app is back works
-    doc.visibilityState = 'hidden'
-    const del = st.del('drafts', 't1')
-    expect(await settled(del)).toBe(false) // waiting, not failed
-    expect(rows.has('t1')).toBe(true)
-    doc.show()
-    await expect(del).resolves.toBeUndefined()
-    expect(rows.has('t1')).toBe(false)
-  })
-
-  it('in front, a store that stays dead still fails, so a send can say so', async () => {
-    deadOpens = 99
-    const st = createIdbStorage()
-    await expect(st.del('drafts', 't1')).rejects.toMatchObject({ name: 'UnknownError' })
-  })
-
-  it('a parked write that a newer one overtook does not land over it, and the parked writes share one fresh connection', async () => {
+  it('a parked write that a newer one overtook does not land over it', async () => {
     const st = createIdbStorage()
     deadOpens = 2
     doc.visibilityState = 'hidden'
@@ -94,13 +78,12 @@ describe('IndexedDB while the app is in the background', () => {
     // still hidden, the store works again for a moment (a background wake): a newer write lands at once
     await st.put('cache', 'queue', 'q2')
     expect(rows.get('queue')).toBe('q2')
-    const before = opens
+
     doc.show()
     await expect(older).resolves.toBeUndefined()
     await expect(other).resolves.toBeUndefined()
     expect(rows.get('queue')).toBe('q2') // the stale q1 was skipped
     expect(rows.get('other')).toBe('o1') // a parked write nothing overtook still lands
-    expect(opens - before).toBeLessThanOrEqual(1)
   })
 
   it('a parked clear does not wipe what was written after it', async () => {

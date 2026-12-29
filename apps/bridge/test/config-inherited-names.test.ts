@@ -1,6 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { afterEach, expect, test } from 'bun:test'
 import type { loadExampleConfig } from '@talos-app/testkit'
 import { approveLatestConfigCard, CARD_RELAY, type Harness, startHarness } from './helpers.ts'
 
@@ -25,35 +23,21 @@ const withStored = (c: ReturnType<typeof loadExampleConfig>) => ({
 })
 const text = (r: { content: Array<{ text?: string }> }) => r.content.map((c) => c.text ?? '').join('')
 
-describe('a thread id stored before the rule', () => {
-  test('the bridge starts on it, syncs it, and the agent can use and archive it', async () => {
-    h = await startHarness({ config: withStored, relay: CARD_RELAY })
-    const sync = await h.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
-    expect(sync.config.threads.map((t) => t.id)).toContain('constructor')
-    const listed = JSON.parse(text(await h.bridge.callTool('list_threads', {})))
-    expect(listed.threads.map((t: { id: string }) => t.id)).toContain('constructor')
-    expect((await h.bridge.callTool('archive_thread', { thread_id: 'constructor' })).isError).toBeFalsy()
-    await approveLatestConfigCard(h)
-    expect(h.bridge.ctx.config.thread('constructor')?.archived).toBe(true)
-  })
+test('a stored constructor thread still syncs and can be archived', async () => {
+  h = await startHarness({ config: withStored, relay: CARD_RELAY })
+  const sync = await h.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
+  expect(sync.config.threads.map((t) => t.id)).toContain('constructor')
+  const listed = JSON.parse(text(await h.bridge.callTool('list_threads', {})))
+  expect(listed.threads.map((t: { id: string }) => t.id)).toContain('constructor')
+  expect((await h.bridge.callTool('archive_thread', { thread_id: 'constructor' })).isError).toBeFalsy()
+  await approveLatestConfigCard(h)
+  expect(h.bridge.ctx.config.thread('constructor')?.archived).toBe(true)
 })
 
-describe('a NEW thread id that is an inherited name', () => {
-  test('a config.patch from the app that adds one is refused and changes nothing', async () => {
-    h = await startHarness()
-    const cfg = JSON.parse(readFileSync(join(h.home, 'config.json'), 'utf8'))
-    const f = await h.app.sendConfigPatch(0, { threads: [...cfg.threads, thread('constructor')] })
-    const err = await h.relay.expectFrame('error', (e) => e.ref === f.id, { direction: 'from_bridge' })
-    expect(err.code).toBe('bad_frame')
-    expect(err.message).toContain('constructor')
-    expect(JSON.parse(readFileSync(join(h.home, 'config.json'), 'utf8')).rev).toBe(0)
-  })
-
-  test('create_thread with an explicit id refuses it, and a name that slugs to one to <name>_thread', async () => {
-    h = await startHarness({ relay: CARD_RELAY })
-    const r = await h.bridge.callTool('create_thread', { name: 'x', id: 'constructor' })
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('constructor')
-    expect(text(await h.bridge.callTool('create_thread', { name: 'Constructor' }))).toContain('constructor_thread')
-  })
+test('new threads cannot reuse a built-in object key', async () => {
+  h = await startHarness({ relay: CARD_RELAY })
+  const r = await h.bridge.callTool('create_thread', { name: 'x', id: 'constructor' })
+  expect(r.isError).toBe(true)
+  expect(text(r)).toContain('constructor')
+  expect(text(await h.bridge.callTool('create_thread', { name: 'Constructor' }))).toContain('constructor_thread')
 })

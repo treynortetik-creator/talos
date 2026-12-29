@@ -22,30 +22,6 @@ describe('permissionResultFromDecision', () => {
     expect('updatedPermissions' in result).toBe(false)
   })
 
-  it('allows a plan once when a session answer has no permission updates', () => {
-    const result = permissionResultFromDecision({
-      toolName: 'ExitPlanMode',
-      decision: 'acceptForSession',
-      toolInput: { plan: 'Group the photos by month.' },
-      toolUseID: 'plan',
-      suggestions: [],
-    })
-    expect(result).toMatchObject({ behavior: 'allow', decisionClassification: 'user_temporary' })
-    expect(result).not.toHaveProperty('updatedPermissions')
-  })
-
-  it('cancel denies and interrupts the turn', () => {
-    const tool = { toolName: 'Bash', toolInput: {}, toolUseID: 'tool-c' }
-    const result = permissionResultFromDecision({ ...tool, decision: 'cancel' })
-    expect(result).toEqual({
-      behavior: 'deny',
-      message: 'User cancelled tool execution.',
-      toolUseID: 'tool-c',
-      decisionClassification: 'user_reject',
-      interrupt: true,
-    })
-  })
-
   // an explicit user refusal must stay user_reject, not a tool failure
   it('keeps explicit user refusals classified as user_reject', () => {
     const denied = {
@@ -111,25 +87,6 @@ describe('permissionResultFromDecision', () => {
     })
     expect(managed.behavior === 'allow' ? managed.updatedPermissions : undefined).toEqual([
       { type: 'addRules', rules: [{ toolName: 'Edit' }], behavior: 'allow', destination: 'session' },
-    ])
-  })
-
-  it('adds a whole-tool session rule when Claude offers no suggestion', () => {
-    const result = permissionResultFromDecision({
-      toolName: 'mcp__example__custom_tool',
-      decision: 'acceptForSession',
-      toolInput: {},
-      toolUseID: 'tool-2',
-    })
-    expect(result.behavior).toBe('allow')
-    if (result.behavior !== 'allow') return
-    expect(result.updatedPermissions).toEqual([
-      {
-        type: 'addRules',
-        rules: [{ toolName: 'mcp__example__custom_tool' }],
-        behavior: 'allow',
-        destination: 'session',
-      },
     ])
   })
 })

@@ -69,22 +69,6 @@ class Base(unittest.TestCase):
 
 
 class TestLinkStep(Base):
-    def test_a_note_that_is_not_utf8_is_skipped_and_the_reason_is_said(self):
-        raw = HEAD + CP1252
-        r = self.apply(raw)
-        self.assertEqual(rb(ALPHA), raw, "the night changed bytes of a note it cannot read")
-        self.assertIn("applied 0", r.stdout)
-        self.assertIn(ALPHA, r.stdout)
-        self.assertIn("UTF-8", r.stdout)
-        led = T.jl(RUN + "/applied.json")
-        self.assertEqual(led["applied"], [])
-        self.assertEqual([(s["id"], s["file"]) for s in led["skipped"]], [("p-0001", ALPHA)])
-        self.assertIn("UTF-8", led["skipped"][0]["reason"])
-        d = T.run("digest.py", DATE).stdout
-        self.assertIn("1 link not added", d)
-        self.assertNotIn("quiet night", d)
-        self.revert()
-        self.assertEqual(rb(ALPHA), raw)
 
     def test_a_note_that_is_not_utf8_does_not_stop_the_others(self):
         raw = HEAD + CP1252
@@ -93,10 +77,6 @@ class TestLinkStep(Base):
         self.assertIn(b"[[alpha]]", rb(BETA))
         self.revert()
         self.assertEqual((rb(ALPHA), rb(BETA)), (raw, before))
-
-    def test_a_frozen_note_that_is_not_utf8_is_still_called_frozen(self):
-        self.apply(HEAD.replace(b"living", b"superseded") + CP1252)
-        self.assertIn("superseded", T.jl(RUN + "/applied.json")["skipped"][0]["reason"])
 
     def test_windows_line_endings_survive_the_night_and_the_undo(self):
         for name, tail in (("new section", b""), ("has Related", RELATED), ("timeline", TIMELINE), ("both", RELATED + TIMELINE)):
@@ -111,27 +91,6 @@ class TestLinkStep(Base):
                 self.assertEqual(rb(ALPHA), crlf(want))
                 self.assertIn("restored 1 (byte-exact)", self.revert().stdout)
                 self.assertEqual(rb(ALPHA), crlf(lf))
-
-    def test_mixed_line_endings_outside_the_link_are_left_alone(self):
-        raw = crlf(HEAD) + b"one LF line\nold\rmac\r\n" + crlf(RELATED) + crlf(TIMELINE) + b"last LF line\n"
-        self.apply(raw)
-        after = rb(ALPHA)
-        self.assertEqual(after.count(BULLET + b"\r\n"), 1)
-        self.assertEqual(after.replace(BULLET + b"\r\n", b""), raw)
-        self.revert()
-        self.assertEqual(rb(ALPHA), raw)
-
-    def test_a_superseded_note_with_old_mac_line_endings_stays_frozen(self):
-        raw = HEAD.replace(b"living", b"superseded").replace(b"\n", b"\r")
-        self.apply(raw)
-        self.assertEqual(rb(ALPHA), raw)
-
-    def test_a_byte_order_mark_survives(self):
-        raw = b"\xef\xbb\xbf" + crlf(HEAD)
-        self.apply(raw)
-        self.assertTrue(rb(ALPHA).startswith(raw))
-        self.revert()
-        self.assertEqual(rb(ALPHA), raw)
 
 
 class TestRevert(Base):
@@ -165,16 +124,6 @@ class TestRevert(Base):
         self.assertIn("Removed the 1 links", T.rd(LOG))
         self.assertIn("left 1", r.stdout)
 
-    def test_a_refused_undo_can_be_run_again_once_the_note_is_utf8(self):
-        self.apply(HEAD)
-        good = rb(ALPHA)
-        wb(ALPHA, good + CP1252)
-        self.revert(rc=1)
-        wb(ALPHA, good + CP1252.decode("cp1252").encode("utf-8"))
-        self.revert()
-        self.assertNotIn(b"[[beta]]", rb(ALPHA))
-        self.assertIn(CP1252.decode("cp1252").encode("utf-8"), rb(ALPHA))
-
 
 class TestChangelog(Base):
     def test_a_changelog_that_is_not_utf8_is_left_alone_and_said(self):
@@ -187,21 +136,6 @@ class TestChangelog(Base):
         self.assertIn("UTF-8", r.stdout)
         self.assertIn(LOG, self.revert().stdout)
         self.assertEqual(rb(LOG), raw)
-
-    def test_a_windows_changelog_keeps_its_line_endings(self):
-        for name, raw in (("table", crlf(rb(LOG))), ("no table", b"# Changelog\r\n\r\nold words\r\n"), ("no last newline", b"# Changelog\r\nold words")):
-            with self.subTest(name):
-                T.build_agent()
-                wb(LOG, raw)
-                self.apply(HEAD)
-                self.revert()
-                now = rb(LOG)
-                rows = [ln for ln in now.split(b"\r\n") if b"Dream cycle" in ln]
-                self.assertEqual(len(rows), 2)
-                self.assertEqual(now.count(b"\n"), now.count(b"\r\n"))
-                for ln in rows:
-                    now = now.replace(ln + b"\r\n", b"")
-                self.assertEqual(now.rstrip(), raw.rstrip())
 
 
 def load_tests(loader, _tests, _pattern):

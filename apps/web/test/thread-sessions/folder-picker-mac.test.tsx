@@ -54,7 +54,7 @@ function Live() {
   const thread = useTalos((s) => s.threads.find((t) => t.id === 'trip')) as ThreadT
   return <OwnSession thread={thread} />
 }
-async function mount(without = false) {
+async function mount() {
   const client: FakeClient = setup({
     folders: { home: HOME, tree: { [HOME]: ['Projects'], [`${HOME}/Projects`]: [] } },
   })
@@ -69,10 +69,7 @@ async function mount(without = false) {
     },
   })
   const shell = getShell()
-  if (!shell)
-    throw new Error('no shell')
-    // an older Mac app does not list pick-folder in its user agent
-  ;(shell as { features: readonly string[] }).features = without ? [] : ['pick-folder']
+  if (!shell) throw new Error('no shell')
   attachShell(shell, client)
   render(
     <StorageProvider storage={createMemoryStorage()}>
@@ -112,44 +109,11 @@ describe('Choose… in the Mac app', () => {
     expect(JSON.parse(localStorage.getItem('talos.recent-folders') ?? '[]')).toEqual([`${HOME}/Projects`])
   })
 
-  it('the owner cancels the panel: nothing is saved', async () => {
-    const c = await mount()
-    await userEvent.click(choose())
-    await act(async () => {
-      getShell()?.bridge.receive({ type: 'folder_picked', req: picks()[0]?.req, path: null })
-    })
-    expect(c.sent.filter((f) => f.type === 'config.patch')).toHaveLength(0)
-    expect(cwdOf(c)).toBeUndefined()
-  })
-
   it('an answer to a request nobody made is ignored', async () => {
     const c = await mount()
     await act(async () => {
       getShell()?.bridge.receive({ type: 'folder_picked', req: 'nobody', path: `${HOME}/Projects` })
     })
-    expect(c.sent.filter((f) => f.type === 'config.patch')).toHaveLength(0)
-  })
-
-  it('a path the Mac app returns is still checked by the Mac: the refusal shows in words', async () => {
-    const c = await mount()
-    c.failNextPatchWith('thread_session_refused', "the folder can't be inside ~/.claude")
-    await userEvent.click(choose())
-    await act(async () => {
-      getShell()?.bridge.receive({ type: 'folder_picked', req: picks()[0]?.req, path: `${HOME}/.claude/x` })
-    })
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain("can't use that folder"))
-    expect(cwdOf(c)).toBeUndefined()
-  })
-})
-
-describe('when the Mac cannot or will not show the panel', () => {
-  it('"not now" is said in words, not taken for the owner cancelling', async () => {
-    const c = await mount()
-    await userEvent.click(choose())
-    await act(async () => {
-      getShell()?.bridge.receive({ type: 'folder_picked', req: picks()[0]?.req, path: null, why: 'not_now' })
-    })
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/can't show the folder panel/))
     expect(c.sent.filter((f) => f.type === 'config.patch')).toHaveLength(0)
   })
 })

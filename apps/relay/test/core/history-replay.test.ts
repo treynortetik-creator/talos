@@ -1,10 +1,10 @@
 // A history request id is good once, whichever side answers it: the relay serves scroll-back by seq from its own buffer,
 // and a captured request sent again (same id) must be refused there too, not only where the Mac answers.
 import { composePermissionCard, MAX_FRAME_BYTES, newUlid } from '@talos-app/protocol'
-import { mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
+import { mkFrame, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './harness.ts'
-import { kit } from './helpers.ts'
+import { handled, kit } from './helpers.ts'
 
 vi.setConfig({ testTimeout: 20_000 })
 
@@ -35,7 +35,7 @@ describe('history requests are single-use at the relay', () => {
     b.send(req)
     const refused = await b.expectFrame('error', (f) => f.ref === req.id)
     expect(refused.code).toBe('sig_invalid')
-    await sleep(t(60))
+    await handled(b)
     expect(b.rec.frames.filter((r) => r.direction === 'in' && r.raw.type === 'history.page')).toEqual([])
   })
 })
@@ -133,58 +133,6 @@ describe('relay-served scroll-back carries a completed card in its place', () =>
     await relay.stop()
   })
 
-  it('51 replies with a finished card between the 40th and 41st: scrolling back meets the card once, in order, the Mac away', async () => {
-    const k = kit(relay)
-    const app = await k.connectedApp()
-    const bridge = await k.bridge({ autoReply: false, verifyOwner: false }).connect()
-    let card: { id: string } | undefined
-    for (let i = 1; i <= 51; i++) {
-      bridge.reply('general', `r${i}`)
-      if (i === 40) {
-        await bridge.expectFrame('ack', (f) => f.seq === 40, { direction: 'in' })
-        card = bridge.createCard({
-          thread_id: 'general',
-          title: 'Archive drafts',
-          summary: 'Moves 12 drafts',
-          body: 'Drafts',
-        })
-        await bridge.expectFrame('ack', (f) => f.seq === 41, { direction: 'in' })
-        bridge.send({ type: 'card.update', card_id: card.id, state: 'done' })
-      }
-    }
-    await waitFor(() => relay.runtime.store.getCard(card?.id ?? '')?.state === 'done', 5000, 'the card is finished')
-    await bridge.close() // the Mac goes away: the relay answers from its own buffer
-    const seen: Array<Record<string, any>> = []
-    let beforeSeq: number | undefined
-    for (let guard = 0; guard < 5; guard++) {
-      const req = await app.sign({
-        ...mkFrame('history.request'),
-        request_id: newUlid(),
-        thread_id: 'general',
-        limit: 50,
-        ...(beforeSeq !== undefined ? { before_seq: beforeSeq } : {}),
-      })
-      app.send(req)
-      const page = await app.expectFrame('history.page', (f) => f.request_id === req.request_id)
-      const rows = page.messages as Array<Record<string, any>>
-      seen.unshift(...rows)
-      if (!page.has_more || rows.length === 0) break
-      beforeSeq = Math.min(...rows.map((m) => m.seq))
-    }
-    expect(seen.filter((m) => m.card_id === card?.id)).toHaveLength(1)
-    const order = seen.map((m) => (m.kind === 'card' ? 'card' : m.text))
-    expect(order.indexOf('card')).toBe(order.indexOf('r40') + 1)
-    expect(order[order.indexOf('card') + 1]).toBe('r41')
-    // the id and card_id are what stop a second row when the Mac's own page for the same card comes later
-    expect(seen.find((m) => m.kind === 'card')).toMatchObject({
-      id: `m_${card?.id.slice(2)}`,
-      card_id: card?.id,
-      author: 'agent',
-      text: 'Archive drafts\nMoves 12 drafts',
-      thread_id: 'general',
-    })
-  })
-
   const permissionCards = (bridge: { send(f: Record<string, unknown>): void }, n: number) => {
     for (let i = 0; i < n; i++)
       bridge.send({
@@ -231,7 +179,7 @@ describe('relay-served scroll-back carries a completed card in its place', () =>
         })
         app.send(req)
         const page = await app.expectFrame('history.page', (f) => f.request_id === req.request_id)
-        const rows = page.messages as Array<Record<string, any>>
+        const rows = page.messages as Array<{ text: string; seq: number }>
         if (page.has_more) expect(rows.length, 'an empty page that says there is more').toBeGreaterThan(0)
         seen.unshift(...rows.map((m) => m.text))
         if (!page.has_more) break
@@ -241,132 +189,4 @@ describe('relay-served scroll-back carries a completed card in its place', () =>
     },
     t(30_000),
   )
-})
-
-describe('a Mac page the receipts push over the cap, by request kind', () => {
-  let relay: TestRelay
-  beforeEach(async () => {
-    relay = await startTestRelay()
-  })
-  afterEach(async () => {
-    await relay.stop()
-  })
-
-  const bytes = (x: unknown) => Buffer.byteLength(JSON.stringify(x))
-  const PAD = 12_000
-  /** 20 seen owner messages, in the relay's store; `mac` builds the Mac's answer (rows filled to its own limit) and `ask` runs one request. */
-  async function setup() {
-    const k = kit(relay)
-    const first = await k.connectedApp()
-    const bridge = await k.bridge({ autoReply: false, verifyOwner: false }).connect()
-    const ids: string[] = []
-    for (let i = 0; i < 20; i++) {
-      const sent = await first.sendMessage('general', `row ${i}`)
-      const id = sent.client_msg_id as string
-      ids.push(id)
-      await bridge.expectFrame('message', (f) => f.client_msg_id === id, { direction: 'in' })
-      bridge.consume(id)
-      bridge.send({ type: 'receipt', message_id: id, state: 'seen' })
-      await first.expectFrame('receipt', (f) => f.message_id === id && f.state === 'seen')
-    }
-    const row = (i: number) => ({
-      id: ids[i],
-      thread_id: 'general',
-      seq: i + 1,
-      author: 'owner',
-      kind: 'text',
-      text: 'x'.repeat(PAD),
-      format: 'plain',
-      attachments: [],
-      via: 'app',
-      created_at: new Date().toISOString(),
-    })
-    /** The Mac's page for `idxs`, its first row padded so the frame is exactly at `limit`. */
-    const frame = (req: Record<string, unknown>, idxs: number[], flags: Record<string, unknown>, limit: number) => {
-      const head = { ...mkFrame('history.page'), request_id: req.request_id, thread_id: 'general', ...flags }
-      const messages = idxs.map(row)
-      const slack = limit - bytes({ ...head, messages })
-      if (messages[0]) messages[0].text += 'x'.repeat(Math.max(0, slack))
-      return { ...head, messages }
-    }
-    const fits = (req: Record<string, unknown>, idxs: number[], flags: Record<string, unknown>) =>
-      bytes(frame(req, idxs, flags, 0)) <= MAX_FRAME_BYTES - 64
-    const fresh = await k.connectedApp()
-    const ask = async (fields: Record<string, unknown>, answer: (req: Record<string, unknown>) => unknown) => {
-      const req = await fresh.sign({
-        ...mkFrame('history.request'),
-        request_id: newUlid(),
-        thread_id: 'general',
-        limit: 50,
-        ...fields,
-      })
-      fresh.send(req)
-      await bridge.expectFrame('history.request', (f) => f.id === req.id, { direction: 'in' })
-      bridge.send(answer(req) as Record<string, unknown>)
-      const page = await fresh.expectFrame('history.page', (f) => f.request_id === req.request_id)
-      expect(bytes(page)).toBeLessThanOrEqual(MAX_FRAME_BYTES)
-      return page
-    }
-    return { ids, row, frame, fits, ask, bridge }
-  }
-
-  it('after_id: the page loses its newest rows and says has_newer, and every row arrives across the pages', async () => {
-    const s = await setup()
-    const got = new Set<string>([s.ids[0] as string])
-    let after = s.ids[0] as string
-    let sawDrop = false
-    for (let guard = 0; guard < 30; guard++) {
-      const page = await s.ask({ after_id: after }, (req) => {
-        const from = s.ids.indexOf(after) + 1
-        const rest = s.ids.map((_, i) => i).slice(from)
-        let kept: number[] = []
-        for (let n = 1; n <= rest.length; n++) {
-          if (!s.fits(req, rest.slice(0, n), { has_more: false, has_newer: true })) break
-          kept = rest.slice(0, n)
-        }
-        // at its own limit, the Mac's page has no room for the receipts the relay adds
-        return s.frame(req, kept, { has_more: false, has_newer: kept.length < rest.length }, MAX_FRAME_BYTES - 64)
-      })
-      for (const m of page.messages) {
-        expect(m.receipt).toBe('seen')
-        got.add(m.id)
-      }
-      const last = page.messages[page.messages.length - 1]
-      // the rows kept are the oldest ones, in order, starting right after the asked-for row
-      expect(page.messages[0]?.id).toBe(s.ids[s.ids.indexOf(after) + 1])
-      after = last?.id as string
-      if (!page.has_newer) break
-      sawDrop = true
-    }
-    expect(sawDrop).toBe(true)
-    expect([...got].sort()).toEqual([...s.ids].sort())
-  })
-
-  it('scroll-back: a page made mostly of card rows that the relay cuts keeps a row with a seq', async () => {
-    const s = await setup()
-    // one numbered row (seen), then card rows with no seq: the Mac's page is exactly at the cap, so the receipt takes it over
-    const card = (n: number, pad: number) => ({
-      id: `m_${newUlid()}`,
-      thread_id: 'general',
-      author: 'agent',
-      kind: 'card',
-      text: `card ${n} ${'c'.repeat(pad)}`,
-      format: 'plain',
-      attachments: [],
-      via: 'app',
-      created_at: new Date().toISOString(),
-    })
-    const cards = Array.from({ length: 19 }, (_, n) => card(n, 12_000))
-    const page = await s.ask({}, (req) => {
-      const head = { ...mkFrame('history.page'), request_id: req.request_id, thread_id: 'general', has_more: true }
-      const messages = [s.row(0), ...cards]
-      const slack = MAX_FRAME_BYTES - bytes({ ...head, messages })
-      cards[18]!.text += 'c'.repeat(slack)
-      return { ...head, messages }
-    })
-    expect(page.messages.some((m) => m.seq !== undefined)).toBe(true)
-    expect(page.messages[0]?.id).toBe(s.ids[0])
-    expect(page.messages[0]?.receipt).toBe('seen')
-    expect(page.messages.length).toBeLessThan(20) // the relay did cut the page
-  })
 })

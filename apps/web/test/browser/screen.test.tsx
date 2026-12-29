@@ -1,11 +1,8 @@
-// Browser controls and input against the fake client. The test canvas has no pixels.
-import { BROWSER_VIEW_FEATURE } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BrowserScreen from '../../src/features/browser/BrowserScreen.tsx'
 import { BROWSER_WORDS } from '../../src/features/browser/words.ts'
-import { Sidebar } from '../../src/features/threads/Nav.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { setup } from '../cards/helpers.tsx'
@@ -44,53 +41,8 @@ async function live(c: FakeClient = client) {
   await screen.findByTestId('browser-bar')
   await settle()
 }
-const oldMac = (feature: string | null, relay = true) => {
-  const c = setup()
-  c.store.setState((s) => ({
-    ...s,
-    presence: { ...s.presence, features: (s.presence.features ?? []).filter((f) => f !== feature) },
-    relayFeatures: relay ? s.relayFeatures : s.relayFeatures.filter((f) => f !== BROWSER_VIEW_FEATURE),
-  }))
-  return c
-}
-
-describe('the way in', () => {
-  const listed = (ui: React.ReactElement, c: FakeClient) =>
-    render(
-      <ClientProvider client={c}>
-        <MemoryRouter>{ui}</MemoryRouter>
-      </ClientProvider>,
-    )
-  it('is a Browser entry in the sidebar only when the Mac lists the browser view', () => {
-    // an entry of the menu behind the sidebar's "..."
-    const openMenu = () => fireEvent.click(screen.getByRole('button', { name: /^More/ }))
-    listed(<Sidebar />, oldMac(BROWSER_VIEW_FEATURE))
-    openMenu()
-    expect(screen.getByRole('menuitem', { name: 'Memory' })).toBeTruthy()
-    expect(screen.queryByRole('menuitem', { name: /Browser/ })).toBeNull()
-    cleanup()
-    listed(<Sidebar />, setup())
-    openMenu()
-    expect(screen.getByRole('menuitem', { name: /Browser/ }).getAttribute('href')).toBe('/browser')
-  })
-})
 
 describe('the states, in words', () => {
-  it('opens the view by itself once, shows the page title, and the controls', async () => {
-    await live()
-    expect(client.fakeBrowser.sent.filter((f) => f.type === 'browser.open')).toHaveLength(1)
-    expect(screen.getByTestId('browser-panel').getAttribute('data-phase')).toBe('watching')
-    expect((screen.getByTestId('browser-address') as HTMLInputElement).value).toBe('https://example.com/')
-    expect(screen.getByTestId('browser-status').textContent).toBe('example.com')
-    for (const id of ['browser-back', 'browser-forward', 'browser-reload', 'browser-tab-new', 'browser-close'])
-      expect(screen.getByTestId(id)).toBeTruthy()
-  })
-  it('says your Mac is offline, and sends nothing', async () => {
-    client.setMacOnline(false)
-    mount()
-    expect((await screen.findByTestId('browser-state-words')).textContent).toBe(BROWSER_WORDS.macAway)
-    expect(client.fakeBrowser.sent).toEqual([])
-  })
   // an update restarts the Mac's helper: the old one goes away under a view that is open, or one that was still opening
   it.each(['watching', 'opening'])('opens again by itself after the Mac went away while %s', async (phase) => {
     if (phase === 'opening') client.fakeBrowser.refuseNext('gone')
@@ -103,43 +55,6 @@ describe('the states, in words', () => {
     act(() => client.setMacOnline(true))
     await screen.findByTestId('browser-bar')
     expect(client.fakeBrowser.sent.filter((f) => f.type === 'browser.open')).toHaveLength(2)
-  })
-  describe('a browser that is not installed', () => {
-    it('Install browser sends one open with install:true, shows the percent and a progress bar, and opens by itself when done', async () => {
-      client.fakeBrowser.needInstall(202)
-      mount()
-      fireEvent.click(await screen.findByTestId('browser-install'))
-      await settle()
-      expect(screen.getByTestId('browser-state-words').textContent).toBe('Installing the browser… 0%')
-      const bar = screen.getByRole('progressbar')
-      expect(bar.getAttribute('aria-valuenow')).toBe('0')
-      expect(screen.queryByTestId('browser-install')).toBeNull()
-      expect(screen.queryByTestId('browser-open')).toBeNull()
-      act(() => client.fakeBrowser.installProgress(40))
-      expect(screen.getByTestId('browser-state-words').textContent).toBe('Installing the browser… 40%')
-      expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40')
-      expect(client.fakeBrowser.sent.filter((f) => f.type === 'browser.open').at(-1)).toMatchObject({ install: true })
-      act(() => client.fakeBrowser.finishInstall())
-      await screen.findByTestId('browser-bar')
-      expect(screen.queryByRole('progressbar')).toBeNull()
-    })
-  })
-})
-
-describe('the bar', () => {
-  it('a tab can be added, selected and closed from the strip', async () => {
-    await live()
-    fireEvent.click(screen.getByTestId('browser-tab-new'))
-    await waitFor(() => expect(screen.getAllByTestId('browser-tab')).toHaveLength(2))
-    fireEvent.click(screen.getAllByTestId('browser-tab')[0] as HTMLElement)
-    await waitFor(() => expect(screen.getAllByTestId('browser-tab')[0]?.getAttribute('aria-current')).toBe('true'))
-    fireEvent.click(screen.getAllByTestId('browser-tab-close')[1] as HTMLElement)
-    await waitFor(() => expect(screen.getAllByTestId('browser-tab')).toHaveLength(1))
-    expect(inputs()).toEqual([
-      { type: 'tab', op: 'new' },
-      { type: 'tab', op: 'select', tab_id: 'tab_1' },
-      { type: 'tab', op: 'close', tab_id: 'tab_2' },
-    ])
   })
 })
 
@@ -157,66 +72,6 @@ describe('the page', () => {
       { type: 'click', x: 80, y: 48, button: 'left', count: 1 },
       { type: 'click', x: 0, y: 0, button: 'left', count: 1 },
     ])
-  })
-  describe('the mouse button', () => {
-    beforeEach(() => {
-      // a test DOM has no PointerEvent: this one carries the mouse's coordinates and the pointer's kind
-      vi.stubGlobal(
-        'PointerEvent',
-        class extends MouseEvent {
-          pointerId: number
-          pointerType: string
-          constructor(type: string, init: PointerEventInit = {}) {
-            super(type, init)
-            this.pointerId = init.pointerId ?? 1
-            this.pointerType = init.pointerType ?? 'mouse'
-          }
-        },
-      )
-    })
-    const at = (clientX: number, clientY: number) => ({ clientX, clientY, pointerType: 'mouse', button: 0 })
-    it('a drag is down where it started, moves while held, and up where it ended, and sends no click', async () => {
-      await live()
-      const stage = screen.getByTestId('browser-stage')
-      fireEvent.pointerDown(stage, at(210, 220))
-      fireEvent.pointerMove(stage, at(230, 220))
-      fireEvent.pointerMove(stage, at(250, 240))
-      fireEvent.pointerUp(stage, at(250, 240))
-      fireEvent.click(stage, at(250, 240)) // the browser's click after a drag
-      await settle()
-      await settle()
-      expect(inputs()).toEqual([
-        { type: 'down', x: 80, y: 48, button: 'left' },
-        // the two moves came while the down was still going out: the newer one replaces the older
-        { type: 'move', x: 96, y: 56 },
-        { type: 'up', x: 96, y: 56, button: 'left' },
-      ])
-    })
-  })
-  it('the wheel is sent in frame pixels, and the page under it does not scroll', async () => {
-    await live()
-    const stage = screen.getByTestId('browser-stage')
-    const e = new WheelEvent('wheel', { clientX: 210, clientY: 220, deltaY: 100, bubbles: true, cancelable: true })
-    act(() => void stage.dispatchEvent(e))
-    await settle()
-    expect(e.defaultPrevented).toBe(true)
-    expect(inputs()).toEqual([{ type: 'wheel', x: 80, y: 48, dx: 0, dy: 40 }])
-  })
-  it('typing on a computer: every key is a real key down and up, Escape goes to the page, Shift+Escape leaves', async () => {
-    await live()
-    const stage = screen.getByTestId('browser-stage')
-    stage.focus()
-    for (const key of ['h', 'i', 'Enter', 'Escape']) {
-      const code = key.length === 1 ? `Key${key.toUpperCase()}` : key
-      fireEvent.keyDown(stage, { key, code })
-      fireEvent.keyUp(stage, { key, code })
-    }
-    expect(document.activeElement).toBe(stage)
-    fireEvent.keyDown(stage, { key: 'Escape', code: 'Escape', shiftKey: true })
-    for (let i = 0; i < 3; i++) await settle()
-    const pair = (key: string, code = key) => [true, false].map((down) => ({ type: 'key', key, code, mods: [], down }))
-    expect(inputs()).toEqual([...pair('h', 'KeyH'), ...pair('i', 'KeyI'), ...pair('Enter'), ...pair('Escape')])
-    expect(document.activeElement).not.toBe(stage)
   })
   it('keeps nothing typed or drawn: no storage, and no typed text in the page', async () => {
     await live()

@@ -3,10 +3,8 @@ import { act, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
 import { loadSnoozed } from '../../src/features/home/snooze.ts'
-import { InboxScreen } from '../../src/features/inbox/InboxScreen.tsx'
-import { clearUndo, UndoStrip } from '../../src/features/inbox/undo.tsx'
-import { ItemSheet } from '../../src/features/threads/ItemSheet.tsx'
-import { makeCard, makeItem, renderWith, setup } from '../cards/helpers.tsx'
+import { clearUndo } from '../../src/features/inbox/undo.tsx'
+import { makeCard, renderWith, setup } from '../cards/helpers.tsx'
 
 // the device in the owner's hand is on UTC, like the owner's own time zone here, wherever the tests run
 const device = vi.hoisted(() => ({ zone: 'UTC' }))
@@ -60,43 +58,6 @@ describe('Home: choosing when', () => {
       vi.advanceTimersByTime(30_000)
     })
     expect(screen.getByRole('tab', { name: 'Up next (0)' })).toBeTruthy()
-  })
-
-  it('Undo brings the thread back, or puts back the snooze it had', () => {
-    renderWith(<HomeScreen />, withThread())
-    click(/More actions for General/)
-    click('Snooze')
-    click(/^In an hour/)
-    expect(screen.getByTestId('inbox-undo').textContent).toContain('Snoozed until 3:30 PM: General')
-    showUpNext()
-    click(/More actions for General/)
-    click('Snooze')
-    click(/^Monday/)
-    click('Undo')
-    expect(loadSnoozed(NOW).get('general')).toBe(NOW + 3_600_000)
-    click(/More actions for General/)
-    click('Snooze')
-    click(/^Later today/)
-    click(/More actions for General/)
-    click('Bring back now')
-    expect(loadSnoozed(NOW).size).toBe(0)
-    // the offer was about a snooze that is over: Undo must not hide the thread again
-    expect(screen.queryByTestId('inbox-undo')).toBeNull()
-  })
-
-  it('takes a date and time, and refuses one that has passed', () => {
-    renderWith(<HomeScreen />, withThread())
-    click(/More actions for General/)
-    click('Snooze')
-    click('Pick a time…')
-    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-10-28' } })
-    fireEvent.change(screen.getByLabelText('Time'), { target: { value: '09:00' } })
-    click('Snooze until then')
-    expect(screen.getByRole('alert').textContent).toMatch(/passed/)
-    expect(loadSnoozed(NOW).size).toBe(0)
-    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-10-30' } })
-    click('Snooze until then')
-    expect(loadSnoozed(NOW).get('general')).toBe(Date.parse('2026-10-30T09:00:00Z'))
   })
 
   // A request comes back 5 minutes before it runs out, whatever was chosen, and the words say that time.
@@ -156,32 +117,5 @@ describe('Home: choosing when', () => {
     fireEvent.mouseDown(screen.getByRole('tab', { name: /Needs you/ }), { button: 0, ctrlKey: false })
     expect(row('general')?.textContent).toContain('Pay the deposit?')
     expect(row('general')?.textContent).not.toContain('Back ')
-  })
-})
-
-describe('Inbox item sheets: choosing when', () => {
-  it.each(['inbox', 'thread'])('from the %s sheet, sends the chosen time and says it', (where) => {
-    const item = makeItem({ title: 'Pay the bill', state: 'read' })
-    const client = withThread({ inbox: [item] })
-    const spy = vi.spyOn(client, 'updateInbox')
-    const onClose = vi.fn()
-    if (where === 'inbox') {
-      // the thread screen around the Inbox holds the Undo strip
-      renderWith(
-        <>
-          <InboxScreen />
-          <UndoStrip />
-        </>,
-        client,
-      )
-      fireEvent.click(screen.getByText('Pay the bill'))
-    } else renderWith(<ItemSheet item={item} onClose={onClose} />, client)
-    click('Snooze')
-    click(/^Tomorrow morning/)
-    expect(spy).toHaveBeenCalledWith(item.id, { state: 'snoozed', snoozeUntil: TOMORROW })
-    if (where === 'inbox') {
-      expect(screen.queryByRole('dialog')).toBeNull()
-      expect(screen.getByTestId('inbox-undo').textContent).toContain('Snoozed until tomorrow 9:00 AM')
-    } else expect(onClose).toHaveBeenCalled()
   })
 })

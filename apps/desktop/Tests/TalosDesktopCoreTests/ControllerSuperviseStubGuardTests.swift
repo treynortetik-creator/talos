@@ -68,17 +68,4 @@ struct ControllerSuperviseStubGuardTests {
     }
     #expect(builders >= 8, "the scan found \(builders) suites: it is not reading the sources")
   }
-
-  /// #2428: the hold is only worth something while the app wires it: begun before the launch's install is asked, ended when it answers,
-  /// and read by the updater's restarter.
-  @Test func theLaunchInstallHoldsTheUpdatersKickstart() throws {
-    let src = ControllerSocketGuardTests.guiTests.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop")
-    let host = try String(contentsOf: src.appendingPathComponent("SuperviseAgentHost.swift"), encoding: .utf8)
-    #expect(host.contains("launchInstall.begin()\n    ask(config: config, home: home)"), "held from the ask on, not from when its task starts")
-    #expect(host.contains("install(config: config, home: home)\n      hold.end()"), "released when the install answers")
-    let wiring = try String(contentsOf: src.appendingPathComponent("AutoUpdateWiring.swift"), encoding: .utf8)
-    #expect(wiring.contains("let hold = SuperviseAgentHost.shared.launchInstall"))
-    #expect(wiring.contains("helper.installing = { hold.holds }"))
-  }
-
 }

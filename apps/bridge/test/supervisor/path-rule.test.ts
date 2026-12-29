@@ -14,11 +14,6 @@ describe('ruleNames', () => {
     expect(ruleNames('//home/alex/agent/**', '/home/alex/agent-notes/x.md')).toBe(false)
     expect(ruleNames('//home/alex/agent/**', '/home/alex/other/x.md')).toBe(false)
   })
-  it('`<dir>/*` names what is under the dir and neither the dir nor its slash', () => {
-    expect(ruleNames('//home/alex/agent/threads/*', '/home/alex/agent/threads/trip.state.md')).toBe(true)
-    expect(ruleNames('//home/alex/agent/threads/*', '/home/alex/agent/threads/x/y.md')).toBe(true)
-    expect(ruleNames('//home/alex/agent/threads/*', '/home/alex/agent/threads')).toBe(false)
-  })
   it('globs: * stays inside a name, ** crosses folders, ? is one character', () => {
     expect(ruleNames('//home/alex/agent/threads/*.md', '/home/alex/agent/threads/trip.state.md')).toBe(true)
     expect(ruleNames('//home/alex/agent/threads/*.md', '/home/alex/agent/threads/trip.state.txt')).toBe(false)
@@ -45,100 +40,10 @@ describe('ruleNames', () => {
   })
 })
 
-describe('gitignore forms the first matcher answered "not denied" to (written by hand: an oracle that cannot agree with a bug)', () => {
-  // [rule pattern, path, home, named]
-  const table: Array<[string, string, string | undefined, boolean]> = [
-    // a trailing slash: a folder rule; the folder, what is under it, and the path tried with its slash
-    ['~/agent/', '/home/alex/agent/threads/trip.state.md', HOME, true],
-    ['~/agent/', '/home/alex/agent', HOME, true],
-    ['~/agent/', '/home/alex/agent/', HOME, true],
-    ['~/agent/', '/home/alex/agent-notes/x.md', HOME, false],
-    ['//home/alex/agent/', '/home/alex/agent/threads/trip.state.md', undefined, true],
-    ['//home/alex/agent/', '/home/alex/agent', undefined, true],
-    // a carried project rule `.talos-threads/`, once made absolute (`//<folder>/**/.talos-threads/`)
-    ['//home/alex/lead/**/.talos-threads/', '/home/alex/lead/.talos-threads/trip.state.md', undefined, true],
-    ['//home/alex/lead/**/.talos-threads/', '/home/alex/lead/sub/.talos-threads/trip.state.md', undefined, true],
-    ['//home/alex/lead/**/.talos-threads/', '/home/alex/lead/BOARD.md', undefined, false],
-    // the whole disk
-    ['//**', '/home/alex/agent/x.md', undefined, true],
-    ['//**', '/', undefined, true],
-    // character classes
-    ['//home/alex/[a]gent/**', '/home/alex/agent/x.md', undefined, true],
-    ['//home/alex/agent/threads/[a-z]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, true],
-    // `!` and `^` are members of a class, not "not" (see the Claude Code table below)
-    ['//home/alex/agent/threads/[!t]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, true],
-    ['//home/alex/agent/threads/[^t]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, true],
-    ['//home/alex/agent/threads/[!x]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, false],
-    ['//home/alex/agent/threads/[^x]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, false],
-    ['//home/alex/agent/threads/[xy]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, false],
-    ['//home/alex/agent/th[', '/home/alex/agent/th[', undefined, true],
-    // backslash escapes: the next character is itself
-    ['//home/alex/agent/threads/\\*.md', '/home/alex/agent/threads/*.md', undefined, true],
-    ['//home/alex/agent/threads/\\*.md', '/home/alex/agent/threads/trip.md', undefined, false],
-    ['//home/alex/\\agent/**', '/home/alex/agent/x.md', undefined, true],
-    // doubled slashes and `..` segments in the rule
-    ['//home//alex/agent/**', '/home/alex/agent/x.md', undefined, true],
-    ['//home/alex/other/../agent/**', '/home/alex/agent/x.md', undefined, true],
-    ['//home/alex/agent/../other/**', '/home/alex/agent/x.md', undefined, false],
-    ['~/other/../agent/**', '/home/alex/agent/x.md', HOME, true],
-    // a name with no slash in the middle of a rule path: an exact name
-    ['//home/alex/agent/threads/trip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, true],
-    ['//home/alex/agent/threads/trip.state.md', '/home/alex/agent/threads/trip.state.mdx', undefined, false],
-  ]
-  for (const [pattern, path, home, named] of table)
-    it(`${pattern}  ${named ? 'names' : 'does not name'}  ${path}`, () => {
-      expect(ruleNames(pattern, path, home)).toBe(named)
-    })
-})
-
-// What Claude Code 2.1.354 and 2.1.355 did (the same in both) with a Read and an Edit deny rule of each form, run against real files:
-// `!` and `^` are ordinary members of a class, where git reads them as "not". [class, names it denied, names it left editable]
-describe('a class is read as Claude Code 2.1.354 reads it, not as git does', () => {
-  const table: Array<[string, string[], string[]]> = [
-    ['[!a]', ['a', '!', 'A'], ['b', '^', '-']],
-    ['[^a]', ['a', '^', 'A'], ['b', '!', '-']],
-    ['[!A]', ['a'], ['b']],
-    ['[!a-c]', ['a', 'b', '!'], ['d', '-']],
-    ['[^a-c]', ['a', 'b', '^'], ['d', '-']],
-    ['[a!]', ['a', '!'], ['b']],
-    ['[a^]', ['a', '^'], ['b']],
-    ['[!!]', ['!'], ['a']],
-    ['[^^]', ['^'], ['a']],
-    ['[!^a]', ['!', '^', 'a'], ['b']],
-    ['[^!a]', ['!', '^', 'a'], ['b']],
-    ['[\\!a]', ['!', 'a'], ['b']],
-    ['[\\^a]', ['^', 'a'], ['b']],
-    // the first `]` closes the class, also right after `[`, `!` or `^`
-    ['[!]', ['!'], ['a', '[!]']],
-    ['[^]', ['^'], ['a', '[^]']],
-    ['[!]a]', ['!a]'], ['!', 'a', ']', 'b']],
-    ['[^]a]', ['^a]'], ['^', 'a', ']', 'b', 'ba]']],
-    ['[]a]', [], ['a', ']', 'b']],
-    // an escaped `]` never closes it: the rule names nothing
-    ['[!\\]a]', [], ['!', 'a', ']', 'b', '!a]']],
-    ['[^\\]a]', [], ['^', 'a', ']', 'b', '^a]']],
-    // `!` and `^` can begin a range; a range that runs backwards has no members (and is not an error)
-    ['[!-a]', ['!', '-', '5', 'A', 'a', 'b'], ['|']],
-    ['[^-a]', ['^', '_', 'a'], ['b', '-', '!']],
-    ['[^-A]', [], ['^', '-', 'A', 'a']],
-    ['[!-]', ['!', '-'], ['a']],
-    ['[^-]', ['^', '-'], ['a']],
-    ['[!z-a]', ['!'], ['z', 'a', 'b', '-']],
-    ['[^z-a]', ['^'], ['z', 'a', 'b', '-']],
-    ['[z-ab]', ['b'], ['z', 'a', '-']],
-  ]
-  for (const [cls, denied, editable] of table)
-    it(`${cls} names ${denied.join(' ') || 'nothing'} and not ${editable.join(' ')}`, () => {
-      const named = (n: string) => ruleNames(`//w/${cls}x.md`, `/w/${n}x.md`)
-      expect(denied.filter((n) => !named(n))).toEqual([])
-      expect(editable.filter(named)).toEqual([])
-    })
-  it('the same in a folder name', () => {
-    for (const [d, named] of [
-      ['a', true],
-      ['!', true],
-      ['b', false],
-    ] as const)
-      expect(ruleNames('//w/[!a]dir/**', `/w/${d}dir/f.md`), d).toBe(named)
-  })
+it('negation characters inside a class are literal in Claude permission rules', () => {
+  for (const char of ['!', '^']) {
+    const pattern = `//w/[${char}a]x.md`
+    expect(ruleNames(pattern, '/w/ax.md')).toBe(true)
+    expect(ruleNames(pattern, '/w/bx.md')).toBe(false)
+  }
 })

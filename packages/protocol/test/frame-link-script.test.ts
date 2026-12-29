@@ -2,62 +2,34 @@
 // The link script the relay puts at the start of agent HTML (csp.ts): run for real inside a jsdom iframe, so `window.parent`
 // is a different window and the messages arrive on this one, as they do in the app.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  FRAME_LINK_SCRIPT,
-  FRAME_LINK_TAG,
-  injectFrameLinkScript,
-  OPEN_LINK_MESSAGE,
-  PAGE_WRAPPER_SCRIPT,
-} from '../src/csp.ts'
+import { FRAME_LINK_SCRIPT, OPEN_LINK_MESSAGE, PAGE_WRAPPER_SCRIPT } from '../src/csp.ts'
 
 type Win = Window & typeof globalThis
-let posted: { type: string; href: string }[] = []
-const onMessage = (e: MessageEvent) => posted.push(e.data)
 afterEach(() => {
-  window.removeEventListener('message', onMessage)
+  vi.restoreAllMocks()
   document.body.innerHTML = ''
-  posted = []
 })
 
-/** A page body inside a frame of this window, with the script run in it. */
-function framed(body: string, run = true): { w: Win; d: Document } {
-  window.addEventListener('message', onMessage)
-  const f = document.createElement('iframe')
-  document.body.append(f)
-  const w = f.contentWindow as Win
-  w.document.write(`<!doctype html><html><body>${body}</body></html>`)
-  w.document.close()
-  if (run) (w as unknown as { eval(s: string): void }).eval(FRAME_LINK_SCRIPT)
-  return { w, d: w.document }
-}
-const tick = () => new Promise((r) => setTimeout(r, 0))
-const click = (el: Element) => {
-  const e = new MouseEvent('click', { bubbles: true, cancelable: true })
-  el.dispatchEvent(e)
-  return e
-}
-
-describe('the link script, in a frame', () => {
-  it('a target=_blank link to https is not followed and is posted to the parent with its full address', async () => {
-    const { d } = framed('<a id="a" href="https://example.com/x?y=1" target="_blank"><b id="in">go</b></a>')
-    const e = click(d.getElementById('in') as Element) // a click on something inside the anchor
-    await tick()
-    expect(e.defaultPrevented).toBe(true)
-    expect(posted).toEqual([{ type: OPEN_LINK_MESSAGE, href: 'https://example.com/x?y=1' }])
+it('a frame passes safe links to its parent and blocks script URLs', async () => {
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  const w = frame.contentWindow as Win
+  const posted: unknown[] = []
+  const delivered = new Promise<void>((resolve) => {
+    function receive(event: MessageEvent) {
+      if (event.data === 'done') {
+        window.removeEventListener('message', receive)
+        resolve()
+      } else posted.push(event.data)
+    }
+    window.addEventListener('message', receive)
   })
-
-  it('window.open to https posts the same message and returns null; other addresses return null and post nothing', async () => {
-    const { w } = framed('')
-    expect(w.open('https://example.com/x')).toBeNull()
-    expect(w.open('javascript:alert(1)')).toBeNull()
-    expect(w.open()).toBeNull()
-    expect(w.open('mailto:alex@example.com')).toBeNull()
-    await tick()
-    expect(posted).toEqual([
-      { type: OPEN_LINK_MESSAGE, href: 'https://example.com/x' },
-      { type: OPEN_LINK_MESSAGE, href: 'mailto:alex@example.com' },
-    ])
-  })
+  w.eval(FRAME_LINK_SCRIPT)
+  expect(w.open('https://example.com/x')).toBeNull()
+  expect(w.open('javascript:alert(1)')).toBeNull()
+  w.parent.postMessage('done', '*')
+  await delivered
+  expect(posted).toEqual([{ type: OPEN_LINK_MESSAGE, href: 'https://example.com/x' }])
 })
 
 describe('the wrapper script (the /p/:id tab)', () => {
@@ -72,7 +44,6 @@ describe('the wrapper script (the /p/:id tab)', () => {
     // biome-ignore lint/security/noGlobalEval: the test runs the relay's own script text
     window.eval(PAGE_WRAPPER_SCRIPT)
   })
-  afterEach(() => vi.restoreAllMocks())
   const post = (data: unknown, source: unknown) =>
     window.dispatchEvent(new MessageEvent('message', { data, source: source as Window }))
   const frameEl = () => document.querySelector('iframe') as HTMLIFrameElement
@@ -97,19 +68,5 @@ describe('the wrapper script (the /p/:id tab)', () => {
     for (const href of [`${location.origin}/api/me`, `${location.origin}/`, '', '/api/me', 'x'])
       post({ type: OPEN_LINK_MESSAGE, href }, frameEl().contentWindow)
     expect(opened).toEqual([])
-  })
-})
-
-describe('injectFrameLinkScript', () => {
-  const enc = (s: string) => new TextEncoder().encode(s)
-  const dec = (b: Uint8Array) => new TextDecoder().decode(b)
-  it('goes right after a leading doctype, also behind blanks, comments and an XML prolog', () => {
-    expect(dec(injectFrameLinkScript(enc('<!DOCTYPE html><p>x')))).toBe(`<!DOCTYPE html>${FRAME_LINK_TAG}<p>x`)
-    expect(dec(injectFrameLinkScript(enc('\n <!-- a > b -->\n<!doctype html>\n<p>')))).toBe(
-      `\n <!-- a > b -->\n<!doctype html>${FRAME_LINK_TAG}\n<p>`,
-    )
-    expect(dec(injectFrameLinkScript(enc('<?xml version="1.0"?>\n<!doctype html><p>')))).toBe(
-      `<?xml version="1.0"?>\n<!doctype html>${FRAME_LINK_TAG}<p>`,
-    )
   })
 })

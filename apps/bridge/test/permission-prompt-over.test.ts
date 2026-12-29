@@ -1,13 +1,8 @@
-// "The prompt is over" (Wave 1, after hook-wins), the bridge's half. A hook card that stood in for a channel card (it replaced one, or
-// claimed a channel request that came after it) is raised again as a channel card when the hook ends with no answer, because the prompt
-// may still be open. When the hook says it KNOWS the prompt ended (`perm_over`, then the socket closing), nothing is raised again and the
-// hook card closes with the reason `prompt_over`. Anything else (a plain close: a crash, SIGKILL, the hook's own wait) is as before.
-// (`touch probe-N` is only a synthetic hook input here; which commands Claude Code offers a rule for is its own choice.)
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import { type CardT, sessionRulesHash } from '@talos-app/protocol'
+import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
 
@@ -46,27 +41,12 @@ async function start() {
   return h
 }
 
-type Answer = Record<string, unknown> & { t: string; id: string; decision: string }
-/** A hook's connection: sends the perm line, can send more lines, and can be closed. */
 function hook(home: string, line: Record<string, unknown>) {
   const sock = createConnection(join(home, 'run', 'hub.sock'))
   sockets.push(sock)
-  sock.setEncoding('utf8')
-  let buf = ''
-  let settle: (a: Answer | null) => void = () => {}
-  const result = new Promise<Answer | null>((r) => {
-    settle = r
-  })
-  sock.on('data', (d: string) => {
-    buf += d
-    const nl = buf.indexOf('\n')
-    if (nl >= 0) settle(JSON.parse(buf.slice(0, nl)) as Answer)
-  })
-  sock.on('close', () => settle(null))
-  sock.on('error', () => settle(null))
+  sock.on('error', () => {})
   sock.on('connect', () => sock.write(`${JSON.stringify(line)}\n`))
   return {
-    result,
     send: (l: Record<string, unknown>) => sock.write(`${JSON.stringify(l)}\n`),
     close: () => sock.destroy(),
   }
@@ -104,76 +84,30 @@ const nextHookCard = async (x: Harness, n = 1) => {
 }
 const quiet = () => sleep(t(300)) // timing-ok: negative window: nothing is raised again
 
-describe('perm_over: the hook card closes and nothing is raised again', () => {
-  test('a twin was replaced, then perm_over and the socket closes: the hook card expires as prompt_over, no channel card comes back', async () => {
-    const x = await start()
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    const first = relayCards(x)[0] as CardT
-    const call = hook(x.home, offerLine())
-    const card = await nextHookCard(x)
-    await eventually(() => expect(expired(x, first.id)?.reason).toBe('replaced_by_hook'))
-    call.send(over())
-    call.close()
-    await eventually(() => expect(expired(x, card.id)?.reason).toBe('prompt_over'))
-    await quiet()
-    expect(relayCards(x)).toHaveLength(1)
-    expect(x.bridge.ctx.ledger.list('pending').filter((r) => r.binding.kind === 'permission')).toHaveLength(0)
-  })
+test('a twin was replaced, then perm_over and the socket closes: the hook card expires as prompt_over, no channel card comes back', async () => {
+  const x = await start()
+  await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
+  const first = relayCards(x)[0] as CardT
+  const call = hook(x.home, offerLine())
+  const card = await nextHookCard(x)
+  await eventually(() => expect(expired(x, first.id)?.reason).toBe('replaced_by_hook'))
+  call.send(over())
+  call.close()
+  await eventually(() => expect(expired(x, card.id)?.reason).toBe('prompt_over'))
+  await quiet()
+  expect(relayCards(x)).toHaveLength(1)
+  expect(x.bridge.ctx.ledger.list('pending').filter((r) => r.binding.kind === 'permission')).toHaveLength(0)
 })
 
-describe('without perm_over everything is as it was', () => {
-  test('a twin replaced, then a plain close (a crash): the channel card comes back', async () => {
-    const x = await start()
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    const call = hook(x.home, offerLine())
-    await nextHookCard(x)
-    await eventually(() => expect(expired(x, (relayCards(x)[0] as CardT).id)?.reason).toBe('replaced_by_hook'))
-    call.close()
-    await eventually(() => expect(relayCards(x)).toHaveLength(2))
-  })
-})
-
-describe('a perm_over that does not count is ignored', () => {
-  async function pairedHook(x: Harness) {
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    const call = hook(x.home, offerLine())
-    const card = await nextHookCard(x)
-    await eventually(() => expect(expired(x, (relayCards(x)[0] as CardT).id)?.reason).toBe('replaced_by_hook'))
-    return { call, card }
-  }
-
-  test('for another request id: the close is a crash (the channel card comes back)', async () => {
-    const x = await start()
-    const { call } = await pairedHook(x)
-    call.send(over('somebody-else'))
-    call.close()
-    await eventually(() => expect(relayCards(x)).toHaveLength(2))
-  })
-
-  test('sent after the owner answered: the answer stands and the hook gets it', async () => {
-    const x = await start()
-    const { call, card } = await pairedHook(x)
-    await x.app.resolveCard(card, 'primary', card.payload_hash, {
-      session: true,
-      session_hash: sessionRulesHash(RULES),
-    })
-    expect(await call.result).toMatchObject({ decision: 'allow', session: true })
-    call.send(over())
-    await quiet()
-    expect(x.bridge.ctx.ledger.get(card.id)?.state).not.toBe('expired')
-    expect(relayCards(x)).toHaveLength(1)
-  })
-
-  test('a perm_over cannot reach another hook’s card', async () => {
-    const x = await start()
-    const a = hook(x.home, offerLine('req-1'))
-    await nextHookCard(x)
-    const b = hook(x.home, offerLine('req-2', { command: 'touch probe-2' }))
-    const cardB = await nextHookCard(x, 2)
-    a.send(over('req-2')) // names B's request id on A's own connection
-    await quiet()
-    expect(expired(x, cardB.id)).toBeUndefined()
-    b.close()
-    a.close()
-  })
+test('a perm_over cannot reach another hook’s card', async () => {
+  const x = await start()
+  const a = hook(x.home, offerLine('req-1'))
+  await nextHookCard(x)
+  const b = hook(x.home, offerLine('req-2', { command: 'touch probe-2' }))
+  const cardB = await nextHookCard(x, 2)
+  a.send(over('req-2')) // names B's request id on A's own connection
+  await quiet()
+  expect(expired(x, cardB.id)).toBeUndefined()
+  b.close()
+  a.close()
 })

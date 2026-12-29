@@ -146,6 +146,7 @@ extension AutoUpdater {
   }
 
   func refuseApply(_ m: ReleaseManifest, _ why: AutoUpdate.Failure) {
+    if readPending() == nil { keepZipForRetry(m) }
     audit("apply_refused", ["version": m.version, "why": why.rawValue])
     noteFailed(m.version)
     if why == .noSpace { return needsRoom(m.version) }

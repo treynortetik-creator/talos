@@ -68,6 +68,7 @@ export class MainInventoryFeed {
   /** The relay's `ready.features`: whether it reads `supported_models`. */
   setRelayFeatures(features: readonly string[]): void {
     this.features = features
+    this.sent = ''
   }
 
   tick(): void {
@@ -83,9 +84,11 @@ export class MainInventoryFeed {
       const inv = frames.wireInventory(read, this.features)
       const key = JSON.stringify([inv.commands, inv.supported_models])
       if (key === this.sent && now - this.sentAt < MAIN_INVENTORY_BEAT_MS) return
-      this.sent = key
-      this.sentAt = now
-      ctx.transport.sendEphemeral(frames.sessionInventoryFrame(now, { ...inv, at: new Date(now).toISOString() }))
+      const frame = frames.sessionInventoryFrame(now, { ...inv, at: new Date(now).toISOString() })
+      if (ctx.transport.sendEphemeral(frame)) {
+        this.sent = key
+        this.sentAt = now
+      }
     } catch (e) {
       ctx.log.warn('main inventory not sent', { error: (e as Error).message })
     }

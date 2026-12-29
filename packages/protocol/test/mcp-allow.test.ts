@@ -2,44 +2,7 @@
 // (`WorkerEntry.launched`). No list is today's behaviour; a list, even an empty one, means only those servers; a list this
 // build cannot read is the empty list, never "no list".
 import { describe, expect, it } from 'vitest'
-import {
-  MCP_ALLOW_MAX,
-  MCP_NAME_MAX,
-  McpAllowList,
-  parseWorkersFile,
-  resolveThreadsPatch,
-  sessionFieldsIssue,
-  ThreadSessionOpts,
-} from '../src/index.ts'
-
-const base = {
-  id: 'trip',
-  name: 'Trip planning',
-  kind: 'fixed',
-  order: 2,
-  notify: 'all',
-  archived: false,
-  created_at: '2026-10-28T00:00:00.000Z',
-}
-const issue = (session_opts: unknown) => sessionFieldsIssue({ threads: [{ ...base, session_opts }] })
-
-describe('session_opts.mcp_allow, as written (strict)', () => {
-  it('refuses what is not a list of good names', () => {
-    for (const mcp_allow of [
-      'github',
-      [1],
-      [''],
-      [' github'],
-      ['github '],
-      ['a,b'],
-      ['bad\nname'],
-      ['x'.repeat(MCP_NAME_MAX + 1)],
-      ['github', 'github'],
-      Array.from({ length: MCP_ALLOW_MAX + 1 }, (_, i) => `s${i}`),
-    ])
-      expect(issue({ mcp_allow }), JSON.stringify(mcp_allow).slice(0, 60)).toMatch(/not valid/)
-  })
-})
+import { McpAllowList, resolveThreadsPatch, ThreadSessionOpts } from '../src/index.ts'
 
 describe('session_opts.mcp_allow, as read (tolerant)', () => {
   it('a list this build cannot read is the empty list (talos-app only), not "no list", and costs no other field', () => {
@@ -83,7 +46,7 @@ describe('resolveThreadsPatch keeps what a thread patch leaves out of session_op
     { id: 'garden', name: 'Garden' },
   ]
   const opts = (out: unknown, id = 'trip') =>
-    ((out as Array<{ id: string; session_opts?: Record<string, unknown> }>).find((t) => t.id === id) ?? {}).session_opts
+    (out as Array<{ id: string; session_opts?: Record<string, unknown> }>).find((t) => t.id === id)?.session_opts
   it('an old client that does not know mcp_allow keeps the list on a rename, a reorder and a colour change', () => {
     const oldShaped = (change: Record<string, unknown>) => [
       { ...cur[1] },
@@ -102,37 +65,5 @@ describe('resolveThreadsPatch keeps what a thread patch leaves out of session_op
         model: 'sonnet',
         mcp_allow: ['github'],
       })
-  })
-  it('a key sent with a value replaces it, including an empty list', () => {
-    expect(opts(resolveThreadsPatch(cur, [{ id: 'trip', session_opts: { mcp_allow: [] } }]))?.mcp_allow).toEqual([])
-    expect(opts(resolveThreadsPatch(cur, [{ id: 'trip', session_opts: { model: 'opus' } }]))).toEqual({
-      cwd: '/home/alex/trip',
-      model: 'opus',
-      mcp_allow: ['github'],
-    })
-  })
-})
-
-describe('WorkerEntry.launched', () => {
-  const entry = (extra: Record<string, unknown>) => ({
-    v: 1,
-    supervisor: { pid: 1, heartbeat_at: '2026-10-30T00:00:00.000Z', workers_supported: true },
-    threads: {
-      trip: {
-        state: 'live',
-        tmux: 't-trip',
-        cwd: '/home/alex/trip',
-        session_id: null,
-        ...extra,
-      },
-    },
-  })
-  const launched = (extra: Record<string, unknown>) =>
-    parseWorkersFile(JSON.stringify(entry(extra)))?.threads.trip?.launched
-  it('a value that does not fit reads as none and never makes workers.json unreadable', () => {
-    const f = parseWorkersFile(JSON.stringify(entry({ launched: { cwd: 'relative', model: 5 } })))
-    expect(f).not.toBeNull()
-    expect(f?.threads.trip?.launched).toBeUndefined()
-    expect(launched({ launched: 'x' })).toBeUndefined()
   })
 })

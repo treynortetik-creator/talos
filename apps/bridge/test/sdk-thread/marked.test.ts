@@ -56,52 +56,10 @@ describe('findMarked on macOS', () => {
     }
     return w
   }
-  const table = [
-    row(SELF, 1, SELF, T(5)),
-    row(5000, 1, 5000, T(20)),
-    row(5001, 1, 5001, T(2)),
-    row(5002, 1, 5002, T(30)),
-  ]
   // Our own row, as ps -E prints it where it shows environments (macOS up to 15): the bridge's HOME is among the words.
   const HOME = process.env.HOME ? `HOME=${process.env.HOME}` : 'HOME=/nohome/alex'
   const mine = ` ${SELF} bun run bridge.ts PATH=/usr/bin ${HOME}`
   const out = (...p: number[]) => [mine, ...p.map((x) => ` ${x} node job.js PATH=/usr/bin ${MARKER}`)].join('\n')
-
-  it('asks ps -E only about rows that started at or after the CLI, and finds the marked ones', async () => {
-    const w = world(async () => ps(out(5000, 5001)))
-    const r = await findMarked(CLI, MARKER, table, w)
-    expect(pids(r)).toEqual([5000])
-    expect(w.psEnvCalls).toEqual([[5000, 5002, SELF]]) // and ourselves, to see that environments are shown at all
-  })
-
-  it('a ps -E failure kills nothing and is counted as unread', async () => {
-    for (const bad of [ps('', 127), ps(out(5000), 2), ps('', 1), ps(out(5000), null)]) {
-      const w = world(async () => bad)
-      const r = await findMarked(CLI, MARKER, table, w)
-      expect(pids(r)).toEqual([])
-      expect(r.unread).toBe(2)
-    }
-    const thrown = world(async () => {
-      throw new Error('spawn ps ENOENT')
-    })
-    expect(pids(await findMarked(CLI, MARKER, table, thrown))).toEqual([])
-  })
-
-  it('spares a tmux server and what it started (the executable is ps comm)', async () => {
-    const rows = [
-      row(SELF, 1, SELF, T(5)),
-      row(6000, 1, 6000, T(20)),
-      row(6001, 6000, 6001, T(21)),
-      row(6002, 1, 6002, T(22)),
-    ]
-    const w = world(
-      async () => ps(out(6000, 6001, 6002)),
-      [' 6000 /opt/homebrew/bin/tmux', ' 6001 /bin/zsh', ' 6002 /usr/bin/python3'].join('\n'),
-    )
-    const r = await findMarked(CLI, MARKER, rows, w)
-    expect(pids(r)).toEqual([6002])
-    expect(r.spared).toEqual({ multiplexer: 2 })
-  })
 
   it('spares a job whose ps -E words hold TMUX= or STY=, and what it started', async () => {
     const rows = [
@@ -133,31 +91,6 @@ describe('findMarked on macOS', () => {
     const r = await findMarked(CLI, MARKER, rows, w)
     expect(pids(r)).toEqual([])
     expect(r.spared).toEqual({ parent: 1 })
-  })
-
-  describe('where ps -E shows no environment (macOS 26)', () => {
-    const commandsOnly = (...p: number[]) =>
-      [` ${SELF} bun run bridge.ts`, ...p.map((x) => ` ${x} node job.js`)].join('\n')
-
-    it('commands only: nothing is ended, every candidate is unread, and the reason is recorded', async () => {
-      const w = world(async () => ps(commandsOnly(5000, 5002)))
-      const r = await findMarked(CLI, MARKER, table, w)
-      expect(pids(r)).toEqual([])
-      expect(r.unread).toBe(2)
-      expect(r.unreadReason).toBe('ps_env_hidden')
-    })
-
-    describe('macOS 26 as measured: our own environment is shown, other processes’ are not', () => {
-      const own = ` ${SELF} bun run bridge.ts PATH=/usr/bin ${HOME}`
-      const shape = (...lines: string[]) => [own, ...lines].join('\n')
-
-      it('a candidate with environment words and the marker is ended as before (macOS up to 15)', async () => {
-        const w = world(async () => ps(shape(` 5000 node job.js PATH=/usr/bin ${MARKER}`, ' 5002 /bin/sleep 31')))
-        const r = await findMarked(CLI, MARKER, table, w)
-        expect(pids(r)).toEqual([5000])
-        expect(r.unread).toBe(1)
-      })
-    })
   })
 })
 

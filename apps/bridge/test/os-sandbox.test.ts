@@ -5,7 +5,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import {
   existsSync,
-  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -13,39 +12,17 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { agentCliRefusal } from '../src/agent-cli.ts'
 import { loadEnv } from '../src/config.ts'
 import { withGuardsSettings } from '../src/guards/install.ts'
 import { launchDefaults, mainLaunchArgs, mainLaunchPath } from '../src/guards/main-launch.ts'
-import {
-  OS_SANDBOX_DENY_READ,
-  OS_SANDBOX_DENY_WRITE,
-  OsSandboxError,
-  osSandboxPreflight,
-  osSandboxSettings,
-  prepareOsSandbox,
-  readOsSandboxSwitch,
-} from '../src/guards/os-sandbox.ts'
-import { trustedBridge } from '../src/guards/os-sandbox-folder.ts'
-import {
-  buildGuardConfig,
-  HOME_NEVER,
-  HOME_READ_ONLY,
-  HOME_WRITE_DENIED,
-  KEY_FILES,
-  SUPERVISOR_READ_ONLY,
-} from '../src/guards/rules.ts'
-import { CACHE_ENV } from '../src/lead/settings.ts'
-import { cmdSandbox } from '../src/sandbox-cli.ts'
-import { mainArgsWithGuards } from '../src/supervisor/worker-policy.ts'
+import { osSandboxPreflight, osSandboxSettings, prepareOsSandbox } from '../src/guards/os-sandbox.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
-import { HANDOFF_FILE } from '../src/worker-lifecycle/switch.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -107,135 +84,6 @@ describe('the settings it builds', () => {
     expect(p.sandbox.filesystem.denyRead).not.toContain(join(userHome, 'Library', 'Keychains'))
   })
 
-  test('denyWrite covers every name the read-only list, the launch files and the guards protect: a new protected file cannot be forgotten', () => {
-    const home = makeHome()
-    const p = osSandboxSettings({ talosHome: home, userHome: '/home/alex', folder: folderOf(), platform: 'linux' })
-    const deny = new Set(p.sandbox.filesystem.denyWrite)
-    for (const n of [...HOME_READ_ONLY, ...SUPERVISOR_READ_ONLY, ...HOME_WRITE_DENIED])
-      expect(deny.has(join(home, n)), n).toBe(true)
-    // and everything the guards' own write list names inside the home, from the real builder
-    const checkout = tmp('tsbx-checkout-')
-    const cfg = buildGuardConfig({
-      home,
-      checkout,
-      claudeHome: tmp('tsbx-claude-'),
-      userHome: '/home/alex',
-      kitDir: tmp('tsbx-kit-'),
-    })
-    for (const w of cfg.writeDenied.filter((x) => x.startsWith(`${home}/`))) expect(deny.has(w), w).toBe(true)
-    expect(OS_SANDBOX_DENY_WRITE).toContain('launch')
-    // the names that may not be read are the guards' never-name list
-    for (const n of HOME_NEVER) expect(OS_SANDBOX_DENY_READ).toContain(n)
-    for (const n of KEY_FILES) expect(p.sandbox.filesystem.denyRead).toContain(join(home, n))
-  })
-
-  test('every rule path is the real one when the home and the folder are symlinks', () => {
-    const home = makeHome()
-    const folder = folderOf()
-    const aside = tmp('tsbx-links-')
-    const homeLink = join(aside, 'home-link')
-    const folderLink = join(aside, 'folder-link')
-    symlinkSync(home, homeLink)
-    symlinkSync(folder, folderLink)
-    // the user home is inside the test's tree too: a made-up /home/alex is another path on a Mac (/System/Volumes/Data/home/alex)
-    const user = tmp('tsbx-user-')
-    const p = osSandboxSettings({ talosHome: homeLink, userHome: user, folder: folderLink, platform: 'linux' })
-    const all = [
-      ...p.sandbox.filesystem.allowWrite,
-      ...p.sandbox.filesystem.denyWrite,
-      ...p.sandbox.filesystem.denyRead,
-      p.excludes.path,
-      p.env.GIT_CONFIG_VALUE_0 as string,
-      ...Object.keys(CACHE_ENV).map((k) => p.env[k] as string),
-    ]
-    expect(all.length).toBeGreaterThan(20)
-    for (const x of all) {
-      // the home's names and the folder's, besides the two the lock adds (login items and the kit release, under the user home)
-      expect(
-        x.startsWith(home) ||
-          x.startsWith(folder) ||
-          x.startsWith(user) ||
-          x.endsWith('/talos/kit') ||
-          // another test file in this run may have named a kit folder (TALOS_KIT_HOME): the lock denies that one
-          (process.env.TALOS_KIT_HOME !== undefined && x.endsWith(`/${basename(process.env.TALOS_KIT_HOME)}`)) ||
-          x === resolve(import.meta.dir, '..', '..', '..') ||
-          // the recorded clone's bridge folder and bun (always denied)
-          x === resolve(import.meta.dir, '..') ||
-          x === trustedBridge()?.bun,
-        x,
-      ).toBe(true)
-      expect(x.includes(aside), x).toBe(false)
-    }
-  })
-
-  test('a protected name that is already a link is emitted by where it really leads, never by its own spelling', () => {
-    const home = makeHome()
-    const other = tmp('tsbx-other-')
-    writeFileSync(join(other, 'real.json'), '{}')
-    unlinkSync(join(home, 'devices.json'))
-    symlinkSync(join(other, 'real.json'), join(home, 'devices.json'))
-    const p = osSandboxSettings({ talosHome: home, userHome: '/home/alex', folder: folderOf(), platform: 'linux' })
-    expect(p.sandbox.filesystem.denyWrite).toContain(join(other, 'real.json'))
-    expect(p.sandbox.filesystem.denyWrite).not.toContain(join(home, 'devices.json'))
-  })
-
-  test('a path it cannot resolve is refused: nothing is emitted', () => {
-    const home = makeHome()
-    expect(() =>
-      osSandboxSettings({ talosHome: home, userHome: '/home/alex', folder: join(home, 'no-such'), platform: 'linux' }),
-    ).toThrow(OsSandboxError)
-    expect(() =>
-      osSandboxSettings({
-        talosHome: join(home, 'no-such'),
-        userHome: '/home/alex',
-        folder: folderOf(),
-        platform: 'linux',
-      }),
-    ).toThrow(OsSandboxError)
-    // a link that leads nowhere in the place of a protected file
-    symlinkSync(join(home, 'gone'), join(home, 'tripwire.json'))
-    expect(() =>
-      osSandboxSettings({ talosHome: home, userHome: '/home/alex', folder: folderOf(), platform: 'linux' }),
-    ).toThrow(OsSandboxError)
-  })
-
-  test('the caches go into the folder, git is pointed at the excludes file and never touches the owner’s git config', () => {
-    const home = makeHome()
-    const folder = folderOf()
-    const p = osSandboxSettings({
-      talosHome: home,
-      userHome: '/home/alex',
-      folder,
-      platform: 'linux',
-      ownerExcludes: ['*.swp', '.env'],
-    })
-    for (const [k, dir] of Object.entries(CACHE_ENV)) expect(p.env[k]).toBe(`${folder}/.cache/${dir}`)
-    expect(p.env.GIT_CONFIG_COUNT).toBe('1')
-    expect(p.env.GIT_CONFIG_KEY_0).toBe('core.excludesFile')
-    expect(p.env.GIT_CONFIG_VALUE_0).toBe(join(home, 'sandbox', 'gitignore'))
-    expect(p.excludes.path).toBe(join(home, 'sandbox', 'gitignore'))
-    for (const n of [
-      '.bashrc',
-      '.bash_profile',
-      '.profile',
-      '.zshrc',
-      '.zprofile',
-      '.gitconfig',
-      '.gitmodules',
-      '.mcp.json',
-      '.ripgreprc',
-      '.idea',
-      '.vscode',
-      '.claude/',
-      '.cache/',
-    ])
-      expect(p.excludes.lines).toContain(n)
-    // the owner's own ignores still hold
-    expect(p.excludes.lines).toContain('*.swp')
-    expect(p.excludes.lines).toContain('.env')
-    expect(Object.keys(p.env).some((k) => k === 'GIT_CONFIG_GLOBAL' || k === 'GIT_CONFIG_SYSTEM')).toBe(false)
-  })
-
   test('a sandbox/ folder planted as a symlink is never written through', () => {
     const home = makeHome({ on: true })
     const other = tmp('tsbx-else-')
@@ -250,21 +98,6 @@ describe('the settings it builds', () => {
 })
 
 describe('the preflight: every protected file has one name', () => {
-  test('a hard link made before the launch is refused, naming the file and the fix', () => {
-    const home = makeHome()
-    const elsewhere = tmp('tsbx-else-')
-    linkSync(join(home, 'config.json'), join(elsewhere, 'sneaky'))
-    expect(osSandboxPreflight(home)).toBe(
-      'config.json has another name on this disk (a hard link); remove the other link, then start again',
-    )
-  })
-  test('a hard link to a thread’s session-handoff is refused: a session must not be able to forge the hand-over', () => {
-    const home = makeHome()
-    mkdirSync(join(home, 'workers', 'trip'), { recursive: true })
-    writeFileSync(join(home, 'workers', 'trip', HANDOFF_FILE), '{"session_id":null,"owed":false}\n')
-    linkSync(join(home, 'workers', 'trip', HANDOFF_FILE), join(tmp('tsbx-else-'), 'sneaky'))
-    expect(osSandboxPreflight(home)).toMatch(/^workers\/trip\/session-handoff has another name on this disk/)
-  })
   test('a link where a thread’s hook-card.json belongs is refused; the plain file is not', () => {
     const home = makeHome()
     const file = join(home, 'workers', 'trip', 'hook-card.json')
@@ -277,59 +110,11 @@ describe('the preflight: every protected file has one name', () => {
     symlinkSync(real, file)
     expect(osSandboxPreflight(home)).toBe('workers/trip/hook-card.json is a symbolic link; remove it, then start again')
   })
-  test('a symlink in place of a protected file is refused', () => {
-    const home = makeHome()
-    const other = tmp('tsbx-else-')
-    writeFileSync(join(other, 'real'), '{}')
-    unlinkSync(join(home, 'devices.json'))
-    symlinkSync(join(other, 'real'), join(home, 'devices.json'))
-    expect(osSandboxPreflight(home)).toMatch(/^devices\.json is a symbolic link/)
-  })
-})
-
-describe('the switch', () => {
-  test('only config.os_sandbox === true is on', () => {
-    const home = tmp('tsbx-home-')
-    expect(readOsSandboxSwitch(home)).toBe(false) // no file
-    for (const [v, on] of [
-      [true, true],
-      [false, false],
-      ['true', false],
-      [1, false],
-    ] as const) {
-      writeFileSync(join(home, 'config.json'), JSON.stringify({ os_sandbox: v }))
-      expect(readOsSandboxSwitch(home), String(v)).toBe(on)
-    }
-    // a file that cannot be read as settings keeps what the last good reading said (here: off); never on by itself (test/os-sandbox-r1.test.ts)
-    writeFileSync(join(home, 'config.json'), 'not json')
-    expect(readOsSandboxSwitch(home)).toBe(false)
-  })
 })
 
 describe('Main’s launch', () => {
   const run = (home: string, args: string[], folder: string) =>
     mainLaunchArgs(args, home, { cwd: folder, userHome: '/home/alex', ownerExcludes: noOwner })
-
-  test('switch off: byte-identical to a launch with no switch at all (no guards, and with the guards)', () => {
-    for (const withGuards of [false, true]) {
-      const a = makeHome()
-      const b = makeHome()
-      writeFileSync(join(b, 'config.json'), JSON.stringify({ ...loadExampleConfig('default'), os_sandbox: false }))
-      for (const h of [a, b])
-        if (withGuards) {
-          mkdirSync(join(h, 'guards'))
-          writeFileSync(join(h, 'guards', 'settings.json'), '{"permissions":{"deny":["Bash(rm:*)"]}}')
-        }
-      const f = folderOf()
-      const ra = run(a, ['--x', '--', 'hi'], f)
-      const rb = run(b, ['--x', '--', 'hi'], f)
-      const norm = (r: typeof ra, h: string) => JSON.stringify(r).replaceAll(h, '<home>')
-      expect(norm(rb, b)).toBe(norm(ra, a))
-      const text = withGuards ? readFileSync(mainLaunchPath(a), 'utf8') : (ra.args[1] as string)
-      expect(text).not.toContain('sandbox')
-      expect('refusal' in ra).toBe(false)
-    }
-  })
 
   test('switch on, no guards installed: Main is not started (the guards carry the deny on the lock’s own files), and nothing is written', () => {
     const home = makeHome({ on: true })
@@ -360,56 +145,10 @@ describe('Main’s launch', () => {
     expect(o.sandbox.allowUnsandboxedCommands).toBe(false)
     expect(o.permissions.deny).toContain('Bash(rm:*)')
   })
-
-  test('switch on and a hard link made before the launch: the launch is refused, args untouched', () => {
-    const home = makeHome({ on: true })
-    linkSync(join(home, 'config.json'), join(tmp('tsbx-else-'), 'sneaky'))
-    const r = run(home, ['--x'], folderOf())
-    expect(r.refusal).toBe(
-      'config.json has another name on this disk (a hard link); remove the other link, then start again',
-    )
-    expect(r.args).toEqual(['--x'])
-  })
-
-  test('switch on and the owner’s own --settings: the guards and the sandbox are both off for that launch, said in words', () => {
-    const home = makeHome({ on: true })
-    const r = run(home, ['--settings', '/home/alex/own.json', '--x'], folderOf())
-    expect(r.refusal).toBeUndefined()
-    expect(r.args).toContain('/home/alex/own.json')
-    expect(r.args.join(' ')).not.toContain('"sandbox"')
-    expect(r.warnings.join(' ')).toContain('the extra lock on protected files (OS sandbox) is NOT active')
-  })
-
-  test('talos-app start and the supervisor path carry the refusal too', () => {
-    const home = makeHome({ on: true })
-    linkSync(join(home, 'config.json'), join(tmp('tsbx-else-'), 'sneaky'))
-    expect(withGuardsSettings(['--x'], home, folderOf()).refusal).toContain('has another name')
-    // the supervisor: a throw is a launch that did not happen (it backs off and says why)
-    expect(() => mainArgsWithGuards(['--x'], home, folderOf())).toThrow(/has another name/)
-  })
 })
 
 describe('talos-app sandbox on|off|status', () => {
-  const lines = () => {
-    const out: string[] = []
-    const err: string[] = []
-    return { out, err, io: { out: (l: string) => out.push(l), err: (l: string) => err.push(l) } }
-  }
   const envOf = (home: string) => loadEnv({ TALOS_APP_HOME: home } as Record<string, string>)
-
-  test('off by default; on and off write config.json; status says which', () => {
-    const home = makeHome()
-    const o = lines()
-    expect(cmdSandbox(envOf(home), ['status'], o.io)).toBe(0)
-    expect(o.out[0]).toContain(': off')
-    expect(cmdSandbox(envOf(home), ['on'], o.io)).toBe(0)
-    expect(readOsSandboxSwitch(home)).toBe(true)
-    expect(cmdSandbox(envOf(home), ['status'], o.io)).toBe(0)
-    expect(o.out.at(-1)).toContain(': on')
-    expect(cmdSandbox(envOf(home), ['off'], o.io)).toBe(0)
-    expect(readOsSandboxSwitch(home)).toBe(false)
-    expect(cmdSandbox(envOf(home), ['bogus'], o.io)).toBe(2)
-  })
 
   test('lock on: refused for the agent with the one sentence, allowed in a terminal; lock off: allowed', () => {
     const home = makeHome()

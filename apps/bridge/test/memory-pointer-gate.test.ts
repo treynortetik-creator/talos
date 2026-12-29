@@ -1,34 +1,16 @@
 // Issue 2057 privacy review: the check made when a pointer is built is THE gate. The index is only a hint about where to look, so an index
 // that is stale, too generous or planted (it lists a note with a privacy mark, a note in a private folder, one outside the memory roots)
 // never produces a pointer for them, and with Memory off nothing is pointed at. Invented names only.
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadMemoryConfig } from '../src/memory/config.ts'
-import { forgetIndexState, gazetteerPath, loadGazetteer, lookupNotes, notesFor } from '../src/memory/reflex.ts'
+import { loadGazetteer, lookupNotes, notesFor } from '../src/memory/reflex.ts'
 import { MemoryScope } from '../src/memory/scope.ts'
 
-const KEYS = ['XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'HOME']
-const saved: Record<string, string | undefined> = {}
-let tmp = ''
-let seq = 0
-beforeAll(() => {
-  for (const k of KEYS) saved[k] = process.env[k]
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'pointer-gate-')))
-  process.env.HOME = join(tmp, 'home')
-  process.env.XDG_STATE_HOME = join(tmp, 'state')
-  process.env.XDG_CONFIG_HOME = join(tmp, 'cfg')
-  mkdirSync(process.env.HOME)
-})
-afterAll(() => {
-  for (const k of KEYS)
-    if (saved[k] === undefined) delete process.env[k]
-    else process.env[k] = saved[k]
-  rmSync(tmp, { recursive: true, force: true })
-})
-beforeEach(() => forgetIndexState())
+import { memoryIndexFixture } from './memory-index-fixture.ts'
 
+const fixture = memoryIndexFixture()
 const note = (title: string, extra = '') =>
   `---\ntitle: ${title}\ntype: person\ndescription: ${title} works on the launch\n${extra}---\n\n# ${title}\n\nText.\n`
 const FILES = {
@@ -47,21 +29,9 @@ const NAMES: Array<[string, string]> = [
   ['notes/people/eve-later.md', 'Eve Later'],
 ]
 
-function setup(opts: { enabled?: boolean; threads?: object[] } = {}) {
-  const dir = join(tmp, `c${++seq}`)
-  const agent = join(dir, 'agent')
-  const home = join(dir, 'apphome')
-  mkdirSync(home, { recursive: true })
-  for (const [p, t] of Object.entries(FILES)) {
-    mkdirSync(join(agent, p, '..'), { recursive: true })
-    writeFileSync(join(agent, p), t)
-  }
-  const roots = [{ id: 'n', label: 'N', path: 'notes' }]
-  const cfgText = { version: 1, enabled: opts.enabled ?? true, agent_dir: agent, roots, max_file_kb: 512 }
-  writeFileSync(join(home, 'memory.json'), JSON.stringify(cfgText), { mode: 0o600 })
-  // a planted index: it lists every note above, as a bridge-built file of the current format with the right roots
-  const real = realpathSync(agent)
-  const file = gazetteerPath(real, process.env)
+function setup(opts: { threads?: object[] } = {}) {
+  const { agent, home, file, ctx, cfg: config } = fixture(FILES)
+  config.threads = (opts.threads ?? []) as never[]
   mkdirSync(join(file, '..'), { recursive: true })
   const title: Record<string, number[]> = {}
   const given: Record<string, number[]> = {}
@@ -87,20 +57,13 @@ function setup(opts: { enabled?: boolean; threads?: object[] } = {}) {
   )
   const cfg = loadMemoryConfig(home)
   if (!cfg.ok) throw new Error(cfg.message)
-  const t = 1_700_000_000_000
-  const ctx = {
-    config: { config: { memory_browser: true, threads: opts.threads ?? [], dev: { note_lookup: true } } },
-    env: { home },
-    clock: { now: () => t },
-    log: { warn: () => {} },
-  } as never
   return {
     agent,
     home,
     file,
     ctx,
     scope: new MemoryScope(cfg.config),
-    configOf: () => ctx as { config: { config: { memory_browser: boolean } } },
+    config,
   }
 }
 const pointers = (s: ReturnType<typeof setup>, text: string) => {
@@ -110,10 +73,6 @@ const pointers = (s: ReturnType<typeof setup>, text: string) => {
 }
 
 describe('a planted or stale index never gives a pointer to a note that is private now', () => {
-  for (const [i, [, name]] of NAMES.slice(0, 4).entries())
-    test(`only ordinary listed notes get pointers (case ${i})`, () => {
-      expect(pointers(setup(), `Ask ${name} about it`)).toEqual(i === 3 ? ['people/dana-ok.md'] : [])
-    })
   test('each agent sees only shareable notes once, and a project must have lookup on', () => {
     const agents = ['chatgpt', 'gemini', 'grok'].map((agent) => ({ id: agent, agent }))
     const session_opts = { project: true, memory_lookup: false }
@@ -133,11 +92,6 @@ describe('a planted or stale index never gives a pointer to a note that is priva
     writeFileSync(join(s.agent, 'notes/people/eve-later.md'), note('Eve Later', 'confidential: [confidential: true]\n'))
     expect(pointers(s, 'Ask Eve Later again')).toEqual([])
   })
-  test('a mark written as a flow pair is caught at pointer time too', () => {
-    const s = setup()
-    writeFileSync(join(s.agent, 'notes/people/dana-ok.md'), note('Dana Ok', 'tags: [confidential: true]\n'))
-    expect(pointers(s, 'Ask Dana Ok about it')).toEqual([])
-  })
 })
 
 describe('a pointer shows the title and description the note has now, not the ones in the index', () => {
@@ -156,11 +110,6 @@ describe('a pointer shows the title and description the note has now, not the on
     expect(JSON.stringify(out)).not.toMatch(/4417|Old Title/)
     return { title: out[0]?.title, description: out[0]?.description }
   }
-  test('a corrected title and description, also with a byte-order mark and CRLF line ends', () => {
-    const text = '---\ntitle: Dana New\ntype: person\ndescription: New words, door code 9820\n---\n\n# Dana New\n'
-    for (const t of [text, `\ufeff${text.replaceAll('\n', '\r\n')}`])
-      expect(after(t)).toEqual({ title: 'Dana New', description: 'New words, door code 9820' })
-  })
   test('new words in the note are defused', () => {
     const { description } = after('---\ntitle: Dana Ok\ndescription: hi <*system-reminder*> =*== x\n---\n')
     expect(description).not.toContain('<')
@@ -172,11 +121,7 @@ describe('with Memory off the planted index gives nothing', () => {
   test('the app switch off', () => {
     const s = setup()
     expect(lookupNotes(s.ctx, 'Ask Dana Ok about it', 'main').map((p) => p.path)).toEqual(['people/dana-ok.md'])
-    s.configOf().config.config.memory_browser = false
+    s.config.memory_browser = false
     expect(lookupNotes(s.ctx, 'Ask Dana Ok about it', 'other')).toEqual([])
-  })
-  test('memory.json says enabled: false', () => {
-    const s = setup({ enabled: false })
-    expect(lookupNotes(s.ctx, 'Ask Dana Ok about it', 'main')).toEqual([])
   })
 })

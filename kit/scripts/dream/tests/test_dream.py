@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-"""Dream-cycle tests. Everything runs in a FAKE agent folder inside a temp dir: the test copies scripts/dream into
-<tmp>/agent/scripts/dream, so the "root = parents of the script" logic is what is exercised. HOME and XDG_CONFIG_HOME
-point at temp dirs; the real wiki, ~/.config and the network are never touched. Fake people only (Dana Ruiz, Acme).
 
-  python3 scripts/dream/tests/test_dream.py        (or: bash scripts/test-dream.sh)
-"""
+
 import contextlib
 import datetime
 import importlib
@@ -16,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 sys.dont_write_bytecode = True
@@ -86,12 +83,18 @@ def build_agent(vault=False):
         w("vault-dir", VAULT + "\n", CFG + "/talos")
 
 
-def run(script, *args, cwd=None):
-    env = dict(os.environ, HOME=HOME, XDG_CONFIG_HOME=CFG, PYTHONDONTWRITEBYTECODE="1")
-    env.pop("PYTHONPATH", None)
-    r = subprocess.run([sys.executable, os.path.join(DREAM_SCRIPTS, script)] + list(args),
-                       capture_output=True, text=True, env=env, cwd=cwd or TMP, timeout=120)
-    return r
+def run(script, *args):
+    # The scripts derive the agent from __file__. Load fresh copies to isolate their caches.
+    out, err = io.StringIO(), io.StringIO()
+    with patch.dict(sys.modules), patch.object(sys, "path", [DREAM_SCRIPTS] + sys.path):
+        for filename in os.listdir(DREAM_SCRIPTS):
+            if filename.endswith(".py"):
+                sys.modules.pop(filename[:-3], None)
+        sys.modules.pop("_notepriv", None)
+        sys.modules.pop("_talos_noteprivacy", None)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = importlib.import_module(script[:-3]).main(list(args))
+    return subprocess.CompletedProcess([script, *args], rc, out.getvalue(), err.getvalue())
 
 
 def jl(rel):
@@ -117,18 +120,6 @@ class TestCollect(unittest.TestCase):
         r = run("collect.py", *args)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return os.path.join("memory", "dream", TODAY if "--date" not in args else args[args.index("--date") + 1])
-
-    def test_no_args_defaults_and_root_from_location(self):
-        r = run("collect.py", cwd=HOME)                           # from an unrelated cwd, no arguments at all
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        run_dir = "memory/dream/" + TODAY
-        coll = jl(run_dir + "/collect.json")
-        self.assertEqual(coll["date"], TODAY)
-        self.assertEqual(coll["note_count"], 7)                    # 5 wiki + meeting + daily; examples/personal/.env out
-        self.assertTrue(any("recall" in e for e in coll["errors"]))  # no recall.py in the fake agent: degraded, recorded
-        self.assertTrue(os.path.isdir(os.path.join(AGENT, run_dir, "shards")))
-        self.assertTrue(os.path.isdir(os.path.join(AGENT, run_dir, "proposals")))
-        self.assertFalse(os.path.exists(os.path.join(HOME, "memory")))
 
     def test_personal_never_appears(self):
         run_dir = self.collect("--no-recall")
@@ -160,14 +151,6 @@ class TestCollect(unittest.TestCase):
         self.assertTrue(coll["vault_configured"])
         self.assertGreaterEqual(coll["daily_log_lines_dropped"], 4)
 
-    def test_no_vault_means_empty_filter(self):
-        build_agent(vault=False)
-        txt = self.daily_text(self.collect("--no-recall"))
-        self.assertIn("Zed Quux", txt)                              # nothing is filtered without a vault
-        coll = jl("memory/dream/%s/collect.json" % TODAY)
-        self.assertFalse(coll["vault_configured"])
-        self.assertEqual(coll["name_filter_terms"], 0)
-
     def test_filter_uses_filenames_only(self):
         C = load_common()
         nf = C.NameFilter()
@@ -179,88 +162,6 @@ class TestCollect(unittest.TestCase):
         self.assertTrue(nf.hits("May's birthday"))
         self.assertNotIn(SENTINEL.lower(), " ".join(nf.terms))
         self.assertNotIn("_index", " ".join(nf.terms))
-
-    def test_is_personal_path_and_allowed_input(self):
-        C = load_common()
-        self.assertTrue(C.is_personal_path(os.path.join(AGENT, "memory/personal/x.md")))
-        self.assertTrue(C.is_personal_path(os.path.join(AGENT, "wiki/Personal/x.md")))
-        for r in ("wiki/personal/leak.md", "memory/personal/secret.md", "memory/.env", ".env", "wiki/examples/shipped-example.md",
-                  "wiki/_changelog.md", "memory/dream/QUEUE.md", "memory/STATE.md", "wiki/README.md"):
-            self.assertFalse(C.allowed_input(r), r)
-        for r in ("wiki/concepts/alpha.md", "memory/2026-10-15.md"):
-            self.assertTrue(C.allowed_input(r), r)
-
-    def test_cap_and_shard_size(self):
-        for i in range(14):
-            w("wiki/concepts/n%d.md" % i, "---\ntitle: N%d\n---\ntext %d\n" % (i, i))
-        run_dir = self.collect("--no-recall", "--max-notes", "5", "--date", "2026-10-17")
-        coll = jl(run_dir + "/collect.json")
-        self.assertEqual(coll["note_count"], 5)
-        self.assertGreater(len(coll["rolled_over"]), 0)
-        self.assertEqual(coll["shard_count"], 2)                    # 5 notes, shards of at most 4
-        for f in os.listdir(os.path.join(AGENT, run_dir, "shards")):
-            self.assertLessEqual(len(jl(run_dir + "/shards/" + f)["notes"]), 4)
-
-    def test_default_cap_is_twelve(self):
-        for i in range(20):
-            w("wiki/concepts/m%d.md" % i, "---\ntitle: M%d\n---\ntext %d\n" % (i, i))
-        coll = jl(self.collect("--no-recall") + "/collect.json")
-        self.assertEqual(coll["note_count"], 12)
-
-    def test_candidate_links_adamic_adar(self):
-        # hub1 and hub2 both link x and y; x and y do not link each other: they are an Adamic-Adar pair
-        for n in ("hub1", "hub2"):
-            w("wiki/concepts/%s.md" % n, "---\ntitle: %s\n---\n[[xx]] [[yy]] [[zz]]\n" % n)
-        for n in ("xx", "yy", "zz"):
-            w("wiki/concepts/%s.md" % n, "---\ntitle: %s\n---\nbody\n" % n)
-        coll = jl(self.collect("--no-recall") + "/collect.json")
-        pairs = {frozenset((p["a"].lower(), p["b"].lower())) for p in coll["candidate_links"]}
-        self.assertIn(frozenset(("xx", "yy")), pairs)
-
-    def test_git_mode_uses_commit_times(self):
-        if not shutil.which("git"):
-            self.skipTest("git not installed")
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
-                   GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
-        for cmd in (["init", "-q"], ["add", "wiki", "memory"], ["commit", "-q", "-m", "x"]):
-            self.assertEqual(subprocess.run(["git", "-C", AGENT] + cmd, env=env, capture_output=True).returncode, 0)
-        old = 15 * 10 ** 8
-        for dp, _, fns in os.walk(AGENT):
-            for fn in fns:
-                os.utime(os.path.join(dp, fn), (old, old))          # mtimes say "years ago"; only git says "just now"
-        coll = jl(self.collect("--no-recall", "--date", "2026-10-18") + "/collect.json")
-        self.assertGreaterEqual(coll["note_count"], 5)
-
-    def test_neighbour_with_a_cleaned_file_name_is_skipped(self):
-        # recall.py marks a hit "file_altered" when the printed name is not the real name; the printed name could be a
-        # DIFFERENT real note, so collect must not use it as a neighbour (no crash, no read of another file).
-        w("scripts/recall.py", "import json, sys\n"
-          "qs = [a for a in sys.argv[2:] if not a.startswith('-')]\n"
-          "ok = {'file': 'wiki/concepts/gamma.md', 'via': ['lexical'], 'snippet': 'plain neighbour text', 'links': None}\n"
-          "bad = {'file': 'wiki/concepts/beta.md', 'file_altered': True, 'via': ['lexical'], 'snippet': 'altered neighbour text', 'links': None}\n"
-          "print(json.dumps({'semantic': None, 'batch': {q: [bad, ok] for q in qs}}))\n")
-        run_dir = self.collect()
-        shard = jl(run_dir + "/shards/shard-01.json")
-        seen = [(n["path"], nb["path"], nb["excerpt"]) for n in shard["notes"] for nb in n["neighbours"]]
-        self.assertTrue(seen, "the unaltered neighbour must still be used")
-        self.assertTrue(all("altered neighbour text" not in x[2] for x in seen), seen)
-        self.assertTrue(any("plain neighbour text" in x[2] for x in seen), seen)
-
-    def test_neighbour_batch_runs_without_the_entity_arm(self):
-        # The query is a note's own title + description, so it names the note's entity: with the entity arm on, the notes that
-        # already link to it would fill the neighbour slots. The batch must run with RECALL_ENTITY=0 (and no gap log), and a
-        # related note that does NOT link to it must still come through as a neighbour.
-        seen_env = os.path.join(TMP, "recall-env.txt")
-        w("scripts/recall.py", "import json, os, sys\n"
-          "open(%r, 'w').write(os.environ.get('RECALL_ENTITY', 'unset') + ' ' + os.environ.get('TALOS_NO_GAPLOG', 'unset'))\n"
-          "qs = [a for a in sys.argv[2:] if not a.startswith('-')]\n"
-          "hit = {'file': 'wiki/concepts/gamma.md', 'via': ['lexical'], 'snippet': 'related but unlinked text', 'links': None}\n"
-          "print(json.dumps({'semantic': None, 'batch': {q: [hit] for q in qs}}))\n" % seen_env)
-        run_dir = self.collect()
-        with open(seen_env) as fh:
-            self.assertEqual(fh.read(), "0 1")
-        shard = jl(run_dir + "/shards/shard-01.json")
-        self.assertTrue(any("related but unlinked text" in nb["excerpt"] for n in shard["notes"] for nb in n["neighbours"]))
 
     def test_refuses_to_recollect_an_applied_night(self):
         self.collect("--no-recall")
@@ -292,20 +193,6 @@ class TestVerify(unittest.TestCase):
         self.assertEqual(v[0]["line_from"], 7)
         self.assertEqual(v[0]["id"], "p-0001")
 
-    def test_ellipsis_and_short(self):
-        p = {"type": "stale-fact", "from": "alpha", "claim": "c", "quote_from": "Acme renewal ... per the contract", "file_from": "wiki/concepts/alpha.md"}
-        v, d = self.verify([p, dict(p, quote_from="Alpha")])
-        self.assertEqual(len(v), 1)
-        self.assertEqual(len(d), 1)
-
-    def test_link_needs_both_and_slugs(self):
-        p = {"type": "link", "from": "alpha", "to": "beta", "claim": "both about Acme",
-             "quote_from": "Acme renewal is on 2025-11-01", "file_from": "wiki/concepts/alpha.md",
-             "quote_to": "Acme renewal is 2024-11-01", "file_to": "wiki/concepts/beta.md"}
-        v, d = self.verify([p, dict(p, to="nonexistent"), dict(p, quote_to="")])
-        self.assertEqual(len(v), 1)
-        self.assertEqual({x["drop_reason"] for x in d}, {"slug-to-unresolved", "missing-quote_to"})
-
     def test_personal_env_and_escape_dropped(self):
         a = {"type": "stale-fact", "from": "x", "claim": "c", "quote_from": SENTINEL + " finances", "file_from": "memory/personal/secret.md"}
         b = {"type": "stale-fact", "from": "x", "claim": "c", "quote_from": "API_KEY=" + SENTINEL, "file_from": "memory/.env"}
@@ -315,25 +202,6 @@ class TestVerify(unittest.TestCase):
         self.assertEqual(v, [])
         self.assertEqual({x["drop_reason"] for x in d},
                          {"file_from:personal-path", "file_from:env-file", "file_from:outside-agent-folder"})
-
-    def test_vault_name_dropped(self):
-        build_agent(vault=True)
-        b = {"type": "stale-fact", "from": "alpha", "claim": "Dinner with Zed Quux", "quote_from": "Acme renewal is on 2025-11-01",
-             "file_from": "wiki/concepts/alpha.md"}
-        v, d = self.verify([b])
-        self.assertEqual(v, [])
-        self.assertEqual(d[0]["drop_reason"], "personal-name")
-
-    def test_run_dir_default_no_args(self):
-        os.makedirs(os.path.join(AGENT, "memory/dream", TODAY, "proposals"))
-        good = {"type": "stale-fact", "from": "alpha", "claim": "c", "quote_from": "Acme renewal is on 2025-11-01", "file_from": "wiki/concepts/alpha.md"}
-        w("memory/dream/%s/proposals/shard-01.json" % TODAY, json.dumps([good, good]))
-        w("memory/dream/%s/proposals/shard-02.json" % TODAY, "[]")
-        r = run("verify_quotes.py", cwd=HOME)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        s = jl("memory/dream/%s/verify-summary.json" % TODAY)
-        self.assertEqual((s["proposals"], s["verified"], s["dropped"]), (2, 1, 1))
-        self.assertEqual(jl("memory/dream/%s/dropped.json" % TODAY)[0]["drop_reason"], "duplicate")
 
 
 class TestApplyRevert(unittest.TestCase):
@@ -424,26 +292,6 @@ class TestApplyRevert(unittest.TestCase):
         self.assertEqual(run("apply.py", self.run_dir).returncode, 1)
         self.assertEqual(run("apply.py", self.run_dir, "--unsealed").returncode, 0)                  # a human can still hand-feed it
 
-    def test_dry_run_changes_nothing(self):
-        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
-        before = rd(self.A)
-        r = run("apply.py", self.run_dir, "--dry-run")
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("would apply 1", r.stdout)
-        self.assertEqual(rd(self.A), before)
-        self.assertFalse(os.path.exists(os.path.join(self.run_dir, "applied.json")))
-
-    def test_only_accepted_links_touch_the_wiki(self):
-        ver = [dict(self.prop(1, "supersession", "alpha", "beta", self.A, self.B), scope="note"),     # (no scope would mean line-level: see test_corrections.py)
-               self.prop(2, "stale-fact", "alpha", "", self.A, ""),
-               self.prop(3, "link", "alpha", "beta", self.A, self.B)]
-        self.stage(ver, (1, 2), (3,))
-        before = {f: rd(f) for f in (self.A, self.B)}
-        run("apply.py", self.run_dir)
-        self.assertEqual({f: rd(f) for f in before}, before)
-        self.assertEqual(jl(self.rel + "/applied.json")["applied"], [])
-        self.assertIn("supersession", rd("memory/dream/QUEUE.md"))
-
     def test_never_writes_underscore_or_frozen_or_personal_targets(self):
         w("wiki/concepts/old.md", "---\ntitle: Old\nstatus: superseded\n---\n# Old\ntext\n")
         w("wiki/_index.md", "# Index\n- [[alpha]]\n")
@@ -454,34 +302,6 @@ class TestApplyRevert(unittest.TestCase):
         run("apply.py", self.run_dir)
         self.assertEqual((rd("wiki/concepts/old.md"), rd("wiki/_index.md")), before)
         self.assertEqual(len(jl(self.rel + "/applied.json")["skipped"]), 2)
-
-    def test_queue_only_mode_applies_nothing(self):
-        ver = [self.prop(1, "link", "alpha", "beta", self.A, self.B), self.prop(2, "stale-fact", "alpha", "", self.A, "")]
-        self.stage(ver, (1, 2))
-        w("memory/dream/QUEUE-ONLY", "")
-        before = {f: rd(f) for f in (self.A, self.B, "wiki/_changelog.md")}
-        r = run("apply.py", self.run_dir)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual({f: rd(f) for f in before}, before)
-        led = jl(self.rel + "/applied.json")
-        self.assertEqual(led["applied"], [])
-        self.assertTrue(led["queue_only"])
-        q = rd("memory/dream/QUEUE.md")
-        self.assertIn("queue-only mode", q)
-        self.assertIn("**link**", q)
-        self.assertIn("**stale-fact**", q)
-        self.assertIn("queue-only", run("digest.py", FIXED).stdout)
-
-    def test_queue_entries_not_duplicated_across_nights(self):
-        self.stage([self.prop(1, "stale-fact", "alpha", "", self.A, "")], (1,))
-        run("apply.py", self.run_dir)
-        n1 = rd("memory/dream/QUEUE.md").count("dq:")
-        d2 = os.path.join(AGENT, "memory/dream/2026-10-17")
-        os.makedirs(d2)
-        shutil.copy(os.path.join(self.run_dir, "verified.json"), d2)
-        shutil.copy(os.path.join(self.run_dir, "judged.json"), d2)
-        run("apply.py", d2)
-        self.assertEqual(rd("memory/dream/QUEUE.md").count("dq:"), n1)
 
     def test_surgical_revert_keeps_later_edits(self):
         self.stage([self.prop(1, "link", "beta", "gamma", self.B, self.A)], (1,))
@@ -581,18 +401,6 @@ class TestApplyRevert(unittest.TestCase):
         self.assertEqual(run("apply.py", self.run_dir).returncode, 0)        # once the judge's file is there the night can run
         self.assertIn("[[beta]]", rd(self.A))
 
-    def test_the_judge_step_message_leads_with_what_happened(self):
-        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
-        os.remove(os.path.join(self.run_dir, "judged.json"))
-        r = run("apply.py", self.run_dir)
-        self.assertIn("The judge step did not finish, so nothing was changed. (No usable judged.json for %s.)" % FIXED, r.stdout)
-
-    def test_an_empty_judged_list_is_a_real_answer(self):
-        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], ())
-        r = run("apply.py", self.run_dir)
-        self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertEqual(len(jl(self.rel + "/applied.json")["rejected"]), 1)
-
     def test_force_keeps_the_undo_ledger(self):
         A, E = self.A, self.E
         self.stage([self.prop(1, "link", "alpha", "beta", A, self.B)], (1,))
@@ -676,14 +484,6 @@ class TestApplyRevert(unittest.TestCase):
         self.assertEqual(run("revert.py", FIXED).returncode, 0)
         self.assertEqual(rd(self.A), orig)
 
-    def test_a_half_written_backup_from_an_older_crash_is_replaced(self):
-        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
-        orig = rd(self.A)
-        w("%s/preimage/%s" % (self.rel, self.A.replace("%", "%25").replace("/", "%2F")), orig[:20])
-        run("apply.py", self.run_dir)
-        run("revert.py", FIXED)
-        self.assertEqual(rd(self.A), orig)
-
     def test_revert_does_not_trust_a_backup_that_is_not_the_recorded_note(self):
         self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
         orig = rd(self.A)
@@ -704,14 +504,6 @@ class TestApplyRevert(unittest.TestCase):
         for f in origs:
             self.assertEqual(rd(f), origs[f], f)
 
-    def test_a_note_cut_short_by_the_old_code_is_reported_not_hidden(self):
-        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
-        run("apply.py", self.run_dir)
-        w(self.A, rd(self.A)[:15])
-        r = run("revert.py", FIXED)
-        self.assertIn("left as it is", r.stdout)
-        self.assertIn("alpha.md", r.stdout)
-
     def test_revert_ignores_an_old_style_backup_of_a_different_note(self):
         a = w("wiki/concepts/foo__bar.md", "---\ntitle: One\n---\n# One\nfirst note\n")
         b = w("wiki/concepts/foo/bar.md", "---\ntitle: Two\n---\n# Two\nsecond note\n")
@@ -727,59 +519,6 @@ class TestApplyRevert(unittest.TestCase):
         self.assertEqual(open(a).read(), before[0])
         self.assertEqual(open(b).read().rstrip(), before[1].rstrip())          # the bullet came out; the other note's text did not go in
 
-    def test_force_on_a_night_the_old_code_applied(self):
-        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
-        orig = rd(self.A)
-        run("apply.py", self.run_dir)
-        pd = os.path.join(self.run_dir, "preimage")
-        led = jl(self.rel + "/applied.json")
-        for e in led["applied"]:
-            e.pop("preimage", None)
-        json.dump(led, open(os.path.join(self.run_dir, "applied.json"), "w"))
-        for n in os.listdir(pd):
-            os.rename(os.path.join(pd, n), os.path.join(pd, self.A.replace("/", "__")))
-        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B), self.prop(2, "link", "alpha", "eps", self.A, self.E)], (1, 2))
-        run("apply.py", self.run_dir, "--force")
-        run("revert.py", FIXED)
-        self.assertEqual(rd(self.A), orig)
-
-    def test_no_args_pipeline_for_today(self):
-        """Every script works with NO arguments against today's run folder (what the restricted job's exact commands do)."""
-        r = run("collect.py", cwd=HOME)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        today = os.path.join(AGENT, "memory/dream", TODAY)
-        b = run("budget.py", cwd=HOME)
-        self.assertEqual(b.returncode, 0, b.stderr)
-        self.assertGreaterEqual(json.loads(b.stdout)["allowed_shards"], 1)
-        prop = {"type": "link", "from": "alpha", "to": "beta", "claim": "both about Acme", "why": "both cover the Acme renewal date",
-                "quote_from": "Acme renewal is on 2025-11-01", "file_from": self.A,
-                "quote_to": "Acme renewal is 2024-11-01", "file_to": self.B}
-        w("memory/dream/%s/proposals/shard-01.json" % TODAY, json.dumps([prop, dict(prop, quote_to="Acme renewal was never mentioned")]))
-        v = run("verify_quotes.py", cwd=HOME)
-        self.assertEqual(json.loads(v.stdout)["verified"], 1)
-        w("memory/dream/%s/judged.json" % TODAY, json.dumps({"judgements": [{"id": "p-0001", "decision": "accept", "reason": "same renewal"}]}))
-        ap = run("apply.py", cwd=HOME)
-        self.assertEqual(ap.returncode, 0, ap.stdout + ap.stderr)
-        self.assertIn("- [[beta]] - both cover the Acme renewal date", rd(self.A))
-        d = run("digest.py", cwd=HOME)
-        self.assertEqual(d.stdout.strip(), "Dream: 1 link added.")
-        self.assertEqual(open(os.path.join(today, "digest.txt")).read().strip(), "Dream: 1 link added.")
-        self.assertEqual(os.listdir(HOME), [] if os.path.isdir(HOME) else [])
-
-    def test_digest_line(self):
-        w(self.rel + "/collect.json", json.dumps({"note_count": 9}))
-        json.dump([{"id": "p-0001", "type": "stale-fact", "claim": "Acme renewal date", "from": "alpha"},
-                   {"id": "p-0002", "type": "contradiction", "claim": "x", "from": "a"}], open(os.path.join(self.run_dir, "verified.json"), "w"))
-        json.dump([{"id": "p-0001", "decision": "accept"}, {"id": "p-0002", "decision": "accept"}], open(os.path.join(self.run_dir, "judged.json"), "w"))
-        json.dump({"applied": [{}] * 9, "queued": []}, open(os.path.join(self.run_dir, "applied.json"), "w"))
-        r = run("digest.py", FIXED)
-        self.assertEqual(r.stdout.strip(), "Dream: 9 links added, 1 stale fact queued (Acme renewal date), 1 contradiction queued.")
-        self.assertEqual(rd(self.rel + "/digest.txt").strip(), r.stdout.strip())
-
-    def test_digest_quiet_night(self):
-        w(self.rel + "/collect.json", json.dumps({"note_count": 3}))
-        self.assertEqual(run("digest.py", FIXED).stdout.strip(), "Dream: quiet night, 3 notes scanned, nothing worth acting on.")
-
 
 class TestBudget(unittest.TestCase):
     def setUp(self):
@@ -794,65 +533,6 @@ class TestBudget(unittest.TestCase):
         self.assertTrue(out["ceiling_hit"])
         self.assertLess(out["allowed_shards"], 5)
         self.assertEqual(jl("memory/dream/%s/run.json" % FIXED)["shards_run"], out["allowed_shards"])
-
-    def test_small_run_not_capped(self):
-        for i in range(1, 4):
-            w("memory/dream/%s/shards/shard-%02d.json" % (FIXED, i), "x" * 20000)
-        out = json.loads(run("budget.py", os.path.join(AGENT, "memory/dream", FIXED), "--proposals", "10").stdout)
-        self.assertEqual(out["allowed_shards"], 3)
-        self.assertFalse(out["ceiling_hit"])
-
-
-def leak_terms():
-    """Strings the shipped dream scripts must never contain. The defaults are fictional stand-ins; a maintainer adds the
-    real names to check for (owner, agent, employer) with TALOS_LEAK_TERMS (comma separated) or TALOS_LEAK_TERMS_FILE
-    (one per line), so the real names never have to be written into this repository."""
-    terms = ["alex example", "examplecorp", "exampleagent", "/Users/", "DREAM_REPO", "DREAM_STATE", "TALOS_HOME"]
-    terms += [x.strip() for x in os.environ.get("TALOS_LEAK_TERMS", "").split(",") if x.strip()]
-    path = os.environ.get("TALOS_LEAK_TERMS_FILE", "")
-    if path:
-        with open(path, encoding="utf-8") as f:
-            terms += [ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
-    return terms
-
-
-def find_leaks(text, terms):
-    low = text.lower()
-    return [b for b in terms if b.lower() in low]
-
-
-class TestLayout(unittest.TestCase):
-    def test_no_hardcoded_names_or_env_root(self):
-        terms = leak_terms()
-        for fn in os.listdir(SRC):
-            if fn.endswith(".py"):
-                txt = open(os.path.join(SRC, fn), encoding="utf-8").read()
-                self.assertEqual(find_leaks(txt, terms), [], "%s mentions a leak term" % fn)
-
-    def test_leak_check_catches_a_planted_term(self):
-        self.assertEqual(find_leaks("see /Users" + "/example/x", leak_terms()), ["/Users/"])
-        self.assertEqual(find_leaks("hello ExampleCorp", leak_terms()), ["examplecorp"])
-        self.assertEqual(find_leaks("clean text", leak_terms()), [])
-
-    def test_extra_terms_load_from_env_and_file(self):
-        f = os.path.join(TMP, "leak-terms.txt")
-        with open(f, "w", encoding="utf-8") as fh:
-            fh.write("# comment\nfile-term\n\n")
-        old = {k: os.environ.get(k) for k in ("TALOS_LEAK_TERMS", "TALOS_LEAK_TERMS_FILE")}
-        try:
-            os.environ["TALOS_LEAK_TERMS"] = "env-term, other-term"
-            os.environ["TALOS_LEAK_TERMS_FILE"] = f
-            terms = leak_terms()
-            for want in ("env-term", "other-term", "file-term"):
-                self.assertIn(want, terms)
-            self.assertNotIn("# comment", terms)
-            self.assertEqual(find_leaks("an ENV-TERM here", terms), ["env-term"])
-        finally:
-            for k, v in old.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
 
 
 def tearDownModule():

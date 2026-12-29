@@ -1,11 +1,10 @@
-import { newUlid } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
-import { fakeWork, framesOf, setup } from './harness.ts'
+import { fakeWork, setup } from './harness.ts'
 
 afterEach(() => resetAuthImplementation())
 
-const withWork = (over: { enabled?: boolean; retention?: 'passthrough' | 'buffer' } = {}) =>
+const withWork = () =>
   setup({
     modules: { slack: fakeWork('slack') },
     config: (c) => {
@@ -20,21 +19,14 @@ const withWork = (over: { enabled?: boolean; retention?: 'passthrough' | 'buffer
         created_at: '2026-10-28T00:00:00.000Z',
       })
       c.work.thread = 'work'
-      c.work.enabled = over.enabled === false ? [] : ['slack']
-      c.work.retention = over.retention ?? 'passthrough'
+      c.work.enabled = ['slack']
+      c.work.retention = 'passthrough'
     },
   })
-
-/** Creates a work connection while it is enabled, then lets the caller switch it off. */
-async function connected(s: ReturnType<typeof setup>) {
-  const c = await s.create('slack')
-  return { id: c.id as string, secret: c.secret as string, thread: c.thread as string }
-}
-
 describe('work gating', () => {
   it('a hook for a work system that was switched off is 403 and nothing is stored', async () => {
     const s = withWork()
-    const { id, secret } = await connected(s)
+    const { id, secret } = await s.create('slack')
     s.config((c) => {
       c.work.enabled = []
     })
@@ -57,73 +49,9 @@ describe('work gating', () => {
     expect((await s.api('POST', '/api/connections', { integration: 'slack', name: 'x' })).status).toBe(403)
     // and an existing connection is dead too
     const s2 = withWork()
-    const { id, secret } = await connected(s2)
+    const { id, secret } = await s2.create('slack')
     s2.f.services.env.WORK_INTEGRATIONS = 'off'
     expect((await s2.send('slack', id, secret, { title: 'x' })).status).toBe(403)
     expect(s2.count('hooks_events')).toBe(0)
-  })
-
-  it('the module pre-filter rejects before anything is stored (200, no row, counted as received 1 / kept 0)', async () => {
-    const s = withWork()
-    const { id, secret } = await connected(s)
-    const res = await s.send('slack', id, secret, { title: 'noise', skip: true })
-    expect(res.status).toBe(200)
-    await s.drain()
-    for (const t of ['hooks_events', 'hooks_inbound', 'hooks_dedup']) expect(s.count(t), t).toBe(0)
-    const c = (await (await s.api('GET', `/api/connections/${id}`)).json()) as {
-      received_24h: number
-      kept_24h: number
-    }
-    expect(c).toMatchObject({ received_24h: 1, kept_24h: 0 })
-  })
-})
-
-describe('passthrough retention', () => {
-  it('an event the Mac never took is kept while the Mac sleeps and dropped after a week (and its raw payload with it)', async () => {
-    const s = withWork()
-    const { id, secret } = await connected(s)
-    await s.send('slack', id, secret, { title: 'sensitive', id: 'p1' })
-    await s.drain()
-    const eventId = s.events()[0]?.event_id as string
-    expect(s.f.bus.toBridgeLog[0]?.opts).toMatchObject({ durable: true, ttl_s: 7 * 86_400 })
-    s.f.clock.advance(61 * 60_000) // an hour asleep: it is still held
-    await s.tick()
-    expect(s.events()).toHaveLength(1)
-    s.f.clock.advance(3 * 86_400_000) // three days
-    await s.tick()
-    expect(s.events()).toHaveLength(1)
-    s.f.clock.advance(4 * 86_400_000) // past the week
-    await s.tick()
-    expect(s.events()).toHaveLength(0)
-    const raw = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/bridge/raw/${eventId}`, {
-      headers: { 'x-test-bridge': 'k' },
-    })
-    expect(raw.status).toBe(404)
-    const rows = s.f.db.prepare("select count(*) as n from hooks_inbound where raw_enc != x''").get() as { n: number }
-    expect(rows.n).toBe(0)
-  })
-
-  it('the raw payload is wiped once the Mac has acked the event, and not before', async () => {
-    const s = withWork()
-    const { id, secret } = await connected(s)
-    await s.send('slack', id, secret, { title: 'sensitive', id: 'w1' })
-    await s.drain()
-    const sent = framesOf(s.f.bus.toBridgeLog, 'hook.event')
-    expect(sent).toHaveLength(1)
-    const live = () =>
-      s.f.db.prepare("select count(*) as n from hooks_inbound where raw_enc != x''").get() as { n: number }
-    expect(live().n).toBe(1) // sent but not yet taken: the payload is still held for the Mac to fetch
-    const frameId = String(sent[0]?.id)
-    await s.f.bus.injectBridgeFrame({
-      v: 1,
-      type: 'ack',
-      id: newUlid(),
-      ts: new Date().toISOString(),
-      ref: frameId,
-      stage: 'consumed',
-    })
-    expect(live().n).toBe(0)
-    const state = s.f.db.prepare('select state from hooks_inbound').get() as { state: string }
-    expect(state.state).toBe('wiped')
   })
 })

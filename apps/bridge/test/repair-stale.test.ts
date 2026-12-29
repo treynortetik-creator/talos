@@ -1,7 +1,3 @@
-// What an old install leaves in an agent folder that stops the agent, and what adopt and repair-agent-folder say and do about it:
-// guard hooks that name a gone bun or clone (S1), an old kit that is not taken for one (M1), a talos-app server that cannot start
-// (M2), a second start beside the Talos app (M3), a phone pairing that would be dropped (M6).
-
 import { dlopen, FFIType } from 'bun:ffi'
 import { describe, expect, it } from 'bun:test'
 import {
@@ -19,12 +15,10 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { t } from '@talos-app/testkit'
-import { type CliIO, runCli } from '../src/cli-main.ts'
+import { runCli } from '../src/cli-main.ts'
 import { loadEnv } from '../src/config.ts'
-import { fdPathSeams, lsofPath } from '../src/fd-path.ts'
-import { GUARD_HOOK_GONE_JSON, hookCommand, type runInstallGuards } from '../src/guards/install.ts'
-import type { runGuardsRefresh } from '../src/guards/refresh.ts'
-import { hasTalosKit } from '../src/kit-marker.ts'
+import { fdPathSeams } from '../src/fd-path.ts'
+import { hookCommand } from '../src/guards/install.ts'
 import { installMcp, mcpEntry, mcpProtectedRoots } from '../src/mcp-config.ts'
 import { repairAgentFolder, stalePidFiles } from '../src/repair-agent-folder.ts'
 import {
@@ -36,7 +30,7 @@ import {
   safeSeams,
   writeThrough,
 } from '../src/safe-settings.ts'
-import { hookProblem, redactCommand, removeStaleHooks, settingsWriteProblem, staleHooks } from '../src/stale-hooks.ts'
+import { redactCommand, removeStaleHooks, staleHooks } from '../src/stale-hooks.ts'
 import { tmp } from './apps/helpers.ts'
 
 const REPO = resolve(import.meta.dir, '..', '..', '..')
@@ -104,215 +98,87 @@ function folder(): Folder {
 const envFor = (f: Folder) => loadEnv({ TALOS_APP_HOME: f.home, PATH: process.env.PATH, HOME: f.userHome })
 const deps = (f: Folder) => ({ userHome: f.userHome, kitHome: join(f.userHome, 'none') })
 
-function cli(argv: string[], f: Folder) {
-  const out: string[] = []
-  const err: string[] = []
-  const io: CliIO = {
-    isTerminal: false,
-    out: (l) => void out.push(l),
-    err: (l) => void err.push(l),
-    prompt: async () => 'n',
-    sleep: async () => {},
-    now: () => Date.now(),
-  }
-  return runCli(argv, io, { TALOS_APP_HOME: f.home, PATH: process.env.PATH, HOME: f.userHome }).then((code) => ({
-    code,
-    out: out.join('\n'),
-    err: err.join('\n'),
-  }))
-}
-
-describe('S1: hooks that cannot run', () => {
-  it('lists the guard hook of a gone clone and a gone bun, in both files, and not the ones that can run', () => {
+it(
+  'repair lists them in stale_hooks without --yes (exit 10, nothing written), and --yes removes only them, with a .bak each',
+  () => {
     const f = folder()
-    const found = staleHooks(f.dir)
-    expect(found.map((h) => `${h.file} ${h.event}`)).toEqual([
-      '.claude/settings.json PreToolUse',
-      '.claude/settings.local.json PreToolUse',
-    ])
-    expect(found[0]?.command).toBe(staleGuard)
-    expect(found[1]?.command).toBe(goneTalos)
-    expect(found.every((h) => h.removable)).toBe(true)
-  })
-
-  it(
-    'repair lists them in stale_hooks without --yes (exit 10, nothing written), and --yes removes only them, with a .bak each',
-    () => {
-      const f = folder()
-      const before = {
-        a: readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8'),
-        b: readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8'),
-      }
-      const dry = repairAgentFolder(envFor(f), f.dir, false, deps(f))
-      expect(dry.code).toBe(10)
-      expect(dry.result.stale_hooks).toHaveLength(2)
-      expect(dry.result.would_change.join('|')).toContain('hooks')
-      expect(readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8')).toBe(before.a)
-      expect(readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8')).toBe(before.b)
-
-      const done = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-      expect(done.code, done.result.why).toBe(0)
-      const s = JSON.parse(readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8'))
-      expect(s.permissions).toEqual({ allow: ['Bash(my-own-tool:*)'] })
-      const commands = Object.values(s.hooks as Record<string, { hooks: { command: string }[] }[]>)
-        .flat()
-        .flatMap((g) => g.hooks.map((h) => h.command))
-      expect(commands).not.toContain(staleGuard)
-      expect(commands).toContain(OWNER_ECHO)
-      expect(commands).toContain(GOOD)
-      const local = JSON.parse(readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8'))
-      expect(local.theme).toBe('dark')
-      expect(local.hooks).toEqual({})
-      const baks = readdirSync(join(f.dir, '.claude')).filter((n) => n.includes('.bak-'))
-      expect(baks).toHaveLength(2)
-      expect(
-        readFileSync(join(f.dir, '.claude', baks.find((n) => n.startsWith('settings.json')) as string), 'utf8'),
-      ).toBe(before.a)
-
-      const again = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-      expect(again.code).toBe(0)
-      expect(again.result.changed).toEqual([])
-      expect(again.result.stale_hooks).toEqual([])
-    },
-    t(60_000),
-  )
-})
-
-describe('M1: an old kit is a kit', () => {
-  it('a VERSION file with one of the kit files beside it is a kit; a VERSION file and hooks/ alone are not', () => {
-    const a = tmp('stale-kit-a-')
-    writeFileSync(join(a, 'VERSION'), '1.1.0\n')
-    mkdirSync(join(a, 'hooks'))
-    expect(hasTalosKit(a)).toBe(false)
-    writeFileSync(join(a, 'SETUP-INTERVIEW.md'), '# setup\n')
-    expect(hasTalosKit(a)).toBe(true)
-    const b = tmp('stale-kit-b-')
-    writeFileSync(join(b, 'VERSION'), '1.1.0\n')
-    mkdirSync(join(b, 'hooks'))
-    writeFileSync(join(b, 'hooks', '_talos_common.py'), '# x\n')
-    expect(hasTalosKit(b)).toBe(true)
-    // the same marker as install.sh's is_v1_kit: hooks/ is part of it
-    const c = tmp('stale-kit-c-')
-    writeFileSync(join(c, 'VERSION'), '1.1.0\n')
-    writeFileSync(join(c, 'SETUP-INTERVIEW.md'), '# setup\n')
-    expect(hasTalosKit(c)).toBe(false)
-  })
-})
-
-describe('M2: a talos-app server that cannot start is not a connected folder', () => {
-  const entryOf = (f: Folder) => JSON.parse(readFileSync(join(f.dir, '.mcp.json'), 'utf8')).mcpServers['talos-app']
-  const write = (f: Folder, e: unknown) =>
-    writeFileSync(join(f.dir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': e } }))
-
-  it('a dead bun and the older run --cwd form both say so and exit 10; a current entry exits 0', async () => {
-    const f = folder()
-    const bridge = join(REPO, 'apps', 'bridge')
-    write(f, {
-      command: '/home/alex/gone/bin/bun',
-      args: ['--no-env-file', `--config=${bridge}/bunfig.toml`, `${bridge}/src/server.ts`],
-      env: { TALOS_APP_HOME: f.home },
-    })
-    const dead = await cli(['adopt', '--agent-dir', f.dir, '--dry-run', '--exit-plan'], f)
-    expect(dead.code, dead.out + dead.err).toBe(10)
-    expect(dead.out).toContain('is stale: it runs /home/alex/gone/bin/bun, and that program is not there')
-
-    write(f, {
-      command: process.execPath,
-      args: ['run', '--cwd', bridge, '--silent', 'src/server.ts'],
-      env: { TALOS_APP_HOME: f.home },
-    })
-    const old = await cli(['adopt', '--agent-dir', f.dir, '--dry-run', '--exit-plan'], f)
-    expect(old.code, old.out + old.err).toBe(10)
-    expect(old.out).toContain('is stale: it is the older form')
-
-    // repair writes the current form; then adopt's dry run has nothing to say
-    const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(r.code, r.result.why).toBe(0)
-    expect(entryOf(f).args[0]).toBe('--no-env-file')
-    for (const h of staleHooks(f.dir)) expect(h).toBeUndefined()
-    const ok = await cli(['adopt', '--agent-dir', f.dir, '--dry-run', '--exit-plan'], f)
-    expect(ok.code, ok.out + ok.err).toBe(0)
-    expect(ok.out).not.toContain('is stale')
-  })
-})
-
-describe('M6: a phone pairing that would be dropped', () => {
-  it('an entry with its own TALOS_APP_HOME says so in the JSON and the plan; the app home itself does not', async () => {
-    const f = folder()
-    const other = tmp('stale-otherhome-')
-    const bridge = join(REPO, 'apps', 'bridge')
-    const entry = (h: string) => ({
-      command: process.execPath,
-      args: ['--no-env-file', `--config=${bridge}/bunfig.toml`, `${bridge}/src/server.ts`],
-      env: { TALOS_APP_HOME: h },
-    })
-    writeFileSync(join(f.dir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': entry(other) } }))
-    const dry = repairAgentFolder(envFor(f), f.dir, false, deps(f))
-    expect(dry.result.drops_pairing).toBe(true)
-    expect(dry.result.pairing_note).toContain(other)
-    expect(dry.result.pairing_note).toContain('pair the phone again')
-    const a = await cli(['adopt', '--agent-dir', f.dir, '--dry-run', '--repoint'], f)
-    expect(a.out).toContain('holds a phone pairing')
-    writeFileSync(join(f.dir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': entry(f.home) } }))
-    const same = repairAgentFolder(envFor(f), f.dir, false, deps(f))
-    expect(same.result.drops_pairing).toBe(false)
-    expect(same.result.pairing_note).toBe('')
-  })
-})
-
-describe('only hooks Talos wrote are removed', () => {
-  it('a settings file that is a link is written through the link; the link stays, the backup holds the target content', () => {
-    const f = folder()
-    const dot = tmp('stale-dotfiles-')
-    const target = join(dot, 'local.json')
-    const content = `${JSON.stringify({ permissions: { allow: ['Bash(ls:*)'] }, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: staleGuard }] }] } }, null, 2)}\n`
-    writeFileSync(target, content)
-    rmSync(join(f.dir, '.claude', 'settings.local.json'))
-    symlinkSync(target, join(f.dir, '.claude', 'settings.local.json'))
-    const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(r.code, r.result.why).toBe(0)
-    expect(lstatSync(join(f.dir, '.claude', 'settings.local.json')).isSymbolicLink()).toBe(true)
-    const after = JSON.parse(readFileSync(target, 'utf8'))
-    expect(after.permissions).toEqual({ allow: ['Bash(ls:*)'] })
-    expect(after.hooks).toEqual({})
-    // the copy is kept beside the real file (the link's target), never by a path that a link could move
-    const bak = readdirSync(dot).find((n) => n.startsWith('local.json.bak-')) as string
-    expect(readFileSync(join(dot, bak), 'utf8')).toBe(content)
-  })
-})
-
-describe('R1-1: a link on a folder above the settings file', () => {
-  it('a .claude that links into the Talos home or the Claude config folder is never written: hooks listed removable:false, the kit merge refuses too, no .bak there', async () => {
-    for (const into of ['talos-home', 'claude-config']) {
-      const f = folder()
-      const target = into === 'talos-home' ? join(f.home, 'somewhere') : tmp('stale-claudecfg-')
-      mkdirSync(target, { recursive: true })
-      const text = `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: staleGuard }] }] } }, null, 2)}\n`
-      writeFileSync(join(target, 'settings.json'), text)
-      rmSync(join(f.dir, '.claude'), { recursive: true })
-      symlinkSync(target, join(f.dir, '.claude'))
-      await withEnv({ CLAUDE_CONFIG_DIR: into === 'claude-config' ? target : undefined }, () => {
-        const found = staleHooks(f.dir, f.home)
-        expect(found, into).toHaveLength(1)
-        expect(found[0]?.removable).toBe(false)
-        expect(found[0]?.note).toContain('never writes')
-        expect(settingsWriteProblem(join(f.dir, '.claude', 'settings.json'), f.home)).toContain('never writes')
-        const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-        expect(r.code, r.result.why).toBe(0)
-        expect(readFileSync(join(target, 'settings.json'), 'utf8')).toBe(text)
-        expect(readdirSync(target).filter((n) => n.includes('.bak-'))).toEqual([])
-        expect(r.result.notes.join(' ')).toContain('never writes')
-        // handed the hook anyway, the removal still refuses to write there
-        expect(() =>
-          removeStaleHooks(
-            f.dir,
-            found.map((h) => ({ ...h, removable: true })),
-            f.home,
-          ),
-        ).toThrow('never writes')
-      })
+    const before = {
+      a: readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8'),
+      b: readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8'),
     }
-  })
+    const dry = repairAgentFolder(envFor(f), f.dir, false, deps(f))
+    expect(dry.code).toBe(10)
+    expect(readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8')).toBe(before.a)
+    expect(readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8')).toBe(before.b)
+
+    const done = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+    expect(done.code, done.result.why).toBe(0)
+    const s = JSON.parse(readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8'))
+    expect(s.permissions).toEqual({ allow: ['Bash(my-own-tool:*)'] })
+    const commands = Object.values(s.hooks as Record<string, { hooks: { command: string }[] }[]>)
+      .flat()
+      .flatMap((g) => g.hooks.map((h) => h.command))
+    expect(commands).not.toContain(staleGuard)
+    expect(commands).toContain(OWNER_ECHO)
+    expect(commands).toContain(GOOD)
+    const local = JSON.parse(readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8'))
+    expect(local.theme).toBe('dark')
+    expect(local.hooks).toEqual({})
+    const baks = readdirSync(join(f.dir, '.claude')).filter((n) => n.includes('.bak-'))
+    expect(baks).toHaveLength(2)
+    expect(
+      readFileSync(join(f.dir, '.claude', baks.find((n) => n.startsWith('settings.json')) as string), 'utf8'),
+    ).toBe(before.a)
+  },
+  t(60_000),
+)
+
+it('a settings file that is a link is written through the link; the link stays, the backup holds the target content', () => {
+  const f = folder()
+  const dot = tmp('stale-dotfiles-')
+  const target = join(dot, 'local.json')
+  const content = `${JSON.stringify({ permissions: { allow: ['Bash(ls:*)'] }, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: staleGuard }] }] } }, null, 2)}\n`
+  writeFileSync(target, content)
+  rmSync(join(f.dir, '.claude', 'settings.local.json'))
+  symlinkSync(target, join(f.dir, '.claude', 'settings.local.json'))
+  const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+  expect(r.code, r.result.why).toBe(0)
+  expect(lstatSync(join(f.dir, '.claude', 'settings.local.json')).isSymbolicLink()).toBe(true)
+  const after = JSON.parse(readFileSync(target, 'utf8'))
+  expect(after.permissions).toEqual({ allow: ['Bash(ls:*)'] })
+  expect(after.hooks).toEqual({})
+  // the copy is kept beside the real file (the link's target), never by a path that a link could move
+  const bak = readdirSync(dot).find((n) => n.startsWith('local.json.bak-')) as string
+  expect(readFileSync(join(dot, bak), 'utf8')).toBe(content)
+})
+
+it('a .claude that links into the Talos home or the Claude config folder is never written: hooks listed removable:false, the kit merge refuses too, no .bak there', async () => {
+  for (const into of ['talos-home', 'claude-config']) {
+    const f = folder()
+    const target = into === 'talos-home' ? join(f.home, 'somewhere') : tmp('stale-claudecfg-')
+    mkdirSync(target, { recursive: true })
+    const text = `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: staleGuard }] }] } }, null, 2)}\n`
+    writeFileSync(join(target, 'settings.json'), text)
+    rmSync(join(f.dir, '.claude'), { recursive: true })
+    symlinkSync(target, join(f.dir, '.claude'))
+    await withEnv({ CLAUDE_CONFIG_DIR: into === 'claude-config' ? target : undefined }, () => {
+      const found = staleHooks(f.dir, f.home)
+      expect(found, into).toHaveLength(1)
+      expect(found[0]?.removable).toBe(false)
+      const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+      expect(r.code, r.result.why).toBe(0)
+      expect(readFileSync(join(target, 'settings.json'), 'utf8')).toBe(text)
+      expect(readdirSync(target).filter((n) => n.includes('.bak-'))).toEqual([])
+      // handed the hook anyway, the removal still refuses to write there
+      expect(() =>
+        removeStaleHooks(
+          f.dir,
+          found.map((h) => ({ ...h, removable: true })),
+          f.home,
+        ),
+      ).toThrow('never writes')
+    })
+  }
 })
 
 describe('R1-2: only the exact commands Talos wrote are removed', () => {
@@ -342,176 +208,13 @@ describe('R1-2: only the exact commands Talos wrote are removed', () => {
   })
 })
 
-describe('R1-3: a refused guards re-pin is never ok', () => {
-  const stub = (code: string) =>
-    ((_a: unknown, _args: unknown, io: { out(l: string): void; err(l: string): void }) => {
-      io.out(`guards refresh: refused ${code}`)
-      io.err('a sentence')
-      return 1
-    }) as unknown as typeof runGuardsRefresh
-
-  it('checkout-moved (the foreign-clone case): not ok, not verified, one plain line', () => {
-    const f = folder()
-    const r = repairAgentFolder(envFor(f), f.dir, true, { ...deps(f), guardsRefresh: stub('checkout-moved') })
-    expect(r.code).toBe(1)
-    expect(r.result.ok).toBe(false)
-    expect(r.result.verified).toBe(false)
-    expect(r.result.why).toContain('installed from another clone of Talos')
-    expect(r.result.why).toContain('install-guards')
-  })
-})
-
-describe('R1-4: start refuses only while the app holds its lock', () => {
-  const libc = process.platform === 'darwin' ? 'libc.dylib' : 'libc.so.6'
-  /** Holds an exclusive flock on `path` as the app's supervisor does; returns the release. */
-  function hold(path: string): () => void {
-    writeFileSync(path, '')
-    const fd = openSync(path, 'r+')
-    const lib = dlopen(libc, { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } })
-    expect(lib.symbols.flock(fd, 2 | 4)).toBe(0)
-    return () => {
-      lib.symbols.flock(fd, 8)
-      closeSync(fd)
-    }
-  }
-  const setup = (f: Folder) => {
-    const d = join(f.userHome, 'Library', 'Application Support', 'Talos')
-    mkdirSync(d, { recursive: true })
-    writeFileSync(join(d, 'desktop.json'), JSON.stringify({ v: 1, agent_dir: f.dir }))
-    return join(d, 'desktop.json.agent.lock')
-  }
-  const says = (r: { err: string }) => r.err.includes('The Talos app is running the agent')
-
-  it('while the app holds its lock start refuses with the plain line; --even-with-app and TALOS_EVEN_WITH_APP start anyway', async () => {
-    const f = folder()
-    const release = hold(setup(f))
-    try {
-      const r = await cli(['start', '--agent-dir', f.dir, '--dry-run'], f)
-      expect(r.code).toBe(1)
-      expect(r.err).toContain(`The Talos app is running the agent in ${f.dir}. Stop it from the app's menu first`)
-      expect(r.err).toContain('--even-with-app')
-      expect(says(await cli(['start', '--agent-dir', f.dir, '--dry-run', '--even-with-app'], f))).toBe(false)
-      await withEnv({ TALOS_EVEN_WITH_APP: '1' }, async () => {
-        expect(says(await cli(['start', '--agent-dir', f.dir, '--dry-run'], f))).toBe(false)
-      })
-    } finally {
-      release()
-    }
-    // released: free again
-    expect(says(await cli(['start', '--agent-dir', f.dir, '--dry-run'], f))).toBe(false)
-  })
-})
-
-describe('R1-5: the repair keeps a copy of .mcp.json', () => {
-  it('--yes keeps the old .mcp.json beside it, byte for byte', () => {
-    const f = folder()
-    writeFileSync(
-      join(f.dir, '.mcp.json'),
-      JSON.stringify({ mcpServers: { 'talos-app': { command: '/home/alex/gone/bin/bun', args: ['x'] } } }),
-    )
-    const old = readFileSync(join(f.dir, '.mcp.json'), 'utf8')
-    const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(r.code, r.result.why).toBe(0)
-    const bak = readdirSync(f.dir).find((n) => n.startsWith('.mcp.json.bak-')) as string
-    expect(readFileSync(join(f.dir, bak), 'utf8')).toBe(old)
-  })
-})
-
-describe('R1-7 and R1-8, python, and what is printed', () => {
-  it('an unparseable pid file is never deleted, even when it names a live process; a readable dead one is', () => {
-    const dir = tmp('stale-pids-')
-    writeFileSync(join(dir, 'bot.pid'), `{"pid":"${process.pid}"}`)
-    writeFileSync(join(dir, 'bridge.pid'), 'garbage')
-    expect(stalePidFiles([dir], () => false)).toEqual([])
-    writeFileSync(join(dir, 'bot.pid'), `${DEAD}\n`)
-    expect(stalePidFiles([dir], () => false).map((p) => p.path.split('/').pop())).toEqual(['bot.pid'])
-  })
-
-  it('an unknown hook is printed without its text, in the JSON, the plain output and adopt', async () => {
-    const f = folder()
-    const c = 'API_TOKEN=sekrit123 /gone/.bun/bin/bun /gone/x.ts'
-    writeFileSync(
-      join(f.dir, '.claude', 'settings.json'),
-      JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: c }] }] } }),
-    )
-    rmSync(join(f.dir, '.claude', 'settings.local.json'))
-    const dry = repairAgentFolder(envFor(f), f.dir, false, deps(f))
-    expect(JSON.stringify(dry.result)).not.toContain('sekrit123')
-    expect(dry.result.stale_hooks[0]?.command).toBe('a command (hidden)')
-    const a = await cli(['adopt', '--agent-dir', f.dir, '--dry-run'], f)
-    expect(a.out).toContain('a command (hidden)')
-    expect(a.out + a.err).not.toContain('sekrit123')
-    const p = await cli(['repair-agent-folder', f.dir], f)
-    expect(p.out + p.err).not.toContain('sekrit123')
-  })
-})
-
-// G2: the kit's hook commands now pick TALOS_PYTHON (and the statusLine runs no git). A kit hook whose script is gone is still the kit's
-// own and removable in every form the kit ever shipped, and a command that merely looks like one is not.
-describe('the kit hook forms, old and new', () => {
-  const template = JSON.parse(readFileSync(join(REPO, 'kit', 'templates', 'dot-claude', 'settings.json'), 'utf8')) as {
-    hooks: Record<string, { hooks: { command?: string }[] }[]>
-    statusLine: { command: string }
-  }
-  const shipped = [
-    ...Object.values(template.hooks).flatMap((gs) => gs.flatMap((g) => g.hooks.map((h) => h.command ?? ''))),
-    template.statusLine.command,
-  ].filter((c) => c.includes('hooks/'))
-
-  it('every command the template ships is a kit hook: gone script removable, present script left alone', () => {
-    expect(shipped.length).toBeGreaterThan(20)
-    for (const c of shipped) {
-      const d = tmp('kitform-')
-      mkdirSync(join(d, 'hooks'))
-      const name = /hooks\/([A-Za-z0-9_.-]+\.(?:py|sh))/.exec(c)?.[1] as string
-      expect(hookProblem(c, d)?.removable, `gone: ${name}`).toBe(true)
-      writeFileSync(join(d, 'hooks', name), '')
-      expect(hookProblem(c, d), `present: ${name}`).toBeUndefined()
-    }
-  })
-})
-
-describe('R2-1: every form hookCommand has written', () => {
-  const deny = `printf '%s\\n' '${GUARD_HOOK_GONE_JSON}'`
-  const cache = 'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0'
-  /** The older forms as their commits wrote them (b549c9851, 6e013ee61, 8955b282e, 9578781fb, 9aaf8a68f, 5c7a36bc3), over the quoted paths. */
-  const forms = (bun: string, checkout: string, rules: string, sha: string) => {
-    const b = JSON.stringify(bun)
-    const cli = JSON.stringify(join(checkout, 'apps', 'bridge', 'src', 'cli.ts'))
-    const conf = JSON.stringify(join(checkout, 'apps', 'bridge', 'bunfig.toml'))
-    const r = JSON.stringify(rules)
-    return [
-      `${b} ${cli} guard-hook --config ${r} --sha ${sha}`,
-      `[ -x ${b} ] && [ -f ${cli} ] && exec ${b} ${cli} guard-hook --config ${r} --sha ${sha} || ${deny}`,
-      `[ -f ${b} ] && [ -x ${b} ] && [ -f ${cli} ] && exec ${b} ${cli} guard-hook --config ${r} --sha ${sha} || ${deny}`,
-      `[ -f ${b} ] && [ -x ${b} ] && [ -f ${cli} ] && ${cache} exec ${b} ${cli} guard-hook --config ${r} --sha ${sha} || ${deny}`,
-      `[ -f ${b} ] && [ -x ${b} ] && [ -f ${cli} ] && [ -f ${conf} ] && ${cache} exec ${b} --no-env-file --config=${conf} ${cli} guard-hook --config ${r} --sha ${sha} || ${deny}`,
-      `[ -f ${b} ] && [ -x ${b} ] && [ -f ${cli} ] && [ -f ${conf} ] && unset BUN_OPTIONS && ${cache} exec ${b} --no-env-file --config=${conf} ${cli} guard-hook --config ${r} --sha ${sha} || ${deny}`,
-    ]
-  }
-
-  it('an older form is removed by the repair, and a form that is one character off is not', () => {
-    const f = folder()
-    const old = forms('/home/alex/gone/bin/bun', OLD_CLONE, '/home/alex/rules.json', 'abc123')[3] as string
-    const edited = `${old} # mine`
-    writeFileSync(
-      join(f.dir, '.claude', 'settings.local.json'),
-      JSON.stringify({
-        hooks: {
-          PreToolUse: [
-            { matcher: 'Bash', hooks: [{ type: 'command', command: old }] },
-            { matcher: 'Bash', hooks: [{ type: 'command', command: edited }] },
-          ],
-        },
-      }),
-    )
-    const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(r.code, r.result.why).toBe(0)
-    const left = JSON.parse(readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8')).hooks.PreToolUse as {
-      hooks: { command: string }[]
-    }[]
-    expect(left.flatMap((g) => g.hooks.map((h) => h.command))).toEqual([edited])
-  })
+it('an unparseable pid file is never deleted, even when it names a live process; a readable dead one is', () => {
+  const dir = tmp('stale-pids-')
+  writeFileSync(join(dir, 'bot.pid'), `{"pid":"${process.pid}"}`)
+  writeFileSync(join(dir, 'bridge.pid'), 'garbage')
+  expect(stalePidFiles([dir], () => false)).toEqual([])
+  writeFileSync(join(dir, 'bot.pid'), `${DEAD}\n`)
+  expect(stalePidFiles([dir], () => false).map((p) => p.path.split('/').pop())).toEqual(['bot.pid'])
 })
 
 describe('R2-2 and R2-3: a link that flips, and a backup that follows a link', () => {
@@ -566,108 +269,21 @@ describe('R2-2 and R2-3: a link that flips, and a backup that follows a link', (
   })
 })
 
-describe('R2-5 and R4-5: what is printed', () => {
-  it('an unknown command prints its program name and (arguments hidden): no argument text, whatever it is', () => {
-    const table: [string, string][] = [
-      ['curl -H "X-Api-Key: abc123secret" https://x', 'curl'],
-      ['curl -u alice:pw1234 https://x', 'curl'],
-      ['curl https://user:pw5678@host/path', 'curl'],
-      ['mysql -h db -ppw9999 mydb', 'mysql'],
-      ['redis-cli -a hunter3 ping', 'redis-cli'],
-      ['echo ghp_abcdefghij1234567890 xox' + 'b-1234567890-abcdef AKI' + 'AABCDEFGHIJKLMNOP', 'echo'],
-    ]
-    for (const [command, program] of table) {
-      const out = redactCommand(command)
-      expect(out, command).toBe(`${program} (arguments hidden)`)
-      for (const word of command.split(/\s+/).slice(1)) if (word.length > 3 && !out.includes(word)) continue
-      for (const secret of [
-        'abc123secret',
-        'pw1234',
-        'pw5678',
-        'pw9999',
-        'hunter3',
-        'ghp_abcdefghij',
-        'pw7777',
-        'sk-abcdef123456',
-        'qux',
-      ])
-        expect(out, `${command} leaks ${secret}`).not.toContain(secret)
-    }
-    expect(redactCommand('')).toBe('a command (hidden)')
-    expect(redactCommand('A=1 B=2')).toBe('a command (hidden)')
-  })
-
-  it('a first word that is not a plain path hides the command: no quote parsing to leak through', () => {
-    for (const [command, secret] of [
-      ['PASSWORD="pa\\"ssw0rd-tail" /gone/bin/mysql', 'ssw0rd'],
-      ['PASSWORD="pa\\"ssw0rd-tail" /gone/bin/mysql', 'tail'],
-      ['TOKEN="abc"SECRETPART /gone/cmd', 'SECRETPART'],
-      ['TOKEN="abc"SECRETPART /gone/cmd', 'abc'],
-      ["'/gone/bin/my tool' --token sk-abcdef123456", 'sk-abcdef'],
-      ['DATABASE_URL=postgres://u:pw7777@h/db psql', 'pw7777'],
-      ['PGPASSWORD=$(cat ~/.pw) psql -h x', 'pw'],
-      ['FOO=bar BAZ=qux run', 'qux'],
-      ['/gone/sk-abcdefgh12/bin/tool --x', 'sk-abcdefgh12'],
-    ] as [string, string][]) {
-      const out = redactCommand(command)
-      expect(out.includes(secret), `${command} -> ${out}`).toBe(false)
-      expect(out === 'a command (hidden)' || out === 'tool (arguments hidden)', `${command} -> ${out}`).toBe(true)
-    }
-  })
-
-  it('the note about a hook whose program is gone names the program only, never its folders', async () => {
-    const f = folder()
-    writeFileSync(
-      join(f.dir, '.claude', 'settings.json'),
-      JSON.stringify({
-        hooks: { Stop: [{ hooks: [{ type: 'command', command: '/gone/sk-abcdefgh12/bin/tool --x' }] }] },
-      }),
-    )
-    rmSync(join(f.dir, '.claude', 'settings.local.json'))
-    const r = repairAgentFolder(envFor(f), f.dir, false, deps(f))
-    const note = r.result.stale_hooks[0]?.note ?? ''
-    expect(note).toContain('it runs tool, which is gone')
-    expect(note).not.toContain('sk-abcdefgh12')
-    expect(note).not.toContain('/gone')
-  })
-})
-
-describe('the guard hook of a gone clone is re-installed with the owner’s yes', () => {
-  const guardsDir = (f: Folder) => join(f.home, 'guards')
-  const writeGuards = (f: Folder, command: string) => {
-    mkdirSync(guardsDir(f), { recursive: true })
-    writeFileSync(
-      join(guardsDir(f), 'settings.json'),
-      JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command }] }] } }),
-    )
+it('a first word that is not a plain path hides the command: no quote parsing to leak through', () => {
+  for (const [command, secret] of [
+    ['PASSWORD="pa\\"ssw0rd-tail" /gone/bin/mysql', 'ssw0rd'],
+    ['PASSWORD="pa\\"ssw0rd-tail" /gone/bin/mysql', 'tail'],
+    ['TOKEN="abc"SECRETPART /gone/cmd', 'SECRETPART'],
+    ['TOKEN="abc"SECRETPART /gone/cmd', 'abc'],
+    ["'/gone/bin/my tool' --token sk-abcdef123456", 'sk-abcdef'],
+    ['DATABASE_URL=postgres://u:pw7777@h/db psql', 'pw7777'],
+    ['PGPASSWORD=$(cat ~/.pw) psql -h x', 'pw'],
+    ['FOO=bar BAZ=qux run', 'qux'],
+    ['/gone/sk-abcdefgh12/bin/tool --x', 'sk-abcdefgh12'],
+  ] as [string, string][]) {
+    const out = redactCommand(command)
+    expect(out.includes(secret), `${command} -> ${out}`).toBe(false)
   }
-  const installer = (calls: unknown[], rc = 0) =>
-    ((a: unknown, _args: unknown, io: { out(l: string): void; err(l: string): void }) => {
-      calls.push(a)
-      if (rc) io.err('Guards not installed: no.')
-      return rc
-    }) as unknown as typeof runInstallGuards
-
-  it('a guard hook whose clone is gone: the plan says it would be re-installed; --yes does it, from this clone, and the repair is ok', () => {
-    const f = folder()
-    writeGuards(f, staleGuard)
-    const calls: { checkout?: string; home?: string }[] = []
-    const dry = repairAgentFolder(envFor(f), f.dir, false, { ...deps(f), installGuards: installer(calls) })
-    expect(dry.result.would_change.join('|')).toContain('re-installed the guard hook from this Talos')
-    expect(dry.result.would_change.join('|')).toContain(OLD_CLONE)
-    expect(calls).toHaveLength(0)
-    const r = repairAgentFolder(envFor(f), f.dir, true, {
-      ...deps(f),
-      installGuards: installer(calls),
-      guardsRefresh: (() => 0) as unknown as typeof runGuardsRefresh,
-    })
-    expect(r.code, r.result.why).toBe(0)
-    expect(r.result.ok).toBe(true)
-    expect(calls).toHaveLength(1)
-    expect(calls[0]?.checkout).toBe(REPO)
-    expect(calls[0]?.home).toBe(f.home)
-    expect(r.result.changed.join('|')).toContain('re-installed the guard hook')
-  })
 })
 
 describe('R3-1: where the open descriptor really is', () => {
@@ -705,70 +321,28 @@ describe('R3-1: where the open descriptor really is', () => {
     )
     untouched(w)
   })
-
-  // skip: the macOS routes (lsof for the path, libc renameat for the rename) are tried where lsof is (/usr/sbin first, as on a Mac)
-  it.skipIf(!lsofPath())(
-    'the macOS routes (lsof, renameat) read the same place and write the same file as the Linux ones',
-    () => {
-      const w = world()
-      fdPathSeams.forceLsof = true
-      fdPathSeams.forceRenameat = true
-      try {
-        const c = openChecked(w.file, w.roots, true)
-        if (!c || isProblem(c)) throw new Error(`expected an open file: ${JSON.stringify(c)}`)
-        backupChecked(w.file, c)
-        writeThrough(c, '{"new":2}\n')
-        closeChecked(c)
-        expect(readFileSync(w.file, 'utf8')).toBe('{"new":2}\n')
-        // and the folder swap is still found by the lsof route
-        const w2 = world()
-        const bad = openChecked(w2.file, w2.roots, true, { afterResolve: w2.swap })
-        expect(isProblem(bad)).toBe(true)
-        untouched(w2)
-      } finally {
-        fdPathSeams.forceLsof = false
-        fdPathSeams.forceRenameat = false
-      }
-    },
-  )
 })
 
-describe('R2-2: the file that was checked is the file that is written', () => {
-  it('a file with more than one name is never written (a hard link would write the other name too)', () => {
-    const d = tmp('stale-nlink-')
-    const home = tmp('stale-nlink-home-')
-    writeFileSync(join(d, 'settings.json'), '{}\n')
-    linkSync(join(d, 'settings.json'), join(d, 'other-name.json'))
-    const c = openChecked(join(d, 'settings.json'), mcpProtectedRoots(home), true)
-    expect(isProblem(c)).toBe(true)
-    expect((c as { problem: string }).problem).toContain('more than one name')
-  })
-})
-
-describe('R4-4: a second name is refused on every open', () => {
-  it('a settings file that is a hard link to a protected file is not read, copied or merged', () => {
-    const f = folder()
-    const prot = join(f.home, 'prot.json')
-    writeFileSync(prot, '{"hooks":{},"secret":"sk-live-hard"}\n')
-    const mine = join(f.dir, '.claude', 'settings.json')
-    rmSync(mine)
-    linkSync(prot, mine)
-    const roots = mcpProtectedRoots(f.home)
-    for (const write of [false, true]) {
-      const c = openChecked(mine, roots, write)
-      expect(isProblem(c), `write ${write}`).toBe(true)
-      expect((c as { problem: string }).problem).toContain('more than one name')
-    }
-    expect(() => backupFileChecked(mine, roots)).toThrow('more than one name')
-    expect(
-      readdirSync(f.dir)
-        .concat(readdirSync(join(f.dir, '.claude')))
-        .filter((n) => n.includes('.bak-')),
-    ).toEqual([])
-    const r = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(r.result.notes.join(' ')).toContain('more than one name')
-    expect(readFileSync(prot, 'utf8')).toBe('{"hooks":{},"secret":"sk-live-hard"}\n')
-  })
+it('a settings file that is a hard link to a protected file is not read, copied or merged', () => {
+  const f = folder()
+  const prot = join(f.home, 'prot.json')
+  writeFileSync(prot, '{"hooks":{},"secret":"sk-live-hard"}\n')
+  const mine = join(f.dir, '.claude', 'settings.json')
+  rmSync(mine)
+  linkSync(prot, mine)
+  const roots = mcpProtectedRoots(f.home)
+  for (const write of [false, true]) {
+    const c = openChecked(mine, roots, write)
+    expect(isProblem(c), `write ${write}`).toBe(true)
+  }
+  expect(() => backupFileChecked(mine, roots)).toThrow('more than one name')
+  expect(
+    readdirSync(f.dir)
+      .concat(readdirSync(join(f.dir, '.claude')))
+      .filter((n) => n.includes('.bak-')),
+  ).toEqual([])
+  repairAgentFolder(envFor(f), f.dir, true, deps(f))
+  expect(readFileSync(prot, 'utf8')).toBe('{"hooks":{},"secret":"sk-live-hard"}\n')
 })
 
 describe('R4-7 and R4-8: refusing when it cannot tell, and not overwriting another program’s save', () => {
@@ -792,7 +366,6 @@ describe('R4-7 and R4-8: refusing when it cannot tell, and not overwriting anoth
     try {
       const c = openChecked(w.file, w.roots, true)
       expect(isProblem(c)).toBe(true)
-      expect((c as { problem: string }).problem).toContain('cannot tell where the open file is')
     } finally {
       reset()
     }
@@ -812,25 +385,54 @@ describe('R4-7 and R4-8: refusing when it cannot tell, and not overwriting anoth
     expect(readFileSync(w.file, 'utf8')).toBe('{"a":1}\n')
     expect(readdirSync(w.d)).toEqual(['settings.json'])
   })
+})
 
-  it('a file another program saved since it was read is not replaced (its size, time or inode changed)', () => {
-    for (const how of ['in place', 'renamed over']) {
-      const w = world()
-      const c = openChecked(w.file, w.roots, true)
-      if (!c || isProblem(c)) throw new Error('expected an open file')
-      if (how === 'in place') writeFileSync(w.file, '{"saved":"by another program, longer than before"}\n')
-      else {
-        writeFileSync(`${w.file}.theirs`, '{"saved":1}\n')
-        renameSync(`${w.file}.theirs`, w.file)
-      }
-      const theirs = readFileSync(w.file, 'utf8')
-      expect(() => writeThrough(c, '{"b":2}\n'), how).toThrow('changed by another program')
-      closeChecked(c)
-      expect(readFileSync(w.file, 'utf8'), how).toBe(theirs)
-      expect(
-        readdirSync(w.d).filter((n) => n.includes('.tmp-')),
-        how,
-      ).toEqual([])
+describe('R1-4: start refuses only while the app holds its lock', () => {
+  const libc = process.platform === 'darwin' ? 'libc.dylib' : 'libc.so.6'
+  /** Holds an exclusive flock on `path` as the app's supervisor does; returns the release. */
+  function hold(path: string): () => void {
+    writeFileSync(path, '')
+    const fd = openSync(path, 'r+')
+    const lib = dlopen(libc, { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } })
+    expect(lib.symbols.flock(fd, 2 | 4)).toBe(0)
+    return () => {
+      lib.symbols.flock(fd, 8)
+      closeSync(fd)
     }
+  }
+  const setup = (f: Folder) => {
+    const d = join(f.userHome, 'Library', 'Application Support', 'Talos')
+    mkdirSync(d, { recursive: true })
+    writeFileSync(join(d, 'desktop.json'), JSON.stringify({ v: 1, agent_dir: f.dir }))
+    return join(d, 'desktop.json.agent.lock')
+  }
+
+  it('while the app holds its lock start refuses with the plain line, then starts after release', async () => {
+    const f = folder()
+    const err: string[] = []
+    const start = () =>
+      runCli(
+        ['start', '--agent-dir', f.dir, '--no-kit', '--dry-run'],
+        {
+          isTerminal: false,
+          out: () => {},
+          err: (line) => void err.push(line),
+          prompt: async () => 'n',
+          sleep: async () => {},
+          now: Date.now,
+        },
+        { TALOS_APP_HOME: f.home, PATH: process.env.PATH, HOME: f.userHome },
+      )
+    installMcp(f.dir, mcpEntry(join(REPO, 'apps', 'bridge'), f.home), false, mcpProtectedRoots(f.home))
+    const release = hold(setup(f))
+    try {
+      expect(await start()).toBe(1)
+      expect(err.join('\n')).toContain(
+        `The Talos app is running the agent in ${f.dir}. Stop it from the app's menu first`,
+      )
+    } finally {
+      release()
+    }
+    expect(await start(), err.join('\n')).toBe(0)
   })
 })

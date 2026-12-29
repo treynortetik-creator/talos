@@ -37,7 +37,7 @@ export function createSocketUpload(c: SocketCtx) {
   const { setMeta } = c
 
   // ---- media -----------------------------------------------------------------------------------------------------
-  async function uploadMediaNow(blob: Blob, m: UploadMeta): Promise<AttachmentRefT> {
+  async function uploadMediaNow(blob: Blob, m: UploadMeta, confirmed?: AttachmentRefT): Promise<AttachmentRefT> {
     const began = c.epoch
     if (blob.size > MAX_UPLOAD_BYTES) throw new TalosClientError('too_large', 'Too big to send (max 50 MB).')
     const bytes = new Uint8Array(await blob.arrayBuffer())
@@ -60,6 +60,8 @@ export function createSocketUpload(c: SocketCtx) {
     if (m.durationMs) headers['X-Talos-Duration-Ms'] = String(Math.round(m.durationMs))
     if (m.uploadId && (c.closed || !c.isOnline() || !c.store.getState().devicePinned)) throw new TypeError('Waiting')
     if (c.epoch !== began || m.signal?.aborted) throw new TalosClientError('internal', 'Canceled')
+    if (confirmed && confirmed.media_id === m.uploadId && confirmed.sha256 === sha && confirmed.size === bytes.length)
+      return confirmed
     const ctl = new AbortController()
     const cancel = () => ctl.abort()
     if (m.uploadId) globalThis.addEventListener?.('offline', cancel)

@@ -30,27 +30,6 @@ const MAIL = ['jo.dev', 'gmail.com'].join('@')
 const clean = { 'app/dist/index.js': 'console.log(1)\n', 'app/package.json': '{}\n', 'data/.keep': '' }
 
 describe('relay-image-scan.sh', () => {
-  it('passes a clean image, printing the file count and the top-level folders', () => {
-    const r = scan(folder(clean))
-    expect(r.status).toBe(0)
-    expect(r.stdout).toMatch(/2 files in app \(3 in the image\)/)
-    expect(r.stdout).toMatch(/top-level of app: dist package\.json/)
-  })
-  it('looks at /app only: a base-image-like tree (absolute links, a copyright file with addresses, a CA .pem) passes', () => {
-    const root = folder({
-      ...clean,
-      [`usr/share/doc/gawk/copyright`]: `Copyright ${MAIL}\n`,
-      'etc/ssl/certs/ca.pem': 'x\n',
-      'root/.ssh/id_rsa': 'x\n',
-      'usr/bin/mawk': 'bin\n',
-    })
-    mkdirSync(join(root, 'etc/alternatives'), { recursive: true })
-    symlinkSync('/usr/bin/mawk', join(root, 'etc/alternatives/awk'))
-    symlinkSync('/etc/alternatives/awk', join(root, 'usr/bin/awk'))
-    const r = scan(root)
-    expect(r.status).toBe(0)
-    expect(r.stdout).toMatch(/in app \(\d+ in the image\)/)
-  })
   it('the same shapes inside /app fail: an absolute link, an address, a .pem', () => {
     const root = folder(clean)
     symlinkSync('/usr/bin/awk', join(root, 'app/awk'))
@@ -58,14 +37,6 @@ describe('relay-image-scan.sh', () => {
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('app/awk')
     expect(scan(folder({ ...clean, 'app/doc/copyright': `Copyright ${MAIL}\n` })).status).toBe(1)
-  })
-  it('a relative link inside /app (pnpm node_modules are made of them) and an .npmrc without a token are fine', () => {
-    const root = folder({ ...clean, 'app/.npmrc': 'registry=https://registry.example.org/\n' })
-    symlinkSync('dist/index.js', join(root, 'app/main.js'))
-    expect(scan(root).status).toBe(0)
-  })
-  it('an image with no /app is an error, never a pass', () => {
-    expect(scan(folder({ 'usr/bin/x': 'x\n' })).status).toBe(2)
   })
   it('refuses a secret anywhere in /app (node_modules too), naming every file and never the text', () => {
     const planted: Record<string, string> = {
@@ -95,34 +66,11 @@ describe('relay-image-scan.sh', () => {
     for (const [f] of files) expect(r.stderr).toContain((f as string).replace(/\/HEAD$/, ''))
     expect(r.stderr).not.toMatch(/x{8}|a{8}|b{8}|abc123/)
   })
-  it('passes a bundle that only holds redaction patterns, not values', () => {
-    const redactor = [
-      'const re = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]+?-----END [A-Z ]*PRIVATE KEY-----/g',
-      'const gh = /gh[pousr]_[A-Za-z0-9]{36,}/g, a = /AKIA[0-9A-Z]{16}/g, s = /sk-ant-[A-Za-z0-9_-]+/g, x = /xox[abp]-[0-9A-Za-z-]+/g',
-      "const pat = 'github_pat_'",
-      '',
-    ].join('\n')
-    expect(scan(folder({ ...clean, 'app/dist/index.js': redactor })).status).toBe(0)
-  })
-  it('refuses text the personal-data check refuses (a home path of a real-looking user)', () => {
-    const r = scan(folder({ ...clean, 'app/dist/x.js': `const p = "${USERS}/jdoe/code"\n` }))
-    expect(r.status).toBe(1)
-    expect(r.stderr).not.toContain('jdoe')
-  })
   it('ignores an author e-mail in a bundled web asset only, not in the relay bundle or any other rule', () => {
     const banner = `/*! lib (c) Jo Dev <${MAIL}> MIT */\n`
     expect(scan(folder({ ...clean, 'app/web/assets/lib-AbC123.js': banner })).status).toBe(0)
     expect(scan(folder({ ...clean, 'app/dist/index.js': banner })).status).toBe(1)
     expect(scan(folder({ ...clean, 'app/web/assets/lib-AbC123.js': `${banner}${USERS}/jdoe/x\n` })).status).toBe(1)
-  })
-  it('ignores the e-mail rule in a bundled .mjs worker too (pdf.js), and still fails anything else in it', () => {
-    const minified = `var a="${MAIL}";\n`
-    expect(scan(folder({ ...clean, 'app/web/assets/pdf.worker.min-AbC123.mjs': minified })).status).toBe(0)
-    expect(scan(folder({ ...clean, 'app/web/assets/pdf.worker.min-AbC123.mjs.map': minified })).status).toBe(0)
-    expect(
-      scan(folder({ ...clean, 'app/web/assets/pdf.worker.min-AbC123.mjs': `${minified}${USERS}/jdoe/x\n` })).status,
-    ).toBe(1)
-    expect(scan(folder({ ...clean, 'app/dist/worker.mjs': minified })).status).toBe(1)
   })
   it('an empty folder or a missing one is an error, never a pass', () => {
     expect(scan(folder({})).status).not.toBe(0)

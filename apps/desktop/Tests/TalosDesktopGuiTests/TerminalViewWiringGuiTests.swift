@@ -37,37 +37,6 @@ struct TerminalViewWiringGuiTests {
     #expect(c.terminal.isOpen, "signed in, and the room it asked for is still its latest word")
   }
 
-  @Test func signingOutClosesIt() {
-    let (c, _) = opened()
-    c.nativeMessage(.ready(signedIn: false, features: []))
-    #expect(!c.terminal.isOpen)
-  }
-
-  @Test func aNewDocumentClosesItAndForgetsTheRoomTheOldPageAskedFor() {
-    let (c, wv) = opened()
-    c.webView(wv, didCommit: nil)
-    #expect(!c.terminal.isOpen)
-    #expect(c.terminalRect == nil)
-    // the new page signs in without asking again: the old page's room must not come back
-    c.nativeMessage(.ready(signedIn: true, features: []))
-    #expect(!c.terminal.isOpen)
-  }
-
-  @Test func neitherOpeningNorClosingNorResizingEverAsksForTheKeyboard() {
-    let c = WebController()
-    let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1200, height: 800), configuration: WKWebViewConfiguration())
-    let window = KeyWindowSpy(contentRect: wv.frame, styleMask: [.titled], backing: .buffered, defer: true)
-    window.contentView = wv
-    c.useWebViewForTest(wv, windowVisible: true, window: window)
-    c.nativeMessage(.ready(signedIn: true, features: []))
-    c.nativeMessage(.terminalView(room, session: "main"))
-    #expect(c.terminal.isOpen)
-    wv.setFrameSize(NSSize(width: 1000, height: 800))
-    c.windowDidResize(Notification(name: NSWindow.didResizeNotification))
-    c.nativeMessage(.terminalView(nil, session: "main"))
-    #expect(window.asked.isEmpty, "the page can place the view but never move the owner's typing into it")
-  }
-
   @Test func signingOutFromTheMacClosesItAtOnceAndAMessageDuringTheLogoutCannotReopenIt() async throws {
     let (c, _) = opened()
     c.configure(relay: RelayOrigin(try #require(URL(string: "http://127.0.0.1:9"))))

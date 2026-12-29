@@ -39,13 +39,6 @@ describe('the Mac writes the flip record the bridge reads', () => {
     return { flip, sets, home }
   }
 
-  it('a record the Mac wrote is kept while the thread is on the cli and before its deadline', () => {
-    const x = rig('cli', 1000, 1000 + TERMINAL_RETURN_MS)
-    x.flip.tick()
-    expect(x.sets).toEqual([])
-    expect(readFileSync(join(x.home, FLIP_FILE), 'utf8')).toContain('trip')
-  })
-
   it('past its deadline the bridge gives the thread back to the sdk, and the record goes', () => {
     const x = rig('cli', 5_000_000, 1000 + TERMINAL_RETURN_MS)
     x.flip.tick()

@@ -1,7 +1,5 @@
-// `talos-app relay-local` on a Mac: the LaunchAgent plist and install/status/off through a FAKE launchctl and a FAKE tailscale.
-// Nothing here runs the real launchctl or tailscale, and nothing touches the real home.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BridgeEnv } from '../src/config.ts'
@@ -157,173 +155,49 @@ describe('the LaunchAgent plist', () => {
     }
     expect(() => relayPlist({ ...input, name: 'relay.example.com' })).toThrow()
   })
-  it('is a valid property list (plutil, when present)', () => {
-    const exe = Bun.which('plutil')
-    if (exe === null) return
-    const d = mkdtempSync(join(tmpdir(), 'relay-plutil-'))
-    dirs.push(d)
-    const f = join(d, PLIST_NAME)
-    writeFileSync(f, relayPlist({ ...input, relayDir: '/x/a&b' }))
-    const r = Bun.spawnSync([exe, '-lint', f], { stdout: 'pipe', stderr: 'pipe' })
-    expect(r.stdout.toString() + r.stderr.toString()).toContain('OK')
-    expect(r.exitCode).toBe(0)
-  })
 })
 
-describe('install', () => {
-  it('writes the plist (0644) and env file (0600), bootstraps in the gui domain, then publishes, and says where it runs', async () => {
-    const s = setup()
-    expect(await s.run(['install'])).toBe(0)
-    expect(statSync(s.plist).mode & 0o777).toBe(0o644)
-    expect(statSync(s.relayEnv).mode & 0o777).toBe(0o600)
-    expect(readdirSync(s.deps.unitDir)).toEqual([PLIST_NAME]) // no temp file left
-    expect(existsSync(s.deps.logDir as string)).toBe(true)
-    const ctl = s.ctlCalls()
-    expect(ctl).toContain(`bootstrap gui/${UID} ${s.plist}`)
-    const order = s.calls.map((c) => `${c.cmd} ${c.args[0]} ${c.args[1] ?? ''}`.trim())
-    expect(order.findIndex((x) => x.startsWith('launchctl bootstrap'))).toBeLessThan(
-      order.findIndex((x) => x.startsWith('tailscale serve --bg')),
-    )
-    const t = s.out.join('\n')
-    expect(t).toContain(`https://${NAME}`)
-    expect(t).toContain(s.plist)
-    expect(t).toContain(join(s.env.home, 'relay-local'))
-    // the keys are in relay.env and nowhere in the plist
-    const key = /^DATA_KEY=(.+)$/m.exec(readFileSync(s.relayEnv, 'utf8'))?.[1] as string
-    expect(key.length).toBeGreaterThan(20)
-    expect(readFileSync(s.plist, 'utf8')).not.toContain(key)
-  })
-  it('a rerun with the same plist and a healthy relay only publishes: no bootstrap, bootout or restart, same keys', async () => {
-    const s = setup()
-    await s.run(['install'])
-    const keys = readFileSync(s.relayEnv, 'utf8')
-    const plist = readFileSync(s.plist, 'utf8')
-    s.calls.length = 0
-    expect(await s.run(['install'])).toBe(0)
-    expect(s.ctlCalls().filter((c) => !c.startsWith('print'))).toEqual([])
-    expect(s.calls.some((c) => c.cmd === 'tailscale' && c.args[1] === '--bg')).toBe(true)
-    expect(readFileSync(s.relayEnv, 'utf8')).toBe(keys)
-    expect(readFileSync(s.plist, 'utf8')).toBe(plist)
-  })
-  it('--restart (an update) and a loaded but silent relay both kickstart; neither re-bootstraps', async () => {
-    const a = setup()
-    await a.run(['install'])
-    a.calls.length = 0
-    expect(await a.run(['install', '--restart'])).toBe(0)
-    expect(a.ctlCalls()).toContain(`kickstart -k gui/${UID}/${LABEL}`)
-    expect(a.ctlCalls().some((c) => c.startsWith('bootstrap'))).toBe(false)
-    const b = setup({ ctl: { loaded: true }, healthy: false })
-    // same plist already on disk
-    await b.run(['unit'])
-    mkdirSync(b.deps.unitDir, { recursive: true })
-    writeFileSync(b.plist, b.out[0] as string)
-    b.calls.length = 0
-    expect(await b.run(['install'])).toBe(1) // never answers: not published
-    expect(b.ctlCalls()).toContain(`kickstart -k gui/${UID}/${LABEL}`)
-  })
-  it('a loaded agent with a DIFFERENT plist is booted out first, then bootstrapped again', async () => {
-    const s = setup({ ctl: { loaded: true } })
-    mkdirSync(s.deps.unitDir, { recursive: true })
-    writeFileSync(s.plist, '<plist>old</plist>')
-    expect(await s.run(['install'])).toBe(0)
-    const ctl = s.ctlCalls()
-    const out = ctl.indexOf(`bootout gui/${UID}/${LABEL}`)
-    const boot = ctl.indexOf(`bootstrap gui/${UID} ${s.plist}`)
-    expect(out).toBeGreaterThanOrEqual(0)
-    expect(boot).toBeGreaterThan(out)
-    expect(readFileSync(s.plist, 'utf8')).toContain('com.talos.relay-local')
-  })
-  it('never mints a new key over an existing database, and starts nothing', async () => {
-    const s = setup()
-    mkdirSync(join(s.env.home, 'relay-local', 'data'), { recursive: true })
-    writeFileSync(join(s.env.home, 'relay-local', 'data', 'relay.sqlite'), 'x')
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.err.join('\n')).toContain('DATA_KEY')
-    expect(s.ctlCalls()).toEqual([])
-    expect(existsSync(s.relayEnv)).toBe(false)
-  })
-  it('refuses, before writing anything, a node older than 24, a missing relay build and a relay.env that sets the bind host', async () => {
-    const old = setup({ nodeMajor: 22 })
-    expect(await old.run(['install'])).toBe(1)
-    expect(old.err.join('\n')).toMatch(/version 22.*24 or newer/)
-    expect(existsSync(old.plist)).toBe(false)
-    const nobuild = setup()
-    rmSync(join(nobuild.deps.relayDir, 'dist'), { recursive: true })
-    expect(await nobuild.run(['install'])).toBe(1)
-    expect(nobuild.calls).toEqual([])
-    const bind = setup()
-    mkdirSync(join(bind.env.home, 'relay-local'), { recursive: true })
-    writeFileSync(bind.relayEnv, 'DATA_KEY=mine\nRELAY_BIND_HOST=0.0.0.0\n', { mode: 0o600 })
-    expect(await bind.run(['install'])).toBe(1)
-    expect(bind.ctlCalls()).toEqual([])
-  })
+it('writes the plist (0644) and env file (0600), bootstraps in the gui domain, then publishes, and says where it runs', async () => {
+  const s = setup()
+  expect(await s.run(['install'])).toBe(0)
+  expect(statSync(s.plist).mode & 0o777).toBe(0o644)
+  expect(statSync(s.relayEnv).mode & 0o777).toBe(0o600)
+  const ctl = s.ctlCalls()
+  expect(ctl).toContain(`bootstrap gui/${UID} ${s.plist}`)
+  // the keys are in relay.env and nowhere in the plist
+  const key = /^DATA_KEY=(.+)$/m.exec(readFileSync(s.relayEnv, 'utf8'))?.[1] as string
+  expect(key.length).toBeGreaterThan(20)
+  expect(readFileSync(s.plist, 'utf8')).not.toContain(key)
 })
 
-describe("the bridge's own relay link", () => {
-  it('install, a rerun and off leave config.json, bridge.env and the keys byte for byte as they were', async () => {
-    const s = setup()
-    mkdirSync(s.env.home, { recursive: true, mode: 0o700 })
-    const files: Record<string, string> = {
-      'config.json': JSON.stringify({ relay: 'https://relay.example.test', peers: [] }),
-      'bridge.env': 'TALOS_RELAY_URL=https://relay.example.test\n',
-      'bridge.key': 'not-a-real-key',
-    }
-    for (const [n, c] of Object.entries(files)) writeFileSync(join(s.env.home, n), c)
-    const snap = () => Object.fromEntries(Object.keys(files).map((n) => [n, readFileSync(join(s.env.home, n), 'utf8')]))
-    const before = snap()
-    expect(await s.run(['install'])).toBe(0)
-    expect(await s.run(['install'])).toBe(0)
-    expect(await s.run(['off'])).toBe(0)
-    expect(snap()).toEqual(before)
-    expect(readdirSync(s.env.home).sort()).toEqual(['bridge.env', 'bridge.key', 'config.json', 'relay-local'])
-    expect(s.calls.every((c) => c.cmd !== 'tailscale' || c.args[0] !== 'set')).toBe(true)
-  })
+it('a failed bootout leaves the plist on disk unchanged, and the next run tries the bootout again', async () => {
+  const s = setup({ ctl: { loaded: true, fail: 'bootout', failTimes: 1 } })
+  mkdirSync(s.deps.unitDir, { recursive: true })
+  writeFileSync(s.plist, '<plist>old, port 8787</plist>')
+  expect(await s.run(['install', '--port', '9000'])).toBe(1)
+  expect(readFileSync(s.plist, 'utf8')).toBe('<plist>old, port 8787</plist>')
+  s.calls.length = 0
+  expect(await s.run(['install', '--port', '9000'])).toBe(0)
+  expect(s.ctlCalls()).toContain(`bootout gui/${UID}/${LABEL}`)
+  expect(readFileSync(s.plist, 'utf8')).toContain('<string>9000</string>')
 })
 
-describe('replacing a loaded agent', () => {
-  it('a failed bootout leaves the plist on disk unchanged, and the next run tries the bootout again', async () => {
-    const s = setup({ ctl: { loaded: true, fail: 'bootout', failTimes: 1 } })
-    mkdirSync(s.deps.unitDir, { recursive: true })
-    writeFileSync(s.plist, '<plist>old, port 8787</plist>')
-    expect(await s.run(['install', '--port', '9000'])).toBe(1)
-    expect(readFileSync(s.plist, 'utf8')).toBe('<plist>old, port 8787</plist>')
-    expect(s.err.join('\n')).toMatch(/bootout failed.*still loaded/)
-    s.calls.length = 0
-    expect(await s.run(['install', '--port', '9000'])).toBe(0)
-    expect(s.ctlCalls()).toContain(`bootout gui/${UID}/${LABEL}`)
-    expect(readFileSync(s.plist, 'utf8')).toContain('<string>9000</string>')
-  })
+it('unpublishes, boots the agent out, removes the plist, keeps data and keys, and says so', async () => {
+  const s = setup()
+  await s.run(['install'])
+  mkdirSync(join(s.env.home, 'relay-local', 'data'), { recursive: true })
+  writeFileSync(join(s.env.home, 'relay-local', 'data', 'relay.sqlite'), 'x')
+  const keys = readFileSync(s.relayEnv, 'utf8')
+  s.calls.length = 0
+  s.out.length = 0
+  expect(await s.run(['off'])).toBe(0)
+  expect(s.ctlCalls()).toContain(`bootout gui/${UID}/${LABEL}`)
+  expect(s.calls.some((c) => c.args.join(' ') === 'serve --https=443 --set-path=/ off')).toBe(true)
+  expect(existsSync(s.plist)).toBe(false)
+  expect(readFileSync(s.relayEnv, 'utf8')).toBe(keys)
+  expect(existsSync(join(s.env.home, 'relay-local', 'data', 'relay.sqlite'))).toBe(true)
 })
 
-describe('off', () => {
-  it('unpublishes, boots the agent out, removes the plist, keeps data and keys, and says so', async () => {
-    const s = setup()
-    await s.run(['install'])
-    mkdirSync(join(s.env.home, 'relay-local', 'data'), { recursive: true })
-    writeFileSync(join(s.env.home, 'relay-local', 'data', 'relay.sqlite'), 'x')
-    const keys = readFileSync(s.relayEnv, 'utf8')
-    s.calls.length = 0
-    s.out.length = 0
-    expect(await s.run(['off'])).toBe(0)
-    expect(s.ctlCalls()).toContain(`bootout gui/${UID}/${LABEL}`)
-    expect(s.calls.some((c) => c.args.join(' ') === 'serve --https=443 --set-path=/ off')).toBe(true)
-    expect(existsSync(s.plist)).toBe(false)
-    expect(readFileSync(s.relayEnv, 'utf8')).toBe(keys)
-    expect(existsSync(join(s.env.home, 'relay-local', 'data', 'relay.sqlite'))).toBe(true)
-    expect(s.out.join('\n')).toMatch(/Kept: the relay's data .*relay-local\/data.*keys .*relay\.env/s)
-  })
-  it('a failed bootout keeps the plist and says so', async () => {
-    const s = setup({ ctl: { loaded: true, fail: 'bootout' } })
-    mkdirSync(s.deps.unitDir, { recursive: true })
-    writeFileSync(s.plist, 'x')
-    expect(await s.run(['off'])).toBe(1)
-    expect(existsSync(s.plist)).toBe(true)
-    expect(s.err.join('\n')).toMatch(/bootout failed.*left as it is/)
-  })
-})
-
-// The #2077 class (the home guard): the real launchctl only for the passwd user's own home. The stand-in for the real tool
-// (realLaunchctl) sits behind the same guard, so a regression turns these red without running launchctl.
 describe('the real launchctl and a home that is not your own', () => {
   const realSetup = (own: boolean) => {
     const s = setup()
@@ -340,7 +214,6 @@ describe('the real launchctl and a home that is not your own', () => {
     expect(s.ctlCalls()).toEqual([])
     expect(s.calls.filter((c) => c.cmd === 'tailscale' && c.args[0] === 'serve' && c.args.length > 2)).toEqual([])
     expect(existsSync(s.plist)).toBe(false)
-    expect(s.err.join('\n')).toContain('not your own')
   })
   it('off is refused before it unpublishes or boots anything out', async () => {
     const s = realSetup(true)

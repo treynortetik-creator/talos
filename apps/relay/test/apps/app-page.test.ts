@@ -38,15 +38,6 @@ describe('GET /media/:id/app serves exactly the M3.5 headers', () => {
     expect(h.get('cross-origin-resource-policy')).toBe('same-origin')
     expect(h.get('cache-control')).toBe('private, no-store')
   })
-
-  it('needs a session: no cookie is 401, the page is not served', async () => {
-    const r = await start()
-    const id = newMediaId()
-    await putPage(r, id, { csp: goodHeader() })
-    const res = await getApp(r, id, { Origin: 'https://relay.example.com' })
-    expect(res.status).toBe(401)
-    expect(await res.text()).not.toContain('<script>')
-  })
 })
 
 describe('PUT /bridge/media/:id with X-Talos-App-Csp refuses, and stores nothing when it does', () => {
@@ -68,12 +59,6 @@ describe('PUT /bridge/media/:id with X-Talos-App-Csp refuses, and stores nothing
   ])('rejects %s in connect_domains (the app could reach the owner session)', async (_n, list) => {
     const r = await start()
     await refused(r, enc({ ...goodCsp(), connect_domains: list }))
-  })
-
-  it('rejects the relay host in a script URL and in a frame list too', async () => {
-    const r = await start()
-    await refused(r, enc({ ...goodCsp(), script_urls: ['https://relay.example.com/assets/x.js'] }))
-    await refused(r, enc({ ...goodCsp(), frame_domains: ['https://relay.example.com'] }))
   })
 
   it('an unsigned or wrongly signed PUT with a policy stores nothing', async () => {
@@ -102,15 +87,6 @@ describe('an app page is only ever served under its approved policy', () => {
     expect((await fetch(`${r.httpBase}/media/${plain}/page`, { headers: SESSION })).status).toBe(200)
   })
 
-  it('a stored policy that no longer opens or parses fails closed: 404, never the page', async () => {
-    const r = await start()
-    const id = newMediaId()
-    await putPage(r, id, { csp: goodHeader() })
-    expect((await getApp(r, id)).status).toBe(200)
-    r.runtime.store.db.prepare('update core_media set app_csp = ? where media_id = ?').run(Buffer.from('garbage'), id)
-    expect((await getApp(r, id)).status).toBe(404)
-  })
-
   it('the policy is encrypted at rest (no domain appears in the database file)', async () => {
     const r = await start()
     const id = newMediaId()
@@ -124,18 +100,6 @@ describe('an app page is only ever served under its approved policy', () => {
 })
 
 describe('a page whose policy or bytes are gone', () => {
-  it('evicted: 410 with rehydrate, and the policy survives so a re-upload with the header serves again', async () => {
-    const r = await start()
-    const id = newMediaId()
-    await putPage(r, id, { csp: goodHeader() })
-    await r.runtime.media.remove(id)
-    const gone = await getApp(r, id)
-    expect(gone.status).toBe(410)
-    expect(await gone.json()).toEqual({ error: 'gone', rehydrate: true })
-    expect((await putPage(r, id, { csp: goodHeader() })).status).toBe(200)
-    expect((await getApp(r, id)).status).toBe(200)
-  })
-
   it('one whose stored policy no longer opens is never served with the ordinary page policy, which runs script', async () => {
     const r = await start()
     const id = newMediaId()

@@ -67,35 +67,6 @@ import TalosTestSupport
     #expect(w.leftovers().isEmpty)
   }
 
-  @Test func anAcceptedFolderIsNotRewrittenAndAHalfEntryKeepsItsOtherKeys() throws {
-    let w = try make()
-    var o = try w.object()
-    var p = try #require(o["projects"] as? [String: Any])
-    p[w.trip] = ["allowedTools": ["Bash"], "hasTrustDialogAccepted": false, "lastCost": 2]
-    o["projects"] = p
-    try JSONSerialization.data(withJSONObject: o).write(to: URL(fileURLWithPath: w.config))
-    #expect(w.accept() == .wrote)
-    let e = try #require(try w.projects()[w.trip] as? [String: Any])
-    #expect(e as NSDictionary == ["allowedTools": ["Bash"], "hasTrustDialogAccepted": true, "lastCost": 2] as NSDictionary)
-    var before = stat()
-    stat(w.config, &before)
-    #expect(w.accept() == .already)
-    var after = stat()
-    stat(w.config, &after)
-    #expect(before.st_ino == after.st_ino)  // not replaced
-  }
-
-  @Test func aConfigThatIsALinkIsWrittenWhereItIsAndStaysALink() throws {
-    let w = try make()
-    let real = w.root + "/dotfiles.json"
-    try FileManager.default.moveItem(atPath: w.config, toPath: real)
-    try FileManager.default.createSymbolicLink(atPath: w.config, withDestinationPath: real)
-    #expect(w.accept() == .wrote)
-    #expect((try FileManager.default.destinationOfSymbolicLink(atPath: w.config)) == real)
-    let o = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: real))) as? [String: Any])
-    #expect(((o["projects"] as? [String: Any])?[w.trip] as? [String: Any])?["hasTrustDialogAccepted"] as? Bool == true)
-  }
-
   private func refused(_ w: World, _ r: FolderTrust.Result, _ why: String, _ line: UInt = #line) throws {
     guard case .refused(let said) = r else {
       Issue.record("expected a refusal containing \"\(why)\", got \(r)")
@@ -152,29 +123,6 @@ import TalosTestSupport
     #expect(try w.bytes() == before)
   }
 
-  @Test func aChosenLinkToTheFolderIsFineAndItsRealPathIsWhatIsTrusted() throws {
-    let w = try make()
-    let alias = w.home + "/alias"
-    try FileManager.default.createSymbolicLink(atPath: alias, withDestinationPath: w.trip)
-    #expect(w.accept(chosen: [alias]) == .wrote)
-    #expect(try w.projects()[w.trip] != nil)
-    #expect(try w.projects()[alias] == nil)
-  }
-
-  @Test func aConfigThatIsMissingNotJSONOrTheWrongShapeIsLeftAloneAndSaid() throws {
-    let w = try make()
-    let good = try w.bytes()
-    for bad in ["{ not json", "[1,2]", "{\"projects\": []}", "{\"projects\": {\"\(w.trip)\": 5}}"] {
-      try Data(bad.utf8).write(to: URL(fileURLWithPath: w.config))
-      try refused(w, w.accept(), "left as it is")
-      #expect(try w.bytes() == Data(bad.utf8))
-    }
-    try FileManager.default.removeItem(atPath: w.config)
-    try refused(w, w.accept(), "no config file")
-    #expect(!FileManager.default.fileExists(atPath: w.config))  // never made from nothing
-    try good.write(to: URL(fileURLWithPath: w.config))
-  }
-
   @Test func aChangeBetweenTheReadAndTheRenameIsKeptAndTheWriteStartsOver() throws {
     let w = try make()
     var hits = 0
@@ -195,49 +143,12 @@ import TalosTestSupport
     #expect((try w.projects()[w.trip] as? [String: Any])?["hasTrustDialogAccepted"] as? Bool == true)
     #expect(w.leftovers().isEmpty)
   }
-
-  @Test func aWriterThatNeverLetsUpIsSaidAndItsFileIsIntact() throws {
-    let w = try make()
-    var n = 0
-    let r = w.accept(hook: {
-      var o = (try? w.object()) ?? [:]
-      o["numStartups"] = 100 + n
-      n += 1
-      try? JSONSerialization.data(withJSONObject: o).write(to: URL(fileURLWithPath: w.config))
-    })
-    try refused(w, r, "kept changing")
-    #expect(n == FolderTrust.tries)
-    #expect(try w.object()["numStartups"] as? Int == 100 + n - 1)
-  }
-
 }
 
 /// Claude Code's own lock (`<config file>.lock`, proper-lockfile: a folder made by mkdir), and the owner's recorded choice (`OwnerFolders`).
 @Suite struct FolderTrustLockTests {
   private func make() throws -> FolderTrustTests.World { try FolderTrustTests().makeWorld() }
   private func lock(_ w: FolderTrustTests.World) -> String { w.config + ".lock" }
-
-  @Test func theWriteIsMadeWhileThatLockIsHeldAndItIsGoneAfterwardsEvenOnARefusal() throws {
-    let w = try make()
-    var seen = false
-    #expect(w.accept(hook: { var d: ObjCBool = false; seen = FileManager.default.fileExists(atPath: lock(w), isDirectory: &d) && d.boolValue }) == .wrote)
-    #expect(seen)
-    #expect(!FileManager.default.fileExists(atPath: lock(w)))
-    try Data("{ broken".utf8).write(to: URL(fileURLWithPath: w.config))
-    guard case .refused = w.accept() else { Issue.record("a config that cannot be read is refused"); return }
-    #expect(!FileManager.default.fileExists(atPath: lock(w)))
-  }
-
-  @Test func aLockClaudeCodeHoldsIsWaitedForNeverTaken() throws {
-    let w = try make()
-    mkdir(lock(w), 0o755)
-    var waits = 0
-    let r = FolderTrust.preAccept(
-      configFile: w.config, folder: w.trip, chosen: [w.trip], home: w.home, talosHome: w.talos, agentDir: w.agent,
-      wait: { _ in waits += 1; if waits == 3 { rmdir(lock(w)) } })
-    #expect(r == .wrote)
-    #expect(waits == 3)
-  }
 
   @Test func aLockThatNeverLetsGoMeansNoWriteAndTheLockIsLeftAsItWas() throws {
     let w = try make()

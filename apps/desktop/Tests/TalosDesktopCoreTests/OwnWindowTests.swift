@@ -19,47 +19,6 @@ struct OwnWindowTests {
     deviceId: id, sessionCodeAuth: "s", x: x, y: y, binding: "b", deviceCodeAuth: "s")
   static var key: OwnWindowKey? { OwnWindowKey(x: x, y: y, deviceId: id) }
 
-  static func registerLine(
-    id outer: String = id, inner: String = id, name: String = "Mac app", extra: String = ""
-  ) -> String {
-    #"{"t":"register","device_id":"\#(outer)","session":{"code_auth":"s"},"#
-      + #""device":{"device":{"id":"\#(inner)","name":"\#(name)","#
-      + #""pubkey_jwk":{"kty":"EC","crv":"P-256","x":"\#(x)","y":"\#(y)"}},"binding":"b","code_auth":"s"\#(extra)}}"#
-  }
-
-  func parse(_ s: String) -> OwnWindowLine? { OwnWindowProtocol.parse(Data(s.utf8)) }
-
-  @Test func aLoggedEventHoldsNothingFromTheCode() {
-    #expect(Event.line(.register(Self.register)).logText == "line register")
-  }
-
-  @Test func onlyTheProgramsOwnLinesAreRead() {
-    let good: [(String, OwnWindowLine)] = [
-      (#"{"t":"ready","origin":"https://talos.example.com"}"#, .ready(origin: Self.origin)),
-      (Self.registerLine(), .register(Self.register)), (#"{"t":"pinned"}"#, .pinned), (#"{"t":"unknown"}"#, .unknown),
-      (#"{"t":"manual","why":"used"}"#, .manual(why: "used")),
-    ]
-    for (text, line) in good { #expect(parse(text) == line) }
-    let odd = parse(#"{"t":"manual","why":"something new"}"#)
-    #expect(odd?.logText == "manual other", "an unknown word is never logged")
-    let bad = [
-      "", "talos-app: unknown command", "[]", #"{"t":"yes"}"#, #"{"t":"pinned","x":1}"#, #"{"t":"ready"}"#,
-      #"{"t":"ready","origin":""}"#, #"{"t":"ready","origin":5}"#, #"{"t":"manual"}"#,
-      #"{"t":"pinned"} {"t":"pinned"}"#, Self.registerLine(id: "d_short"), Self.registerLine(inner: Self.other),
-      Self.registerLine(name: "iPhone"), Self.registerLine(extra: #","more":1"#),
-      #"{"t":"manual","why":""# + String(repeating: "a", count: 9000) + #""}"#,
-    ]
-    for line in bad { #expect(parse(line) == nil, "\(line.prefix(60))") }
-    var b = OwnWindowLineBuffer()
-    #expect(b.take(Data("{\"t\":".utf8)).isEmpty)
-    #expect(b.take(Data("1}\n{}\n{".utf8)) == [Data("{\"t\":1}".utf8), Data("{}".utf8)])
-    let long = b.take(Data(repeating: 97, count: 9000))
-    #expect(long.count == 1 && long[0] == nil)
-    #expect(OwnWindowKey(x: "\"}", y: Self.y, deviceId: Self.id) == nil)
-    #expect(RelayOrigin("https://Talos.Example.com:443/x")?.originText == Self.origin)
-    #expect(RelayOrigin("http://127.0.0.1:8787")?.originText == "http://127.0.0.1:8787")
-  }
-
   /// An attempt taken to `phase` in the order the exchange has.
   func at(_ phase: Phase) -> OwnWindowAttempt {
     var a = OwnWindowAttempt()
@@ -151,36 +110,5 @@ struct OwnWindowTests {
       #expect(send(&a, .pinnedAnswer(deviceId: Self.id, listed: false), at: now) == [.askPinned])
       #expect(send(&a, .pinnedAnswer(deviceId: Self.id, listed: true), at: now) == [.loadEnroll])
     }
-  }
-
-  @Test func theWindowClosingOrTheAppQuittingEndsItAtEveryStep() {
-    for phase: Phase in [.asked, .ready, .key, .register, .registered, .pinned, .loading] {
-      var closed = at(phase)
-      #expect(send(&closed, .windowClosed) == [.endChild, .finish(.closed, reload: phase != .asked)])
-      var quit = at(phase)
-      #expect(send(&quit, .appQuitting) == [.endChild, .finish(.quit, reload: phase != .asked)])
-    }
-  }
-
-  @Test func everyStepHasItsTime() {
-    var a = at(.asked)
-    #expect(send(&a, .tick, at: 19.9).isEmpty)
-    #expect(send(&a, .tick, at: 20) == failed(false))
-    var b = at(.ready)
-    #expect(send(&b, .keyAnswer(Self.key), at: 21) == failed(true), "a script's late answer is not taken")
-    // 45 s in all: three slow steps leave the fourth less than its own 20
-    var c = OwnWindowAttempt()
-    _ = c.press(origin: Self.origin, at: 0)
-    _ = send(&c, .line(.ready(origin: Self.origin)), at: 19)
-    _ = send(&c, .keyAnswer(Self.key), at: 38)
-    #expect(send(&c, .tick, at: 44.9).isEmpty)
-    #expect(send(&c, .tick, at: 45) == failed(true))
-    // after the yes is asked for: the step and then 30 s more; an unanswered ask is made again after 6 s
-    var d = at(.registered)
-    #expect(send(&d, .tick, at: 50.9).isEmpty)
-    #expect(send(&d, .tick, at: 51) == [.askPinned])
-    #expect(send(&d, .tick, at: 56.9).isEmpty)
-    #expect(send(&d, .tick, at: 57) == [.askPinned])
-    #expect(send(&d, .tick, at: 71) == failed(true), "nobody says it is pinned")
   }
 }

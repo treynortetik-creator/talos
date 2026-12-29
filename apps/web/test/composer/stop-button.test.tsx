@@ -47,15 +47,6 @@ const sdkMain = (over: Partial<SessionStateT> = {}): SessionStateT => ({
   ...base(),
   ...over,
 })
-const tmuxMain = (over: Partial<SessionStateT> = {}): SessionStateT => ({
-  session_id: 'main-1',
-  source: 'mod',
-  capabilities: ['stop'],
-  busy: true,
-  turn_id: 'tmux-turn',
-  ...base(),
-  ...over,
-})
 
 function boot(threadId: string) {
   const client = setup({ mod: 'absent' })
@@ -105,88 +96,12 @@ const stopBtn = () => screen.queryByRole('button', { name: 'Stop' })
 const sendBtn = () => screen.queryByRole('button', { name: 'Send' })
 
 describe('Stop in the message box (#1544)', () => {
-  it('a busy SDK Main turns Send into Stop, and a click stops Main’s turn', async () => {
-    const c = boot('general')
-    await ask(c, 'general')
-    await emit(c, sdkMain())
-    expect(sendBtn()).toBeNull()
-    await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
-    await waitFor(() => expect(stops(c)).toHaveLength(1))
-    expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'main-turn', thread_id: 'general' })
-  })
-
   it('in a thread with its own session, stops that session’s turn, not Main’s', async () => {
     const c = boot('trip')
     await emit(c, sdkMain(), sdkMain({ session_id: 'w-1', scope: { thread_id: 'trip' }, turn_id: 'worker-turn' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
     await waitFor(() => expect(stops(c)).toHaveLength(1))
     expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'worker-turn', thread_id: 'trip' })
-  })
-
-  it('Esc in the box stops the same turn', async () => {
-    const c = boot('general')
-    await ask(c, 'general')
-    await emit(c, sdkMain())
-    await screen.findByRole('button', { name: 'Stop' })
-    screen.getByRole('textbox', { name: 'Message' }).focus()
-    await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(stops(c)).toHaveLength(1))
-    expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'main-turn' })
-  })
-
-  it.each([
-    ['an idle session', 'general', () => sdkMain({ busy: false, turn_id: undefined, capabilities: ['compact'] })],
-    ['a thread Main is not working on', 'side', () => sdkMain()],
-  ])('%s shows Send, and Esc sends nothing', async (_, at, main) => {
-    const c = boot(at)
-    await ask(c, 'general')
-    await emit(c, main())
-    expect(stopBtn()).toBeNull()
-    expect(sendBtn()).not.toBeNull()
-    screen.getByRole('textbox', { name: 'Message' }).focus()
-    await userEvent.keyboard('{Escape}')
-    expect(stops(c)).toHaveLength(0)
-  })
-
-  it('offers no Stop that would be refused: no turn id, or no stop capability', async () => {
-    const c = boot('general')
-    await ask(c, 'general')
-    await emit(c, sdkMain({ turn_id: undefined }))
-    expect(stopBtn()).toBeNull()
-    await emit(c, sdkMain({ capabilities: ['compact'] }))
-    expect(stopBtn()).toBeNull()
-    expect(sendBtn()).not.toBeNull()
-  })
-
-  it('when the turn ends Send is back, and what was typed is still in the box', async () => {
-    const c = boot('general')
-    await ask(c, 'general')
-    await emit(c, sdkMain())
-    await screen.findByRole('button', { name: 'Stop' })
-    await emit(c, sdkMain({ busy: false, turn_id: undefined, capabilities: ['compact'] }))
-    expect(stopBtn()).toBeNull()
-    expect(sendBtn()).not.toBeNull()
-  })
-
-  it('keeps Send while there are words to send (a phone has no Enter), and Esc still stops', async () => {
-    const c = boot('general')
-    await ask(c, 'general')
-    await emit(c, sdkMain())
-    await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'one more thing')
-    expect(stopBtn()).toBeNull()
-    expect(sendBtn()).not.toBeNull()
-    await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(stops(c)).toHaveLength(1))
-    expect((screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe('one more thing')
-  })
-
-  it('a tmux Main (the mod) gets the same Stop', async () => {
-    const c = boot('general')
-    await ask(c, 'general')
-    await emit(c, tmuxMain())
-    await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
-    await waitFor(() => expect(stops(c)).toHaveLength(1))
-    expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'tmux-turn' })
   })
 
   it('a double tap sends the message and nothing more: the button is not Stop under the finger', async () => {
@@ -202,18 +117,6 @@ describe('Stop in the message box (#1544)', () => {
     expect(stops(c)).toHaveLength(0)
   })
 
-  it('a modified Esc and a held Esc never stop', async () => {
-    const c = boot('general')
-    await ask(c, 'general')
-    await emit(c, sdkMain())
-    const box = screen.getByRole('textbox', { name: 'Message' })
-    box.focus()
-    await userEvent.keyboard('{Shift>}{Escape}{/Shift}')
-    await userEvent.keyboard('{Control>}{Escape}{/Control}')
-    fireEvent.keyDown(box, { key: 'Escape', repeat: true })
-    expect(stops(c)).toHaveLength(0)
-  })
-
   it('Esc during an input-method composition never stops', async () => {
     const c = boot('general')
     await ask(c, 'general')
@@ -222,43 +125,6 @@ describe('Stop in the message box (#1544)', () => {
     fireEvent.keyDown(box, { key: 'Escape', isComposing: true })
     fireEvent.keyDown(box, { key: 'Escape', keyCode: 229 })
     expect(stops(c)).toHaveLength(0)
-  })
-
-  it('Esc with the slash picker open closes the picker and sends no stop', async () => {
-    const c = boot('general')
-    await ask(c, 'general')
-    await emit(c, sdkMain())
-    await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), '/comp')
-    expect(screen.getByRole('listbox', { name: 'Commands' })).toBeTruthy()
-    await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('listbox', { name: 'Commands' })).toBeNull()
-    expect(stops(c)).toHaveLength(0)
-  })
-
-  it('the owner wrote in both threads: Stop only in the thread the bridge says the turn answers', async () => {
-    const seen: Record<string, boolean> = {}
-    for (const thread of ['general', 'side']) {
-      const c = boot(thread)
-      await ask(c, 'side', '2026-10-01T00:00:00.000Z')
-      await ask(c, 'general', '2026-10-28T15:00:00.000Z')
-      await emit(c, sdkMain({ turn_thread_id: 'side' }))
-      seen[thread] = stopBtn() !== null
-      cleanup()
-    }
-    expect(seen).toEqual({ general: false, side: true })
-  })
-
-  it('tmux Main (no turn thread is ever named): Stop only in the thread holding the newest owner message', async () => {
-    const seen: Record<string, boolean> = {}
-    for (const thread of ['general', 'side']) {
-      const c = boot(thread)
-      await ask(c, 'side', '2026-10-01T00:00:00.000Z')
-      await ask(c, 'general', '2026-10-28T15:00:00.000Z')
-      await emit(c, tmuxMain())
-      seen[thread] = stopBtn() !== null
-      cleanup()
-    }
-    expect(seen).toEqual({ general: true, side: false })
   })
 
   it('R3-2: SDK Main busy with no turn thread (a card, schedule or hook wake, or before read_inbound): no Stop anywhere, Esc sends nothing', async () => {

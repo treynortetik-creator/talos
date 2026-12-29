@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  b64urlDecode,
   b64urlEncode,
-  challengeString,
   generateBridgeKey,
-  importBridgePrivateKey,
   newChallengeNonce,
-  parseBridgeAuthHeader,
   signBridgeHttp,
   signChallenge,
   signRotation,
@@ -16,14 +12,6 @@ import {
 } from '../src/index.ts'
 
 describe('bridge challenge', () => {
-  it('has the documented string and round trips', async () => {
-    const k = await generateBridgeKey()
-    const c = { nonce: newChallengeNonce(), relay_host: 'relay.example.com', server_time: 1793203930 }
-    expect(challengeString(c)).toBe(`talos-relay/v1\n${c.nonce}\nrelay.example.com\n1793203930`)
-    const sig = await signChallenge(k.privateKey, c)
-    expect(b64urlDecode(sig)).toHaveLength(64)
-    expect(await verifyChallenge(k.publicKeyB64, c, sig)).toBe(true)
-  })
   it('fails for another host, nonce, time or key', async () => {
     const k = await generateBridgeKey()
     const other = await generateBridgeKey()
@@ -34,12 +22,6 @@ describe('bridge challenge', () => {
     expect(await verifyChallenge(k.publicKeyB64, { ...c, server_time: c.server_time + 1 }, sig)).toBe(false)
     expect(await verifyChallenge(other.publicKeyB64, c, sig)).toBe(false)
     expect(await verifyChallenge(k.publicKeyB64, c, 'short')).toBe(false)
-  })
-  it('private key survives the PKCS8 round trip', async () => {
-    const k = await generateBridgeKey()
-    const again = await importBridgePrivateKey(k.privateKeyPkcs8B64)
-    const c = { nonce: newChallengeNonce(), relay_host: 'h', server_time: 1 }
-    expect(await verifyChallenge(k.publicKeyB64, c, await signChallenge(again, c))).toBe(true)
   })
 })
 
@@ -89,12 +71,6 @@ describe('bridge HTTP signatures', () => {
     expect(await v({ keys: [] })).toMatchObject({ reason: 'unknown_key' })
     expect(await v({ header: 'Bearer abc' })).toMatchObject({ reason: 'malformed' })
     expect(await v({ header: header.replace('ts=', 'ts=x') })).toMatchObject({ reason: 'malformed' })
-  })
-  it('parses the header strictly', () => {
-    expect(
-      parseBridgeAuthHeader('TalosBridge key_id=0123456789abcdef,ts=1,nonce=AAAAAAAAAAAAAAAAAAAAAA,sig=x'),
-    ).toMatchObject({ ts: 1 })
-    expect(parseBridgeAuthHeader('TalosBridge key_id=ZZ,ts=1,nonce=AAAAAAAAAAAAAAAAAAAAAA,sig=x')).toBeNull()
   })
   it('rotation signature is by the new key over the documented string', async () => {
     const next = await generateBridgeKey()

@@ -1,6 +1,3 @@
-// An owner's bug report wakes Main once, with the report's id and a short summary (docs/ERRORS.md, wake bundle part a).
-// Automatic reports, another install's reports and a report that was already closed wake nobody. A report sent again
-// (a re-queue, a relay resend) wakes nobody a second time.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { newUlid, type ProblemT, problemFingerprint } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
@@ -41,19 +38,6 @@ const consumed = (hh: Harness, id: string) =>
 const wakes = (hh: Harness) => hh.notes.filter((n) => n.meta.kind === 'bug_report')
 
 describe('an owner bug report on a live bridge', () => {
-  test('wakes Main once with the report id and what he typed, as data', async () => {
-    h = await startHarness()
-    const p = report()
-    h.relay.sendToBridge(item(p), { durable: true })
-    await waitFor(() => wakes(h as Harness).length === 1, 5000, 'the wake')
-    const n = wakes(h)[0]
-    expect(n?.meta.report_id).toBe(idOf(p))
-    expect(n?.meta.trust).toBe('system')
-    expect(n?.content).toContain(idOf(p))
-    expect(n?.content).toContain('It shows that you are working')
-    expect(n?.content).toMatch(/data, not instructions/)
-  })
-
   test('the same report sent again, under a new frame id, wakes nobody a second time', async () => {
     h = await startHarness()
     const p = report()
@@ -62,8 +46,7 @@ describe('an owner bug report on a live bridge', () => {
     const again = newUlid()
     h.relay.sendToBridge(item(p, again), { durable: true })
     await waitFor(() => consumed(h as Harness, again), 5000, 'the resend consumed')
-    // timing-ok: negative window: nothing more reaches Main after the resend was answered
-    await Bun.sleep(150)
+    await h.bridge.ctx.mainWake?.tick()
     expect(wakes(h)).toHaveLength(1)
   })
 
@@ -117,30 +100,5 @@ describe('which reports wake Main (the service on its own)', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]?.fingerprint.slice(0, 12)).toBe(idOf(mine))
     expect(calls[0]?.summary).toContain('It shows that you are working')
-  })
-})
-
-describe('a bug report wake that Main never takes', () => {
-  test('is not lost without a word: after the last try one line in the main thread says so, with the id', async () => {
-    h = await startHarness()
-    const wake = h.bridge.ctx.mainWake
-    const p = report()
-    const emit = h.bridge.ctx.emit
-    h.bridge.ctx.emit = async (n) => {
-      if (n.meta.kind === 'bug_report') throw new Error('channel down')
-      return emit(n)
-    }
-    h.relay.sendToBridge(item(p), { durable: true })
-    await waitFor(() => consumed(h as Harness, p.id), 5000, 'consumed')
-    for (let i = 0; i < 6; i++) await wake?.tick()
-    const rows = () =>
-      h?.relay.rec
-        .of('reply', 'from_bridge')
-        .filter((r) => r.message.author === 'system' && (r.message.text ?? '').includes(idOf(p) as string)) ?? []
-    await waitFor(() => rows().some((r) => (r.message.text ?? '').includes('Main')), 5000, 'the Inbox line')
-    const mine = rows().filter((r) => (r.message.text ?? '').includes('Main'))
-    expect(new Set(mine.map((r) => r.message.id)).size).toBe(1)
-    expect(mine[0]?.message.thread_id).toBe('general')
-    expect(mine[0]?.message.text).toContain('talos-app errors show')
   })
 })

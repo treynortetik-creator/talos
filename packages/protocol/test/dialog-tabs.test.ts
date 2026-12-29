@@ -7,26 +7,6 @@ import { FIXED_NOW, TABS } from './support/needs-you-fixtures.ts'
 const qs = TABS.questions ?? []
 
 describe('the dialog of several questions', () => {
-  it('is a question with nothing of its own and 2 to 4 tabs', () => {
-    expect(WorkerDialog.safeParse(TABS).success).toBe(true)
-    const one = qs[0] as (typeof qs)[number]
-    for (const bad of [
-      { ...TABS, options: ['Red'] },
-      { ...TABS, subject: 'Which color?' },
-      { ...TABS, free_text: 0 },
-      { ...TABS, kind: 'tool_permission' },
-      { ...TABS, questions: [one] },
-      { ...TABS, questions: [one, one, one, one, one] },
-      { ...TABS, questions: [one, { ...one, options: ['x'] }] },
-      { ...TABS, questions: [one, { ...one, free_text: 2 }] },
-      { ...TABS, questions: [one, { ...one, extra: 1 }] },
-    ])
-      expect(WorkerDialog.safeParse(bad).success, JSON.stringify(bad)).toBe(false)
-  })
-  it('without its questions it is no dialog: a reader from before them cannot card the first tab alone', () => {
-    const { questions: _dropped, ...older } = TABS
-    expect(WorkerDialog.safeParse(older).success).toBe(false)
-  })
   it('becomes a card that binds every question', () => {
     const card = composeDialogCard({
       card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T40A',

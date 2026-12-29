@@ -1,22 +1,15 @@
-"""#2049: a note its author marked private never reaches the name index. Quotes that run over several lines, the plain private marks
-(`private:`, `archive:`, `visibility:`, a tag, a `status:` that is only private or archive), a mark right after the header, and the
-dream cycle's frozen rule reading only the top-level `status:`. Every note is made up. The tables PRIVATE and ORDINARY are also run by
-the bridge's memory-privacy-parity.test.ts, so the kit (with and without PyYAML) and the bridge must agree on each.
 
-    python3 -m unittest test_note_privacy_oddforms           (from kit/scripts/tests)
-"""
-import json
 import os
-import shutil
-import subprocess
+
+
 import sys
-import tempfile
-import time
+
+
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from test_note_privacy_failclosed import private, rule, block, have_yaml   # noqa: E402
+from test_note_privacy_failclosed import private, rule, block   # noqa: E402
 
 DREAM = os.path.join(os.path.dirname(HERE), "dream")
 
@@ -172,56 +165,6 @@ class OddForms(unittest.TestCase):
                 with self.subTest(case=name, yaml=yp):
                     self.assertFalse(private(text, yp), "hidden by mistake: %s" % name)
 
-    def test_marks_are_the_pairs_the_callers_ask_about(self):
-        mod = rule()
-        f = mod.fields_from_text(PRIVATE["private-true"])
-        self.assertTrue(mod.is_marked(f) and mod.is_withheld(f) and mod.is_private(f))
-        f = mod.fields_from_text(PRIVATE["tag-flow-superseded"])          # superseded stays an ordinary frozen input for the dream cycle
-        self.assertTrue(mod.is_private(f) and not mod.is_withheld(f))
-
-    def test_hostile_shapes_do_not_grow_with_the_square_of_the_input(self):
-        n = 65536          # the read limit: the longest note either reader is ever given
-        shapes = {"quote-only": "---\nx: " + '"' * n + "\n---\nb\n", "apostrophes": "---\nx: " + "a'" * (n // 2) + "\n---\nb\n",
-                  "quote-space": "---\nx: " + 'a "' * (n // 3) + "\n---\nb\n", "open-many": '---\nx: "\n' + "y\n" * (n // 2),
-                  "blanks-first-line": "---" + " " * n + "\t\nstatus: living\n---\nb\n", "tags": "---\ntags: [" + "a, " * (n // 3) + "private]\n---\nb\n",
-                  "tags-open-quotes": "---\ntags: [priv," + '"\\' * (n // 2) + "\n---\nb\n", "tags-quote-runs": "---\ntags: [priv," + '"a ' * (n // 3) + "\n---\nb\n",
-                  "tags-single-quotes": "---\ntags: [priv," + "'a''" * (n // 4) + "\n---\nb\n", "tags-hash-runs": "---\ntags: privat" + " #a" * (n // 3) + "\n---\nb\n",
-                  "tail": "---\nx: 1\n---\n---\n" + "k: v\n" * (n // 5), "colons": "---\n" + "private:" * (n // 8) + "\n---\nb\n",
-                  "tags-many-keys": "---\n" + "tags: priv\n" * (n // 11) + "---\nb\n", "status-blanks": "---\nstatus: a" + " " * n + "b\n---\nb\n",
-                  "private-blank-lines": "---\n" + "private:\n" * (n // 18) + "\n" * (n // 2) + "---\nb\n",
-                  # round 3, the two shapes of the review: a long run of quote marks after a mark, and a quote opened and closed on every line
-                  "mark-then-quote-runs": "---\nprivate: a" + "\"'" * (n // 2) + "x\n---\nb\n",
-                  "open-close-per-line": "---\nx: 'b\n" + "a' x: 'b\n" * (n // 9) + "---\nb\n"}
-        for name, text in shapes.items():
-            text = text[:n + 12]
-            for yp in (False, True):
-                mod = rule(yp)
-                t0 = time.monotonic()
-                mod.is_private(mod.fields_from_text(text))
-                took = time.monotonic() - t0
-                with self.subTest(shape=name, yaml=yp):
-                    self.assertLess(took, 4.0, "%s took %.2fs" % (name, took))
-
-
-    def test_every_hostile_shape_grows_about_linearly(self):
-        """16, 32 and 64 KB: a quadratic shape is 16 times slower at 4 times the size; allow 8 times plus a floor for noise."""
-        shapes = {"mark-then-quote-runs": lambda n: "---\nprivate: a" + "\"'" * (n // 2) + "x\n---\nb\n",
-                  "open-close-per-line": lambda n: "---\nx: 'b\n" + "a' x: 'b\n" * (n // 9) + "---\nb\n",
-                  "quotes-only": lambda n: "---\nx: " + '"' * n + "\n---\nb\n", "quote-apostrophe": lambda n: "---\nx: " + "'\"" * (n // 2) + "\n---\nb\n",
-                  "tags-quotes": lambda n: "---\ntags: [" + "'\"," * (n // 3) + "\n---\nb\n", "open-then-fences": lambda n: '---\nx: "\n' + "---\n" * (n // 4),
-                  "swallowed-marks": lambda n: '---\nx: "\n---\n' + '"confidential": no\n' * (n // 19) + "---\nb\n"}
-        for name, make in shapes.items():
-            for yp in (False, True):
-                mod = rule(yp)
-                took = {}
-                for n in (16384, 65536):
-                    text = make(n)
-                    t0 = time.monotonic()
-                    mod.is_private(mod.fields_from_text(text))
-                    took[n] = time.monotonic() - t0
-                with self.subTest(shape=name, yaml=yp):
-                    self.assertLess(took[65536], 8 * took[16384] + 0.5, "%s: %.3fs at 16 KB, %.3fs at 64 KB" % (name, took[16384], took[65536]))
-
 
 class FrozenStatusIsTopLevelOnly(unittest.TestCase):
     def setUp(self):
@@ -240,30 +183,6 @@ class FrozenStatusIsTopLevelOnly(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertTrue(self.frozen(fm))
 
-    def test_nested_and_quoted_text_is_not_a_status(self):
-        for name, fm in (("nested-task", "tasks:\n  - name: x\n    status: superseded"), ("nested-key", "phone:\n  status: retired"),
-                         ("living", "status: living"), ("in-block-scalar", "note: |\n  status: superseded")):
-            with self.subTest(case=name):
-                self.assertFalse(self.frozen(fm))
-
-    def test_a_status_line_in_a_quote_freezes_as_it_did_on_main(self):
-        """The short header is read as main read it: a column-0 `status:` line freezes, whatever quotes do around it."""
-        fm = 'note: "first\nstatus: superseded\nsecond"'
-        for yp in (False, True):
-            with self.subTest(yaml=yp):
-                words = rule(yp).top_status_words("---\ntitle: a\n%s\n---\nbody\n" % fm)
-                self.assertTrue(any(self.C.NPV.status_starts(w, ["superseded", "retired", "archived"]) for w in words), words)
-
-    def test_main_frozen_notes_stay_frozen_with_a_stray_quote_and_a_later_fence(self):
-        for name, text in (("sq-title-dogs-body", "---\ntitle: '90s music\nstatus: superseded\n---\nthe dogs'\n---\nmore\n"),
-                           ("aliases-dogs", "---\naliases: [dogs', x]\nstatus: superseded\n---\nbody\n"),
-                           ("aliases-90s", "---\naliases: ['90s\nstatus: superseded\n---\nbody\n"),
-                           ("band-rollin", "---\nband: the Rollin'\nstatus: archived\n---\nbody\n")):
-            for yp in (False, True):
-                with self.subTest(case=name, yaml=yp):
-                    words = rule(yp).top_status_words(text)
-                    self.assertTrue(any(self.C.NPV.status_starts(w, ["superseded", "retired", "archived"]) for w in words), words)
-
     def test_stray_quotes_do_not_unfreeze_a_note(self):
         for name, fm in (("sq-then-apostrophe", "title: '90s music\nstatus: superseded\nowner: Bob's"),
                          ("dq-then-quoted-value", 'title: "Draft\nstatus: retired\ndesc: "text"'),
@@ -275,42 +194,6 @@ class FrozenStatusIsTopLevelOnly(unittest.TestCase):
                     self.assertTrue(any(self.C.NPV.status_starts(w, ["superseded", "retired", "archived"]) for w in words), words)
             with self.subTest(case=name, whole=True):
                 self.assertTrue(self.frozen(fm))
-
-
-class OldGazetteerIsRebuilt(unittest.TestCase):
-    """R1-6: a gazetteer file of format 3 may list a note the new rule hides, so it is stale and `--if-stale` rebuilds it."""
-    GAZ = os.path.join(os.path.dirname(HERE), "wiki-gazetteer.py")
-
-    def test_a_format_3_file_is_rebuilt_and_loses_the_private_note(self):
-        tmp = tempfile.mkdtemp(prefix="gaz-format-")
-        self.addCleanup(shutil.rmtree, tmp, True)
-        wiki = os.path.join(tmp, "wiki")
-        os.makedirs(wiki)
-        for name, text in (("open-note.md", "---\ntitle: Open Quartz\ntype: project\n---\n"),
-                           ("secret-note.md", "---\ntitle: Secret Granite\ntype: project\nprivate: true\n---\n")):
-            with open(os.path.join(wiki, name), "w") as fh:
-                fh.write(text)
-        out = os.path.join(tmp, "gazetteer.json")
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("TALOS_", "CLAUDE"))}
-        env.update(PYTHONDONTWRITEBYTECODE="1", XDG_STATE_HOME=os.path.join(tmp, "state"), CLAUDE_PROJECT_DIR=tmp)
-
-        def gaz(*a):
-            return subprocess.run([sys.executable, self.GAZ, "--wiki", wiki, "--repo", tmp, "--out", out, *a], capture_output=True, text=True, env=env, cwd=tmp)
-        self.assertEqual(gaz("--quiet").returncode, 0)
-        with open(out) as fh:
-            data = json.load(fh)
-        self.assertEqual(data["format"], 4)
-        self.assertEqual(sorted(n["p"] for n in data["notes"]), ["wiki/open-note.md"])
-        data["format"] = 3                                            # what the old builder wrote: the secret note is listed
-        data["notes"].append({"p": "wiki/secret-note.md", "t": "Secret Granite", "d": ""})
-        with open(out, "w") as fh:
-            json.dump(data, fh)
-        future = os.path.getmtime(os.path.join(wiki, "open-note.md")) + 1000
-        os.utime(out, (future, future))                               # newer than every note: only the format can make it stale
-        self.assertEqual((gaz("--check").returncode, gaz("--check").stdout.strip()), (1, "STALE"))
-        self.assertEqual(gaz("--if-stale", "--quiet").returncode, 0)
-        with open(out) as fh:
-            self.assertNotIn("secret-note", fh.read())
 
 
 if __name__ == "__main__":

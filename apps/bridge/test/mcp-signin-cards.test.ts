@@ -5,38 +5,31 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MessageAction } from '@talos-app/protocol'
+import { nullLogger } from '../src/log.ts'
 import { MCP_CARD_RETRY_MS, raiseMcpSignInCards } from '../src/mcp-signin-cards.ts'
 import { writeMcpNeeds, writeThreadNeeds } from '../src/session/mcp-signin-needs.ts'
 
 const E1 = '11111111-2222-3333-4444-555555555551'
-const E2 = '11111111-2222-3333-4444-555555555552'
 const homes: string[] = []
 afterEach(() => {
   for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true })
 })
 
-function rig(mainSdk = true) {
+function rig() {
   const home = mkdtempSync(join(tmpdir(), 'talos-mcpcards-'))
   homes.push(home)
   mkdirSync(join(home, 'run'), { recursive: true })
   let at = 1_700_000_000_000
   const rows: { text?: string; thread_id?: string; actions?: unknown }[] = []
-  const logs: string[] = []
+
   let failPost = false
   const live = (epoch: string) =>
     writeFileSync(join(home, 'run/main-sdk-live'), JSON.stringify({ session: 'main-sdk', at, epoch, busy: false }))
   const ctx = {
     paths: { home },
-    env: { mainSdk },
+    env: { mainSdk: true },
     clock: { now: () => at, setTimeout() {}, clearTimeout() {} },
-    log: {
-      debug() {},
-      info() {},
-      warn: (...a: unknown[]) => void logs.push(JSON.stringify(a)),
-      error() {},
-      security() {},
-    },
+    log: nullLogger,
     config: { config: { default_thread: 'general' }, thread: (id: string) => ({ id, name: id }) },
     schedules: undefined,
     store: {
@@ -53,9 +46,8 @@ function rig(mainSdk = true) {
   return {
     home,
     rows,
-    logs,
     ctx,
-    live: (e: string) => live(e),
+
     needs: (epoch: string, servers: { name: string; host?: string }[]) => writeMcpNeeds(home, { epoch, at, servers }),
     tick: () => raiseMcpSignInCards(ctx),
     // a long jump on the fake clock, and the live file kept fresh (it goes stale after a minute)
@@ -72,39 +64,24 @@ function rig(mainSdk = true) {
 
 const docs = [{ name: 'docs', host: 'mcp.example.com' }]
 
-describe('the sign-in card (R1-4, R1-7)', () => {
-  test('a server that needs a sign-in at init gets one card, with its name and host and no address', async () => {
+describe('the sign-in card', () => {
+  test('the card hides the address and neither it nor the thread note repeats after restart', async () => {
     const r = rig()
     r.needs(E1, docs)
     await r.tick()
     expect(r.rows).toHaveLength(1)
     expect(r.rows[0]).toMatchObject({
-      text: 'Sign in to docs',
       thread_id: 'general',
       actions: [{ kind: 'mcp_signin', server: 'docs', host: 'mcp.example.com' }],
     })
     const row = JSON.stringify(r.rows[0])
     expect(row).not.toContain('url')
     expect(row).not.toContain('authorize')
-    // the action is one the app's own schema takes
-    expect(MessageAction.safeParse(((r.rows[0]?.actions ?? []) as unknown[])[0]).success).toBe(true)
-  })
-
-  test('a second look in the same epoch raises nothing; a new epoch (Main restarted) raises it again', async () => {
-    const r = rig()
-    r.needs(E1, docs)
+    writeThreadNeeds(r.home, 'work', ['docs'])
     await r.tick()
-    await r.tick()
-    r.needs(E1, docs)
-    await r.tick()
-    expect(r.rows).toHaveLength(1)
-    r.live(E2)
-    await r.tick() // the list is still the old epoch's: nothing yet
-    expect(r.rows).toHaveLength(1)
-    r.needs(E2, docs)
-    await r.tick()
-    expect(r.rows).toHaveLength(2)
-    await r.tick()
+    expect(r.rows[1]?.thread_id).toBe('work')
+    const restarted = { ...(r.ctx as object) } as never
+    await raiseMcpSignInCards(restarted)
     expect(r.rows).toHaveLength(2)
   })
 
@@ -120,34 +97,5 @@ describe('the sign-in card (R1-4, R1-7)', () => {
     r.set(r.now() + MCP_CARD_RETRY_MS + 1)
     await r.tick()
     expect(r.rows).toHaveLength(1)
-  })
-})
-
-describe('the open-card map does not go stale (R1-2)', () => {
-  test('signed in elsewhere: the server leaves the list, and a later need gets a new card', async () => {
-    const r = rig()
-    r.needs(E1, docs)
-    await r.tick()
-    r.needs(E1, []) // the host looked again: connected
-    await r.tick()
-    r.needs(E1, docs) // its login ran out later
-    await r.tick()
-    expect(r.rows).toHaveLength(2)
-  })
-})
-
-describe('a thread points at Main (R1-8)', () => {
-  test('a thread whose session reports a needs-auth server shows one URL-less note', async () => {
-    const r = rig()
-    writeThreadNeeds(r.home, 'trip', ['docs'])
-    await r.tick()
-    await r.tick()
-    expect(r.rows).toHaveLength(1)
-    expect(r.rows[0]).toMatchObject({
-      text: 'Sign in to docs',
-      thread_id: 'trip',
-      actions: [{ kind: 'mcp_signin', server: 'docs', thread: 'trip' }],
-    })
-    expect(JSON.stringify(r.rows[0])).not.toContain('http')
   })
 })

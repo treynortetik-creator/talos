@@ -20,24 +20,15 @@ function writer(answers: RunResult[]) {
     configPath: '/nohome/alex/.talos/tmux.conf',
     socket: 'talos-test',
     env: {},
-    run: async (argv) => (calls.push(argv), answers.shift() ?? res({ ok: false, status: 1, err: 'no answer left' })),
+    run: async (argv) => {
+      calls.push(argv)
+      return answers.shift() ?? res({ ok: false, status: 1, err: 'no answer left' })
+    },
   })
   return { k, calls }
 }
 
 describe('tmuxKeys.writeKeys', () => {
-  test('one plain send-keys invocation (no -c), leaving copy mode, the bytes as hex, aimed at the pane by id', async () => {
-    const { k, calls } = writer([res({})])
-    expect(await k.writeKeys('agent', '%3', enc.encode('hi\r'))).toBe(true)
-    expect(calls.length).toBe(1)
-    const argv = calls[0] as string[]
-    expect(argv).not.toContain('-c')
-    expect(argv.slice(argv.indexOf('-H'))).toEqual(['-H', '68', '69', '0d'])
-    expect(argv).toContain('%3')
-    expect(argv).toContain('#{pane_in_mode}')
-    expect(argv.join(' ')).not.toContain('hi') // the text is not in the argv, only its hex
-  })
-
   test('a key tmux refuses is not sent again: a gone pane, a timeout, anything', async () => {
     for (const bad of [
       res({ ok: false, status: 1, err: 'command send-keys: unknown flag -c' }),

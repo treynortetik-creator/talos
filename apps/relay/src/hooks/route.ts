@@ -1,13 +1,15 @@
 // Stores kept events and routes them (spec 7.1 step 7-8): inbox.item to apps, a timeline Message for non-inbox threads,
 // hook.event to the bridge, one push per batch for Priority items. During the quiet window events are collected only.
 
-import type { NormalizedEventT, PushIntent } from '@talos-app/protocol'
+import type { FrameOf, NormalizedEventT, PushIntent } from '@talos-app/protocol'
 import { isQuiet, newId, newUlid } from '@talos-app/protocol'
+import { openJson } from '../core/crypto.ts'
 import { threadHolds } from '../core/thread-rule.ts'
 import { openEvent, sealEvent } from './event-seal.ts'
 import { itemOf } from './inbox.ts'
+import { dedupFirstSeen } from './store.ts'
 import type { EventRow, HooksRuntime } from './types.ts'
-import { DAY_MS, passthroughHoldMs } from './types.ts'
+import { DAY_MS, DEDUP_TTL_MS, passthroughHoldMs } from './types.ts'
 
 /** Inbox "Priority" tab = high + normal (spec 7.3); those are the events that earn a push. */
 const PUSH_PRIORITIES = new Set(['high', 'normal'])
@@ -234,51 +236,63 @@ export function stripInternal(
 /** The Mac has the frame: stamp every event it carried; passthrough rows lose their raw payload once all are delivered. */
 export function markDelivered(rt: HooksRuntime, frameId: string): void {
   const { db } = rt.services
-  const rows = db
-    .prepare(
-      'select event_id, raw_id, passthrough, created_at from hooks_events where bridge_frame_id = ? and delivered_at is null',
-    )
-    .all(frameId) as Array<{ event_id: string; raw_id: string | null; passthrough: number; created_at: number }>
-  if (rows.length === 0) return
-  db.prepare('update hooks_events set delivered_at = ? where bridge_frame_id = ? and delivered_at is null').run(
-    rt.now(),
-    frameId,
-  )
-  for (const r of rows) {
-    if (!r.passthrough) continue
-    if (r.raw_id) wipeRawIfDone(rt, r.raw_id)
-    // Work passthrough content must not stay on the relay once the Mac has it (spec 7.5): drop the row and app copies.
-    rt.services.db.prepare('delete from hooks_events where event_id = ?').run(r.event_id)
-    dropAppCopies(rt, r.event_id, r.created_at)
-  }
+  const pending = db.prepare('select 1 from hooks_events where bridge_frame_id = ? and delivered_at is null')
+  if (!pending.get(frameId)) return
+  // The hub may already have dropped the outbox row. Keep the ack for the sweep until cleanup commits.
+  const key = `ack:${frameId}`
+  dedupFirstSeen(rt, key, DEDUP_TTL_MS)
+  db.transaction(() => {
+    const rows = db
+      .prepare(
+        `update hooks_events set delivered_at = ? where bridge_frame_id = ? and delivered_at is null
+         returning event_id, raw_id, thread, passthrough, created_at`,
+      )
+      .all(rt.now(), frameId) as Array<Pick<EventRow, 'event_id' | 'raw_id' | 'thread' | 'passthrough' | 'created_at'>>
+    for (const r of rows) if (r.passthrough) dropPassthrough(rt, r)
+    db.prepare('delete from hooks_dedup where key = ?').run(key)
+  })()
 }
 
-/**
- * The same event also went to the apps as an `inbox.item` (and a `message.stored` line in its thread), which the relay
- * keeps in its replay buffer for BUFFER_DAYS. Passthrough content must leave that buffer too.
- */
-export function dropAppCopies(rt: HooksRuntime, eventId: string, sinceMs: number): void {
+type Copy = { seq: number; frame_id: string; body: Buffer; type: 'inbox.item' | 'message.stored' }
+
+export function dropPassthrough(
+  rt: HooksRuntime,
+  r: Pick<EventRow, 'event_id' | 'raw_id' | 'thread' | 'created_at'>,
+): void {
   const { db, crypto } = rt.services
-  const rows = db
-    .prepare(
-      "select seq, frame_id, body from core_events where type in ('inbox.item', 'message.stored') and created_at >= ?",
-    )
-    .all(sinceMs - 1000) as Array<{ seq: number; frame_id: string; body: Buffer }>
-  for (const row of rows) {
+  const owns = (row: Copy) => {
     try {
-      const f = JSON.parse(new TextDecoder().decode(crypto.decrypt(row.body, `core_events:${row.frame_id}`))) as {
-        item?: { id?: string }
-        message?: { event_id?: string }
-      }
-      if (f.item?.id === eventId || f.message?.event_id === eventId)
-        db.prepare('delete from core_events where seq = ?').run(row.seq)
+      const f = openJson<FrameOf<'inbox.item'> | FrameOf<'message.stored'>>(
+        crypto,
+        row.body,
+        `core_events:${row.frame_id}`,
+      )
+      return f.type === row.type && (f.type === 'inbox.item' ? f.item.id : f.message.event_id) === r.event_id
     } catch {
-      // an unreadable row is not ours to judge
+      return false
     }
   }
+  const inbox = r.thread === 'inbox'
+  let copies = db
+    .prepare(
+      `select e.seq, e.frame_id, e.body, e.type from core_dedup d join core_events e on e.seq = d.seq
+       where (d.key = ? and e.type = 'inbox.item') or (d.key = ? and e.type = 'message.stored')`,
+    )
+    .all(`hi:${r.event_id}`, inbox ? null : `hm:${r.event_id}`) as Copy[]
+  if (copies.length !== (inbox ? 1 : 2) || !copies.every(owns)) {
+    const rows = db
+      .prepare(
+        "select seq, frame_id, body, type from core_events where type in ('inbox.item', 'message.stored') and created_at >= ?",
+      )
+      .all(r.created_at - 1000) as Copy[]
+    copies = rows.filter(owns)
+  }
+  for (const row of copies) db.prepare('delete from core_events where seq = ?').run(row.seq)
+  db.prepare('delete from hooks_events where event_id = ?').run(r.event_id)
+  if (r.raw_id) wipeRawIfDone(rt, r.raw_id)
 }
 
-export function wipeRawIfDone(rt: HooksRuntime, rawId: string): void {
+function wipeRawIfDone(rt: HooksRuntime, rawId: string): void {
   const { db } = rt.services
   const open = db
     .prepare('select 1 from hooks_events where raw_id = ? and passthrough = 1 and delivered_at is null limit 1')

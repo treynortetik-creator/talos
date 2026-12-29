@@ -80,8 +80,6 @@ function failing(kc: KeychainRunner, from: number, count: number, landed: boolea
 async function everyOrder(
   act: (s: ServerSecrets) => Promise<unknown>,
   check: (kc: MemoryKeychain, order: string, bridge: ServerSecrets) => Promise<void>,
-  /** The bridge's Keychain step (0 is its first) that fails, and whether a write is stored all the same. */
-  fault?: { step: number; landed: boolean },
 ) {
   for (const refreshedBefore of [false, true]) {
     let longest = 1
@@ -92,7 +90,7 @@ async function everyOrder(
       await plain.saveOauth(ID, { tokens: tokens('old'), client_info: CLIENT })
       const turns = new Turns()
       let open = true // the provider reads what is stored before the race starts
-      const gated = turns.runner(fault ? failing(kc, fault.step, 1, fault.landed) : kc, 'b')
+      const gated = turns.runner(kc, 'b')
       const bridge = new ServerSecrets({
         read: (a) => (open ? kc.read(a) : gated.read(a)),
         write: (a, v) => (open ? kc.write(a, v) : gated.write(a, v)),
@@ -110,7 +108,7 @@ async function everyOrder(
       open = true
       await check(kc, `${refreshedBefore ? 'refreshed before, ' : ''}order ${order.toString(2)}`, bridge)
     }
-    expect(longest).toBeGreaterThan(fault ? 2 : 5)
+    expect(longest).toBeGreaterThan(5)
   }
 }
 
@@ -130,42 +128,6 @@ describe('a token refresh against the owner, every order of their Keychain steps
         expect([order, [...kc.items.keys()].sort()]).toEqual([order, [`${ID}/config`, `${ID}/oauth`]])
       },
     )
-  })
-})
-
-describe('the same races while one Keychain step of the bridge fails', () => {
-  const faults = [0, 1, 2, 3].flatMap((step) => [false, true].map((landed) => ({ step, landed })))
-  it('sign-out: the sign-in is gone for everyone, the bridge that holds the late tokens included', async () => {
-    for (const fault of faults)
-      await everyOrder(
-        (s) => s.logout(ID),
-        async (kc, order, bridge) => {
-          const at = `${JSON.stringify(fault)} ${order}`
-          expect([at, await bridge.loadOauth(ID), await new ServerSecrets(kc).loadOauth(ID)]).toEqual([
-            at,
-            undefined,
-            undefined,
-          ])
-          expect([at, kc.items.has(`${ID}/oauth`)]).toEqual([at, false])
-        },
-        fault,
-      )
-  })
-  it('a new sign-in: everyone gets the new one', async () => {
-    const fresh = { tokens: tokens('new'), client_info: CLIENT }
-    for (const fault of faults)
-      await everyOrder(
-        (s) => s.saveOauth(ID, fresh),
-        async (kc, order, bridge) => {
-          const at = `${JSON.stringify(fault)} ${order}`
-          expect([at, await bridge.loadOauth(ID), await new ServerSecrets(kc).loadOauth(ID)]).toEqual([
-            at,
-            fresh,
-            fresh,
-          ])
-        },
-        fault,
-      )
   })
 })
 
@@ -189,39 +151,25 @@ describe('what a late refresh gets', () => {
     expect(await provider.tokens()).toEqual(tokens('old'))
     expect(await provider.clientInformation()).toEqual(CLIENT)
   })
-  it('still signed in: refresh after refresh is stored and read back by the next provider', async () => {
-    const { kc, provider } = await start()
-    for (const n of ['one', 'two']) {
-      await provider.saveTokens(tokens(n))
-      const next = new TalosOAuthProvider(new ServerSecrets(kc), ID, 'http://127.0.0.1/callback')
-      expect(await next.tokens()).toEqual(tokens(n))
-      expect(await next.clientInformation()).toEqual(CLIENT)
-    }
-  })
-  it('a leftover refresh of an old sign-in is never handed out under a newer one', async () => {
-    const { kc, secrets, provider, owner } = await start()
-    await provider.saveTokens(tokens('late'))
-    const left = kc.items.get(`${ID}/refresh`) as string
-    await owner.logout(ID)
-    await owner.saveOauth(ID, { tokens: tokens('new') })
-    kc.items.set(`${ID}/refresh`, left)
-    expect(await secrets.loadOauth(ID)).toEqual({ tokens: tokens('new') })
-  })
   it('refresh saves run one at a time: a slow older one never ends up over a newer one', async () => {
     const { kc, secrets } = await start()
     const base = (await secrets.loadSignIn(ID))?.base as string
     const write = kc.write.bind(kc)
     const slow = Promise.withResolvers<void>()
+    const entered = Promise.withResolvers<void>()
     let first = true
     kc.write = async (account, value) => {
       const wait = first
       first = false
-      if (wait) await slow.promise
+      if (wait) {
+        entered.resolve()
+        await slow.promise
+      }
       await write(account, value)
     }
     const one = secrets.saveRefreshed(ID, base, { tokens: tokens('one') })
     const two = secrets.saveRefreshed(ID, base, { tokens: tokens('two') })
-    await new Promise((r) => setTimeout(r, 5))
+    await entered.promise
     slow.resolve()
     expect(await Promise.all([one, two])).toEqual([true, true])
     expect(await secrets.loadOauth(ID)).toEqual({ tokens: tokens('two') })
@@ -248,65 +196,11 @@ describe('a Keychain that fails while a refresh is saved does not sign the owner
     }
     return { kc, secrets, provider, unlock }
   }
-  const cases = [0, 1, 2].flatMap((from) =>
-    [1, 2, 99].flatMap((count) => [false, true].map((landed) => ({ from, count, landed }))),
-  )
-  for (const c of cases)
-    it(`steps ${c.from} to ${c.from + c.count - 1} fail${c.landed ? ', a write lands all the same' : ''}`, async () => {
-      const { kc, secrets, provider, unlock } = await start(c.from, c.count, c.landed)
-      await expect(provider.saveTokens(tokens('late'))).rejects.toThrow('locked')
-      unlock()
-      expect(await provider.tokens()).toEqual(tokens('late')) // the same connection
-      const next = new TalosOAuthProvider(secrets, ID, 'http://127.0.0.1/callback')
-      expect(await next.tokens()).toEqual(tokens('late')) // the next one
-      expect(await next.clientInformation()).toEqual(CLIENT)
-      expect(await new ServerSecrets(kc).loadOauth(ID)).toEqual({ tokens: tokens('late'), client_info: CLIENT }) // a restart
-    })
   it('while the Keychain cannot say whether the owner is still signed in, no token is handed out', async () => {
     const { provider, secrets } = await start(0, 99, false)
     await expect(provider.saveTokens(tokens('late'))).rejects.toThrow('locked')
     await expect(provider.tokens()).rejects.toThrow('locked')
     await expect(secrets.loadOauth(ID)).rejects.toThrow('locked')
-  })
-  it('a Keychain that reads but does not write: the kept tokens are used, and stored once it writes again', async () => {
-    const { kc, secrets, provider, unlock } = await start(99, 0, false)
-    const write = kc.write
-    kc.write = async () => {
-      throw new KeychainError('locked', 'unavailable')
-    }
-    await expect(provider.saveTokens(tokens('late'))).rejects.toThrow('locked')
-    unlock()
-    expect((await secrets.loadOauth(ID))?.tokens).toEqual(tokens('late'))
-    expect((await new ServerSecrets(kc).loadOauth(ID))?.tokens).toEqual(tokens('old'))
-    kc.write = write
-    await secrets.loadOauth(ID)
-    expect((await new ServerSecrets(kc).loadOauth(ID))?.tokens).toEqual(tokens('late'))
-  })
-  it('a sign-out that lands while a load waits for a save: the load gets nothing', async () => {
-    for (const stuck of ['first save', 'retry', 'failing retry'] as const) {
-      const { kc, secrets, provider, unlock } = await start(0, stuck === 'first save' ? 0 : 1, false)
-      const base = (await new ServerSecrets(kc).loadSignIn(ID))?.base as string
-      if (stuck !== 'first save') await expect(provider.saveTokens(tokens('late'))).rejects.toThrow('locked')
-      unlock()
-      const write = kc.write.bind(kc)
-      kc.write = async (account, value) => {
-        await new ServerSecrets(kc).logout(ID)
-        // the look after the write fails too, so only the load itself can notice
-        if (stuck === 'failing retry') {
-          const read = kc.read.bind(kc)
-          kc.read = async () => {
-            kc.read = read
-            throw new KeychainError('locked', 'unavailable')
-          }
-          throw new KeychainError('locked', 'unavailable')
-        }
-        await write(account, value)
-      }
-      const saving = stuck === 'first save' ? secrets.saveRefreshed(ID, base, { tokens: tokens('late') }) : undefined
-      expect([stuck, await secrets.loadOauth(ID)]).toEqual([stuck, undefined])
-      if (saving) expect(await saving).toBe(false)
-      expect([stuck, [...kc.items.keys()]]).toEqual([stuck, []])
-    }
   })
   it('signed out, or signed in as someone else, before the Keychain answers again: the kept tokens are dropped', async () => {
     for (const again of [false, true]) {

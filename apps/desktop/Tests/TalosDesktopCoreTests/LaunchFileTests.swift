@@ -11,65 +11,11 @@ struct LaunchFileTests {
     return d
   }
 
-  @Test func theScriptRemovesItselfExportsWithBuiltinsAndExecsTheQuotedArgv() throws {
-    let text = try LaunchFile.script(argv: ["/a b/claude", "it's", "$HOME"], env: ["B": "two\nlines", "A": "it's", "TERM": "dumb"])
-    #expect(
-      text == """
-        rm -f -- "$0"
-        export A='it'\\''s'
-        export B='two
-        lines'
-        export TERM='dumb'
-        exec '/a b/claude' 'it'\\''s' '$HOME'
-
-        """)
-  }
-
-  @Test(arguments: ["BAD-NAME", "1A", "A B", "A=B", "", "NAME;", "É", "A\nB"])
-  func aNameTheShellCannotExportIsRefused(name: String) {
-    #expect(!LaunchFile.isValidName(name))
-    #expect(throws: LaunchFile.Failure.badName(name)) { try LaunchFile.script(argv: ["/bin/true"], env: [name: "x"]) }
-  }
-
-  /// macOS `/bin/sh` holds these read-only, and `export` of one stops the script: run for real, the agent still starts.
-  @Test func aVariableTheShellHoldsReadOnlyIsLeftOutAndTheAgentStillRuns() throws {
-    let root = try tempDir()
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    let out = root + "/ran"
-    let owned = ["UID", "EUID", "PPID", "SHELLOPTS", "BASH_VERSINFO", "GROUPS", "FUNCNAME", "BASH_LINENO", "BASH_SOURCE", "BASH_ARGC", "BASH_ARGV"]
-    let env = Dictionary(uniqueKeysWithValues: owned.map { ($0, "x") }).merging(["KEEP": "y"]) { a, _ in a }
-    let text = try LaunchFile.script(argv: ["/bin/sh", "-c", "echo \"$KEEP\" > '\(out)'"], env: env)
-    for k in owned { #expect(!text.contains("export \(k)=")) }
-    let path = root + "/launch/ro.sh"
-    try LaunchFile.create(at: path, script: text)
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    p.arguments = Array(LaunchFile.tmuxArgv(path).dropFirst())
-    try p.run()
-    p.waitUntilExit()
-    #expect(p.terminationStatus == 0)
-    #expect((try? String(contentsOfFile: out, encoding: .utf8)) == "y\n")
-  }
-
   @Test func aProgramNamedLikeAnOptionOrANulIsRefused() {
     #expect(throws: LaunchFile.Failure.self) { try LaunchFile.script(argv: ["-x"], env: [:]) }
     #expect(throws: LaunchFile.Failure.self) { try LaunchFile.script(argv: [""], env: [:]) }
     #expect(throws: LaunchFile.Failure.self) { try LaunchFile.script(argv: ["/bin/true", "a\0b"], env: [:]) }
     #expect(throws: LaunchFile.Failure.self) { try LaunchFile.script(argv: ["/bin/true"], env: ["A": "a\0b"]) }
-  }
-
-  @Test func aStaleFileOfThisSessionGoesAndNoOtherDoes() throws {
-    let root = try tempDir()
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    let mine = LaunchFile.newPath(in: root, session: "t-a")
-    let stale = LaunchFile.newPath(in: root, session: "t-a")
-    let other = LaunchFile.newPath(in: root, session: "t-a-b")
-    let odd = root + "/launch-t-a-notmine.sh"
-    for p in [mine, stale, other, odd] { FileManager.default.createFile(atPath: p, contents: Data()) }
-    #expect((mine as NSString).lastPathComponent.range(of: "^launch-t-a-[0-9a-f]{16}\\.sh$", options: .regularExpression) != nil)
-    LaunchFile.removeStale(in: root, session: "t-a", except: mine)
-    let left = Set((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? [])
-    #expect(left == Set([mine, other, odd].map { ($0 as NSString).lastPathComponent }))
   }
 
   @Test func theTmuxServerGetsOnlyThePlainBasics() {

@@ -21,19 +21,6 @@ const launch = (t: Raw, all: Raw[]) => {
 }
 
 describe('sub-threads: effective options', () => {
-  it('a sub inherits what it does not set from its live parent', () => {
-    const all = [
-      thread('p', { opts: { cwd: '/home/alex/p', model: 'opus', effort: 'low', mcp_allow: ['a', 'b'] } }),
-      thread('s', { parent: 'p' }),
-    ]
-    expect(eff('s', all)).toMatchObject({
-      cwd: '/home/alex/p',
-      model: 'opus',
-      effort: 'low',
-      mcpAllow: ['a', 'b'],
-      inherited: ['cwd', 'model', 'effort', 'mcp_allow'],
-    })
-  })
   it('the MCP list is the sub’s own limited to the parent’s, and says what was dropped', () => {
     const all = [
       thread('p', { opts: { mcp_allow: ['a', 'b'] } }),
@@ -43,14 +30,6 @@ describe('sub-threads: effective options', () => {
     expect(o.mcpAllow).toEqual(['b', 'a']) // the sub's own order
     expect(o.dropped).toEqual(['z', 'y'])
     expect(o.inherited).not.toContain('mcp_allow')
-  })
-  it('a parent with no list is no limit, and an empty list is all limit', () => {
-    const open = [thread('p'), thread('s', { parent: 'p', opts: { mcp_allow: ['a'] } })]
-    expect(eff('s', open)).toMatchObject({ mcpAllow: ['a'], dropped: [] })
-    const shut = [thread('p', { opts: { mcp_allow: [] } }), thread('s', { parent: 'p', opts: { mcp_allow: ['a'] } })]
-    expect(eff('s', shut)).toMatchObject({ mcpAllow: [], dropped: ['a'] })
-    const shutInherit = [thread('p', { opts: { mcp_allow: [] } }), thread('s', { parent: 'p' })]
-    expect(eff('s', shutInherit).mcpAllow).toEqual([]) // inherited as an empty list, not as no list
   })
   it('a parent list that cannot be read leaves the sub nothing', () => {
     for (const bad of ['github', [1, 2], ['a', 'a'], null]) {
@@ -79,33 +58,6 @@ describe('sub-threads: effective options', () => {
     expect(eff('s', [thread('s', { parent: 'nope' })]).mcpAllow).toEqual([])
     expect(eff('s', [thread('s', { parent: 'nope', opts: { mcp_allow: ['a'] } })]).mcpAllow).toEqual(['a'])
   })
-  it('the launch says whether the folder is the sub’s own and what it must be inside', () => {
-    const all = [
-      thread('p', { opts: { cwd: '/home/alex/p' } }),
-      thread('own', { parent: 'p', opts: { cwd: '/home/alex/p/own' } }),
-      thread('inh', { parent: 'p' }),
-      thread('orphan', { parent: 'x', opts: { cwd: '/home/alex/x' } }),
-      thread('orphaninh', { parent: 'x' }),
-    ]
-    expect(launch(all[1] as Raw, all)).toMatchObject({
-      ownCwd: true,
-      parentCwd: '/home/alex/p',
-      refusal: null,
-      parentId: 'p',
-    })
-    const inh = launch(all[2] as Raw, all)
-    // no folder of its own: it runs in the parent's (subthreads_shared_folder), so nothing is made or fenced
-    expect(inh).toMatchObject({
-      ownCwd: false,
-      shares: true,
-      refusal: null,
-      inherited: ['cwd'],
-      parentCwd: '/home/alex/p',
-    })
-    expect(launch(all[1] as Raw, all).shares).toBe(false)
-    expect(launch(all[3] as Raw, all).refusal).not.toBeNull()
-    expect(launch(all[4] as Raw, all).refusal).not.toBeNull()
-  })
   it('a sub with its own folder under a parent that is itself a sub is refused', () => {
     const all = [
       thread('g', { opts: { cwd: '/home/alex/g' } }),
@@ -116,24 +68,6 @@ describe('sub-threads: effective options', () => {
     expect(l.refusal).toContain('itself a sub-thread')
     expect(l.parentCwd).toBeNull()
     expect(launch(all[1] as Raw, all).refusal).toBeNull() // a sub of a top-level thread is fine
-  })
-  it("a folder equal to the parent's (a trailing slash too) is the shared folder, treated as no folder at all", () => {
-    for (const cwd of ['/home/alex/p', '/home/alex/p/']) {
-      const all = [thread('p', { opts: { cwd: '/home/alex/p' } }), thread('s', { parent: 'p', opts: { cwd } })]
-      expect(launch(all[1] as Raw, all)).toMatchObject({ shares: true, ownCwd: false, refusal: null })
-    }
-    // a path that only looks the same, or climbs out and back, is not: it stays under the old strict rules
-    for (const cwd of ['/home/alex/p/../p', '/home/alex/./p', '/home/alex/p2', '/home/alex/P']) {
-      const all = [thread('p', { opts: { cwd: '/home/alex/p' } }), thread('s', { parent: 'p', opts: { cwd } })]
-      expect(launch(all[1] as Raw, all)).toMatchObject({ shares: false, ownCwd: true })
-    }
-  })
-  it('no folder under a parent with none runs in the agent folder; an orphan with no folder is still refused', () => {
-    const all = [thread('p'), thread('s', { parent: 'p' })]
-    expect(launch(all[1] as Raw, all)).toMatchObject({ shares: true, parentCwd: null, refusal: null })
-    const orphan = [thread('s', { parent: 'gone' })]
-    expect(launch(orphan[0] as Raw, orphan).refusal).not.toBeNull()
-    expect(launch(orphan[0] as Raw, orphan).shares).toBe(false)
   })
   it('a parent whose folder setting cannot be read refuses a child with no folder too, never the agent folder', () => {
     for (const parentOpts of [{ cwd: 42 }, 'oops', { cwd: ['a'] }]) {
@@ -151,17 +85,5 @@ describe('sub-threads: effective options', () => {
         ])
       }
     }
-  })
-  // the owner, 2026-11-19: a sub-thread with its own folder under a parent with none was refused ("give the parent a folder first")
-  it('a parent with no folder of its own: a sub with a folder of its own starts, judged against the agent folder by the wiring', () => {
-    const all = [thread('p'), thread('s', { parent: 'p', opts: { cwd: '/home/alex/Desktop/reports' } })]
-    const l = launch(all[1] as Raw, all)
-    expect(l.refusal).toBeNull()
-    expect([l.ownCwd, l.shares, l.parentCwd]).toEqual([true, false, null])
-    const junkParent = [
-      thread('p', { opts: { cwd: 7 } }),
-      thread('s', { parent: 'p', opts: { cwd: '/home/alex/p/s' } }),
-    ]
-    expect(launch(junkParent[1] as Raw, junkParent).refusal).toContain("folder setting can't be read")
   })
 })

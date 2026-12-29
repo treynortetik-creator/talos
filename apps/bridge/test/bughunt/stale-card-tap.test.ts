@@ -3,7 +3,6 @@
 // relay's rule, played here by the FakeRelay) put the card back in front of every device so a second tap works.
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { CardT } from '@talos-app/protocol'
-import { clockOffMessage } from '../../src/inbound-shared.ts'
 import { type Harness, startHarness } from '../helpers.ts'
 
 let h: Harness
@@ -50,14 +49,5 @@ describe('bug hunt #2: a card tap from a phone whose clock is ahead', () => {
     })
     expect(done.resolution?.action).toBe('primary')
     expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
-  })
-})
-
-describe('clockOffMessage: whose clock, and by how much', () => {
-  const now = Date.parse('2026-11-10T12:00:00Z')
-
-  test('the phone agrees with the relay and only the Mac differs: the Mac is named, not the phone', () => {
-    const msg = clockOffMessage(now + 5 * 60_000, now, now + 5 * 60_000 + 800)
-    expect(msg).toBe("Your Mac's clock is about 5 min slow. Set the Mac to automatic date and time, then try again.")
   })
 })

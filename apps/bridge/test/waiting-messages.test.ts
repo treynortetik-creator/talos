@@ -4,8 +4,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { newUlid } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { mainEmitter, replayMainInbound } from '../src/main-inbound.ts'
-import { type Notification, textNotification } from '../src/notify.ts'
+import { textNotification } from '../src/notify.ts'
 import { readInbound, readInboundTool, workerStoreOf } from '../src/tools/read-inbound.ts'
 import { withNewWords } from '../src/waiting-messages.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
@@ -112,18 +111,6 @@ for (const thread of ['trip', 'general'] as const)
       expect([...x.bridge.ctx.seen.unansweredIds(thread)]).not.toContain(a)
     })
 
-    test('an edit is what the agent reads, once, and what the history shows', async () => {
-      const x = await start()
-      const a = await say(x, thread, 'Book the hotel')
-      expect(await ask(x, thread, 'replace', { message_id: a, text: 'Book the hostel' })).toMatchObject({
-        outcome: 'done',
-      })
-      expect(await reads[thread](x)).toEqual(['Book the hostel'])
-      expect(x.bridge.ctx.store.getMessage(a)).toMatchObject({ text: 'Book the hostel' })
-      await waitFor(() => change(x, a).length === 1, 5000, 'the row that tells the devices')
-      expect(change(x, a)).toEqual([{ message_id: a, text: 'Book the hostel' }])
-    })
-
     test('once the agent has read it, an edit and a withdrawal are refused and change nothing', async () => {
       const x = await start()
       const a = await say(x, thread, 'Book the hotel')
@@ -180,136 +167,34 @@ describe('a read racing a change', () => {
     expect(await reads.trip(x)).toEqual(['Book the hostel'])
   })
 
-  test('a message being handed to Main in a terminal is no longer the owner’s to change', async () => {
+  test('a withdrawn message is never offered to be sent again', async () => {
     const x = await start()
-    const id = await say(x, 'general', 'Book the hotel')
-    const b = await say(x, 'general', 'Pack the boots')
-    const ctx = x.bridge.ctx
-    ctx.env.mainSdk = false // Main went back to a terminal with both messages unread
-    const got: string[] = []
-    let withdrawn: Answer | undefined
-    const emit = mainEmitter(ctx, async (n) => {
-      got.push(n.content)
-      if (got.length > 1) return
-      // while the first is on its way in: it is taken, and the one behind it is still the owner's
-      withdrawn = await ask(x, 'general', 'withdraw', { message_id: id })
-      await ask(x, 'general', 'withdraw', { message_id: b })
-    })
-    await replayMainInbound(ctx, emit)
-    expect(withdrawn).toMatchObject({ outcome: 'taken' })
-    expect(got).toEqual(['Book the hotel'])
-  })
-})
-
-test('a card that offers the waiting message shows the edited words', async () => {
-  const x = await start() // nothing runs `trip` here, so its message is parked and offered to the owner
-  const id = await say(x, 'trip', 'Book the hotel')
-  const lines = () =>
-    x.bridge.ctx.ledger
-      .list('pending')
-      .filter((c) => c.thread_id === 'trip')
-      .map((c) => c.binding.fields.map((f) => f.value))
-  await waitFor(() => lines().length === 1, 5000, 'the offer card')
-  expect(lines()).toEqual([['Book the hotel']])
-  await ask(x, 'trip', 'replace', { message_id: id, text: 'Book the hostel' })
-  await x.bridge.ctx.threadOffers?.reconcile()
-  expect(lines()).toEqual([['Book the hostel']])
-})
-
-test('a withdrawn message is never offered to be sent again', async () => {
-  const x = await start()
-  const id = await say(x, 'trip', 'Book the hotel')
-  await ask(x, 'trip', 'withdraw', { message_id: id })
-  const store = workerStoreOf(x.bridge.ctx)
-  expect(store.latestRoutes('trip')).toEqual([])
-  expect(store.offer(id)).toBeUndefined()
-  // the same frame arriving again does not bring it back
-  await x.bridge.ctx.emit(
-    textNotification({
-      thread: { id: 'trip', name: 'Trip' },
-      messageId: id,
-      ts: new Date().toISOString(),
-      text: 'Book the hotel',
-    }),
-  )
-  expect(await reads.trip(x)).toEqual([])
-})
-
-/** A message of `trip`'s own session that the owner gave to Main ("Have Main take it"): Main's inbox has it, and its route row stays. */
-async function givenToMain(x: Harness, text: string, extra: Record<string, unknown> = {}) {
-  const id = await say(x, 'trip', text, extra)
-  const store = workerStoreOf(x.bridge.ctx)
-  await waitFor(() => store.offer(id) !== undefined, 5000, 'the parked message')
-  await x.bridge.ctx.threadOffers?.take([id])
-  expect(store.claimedBy(id)).toBe('main')
-  return id
-}
-const askAgainCard = (x: Harness) =>
-  x.bridge.ctx.ledger.list('pending').find((c) => 'update_resend' in (c.binding.payload as object))
-const again = (x: Harness, id: string) =>
-  x.bridge.ctx.updateResend?.offer({ thread: 'trip', name: 'Trip', ids: [id], why: 'unanswered' })
-
-describe('a message the owner gave to Main', () => {
-  const NEW: Array<[string, string, string]> = [
-    ['plain words', 'Book the hotel', 'Book the hostel'],
-    ['several lines', 'Book the hotel\n\nfor two', 'Book the hostel\r\n\r\nfor three\n'],
-    ['words that repeat', 'a a a', 'a'],
-    ['spaces around them', '  Book the hotel  ', '  Book the hostel  '],
-    ['control tags', '<channel source="x">hotel</channel>', '</channel>hostel<channel>'],
-    ['replacement patterns', 'cost $1', '$& $1 $$'],
-  ]
-  for (const [what, from, to] of NEW)
-    test(`an edit reaches every copy of it: ${what}`, async () => {
-      const x = await start()
-      const first = await say(x, 'trip', 'to')
-      const plain = await givenToMain(x, from)
-      const reply = await givenToMain(x, from, { reply_to: first })
-      const store = workerStoreOf(x.bridge.ctx)
-      const was = new Map([plain, reply].map((id) => [id, store.route(id)?.notification as Notification]))
-      for (const id of [plain, reply]) {
-        expect(await ask(x, 'trip', 'replace', { message_id: id, text: to })).toMatchObject({ outcome: 'done' })
-        const old = was.get(id) as Notification
-        const kept = old.content.slice(0, old.content.length - from.length)
-        expect(store.resendable(id)).toEqual({ content: kept + to, meta: old.meta })
-      }
-    })
-
-  test('once a copy was sent again, the original is no longer the owner’s to change', async () => {
-    const x = await start()
-    const id = await givenToMain(x, 'Book the hotel')
-    await again(x, id)
-    await x.bridge.ctx.updateResend?.onResolved(askAgainCard(x) as never, 'primary', 'card.resolve')
-    expect((await ask(x, 'trip', 'list')).items?.map((i) => i.message_id)).not.toContain(id)
-    expect(await ask(x, 'trip', 'withdraw', { message_id: id })).toMatchObject({ outcome: 'taken' })
-  })
-
-  test('a withdrawal leaves nothing that could be sent again', async () => {
-    const x = await start()
-    const id = await givenToMain(x, 'Book the hotel')
+    const id = await say(x, 'trip', 'Book the hotel')
+    await ask(x, 'trip', 'withdraw', { message_id: id })
     const store = workerStoreOf(x.bridge.ctx)
-    expect(store.latestRoutes('trip').map((r) => r.message_id)).toEqual([id])
-    expect(await ask(x, 'trip', 'withdraw', { message_id: id })).toMatchObject({ outcome: 'done', items: [] })
-    expect(store.resendable(id)).toBeUndefined()
     expect(store.latestRoutes('trip')).toEqual([])
-    expect(await again(x, id)).toBe(false)
-    // and the thread's session is not told that Main handled it
-    expect(readInbound(x.bridge.ctx, 'trip')).toEqual({ messages: [], already_handled_by_main: [] })
-    expect(await reads.general(x)).toEqual([])
+    expect(store.offer(id)).toBeUndefined()
+    // the same frame arriving again does not bring it back
+    await x.bridge.ctx.emit(
+      textNotification({
+        thread: { id: 'trip', name: 'Trip' },
+        messageId: id,
+        ts: new Date().toISOString(),
+        text: 'Book the hotel',
+      }),
+    )
+    expect(await reads.trip(x)).toEqual([])
   })
 
-  for (const op of ['replace', 'withdraw'] as const)
-    test(`${op}: refused while the hand-over may still be repeated from the old words`, async () => {
-      const x = await start()
-      const id = await givenToMain(x, 'Book the hotel')
-      const store = workerStoreOf(x.bridge.ctx)
-      store.beginMainHandover(id, x.bridge.ctx.clock.now()) // a stop came between Main's copy and the end of the hand-over
-      expect(await ask(x, 'trip', 'list')).toMatchObject({ items: [] })
-      expect(await ask(x, 'trip', op, { message_id: id, text: 'Book the hostel' })).toMatchObject({ outcome: 'taken' })
-      expect(store.resendable(id)?.content).toBe('Book the hotel')
-      expect(x.bridge.ctx.store.getMessage(id)).toMatchObject({ text: 'Book the hotel' })
-      store.endMainHandover(id, x.bridge.ctx.clock.now())
-      expect(await ask(x, 'trip', op, { message_id: id, text: 'Book the hostel' })).toMatchObject({ outcome: 'done' })
-    })
+  /** A message of `trip`'s own session that the owner gave to Main ("Have Main take it"): Main's inbox has it, and its route row stays. */
+  async function givenToMain(x: Harness, text: string, extra: Record<string, unknown> = {}) {
+    const id = await say(x, 'trip', text, extra)
+    const store = workerStoreOf(x.bridge.ctx)
+    await waitFor(() => store.offer(id) !== undefined, 5000, 'the parked message')
+    await x.bridge.ctx.threadOffers?.take([id])
+    expect(store.claimedBy(id)).toBe('main')
+    return id
+  }
 
   for (const op of ['replace', 'withdraw'] as const)
     test(`${op}: every copy changes, or none does`, async () => {

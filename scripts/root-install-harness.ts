@@ -351,6 +351,3 @@ export function treeHash(dir: string): string {
 
 export const FLAGS = ['--plugin-dir', MOD, '--dangerously-load-development-channels', 'server:talos-app']
 export const mac = { TALOS_INSTALL_OS: 'Darwin' }
-
-/** A path as the installer prints it in a command line (printf %q): a space or other special character gets a backslash. */
-export const printedPath = (p: string) => p.replace(/[^A-Za-z0-9_/.,:@%+=-]/g, '\\$&')

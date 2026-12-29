@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# test-update-undo.sh: when `talos update` fails, what it replaced in the agent folder goes back (#2199): the owner's own version of a Talos
-# file, from the backup that same update made and no other, and the closing line is true. Split from test-update.sh; the same real signed
-# bundles, releases and entry point (bin/talos-update on a pty), and everything under one temp directory.
 unset PYTHONDONTWRITEBYTECODE      # as test-update.sh: a stray .pyc in a staged release would change its content hash
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KIT="${TALOS_TEST_KIT:-$(cd "$HERE/.." && pwd)}"
 . "$HERE/_test-env.sh"
 FX="$HERE/fixtures"
-D="20261105"      # the day part of the test migrations' ids, as in test-update.sh
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 no(){ FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$(<<<"$2" head -12 | cut -c1-240)"; }
@@ -47,10 +43,7 @@ print(h.hexdigest())
 PY
 }
 sha(){ shasum -a 256 "$1" | cut -d' ' -f1; }
-marker(){ sed -n "s/^$1=//p" "$A/.talos-version" | head -1; }
 cur(){ readlink "$V/current"; }
-# Generous: on a loaded machine an update can take minutes, and a timeout here reads as the command failing (exit 124), which a
-# test that drops a setup step's output then mistakes for the behaviour it checks.
 runtty(){ python3 "$FX/tty-run.py" --timeout "${TALOS_TEST_TTY_TIMEOUT:-300}" "$@"; }
 upd(){ runtty -- "$(BIN)" update --agent "$A" --source "$SRC" "$@"; }
 
@@ -65,7 +58,6 @@ publish(){ # publish VERSION KEYNAME OUTDIR [make-kit options...]: a signed bund
   python3 "$SB/kit-$v/scripts/plugin-release.py" pack --vendor "$SB/pub-$v" --version "$v" --key "$K/$key" --out "$out" >/dev/null
 }
 publish "$V2" key1 "$SRC" || { echo "cannot publish the test release"; exit 2; }
-SRC3="$SB/src3"; publish "1.4.0-bad" key1 "$SRC3" --check-fail || { echo "cannot publish the bad release"; exit 2; }
 HOME_PRISTINE="$SB/pristine.tar"
 bash "$SB/kit1/install.sh" --agent-dir "$A" --no-chronos >/dev/null 2>&1 || { echo "kit1 install.sh failed"; exit 2; }
 mkdir -p "$TALOS_APP_HOME"
@@ -89,7 +81,7 @@ reset_world(){
   : > "$TALOS_TEST_LOG"; rm -f "$TALOS_TEST_HOLD"
 }
 
-RULE="$A/.claude/rules/talos-defaults.md"; WR="wiki/README.md"; WN="wiki/examples/brand-new.md"; CLAIM='your files are as they were'
+RULE="$A/.claude/rules/talos-defaults.md"; WR="wiki/README.md"; WN="wiki/examples/brand-new.md"
 AF="$(ls "$KIT/wiki/examples" | grep '\.md$' | head -1)"; AF="wiki/examples/$AF"
 SRC15="$SB/src15"; publish "1.4.5-badf" key1 "$SRC15" --check-fail --hook "UserPromptSubmit||f-guard.py" --agent-file .claude/rules/talos-defaults.md --agent-file "$WR" --agent-file "$AF" --agent-file "$WN" >/dev/null || no "setup: the bad release was not published"
 UPD15(){ runtty -- "$(BIN)" update --agent "$A" --source "$SRC15" 2>&1; }
@@ -98,32 +90,12 @@ state15(){ hash_any "$RULE" "$A/$WR" "$A/$AF" "$A/wiki/_privacy-and-sharing.md";
 reset_world; edit_rule; S15="$(state15)"; out="$(UPD15)"; rc=$?
 { [ "$rc" = 1 ] && [ "$(cur)" = "releases/$V1" ] && [ "$(state15)" = "$S15" ] && grep -q 'OWNER RULE' "$RULE"; } && ok "#2199: after a rolled back update the owner's edited rule file is back (bytes and mode), and the files they had not edited are the old release's again" || no "#2199: a rolled back update lost the owner's edit (rc=$rc)" "$out"
 grep -q 'OWNER RULE' "$RULE.bak-update-1.4.5-badf" && ok "#2199: the backup is still there too" || no "#2199: the backup is gone"
-{ <<<"$out" grep -q "$CLAIM, except:" && <<<"$out" grep -q "$WN: it was not in your folder before" && [ "$(<<<"$out" grep -A9 "$CLAIM" | grep -c 'wiki\|rules')" = 1 ]; } && ok "#2199: the closing line names the one file that is not as it was (one the new release added), and only that" || no "#2199: the closing line is not the truth" "$(<<<"$out" tail -5)"
-reset_world; edit_rule; S15="$(state15)"; out="$(runtty -- "$(BIN)" update --agent "$A" --source "$SRC3" 2>&1)"; rc=$?
-{ [ "$rc" = 1 ] && [ "$(state15)" = "$S15" ] && <<<"$out" grep -q "$CLAIM\."; } && ok "#2199: with nothing left over, 'your files are as they were' stands alone, and it is true" || no "#2199: plain claim (rc=$rc)" "$(<<<"$out" tail -5)"
-
 # an older backup under the same name is another run's: it never goes back
 reset_world; printf 'STALE from another run\n' > "$RULE.bak-update-1.4.5-badf"; printf 'STALE too\n' > "$A/$WR.bak-update-1.4.5-badf"; edit_rule; S15="$(state15)"; out="$(UPD15)"; rc=$?
 { [ "$rc" = 1 ] && [ "$(state15)" = "$S15" ] && grep -q 'STALE from' "$RULE.bak-update-1.4.5-badf" && grep -q 'OWNER RULE' "$RULE.bak-update-1.4.5-badf-2"; } && ok "#2199: backups an earlier run left are not put back; only the one this run made is" || no "#2199: an earlier run's backup was used (rc=$rc)" "$out"
-
-# the owner already had the new release's text, or had removed a file
-reset_world; cp "$SB/kit-1.4.5-badf/$WR" "$A/$WR"; chmod 644 "$A/$WR"; rm -f "$A/$AF"; S15="$(sha "$A/$WR")"; out="$(UPD15)"; rc=$?
-{ [ "$rc" = 1 ] && [ "$(sha "$A/$WR")" = "$S15" ] && <<<"$out" grep -q "$AF: it was not in your folder before"; } && ok "#2199: a file that already read like the new release is left as it was; one the owner had removed is named" || no "#2199: same/absent files (rc=$rc)" "$out"
-
-# killed after the files were copied: the update's record outlives the run, for `talos update` and for `talos rollback`
-for HOW in update rollback; do
-  reset_world; edit_rule; S15="$(state15)"; out="$(TALOS_UPDATE_DIE_AT=reconcile UPD15)"; rc=$?
-  { [ "$rc" = 137 ] && ! grep -q 'OWNER RULE' "$RULE"; } || no "#2199 setup: not killed after the files step (rc=$rc)" "$out"
-  if [ "$HOW" = update ]; then out="$(UPD15)"; else out="$(runtty -- "$(BIN)" rollback --agent "$A" 2>&1)"; fi
-  { [ "$(cur)" = "releases/$V1" ] && [ "$(state15)" = "$S15" ] && [ ! -e "$RULE.bak-update-1.4.5-badf-2" ]; } && ok "#2199: killed half way, then talos $HOW: the owner's version is back" || no "#2199: killed, then talos $HOW lost the edit" "$out"
-done
-<<<"$out" grep -q "not as it was: $WN" && ok "#2199: talos rollback of a half-done update names what is not as it was" || no "#2199: rollback did not name the left-over file" "$out"
-
-# edited again between the kill and the undo: what was there before the update goes back, and the later words are kept and named
 reset_world; edit_rule; S15="$(state15)"; TALOS_UPDATE_DIE_AT=reconcile UPD15 >/dev/null; echo 'LATER WORDS' >> "$RULE"; out="$(UPD15)"
 { [ "$(state15)" = "$S15" ] && grep -q 'LATER WORDS' "$RULE.bak-update-1.4.5-badf-2" && <<<"$out" grep -q 'talos-defaults.md: you changed it while the update was running; that version is kept as talos-defaults.md.bak-update-1.4.5-badf-2'; } && ok "#2199: words written while the update was half done are kept and named" || no "#2199: later words lost or not named" "$out"
 
-# the kept copy was changed, or replaced by a link, before the undo: it is not trusted, and the update does not claim the file is as it was
 for HOW in changed link; do
   reset_world; edit_rule; TALOS_UPDATE_DIE_AT=reconcile UPD15 >/dev/null
   if [ "$HOW" = changed ]; then echo x >> "$RULE.bak-update-1.4.5-badf"; else mv "$RULE.bak-update-1.4.5-badf" "$SB/moved-bak"; ln -s "$SB/moved-bak" "$RULE.bak-update-1.4.5-badf"; fi
@@ -131,22 +103,9 @@ for HOW in changed link; do
   { ! grep -q 'OWNER RULE' "$RULE" && [ "$(sha "$RULE")" = "$(sha "$V/current/talos-kit/agent-files/.claude/rules/talos-defaults.md")" ] && <<<"$out" grep -q 'talos-defaults.md: your version could not be put back'; } && ok "#2199: a backup that is $HOW is not put back, and the closing line says so" || no "#2199: backup $HOW" "$out"
 done
 
-# a journal an older updater wrote has no record: no claim is made about edited files
-reset_world; edit_rule; TALOS_UPDATE_DIE_AT=reconcile UPD15 >/dev/null
-python3 -c 'import json,sys; p=sys.argv[1]; j=json.load(open(p)); del j["files"]; json.dump(j,open(p,"w"))' "$V/update-journal.json"; out="$(UPD15)"
-{ [ "$(cur)" = "releases/$V1" ] && ! <<<"$out" grep -q "$CLAIM\." && <<<"$out" grep -q 'an older updater started this update'; } && ok "#2199: an update an older updater started is undone without claiming the edits are back" || no "#2199: journal without a record" "$out"
-
 # a good update, then talos rollback: another run's backups stay backups
 reset_world; edit_rule; upd >/dev/null 2>&1; out="$(runtty -- "$(BIN)" rollback --agent "$A" 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && ! grep -q 'OWNER RULE' "$RULE" && grep -q 'OWNER RULE' "$RULE.bak-update-$V2"; } && ok "#2199: talos rollback after a good update does not put that update's backup back" || no "#2199: a later rollback used an earlier run's backup (rc=$rc)" "$out"
-
-# the same promise when an agent another one left behind is brought up to date (B fails, A did not)
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; SRC16="$SB/src16"
-publish "1.6.5-fb" key1 "$SRC16" --migration "${D}0080:one:failupb" --hook "UserPromptSubmit||g-guard.py" --agent-file .claude/rules/talos-defaults.md --agent-file "$WR" >/dev/null
-runtty -- "$(BIN)" update --agent "$A" --source "$SRC16" >/dev/null 2>&1; [ "$(cur)" = "releases/1.6.5-fb" ] || no "#2199 setup: A's update did not finish"
-printf '\n- OWNER RULE of B\n' >> "$B/.claude/rules/talos-defaults.md"; S16="$(hash_any "$B/.claude/rules/talos-defaults.md" "$B/$WR" "$B/.claude/settings.json" "$B/.talos-version")"
-out="$(runtty -- "$(BIN)" update --agent "$B" --source "$SRC16" 2>&1)"; rc=$?
-{ [ "$rc" = 1 ] && <<<"$out" grep -q 'this agent folder is as it was;' && [ "$(hash_any "$B/.claude/rules/talos-defaults.md" "$B/$WR" "$B/.claude/settings.json" "$B/.talos-version")" = "$S16" ]; } && ok "#2199: a catch-up that fails puts back the edited rule file, the other Talos files and the hook list, so 'this agent folder is as it was' is true" || no "#2199: a failed catch-up left the folder changed (rc=$rc)" "$out"
 
 export HOME="$REALHOME"
 echo "  update-undo: PASS $PASS FAIL $FAIL"

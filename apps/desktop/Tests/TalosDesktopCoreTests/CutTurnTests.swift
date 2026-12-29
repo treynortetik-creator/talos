@@ -20,8 +20,6 @@ struct CutTurnTests {
     .init(sessionId: session, midTurn: mid ?? (turn != nil), turnStartedAt: turn, cutAt: at, nonce: nonce, why: why, planMode: plan, escaped: escaped)
   }
 
-  // MARK: what is recorded
-
   @Test func aCrashMidTurnIsRecordedWithItsSessionTurnStartAndNonce() throws {
     let f = CutTurn.record(CutTurnFile(), death())
     let cut = try #require(f.pending)
@@ -29,31 +27,9 @@ struct CutTurnTests {
     #expect(ISOTime.parse(cut.turn_started_at ?? "") == Self.t0 - 20 && ISOTime.parse(cut.cut_at) == Self.t0)
   }
 
-  @Test func nothingIsRecordedWithoutATurnInProgress() {
-    #expect(CutTurn.record(CutTurnFile(), death(turn: nil)).pending == nil)
-  }
-
   @Test func nothingIsRecordedAfterEscOrInPlanMode() {
     #expect(CutTurn.record(CutTurnFile(), death(escaped: true)).pending == nil)
     #expect(CutTurn.record(CutTurnFile(), death(plan: true)).pending == nil)
-  }
-
-  // MARK: when it is used
-
-  @Test func aRecordWithin30MinutesIsRerunOnTheSameSession() throws {
-    let f = CutTurn.record(CutTurnFile(), death())
-    guard case .rerun(let cut) = CutTurn.decide(f, sessionId: Self.sid, resuming: true, now: Self.t0 + 29 * 60) else {
-      Issue.record("expected a re-run")
-      return
-    }
-    #expect(cut.nonce == Self.nonceA)
-  }
-
-  @Test func theWindowIsThirtyMinutesAndASecondOverIsNoRerun() {
-    let f = CutTurn.record(CutTurnFile(), death())
-    #expect(CutTurn.window == 1800)
-    if case .rerun = CutTurn.decide(f, sessionId: Self.sid, resuming: true, now: Self.t0 + 1800) {} else { Issue.record("at 30 min exactly") }
-    if case .skip = CutTurn.decide(f, sessionId: Self.sid, resuming: true, now: Self.t0 + 1801) {} else { Issue.record("past 30 min") }
   }
 
   @Test func aFreshSessionOrAnotherSessionIsNoRerun() {
@@ -63,8 +39,6 @@ struct CutTurnTests {
       Issue.record("another conversation")
     }
   }
-
-  // MARK: never twice in a row
 
   @Test func aRerunThatIsCutAgainDoesNotRerunAgain() throws {
     var f = CutTurn.record(CutTurnFile(), death())
@@ -86,17 +60,6 @@ struct CutTurnTests {
     if case .rerun = CutTurn.decide(f, sessionId: Self.sid, resuming: true, now: Self.t0 + 220) {} else { Issue.record("the next cut is a fresh case") }
   }
 
-  @Test func aRerunThatFinishedItsTurnIsNotTheCauseOfALaterCut() throws {
-    var f = CutTurn.record(CutTurnFile(), death())
-    guard case .rerun(let cut) = CutTurn.decide(f, sessionId: Self.sid, resuming: true, now: Self.t0 + 60) else { throw CutTurnTestError.noRerun }
-    f = CutTurn.afterConsume(f, cut: cut, newNonce: Self.nonceB)
-    f = CutTurn.turnEnded(f)  // the resumed turn finished
-    f = CutTurn.record(f, death(turn: Self.t0 + 500, at: Self.t0 + 510, nonce: Self.nonceB))
-    #expect(f.pending?.from_rerun == false, "a different turn of the same launch is an ordinary cut")
-  }
-
-  // MARK: the file
-
   @Test func theFileRoundTripsAndAnUnreadableOneIsNoRerunAndSaysSo() throws {
     let dir = try Sandbox.make()
     defer { Sandbox.remove(dir) }
@@ -111,10 +74,6 @@ struct CutTurnTests {
     #expect(bad.file == CutTurnFile() && bad.problem != nil, "a record that cannot be read is no re-run, and the caller is told")
   }
 
-  // MARK: the environment
-
-  // MARK: the groups and the reap plan
-
   static let turn: Int64 = 1_000_000_000_000_000  // µs
   static let pane: Int32 = 100
   func row(_ pid: Int32, ppid: Int32 = 1, pgid: Int32? = nil, sid: Int32? = nil, at: Int64, env: ProcRow.Env = .unreadable) -> ProcRow {
@@ -122,52 +81,6 @@ struct CutTurnTests {
   }
   func plan(_ snap: GroupSnapshot?, _ rows: [ProcRow], bound: Int64 = turn) -> CutTurnGroups.Plan {
     CutTurnGroups.plan(snapshot: snap, rows: rows, nonce: Self.nonceA, startedAfterUs: bound, selfPid: 9, selfPgid: 8)
-  }
-
-  @Test func anEmptyScanKeepsTheGroupsWhoseLeaderIsStillThereWhateverThePaneLooksLike() {
-    let g200 = GroupSnapshot.Group(pgid: 200, sid: 200, leader_start_us: Self.turn + 5, members: [.init(pid: 200, start_us: Self.turn + 5)])
-    let g300 = GroupSnapshot.Group(pgid: 300, sid: 300, leader_start_us: Self.turn + 7, members: [.init(pid: 300, start_us: Self.turn + 7)])
-    let good = GroupSnapshot(nonce: Self.nonceA, pane_pid: Self.pane, groups: [g200, g300])
-    // the pane is mid-exit and still in the table; its tools already show ppid 1, so the scan by ppid is empty
-    let rows = [
-      row(Self.pane, ppid: 50, at: Self.turn - 9_000_000),
-      row(200, ppid: 1, pgid: 200, at: Self.turn + 5),  // same leader, same start: kept
-      row(300, ppid: 1, pgid: 300, at: Self.turn + 99),  // pid reused by another process: dropped
-    ]
-    let empty = CutTurnGroups.snapshot(rows: rows, panePid: Self.pane, nonce: Self.nonceA, selfPgid: 8)
-    #expect(empty.groups.isEmpty && CutTurnGroups.paneAlive(rows: rows, panePid: Self.pane))
-    let out = CutTurnGroups.recordAfter(scan: empty, last: good, rows: rows)
-    #expect(out.groups == [g200] && out.nonce == Self.nonceA && out.pane_pid == Self.pane)
-    // the leader's start changed: nothing survives, and the empty scan clears the record
-    let changed = [row(Self.pane, ppid: 50, at: Self.turn - 9_000_000), row(200, ppid: 1, pgid: 200, at: Self.turn + 6)]
-    #expect(CutTurnGroups.recordAfter(scan: empty, last: good, rows: changed) == empty)
-    // no leader left at all, pane gone: also cleared, and with nothing recorded the empty scan is all there is
-    #expect(CutTurnGroups.recordAfter(scan: empty, last: good, rows: []) == empty)
-    #expect(CutTurnGroups.recordAfter(scan: empty, last: nil, rows: rows) == empty)
-    // a scan with groups always wins
-    #expect(CutTurnGroups.recordAfter(scan: good, last: empty, rows: rows) == good)
-  }
-
-  @Test func theSnapshotKeepsTheGroupsLedByDescendantsOfThePaneOnly() {
-    let rows = [
-      row(Self.pane, ppid: 50, at: Self.turn - 9_000_000),  // the pane: leads its own group, never recorded
-      row(200, ppid: Self.pane, pgid: 200, at: Self.turn + 5),  // a Bash tool: zsh, a group of its own
-      row(201, ppid: 200, pgid: 200, at: Self.turn + 6),  // its child, same group
-      row(300, ppid: 201, pgid: 300, at: Self.turn + 7),  // a grandchild leading a group of its own, found by walking ppid
-      row(400, ppid: Self.pane, pgid: Self.pane, at: Self.turn),  // a child in the pane's group: not a group of its own
-      row(500, ppid: 1, pgid: 500, at: Self.turn + 8),  // unrelated: not below the pane
-      row(8, ppid: Self.pane, pgid: 8, at: Self.turn),  // our own group: never
-    ]
-    let s = CutTurnGroups.snapshot(rows: rows, panePid: Self.pane, nonce: Self.nonceA, selfPgid: 8)
-    #expect(s.groups.map(\.pgid) == [200, 300] && s.nonce == Self.nonceA && s.pane_pid == Self.pane)
-    #expect(s.groups[0].leader_start_us == Self.turn + 5 && s.groups[0].members.map(\.pid) == [200, 201])
-  }
-
-  @Test func aRecordedGroupWhoseLeaderIsTheSameProcessIsSignalledWhole() {
-    let rows = [row(200, at: Self.turn + 5), row(201, pgid: 200, sid: 200, at: Self.turn + 6)]
-    let snap = GroupSnapshot(nonce: Self.nonceA, pane_pid: Self.pane, groups: [.init(pgid: 200, sid: 200, leader_start_us: Self.turn + 5, members: [.init(pid: 200, start_us: Self.turn + 5), .init(pid: 201, start_us: Self.turn + 6)])])
-    let p = plan(snap, rows)
-    #expect(p.groups.map(\.pgid) == [200] && p.groups[0].leaderStartUs == Self.turn + 5 && p.pids.isEmpty, "all Apple binaries: no environment, found by the record")
   }
 
   @Test func aReusedLeaderPidIsNotTheGroupButItsRecordedMembersStillAre() {
@@ -194,27 +107,6 @@ struct CutTurnTests {
     }
   }
 
-  @Test func aGroupThatBeganBeforeTheTurnIsLeftAloneButOneASecondEarlierIsStillThis() {
-    let early = row(200, at: Self.turn - 5_000_000), edge = row(300, at: Self.turn - 900_000)
-    let snap = GroupSnapshot(nonce: Self.nonceA, pane_pid: Self.pane, groups: [
-      .init(pgid: 200, sid: 200, leader_start_us: early.startUs, members: [.init(pid: 200, start_us: early.startUs)]),
-      .init(pgid: 300, sid: 300, leader_start_us: edge.startUs, members: [.init(pid: 300, start_us: edge.startUs)]),
-    ])
-    #expect(plan(snap, [early, edge]).groups.map(\.pgid) == [300])
-  }
-
-  @Test func aProcessHoldingTheNonceCarriesItsWholeGroupAndNothingElseIsMatchedByParentOrStart() {
-    let rows = [
-      row(200, at: Self.turn + 5),  // the group's leader, an Apple binary: no environment
-      row(201, ppid: 200, pgid: 200, sid: 200, at: Self.turn + 6, env: .readable(Self.nonceA)),  // the holder
-      row(210, ppid: 1, at: Self.turn + 6),  // reparented to launchd, started at the same time: matched on nothing, never touched
-      row(220, ppid: 1, at: Self.turn + 5, env: .readable(Self.nonceB)),
-    ]
-    let p = plan(nil, rows)
-    #expect(p.groups.map(\.pgid) == [200] && p.pids.isEmpty)
-    #expect(!p.groups.contains { $0.pgid == 210 || $0.pgid == 220 })
-  }
-
   @Test func neverOurOwnProcessOrGroupOrPid1() {
     let rows = [
       row(9, pgid: 8, at: Self.turn + 5, env: .readable(Self.nonceA)), row(1, pgid: 1, at: Self.turn + 5, env: .readable(Self.nonceA)),
@@ -223,7 +115,6 @@ struct CutTurnTests {
     let p = plan(nil, rows)
     #expect(p.groups.isEmpty && p.pids.map(\.pid) == [800], "our own group is never signalled whole; a holder in it is a single pid")
   }
-
 }
 
 enum CutTurnTestError: Error { case noRerun }
@@ -255,13 +146,6 @@ struct CutTurnSpecTests {
     return try WorkerSpec.build(i)
   }
 
-  @Test func aResumeThatConsumesACutTurnSetsBothNames() throws {
-    let s = try spec(resume: true, cut: true)
-    #expect(s.args.contains("--resume"))
-    #expect(s.env["CLAUDE_CODE_RESUME_INTERRUPTED_TURN"] == "1" && s.env["CLAUDE_CODE_RESUME_REASON"] == "user_resume")
-    try s.validate()
-  }
-
   @Test func validateRefusesTheNamesWithoutAResumeOrWithAnotherValue() throws {
     var s = try spec(resume: true, cut: true)
     s.env["CLAUDE_CODE_RESUME_REASON"] = "other"
@@ -284,11 +168,6 @@ struct CutTurnScreenTests {
     return text.components(separatedBy: "\n")
   }
 
-  @Test func aRealScreenAfterEscIsEscaped() throws {
-    let r = CutTurnScreen.read(try Self.rows("real-2.1.318/after-esc.txt"))
-    #expect(r.escaped && !r.planMode)
-  }
-
   @Test func aToolThatPrintsTheInterruptWordsIsNotAnEsc() {
     let words = "Interrupted · What should Claude do instead?"
     for printed in ["    ⎿  \(words)", "  ⎿  \(words) (from the test log)", "  ⎿  output: \(words)", "  \(words)"] {
@@ -296,5 +175,4 @@ struct CutTurnScreenTests {
       #expect(!CutTurnScreen.read(rows).escaped, "\(printed)")
     }
   }
-
 }

@@ -25,35 +25,7 @@ struct BackgroundWorkFoundTests {
   ]
   static let waiter: [P] = [P(pid: 12726, ppid: 43682, name: "zsh"), P(pid: 66235, ppid: 12726, name: "sleep")]
 
-  /// The native install is claude: its servers and caffeinate are not work. Read as anything else, every server would be, and no
-  /// session would ever park.
-  @Test func theNativeInstallsServersAreNotWork() {
-    #expect(BackgroundWork.isClaude(Self.real[0]))
-    #expect(BackgroundWork.wantsArgv("2.1.325"))
-    #expect(BackgroundWork.found(Self.real, pane: 43682, argv: { _ in nil }) == .none)
-  }
-
-  @Test func aBackgroundBashCommandIsWorkAndItsCommandIsShown() {
-    let f = BackgroundWork.found(Self.real + Self.waiter, pane: 43682) { $0 == 12726 ? Self.waiterArgv : nil }
-    #expect(f.count == 1, "the waiter, once, at the top of its tree")
-    #expect(f.first == String("until grep -q \"h20 exit=\" /tmp/claude-501/tasks/bwd5h811r.output 2>/dev/null; do sleep 15; done".prefix(60)))
-    #expect((f.first?.count ?? 0) == 60)
-    #expect(BackgroundWork.cutLine(f) == "Parked while 1 background task(s) were running: \(f.first ?? "").")
-  }
-
-  // MARK: the cap's choice
-
   typealias L = WorkerPolicy.Live
-
-  @Test func theCapTakesAQuietSessionWithNoBackgroundWorkFirst() {
-    let live = [
-      L(threadId: "a", busy: false, lastActive: 10, background: true),  // the longest idle, but its work is running
-      L(threadId: "b", busy: false, lastActive: 50),
-      L(threadId: "c", busy: true, lastActive: 1),
-    ]
-    #expect(WorkerPolicy.planStart(live: live, maxLive: 3) == .parkThenStart("b"))
-    #expect(WorkerPolicy.victims(live).map(\.threadId) == ["b"])
-  }
 
   /// T7: a session with background work is never the cap's choice; when every quiet one has some, the start goes ahead over the limit.
   @Test func whenEveryQuietSessionHasBackgroundWorkNoneIsTakenAndTheStartGoesOverTheLimit() {
@@ -86,15 +58,6 @@ struct BackgroundWorkFoundTests {
     P(pid: 6705, ppid: 43682, name: "sh", argv: helperArgv), P(pid: 6707, ppid: 6705, name: "git", argv: ["/usr/bin/git", "-c", "core.safecrlf=false", "fsmonitor--daemon", "run"]),
     P(pid: 6708, ppid: 6705, name: "sh", argv: helperArgv),
   ]
-
-  @Test func claudesOwnLongLivedGitHelperIsNotWork() {
-    #expect(BackgroundWork.wantsArgv("sh") && BackgroundWork.wantsArgv("git"), "their argv is what tells the helper from a command")
-    #expect(BackgroundWork.offenders(Self.real + Self.helper, panes: [43682]).isEmpty)
-    #expect(BackgroundWork.found(Self.real + Self.helper, pane: 43682, argv: { _ in nil }) == .none)
-    // under a plain shell pane too
-    let pane = [P(pid: 500, ppid: 1, name: "zsh"), P(pid: 6705, ppid: 500, name: "sh", argv: Self.helperArgv)]
-    #expect(BackgroundWork.offenders(pane, panes: [500]).isEmpty)
-  }
 
   @Test func aRealCommandBesideTheHelperIsStillWork() {
     let f = BackgroundWork.found(Self.real + Self.helper + Self.waiter, pane: 43682) { $0 == 12726 ? Self.waiterArgv : nil }

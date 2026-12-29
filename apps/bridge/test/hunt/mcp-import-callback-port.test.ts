@@ -24,12 +24,15 @@ test('the port survives the import and the saved list, next to a value typed aga
   const home = join(dir, 'talos')
   writeFileSync(
     join(dir, '.claude.json'),
-    claudeJson({ callbackPort: 8080, clientSecret: 'example-written-secret' }, { 'X-Key': 'written' }),
+    claudeJson(
+      { clientId: 'docs-id', callbackPort: 8080, clientSecret: 'example-written-secret' },
+      { 'X-Key': 'written' },
+    ),
   )
   const svc = new McpAdded({ home, env: {}, userHome: dir, log: () => {} })
   expect(svc.handle({ op: 'import', name: 'docs', values: { 'X-Key': 'typed' } }).ok).toBe(true)
   const { servers, dropped } = readAddedMcp(home)
   expect(dropped).toBe(0)
-  expect(sdkOauth(servers)?.callbackPort).toBe(8080)
+  expect(sdkOauth(servers)).toMatchObject({ clientId: 'docs-id', callbackPort: 8080 })
   expect(JSON.stringify(servers)).not.toContain('example-written-secret')
 })

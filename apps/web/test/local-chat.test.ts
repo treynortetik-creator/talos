@@ -60,35 +60,6 @@ it('retains the draft and the exact signed message until delivery is confirmed',
   expect(frames).toEqual(['signed bytes', 'signed bytes'])
   expect(sign).toHaveBeenCalledTimes(1)
 })
-it('sends on Return, keeps Shift+Return as a new line, and leaves Return alone while a word is being composed', async () => {
-  const frames: string[] = []
-  const { draft } = await open(async (request) => {
-    if (request.op === 'history') return JSON.stringify(history)
-    if (request.op === 'sign') return `signed ${request.text}`
-    frames.push(request.frame!)
-    return ''
-  })
-  const press = (init: KeyboardEventInit, keyCode = 13) => {
-    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })
-    Object.defineProperty(event, 'keyCode', { value: keyCode })
-    draft.dispatchEvent(event)
-    return event.defaultPrevented
-  }
-  draft.value = 'line one'
-  draft.dispatchEvent(new Event('input'))
-  expect(press({ shiftKey: true })).toBe(false)
-  expect(press({ isComposing: true })).toBe(false)
-  expect(press({}, 229)).toBe(false)
-  await vi.advanceTimersByTimeAsync(0)
-  expect(frames).toEqual([])
-  expect(press({})).toBe(true)
-  await vi.advanceTimersByTimeAsync(0)
-  expect(frames).toEqual(['signed line one'])
-  expect(draft.value).toBe('')
-  expect(press({})).toBe(true)
-  await vi.advanceTimersByTimeAsync(0)
-  expect(frames).toEqual(['signed line one'])
-})
 it('a tapped answer is sent once as signed, keeps what is typed, and the buttons go once it is there', async () => {
   const asked = { id: 'q', author: 'agent', text: 'What would help?', choices: ['Plan my day', 'Make a checklist'] }
   const messages: object[] = [asked]

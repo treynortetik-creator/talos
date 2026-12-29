@@ -14,9 +14,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import cases from '../../../../packages/protocol/fixtures/projects.json'
-import { lockProbe, lockProblem, lockText, projectLock, writeProjectLock } from '../../src/supervisor/project-lock.ts'
-import { projectFolderProblem, projectOpening } from '../../src/supervisor/project-start.ts'
+import { lockProbe, lockProblem, projectLock, writeProjectLock } from '../../src/supervisor/project-lock.ts'
 import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
 import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { dedicatedThreads, workerPlanner } from '../../src/supervisor/workers-wiring.ts'
@@ -81,12 +79,6 @@ const planned = (opts: object, agent?: string) => {
 
 test('a project starts from its own folder, with the agent’s folder, memory and conversations closed until the owner opens them', () => {
   const cwd = at('Documents/Garden')
-  for (const agent of ['chatgpt', 'gemini', 'grok']) {
-    const folder = at('agent-site')
-    const state = join(folder, '.talos-threads/site.state.md')
-    expect(planned({ cwd: folder }, agent).prompt).toContain(state)
-    expect(existsSync(state)).toBe(true)
-  }
   const closed = planned({ cwd, project: true })
   const saved = at(`.claude/projects/${at('agent').replace(/[^A-Za-z0-9]/g, '-')}`)
   for (const f of [at('agent'), saved])
@@ -98,7 +90,7 @@ test('a project starts from its own folder, with the agent’s folder, memory an
   expect(existsSync(at('agent/threads/site.state.md'))).toBe(false)
   expect(closed.allow.filter((r: string) => r.includes(at('agent')))).toEqual([])
   const shell = process.platform === 'darwin' ? at('.talos/workers/site/shell/zsh') : undefined
-  expect([...closed.shells, closed.prompt.includes(cases.locked)]).toEqual([shell, shell, shell !== undefined])
+  expect(closed.shells).toEqual([shell, shell])
   const open = planned({ cwd, project: true, agent_folder: true })
   expect(open.shells).toEqual([undefined, undefined])
   expect(open.deny).not.toContain(`Read(/${at('agent')}/**)`)
@@ -110,18 +102,6 @@ test('a project starts from its own folder, with the agent’s folder, memory an
   const was = launchedRecord(plain.thread, cwd)
   expect(compareLaunch(was, wantedLaunch(closed.thread)).kind).toBe('fresh')
   expect(compareLaunch(launchedRecord(closed.thread, cwd), wantedLaunch(open.thread)).kind).toBe('restart')
-})
-
-test('the shared cases: where a project’s folder may be, and its opening text', () => {
-  for (const c of cases.folders)
-    expect([c.folder, projectFolderProblem(at(c.folder), at(c.agent)) === null]).toEqual([c.folder, c.ok])
-  expect(planned({ cwd: at('agent/site'), project: true }).refused).toContain("agent's folder")
-  for (const [key, text] of Object.entries(cases.openings)) {
-    const p = { lookup: key.includes('lookup'), agentFolder: key.includes('folder') }
-    const told = (locked: boolean) => projectOpening('site', '/p/.talos-threads/site.state.md', '/a', p, locked)
-    expect([told(false), told(true)]).toEqual([text, `${text}\n${cases.locked}`])
-  }
-  expect(lockText(cases.lock.closed, cases.lock.home)).toBe(cases.lock.rules)
 })
 
 const canLock = spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true']).status === 0

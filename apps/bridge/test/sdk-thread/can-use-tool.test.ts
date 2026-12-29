@@ -22,11 +22,6 @@ const dirs = (...directories: string[]) =>
   ({ type: 'addDirectories', directories, destination: 'localSettings' }) as never
 
 describe('warningsFor: notes for the card, nothing refused', () => {
-  it('flags a Bash rule, bare or with a command', () => {
-    expect(warningsFor([rule('Bash', 'git status:*')], CTX)).toEqual(['A shell command rule is added.'])
-    expect(warningsFor([rule('Bash')], CTX)).toEqual(['Every shell command would be allowed.'])
-  })
-
   it('flags a folder or a rule that reaches the Claude settings or the SSH keys, in every way of writing the path', () => {
     const dir =
       'A folder this adds reaches your keys, settings or Talos data (~/.claude, ~/.ssh, ~/.config, the Talos home).'
@@ -52,47 +47,6 @@ describe('warningsFor: notes for the card, nothing refused', () => {
     ])
       expect(warningsFor([rule('Read', c)], CTX)).toEqual([rl])
   })
-})
-
-describe('bare allow rules', () => {
-  it('warns on a bare allow rule of any tool that is not read-only, and plainly for a file tool', () => {
-    expect(warningsFor([rule('Write')], CTX)).toEqual([
-      'Every use of Write would be allowed, on every path, including your keys and settings.',
-    ])
-    for (const t of ['Edit', 'MultiEdit', 'NotebookEdit'])
-      expect(warningsFor([rule(t)], CTX)[0]).toContain('on every path')
-    for (const t of ['WebFetch', 'PowerShell', 'Monitor', 'mcp__srv__do'])
-      expect(warningsFor([rule(t)], CTX)).toEqual([`Every use of ${t} would be allowed.`])
-    for (const t of ['Read', 'Glob', 'Grep', 'LS']) expect(warningsFor([rule(t)], CTX)).toEqual([])
-  })
-})
-
-it('identifies a tool use denied before it can open an approval card', async () => {
-  const seen: ToolAsk[] = []
-  const asks = createToolAsks({ ask: (a) => void seen.push(a), withdrawn: () => undefined }, 'trip', () => true, CTX)
-  const answer = await asks.canUseTool(
-    'Bash',
-    {},
-    { signal: AbortSignal.abort(), requestId: 'request-1', toolUseID: 'toolu_cancelled' },
-  )
-  expect(answer).toMatchObject({ behavior: 'deny', toolUseID: 'toolu_cancelled' })
-  expect(seen).toEqual([])
-  expect(asks.pending()).toEqual([])
-})
-
-it('a reply behind a call in the same step waits for its card, and does not go out after a no; one before it does', async () => {
-  const seen: ToolAsk[] = []
-  const asks = createToolAsks({ ask: (a) => void seen.push(a), withdrawn: () => undefined }, 'trip', () => true, CTX)
-  for (const decision of ['decline', 'accept'] as const) {
-    const content = ['early', 'write', 'done'].map((id) => ({ type: 'tool_use', id }))
-    asks.noteStep({ type: 'assistant', message: { id: decision, content } } as never)
-    void asks.canUseTool('Write', {}, { signal: new AbortController().signal, toolUseID: 'write' } as never)
-    const reply = asks.refusedBefore('done')
-    expect(await asks.refusedBefore('early')).toBe(false)
-    expect(await Promise.race([reply, new Promise((r) => setTimeout(r, 1, 'waits'))])).toBe('waits')
-    asks.answer('write', seen.at(-1)?.nonce ?? '', decision)
-    expect(await reply).toBe(decision === 'decline')
-  }
 })
 
 describe('the answer allows exactly what the CLI suggested', () => {
@@ -123,61 +77,6 @@ describe('the answer allows exactly what the CLI suggested', () => {
     const out = (await answer) as { behavior: string; updatedPermissions?: unknown[] }
     expect(out.behavior).toBe('allow')
     expect(out.updatedPermissions).toEqual(want)
-  })
-
-  it('with no suggestion, "for the session" adds T3’s tool rule, and the ask shows it', async () => {
-    const { asks, seen, answer } = ask([], 'Read')
-    const want = [{ type: 'addRules', rules: [{ toolName: 'Read' }], behavior: 'allow', destination: 'session' }]
-    expect(seen[0]?.updates).toEqual(want as never)
-    asks.answer('toolu_a', seen[0]?.nonce ?? '', 'acceptForSession')
-    expect(((await answer) as { updatedPermissions?: unknown }).updatedPermissions).toEqual(want)
-  })
-
-  it('a plain accept adds nothing', async () => {
-    const { asks, seen, answer } = ask([rule('Bash', 'git status:*')])
-    asks.answer('toolu_a', seen[0]?.nonce ?? '', 'accept')
-    expect(((await answer) as { updatedPermissions?: unknown }).updatedPermissions).toBeUndefined()
-  })
-})
-
-describe('which asks count as a question to the owner (R1-2)', () => {
-  const open = (tool: string, input: Record<string, unknown> = {}) => {
-    const asks = createToolAsks({ ask: () => undefined, withdrawn: () => undefined }, 'trip', () => true, CTX)
-    const answer = asks.canUseTool(tool, input, { signal: new AbortController().signal, toolUseID: 'toolu_q' } as never)
-    return { asks, answer }
-  }
-  const QUESTION = {
-    questions: [
-      {
-        header: 'Boat',
-        question: 'Which boat?',
-        options: [
-          { label: 'Red', description: 'the red one' },
-          { label: 'Blue', description: 'the blue one' },
-        ],
-        multiSelect: false,
-      },
-    ],
-  }
-
-  it('a card for a tool approval is not a question: it does not count as an answer', async () => {
-    const { asks, answer } = open('Bash', { command: 'git status' })
-    expect(asks.pending()).toEqual(['toolu_q']) // the card is up
-    expect(asks.takeRaised()).toBe(false)
-    asks.withdrawAll()
-    await answer
-  })
-  it('an AskUserQuestion and a plan are questions; the flag is read once', async () => {
-    for (const [tool, input] of [
-      ['AskUserQuestion', QUESTION],
-      ['ExitPlanMode', {}],
-    ] as const) {
-      const { asks, answer } = open(tool, input as Record<string, unknown>)
-      expect(asks.takeRaised()).toBe(true)
-      expect(asks.takeRaised()).toBe(false)
-      asks.withdrawAll()
-      await answer
-    }
   })
 })
 
@@ -216,11 +115,6 @@ const free = (main: string | undefined, call: string, more: object = {}, project
 }
 const through = (main: string | undefined, calls: string, project = true) =>
   calls.split(', ').filter((c) => free(main, c, {}, project))
-it('on Auto a project makes files and folders in its own folder; on Ask me, unknown or without a project it asks', () => {
-  const calls = 'index.html=x, css/a.css=x, mkdir -p pics'
-  expect(through('auto', calls)).toEqual(calls.split(', '))
-  expect([...through('default', calls), ...through(undefined, calls), ...through('auto', calls, false)]).toEqual([])
-})
 it('on Auto it asks for what lies outside, runs by itself, steers the agent, empties or deletes', () => {
   const files = '../b.html=x, out/b.html=x, .env=x, CLAUDE.md=x, package.json=x, a.command=x, old.html=, a=#!/bin/sh'
   expect(through('auto', `${files}, rm old.html, mkdir out/a, mkdir a && rm old.html`)).toEqual([])

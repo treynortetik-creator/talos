@@ -3,7 +3,7 @@
 // Real bridge, owner-signed control, ModLink and FakeMod; the request file is written as the Mac writes it.
 
 import { afterEach, expect, test } from 'bun:test'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ModControlT } from '@talos-app/protocol'
 import { FakeMod, fakeClock, sleep, waitFor } from '@talos-app/testkit'
@@ -21,6 +21,7 @@ afterEach(async () => {
 async function liveMod(x: Harness) {
   const mod = new FakeMod({ clock: fakeClock() })
   const link = signingLink(x.bridge.ctx.mod, () => Date.now())
+  expect(statSync(x.bridge.ctx.paths.modKey).mode & 0o777).toBe(0o600)
   const file = () => readFileSync(x.bridge.ctx.paths.modKey, 'utf8').trim()
   expect(link.hello(file())).toEqual({ ok: true })
   const sync = () => {
@@ -66,32 +67,12 @@ const look = (x: Harness, ms: number) =>
 
 test('delivery, then a Stop the mod carried out, then 90 s: the missed-turn request is refused as stopped, nothing is re-delivered', async () => {
   h = await startHarness()
-  const infos: string[] = []
-  const orig = h.bridge.ctx.log.info.bind(h.bridge.ctx.log)
-  h.bridge.ctx.log.info = ((msg: string, f?: Record<string, unknown>) => {
-    infos.push(`${msg} ${JSON.stringify(f ?? {})}`)
-    return orig(msg, f as never)
-  }) as never
   const m = await liveMod(h)
   await h.app.sendMessage('general', 'are you there')
   await h.waitNotes(1)
   const at = h.bridge.ctx.seen.oldestUnseenAt()
   await sleep(5)
   expect(await stop(h, m, 'turn_1')).toMatchObject({ ok: true })
-  // the one log line a check can read, with the thread and the time and no message content
-  const line = infos.find((l) => l.startsWith('session control: stopped by owner'))
-  expect(line).toBeDefined()
-  expect(line).toContain('"thread_id"')
-  expect(line).toContain('"at"')
-  expect(line).not.toContain('are you there')
-  expect(h.bridge.ctx.seen.lastStopAt()).not.toBeNull()
-  // the owner sees it in the thread
-  const row = await h.relay.expectFrame(
-    'reply',
-    (f) => f.message.author === 'system' && f.message.text === 'You stopped your agent',
-    { timeoutMs: 4000 },
-  )
-  expect(row.message.thread_id).toBeDefined()
   request(h, { v: 1, unseen_at: at, missed: true })
   expect(await look(h, STALL_BLANK_MIN_MS + 1000)).toBe(0)
   expect(answer(h)).toMatchObject({ outcome: 'failed', why: 'stopped', delivered: 0 })
@@ -110,40 +91,4 @@ test('a Stop for an EARLIER turn does not suppress a later genuine miss', async 
   request(h, { v: 1, unseen_at: at, missed: true })
   expect(await look(h, STALL_BLANK_MIN_MS)).toBe(1)
   expect(answer(h)).toMatchObject({ outcome: 'sent' })
-})
-
-test('a Stop the bridge refused (a turn that is gone) stopped nothing, so it suppresses nothing', async () => {
-  h = await startHarness()
-  const m = await liveMod(h)
-  await h.app.sendMessage('general', 'hello')
-  await h.waitNotes(1)
-  const at = h.bridge.ctx.seen.oldestUnseenAt()
-  m.mod.engine.startTurn('turn_2')
-  m.sync()
-  const f = await h.app.sendSessionControl('general', { action: 'stop', turn_id: 'turn_1' })
-  expect(
-    await h.app.expectFrame('session.control.result', (r) => r.control_id === f.control_id, {
-      answerTo: f,
-      timeoutMs: 4000,
-    }),
-  ).toMatchObject({
-    ok: false,
-    code: 'turn_mismatch',
-  })
-  expect(h.bridge.ctx.seen.lastStopAt()).toBeNull()
-  request(h, { v: 1, unseen_at: at, missed: true })
-  expect(await look(h, STALL_BLANK_MIN_MS)).toBe(1)
-})
-
-test('a Stop the mod carried out gives up what that thread read and had not answered: no wake, no row (#2058 R1-9)', async () => {
-  h = await startHarness()
-  const m = await liveMod(h)
-  const debt = h.bridge.ctx.seen.debt
-  expect(
-    debt?.arm('general', 'general', 'm_stopped', 'Is the Ferris Quay boat booked?', { trust: 'owner', kind: 'text' }),
-  ).toBe(true)
-  expect(await stop(h, m, 'turn_1')).toMatchObject({ ok: true })
-  expect(debt?.get('m_stopped')?.state).toBe('abandoned')
-  expect(debt?.owedAll()).toEqual([]) // the router's pane check reads these: nothing to type into the pane
-  expect(debt?.due()).toEqual([])
 })

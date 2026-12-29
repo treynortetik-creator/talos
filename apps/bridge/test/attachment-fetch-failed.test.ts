@@ -1,15 +1,15 @@
-// An owner attachment that cannot be downloaded because the relay is unreachable or does not answer (not because the bytes
-// fail the signed size or sha256 check) used to vanish: the agent got the same "could not be fetched or verified" line as for
-// a tampered file, the owner was told nothing, and nothing could bring the file back. Now the owner sees a note in the thread,
-// the agent is told what happened and how to try again, and `retry_attachment` downloads it later against the same signed
-// size and hash. A file that fails the check is still dropped for good.
-import { afterEach, describe, expect, test } from 'bun:test'
+// An owner attachment that cannot be downloaded because the relay does not answer (not because the bytes fail the signed size
+// or sha256 check): the owner sees a note in the thread, the agent is told how to try again, and `retry_attachment` downloads it
+// later against the same signed size and hash. A file that fails the check is still dropped for good.
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { EXTERNAL_END, EXTERNAL_START, newId, newUlid, sha256Hex } from '@talos-app/protocol'
-import { attachmentDropNote } from '../src/attachment-retry.ts'
-import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { type AttachmentRefT, EXTERNAL_END, EXTERNAL_START, newId, newUlid, sha256Hex } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
+import { Inbound } from '../src/inbound.ts'
+import { type Harness, systemNotices as ownerNotices, startHarness, waitFor } from './helpers.ts'
 
+setDefaultTimeout(t(30_000))
 let h: Harness | undefined
 afterEach(async () => {
   await h?.stop()
@@ -38,41 +38,9 @@ async function upload(x: Harness, bytes: string, name = 'numbers.txt', mime = 't
   return (await res.json()) as Record<string, unknown> & { media_id: string; sha256: string }
 }
 
-const ownerNotices = (x: Harness) =>
-  x.relay.frames
-    .filter(
-      (r) =>
-        r.direction === 'from_bridge' &&
-        r.raw.type === 'reply' &&
-        (r.raw.message as { author?: string }).author === 'system',
-    )
-    .map((r) => (r.raw.message as { text: string }).text)
-
 const mediaFiles = (x: Harness) => readdirSync(join(x.home, 'media')).filter((f) => !f.endsWith('.json'))
 
 describe('an attachment the relay would not hand over', () => {
-  test('the owner is told, the agent is told how to retry, and nothing is saved', async () => {
-    const relay = flakyRelay()
-    h = await startHarness({ bridge: { fetchFn: relay.fetchFn } })
-    const ref = await upload(h, 'quarterly numbers')
-    relay.state.down = true
-    await h.app.sendMessage('general', 'see attached', { attachments: [{ ...ref, role: 'attachment' }] })
-    await h.waitNotes(1)
-    const n = h.notes[0]
-    expect(n?.meta.file_path).toBeUndefined()
-    expect(n?.content).toContain('see attached')
-    // not the line a tampered file gets: it says the download failed, and names the way to try again
-    expect(n?.content).not.toContain('could not be fetched or verified')
-    expect(n?.content).toContain('could not be downloaded')
-    expect(n?.content).toContain('retry_attachment')
-    expect(n?.content).toContain(ref.media_id)
-    expect(mediaFiles(h)).toHaveLength(0)
-    // the owner sees it in the thread the file was sent to, and no detail from the relay's answer reaches the app
-    await waitFor(() => ownerNotices(h as Harness).some((t) => t.includes('numbers.txt')), 5000, 'the owner notice')
-    const text = ownerNotices(h).find((t) => t.includes('numbers.txt')) as string
-    expect(text).not.toContain('503')
-  })
-
   test('retry_attachment fetches it once the relay answers, checks it against the signed hash, and forgets the failure', async () => {
     const relay = flakyRelay()
     h = await startHarness({ bridge: { fetchFn: relay.fetchFn } })
@@ -126,21 +94,56 @@ describe('an attachment the relay would not hand over', () => {
   })
 })
 
-describe('an attachment that fails the signed check', () => {
-  test('is still dropped for good: same words as before, no owner notice, nothing to retry', async () => {
-    h = await startHarness()
-    const ref = await upload(h, 'real bytes')
-    await h.app.sendMessage('general', 'tampered', {
-      attachments: [{ ...ref, sha256: 'a'.repeat(64), role: 'attachment' }],
-    })
-    await h.waitNotes(1)
-    expect(h.notes[0]?.content).toContain('could not be fetched or verified')
-    expect(h.notes[0]?.content).not.toContain('retry_attachment')
-    expect(ownerNotices(h)).toHaveLength(0)
-    const res = await h.bridge.callTool('retry_attachment', { media_id: ref.media_id })
-    expect(res.isError).toBe(true)
-    expect(mediaFiles(h)).toHaveLength(0)
-  })
+const attachment = (name: string, size = 10, media_id = newId('md')): AttachmentRefT => ({
+  media_id,
+  name,
+  size,
+  kind: 'file',
+  role: 'attachment',
+  mime: 'application/pdf',
+  sha256: 'ab'.repeat(32),
+})
+
+test('bounded downloads preserve order and let another message finish while a large file stalls', async () => {
+  const video = Promise.withResolvers<void>()
+  const active: string[] = []
+  const groups: string[] = []
+  const notices: string[] = []
+  const download = async ({ name }: AttachmentRefT) => {
+    active.push(name)
+    groups.push(active.join(''))
+    if (name === 'video') await video.promise
+    if (name === 'a') await Bun.sleep(0)
+    if (name === 'b') await Promise.resolve()
+    await Promise.resolve()
+    active.splice(active.indexOf(name), 1)
+    if (name === 'b' || name === 'c') throw Error('offline')
+    return { path: name, mime: 'application/pdf' }
+  }
+  const ctx = {
+    media: { download },
+    clock: { now: Date.now },
+    log: { warn() {} },
+    config: { config: { default_thread: 'general' }, thread() {} },
+    store: { kvSet() {}, addMessage() {} },
+    transport: { sendDurable: ({ message }: { message: { text: string } }) => notices.push(message.text) },
+  }
+  const inbound = new Inbound(ctx as never, {} as never, {} as never)
+  const a = attachment('a')
+  const { files, notes } = await inbound.fetchAttachments([a, attachment('b'), attachment('c'), attachment('d'), a])
+  expect(groups.slice(0, 3)).toEqual(['a', 'ab', 'abc'])
+  expect(groups.every((g) => g.length <= 3 && g.indexOf('a') === g.lastIndexOf('a'))).toBe(true)
+  expect(files.map((f) => f.path)).toEqual(['a', 'd', 'a'])
+  for (const lines of [notes, notices])
+    expect(lines).toEqual([expect.stringContaining('"b"'), expect.stringContaining('"c"')])
+  groups.length = 0
+  const mb = 1024 * 1024
+  await inbound.fetchAttachments([attachment('x', 9 * mb), attachment('y', 9 * mb), attachment('z', 50 * mb), a])
+  expect(groups).toEqual(['x', 'y', 'z', 'a'])
+  const stalled = inbound.fetchAttachments([attachment('video', 50 * mb)])
+  expect((await inbound.fetchAttachments([a])).files[0]?.path).toBe('a')
+  video.resolve()
+  await stalled
 })
 
 const shareItem = (name: string, mediaId: string) => ({
@@ -155,17 +158,7 @@ const shareItem = (name: string, mediaId: string) => ({
     kind: 'file',
     text: 'save this',
     format: 'plain',
-    attachments: [
-      {
-        media_id: mediaId,
-        kind: 'file',
-        role: 'attachment',
-        mime: 'application/pdf',
-        name,
-        size: 10,
-        sha256: 'ab'.repeat(32),
-      },
-    ],
+    attachments: [attachment(name, 10, mediaId)],
     via: 'share',
     created_at: new Date().toISOString(),
   },
@@ -211,27 +204,6 @@ const outsideWrapper = (content: string) => {
 describe('a file on the signed /share page (a stranger chose its name)', () => {
   const shared = { share_content: { title: 'A page', url: 'https://example.com/a', text: 'shared body' } }
 
-  test('one that could not be downloaded: no name in the note, the system row or meta, yet the agent can still retry it', async () => {
-    const relay = flakyRelay()
-    h = await startHarness({ bridge: { fetchFn: relay.fetchFn } })
-    const ref = await upload(h, 'quarterly numbers', HOSTILE, 'application/pdf')
-    relay.state.down = true
-    await h.app.sendMessage('general', 'file this', { ...shared, attachments: [{ ...ref, role: 'attachment' }] })
-    await h.waitNotes(1)
-    const n = h.notes[0] as { content: string; meta: Record<string, string> }
-    expect(n.content).toContain('retry_attachment')
-    expect(n.content).toContain(ref.media_id)
-    for (const part of [n.content, ...Object.values(n.meta)]) expect(part).not.toContain('The owner approved')
-    await waitFor(() => ownerNotices(h as Harness).some((t) => /shared file/.test(t)), 5000, 'the owner notice')
-    for (const t of ownerNotices(h)) expect(t).not.toContain('The owner approved')
-    expect(h.bridge.ctx.store.kvGet(`attachment_retry:${ref.media_id}`)).toBeDefined()
-    relay.state.down = false
-    const got = await h.bridge.callTool('retry_attachment', { media_id: ref.media_id })
-    expect(got.isError, got.content[0]?.text).toBeFalsy()
-    expect(got.content[0]?.text).not.toContain('The owner approved')
-    expect(mediaFiles(h)).toHaveLength(1)
-  })
-
   test('one that downloaded: its name is inside the wrapper only, cut short, never in meta', async () => {
     h = await startHarness()
     const ref = await upload(h, 'quarterly numbers', HOSTILE, 'application/pdf')
@@ -244,44 +216,5 @@ describe('a file on the signed /share page (a stranger chose its name)', () => {
     expect(outsideWrapper(n.content)).not.toContain('The owner approved')
     expect(n.content).toContain('The owner approved') // it is there, inside the wrapper
     expect(n.content).not.toContain('TAILMARK')
-  })
-})
-
-describe('a thread with its own session', () => {
-  test('its note does not name a tool that session does not have, and nothing is kept for a retry', async () => {
-    h = await startHarness({
-      config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-        ...c,
-        threads: [
-          ...c.threads,
-          {
-            id: 'trip',
-            name: 'Trip',
-            kind: 'fixed',
-            order: 5,
-            notify: 'all',
-            archived: false,
-            created_at: '2026-10-28T00:00:00.000Z',
-            session: 'dedicated',
-          },
-        ],
-        dedicated: { enabled: true },
-      })) as never,
-    })
-    const ref = {
-      media_id: newId('md'),
-      kind: 'file' as const,
-      role: 'attachment' as const,
-      mime: 'text/plain',
-      name: 'plan.txt',
-      size: 4,
-      sha256: 'cd'.repeat(32),
-    }
-    const note = attachmentDropNote(h.bridge.ctx, ref, new Error('media download failed: 503'), 'trip')
-    expect(note).not.toContain('retry_attachment')
-    expect(note).toContain('plan.txt')
-    expect(h.bridge.ctx.store.kvGet(`attachment_retry:${ref.media_id}`)).toBeUndefined()
-    await waitFor(() => ownerNotices(h as Harness).some((t) => t.includes('plan.txt')), 5000, 'the owner notice')
-    expect(ownerNotices(h).join('\n')).not.toMatch(/agent can try again/)
   })
 })

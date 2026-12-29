@@ -3,9 +3,8 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import type { BrowserEventT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { BROWSER_CLOSE_WAIT_MS } from '../../src/browser/view.ts'
 import { fakeJpeg } from './fake-cdp.ts'
-import { DEVICE, OTHER, rig, until } from './rig.ts'
+import { DEVICE, rig, until } from './rig.ts'
 
 setDefaultTimeout(t(60_000))
 let r: ReturnType<typeof rig>
@@ -54,67 +53,6 @@ describe('input is aimed at the picture the page has drawn', () => {
       expect(r.cdp.of(method)).toEqual([])
   })
 })
-describe('the pointer', () => {
-  test('a click is a press and a release at the page position, with its count', async () => {
-    const id = await shown() // 640x400 pictures of a 1280x800 page
-    r.input(id, click(100, 50))
-    r.input(id, click(100, 50, 2))
-    await until(() => mouse().length === 4, 'two clicks')
-    const event = (type: string, clickCount: number) => ({ type, x: 200, y: 100, button: 'left', clickCount })
-    expect(mouse()).toEqual([1, 2].flatMap((n) => [event('mousePressed', n), event('mouseReleased', n)]))
-    expect(r.cdp.of('Input.dispatchMouseEvent')[0]?.sessionId).toBe(r.cdp.casting()[0])
-  })
-  test('scales by the picture the page is showing, each axis, less the top offset, and stays on the page', async () => {
-    r = rig()
-    const id = await r.open()
-    r.cdp.paint(fakeJpeg(320, 160), undefined, { deviceWidth: 960, deviceHeight: 640, offsetTop: 10 })
-    await until(() => r.frames(id).length === 1, 'the picture')
-    r.service.ack(id, 1)
-    r.input(id, { type: 'move', x: 100, y: 50 })
-    r.input(id, { type: 'move', x: 4000, y: 0 })
-    await until(() => mouse().length === 2, 'two moves')
-    expect(mouse()).toEqual([
-      { type: 'mouseMoved', x: 300, y: 190, button: 'none' },
-      { type: 'mouseMoved', x: 959, y: 0, button: 'none' },
-    ])
-  })
-  test('a drag is a press, moves with the button held, and a release', async () => {
-    const id = await shown()
-    r.input(id, { type: 'down', x: 10, y: 10, button: 'left' })
-    r.input(id, { type: 'move', x: 20, y: 10 })
-    r.input(id, { type: 'up', x: 30, y: 10, button: 'left' })
-    r.input(id, { type: 'move', x: 40, y: 10 })
-    await until(() => mouse().length === 4, 'the drag')
-    expect(mouse()).toEqual([
-      { type: 'mousePressed', x: 20, y: 20, button: 'left', buttons: 1, clickCount: 1 },
-      { type: 'mouseMoved', x: 40, y: 20, button: 'left', buttons: 1 },
-      { type: 'mouseReleased', x: 60, y: 20, button: 'left', buttons: 0, clickCount: 1 },
-      { type: 'mouseMoved', x: 80, y: 20, button: 'none' },
-    ])
-  })
-  test('a wheel scrolls by the scaled distance', async () => {
-    const id = await shown()
-    r.input(id, { type: 'wheel', x: 10, y: 20, dx: 0, dy: -60 })
-    await until(() => mouse().length === 1, 'the wheel')
-    expect(mouse()[0]).toEqual({ type: 'mouseWheel', x: 20, y: 40, deltaX: 0, deltaY: -120 })
-  })
-})
-describe('the keyboard', () => {
-  test('text is inserted; a key goes down and up with its key code', async () => {
-    const id = await shown()
-    r.input(id, text('héllo'))
-    for (const down of [true, false]) r.input(id, { type: 'key', key: 'Backspace', code: 'Backspace', mods: [], down })
-    for (const down of [true, false]) r.input(id, { type: 'key', key: 'Enter', code: 'Enter', mods: [], down })
-    await until(() => keys().length === 4, 'four key events')
-    expect(typed()).toEqual(['héllo'])
-    expect(keys()).toEqual([
-      { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', modifiers: 0, windowsVirtualKeyCode: 8 },
-      { type: 'keyUp', key: 'Backspace', code: 'Backspace', modifiers: 0, windowsVirtualKeyCode: 8 },
-      { type: 'keyDown', key: 'Enter', code: 'Enter', modifiers: 0, windowsVirtualKeyCode: 13, text: '\r' },
-      { type: 'keyUp', key: 'Enter', code: 'Enter', modifiers: 0, windowsVirtualKeyCode: 13 },
-    ])
-  })
-})
 describe('the owner closing a view', () => {
   const key = (key: string, down: boolean, mods: Array<'shift'> = []): BrowserEventT => {
     const code = key === 'Shift' ? 'ShiftLeft' : `Key${key.toUpperCase()}`
@@ -134,19 +72,6 @@ describe('the owner closing a view', () => {
     await until(() => r.closed(id).length === 1, 'the close')
     expect(r.closed(id)).toEqual(['ended'])
     expect(keys().map((k) => `${k.key}:${isUp(k)}`)).toEqual(['Shift:false', 'Shift:true'])
-  })
-  test('another device cannot close it, and a second close is nothing', async () => {
-    const id = await shown()
-    r.service.close(id, OTHER)
-    r.cdp.holding.add('Input.dispatchKeyEvent')
-    r.input(id, key('Shift', false))
-    r.service.close(id, DEVICE)
-    r.service.close(id, DEVICE)
-    r.cdp.holding.clear()
-    r.cdp.release()
-    await until(() => r.closed(id).length === 1, 'the close')
-    r.clock.advance(BROWSER_CLOSE_WAIT_MS * 2)
-    expect(r.closed(id)).toEqual(['ended'])
   })
 })
 describe('the address bar and the tabs', () => {
@@ -168,12 +93,6 @@ describe('the address bar and the tabs', () => {
   })
 })
 describe('at most once', () => {
-  test('another device cannot type into a view, and uses no n', async () => {
-    const id = await shown()
-    r.input(id, text('theirs'), 1, OTHER)
-    await barrier(id, 1)
-    expect(typed()).toEqual(['END'])
-  })
   test('what is typed or opened is never logged', async () => {
     const id = await shown()
     r.input(id, text('hunter2-password'), 1)

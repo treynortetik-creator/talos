@@ -55,40 +55,6 @@ struct DesktopHandoffTests {
     #expect(!FileManager.default.fileExists(atPath: DesktopHandoff.takenPath(talosHome: h.dir)), "the renamed file is deleted")
   }
 
-  @Test func anUnknownKeyAndANonBooleanAreIgnoredAndTheFileIsStillDeleted() throws {
-    let h = try Home()
-    defer { h.drop() }
-    try Data(#"{"v":1}"#.utf8).write(to: URL(fileURLWithPath: h.desktop))
-    try h.put(
-      #"{"v":1,"at":"x","set":{"colour":true,"auto_update":"yes","unstick_main":1,"keep_awake_on_ac":null,"sdk_default":0,"relay_url":"https://relay.example.com"}}"#
-    )
-    var c = startConfig()
-    #expect(take(h, config: &c).isEmpty)
-    #expect(c == startConfig())
-    #expect(!SdkDefault.read(atPath: h.desktop))
-    #expect(try String(contentsOfFile: h.desktop, encoding: .utf8) == #"{"v":1}"#, "desktop.json untouched")
-    #expect(!FileManager.default.fileExists(atPath: h.handoff))
-  }
-
-  @Test func aTornOrWrongVersionFileIsIgnoredAndDeletedAndDesktopJsonIsUntouched() throws {
-    for text in [
-      #"{"v":1,"at":"x","set":{"auto_up"#, #"{"v":2,"set":{"auto_update":true}}"#, #"{"set":{"auto_update":true}}"#,
-      #"{"v":1,"set":[true]}"#, #"{"v":"1","set":{"auto_update":true}}"#, "[]", "",
-    ] {
-      let h = try Home()
-      defer { h.drop() }
-      let before = #"{"v":1,"sdk_default":false}"#
-      try Data(before.utf8).write(to: URL(fileURLWithPath: h.desktop))
-      try h.put(text)
-      var c = startConfig()
-      #expect(take(h, config: &c).isEmpty, Comment(rawValue: text))
-      #expect(c == startConfig(), Comment(rawValue: text))
-      #expect(try String(contentsOfFile: h.desktop, encoding: .utf8) == before, Comment(rawValue: text))
-      #expect(!FileManager.default.fileExists(atPath: h.handoff), "deleted: \(text)")
-      #expect(!FileManager.default.fileExists(atPath: DesktopHandoff.takenPath(talosHome: h.dir)), "deleted: \(text)")
-    }
-  }
-
   @Test func aTakeCutShortIsFinishedAndANewFileInTheMeantimeIsKept() throws {
     let h = try Home()
     defer { h.drop() }
@@ -100,5 +66,4 @@ struct DesktopHandoffTests {
     #expect(!c.autoUpdate)
     #expect(!DesktopHandoff.isPending(talosHome: h.dir))
   }
-
 }

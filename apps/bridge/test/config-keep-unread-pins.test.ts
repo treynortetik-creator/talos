@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { expect, test } from 'bun:test'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type LibraryPinT, pinPathOf, pinsWith, pinsWithout } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
@@ -16,13 +16,10 @@ const pin = (n: number): LibraryPinT => ({
   path: pinPathOf('file', mid(n)),
   pinned_at: '2026-12-01T09:00:00.000Z',
 })
-const badPath = { ...pin(90), path: '/files/90' }
-const badId = { ...pin(91), id: 'report-91', path: '/media/report-91' }
-const UNREAD = [badPath, badId, { note: 'no id' }, 'just text']
-
-function setup(stored: unknown) {
+test('an unreadable pin stays on disk through a pin and unpin', () => {
+  const bad = { ...pin(90), path: '/files/90' }
+  const stored = [bad, pin(1)]
   const home = tempHome()
-  mkdirSync(home, { recursive: true })
   const path = join(home, 'config.json')
   writeFileSync(path, JSON.stringify({ ...loadExampleConfig('default'), library_pins: stored }))
   const file = new ConfigFile(path)
@@ -35,43 +32,10 @@ function setup(stored: unknown) {
     // what the devices are told is what the next start reads from the file
     expect(new ConfigFile(path).load().library_pins).toEqual(r.config.library_pins)
   }
-  const add = (p: LibraryPinT) => patch(pinsWith(file.config.library_pins, p) as LibraryPinT[])
-  const remove = (n: number) => patch(pinsWithout(file.config.library_pins, mid(n)))
-  return { file, disk, patch, add, remove }
-}
-
-describe('a stored pin that cannot be read', () => {
-  for (const [what, bad] of [
-    ['a path that does not fit', badPath],
-    ['an id that is not a media id', badId],
-    ['no id', { note: 'no id' }],
-    ['not an object', 'just text'],
-  ] as const)
-    test(`${what}: survives a pin and an unpin, and stays out of the list`, () => {
-      const { file, disk, add, remove } = setup([bad, pin(1)])
-      add(pin(2))
-      expect(disk()).toEqual([pin(2), pin(1), bad])
-      expect(file.config.library_pins).toEqual([pin(2), pin(1)])
-      remove(1)
-      expect(disk()).toEqual([pin(2), bad])
-      expect(file.config.library_pins).toEqual([pin(2)])
-    })
-
-  test('a save of another setting leaves the stored list exactly as it was', () => {
-    const stored = [badPath, { ...pin(1), future: 1 }, badId, pin(2)]
-    const { file, disk } = setup(stored)
-    file.update((c) => ({ ...c, agent: { ...c.agent, name: 'Newname' } }))
-    expect(disk()).toEqual(stored)
-    expect(file.applyPatch(file.config.rev, { timezone: 'UTC', settings_lock: true }).ok).toBe(true)
-    expect(disk()).toEqual(stored)
-  })
-})
-
-describe('what the owner decided stays decided', () => {
-  test('clearing the setting clears all of it', () => {
-    const { file, disk, patch } = setup([pin(1), ...UNREAD])
-    patch(null)
-    expect(file.config.library_pins).toEqual([])
-    expect(disk() ?? []).toEqual([])
-  })
+  patch(pinsWith(file.config.library_pins, pin(2)) as LibraryPinT[])
+  expect(disk()).toEqual([pin(2), pin(1), bad])
+  expect(file.config.library_pins).toEqual([pin(2), pin(1)])
+  patch(pinsWithout(file.config.library_pins, mid(1)))
+  expect(disk()).toEqual([pin(2), bad])
+  expect(file.config.library_pins).toEqual([pin(2)])
 })

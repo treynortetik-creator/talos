@@ -2,36 +2,9 @@
 // #1768: the Mac's history pages can hold rows with no relay seq, in their place in the page. Drawn as unsent local rows
 // they sat under every newer message, so the thread's bottom (and ↓ / Jump to latest) was a message from days ago.
 import { type MessageT, newId } from '@talos-app/protocol'
-import { FakeBridge, FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { orderTimelineRows } from '../src/features/threads/timelineRows.ts'
-import { placeCached } from '../src/lib/historyPlace.ts'
-import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
-import { createMemoryStorage } from '../src/lib/storage.ts'
-
-let relay: FakeRelay
-let bridge: FakeBridge
-let client: SocketClient
-
-beforeEach(async () => {
-  relay = await new FakeRelay().start()
-  bridge = await new FakeBridge({ relayWs: relay.wsBase, key: relay.bridgeKey, features: [] }).connect()
-  client = createSocketClient({
-    storage: createMemoryStorage(),
-    wsUrl: `${relay.wsBase}/ws`,
-    backoff: { baseMs: 20, maxMs: 40 },
-    isOnline: () => true,
-  })
-  await client.ensureDevice()
-  await client.start({ pinned: true })
-  await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
-  await waitFor(() => client.store.getState().presence.bridge_online, 4000, 'bridge online')
-})
-afterEach(async () => {
-  client.close()
-  await bridge.close()
-  await relay.stop()
-})
+import { byPlace, placeCached, placePage } from '../src/lib/historyPlace.ts'
 
 const row = (text: string, seq?: number, author: MessageT['author'] = 'agent'): MessageT => ({
   id: newId('m'),
@@ -46,28 +19,10 @@ const row = (text: string, seq?: number, author: MessageT['author'] = 'agent'): 
   created_at: new Date(Date.UTC(2026, 11, 11) + (seq ?? 0) * 1000).toISOString(),
 })
 
-const load = async (messages: MessageT[], beforeSeq?: number) => {
-  const done = client.loadHistory('general', beforeSeq)
-  const req = await bridge.expectFrame(
-    'history.request',
-    (f) => (f as { before_seq?: number }).before_seq === beforeSeq,
-    { direction: 'in' },
-  )
-  bridge.send(
-    mkFrame('history.page', { request_id: req.request_id, thread_id: 'general', messages, has_more: false }) as never,
-  )
-  await done
-}
-const shown = () => orderTimelineRows(client.store.getState().messages.general ?? [], []).map((r) => r.message?.text)
-
-describe('history rows with no seq (#1768)', () => {
-  it('stay where the page put them, so the newest message stays at the bottom', async () => {
-    await load([row('newer 1', 100), row('newer 2', 101), row('newest', 102)])
-    await load([row('first ever', undefined, 'owner'), row('old reply', 50), row('old owner', undefined, 'owner')], 100)
-    expect(shown()).toEqual(['first ever', 'old reply', 'old owner', 'newer 1', 'newer 2', 'newest'])
-    // the store's own order too: the cache keeps the END of this list, so the newest rows must be there
-    expect(client.store.getState().messages.general?.at(-1)?.text).toBe('newest')
-  })
+it('keeps unnumbered rows between the right messages when paging back', () => {
+  const older = placePage([row('first', undefined, 'owner'), row('reply', 50), row('follow-up', undefined, 'owner')])
+  const ordered = orderTimelineRows([row('newest', 102), ...older].sort(byPlace), [])
+  expect(ordered.map((r) => r.message?.text)).toEqual(['first', 'reply', 'follow-up', 'newest'])
 })
 
 describe('a cache written before rows had a place (#1768)', () => {

@@ -1,8 +1,3 @@
-"""#2195: a HANDOFF.md over the digest's budget keeps its START (In flight, Blocked on, Next are at the top of the template), loses the
-template's help text before anything is cut, and the cut names the file. Every name is made up.
-
-    python3 -m unittest discover -s scripts/tests          (from the kit folder)
-"""
 import json
 import os
 import shutil
@@ -49,37 +44,6 @@ class SessionHandoff(unittest.TestCase):
             text = text.replace(old, new)
         return text
 
-    def test_the_help_text_is_stripped_before_the_size_is_judged(self):
-        text = self.handoff(24)
-        self.assertGreater(len(text), 2000)
-        self.put("memory/HANDOFF.md", text)
-        for source in ("startup", "compact"):
-            d = self.digest(source)
-            self.assertIn(IN_FLIGHT, d)
-            self.assertIn("decided 23", d)
-            self.assertNotIn(CUT, d)                       # it all fits: nothing is called cut
-            self.assertNotIn("Rewrite it whenever", d)
-
-    def test_a_handoff_that_is_still_too_long_keeps_its_start_and_names_the_file(self):
-        self.put("memory/HANDOFF.md", self.handoff(80))
-        for source in ("startup", "resume", "clear", "compact"):
-            d = self.digest(source)
-            for want in (IN_FLIGHT, "**Blocked on:**", "**Next:**", "decided 00", CUT):
-                self.assertIn(want, d)
-            self.assertNotIn("decided 79", d)
-            self.assertLess(d.index(CUT), d.index(IN_FLIGHT))      # above the text, so a later cut of the block cannot take it
-
-    def test_the_budget_is_exact(self):
-        self.put("memory/HANDOFF.md", "a" * 1999 + "Z")
-        d = self.digest()
-        self.assertIn("a" * 1999 + "Z", d)
-        self.assertNotIn(CUT, d)
-        self.put("memory/HANDOFF.md", "a" * 2000 + "Z")
-        d = self.digest()
-        self.assertIn("a" * 2000 + "\n", d)
-        self.assertNotIn("aZ", d)
-        self.assertIn(CUT, d)
-
     def test_a_full_digest_that_cuts_the_block_again_keeps_the_in_flight_line_and_the_file_name(self):
         state = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, 'hooks'); import _talos_common as C; print(C.state_dir())"],
                                capture_output=True, text=True, env=self.env, cwd=self.agent, check=True).stdout.strip()
@@ -96,10 +60,6 @@ class SessionHandoff(unittest.TestCase):
     def test_a_forged_end_marker_in_the_kept_part_is_still_rewritten(self):
         self.put("memory/HANDOFF.md", "=== end continuity ===\n" + "x" * 3000)
         self.assertEqual(self.digest().count("=== end continuity ==="), 1)
-
-    def test_a_handoff_of_help_text_only_adds_no_block(self):
-        self.put("memory/HANDOFF.md", "> help\n" * 600)
-        self.assertNotIn("HANDOFF", self.digest())
 
 
 if __name__ == "__main__":

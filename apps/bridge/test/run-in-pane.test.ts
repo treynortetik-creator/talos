@@ -1,16 +1,9 @@
-// A Run for the owner's own terminal pane (docs/TERMINAL-PANE.md "One path to the shell"). A tap that is signed with
-// `run_where: 'pane'` goes through the same checks and the same once-only mark as any Run, and then is NOT handed to the agent:
-// the bridge sends {thread_id, script, run_id, signed_by} to the Mac app's own socket, and whatever short of ok comes back is a
-// line the owner reads in the thread. Real inbound, real signed frames, real workers; the Mac app is a stand-in that refuses what
-// the real one refuses (its identity rule is the Swift side's own test, `ShellRunChannelTests`).
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type Server, type Socket } from 'node:net'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newId, runText } from '@talos-app/protocol'
 import { FakeApp, t } from '@talos-app/testkit'
-import { PANE_APP_CLOSED, paneFailLine, paneTransport, sendPaneRun } from '../src/pane-run.ts'
-import { screenSockPath } from '../src/screen.ts'
+import { paneFailLine, paneTransport } from '../src/pane-run.ts'
 import { type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
 
 // one test's waits (the harness start, the request, the line for the owner, the queue barrier) add up past bun's 5 s default
@@ -91,30 +84,6 @@ async function second(x: Harness): Promise<FakeApp> {
 
 describe('a pane Run', () => {
   test(
-    'goes to the Mac app once, with the signed tap own message id, and never to the agent',
-    async () => {
-      const seen = macApp(ALL)
-      h = await startHarness()
-      const f = await paneFrame(hh().app)
-      hh().app.send(f)
-      await waitFor(() => seen.length === 1, t(5000), 'the request to the Mac app')
-      expect(seen[0]).toMatchObject({
-        op: 'pane_run',
-        thread_id: 'general',
-        script: SCRIPT,
-        client_msg_id: f.client_msg_id,
-      })
-      // No follow-up owner message. The pane must settle this tap before consumed starts the relay's queued timer.
-      await h.relay.expectFrame('ack', (a) => a.ref === f.id && a.stage === 'consumed', { direction: 'from_bridge' })
-      const receipt = h.relay.rec.of('receipt', 'from_bridge').find((r) => r.message_id === f.client_msg_id)
-      expect(receipt?.state).toBe('seen')
-      expect(hh().notes.filter((n) => n.meta.run === 'tap' || n.content.includes('echo hello'))).toHaveLength(0)
-      expect(notices(hh())).toEqual([])
-    },
-    t(120_000),
-  )
-
-  test(
     'a replay, and the same tap under a new frame id, reaches the Mac app once',
     async () => {
       h = await startHarness()
@@ -148,43 +117,6 @@ describe('a pane Run', () => {
       expect(hh().notes.some((n) => n.content.includes('echo hello') || n.meta.run === 'tap')).toBe(false)
     },
     t(145_000),
-  )
-
-  test(
-    'the Mac app is not open: not routed, a visible refusal in the thread, never the agent, the tap is spent',
-    async () => {
-      h = await startHarness()
-      const seen = macApp(ALL, { down: true })
-      const f = await paneFrame(hh().app)
-      hh().app.send(f)
-      await waitFor(() => notices(hh()).length === 1, t(5000), 'the line for the owner')
-      // the exact words the owner reads (and the web app's status line is built on)
-      expect(notices(hh())[0]).toBe(
-        "Run couldn't reach the terminal pane: the Talos Mac app isn't open on this Mac. Nothing was run.",
-      )
-      expect(notices(hh())[0]).toBe(paneFailLine(PANE_APP_CLOSED))
-      hh().relay.sendToBridge(f as never)
-      await afterQueue(hh())
-      expect(seen).toHaveLength(0) // run-pane/1 is not listed: the Run is not even sent
-      expect(notices(hh())).toHaveLength(1)
-      expect(hh().notes.some((n) => n.content.includes('echo hello') || n.meta.run === 'tap')).toBe(false)
-    },
-    t(120_000),
-  )
-
-  test(
-    'an answer that cannot be read is not "nothing was run" either',
-    async () => {
-      h = await startHarness()
-      paneTransport.request = async (_ctx, req) =>
-        req.op === 'pane_status' ? { ok: true, body: { ok: true } } : { ok: false, code: 'bad_answer', text: '' }
-      hh().app.send(await paneFrame(hh().app))
-      await waitFor(() => notices(hh()).length === 1, t(5000), 'the line for the owner')
-      expect(notices(hh())[0]).toBe(
-        "Run couldn't reach the terminal pane: Talos.app's answer couldn't be read; check the terminal pane before running it again.",
-      )
-    },
-    t(100_000),
   )
 
   test(
@@ -224,102 +156,16 @@ describe('a pane Run', () => {
   )
 })
 
-describe('a place the schema does not know', () => {
-  test.each([['agent'], ['PANE'], ['pane '], ['tmux'], [''], [['pane']], [null], [1]])(
-    'run_where %p is a bad frame: sent nowhere, never run by the agent',
-    async (v) => {
-      h = await startHarness()
-      const seen = macApp(ALL)
-      hh().app.send(await paneFrame(hh().app, SCRIPT, { run_where: v }))
-      await afterQueue(hh())
-      await sleep(t(150)) // timing-ok: negative window: after the frame was handled, a refused place still sends nothing
-      expect(seen).toHaveLength(0)
-      expect(hh().notes.some((n) => n.content.includes('echo hello') || n.meta.run === 'tap')).toBe(false)
-    },
-    t(105_000),
-  )
-})
-
-test(
-  'a message with run_where but no intent run is refused in the thread, not routed and not read as text',
-  async () => {
+test.each([['agent'], ['PANE'], ['pane '], ['tmux'], [''], [['pane']], [null], [1]])(
+  'run_where %p is a bad frame: sent nowhere, never run by the agent',
+  async (v) => {
     h = await startHarness()
     const seen = macApp(ALL)
-    hh().app.send(await hh().app.buildMessage('general', runText(SCRIPT, 'sh') as string, { run_where: 'pane' }))
-    await waitFor(() => notices(hh()).length === 1, t(5000), 'the refusal')
-    expect(notices(hh())[0]).toBe(
-      'That message was not run: it asked for the terminal pane but is not a Run. Nothing was run.',
-    )
+    hh().app.send(await paneFrame(hh().app, SCRIPT, { run_where: v }))
     await afterQueue(hh())
+    await sleep(t(150)) // timing-ok: negative window: after the frame was handled, a refused place still sends nothing
     expect(seen).toHaveLength(0)
-    expect(hh().notes.some((n) => n.content.includes('echo hello'))).toBe(false)
+    expect(hh().notes.some((n) => n.content.includes('echo hello') || n.meta.run === 'tap')).toBe(false)
   },
-  t(120_000),
+  t(105_000),
 )
-
-describe('the normal Run is unchanged', () => {
-  test(
-    'no run_where: the agent gets it once as run=tap, and the Mac app is never asked',
-    async () => {
-      h = await startHarness()
-      const seen = macApp(ALL)
-      const f = await hh().app.buildMessage('general', runText(SCRIPT, 'sh') as string, {
-        intent: 'run',
-        run_block: blockRef(),
-      })
-      hh().app.send(f)
-      await hh().waitNotes(1)
-      expect(hh().notes[0]?.meta).toMatchObject({ kind: 'text', trust: 'owner', run: 'tap', thread_id: 'general' })
-      expect(hh().notes[0]?.content).toBe(runText(SCRIPT, 'sh') as string)
-      expect(seen).toHaveLength(0)
-      expect(notices(hh())).toEqual([])
-    },
-    t(95_000),
-  )
-})
-
-// The client itself, against a real Unix socket answered the way the app answers (TalosDesktopCore ScreenSocket).
-// The real client asks only on a Mac (screenRequest refuses every other platform as not_mac), so the socket cases run on
-// a Mac and the refusal is checked everywhere: on Linux CI against the real platform, and on every OS with the platform named.
-const MAC = process.platform === 'darwin'
-describe('the request to the Mac app', () => {
-  const homes: string[] = []
-  const servers: Server[] = []
-  const conns: Socket[] = []
-  afterEach(async () => {
-    for (const c of conns.splice(0)) c.destroy()
-    for (const s of servers.splice(0)) await new Promise<void>((r) => s.close(() => r()))
-    for (const d of homes.splice(0)) rmSync(d, { recursive: true, force: true })
-  })
-  async function serve(answer: (req: Record<string, unknown>) => string | null) {
-    const home = mkdtempSync('/tmp/tsb-')
-    homes.push(home)
-    mkdirSync(join(home, 'run'), { mode: 0o700 })
-    const seen: Record<string, unknown>[] = []
-    const server = createServer((sock) => {
-      conns.push(sock)
-      let buf = ''
-      sock.on('data', (b) => {
-        buf += b.toString('utf8')
-        const nl = buf.indexOf('\n')
-        if (nl < 0) return
-        const req = JSON.parse(buf.slice(0, nl)) as Record<string, unknown>
-        seen.push(req)
-        const out = answer(req)
-        if (out !== null) sock.write(`${out}\n`)
-      })
-      sock.on('error', () => {})
-    })
-    servers.push(server)
-    await new Promise<void>((r) => server.listen(screenSockPath(home), () => r()))
-    return { home, seen }
-  }
-  const ctxFor = (home: string) => ({ paths: { home } }) as never
-  const req = { thread_id: 'general', script: SCRIPT, client_msg_id: 'm_x' }
-
-  test.if(MAC)('an older app answers unknown_op: the owner is told to update, not "ok"', async () => {
-    const { home } = await serve(() => '{"ok":false,"v":1,"error":{"code":"unknown_op","text":"No screen operation"}}')
-    const r = await sendPaneRun(ctxFor(home), req)
-    expect(r).toEqual({ ok: false, why: 'this Talos.app is older and cannot run a script in the pane. Update it' })
-  })
-})

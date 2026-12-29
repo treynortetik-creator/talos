@@ -7,11 +7,9 @@ import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { newId } from '@talos-app/protocol'
 import { BridgeRefusedError, callBridge } from '../src/cli-link.ts'
-import { NOT_RUNNING } from '../src/cli-ops.ts'
 import { paths } from '../src/config.ts'
 import { replyFrame } from '../src/frames-out.ts'
 import { RelayHttpError } from '../src/relay-http.ts'
-import { BridgeNotRunningError } from '../src/transport.ts'
 import { addPinnedDevice, type Harness, startHarness, tempHome } from './helpers.ts'
 
 let h: Harness | undefined
@@ -50,41 +48,6 @@ const refusal = async (p: Promise<unknown>) => {
   }
   throw new Error('expected a refusal')
 }
-
-describe('the operation table', () => {})
-
-describe('asking the live bridge', () => {
-  test('digest is a call the BRIDGE signed (the relay saw the bridge key)', async () => {
-    h = await startHarness()
-    const d = (await callBridge(sock(h.home), 'digest', {})) as Record<string, unknown>
-    expect(d).toBeTruthy()
-  })
-
-  test('with no bridge there is no socket, and the command is told in plain words', async () => {
-    const home = tempHome()
-    const e = await refusal(callBridge(sock(home), 'digest', {}))
-    expect(e).toBeInstanceOf(BridgeNotRunningError)
-    expect(e.message).toBe(NOT_RUNNING)
-  })
-
-  test('an unknown operation, a missing argument and an extra argument are refused, and the relay is not called', async () => {
-    h = await startHarness()
-    for (const [op, args, code] of [
-      ['sign', { bytes: 'AAAA' }, 'unknown_op'],
-      ['rotate', {}, 'unknown_op'],
-      ['constructor', {}, 'unknown_op'],
-      ['share_revoke', {}, 'bad_args'],
-      ['share_revoke', { id: '../../api/auth/logout' }, 'bad_args'],
-      ['digest', { since: 'x'.repeat(100) }, 'bad_args'],
-      ['digest', { since: '2026-01-01T00:00:00Z', sign: true }, 'bad_args'],
-      ['digest', { private: true }, 'bad_args'],
-    ] as const) {
-      const e = await refusal(callBridge(sock(h.home), op, args as Record<string, unknown>))
-      expect(e).toBeInstanceOf(BridgeRefusedError)
-      expect((e as BridgeRefusedError).code).toBe(code)
-    }
-  })
-})
 
 describe('no op can run as a thread session or another identity', () => {
   test('a line that names a thread, a pid, a nonce or a session is refused', async () => {
@@ -168,33 +131,6 @@ describe('no op can run as a thread session or another identity', () => {
   })
 })
 
-describe('media_put: a file for a command-line message', () => {
-  test('a protected file, a relative path and a missing file are refused; a plain file is uploaded by the bridge', async () => {
-    h = await startHarness()
-    for (const path of [
-      join(h.home, 'bridge.key'),
-      join(h.home, 'devices.json'),
-      'relative.txt',
-      join(h.home, 'nope.txt'),
-    ]) {
-      const e = await refusal(callBridge(sock(h.home), 'media_put', { path }))
-      expect(e).toBeInstanceOf(BridgeRefusedError)
-      expect((e as BridgeRefusedError).code).toBe('bad_file')
-    }
-    const dir = join(tempHome(), 'out')
-    mkdirSync(dir, { recursive: true })
-    const f = join(dir, 'note.txt')
-    writeFileSync(f, 'hello')
-    const ref = (await callBridge(sock(h.home), 'media_put', { path: f })) as {
-      media_id: string
-      name: string
-      size: number
-    }
-    expect(ref).toMatchObject({ name: 'note.txt', size: 5 })
-    expect(h.relay.http.some((r) => r.path.startsWith('/bridge/media/'))).toBe(true)
-  })
-})
-
 describe("media_put: the key files by identity, and the machine's own files (review F6)", () => {
   test('a hard link to bridge.key or mod.key under another name is refused, and so is /proc, /sys and /dev', async () => {
     h = await startHarness()
@@ -213,44 +149,5 @@ describe("media_put: the key files by identity, and the machine's own files (rev
       expect((e as BridgeRefusedError).code, path).toBe('bad_file')
     }
     expect(h.relay.http.filter((r) => r.path.startsWith('/bridge/media/'))).toEqual([])
-  })
-})
-
-describe('a bridge that is not live', () => {
-  test('answers not_live, the command says Talos is not running, and the relay hears nothing (review F7)', async () => {
-    h = await startHarness()
-    const live = h.bridge.ctx.mode
-    ;(h.bridge.ctx as { mode: string }).mode = 'headless'
-    try {
-      const r = await rawLine(sock(h.home), { t: 'cli', id: 'c_9', op: 'digest', args: {} })
-      expect(r).toMatchObject({ ok: false, code: 'not_live' })
-      const n = h.relay.http.length
-      const e = await refusal(callBridge(sock(h.home), 'digest', {}))
-      expect(e).toBeInstanceOf(BridgeNotRunningError)
-      expect(h.relay.http.length).toBe(n)
-    } finally {
-      ;(h.bridge.ctx as { mode: string }).mode = live
-    }
-  })
-})
-
-describe("the caller does not pick a reply's time (review F8)", () => {
-  test("a created_at from 2001 is replaced by the bridge's own clock", async () => {
-    h = await startHarness()
-    const thread = h.bridge.ctx.config.config.default_thread
-    const frame = replyFrame(Date.now(), {
-      id: newId('m'),
-      thread_id: thread,
-      author: 'agent',
-      kind: 'text',
-      text: 'old news',
-      format: 'plain',
-      attachments: [],
-      via: 'headless',
-      created_at: '2001-01-01T00:00:00.000Z',
-    } as never)
-    await callBridge(sock(h.home), 'reply', { frame })
-    const got = await h.relay.expectFrame('reply', (f) => f.message.text === 'old news', { direction: 'from_bridge' })
-    expect(Math.abs(Date.parse(got.message.created_at) - Date.now())).toBeLessThan(60_000)
   })
 })

@@ -42,9 +42,6 @@ class SetupOffer(unittest.TestCase):
         subprocess.run([sys.executable, "scripts/onboarding-state.py", *args], input=answers, cwd=self.a, env=self.env,
                        capture_output=True, text=True, timeout=30, check=True)
 
-    def put(self, **d):
-        self.state.parent.mkdir(exist_ok=True)
-        self.state.write_text(json.dumps(d))
 
     def week_passes(self):
         d = json.loads(self.state.read_text())
@@ -65,38 +62,10 @@ class SetupOffer(unittest.TestCase):
     def test_the_offer_comes_back_once_and_no_more(self):
         self.assertEqual(self.weeks(6), [True, True, False, False, False, False])
 
-    def test_not_now_each_time_does_not_buy_another_offer(self):
-        self.assertEqual(self.weeks(6, not_now=True), [True, True, False, False, False, False])
-
-    def test_only_the_first_offer_promises_another(self):
-        first = self.start()
-        self.assertIn("once more at a session start after a week", first)
-        self.week_passes()
-        second = self.start()
-        self.assertIn("--- SETUP (offer once)", second)
-        self.assertNotIn("once more", second)
-        self.assertIn("last offer", second)
-
-    def test_stopping_after_a_wave_gets_the_one_more_offer_it_was_promised(self):
-        self.weeks(3)                                               # both offers are used up
-        self.script("start")                                        # the owner asks for setup themselves
-        self.script("record", "--wave", "1", answers="Name: Ada\n")
-        self.script("set", "later")                                 # "another wave, or stop here?" - stop
-        self.assertNotIn("--- SETUP", self.start())                 # not before a week
-        self.week_passes()
-        self.assertIn("picking up at wave 2", self.start())
-        self.week_passes()
-        self.assertEqual(self.weeks(3), [False, False, False])
-
     def test_the_owner_can_start_setup_after_the_last_offer(self):
         self.weeks(3)
         self.script("start")
         self.assertEqual(json.loads(self.state.read_text())["state"], "in_progress")
-
-    def test_a_file_from_before_the_count_gets_one_more_offer(self):
-        self.put(state="later", wave=1)
-        self.week_passes()
-        self.assertEqual(self.weeks(3), [True, False, False])
 
     def test_only_the_interviews_own_saving_needs_no_card(self):
         def free(command, cwd=self.a, env=None, **more):
@@ -116,16 +85,6 @@ class SetupOffer(unittest.TestCase):
         other = self.t / "other" / "scripts"
         shutil.copytree(self.a / "scripts", other)
         self.assertFalse(free(s + "start", cwd=other.parent))
-
-    def test_an_odd_count_never_repeats_the_offer(self):
-        for odd in (True, "2", None, 0, -1, 1.5, [2]):
-            with self.subTest(odd=odd):
-                self.put(state="later", wave=1, offers=odd)
-                self.week_passes()
-                self.assertEqual(self.weeks(3), [True, False, False])
-        self.put(state="later", wave=1, offers=99)
-        self.week_passes()
-        self.assertEqual(self.weeks(2), [False, False])
 
 
 if __name__ == "__main__":

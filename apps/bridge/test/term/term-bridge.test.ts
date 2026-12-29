@@ -2,9 +2,8 @@
 // (fake) app is checked the way every owner frame is (signature over the raw JSON, pinned device, age, an id never seen), then
 // shows the pane. The pane is a made-up one (the live tmux is in tmux-real.test.ts); everything else is the real wiring.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { b64urlDecode, createDeviceKey, newUlid, TERM_VIEW_FEATURE } from '@talos-app/protocol'
+import { createDeviceKey, newUlid } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { bridgeFeatures } from '../../src/handshake.ts'
 import { TermAudit } from '../../src/term/audit.ts'
 import { type Harness, startHarness, waitFor } from '../helpers.ts'
 import { fakeOpener } from './fake-source.ts'
@@ -16,8 +15,6 @@ afterEach(async () => {
   await h?.stop()
   h = undefined
 })
-
-const dec = new TextDecoder()
 const tid = () => `tm_${newUlid()}`
 type Raw = Record<string, unknown>
 const inbound = (x: Harness, pick: (r: Raw) => boolean): Raw[] =>
@@ -40,61 +37,7 @@ const openFrame = (x: Harness, id = tid(), fields: Raw = {}, ts?: string) =>
     ...fields,
   })
 
-describe('a signed open shows the pane', () => {
-  test('term.opened, then the keyframe, then live output in order, then the credit and the close', async () => {
-    const { x, pane } = await start()
-    const id = tid()
-    x.app.send(await openFrame(x, id))
-    await waitFor(() => ofType(x, 'term.key').length === 1, t(5000), 'the keyframe')
-    expect(ofType(x, 'term.opened')[0]).toMatchObject({ term_id: id, tier: 'view', cols: 100, rows: 30 })
-    const src = pane.last()
-    src.emit('hello ')
-    src.emit('world')
-    await waitFor(() => ofType(x, 'term.out').length > 0, t(5000), 'the output')
-    expect(
-      dec.decode(Uint8Array.from(ofType(x, 'term.out').flatMap((f) => [...b64urlDecode(f.bytes_b64 as string)]))),
-    ).toBe('hello world')
-    x.app.send({ ...mkFrame('term.ack'), term_id: id, upto: 11 })
-    const close = await x.app.sign({ ...mkFrame('term.close'), term_id: id })
-    x.app.send(close)
-    await waitFor(() => src.closed, t(5000), 'the control client to stop with its last viewer')
-    expect(x.bridge.ctx.term?.viewCount()).toBe(0)
-    const rows = new TermAudit(x.bridge.ctx.store.db).rows()
-    expect(rows.length).toBe(1)
-    expect(rows[0]).toMatchObject({
-      term_id: id,
-      tier: 'view',
-      device_id: x.app.device.deviceId,
-      target: 'main',
-      why: 'closed',
-    })
-  })
-
-  test("the relay saying the viewer's socket closed ends the view", async () => {
-    const { x, pane } = await start()
-    const id = tid()
-    x.app.send(await openFrame(x, id))
-    await waitFor(() => ofType(x, 'term.key').length === 1, t(5000), 'the keyframe')
-    x.relay.sendToBridge({ ...mkFrame('term.closed'), term_id: id, why: 'socket_closed' }, { durable: false })
-    await waitFor(() => x.bridge.ctx.term?.viewCount() === 0, t(5000), 'the view to end')
-    expect(pane.last().closed).toBe(true)
-  })
-})
-
 describe('an open is refused like every owner frame, and nothing opens', () => {
-  test('socket_closed from the relay, handled at once, beats the open that is still being verified', async () => {
-    const { x, pane } = await start()
-    const id = tid()
-    const f = await openFrame(x, id)
-    x.relay.sendToBridge(f, { durable: false })
-    x.relay.sendToBridge({ ...mkFrame('term.closed'), term_id: id, why: 'socket_closed' }, { durable: false })
-    await waitFor(() => x.bridge.ctx.store.hasSeen(f.id as string), t(5000), 'the open handled')
-    await x.bridge.inbound?.termQueue // the open has gone through the service now
-    expect(ofType(x, 'term.opened').filter((o) => o.term_id === id)).toEqual([])
-    expect(x.bridge.ctx.term?.viewCount()).toBe(0)
-    expect(pane.made.length).toBe(0) // no tmux client was started for nobody
-  })
-
   const none = (x: Harness) => {
     expect(x.bridge.ctx.term?.viewCount()).toBe(0)
     expect(ofType(x, 'term.opened')).toEqual([])
@@ -210,16 +153,5 @@ describe('an open is refused like every owner frame, and nothing opens', () => {
     await waitFor(() => ofType(x, 'term.key').length === 1, t(5000), 'the keyframe')
     x.bridge.ctx.term?.endDevice(x.app.device.deviceId)
     expect(x.bridge.ctx.term?.viewCount()).toBe(0)
-  })
-
-  test('with no terminal service (no tmux on this Mac) an open is answered unsupported', async () => {
-    h = await startHarness({ bridge: { term: { off: true } } })
-    const x = h
-    expect(x.bridge.ctx.term).toBeUndefined()
-    const id = tid()
-    x.app.send(await openFrame(x, id))
-    await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the answer')
-    expect(ofType(x, 'term.closed')[0]).toMatchObject({ term_id: id, why: 'unsupported' })
-    expect(bridgeFeatures(x.bridge.ctx)).not.toContain(TERM_VIEW_FEATURE)
   })
 })

@@ -1,6 +1,3 @@
-// The Heartbeat test frames and the reader for their result (HB5). The golden frames in fixtures/frames/ go through the real
-// parser; older, newer and hostile results go through the real reader.
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   configHash,
@@ -8,12 +5,9 @@ import {
   HeartbeatConfig,
   type HeartbeatConfigT,
   heartbeatTestPassed,
-  parseFrame,
   parseHeartbeatTestResult,
 } from '../src/index.ts'
 
-const fixture = (n: string) =>
-  JSON.parse(readFileSync(new URL(`../fixtures/frames/${n}.json`, import.meta.url), 'utf8'))
 const NOW = Date.parse('2026-10-28T15:40:00.000Z')
 
 const config = (over: Record<string, unknown> = {}): HeartbeatConfigT =>
@@ -62,31 +56,7 @@ const read = (r: unknown) => {
   return p.result
 }
 
-describe('heartbeat.test and heartbeat.test_result frames', () => {
-  it('a config key or source kind from a newer app does not kill the frame (work.enabled lesson)', () => {
-    const f = fixture('heartbeat.test')
-    const newer = {
-      ...f,
-      config: { ...f.config, future_key: { x: 1 }, sources: [...f.config.sources, { id: 'cal', kind: 'calendar-v9' }] },
-    }
-    expect(parseFrame(newer).ok).toBe(true)
-  })
-})
-
 describe('parseHeartbeatTestResult', () => {
-  it('an old result (only the required keys) reads, with the rest empty', () => {
-    const c = config()
-    const r = read({
-      config_hash: configHash(c),
-      at: '2026-10-28T15:32:10Z',
-      window_h: 8,
-      sources: [{ id: 'github', ok: true, ms: 5 }],
-    })
-    expect(r.would_wake).toEqual([])
-    expect(r.held).toBe(0)
-    expect(r.est_wakes).toBeNull()
-  })
-
   it('one unreadable source row costs that row and blocks a pass, not the whole result', () => {
     const c = config()
     const r = read(result(c, { sources: [row('github'), { id: 'inbox', ok: 'maybe' }, 'junk', row('inbox')] }))
@@ -94,44 +64,17 @@ describe('parseHeartbeatTestResult', () => {
     expect(r.unreadable_rows).toBe(2)
     expect(heartbeatTestPassed(r, c, NOW)).toBe(false)
   })
-
-  it('hostile text from a source is escaped, and a failed source with no reason still says it failed', () => {
-    const c = config()
-    const r = read(
-      result(c, { sources: [row('github', { ok: false, error: 'bad ‮evil\u0007' }), row('inbox', { ok: false })] }),
-    )
-    expect(r.sources[0]?.error).toBe('bad ⟦U+202E⟧evil⟦U+0007⟧')
-    expect(r.sources[1]?.error).toBe('no reason was given')
-  })
 })
 
 describe('heartbeatTestPassed', () => {
   const c = config()
   const ok = () => read(result(c))
 
-  it('a result for another config (any change, even a mute) fails it', () => {
-    const changed = config({ wake_cap_per_day: 4 })
-    expect(heartbeatTestPassed(ok(), changed, NOW)).toBe(false)
-  })
-
   it('a pass goes stale after 24 hours, and a result from the future is not trusted', () => {
     const r = ok()
+    expect(heartbeatTestPassed(r, c, NOW)).toBe(true)
+    expect(heartbeatTestPassed(r, { ...c, wake_cap_per_day: 4 }, NOW)).toBe(false)
     expect(heartbeatTestPassed(r, c, Date.parse(r.at) + HEARTBEAT_TEST_VALID_MS + 1)).toBe(false)
     expect(heartbeatTestPassed(r, c, Date.parse(r.at) - 3600_000)).toBe(false)
-  })
-})
-
-describe('HB5b review: mode, "if live" and a broken run', () => {
-  const pass = () => {
-    const raw = JSON.parse(
-      readFileSync(new URL('../../testkit/fixtures/heartbeat-frames/01-test-pass.json', import.meta.url), 'utf8'),
-    ).result
-    return { ...raw, config_hash: configHash(config()), at: new Date(NOW).toISOString() }
-  }
-  it('a result that says it broke is never a pass, even when every source row is ok', () => {
-    const r = parseHeartbeatTestResult({ ...pass(), error: 'The test could not finish.' })
-    expect(r.ok && heartbeatTestPassed(r.result, config(), NOW)).toBe(false)
-    const clean = parseHeartbeatTestResult(pass())
-    expect(clean.ok && heartbeatTestPassed(clean.result, config(), NOW)).toBe(true)
   })
 })

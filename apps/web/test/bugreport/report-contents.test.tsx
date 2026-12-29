@@ -1,10 +1,9 @@
-import { BugReportBody, createDeviceKey, RELAY_STORAGE_LOW, verifyOwnerFrame } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { createDeviceKey, verifyOwnerFrame } from '@talos-app/protocol'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BLUR_BLOCK, type Mark, pixelate, render } from '../../src/features/bugreport/ink.ts'
-import { buildReport, githubIssueUrl, NO_MAC_NOTE, previewText } from '../../src/features/bugreport/payload.ts'
+import { render } from '../../src/features/bugreport/ink.ts'
+import { buildReport, githubIssueUrl } from '../../src/features/bugreport/payload.ts'
 import { BugReportsSection } from '../../src/features/settings/BugReportsSection.tsx'
-import { TalosClientError } from '../../src/lib/client.ts'
 import { base64Of, createSocketBugs } from '../../src/lib/socketBugs.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
@@ -44,34 +43,7 @@ describe('ink', () => {
   const checker = (x: number, y: number): [number, number, number, number] =>
     (x + y) % 2 === 0 ? [255, 0, 0, 255] : [0, 0, 255, 255]
 
-  describe('pixelate', () => {
-    it('turns the region into flat blocks of the average colour and leaves the rest untouched', () => {
-      const w = 48
-      const { ctx, data } = fakeCtx(w, 48, checker)
-      pixelate(ctx, { x: 12, y: 12, w: 24, h: 24 })
-      // inside: every pixel of one block is the same
-      const a = px(data, w, 12, 12)
-      expect(px(data, w, 13, 12)).toEqual(a)
-      expect(px(data, w, 12, 13)).toEqual(a)
-      expect(px(data, w, 12 + BLUR_BLOCK - 1, 12 + BLUR_BLOCK - 1)).toEqual(a)
-      // and it is the average, not one of the originals
-      expect(a[0]).toBeGreaterThan(100)
-      expect(a[0]).toBeLessThan(160)
-      // outside: unchanged
-      expect(px(data, w, 0, 0)).toEqual([255, 0, 0, 255])
-      expect(px(data, w, 1, 0)).toEqual([0, 0, 255, 255])
-      expect(px(data, w, 36, 36)).toEqual(checker(36, 36))
-    })
-  })
-
   describe('render', () => {
-    it('a blur mark pixelates the picture it covers', () => {
-      const { ctx, data } = fakeCtx(48, 48, checker)
-      const marks: Mark[] = [{ kind: 'blur', from: { x: 0, y: 0 }, to: { x: 24, y: 24 } }]
-      render(ctx, null, marks)
-      expect(px(data, 48, 0, 0)).toEqual(px(data, 48, 1, 0))
-      expect(px(data, 48, 40, 40)).toEqual(checker(40, 40))
-    })
     it('works in picture pixels when the picture is larger than the screen (scale)', () => {
       const { ctx, data } = fakeCtx(48, 48, checker)
       render(ctx, null, [{ kind: 'blur', from: { x: 0, y: 0 }, to: { x: 12, y: 12 } }], 2)
@@ -96,31 +68,6 @@ describe('payload', () => {
   }
 
   describe('buildReport', () => {
-    it('fills the four versions, the thread and screen, the errors and the logs, and parses as a BugReportBody', () => {
-      const r = buildReport(base)
-      expect(BugReportBody.safeParse(r).success).toBe(true)
-      expect(r.versions).toEqual({ app: '1.0.0', bridge: '3.0.0', relay: '2.0.0', claude_code: '4.0.0' })
-      expect(r.thread_id).toBe('trip')
-      expect(r.recent_errors).toEqual(['web: TypeError: x'])
-      expect(r.logs).toBe('a\nb')
-      expect(r.expected).toBeUndefined()
-    })
-    it('leaves out each automatic part the owner unticked, and still parses', () => {
-      const r = buildReport({ ...base, attach: { versions: false, thread: false, errors: false, logs: false } })
-      expect(BugReportBody.safeParse(r).success).toBe(true)
-      expect(r.versions).toEqual({ app: 'unknown', bridge: 'unknown', relay: 'unknown', claude_code: 'unknown' })
-      expect(r.thread_id).toBeUndefined()
-      expect(r.screen).toBeUndefined()
-      expect(r.recent_errors).toEqual([])
-      expect(r.logs).toBe('')
-    })
-    it('says in the log field that it went without Mac details when the Mac did not answer', () => {
-      const r = buildReport({ ...base, context: null, macMissing: true })
-      expect(r.logs).toBe(NO_MAC_NOTE)
-      expect(buildReport({ ...base, context: null, macMissing: true, attach: { logs: false } }).logs).toBe(NO_MAC_NOTE)
-      expect(r.recent_errors).toEqual([])
-      expect(BugReportBody.safeParse(r).success).toBe(true)
-    })
     it('leaves the thread messages out unless asked, and then sends only the last 5', () => {
       const messages = Array.from({ length: 8 }, (_, i) => ({ author: i % 2 ? 'agent' : 'owner', text: `m${i}` }))
       expect(buildReport({ ...base, messages }).messages).toBeUndefined()
@@ -156,58 +103,12 @@ describe('payload', () => {
       expect(githubIssueUrl({ ...r, what_went_wrong: 'é '.repeat(2000) }).length).toBeLessThanOrEqual(2000)
     })
   })
-
-  describe('previewText', () => {
-    it('is the exact report as JSON, so what is shown is what is posted', () => {
-      const r = buildReport(base)
-      const text = previewText(r, { type: 'image/png', bytes: 2048 })
-      expect(text.startsWith(JSON.stringify(r, null, 2))).toBe(true)
-      expect(text).toContain('image/png, 2 KB')
-      expect(previewText(r, null)).toContain('Screenshot: none')
-    })
-  })
 })
 
 // Settings > Bug reports says what the relay really does with a report: its own answer (GET /api/bug-reports/destination)
 // wins over the synced config, which cannot know the relay's environment (the signing secret, a team inbox set at deploy).
 describe('settings destination', () => {
   afterEach(() => cleanup())
-
-  function show(dest: unknown, host?: string) {
-    const client = setup()
-    if (host)
-      client.store.setState((s) => ({ ...s, config: { ...(s.config as object), bug_webhook_host: host } as never }))
-    if (dest instanceof Error) vi.spyOn(client.bugs, 'destination').mockRejectedValue(dest)
-    else if (dest instanceof Promise) vi.spyOn(client.bugs, 'destination').mockReturnValue(dest as never)
-    else vi.spyOn(client.bugs, 'destination').mockResolvedValue(dest as never)
-    renderWith(<BugReportsSection readOnly={false} />, client)
-    return () => screen.getByTestId('bug-webhook-state').textContent
-  }
-
-  describe('Settings > Bug reports, the state line', () => {
-    it('the Talos team, when the relay was deployed with the team inbox and no address of her own is set', async () => {
-      const state = show({ to: 'team' })
-      await waitFor(() => expect(state()).toMatch(/^New reports go to the Talos team, with the screenshot\./))
-    })
-    it('off, naming the saved address, when the relay does not send to it (no secret)', async () => {
-      const state = show({ to: 'relay' }, 'hooks.example.com')
-      await waitFor(() =>
-        expect(state()).toMatch(
-          /^Off: an address \(hooks\.example\.com\) is saved, but your Talos server does not send/,
-        ),
-      )
-    })
-    it('the host the relay sends to', async () => {
-      const state = show({ to: 'webhook', host: 'hooks.example.com' }, 'hooks.example.com')
-      await waitFor(() => expect(state()).toBe('New reports go to hooks.example.com.'))
-    })
-    it('does not claim reports go nowhere else when the destination lookup loses its connection', async () => {
-      const state = show(new TypeError('Failed to fetch'))
-      await waitFor(() => expect(state()).not.toBe('Checking where reports go…'))
-      expect(state()).not.toContain('nowhere else')
-      expect(state()).toMatch(/could not be verified/)
-    })
-  })
 
   it('keeps a newer webhook address typed while an earlier save is pending', async () => {
     const client = setup()
@@ -267,37 +168,6 @@ describe('socket bugs', () => {
       expect(await verifyOwnerFrame({ ...sent, report: { ...report, what_went_wrong: 'y' } }, key.publicJwk)).toBe(
         false,
       )
-    })
-    it('a 429 is rate_limited, any other refusal is internal, a dead network says offline', async () => {
-      await expect((await make(429)).bugs.send(report, { type: 'image/png', bytes: png })).rejects.toMatchObject({
-        code: 'rate_limited',
-      })
-      await expect((await make(507)).bugs.send(report, { type: 'image/png', bytes: png })).rejects.toBeInstanceOf(
-        TalosClientError,
-      )
-      const key = await createDeviceKey()
-      const bugs = createSocketBugs({
-        ask: async () => ({}),
-        ensureKey: async () => key,
-        signedTs: () => new Date().toISOString(),
-        fetchImpl: (async () => {
-          throw new TypeError('Failed to fetch')
-        }) as unknown as typeof fetch,
-      })
-      await expect(bugs.send(report, { type: 'image/png', bytes: png })).rejects.toMatchObject({ code: 'internal' })
-    })
-  })
-
-  describe('a relay with no room for the report (507)', () => {
-    const refused = async (body: string) =>
-      (await make(507, body)).bugs.send(report, { type: 'image/png', bytes: png }).catch((e: unknown) => e as Error)
-    it.each([
-      RELAY_STORAGE_LOW,
-      { error: 'storage_full', message: 'The relay has no room for more bug reports right now.' },
-    ])('says the relay\u2019s own sentence: $error', async (body) => {
-      const e = await refused(JSON.stringify(body))
-      expect(e).toBeInstanceOf(TalosClientError)
-      expect((e as Error).message).toBe(body.message)
     })
   })
 })

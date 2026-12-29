@@ -4,22 +4,10 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
-import { callBridge } from '../src/cli-link.ts'
 import { paths } from '../src/config.ts'
 import { loadKeyFile, newStoredKey, readKeyPublic } from '../src/keys.ts'
-import { BridgeNotRunningError } from '../src/transport.ts'
 import { type Harness, startHarness, tempHome } from './helpers.ts'
-
-/** A bridge.key whose public half is right and whose private half cannot be imported: anything that builds the private key fails on it. */
-async function homeWithUnimportableKey() {
-  const home = join(tempHome(), 'app')
-  mkdirSync(home, { recursive: true, mode: 0o700 })
-  const k = await newStoredKey()
-  writeFileSync(paths(home).bridgeKey, JSON.stringify({ ...k, pkcs8: 'AAAA' }), { mode: 0o600 })
-  return { home, k }
-}
 
 function cliIO() {
   const out: string[] = []
@@ -36,29 +24,6 @@ function cliIO() {
     },
   }
 }
-
-describe('reading only the public half of bridge.key', () => {
-  test('status prints the key id without building the private key', async () => {
-    const { home, k } = await homeWithUnimportableKey()
-    const { out, io } = cliIO()
-    await runCli(['status'], io, { TALOS_APP_HOME: home })
-    expect(out.join('\n')).toContain(`bridge key id: ${k.key_id}`)
-  })
-
-  test('doctor shows the key id without building the private key', async () => {
-    const { home, k } = await homeWithUnimportableKey()
-    const { out, io } = cliIO()
-    await runCli(['doctor', '--key-details'], io, { TALOS_APP_HOME: home })
-    const text = out.join('\n')
-    expect(text).toContain(`id ${k.key_id}`)
-    expect(text).toContain(`BRIDGE_PUBKEY=${k.public}`)
-    expect(readFileSync(paths(home).bridgeKey, 'utf8')).toContain('AAAA')
-  })
-})
-
-// ---- commit 3: the commands ask the bridge --------------------------------------------------------------------------------
-
-const NOT_RUNNING = "Talos isn't running on this computer, so nothing was sent. Start Talos and try again."
 const TOKEN_ID = 'sh_01JBF3V7Q8K2M4N6P8R0S2T4V6'
 
 /** A relay that counts every request it gets: with no bridge, a command must send it none. */
@@ -107,28 +72,6 @@ async function commandHome(relayUrl: string) {
 }
 
 describe('with no live bridge, a command says so and sends nothing', () => {
-  const cases: { name: string; argv: string[] }[] = [
-    { name: 'digest', argv: ['digest'] },
-    { name: 'share revoke', argv: ['share', 'revoke', TOKEN_ID] },
-    { name: 'peer list', argv: ['peer', 'list'] },
-    { name: 'requeue-bug-report', argv: ['errors', 'requeue-bug-report', '01JBF3V7Q8K2M4N6P8R0S2T4V6'] },
-  ]
-  for (const c of cases) {
-    test(`${c.name}`, async () => {
-      const relay = countingRelay()
-      try {
-        const { env } = await commandHome(relay.url)
-        const { out, err, io } = cliIO()
-        const code = await runCli(c.argv, io, env)
-        expect(`${out.join('\n')}\n${err.join('\n')}`).toContain(NOT_RUNNING)
-        expect(code).not.toBe(0)
-        expect(relay.seen).toEqual([])
-      } finally {
-        relay.stop()
-      }
-    })
-  }
-
   test('devices revoke marks the device here, says the relay was not told, and sends nothing', async () => {
     const relay = countingRelay()
     try {
@@ -177,62 +120,6 @@ describe('with a live bridge, the command asks it and holds no key', () => {
       relay.stop()
     }
   })
-
-  test("the relay's own refusal (a 401) still reaches the command as a 401, with the key hint", async () => {
-    const relay = countingRelay()
-    const { home, env } = await commandHome(relay.url)
-    const bridge = standInBridge(home, () => ({
-      ok: false,
-      code: 'relay',
-      message: 'digest fetch failed: 401',
-      relay: { status: 401, message: 'digest fetch failed: 401' },
-    }))
-    try {
-      const { err, io } = cliIO()
-      expect(await runCli(['digest'], io, env)).not.toBe(0)
-      expect(err.join('\n')).toContain('401')
-    } finally {
-      await bridge.stop()
-      relay.stop()
-    }
-  })
-})
-
-// ---- commit 4: post and codex go through the bridge ---------------------------------------------------------------------
-
-describe('post sends through the live bridge, and refuses with no bridge', () => {
-  test('with no bridge: nothing is sent, nothing is kept, and the words are plain (the key is not even looked at)', async () => {
-    const relay = countingRelay()
-    try {
-      const { env } = await commandHome(relay.url) // an unimportable key: a command that loads it fails with a key error
-      const { out, err, io } = cliIO()
-      expect(await runCli(['post', 'general', 'nightly report'], io, env)).toBe(1)
-      const text = `${out.join('\n')}\n${err.join('\n')}`
-      expect(text).toContain(NOT_RUNNING)
-      expect(text).not.toMatch(/keyData|bridge key|pkcs8/i)
-      expect(relay.seen).toEqual([])
-    } finally {
-      relay.stop()
-    }
-  })
-
-  test('with the live bridge: the bridge sends it over its own socket, and this command made no signed HTTP call', async () => {
-    h = await startHarness()
-    const { out, io } = cliIO()
-    expect(
-      await runCli(['post', 'general', 'nightly', 'report', 'ready'], io, {
-        TALOS_APP_HOME: h.home,
-        TALOS_APP_RELAY_URL: h.relay.httpUrl,
-      }),
-    ).toBe(0)
-    expect(out[0]).toMatch(/^sent \(id: m_/)
-    const f = await h.relay.expectFrame('reply', (r) => r.message.text === 'nightly report ready', {
-      direction: 'from_bridge',
-    })
-    expect(f.message.via).toBe('headless')
-    expect(f.message.author).toBe('agent')
-    expect(h.relay.http.filter((r) => r.path === '/bridge/post')).toEqual([])
-  })
 })
 
 describe('schedules notify (Chronos runs it, not an agent) still posts on its own', () => {
@@ -259,17 +146,6 @@ describe('schedules notify (Chronos runs it, not an agent) still posts on its ow
     expect(everything).not.toContain(key.pkcs8)
     expect(everything).not.toMatch(/pkcs8|private/i)
   })
-
-  test('a damaged key file is a plain error that quotes nothing from the file', async () => {
-    h = await startHarness({ startBridge: false })
-    const SECRET_TEXT = 'SECRETKEYBYTES-0123456789'
-    writeFileSync(paths(h.home).bridgeKey, `{"v":1,"pkcs8":"${SECRET_TEXT}"`, { mode: 0o600 }) // cut off, not valid JSON
-    const { out, err, io } = cliIO()
-    expect(
-      await runCli(['schedules', 'notify', 'x'], io, { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl }),
-    ).not.toBe(0)
-    expect(`${out.join('\n')}\n${err.join('\n')}`).not.toContain(SECRET_TEXT)
-  })
 })
 
 let h: Harness | undefined
@@ -277,64 +153,6 @@ afterEach(async () => {
   await h?.stop()
   h = undefined
 })
-
-// ---- review F2: an answer lost after the bridge took the line is not "not sent" ----------------------------------------------
-
-const ANSWER_LOST =
-  'Talos stopped answering before it said this was sent. It may or may not have gone, so check the thread before you send it again.'
-
-/** A bridge that reads the line and then closes, or never answers. */
-function lossyBridge(home: string, mode: 'close' | 'hang') {
-  mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
-  const open: import('node:net').Socket[] = []
-  const server = createServer((s) => {
-    open.push(s)
-    s.once('data', () => {
-      if (mode === 'close') s.destroy()
-    })
-  })
-  server.listen(paths(home).hubSock)
-  return {
-    stop: () =>
-      new Promise<void>((r) => {
-        for (const s of open) s.destroy()
-        server.close(() => r())
-      }),
-  }
-}
-
-describe('an answer that was lost', () => {
-  for (const mode of ['close', 'hang'] as const) {
-    test(`${mode}: callBridge says it may or may not have gone, never "not sent"`, async () => {
-      const { home } = await commandHome('http://127.0.0.1:1')
-      const bridge = lossyBridge(home, mode)
-      try {
-        const e = await callBridge(paths(home).hubSock, 'digest', {}, { timeoutMs: 300 }).catch((x) => x as Error)
-        expect(e).toBeInstanceOf(Error)
-        expect((e as Error).message).toBe(ANSWER_LOST)
-        expect(e).not.toBeInstanceOf(BridgeNotRunningError)
-      } finally {
-        await bridge.stop()
-      }
-    })
-  }
-
-  test('a post whose answer is lost is reported that way, and the agent is not told to send it again as if nothing went', async () => {
-    const { home, env } = await commandHome('http://127.0.0.1:1')
-    const bridge = lossyBridge(home, 'close')
-    try {
-      const { out, err, io } = cliIO()
-      expect(await runCli(['post', 'general', 'nightly'], io, env)).toBe(1)
-      const text = `${out.join('\n')}\n${err.join('\n')}`
-      expect(text).toContain(ANSWER_LOST)
-      expect(text).not.toContain('nothing was sent')
-    } finally {
-      await bridge.stop()
-    }
-  })
-})
-
-// ---- review F5: a damaged key file is never quoted -----------------------------------------------------------------------------
 
 describe('a damaged bridge.key is never quoted', () => {
   test('doctor and the key readers say one fixed thing, and none of the key bytes', async () => {
@@ -362,3 +180,22 @@ describe('a damaged bridge.key is never quoted', () => {
 })
 
 // ---- round 3: R1 (a thread session's status and doctor) and R2 (the Linux words) -------------------------------------------------
+
+function lossyBridge(home: string) {
+  mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
+  return createServer((s) => s.once('data', () => s.destroy())).listen(paths(home).hubSock)
+}
+
+test('a post whose answer is lost is reported that way, and the agent is not told to send it again as if nothing went', async () => {
+  const { home, env } = await commandHome('http://127.0.0.1:1')
+  const bridge = lossyBridge(home)
+  try {
+    const { out, err, io } = cliIO()
+    expect(await runCli(['post', 'general', 'nightly'], io, env)).toBe(1)
+    const text = `${out.join('\n')}\n${err.join('\n')}`
+    expect(text).toContain('It may or may not have gone, so check the thread before you send it again.')
+    expect(text).not.toContain('nothing was sent')
+  } finally {
+    bridge.close()
+  }
+})

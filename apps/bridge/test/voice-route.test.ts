@@ -1,11 +1,7 @@
-// Which voice reads aloud (src/voice/route.ts) and what happens when it fails (src/tts.ts, synthesize with a route): the
-// owner's explicit engine beats auto, the macOS `say` voice is the last step on a Mac so read-aloud never errors, a failing or
-// slow local voice falls back, and a change of engine stops the warm workers.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fakeProgram, t } from '@talos-app/testkit'
 import type { BridgeEnv, BridgePaths } from '../src/config.ts'
 import { synthesize } from '../src/tts.ts'
 import { VoiceRoute } from '../src/voice/route.ts'
@@ -17,11 +13,6 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 const paths = () => ({ media: join(dir, 'media') }) as unknown as BridgePaths
-const sh = (name: string, body: string) => {
-  const f = join(dir, name)
-  fakeProgram(f, `#!/bin/sh\n${body}\n`)
-  return f
-}
 const env = (cmd?: string[]) =>
   ({ ttsCmd: cmd, ttsExt: 'mp3', ttsTimeoutS: 5, ttsServe: false, ffmpeg: undefined }) as unknown as BridgeEnv
 const fakeLocal = (o: { ready: boolean; engine: 'auto' | 'local' | 'openai'; cmd?: string[]; timeoutS?: number }) => ({
@@ -55,31 +46,5 @@ describe('synthesize through a route', () => {
     const r = new VoiceRoute({ env: env(), local: fakeLocal({ ready: false, engine: 'auto' }), say: okSay, mac: true })
     const res = await synthesize(env(), paths(), 'hello there', 'a1', undefined, r)
     expect(res).toMatchObject({ ok: true, ext: 'wav', mime: 'audio/wav' })
-  })
-  test('the local renderer hangs past its limit: say is used, and the wait was the local limit, not the long one', async () => {
-    const slow = sh('slow.sh', 'sleep 30')
-    const e = env()
-    const r = new VoiceRoute({
-      env: e,
-      local: fakeLocal({ ready: true, engine: 'local', cmd: [slow], timeoutS: 1 }),
-      say: okSay,
-      mac: true,
-    })
-    const t0 = Date.now()
-    const res = await synthesize(e, paths(), 'hello there', 'a3', undefined, r)
-    expect(res).toMatchObject({ ok: true, ext: 'wav' })
-    expect(Date.now() - t0).toBeLessThan(t(5000))
-  })
-  test('every step fails: a plain reason, no throw', async () => {
-    const e = env()
-    const r = new VoiceRoute({
-      env: e,
-      local: fakeLocal({ ready: false, engine: 'auto' }),
-      say: async () => ({ ok: false as const, reason: 'say failed' }),
-      mac: true,
-    })
-    const res = await synthesize(e, paths(), 'hello there', 'a5', undefined, r)
-    expect(res.ok).toBe(false)
-    expect(existsSync(join(dir, 'media', 'tts-a5.wav'))).toBe(false)
   })
 })

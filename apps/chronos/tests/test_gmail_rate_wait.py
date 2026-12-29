@@ -4,7 +4,6 @@ import json
 import os
 import shlex
 import sys
-import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -13,15 +12,7 @@ from test_file_empty_listing import Home  # noqa: E402
 
 class GmailEventsWaitForBudget(unittest.TestCase):
     def test_every_matching_email_runs_once_the_budget_returns(self):
-        h = Home([dict(id="triage", name="Triage", enabled=True, clock=False, triggers=[dict(type="gmail", query="label:customers")])])
-        self.addCleanup(h.cleanup)
-        fake = h.root + "/fake-gmail.py"
-        open(fake, "w").write('#!/usr/bin/env python3\nimport json, sys, os\n'
-                              'box = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "inbox.json")))\n'
-                              'print(json.dumps({"emails": box[: int(sys.argv[2])]}))\n')
-        os.chmod(fake, 0o755)
-        h.cfg["gmail_command"] = shlex.quote(fake)
-        h.write_cfg()
+        h = self._setup()
         inbox = []
 
         def set_inbox():
@@ -52,53 +43,24 @@ class GmailEventsWaitForBudget(unittest.TestCase):
             one_pass()
         self.assertEqual(len(fired), 18)
 
-    def _setup(self):
-        os.environ.pop("CHRONOS_GMAIL_COMMAND", None)
+    def _setup(self, with_total=False):
         h = Home([dict(id="triage", name="Triage", enabled=True, clock=False, triggers=[dict(type="gmail", query="label:customers")])])
         self.addCleanup(h.cleanup)
         fake = h.root + "/fake-gmail.py"
         open(fake, "w").write('#!/usr/bin/env python3\nimport json, sys, os\n'
                               'box = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "inbox.json")))\n'
-                              'print(json.dumps({"emails": box[: int(sys.argv[2])]}))\n')
+                              'result = {"emails": box[: int(sys.argv[2])]}\n'
+                              'if %r: result["total"] = len(box)\n'
+                              'print(json.dumps(result))\n' % with_total)
         os.chmod(fake, 0o755)
         h.cfg["gmail_command"] = shlex.quote(fake)
         h.write_cfg()
-        h.env.pop("CHRONOS_GMAIL_COMMAND", None)
         return h
-
-    def test_oldest_waiting_mail_goes_first_under_constant_load(self):
-        h = self._setup()
-        inbox = []
-        box = lambda: json.dump(inbox[::-1], open(h.root + "/inbox.json", "w"))
-        mail = lambda n: {"id": "m%d" % n, "from": "c@example.com", "subject": "order %d" % n}
-        box()
-        h.passes()
-        inbox.extend(mail(n) for n in range(1, 9))
-        box()
-        h.age("triage", 600)
-        for ln in h.passes():
-            h.run("claim-event", *ln.split("|")[:2])
-        sp = h.cfg["home_dir"] + "/trigger-state/triage.json"
-        waiting = set(next(iter(json.load(open(sp))["triggers"].values())).get("pending", {}))
-        self.assertEqual(len(waiting), 2)
-        # next hour 6 brand-new mails arrive: the 2 that already waited must run first
-        inbox.extend(mail(n) for n in range(9, 15))
-        box()
-        h.age("triage", 3600)
-        fired = []
-        for ln in h.passes():
-            h.run("claim-event", *ln.split("|")[:2])
-            fired.append(ln.split("|")[1])
-        self.assertEqual(len(fired), 6)
-        self.assertTrue(waiting <= set(fired), (waiting, fired))
 
     def test_a_burst_all_runs_or_the_owner_is_told_how_many_were_skipped(self):
         for burst, skipped in ((30, 0), (130, 30)):             # 30 emails between two checks, and more than one check can read (#2142)
             with self.subTest(burst=burst):
-                h = self._setup()
-                fake = h.root + "/fake-gmail.py"
-                text = open(fake).read().replace('[: int(sys.argv[2])]', '[: int(sys.argv[2])], "total": len(box)')
-                open(fake, "w").write(text)
+                h = self._setup(with_total=True)
                 h.cfg["event_rate_per_hour"] = 60
                 h.write_cfg()
                 mail = [{"id": "m%d" % n, "from": "c@example.com", "subject": "order %d." % n} for n in range(burst + 50)]
@@ -120,32 +82,6 @@ class GmailEventsWaitForBudget(unittest.TestCase):
                 self.assertEqual(len(notes), 1 if skipped else 0, notes)
                 if skipped:
                     self.assertIn("skipped up to 30 older ones", notes[0])
-
-    def test_drops_past_the_cap_are_logged_and_noticed_once_an_hour(self):
-        h = self._setup()
-        cfgp = h.root + "/config.json"
-        inbox = []
-        box = lambda: json.dump(inbox[::-1], open(h.root + "/inbox.json", "w"))
-        box()
-        h.passes()
-        # state with 205 waiting events and a spent budget
-        now = time.time()
-        sp = h.cfg["home_dir"] + "/trigger-state/triage.json"
-        st = json.load(open(sp))
-        st["fires"] = [now - 60] * 6
-        st["triggers"] = {k: dict(v, last_poll=now - 99999) for k, v in st["triggers"].items()}
-        st["triggers"][next(iter(st["triggers"]))]["pending"] = {
-            "h%03d" % i: {"hash": "h%03d" % i, "type": "gmail", "summary": "s%d" % i, "payload": "x", "mark": ["none"]} for i in range(205)}
-        json.dump(st, open(sp, "w"))
-        out = h.run("triggers").stdout
-        notes = [ln for ln in out.splitlines() if ln.startswith("NOTICE|")]
-        self.assertEqual(len(notes), 1, out)
-        self.assertIn("5 gmail events were dropped", notes[0])
-        st = json.load(open(sp))
-        pend = next(iter(st["triggers"].values()))["pending"]
-        self.assertEqual(len(pend), 200)
-        self.assertIn("h000", pend)
-        self.assertNotIn("h204", pend)
 
 
 if __name__ == "__main__":

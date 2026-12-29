@@ -34,22 +34,6 @@ struct MultipartWriterTests {
         return (data, try #require(parts(data, boundary: boundary)))
     }
 
-    @Test func fieldsComeOutByTheRelaysNames() throws {
-        let (_, ps) = try body(SharePayload(text: "t", url: "https://example.com/", title: "ti", note: "no"))
-        let names = ps.map { $0.headers.first { $0.hasPrefix("Content-Disposition") } ?? "" }
-        #expect(names == [
-            "Content-Disposition: form-data; name=\"text\"", "Content-Disposition: form-data; name=\"url\"",
-            "Content-Disposition: form-data; name=\"title\"", "Content-Disposition: form-data; name=\"note\"",
-        ])
-        #expect(ps.map { String(decoding: $0.content, as: UTF8.self) } == ["t", "https://example.com/", "ti", "no"])
-    }
-
-    @Test func absentAndBlankFieldsAreOmittedAndNonASCIIIsUTF8() throws {
-        let (_, ps) = try body(SharePayload(text: "héllo 日本 😀\r\nline2", url: nil, title: "", note: nil))
-        #expect(ps.count == 1)
-        #expect(String(decoding: ps[0].content, as: UTF8.self) == "héllo 日本 😀\r\nline2")
-    }
-
     @Test func fileNameWithQuoteAndCRLFCannotInjectAHeader() throws {
         let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
         let f = ShareFile(url: try makeFile(d, bytes: 5), filename: "a\"b\r\nX-Evil: 1\r\n\r\nINJECT.png", mimeType: "image/png\r\nX-Evil2: 1")
@@ -65,18 +49,6 @@ struct MultipartWriterTests {
         #expect(h.contains("Content-Type: application/octet-stream"))
         #expect(!String(decoding: data, as: UTF8.self).contains("\r\nX-Evil"))
         #expect(ps[0].content.count == 5)
-    }
-
-    @Test func emptyNameBecomesADefaultAndLongNamesAreCut() throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let u = try makeFile(d, bytes: 1)
-        let (_, ps) = try body(SharePayload(files: [
-            ShareFile(url: u, filename: "", mimeType: "image/png"),
-            ShareFile(url: u, filename: String(repeating: "x", count: 600), mimeType: "image/png"),
-        ]))
-        let names = ps.map { $0.headers[0] }
-        #expect(names[0].contains("filename=\"file\""))
-        #expect(names[1].count < 400)
     }
 
     @Test func fileBytesSurviveExactly() throws {

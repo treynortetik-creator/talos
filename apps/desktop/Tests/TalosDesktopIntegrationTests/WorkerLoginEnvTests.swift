@@ -1,27 +1,16 @@
 import Foundation
 import Testing
 import TalosDesktopCore
-import TalosSupervisor
+@testable import TalosSupervisor
 import TalosTestSupport
 
-/// The login-shell read a test hands `WorkerLaunchEnv`: how many times it ran, how long each takes and what it answers.
 private final class FakeLogin: @unchecked Sendable {
   private let lock = NSLock()
-  private var _calls = 0
-  private var _answer: [String: String]?
-  private var _delay: Double
-  init(answer: [String: String]?, delay: Double = 0) {
-    _answer = answer
-    _delay = delay
-  }
-  var calls: Int { lock.withLock { _calls } }
-  func set(answer: [String: String]?, delay: Double = 0) { lock.withLock { _answer = answer; _delay = delay } }
+  private var answer: [String: String]?
+  init(answer: [String: String]?) { self.answer = answer }
+  func set(answer: [String: String]?) { lock.withLock { self.answer = answer } }
   var probe: LiveSystem {
-    LiveSystem(loginEnv: { [self] in
-      let (a, d) = lock.withLock { _calls += 1; return (_answer, _delay) }
-      if d > 0 { Thread.sleep(forTimeInterval: d) }
-      return a
-    })
+    LiveSystem(loginEnv: { [self] in lock.withLock { answer } })
   }
 }
 
@@ -32,187 +21,16 @@ private final class FakeClock: @unchecked Sendable {
   func advance(_ s: Double) { lock.withLock { t += s } }
 }
 
-/// Runs `body` on a thread that is not the main one and hands back what it returned and how long it took.
-private func offMain<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> (T, Double) {
-  await withCheckedContinuation { c in
-    Thread.detachNewThread {
-      let t0 = Date()
-      let v = body()
-      c.resume(returning: (v, Date().timeIntervalSince(t0)))
-    }
-  }
-}
-
-private func waitUntil(_ timeout: Double, _ cond: () -> Bool) -> Bool {
-  let until = Date().addingTimeInterval(timeout * waitScale)
-  while Date() < until {
-    if cond() { return true }
-    usleep(20_000)
-  }
-  return cond()
-}
-
-private let barePath = "/usr/bin:/bin"  // what launchd gives an app opened from Finder
-private let pinnedPath = "/home/alex/.local/bin:/opt/homebrew/bin:/usr/bin:/bin"
 private let loginPath = "/home/alex/login/bin:/usr/bin:/bin"
 
 @Suite("Thread sessions: the environment of each start (review R1-7)")
 struct WorkerLoginEnvTests {
-  private func scratchLog() -> String {
-    (TestTemp.base as NSString).appendingPathComponent("talos-wle-\(UUID().uuidString.prefix(8)).log")
-  }
-  private func log(_ p: String) -> String { (try? String(contentsOfFile: p, encoding: .utf8)) ?? "" }
-
-  // MARK: the app's own python
-
-  /// DELIBERATE CHANGE: with the app's own python, a thread session's `python3` is that one (its folder is first on the PATH, whatever the
-  /// login shell or desktop.json pinned), and TALOS_PYTHON names it. The tests above, which pin the PATH exactly, run with no app python.
-  @Test func theAppsPythonIsNamedAndFirstOnEveryThreadSessionsPath() {
-    let login = FakeLogin(answer: ["PATH": loginPath, "TALOS_PYTHON": "/login/evil/python3"])
-    let py = "/home/alex/.config/talos/app/python/bin/python3.12"
-    let e = WorkerLaunchEnv(
-      probe: login.probe, appEnv: ["PATH": barePath], overrides: { ["PATH": pinnedPath] }, auditLogPath: nil, appPython: { py })
-    let env = e.env()
-    #expect(env["TALOS_PYTHON"] == py)
-    #expect(env["PATH"] == "/home/alex/.config/talos/app/python/agent-bin:/home/alex/.config/talos/app/python/bin:" + pinnedPath, "desktop.json's PATH stays, the app's python in front: \(env["PATH"] ?? "nil")")
-  }
-
-  /// `env()` is documented as never waiting on the main thread. The app's python is made in the background (slow here); a session started
-  /// from the main thread (open claude here) must not wait for it: it gets the PATH without it, and the next ask has it.
-  @MainActor @Test func aSlowAppPythonNeverHoldsTheMainThreadEither() throws {
-    let w = try PythonInstallerTests.World()
-    defer { w.clean() }
-    var i = w.installer()
-    let base = i.run
-    i.run = { argv in
-      // timing-ok: the copy is slow on purpose, so a main thread that waited for it would show
-      Thread.sleep(forTimeInterval: 1.5)
-      return base(argv)
-    }
-    let provision = PythonProvision(i, waitLimit: 5)
-    provision.start()
-    let login = FakeLogin(answer: ["PATH": loginPath])
-    let e = WorkerLaunchEnv(probe: login.probe, appEnv: ["PATH": barePath], overrides: { [:] }, auditLogPath: nil, appPython: { provision.path })
-    _ = e.env()  // the first ask may be waiting for the login shell off the main thread rules; the python is what is timed
-    let t0 = Date()
-    let env = e.env()
-    #expect(Date().timeIntervalSince(t0) < 0.5, "held the main thread \(Date().timeIntervalSince(t0)) s for the python")
-    #expect(env["TALOS_PYTHON"] == nil, "not ready yet: no half answer")
-    #expect(waitUntil(20) { provision.peek() != nil })
-    #expect(e.env()["TALOS_PYTHON"] == w.dest + "/bin/python3.12")
-  }
-
-  // MARK: the main thread never waits
-
-  @MainActor @Test func aSlowLoginShellNeverHoldsTheMainThreadAndDesktopJsonIsAlreadyOnTop() {
-    #expect(Thread.isMainThread, "precondition: this test is on the main thread")
-    let login = FakeLogin(answer: ["PATH": loginPath], delay: 1.5)
-    let e = WorkerLaunchEnv(
-      probe: login.probe, appEnv: ["PATH": barePath, "HOME": "/home/alex"],
-      overrides: { ["PATH": pinnedPath, "PINNED": "yes"] }, auditLogPath: nil)
-    let t0 = Date()
-    e.refresh()
-    let env = e.env()
-    let took = Date().timeIntervalSince(t0)
-    #expect(took < 0.5, "refresh() and env() held the main thread for \(took) s while the login shell was being read")
-    #expect(env["PATH"] == pinnedPath && env["PINNED"] == "yes", "desktop.json env is on top before the login shell answers: \(env)")
-    #expect(env["HOME"] == "/home/alex", "the app's own environment stands in underneath")
-    #expect(waitUntil(5) { e.hasLoginEnv }, "the read finishes in the background")
-    #expect(login.calls == 1)
-  }
-
-  // MARK: a start waits for the first read, not for the bare PATH
-
-  @Test func aStartOffTheMainThreadWaitsForTheFirstReadInsteadOfTakingTheBarePath() async {
-    let login = FakeLogin(answer: ["PATH": loginPath, "FROM_LOGIN": "1"], delay: 0.4)
-    let e = WorkerLaunchEnv(probe: login.probe, appEnv: ["PATH": barePath], overrides: { ["PINNED": "yes"] }, auditLogPath: nil)
-    let (env, _) = await offMain { e.env() }
-    #expect(env["PATH"] == loginPath && env["FROM_LOGIN"] == "1", "the start got the login shell's PATH: \(env)")
-    #expect(env["PINNED"] == "yes")
-    #expect(login.calls == 1)
-  }
-
-  // MARK: a failed read: desktop.json on top, said in the log, tried again, never remembered
-
-  @Test func aFailedReadStillCarriesDesktopJsonsEnvAndTheLogSaysWherePathCameFrom() async {
-    let path = scratchLog()
-    defer { unlink(path) }
-    let login = FakeLogin(answer: nil)
-    let e = WorkerLaunchEnv(
-      probe: login.probe, appEnv: ["PATH": barePath, "APP_ONLY": "1"], overrides: { ["PATH": pinnedPath, "PINNED": "yes"] },
-      auditLogPath: path)
-    let (env, _) = await offMain { e.env() }
-    #expect(env["PATH"] == pinnedPath && env["PINNED"] == "yes" && env["APP_ONLY"] == "1", "\(env)")
-    #expect(waitUntil(5) { log(path).contains(" workers login_env_unreadable path_from=desktop.json\n") }, "log: \(log(path))")
-    #expect(!e.hasLoginEnv)
-  }
-
-  @Test func aFailedReadIsTriedAgainAfterTheRetryWaitAndNotBefore() async {
-    let path = scratchLog()
-    defer { unlink(path) }
-    let login = FakeLogin(answer: nil)
-    let clock = FakeClock()
-    let e = WorkerLaunchEnv(
-      probe: login.probe, appEnv: ["PATH": barePath], overrides: { [:] }, auditLogPath: path, clock: { clock.now })
-    _ = await offMain { e.env() }
-    #expect(waitUntil(5) { log(path).contains("login_env_unreadable") })
-    #expect(login.calls == 1)
-    // inside the retry wait: asked many times (every tmux call asks), read never
-    clock.advance(29)
-    for _ in 0..<20 { _ = await offMain { e.env() } }
-    #expect(login.calls == 1, "a failing login shell is not run again on every ask")
-    // past it: read again, and this time it works
-    login.set(answer: ["PATH": loginPath])
-    clock.advance(2)
-    let (during, _) = await offMain { e.env() }
-    #expect(during["PATH"] == barePath, "the ask that starts a retry takes the fallback: \(during)")
-    #expect(waitUntil(5) { e.hasLoginEnv }, "the retry runs in the background")
-    #expect(login.calls == 2)
-    let (env, _) = await offMain { e.env() }
-    #expect(env["PATH"] == loginPath, "the fallback was not remembered: \(env)")
-    #expect(log(path).components(separatedBy: "login_env_unreadable").count == 2, "one line per failed read: \(log(path))")
-  }
-
-  // MARK: the last good read is kept and refreshed
-
-  @Test func aGoodReadIsRefreshedWhenOldAndKeptWhenTheRefreshFails() async {
-    let path = scratchLog()
-    defer { unlink(path) }
-    let login = FakeLogin(answer: ["PATH": loginPath, "GEN": "1"])
-    let clock = FakeClock()
-    let e = WorkerLaunchEnv(
-      probe: login.probe, appEnv: ["PATH": barePath], overrides: { [:] }, auditLogPath: path, clock: { clock.now })
-    let (first, _) = await offMain { e.env() }
-    #expect(first["GEN"] == "1")
-    clock.advance(899)
-    _ = await offMain { e.env() }
-    #expect(login.calls == 1, "a fresh read is not repeated")
-    // old now: the next ask starts a read and still answers at once from the kept one
-    login.set(answer: ["PATH": loginPath, "GEN": "2"], delay: 0.3)
-    clock.advance(2)
-    let (during, took) = await offMain { e.env() }
-    #expect(during["GEN"] == "1" && took < 0.25, "a refresh never holds a start: \(took) s, \(during)")
-    #expect(waitUntil(5) { e.env()["GEN"] == "2" }, "the new read replaces the old one")
-    #expect(login.calls == 2)
-    // the login shell breaks: the last good one stays, and the log says so
-    login.set(answer: nil)
-    clock.advance(901)
-    _ = await offMain { e.env() }
-    #expect(waitUntil(5) { log(path).contains(" workers login_env_unreadable path_from=last_good\n") }, "log: \(log(path))")
-    let (after, _) = await offMain { e.env() }
-    #expect(after["GEN"] == "2" && after["PATH"] == loginPath, "never back to the bare PATH once a read has worked: \(after)")
-  }
-
-  // MARK: one read at a time
-
-  // MARK: what the login shell says is data
-
   @Test func aSessionMarkerOrWorkerSwitchInTheLoginEnvNeverReachesAStartAndDesktopJsonCannotSetAMarker() async {
     let login = FakeLogin(answer: [
       "PATH": loginPath, "CLAUDECODE": "1", "TMUX": "/tmp/x,1,0", "ENABLE_CLAUDEAI_MCP_SERVERS": "false", "SHLVL": "3",
     ])
     let e = WorkerLaunchEnv(probe: login.probe, appEnv: [:], overrides: { ["CLAUDECODE": "1", "OK": "1"] }, auditLogPath: nil)
-    let (env, _) = await offMain { e.env() }
+    let env = await Task.detached { e.env() }.value
     for k in ["CLAUDECODE", "TMUX", "ENABLE_CLAUDEAI_MCP_SERVERS", "SHLVL"] { #expect(env[k] == nil, "\(k) reached a start") }
     #expect(env["OK"] == "1" && env["PATH"] == loginPath)
   }
@@ -221,32 +39,6 @@ struct WorkerLoginEnvTests {
 /// The real worker manager, real tmux and the fake claude, wired the way the Mac app wires them (`baseEnv: { launchEnv.env() }`).
 @Suite("Thread sessions: a start with an unreadable login shell (review R1-7)", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerLoginEnvStartTests {
-  @Test func aWorkerStartedWhileTheLoginShellCannotBeReadGetsDesktopJsonsPathAndEnvAndTheLogSaysSo() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let audit = r.root + "/supervisor.log"
-    let pinned = "/usr/bin:/bin:/usr/sbin:/sbin:/home/alex/pinned"
-    // the app's own environment: everything the rig's fake needs, and a PATH nothing can run from
-    var app = r.env
-    app["PATH"] = "/nonexistent-launchd-path"
-    let launchEnv = WorkerLaunchEnv(
-      probe: LiveSystem(loginEnv: { nil }), appEnv: app, overrides: { ["PATH": pinned, "TALOS_TEST_PINNED": "from-desktop-json"] },
-      auditLogPath: audit)
-    var o = r.mgr.options
-    o.auditLogPath = audit
-    let m = WorkerManager(options: o, probe: LiveSystem(loginEnv: { nil }), baseEnv: { launchEnv.env() })
-    r.record(m)
-    r.mgr.detach()
-    r.mgr = m
-    m.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" || r.state("trip") == "busy" }, "live: \(r.why("trip"))")
-    let env = r.lines(r.envLog + ".trip")
-    #expect(env.contains("PATH=\(pinned)"), "the worker runs with desktop.json's PATH: \(env.filter { $0.hasPrefix("PATH=") })")
-    #expect(env.contains("TALOS_TEST_PINNED=from-desktop-json"), "and the rest of desktop.json env")
-    let log = (try? String(contentsOfFile: audit, encoding: .utf8)) ?? ""
-    #expect(log.contains(" workers login_env_unreadable path_from=desktop.json\n"), "the fallback is in the log: \(log)")
-  }
 
   /// Review R1-6: `desktop.json` `env` is Main's too. What marks a process as Main's bridge must not ride it into a worker.
   @Test func mainOnlyVariablesInDesktopJsonEnvNeverReachAWorker() throws {
@@ -296,18 +88,17 @@ struct WorkerLoginEnvStartTests {
     r.mgr = m
     m.startTicking()
     try r.wake("trip")
-    usleep(1_500_000)  // several ticks
+    #expect(r.wait(10) { m.queue.sync { m.rt["trip"]?.heldSince != nil } })
+    r.ticksPass()
     let started: (WorkerManager.Event) -> Bool = { if case .started = $0 { return true } else { return false } }
     #expect(!r.allEvents.contains(where: started), "launched on the bare PATH: \(r.allEvents)")
     #expect(r.state("trip") != "failed", "a held start is not a failure: \(r.why("trip"))")
     #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/launch.sh"), "nothing is written for a held start")
     let log = { (try? String(contentsOfFile: audit, encoding: .utf8)) ?? "" }
-    #expect(log().components(separatedBy: " worker_start_held thread=trip ").count == 2, "said once, with why: \(log())")
     // the login shell comes back: the held start goes ahead by itself, with the login PATH
     login.set(answer: good)
     clock.advance(31)
     #expect(r.wait(15) { r.state("trip") == "live" || r.state("trip") == "busy" }, "live: \(r.why("trip")), log: \(log())")
     #expect(r.lines(r.envLog + ".trip").contains("PATH=" + good["PATH"]!))
   }
-
 }

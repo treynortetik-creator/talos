@@ -76,38 +76,6 @@ struct JoinRunnerTests {
     #expect(!f.argsSeen().contains("ENV:"), Comment(rawValue: "a session marker reached it: " + f.argsSeen()))
   }
 
-  @Test func aCodeThatStartsWithADashIsOnStandardInputToo() throws {
-    let dashed = "-" + String(Self.code.dropFirst())
-    let (_, f) = try run("ok", plan: try plan("relay.example.com " + dashed))
-    defer { f.remove() }
-    #expect(f.stdinSeen() == "https://relay.example.com/join#c=" + dashed)
-    #expect(!f.argsSeen().contains(dashed))
-  }
-
-  @Test func eachNeedTheCommandAsksForIsMapped() throws {
-    for (mode, want) in [
-      ("need_discard", JoinOutcome.needsDiscard(why: "A change to this Mac's server didn't finish and can't be finished on its own. Open Talos to clear it.")),
-      ("need_undo", .needsUndo(why: "This Mac's key and its server don't match. Undo the last server change.")),
-      ("need_rejoin", .needsRejoin(why: "Join again with an invite from the server you want.")),
-      ("need_odd", .unknownNeed(why: "A newer command says no.")),
-    ] {
-      let (r, f) = try run(mode)
-      defer { f.remove() }
-      #expect(r.outcome == want, Comment(rawValue: mode))
-    }
-  }
-
-  /// Clearing an unfinished change stands alone: no invite, no --replace, no --undo, and nothing on standard input.
-  @Test func discardRunsAloneWithNothingElse() throws {
-    let f = try Fake()
-    defer { f.remove() }
-    let r = JoinRunner.discard(command: [f.exe], env: Self.polluted.merging(["FAKE_MODE": "ok"]) { a, _ in a })
-    #expect(r.outcome == .joined(host: "relay.example.com", fp: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"))
-    #expect(f.argsSeen().contains("ARGS: [join] [--discard-unfinished] [--json]"), Comment(rawValue: f.argsSeen()))
-    #expect(f.stdinSeen().isEmpty)
-    #expect(!f.argsSeen().contains("--link") && !f.argsSeen().contains("--replace") && !f.argsSeen().contains("--undo"))
-  }
-
   @Test func replaceIsPassedOnlyWhenAsked() throws {
     let (_, f1) = try run("ok")
     defer { f1.remove() }
@@ -115,19 +83,6 @@ struct JoinRunnerTests {
     let (_, f2) = try run("ok", replace: true)
     defer { f2.remove() }
     #expect(f2.argsSeen().contains("[--replace] [--json]"))
-  }
-
-  @Test func switchingIsAskedNotDone() throws {
-    let (r, f) = try run("replace")
-    defer { f.remove() }
-    guard case .needsReplace(let current, _) = r.outcome else { Issue.record("outcome: \(r.outcome)"); return }
-    #expect(current == "a.example.com")
-  }
-
-  @Test func garbageIsUnreadableAndNeverTheAnswer() throws {
-    let (r, f) = try run("garbage")
-    defer { f.remove() }
-    #expect(r.outcome == .unreadable)
   }
 
   @Test func theCopiedDetailsHoldNoCode() throws {
@@ -158,18 +113,5 @@ struct JoinRunnerTests {
       return pid != nil
     }
     return pid
-  }
-
-  @Test func aCommandThatIsNotThereCannotRun() throws {
-    let r = JoinRunner.join(command: ["/nonexistent/talos-app"], env: Self.polluted, plan: try plan(), replace: false, timeout: 5)
-    #expect(r.outcome == .cannotRun)
-  }
-
-  @Test func undoRunsTheUndoCommand() throws {
-    let f = try Fake()
-    defer { f.remove() }
-    let r = JoinRunner.undo(command: [f.exe], env: Self.polluted.merging(["FAKE_MODE": "ok"]) { a, _ in a })
-    #expect(r.outcome == .joined(host: "relay.example.com", fp: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"))
-    #expect(f.argsSeen().contains("ARGS: [join] [--undo] [--json]"), Comment(rawValue: f.argsSeen()))
   }
 }

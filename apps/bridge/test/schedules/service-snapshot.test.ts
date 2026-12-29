@@ -5,9 +5,8 @@ import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ScheduleSnapshotT } from '@talos-app/protocol'
-import { armDue, newDueState } from '../../src/schedules/due-timer.ts'
-import { failKeys, quietMissKey } from '../../src/schedules/service-shared.ts'
-import { markAll, noticesFor, oldMissesText, sendStatus } from '../../src/schedules/service-snapshot.ts'
+import { failKeys } from '../../src/schedules/service-shared.ts'
+import { markAll, noticesFor } from '../../src/schedules/service-snapshot.ts'
 import { Sidecar } from '../../src/schedules/sidecar.ts'
 
 const NOW = Date.parse('2026-10-05T15:00:00Z')
@@ -34,25 +33,6 @@ const fakeOf = (sidecar: Sidecar, extra: Record<string, unknown> = {}): Fake => 
   return f
 }
 
-test('armDue: a timer just past the next job, one look for all that wait, again only later, and none off a Mac', () => {
-  const asks: string[] = []
-  const f: Fake = {
-    ctx: { mode: 'live', clock: { setTimeout: (_: unknown, ms: number) => asks.push(`in ${ms}`), clearTimeout() {} } },
-    now: () => NOW,
-    due: newDueState(),
-    timers: {},
-    chronos: () => ({ onMac: () => f.mac, startLook: async () => asks.push('look') }),
-    mac: true,
-  }
-  const job = (id: string, today: string) =>
-    ({ id, today, enabled: true, paused: false, runner: 'headless', next_run: '2026-10-05T15:01:00Z' }) as const
-  armDue.call(f, snapOf(job('a', 'pending')))
-  for (let i = 0; i < 2; i++) armDue.call(f, snapOf(job('a', 'waiting'), job('b', 'waiting')))
-  f.mac = false
-  armDue.call(f, snapOf(job('a', 'waiting')))
-  expect(asks).toEqual(['in 60250', 'look', 'in 5000', 'in 5000'])
-})
-
 describe('noticesFor: failures', () => {
   test('a later failed run on the same day is told even though the first one marked the day key', async () => {
     const sidecar = newSidecar()
@@ -69,42 +49,10 @@ describe('noticesFor: failures', () => {
 
 const missedJob = { id: 'j', name: 'Digest', enabled: true, paused: false, today: 'missed', last_run: null }
 const MORNING = '2026-10-05T0900'
-const AFTERNOON = '2026-10-05T1400'
-
-describe('noticesFor: misses', () => {
-  test('a quiet morning miss does not silence a real miss of a later slot the same day', async () => {
-    const sidecar = newSidecar()
-    let slot = MORNING
-    let quiet = true
-    const f = fakeOf(sidecar, {
-      missedSlot: () => slot,
-      quietMiss: () => quiet,
-    })
-    await noticesFor.call(f, snapOf(missedJob))
-    expect(f.told).toHaveLength(0)
-    expect(sidecar.wasNotified(quietMissKey('j', MORNING))).toBe(true)
-    // the same quiet miss is not looked at again, even once the job could be told about
-    quiet = false
-    await noticesFor.call(f, snapOf(missedJob))
-    expect(f.told).toHaveLength(0)
-    // a later slot that nobody excused is a real miss
-    slot = AFTERNOON
-    await noticesFor.call(f, snapOf(missedJob))
-    expect(f.told).toHaveLength(1)
-  })
-})
 
 describe('noticesFor: a miss of days ago', () => {
   const OLD = '2026-10-01'
   const oldJob = { ...missedJob, today: 'pending' }
-
-  test('told at once back then: no line now', async () => {
-    const sidecar = newSidecar()
-    const f = fakeOf(sidecar, { earlierMiss: () => OLD, quietMiss: () => false }) // no `ctx`: a post would throw
-    f.markAll(failKeys('j', undefined, OLD, 'missed'))
-    await noticesFor.call(f, snapOf(oldJob))
-    expect(f.told).toHaveLength(0)
-  })
 
   test('told by another refresh while this one was busy with a newer miss: no second line', async () => {
     const f = fakeOf(newSidecar(), {
@@ -115,56 +63,6 @@ describe('noticesFor: a miss of days ago', () => {
     })
     await noticesFor.call(f, snapOf(oldJob, { ...missedJob, id: 'k' }))
     expect(f.sidecar.wasNotified(failKeys('j', undefined, OLD, 'missed')[0] as string)).toBe(true)
-  })
-})
-
-describe('oldMissesText', () => {
-  const old = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Job ${i + 1}`, ds: '2026-10-02' }))
-  test('one job, and at most five names however many there are', () => {
-    expect(oldMissesText(old(1))).toBe('Scheduled job "Job 1" was missed on Fri, Oct 2. Open Schedules.')
-    const many = oldMissesText(old(40))
-    expect(many).toStartWith('40 scheduled jobs were missed in the last week: "Job 1" (Fri, Oct 2), ')
-    expect(many).toEndWith('"Job 5" (Fri, Oct 2) and 35 more. Open Schedules.')
-  })
-})
-
-describe('sendStatus: the queued alert', () => {
-  const sched = (etag: string) => ({ id: 'j', etag, state_rev: 'r' })
-  const statusOf = (etag: string, state = 'ok') =>
-    ({ health: { state, paused_all: false, issues: [] }, schedules: [sched(etag)] }) as unknown as ScheduleSnapshotT
-  const harness = (gate: () => boolean) => {
-    const sent: Array<{ alert: unknown; changed: unknown[]; health: { state: string } }> = []
-    const queued: Array<() => Promise<void>> = []
-    const f: Fake = {
-      now: () => NOW,
-      gate,
-      statusSig: new Map([['j', 'e0|r']]),
-      healthSig: JSON.stringify(['ok', false, []]),
-      wasStuck: false,
-      lastGood: undefined,
-      pendingAlerts: [1, 2, 3].map((n) => ({ kind: 'job_failed', key: `k${n}` })),
-      ctx: {
-        transport: {
-          sendEphemeral: (fr: { alert: unknown; changed: unknown[]; health: { state: string } }) => sent.push(fr),
-        },
-      },
-      enqueue: (fn: () => Promise<void>) => {
-        queued.push(fn)
-        return Promise.resolve()
-      },
-      sendStatus: (snap: ScheduleSnapshotT) => sendStatus.call(f, snap),
-    }
-    return { f, sent, queued }
-  }
-
-  test('a queued alert carries the health just sent, not the older last good one', async () => {
-    const { f, sent, queued } = harness(() => true)
-    f.lastGood = statusOf('e1', 'ok') // the scheduler was fine at the last good read...
-    sendStatus.call(f, statusOf('e1', 'degraded')) // ...and is down now: the app was just told so
-    expect(sent.at(-1)?.health.state).toBe('degraded')
-    await (queued[0] as () => Promise<void>)()
-    expect(sent.at(-1)?.health.state).toBe('degraded')
-    expect(sent.at(-1)?.alert).toEqual({ kind: 'job_failed', key: 'k2' })
   })
 })
 

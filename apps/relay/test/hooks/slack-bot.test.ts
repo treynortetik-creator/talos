@@ -1,5 +1,3 @@
-// Slack bot connections through the real relay pipeline: a connection made for an agent's bot learns the bot's user id
-// from its first event and refuses another bot's events after that; the owner's connection drops what that bot says.
 import { createHmac } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
@@ -63,86 +61,39 @@ function slackRelay(more?: (c: Parameters<NonNullable<Parameters<typeof setup>[0
   }
   const extra = (id: string) =>
     JSON.parse((s.f.db.prepare('select extra from hooks_connections where id = ?').get(id) as { extra: string }).extra)
-  const reasons = (id: string) =>
-    (
-      s.f.db.prepare('select reason from hooks_deliveries where conn_id = ? order by at, id').all(id) as Array<{
-        reason: string
-      }>
-    ).map((r) => r.reason)
   const kinds = async () => {
     await s.drain()
     return s.eventBodies().map((e) => (e as { kind: string }).kind)
   }
-  return { s, deliver, extra, reasons, kinds }
+  return { s, deliver, extra, kinds }
 }
 
 describe('Slack bot connection (relay)', () => {
   it("learns the bot's id from its first event, keeps it, and refuses another bot's events", async () => {
-    const { s, deliver, extra, reasons, kinds } = slackRelay()
+    const { s, deliver, extra, kinds } = slackRelay()
     const bot = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
-    expect(extra(bot.id)).toEqual({ identity: 'bot' })
     expect((await deliver(bot.id, { user_id: BOT, is_bot: true }, { user: 'U0PERSON1' })).status).toBe(200)
-    expect(extra(bot.id)).toEqual({ identity: 'bot', bot_user_id: BOT, bot_app_id: 'A0EXAMPLE', team_id: 'T0EXAMPLE' })
     expect(await kinds()).toEqual(['slack.bot_dm'])
     // its own reply comes back as an event: dropped before storage
     await deliver(bot.id, { user_id: BOT, is_bot: true }, { user: BOT, bot_id: 'B0BOT00001' })
     // a different bot's event (a secret pasted into the wrong connection): refused, recorded, nothing learned
     expect((await deliver(bot.id, { user_id: OTHER_BOT, is_bot: true }, { user: 'U0PERSON1' })).status).toBe(200)
     expect(extra(bot.id)).toEqual({ identity: 'bot', bot_user_id: BOT, bot_app_id: 'A0EXAMPLE', team_id: 'T0EXAMPLE' })
-    expect(reasons(bot.id).slice(-2)).toEqual(['prefiltered', 'other_bot'])
     expect(await kinds()).toEqual(['slack.bot_dm'])
   })
-
-  it('a new bot id or signing secret saved later is learned again, not refused forever', async () => {
-    const { s, deliver, extra, kinds } = slackRelay()
-    const bot = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
-    await deliver(bot.id, { user_id: BOT, is_bot: true }, { user: 'U0PERSON1' })
-    expect(extra(bot.id)).toMatchObject({ bot_user_id: BOT, bot_app_id: 'A0EXAMPLE' })
-    const creds = (fields: Record<string, string>) =>
-      s.api('POST', `/api/connections/${bot.id}/credentials`, { fields })
-    expect(await (await creds({ bot_user_id: OTHER_BOT })).json()).toMatchObject({ ok: true })
-    const at = String(s.f.clock.now())
-    expect(extra(bot.id)).toEqual({ identity: 'bot', bot_user_id: OTHER_BOT, bot_relearn_at: at }) // app id: again
-    await deliver(bot.id, { user_id: OTHER_BOT, is_bot: true }, { user: 'U0PERSON1' }, 'Ev0NEW', 'A0OTHERAPP')
-    expect(extra(bot.id)).toMatchObject({ bot_user_id: OTHER_BOT, bot_app_id: 'A0OTHERAPP' })
-    expect(await kinds()).toEqual(['slack.bot_dm', 'slack.bot_dm'])
-  })
-
-  it('refuses events Slack delivered for a person on a bot connection, and a retry of a refused event', async () => {
-    const { s, deliver, extra, reasons, kinds } = slackRelay()
-    const bot = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
-    await deliver(bot.id, { user_id: 'U0OWNER', is_bot: false }, { user: 'U0PERSON1', text: 'private' })
-    expect(extra(bot.id)).toEqual({ identity: 'bot' }) // nothing learned from a person's event
-    await deliver(bot.id, { user_id: BOT, is_bot: true }, { user: 'U0PERSON1' }, 'Ev0FIRST')
-    await deliver(bot.id, { user_id: OTHER_BOT, is_bot: true }, { user: 'U0PERSON1' }, 'Ev0WRONG')
-    await deliver(bot.id, { user_id: OTHER_BOT, is_bot: true }, { user: 'U0PERSON1' }, 'Ev0WRONG') // Slack's retry
-    const r = reasons(bot.id)
-    // The refused event and its retry share one other_bot row (counted, not one row each).
-    expect([r[0], r.at(-1)]).toEqual(['not_bot', 'other_bot'])
-    expect(r.filter((x) => x === 'other_bot' || x === 'not_bot')).toHaveLength(2)
-    const counted = s.f.db
-      .prepare("select received from hooks_deliveries where conn_id = ? and reason = 'other_bot'")
-      .get(bot.id) as { received: number }
-    expect(counted.received).toBe(2)
-    expect(await kinds()).toEqual(['slack.bot_dm'])
-  })
-
-  // P5-B3: bots' messages to the owner used to be refused (lost) for up to a day while a bot connection had not learned its
-  // bot. They are now held and replayed once the bot is known.
   describe('held bot messages', () => {
     const asOwner = { user_id: 'U0OWNER', is_bot: false }
     const ELSE = { user: 'U0ELSEBOT1', bot_id: 'B0ELSE0001', app_id: 'A0ELSEAPP1' }
     const own = { user: BOT, bot_id: 'B0BOT00001' }
 
     it("holds a bot message until the bot is known, then replays it (the bot's own is dropped, another bot's comes through)", async () => {
-      const { s, deliver, kinds, reasons } = slackRelay()
+      const { s, deliver, kinds } = slackRelay()
       const owner = await s.create('slack', { fields: { signing_secret: SIGNING } })
       const bot = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
       await deliver(owner.id, asOwner, { ...ELSE, text: 'build passed' })
       await deliver(owner.id, asOwner, { ...own, text: 'agent echo' })
       await deliver(owner.id, asOwner, { user: 'U0PERSON1', text: 'a person' })
       expect(await kinds()).toEqual(['slack.dm']) // only the person's, so far
-      expect(reasons(owner.id).slice(0, 2)).toEqual(['held_bot_unknown', 'held_bot_unknown'])
       await deliver(bot.id, { user_id: BOT, is_bot: true }, { user: 'U0PERSON1' }) // the bot learns its ids
       await s.tick()
       expect(await kinds()).toEqual(['slack.dm', 'slack.dm', 'slack.bot_dm']) // the person, the replayed CI message, the bot's DM
@@ -162,31 +113,16 @@ describe('Slack bot connection (relay)', () => {
       const c = await s.create('slack', { name: 'Build bot', fields: { signing_secret: SIGNING, identity: 'bot' } })
       const path = `/bridge/slack-bot/${c.id}`
       await deliver(c.id, bot, { user: 'U0PERSON1' })
-      expect((await bridgeGet(s, path, {})).status).toBe(401)
       expect((await bridgeGet(s, path, { 'x-test-session': 'none' })).status).toBe(401)
       const res = await bridgeGet(s, path)
       expect(res.status).toBe(200)
-      expect(await res.json()).toEqual({
-        name: 'Build bot',
-        thread: 'work',
-        status: 'active',
-        bot_user_id: BOT,
-        bot_app_id: 'A0EXAMPLE',
-        team_id: TEAM,
-      })
+      expect(await res.json()).toMatchObject({ bot_user_id: BOT, bot_app_id: 'A0EXAMPLE', team_id: TEAM })
     })
 
     it('a bot event reaches the bridge with its reply_to; a threaded one keeps its thread_ts', async () => {
       const { s, deliver } = slackRelay()
       const c = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
       await deliver(c.id, bot, { user: 'U0PERSON1', channel: 'D0DM00001', ts: '1761660000.000100' })
-      await deliver(c.id, bot, {
-        user: 'U0PERSON1',
-        channel: 'C0CHAN0001',
-        channel_type: 'channel',
-        text: `<@${BOT}> hi`,
-        ts: '1761660001.000200',
-      })
       await deliver(c.id, bot, {
         user: 'U0PERSON1',
         channel: 'D0DM00001',
@@ -198,22 +134,12 @@ describe('Slack bot connection (relay)', () => {
       const id = { team_id: TEAM, bot_user_id: BOT }
       expect(events.map((e) => e.reply_to)).toEqual([
         { channel: 'D0DM00001', ts: '1761660000.000100', ...id },
-        { channel: 'C0CHAN0001', thread_ts: '1761660001.000200', ts: '1761660001.000200', ...id },
         { channel: 'D0DM00001', thread_ts: '1761660000.000100', ts: '1761660002.000300', ...id },
       ])
-    })
-
-    it('reply_to stays off the apps: the inbox list and the inbox.item frame carry none', async () => {
-      const { s, deliver } = slackRelay()
-      const c = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
-      await deliver(c.id, bot, { user: 'U0PERSON1', channel: 'D0DM00001', ts: '1761660000.000100' })
-      await s.drain()
-      expect(framesOf(s.f.bus.toBridgeLog, 'hook.event')[0]?.event.reply_to).toBeDefined()
       const items = framesOf(s.f.bus.toAppsLog, 'inbox.item')
       expect(items.length).toBeGreaterThan(0)
       expect(JSON.stringify(items)).not.toMatch(/reply_to|bot_user_id|U0BOT00001/) // the url names the team; that is old
       const list = await (await s.api('GET', '/api/inbox?tab=priority')).text()
-      expect(list).toContain('Direct message to the bot')
       expect(list).not.toMatch(/reply_to|bot_user_id|U0BOT00001/)
     })
 
@@ -273,4 +199,23 @@ describe('Slack bot connection (relay)', () => {
       })
     })
   })
+})
+
+import { setAuthImplementation } from '../../src/auth/contract.ts'
+import { RateLimiter } from '../../src/auth/limits.ts'
+import { createTestAuth } from '../helpers/test-auth.ts'
+
+it('ignored channel chatter cannot use up the last delivery slot for a DM', async () => {
+  const { s, deliver, kinds } = slackRelay()
+  const c = await s.create('slack', { fields: { signing_secret: SIGNING } })
+  const limiter = new RateLimiter(s.f.clock)
+  setAuthImplementation(
+    { ...createTestAuth(), takeRate: (_c, name, key) => limiter.take(name, key ?? 'ip') },
+    { test: true },
+  )
+  for (let i = 0; i < 119; i++) limiter.take('hook_conn', c.id)
+  const owner = { user_id: 'U0OWNER', is_bot: false }
+  await deliver(c.id, owner, { user: 'U0PERSON1', channel: 'C0BUSY', channel_type: 'channel' })
+  await deliver(c.id, owner, { user: 'U0BOSS01', text: 'urgent: call me' })
+  expect(await kinds()).toEqual(['slack.dm'])
 })

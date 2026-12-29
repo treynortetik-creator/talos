@@ -112,8 +112,6 @@ export function register(services: RelayServices): void {
     lastAgents = { v: 1, type: 'session.agents', id: frame.id, ts: frame.ts, agents: ctx.raw.agents }
     return bus.toApps(lastAgents)
   })
-  // SDK Main's tool servers (the SDK's own list): passed to the apps as it comes, never kept; the bridge sends it again every
-  // MCP_SERVERS_HEARTBEAT_MS, so an app that connects later is filled in within that time.
   bus.onBridgeFrame('session.mcp_servers', (frame) =>
     bus.toApps({ v: 1, type: 'session.mcp_servers', id: frame.id, ts: frame.ts, servers: frame.servers, at: frame.at }),
   )

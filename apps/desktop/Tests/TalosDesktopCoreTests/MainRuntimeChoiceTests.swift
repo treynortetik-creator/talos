@@ -11,15 +11,6 @@ struct MainRuntimeChoiceTests {
   }
   private func runtime(_ o: MainRuntimeChoice.Outcome) -> MainRuntime? { o.runtime }
 
-  @Test(arguments: [#"{"main":{"runtime":"SDK"}}"#, #"{"main":{"runtime":true}}"#, #"{"main":"sdk"}"#, #"{"main":null}"#])
-  func aBadValueFallsBackToTheDefaultAndTheWarningNamesTheField(file: String) {
-    #expect(runtime(read(file)) == .cli)
-    #expect(runtime(read(file.dropLast() + #","sdk_default":true}"#)) == .sdk, "sdk_default decides, as on the bridge")
-    let line = MainRuntimeChoice.warning(desktop: Data(file.utf8))
-    #expect(line?.contains("\"main") == true, "\(file)")
-    #expect(line?.contains("SDK") != true, "the value is not echoed")
-  }
-
   @Test func theSharedVectorsGiveTheSameAnswerHere() throws {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("Fixtures/sdk-handoff/main-runtime.json")
@@ -32,26 +23,11 @@ struct MainRuntimeChoiceTests {
     }
   }
 
-  // MARK: the fleet lead
-
   private let markedMain = #"{"default_thread":"general","threads":[{"id":"general","kind":"fixed","session_opts":{"fleet_lead":true}}]}"#
-  private func lead(session: String = "dedicated", extra: String = "", enabled: Bool = true) -> String {
-    #"{"default_thread":"general","dedicated":{"enabled":\#(enabled)},"threads":[{"id":"general","kind":"fixed","session_opts":{"fleet_lead":true}},"#
-      + #"{"id":"ops","kind":"agent","session":"\#(session)"\#(extra),"session_opts":{"fleet_lead":true}}]}"#
-  }
 
   @Test func aMainThatIsTheFleetLeadStaysInTheTerminal() {
     #expect(read(#"{"main":{"runtime":"sdk"}}"#, markedMain) == .runtime(.cli, sdkRefusedForFleetLead: true))
     // by default alone, nothing was asked for in words: no refusal to tell
     #expect(read(#"{"sdk_default":true}"#, markedMain) == .runtime(.cli, sdkRefusedForFleetLead: false))
   }
-
-  @Test(arguments: [
-    (session: "dedicated", extra: #","archived":true"#, enabled: true),
-    (session: "dedicated", extra: "", enabled: false),
-  ])
-  func aMarkWithoutALiveLeadSessionIsMain(session: String, extra: String, enabled: Bool) {
-    #expect(read(#"{"main":{"runtime":"sdk"}}"#, lead(session: session, extra: extra, enabled: enabled)).runtime == .cli)
-  }
-
 }

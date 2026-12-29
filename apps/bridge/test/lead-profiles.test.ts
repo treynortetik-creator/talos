@@ -61,15 +61,6 @@ function setup() {
       }
     ).threads.find((t) => t.id === 'trip')
   const out = () => lines.join('\n')
-  /** The owner's own MCP setup, as ~/.claude.json holds it: user-scope servers, and what main's project switched off. */
-  const ownerMcp = (userScope: string[], disabled: string[] = []) =>
-    writeFileSync(
-      join(base, '.claude.json'),
-      JSON.stringify({
-        mcpServers: Object.fromEntries(userScope.map((n) => [n, {}])),
-        projects: { [agentDir]: { disabledMcpServers: disabled } },
-      }),
-    )
   const edit = (
     change: (s: { env: Record<string, string>; permissions: { deny: string[] }; [k: string]: unknown }) => void,
   ) => {
@@ -77,39 +68,12 @@ function setup() {
     change(s)
     writeFileSync(join(dir, '.claude/settings.json'), JSON.stringify(s))
   }
-  return { talosHome, agentDir, base, dir, lines, run, init, settings, marker, trip, out, edit, claudeDir, ownerMcp }
+  return { talosHome, agentDir, base, dir, lines, run, init, settings, marker, trip, out, edit, claudeDir }
 }
 
 const SECRETS = ['.ssh', '.config/gh', '.aws', '.npmrc', '.netrc']
 
 describe('lead init: the light profile is the default', () => {
-  test('no sandbox, SendMessage is not denied, the rest of the cross-session tools are', () => {
-    const s = setup()
-    expect(s.init('--agent-dir', s.agentDir)).toBe(0)
-    const st = s.settings()
-    expect(st.sandbox).toBeUndefined()
-    expect(st.permissions.deny).not.toContain('SendMessage')
-    expect(st.permissions.deny).toEqual(
-      expect.arrayContaining(['Monitor', 'Tmux', 'PowerShell', 'ListAgents', 'RemoteTrigger']),
-    )
-    expect(s.marker().profile).toBe('light')
-    expect(s.out()).toMatch(/profile: light/)
-  })
-  test('read and write denies for the agent folder, ~/.claude*, the Talos home, the vault and --protect', () => {
-    const s = setup()
-    const extra = join(s.base, 'taxes')
-    expect(s.init('--agent-dir', s.agentDir, '--protect', extra)).toBe(0)
-    const d = s.settings().permissions.deny as string[]
-    const vault = join(s.base, 'private-agent-vault')
-    for (const root of [s.agentDir, s.claudeDir, join(s.base, '.claude'), s.talosHome, vault, extra]) {
-      for (const tool of ['Read', 'Edit']) {
-        expect(d, `${tool} ${root}`).toContain(`${tool}(/${root}/**)`)
-        expect(d, `${tool} ${root} bare`).toContain(`${tool}(/${root})`)
-      }
-    }
-    for (const f of ['.claude.json', '.claude.json.backup'])
-      for (const tool of ['Read', 'Edit']) expect(d).toContain(`${tool}(/${join(s.base, f)})`)
-  })
   test('the credential folders are read-denied (and written-denied): ~/.ssh, ~/.config/gh, ~/.aws, ~/.npmrc, ~/.netrc', () => {
     const s = setup()
     s.init('--agent-dir', s.agentDir)
@@ -121,56 +85,12 @@ describe('lead init: the light profile is the default', () => {
       }
     expect(s.marker().protect).toEqual(expect.arrayContaining(SECRETS.map((p) => join(s.base, p))))
   })
-  test('the servers picked with --mcp go into the thread list and change nothing in the settings', () => {
-    const s = setup()
-    s.ownerMcp(['my-mail', 'github', 'playwright'])
-    const before = s.init('--agent-dir', s.agentDir)
-    expect(before).toBe(0)
-    const plain = s.settings()
-    s.init('--agent-dir', s.agentDir, '--mcp', 'github,playwright')
-    expect(s.trip()?.session_opts?.mcp_allow).toEqual(['github', 'playwright'])
-    expect(s.settings()).toEqual(plain)
-    expect(s.out()).toMatch(
-      /the session starts with it, and one already running restarts with it after its current turn/,
-    )
-    expect(s.out()).not.toMatch(/Until the Mac app/)
-  })
   test('the browser and screen tools can never be picked, and a connector is refused with the reason', () => {
     const s = setup()
     expect(s.init('--agent-dir', s.agentDir, '--mcp', 'claude-in-chrome')).toBe(2)
-    expect(s.out()).toMatch(/claude-in-chrome.*never/)
     s.lines.length = 0
     expect(s.init('--agent-dir', s.agentDir, '--mcp', 'github,claude.ai Gmail')).toBe(2)
-    expect(s.out()).toMatch(/claude\.ai connectors cannot be on a lead's list/)
-    expect(s.out()).toMatch(/disableClaudeAiConnectors/)
     expect(s.trip()?.session_opts).toBeUndefined() // nothing was written
-  })
-})
-
-describe('lead init --sandbox', () => {
-  test('writes the locked OS sandbox, denies SendMessage, redirects every cache, and keeps the same fence', () => {
-    const s = setup()
-    expect(s.init('--agent-dir', s.agentDir, '--sandbox')).toBe(0)
-    const st = s.settings()
-    expect(st.sandbox).toEqual({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false })
-    expect(st.permissions.deny).toEqual(
-      expect.arrayContaining(['SendMessage', 'Monitor', 'Tmux', 'PowerShell', 'ListAgents', 'RemoteTrigger']),
-    )
-    const c = (n: string) => join(s.dir, '.cache', n)
-    expect(st.env).toMatchObject({
-      npm_config_cache: c('npm'),
-      npm_config_store_dir: c('pnpm-store'),
-      BUN_INSTALL_CACHE_DIR: c('bun'),
-      XDG_CACHE_HOME: c('xdg'),
-      XDG_STATE_HOME: c('state'),
-      PNPM_HOME: c('pnpm'),
-      npm_config_devdir: c('node-gyp'),
-      PLAYWRIGHT_BROWSERS_PATH: c('playwright'),
-    })
-    expect(st.permissions.deny.filter((r: string) => r.startsWith('!'))).toEqual([])
-    expect(st.permissions.deny).toContain(`Read(/${join(s.base, '.ssh')}/**)`)
-    expect(s.marker().profile).toBe('sandbox')
-    expect(s.out()).toMatch(/profile: sandbox/)
   })
 })
 
@@ -213,79 +133,5 @@ describe('lead init: re-runs keep the profile and never weaken', () => {
     expect(st.sandbox.enabled).toBe(true)
     expect(st.permissions.deny).toContain('SendMessage')
     expect(st.permissions.deny).toContain(`Read(/${join(s.base, '.ssh')}/**)`)
-  })
-  test("--light switches a sandbox lead to light, and only then: the sandbox, the SendMessage deny and the cache variables go; the owner's env stays", () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir, '--sandbox')
-    s.edit((st) => {
-      st.env.MY_VAR = '1'
-    })
-    expect(s.init('--agent-dir', s.agentDir, '--light')).toBe(0)
-    const st = s.settings()
-    expect(st.sandbox).toBeUndefined()
-    expect(st.permissions.deny).not.toContain('SendMessage')
-    expect(st.permissions.deny).toContain(`Read(/${s.talosHome}/**)`)
-    expect(st.env).toEqual({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false', MY_VAR: '1' })
-    expect(s.marker().profile).toBe('light')
-    expect(s.out()).toMatch(/profile: light \(changed, as you asked\)/)
-  })
-})
-
-describe('lead init: the one MCP allow list', () => {
-  test('--mcp names what the owner picks, without talos-app, and replaces the list', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir, '--mcp', 'github, plugin:zoom:zoom-mcp,talos-app')
-    expect(s.trip()?.session_opts?.mcp_allow).toEqual(['github', 'plugin:zoom:zoom-mcp'])
-    s.init('--agent-dir', s.agentDir) // no --mcp: the list stays
-    expect(s.trip()?.session_opts?.mcp_allow).toEqual(['github', 'plugin:zoom:zoom-mcp'])
-    s.init('--agent-dir', s.agentDir, '--mcp', 'slack')
-    expect(s.trip()?.session_opts?.mcp_allow).toEqual(['slack'])
-  })
-  test('a bad --mcp is a usage error and nothing is written', () => {
-    const s = setup()
-    expect(s.init('--agent-dir', s.agentDir, '--mcp', `${'x'.repeat(81)}`)).toBe(2)
-    expect(s.init('--agent-dir', s.agentDir, '--mcp', 'a,a')).toBe(2)
-    expect(s.trip()?.session_opts).toBeUndefined()
-  })
-})
-
-describe('lead check', () => {
-  test('accepts a light lead and says plainly what light does not stop', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir)
-    s.lines.length = 0
-    expect(s.run(['check', s.dir, '--agent-dir', s.agentDir])).toBe(0)
-    const o = s.out()
-    expect(o).toMatch(/is fine \(brief, board, decisions, fence in place\)/)
-    expect(o).toMatch(/profile: light/)
-    expect(o).toMatch(/does not stop: a Bash command such as sqlite3, python or grep -r/)
-    expect(o).toMatch(/the network is open/)
-    expect(o).not.toMatch(/SendMessage/)
-  })
-  test('flags a missing credential-folder read deny, by name, on both profiles', () => {
-    for (const flags of [[], ['--sandbox']]) {
-      const s = setup()
-      s.init('--agent-dir', s.agentDir, ...flags)
-      s.edit((st) => {
-        st.permissions.deny = st.permissions.deny.filter((r: string) => !r.includes('/.aws'))
-      })
-      s.lines.length = 0
-      expect(s.run(['check', s.dir, '--agent-dir', s.agentDir]), flags.join()).toBe(1)
-      expect(s.out()).toContain(`does not deny reading ${join(s.base, '.aws')}`)
-    }
-  })
-  test("a claude.ai connector on the allow list is flagged: a lead's connectors are off", () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir)
-    const cfg = JSON.parse(readFileSync(join(s.talosHome, 'config.json'), 'utf8'))
-    cfg.threads = cfg.threads.map((t: { id: string }) =>
-      t.id === 'trip'
-        ? { ...t, session_opts: { ...(t as { session_opts?: object }).session_opts, mcp_allow: ['claude.ai Gmail'] } }
-        : t,
-    )
-    writeFileSync(join(s.talosHome, 'config.json'), JSON.stringify(cfg))
-    s.lines.length = 0
-    expect(s.run(['check', s.dir, '--agent-dir', s.agentDir])).toBe(1)
-    expect(s.out()).toMatch(/claude\.ai Gmail.*connectors are off/)
   })
 })

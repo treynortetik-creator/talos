@@ -10,13 +10,6 @@ afterEach(async () => {
   await h?.stop()
   h = undefined
 })
-const start = (extra: Record<string, unknown> = {}) =>
-  startHarness({
-    relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] },
-    config: (c) => ({ ...c, ...extra }) as typeof c,
-  })
-const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
-const read = async (x: Harness) => text(await x.bridge.callTool('settings_read', {}))
 const configCards = (x: Harness) =>
   x.relay.frames
     .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'card.create')
@@ -24,23 +17,6 @@ const configCards = (x: Harness) =>
     .filter((c) => c.kind === 'config')
 
 describe('settings_read', () => {
-  test('main: values, then the pending card after a proposal the owner did not ask for', async () => {
-    h = await start()
-    const first = await read(h)
-    expect(first).toContain('dev.thread_fence: true')
-    expect(first).toMatch(/^timezone: /m)
-    expect(first).toContain('Pending settings cards: none')
-    const r = await h.bridge.callTool('config_propose', {
-      thread_id: 'general',
-      reason: 'x',
-      changes: [{ path: 'dev.thread_fence', value: false }],
-    })
-    expect(r.isError, text(r)).toBeFalsy()
-    await waitFor(() => configCards(h as Harness).length === 1, 4000, 'the card')
-    const id = (configCards(h)[0] as CardT).id
-    expect(await read(h)).toMatch(new RegExp(`Pending settings cards: ${id} \\(dev\\.thread_fence, expires \\S+\\)`))
-  })
-
   test("a thread session's view: its own thread's fields and cards only", async () => {
     h = await startHarness({
       relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] },

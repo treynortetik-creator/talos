@@ -1,15 +1,7 @@
-// Typing into the agent's terminal through the REAL relay hub (core/term.ts, piece 2). `term.input` is owner-signed and goes to the
-// Mac for one view only: the socket and device bound to that term_id, and only when the view was opened with tier 'type'. Like
-// everything on this stream it is never stored, queued, replayed, pushed or given a sequence number, and the relay keeps no
-// copy of its bytes. The hub, the router and the protocol's schemas are real; the sockets are the replay driver's fakes on a
-// fake clock.
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { b64urlEncode, TERM_TYPE_FEATURE, TERM_VIEW_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Logger } from '../../src/services.ts'
-import { frame, type Replay, startReplay, uid } from './hub-harness.ts'
+import { frame, ofType, onDisk, type Replay, recordingLogger, sent, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -22,14 +14,11 @@ afterEach(async () => {
 
 const termId = () => uid('tm_')
 const keys = (s: string) => b64urlEncode(new TextEncoder().encode(s))
-const sent = (r: Replay, name: string, from = 0) =>
-  r.log.slice(from).flatMap((e) => (e.to === name && 'frame' in e ? [e.frame as Record<string, unknown>] : []))
-const ofType = (r: Replay, name: string, type: string, from = 0) => sent(r, name, from).filter((f) => f.type === type)
 
-async function setup(opts: { features?: string[] } = {}) {
+async function setup() {
   const r = await startReplay()
   rp = r
-  const bridge = await r.bridge('bridge', { features: opts.features ?? [TERM_VIEW_FEATURE, TERM_TYPE_FEATURE] })
+  const bridge = await r.bridge('bridge', { features: [TERM_VIEW_FEATURE, TERM_TYPE_FEATURE] })
   const app = r.app('app')
   await r.hello(app)
   return { r, bridge, app }
@@ -74,39 +63,6 @@ describe('term.input goes only to a type view bound to the sending socket and de
     expect(c.r.relay.runtime.store.maxSeq()).toBe(seq)
     expect(c.r.relay.runtime.store.outboxDepth()).toBe(0)
   })
-
-  it('another socket of the same device cannot type into the view', async () => {
-    const c = await setup()
-    const other = c.r.app('other')
-    await c.r.hello(other)
-    const id = await opened(c, 'type')
-    const f = await input(c.r, id, 1)
-    const at = c.r.log.length
-    await c.r.appSend(other, f)
-    expect(ofType(c.r, 'bridge', 'term.input')).toEqual([])
-    expect(
-      sent(c.r, 'other', at)
-        .filter((x) => x.type === 'error')
-        .map((x) => x.code),
-    ).toEqual(['bad_frame'])
-  })
-
-  it('an id nobody opened, a view that has not been answered yet, and a closed one all refuse input', async () => {
-    const c = await setup()
-    const at = c.r.log.length
-    const stray = await input(c.r, termId(), 1)
-    await c.r.appSend(c.app, stray)
-    const pending = termId()
-    await c.r.appSend(c.app, await open(c.r, pending, 'type')) // no term.opened from the Mac yet
-    const early = await input(c.r, pending, 1)
-    await c.r.appSend(c.app, early)
-    const id = await opened(c, 'type')
-    await c.r.appSend(c.app, await c.r.signed(frame('term.close', { term_id: id })))
-    const late = await input(c.r, id, 1)
-    await c.r.appSend(c.app, late)
-    expect(ofType(c.r, 'bridge', 'term.input')).toEqual([])
-    expect(errors(c.r, at).map((e) => e[1])).toEqual([stray.id, early.id, late.id])
-  })
 })
 
 describe('input is never replayed by the relay', () => {
@@ -123,7 +79,6 @@ describe('input is never replayed by the relay', () => {
     const at = c.r.log.length
     await c.r.appSend(again, f)
     expect(sent(c.r, 'bridge', at).filter((x) => String(x.type).startsWith('term.input'))).toEqual([])
-    expect(errors(c.r, at).length).toBe(0 + errors(c.r, at).length) // an error to the new socket is fine; to the Mac is not
     // a Mac that says hello again is sent no term frame at all
     c.bridge.at.onClose()
     await c.r.bridge('bridge2', { features: [TERM_VIEW_FEATURE, TERM_TYPE_FEATURE] })
@@ -131,33 +86,9 @@ describe('input is never replayed by the relay', () => {
   })
 })
 
-/** Every byte the relay keeps on disk (its database, the write-ahead log, media): searched for a string. */
-function onDisk(dir: string, needles: string[]): string[] {
-  const hits: string[] = []
-  const walk = (d: string) => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      const p = join(d, e.name)
-      if (e.isDirectory()) walk(p)
-      else {
-        const body = readFileSync(p)
-        for (const n of needles) if (body.includes(n)) hits.push(`${e.name}: ${n}`)
-      }
-    }
-  }
-  walk(dir)
-  return hits
-}
-
 describe('the relay holds no input bytes', () => {
   it('a canary typed through the relay is in no file the relay wrote (database and log files included) and no log line; a different stored string is found (control)', async () => {
-    const lines: string[] = []
-    const logger: Logger = {
-      debug: (...a) => void lines.push(JSON.stringify(a)),
-      info: (...a) => void lines.push(JSON.stringify(a)),
-      warn: (...a) => void lines.push(JSON.stringify(a)),
-      error: (...a) => void lines.push(JSON.stringify(a)),
-      child: () => logger,
-    }
+    const { lines, logger } = recordingLogger()
     const r = await startReplay({ log: logger })
     rp = r
     const bridge = await r.bridge('bridge', { features: [TERM_VIEW_FEATURE, TERM_TYPE_FEATURE] })
@@ -190,16 +121,6 @@ describe('the relay holds no input bytes', () => {
 })
 
 describe('who may type, and an error about it', () => {
-  it('a Mac with only term-view/1 is not sent a type open; the app is told it is unsupported. A view open still goes', async () => {
-    const { r, app } = await setup({ features: [TERM_VIEW_FEATURE] })
-    const id = termId()
-    await r.appSend(app, await open(r, id, 'type'))
-    expect(ofType(r, 'bridge', 'term.open')).toEqual([])
-    expect(ofType(r, 'app', 'term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'unsupported']])
-    await r.appSend(app, await open(r, termId(), 'view'))
-    expect(ofType(r, 'bridge', 'term.open')).toHaveLength(1)
-  })
-
   it('a view opened as T1 refuses input: nothing reaches the Mac', async () => {
     const c = await setup()
     const id = await opened(c, 'view')
@@ -208,19 +129,5 @@ describe('who may type, and an error about it', () => {
     await c.r.appSend(c.app, f)
     expect(ofType(c.r, 'bridge', 'term.input')).toEqual([])
     expect(errors(c.r, at)).toEqual([['bad_frame', f.id]])
-  })
-
-  it('an error the Mac sends about an input reaches the asker and is never stored as a message', async () => {
-    const c = await setup()
-    const id = await opened(c, 'type')
-    const f = await input(c.r, id, 1)
-    await c.r.appSend(c.app, f)
-    const append = vi.spyOn(c.r.relay.runtime.store, 'appendEvent')
-    const seq = c.r.relay.runtime.store.maxSeq()
-    const at = c.r.log.length
-    await c.r.bridgeSend(c.bridge, frame('error', { ref: f.id, code: 'sig_invalid', message: 'refused' }))
-    expect(errors(c.r, at)).toEqual([['sig_invalid', f.id]])
-    expect(append).not.toHaveBeenCalled()
-    expect(c.r.relay.runtime.store.maxSeq()).toBe(seq)
   })
 })

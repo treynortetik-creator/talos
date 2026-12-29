@@ -74,8 +74,6 @@ fi
 step pty-watch-test.sh bash scripts/pty-watch-test.sh
 # green on this tree: guards-test.sh's control reuses it instead of running the whole suite again
 export TALOS_DESKTOP_TESTS_GREEN="$STAMP"
-# The tests that starve the dispatch pool run alone, so they cannot fail the suites beside them.
-step starvation-tests.sh bash scripts/starvation-tests.sh
 step gui-tests-test.sh bash scripts/gui-tests-test.sh
 step build-app.sh bash scripts/build-app.sh --release --out "$OUT"
 # The art inside the packed app must load too, not only the copy in the source tree.

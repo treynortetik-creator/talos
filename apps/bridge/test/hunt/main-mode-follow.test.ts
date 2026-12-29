@@ -102,6 +102,6 @@ it('Main keeps the owner’s narrower permission mode after a restart when the s
   await next.start()
   await flush()
   expect(w.sdk.last().options.resume ?? w.sdk.last().options.sessionId).toBe(followed)
-  expect(w.sdk.last().options.permissionMode).toBe('default') // FAILS: bypassPermissions
+  expect(w.sdk.last().options.permissionMode).toBe('default')
   await next.stop({ quiet: true })
 })

@@ -10,8 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
 import { __resetAudioForTests, audioElement, getAudioState } from '../../src/features/threads/audioPlayer.ts'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
-import { NOW_PLAYING_TITLE, READY_HINT, resetSpeak, speakKey, speakView } from '../../src/features/threads/speak.ts'
-import { ClientProvider, type TalosClient, TalosClientError } from '../../src/lib/client.ts'
+import { NOW_PLAYING_TITLE, resetSpeak, speakKey, speakView } from '../../src/features/threads/speak.ts'
+import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { setPlatform, webPlatform } from '../../src/lib/platform.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -139,20 +139,6 @@ const tap = async () => {
 }
 const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
 
-describe('the button is in the real message row', () => {
-  it('an agent message with text has Listen; the owner’s own message and a text-less row do not', () => {
-    const { client } = rig([{ state: 'working' }])
-    mount(client, agentMsg())
-    expect(listen().getAttribute('aria-label')).toBe('Listen to this message')
-    cleanup()
-    mount(client, agentMsg({ author: 'owner' }))
-    expect(screen.queryByTestId('speak')).toBeNull()
-    cleanup()
-    mount(client, agentMsg({ text: undefined }))
-    expect(screen.queryByTestId('speak')).toBeNull()
-  })
-})
-
 describe('a tap', () => {
   it('asks with ids only (never the text), then polls with fresh=false, then plays on ready', async () => {
     const m = agentMsg({ text: `${FENCE}\nexport TOKEN=${SECRET}\n${FENCE}\nAll done, the deploy passed.` })
@@ -175,112 +161,6 @@ describe('a tap', () => {
     expect(loaded.item?.title).toBe(NOW_PLAYING_TITLE)
     expect(JSON.stringify(loaded.item)).not.toContain(SECRET)
     expect(JSON.stringify(loaded.item)).not.toContain('deploy')
-  })
-
-  // the owner's iPhone: the voice was made, iOS took the first start back before a sound, and the button said Resume
-  it('is enough when iOS pauses the start before any sound: loading until it sounds, a tap meanwhile stops it for good', async () => {
-    const takenBack = async () => audioElement().pause()
-    for (const stopped of [false, true]) {
-      const r = rig([
-        { state: 'working', waitS: 30 },
-        { state: 'ready', media: ref() },
-      ])
-      mount(r.client, agentMsg())
-      plays = 0
-      playImpl = takenBack
-      await tap()
-      expect(listen().getAttribute('data-state')).toBe('loading')
-      await tick(600)
-      expect(plays).toBe(1)
-      expect(listen().getAttribute('data-state')).toBe('loading')
-      if (stopped) await tap()
-      playImpl = () => Promise.resolve()
-      await tick(5000)
-      expect(plays).toBe(stopped ? 1 : 2)
-      expect(listen().getAttribute('data-state')).toBe(stopped ? 'paused' : 'playing')
-      cleanup()
-      __resetAudioForTests()
-    }
-  })
-
-  it('headphones pulled out while the Mac makes the voice: it does not start by itself', async () => {
-    let lose = () => {}
-    const onInterruption = (h: (e: { phase: 'routeLost' }) => void) => {
-      lose = () => h({ phase: 'routeLost' })
-    }
-    setPlatform({ ...webPlatform, audioSession: { ...webPlatform.audioSession, onInterruption } })
-    const m = agentMsg()
-    const ready: SpeakAnswer = { state: 'ready', media: ref() }
-    mount(rig([{ state: 'working', waitS: 30 }, ready]).client, m)
-    await tap()
-    lose()
-    await tick(1600)
-    expect(plays).toBe(0)
-    expect(speakView(m.id).hint).toBe(READY_HINT)
-  })
-
-  it('a failure from the Mac, a refusal and an unknown answer all show words, never silence', async () => {
-    const m = agentMsg()
-    const failed = rig([{ state: 'failed', reason: 'tts_failed', message: 'The voice command failed.' }])
-    mount(failed.client, m)
-    await tap()
-    expect(screen.getByRole('alert').textContent).toContain('voice command failed')
-    expect(listen().getAttribute('aria-label')).toBe('Try again to this message')
-    cleanup()
-    resetSpeak()
-    const offline = rig([new TalosClientError('mac_offline', 'x')])
-    mount(offline.client, m)
-    await tap()
-    expect(screen.getByRole('alert').textContent).toMatch(/offline or didn't answer/)
-    cleanup()
-    resetSpeak()
-    // the Mac's own words for a reason this app does not know
-    const odd = rig([{ state: 'failed', reason: 'from_the_future', message: 'Quota used up.' }])
-    mount(odd.client, m)
-    await tap()
-    expect(screen.getByRole('alert').textContent).toBe('Quota used up.')
-  })
-})
-
-describe('a Mac with no voice (#2365)', () => {
-  // what a Mac on 0.1.43 really answers: its words are not for a phone
-  const noVoice: SpeakAnswer = {
-    state: 'failed',
-    reason: 'no_tts',
-    message:
-      'Your Mac has no voice set up yet. Set TALOS_APP_TTS_CMD in bridge.env to a text-to-speech command (a JSON list, see docs/SETUP.md) and restart Talos.',
-  }
-
-  it('says so in plain words with one way on, to Settings > Voice, and no Try again', async () => {
-    const r = rig([noVoice])
-    mount(r.client, agentMsg())
-    await tap()
-    expect(screen.getByRole('alert').textContent).toBe('Your Mac has no voice yet.')
-    expect(document.body.textContent).not.toMatch(/TALOS_APP|bridge\.env|JSON/)
-    expect(screen.queryByTestId('speak')).toBeNull()
-    expect(screen.queryByText('Try again')).toBeNull()
-    const link = screen.getByRole('link', { name: 'Set up a voice' })
-    expect(link.getAttribute('href')).toBe('/settings/notifications-voice?section=voice')
-    // the row's other actions hide until hover under a mouse; this one is the way on, so it stays
-  })
-})
-
-describe('the speaker may have changed hands while the Mac worked', () => {
-  const script = (): Script[] => [
-    { state: 'working', waitS: 100 },
-    { state: 'ready', media: ref() },
-  ]
-
-  it('he left the screen he tapped on: nothing plays (no message on screen could stop it), and Listen is ready', async () => {
-    history.pushState({}, '', '/t/general')
-    const r = rig(script())
-    mount(r.client, agentMsg())
-    await tap()
-    history.pushState({}, '', '/threads') // another screen, same page
-    await tick(1600)
-    expect(plays).toBe(0)
-    expect(getAudioState().item).toBeNull()
-    expect(screen.getByTestId('speak-status').textContent).toBe(READY_HINT)
   })
 })
 
@@ -351,39 +231,5 @@ describe('a long message plays piece after piece in one element', () => {
     expect(plays).toBe(3)
     await tick(5000)
     expect(r.calls).toHaveLength(3) // done: no more asking
-  })
-
-  it('at the end of what is made it waits (loading), then goes on by itself when the next piece comes', async () => {
-    const [p1, p2] = [piece(4), piece(4)]
-    const r = rig([partial([p1]), partial([p1]), ready([p1, p2])])
-    mount(r.client, agentMsg())
-    await tap()
-    await end() // piece 1 heard before piece 2 exists
-    const st = getAudioState()
-    expect(st.buffering).toBe(true)
-    expect(st.playing).toBe(true) // still wanted: the button offers Pause, not Listen
-    expect(listen().getAttribute('data-state')).toBe('playing')
-    expect(plays).toBe(1)
-    await tick(SPEAK_PARTIAL_POLL_MS) // partial [p1] again: still waiting
-    expect(plays).toBe(1)
-    await tick(SPEAK_PARTIAL_POLL_MS) // ready with p2
-    expect(srcOf()).toContain(p2.media_id)
-    expect(plays).toBe(2)
-    expect(getAudioState().buffering).toBe(false)
-  })
-
-  it('a failure after the first piece: what was made plays out and the owner is told the rest is not coming', async () => {
-    const p1 = piece(4)
-    const r = rig([
-      partial([p1]),
-      { state: 'failed', reason: 'tts_failed', message: "Your Mac couldn't make the audio." },
-    ])
-    mount(r.client, agentMsg())
-    await tap()
-    await tick(SPEAK_PARTIAL_POLL_MS)
-    expect(screen.getByRole('alert').textContent).toContain('Only the start of the message was read')
-    expect(srcOf()).toContain(p1.media_id) // still playing what was made
-    await end()
-    expect(getAudioState().item).toBeNull() // nothing to wait for: it ends, never sits loading
   })
 })

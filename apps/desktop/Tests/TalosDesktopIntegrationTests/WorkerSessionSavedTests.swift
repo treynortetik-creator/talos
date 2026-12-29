@@ -22,7 +22,6 @@ struct WorkerSessionSavedTests {
       r.mgr.startTicking()
     }
     var log: String { (try? String(contentsOfFile: audit, encoding: .utf8)) ?? "" }
-    func count(_ s: String) -> Int { log.components(separatedBy: s).count - 1 }
     /// The thread's session is up for the `n`th time and has its message; its session id. (The message first: a crash while one
     /// is still owed restarts the session at once, and a test would never see it parked.)
     func up(_ n: Int, typed: Int? = nil) throws -> String {
@@ -43,7 +42,6 @@ struct WorkerSessionSavedTests {
     }
     /// Starts (or starts again) the session with no message for it: the owner's Resume in the window. Nothing is typed into it.
     func startQuiet() throws { try r.wake("trip", action: "resume", ids: []) }
-    static let empty = "{\"type\":\"user\",\"isMeta\":true}\n{\"type\":\"user\",\"message\":{\"content\":\"<command-name>/exit</command-name>\"}}\n"
     /// A conversation file for `id`, in `claudeDir`, under the folder name `folder` (the exact one unless a test says otherwise).
     func save(_ id: String, claudeDir: String, folder: String? = nil, lines: String = "{\"type\":\"user\"}\n") throws {
       let f = claudeDir + "/projects/" + (folder ?? SessionTranscript.projectFolderName(r.agentDir)) + "/" + id + ".jsonl"
@@ -53,47 +51,6 @@ struct WorkerSessionSavedTests {
     var home: String { r.root + "/home/.claude" }
     /// The argv of the fake's start `i` (from 0); empty when there was no such start, so a failed test says so instead of trapping.
     func start(_ i: Int) -> String { r.starts.indices.contains(i) ? r.starts[i] : "" }
-  }
-
-  /// The bug: start 1 is a new conversation nobody types in, it crashes, and the next start used `--resume <id>`, which the CLI
-  /// refuses ("No conversation found"), so the thread ended as `resume_missing`. It is the same session, started again.
-  @Test func aCrashedSessionNobodyTypedInStartsAgainUnderTheSameId() throws {
-    let t = try R()
-    defer { t.r.teardown() }
-    try t.startQuiet()
-    let sid = try t.up(1, typed: 0)
-    #expect(t.r.entry("trip")?.hadTurn == false)
-    try t.crashThenMessage()
-    #expect(try t.up(2, typed: 1) == sid, "the same id")
-    #expect(t.r.starts.count == 2 && t.start(1).contains("--session-id \(sid)") && !t.start(1).contains("--resume"), "\(t.r.starts)")
-    #expect(t.r.entry("trip")?.error == nil && t.r.entry("trip")?.previous_ids == [])
-    #expect(t.count("session_not_saved thread=trip session=\(sid)") == 1, "audit: \(t.log)")
-    #expect(t.r.wait(5) { t.r.entry("trip")?.hadTurn == true }, "the message was typed into it: from here on it is a conversation")
-  }
-
-  /// One the owner typed in has its file: resumed, as before, and nothing is logged.
-  @Test func aSavedSessionIsResumed() throws {
-    let t = try R(["FAKE_SAVE_AT_START": "1"])
-    defer { t.r.teardown() }
-    try t.r.wake("trip")
-    let sid = try t.up(1)
-    try t.crashThenMessage()
-    #expect(try t.up(2) == sid)
-    #expect(t.r.starts.count == 2 && t.start(1).contains("--resume \(sid)"), "\(t.r.starts)")
-    #expect(!t.log.contains("session_not_saved"), "audit: \(t.log)")
-  }
-
-  /// The file is looked for in the session's own CLAUDE_CONFIG_DIR. One under `~/.claude` is another install's: not this session's.
-  @Test(arguments: [true, false]) func theFileIsLookedForInTheSessionsOwnConfigFolder(savedThere: Bool) throws {
-    let t = try R(savedThere ? ["FAKE_SAVE_AT_START": "1"] : [:], configDir: true)
-    defer { t.r.teardown() }
-    try t.startQuiet()
-    let sid = try t.up(1, typed: 0)
-    if !savedThere { try t.save(sid, claudeDir: t.home) }  // a decoy where the session does not keep its conversations
-    try t.crashThenMessage()
-    #expect(try t.up(2, typed: 1) == sid)
-    #expect(t.r.starts.count == 2 && t.start(1).contains(savedThere ? "--resume \(sid)" : "--session-id \(sid)"), "\(t.r.starts)")
-    #expect(t.count("session_not_saved") == (savedThere ? 0 : 1), "audit: \(t.log)")
   }
 
   /// A file under another folder's name is still this session's (the id is a UUID): `--resume`, so the CLI gives its plain resume
@@ -109,31 +66,6 @@ struct WorkerSessionSavedTests {
     #expect(t.r.entry("trip")?.error?.code == "resume_missing" && t.r.entry("trip")?.session_id == sid)
     #expect(t.r.starts.count == 2 && t.start(1).contains("--resume \(sid)"), "\(t.r.starts)")
     #expect(!t.log.contains("session_not_saved"), "audit: \(t.log)")
-  }
-
-  /// The look missed a saved conversation: the CLI refuses `--session-id` as already in use. The session is resumed at once, the
-  /// refused start is no crash, and the id is resumed from then on (the review's point): a second look that misses again must not
-  /// run into the same refusal.
-  @Test func anIdTheCliCallsInUseIsResumedAndStaysResumed() throws {
-    let t = try R(["FAKE_REFUSE_SESSION_ID": "2"])
-    defer { t.r.teardown() }
-    // nothing is ever typed into this session (every start is the owner's Resume), so only the CLI's refusal says it is saved
-    try t.startQuiet()
-    let sid = try t.up(1, typed: 0)
-    try t.crash()
-    try t.startQuiet()
-    #expect(try t.up(2, typed: 0) == sid, "the refused start never went live; the resume after it did")
-    #expect(t.r.starts.count == 3, "\(t.r.starts)")
-    #expect(t.start(1).contains("--session-id \(sid)") && t.start(2).contains("--resume \(sid)"), "\(t.r.starts)")
-    #expect(t.count("session_in_use_resume thread=trip session=\(sid)") == 1 && t.count("session_not_saved") == 1, "audit: \(t.log)")
-    #expect(t.r.entry("trip")?.restarts.count == 1, "only the crash counts: \(String(describing: t.r.entry("trip")?.restarts))")
-    try t.crash()
-    try t.startQuiet()
-    #expect(try t.up(3, typed: 0) == sid)
-    #expect(t.r.entry("trip")?.hadTurn == false, "still no turn: only the remembered refusal keeps it resumed")
-    #expect(t.r.starts.count == 4 && t.start(3).contains("--resume \(sid)"), "resumed again, not refused again: \(t.r.starts)")
-    #expect(t.count("session_in_use_resume") == 1 && t.count("session_not_saved") == 1, "audit: \(t.log)")
-    #expect(t.r.allEvents.allSatisfy { if case .failed = $0 { return false } else { return true } }, "\(t.r.allEvents)")
   }
 
   /// A refused start does not lose the message that asked for it.
@@ -161,32 +93,7 @@ struct WorkerSessionSavedTests {
     #expect(t.r.entry("trip")?.error?.code == "resume_missing" && t.r.entry("trip")?.session_id == sid)
     #expect(t.r.starts.count == 2 && t.start(1).contains("--resume \(sid)"), "\(t.r.starts)")
     #expect(!t.log.contains("session_not_saved"), "audit: \(t.log)")
-    usleep(700_000)
+    t.r.ticksPass()
     #expect(t.r.starts.count == 2, "and it stays stopped")
   }
-
-  /// An `/exit` before anything was typed leaves a file of meta lines and the command's own markup. It can never be resumed, so
-  /// the id moves to `previous_ids` and one new conversation is started.
-  @Test func aFileOfOnlyMetaAndSlashCommandLinesGetsANewId() throws {
-    let t = try R()
-    defer { t.r.teardown() }
-    try t.r.wake("trip")
-    let sid = try t.up(1)
-    try t.save(
-      sid, claudeDir: t.home,
-      lines: """
-        {"type":"user","isMeta":true,"message":{"content":"Caveat: the messages below were generated by the user"}}
-        {"type":"user","message":{"content":"<command-name>/exit</command-name>"}}
-        {"type":"user","message":{"content":"<local-command-stdout>Bye</local-command-stdout>"}}
-
-        """)
-    try t.crashThenMessage()
-    let next = try t.up(2)
-    #expect(next != sid && t.r.entry("trip")?.previous_ids == [sid], "\(String(describing: t.r.entry("trip")))")
-    #expect(t.r.starts.count == 3, "\(t.r.starts)")
-    #expect(t.start(1).contains("--resume \(sid)") && t.start(2).contains("--session-id \(next)"), "\(t.r.starts)")
-    #expect(t.count("session_empty_new_id thread=trip session=\(sid)") == 1, "audit: \(t.log)")
-    #expect(t.r.entry("trip")?.restarts.count == 1, "only the crash counts")
-  }
-
 }

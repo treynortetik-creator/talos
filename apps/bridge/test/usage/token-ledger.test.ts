@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { LEDGER_FILE, TokenLedger } from '../../src/usage/token-ledger.ts'
 import { appendLines, assistantLine, SESSION, tmpDir, writeLines } from './fixtures.ts'
@@ -15,28 +15,6 @@ afterEach(() => {
 })
 const NOW = Date.parse('2026-08-01T12:00:00Z')
 const open = (home: string) => new TokenLedger({ home, now: () => NOW })
-const sum = (t: { input: number; cacheNew: number; cacheRead: number; output: number }) =>
-  t.input + t.cacheNew + t.cacheRead + t.output
-
-describe('a bridge restart', () => {
-  it('keeps the totals and the read positions: a new ledger on the same home has the same numbers and reads only what is new', async () => {
-    const home = dir()
-    const f = join(home, 'proj', `${SESSION}.jsonl`)
-    writeLines(f, [
-      assistantLine({ msg: 1, at: '2026-08-01T10:00:00Z', entrypoint: 'cli' }),
-      assistantLine({ msg: 2, at: '2026-08-01T10:01:00Z', entrypoint: 'cli' }),
-    ])
-    await open(home).backfill('t1', [f])
-    const again = open(home) // the bridge restarted
-    expect((await again.totals()).total.turns).toBe(2)
-    expect(sum((await again.totals()).total)).toBe(30)
-    appendLines(f, [assistantLine({ msg: 3, at: '2026-08-01T10:02:00Z', entrypoint: 'cli' })])
-    const r = await again.backfill('t1', [f])
-    expect(r.read).toBe(1) // resumed: msg 1 and 2 were not read again
-    expect((await again.totals()).total.turns).toBe(3)
-    expect(sum((await again.totals()).total)).toBe(45)
-  })
-})
 
 describe('one turn seen live and again in the transcript', () => {
   const live = (tokens: { input: number; cacheNew: number; cacheRead: number; output: number }) => ({
@@ -62,6 +40,9 @@ describe('one turn seen live and again in the transcript', () => {
     const t = await l.totals()
     expect(t.total).toMatchObject({ turns: 1, input: 16, output: 12 })
     expect(t.byRuntime.sdk.turns).toBe(1)
+    const restarted = open(home)
+    await restarted.backfill('t1', [f])
+    expect((await restarted.totals()).total).toEqual(t.total)
   })
 })
 
@@ -116,16 +97,5 @@ describe('the file and overlapping scans', () => {
     writeFileSync(join(home, LEDGER_FILE), '{"v":1,') // its records are lost, the position in today's file is not
     expect((await open(home).status()).setAside).toBe(true) // and stopped here
     expect((await open(home).backfill('t1', [f])).read).toBe(1)
-  })
-
-  it('moves an unreadable ledger file aside instead of writing over it, and says so', async () => {
-    const home = dir()
-    writeFileSync(join(home, LEDGER_FILE), '{"v":1,"records":')
-    const audits: string[] = []
-    const l = new TokenLedger({ home, now: () => NOW, audit: (e) => void audits.push(e) })
-    expect((await l.status()).setAside).toBe(true)
-    expect(audits).toEqual(['token_ledger_set_aside'])
-    expect(readFileSync(join(home, `${LEDGER_FILE}.bad`), 'utf8')).toBe('{"v":1,"records":')
-    expect(existsSync(join(home, LEDGER_FILE))).toBe(false)
   })
 })

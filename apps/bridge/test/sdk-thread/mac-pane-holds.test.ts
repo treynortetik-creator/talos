@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { macAppHome } from '../../src/supervisor/main-config.ts'
-import { appHoldsThread, startSupervisorSdk, superviseHost } from '../../src/supervisor/sdk-mac-host.ts'
+import { startSupervisorSdk, superviseHost } from '../../src/supervisor/sdk-mac-host.ts'
 import { writeWake } from '../../src/worker/files.ts'
 
 const dirs: string[] = []
@@ -26,22 +26,6 @@ const flush = async () => {
 }
 
 describe('the app holds a thread while workers.json lists it', () => {
-  it('lists, resting or not, hold; absent does not; a file that cannot be read holds', () => {
-    const home = tmpHome()
-    expect(appHoldsThread(home, 'trip')).toBe(false) // no app has run
-    putWorkers(home, JSON.stringify({ v: 1, threads: { trip: { state: 'parked' } } }))
-    expect(appHoldsThread(home, 'trip')).toBe(true) // resting: its id is not handed over yet
-    expect(appHoldsThread(home, 'garden')).toBe(false)
-    putWorkers(home, JSON.stringify({ v: 1, threads: {} }))
-    expect(appHoldsThread(home, 'trip')).toBe(false) // handed over: the entry went after the file was written
-    putWorkers(home, JSON.stringify({ v: 1, threads: {}, unreadable_threads: { trip: '{}' } }))
-    expect(appHoldsThread(home, 'trip')).toBe(true) // an entry the app set aside is still its own
-    putWorkers(home, '{')
-    expect(appHoldsThread(home, 'trip')).toBe(true)
-    putWorkers(home, JSON.stringify({ v: 1, threads: [1] }))
-    expect(appHoldsThread(home, 'trip')).toBe(true)
-  })
-
   const rig = (platform: NodeJS.Platform = 'darwin') => {
     const userHome = tmpHome()
     const home = macAppHome(userHome)

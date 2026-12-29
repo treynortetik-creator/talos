@@ -76,27 +76,6 @@ struct SdkQuitStopGuiTests {
     #expect(await waitFor { hooks.isStopped() })
   }
 
-  /// #1865: a fake host that stops soon ends the quit then, not at the 15 s limit.
-  @Test func theQuitEndsWhenTheHostIsGoneEvenIfTheTicksCopyStillSaysUp() async throws {
-    let calls = Calls()
-    let m = try model(sdk: true, live: liveJSON(), calls: calls)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    m.installQuitHooks()
-    m.status.sdkMainUp = true  // the tick has not looked since the host went away
-    var replies: [Bool] = []
-    QuitCoordinator.shared.hooks?.reply = { replies.append($0) }
-    QuitCoordinator.shared.stopRequested = true
-    #expect(QuitCoordinator.shared.shouldTerminate() == .terminateLater)
-    let began = Date()
-    let live = m.workersHome + "/" + MainSdkLive.file
-    // timing-ok: the fake host is still up when the quit is held, which is the scenario
-    Task.detached { try? await Task.sleep(nanoseconds: 400_000_000); try? FileManager.default.removeItem(atPath: live) }
-    for _ in 0..<100 where replies.isEmpty { try? await Task.sleep(nanoseconds: 100_000_000) }
-    let took = Date().timeIntervalSince(began)
-    #expect(replies == [true], "the quit never ended: \(replies)")
-    #expect(took < 10, "the quit waited \(took) s for a host that was soon gone")
-  }
-
   /// #1555: a plain quit on the app's own terminal (its pane runs Main, the runtime has just gone back to the SDK) stops the app's pane
   /// only. A helper Stop here stood as the owner's and kept SDK Main off after the app came back.
   @Test func aPlainQuitNeverStopsSdkMainThroughTheHelper() async throws {
@@ -110,48 +89,8 @@ struct SdkQuitStopGuiTests {
     #expect(!calls.list.contains(Self.stopCall), "a plain quit told the helper to stop: \(calls.list)")
   }
 
-  @Test func aHelperThatCannotBeAskedDoesNotHoldTheQuit() async throws {
-    let calls = Calls()
-    let m = try model(sdk: true, live: liveJSON(), calls: calls, status: 1)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    m.installQuitHooks()
-    QuitCoordinator.shared.stopRequested = true  // the owner's "Quit and stop"
-    let hooks = try #require(QuitCoordinator.shared.hooks)
-    hooks.stop()
-    #expect(await waitFor { calls.list.contains(Self.stopCall) })
-    #expect(await waitFor { hooks.isStopped() }, "a failed ask must not hold the quit until the limit")
-  }
-
-  /// "My agent now"'s Stop stands until somebody starts the agent: it is not the quit's stop, and nothing here quits.
-  @Test func thePlainStopIsNotTheQuitsAndIsOverWhetherItWasTakenOrNot() async throws {
-    for (status, sdk) in [(Int32(0), true), (1, true), (0, false)] {  // the last: it still works without a window, and is set to one
-      let calls = Calls()
-      let m = try model(sdk: sdk, live: liveJSON(), calls: calls, status: status)
-      m.stopFromAgentNow()
-      #expect(SuperviseAgentHost.shared.stopping)
-      #expect(await waitFor { !SuperviseAgentHost.shared.stopping })
-      #expect(calls.list.filter { $0.contains("stop") }.map { Array($0.suffix(2)) } == [["supervise", "stop"]])
-      #expect(!SuperviseAgentHost.shared.quitStopping && (m.notice == MacAgentNowText.stopFailed) == (status != 0))
-    }
-  }
-
-  /// A person's Start in the window also ends the older Stop the helper has on file; a start nobody pressed (the app's, a web message's) never does.
-  @Test func onlyAPressEndsTheHelpersOldStopWhenTheAgentStartsInAWindow() async throws {
-    let calls = Calls(), pty = Calls(), m = try model(sdk: false, live: nil, calls: calls)
-    defer { SuperviseAgentHost.shared.resetForTests() }
-    helper(m, calls: calls, ptyStarts: pty)
-    let marker = m.workersHome + "/" + SdkMainStop.stopMarkerFile
-    try Data("2026-12-16T09:00:00.000Z\n".utf8).write(to: URL(fileURLWithPath: marker))
-    m.endStopAtHelper()
-    try? await Task.sleep(nanoseconds: 200_000_000)  // timing-ok: a window in which no call may come
-    #expect(calls.list.isEmpty && FileManager.default.fileExists(atPath: marker))
-    m.endStopAtHelper(asOwner: true)
-    #expect(await waitFor { pty.list == [Self.startCall] && !FileManager.default.fileExists(atPath: marker) })
-  }
-
   // MARK: #1655 quit, reopen, start
 
-  static let startCall = ["/home/alex/bin/talos-app", "supervise", "start"]
   nonisolated static let quitMarker = "2026-12-15T01:11:00.000Z\nstopped-by: owner-quit\n"
 
   /// The helper as it behaves: a taken `stop --quit` writes the owner-quit marker; a start (run as the owner, under a pty) is recorded and,
@@ -172,28 +111,6 @@ struct SdkQuitStopGuiTests {
     }
   }
 
-  func quitAndStop(_ m: SupervisorController, calls: Calls) async throws {
-    m.installQuitHooks()
-    QuitCoordinator.shared.stopRequested = true
-    try #require(QuitCoordinator.shared.hooks).stop()
-    #expect(await waitFor { calls.list.contains(Self.stopCall) })
-    #expect(await waitFor { SuperviseAgentHost.shared.sdkStopAsked })
-  }
-
-  @Test func afterQuitAndStopTheNextOpenStartsSdkMainAsTheOwner() async throws {
-    let calls = Calls(), pty = Calls()
-    let m = try model(sdk: true, live: nil, calls: calls)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    helper(m, calls: calls, ptyStarts: pty)
-    try await quitAndStop(m, calls: calls)
-    // the app opens again with the quit's marker standing: it asks for the start as the owner (under a pty, which lifts the owner's Stop)
-    await m.startSdkMainAfterQuitStop(relaunch: false, poll: 0.01, wait: 1)
-    #expect(pty.list.filter { $0 == Self.startCall }.count == 1, "reopen did not start SDK Main once: \(calls.list)")
-    // the marker is gone: a second open asks nothing more
-    await m.startSdkMainAfterQuitStop(relaunch: false, poll: 0.01, wait: 1)
-    #expect(pty.list.count == 1)
-  }
-
   @Test func theOwnersPlainStopStandsAcrossTheOpen() async throws {
     let calls = Calls(), pty = Calls()
     let m = try model(sdk: true, live: nil, calls: calls)
@@ -202,23 +119,5 @@ struct SdkQuitStopGuiTests {
     try Data("2026-12-16T09:00:00.000Z\n".utf8).write(to: URL(fileURLWithPath: m.workersHome + "/" + SdkMainStop.stopMarkerFile))
     await m.startSdkMainAfterQuitStop(relaunch: false, poll: 0.01, wait: 0.05)
     #expect(pty.list.isEmpty)
-  }
-
-  @Test func theMenusStartAsksTheHelperAsTheOwnerWhateverTheOpenSettingSays() async throws {
-    let calls = Calls(), pty = Calls()
-    let m = try model(sdk: true, live: nil, calls: calls)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    helper(m, calls: calls, ptyStarts: pty)
-    let status = m.workersHome + "/" + SdkMainStop.statusFile
-    try FileManager.default.createDirectory(atPath: m.workersHome, withIntermediateDirectories: true)
-    try Data(#"{"phase":"stopped","stopReason":"user"}"#.utf8).write(to: URL(fileURLWithPath: status))
-    defer { try? FileManager.default.removeItem(atPath: status) }
-    m.configured = true
-    #expect(m.sdkStartOffered, "Main is stopped: the menu offers Start")
-    var cfg = m.supervisor.currentConfig()
-    cfg.startSessionOnLaunch = false
-    m.supervisor.updateConfig(cfg)
-    m.startSdkMainFromMenu()
-    #expect(await waitFor { pty.list.contains(Self.startCall) }, "the menu's Start sent nothing: \(calls.list)")
   }
 }

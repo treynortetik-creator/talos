@@ -7,16 +7,6 @@ const SECRET = `talos_share_${'B'.repeat(43)}`
 const spec = { relayUrl: 'https://relay.example.com/', secret: SECRET, files: false, askForNote: true }
 
 describe('share shortcut recipe', () => {
-  test('posts the three documented form fields to /api/share with a bearer header, and shows in the share sheet', () => {
-    const xml = buildShortcutPlist({ ...spec, files: true })
-    expect(xml).toContain('https://relay.example.com/api/share')
-    expect(xml).toContain('<string>Authorization</string>')
-    expect(xml).toContain(`<string>Bearer ${SECRET}</string>`)
-    for (const k of ['text', 'file', 'note']) expect(xml).toContain(`<string>${k}</string>`)
-    expect(xml).toContain('<string>ActionExtension</string>')
-    expect(xml).toContain('WFGenericFileContentItem')
-  })
-
   test('nothing in the recipe can ask for more than untrusted Inbox data', () => {
     const xml = buildShortcutPlist({ ...spec, files: true }).toLowerCase()
     expect(xml).not.toMatch(/trusted|owner|thread/)

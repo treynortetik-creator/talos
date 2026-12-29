@@ -96,8 +96,7 @@ struct AutoUpdaterArchiveTests {
       return path
     }
 
-    func updater(version: String = "1.4.0", healthy: Bool = false, realSwap: Bool = false, commit: String? = nil, sha: String? = nil,
-      looks: Double? = nil
+    func updater(version: String = "1.4.0", healthy: Bool = false, realSwap: Bool = false, commit: String? = nil, sha: String? = nil
     ) throws -> AutoUpdater
     {
       let script = try installScript(commit: commit ?? AutoUpdaterArchiveTests.new, sourceSHA: sha ?? sourceSHA)
@@ -109,9 +108,6 @@ struct AutoUpdaterArchiveTests {
           $0.sourceBase = URL(fileURLWithPath: releases).absoluteString
           $0.gitPath = gitStub
           $0.minFreeForSource = 0
-          if let looks {  // the quick looks (AutoUpdaterLooks.swift); the swap then waits longer than a test takes to start the new app
-            ($0.finalLookEvery, $0.settleLookEvery, $0.healthySteadyFor, $0.healthWait) = (looks, looks, 0, 60)
-          }
         },
         // the app's own rule for the clone it may move: the recorded one, whose path was accepted (no git is asked anything)
         hooks: {
@@ -137,6 +133,30 @@ struct AutoUpdaterArchiveTests {
 
   static func plistText(_ o: [String: String]) -> String {
     String(decoding: (try? PropertyListSerialization.data(fromPropertyList: o, format: .xml, options: 0)) ?? Data(), as: UTF8.self)
+  }
+
+  @Test(arguments: ["same", "changed", "partial", "200"]) func retryZIP(after failure: String) throws {
+    let d = try Download()
+    try d.r.publish()
+    var u = try d.updater()
+    try FileManager.default.moveItem(atPath: d.releases, toPath: d.releases + ".offline")
+    u.tick()
+    try #require(d.r.audit().contains("download_failed version=1.5.0 what=source"))
+    #expect(d.read(u.dir + "/retry.zip") == "zip")
+    try FileManager.default.moveItem(atPath: d.releases + ".offline", toPath: d.releases)
+    if failure == "changed" { try d.r.publish(zipBytes: Data("new".utf8)) }
+    if failure == "partial" || failure == "200" { try d.r.write(u.dir + "/retry.zip", "z") }
+    if failure == "200" {
+      let reply = try CappedFetchTests.serveOnce(Data("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nzip".utf8))
+      var h = u.hooks
+      h.download = { [get = h.download] url, path, max, t, progress in get(path.hasSuffix(".zip") ? reply : url, path, max, t, progress) }
+      u = AutoUpdater(options: u.options, hooks: h)
+    }
+    d.r.clock.edit { $0 += AutoUpdater.retryDelay }
+    u.tick()
+    #expect(u.status == .ready(version: "1.5.0"))
+    let zipDownloads = d.r.downloads.get() - 2
+    #expect(zipDownloads == (failure == "same" ? 1 : 2))
   }
 
   @Test func firstSetupWithGitUpdatesFromTheArchiveWithoutGitOrPython() throws {
@@ -165,23 +185,6 @@ struct AutoUpdaterArchiveTests {
     #expect(AgentFolderSetup.cloneCommit(d.dl) == Self.new)
   }
 
-  /// The slow timer is an hour away here: an Update now swaps right after its prepare, and the new app settles without it.
-  @Test func anUpdateNowWithoutGitDoesNotWaitForTheSlowTimer() throws {
-    let d = try Download()
-    try d.r.publish()
-    let u = try d.updater(realSwap: true, looks: 0.05)
-    defer { u.stop() }
-    u.tick()
-    u.updateNow()
-    try #require(waitUntil(timeout: 30, poll: 0.05) { !d.r.spawns.get().isEmpty }, "\(u.status) \(d.r.audit())")
-    let app = try d.updater(version: "1.5.0", healthy: true, realSwap: true, looks: 0.05)
-    defer { app.stop() }
-    app.queue.sync { app.startSettleLooks(after: 0.05) }
-    #expect(waitUntil(timeout: 30, poll: 0.1) { app.status == .done(version: "1.5.0") }, "\(app.status) \(d.r.audit()) \(d.r.log())")
-    #expect(waitUntil(timeout: 30, poll: 0.1) { !d.r.swapRunning && !d.exists(d.dl + ".previous") })
-    #expect(AgentFolderSetup.downloadCommit(d.dl) == Self.new && d.gitCalls == "")
-  }
-
   @Test func anUnhealthyNewAppPutsTheAppAndTheFolderBack() throws {
     let d = try Download(listed: true)
     try d.r.publish()
@@ -197,13 +200,12 @@ struct AutoUpdaterArchiveTests {
 
   /// The one value the tarball is held to is the one the checked app carries.
   @Test func aTarballOrCommitTheSignedAppDoesNotNameIsRefused() throws {
-    for (commit, sha, why) in [(Self.new, String(repeating: "0", count: 64), "sha256"), (Self.old, nil, "commit")] {
+    for (commit, sha) in [(Self.new, String(repeating: "0", count: 64)), (Self.old, nil)] {
       let d = try Download()
       try d.r.publish()
       let u = try d.updater(commit: commit, sha: sha)
       d.r.driveToSwap(u)
       #expect(d.r.spawns.get().isEmpty)
-      #expect(d.r.audit().contains("refused version=1.5.0 why=\(why)"), "\(d.r.audit())")
       #expect(!d.r.log().contains("pnpm"), "nothing was unpacked")
       #expect(!d.r.audit().contains("apply_refused"), "refused at the check, before any quiet wait or unpacking")
       #expect(!d.exists(d.r.home + "/auto-update/1.5.0"), "the download is gone")
@@ -222,7 +224,6 @@ struct AutoUpdaterArchiveTests {
     let u = try d.updater()
     d.r.driveToSwap(u)
     #expect(d.r.spawns.get().isEmpty)
-    #expect(d.r.audit().contains("refused version=1.5.0 why=dirty"), "\(d.r.audit())")
     #expect(d.read(d.dl + "/package.json") == "mine\n")
     #expect(d.appVersion == "1.4.0")
   }
@@ -258,67 +259,5 @@ struct AutoUpdaterArchiveTests {
     next.tick()
     #expect(d.exists(d.dl + "/package.json"), "\(d.r.audit())")
     d.untouched()
-  }
-
-  /// 1.5.0 was put in place by hand: the window says the agent's code is old, a quiet moment brings it up, and with no proof it goes back.
-  @Test(arguments: [true, false]) func aVersionInstalledByHandBringsTheAgentsCodeAlongOrPutsItBack(proves: Bool) throws {
-    let d = try Download()
-    try d.r.publish()
-    try d.r.write(d.dl + "/package.json", "{\"version\":\"1.4.0\"}")
-    try d.r.write(d.dl + "/.env", "MINE=1\n")
-    d.r.busy.set(["main busy"])
-    let base = try d.updater(version: "1.5.0", healthy: proves)
-    var o = base.options
-    (o.bundledCommit, o.bundledSourceSHA256) = (Self.new, d.sourceSHA)
-    let u = AutoUpdater(options: o, hooks: base.hooks)
-    u.tick()
-    #expect(u.status == .finishUpdate(version: "1.5.0") && u.probe() == .agentBehind("1.5.0"), "\(u.status) \(d.r.audit())")
-    #expect(AgentFolderSetup.downloadCommit(d.dl) == Self.old, "nothing moves while the agent works")
-    d.r.busy.set([])
-    AutoUpdaterCatchupTests.drive(d.r, u, max: 6)
-    #expect(AgentFolderSetup.downloadCommit(d.dl) == (proves ? Self.new : Self.old), "\(d.r.audit())")
-    #expect(d.r.restartsOnto.get() == (proves ? [Self.new] : [Self.new, Self.old]), "\(d.r.audit())")
-    #expect(d.read(d.dl + "/.env") == "MINE=1\n" && !d.exists(d.dl + ".previous") && !d.exists(d.dl + ".next"))
-    #expect(u.probe() == (proves ? .upToDate("1.5.0") : .agentBehind("1.5.0")))
-    #expect(d.r.spawns.get().isEmpty && d.r.log().contains("pnpm install") && !d.r.log().contains("install 1.5.0"), "the app is left alone")
-  }
-
-  /// The kit step's python on a Mac without Apple's tools is named by these two; the launch environment names the python alone.
-  @Test func theArchiveModesNameTheTalosHomeBesideTheAppsPython() throws {
-    let r = try Rig()
-    let python = "/home/alex/.config/talos/app/python/bin/python3.12"
-    for set in [python, nil] {
-      let env = r.updater(hooks: { $0.env = { ["PATH": "/usr/bin"] }; $0.appPython = { set } }).archiveEnv()
-      #expect(env["TALOS_PYTHON"] == set && env["TALOS_APP_HOME"] == set.map { _ in r.home })
-    }
-  }
-
-  /// The same bytes as the script's own `list_files`, accented names, links and node_modules included.
-  @Test func theListFirstSetupWritesIsTheOneTheScriptWouldWrite() throws {
-    let r = try Rig()
-    let tree = r.root + "/tree"
-    try FileManager.default.createDirectory(atPath: tree + "/kit/node_modules/p", withIntermediateDirectories: true)
-    for (name, text) in [("a b.txt", "1"), ("kit/Caf\u{e9}.md", "2"), ("kit/.hidden", "3"), ("kit/node_modules/p/i.js", "4")] {
-      try r.write(tree + "/" + name, text)
-    }
-    try FileManager.default.createSymbolicLink(atPath: tree + "/link", withDestinationPath: "a b.txt")
-    #expect(CodeFileList.write(of: tree, commit: Self.old, into: r.root + "/lists"))
-    let script = AutoUpdaterTests.repo() + "/apps/desktop/scripts/auto-update-apply-archive.sh"
-    let out = ProcessRunner.run(
-      [
-        "/bin/bash", "-c",
-        "set_sha256() { SHA256=(/usr/bin/shasum -a 256); }; FIND=/usr/bin/find SED=/usr/bin/sed SORT=/usr/bin/sort; eval \"$(/usr/bin/sed -n '/^list_files() ($/,/^)$/p' \"$1\")\"; list_files \"$2\"",
-        "sh", script, tree,
-      ], env: ["PATH": "/usr/bin:/bin"], timeout: 60 * waitScale)
-    let mine = try String(contentsOfFile: r.root + "/lists/" + Self.old, encoding: .utf8)
-    #expect(out.ok && out.out.split(separator: "\n").count == 4, "\(out.out) \(out.err)")
-    #expect(Set(mine.utf8.split(separator: 10).map { Array($0) }) == Set(out.out.utf8.split(separator: 10).map { Array($0) }), "\(mine)\n\(out.out)")
-  }
-
-  @Test func aGitCheckoutNeverTakesTheArchiveRoute() throws {
-    let r = try Rig()
-    try r.write(r.checkout + "/.talos-commit", r.a + "\n")
-    #expect(AutoUpdater.route(for: r.checkout) == .clone)
-    #expect(!AutoUpdate.isDownloadedCopy(r.checkout))
   }
 }

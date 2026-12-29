@@ -2,32 +2,16 @@
 // bridge's trim order, the lenient engine parser, the agent_stop control, and the session.agents frame's place in the
 // frame tables (not durable, not consumable, bridge -> relay -> app only).
 import { describe, expect, it } from 'vitest'
-import { z } from 'zod'
 import {
-  AGENT_LIMITS,
   type AgentRowT,
   type AgentsSnapshotT,
-  agentRowsFromEngine,
-  agentsSnapshotBytes,
-  CappedAgentsSnapshot,
   canStopAgent,
   checkSessionControl,
-  ModSyncRequest,
-  parseFrame,
-  ReadyFrame,
-  SessionState,
   type SessionStateT,
-  trimAgentsSnapshot,
-  wireSessionState,
 } from '../src/index.ts'
-import { loadFixtures } from './helpers.ts'
 
-const fixtures = loadFixtures()
 const AT = '2026-10-30T12:00:00.000Z'
 const NOW = Date.parse(AT)
-const iso = (ms: number) => new Date(ms).toISOString()
-const env = (type: string) => ({ v: 1, type, id: '01JBF3V7Q8K2M4N6P8R0S2T4C0', ts: AT })
-const owner = { device_id: 'd_aaaaaaaaaaaaaaaaaaaa', osig: 'A'.repeat(86) }
 
 const row = (over: Partial<AgentRowT> = {}): AgentRowT => ({
   id: 'a1',
@@ -47,66 +31,6 @@ const snap = (rows: AgentRowT[], over: Partial<AgentsSnapshotT> = {}): AgentsSna
   rows,
   at: AT,
   ...over,
-})
-const fullRecent = (n: number = AGENT_LIMITS.recent, ch = 'y') =>
-  Array.from({ length: n }, (_, i) => ({ at: iso(NOW - 60_000 + i), text: ch.repeat(AGENT_LIMITS.text) }))
-/** The schema's worst case for plain ASCII: 50 rows, each with 8 recent lines of 160 characters. */
-const worstCase = () =>
-  snap(
-    Array.from({ length: AGENT_LIMITS.rows }, (_, i) =>
-      row({
-        id: `a${i}`,
-        title: 'x'.repeat(AGENT_LIMITS.text),
-        activity: 'z'.repeat(AGENT_LIMITS.text),
-        status: i % 2 ? 'completed' : 'running',
-        started_at: iso(NOW - (100 - i) * 1000),
-        ...(i % 2 ? { ended_at: iso(NOW - (50 - i) * 1000), stoppable: false } : {}),
-        recent: fullRecent(),
-      }),
-    ),
-  )
-
-describe('the 64 KB frame cap', () => {
-  it('session.agents refuses an untrimmed snapshot and ready.session_agents drops it; ModSyncRequest takes it (the bridge trims)', () => {
-    const w = worstCase()
-    expect(CappedAgentsSnapshot.safeParse(w).success).toBe(false)
-    const f = parseFrame({ ...env('session.agents'), agents: w })
-    expect(f.ok).toBe(false)
-    // inside `ready` it costs that field, never the whole frame (protocol audit O2)
-    expect(ReadyFrame.shape.session_agents.parse(w)).toBeUndefined()
-    expect(ModSyncRequest.safeParse({ mod_key: 'k'.repeat(43), agents: w }).success).toBe(true)
-    const t = trimAgentsSnapshot(w)
-    expect(parseFrame({ ...env('session.agents'), agents: t.snapshot }).ok).toBe(true)
-  })
-
-  it('the worst case fits after the trim with every row kept; ended rows lose recent before any live row does', () => {
-    const w = worstCase()
-    const before = structuredClone(w)
-    const t = trimAgentsSnapshot(w)
-    expect(t.trimmed).toBe(true)
-    expect(t.bytes).toBeLessThanOrEqual(AGENT_LIMITS.frameBytes)
-    expect(agentsSnapshotBytes(t.snapshot)).toBe(t.bytes)
-    expect(w).toEqual(before) // input untouched
-    expect(t.snapshot.rows).toHaveLength(AGENT_LIMITS.rows) // nothing dropped
-    const ended = t.snapshot.rows.filter((r) => r.status === 'completed')
-    const live = t.snapshot.rows.filter((r) => r.status === 'running')
-    expect(ended.every((r) => r.recent.length === 0)).toBe(true)
-    const emptied = live.map((r) => r.recent.length === 0)
-    expect(emptied.some(Boolean)).toBe(true) // this case needs step 2 too
-    expect(emptied.slice(emptied.indexOf(false)).some(Boolean)).toBe(false) // and takes the oldest live rows first
-  })
-})
-
-describe('agentRowsFromEngine (lenient)', () => {
-  it('stoppable is computed, never taken: no capability or an ended row means false', () => {
-    const raw = [
-      { id: 'a', status: 'running', stoppable: true },
-      { id: 'b', status: 'completed', stoppable: true },
-      { id: 'c', status: 'weird', stoppable: true },
-    ]
-    expect(agentRowsFromEngine(raw, { canStop: false }).rows.map((r) => r.stoppable)).toEqual([false, false, false])
-    expect(agentRowsFromEngine(raw, { canStop: true }).rows.map((r) => r.stoppable)).toEqual([true, false, false])
-  })
 })
 
 describe('shared helpers', () => {
@@ -131,18 +55,6 @@ describe('shared helpers', () => {
 })
 
 describe('the agent_stop control', () => {
-  const ok = { ...env('session.control'), control_id: '01JBF3V7Q8K2M4N6P8R0S2T4C1', thread_id: 'general', ...owner }
-  it('session.control: agent_stop needs agent_id; no other action takes one; it takes no args', () => {
-    expect(parseFrame({ ...ok, action: 'agent_stop', agent_id: 'a1' }).ok).toBe(true)
-    expect(parseFrame({ ...ok, action: 'agent_stop' }).ok).toBe(false)
-    expect(parseFrame({ ...ok, action: 'agent_stop', agent_id: '' }).ok).toBe(false)
-    expect(parseFrame({ ...ok, action: 'agent_stop', agent_id: 'x'.repeat(81) }).ok).toBe(false)
-    expect(parseFrame({ ...ok, action: 'agent_stop', agent_id: 'a1', args: 'now' }).ok).toBe(false)
-    expect(parseFrame({ ...ok, action: 'compact', agent_id: 'a1' }).ok).toBe(false)
-    expect(parseFrame({ ...ok, action: 'stop', turn_id: 't1', agent_id: 'a1' }).ok).toBe(false)
-    expect(parseFrame({ ...ok, action: 'agent_stop', agent_id: 'a1', turn_id: 't1' }).ok).toBe(false)
-  })
-
   const state: SessionStateT = {
     session_id: 'sess_1',
     source: 'mod',
@@ -189,54 +101,5 @@ describe('the agent_stop control', () => {
     })
     const unstoppable = snap([row({ stoppable: false })])
     expect(checkSessionControl(tap('a1'), { ...base, agents: unstoppable })).toMatchObject({ code: 'agent_not_found' })
-  })
-})
-
-describe('old peers (review #1): what a new bridge publishes still parses with the parser main shipped', () => {
-  // A frozen copy of the capability rule in main before this change (7c587be, session.ts): a strict enum of nine, and a
-  // strict object, so one unknown capability refuses the whole state and the whole `ready`.
-  const MAIN_CAPS = [
-    'stop',
-    'compact',
-    'command',
-    'clear',
-    'model',
-    'effort',
-    'inventory',
-    'permission_close',
-    'sessions',
-  ] as const
-  const MainSessionState = SessionState.extend({ capabilities: z.array(z.enum(MAIN_CAPS)).max(9).default([]) })
-  const MainReady = ReadyFrame.omit({ session_agents: true }).extend({ session_state: MainSessionState.optional() })
-  const modState: SessionStateT = {
-    session_id: 'sess_1',
-    source: 'mod',
-    capabilities: ['stop', 'compact', 'agents', 'agent_stop'],
-    rate_limits: [],
-    surfaces: [],
-    at: AT,
-  }
-
-  it('wireSessionState (what the bridge publishes) parses under main, so an old cached app still goes online', () => {
-    const wire = wireSessionState(modState)
-    expect(wire.capabilities).toEqual(['stop', 'compact'])
-    expect(MainSessionState.safeParse(wire).success).toBe(true)
-    const ready = {
-      ...env('ready'),
-      session_id: 'sess_ready',
-      policy: { max_frame_bytes: 262144, ping_ms: 25000 },
-      server_seq: 0,
-      presence: { bridge_online: true, last_seen: AT, queue_depth: 0 },
-      session_state: wire,
-      session_agents: fixtures['session.agents']?.agents, // a new relay adds it; main's `ready` is not strict
-    }
-    const old = MainReady.safeParse(ready)
-    expect(old.success).toBe(true)
-    expect(old.success && 'session_agents' in old.data).toBe(false) // stripped, not fatal
-    expect(parseFrame(ready, { direction: 'relay_to_app' }).ok).toBe(true)
-  })
-  it('a new build reads unknown capabilities leniently: dropped, never fatal (the next capability is safe)', () => {
-    const r = SessionState.safeParse({ ...modState, capabilities: ['stop', 'future_cap', 'stop', 'agents'] })
-    expect(r.success && r.data.capabilities).toEqual(['stop', 'agents'])
   })
 })

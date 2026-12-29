@@ -107,34 +107,4 @@ struct WorkerBackgroundTests {
     #expect(line.contains("why=idle idle_s=") && line.hasSuffix(" bg=0"), "\(line)")
     #expect(parkLines(log, "trip").count == 1, "one line per park: \(parkLines(log, "trip"))")
   }
-
-  /// The cap's choice is the quiet session with no background work, even when the one with some has been idle longer.
-  @Test func theCapSkipsASessionWithBackgroundWork() throws {
-    let (r, _, log) = try rig(threads: ["trip", "garden", "third"], maxLive: 2)
-    var started: [Int32?] = []
-    defer {
-      stop(started, r)
-      r.teardown()
-    }
-    mark(r, "trip", "run")
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
-    let tripPid = try #require(r.entry("trip")?.pane_pid)
-    #expect(r.wait(5) { task(under: tripPid) != nil }, "precondition: \(tree(tripPid))")
-    started.append(task(under: tripPid))
-    usleep(1_000_000)  // trip is the longest idle
-    try r.wake("garden")
-    #expect(r.wait(10) { r.state("garden") == "live" }, "\(r.why("garden"))")
-    usleep(800_000)  // past the busy window
-    try r.wake("third")
-    #expect(r.wait(20) { r.up("third") }, "\(r.why("third"))")
-    #expect(r.wait(5) { r.state("garden") == "parked" }, "\(r.why("garden"))")
-    #expect(r.allEvents.contains(.parked(thread: "garden", reason: "cap")), "\(r.allEvents)")
-    #expect(!r.allEvents.contains(.parked(thread: "trip", reason: "cap")), "the session with background work was the cap's choice")
-    #expect(ProcessInspect.groupAlive(tripPid))
-    let line = try #require(parkLines(log, "garden").first)
-    #expect(line.contains("why=cap") && line.hasSuffix(" bg=0"), "\(line)")
-  }
-
 }

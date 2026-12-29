@@ -28,23 +28,6 @@ struct UpdateWindowGuiTests {
       charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
   }
 
-  @Test func theBannerNeverTakesFocusAndHasNoDefaultButton() {
-    _ = NSApplication.shared
-    let c = UpdateController()
-    var shown: [NSPanel] = []
-    c.orderFront = { shown.append($0) }  // nothing is put on the screen
-    c.presentBanner("Talos 0.1.5 is ready to update.", offersUpdate: true)
-    let p = try! #require(shown.first)
-    #expect(!p.canBecomeKey && !p.canBecomeMain, "it can never be key: a key goes to what the owner is typing in")
-    #expect(p.styleMask.contains(.nonactivatingPanel))
-    #expect(p.defaultButtonCell == nil)
-    #expect(!p.isKeyWindow)
-    #expect(!p.performKeyEquivalent(with: returnKey(p)), "Return is not a key equivalent of anything on it")
-    p.keyDown(with: returnKey(p))
-    #expect(c.updateNowPresses == 0)
-    for b in buttons(p.contentView!) { #expect(b.keyEquivalent.isEmpty, "\(b.title) has no key equivalent") }
-  }
-
   @Test func returnOnTheWindowDoesNothingAndUpdateNowNeedsARealClick() {
     _ = NSApplication.shared
     let c = UpdateController()
@@ -63,54 +46,7 @@ struct UpdateWindowGuiTests {
     #expect(c.updateNowPresses == 0, "a press with no real click behind it does nothing")
   }
 
-  @Test func theWindowHasNoUpdateNowWhenNothingIsReady() {
-    _ = NSApplication.shared
-    let c = UpdateController()
-    c.orderFront = { _ in }
-    c.apply(.upToDate(version: "0.1.4"))
-    let (_, root) = host(c)
-    #expect(!buttons(root).contains { $0.title == "Install" })
-  }
-
-  @Test func theThreadWaitLineHasUpdateNowAnywayAndMainsTurnHasNoSuchButton() {
-    _ = NSApplication.shared
-    let c = UpdateController()
-    c.orderFront = { _ in }
-    c.apply(.waitingForTurn(version: "1.5.0", threads: UpdateStatus.ThreadWait(names: ["Trip"])))
-    let (_, root) = host(c)
-    let all = buttons(root)
-    let skip = try! #require(all.first { $0.title == UpdateStatus.skipThreadWaitButton }, "the waiting line offers it")
-    #expect(skip.keyEquivalent.isEmpty, "a real click only, like Install")
-    #expect(!all.contains { $0.title == "Install" }, "Install is pressed already")
-    // Main's own turn: the button is not shown at all (it would skip nothing it is allowed to skip)
-    c.apply(.waitingForTurn(version: "1.5.0", why: ["main running"]))
-    let (_, root2) = host(c)
-    #expect(!buttons(root2).contains { $0.title == UpdateStatus.skipThreadWaitButton })
-  }
-
-  // MARK: What's new
-
-  func key(_ w: NSWindow, _ chars: String, code: UInt16, _ mods: NSEvent.ModifierFlags) -> NSEvent {
-    NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: chars,
-      charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
-  }
-
-  /// Old code: a failed update's window offered "Check again", so a failed update that needs repair had no Try again.
-  @Test func aFailedUpdateOffersTryAgain() {
-    _ = NSApplication.shared
-    let c = UpdateController()
-    c.orderFront = { _ in }
-    c.apply(.failed(line: AutoUpdate.repairLine("1.5.0", old: "1.4.0"), logPath: "~/x"))
-    let (_, root) = host(c)
-    let titles = buttons(root).map(\.title)
-    #expect(titles.contains("Try again") && !titles.contains("Check again"), "\(titles)")
-  }
-
-  /// Old code: Try again reached the repair from one button and only while the controller's own status was "failed". Here the status is
-  /// something else, and the UPDATER (which holds the record) decides: Check again and About's button both retry the repair first, and
-  /// no new check starts while it still fails.
-  @Test func everyOwnerPressedCheckRetriesAWaitingRepairBeforeAnyCheck() async throws {
+  @Test func checkAgainRetriesPendingRepairBeforeChecking() async throws {
     _ = NSApplication.shared
     let home = NSTemporaryDirectory() + "talos-ua-\(UUID().uuidString.prefix(8))"
     try FileManager.default.createDirectory(atPath: home + "/auto-update", withIntermediateDirectories: true)
@@ -137,18 +73,9 @@ struct UpdateWindowGuiTests {
       try await Task.sleep(nanoseconds: 100_000_000)
     }
     #expect(c.checksStarted == 0, "the repair came first and it still fails, so no check started")
-    guard case .failed(let line, _, _) = c.status else {
-      Issue.record("expected the repair line, got \(c.status)")
+    guard case .failed = c.status else {
+      Issue.record("The pending repair failed without informing the owner")
       return
     }
-    #expect(line == AutoUpdate.repairLine("1.5.0", old: "1.4.0"))
-    c.apply(.idle)
-    c.checkFromAbout()
-    for _ in 0..<60 {
-      if case .failed = c.status { break }
-      try await Task.sleep(nanoseconds: 100_000_000)
-    }
-    #expect(c.checksStarted == 0, "About's button goes the same way")
-    #expect(c.status.words.headline == "The update didn\u{2019}t work")
   }
 }

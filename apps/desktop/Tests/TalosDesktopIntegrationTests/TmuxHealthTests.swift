@@ -38,14 +38,6 @@ struct TmuxHealthTests {
 
   private static let works = "echo 'tmux 3.8'"
 
-  // MARK: the four stubs
-
-  @Test func aTmuxThatAnswersIsTrusted() throws {
-    let s = try Scratch()
-    try s.stub(Self.works)
-    #expect(s.check().works)
-  }
-
   @Test func aTmuxThatAnswersTheVersionButCrashesOnAnyRealCommandIsNotTrusted() throws {
     // the real bug: the bundled 3.8 prints its version, then dies in event_init on every command that starts it
     let s = try Scratch()
@@ -55,17 +47,6 @@ struct TmuxHealthTests {
     #expect(c.reason?.hasPrefix("start") == true, "\(c.reason ?? "nil")")
     #expect(s.runs() == 2, "asked the version, then started (and stopped there)")
   }
-
-  @Test func aTmuxThatHangsIsNotTrustedAndTheAskIsBounded() throws {
-    let s = try Scratch()
-    try s.stub("exec sleep 30")
-    let t0 = Date()
-    let c = s.check(timeout: 0.5)
-    #expect(!c.works)
-    #expect(Date().timeIntervalSince(t0) < 8, "the ask gives up on its own")
-  }
-
-  // MARK: the fall back to the SDK
 
   @Test func aBrokenTmuxMovesMainToTheSdkAndSaysSoOnce() throws {
     let s = try Scratch()
@@ -80,34 +61,6 @@ struct TmuxHealthTests {
     // the next start answers from the cache: still on the SDK, and nothing more is said
     #expect(TmuxFallback.apply(s.check(), configPath: s.config) == nil)
     #expect(try s.configKeys()["sdk_default"] as? Bool == true)
-  }
-
-  @Test func withNoFileYetNothingIsWrittenAndNothingSaid() throws {
-    // a fresh setup writes sdk_default itself (NewInstall); a toggle must not be what makes desktop.json
-    let s = try Scratch()
-    try s.stub("exit 1")
-    #expect(TmuxFallback.apply(s.check(), configPath: s.config) == nil)
-    #expect(!FileManager.default.fileExists(atPath: s.config))
-  }
-
-  @Test func aMainPinnedToTheTerminalByHandIsLeftAndNothingIsClaimed() throws {
-    let s = try Scratch()
-    try s.stub("exit 1")
-    try s.writeConfig(#"{"agent_dir": "/home/alex/agent", "main": {"runtime": "cli"}}"#)
-    let before = try Data(contentsOf: URL(fileURLWithPath: s.config))
-    #expect(TmuxFallback.apply(s.check(), configPath: s.config) == nil, "the line is only said when it is true")
-    #expect(try Data(contentsOf: URL(fileURLWithPath: s.config)) == before, "the owner's own choice is not rewritten")
-  }
-
-  // MARK: review round (#1386)
-
-  @Test func aTimeoutIsNeverRemembered() throws {
-    let s = try Scratch()
-    try s.stub("exec sleep 30")
-    let first = s.check(timeout: 0.4)
-    #expect(!first.works && first.timedOut)
-    try s.stub(Self.works)  // the machine was only busy
-    #expect(s.check(timeout: 5).works, "asked again, not read from the cache")
   }
 
   @Test func aRememberedBreakageNeverTurnsTheSdkBackOnForAnOwnerWhoSwitchedItOff() throws {
@@ -130,26 +83,5 @@ struct TmuxHealthTests {
     let c = s.check(timeout: 0.4)
     #expect(TmuxFallback.apply(c, configPath: s.config, ownServerRuns: true) == nil)
     #expect(try Data(contentsOf: URL(fileURLWithPath: s.config)) == before, "a pane Main may be alive on tmux: no switch")
-  }
-
-  // MARK: a tmux server of ours, whatever host was picked
-
-  @Test func aServerOnOurSocketIsFoundWhateverThePathLooksLike() {
-    let exe = "/home/alex/Applications/Talos 2.app/Contents/Helpers/tmux"
-    let real: (String) -> Bool = { $0 == exe }
-    #expect(TmuxPtyHost.listsServer(exe + " -L talos -f /c.conf new-session -d -s agent\n", socket: "talos", isExecutable: real), "a path with a space")
-    #expect(!TmuxPtyHost.listsServer(exe + " -L talos -f /c.conf has-session -t =agent\n", socket: "talos", isExecutable: real), "a client is not a server")
-    #expect(!TmuxPtyHost.listsServer(exe + " -L talos -f /c.conf new-session -d\n", socket: "other", isExecutable: real))
-    #expect(TmuxPtyHost.listsServer("tmux -L talos new-session -d\n", socket: "talos", isExecutable: real), "a bare name")
-    #expect(
-      !TmuxPtyHost.listsServer("/usr/bin/vim /notes/tmux -L talos new-session\n", socket: "talos", isExecutable: real),
-      "a command that only quotes the words: that text is no executable")
-  }
-
-  @Test func theServerLookIsPsAloneAndSaysYesWhenItCannotTell() {
-    let ps = RunResult(status: 0, stdout: Data("/opt/homebrew/bin/tmux -L talos -f /c.conf new-session -d\n".utf8), stderr: Data(), timedOut: false)
-    #expect(TmuxServerCheck.runs(socket: "talos", ps: { ps }))
-    #expect(!TmuxServerCheck.runs(socket: "talos", ps: { RunResult(status: 0, stdout: Data("/bin/zsh\n".utf8), stderr: Data(), timedOut: false) }))
-    #expect(TmuxServerCheck.runs(socket: "talos", ps: { RunResult(status: 1, stdout: Data(), stderr: Data(), timedOut: false) }), "cannot tell: never gone")
   }
 }

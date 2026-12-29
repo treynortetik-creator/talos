@@ -30,8 +30,9 @@ Railway side.
   - `talos-app relay update` moves a `behind` relay to the newest release now and watches `/healthz` (every 10 seconds, up to 10
     minutes). Your agent may run it unless "Lock Talos settings" is on (the same rule as `peer link`); it never runs `connect`.
     A relay that deploys from `main` is refused ("it isn't updated from releases"); one already on the latest does nothing.
-  - **Auto-update is on once connected.** At most once an hour the bridge compares its relay with the published releases; when the relay
-    is `behind` and that release was not already tried, it redeploys once and says so in the default thread ("Your online relay is
+  - **Auto-update is on once connected.** At most once an hour the bridge compares its relay with the published releases.
+    It waits until `:stable` points to the new image. If it can't read `:stable`, it waits at least 20 minutes after GitHub last updated the release.
+    When the relay is `behind` and that release was not already tried, it redeploys once and says so in the default thread ("Your online relay is
     updating to X", then "is on X" or "didn't update to X: <reason>. Run talos-app relay update to try again"). After a failure it does
     not retry the same release by itself for 24 hours, and never when the relay did not come back from it. `talos-app relay auto off` turns it off (always allowed to an agent), `relay auto on`
     turns it on. `talos-app relay status` shows what is connected, the switch and the last attempt (never the token);

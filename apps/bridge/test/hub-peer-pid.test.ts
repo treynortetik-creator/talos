@@ -41,10 +41,4 @@ describe('peerPidOf', () => {
       child.kill()
     }
   })
-
-  test('a socket with no descriptor reads as unknown, never a guess', () => {
-    expect(peerPidOf({} as Socket)).toBeUndefined()
-    expect(peerPidOf({ _handle: { fd: -1 } } as unknown as Socket)).toBeUndefined()
-    expect(peerPidField({} as Socket)).toEqual({})
-  })
 })

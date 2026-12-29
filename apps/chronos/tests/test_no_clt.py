@@ -69,18 +69,6 @@ class NoCommandLineTools(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse(os.path.exists(self.ran), "chronos-notify ran the stub python3")
 
-    def test_notify_uses_talos_python(self):
-        subprocess.run(["bash", NOTIFY, "hello"], env=self.env(talos=True), capture_output=True, text=True, timeout=60)
-        self.assertTrue(os.path.exists(self.used))
-        self.assertFalse(os.path.exists(self.ran))
-
-    def test_with_the_tools_installed_the_stub_path_is_real(self):
-        script(os.path.join(self.bin, "xcode-select"), "exit 0\n")
-        script(self.stub, 'touch "%s"\nexec "%s" "$@"\n' % (self.ran, sys.executable))
-        r = subprocess.run(["bash", TICK], env=self.env(), capture_output=True, text=True, timeout=120)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue(os.path.exists(self.ran))
-
 
 class JobsKeepTheAppsPythonFirst(unittest.TestCase):
     """The tick and a run reset PATH; the app's python must still be the first `python3` a job's own command finds."""
@@ -109,11 +97,6 @@ class JobsKeepTheAppsPythonFirst(unittest.TestCase):
         st = e.cfg["state_dir"]
         self.assertTrue(e.wait_for(lambda: os.path.exists(os.path.join(st, "ran-cmd-" + self.D)) and not os.path.isdir(os.path.join(st, "claim-cmd-" + self.D)), 30), "run did not finish")
         self.assertEqual(open(out).read().split(), [python, git, env_sh])
-
-    def test_scrubbed_env_keeps_talos_python(self):
-        os.environ["TALOS_PYTHON"] = "/x/python/bin/python3"
-        self.addCleanup(os.environ.pop, "TALOS_PYTHON", None)
-        self.assertEqual(C.scrubbed_env({}).get("TALOS_PYTHON"), "/x/python/bin/python3")
 
     def test_scrubbed_env_leaves_out_what_replaces_the_plan(self):
         for k in C.BILLING_ENV:

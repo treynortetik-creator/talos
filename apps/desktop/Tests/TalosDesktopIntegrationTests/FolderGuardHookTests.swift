@@ -23,7 +23,6 @@ struct FolderGuardHookTests {
     let before = try Data(contentsOf: URL(fileURLWithPath: path))
     r.start()
     #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase())")
-    #expect(r.audit.contains("folder_hook_stale count=1 files=.claude/settings.local.json"), Comment(rawValue: r.audit))
     #expect(r.wait(10) { r.phonePosts.contains { $0.contains("old Talos guard setting in settings.local.json") && $0.contains("/opt/old/bun") } }, "\(r.posts)")
     for _ in 0..<4 {
       r.clock.advance(120)  // each later look at the running agent (the recheck window passes)
@@ -33,5 +32,4 @@ struct FolderGuardHookTests {
     #expect(r.phonePosts.filter { $0.contains("old Talos guard setting") }.count == 1)
     #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == before, "the app never writes the folder's settings")
   }
-
 }

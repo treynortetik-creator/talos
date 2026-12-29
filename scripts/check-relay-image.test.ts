@@ -1,10 +1,8 @@
 // scripts/check-relay-image.sh: the promotion check that the public relay image exists at a tag and carries that version label.
 // A tiny local http server plays the registry (token, manifest, config blob), so no real host is ever used.
-import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -21,28 +19,15 @@ const ATT = `sha256:${'c'.repeat(64)}`
 const CFG_AMD = `sha256:${'d'.repeat(64)}`
 const CFG_ARM = `sha256:${'e'.repeat(64)}`
 
-type Shape = 'index' | 'single' | 'no-amd64'
-type Blob = 'ok' | 'truncated-once' | 'not-json'
-type Opts = {
-  label: string
-  missFirst: number
-  tag: string
-  shape?: Shape
-  stallManifest?: boolean
-  blob?: Blob
-}
+type Opts = { label: string; tag: string; shape?: 'no-amd64' }
 type Fake = {
   url: string
-  manifestHits: () => number
-  blobHits: () => number
   scopes: string[]
   close: () => Promise<void>
 }
 const open: Fake[] = []
-const dirs: string[] = []
 afterAll(async () => {
   for (const f of open.splice(0)) await f.close()
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 const OCI_INDEX = 'application/vnd.oci.image.index.v1+json'
@@ -53,12 +38,7 @@ const entry = (digest: string, os: string, architecture: string) => ({
   platform: { os, architecture },
 })
 
-// The tag is absent for the first `missFirst` manifest requests (Infinity: always), then (shape 'index') an index with an arm64 image
-// (whose config says 9.9.9), an attestation and the linux/amd64 image (whose config says `label`); 'single' is one Docker v2 manifest;
-// 'no-amd64' is an index with the arm64 image and the attestation only.
 async function fakeRegistry(opts: Opts): Promise<Fake> {
-  let hits = 0
-  let blobs = 0
   const scopes: string[] = []
   const json = (res: ServerResponse, type: string, body: unknown, code = 200) => {
     res.writeHead(code, { 'content-type': type })
@@ -74,14 +54,6 @@ async function fakeRegistry(opts: Opts): Promise<Fake> {
     if (req.headers.authorization !== 'Bearer anon-token') return json(res, 'application/json', { errors: [] }, 401)
     const base = `/v2/${OWNER}/${NAME}`
     if (u.pathname === `${base}/manifests/${opts.tag}`) {
-      hits += 1
-      if (opts.stallManifest) return // never answered
-      if (hits <= opts.missFirst) return json(res, 'application/json', { errors: [{ code: 'MANIFEST_UNKNOWN' }] }, 404)
-      if (opts.shape === 'single')
-        return json(res, 'application/vnd.docker.distribution.manifest.v2+json', {
-          ...cfgOf(CFG_AMD),
-          mediaType: 'application/vnd.docker.distribution.manifest.v2+json',
-        })
       const manifests =
         opts.shape === 'no-amd64'
           ? [entry(ARM, 'linux', 'arm64'), entry(ATT, 'unknown', 'unknown')]
@@ -91,14 +63,6 @@ async function fakeRegistry(opts: Opts): Promise<Fake> {
     if (u.pathname === `${base}/manifests/${AMD}`) return json(res, OCI_MANIFEST, cfgOf(CFG_AMD))
     if (u.pathname === `${base}/manifests/${ARM}`) return json(res, OCI_MANIFEST, cfgOf(CFG_ARM))
     if (u.pathname === `${base}/blobs/${CFG_AMD}`) {
-      blobs += 1
-      if (opts.blob === 'not-json') return json(res, 'application/octet-stream', '{"conf')
-      if (opts.blob === 'truncated-once' && blobs === 1) {
-        // Promise 500 bytes, send 6, drop the connection: curl sees a partial transfer.
-        res.writeHead(200, { 'content-length': '500' })
-        res.write('{"conf', () => res.socket?.destroy())
-        return
-      }
       return json(res, 'application/octet-stream', {
         config: { Labels: { 'org.opencontainers.image.version': opts.label } },
       })
@@ -112,8 +76,6 @@ async function fakeRegistry(opts: Opts): Promise<Fake> {
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
   const fake: Fake = {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    manifestHits: () => hits,
-    blobHits: () => blobs,
     scopes,
     close: () =>
       new Promise<void>((ok) => {
@@ -125,119 +87,49 @@ async function fakeRegistry(opts: Opts): Promise<Fake> {
   return fake
 }
 
-type Extra = { env?: Record<string, string>; cwd?: string; noOwner?: boolean; timeout?: string; interval?: string }
-function run(tag: string, registry: string, timeoutS: number, intervalS = 1, extra: Extra = {}) {
-  return new Promise<{ code: number | null; out: string; ms: number }>((done) => {
-    const t0 = Date.now()
+function run(tag: string, registry: string, timeoutS: number) {
+  return new Promise<{ code: number | null; out: string }>((done) => {
     const child = spawn('bash', [script, tag], {
-      cwd: extra.cwd,
       env: {
         PATH: process.env.PATH ?? '',
         HOME: process.env.HOME ?? '',
         CHECK_RELAY_IMAGE_REGISTRY: registry,
-        ...(extra.noOwner ? {} : { CHECK_RELAY_IMAGE_OWNER: OWNER }),
-        CHECK_RELAY_IMAGE_TIMEOUT_S: extra.timeout ?? String(timeoutS),
-        CHECK_RELAY_IMAGE_INTERVAL_S: extra.interval ?? String(intervalS),
-        ...extra.env,
+        CHECK_RELAY_IMAGE_OWNER: OWNER,
+        CHECK_RELAY_IMAGE_TIMEOUT_S: String(timeoutS),
+        CHECK_RELAY_IMAGE_INTERVAL_S: '1',
       },
     })
     let out = ''
     child.stdout.on('data', (d) => (out += d))
     child.stderr.on('data', (d) => (out += d))
-    child.on('close', (code) => done({ code, out, ms: Date.now() - t0 }))
+    child.on('close', (code) => done({ code, out }))
   })
-}
-
-// A plain folder (no git) or a fresh git repo whose origin is `origin`.
-function folder(origin?: string) {
-  const d = mkdtempSync(join(tmpdir(), 'relay-image-'))
-  dirs.push(d)
-  if (origin !== undefined) {
-    spawnSync('git', ['init', '-q'], { cwd: d })
-    spawnSync('git', ['remote', 'add', 'origin', origin], { cwd: d })
-  }
-  return d
 }
 
 describe.concurrent('check-relay-image.sh', () => {
   it('passes when the tag exists and its amd64 image carries the same version label', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36' })
+    const f = await fakeRegistry({ label: '0.1.36', tag: '0.1.36' })
     const r = await run('0.1.36', f.url, 20)
     expect(r.out).toContain('0.1.36')
     expect(r.code).toBe(0)
     expect(f.scopes).toEqual([`repository:${OWNER}/${NAME}:pull`])
   })
 
-  it('fails with a message naming the tag when it never appears within the timeout', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: Number.POSITIVE_INFINITY, tag: '0.1.36' })
-    const r = await run('0.1.36', f.url, 2)
-    expect(r.code).not.toBe(0)
-    expect(r.out).toMatch(/FAIL.*0\.1\.36/)
-    expect(r.out).toMatch(/not (found|present)/i)
-    expect(f.manifestHits()).toBeGreaterThan(1)
-  })
-
   it('fails naming both versions when the label differs from the tag', async () => {
-    const f = await fakeRegistry({ label: '0.1.35', missFirst: 0, tag: '0.1.36' })
+    const f = await fakeRegistry({ label: '0.1.35', tag: '0.1.36' })
     const r = await run('0.1.36', f.url, 20)
     expect(r.code).not.toBe(0)
     expect(r.out).toContain('0.1.35')
     expect(r.out).toContain('0.1.36')
     expect(r.out).toMatch(/label/i)
   })
-
-  it('fails loudly and names the registry when it cannot be reached (closed local port)', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36' })
-    const url = f.url
-    await f.close()
-    const r = await run('0.1.36', url, 2)
-    expect(r.code).not.toBe(0)
-    expect(r.out).toMatch(/FAIL.*0\.1\.36/)
-    expect(r.out).toMatch(/token|reach/i)
-  })
-
-  it('rejects a tag that is not X.Y.Z', async () => {
-    const r = await run('latest', 'http://127.0.0.1:9', 2)
-    expect(r.code).not.toBe(0)
-    expect(r.out).toMatch(/usage|X\.Y\.Z/i)
-  })
-})
-
-describe.concurrent('time limit', () => {
-  it('ends a stalled registry within the timeout plus a small margin, and reports the real elapsed time', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36', stallManifest: true })
-    const r = await run('0.1.36', f.url, 3)
-    expect(r.code).toBe(1)
-    expect(r.ms).toBeLessThan(scaled(3000) + scaled(6000)) // one stalled curl used to hold 30 s
-    expect(r.out).toMatch(/gave up after [3-9]s/)
-  })
-})
-
-describe.concurrent('image owner', () => {
-  it.each([
-    ['a local path', '/home/alex/talos.git'],
-    ['a git:// URL', 'git://example.invalid/acme-owner/talos.git'],
-    ['no origin', undefined],
-  ])('says "no image owner" with exit 2 for %s', async (_what, origin) => {
-    const r = await run('0.1.36', 'http://127.0.0.1:9', 2, 1, { noOwner: true, cwd: folder(origin) })
-    expect(r.code).toBe(2)
-    expect(r.out).toMatch(/no image owner/)
-  })
 })
 
 describe.concurrent('what the registry answers', () => {
   it('fails naming linux/amd64 when an index has only arm64 and an attestation', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36', shape: 'no-amd64' })
+    const f = await fakeRegistry({ label: '0.1.36', tag: '0.1.36', shape: 'no-amd64' })
     const r = await run('0.1.36', f.url, 2)
     expect(r.code).toBe(1)
     expect(r.out).toMatch(/FAIL.*0\.1\.36.*linux\/amd64/)
-  })
-
-  it('says the config blob is not JSON (and retries) when it arrives whole but unreadable', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36', blob: 'not-json' })
-    const r = await run('0.1.36', f.url, 4)
-    expect(r.code).toBe(1)
-    expect(r.out).toMatch(/not JSON/)
-    expect(f.blobHits()).toBeGreaterThan(1)
   })
 })

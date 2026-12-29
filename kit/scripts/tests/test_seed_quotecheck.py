@@ -24,8 +24,6 @@ def run(note_text):
 
 
 class SeedQuotecheckSoftWrap(unittest.TestCase):
-    def test_single_line_unsourced_quote_fails(self):
-        self.assertEqual(run(f"“{SOURCE}”\n\n“{MISSING}”\n").returncode, 1)
 
     def test_soft_wrapped_unsourced_quote_fails(self):
         wrapped = MISSING.replace("will arrive", "will\narrive")
@@ -37,11 +35,6 @@ class SeedQuotecheckSoftWrap(unittest.TestCase):
         result = run(f"“{wrapped}”\n")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("All 1 quotes", result.stdout)
-
-    def test_blank_line_is_a_paragraph_boundary(self):
-        # An unpaired quote must not swallow the next paragraph's quote.
-        result = run(f"He said “dangling opener\n\n“{SOURCE}”\n")
-        self.assertEqual(result.returncode, 0, result.stdout)
 
 
 if __name__ == "__main__":

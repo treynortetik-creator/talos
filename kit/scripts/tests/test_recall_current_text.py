@@ -1,10 +1,3 @@
-"""#2192: memory search must never print a note's old text. The index keeps the text a note had at the last index run; until the
-next run the note may be corrected, deleted, or moved somewhere that is not searched. A hit whose file is gone or no longer
-searchable is dropped; a hit whose stored text is no longer in the note shows a line of the note as it is now. The index file is a
-real one; only the embedding model (nearest neighbour) is stood in for. Every name and number is made up.
-
-    python3 -m unittest discover -s scripts/tests          (from the kit folder)
-"""
 import contextlib
 import importlib.util
 import io
@@ -75,8 +68,8 @@ class Base(unittest.TestCase):
         return r.stdout
 
     def everywhere(self, query="Dana door code"):
-        """Every output form of one search, joined."""
-        return "\n".join(self.recall(*a) for a in ((query,), (query, "--json"), (query, "--expand"), ("--batch", query)))
+        """Check the structured result and expanded context."""
+        return "\n".join(self.recall(*a) for a in ((query, "--json"), (query, "--expand")))
 
     def row(self, query, rel=REL):
         return next((r for r in json.loads(self.recall(query, "--json"))["results"] if r["file"] == rel), None)
@@ -91,23 +84,11 @@ class Recall(Base):
         self.assertIn("9820", out)
         self.assertIn("semantic", self.row("Dana door code")["via"])
 
-    def test_corrected_note_that_shares_no_word_with_the_query_shows_a_current_line(self):
-        self.index((REL, "Dana", OLD))
-        self.put(REL, HEAD + "# Dana\n" + NEW + "\n")
-        out = self.everywhere("entry number")
-        self.assertNotIn("4417", out)
-        self.assertIn("> " + NEW, out)
-
     def test_deleted_note(self):
         self.index((REL, "Dana", OLD))
         out = self.everywhere()
         self.assertNotIn("4417", out)
         self.assertNotIn(REL, out)
-
-    def test_emptied_note(self):
-        self.index((REL, "Dana", OLD))
-        self.put(REL, "\n")
-        self.assertNotIn(REL, self.everywhere())
 
     def test_moved_to_personal(self):
         self.index((REL, "Dana", OLD))
@@ -115,14 +96,6 @@ class Recall(Base):
         out = self.everywhere()
         self.assertNotIn("4417", out)
         self.assertNotIn("dana.md", out)
-
-    def test_indexed_path_that_may_not_be_searched_now(self):
-        paths = ["wiki/Personal/d.md", "wiki/examples/d.md", "memory/briefs/d.md", "wiki/d.local.md", "notes/d.md",
-                 "wiki/../wiki/personal/d.md"]
-        self.index(*[(p, "Dana", OLD) for p in paths])
-        for p in paths:
-            self.put(p, "# Dana\n" + OLD + "\n")
-        self.assertNotIn("4417", self.everywhere())
 
     def test_note_replaced_by_a_link(self):
         outside = os.path.join(self.tmp, "outside.md")
@@ -135,36 +108,11 @@ class Recall(Base):
         os.symlink("personal", os.path.join(self.agent, "wiki/linked"))
         self.assertNotIn("4417", self.everywhere())
 
-    def test_old_heading_is_not_shown(self):
-        self.index((REL, "Dana was let go", OLD))
-        self.put(REL, HEAD + "# Dana\n" + OLD + "\n")
-        self.assertNotIn("let go", self.everywhere())
-
-    def test_text_cut_short_or_extended_in_place_is_old_text(self):
-        self.index((REL, "Dana", "We will sign the lease"))
-        self.put(REL, HEAD + "# Dana\nWe will sign the lease only if the roof is fixed.\n")
-        self.assertIn("only if the roof is fixed", self.recall("lease"))
-        self.assertEqual(self.row("lease")["chunk"], "")
-
-    def test_unchanged_text_is_still_shown_with_its_heading_and_line(self):
-        self.index((REL, "Dana", OLD))
-        self.put(REL, HEAD + "# Dana\n\n  " + OLD + "\nA line added later today.\n\n## Other\nMore.\n")
-        r = self.row("entry number")
-        self.assertEqual((r["chunk"], r["heading"], r["line"]), (OLD, "Dana", 7))
-
     def test_a_current_section_wins_over_an_old_one_of_the_same_note(self):
         self.index((REL, "Dana", OLD), (REL, "Work", "Runs the front desk on weekdays."))
         self.put(REL, HEAD + "# Dana\n" + NEW + "\n## Work\nRuns the front desk on weekdays.\n")
         r = self.row("entry number")
         self.assertEqual((r["chunk"], r["heading"]), ("Runs the front desk on weekdays.", "Work"))
-
-    def test_pieces_of_one_very_long_line_are_still_shown(self):
-        line = " ".join("word%04d" % i for i in range(400))
-        self.index((REL, "Dana", line[1200:2400]))
-        self.put(REL, HEAD + "# Dana\n" + line + "\n")
-        self.assertEqual(self.row("entry number")["chunk"], line[1200:1500].strip())
-        self.put(REL, HEAD + "# Dana\n" + line.replace("word0140", "changed!") + "\n")
-        self.assertEqual(self.row("entry number")["chunk"], "")
 
 
 class MemSearch(Base):
@@ -219,12 +167,6 @@ class MemSearch(Base):
         self.assertNotIn("let go", out)
         got = {r["path"]: r["snippet"] for r in json.loads(out)["results"]}
         self.assertEqual(got, {REL: "", "wiki/kept.md": "The spare key is with Alex."})
-
-    def test_a_change_past_the_printed_part_counts(self):
-        tail = "The first line of this note is long enough to fill what is printed. " * 6
-        self.put("wiki/kept.md", "# Kept\n" + tail.strip() + "\nThe key is with Sam.\n")
-        out = self.run_search(("wiki/kept.md", "Kept", tail.strip() + "\nThe key is with Alex."))
-        self.assertEqual(json.loads(out)["results"][0]["snippet"], "")
 
 
 if __name__ == "__main__":

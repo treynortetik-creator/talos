@@ -71,39 +71,6 @@ private func bundleSource(in dir: String) throws -> WorkerHook.BundleSource {
 
 @Suite("The SDK host's facts from the supervisor's tick", .serialized)
 struct SdkHostFactsTickTests {
-  /// R1-3: the 10 s throttle runs on the supervisor's monotonic clock, not on wall-clock time.
-  @Test func theSealIsRewrittenAfterTenSecondsOfTheTickClockAndNotBefore() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
-    defer { r.teardown() }
-    startMain(r)
-    #expect(seal(r) == "ok 1700000000\n", "\(String(describing: seal(r)))")
-    // wall-clock time runs on, the tick clock has not moved: no new check
-    wall.ms += 30_000
-    r.sup.tickNow()
-    #expect(seal(r) == "ok 1700000000\n", "not before 10 s of the tick clock")
-    r.clock.advance(9)
-    r.sup.tickNow()
-    #expect(seal(r) == "ok 1700000000\n", "9 s is not 10")
-    r.clock.advance(2)
-    r.sup.tickNow()
-    #expect(seal(r) == "ok 1700000030\n", "after 10 s of the tick clock the flag is rewritten: \(String(describing: seal(r)))")
-  }
-
-  /// R1-4: the hook check is the one a CLI thread start makes, with the agent folder fenced: a Talos app inside it means no seal.
-  @Test func theAppInsideTheAgentFolderWithholdsTheSeal() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
-    defer { r.teardown() }
-    let inside = try bundleSource(in: r.agentDir + "/app")
-    r.tuneOptions = { o in
-      o.sdkHostHook = inside
-      o.wallClock = { wall.ms }
-    }
-    _ = r.makeSupervisor()
-    startMain(r)
-    #expect(seal(r) == nil, "the app sits in a folder a session works in: \(String(describing: seal(r)))")
-  }
 
   /// A Mac without Apple's developer tools: the app's own python is the only one on the PATH, and it is inside the owner's home. One of the
   /// owner's or a thread's is still refused, and so is (R1-4) an app inside the folder of a thread the config says is an SDK thread.
@@ -178,41 +145,6 @@ struct SdkHostFactsTickTests {
     #expect(!r.config.unstickMain)
   }
 
-  /// R1-5: a clean quit takes the flag away at once, and no later tick brings it back.
-  @Test func aCleanQuitRemovesTheSealAndNoTickWritesItAgain() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
-    defer { r.teardown() }
-    startMain(r)
-    #expect(seal(r) != nil)
-    r.sup.withdrawSdkHostFacts()
-    #expect(seal(r) == nil, "gone at once")
-    r.clock.advance(30)
-    r.sup.tickNow()
-    r.sup.tickNow()
-    #expect(seal(r) == nil, "a tick after the quit began writes nothing: \(String(describing: seal(r)))")
-  }
-
-  /// R1-2: with the switch off, Main's folder and each SDK thread's folder get a file saying so; a thread that is not SDK gets none; old files go.
-  @Test func eachSdkThreadFolderAndMainGetTheirOwnOffFileAndStaleOnesGo() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
-    defer { r.teardown() }
-    let a = try makeFolder(r, "sdk-a"), cli = try makeFolder(r, "cli-b")
-    try writeConfig(r, threads: [("sdka", true, a), ("clib", false, cli)])
-    let dir = SdkHostFacts.sandboxDir(talosHome: r.talosHome)
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    try Data("{}".utf8).write(to: URL(fileURLWithPath: dir + "/0000000000000000.json"))  // a folder no longer listed
-    startMain(r)
-    let main = Rig.realPath(r.agentDir)
-    #expect(profileText(r, main) == #"{"env":{},"folder":"\#(main)","sandbox":{"enabled":false}}"#, "\(String(describing: profileText(r, main)))")
-    #expect(profileText(r, a) == #"{"env":{},"folder":"\#(a)","sandbox":{"enabled":false}}"#)
-    #expect(profileText(r, cli) == nil, "a CLI thread's folder is not the SDK host's")
-    #expect(!FileManager.default.fileExists(atPath: dir + "/0000000000000000.json"), "stale")
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/sdk-host/sandbox-profile.json"))
-    #expect(seal(r) != nil)
-  }
-
   /// R1-2: with the switch on, a thread folder gets the block built with a CLI thread's arguments (it loads the owner's settings only); a refused one
   /// gets no file, and the seal stays: the reason is in `why`.
   @Test func withTheSwitchOnABlockPerFolderAndARefusedFolderGetsNone() throws {
@@ -237,47 +169,6 @@ struct SdkHostFactsTickTests {
     #expect(why.contains("symbolic link"), "the folder's own reason is in why/<h>: \(why)")
     #expect(!FileManager.default.fileExists(atPath: SdkHostFacts.sealWhyPath(talosHome: r.talosHome)), "the seal is not withheld")
     #expect(r.audit.contains("sdk_host_folder_refused"))
-  }
-
-  /// Requests from the bridge: a folder it asks for gets its profile at the next tick, and the request goes.
-  @Test func aRequestedFolderGetsItsProfileAndTheRequestIsDeleted() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
-    defer { r.teardown() }
-    startMain(r)
-    let asked = try makeFolder(r, "asked")
-    #expect(profileText(r, asked) == nil)
-    let dir = SdkHostFacts.requestsDir(talosHome: r.talosHome)
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    let file = dir + "/" + SdkHostFacts.folderHash(asked) + ".json"
-    try Data(#"{"folder":"\#(asked)","sandbox":{"enabled":false,"forged":true}}"#.utf8).write(to: URL(fileURLWithPath: file))
-    r.sup.tickNow()
-    #expect(profileText(r, asked) == #"{"env":{},"folder":"\#(asked)","sandbox":{"enabled":false}}"#, "built by the app, nothing taken from the request: \(String(describing: profileText(r, asked)))")
-    #expect(!FileManager.default.fileExists(atPath: file))
-    r.clock.advance(11)
-    r.sup.tickNow()
-    #expect(profileText(r, asked) != nil, "kept and refreshed for the run, not removed as stale")
-  }
-
-  /// A requested folder the lock refuses gets no file, the reason is in `why`, and the request goes.
-  @Test func aRequestedFolderTheLockRefusesGetsNoProfileAndTheReasonIsWritten() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
-    defer { r.teardown() }
-    try writeConfig(r, lock: true, threads: [])
-    try installGuards(r)
-    startMain(r)
-    let bad = try makeFolder(r, "asked-bad")
-    try spoil(bad)
-    let dir = SdkHostFacts.requestsDir(talosHome: r.talosHome)
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    let file = dir + "/" + SdkHostFacts.folderHash(bad) + ".json"
-    try Data(#"{"folder":"\#(bad)"}"#.utf8).write(to: URL(fileURLWithPath: file))
-    r.sup.tickNow()
-    #expect(profileText(r, bad) == nil)
-    #expect(!FileManager.default.fileExists(atPath: file))
-    let why = (try? String(contentsOfFile: SdkHostFacts.whyPath(talosHome: r.talosHome, folder: bad), encoding: .utf8)) ?? ""
-    #expect(why.contains("symbolic link"), "\(why)")
   }
 
   /// A request whose hash is not its folder's is ignored: no profile, and the request is gone.

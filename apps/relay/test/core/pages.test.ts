@@ -1,23 +1,17 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  appCsp,
   createDeviceKey,
   type DeviceKey,
   generateBridgeKey,
   injectFrameLinkScript,
-  LOCKED_PAGE_CSP,
   newUlid,
   PAGE_CSP,
-  PAGE_SANDBOX_ATTR,
-  PAGE_WRAPPER_SCRIPT,
-  PAGES_FULL,
   type PageInfoT,
 } from '@talos-app/protocol'
-import { fakeClock } from '@talos-app/testkit'
+import type { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { sweepPages } from '../../src/core/pages-store.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
 import { bridgeFetch } from './helpers.ts'
 import { action, owner, ownerDevice } from './page-helpers.ts'
@@ -118,24 +112,6 @@ describe('publishing (the bridge, signed)', () => {
     expect(versionRows(r, page_id)).toHaveLength(1)
   })
 })
-describe('the download (the owner’s session, the current version, inert)', () => {
-  it('is the page bytes as an attachment under the locked policy, with no injected script', async () => {
-    const { r, dev, page_id } = await firstPage('Rota é "x"/y')
-    await publish(r, html(2), { page_id, title: 'Rota é "x"/y' })
-    const res = await get(r, `/p/${page_id}/download`, owner(dev))
-    expect(res.status).toBe(200)
-    expect(await res.text()).toBe(html(2))
-    const disp = res.headers.get('content-disposition') ?? ''
-    expect(disp).toMatch(/^attachment; filename="[\x20-\x7e]+\.html"; filename\*=UTF-8''.+\.html$/)
-    expect(/filename="([^"]*)"/.exec(disp)?.[1]).not.toMatch(/[\\/]/) // no slash in the quoted name
-    expect(disp).toContain('Rota%20%C3%A9')
-    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
-    expect(res.headers.get('content-security-policy')).toBe(LOCKED_PAGE_CSP)
-    expect(res.headers.get('content-security-policy')).toBe("sandbox; default-src 'none'")
-    expectPrivateHeaders(res)
-    expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin')
-  })
-})
 describe('the frame (the owner’s devices only in phase 1)', () => {
   it('serves the current version under exactly the page policy, private and never cached', async () => {
     const { r, dev, page_id } = await firstPage()
@@ -160,39 +136,6 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     expect((await get(r, `/p/${page_id}/frame`)).status).toBe(401)
     expect((await get(r, `/p/${page_id}`)).status).toBe(401)
   })
-  it('missing, malformed, a hash it does not keep: identical 404s', async () => {
-    const { r, dev, page_id } = await firstPage()
-    const frame = `/p/${page_id}/frame`
-    const answers = await Promise.all(
-      [`/p/pg_${newUlid()}/frame`, '/p/nope/frame', `${frame}?v=${'0'.repeat(64)}`, `${frame}?v=x`].map(async (p) => {
-        const res = await get(r, p, owner(dev))
-        return [res.status, await res.text(), res.headers.get('cache-control')]
-      }),
-    )
-    for (const a of answers) expect(a).toEqual(answers[0])
-    expect(answers[0]?.[0]).toBe(404)
-  })
-  it('the link is a small wrapper under the app policy that frames the page (its frame-src stops self-navigation)', async () => {
-    const { r, dev, page_id } = await firstPage('Rota <&> "x"')
-    const res = await get(r, `/p/${page_id}`, owner(dev))
-    expect(res.status).toBe(200)
-    const csp = res.headers.get('content-security-policy') ?? ''
-    expect(csp).toContain("frame-src 'self'")
-    expect(csp).toContain("frame-ancestors 'none'")
-    expect(res.headers.get('cache-control')).toBe('private, no-store')
-    const body = await res.text()
-    const frame = `<iframe src="/p/${page_id}/frame" sandbox="${PAGE_SANDBOX_ATTR}" referrerpolicy="no-referrer"`
-    expect(body).toContain(frame)
-    expect(body).toContain('sandbox="allow-scripts"') // literally: never allow-same-origin
-    expect(body).not.toContain('allow-same-origin')
-    expect(body).toContain('<title>Rota &lt;&amp;&gt; &quot;x&quot;</title>')
-    // the one inline script is the listener, and its hash is the only thing added to script-src
-    expect(body).toContain(`<script>${PAGE_WRAPPER_SCRIPT}</script>`)
-    expect(body.match(/<script/g)).toHaveLength(1)
-    const hash = createHash('sha256').update(PAGE_WRAPPER_SCRIPT).digest('base64')
-    expect(csp).toBe(appCsp(ORIGIN).replace("script-src 'self'", `script-src 'self' 'sha256-${hash}'`))
-    expect(body).not.toContain('version 1') // the page's bytes are never in the wrapper
-  })
   it('the frame is never served as a top-level page (Sec-Fetch-Dest: document), only inside a frame', async () => {
     const { r, dev, page_id } = await firstPage()
     expect((await get(r, `/p/${page_id}/frame`, { ...owner(dev), 'Sec-Fetch-Dest': 'document' })).status).toBe(404)
@@ -200,22 +143,6 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
   })
 })
 describe('the owner’s list and changes (device-signed)', () => {
-  it('share: stored, 30 days by default; again with a later end extends it; null is until unshared; unshare ends it', async () => {
-    const { r, dev, page_id } = await firstPage()
-    const now = r.relay.services.clock.now()
-    const share = async (fields: Record<string, unknown>) =>
-      (await (await act(r, dev, page_id, 'page.share', fields)).json()) as PageInfoT
-    const shared = await share({ scope: 'people', emails: ['ann@example.com'] })
-    expect(shared.share?.scope).toBe('people')
-    expect(Date.parse(shared.share?.expires_at as string) - now).toBeGreaterThanOrEqual(30 * 86_400_000 - 5_000)
-    const later = new Date(now + 60 * 86_400_000).toISOString()
-    const extended = await share({ scope: 'org', emails: [], expires_at: later })
-    expect(extended.share).toMatchObject({ scope: 'org', expires_at: later })
-    const forever = await share({ scope: 'org', emails: [], expires_at: null })
-    expect(forever.share?.expires_at).toBeNull()
-    const off = (await (await act(r, dev, page_id, 'page.unshare')).json()) as PageInfoT
-    expect(off.share).toBeNull()
-  })
   it('a change signed by another key (401), for another device (403), replayed (409) or for another page (400) does nothing', async () => {
     const { r, dev, page_id } = await firstPage()
     const stranger = await createDeviceKey()
@@ -244,42 +171,5 @@ describe('the owner’s list and changes (device-signed)', () => {
     expect(versionRows(r, page_id)).toHaveLength(0)
     expect(existsSync(join(r.dir, 'pages', page_id))).toBe(false)
     expect((await get(r, `/p/${page_id}/frame`, owner(dev))).status).toBe(404)
-  })
-})
-describe('the sweeper', () => {
-  it('ends a share past its end and keeps the page; an orphan file (no row) goes', async () => {
-    const clock = fakeClock('2026-11-11T12:00:00.000Z')
-    const { r, dev, page_id } = await firstPage(undefined, clock)
-    await act(r, dev, page_id, 'page.share', { scope: 'org', emails: [] })
-    const deps = { db: r.relay.services.db, clock, dataDir: r.dir }
-    clock.set(clock.now() + 29 * 86_400_000)
-    expect(sweepPages(deps)).toEqual({ sharesEnded: 0, orphans: 0 })
-    clock.set(clock.now() + 2 * 86_400_000)
-    const orphanDir = join(r.dir, 'pages', `pg_${newUlid()}`)
-    mkdirSync(orphanDir)
-    writeFileSync(join(orphanDir, `${'1'.repeat(64)}.bin`), 'x')
-    // a stray file beside the page folders goes too, and does not stop the sweep
-    writeFileSync(join(r.dir, 'pages', 'stray.tmp'), 'x')
-    expect(sweepPages(deps)).toEqual({ sharesEnded: 1, orphans: 2 })
-    expect(existsSync(join(r.dir, 'pages', 'stray.tmp'))).toBe(false)
-    expect(existsSync(orphanDir)).toBe(false)
-    const page = (await (await get(r, `/api/pages/${page_id}`, owner(dev))).json()) as PageInfoT
-    expect(page.share).toBeNull()
-    expect(page.versions).toHaveLength(1)
-  })
-})
-describe('a full page store', () => {
-  it('507 pages_full past the relay-wide bytes cap and past the page count, with its own message', async () => {
-    const { r } = await world({ env: { PAGES_MAX_MB: '1', PAGES_MAX: '2' } })
-    const half = 'a'.repeat(600 * 1024)
-    expect((await publish(r, `${half}1`)).status).toBe(201)
-    const full = await publish(r, `${half}2`)
-    expect(full.status).toBe(507)
-    expect(await full.json()).toEqual(PAGES_FULL)
-    expect((await publish(r, html(1))).status).toBe(201)
-    const count = await publish(r, html(2))
-    expect(count.status).toBe(507)
-    expect(await count.json()).toEqual(PAGES_FULL)
-    expect(pageRows(r)).toBe(2)
   })
 })

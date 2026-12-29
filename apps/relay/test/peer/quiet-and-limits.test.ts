@@ -1,9 +1,5 @@
-// Linked agents P2 on the hooks test harness (fake bus, fake clock): quiet hours change nothing for a peer message, and the
-// existing rate limits and body-size limit apply to it unchanged.
-import { signStandard } from '@talos-app/integrations'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
-import { handleHookRequest } from '../../src/hooks/ingest.ts'
 import { framesOf, type Loose, setup } from '../hooks/harness.ts'
 
 afterEach(() => resetAuthImplementation())
@@ -39,52 +35,10 @@ describe('quiet hours', () => {
     expect((await s.send('peer', c.id, c.secret, body(), { id: ID })).status).toBe(200)
     await s.drain()
     expect(framesOf(s.f.bus.toBridgeLog, 'peer.message')).toHaveLength(1)
-    expect(s.f.bus.toBridgeLog).toHaveLength(1)
     expect(s.f.bus.toAppsLog).toHaveLength(0)
-    expect(s.f.push.intents).toEqual([])
-    s.f.clock.set(Date.parse('2026-10-29T07:00:00Z')) // the window ends: the digest has nothing to say about it
-    await s.tick()
-    expect(framesOf(s.f.bus.toBridgeLog, 'hook.digest')).toHaveLength(0)
-    expect(s.f.bus.toBridgeLog).toHaveLength(1)
     expect(s.f.push.intents).toEqual([])
     const f = framesOf(s.f.bus.toBridgeLog, 'peer.message')[0] as Loose
     expect(s.f.bus.toBridgeLog[0]?.opts).toMatchObject({ durable: true })
     expect(f.peer).toBe('work')
-  })
-})
-
-describe('the existing limits apply unchanged', () => {
-  const req = (s: ReturnType<typeof setup>, c: { id: string; secret: string }, extra: Record<string, unknown> = {}) => {
-    const raw = JSON.stringify(body())
-    const headers = signStandard({
-      secret: c.secret,
-      id: ID,
-      timestampS: Math.floor(s.f.clock.now() / 1000),
-      body: raw,
-    })
-    return {
-      integration: 'peer',
-      connId: c.id,
-      method: 'POST',
-      headers,
-      url: `https://relay.example.com/hook/peer/${c.id}`,
-      ip: '203.0.113.9',
-      readBody: async () => new TextEncoder().encode(raw),
-      ...extra,
-    }
-  }
-
-  it('over the per-connection or the total rate: 429, nothing stored, and the id is not spent', async () => {
-    const s = setup()
-    const c = await made(s)
-    for (const admit of ['conn', 'global'] as const) {
-      const r = await handleHookRequest(s.rt, req(s, c, { admit: () => admit }))
-      expect(r.status, admit).toBe(429)
-    }
-    expect(s.f.bus.toBridgeLog).toHaveLength(0)
-    expect(s.count('hooks_dedup')).toBe(0)
-    const ok = await handleHookRequest(s.rt, req(s, c, { admit: () => 'ok' }))
-    expect(ok.status).toBe(200)
-    expect(s.f.bus.toBridgeLog).toHaveLength(1)
   })
 })

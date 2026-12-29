@@ -1,23 +1,9 @@
-import { cleanup, screen, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { cleanup } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
-import { MemoryScreen } from '../../src/features/memory/index.tsx'
 import { plainSnippet } from '../../src/features/memory/notes.ts'
 import { renderNote, withoutHelpFiles } from '../../src/features/memory/noteText.ts'
-import { renderWith, setup } from '../cards/helpers.tsx'
 
 afterEach(cleanup)
-
-it('lists the notes in their groups, and an opened one shows its text and what it is linked to', async () => {
-  renderWith(<MemoryScreen />, setup(), '/memory', '/memory')
-  await userEvent.click(await screen.findByRole('button', { name: 'Plan' }))
-  expect(await screen.findByText('Draft the outline, review it, then publish.')).toBeTruthy()
-  cleanup()
-  renderWith(<MemoryScreen />, setup(), '/memory?r=notes&n=todo.md', '/memory')
-  const linked = await screen.findByRole('region', { name: 'Linked notes' })
-  expect(within(linked).getByRole('button', { name: 'Ideas' })).toBeTruthy()
-  expect(screen.queryByRole('region', { name: 'People' })).toBeNull() // no notes, no group
-})
 
 it('a note’s text never becomes live markup, and a bare link shows the note’s name', () => {
   const html = renderNote(

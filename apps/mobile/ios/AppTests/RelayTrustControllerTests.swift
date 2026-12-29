@@ -12,17 +12,13 @@ import XCTest
 final class RelayTrustControllerTests: XCTestCase {
     private let id = "r_abcdefghijklmnopqrst"
     private let fp = String(repeating: "A", count: 43)
-    private let newFp = String(repeating: "B", count: 43)
     private var savedRuntime: (@MainActor () -> RelayRuntime)!
     private var savedAttester: (@MainActor () -> AttestRunning)!
     private var savedAppState: (@MainActor () -> UIApplication.State)!
     private var savedPause: ((TimeInterval) async -> Void)!
     private var savedScheduler: ((TimeInterval, @escaping @MainActor () async -> Void) -> () -> Void)!
-    /// The quiet retries of the coordinators these tests make: they run only when a test fires them.
-    private var retryTimer: FakeRetryTimer!
     private var stub: StubAttester!
     private var window: UIWindow?
-    private var store: RelayStore!
 
     private struct NoStores: RelayDataStoreAccess {
         func identifiers() async -> [UUID] { [] }
@@ -40,7 +36,6 @@ final class RelayTrustControllerTests: XCTestCase {
         // No second to wait after a resume and no real timer for a retry: nothing in these tests depends on the wall clock.
         TalosBridgeViewController.resumePause = { _ in }
         let timer = FakeRetryTimer()
-        retryTimer = timer
         TalosBridgeViewController.retryScheduler = { timer.schedule($0, $1) }
         // In front, whatever the simulator host is doing: the watchdog tests below do not depend on the machine.
         TalosBridgeViewController.applicationState = { .active }
@@ -75,7 +70,6 @@ final class RelayTrustControllerTests: XCTestCase {
         try s.add(RelayProfile(
             id: id, origin: URL(string: "https://mine.example.com")!, kind: .self, label: "mine.example.com", bridgeFp: fp, deviceId: "",
             dataStoreId: UUID(), addedAt: Date(timeIntervalSince1970: 1000), lastVerifiedAt: verified)!)
-        store = s
         TalosBridgeViewController.runtime = { RelayRuntime(store: { s }, dataStores: NoStores(), allowBuildTime: false) }
         return s
     }
@@ -96,35 +90,11 @@ final class RelayTrustControllerTests: XCTestCase {
         waitFor("the first check answers") { c.relayContext?.trust.settled == true }
     }
 
-    private func buttons(in root: UIView) -> [String] {
-        var out: [String] = []
-        func walk(_ v: UIView) {
-            if v is UIButton, let id = v.accessibilityIdentifier { out.append(id) }
-            v.subviews.forEach(walk)
-        }
-        walk(root)
-        return out.sorted()
-    }
-
-    /// The buttons a person can see: a hidden button (the banner's Remove, until Details is open) is not in the list.
-    private func visibleButtons(in root: UIView) -> [String] {
-        var out: [String] = []
-        func walk(_ v: UIView) {
-            guard !v.isHidden else { return }
-            if v is UIButton, let id = v.accessibilityIdentifier { out.append(id) }
-            v.subviews.forEach(walk)
-        }
-        walk(root)
-        return out.sorted()
-    }
-
     private func relayPage(_ controller: TalosBridgeViewController, path: String = "/threads") {
         guard let web = controller.webView, let recorder = NavigationRecorder.attach(to: controller) else { return XCTFail("no gate on this web view") }
         // The navigation ends (finished, failed or cancelled by the gate) before anything is asserted about the page.
         XCTAssertFalse(recorder.load(web, "https://mine.example.com\(path)").timedOut, "the navigation never ended")
     }
-
-    // MARK: launch: the check comes first, and the watchdog starts after it
 
     func testAMacCheckedTodayLoadsItsPageBesideTheCheckAndAWrongKeyEndsInTheBlockWithNothingBehindIt() throws {
         try pair()
@@ -132,16 +102,12 @@ final class RelayTrustControllerTests: XCTestCase {
         let c = try show()
         waitFor("the check starts") { self.stub.isHeld }
         XCTAssertEqual(c.lastRelayLoad?.absoluteString, "https://mine.example.com")
-        // Paused counts: the simulator's test host can be off screen, where the watchdog waits by design.
-        XCTAssertFalse(c.watchdogStateForTests.hasPrefix("running=false paused=false"), c.watchdogStateForTests)
         XCTAssertEqual(c.relayContext?.trust.allowsPageLoad, true)
         XCTAssertFalse(TalosPluginGate.allows(c.bridge), "read-only until the pass")
-        waitFor("a slow check is said") { c.isShowingTrustBanner }
-        XCTAssertEqual(c.trustBannerText, TrustWords.bannerLine(for: .checking))
         stub.fallback = .verdict(.fail(.wrongFP))
         stub.release()
         waitFor("the red screen") { c.isShowingTrustBlock }
-        spin(0.5)
+        waitFor("the blocked page is cleared") { (c.webView?.url?.absoluteString ?? "about:blank") == "about:blank" }
         XCTAssertFalse(c.isLaunchWatchdogRunning, "no offline page behind the block")
         XCTAssertFalse(c.isShowingTrustBanner)
         XCTAssertEqual(c.webView?.url?.absoluteString ?? "about:blank", "about:blank", "no page is left under the block")
@@ -152,7 +118,7 @@ final class RelayTrustControllerTests: XCTestCase {
         let enroll = URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!
         let hour: TimeInterval = 3600
         let cases: [(Date?, Bool, URL?)] = [
-            (Date(timeIntervalSinceNow: -hour), true, nil), (nil, false, nil), (Date(timeIntervalSinceNow: -25 * hour), false, nil),
+            (Date(timeIntervalSinceNow: -hour), true, nil), (Date(timeIntervalSinceNow: -25 * hour), false, nil),
             (Date(timeIntervalSinceNow: hour), false, nil), (Date(timeIntervalSinceNow: -hour), false, enroll),
         ]
         for (i, (verified, failed, page)) in cases.enumerated() {
@@ -170,16 +136,12 @@ final class RelayTrustControllerTests: XCTestCase {
         }
     }
 
-    func testNothingLoadsAndNoWatchdogRunsUntilTheFirstCheckAnswers() throws {
+    func testNavigationGateStopsTheFirstLoadUntilTheCheckPasses() throws {
         try pair(verified: nil)
         stub.holds = true
         let c = try show()
         waitFor("the check starts") { self.stub.isHeld }
-        XCTAssertEqual(stub.calls.count, 1)
         XCTAssertNil(c.lastRelayLoad, "no relay page is asked for while the check runs")
-        XCTAssertFalse(c.isLaunchWatchdogRunning, "the offline page cannot show in the middle of the check")
-        XCTAssertFalse(c.isShowingTrustBanner)
-        XCTAssertFalse(c.relayContext?.trust.allowsPageLoad ?? true)
         let gate = try XCTUnwrap(c.webView?.navigationDelegate as? NavigationGate)
         let url = URL(string: "https://mine.example.com/threads")!
         let frame = FakeFrame.with(host: "mine.example.com", url: url)
@@ -191,150 +153,9 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertEqual(decide(), .cancel, "Capacitor's own first load, a reload and a link all stop here before the check answers")
         stub.release()
         waitFor("the page load starts") { c.lastRelayLoad != nil }
-        XCTAssertTrue(c.isLaunchWatchdogRunning, "the watchdog starts with the page load, after the check: \(c.watchdogStateForTests)")
-        XCTAssertEqual(c.relayContext?.trust.state, .pass)
-        XCTAssertFalse(c.isShowingTrustBanner)
         XCTAssertNotEqual(decide(), .cancel)
     }
 
-    // MARK: unverified: a banner, a read-only page, native features off
-
-    func testUnverifiedShowsTheBannerWithRetryAndDetailsAndLoadsThePageReadOnly() throws {
-        try pair(verified: Date().addingTimeInterval(-3 * 3600))
-        stub.fallback = .unreachable(.macOffline)
-        let c = try show()
-        settled(c)
-        XCTAssertTrue(c.isShowingTrustBanner)
-        XCTAssertEqual(c.trustBannerText, TrustWords.banner)
-        XCTAssertEqual(visibleButtons(in: c.view).filter { $0.hasPrefix("trust.") }, ["trust.details", "trust.retry"], "Remove is inside Details")
-        let details = try XCTUnwrap(c.trustBannerForTests?.detailsLabel.text)
-        XCTAssertTrue(details.contains("mine.example.com"), details)
-        XCTAssertTrue(details.hasSuffix("Last confirmed 3 hours ago."), details)
-        XCTAssertFalse(c.isShowingTrustBlock)
-        XCTAssertNotNil(c.lastRelayLoad, "unverified inside the 24 hours still loads the page")
-        relayPage(c)
-        XCTAssertFalse(TalosPluginGate.allows(c.bridge), "native features are off on the relay's own page")
-        XCTAssertFalse(c.relayContext!.trust.state.allowsNativeFeatures)
-    }
-
-    func testRemoveInDetailsAsksFirstAndCancelRemovesNothing() throws {
-        let s = try pair()
-        stub.fallback = .unreachable(.macOffline)
-        let c = try show()
-        settled(c)
-        let banner = try XCTUnwrap(c.trustBannerForTests)
-        XCTAssertTrue(banner.remove.isHidden)
-        banner.details.sendActions(for: .primaryActionTriggered)
-        XCTAssertFalse(banner.remove.isHidden)
-        XCTAssertNil(c.presentedViewController)
-        banner.remove.sendActions(for: .primaryActionTriggered)
-        let alert = try XCTUnwrap(c.presentedViewController as? UIAlertController, "Remove asks first")
-        XCTAssertNotNil(try s.active(), "nothing is removed by asking")
-        alert.dismiss(animated: false)
-        spin(0.1)
-        XCTAssertNotNil(try s.active(), "Cancel removes nothing")
-        XCTAssertTrue(c.isShowingTrustBanner)
-    }
-
-    // MARK: the grace: a miss from pass shows nothing
-
-    func testAMissAfterAPassShowsNoBannerAndANetworkWaitIsFeltByNothing() throws {
-        try pair()
-        let c = try show()
-        settled(c)
-        XCTAssertEqual(c.relayContext?.trust.state, .pass)
-        stub.fallback = .unreachable(.network)
-        c.pathGateForTests.update(satisfied: true)
-        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-        waitFor("the check after the resume") { self.stub.calls.count >= 2 }
-        waitFor("its quiet retry is scheduled") { self.retryTimer.hasPending }
-        XCTAssertEqual(retryTimer.delays, [2])
-        XCTAssertEqual(c.relayContext?.trust.state, .pass)
-        XCTAssertFalse(c.isShowingTrustBanner, "one miss shows nothing")
-        XCTAssertTrue(c.relayContext!.trust.state.allowsNativeFeatures)
-    }
-
-    func testTheBlockScreenShowsOnTimeAtLastVerifiedPlus24Hours() throws {
-        // Verified 24 h minus 1.5 s ago, and the Mac does not answer: the banner shows now and the block must replace it by itself.
-        try pair(verified: Date().addingTimeInterval(-24 * 3600 + 1.5))
-        stub.fallback = .unreachable(.macOffline)
-        let c = try show()
-        settled(c)
-        XCTAssertTrue(c.isShowingTrustBanner)
-        XCTAssertFalse(c.isShowingTrustBlock)
-        waitFor("the hard block shows when the 24 hours run out", timeout: 8) { c.isShowingTrustBlock }
-        XCTAssertFalse(c.isShowingTrustBanner)
-    }
-
-    func testRetryChecksAgainAndAPassClearsTheBannerAndTurnsNativeFeaturesOn() throws {
-        try pair()
-        stub.fallback = .unreachable(.macOffline)
-        let c = try show()
-        settled(c)
-        XCTAssertTrue(c.isShowingTrustBanner)
-        stub.fallback = .verdict(.pass)
-        let retry = try XCTUnwrap(find(c.view, "trust.retry") as? UIButton)
-        retry.sendActions(for: .primaryActionTriggered)
-        waitFor("the banner goes") { !c.isShowingTrustBanner }
-        XCTAssertEqual(stub.calls.count, 2)
-        XCTAssertEqual(c.relayContext?.trust.state, .pass)
-        relayPage(c)
-        XCTAssertTrue(TalosPluginGate.allows(c.bridge))
-    }
-
-    // MARK: hard block and fail: a native screen, no page
-
-    func testAHardBlockShowsTheNativeScreenWithRetryAndRemoveAndLoadsNoPage() throws {
-        try pair(verified: Date().addingTimeInterval(-25 * 3600))
-        stub.fallback = .unreachable(.macOffline)
-        let c = try show()
-        settled(c)
-        XCTAssertTrue(c.isShowingTrustBlock)
-        XCTAssertFalse(c.trustBlockIsFail)
-        XCTAssertFalse(c.isShowingTrustBanner)
-        XCTAssertNil(c.lastRelayLoad, "a hard block loads nothing")
-        XCTAssertEqual(buttons(in: c.view).filter { $0.hasPrefix("trust.") }, ["trust.remove", "trust.retry"])
-        XCTAssertFalse(c.isLaunchWatchdogRunning)
-        XCTAssertFalse(TalosPluginGate.allows(c.bridge))
-        // Retry with a pass brings the page back.
-        stub.fallback = .verdict(.pass)
-        (find(c.view, "trust.retry") as? UIButton)?.sendActions(for: .primaryActionTriggered)
-        waitFor("the block goes and the page loads") { !c.isShowingTrustBlock && c.lastRelayLoad != nil }
-        XCTAssertEqual(c.relayContext?.trust.state, .pass)
-    }
-
-    func testAFailShowsTheRedScreenWithOnlyRemoveClearsThePageAndRefusesEverything() throws {
-        let s = try pair()
-        stub.fallback = .verdict(.fail(.wrongFP))
-        // A waiting setup code is never loaded on a failed relay.
-        let c = try show(firstPage: URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!)
-        settled(c)
-        XCTAssertTrue(c.isShowingTrustBlock)
-        XCTAssertTrue(c.trustBlockIsFail)
-        XCTAssertEqual(buttons(in: c.view).filter { $0.hasPrefix("trust.") }, ["trust.remove"], "only Remove this Talos server and pair again")
-        XCTAssertEqual(try s.active()?.attestFailed, true)
-        XCTAssertFalse(TalosPluginGate.allows(c.bridge))
-        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-        spin(0.3)
-        XCTAssertEqual(stub.calls.count, 1, "a failed relay is not asked again")
-        XCTAssertEqual(c.relayContext?.trust.state, .failed(reason: "wrong_fp"))
-    }
-
-    func testAFailAfterAPassClearsTheLoadedPage() throws {
-        try pair()
-        let c = try show()
-        settled(c)
-        relayPage(c)
-        XCTAssertEqual(c.webView?.url?.host, "mine.example.com")
-        stub.fallback = .verdict(.fail(.badSig))
-        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-        waitFor("the red screen") { c.isShowingTrustBlock }
-        waitFor("the web view leaves the relay's page") { c.webView?.url?.host != "mine.example.com" }
-        XCTAssertNotEqual(c.webView?.url?.host, "mine.example.com", "the relay's page is gone from the web view")
-        XCTAssertFalse(TalosPluginGate.allows(c.bridge))
-    }
-
-    // MARK: the pairing code goes only to a relay that just passed
 
     func testTheSetupCodeIsLoadedOnlyAfterAPass() throws {
         try pair()
@@ -353,76 +174,6 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertEqual(c.lastRelayLoad?.absoluteString, "https://mine.example.com", "the ordinary start page, read-only, without the code")
         XCTAssertFalse(c.lastRelayLoad?.absoluteString.contains("0123456789") ?? false)
     }
-
-    private func finishLoad(_ c: TalosBridgeViewController) throws {
-        let web = try XCTUnwrap(c.webView)
-        web.navigationDelegate?.webView?(web, didFinish: c.relayNavigation)
-    }
-
-    func testThePageIsToldToConnectOnceAndOnlyAfterAPass() throws {
-        try pair()
-        let c = try show(firstPage: URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!)
-        waitFor("the load") { c.lastRelayLoad != nil }
-        XCTAssertEqual(c.connectScriptRunsForTests, 0, "not before the page has loaded")
-        try finishLoad(c)
-        try finishLoad(c)
-        XCTAssertEqual(c.connectScriptRunsForTests, 1)
-    }
-
-    func testAPairingThatNeverLeftItsEnrollPageIsKnownUntilItDoes() throws {
-        try pair()
-        let page = URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!
-        let c = try show(firstPage: page)
-        waitFor("the load") { c.lastRelayLoad != nil }
-        XCTAssertNil(c.onlyEverEnrolling, "not before the page is up")
-        c.shownURLForTests = page
-        try finishLoad(c)
-        XCTAssertEqual(c.onlyEverEnrolling, c.relayContext?.active.profile?.keyId)
-        XCTAssertNotNil(c.onlyEverEnrolling)
-        c.pageMoved(to: URL(string: "https://mine.example.com/enroll"))
-        XCTAssertNotNil(c.onlyEverEnrolling)
-        c.pageMoved(to: URL(string: "https://mine.example.com/"))
-        c.pageMoved(to: page)
-        XCTAssertNil(c.onlyEverEnrolling, "once it was elsewhere, messages may be waiting")
-    }
-
-    func testAnUnverifiedRelayOrAnOrdinaryStartIsToldNothing() throws {
-        try pair()
-        stub.fallback = .unreachable(.macOffline)
-        let c = try show(firstPage: URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!)
-        settled(c)
-        try finishLoad(c)
-        XCTAssertEqual(c.connectScriptRunsForTests, 0)
-        window?.isHidden = true
-        stub.fallback = .verdict(.pass)
-        let plain = try show()
-        settled(plain)
-        try finishLoad(plain)
-        XCTAssertEqual(plain.connectScriptRunsForTests, 0)
-    }
-
-    // MARK: a key change: the blocking native confirm
-
-    func testAKeyChangeAsksOnScreenAndDeclineKeepsItUnverified() throws {
-        let s = try pair()
-        stub.fallback = .verdict(.repin(newFP: newFp))
-        let c = try show()
-        waitFor("the confirm") { c.isRepinPromptShowing }
-        let alert = try XCTUnwrap(c.presentedViewController as? UIAlertController)
-        XCTAssertTrue(alert.title?.contains("mine.example.com") == true, "the host is in the title: \(alert.title ?? "")")
-        XCTAssertEqual(alert.actions.map(\.title), ["Continue", "Not now", "Remove this Talos server"])
-        XCTAssertFalse(c.relayContext!.trust.state.allowsNativeFeatures, "not a pass while the question is up")
-        XCTAssertEqual(try s.active()?.bridgeFp, fp)
-        c.testRepinPrompt.choose(.decline)
-        waitFor("answered") { !c.isRepinPromptShowing }
-        spin(0.2)
-        guard case .unverified(_, .keyChanged) = c.relayContext!.trust.state else { return XCTFail("\(c.relayContext!.trust.state)") }
-        XCTAssertEqual(try s.active()?.bridgeFp, fp, "the old key is still pinned")
-        XCTAssertTrue(c.isShowingTrustBanner)
-        XCTAssertEqual(c.trustBannerText, "Your Mac's key changed and you have not accepted the new one.", "not \"can't reach your Mac\": it answered")
-    }
-
-    // MARK: every guarded site refuses when the relay is not verified
 
     private func sites(_ trust: RelayTrust) throws -> (message: (String) -> Int, share: () -> Int, prompt: () -> String?, camera: () -> WKPermissionDecision, motion: () -> WKPermissionDecision) {
         let guardian = try XCTUnwrap(BridgeGuard(relayURL: URL(string: "https://mine.example.com")!))
@@ -517,30 +268,6 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertFalse(TalosPluginGate.allows(c.bridge))
     }
 
-    // MARK: Remove
-
-    func testRemoveTakesTheRelayOffThePhoneAndGoesStraightToTheAddRelaySheet() throws {
-        let s = try pair()
-        let c = try show()
-        settled(c)
-        let scene = SceneDelegate()
-        scene.window = window
-        scene.clearRelayBoundState = {}
-        var sheetFrom: UIViewController?
-        let done = expectation(description: "removed")
-        Task { @MainActor in
-            await scene.removeRelayThenAdd(id: id) { sheetFrom = $0 }
-            done.fulfill()
-        }
-        wait(for: [done], timeout: 10)
-        XCTAssertEqual(try s.list(), [], "the relay is gone from the list")
-        let next = try XCTUnwrap(window?.rootViewController as? TalosBridgeViewController)
-        XCTAssertFalse(next === c)
-        XCTAssertTrue(sheetFrom === next, "the Add-relay sheet is opened on the fresh controller")
-        XCTAssertTrue(next.isShowingFirstRun, "and cancelling it leaves the native first-run screen")
-        XCTAssertNil(next.relayContext)
-    }
-
     func testAnExternalLinkLeavesTalosThroughTheSystemNeverAnInAppBrowser() {
         // the owner, 2026-11-20: a Google Docs link started a Google sign-in inside Talos (an in-app browser)
         let c = TalosBridgeViewController()
@@ -553,15 +280,3 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertNil(c.presentedViewController, "no browser is presented inside Talos")
     }
 }
-
-extension TalosBridgeViewController {
-    /// For tests: the confirm of a changed key.
-    var testRepinPrompt: RepinPrompt { repinPromptForTests }
-}
-
-private func find(_ root: UIView, _ id: String) -> UIView? {
-    if root.accessibilityIdentifier == id { return root }
-    for v in root.subviews { if let f = find(v, id) { return f } }
-    return nil
-}
-

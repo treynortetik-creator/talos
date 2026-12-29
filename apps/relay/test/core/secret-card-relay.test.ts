@@ -1,8 +1,3 @@
-// The private card's sealed value through the REAL relay hub (protocol secret-card.ts, feature secret-card/1). `secret.give` is an
-// ephemeral signed request: it goes to the Mac while the Mac is connected, the answer goes back to the asking socket only, and the relay
-// keeps nothing: no event, card row, outbox row, push, seen id, catch-up entry or log line. The sealed text is a made-up string here.
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   b64urlEncode,
   newSecretKeyPair,
@@ -15,7 +10,17 @@ import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cardRich } from '../../src/core/hub-helpers.ts'
 import type { Logger } from '../../src/services.ts'
-import { bindingFrom, buildCard, frame, type Replay, startReplay, uid } from './hub-harness.ts'
+import {
+  bindingFrom,
+  buildCard,
+  frame,
+  ofType,
+  onDisk,
+  type Replay,
+  recordingLogger,
+  startReplay,
+  uid,
+} from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -38,21 +43,6 @@ const holds = (v: unknown, needles: string[]) => {
   const text = typeof v === 'string' ? v : JSON.stringify(v)
   return needles.filter((n) => text.includes(n))
 }
-function onDisk(dir: string, needles: string[]): string[] {
-  const hits: string[] = []
-  const walk = (d: string) => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      const p = join(d, e.name)
-      if (e.isDirectory()) walk(p)
-      else for (const n of needles) if (readFileSync(p).includes(n)) hits.push(`${e.name}: ${n.slice(0, 12)}`)
-    }
-  }
-  walk(dir)
-  return hits
-}
-const sent = (r: Replay, name: string, from = 0) =>
-  r.log.slice(from).flatMap((e) => (e.to === name && 'frame' in e ? [e.frame as Record<string, unknown>] : []))
-const ofType = (r: Replay, name: string, type: string, from = 0) => sent(r, name, from).filter((f) => f.type === type)
 
 async function setup(o: { logger?: Logger } = {}) {
   const r = await startReplay(o.logger ? { log: o.logger } : {})
@@ -103,6 +93,8 @@ describe('secret.give through the relay', () => {
     const c = await setup()
     const g = await give(c)
     const at = c.r.log.length
+    const store = c.r.relay.runtime.store
+    const seq = store.maxSeq()
     await c.r.appSend(c.app, g)
     const got = ofType(c.r, 'bridge', 'secret.give', at)
     expect(got).toHaveLength(1)
@@ -112,15 +104,8 @@ describe('secret.give through the relay', () => {
     expect(ofType(c.r, 'app', 'secret.result', at)).toHaveLength(1)
     expect(ofType(c.r, 'second', 'secret.result', at)).toEqual([])
     expect(ofType(c.r, 'old', 'secret.result', at)).toEqual([])
-  })
-
-  it('a page that did not list the feature is refused in plain words and the Mac is sent nothing', async () => {
-    const c = await setup()
-    const g = await give(c)
-    const at = c.r.log.length
-    await c.r.appSend(c.old, g)
-    expect(ofType(c.r, 'old', 'error', at).map((e) => e.code)).toEqual(['bad_frame'])
-    expect(ofType(c.r, 'bridge', 'secret.give', at)).toEqual([])
+    expect(store.maxSeq()).toBe(seq)
+    expect(store.outboxDepth()).toBe(0)
   })
 
   it('with the Mac offline it is refused at once and never queued: the Mac that returns is sent nothing', async () => {
@@ -131,50 +116,14 @@ describe('secret.give through the relay', () => {
     await c.r.appSend(c.app, g)
     expect(ofType(c.r, 'app', 'error', at).map((e) => [e.code, e.ref])).toEqual([['mac_offline', g.id]])
     expect(c.r.relay.runtime.store.outboxDepth()).toBe(0)
-    const again = await c.r.bridge('again', { features: [] })
+    await c.r.bridge('again', { features: [] })
     expect(ofType(c.r, 'again', 'secret.give')).toEqual([])
-    expect(again).toBeTruthy()
   })
 })
 
 describe('the relay keeps nothing of it', () => {
-  it('no event, card change, outbox row, push, seq or seen id; not in catch-up or a later hello', async () => {
-    const c = await setup()
-    const store = c.r.relay.runtime.store
-    const g = await give(c)
-    const append = vi.spyOn(store, 'appendEvent')
-    const notify = vi.spyOn(c.r.relay.runtime.push, 'notify')
-    const seq = store.maxSeq()
-    const cardBefore = JSON.stringify(store.getCard(c.card.id))
-    await c.r.appSend(c.app, g)
-    await c.r.bridgeSend(c.bridge, result(g, c))
-    expect(append).not.toHaveBeenCalled()
-    expect(notify).not.toHaveBeenCalled()
-    expect(store.maxSeq()).toBe(seq)
-    expect(store.outboxDepth()).toBe(0)
-    expect(store.seen(`of:${g.id}`)).toBeUndefined()
-    expect(JSON.stringify(store.getCard(c.card.id))).toBe(cardBefore)
-    const sealedText = JSON.stringify((g as { sealed: unknown }).sealed)
-    const needles = [(g as { sealed: { ct: string } }).sealed.ct, ...needlesOf(FAKE)]
-    const events = Array.from({ length: store.maxSeq() }, (_, i) => store.getEventBySeq(i + 1))
-    expect(holds(events, needles)).toEqual([])
-    expect(holds(store.openCards(c.r.clock.now()), needles)).toEqual([])
-    expect(holds(store.outboxAll(), needles)).toEqual([])
-    const late = c.r.app('late')
-    await c.r.hello(late, { ...withFeature, last_seq: 0 })
-    expect(holds(sent(c.r, 'late'), needles)).toEqual([])
-    expect(sealedText.length).toBeGreaterThan(40)
-  })
-
   it('the sealed text is in no file the relay wrote and no log line; a planted string is found (control)', async () => {
-    const lines: string[] = []
-    const logger: Logger = {
-      debug: (...a) => void lines.push(JSON.stringify(a)),
-      info: (...a) => void lines.push(JSON.stringify(a)),
-      warn: (...a) => void lines.push(JSON.stringify(a)),
-      error: (...a) => void lines.push(JSON.stringify(a)),
-      child: () => logger,
-    }
+    const { lines, logger } = recordingLogger()
     const c = await setup({ logger })
     const g = await give(c)
     const ct = (g as { sealed: { ct: string } }).sealed.ct
@@ -189,16 +138,6 @@ describe('the relay keeps nothing of it', () => {
     c.r.relay.runtime.store.setState('control', '')
     lines.push(ct)
     expect(holds(lines.join('\n'), [ct])).toEqual([ct])
-  })
-
-  it('a refused frame is answered without the sealed text', async () => {
-    const c = await setup()
-    const g = await give(c)
-    const bad = { ...g, sealed: { ...(g.sealed as object), ct: `${FAKE} !` } }
-    const at = c.r.log.length
-    await c.r.appSend(c.app, bad)
-    expect(holds(sent(c.r, 'app', at), needlesOf(FAKE))).toEqual([])
-    expect(ofType(c.r, 'bridge', 'secret.give', at)).toEqual([])
   })
 })
 

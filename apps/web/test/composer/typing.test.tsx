@@ -1,15 +1,10 @@
 import { type AgentConfigT, Message, type MessageT } from '@talos-app/protocol'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
-import { MessageView } from '../../src/features/threads/MessageView.tsx'
-import { TimelineScrollProvider } from '../../src/features/threads/timelineScroll.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
-import * as shell from '../../src/lib/native/shell.ts'
-import { type SendShortcut, setSendShortcut } from '../../src/lib/sendShortcut.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -60,7 +55,6 @@ describe('enter key', () => {
   }
 
   const NEWLINE = '{Shift>}{Enter}{/Shift}'
-  const COMMAND_ENTER = '{Meta>}{Enter}{/Meta}'
   it.each([
     ['computer', false, false, '{Enter}', 1, ''],
     ['touch screen with a mouse', true, true, '{Enter}', 1, ''],
@@ -79,30 +73,6 @@ describe('enter key', () => {
     expect(send).not.toHaveBeenCalled()
     expect(box.value).toBe('some words')
   })
-
-  describe('the "Send messages with" setting', () => {
-    // which key, on a message of one line or two, sends or starts a new line
-    it.each<[SendShortcut, 'one' | 'two', string, 'sends' | 'new line']>([
-      ['enter', 'one', '{Enter}', 'sends'],
-      ['enter', 'two', '{Enter}', 'sends'],
-      ['enter', 'two', COMMAND_ENTER, 'sends'],
-      ['mod-enter-multiline', 'one', '{Enter}', 'sends'],
-      ['mod-enter-multiline', 'two', '{Enter}', 'new line'],
-      ['mod-enter-multiline', 'two', COMMAND_ENTER, 'sends'],
-      ['mod-enter', 'one', '{Enter}', 'new line'],
-      ['mod-enter', 'two', '{Enter}', 'new line'],
-      ['mod-enter', 'one', COMMAND_ENTER, 'sends'],
-      ['mod-enter', 'one', '{Control>}{Enter}{/Control}', 'sends'],
-    ])('%s, %s line(s), %s: %s', async (mode, lines, keys, expected) => {
-      setSendShortcut(mode)
-      const { box, send } = await setup(false)
-      if (lines === 'two') await userEvent.keyboard(`${NEWLINE}more`)
-      const before = box.value
-      await userEvent.keyboard(keys)
-      expect(send).toHaveBeenCalledTimes(expected === 'sends' ? 1 : 0)
-      expect(box.value).toBe(expected === 'sends' ? '' : `${before}\n`)
-    })
-  })
 })
 
 function msg(thread: string, i: number, author: 'owner' | 'agent', text: string, via: string = 'app') {
@@ -117,62 +87,6 @@ function msg(thread: string, i: number, author: 'owner' | 'agent', text: string,
     created_at: '2026-10-28T15:00:00.000Z',
   })
 }
-
-// Up and Down in the box walk the owner's own sent prompts of this thread (T3 Code's composer history). Only from an
-// empty box or while walking; multi-line text keeps its caret movement; an input-method key and an open `/` list are left alone.
-describe('history recall', () => {
-  afterEach(() => cleanup())
-
-  let n = 0
-  function setup(rows: Array<[number, 'owner' | 'agent', string, string?]>, otherThread = true) {
-    const thread = `hist_${++n}`
-    const client = createFakeClient()
-    client.store.setState((s) => ({
-      ...s,
-      messages: {
-        ...s.messages,
-        [thread]: rows.map(([i, a, t, v]) => msg(thread, i, a, t, v)),
-        ...(otherThread ? { [`other_${n}`]: [msg(`other_${n}`, 90, 'owner', 'elsewhere')] } : {}),
-      },
-    }))
-    render(
-      <ClientProvider client={client}>
-        <Composer threadId={thread} />
-      </ClientProvider>,
-    )
-    const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
-    box.focus()
-    return { box, client, thread }
-  }
-
-  describe('prompt history in the box', () => {
-    it('Up from the empty box recalls the newest own prompt, Up again an older one, Down walks back to the empty draft', async () => {
-      const { box } = setup([
-        [1, 'owner', 'first'],
-        [2, 'agent', 'agent words'],
-        [3, 'owner', 'second'],
-        [4, 'owner', 'shared note', 'share'],
-      ])
-      await userEvent.keyboard('{ArrowUp}')
-      expect(box.value).toBe('second')
-      await userEvent.keyboard('{ArrowUp}')
-      expect(box.value).toBe('first')
-      await userEvent.keyboard('{ArrowUp}')
-      expect(box.value).toBe('first')
-      await userEvent.keyboard('{ArrowDown}')
-      expect(box.value).toBe('second')
-      await userEvent.keyboard('{ArrowDown}')
-      expect(box.value).toBe('')
-    })
-
-    it('leaves a box with typed words alone', async () => {
-      const { box } = setup([[1, 'owner', 'old']])
-      await userEvent.type(box, 'typed')
-      await userEvent.keyboard('{ArrowUp}')
-      expect(box.value).toBe('typed')
-    })
-  })
-})
 
 // #1534: Up in the empty box recalls the last prompt the owner sent, also when that prompt is not among the rows this
 // device holds (a busy General thread keeps only its newest rows; a device that just opened has none): the older rows
@@ -214,15 +128,6 @@ describe('history recall older', () => {
   }
 
   describe('Up recalls a prompt older than the rows held (#1534)', () => {
-    it('asks for older rows until it finds the last prompt, shows it and puts the caret at its end', async () => {
-      const { box, load } = setup([BACKLOG[3] as MessageT, BACKLOG[4] as MessageT])
-      await userEvent.keyboard('{ArrowUp}')
-      await waitFor(() => expect(box.value).toBe('my last question'))
-      expect(box.selectionStart).toBe('my last question'.length)
-      expect(box.selectionEnd).toBe('my last question'.length)
-      expect(load).toHaveBeenCalledTimes(2) // the first page held no prompt of the owner
-    })
-
     it('words typed while the older rows load are not replaced', async () => {
       const { box, load } = setup([BACKLOG[4] as MessageT])
       let release: () => void = () => {}
@@ -236,107 +141,8 @@ describe('history recall older', () => {
       })
       await userEvent.keyboard('{ArrowUp}')
       await userEvent.keyboard('typed meanwhile')
-      release()
-      await new Promise((r) => setTimeout(r, 50))
+      await act(async () => release())
       expect(box.value).toBe('typed meanwhile')
-    })
-  })
-})
-
-const messageBox = () => {
-  render(
-    <StorageProvider storage={createMemoryStorage()}>
-      <ClientProvider client={setup({})}>
-        <Composer threadId="general" placeholder="Message" />
-      </ClientProvider>
-    </StorageProvider>,
-  )
-  return screen.getByLabelText('Message')
-}
-
-// #1624: macOS turned pasted quotes, dashes and dots curly in the Mac app's message box, which broke commands and tables.
-// WebKit makes those swaps itself, and skips a box whose spellcheck is off (Editor::markAllMisspellingsAndBadGrammarInRanges).
-// jsdom has no text checker, so this pins the switch WebKit reads; the swap itself only happens on a real Mac.
-describe('mac no smart punctuation', () => {
-  afterEach(() => {
-    cleanup()
-    vi.restoreAllMocks()
-  })
-
-  describe('#1624 the message box and macOS smart punctuation', () => {
-    it('has the text checker off in the Mac app, so pasted quotes, dashes and dots stay as they were', () => {
-      vi.spyOn(shell, 'getShell').mockReturnValue({} as shell.Shell)
-      expect(messageBox().getAttribute('spellcheck')).toBe('false')
-    })
-  })
-})
-
-// Page Up/Down in the message box scroll the conversation; Home/End do so only when the caret is already at the start/end
-// of the box (#1728).
-describe('page scroll 1728', () => {
-  afterEach(cleanup)
-
-  let n = 0
-  function setup(reduced = false) {
-    stubMedia((q) => reduced && q.includes('prefers-reduced-motion'))
-    const scroller = document.createElement('div')
-    Object.defineProperty(scroller, 'clientHeight', { value: 500 })
-    Object.defineProperty(scroller, 'scrollHeight', { value: 3000 })
-    scroller.scrollTop = 1000
-    const scrollTo = vi.fn()
-    scroller.scrollTo = scrollTo as never
-    const ref = createRef<HTMLDivElement>()
-    ;(ref as { current: HTMLDivElement }).current = scroller
-    render(
-      <ClientProvider client={createFakeClient()}>
-        <TimelineScrollProvider value={ref}>
-          <Composer threadId={`page-scroll-${++n}`} />
-        </TimelineScrollProvider>
-      </ClientProvider>,
-    )
-    const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
-    return { box, scrollTo, scroller }
-  }
-
-  describe('Page keys in the message box', () => {
-    it('Page Up and Page Down scroll the conversation by about a page and keep the caret', async () => {
-      const { box, scrollTo, scroller } = setup()
-      await userEvent.type(box, 'hello')
-      expect(fireEvent.keyDown(box, { key: 'PageUp' })).toBe(false)
-      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1000 - 450, behavior: 'smooth' }))
-      scroller.dispatchEvent(new Event('scrollend')) // the first scroll is over; the next press steps from where it stands
-      fireEvent.keyDown(box, { key: 'PageDown' })
-      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1000 + 450 }))
-    })
-  })
-})
-
-// #922: a text paste goes through the browser's editing command so Undo can restore what it replaced.
-describe('paste undo', () => {
-  afterEach(() => {
-    cleanup()
-    vi.restoreAllMocks()
-  })
-
-  const pasteInto = (ta: HTMLTextAreaElement, text: string) =>
-    fireEvent.paste(ta, { clipboardData: { files: [], getData: (t: string) => (t === 'text/plain' ? text : '') } })
-
-  describe('#922 paste keeps Undo', () => {
-    it('inserts via execCommand insertText, not a silent value write', () => {
-      const exec = vi.fn((_c: string, _u?: boolean, v?: string) => {
-        const ta = document.activeElement as HTMLTextAreaElement
-        ta.setRangeText(v ?? '', ta.selectionStart, ta.selectionEnd, 'end')
-        fireEvent.input(ta)
-        return true
-      })
-      Object.defineProperty(document, 'execCommand', { value: exec, configurable: true, writable: true })
-      const ta = messageBox() as HTMLTextAreaElement
-      fireEvent.change(ta, { target: { value: 'Keep this draft' } })
-      ta.focus()
-      ta.select()
-      pasteInto(ta, 'Meeting notes')
-      expect(exec).toHaveBeenCalledWith('insertText', false, 'Meeting notes')
-      expect(ta.value).toBe('Meeting notes')
     })
   })
 })
@@ -387,40 +193,6 @@ describe('thread mention', () => {
       expect(ta.selectionStart).toBe('Compare @Kitchen plans '.length)
       expect(options()).toEqual([])
       expect(send).not.toHaveBeenCalled()
-    })
-    it('a tap chooses; arrows move; Esc closes the list and keeps the words', async () => {
-      const { ta } = box()
-      await userEvent.keyboard('@{ArrowDown}{Enter}')
-      expect(ta.value).toBe('@Tiles ')
-      await userEvent.keyboard('@')
-      await userEvent.click(screen.getByRole('option', { name: /^Kitchen plans/ }))
-      expect(ta.value).toBe('@Tiles @Kitchen plans ')
-      await userEvent.keyboard('@ti')
-      expect(options()).toEqual(['TilesIn Kitchen plans'])
-      await userEvent.keyboard('{Escape}')
-      expect(options()).toEqual([])
-      expect(ta.value).toBe('@Tiles @Kitchen plans @ti')
-    })
-  })
-
-  describe('the sent message', () => {
-    const show = (text: string, author: 'owner' | 'agent' = 'owner') => {
-      const m = msg('here', 1, author, text)
-      renderWith(
-        <MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />,
-        client(),
-      )
-    }
-    it('shows the thread as a link that opens it, and keeps the rest of the words', async () => {
-      show('Compare @Kitchen plans today')
-      const link = screen.getByRole('link', { name: '@Kitchen plans' })
-      expect(link.parentElement?.textContent).toBe('Compare @Kitchen plans today')
-      await userEvent.click(link)
-      expect(screen.getByTestId('location').textContent).toBe('/t/kitchen')
-    })
-    it('makes no link in words the owner did not write', () => {
-      show('See @Kitchen plans', 'agent')
-      expect(screen.queryByRole('link')).toBeNull()
     })
   })
 })

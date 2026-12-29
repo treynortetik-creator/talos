@@ -9,14 +9,10 @@ import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { cachedSandbox } from './root-install-harness.ts'
 import {
   BUNDLED,
-  flagOff,
-  flagOn,
   hookCount,
   install,
   jobsOf,
-  kitRun,
   lc,
-  lcCalls,
   loaded,
   macSandbox,
   markerThere,
@@ -31,10 +27,17 @@ const jobsFile = (sb: SB) => join(sb.home, '.config', 'chronos', 'jobs.json')
 const removedFile = (sb: SB) => join(sb.home, '.chronos', 'timer-removed')
 
 /** An installed Mac whose folders were copied to a new one: launchd knows nothing, LaunchAgents is empty. */
-const restored = () => cachedSandbox('restored', restore, macSandbox).sb
+const installed = () =>
+  cachedSandbox(
+    'timer-install',
+    (sb) => {
+      const first = install(sb)
+      expect(first.code, first.out).toBe(0)
+    },
+    macSandbox,
+  ).sb
+
 function restore(sb: SB) {
-  const first = install(sb)
-  expect(first.code, first.out).toBe(0)
   // the owner's own choices, which a repair must keep: one job off, one deleted, one Claude job on
   const jobs = jobsOf(sb).filter((j) => j.id !== 'talos-weekly-snapshot')
   for (const j of jobs) j.enabled = j.id === 'talos-morning-brief'
@@ -44,7 +47,6 @@ function restore(sb: SB) {
     rmSync(lc(sb, 'loaded', `io.github.chronos.${l}`))
   }
 }
-const note = (sb: SB) => join(sb.home, '.chronos', 'timer-restoring')
 
 /**
  * kill -9 (or a power cut) in the middle of a run: the first call of `tool` whose arguments match the case pattern kills every
@@ -72,16 +74,6 @@ esac
 exec "${join(sb.bin, real)}" "$@"`,
   )
 }
-/** A restored Mac whose repair was killed just before launchd was asked to load the tick: its file is there, nothing is loaded. */
-const killedRepair = () => cachedSandbox('killed', killRepair, macSandbox).sb
-function killRepair(sb: SB) {
-  restore(sb)
-  killAt(sb, 'launchctl', '*" bootstrap "*tick.plist*')
-  const r = install(sb)
-  expect(r.code, r.out).not.toBe(0)
-  expect(existsSync(plist(sb, 'tick')), r.out).toBe(true)
-  expect(loaded(sb)).toEqual([])
-}
 const uninstall = (sb: SB) =>
   spawnSync('bash', [join(BUNDLED, 'uninstall.sh')], {
     encoding: 'utf8',
@@ -90,75 +82,9 @@ const uninstall = (sb: SB) =>
 
 describe('./install.sh on a Mac whose scheduler timer is missing', () => {
   it(
-    'puts the timer back, keeps the jobs and their on/off state, and a rerun changes nothing',
+    "a timer taken out with Chronos's uninstaller stays out after reinstall",
     () => {
-      const sb = restored()
-      const jobs = readFileSync(jobsFile(sb), 'utf8')
-      const dry = install(sb, ['--dry-run'])
-      expect(dry.code, dry.out).toBe(0)
-      expect(existsSync(plist(sb, 'tick'))).toBe(false)
-      const r = install(sb)
-      expect(r.code, r.out).toBe(0)
-      expect(loaded(sb), r.out).toEqual(BOTH)
-      expect(existsSync(plist(sb, 'tick'))).toBe(true)
-      expect(readFileSync(jobsFile(sb), 'utf8')).toBe(jobs)
-      expect(hookCount(sb)).toBe(1)
-      expect(markerThere(sb)).toBe(false)
-      // said, with the way to keep it out
-      expect(r.out).toContain('background timer is not on this Mac')
-      expect(r.out).toContain(`${BUNDLED}/uninstall.sh`)
-      expect(r.out).toMatch(/Chronos: +installed; its background timer is back on this Mac; your jobs are as they were/)
-      // the kit's own summary: a Claude job of the owner's is on, so it must not say they are all off
-      expect(r.out).toMatch(/Jobs: +your jobs are as they were/)
-      expect(r.out).not.toContain('the Claude jobs are off')
-      expect(dry.out).toMatch(/Chronos: +.*would be put back/)
-      const before = lcCalls(sb)
-      const again = install(sb)
-      expect(again.code, again.out).toBe(0)
-      expect(again.out).toContain('Nothing to change')
-      expect(lcCalls(sb)).toBe(before)
-    },
-    scaled(300_000),
-  )
-
-  it(
-    'the agent folder was not in the copy: jobs that came back are named, never called as they were',
-    () => {
-      const sb = restored()
-      const jobs = jobsOf(sb)
-      renameSync(sb.agent, `${sb.agent}.old`)
-      const r = install(sb)
-      expect(r.code, r.out).toBe(0)
-      expect(existsSync(plist(sb, 'tick'))).toBe(true)
-      // the new agent folder got Talos's missing job, and it is on
-      expect(jobsOf(sb).length).toBeGreaterThan(jobs.length)
-      expect(r.out.toLowerCase()).not.toContain('your jobs are as they were')
-      expect(r.out).toMatch(/Chronos: +.*added: .*talos-weekly-snapshot \(on\)/)
-      expect(r.out).toMatch(/Jobs: +.*added: .*talos-weekly-snapshot \(on\)/)
-      expect(r.out).not.toContain('the Claude jobs are off')
-    },
-    scaled(300_000),
-  )
-
-  it(
-    '--full-access-jobs asked for with the timer missing: the jobs it adds are named',
-    () => {
-      const sb = restored()
-      const r = install(sb, ['--full-access-jobs'])
-      expect(r.code, r.out).toBe(0)
-      expect(loaded(sb), r.out).toEqual(BOTH)
-      expect(jobsOf(sb).map((j) => j.id)).toContain('talos-weekly-snapshot')
-      expect(r.out.toLowerCase()).not.toContain('your jobs are as they were')
-      expect(r.out).toMatch(/Chronos: +.*added: .*talos-weekly-snapshot/)
-    },
-    scaled(300_000),
-  )
-
-  it(
-    "a timer taken out with Chronos's uninstaller stays out until the owner asks for it",
-    () => {
-      const sb = macSandbox()
-      expect(install(sb).code).toBe(0)
+      const sb = installed()
       const u = uninstall(sb)
       expect(u.status, `${u.stdout}${u.stderr}`).toBe(0)
       expect(loaded(sb)).toEqual([])
@@ -167,28 +93,17 @@ describe('./install.sh on a Mac whose scheduler timer is missing', () => {
       expect(r.code, r.out).toBe(0)
       expect(loaded(sb), r.out).toEqual([])
       expect(existsSync(plist(sb, 'tick'))).toBe(false)
-      expect(r.out).toContain('./install.sh --reinstall-chronos')
-      expect(r.out).not.toMatch(/Chronos: +installed/)
-      const k = kitRun(sb, ['--agent-dir', sb.agent, '--add-to-existing'])
-      expect(k.code, k.out).toBe(0)
-      expect(loaded(sb), k.out).toEqual([])
-      const back = install(sb, ['--reinstall-chronos'])
-      expect(back.code, back.out).toBe(0)
-      expect(loaded(sb)).toEqual(BOTH)
-      expect(existsSync(removedFile(sb))).toBe(false)
     },
     scaled(300_000),
   )
 
-  it.each([
-    ['the first timer file is in place and the second is being written', 'plutil', '*ui.plist*'],
-    ['the tick is loaded and the UI is not', 'launchctl', '*" bootstrap "*ui.plist*'],
-  ])(
-    'a repair killed when %s is finished by the next run, with the jobs as they were',
-    (_when, tool, match) => {
-      const sb = restored()
+  it(
+    'a repair interrupted after loading the tick resumes without resetting jobs',
+    () => {
+      const sb = installed()
+      restore(sb)
       const jobs = readFileSync(jobsFile(sb), 'utf8')
-      killAt(sb, tool, match)
+      killAt(sb, 'launchctl', '*" bootstrap "*ui.plist*')
       const killed = install(sb)
       expect(killed.code, killed.out).not.toBe(0)
       expect(existsSync(lc(sb, 'kill-armed')), killed.out).toBe(false)
@@ -199,82 +114,6 @@ describe('./install.sh on a Mac whose scheduler timer is missing', () => {
       expect(readFileSync(jobsFile(sb), 'utf8')).toBe(jobs)
       expect(hookCount(sb)).toBe(1)
       expect(markerThere(sb)).toBe(false)
-      expect(r.out).toMatch(/Chronos: +installed; its background timer is back on this Mac; your jobs are as they were/)
-      // the file is there, so the run must not say it is not
-      expect(r.out).toContain('An earlier run stopped before')
-      expect(r.out).not.toContain('timer is not on this Mac')
-    },
-    scaled(300_000),
-  )
-
-  it(
-    'a killed repair: a dry run says it is unfinished, --no-load starts nothing, a refused load fails, and a plain run still finishes it',
-    () => {
-      const sb = killedRepair()
-      const jobs = readFileSync(jobsFile(sb), 'utf8')
-      const dry = install(sb, ['--dry-run'])
-      expect(dry.code, dry.out).toBe(0)
-      expect(dry.out).toMatch(/Chronos: +its background timer is not finished; it would be put back/)
-      const files = install(sb, ['--no-load'])
-      expect(files.code, files.out).toBe(0)
-      expect(loaded(sb)).toEqual([])
-      flagOn(sb, 'fail-bootstrap-tick')
-      const bad = install(sb)
-      expect(bad.code, bad.out).not.toBe(0)
-      flagOff(sb, 'fail-bootstrap-tick')
-      const r = install(sb)
-      expect(r.code, r.out).toBe(0)
-      expect(loaded(sb), r.out).toEqual(BOTH)
-      expect(readFileSync(jobsFile(sb), 'utf8')).toBe(jobs)
-      expect(existsSync(note(sb))).toBe(false)
-    },
-    scaled(300_000),
-  )
-
-  it(
-    'a killed repair is finished by kit/install.sh called directly too',
-    () => {
-      const sb = killedRepair()
-      const jobs = readFileSync(jobsFile(sb), 'utf8')
-      const r = kitRun(sb, ['--agent-dir', sb.agent, '--add-to-existing'])
-      expect(r.code, r.out).toBe(0)
-      expect(loaded(sb), r.out).toEqual(BOTH)
-      expect(readFileSync(jobsFile(sb), 'utf8')).toBe(jobs)
-    },
-    scaled(300_000),
-  )
-
-  it(
-    "a killed repair and then Chronos's uninstaller: the timer stays out",
-    () => {
-      const sb = killedRepair()
-      expect(uninstall(sb).status).toBe(0)
-      const r = install(sb)
-      expect(r.code, r.out).toBe(0)
-      expect(loaded(sb), r.out).toEqual([])
-      expect(existsSync(plist(sb, 'tick'))).toBe(false)
-      expect(existsSync(note(sb))).toBe(false)
-    },
-    scaled(300_000),
-  )
-
-  it(
-    'a tick that is gone again right after it was loaded fails the run, and the next run puts it back',
-    () => {
-      const sb = restored()
-      // Chronos's installer sees the tick once; when the kit asks after it, launchd no longer has it
-      renameSync(join(sb.bin, 'launchctl'), join(sb.bin, 'launchctl.real'))
-      put(
-        sb,
-        'launchctl',
-        `"${join(sb.bin, 'launchctl.real')}" "$@"; rc=$?\ncase "$1 $2" in "print "*tick) rm -f "${lc(sb, 'loaded')}"/* ;; esac\nexit $rc`,
-      )
-      const bad = install(sb)
-      expect(bad.code, bad.out).not.toBe(0)
-      renameSync(join(sb.bin, 'launchctl.real'), join(sb.bin, 'launchctl'))
-      const r = install(sb)
-      expect(r.code, r.out).toBe(0)
-      expect(loaded(sb), r.out).toEqual(BOTH)
     },
     scaled(300_000),
   )

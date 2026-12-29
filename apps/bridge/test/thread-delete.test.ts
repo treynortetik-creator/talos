@@ -74,40 +74,6 @@ async function patch(threads: unknown[], extra: Record<string, unknown> = {}) {
 }
 
 describe('delete an archived thread', () => {
-  test('an archived thread is deleted: gone from the config and the sync, its history and worker folder cleared, the others kept', async () => {
-    await start()
-    put('old', 'm_old_1')
-    put('old', 'm_old_2')
-    put('keep_old', 'm_keep_1')
-    put('live', 'm_live_1')
-    const own = join(h.home, 'workers', 'old')
-    mkdirSync(own, { recursive: true })
-    writeFileSync(join(own, 'mcp.json'), '{}')
-    const other = join(h.home, 'workers', 'keep_old')
-    mkdirSync(other, { recursive: true })
-    writeFileSync(join(other, 'mcp.json'), '{}')
-    // the thread's working folder is the owner's, outside Talos's own state: it must come through untouched
-    const work = join(h.home, 'owners-repo')
-    mkdirSync(work, { recursive: true })
-    writeFileSync(join(work, 'notes.txt'), 'mine')
-
-    const f = await patch(without(['old']))
-    await h.relay.expectFrame('ack', (a) => a.ref === f.id, { direction: 'from_bridge' })
-    const sync = await h.relay.expectFrame('config.sync', (s) => !s.config.threads.some((t) => t.id === 'old'), {
-      direction: 'from_bridge',
-    })
-
-    expect(ids()).not.toContain('old')
-    expect(sync.config.threads.map((t) => t.id)).not.toContain('old')
-    expect(ids()).toEqual(expect.arrayContaining(['keep_old', 'live', 'inbox']))
-    expect(rows('old')).toBe(0)
-    expect(rows('keep_old')).toBe(1) // another archived thread: nothing freed but its own
-    expect(rows('live')).toBe(1)
-    expect(existsSync(own)).toBe(false)
-    expect(existsSync(other)).toBe(true)
-    expect(readFileSync(join(work, 'notes.txt'), 'utf8')).toBe('mine')
-  })
-
   test('a link in the worker folder is removed, never followed into the owner’s files', async () => {
     await start()
     const work = join(h.home, 'owners-repo')

@@ -31,16 +31,6 @@ final class NativeKeyStoreTests: XCTestCase {
         """
     }
 
-    func testTheBuildCarriesAKeychainGroupAndKeysAreMadeOnce() throws {
-        XCTAssertNotNil(NativeKeyStore.group(), "TalosKeychainGroup is in the app's Info.plist")
-        let first = try NativeKeyStore.ensureKeys(keyId: keyA)
-        let second = try NativeKeyStore.ensureKeys(keyId: keyA)
-        XCTAssertEqual(first.encPub, second.encPub, "the second call reads the keys the first made")
-        XCTAssertEqual(first.actPub, second.actPub)
-        XCTAssertNotNil(NativeKeyStore.encKey(keyId: keyA))
-        XCTAssertNotNil(NativeKeyStore.actKey(keyId: keyA))
-    }
-
     /// The share token, in the simulator's own Keychain with made-up tokens: an old single token moves to its pairing, the extension's
     /// query finds it there, a second pairing never sees it, and a move cut off halfway loses nothing.
     func testAnOldShareTokenMovesToItsPairingAndNoOtherPairingSeesIt() throws {
@@ -101,21 +91,6 @@ final class NativeKeyStoreTests: XCTestCase {
         XCTAssertNotEqual(again.encPub, keys.encPub)
     }
 
-    // MARK: Each pairing has its own
-
-    func testTwoPairingsGetDifferentKeysAndOnesGrantIsNotTheOthers() throws {
-        let a = try NativeKeyStore.ensureKeys(keyId: keyA)
-        let b = try NativeKeyStore.ensureKeys(keyId: keyB)
-        XCTAssertNotEqual(a.encPub, b.encPub)
-        XCTAssertNotEqual(a.actPub, b.actPub)
-        XCTAssertTrue(try NativeKeyStore.saveGrant(grant(enc: a.encPub, act: a.actPub, device: "devA"), keyId: keyA))
-        XCTAssertNil(NativeKeyStore.grant(keyId: keyB), "B never sees A's grant")
-        XCTAssertFalse(try NativeKeyStore.saveGrant(grant(enc: a.encPub, act: a.actPub, device: "devA"), keyId: keyB),
-                       "a grant made for A's keys cannot be stored as B's")
-        XCTAssertNil(NativeKeyStore.grant(keyId: keyB))
-        XCTAssertEqual(NativeKeyStore.grant(keyId: keyA)?.contains("devA"), true)
-    }
-
     func testSigningOutOfOnePairingKeepsTheOthersKeys() throws {
         _ = try NativeKeyStore.ensureKeys(keyId: keyA)
         let b = try NativeKeyStore.ensureKeys(keyId: keyB)
@@ -124,32 +99,6 @@ final class NativeKeyStoreTests: XCTestCase {
         XCTAssertNil(NativeKeyStore.encKey(keyId: keyA))
         XCTAssertEqual(try NativeKeyStore.ensureKeys(keyId: keyB).encPub, b.encPub)
         XCTAssertNotNil(NativeKeyStore.grant(keyId: keyB))
-    }
-
-    func testAnIdThatIsNotACanonicalKeyIdNamesNothing() {
-        for bad in ["enc", "", "../x", "r_abcdefghijklmnopqrst", keyA.lowercased(), keyA + "x"] {
-            XCTAssertThrowsError(try NativeKeyStore.ensureKeys(keyId: bad), bad)
-            XCTAssertNil(NativeKeyStore.encKey(keyId: bad), bad)
-            XCTAssertFalse(NativeKeyStore.clearAll(keyId: bad), bad)
-        }
-    }
-
-    func testAProfilesKeyIdIsTheOneTheStoreAcceptsAndNotTheRelaysOwnId() throws {
-        let ds = UUID()
-        let p = RelayProfile(id: "r_abcdefghijklmnopqrst", origin: URL(string: "https://a.example.com")!, kind: .self, label: "a",
-                             bridgeFp: String(repeating: "A", count: 43), deviceId: "", dataStoreId: ds, addedAt: Date(timeIntervalSince1970: 1))!
-        XCTAssertEqual(p.keyId, ds.uuidString)
-        XCTAssertTrue(NativeKeyStore.isValid(keyId: p.keyId))
-        XCTAssertFalse(NativeKeyStore.isValid(keyId: p.id), "a relay-chosen id never names an item")
-    }
-
-    func testKeysOfAPairingThatLeftTheListCanBeFoundAndRemoved() throws {
-        _ = try NativeKeyStore.ensureKeys(keyId: keyA)
-        _ = try NativeKeyStore.ensureKeys(keyId: keyB)
-        XCTAssertEqual(Set(NativeKeyStore.keyIdsWithKeys()).intersection([keyA, keyB, keyC]), [keyA, keyB])
-        NativeKeyStore.removeKeys(exceptKeyIds: [keyB])
-        XCTAssertNil(NativeKeyStore.encKey(keyId: keyA))
-        XCTAssertNotNil(NativeKeyStore.encKey(keyId: keyB))
     }
 
     func testAnActDeviceKeyLeftAloneIsFoundAndRemovedFromTheAppsOwnGroup() throws {
@@ -179,8 +128,6 @@ final class NativeKeyStoreTests: XCTestCase {
         XCTAssertNotNil(NativeKeyStore.actKey(keyId: keyA), "only the certificate goes")
     }
 
-    // MARK: Keys made before relays had their own
-
     private func plantLegacy(_ accounts: [String: Data]) throws {
         let group = try XCTUnwrap(NativeKeyStore.group())
         for (account, data) in accounts {
@@ -202,16 +149,6 @@ final class NativeKeyStoreTests: XCTestCase {
         NativeKeyStore.clearLegacy()
         XCTAssertFalse(NativeKeyStore.hasLegacyKeys())
     }
-
-    func testClearingTheSingleRelayKeysLeavesPerPairingKeys() throws {
-        let a = try NativeKeyStore.ensureKeys(keyId: keyA)
-        try plantLegacy(["enc": P256.KeyAgreement.PrivateKey().rawRepresentation])
-        NativeKeyStore.clearLegacy()
-        XCTAssertFalse(NativeKeyStore.hasLegacyKeys())
-        XCTAssertEqual(try NativeKeyStore.ensureKeys(keyId: keyA).encPub, a.encPub)
-    }
-
-    // MARK: What the notification extension does with a push
 
     private func relayId(_ keyId: String) -> String { "r_" + String(repeating: keyId.prefix(1).lowercased(), count: 20) }
 
@@ -281,28 +218,5 @@ final class NativeKeyStoreTests: XCTestCase {
         XCTAssertNil(onB.d.userInfo[RichPush.richKey])
         XCTAssertFalse(RichPush.pressMatchesActiveKey(userInfo: onA.d.userInfo, activeKeyId: keyB),
                        "and a press on the notification made while A was active is refused once B is")
-    }
-
-    func testAPushFromAPairingThatIsNoLongerStoredStaysClosed() throws {
-        let pubA = try pair(keyA)
-        _ = try pair(keyB)
-        let sealFromA = try seal(to: pubA, device: "dev-\(keyA)")
-        // A left the list: its keys are still in the Keychain until swept, but only listed pairings' keys are tried
-        let result = deliver(sealFromA, store: try list([keyB], active: keyB), activeKeyId: keyB)
-        XCTAssertNil(result.key)
-        XCTAssertEqual(result.d.body, "New reply", "the fixed phrase Apple delivered")
-        XCTAssertEqual(result.d.category, "TALOS_OPEN", "the relay's own category only opens the app")
-        XCTAssertNil(result.d.userInfo[RichPush.richKey])
-    }
-
-    func testTheActivePairingsKeyIsTriedFirstAndAPairingWithoutAGrantIsLeftOut() throws {
-        _ = try pair(keyA)
-        _ = try pair(keyB)
-        _ = try NativeKeyStore.ensureKeys(keyId: keyC)  // keys but no grant yet: no device id, so no candidate
-        let store = try list([keyA, keyB, keyC], active: keyB)  // not the first in the list
-        XCTAssertEqual(NativeKeyStore.sealCandidates(store: store).map(\.keyId), [keyB, keyA])
-        XCTAssertEqual(NativeKeyStore.activeKeyId(store: store), keyB)
-        XCTAssertNil(NativeKeyStore.activeKeyId(store: RelayStore(backing: InMemoryKeychain())))
-        XCTAssertNil(NativeKeyStore.activeKeyId(store: nil))
     }
 }

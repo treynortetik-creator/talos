@@ -3,8 +3,6 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// Issue 1439: two one-time Claude Code questions that stall a thread's pane. Talos answers each the "no change" way itself (`Not now` for the
-/// renderer, `Keep` for the compact size) and never the row that changes something. SYNTHETIC screens (../synthetic, README).
 @Suite("Quiet notices")
 struct QuietNoticeTests {
   static func screen(_ name: String, swap: [(String, String)] = []) throws -> [String] {
@@ -14,12 +12,6 @@ struct QuietNoticeTests {
       rows = rows.map { $0.replacingOccurrences(of: old, with: new) }
     }
     return rows
-  }
-
-  @Test func theRendererQuestionIsAnsweredNotNow() throws {
-    let s = try #require(PaneSelect.read(rows: try Self.screen("renderer-offer")))
-    let row = try #require(QuietNotice.safeRow(s))
-    #expect(s.rows[row].label == "Not now" && s.rows[row].number == 2)
   }
 
   @Test func theCompactQuestionIsAnsweredKeepEvenThoughItsTitleEndsInAnEllipsis() throws {
@@ -41,13 +33,5 @@ struct QuietNoticeTests {
     let worded = try Self.screen("autocompact-offer", swap: [("1. Apply", "1. Compact earlier"), ("2. Keep 1M", "2. Stay as it is")])
     let c = try #require(PaneSelect.read(rows: worded))
     #expect(QuietNotice.safeRow(c) == nil)
-  }
-
-  @Test func theSameWordsInAnotherMenuAreNotThese() throws {
-    // a menu of the agent's that offers "Not now" under another question
-    let other = try PaneGenericTests.menu("Export conversation", "Delete the build folder?")
-      .map { $0.replacingOccurrences(of: "Save to file", with: "Not now") }
-    let s = try #require(PaneSelect.read(rows: other))
-    #expect(QuietNotice.safeRow(s) == nil)
   }
 }

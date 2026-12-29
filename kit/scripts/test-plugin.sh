@@ -37,6 +37,7 @@ if ! command -v timeout >/dev/null 2>&1; then
 # timeout SECONDS COMMAND...: exit 124 when the time runs out, else the command's own status
 my $s = shift; my $pid = fork() // die "fork: $!"; if (!$pid) { exec @ARGV; exit 127 }
 $SIG{ALRM} = sub { kill 'TERM', $pid; sleep 1; kill 'KILL', $pid; waitpid $pid, 0; exit 124 }; alarm $s;
+$SIG{TERM} = sub { kill 'TERM', $pid; waitpid $pid, 0; exit 143 };   # stopped early: the command goes too
 waitpid $pid, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
 PL
   chmod +x "$SB/bin/timeout"; export PATH="$SB/bin:$PATH"
@@ -138,14 +139,18 @@ printf '%s\n' "$out" | sed 's/^/    | /' | grep -E 'FAIL' | head -12
 mut(){ rm -rf "$SB/mut"; mkdir -p "$SB/mut"; cp -R "$R1" "$SB/mut/talos-kit"; chmod -R u+w "$SB/mut"; }
 mut; sed -i.orig 's/^    ROOT = find_agent_root()$/    ROOT = CODE_ROOT/' "$SB/mut/talos-kit/hooks/_talos_common.py"; rm -f "$SB/mut/talos-kit/hooks/_talos_common.py.orig"
 cmp -s "$R1/hooks/_talos_common.py" "$SB/mut/talos-kit/hooks/_talos_common.py" && no "[mutation] the harness patch did not apply"
-python3 "$KIT/scripts/fixtures/plugin-hook-probes.py" "$SB/mut/talos-kit" "$SB/probe-mut1" >/dev/null 2>&1 && no "[mutation] hooks that use their own folder as the agent (old _talos_common) still pass the probes" || ok "[mutation] the old rule in _talos_common (root = own folder) turns the probes red"
+TALOS_PROBE_FAIL_FAST=1 python3 "$KIT/scripts/fixtures/plugin-hook-probes.py" "$SB/mut/talos-kit" "$SB/probe-mut1" >/dev/null 2>&1 && no "[mutation] hooks that use their own folder as the agent (old _talos_common) still pass the probes" || ok "[mutation] the old rule in _talos_common (root = own folder) turns the probes red"
 mut; sed -i.orig 's/^PROJECT_DIR = _find_project_dir()$/PROJECT_DIR = CODE_ROOT/' "$SB/mut/talos-kit/hooks/session-start.py"; rm -f "$SB/mut/talos-kit/hooks/session-start.py.orig"
-python3 "$KIT/scripts/fixtures/plugin-hook-probes.py" "$SB/mut/talos-kit" "$SB/probe-mut2" >/dev/null 2>&1 && no "[mutation] session-start with root = own folder still passes the probes" || ok "[mutation] the old rule in session-start turns the probes red"
+TALOS_PROBE_FAIL_FAST=1 python3 "$KIT/scripts/fixtures/plugin-hook-probes.py" "$SB/mut/talos-kit" "$SB/probe-mut2" >/dev/null 2>&1 && no "[mutation] session-start with root = own folder still passes the probes" || ok "[mutation] the old rule in session-start turns the probes red"
 
 # ================================================================ 3. plugin-move
 # a legacy agent: what install.sh made before the plugin layout (every hook copied in, settings.json from the template), plus
 # an owner's own hook and permission grant
 legacy_agent(){ local d="$1"
+  if [ -d "$SB/base-legacy" ]; then
+    cp -Rp "$SB/base-legacy" "$d" || exit 2
+    return
+  fi
   mkdir -p "$d"; ( cd "$KIT" && tar --exclude='./.git' --exclude='__pycache__' --exclude='*.pyc' --exclude='./scripts/fixtures' --exclude='./docs' \
       --exclude='./.releaseignore' --exclude='./bin' --exclude='./migrations' -cf - . ) | ( cd "$d" && tar -xf - )
   mkdir -p "$d/.claude" "$d/memory/briefs"; cp "$d/templates/dot-claude/settings.json" "$d/.claude/settings.json"
@@ -159,11 +164,17 @@ s["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "python3 \"$
 s["permissions"]["allow"] = ["Bash(ls)"]
 json.dump(s, open(p, "w"), indent=2)
 PY
+  cp -Rp "$d" "$SB/base-legacy" || exit 2
 }
 fresh_home h3; export TALOS_APP_HOME="$HOME/app"; mkdir -p "$TALOS_APP_HOME/last-good"
 LA="$HOME/legacy"; legacy_agent "$LA"; V3="$TALOS_VENDOR_DIR/kit"
 python3 "$KIT/scripts/plugin-release.py" build --vendor "$V3" --activate >/dev/null 2>&1 && ok "plugin-release.py builds a release and activates it" || no "plugin-release.py build failed"
 REL3="$(vendor_release "$V3")"
+# Each migration gets its own copy of the same activated release.
+cp -Rp "$V3" "$SB/base-vendor" || exit 2
+copy_vendor() {
+  mkdir -p "$(dirname "$1")" && cp -Rp "$SB/base-vendor" "$1" || exit 2
+}
 cp -p "$LA/.claude/settings.json" "$SB/settings.orig"; H_HOOKS="$(hash_tree "$LA/hooks")"; H_SCRIPTS="$(hash_tree "$LA/scripts")"; H_DATA="$(cd "$LA" && hash_data memory wiki .learnings)"
 ID="$(ls "$REL3/migrations" | sed -n 's/\.sh$//p' | tail -1)"
 out="$(cd "$LA" && python3 "$REL3/scripts/talos-migrate.py" up --agent "$LA" 2>&1)"; rc=$?
@@ -221,12 +232,12 @@ assert now["hooks"] == orig["hooks"], "hooks differ"
 PY
 ls "$LA/.claude" | grep -q 'bak-.*-down' && ok "down keeps a .bak of the settings.json it replaced" || no "no -down .bak"
 # no last-good store: the .bak is the saved copy, and the output says so
-fresh_home h3b; LB="$HOME/legacy"; legacy_agent "$LB"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$TALOS_VENDOR_DIR/kit" --activate >/dev/null 2>&1
+fresh_home h3b; LB="$HOME/legacy"; legacy_agent "$LB"; copy_vendor "$TALOS_VENDOR_DIR/kit"
 out="$(cd "$LB" && python3 "$(vendor_release "$TALOS_VENDOR_DIR/kit")/scripts/talos-migrate.py" up --agent "$LB" 2>&1)"
 { <<<"$out" grep -q 'restore-last-good store is not reachable' && ls "$LB/.claude" | grep -q "settings.json.bak-$ID"; } && ok "without a restore-last-good store the .bak next to settings.json is the saved copy, and plugin-move says so" || no "no-store path wrong" "$out"
 
 # #2268: a guard of the owner's still refuses (exit 2) after the move, whatever it is called; one that can't follow stops the move with nothing changed
-fresh_home h3d; LD8="$HOME/legacy"; legacy_agent "$LD8"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$TALOS_VENDOR_DIR/kit" --activate >/dev/null 2>&1
+fresh_home h3d; LD8="$HOME/legacy"; legacy_agent "$LD8"; copy_vendor "$TALOS_VENDOR_DIR/kit"
 printf '#!/bin/sh\nexit 2\n' > "$LD8/hooks/my-guard"; cp "$LD8/hooks/my-guard" "$LD8/scripts/guard.sh"; cp "$LD8/hooks/my-guard" "$LD8/hooks/local.sh"; chmod +x "$LD8/hooks/my-guard"
 printf 'cd "$(dirname "$0")/.." && [ -f .talos-version ] && exit 2\n' > "$LD8/hooks/up.sh"
 # a guard whose helper goes up from its own place, and a wrapper of the owner's own folder that calls a file that will move
@@ -253,7 +264,7 @@ out="$(move8)"; rc=$?; got="$(python3 -c 'import json,sys; [print(h["command"]) 
 { [ "$rc" = 0 ] && [ -L "$LD8/hooks" ] && [ "$got" = "2 2 " ]; } && ok "a guard with no extension and one in scripts/ still refuse after the move" || no "a guard went off with the move (rc=$rc, exits: $got)" "$out"
 
 # #2268 again: an old template's retired hook, a guard moved without Talos's files, a link, a program, a wrapper's wrapper, a re-run
-fresh_home h3e; LD8="$HOME/legacy"; legacy_agent "$LD8"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$TALOS_VENDOR_DIR/kit" --activate >/dev/null 2>&1
+fresh_home h3e; LD8="$HOME/legacy"; legacy_agent "$LD8"; copy_vendor "$TALOS_VENDOR_DIR/kit"
 REL9="$(vendor_release "$TALOS_VENDOR_DIR/kit")"; mkdir -p "$LD8/my-hooks/alone"
 # what the 1.2.0 template registered, as it was written then
 old9='f="$CLAUDE_PROJECT_DIR/hooks/tg-claim-check.py"; [ -f "$f" ] || exit 0; command -v python3 >/dev/null 2>&1 || exit 0; python3 "$f" pre'
@@ -293,7 +304,7 @@ out="$(bash "$KIT/scripts/upgrade.sh" --into "$A" --dry-run 2>&1)"; rc=$?
 python3 "$KIT/scripts/settings-merge.py" --agent-dir "$A" 2>&1 | grep 'is already registered' >/dev/null && ok "settings-merge.py works on a plugin agent as on any other: its settings.json registers the hooks, so it finds nothing to add" || no "settings-merge.py output for a plugin agent" "$(python3 "$KIT/scripts/settings-merge.py" --agent-dir "$A" 2>&1 | head -4)"
 
 # the runner checks the zone rule and the contract (and these checks fail when the runner is broken: see the mutations below)
-fresh_home h3c; python3 "$KIT/scripts/plugin-release.py" build --vendor "$TALOS_VENDOR_DIR/kit" --activate >/dev/null 2>&1
+fresh_home h3c; copy_vendor "$TALOS_VENDOR_DIR/kit"
 R2="$SB/r2/talos-kit"; rm -rf "$SB/r2"; mkdir -p "$SB/r2"; cp -R "$(vendor_release "$TALOS_VENDOR_DIR/kit")" "$R2"; chmod -R u+w "$SB/r2"
 mini(){ rm -rf "$HOME/mini"; mkdir -p "$HOME/mini/memory" "$HOME/mini/wiki"; echo state > "$HOME/mini/memory/STATE.md"; echo "# me" > "$HOME/mini/CLAUDE.md"; printf 'version=1\nmigration=%s\n' "$ID" > "$HOME/mini/.talos-version"; }
 newmig(){ printf '#!/usr/bin/env bash\n%s\n' "$2" > "$R2/migrations/$1.sh"; }
@@ -324,7 +335,7 @@ fresh_home h6; OLDAGENT="$HOME/old"; legacy_agent "$OLDAGENT"
 
 # ================================================================ 7. review fixes (each check below failed before its fix)
 # R1-3. no --agent and no agent folder around: refuse, change nothing (never fall back to the working directory)
-fresh_home h7; V7="$TALOS_VENDOR_DIR/kit"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$V7" --activate >/dev/null 2>&1; REL7="$(vendor_release "$V7")"
+fresh_home h7; V7="$TALOS_VENDOR_DIR/kit"; copy_vendor "$V7"; REL7="$(vendor_release "$V7")"
 mkdir -p "$HOME/work/sub"; echo keep > "$HOME/work/note.txt"; H7="$(hash_tree "$HOME")"; bad7=""
 for c in up down status; do
   for w in "$HOME" "$HOME/work/sub"; do
@@ -373,7 +384,7 @@ PY
 # R1-5 + R1-13. owner hooks in every spelling follow to custom/hooks and still find _talos_common; kit hooks by absolute path stay;
 # every file only the owner had is copied (nested, dot files) or named in a printed line
 fresh_home h7c; export TALOS_APP_HOME="$HOME/app"; LC="$HOME/legacy"; legacy_agent2 "$LC"; V7c="$TALOS_VENDOR_DIR/kit"
-python3 "$KIT/scripts/plugin-release.py" build --vendor "$V7c" --activate >/dev/null 2>&1; REL7c="$(vendor_release "$V7c")"
+copy_vendor "$V7c"; REL7c="$(vendor_release "$V7c")"
 cp -p "$LC/.claude/settings.json" "$SB/settings.7c"; H_HOOKS7="$(hash_tree "$LC/hooks")"; H_SCRIPTS7="$(hash_tree "$LC/scripts")"
 LCREAL="$(cd "$LC" && pwd -P)"
 out="$(python3 "$REL7c/scripts/talos-migrate.py" up --agent "$LC" 2>&1)"; rc=$?; ID7="$(ls "$REL7c/migrations" | sed -n 's/\.sh$//p' | tail -1)"
@@ -415,7 +426,7 @@ out2="$(python3 "$REL7c/scripts/talos-migrate.py" down --agent "$LC" 2>&1)"; rc=
 { [ "$rc" = 0 ] && cmp -s "$LC/.claude/settings.json" "$SB/settings.7c" && [ "$(hash_tree "$LC/hooks")" = "$H_HOOKS7" ] && [ "$(hash_tree "$LC/scripts")" = "$H_SCRIPTS7" ]; } && ok "down after all of that: settings.json, hooks/ and scripts/ are byte for byte what they were" || no "down did not restore (rc=$rc)" "$out2"
 
 # R1-4. plugin-move.json is written once, before the settings change; a second up (through a symlinked TALOS_KIT_HOME) does not replace it
-fresh_home h7d; LD="$HOME/legacy"; legacy_agent "$LD"; V7d="$TALOS_VENDOR_DIR/kit"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$V7d" --activate >/dev/null 2>&1; REL7d="$(vendor_release "$V7d")"
+fresh_home h7d; LD="$HOME/legacy"; legacy_agent "$LD"; V7d="$TALOS_VENDOR_DIR/kit"; copy_vendor "$V7d"; REL7d="$(vendor_release "$V7d")"
 cp -p "$LD/.claude/settings.json" "$SB/settings.7d"
 python3 "$REL7d/scripts/talos-migrate.py" up --agent "$LD" >/dev/null 2>&1; ln -s "$V7d" "$HOME/vlink"
 REC1="$(cat "$LD/.talos-pre-plugin/plugin-move.json")"; S1="$(cat "$LD/.claude/settings.json")"
@@ -424,7 +435,7 @@ out="$(TALOS_AGENT="$LD" TALOS_RELEASE="$REL7d" TALOS_KIT_HOME="$HOME/vlink" TAL
 out="$(python3 "$REL7d/scripts/talos-migrate.py" down --agent "$LD" 2>&1)"
 cmp -s "$LD/.claude/settings.json" "$SB/settings.7d" && ok "up, up again, down: settings.json is back to its original bytes" || no "down after a second up did not restore the original settings.json" "$out"
 # a crash between the two writes (record first, then settings), then a re-run, then down
-fresh_home h7e; LE="$HOME/legacy"; legacy_agent "$LE"; V7e="$TALOS_VENDOR_DIR/kit"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$V7e" --activate >/dev/null 2>&1; REL7e="$(vendor_release "$V7e")"
+fresh_home h7e; LE="$HOME/legacy"; legacy_agent "$LE"; V7e="$TALOS_VENDOR_DIR/kit"; copy_vendor "$V7e"; REL7e="$(vendor_release "$V7e")"
 cp -p "$LE/.claude/settings.json" "$SB/settings.7e"
 python3 - "$REL7e/scripts/plugin-settings.py" "$LE" "$REL7e" "$V7e" "$ID7" <<'PY'
 import argparse, importlib.util, sys
@@ -447,7 +458,7 @@ out="$(python3 "$REL7e/scripts/talos-migrate.py" down --agent "$LE" 2>&1)"
 { [ "$rc" = 0 ] && cmp -s "$LE/.claude/settings.json" "$SB/settings.7e"; } && ok "a crash between the two writes, a re-run of up, then down: settings.json is back to its original bytes" || no "crash-then-rerun lost the original settings.json (up rc=$rc)" "$out"
 
 # R1-6. down is crash-safe and re-runnable
-fresh_home h7f; export TALOS_APP_HOME="$HOME/app"; LF="$HOME/legacy"; legacy_agent "$LF"; V7f="$TALOS_VENDOR_DIR/kit"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$V7f" --activate >/dev/null 2>&1; REL7f="$(vendor_release "$V7f")"
+fresh_home h7f; export TALOS_APP_HOME="$HOME/app"; LF="$HOME/legacy"; legacy_agent "$LF"; V7f="$TALOS_VENDOR_DIR/kit"; copy_vendor "$V7f"; REL7f="$(vendor_release "$V7f")"
 cp -p "$LF/.claude/settings.json" "$SB/settings.7f"; HH="$(hash_tree "$LF/hooks")"; HS="$(hash_tree "$LF/scripts")"
 down7(){ python3 "$REL7f/scripts/talos-migrate.py" down --agent "$LF" 2>&1; }
 python3 "$REL7f/scripts/talos-migrate.py" up --agent "$LF" >/dev/null 2>&1
@@ -468,7 +479,7 @@ out="$(python3 "$LG/scripts/talos-migrate.py" down --agent "$LG" 2>&1)"; rc=$?
   && ok "down on a fresh plugin install refuses with a plain line, keeps the marker, claims no success, changes nothing" || no "down on a fresh install did something or claimed success (rc=$rc)" "$out"
 
 # R1-8. live writes (a running session's .learnings, logs, stamps) are not a broken rule; a real one says the marker was not advanced and how to recover
-fresh_home h7h; V7h="$TALOS_VENDOR_DIR/kit"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$V7h" --activate >/dev/null 2>&1
+fresh_home h7h; V7h="$TALOS_VENDOR_DIR/kit"; copy_vendor "$V7h"
 R7h="$SB/r7h/talos-kit"; rm -rf "$SB/r7h"; mkdir -p "$SB/r7h"; cp -R "$(vendor_release "$V7h")" "$R7h"; chmod -R u+w "$SB/r7h"
 mini7(){ rm -rf "$HOME/mini"; mkdir -p "$HOME/mini/memory" "$HOME/mini/.learnings" "$HOME/mini/logs"; echo state > "$HOME/mini/memory/STATE.md"; echo "# me" > "$HOME/mini/CLAUDE.md"; printf 'version=1\nmigration=%s\n' "$ID7" > "$HOME/mini/.talos-version"; }
 mini7; printf '#!/usr/bin/env bash\nup() { echo "$(date) live" >> "$TALOS_AGENT/.learnings/LEARNINGS.md"; echo x >> "$TALOS_AGENT/logs/run.log"; echo 1 > "$TALOS_AGENT/memory/.last-lint"; }\ndown() { :; }\n' > "$R7h/migrations/202612010000-live.sh"
@@ -536,7 +547,7 @@ out="$(bash "$SB/kit7a/install.sh" --agent-dir "$HOME/agentD" --no-chronos 2>&1)
   && ok "a current link pointing at a missing release is repaired by a fresh install (pointed at the new release), and the agent works" || no "a dangling current was kept (rc=$rc, current=$(readlink "$V7k/current"))" "$(printf '%s' "$out" | tail -4)"
 
 # R1-11/12. CLAUDE_PROJECT_DIR naming a missing folder or a plugin release fails closed in the hooks, the way session-start does
-fresh_home h7j; V7j="$TALOS_VENDOR_DIR/kit"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$V7j" --activate >/dev/null 2>&1; R7j="$(vendor_release "$V7j")"
+fresh_home h7j; V7j="$TALOS_VENDOR_DIR/kit"; copy_vendor "$V7j"; R7j="$(vendor_release "$V7j")"
 mkdir -p "$HOME/cwdagent/memory"; printf 'version=1\n' > "$HOME/cwdagent/.talos-version"; bad7=""
 for bad in "$HOME/does-not-exist" "$R7j"; do
   out="$(cd "$HOME/cwdagent" && CLAUDE_PROJECT_DIR="$bad" TALOS_UNATTENDED=1 sh -c 'printf "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}" | python3 "$0/hooks/append-only-guard.py"' "$R7j" 2>&1)"; rc=$?
@@ -640,12 +651,12 @@ print(n)
 PY
   }
   claude5(){ ( cd "$A5" && HOME="$HOME" XDG_STATE_HOME="$HOME/state" ANTHROPIC_API_KEY=sk-ant-fake ANTHROPIC_BASE_URL=http://127.0.0.1:9 PATH="$ORIGPATH" "$@" timeout 25 claude -p hi --debug-file "$LOG5" </dev/null >/dev/null 2>&1 ); }
-  LOG5="$SB/dbg-untrusted.log"; claude5 env
+  LOG5="$SB/dbg-untrusted.log"; claude5 env CLAUDE_CODE_MAX_RETRIES=0
   { [ "$NH5" -ge 2 ] && [ "$(ran5 "$LOG5")" = "$NH5" ] && grep -q 'Skipping orphaned enabledPlugins' "$LOG5" && ls "$HOME/state/talos" 2>/dev/null | grep -q '^agent-'; } \
     && ok "[claude] untrusted folder, claude -p (the plugin is skipped there): all $NH5 SessionStart hooks from settings.json still ran and wrote the agent's state" \
     || no "[claude] claude -p in a never-trusted folder did not run the settings.json hooks (ran $(ran5 "$LOG5") of $NH5)" "$(grep -iE 'orphaned|Skipping|Hooks: SessionStart' "$LOG5" | cut -c1-160 | head -4)"
   rm -rf "$HOME/state"; ln -sfn releases/does-not-exist "$V5/current"                                  # the active release is gone
-  LOG5="$SB/dbg-brokenlink.log"; claude5 env
+  LOG5="$SB/dbg-brokenlink.log"; claude5 env CLAUDE_CODE_MAX_RETRIES=0
   { [ "$(ran5 "$LOG5")" = "$NH5" ] && ! ls "$HOME/state/talos" >/dev/null 2>&1; } && ok "[claude] a current link pointing at a missing release: claude -p still runs all $NH5 registered SessionStart commands (they find no script and do nothing, no crash, no state written)" || no "[claude] a broken current link left Claude Code with no hooks (ran $(ran5 "$LOG5") of $NH5)" "$(grep -iE 'orphaned|Skipping|Hooks: SessionStart' "$LOG5" | cut -c1-160 | head -4)"
   gcmd="$(python3 -c 'import json,sys; print([h["command"] for e in json.load(open(sys.argv[1]))["hooks"]["PreToolUse"] for h in e["hooks"] if "pre-tool-guard.py" in h["command"]][0])' "$A5/.claude/settings.json")"
   # the guard with its release gone, through a real claude -p that makes a Bash tool call (a local fake API answers with the call)
@@ -671,7 +682,7 @@ import json, sys
 home, a = sys.argv[1:3]
 json.dump({"hasCompletedOnboarding": True, "projects": {a: {"hasTrustDialogAccepted": True}}}, open(home + "/.claude.json", "w"))
 PY
-  ( cd "$A1" && HOME="$HOME" XDG_STATE_HOME="$HOME/state" ANTHROPIC_API_KEY=sk-ant-fake ANTHROPIC_BASE_URL=http://127.0.0.1:9 PATH="$ORIGPATH" timeout 25 claude -p hi --debug-file "$SB/dbg-real.log" </dev/null >/dev/null 2>&1 )
+  ( cd "$A1" && HOME="$HOME" XDG_STATE_HOME="$HOME/state" ANTHROPIC_API_KEY=sk-ant-fake ANTHROPIC_BASE_URL=http://127.0.0.1:9 PATH="$ORIGPATH" CLAUDE_CODE_MAX_RETRIES=0 timeout 25 claude -p hi --debug-file "$SB/dbg-real.log" </dev/null >/dev/null 2>&1 )
   RR="$(vendor_release "$TALOS_VENDOR_DIR/kit")"
   nh="$NH5"
   na="$(ls "$RR/agents" | wc -l | tr -d ' ')"; ns="$(ls -d "$RR/skills"/*/ | wc -l | tr -d ' ')"

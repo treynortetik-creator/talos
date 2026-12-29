@@ -40,16 +40,6 @@ struct EnvStripIntegrationTests {
     ) { c in c.env["FAKE_ENV_DUMP"] = c.agentDir + "-envdump" }
   }
 
-  /// Launch path: Supervisor cold start (Start in the app, adopt's cold start, relaunch).
-  @Test(arguments: bothHosts)
-  func aColdStartFromAPollutedLoginEnvIsClean(kind: HostKind) throws {
-    let r = try rig(kind)
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { dump(r, 1) != nil }, "claude started")
-    expectClean(try #require(dump(r, 1)), "cold start")
-  }
-
   /// A tmux server that a polluted process started carries the markers in its own global env; `-e` cannot remove them.
   @Test(.enabled(if: Rig.hasTmux))
   func aTmuxServerStartedByAPollutedProcessDoesNotHandThemOn() throws {

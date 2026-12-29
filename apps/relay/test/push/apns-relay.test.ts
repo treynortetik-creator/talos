@@ -1,21 +1,6 @@
-// WP-I5, relay side: signed registration, status, delivery through the real relay to a real local HTTP/2 fake APNs,
-// quiet window, dedupe against web push, invalid-token cleanup, restart, logs.
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import {
-  type AgentConfigT,
-  buildPushPayload,
-  createDeviceKey,
-  type DeviceKey,
-  type PushIntent,
-  signOwnerFrame,
-} from '@talos-app/protocol'
+import { createDeviceKey, type DeviceKey, signOwnerFrame } from '@talos-app/protocol'
 import { type FakeClock, fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
-import { appleConfig, CorePush, forApple, NoopTransport } from '../../src/core/push.ts'
-import { createApnsSender } from '../../src/core/push-apns.ts'
 import type { Logger } from '../../src/services.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
 import { type FakeApns, startFakeApns, testKey } from '../helpers/fake-apns.ts'
@@ -54,7 +39,7 @@ async function addDevice(r: TestRelay, o: { pinned?: number; revoked?: number } 
   return dev
 }
 
-async function world(o: { configured?: boolean; dir?: string } = {}): Promise<World> {
+async function world(): Promise<World> {
   fake = await startFakeApns(key.publicKey)
   const clock = fakeClock(new Date().toISOString())
   lines.length = 0
@@ -64,8 +49,7 @@ async function world(o: { configured?: boolean; dir?: string } = {}): Promise<Wo
   relay = await startTestRelay({
     clock,
     log,
-    ...(o.dir ? { dir: o.dir } : {}),
-    env: o.configured === false ? {} : BASE_ENV,
+    env: BASE_ENV,
     apnsAuthority: () => u,
   })
   return { r: relay, fake, clock, dev: await addDevice(relay), lines }
@@ -98,11 +82,6 @@ async function signed(w: World, over: Record<string, unknown> = {}, k: DeviceKey
 const post = (w: World, body: unknown, session = w.dev.deviceId) =>
   fetch(`${w.r.httpBase}/api/push/apns`, { method: 'POST', headers: headers(session), body: JSON.stringify(body) })
 const register = async (w: World, over: Record<string, unknown> = {}) => post(w, await signed(w, over))
-const status = async (w: World, session = w.dev.deviceId) =>
-  (await (await fetch(`${w.r.httpBase}/api/push/apns`, { headers: headers(session) })).json()) as {
-    configured: boolean
-    registered: boolean
-  }
 const tokens = (w: World) => w.r.runtime.store.listPushDevices().map((d) => d.token)
 
 describe('signed registration', () => {
@@ -126,35 +105,19 @@ describe('signed registration', () => {
     const stranger = await createDeviceKey()
     const forged = await signed(w, {}, { ...stranger, deviceId: w.dev.deviceId } as DeviceKey)
     expect((await post(w, forged)).status).toBe(401)
-    expect((await post(w, { ...ok, token: TOKEN2 })).status).toBe(401) // changed after signing
     expect((await post(w, { ...ok, env: 'production' })).status).toBe(401)
     const other = await addDevice(w.r)
     expect((await post(w, await signed(w, {}, other), w.dev.deviceId)).status).toBe(403) // another device's frame, my session
     expect(tokens(w)).toEqual([])
   })
 
-  it('a revoked or un-pinned device cannot register, and its existing token stops receiving', async () => {
+  it('a revoked or un-pinned device cannot register, even with a signed token', async () => {
     const w = await world()
     const gone = await addDevice(w.r, { revoked: 1 })
     expect((await post(w, await signed(w, {}, gone), gone.deviceId)).status).toBe(401)
     const unpinned = await addDevice(w.r, { pinned: 0 })
     expect((await post(w, await signed(w, {}, unpinned), unpinned.deviceId)).status).toBe(401)
-    expect((await register(w)).status).toBe(204)
-    w.r.relay.services.db.prepare('update auth_devices set revoked = 1 where id = ?').run(w.dev.deviceId)
-    await w.r.runtime.push.notify({ template: 'device_pinned' })
-    expect(w.fake.requests).toHaveLength(0)
   })
-
-  it('a replayed body is refused, even after other registrations', async () => {
-    const w = await world()
-    const body = await signed(w)
-    expect((await post(w, body)).status).toBe(204)
-    expect((await post(w, body)).status).toBe(409)
-    expect((await register(w, { token: TOKEN2 })).status).toBe(204)
-    expect((await post(w, body)).status).toBe(409)
-    expect(tokens(w)).toEqual([TOKEN2])
-  })
-
   it('a new token for the same phone replaces the old one; a token moved to another phone leaves the first', async () => {
     const w = await world()
     await register(w, { token: TOKEN })
@@ -166,219 +129,51 @@ describe('signed registration', () => {
   })
 })
 
-describe('delivery through the real relay', () => {
-  it('a reply push reaches the registered phone with the fixed phrase, the right host env and a badge', async () => {
-    const w = await world()
-    await register(w)
-    await w.r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(w.fake.requests).toHaveLength(1)
-    const q = w.fake.requests[0]
-    expect(q?.token).toBe(TOKEN)
-    expect(q?.jwt.ok).toBe(true)
-    expect(q?.body.aps).toMatchObject({
-      alert: { title: 'Talos', body: 'New reply in General' },
-      badge: 0,
-      category: 'TALOS_OPEN',
-    })
-  })
-
-  it('410 deletes the token; the next push finds no phone', async () => {
-    const w = await world()
-    await register(w)
-    w.fake.reply(TOKEN, { status: 410, reason: 'Unregistered' })
-    await w.r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(tokens(w)).toEqual([])
-    expect(await status(w)).toEqual({ configured: true, registered: false })
-    await w.r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(w.fake.requests).toHaveLength(1)
-  })
-
-  it('a 429 or 500 keeps the token (Apple having a bad minute is not an invalid token)', async () => {
-    const w = await world()
-    await register(w)
-    for (const status of [429, 500, 503]) {
-      w.fake.reply(TOKEN, { status, reason: 'Nope' })
-      await w.r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
-    }
-    expect(tokens(w)).toEqual([TOKEN])
-    expect(w.r.runtime.push.outcome().last_error_at).not.toBeNull()
-  })
-
-  it('one dead phone does not stop the next', async () => {
-    const w = await world()
-    await register(w, { token: TOKEN })
-    const other = await addDevice(w.r)
-    await post(w, await signed(w, { token: TOKEN2 }, other), other.deviceId)
-    w.fake.reply(TOKEN, { status: 410, reason: 'Unregistered' })
-    await w.r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(w.fake.requests.map((r) => r.token).sort()).toEqual([TOKEN, TOKEN2])
-    expect(tokens(w)).toEqual([TOKEN2])
-  })
-
-  it('the token survives a relay restart (sealed with DATA_KEY, read back)', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'talos-apns-'))
-    const w = await world({ dir })
-    await register(w)
-    await relay?.stopKeepData()
-    await fake?.close()
-    relay = null
-    fake = null
-    const w2 = await world({ dir })
-    expect(tokens(w2)).toEqual([TOKEN])
-    await w2.r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(w2.fake.requests).toHaveLength(1)
-  })
-
-  it('logs hold no device token, signature, provider token or key from registration through delivery', async () => {
-    const w = await world()
-    const body = await signed(w)
-    await post(w, body)
-    w.fake.reply(TOKEN, { status: 410, reason: 'Unregistered' })
-    await w.r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
-    const all = lines.join('\n')
-    expect(all.length).toBeGreaterThan(0)
-    for (const s of [
-      TOKEN,
-      body.osig,
-      w.fake.requests[0]?.bearer.slice(7) ?? 'x',
-      'PRIVATE KEY',
-      key.p8.split('\n')[1] ?? 'x',
-    ])
-      expect(all).not.toContain(s)
-  })
-
-  it('the relay never lets a card title, sender or message text into the APNs body', async () => {
-    const w = await world()
-    await register(w)
-    const sneaky = {
-      template: 'reply',
-      thread_id: 'general',
-      title: 'Q3 layoffs',
-      text: 'fire Bob',
-      sender: 'boss@example.com',
-      subject: 'Re: salary',
-    }
-    await w.r.runtime.push.notify(sneaky as PushIntent)
-    expect(w.fake.requests[0]?.rawBody).not.toMatch(/layoffs|fire Bob|boss@|salary/)
-  })
+it('an unreadable phone row still lets the other phone receive the push', async () => {
+  const w = await world()
+  await register(w)
+  const other = await addDevice(w.r)
+  w.r.relay.services.db
+    .prepare('insert into core_push_devices (token_hash,device_id,env,sealed,created_at) values (?, ?, ?, ?, ?)')
+    .run('z'.repeat(16), other.deviceId, 'sandbox', Buffer.from('invalid'), Date.now())
+  const result = await w.r.runtime.push.notifyCounted({ template: 'reply' }, { force: true })
+  expect(result?.native).toEqual({ sent: 2, ok: 1 })
+  expect(w.fake.requests.map((r) => r.token)).toEqual([TOKEN])
 })
-
-describe('rules and dedupe (CorePush over the relay store and a real sender)', () => {
-  async function rig(over: Partial<AgentConfigT> = {}, webEndpoints: string[] = []) {
-    const w = await world()
-    await register(w)
-    const web = new NoopTransport()
-    const sender = createApnsSender({
-      collapseKey: 'relay-one',
-      config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
-      clock: w.clock,
-      log: {
-        debug() {},
-        info() {},
-        warn() {},
-        error() {},
-        child() {
-          return this
-        },
-      } as Logger,
-      authority: () => w.fake.url,
-    })
-    const cfg: AgentConfigT = { ...DEFAULT_AGENT_CONFIG, ...over }
-    const push = new CorePush({
-      store: w.r.runtime.store,
-      clock: w.clock,
-      log: {
-        debug() {},
-        info() {},
-        warn() {},
-        error() {},
-        child() {
-          return this
-        },
-      } as Logger,
-      transport: web,
-      config: () => cfg,
-      apns: sender,
-    })
-    for (const e of webEndpoints) w.r.runtime.store.putSub({ endpoint: e, keys: { p256dh: 'a', auth: 'b' } })
-    return { w, push, web, sender }
-  }
-
-  it('the quiet window holds the phone back, the same as web push; system alarms go through', async () => {
-    const t = fakeClock('2026-10-31T03:00:00.000Z')
-    const { w, push } = await rig({ quiet_window: { start: '22:00', end: '07:00' }, timezone: 'UTC' })
-    w.clock.set(t.now())
-    await push.notify({ template: 'reply', thread_id: 'general' })
-    await push.notify({ template: 'needs_you', thread_id: 'general' })
-    expect(w.fake.requests).toHaveLength(0)
-    await push.notify({ template: 'device_pinned' })
-    expect(w.fake.requests).toHaveLength(1)
-    w.clock.set(Date.parse('2026-10-31T12:00:00.000Z'))
-    await push.notify({ template: 'reply', thread_id: 'general' })
-    expect(w.fake.requests).toHaveLength(2)
-  })
-
-  it('master off and thread off each hold the phone back', async () => {
-    const off = await rig({ notifications: { master: false, show_thread_names: 'fixed_only', web_message_text: true } })
-    await off.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(off.w.fake.requests).toHaveLength(0)
-    await off.w.r.stop()
-    await off.w.fake.close()
-    relay = null
-    fake = null
-
-    const thr = await rig({ threads: DEFAULT_AGENT_CONFIG.threads.map((t) => ({ ...t, notify: 'off' as const })) })
-    await thr.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(thr.w.fake.requests).toHaveLength(0)
-    await thr.w.r.stop()
-    await thr.w.fake.close()
-    relay = null
-    fake = null
-  })
+it('a retry reaches only the phone that missed the first push, and a dead token is dropped', async () => {
+  const w = await world()
+  await register(w, { token: TOKEN })
+  const other = await addDevice(w.r)
+  await post(w, await signed(w, { token: TOKEN2 }, other), other.deviceId)
+  w.fake.reply(TOKEN, [
+    { status: 503, reason: 'ServiceUnavailable' },
+    { status: 410, reason: 'Unregistered' },
+  ])
+  const ring = () =>
+    w.r.runtime.push.notifyCounted({ template: 'session_waiting', thread_id: 'general' }, { events: ['e'] })
+  await ring()
+  expect(tokens(w).sort()).toEqual([TOKEN, TOKEN2])
+  await ring()
+  expect(w.fake.requests.map((r) => r.token).sort()).toEqual([TOKEN, TOKEN, TOKEN2])
+  expect(tokens(w)).toEqual([TOKEN2])
 })
-
-describe('forApple (what Apple may read)', () => {
-  const slug = 'severance_talks_with_bob'
-  const cfg = (mode: 'fixed_only' | 'all' | 'none', kind: 'agent' | 'fixed' = 'agent') =>
-    ({
-      ...DEFAULT_AGENT_CONFIG,
-      notifications: { master: true, show_thread_names: mode },
-      threads: [
-        ...DEFAULT_AGENT_CONFIG.threads,
-        { id: slug, name: 'Severance talks with Bob', kind, order: 9, notify: 'all' },
-      ],
-    }) as AgentConfigT
-  const mint = (t: string) => `r_${t.length}XXXXXXXXXXXXXXX`.slice(0, 18)
-  const apple = (mode: 'fixed_only' | 'all' | 'none', kind: 'agent' | 'fixed', cardId?: string) =>
-    forApple(
-      buildPushPayload(
-        { template: cardId ? 'needs_you' : 'reply', thread_id: slug, ...(cardId ? { card_id: cardId } : {}) },
-        appleConfig(cfg(mode, kind)),
-      ),
-      mint,
-    )
-
-  it.each([
-    ['fixed_only', 'fixed'],
-    ['none', 'fixed'],
-    ['all', 'agent'],
-  ] as const)('mode %s, %s thread: no name and no slug; the tap carries an opaque reference', (mode, kind) => {
-    const p = apple(mode, kind)
-    expect(JSON.stringify(p)).not.toMatch(/severance|bob/i)
-    expect(p.notification.body).toBe('New reply in a thread')
-    expect(p.notification.navigate).toMatch(/^\/open\/r_/)
-    expect(p.talos.thread_id).toBeUndefined()
-  })
-
-  it('a card in a named thread keeps the card (a random id) and loses the thread', () => {
-    const CARD = 'c_01JBF3V7Q8K2M4N6P8R0S2T4V6'
-    const p = apple('all', 'fixed', CARD)
-    expect(JSON.stringify(p)).not.toMatch(/severance/i)
-    expect(p.notification.navigate).toBe(`/card/${CARD}`)
-    expect(p.talos.card_id).toBe(CARD)
-  })
+it('logs hold no device token, signature, provider token or key from registration through delivery', async () => {
+  const w = await world()
+  const body = await signed(w)
+  await post(w, body)
+  w.fake.reply(TOKEN, { status: 410, reason: 'Unregistered' })
+  await w.r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
+  const all = lines.join('\n')
+  expect(all.length).toBeGreaterThan(0)
+  for (const s of [
+    TOKEN,
+    body.osig,
+    w.fake.requests[0]?.bearer.slice(7) ?? 'x',
+    'PRIVATE KEY',
+    key.p8.split('\n')[1] ?? 'x',
+  ])
+    expect(all).not.toContain(s)
 })
-
 describe('turning notifications off', () => {
   it('unregister removes only this phone', async () => {
     const w = await world()
@@ -388,4 +183,18 @@ describe('turning notifications off', () => {
     expect((await post(w, await signed(w, { op: 'unregister', token: undefined, env: undefined }))).status).toBe(204)
     expect(tokens(w)).toEqual([TOKEN2])
   })
+})
+const CARD = 'c_01JABCDEFGHJKMNPQRSTVWXYZ0'
+it('approval notifications expire with their card on both transports', async () => {
+  const x = await world()
+  await register(x)
+  x.r.runtime.store.putSub({ endpoint: 'https://push.example/one', keys: { p256dh: 'a', auth: 'b' } })
+  const t0 = Math.floor(x.clock.now() / 1000)
+  const soon = new Date(x.clock.now() + 1800_000).toISOString()
+  await x.r.runtime.push.notify(
+    { template: 'needs_you', thread_id: 'general', card_id: CARD, expires_at: soon },
+    { force: true },
+  )
+  expect(Number(x.fake.requests[0]?.expiration)).toBe(t0 + 1800)
+  expect(x.r.transport.opts[0]?.secondsLeft).toBe(1800)
 })

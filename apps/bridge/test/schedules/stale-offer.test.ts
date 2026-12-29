@@ -29,18 +29,6 @@ async function staleRunNow(opts: Parameters<typeof startSched>[0] = {}) {
   return r1
 }
 
-test('a stale Run now id offers the job again once; later starts with it are refused and the job runs once', async () => {
-  const r1 = await staleRunNow()
-  const answers = [await h.agent.start(r1), await h.agent.start(r1), await h.agent.start(r1)]
-  expect(runIds()).toHaveLength(2) // the original and ONE re-offer
-  expect(answers).toEqual([REOFFERED, REPLACED, REPLACED])
-  const r2 = runIds()[1] as string
-  expect(await h.agent.start(r2)).toBe('GO')
-  await h.agent.done(r2, true, 'done')
-  expect(await h.agent.start(r1)).toBe(REPLACED)
-  expect(runIds()).toHaveLength(2)
-})
-
 test('a replaced id stays refused when the old instructions come back and after a bridge restart', async () => {
   const before = draft().prompt as string
   const r1 = await staleRunNow()

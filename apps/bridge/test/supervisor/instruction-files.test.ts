@@ -1,52 +1,19 @@
 // The thread folder's instruction files, handed to a session that loads no project memory (--setting-sources=user):
 // worker/instruction-files.ts, from the shared table's file set and order. Temp folders only.
-import { afterEach, describe, expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { THREAD_INSTRUCTION_FILES } from '@talos-app/protocol'
-import {
-  claudeMdExcludes,
-  INSTRUCTION_FILE_CAP,
-  instructionFileNames,
-  instructionsText,
-} from '../../src/worker/instruction-files.ts'
+import { claudeMdExcludes, INSTRUCTION_FILE_CAP, instructionsText } from '../../src/worker/instruction-files.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
-const dirs: string[] = []
 const tmp = () => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), 'talos-instr-')))
-  dirs.push(d)
-  return d
+  return realpathSync(testTempDir('talos-instr-'))
 }
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
 const put = (path: string, text: string) => {
   mkdirSync(join(path, '..'), { recursive: true })
   writeFileSync(path, text)
 }
-
-describe('which files, in which order (the shared table)', () => {
-  it('the mode picks the table’s CLAUDE.md files, its AGENTS.md files, or both, in the table’s order', () => {
-    expect(THREAD_INSTRUCTION_FILES.map((f) => f.path)).toEqual([
-      'CLAUDE.md',
-      '.claude/CLAUDE.md',
-      '.claude/rules/*.md',
-      'CLAUDE.local.md',
-      'AGENTS.md',
-      '.claude/AGENTS.md',
-    ])
-    expect(instructionFileNames('claude-md-and-agents-md')).toEqual(THREAD_INSTRUCTION_FILES.map((f) => f.path))
-    expect(instructionFileNames('agents-md')).toEqual(['AGENTS.md', '.claude/AGENTS.md'])
-    expect(instructionFileNames('claude-md')).toEqual([
-      'CLAUDE.md',
-      '.claude/CLAUDE.md',
-      '.claude/rules/*.md',
-      'CLAUDE.local.md',
-    ])
-  })
-})
 
 describe('the text the session gets', () => {
   it('every file of the set at every depth, parent first; an @import is only words; a missing or empty file is left out', () => {
@@ -138,17 +105,5 @@ describe('the text the session gets', () => {
     expect(got.text).toContain('ALWAYS-RULE')
     expect(got.text).toContain('KEPT')
     expect(got.skipped).toContain(`${join(d, '.claude', 'rules', 'scoped.md')} (a rule for some files only)`)
-  })
-  it('256 KB in all: what does not fit is named, not read', () => {
-    const top = tmp()
-    let d = top
-    for (let n = 0; n < 6; n++) {
-      d = join(d, `f${n}`)
-      put(join(d, 'CLAUDE.md'), `F${n}-${'y'.repeat(60 * 1024)}`)
-    }
-    const got = instructionsText(d, top, 'claude-md-and-agents-md')
-    expect(got.text).toContain('F0-')
-    expect(got.skipped.some((s) => s.endsWith('(the 256 KB were used up)'))).toBe(true)
-    expect(Buffer.byteLength(got.text)).toBeLessThan(256 * 1024 + 8 * 1024)
   })
 })

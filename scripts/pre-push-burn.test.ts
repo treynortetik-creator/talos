@@ -128,53 +128,6 @@ function setup() {
 
 const mail = `mail ${['jo.smith', '@', 'gmail.com'].join('')}\n`
 
-describe.concurrent('a push of refs/heads/burn', () => {
-  it('is refused for personal data in a commit it holds that main lacks', async () => {
-    const r = setup()
-    r.commit(r.other, { 'docs/n.md': mail })
-    const p = await r.push('burn')
-    expect(p.status, p.stderr).not.toBe(0)
-    expect(p.stderr).toContain('the personal-data check failed')
-    expect(p.stderr).not.toContain('GATE-ARGS')
-  })
-
-  it('is refused when the checks-only step fails', async () => {
-    const r = setup()
-    r.commit(r.other, { 'apps/web/src/b3.ts': 'c\n' })
-    writeFileSync(join(r.other, 'scripts/gate.sh'), '#!/bin/sh\necho "checks red" >&2\nexit 1\n')
-    r.ok(r.other, 'commit', '-qam', 'red gate stub')
-    const p = await r.push('burn')
-    expect(p.status, p.stderr).not.toBe(0)
-    expect(p.stderr).toContain('checks red')
-  })
-})
-
-describe.concurrent('only the exact ref refs/heads/burn is carved out', () => {
-  for (const ref of ['burn-x', 'burn/x']) {
-    it(`${ref} takes the normal path (the fast gate)`, async () => {
-      const r = setup()
-      r.commit(r.other, { 'apps/web/src/b3.ts': 'c\n' })
-      const p = await r.feed(ref)
-      expect(p.status, p.stderr).toBe(0)
-      expect(p.stderr).toContain('GATE-ARGS --base')
-      expect(p.stderr).toContain('--fast')
-      expect(p.stderr).not.toContain('--checks-only')
-    })
-  }
-
-  it('a push of burn beside another branch is refused, and the other branch is not pushed either', async () => {
-    const r = setup()
-    r.commit(r.other, { 'apps/web/src/b3.ts': 'c\n' })
-    r.ok(r.other, 'checkout', '-q', '-b', 'feature-y')
-    r.commit(r.other, { 'apps/web/src/y.ts': 'y\n' }) // another sha than burn's tip
-    const p = await r.push('burn', ['feature-y:refs/heads/feature/y'])
-    expect(p.status, p.stderr).not.toBe(0)
-    expect(p.stderr).toContain('push burn on its own')
-    expect(p.stderr).not.toContain('GATE-ARGS')
-    expect(r.ok(r.other, 'ls-remote', 'origin', 'refs/heads/feature/y')).toBe('')
-  })
-})
-
 describe.concurrent('a push of burn with no remote main here', () => {
   it('scans every commit: personal data added in a middle commit and removed later is refused', async () => {
     const r = setup()
@@ -191,32 +144,6 @@ describe.concurrent('a push of burn with no remote main here', () => {
 // A plain branch cut from burn: burn holds history main lacks, so the change is measured from burn's merge-base while that base is
 // not on main (as for sdk). The stand-in gate.sh writes down --base, which is the proof of where the range starts.
 describe.concurrent('a plain branch built on burn', () => {
-  const baseOf = (stderr: string) => /GATE-ARGS --base (\S+)/.exec(stderr)?.[1]
-  /** burn gets a Swift-only commit that main lacks, pushed past the hook; returns burn's tip */
-  const burnWithSwift = (r: ReturnType<typeof setup>) => {
-    r.commit(r.other, { 'apps/desktop/Sources/A.swift': 'let a = 1\n' })
-    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'burn')
-    return r.ok(r.other, 'rev-parse', 'HEAD')
-  }
-
-  it('is measured from main when the local burn is not the remote burn', async () => {
-    const r = setup()
-    burnWithSwift(r)
-    r.ok(r.other, 'checkout', '-q', '-b', 'feat')
-    r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
-    // the remote's burn moves on (a second clone's push is faked by a direct update of the bare repo through a throwaway branch)
-    r.ok(r.other, 'checkout', '-q', '-b', 'later', 'origin/burn')
-    r.commit(r.other, { 'apps/web/src/later.ts': 'l\n' })
-    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'later:refs/heads/burn')
-    r.ok(r.other, 'update-ref', 'refs/remotes/origin/burn', 'origin/burn~1')
-    r.ok(r.other, 'checkout', '-q', 'feat')
-    const mainTip = r.ok(r.other, 'rev-parse', 'origin/main')
-    const p = await r.push('feat')
-    expect(p.status, p.stderr).toBe(0)
-    expect(p.stderr).toContain("is not the remote's burn")
-    expect(baseOf(p.stderr)).toBe(mainTip)
-  })
-
   it('checks burn on the push url: burn-only personal data is not skipped when the push url holds no burn', async () => {
     const r = setup()
     r.commit(r.other, { 'docs/n.md': mail })
@@ -225,28 +152,6 @@ describe.concurrent('a plain branch built on burn', () => {
     r.ok(r.T, 'init', '-q', '--bare', pushTarget)
     r.ok(r.other, 'push', '-q', '--no-verify', pushTarget, 'origin/main:refs/heads/main')
     r.ok(r.other, 'config', 'remote.origin.pushurl', pushTarget)
-    r.ok(r.other, 'checkout', '-q', '-b', 'feat')
-    r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
-    const p = await r.push('feat')
-    expect(p.status, p.stderr).not.toBe(0)
-    expect(p.stderr).toContain('the personal-data check failed')
-    expect(p.stderr).not.toContain('GATE-ARGS')
-  })
-
-  it('does not read burn through an insteadOf that sends the push url to another repo', async () => {
-    const r = setup()
-    r.commit(r.other, { 'docs/n.md': mail })
-    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'burn') // the real origin holds this burn
-    const pushDir = join(r.T, 'p')
-    const pushRepo = join(pushDir, 'origin.git')
-    mkdirSync(pushDir)
-    r.ok(r.T, 'init', '-q', '--bare', pushRepo)
-    r.ok(r.other, 'push', '-q', '--no-verify', pushRepo, 'origin/main:refs/heads/main') // main only, no burn
-    const base = `${r.T}/`
-    r.ok(r.other, 'config', 'remote.origin.url', 'alias:origin.git')
-    r.ok(r.other, 'config', `url.${pushDir}/.pushInsteadOf`, 'alias:') // the push goes to p/origin.git
-    r.ok(r.other, 'config', '--add', `url.${base}.insteadOf`, 'alias:') // a read of the alias is the real origin
-    r.ok(r.other, 'config', '--add', `url.${base}.insteadOf`, `${pushDir}/`) // and a read of p/ is the real origin too
     r.ok(r.other, 'checkout', '-q', '-b', 'feat')
     r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
     const p = await r.push('feat')

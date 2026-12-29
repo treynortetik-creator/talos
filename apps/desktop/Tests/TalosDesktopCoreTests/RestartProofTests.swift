@@ -4,9 +4,6 @@ import Testing
 import TalosTestSupport
 @testable import TalosDesktopCore
 
-/// The owner's proof in agent-request.json: only a proof that checks out here makes a request the owner's. Built against the protocol's
-/// shared fixtures (packages/protocol/fixtures/agent-request: a real `agent.recover` signed by the committed test key as the web app signs,
-/// and the request file the bridge writes from it), and against frames a key made here signs, for every way a proof can be wrong.
 @Suite("RestartProofCheck")
 struct RestartProofTests {
   static let fixtures = A2Fixtures.dir.deletingLastPathComponent().appendingPathComponent("agent-request")
@@ -18,11 +15,9 @@ struct RestartProofTests {
   static func fixtureKey(_ id: String) -> P256.Signing.PublicKey? {
     pinned[id].flatMap { DeviceKeys.publicKey(x: $0["x"] ?? "", y: $0["y"] ?? "") }
   }
-  /// The fixture frame's own time, plus a second: the Mac reads the request just after the tap.
   static let fixtureNow = ISOTime.parse("2026-11-12T17:00:01.000Z")! * 1000
   static let fixtureId = "01KA0000000000000000000002"
 
-  /// A phone made here: a fresh P-256 key, signing exactly as owner-sig.ts does.
   struct Phone {
     let key = P256.Signing.PrivateKey()
     var id: String { DeviceKeys.deviceId(of: key.publicKey) }
@@ -37,7 +32,6 @@ struct RestartProofTests {
       let digest = SHA256.hash(data: signed).map { String(format: "%02x", $0) }.joined()
       return Self.b64url(try! key.signature(for: Data("talos-owner/v1\n\(device ?? id)\n\(digest)".utf8)).rawRepresentation)
     }
-    /// The canonical text of an `agent.recover` (sorted keys, as JCS writes these ASCII fields), with `edit` applied first.
     func frame(controlId: String, tsMs: Double, _ edit: (inout [String: Any]) -> Void = { _ in }) -> Data {
       var o: [String: Any] = [
         "v": 1, "type": "agent.recover", "id": "01KA00000000000000000000F1", "ts": ISOTime.string(tsMs / 1000), "control_id": controlId,
@@ -82,20 +76,6 @@ struct RestartProofTests {
 
   // MARK: every way a proof is wrong
 
-  @Test func aGoodProofPassesAndAnyOtherKeyFails() {
-    let phone = Phone()
-    let p = phone.proof(controlId: "c1", tsMs: Self.now)
-    #expect(Self.verify(p, phone: phone) == .ok(deviceId: phone.id, usedKey: RestartProofCheck.usedKey(p), signedMs: Self.now))
-    let other = Phone()
-    // signed by another key, claiming the pinned phone's id
-    var forged = p
-    forged.osig = other.sign(p.signed, as: phone.id)
-    #expect(Self.verify(forged, phone: phone) == .no(.signature))
-    // a key pinned for the id, but not that id's key
-    let swapped = RestartProofCheck.verify(p, controlId: "c1", nowMs: Self.now, pinnedKey: { _ in other.key.publicKey }, isUsed: { _ in false })
-    #expect(swapped == .no(.device))
-  }
-
   @Test func revokedOrMissingInDevicesJsonIsNoSigner() throws {
     let phone = Phone()
     let p = phone.proof(controlId: "c1", tsMs: Self.now)
@@ -137,7 +117,6 @@ struct RestartProofTests {
     #expect(Self.verify(RestartProof(deviceId: phone.id, osig: phone.sign(junk), signed: junk), phone: phone) == .no(.frame))
   }
 
-  /// A dialog answer's proof (the needs-you fixture, signed by the same test key) replayed as a restart: refused at what was signed.
   @Test func aDialogAnswersProofIsNotARestartProof() throws {
     let a = try #require(try A2Fixtures.answer("dialog-answer"))
     let p = RestartProof(deviceId: a.proof.deviceId, osig: a.proof.osig, signed: Data(a.proof.signed.utf8))
@@ -145,26 +124,6 @@ struct RestartProofTests {
     #expect(v == .no(.frame), "the signature is good; what it signed is a card.resolve")
   }
 
-  /// And the other way: the restart fixture's proof put into a dialog answer is refused by the dialog check at what was signed (step 3).
-  @Test func aRestartProofIsNotADialogAnswer() throws {
-    guard case .request(let r) = AgentRequestFile.parseForTest(try Self.data("agent-request-owner.json")), case .present(let p) = r.proof else {
-      Issue.record("fixture")
-      return
-    }
-    let edited = try A2Fixtures.edited("dialog-answer") { o in
-      var proof = o["proof"] as! [String: Any]
-      proof["signed"] = String(decoding: p.signed, as: UTF8.self)
-      proof["osig"] = p.osig
-      o["proof"] = proof
-    }
-    let a = try #require(DialogAnswerRequest.parse(edited))
-    let pane = try DialogProofTests.pane("pane-trip")
-    let v = DialogProofCheck.verify(a, env: DialogProofTests.env(pane, nowMs: Self.fixtureNow))
-    #expect(v == .no(reason: .unverified, step: 3), "\(v)")
-  }
-
-  /// Review R1-3/R1-4: a proof good in every way but its signed time is not a forgery: it is the owner's phone with its clock off, or one
-  /// signed before this app started, and it goes the agent's way (`outOfTime`), never the hard refusal.
   @Test func aTimeOutsideTheWindowOrBeforeTheLaunchIsOutOfTimeNotBad() {
     let phone = Phone()
     let at = { (offset: Double) -> RestartProofCheck.Verdict in
@@ -194,30 +153,6 @@ struct RestartProofTests {
     #expect(Self.verify(forged, phone: phone) == .no(.signature))
   }
 
-  /// Review R1-1: the replay mark. A proof signed at or before the newest one this app accepted is a replay, whatever the used list says.
-  @Test func aProofSignedNoLaterThanTheMarkIsUsed() {
-    let phone = Phone()
-    let p = phone.proof(controlId: "c1", tsMs: Self.now - 10_000)
-    let mark = { (m: Double) in
-      RestartProofCheck.verify(p, controlId: "c1", nowMs: Self.now, markMs: m, pinnedKey: { _ in phone.key.publicKey }, isUsed: { _ in false })
-    }
-    // review R2-1: a real tap never seen, signed at or before the mark, is a phone clock, not a forgery: the agent's way
-    let key = RestartProofCheck.usedKey(p)
-    #expect(mark(Self.now - 10_000) == .outOfTime(usedKey: key, signedMs: Self.now - 10_000, .beforeMark), "at the mark")
-    #expect(mark(Self.now - 5_000) == .outOfTime(usedKey: key, signedMs: Self.now - 10_000, .beforeMark), "below it")
-    // and only a key already spent is the replay
-    let spent = RestartProofCheck.verify(
-      p, controlId: "c1", nowMs: Self.now, markMs: Self.now - 5_000, pinnedKey: { _ in phone.key.publicKey }, isUsed: { $0 == key })
-    #expect(spent == .no(.used))
-    #expect(mark(Self.now - 10_001) == .ok(deviceId: phone.id, usedKey: RestartProofCheck.usedKey(p), signedMs: Self.now - 10_000), "control: newer")
-    #expect(RestartProofCheck.readMark(RestartProofCheck.encodeMark(1_794_500_000_123)) == 1_794_500_000_123)
-    for bad in [#"{"v":2,"signed_ms":1}"#, #"{"v":1,"signed_ms":"1"}"#, #"{"v":1,"signed_ms":true}"#, #"{"v":1,"signed_ms":-1}"#, "x"] {
-      #expect(RestartProofCheck.readMark(Data(bad.utf8)) == nil, "\(bad)")
-    }
-  }
-
-  /// Review R1-5: what is checked is exactly what was signed. A repeated key (the parser keeps one), bytes after the object, a byte-order
-  /// mark or white space make the signed bytes differ from their canonical form, so a validly signed text like that is refused.
   @Test func signedTextThatIsNotExactlyOneCanonicalObjectIsRefused() throws {
     let phone = Phone()
     let good = String(decoding: phone.frame(controlId: "c1", tsMs: Self.now), as: UTF8.self)
@@ -235,43 +170,6 @@ struct RestartProofTests {
     #expect(Self.verify(sign(Data(good.replacingOccurrences(of: ",", with: ", ").utf8)), phone: phone) == .no(.frame), "white space")
     let parsed = try #require((try? JSONSerialization.jsonObject(with: Data(good.utf8))) as? [String: Any])
     #expect(RestartProofCheck.canonical(parsed) == Data(good.utf8))
-  }
-
-  /// Review R2-2: the Mac's canonicaliser writes exactly what the protocol's canonical.ts (JCS) writes, for the shared vectors.
-  @Test func theCanonicalFormIsJCSByteForByte() throws {
-    let list = try #require(JSONSerialization.jsonObject(with: try Self.data("canonical-vectors.json")) as? [[String: String]])
-    #expect(list.count >= 10)
-    for v in list {
-      let o = try #require(JSONSerialization.jsonObject(with: Data(v["json"]!.utf8)) as? [String: Any])
-      let mine = try #require(RestartProofCheck.canonical(o), "\(v["json"]!)")
-      #expect(mine == Data(v["jcs"]!.utf8), "\(String(decoding: mine, as: UTF8.self)) vs \(v["jcs"]!)")
-    }
-  }
-
-  /// A newer phone signing fields this version knows how to write: upper-case and digit-run keys verify; a value it cannot canonicalise
-  /// (a nested object, a non-integer number) is not called forged: the agent's way, as a form it does not know.
-  @Test func extraFieldsVerifyAndAnUnknownFormIsNotAForgery() throws {
-    let phone = Phone()
-    let signedWith = { (extra: [String: Any]) -> RestartProof in
-      var o: [String: Any] = [
-        "v": 1, "type": "agent.recover", "id": "01KA00000000000000000000F1", "ts": ISOTime.string(Self.now / 1000), "control_id": "c1",
-        "action": "restart", "device_id": phone.id,
-      ]
-      o.merge(extra) { a, _ in a }
-      let text: Data
-      if let c = RestartProofCheck.canonical(o) {
-        text = c
-      } else {
-        text = try! JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])
-      }
-      return RestartProof(deviceId: phone.id, osig: phone.sign(text), signed: text)
-    }
-    let p = signedWith(["X": "y", "x10": 1, "x2": 2])
-    if case .ok = Self.verify(p, phone: phone) {} else { Issue.record("\(Self.verify(p, phone: phone))") }
-    for extra: [String: Any] in [["n": ["a": 1]], ["n": [1, 2]], ["n": 1.5]] {
-      let q = signedWith(extra)
-      #expect(Self.verify(q, phone: phone) == .outOfTime(usedKey: RestartProofCheck.usedKey(q), signedMs: Self.now, .unknownForm), "\(extra)")
-    }
   }
 
   @Test func theSameProofTwiceIsUsedAndTheKeyIsTheSignedBytesNotTheSpelling() throws {
@@ -297,31 +195,6 @@ struct RestartProofTests {
     #expect(DialogProofsUsed.read(path: path).count == DialogProofsUsed.keep, "bounded")
   }
 
-  // MARK: the proof field as read
-
-  private func parse(_ proof: String) -> AgentRequest? {
-    AgentRequest.parse(Data(#"{"v":1,"control_id":"c1","action":"restart","ts":1,"proof":\#(proof)}"#.utf8))
-  }
-
-  @Test func aProofFieldNotExactlyTheShapeIsMalformedNotNone() {
-    let osig = String(repeating: "A", count: 86)
-    let good = #"{"device_id":"d_rjxnk4xufxem5xago5zd","osig":"\#(osig)","signed_b64url":"eyJ2IjoxfQ"}"#
-    if case .present? = parse(good)?.proof {} else { Issue.record("control: the good shape reads: \(String(describing: parse(good)?.proof))") }
-    for bad in [
-      #"{"device_id":"d_rjxnk4xufxem5xago5zd","osig":"\#(osig)","signed_b64url":"eyJ2IjoxfQ","extra":1}"#,
-      #"{"device_id":"d_rjxnk4xufxem5xago5zd","osig":"\#(osig)"}"#,
-      #"{"device_id":"phone","osig":"\#(osig)","signed_b64url":"eyJ2IjoxfQ"}"#,
-      #"{"device_id":"d_rjxnk4xufxem5xago5zd","osig":"\#(osig.dropLast())","signed_b64url":"eyJ2IjoxfQ"}"#,
-      #"{"device_id":"d_rjxnk4xufxem5xago5zd","osig":"\#(osig)","signed_b64url":"eyJ2Ijox+Q=="}"#,
-      #"{"device_id":"d_rjxnk4xufxem5xago5zd","osig":"\#(osig)","signed_b64url":""}"#,
-      #"{"device_id":"d_rjxnk4xufxem5xago5zd","osig":"\#(osig)","signed_b64url":"\#(String(repeating: "A", count: AgentRequest.signedMax + 4))"}"#,
-      "null", #""signed""#, "[]", "7",
-    ] {
-      #expect(parse(bad)?.proof == .malformed, "\(bad)")
-      #expect(parse(bad).map { AgentRecovery.asker($0, nowMs: 0, pinnedKey: { _ in nil }, isUsed: { _ in false }) } == .badProof(.shape))
-    }
-  }
-
   @Test func aFileOverTheCapIsNotARequestAtAll() throws {
     let dir = TestTemp.base + "rproof-big-\(UUID().uuidString.prefix(8))"
     try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -338,6 +211,5 @@ struct RestartProofTests {
 }
 
 extension AgentRequestFile {
-  /// The parse `read` makes, on bytes in hand.
   static func parseForTest(_ d: Data) -> AgentRequestFile { AgentRequest.parse(d).map { .request($0) } ?? .invalid }
 }

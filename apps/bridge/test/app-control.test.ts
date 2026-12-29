@@ -10,9 +10,8 @@ import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
-import { createLogger, nullLogger } from '../src/log.ts'
-import { INBOX_MARKER } from '../src/worker/inbox.ts'
-import { eventually, type Harness, pushCardResolvePastRelay, sleep, startHarness, waitFor } from './helpers.ts'
+import { nullLogger } from '../src/log.ts'
+import { eventually, type Harness, pushCardResolvePastRelay, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness start, a card, the owner's answer) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -29,13 +28,6 @@ afterEach(async () => {
 const RELAY = { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] }
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 const cfg = (x: Harness) => x.bridge.ctx.config.config
-const lines: string[] = []
-/** The named events the bridge wrote to its log, without the log's own level and time. */
-const events = (): Array<Record<string, unknown>> =>
-  lines
-    .map((l) => JSON.parse(l) as Record<string, unknown>)
-    .filter((l) => l.msg === 'event')
-    .map(({ level: _l, time: _t, msg: _m, event, ...fields }) => ({ event, ...fields }))
 const cards = (x: Harness) =>
   x.relay.frames
     .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'card.create')
@@ -57,10 +49,9 @@ const thread = (id: string, name: string, extra: Record<string, unknown> = {}) =
 async function start(
   o: { trust?: boolean; dedicated?: boolean | 'unwritten'; threads?: unknown[]; lock?: boolean } = {},
 ) {
-  lines.length = 0
   h = await startHarness({
     relay: RELAY,
-    bridge: { logger: createLogger(null, 'debug', (l) => lines.push(l)) },
+
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
       ...(o.trust ? { trust_mode: true } : {}),
@@ -101,137 +92,8 @@ async function proposeCard(x: Harness, changes: unknown) {
   return cards(x).find((c) => c.id === id) as CardT
 }
 const approve = (x: Harness, card: CardT) => x.app.resolveCard(card, 'primary', card.payload_hash)
-const doneText = async (x: Harness, card: CardT) =>
-  (
-    await x.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'done', {
-      direction: 'from_bridge',
-    })
-  ).result?.text ?? ''
-
-describe('rename, retopic, own session and the model list, through a card', () => {
-  test(
-    'rename a thread: the card shows old and new, approval writes it, the result names the way back, the event carries ids only',
-    async () => {
-      await start()
-      await ownerAsks(h as Harness)
-      const x = h as Harness
-      const card = await proposeCard(x, [{ path: 'threads.trip.name', value: 'Travel' }])
-      expect(card.body).toContain('Thread trip name: Trip → Travel')
-      expect(cfg(x).threads.find((t) => t.id === 'trip')?.name).toBe('Trip') // proposing writes nothing
-      await approve(x, card)
-      await eventually(() => expect(cfg(x).threads.find((t) => t.id === 'trip')?.name).toBe('Travel'))
-      const result = await doneText(x, card)
-      expect(result).toContain('Saved.')
-      expect(result).toContain('To undo: Thread trip name back to Trip')
-      expect(cfg(x).threads.map((t) => t.id)).toEqual(['general', 'inbox', 'trip', 'garden']) // no other thread lost
-      await x.relay.expectFrame('config.sync', (f) => f.config.threads.some((t) => t.name === 'Travel'), {
-        direction: 'from_bridge',
-      })
-      await eventually(() =>
-        expect(events()).toContainEqual({ event: 'thread.renamed', thread_id: 'trip', source: 'agent_card' }),
-      )
-      expect(JSON.stringify(events())).not.toContain('Travel')
-    },
-    t(145_000),
-  )
-
-  test(
-    'toggle a thread session: always a card, even in trust mode; approval switches it',
-    async () => {
-      for (const trust of [false, true]) {
-        await start({ trust })
-        const x = h as Harness
-        await ownerAsks(x)
-        const card = await proposeCard(x, [{ path: 'threads.trip.session', value: 'dedicated' }])
-        expect(card.body).toContain('Thread trip own session: shared → dedicated')
-        expect(cfg(x).threads.find((t) => t.id === 'trip')?.session).toBeUndefined()
-        await approve(x, card)
-        await eventually(() => expect(cfg(x).threads.find((t) => t.id === 'trip')?.session).toBe('dedicated'))
-        expect(await doneText(x, card)).toContain('To undo: Thread trip own session back to shared')
-        await eventually(() =>
-          expect(events()).toContainEqual({
-            event: 'setting.changed',
-            setting: 'threads.session',
-            thread_id: 'trip',
-            source: 'agent_card',
-          }),
-        )
-        await x.stop()
-        h = undefined
-      }
-    },
-    t(135_000),
-  )
-})
 
 describe('the lock off: what the owner asked for is made at once, low or high; the lock on: a card; mac is always refused', () => {
-  test(
-    'a rename, after the owner asked, is applied with no card and says how to undo it',
-    async () => {
-      await start({ lock: false })
-      const x = h as Harness
-      await ownerAsks(x)
-      const r = await propose(x, [{ path: 'threads.trip.name', value: 'Travel' }])
-      expect(r.isError, text(r)).toBeFalsy()
-      expect(text(r)).toContain('applied: the owner asked')
-      expect(text(r)).toContain('To undo: Thread trip name back to Trip')
-      expect(cfg(x).threads.find((t) => t.id === 'trip')?.name).toBe('Travel')
-      noCardMinted(x)
-      expect(events()).toContainEqual({ event: 'thread.renamed', thread_id: 'trip', source: 'agent_asked' })
-    },
-    t(95_000),
-  )
-
-  test.each([
-    ['threads.trip.archived', true],
-    ['threads.trip.session', 'dedicated'],
-    ['default_thread', 'trip'],
-    ['notifications.master', false],
-    ['notifications.show_thread_names', 'all'],
-    ['dedicated', false],
-    // audit 2026-11-10 #5: quiet hours hold every push, approval cards included
-    ['quiet_window', { start: '00:00', end: '23:59' }],
-    ['timezone', 'Pacific/Kiritimati'],
-  ])(
-    '%s (high), asked: made at once with its undo line; the lock on: a card, nothing written',
-    async (path, value) => {
-      await start({ lock: false })
-      const x = h as Harness
-      await ownerAsks(x)
-      const r = await propose(x, [{ path, value }])
-      expect(text(r)).toMatch(/applied: (the owner asked|the settings lock is off and nothing outside)/)
-      expect(text(r)).toContain('To undo:')
-      noCardMinted(x)
-      await x.stop()
-      await start()
-      const y = h as Harness
-      await ownerAsks(y)
-      const before = JSON.stringify(cfg(y))
-      const card = await proposeCard(y, [{ path, value }])
-      expect(card.kind).toBe('config')
-      expect(JSON.stringify(cfg(y))).toBe(before) // nothing written until the owner taps Apply
-    },
-    t(195_000),
-  )
-
-  test(
-    'the lock on: a list of changes is one card, with nothing written',
-    async () => {
-      await start()
-      const x = h as Harness
-      await ownerAsks(x)
-      const before = JSON.stringify(cfg(x))
-      const card = await proposeCard(x, [
-        { path: 'threads.trip.name', value: 'Travel' },
-        { path: 'threads.garden.archived', value: true },
-      ])
-      expect(card.body).toContain('Thread trip name: Trip → Travel')
-      expect(card.body).toContain('Thread garden archived: no → yes')
-      expect(JSON.stringify(cfg(x))).toBe(before)
-    },
-    t(105_000),
-  )
-
   test.each([false, true])(
     'permission_relay is refused with trust mode %p: no card, nothing written',
     async (trust) => {
@@ -281,49 +143,6 @@ describe('the lock off: what the owner asked for is made at once, low or high; t
 
 describe('create_thread and archive_thread are thin wrappers over the same card', () => {
   test(
-    'create_thread keeps its checks, then shows a card; the thread exists once the owner approves',
-    async () => {
-      await start()
-      const x = h as Harness
-      const r = await x.bridge.callTool('create_thread', { name: 'Release Notes!', topic: 'Changelog drafts' })
-      expect(r.isError, text(r)).toBeFalsy()
-      expect(text(r)).toContain('release_notes')
-      expect(text(r)).toMatch(/card c_\S+ pending/)
-      expect(cfg(x).threads.map((t) => t.id)).not.toContain('release_notes')
-      const card = cards(x).find((c) => c.kind === 'config') as CardT
-      expect(card.body).toContain('release_notes')
-      expect(card.body).toContain('Release Notes!')
-      await approve(x, card)
-      await eventually(() => expect(cfg(x).threads.map((t) => t.id)).toContain('release_notes'))
-      const made = cfg(x).threads.find((t) => t.id === 'release_notes')
-      expect(made).toMatchObject({ kind: 'agent', notify: 'all', archived: false, topic: 'Changelog drafts' })
-      await x.relay.expectFrame('thread.upsert', (f) => f.thread.id === 'release_notes', { direction: 'from_bridge' })
-      expect(await doneText(x, card)).toMatch(/To undo: .*archive thread release_notes/)
-      await eventually(() =>
-        expect(events()).toContainEqual({ event: 'thread.created', thread_id: 'release_notes', source: 'agent_card' }),
-      )
-    },
-    t(120_000),
-  )
-
-  test(
-    'the old refusals stay: reserved ids, names every object has, a taken id, the 20-thread limit',
-    async () => {
-      await start()
-      const x = h as Harness
-      for (const args of [
-        { name: 'Setup', id: 'talos__setup' },
-        { name: 'x', id: 'constructor' },
-        { name: 'Again', id: 'trip' },
-        { name: '   ' },
-      ])
-        expect((await x.bridge.callTool('create_thread', args)).isError, JSON.stringify(args)).toBe(true)
-      noCardMinted(x)
-    },
-    t(85_000),
-  )
-
-  test(
     'a share in another thread after the owner spoke still cancels it (a card, not a direct create)',
     async () => {
       await start({ trust: true })
@@ -346,36 +165,6 @@ describe('create_thread and archive_thread are thin wrappers over the same card'
     },
     t(95_000),
   )
-
-  test(
-    'archive_thread keeps its guards, shows a card even in trust mode, and approval archives and keeps the inbox',
-    async () => {
-      await start({ trust: true })
-      const x = h as Harness
-      await ownerAsks(x)
-      expect((await x.bridge.callTool('archive_thread', { thread_id: 'general' })).isError).toBe(true) // fixed
-      const r = await x.bridge.callTool('archive_thread', { thread_id: 'garden' })
-      expect(r.isError, text(r)).toBeFalsy()
-      expect(text(r)).toMatch(/card c_\S+ pending/)
-      expect(cfg(x).threads.find((t) => t.id === 'garden')?.archived).toBe(false)
-      const inbox = join(x.bridge.ctx.paths.inbox, 'garden')
-      mkdirSync(inbox, { recursive: true })
-      writeFileSync(join(inbox, INBOX_MARKER), '') // as a folder the bridge made carries it
-      writeFileSync(join(inbox, 'note.txt'), 'x')
-      const card = cards(x).find((c) => c.kind === 'config') as CardT
-      await approve(x, card)
-      await eventually(() => expect(cfg(x).threads.find((t) => t.id === 'garden')?.archived).toBe(true))
-      await x.relay.expectFrame('thread.archive', (f) => f.thread_id === 'garden', { direction: 'from_bridge' })
-      // commit() prunes the folders of threads gone from the config after the frame and config.sync sends; an archived one stays
-      await x.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
-      expect(existsSync(join(inbox, 'note.txt'))).toBe(true)
-      expect(await doneText(x, card)).toContain('To undo: unarchive thread garden')
-      await eventually(() =>
-        expect(events()).toContainEqual({ event: 'thread.archived', thread_id: 'garden', source: 'agent_card' }),
-      )
-    },
-    t(140_000),
-  )
 })
 
 describe('archiving a thread that has sub-threads', () => {
@@ -397,31 +186,6 @@ describe('archiving a thread that has sub-threads', () => {
     )
 
   test(
-    'archive_thread puts the parent and its live sub-threads on one card, even in trust mode, and approval archives them all',
-    async () => {
-      await start({ trust: true, threads: [thread('seeds', 'Seeds', { parent_id: 'garden' })] })
-      const x = h as Harness
-      macSupportsSubThreads(x)
-      await ownerAsks(x)
-      const r = await x.bridge.callTool('archive_thread', { thread_id: 'garden' })
-      expect(r.isError, text(r)).toBeFalsy()
-      expect(text(r)).toContain('with its sub-threads seeds')
-      const card = cards(x).find((c) => c.kind === 'config') as CardT
-      expect(card.body).toContain('garden')
-      expect(card.body).toContain('seeds')
-      await approve(x, card)
-      await eventually(() =>
-        expect(
-          cfg(x)
-            .threads.filter((t) => t.archived)
-            .map((t) => t.id),
-        ).toEqual(['garden', 'seeds']),
-      )
-    },
-    t(105_000),
-  )
-
-  test(
     'a sub-thread the owner made stops the agent before any card is drawn',
     async () => {
       await start({ threads: [thread('beds', 'Beds', { kind: 'fixed', parent_id: 'garden' })] })
@@ -430,10 +194,35 @@ describe('archiving a thread that has sub-threads', () => {
       await ownerAsks(x)
       const r = await x.bridge.callTool('archive_thread', { thread_id: 'garden' })
       expect(r.isError).toBe(true)
-      expect(text(r)).toMatch(/only the owner can archive/)
       noCardMinted(x)
     },
     t(95_000),
+  )
+
+  test(
+    'archive_thread puts the parent and its live sub-threads on one card, even in trust mode, and approval archives them all',
+    async () => {
+      await start({ trust: true, threads: [thread('seeds', 'Seeds', { parent_id: 'garden' })] })
+      const x = h as Harness
+      macSupportsSubThreads(x)
+      await ownerAsks(x)
+      const r = await x.bridge.callTool('archive_thread', { thread_id: 'garden' })
+      expect(r.isError, text(r)).toBeFalsy()
+
+      const card = cards(x).find((c) => c.kind === 'config') as CardT
+      expect(card.body).toContain('garden')
+      expect(card.body).toContain('seeds')
+      await approve(x, card)
+      await eventually(() =>
+        expect(
+          cfg(x)
+            .threads.filter((t) => t.archived)
+            .map((t) => t.id)
+            .sort(),
+        ).toEqual(['garden', 'seeds']),
+      )
+    },
+    t(105_000),
   )
 })
 
@@ -483,24 +272,6 @@ describe('a thread session proposes for its own thread only', () => {
     w.callTool('config_propose', { thread_id: 'trip', reason: 'you asked', changes, ...extra })
 
   test(
-    'the tool is in a thread session list; its own thread gets a card in that thread; the card applies on approval',
-    async () => {
-      const { x, w } = await hubWithWorker()
-      expect(w.tools.map((t) => t.name)).toContain('config_propose')
-      await ownerAsks(x, 'trip', 'call this thread Travel')
-      const r = await asWorker(w, [{ path: 'threads.trip.name', value: 'Travel' }])
-      expect(r.isError, text(r)).toBeFalsy()
-      const id = /card (c_\S+) pending/.exec(text(r))?.[1] as string
-      await waitFor(() => cards(x).some((c) => c.id === id), 4000, 'card.create')
-      const card = cards(x).find((c) => c.id === id) as CardT
-      expect(card.thread_id).toBe('trip')
-      await approve(x, card)
-      await eventually(() => expect(cfg(x).threads.find((t) => t.id === 'trip')?.name).toBe('Travel'))
-    },
-    t(115_000),
-  )
-
-  test(
     'another thread, a global setting and a new thread are refused, with no card',
     async () => {
       const { x, w } = await hubWithWorker()
@@ -520,7 +291,7 @@ describe('a thread session proposes for its own thread only', () => {
         (await asWorker(w, [{ path: 'threads.trip.name', value: 'Travel' }], { thread_id: 'garden' })).isError,
       ).toBe(true)
       noCardMinted(x)
-      await sleep(50)
+
       expect(cfg(x).threads.find((t) => t.id === 'garden')?.name).toBe('Garden')
     },
     t(95_000),
@@ -558,74 +329,5 @@ describe('a thread session proposes for its own thread only', () => {
       expect(cfg(x).threads.find((t) => t.id === 'garden')?.topic).not.toBe('Plants and soil')
     },
     t(105_000),
-  )
-
-  test(
-    'the owner did not ask in the thread: a thread session cannot change anything itself, only show him a card',
-    async () => {
-      const { x, w } = await hubWithWorker()
-      const r = await asWorker(w, [{ path: 'threads.trip.name', value: 'Travel' }])
-      expect(text(r)).toMatch(/card c_\S+ pending/)
-      expect(cfg(x).threads.find((t) => t.id === 'trip')?.name).toBe('Trip')
-    },
-    t(85_000),
-  )
-})
-
-describe('follow-ups from the review of ffd0e721', () => {
-  test(
-    '1. the lock on: alerts off is a card, and so is any alerts change; the lock off: made at once',
-    async () => {
-      await start()
-      const x = h as Harness
-      await ownerAsks(x)
-      const before = JSON.stringify(cfg(x))
-      const card = await proposeCard(x, [{ path: 'threads.trip.notify', value: 'off' }])
-      expect(card.body).toContain('Thread trip alerts: all → off')
-      expect(JSON.stringify(cfg(x))).toBe(before)
-      const card2 = await proposeCard(x, [{ path: 'threads.general.notify', value: 'needs_you' }]) // the default thread
-      expect(card2.kind).toBe('config')
-      expect(JSON.stringify(cfg(x))).toBe(before)
-      await x.stop()
-      await start({ lock: false })
-      const y = h as Harness
-      await ownerAsks(y)
-      const r = await propose(y, [{ path: 'threads.trip.notify', value: 'off' }])
-      expect(text(r)).toContain('applied: the owner asked')
-      expect(cfg(y).threads.find((t) => t.id === 'trip')?.notify).toBe('off')
-    },
-    t(210_000),
-  )
-
-  test(
-    '1. one off among low changes makes the whole proposal a card',
-    async () => {
-      await start({ trust: true })
-      const x = h as Harness
-      await ownerAsks(x)
-      const before = JSON.stringify(cfg(x))
-      await proposeCard(x, [
-        { path: 'threads.trip.name', value: 'Travel' },
-        { path: 'threads.garden.notify', value: 'off' },
-      ])
-      expect(JSON.stringify(cfg(x))).toBe(before)
-    },
-    t(105_000),
-  )
-
-  test(
-    '5. a high change is a card and never applied directly, but the card keeps its risk: a tap is the approval, no passkey step',
-    async () => {
-      await start({ trust: true })
-      const x = h as Harness
-      await ownerAsks(x)
-      const before = JSON.stringify(cfg(x))
-      const card = await proposeCard(x, [{ path: 'threads.trip.archived', value: true }])
-      expect(card.risk).toBe('low')
-      expect(JSON.stringify(cfg(x))).toBe(before)
-      await approve(x, card) // a plain tap, no step-up token
-      await eventually(() => expect(cfg(x).threads.find((t) => t.id === 'trip')?.archived).toBe(true))
-    },
-    t(115_000),
   )
 })

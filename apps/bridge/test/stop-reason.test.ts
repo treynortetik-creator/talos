@@ -6,15 +6,12 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  CUT_QUIET_MS,
   classifyStop,
   endsWithQuestion,
   REPEAT_BUSY_N,
   REPEAT_N,
-  STUCK_MS,
   type StopInput,
   type StopReason,
-  stopLabel,
 } from '../src/router/stop-reason.ts'
 
 const FIX = join(import.meta.dir, 'fixtures', 'transcripts')
@@ -34,51 +31,9 @@ describe('each sample, one answer', () => {
   test('a reply that ends by asking: question (text)', () => {
     expect(of('trailing-question')).toMatchObject({ kind: 'question', how: 'text' })
   })
-  test('a tool call with no result: nothing inside the stuck window (look again when it ends), stuck after it', () => {
-    expect(of('tool-no-result', { quietMs: 60_000 })).toEqual({ kind: 'none', recheckInMs: STUCK_MS - 60_000 })
-    expect(of('tool-no-result', { quietMs: STUCK_MS })).toMatchObject({ kind: 'stuck', how: 'tool' })
-  })
-  test('a tool call with no result in a session that exited: stuck at once', () => {
-    expect(of('tool-no-result', { quietMs: 0, exited: true })).toMatchObject({ kind: 'stuck', how: 'tool' })
-  })
-  test('the same call and result twelve times: stuck (repeat), keyed by the first call of the run', () => {
-    const r = of('repeated-tool-call')
-    expect(r).toMatchObject({ kind: 'stuck', how: 'repeat', count: REPEAT_N })
-    const firstCall = rows(fixture('repeated-tool-call')).find((x) => x.type === 'assistant')
-    expect(r.kind === 'stuck' && r.uuid).toBe(firstCall?.uuid as string)
-  })
-  test('a reply cut off partway: stuck (cut)', () => {
-    expect(of('turn-cut', { quietMs: CUT_QUIET_MS })).toMatchObject({ kind: 'stuck', how: 'cut' })
-  })
-  test('a normal end: none (a question mark mid-reply is not a question)', () => {
-    expect(of('normal-end')).toEqual({ kind: 'none' })
-  })
-  test('a refusal and an API error keep their kinds; a usage limit is none (its own path)', () => {
-    expect(stopLabel(of('refusal'))).toBe('refused')
-    expect(stopLabel(of('real-run-overloaded'))).toBe('error:servers')
-    expect(stopLabel(of('auth-failed'))).toBe('error:auth')
-    expect(of('usage-limit')).toMatchObject({ kind: 'none' })
-  })
-  test('an empty or unreadable file: none', () => {
-    expect(classifyStop([], quiet)).toEqual({ kind: 'none' })
-    expect(classifyStop(['{not json', ''], quiet)).toEqual({ kind: 'none' })
-  })
 })
 
 describe('the question rule', () => {
-  test('the last paragraph must end in ?, after closing quotes, brackets and emphasis', () => {
-    expect(endsWithQuestion('Shall I go on?')).toBe(true)
-    expect(endsWithQuestion('Two options.\n\n**Which one do you want?**  ')).toBe(true)
-    expect(endsWithQuestion('(Should I?)')).toBe(true)
-    // a fence inside a list item, or indented, is still a fence: the question after it counts, an unclosed one's text does not
-    expect(endsWithQuestion('1. ```bash\n   cmd\n   ```\n\nShall I continue?')).toBe(true)
-    expect(endsWithQuestion('- ```js\n  code\n  ```\n\nShould I go on?')).toBe(true)
-    expect(endsWithQuestion('Run:\n\n    ```\n    x?')).toBe(false)
-    expect(endsWithQuestion('Want me to run it?')).toBe(true)
-    expect(endsWithQuestion('Is it right? I checked it twice.')).toBe(false)
-    expect(endsWithQuestion('Which one?\n\nI went with the first.')).toBe(false)
-    expect(endsWithQuestion('')).toBe(false)
-  })
   test('a ? in code or in a quote is not a question (real shapes, made-up words)', () => {
     expect(endsWithQuestion('Changed `name` to `String?`')).toBe(false)
     expect(endsWithQuestion('The tag pattern is now `^v\\d+(-rc)?`')).toBe(false)

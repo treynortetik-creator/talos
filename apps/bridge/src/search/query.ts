@@ -330,18 +330,22 @@ export function createQuery(d: QueryDeps) {
             snapshots.set(cur.k, kept)
           }
           const seen = cur && typeof cur.m === 'number' ? cur.m : null
-          const all = candidates(plan, f.filters, 'bm', null, SEARCH_LIMITS.relevanceCap)
           const off = cur && typeof cur.o === 'number' ? cur.o : 0
           if (kept) {
-            const byOrd = new Map(all.map((r) => [r.ord, r]))
             // cut the page by snapshot position first; a row that no longer matches drops out of this page only
-            picked = kept.ords.slice(off, off + f.limit).flatMap((o) => byOrd.get(o) ?? [])
+            const page = kept.ords.slice(off, off + f.limit)
+            const where = `${plan.where} AND m.ord IN (SELECT value FROM json_each(?))`
+            const args = [...plan.args, JSON.stringify(page)]
+            const rows = candidates({ ...plan, where, args }, f.filters, 'ord', null, page.length)
+            const byOrd = new Map(rows.map((r) => [r.ord, r]))
+            picked = page.flatMap((o) => byOrd.get(o) ?? [])
             total = countCap(plan, f.filters)
             next =
               off + f.limit < kept.ords.length
                 ? b64({ o: off + f.limit, s: 'relevance', h: hash, m: seen ?? 0, k: cur?.k })
                 : null
           } else {
+            const all = candidates(plan, f.filters, 'bm', null, SEARCH_LIMITS.relevanceCap)
             const newest = seen ?? all.reduce((m, r) => Math.max(m, r.ord), 0)
             const rows = seen === null ? all : all.filter((r) => r.ord <= seen)
             const scored = rows

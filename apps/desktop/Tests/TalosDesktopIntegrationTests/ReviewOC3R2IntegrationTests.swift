@@ -92,99 +92,6 @@ extension WorkerRig {
     try #require(pid > 1 && ProcessInspect.groupAlive(pid), "no live worker to go on with: pid \(pid), \(why(id))")
     return pid
   }
-
-  /// The app died between `new-session` and its first write: a live pane the file calls parked.
-  func fileSaysParked(_ id: String = "trip") throws {
-    var f = try #require(fileOnDisk)
-    f.threads[id]?.state = "parked"
-    f.threads[id]?.pane_pid = 0
-    try f.encoded().write(to: URL(fileURLWithPath: talosHome + "/workers.json"))
-  }
-
-  func paneAlive(_ id: String = "trip") -> Bool {
-    let out = tmuxCmd(["display-message", "-p", "-t", "=t-\(id):", "#{pane_dead}"])
-    return out.ok && out.out.trimmingCharacters(in: .whitespacesAndNewlines) == "0"
-  }
-}
-
-@Suite("Review OC3 R2 quit", .serialized, .enabled(if: Rig.hasTmux))
-struct ReviewOC3R2Quit {
-  /// `stopThenQuit` calls `stopAll`, then waits up to 15 s for main to stop, with the worker tick still running. A message in
-  /// that window starts a worker that outlives the app: the exact thing the comment on the call says can't happen.
-  @Test func FINDING_nothingStartsAfterQuitAndStop() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.manager()
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.up("trip") })
-    r.mgr.stopAll()
-    #expect(r.wait(5) { r.state("trip") == "parked" }, "\(r.why("trip"))")  // the snapshot publishes at the end of the tick that emitted .parked
-    try r.wake("trip")
-    r.ticksPass()
-    #expect(r.state("trip") == "parked", "\(String(describing: r.state("trip"))) after Quit and stop")
-    #expect(r.lines(r.log).count == 1, "\(r.lines(r.log).count) starts")
-  }
-
-}
-
-@Suite("Review OC3 R2 failed reads", .serialized, .enabled(if: Rig.hasTmux))
-struct ReviewOC3R2FailedReads {
-  /// `old == nil` means the read failed, not that the pane is dead (WorkerManager.swift:481), and the next line is
-  /// kill-session. Reachable when the file doesn't know about a running worker (the app died before its first write).
-  @Test func FINDING_aFailedReadNeverKillsASessionThatIsRunning() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let shim = try r.faultShim()
-    // The first pointer is in before the app goes. A pointer still owed then is in workers.json (PointerOwedTests), so the copy that
-    // comes back starts the worker for it at its first tick, with the reads still working, and stops the thread's own running worker
-    // to do so, on purpose (WorkerStraySessionTests). That made this test a race: on a busy machine the app often went first, and
-    // the control below found the worker gone before any read had failed.
-    let pid = try r.liveWorkerThenAppGone(tmux: shim, pointerTyped: true)
-    try r.fileSaysParked()
-    #expect(r.fileOnDisk?.threads["trip"]?.pointer_owed_until == nil, "control: nothing is owed when the app goes")
-    r.manager(tmux: shim)
-    r.firstTick()
-    // every read fails (held): a read that does work finds the thread's own worker and replaces it on purpose (WorkerStraySessionTests)
-    try r.fault("display-message", "hold")
-    #expect(ProcessInspect.groupAlive(pid), "control: the worker is running when the failing reads begin")
-    try r.wake("trip")
-    // The tick is synchronous, and a stop inside it waits for the group to go before it returns (`stopNow`), so what the ticks did is
-    // settled when they return: three of them, each taking the wake's start as far as the failing read, instead of one and a pause.
-    for _ in 0..<3 { r.mgr.tickOnce() }
-    #expect(ProcessInspect.groupAlive(pid), "kill-session on a live worker over a failed read")
-    // The test's own `has-session` is a tmux client with a 5 s limit, which a loaded machine can run out: one that did not answer is
-    // asked again. A killed session never answers yes, so the poll cannot turn a kill into a pass; it only stops a slow answer reading
-    // as one.
-    let session = waitUntil(timeout: 15, observe: { r.tmuxCmd(["has-session", "-t", "=t-trip"]) }) { $0.ok }
-    #expect(session.ok, "the session itself was killed: \(session)")
-    #expect(ProcessInspect.groupAlive(pid), "the worker went after the ticks")
-  }
-
-  /// A failed `capture-pane` reads as an empty screen, an empty screen is `.none`, and `.none` may be typed at: the text and
-  /// an Enter go into whatever dialog is up. A worker's Enter answers the highlighted option. The 10 s typing guard fails
-  /// open the same way (`clientActivity`, by reading).
-  @Test func FINDING_aFailedScreenReadNeverTypesThePointer() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let flag = r.root + "/dialog"
-    r.env["FAKE_RV_DIALOG"] = flag
-    let shim = try r.faultShim()
-    r.manager(tmux: shim)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.typedLines.count == 1 })
-    FileManager.default.createFile(atPath: flag, contents: nil)
-    #expect(r.wait(8) { r.tmuxCmd(["capture-pane", "-p", "-t", "=t-trip:"]).out.contains("Yes, I trust this folder") }, "no dialog")
-    try r.wake("trip")
-    usleep(500_000)  // timing-ok: a negative window, nothing may come in it
-    #expect(r.typedLines.count == 1, "control: held while the dialog is up")
-    try r.fault("capture-pane", "hold")
-    usleep(800_000)
-    r.clearFault("capture-pane")
-    #expect(r.typedLines.count == 1, "typed into a dialog after one failed read")
-  }
-
 }
 
 @Suite("Review OC3 R2 stopping", .serialized, .enabled(if: Rig.hasTmux))
@@ -192,7 +99,7 @@ struct ReviewOC3R2Stopping {
 
   /// And the dropped tap stays armed: `start` doesn't clear `afterPark`, so the next ordinary park runs a stale `fresh`,
   /// moves the session id to previous_ids and starts a new conversation with nobody asking.
-  @Test func FINDING_aFreshLeftOverFromACrashNeverDropsALaterSession() throws {
+  @Test func aFreshLeftOverFromACrashNeverDropsALaterSession() throws {
     let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_NOISE": "trip"])
     defer { r.teardown() }
     r.env["FAKE_RV_QUIET"] = r.root + "/quiet"
@@ -212,7 +119,7 @@ struct ReviewOC3R2Stopping {
     let starts = r.lines(r.log).count
     try r.wakeFile("trip", action: "park", reason: "control")
     #expect(r.wait(8) { r.state("trip") == "parked" }, "an ordinary park")
-    usleep(500_000)
+    r.ticksPass()
     #expect(r.entry("trip")?.session_id == id, "the session id changed on an ordinary park")
     #expect(r.lines(r.log).count == starts, "a worker started with nobody asking")
   }

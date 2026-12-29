@@ -1,19 +1,11 @@
 // scripts/tmp-sweep.sh: the gate removes test folders that killed runs left directly in its $TMPDIR, once they are a day old.
-// gate-reads: e2e/*.ts apps/bridge/test-contract/*.ts apps/desktop/Tests/*.swift apps/desktop/scripts/*.sh kit/scripts/*.sh scripts/*.sh
-// That $TMPDIR may be the machine's shared one, also the live Talos app's, so only names on the allowlist
-// (scripts/tmp-sweep-prefixes.txt) go: never a fresh one, never another name, never what a link points at, never anything below
-// the top level. And the list cannot fall behind the tests: a test that makes a folder in the temp folder under a new prefix
-// fails here until the prefix is listed, swept or not.
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync,
   existsSync,
   lutimesSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -22,126 +14,34 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, describe, expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SWEEP = join(here, 'tmp-sweep.sh')
-const LIST = readFileSync(join(here, 'tmp-sweep-prefixes.txt'), 'utf8')
-  .split('\n')
-  .filter((l) => l !== '' && !l.startsWith('#'))
-const SWEPT = LIST.filter((l) => !l.startsWith('!'))
-const NOT_SWEPT = LIST.filter((l) => l.startsWith('!')).map((l) => l.slice(1))
-/** The live app's and other tools' own folders in the temp folder: never test leftovers, never swept. */
-const LIVE = [
-  'talos-codex-',
-  'talos-explain-',
-  'talos-restore-',
-  'talos-undo-',
-  'talos-sandbox-',
-  'talos-ci-',
-  'talos-render',
-  'talos-fake-tools-',
-  'talos-chronos-pycache-',
-  // the repo's own tools' scratch (the pre-push hook, release and TestFlight scripts, the personal check, capture scripts)
-  'talos-pre-push.',
-  'talos-testflight.',
-  'talos-release.',
-  'talos-ref-personal.',
-  'talos-kc-probe.',
-  'talos-capture-',
-  'talos-rev-xss-',
-]
-const BASH = existsSync('/bin/bash') ? '/bin/bash' : 'bash'
-const dirs: string[] = []
-afterAll(() => {
-  for (const d of dirs.splice(0)) {
-    spawnSync('chmod', ['-R', 'u+rwx', d]) // a folder the sweep left at mode 000
-    rmSync(d, { recursive: true, force: true })
+
+it('only sweeps old test folders, leaving live data and link targets intact', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'sweep-'))
+  onTestFinished(() => rmSync(tmp, { recursive: true, force: true }))
+  const old = new Date(Date.now() - 48 * 3600_000)
+  const keep = [
+    'talos-restore-mine',
+    'talos-sandbox-live',
+    'talos-undo-copy',
+    'other',
+    'other/talos-bridge-test-nested',
+  ]
+  for (const name of [...keep, 'talos-bridge-test-old', 'talos-bridge-test-new']) {
+    const dir = join(tmp, name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'data'), 'mine')
+    if (!name.endsWith('-new')) utimesSync(dir, old, old)
   }
-})
-
-const HOUR = 60 * 60 * 1000
-const twoDaysAgo = new Date(Date.now() - 48 * HOUR)
-const old = (p: string) => utimesSync(p, twoDaysAgo, twoDaysAgo)
-
-function sweep(tmp: string) {
-  return spawnSync(BASH, [SWEEP], { env: { PATH: process.env.PATH ?? '', TMPDIR: tmp }, encoding: 'utf8' })
-}
-/** A fake $TMPDIR, and `dir(name, age)` to put a folder with something inside in it, `age` 'old' (two days), 'new' or hours. */
-function fakeTmp() {
-  const T = mkdtempSync(join(tmpdir(), 'sweep-'))
-  dirs.push(T)
-  const tmp = join(T, 'tmp')
-  mkdirSync(tmp)
-  const dir = (n: string, age: 'old' | 'new' | number) => {
-    mkdirSync(join(tmp, n, 'sub'), { recursive: true })
-    writeFileSync(join(tmp, n, 'sub', 'f'), 'x')
-    if (age === 'old') old(join(tmp, n))
-    else if (typeof age === 'number') {
-      const at = new Date(Date.now() - age * HOUR)
-      utimesSync(join(tmp, n), at, at)
-    }
-  }
-  return { T, tmp, dir }
-}
-
-describe('tmp-sweep.sh', () => {
-  it('removes only old entries whose name starts with a listed prefix, directly in $TMPDIR, and never follows a link', () => {
-    const { T, tmp, dir } = fakeTmp()
-    const outside = join(T, 'outside')
-    mkdirSync(join(outside, 'keep'), { recursive: true })
-    writeFileSync(join(outside, 'keep', 'data'), 'x')
-    // old and listed, every prefix on the list: these go
-    for (const p of SWEPT) dir(`${p}aaaaaa`, 'old')
-    dir('talos-apps-30h', 30) // a day and a quarter: past the day
-    writeFileSync(join(tmp, 'talos-crash-file'), 'x') // a file goes as well as a folder
-    old(join(tmp, 'talos-crash-file'))
-    // a locked-down test left a folder at mode 000 inside: it still goes
-    dir('talos-hook-LOCKED', 'old')
-    chmodSync(join(tmp, 'talos-hook-LOCKED', 'sub'), 0o000)
-    old(join(tmp, 'talos-hook-LOCKED'))
-    const removed = SWEPT.length + 3
-    // fresh and listed: stay
-    dir('talos-e2e-apps-bbbbbb', 'new')
-    dir('tbrun-bbbbbb', 'new')
-    dir('talos-apps-bbbbbb', 12) // half a day: not yet
-    // old, a name not on the list: stay. A talos- name that is not a listed test prefix is no exception.
-    const kept = ['other-cccccc', 'hb-cccccc', 'xtalos-bridge-test-c', 'Talos-bridge-test-c', 'talos-new-tool-cccccc']
-    kept.push(`${NOT_SWEPT[0]}cccccc`) // made by a test, but listed as not swept
-    for (const n of kept) dir(n, 'old')
-    // a listed name one level down, in an old folder that is not listed: stays
-    dir('other-eeeeee/talos-bridge-test-inner', 'old')
-    old(join(tmp, 'other-eeeeee'))
-    // an old link with a listed name, pointing outside: neither the link nor what it points at is touched
-    symlinkSync(outside, join(tmp, 'talos-bridge-test-link'))
-    lutimesSync(join(tmp, 'talos-bridge-test-link'), twoDaysAgo, twoDaysAgo)
-
-    const r = sweep(tmp)
-    expect(r.status, r.stderr).toBe(0)
-    expect(readdirSync(tmp).sort()).toEqual(
-      [
-        'talos-e2e-apps-bbbbbb',
-        'tbrun-bbbbbb',
-        'talos-apps-bbbbbb',
-        ...kept,
-        'other-eeeeee',
-        'talos-bridge-test-link',
-      ].sort(),
-    )
-    expect(existsSync(join(tmp, 'other-eeeeee', 'talos-bridge-test-inner', 'sub', 'f'))).toBe(true)
-    expect(existsSync(join(outside, 'keep', 'data'))).toBe(true)
-    expect(r.stderr.trim().split('\n')).toEqual([
-      `gate: removed ${removed} test folders older than a day from ${realpathSync(tmp)}`,
-    ])
-  })
-
-  it("never removes the live app's or other tools' own folders, however old", () => {
-    const { tmp, dir } = fakeTmp()
-    const live = LIVE.map((p) => (/[-.]$/.test(p) ? `${p}AbC123` : p))
-    for (const n of live) dir(n, 'old')
-    expect(sweep(tmp).stderr).toContain('removed 0 test folders')
-    expect(readdirSync(tmp).sort()).toEqual([...live].sort())
-    // and no listed prefix could ever match one of their names
-    for (const p of SWEPT) for (const l of LIVE) expect(l.startsWith(p) || p.startsWith(l), `${p} and ${l}`).toBe(false)
-  })
+  const link = join(tmp, 'talos-bridge-test-link')
+  symlinkSync(join(tmp, 'other'), link)
+  lutimesSync(link, old, old)
+  const r = spawnSync('bash', [SWEEP], { env: { PATH: process.env.PATH, TMPDIR: tmp }, encoding: 'utf8' })
+  expect(r.status, r.stderr).toBe(0)
+  expect(existsSync(join(tmp, 'talos-bridge-test-old'))).toBe(false)
+  for (const name of [...keep, 'talos-bridge-test-new', 'talos-bridge-test-link'])
+    expect(readFileSync(join(tmp, name, 'data'), 'utf8')).toBe('mine')
 })

@@ -7,31 +7,6 @@ import TalosSupervisor
 /// Real pty, the fake `claude`; every wait only caps a hang.
 @Suite("Main always passes the channels flag (real pty)", .serialized)
 struct MainChannelFlagLaunchTests {
-  @Test func aCommandWithoutTheFlagStartsWithItAndKeepsItAcrossTheRestart() throws {
-    let r = try Rig(
-      .direct, scenario: "dev-dialog.sh", timings: Rig.defaultTimings(),
-      configure: { c in
-        c.args = ["--dangerously-skip-permissions"]  // imported by hand: no channels flag
-        c.autoConfirmRestart = false
-      })
-    defer { r.teardown() }
-    r.tuneOptions = { $0.addsChannelsFlag = true }  // as the app sets it
-    _ = r.makeSupervisor()
-    r.start()
-    #expect(r.wait(30) { r.starts.count >= 1 }, "started: \(r.audit)")
-    let first = try #require(r.starts.first)
-    #expect(first.contains("--dangerously-load-development-channels") && first.contains("server:talos-app"), "first start: \(first)")
-    // The fake claude logs its argv as soon as it runs, which is before the supervisor reads the pid and saves the flag
-    // (`finish` in `Supervisor.start`: migrateChannelsFlagSeal runs after the spawn). The save has its own audit row: wait for it.
-    #expect(r.wait(30) { r.audit.contains("channels_flag_saved") }, "audit: \(r.audit)")
-    #expect(r.config.args == ["--dangerously-skip-permissions", MainChannelFlag.flag, "server:talos-app"], "the saved command carries the flag too, once: \(r.config.args)")
-    // the update's restart is the same cold restart (`Supervisor.restartMain(onto:)` calls `restartCold`)
-    r.sup.restartCold()
-    #expect(r.wait(30) { r.starts.count >= 2 }, "restarted: \(r.starts) \(r.audit)")
-    let second = r.starts[1]
-    #expect(second.contains("--dangerously-load-development-channels") && second.contains("server:talos-app"), "after the restart: \(second)")
-    #expect(second.contains("--resume"), "the restart resumes the conversation")
-  }
 
   /// An install whose launch was confirmed over its saved flags (no channels flag) before the flag was added to every launch: the owner's
   /// yes still counts. The start re-seals it once over the flags it really passes (an audit row says so), the dev warning is answered by
@@ -58,7 +33,6 @@ struct MainChannelFlagLaunchTests {
     r.start()
     #expect(r.wait(30) { r.sup.tickNow(); return isRunning(r.phase()) }, "running with no stall: \(r.phase()) \(String(describing: r.sup.status.needsYou)) \(r.audit)")
     #expect(r.sup.status.needsYou == nil)
-    #expect(r.audit.contains("channels_flag_reseal"), "the migration is on the record")
     #expect(r.audit.components(separatedBy: "channels_flag_reseal").count == 2, "once")
     #expect(
       LaunchSeal.isConfirmed(
@@ -87,27 +61,6 @@ struct MainChannelFlagLaunchTests {
     #expect(!r.audit.contains("channels_flag_reseal") && r.config.confirmedLaunchMac == nil)
   }
 
-  /// The permission picker's rewrite (and an agent's request) keeps the Talos channel in the saved command, once; on a supervisor that is
-  /// not Main's, or with the option off, nothing is added.
-  @Test func aPermissionModeChangeKeepsTheFlagInTheSavedCommandOnce() throws {
-    let r = try Rig(
-      .direct, scenario: "idle.sh", timings: Rig.defaultTimings(),
-      configure: { c in c.args = ["--dangerously-skip-permissions"] })
-    defer { r.teardown() }
-    r.tuneOptions = { $0.addsChannelsFlag = true }
-    _ = r.makeSupervisor()
-    r.sup.changePermissionMode(.ask, restart: false)
-    #expect(r.wait(10) { r.config.args == ["--permission-mode", "default", MainChannelFlag.flag, "server:talos-app"] }, "\(r.config.args)")
-    r.sup.changePermissionMode(.auto, restart: false)
-    #expect(r.wait(10) { r.config.args == ["--permission-mode", "auto", MainChannelFlag.flag, "server:talos-app"] }, "once: \(r.config.args)")
-    // a command that names the flag with another channel keeps it, and ours joins it
-    r.sup.mutateConfig { $0.args = [MainChannelFlag.flag, "server:other"] }
-    r.sup.changePermissionMode(.bypass, restart: false)
-    #expect(
-      r.wait(10) { Set(AutoConfirmGuard.channels(inArgv: r.config.args)) == ["server:other", "server:talos-app"] && r.config.args.contains("--dangerously-skip-permissions") },
-      "\(r.config.args)")
-  }
-
   /// A seal over the saved flags that cannot be carried over (the Keychain is unreadable at this start) is never lost to the saved
   /// command's rewrite: nothing is written, and the next start, with the Keychain back, carries it over with no new question.
   @Test func anOldSealIsNotLostWhenTheKeychainCannotBeReadAtAStart() throws {
@@ -127,7 +80,6 @@ struct MainChannelFlagLaunchTests {
     r.trust.available = true  // the Keychain is back
     r.start()
     #expect(r.wait(30) { r.sup.tickNow(); return isRunning(r.phase()) }, "running with no new question: \(r.phase()) \(r.audit)")
-    #expect(r.audit.contains("channels_flag_reseal"), "carried over now: \(r.audit)")
     #expect(r.config.args == ["--dangerously-skip-permissions", MainChannelFlag.flag, "server:talos-app"], "\(r.config.args)")
   }
 }

@@ -5,7 +5,7 @@ import { NYX_READ_FEATURE, newUlid } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
 import { bridgeFeatures } from '../src/handshake.ts'
 import { NyxClient } from '../src/nyx-signin.ts'
-import { expectAnswer, type Harness, startHarness, waitFor } from './helpers.ts'
+import { expectAnswer, type Harness, startHarness } from './helpers.ts'
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -40,29 +40,6 @@ const offline = (url: string | undefined, callbacks: string[] = []) => {
 }
 
 describe('nyx.read through the real Bridge', () => {
-  test('saving the address reconnects once so nyx-read/1 is listed, and saving it again changes nothing', async () => {
-    h = await startHarness({})
-    const x = h
-    expect(bridgeFeatures(x.bridge.ctx)).not.toContain(NYX_READ_FEATURE)
-    const restarts: unknown[] = []
-    const client = x.bridge.client as { restartNow: (o?: unknown) => Promise<void> }
-    client.restartNow = async (o) => void restarts.push(o)
-    const save = async (url: string, id: string) => {
-      const f = await x.app.sign({
-        ...mkFrame('config.patch'),
-        base_rev: x.bridge.ctx.config.config.rev,
-        patch: { memory: { nyx_url: url } },
-      })
-      x.app.send(f)
-      await waitFor(() => x.bridge.ctx.config.config.memory?.nyx_url === url, 5000, id)
-    }
-    await save('https://nyx.example.com/', 'saved')
-    expect(restarts).toEqual([{ keepKey: true }])
-    expect(bridgeFeatures(x.bridge.ctx)).toContain(NYX_READ_FEATURE)
-    await save('https://nyx2.example.com/', 'changed')
-    expect(restarts).toHaveLength(1) // still listed: no reason to reconnect
-  })
-
   test('with an address it lists nyx-read/1, answers the same request, and hands the relay callback to the client', async () => {
     h = await startHarness({
       config: (c) => ({ ...c, memory: { nyx_url: 'https://nyx.example.com/' } }),

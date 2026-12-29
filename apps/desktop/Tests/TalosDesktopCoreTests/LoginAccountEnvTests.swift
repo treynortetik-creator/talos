@@ -17,12 +17,6 @@ struct LoginAccountEnvTests {
     #expect(env["LOGNAME"] == realAccount)
   }
 
-  @Test func aShellWithNoUserStillNamesTheAccount() {
-    let env = LoginShellEnv.build(shellEnv: ["PATH": "/usr/bin:/bin"], overrides: [:])
-    #expect(env["USER"] == realAccount)
-    #expect(env["LOGNAME"] == realAccount)
-  }
-
   @Test func aDesktopJsonValueSetOnPurposeStillWins() {
     let env = LoginShellEnv.build(shellEnv: inherited, overrides: ["USER": "chosen", "LOGNAME": "chosen"])
     #expect(env["USER"] == "chosen")

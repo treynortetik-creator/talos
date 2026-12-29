@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.89
+
+- Sending stays quick in a chat where your agent posts a lot by itself.
+- Several attachments arrive side by side, and a large file in one chat no longer holds up another.
+- A phone downloads much less when it reconnects, scrolls back or follows an answer as it's written.
+- When one photo of a message didn't get through, only that photo is sent again.
+- Checking or playing a long video takes far less memory on your server.
+- **Updates:** a message you just sent always holds the restart back, and a finished download isn't fetched twice. A server that updates by itself learns of a new version within the hour.
+- **Tools** and your agent's commands are there as soon as a phone connects.
+- If you take the password off a shared page, someone who still has the password form open gets to the page.
+- **Keep nothing after delivery** also removes copies that an interrupted clean-up left on the server.
+
 ## 0.1.88
 
 This version is about speed.

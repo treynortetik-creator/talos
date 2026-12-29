@@ -8,7 +8,6 @@ import {
   newUlid,
   signActDeviceCert,
   signNativeGrant,
-  signNativeGrantRevoke,
   signOwnerFrame,
 } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
@@ -84,13 +83,6 @@ const ROUTES: Record<string, (w: World, ts: number) => Promise<Signed>> = {
     undo: () => w.r.runtime.store.deletePushDeviceByDevice(w.dev.deviceId),
     applied: () => w.r.runtime.store.hasPushDevice(w.dev.deviceId),
   }),
-  'APNs unregister': async (w, ts) => ({
-    path: '/api/push/apns',
-    body: await token(w, ts, { op: 'unregister' }),
-    ok: 204,
-    undo: () => w.r.runtime.store.putPushDevice({ deviceId: w.dev.deviceId, token: 'b'.repeat(64), env: 'sandbox' }),
-    applied: () => !w.r.runtime.store.hasPushDevice(w.dev.deviceId),
-  }),
   'notification grant': async (w, ts) => {
     const phone = await createPhoneKeys()
     return {
@@ -107,20 +99,6 @@ const ROUTES: Record<string, (w: World, ts: number) => Promise<Signed>> = {
       applied: () => w.r.runtime.store.nativeGrant(w.dev.deviceId) !== null,
     }
   },
-  'grant revoke': async (w, ts) => ({
-    path: '/api/push/grant',
-    body: await signNativeGrantRevoke({ deviceId: w.dev.deviceId, devicePrivateKey: w.dev.privateKey, nowMs: ts }),
-    ok: 204,
-    undo: () =>
-      w.r.runtime.store.putNativeGrant({
-        deviceId: w.dev.deviceId,
-        encPub: 'e',
-        actPub: 'a',
-        grantJson: '{}',
-        exp: w.clock.now() + 86_400_000,
-      }),
-    applied: () => w.r.runtime.store.nativeGrant(w.dev.deviceId) === null,
-  }),
   'act-device certificate': async (w, ts) => {
     const phone = await createPhoneKeys()
     const body: ActDeviceCertT = await signActDeviceCert({

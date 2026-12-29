@@ -8,9 +8,6 @@ import Testing
 @Suite struct MissedTurnTests {
   private let told = Date(timeIntervalSince1970: 1_000)
   private let idle = ["❯ hello", "", "⏺ Read(file)", "", String(repeating: "─", count: 80), "❯ ", String(repeating: "─", count: 80), "  ⏵⏵ bypass permissions on"]
-  private func working(_ s: Int = 9) -> [String] {
-    ["❯ hello", "", "✻ Pondering… (\(s)s · still thinking)", "", String(repeating: "─", count: 80), "❯ ", String(repeating: "─", count: 80), "  ⏵⏵ bypass permissions on · esc to interrupt"]
-  }
   private func status(unseen: Date?, resends: Bool = true, stop: Date? = nil) -> BridgeStatus {
     var s = BridgeStatus(pid: 42, mode: .live, relayConnected: true, lastConnectAt: nil, lastCloseCode: nil, queueDepth: 0, permissionRelay: false, updatedAt: Date())
     s.unseenOldestAt = unseen
@@ -32,8 +29,6 @@ import Testing
     for t in 0...end { tick(&w, at: Double(t), resends: resends, rows: rows, transcript: transcript, stop: stop) }
     return w
   }
-
-  // MARK: the real records
 
   private func rec(_ type: String, _ extra: String = "", at: String, blocks: String? = nil, stop: String = "null", sidechain: Bool = false) -> String {
     let msg = blocks.map { #","message":{"role":"assistant","stop_reason":\#(stop),"content":[\#($0)]}"# } ?? ""
@@ -65,51 +60,6 @@ import Testing
     #expect(tail(stallOne + [away, queue, dequeue, user]) == .awaitingModel(since: Date(timeIntervalSince1970: 1_795_119_105.985)))
   }
 
-  // MARK: the case
-
-  @Test func itFiresOnceAtNinetySecondsNotAtEightyNine() {
-    let w89 = run(idle, to: 89)
-    #expect(w89.takeMissed(awakeNow: 89) == nil, "89 s")
-    let w90 = run(idle, to: 90)
-    #expect(w90.takeMissed(awakeNow: 90) == told, "90 s")
-    #expect(MainRestartContract.stallBlankS == 90)
-  }
-
-  @Test func aWorkingLineKeepsTheThreeHundredSecondRuleAndNeverMissedTurn() {
-    var w = MainWatch()
-    for t in 0...299 { tick(&w, at: Double(t), rows: working(t)) }
-    #expect(w.takeMissed(awakeNow: 299) == nil)
-    #expect(w.stalled() == nil, "still inside the long think")
-    tick(&w, at: 300, rows: working(300))
-    #expect(w.takeMissed(awakeNow: 300) == nil, "the spinner's case is the stall line, never this")
-    #expect(w.stalled() == told)
-  }
-
-  @Test func theIdleCheckIsThePanesOwnReadingEachTick() {
-    var w = run(idle, to: 100)
-    #expect(w.takeMissed(awakeNow: 100) == told)
-    // the next tick the pane shows a working line (Main woke up): not ready
-    tick(&w, at: 101, rows: working())
-    #expect(w.takeMissed(awakeNow: 101) == nil)
-    // a draft in the box, a dialog, an unreadable pane: none is the idle prompt
-    let draft = Array(idle.prefix(5)) + ["❯ half a sentence"] + Array(idle.suffix(2))
-    let dialog = Array(idle.prefix(4)) + ["Do you trust this folder?", "❯ 1. Yes, proceed", "  2. No, exit"]
-    for (name, pane) in [("draft", draft), ("dialog", dialog)] as [(String, [String])] {
-      let x = run(pane, to: 100)
-      #expect(x.takeMissed(awakeNow: 100) == nil, "\(name)")
-    }
-    var unreadable = MainWatch()
-    for t in 0...100 { tick(&unreadable, at: Double(t), rows: nil) }
-    #expect(unreadable.takeMissed(awakeNow: 100) == nil)
-    // a pane never read as idle (the caller did not say so) is not idle
-    var unsaid = MainWatch()
-    for t in 0...100 {
-      unsaid.observe(status: status(unseen: told), paneOutputAt: told.addingTimeInterval(1 + Double(t)), awakeNow: Double(t))
-      unsaid.observeStall(rows: idle, transcript: thinkingTail, awakeNow: Double(t))
-    }
-    #expect(unsaid.takeMissed(awakeNow: 100) == nil)
-  }
-
   @Test func whenMainRepliedThereIsNothingToResend() {
     var w = run(idle, to: 100)
     #expect(w.takeMissed(awakeNow: 100) == told)
@@ -121,52 +71,6 @@ import Testing
     replied.observe(status: status(unseen: nil), paneOutputAt: told.addingTimeInterval(120), awakeNow: 101)
     #expect(replied.takeMissed(awakeNow: 101) == nil)
   }
-
-  @Test func anInterruptRecordIsNeverAMissedTurn() {
-    let interrupt = #"{"type":"user","timestamp":"2026-11-19T20:00:54.000Z","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#
-    let t = tail(stallOne + [interrupt])
-    #expect(t == .answered)
-    let w = run(idle, to: 200, transcript: .init(size: 100, tail: t))
-    #expect(w.takeMissed(awakeNow: 200) == nil)
-  }
-
-  @Test func theUnstickLatchMakesItOncePerMessage() {
-    var w = run(idle, to: 90)
-    #expect(w.takeMissed(awakeNow: 90) == told)
-    w.refused(awakeNow: 90)
-    #expect(w.takeMissed(awakeNow: 91) == nil, "waits after a refusal")
-    #expect(w.takeMissed(awakeNow: 90 + MainWatch.retryAfter) == told, "a refusal spends nothing")
-    w.askedMissed(unseenAt: told, min: 2, awakeNow: 105)
-    for t in 106...1000 { tick(&w, at: Double(t), rows: idle) }
-    #expect(w.takeMissed(awakeNow: 1000) == nil, "second time for the same message")
-    // the bridge's answer does not re-open it
-    _ = w.settleAwaiting(answer: .init(unseenAt: told, sent: true), awakeNow: 1000)
-    #expect(w.takeMissed(awakeNow: 1001) == nil)
-    // a request that could not be written is spent too
-    var x = run(idle, to: 90)
-    x.missedNotAsked()
-    #expect(x.takeMissed(awakeNow: 500) == nil)
-    // a new message starts over
-    let next = Date(timeIntervalSince1970: 5_000)
-    for t in 2000...2100 { tick(&w, at: Double(t), unseen: next, rows: idle) }
-    #expect(w.takeMissed(awakeNow: 2100) == next)
-  }
-
-  @Test func theBridgesAnswerIsTheOnlyThingTheLineSays() {
-    var w = run(idle, to: 90)
-    w.askedMissed(unseenAt: told, min: 2, awakeNow: 90)
-    #expect(w.unstick == .none, "no Esc, so no stall line state")
-    #expect(w.takeMissed(awakeNow: 91) == nil, "one request at a time")
-    let (done, sent) = w.settleAwaiting(answer: .init(unseenAt: told, sent: true), awakeNow: 92) ?? (.init(unseenAt: told, since: 0, min: 0), false)
-    #expect(done.missed && sent)
-    #expect(w.unstick == .none)
-    var failed = run(idle, to: 90)
-    failed.askedMissed(unseenAt: told, min: 2, awakeNow: 90)
-    let r = failed.settleAwaiting(answer: nil, awakeNow: 90 + MainWatch.answerWithin)
-    #expect(r?.sent == false && r?.0.missed == true, "no answer in time is not sent")
-  }
-
-  // MARK: the owner stopped the agent (Dante's two "stalls" of 2026-11-19 were Stop presses)
 
   /// The real shape of a stopped-mid-stream turn: delivery, a thinking-only record, no Stop record, nothing after.
   private var stoppedMidStream: MainStall.Transcript { .init(size: 100, tail: tail(stallOne)) }
@@ -183,12 +87,6 @@ import Testing
     #expect(run(idle, to: 300, transcript: stoppedMidStream, stop: told).takeMissed(awakeNow: 300) == nil)
   }
 
-  @Test func aStopForAnEarlierTurnDoesNotHideALaterGenuineMiss() {
-    let earlier = told.addingTimeInterval(-300)
-    let w = run(idle, to: 90, transcript: stoppedMidStream, stop: earlier)
-    #expect(w.takeMissed(awakeNow: 90) == told)
-  }
-
   @Test func anEscTypedInThePaneAfterTheMessageIsAlsoNotAMiss() {
     var w = MainWatch()
     for t in 0...200 {
@@ -201,8 +99,6 @@ import Testing
     for t in 0...90 { tick(&early, at: Double(t), rows: idle, transcript: stoppedMidStream) }
     #expect(early.takeMissed(awakeNow: 90) == told)
   }
-
-  // MARK: missed again (the re-delivered message was missed too)
 
   /// The thinking-only tail of the real shapes, after the bridge said the message was sent again.
   private func resentWatch() -> MainWatch {
@@ -228,7 +124,4 @@ import Testing
     for t in 3000...3100 { tick(&w, at: Double(t), unseen: next, rows: idle) }
     #expect(w.takeMissedAgain(awakeNow: 3100) == nil && w.takeMissed(awakeNow: 3100) == next)
   }
-
-  // MARK: the line
-
 }

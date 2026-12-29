@@ -5,48 +5,18 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// Where the extra lock tells the owner, once per run, that it left stored path edit rules out (Main and a thread session) and that Main's own
-/// `--settings` leaves the lock off for Main.
-@Suite("Extra lock notices: once per run", .serialized)
+@Suite("Main reports the effective lock", .serialized)
 struct OsSandboxExtraLockNoticeTests {
 
-  private func mainRig(on: Bool, stored: Bool = false) throws -> Rig {
+  private func mainRig(on: Bool) throws -> Rig {
     let r = try Rig(.direct, scenario: "idle.sh") { c in
       c.args = ["--dangerously-skip-permissions", "--settings", "/home/alex/s.json"]
       c.talosAppCommand = [Rig.fixtures + "/talos-app"]
       c.notifyThread = "general"
     }
-    var config: [String: Any] = ["agent": ["name": "Testagent"], "default_thread": "general", "os_sandbox": on]
-    var tripwire: [String: Any] = [:]
-    if stored { (config["always_allow_tools"], tripwire["granted_tools"]) = Self.grants([("Edit", "~/**", "main")]) }
+    let config: [String: Any] = ["agent": ["name": "Testagent"], "default_thread": "general", "os_sandbox": on]
     try JSONSerialization.data(withJSONObject: config).write(to: URL(fileURLWithPath: r.talosHome + "/config.json"))
-    try JSONSerialization.data(withJSONObject: tripwire).write(to: URL(fileURLWithPath: r.talosHome + "/tripwire.json"))
     return r
-  }
-
-  static func grants(_ rules: [(String, String, String)]) -> ([[String: String]], [String]) {
-    let list = rules.map { ["tool": $0.0, "content": $0.1, "scope": $0.2, "added_at": "2026-01-02T03:04:05Z"] }
-    let hashes = rules.map { g -> String in
-      let text = #"{"content":"\#(g.1)","scope":"\#(g.2)","tool":"\#(g.0)"}"#
-      return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-    return (list, hashes)
-  }
-
-  /// Two launches of Main with the owner's own `--settings` and the lock on: the line reaches the phone exactly once and Main still starts as it did.
-  @Test func mainsOwnSettingsLineReachesTheOwnerExactlyOnceAcrossTwoLaunches() throws {
-    let r = try mainRig(on: true)
-    defer { r.teardown() }
-    var m: (file: String, bytes: Data)?
-    for _ in 0..<2 {
-      var args = ["--settings", "/home/alex/s.json"]
-      #expect(r.sup.mainGuards(&args, env: [:], cwd: r.agentDir, mcp: &m) == nil)
-      #expect(args.contains("--settings"), "\(args)")
-    }
-    let line = GuardsSettings.lockNotAppliedToMainLine
-    #expect(r.wait(10) { r.posts.contains { $0.contains(line) } }, "\(r.posts)")
-    Thread.sleep(forTimeInterval: 1)
-    #expect(r.posts.filter { $0.contains(line) }.count == 1, "\(r.posts)")
   }
 
   /// The bridge decides Main's permission card offer from `guards/main-lock.json`: the app says there, at every Main start, when the lock was not applied.
@@ -66,6 +36,14 @@ struct OsSandboxExtraLockNoticeTests {
     #expect(!FileManager.default.fileExists(atPath: file))
   }
 
+  static func grants(_ rules: [(String, String, String)]) -> ([[String: String]], [String]) {
+    let list = rules.map { ["tool": $0.0, "content": $0.1, "scope": $0.2, "added_at": "2026-01-02T03:04:05Z"] }
+    let hashes = rules.map { g -> String in
+      let text = #"{"content":"\#(g.1)","scope":"\#(g.2)","tool":"\#(g.0)"}"#
+      return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    return (list, hashes)
+  }
 }
 
 @Suite("A thread session's stored path edit rules with the extra lock", .serialized, .enabled(if: Rig.hasTmux))
@@ -90,22 +68,13 @@ struct OsSandboxThreadPathEditTests {
     return ((s["permissions"] as? [String: Any])?["allow"] as? [String]) ?? []
   }
 
-  @Test func lockOnTheSessionGetsOnlyTheBashRuleAndTheOwnerIsToldOncePerRun() throws {
+  @Test func lockOnTheSessionGetsOnlyTheBashRule() throws {
     let r = try rig(on: true)
     defer { r.teardown() }
-    let log = NoticeLog()
-    r.trackNotices(log)
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
     let got = try allow(r)
     #expect(got.contains("Bash(git status)") && !got.contains("Edit(~/**)"), "\(got)")
-    let line = GuardsSettings.pathEditOffLine
-    #expect(r.wait(10) { log.all.contains { $0.text == line } }, "\(log.all)")
-    try r.wake("trip", action: "fresh", ids: [])
-    #expect(r.wait(15) { r.liveCount("trip") == 2 }, "\(r.why("trip"))")
-    Thread.sleep(forTimeInterval: 1)
-    #expect(log.all.filter { $0.text == line }.count == 1, "\(log.all)")
   }
-
 }

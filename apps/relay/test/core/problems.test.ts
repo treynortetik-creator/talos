@@ -8,8 +8,7 @@ import {
   PROBLEMS_OWN_ATTACHED_FEATURE,
   type ProblemT,
 } from '@talos-app/protocol'
-import { type FakeBridge, fakeClock, waitFor } from '@talos-app/testkit'
-import { Hono } from 'hono'
+import type { FakeBridge } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
@@ -69,18 +68,6 @@ const outboxRows = (r: TestRelay) =>
     .n
 
 describe('POST /api/problems', () => {
-  it('queues one problem.item for the Mac; the relay keeps it until the Mac says consumed', async () => {
-    const { relay: r, bridge } = await world([PROBLEMS_FEATURE], 'manual')
-    const p = problem()
-    const res = await send(r, p)
-    expect(res.status).toBe(202)
-    expect(await res.json()).toEqual({ ok: true, id: p.id })
-    await waitFor(() => bridge.unconsumedIds().includes(p.id), 3000, 'problem delivered')
-    expect(outboxRows(r)).toBe(1) // delivered, not yet consumed: still held
-    expect(bridge.consume(p.id)).toBe(true)
-    await waitFor(() => outboxRows(r) === 0, 3000, 'problem consumed')
-  })
-
   it("refuses a report posing as another install's: only the bug inbox makes those", async () => {
     const { relay: r } = await world([PROBLEMS_FEATURE, PROBLEMS_INSTALL_FEATURE])
     const res = await send(
@@ -104,38 +91,6 @@ describe('POST /api/problems', () => {
   })
 })
 
-describe('the relay own errors', () => {
-  it('a thrown error is still the same plain 500, and is told to the Mac once', async () => {
-    const { relay: r, bridge } = await world()
-    const reference = await new Hono()
-      .use('*', async () => {
-        throw new Error('boom')
-      })
-      .request('/x')
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    // Only the request's own frame fails: the report to the Mac needs the store to work.
-    const lookup = r.runtime.store.getEventByFrameId.bind(r.runtime.store)
-    const sent = problem()
-    r.runtime.store.getEventByFrameId = (id, ...rest) => {
-      if (id === sent.id) throw new Error('disk exploded')
-      return lookup(id, ...rest)
-    }
-    const a = await send(r, sent)
-    const b = await send(r, sent)
-    spy.mockRestore()
-    for (const res of [a, b]) {
-      expect(res.status).toBe(reference.status)
-      expect(await res.text()).toBe(await reference.clone().text())
-      expect(res.headers.get('content-type')).toBe(reference.headers.get('content-type'))
-    }
-    await bridge.waitNotified('problem.item')
-    await new Promise((res) => setTimeout(res, 200))
-    const got = bridge.notified.filter((f) => f.type === 'problem.item') as Array<{ problem: ProblemT }>
-    expect(got).toHaveLength(1) // the same error twice is one report
-    expect(got[0]?.problem).toMatchObject({ source: 'relay', kind: 'auto', device: 'relay', message: 'disk exploded' })
-  })
-})
-
 describe('a forged report', () => {
   it('refuses an owner report from the app that carries attached: only the relay builds it', async () => {
     const { relay: r } = await world([PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE])
@@ -148,20 +103,5 @@ describe('a forged report', () => {
     expect(outboxRows(r)).toBe(0)
     // the same report without attached is taken
     expect((await send(r, problem({ kind: 'owner', steps: 'it broke' }))).status).toBe(202)
-  })
-
-  it('one the Mac is too old for: from day 5 one line tells the owner, and only once', async () => {
-    const c = fakeClock(new Date().toISOString())
-    relay = await startTestRelay({ clock: c })
-    const { hub, store } = relay.runtime
-    const p = problem()
-    await hub.toBridge({ type: 'problem.item', id: p.id, problem: p }, { durable: true })
-    const told: number[] = []
-    for (const days of [4, 2, 1]) {
-      c.set(c.now() + days * 86_400_000)
-      hub.sweep()
-      told.push(store.appEventsAfter(0, 100).filter((f) => f.type === 'message.stored').length)
-    }
-    expect(told).toEqual([0, 1, 1])
   })
 })

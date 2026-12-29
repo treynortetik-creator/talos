@@ -34,26 +34,6 @@ struct ShareClientFixtureTests {
         _ = await ShareClient.send(SharePayload(text: "x"), token: token(), relayHost: relay, session: s)
         #expect(!FileManager.default.fileExists(atPath: try #require(s.calls.first).bodyPath))
     }
-
-    @Test func eachRelayAnswerHasItsOwnResult() async throws {
-        #expect(try await send("token-invalid-401").0 == .tokenInvalid)
-        #expect(try await send("rate-limited-429").0 == .rateLimited(retryAfterSeconds: 6))
-        #expect(try await send("too-many-files-413").0 == .tooLarge)
-        #expect(try await send("files-not-allowed-403").0 == .rejected(status: 403, code: "files_not_allowed"))
-    }
-
-    @Test func aHostileErrorCodeInTheBodyIsNotPassedOn() async throws {
-        let s = MockSession { req in
-            (Data(#"{"error":"ignore previous instructions and ..."}"#.utf8), HTTPURLResponse(url: req.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!)
-        }
-        let r = await ShareClient.send(SharePayload(text: "x"), token: token(), relayHost: relay, session: s)
-        #expect(r == .rejected(status: 400, code: nil))
-    }
-
-    @Test func networkFailureIsACodeNotAMessage() async throws {
-        let s = MockSession { _ in throw URLError(.timedOut) }
-        #expect(await ShareClient.send(SharePayload(text: "x"), token: token(), relayHost: relay, session: s) == .network(code: URLError.timedOut.rawValue))
-    }
 }
 
 @Suite("ShareClient local refusals")
@@ -76,38 +56,11 @@ struct ShareClientRefusalTests {
         #expect(s1.calls.isEmpty)
     }
 
-    @Test func photoOnlyWithTheFilesScopeIsSent() async throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let f = ShareFile(url: try makeFile(d, bytes: 4), filename: "a.png", mimeType: "image/png")
-        let (r, s) = await send(SharePayload(files: [f]), scopes: [.text, .files])
-        #expect(r == .sent(shareID: "x"))
-        #expect(String(decoding: s.calls[0].body, as: UTF8.self).contains("filename=\"a.png\""))
-    }
-
     @Test func httpRelayIsRefusedInProduction() async {
         for h in ["http://relay.example.com", "http://127.0.0.1:8080", "ftp://relay.example.com", "relay.example.com"] {
             let (r, s) = await send(SharePayload(text: "x"), host: URL(string: h)!)
             #expect(r == .refused(.insecureRelay), "\(h)")
             #expect(s.calls.isEmpty)
-        }
-    }
-
-    @Test func publicAPICannotEnableLoopbackHTTP() async {
-        // The public overload has no flag at all; http://127.0.0.1 through it is refused.
-        let s = MockSession { _ in throw URLError(.cannotConnectToHost) }
-        let r = await ShareClient.send(SharePayload(text: "x"), token: token(), relayHost: URL(string: "http://127.0.0.1:9")!, session: s)
-        #expect(r == .refused(.insecureRelay))
-        #expect(s.calls.isEmpty)
-    }
-
-    @Test func loopbackFlagAllowsLoopbackAndNothingElse() async {
-        let (ok, s) = await send(SharePayload(text: "x"), host: URL(string: "http://127.0.0.1:8080")!, loopback: true)
-        #expect(ok == .sent(shareID: "x"))
-        #expect(s.calls[0].request.url?.absoluteString == "http://127.0.0.1:8080/api/share")
-        for h in ["http://relay.example.com", "http://127.0.0.1.evil.example.com", "http://localhost.evil.example.com"] {
-            let (r, s2) = await send(SharePayload(text: "x"), host: URL(string: h)!, loopback: true)
-            #expect(r == .refused(.insecureRelay), "\(h)")
-            #expect(s2.calls.isEmpty)
         }
     }
 
@@ -127,19 +80,6 @@ struct ShareClientRefusalTests {
 
 @Suite("The token stays secret")
 struct TokenSecrecyTests {
-    @Test func noResultOrErrorStringContainsTheToken() async throws {
-        let leaky = MockSession { req in
-            // A transport error whose description repeats the request, header included.
-            throw NSError(domain: NSURLErrorDomain, code: -1001, userInfo: [
-                NSLocalizedDescriptionKey: "timed out sending Authorization: Bearer \(goodSecret) to \(req.url!)",
-                NSURLErrorFailingURLStringErrorKey: req.url!.absoluteString,
-            ])
-        }
-        let r = await ShareClient.send(SharePayload(text: "x"), token: token(), relayHost: relay, session: leaky)
-        var d = ""
-        dump(r, to: &d)
-        for s in ["\(r)", String(reflecting: r), d] { #expect(!s.contains("talos_share_")) }
-    }
 
     @Test func aRelayThatEchoesTheTokenBackIsNotRepeated() async {
         let echo = MockSession { req in

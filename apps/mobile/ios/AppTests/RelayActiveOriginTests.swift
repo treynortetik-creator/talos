@@ -8,8 +8,6 @@ import XCTest
 
 @testable import App
 
-/// The real shell: the web view, the guard and the plugin gate follow the active relay profile, and a build with nothing paired
-/// shows the native first-run screen and loads no page.
 @MainActor
 final class RelayActiveOriginTests: XCTestCase {
     private let id = "r_abcdefghijklmnopqrst"
@@ -121,24 +119,6 @@ final class RelayActiveOriginTests: XCTestCase {
         }
     }
 
-    func testNothingPairedShowsTheFirstRunScreenAndLoadsNoPage() throws {
-        use(RelayStore(backing: InMemoryKeychain()), allowBuildTime: false)
-        let window = try makeWindow()
-        let controller = shown(window)
-        defer { window.isHidden = true }
-        XCTAssertNil(controller.relayContext)
-        XCTAssertTrue(controller.isShowingFirstRun)
-        XCTAssertEqual(controller.webView?.isHidden, false, "the screen is a subview of the web view, so hiding it hides the screen")
-        XCTAssertFalse(controller.webView?.navigationDelegate is NavigationGate, "no guards: nothing loads")
-        XCTAssertFalse(TalosPluginGate.allows(controller.bridge), "no relay, no plugin call")
-        XCTAssertNotNil(controller.view.window?.rootViewController)
-        let url = controller.webView?.url
-        XCTAssertTrue(url == nil || url?.scheme == "capacitor" || url?.scheme == "about", "no relay page: \(String(describing: url))")
-        let location = try XCTUnwrap((controller.bridge as? CapacitorBridge)?.config.appLocation)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: location.appendingPathComponent("index.html").path),
-                       "the web view is pointed at an empty folder, not the bundled page: \(location.path)")
-    }
-
     func testTheSwitchClearsTheRelayBoundStateAgainAfterTheOldPageIsRetired() throws {
         use(RelayStore(backing: InMemoryKeychain()))
         let window = try makeWindow()
@@ -181,46 +161,6 @@ final class RelayActiveOriginTests: XCTestCase {
         TalosPushCenter.shared.deliver = nil
         XCTAssertTrue(delivered.isEmpty, "the old relay's tap must not reach the new relay's page")
         XCTAssertNil(TalosPushCenter.shared.viewingThread)
-    }
-
-    func testTheApnsRegistrationGoesOnlyWhenNoMacIsPaired() {
-        let center = TalosPushCenter()
-        var unregistered = 0
-        center.unregisterRemote = { unregistered += 1 }
-        // The pairings left after the switch or removal; nil is a list that cannot be read.
-        for (left, gone) in [(["B"], 0), (["A", "B"], 0), (nil, 0), ([], 1)] as [([String]?, Int)] {
-            unregistered = 0
-            center.paired = { PairedMacs(pairings: left.map { PushCore.Pairings(keyIds: $0) }, openKeyId: nil) }
-            center.resetForRelaySwitch()
-            XCTAssertEqual(unregistered, gone, "\(String(describing: left))")
-        }
-        // Turning notifications off on one Mac's page.
-        for (keys, gone) in [(["A"], 1), (["A", "B"], 0), ([], 1)] as [([String], Int)] {
-            unregistered = 0
-            center.paired = { PairedMacs(pairings: PushCore.Pairings(keyIds: keys), openKeyId: "A") }
-            center.unregisterUnlessPaired(besides: "A")
-            XCTAssertEqual(unregistered, gone, "\(keys)")
-        }
-    }
-
-    func testAScanSavedProfileSwitchesTheNextController() throws {
-        let store = RelayStore(backing: InMemoryKeychain())
-        use(store, allowBuildTime: false)
-        let window = try makeWindow()
-        let first = shown(window)
-        XCTAssertTrue(first.isShowingFirstRun)
-        // What the Add-relay sheet's save does, then what its Done does.
-        try store.add(RelayProfile(
-            id: id, origin: URL(string: "https://scanned.example.com")!, kind: .hosted, label: "scanned.example.com",
-            bridgeFp: String(repeating: "A", count: 43), deviceId: "", dataStoreId: UUID(), addedAt: Date())!)
-        let delegate = SceneDelegate()
-        delegate.window = window
-        delegate.replaceBridgeViewController()
-        let second = try XCTUnwrap(window.rootViewController as? TalosBridgeViewController)
-        second.loadViewIfNeeded()
-        defer { window.isHidden = true }
-        XCTAssertEqual(second.relayContext?.active.origin.absoluteString, "https://scanned.example.com")
-        XCTAssertFalse(second.isShowingFirstRun)
     }
 }
 

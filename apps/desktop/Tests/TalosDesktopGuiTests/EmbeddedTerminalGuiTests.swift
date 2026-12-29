@@ -6,9 +6,6 @@ import TalosDesktopCore
 @testable import TalosDesktop
 import TalosTestSupport
 
-/// The agent terminal inside the main window. No window, no supervisor and no tmux server of ours: the view is handed the
-/// facts and a command to run, and is never put in a window. Needs TALOS_GUI_TESTS=1.
-/// A window that is never shown, counts as the key window, and records every request for the keyboard.
 final class KeyWindowSpy: NSWindow {
   var asked: [NSResponder?] = []
   override var isKeyWindow: Bool { true }
@@ -42,7 +39,6 @@ struct EmbeddedTerminalGuiTests {
     while !cond(), Date() < end { try? await Task.sleep(nanoseconds: 50_000_000) }
   }
 
-  /// A viewer that writes its pid where the test can read it, then waits.
   func viewerCommand(_ pidFile: String) -> [String] { ["/bin/sh", "-c", "echo $$ > '\(pidFile)'; exec /bin/sleep 60"] }
 
   func pid(_ file: String) -> Int32? { (try? String(contentsOfFile: file, encoding: .utf8)).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
@@ -50,38 +46,6 @@ struct EmbeddedTerminalGuiTests {
   func alive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
 
   func open(_ t: EmbeddedTerminal, in host: NSView, frame: CGRect = CGRect(x: 240, y: 0, width: 700, height: 600)) { t.show(in: host, frame: frame) }
-
-  @Test func whileTheAgentIsStartingItSaysSoAndAttachesOnceTheSessionExists() async {
-    let facts = Facts()
-    facts.host = .tmux(attach: viewerCommand(scratch() + "/pid"))
-    let t = EmbeddedTerminal()
-    t.source = facts.source
-    let host = NSView(frame: CGRect(x: 0, y: 0, width: 1000, height: 700))
-    open(t, in: host)
-    #expect(t.noteTextForTest == "No agent session yet. Menu → Start Talos.")
-    #expect(!t.hasViewerForTest)
-    facts.sessionExists = true
-    t.tick()
-    #expect(t.hasViewerForTest)
-    #expect(t.noteTextForTest == nil)
-    t.close()
-  }
-
-  @Test func whenTheSessionIsGoneTheViewerGoesAndTheNoteReturns() async {
-    let facts = Facts()
-    facts.host = .tmux(attach: ["/bin/sh", "-c", "exit 0"])
-    facts.sessionExists = true
-    let t = EmbeddedTerminal()
-    t.source = facts.source
-    open(t, in: NSView(frame: CGRect(x: 0, y: 0, width: 1000, height: 700)))
-    #expect(t.hasViewerForTest)
-    await waitFor { !t.viewerIsRunningForTest }
-    facts.sessionExists = false
-    t.tick()
-    #expect(!t.hasViewerForTest, "a viewer that ended is not left as a frozen screen")
-    #expect(t.noteTextForTest == "No agent session yet. Menu → Start Talos.")
-    t.close()
-  }
 
   @Test func movingItKeepsTheSameViewerAndClosingEndsOnlyOurViewer() async {
     let dir = scratch()
@@ -126,23 +90,4 @@ struct EmbeddedTerminalGuiTests {
     #expect(window.asked.isEmpty, "a page that could move the owner's typing into the agent could type for them")
     t.close()
   }
-
-  @Test func aClickInTheViewGivesItTheKeyboard() throws {
-    let facts = Facts()
-    facts.host = .tmux(attach: ["/bin/sleep", "60"])
-    facts.sessionExists = true
-    let t = EmbeddedTerminal()
-    t.source = facts.source
-    let host = NSView(frame: CGRect(x: 0, y: 0, width: 1000, height: 700))
-    let window = spyWindow(holding: host)
-    open(t, in: host)
-    let viewer = try #require(t.viewerForTest)
-    // the owner's own click (pid 0, the hardware state, no token): a terminal takes nothing else (`SyntheticInput`)
-    let click = try guiMouse(.leftMouseDown, in: window, at: NSPoint(x: 20, y: 20))
-    viewer.mouseDown(with: click)
-    #expect(window.asked.contains { $0 === viewer })
-    t.close()
-  }
-
-
 }

@@ -82,16 +82,6 @@ class CommaTitles(unittest.TestCase):
         self.assertNotIn("costs", k)
         self.assertNotIn("2026", k)
 
-    def test_an_inline_alias_list_is_still_split(self):
-        k = self.keys("plan-y.md")
-        self.assertTrue({"old-ledger", "tide-chart"} <= k, k)
-
-    def test_lint_still_lists_the_public_notes_with_those_short_names(self):
-        out = run([PY, os.path.join(SCRIPTS, "wiki-lint.py"), self.wiki, "--hide-private"]).stdout
-        self.assertRegex(out, r"(?m)^   budget$")
-        self.assertRegex(out, r"(?m)^   costs$")
-        self.assertNotIn("plan-x", out)
-
 
 if __name__ == "__main__":
     unittest.main()

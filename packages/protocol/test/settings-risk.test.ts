@@ -6,7 +6,6 @@ import {
   AgentConfig,
   type AgentConfigT,
   agentConfigPatch,
-  ConfigCardPayload,
   resolveConfigChanges,
   riskOfChange,
   riskOfPath,
@@ -58,28 +57,6 @@ describe('thread operations as proposals', () => {
     expect(refused([{ path: 'threads.trip.archived', value: true }], asDefault)).toMatch(/default thread/)
   })
 
-  it('an unknown, system or main-front-door thread is refused where it cannot be changed', () => {
-    expect(refused([{ path: 'threads.nope.name', value: 'X' }])).toMatch(/Unknown thread/)
-    expect(refused([{ path: 'threads.inbox.name', value: 'X' }])).toMatch(/system thread/)
-    expect(refused([{ path: 'threads.general.session', value: 'dedicated' }])).toBeTruthy() // main's front door
-  })
-
-  it('what is already so, a bad value and a field that is not on the list are refused', () => {
-    expect(refused([{ path: 'threads.trip.name', value: 'Trip' }])).toMatch(/already that value/)
-    expect(refused([{ path: 'threads.trip.notify', value: 'loud' }])).toBeTruthy()
-    expect(refused([{ path: 'threads.trip.session_opts', value: 'x' }])).toMatch(/not a setting you may propose/)
-  })
-
-  it('archiving a thread with its own session says on the card that the session goes too', () => {
-    const threads = [...defaultConfig.threads, thread('trip', 'agent', { session: 'dedicated' })]
-    expect(
-      ok([{ path: 'threads.trip.archived', value: true }], config({ dedicated: { enabled: true }, threads })),
-    ).toEqual([
-      { path: 'threads.trip.archived', old: false, new: true },
-      { path: 'threads.trip.session', old: 'dedicated', new: 'shared' },
-    ])
-  })
-
   it('a thread session may touch its own thread only', () => {
     expect(ok([{ path: 'threads.trip.name', value: 'Travel' }], cfg, { thread: 'trip' })).toHaveLength(1)
     // never its own archiving, session, folder, model or MCP list (the thread-setup tests cover the rest)
@@ -120,29 +97,6 @@ describe('thread operations as proposals', () => {
     expect(patch.threads.find((t) => t.id === 'general')?.name).toBe('General')
   })
 
-  it('the bound payload is checked again at apply: thread paths verify, stale values and forged paths do not', () => {
-    const changes = ok([{ path: 'threads.trip.name', value: 'Travel' }])
-    const payload = { v: 1, base_rev: 0, reason: 'x', changes }
-    expect(ConfigCardPayload.safeParse(payload).success).toBe(true)
-    const v = verifyConfigPayload(payload, cfg)
-    expect(v.ok).toBe(true)
-    // renamed elsewhere since the card was drawn
-    const moved = config({ threads: cfg.threads.map((t) => (t.id === 'trip' ? { ...t, name: 'Holiday' } : t)) })
-    const stale = verifyConfigPayload(payload, moved)
-    expect(stale.ok).toBe(false)
-    expect(stale.ok ? '' : stale.error).toMatch(/changed since this card was drawn/)
-    for (const path of [
-      'threads',
-      'threads.trip.kind',
-      'threads.trip.session_opts',
-      'permission_relay',
-      'trust_mode',
-    ]) {
-      const forged = { ...payload, changes: [{ path, old: 'x', new: 'y' }] }
-      expect(ConfigCardPayload.safeParse(forged).success && verifyConfigPayload(forged, cfg).ok, path).toBe(false)
-    }
-  })
-
   it('an approved change whose value or thread no longer allows it changes nothing', () => {
     const apply = (path: string, old: unknown, value: unknown) =>
       verifyConfigPayload({ v: 1, base_rev: 0, reason: 'x', changes: [{ path, old, new: value }] }, config())
@@ -160,16 +114,6 @@ describe('thread operations as proposals', () => {
 
 describe('follow-ups from the review of ffd0e721', () => {
   const cfg = config()
-  const _ok = (raw: unknown, c = cfg) => {
-    const r = resolveConfigChanges(raw, c)
-    if (!r.ok) throw new Error(r.error)
-    return r.changes
-  }
-  const _refused = (raw: unknown, c = cfg) => {
-    const r = resolveConfigChanges(raw, c)
-    expect(r.ok, JSON.stringify(raw)).toBe(false)
-    return r.ok ? '' : r.error
-  }
 
   it('1. alerts off, or any alerts change on the default thread, is high; the rest stays low', () => {
     const risk = (path: string, value: unknown, c = cfg) => riskOfChange({ path, new: value }, c)

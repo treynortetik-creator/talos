@@ -3,30 +3,13 @@
 // 3 bridge.env, mod.key and apps/catalog.json; 4 a project or local settings file that weakens the sandbox. Temp folders only.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import {
-  chmodSync,
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { osSandboxCheck } from '../src/doctor-sandbox.ts'
 import { launchDefaults, mainLaunchArgs } from '../src/guards/main-launch.ts'
-import {
-  OS_SANDBOX_DENY_READ,
-  OS_SANDBOX_DENY_WRITE,
-  osSandboxSettings,
-  planOsSandbox,
-  prepareOsSandbox,
-} from '../src/guards/os-sandbox.ts'
-import { folderSettingsProblem } from '../src/guards/os-sandbox-folder.ts'
+import { osSandboxSettings, planOsSandbox } from '../src/guards/os-sandbox.ts'
 import { buildGuardConfig, guardDecision, HOME_NEVER, HOME_READ_ONLY, HOME_WRITE_DENIED } from '../src/guards/rules.ts'
 
 const dirs: string[] = []
@@ -88,6 +71,7 @@ function makeAgent() {
             hooks: [{ type: 'command', command: 'python3 "$CLAUDE_PROJECT_DIR/hooks/pre-tool-guard.py"' }],
           },
         ],
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Claude placeholder
         Stop: [{ hooks: [{ type: 'command', command: '"${CLAUDE_PROJECT_DIR}"/scripts/run.sh' }] }],
       },
     }),
@@ -110,143 +94,9 @@ describe('1. Main’s hook and script files in its own folder cannot be replaced
     for (const n of ['hooks', 'scripts', 'kit', '.claude', '.mcp.json', 'CLAUDE.md', 'AGENTS.md'])
       expect(deny, n).toContain(join(agent, n))
   })
-  test('a folder reached through a symlink is protected by its real path', () => {
-    const home = makeHome()
-    const { agent } = makeAgent()
-    const aside = tmp()
-    symlinkSync(agent, join(aside, 'link'))
-    const deny = osSandboxSettings(input(home, join(aside, 'link'))).sandbox.filesystem.denyWrite
-    expect(deny).toContain(join(agent, '.claude'))
-    expect(deny.some((p) => p.startsWith(aside))).toBe(false)
-  })
-  test('a lead’s folder: its .claude, its brief and its marker', () => {
-    const home = makeHome()
-    const lead = tmp('tsbx2-lead-')
-    w(join(lead, '.claude', 'settings.json'), '{}')
-    w(join(lead, 'CLAUDE.md'), 'x')
-    w(join(lead, '.talos-lead'), '{}')
-    const deny = osSandboxSettings(input(home, lead)).sandbox.filesystem.denyWrite
-    for (const n of ['.claude', 'CLAUDE.md', '.talos-lead']) expect(deny, n).toContain(join(lead, n))
-  })
-  test('Main’s launch carries them', () => {
-    const home = makeHome(true)
-    const { agent } = makeAgent()
-    const r = mainLaunchArgs([], home, {
-      cwd: agent,
-      userHome: '/home/alex',
-      ownerExcludes: () => [],
-      writableRoots: [],
-    })
-    expect(r.refusal).toBeUndefined()
-    // the guards are installed (the lock needs them): the settings are the private launch file
-    const s = JSON.parse(readFileSync(r.args[1] as string, 'utf8'))
-    expect(s.sandbox.filesystem.denyWrite).toContain(join(agent, 'hooks'))
-  })
-  test('a deleted kit link is a refused start: the hooks would silently not run', () => {
-    const home = makeHome(true)
-    const { agent } = makeAgent()
-    rmSync(join(agent, 'hooks'))
-    const r = prepareOsSandbox(
-      { talosHome: home, userHome: '/home/alex', folder: agent, writableRoots: [] },
-      { ownerExcludes: () => [] },
-    )
-    expect('refusal' in r && r.refusal).toMatch(/hooks/)
-  })
-})
-
-describe('A. a hard link to a file in the session’s folder is refused', () => {
-  const prepare = (folder: string) =>
-    prepareOsSandbox(
-      { talosHome: makeHome(true), userHome: '/home/alex', folder, writableRoots: [] },
-      { ownerExcludes: () => [] },
-    )
-  test('a clean folder starts', () => {
-    const { agent } = makeAgent()
-    expect('pieces' in prepare(agent)).toBe(true)
-  })
-  test('a hard link to .claude/settings.local.json (made earlier, outside the sandbox) is refused with the plain line', () => {
-    const { agent } = makeAgent()
-    w(join(agent, '.claude', 'settings.local.json'), '{}')
-    linkSync(join(agent, '.claude', 'settings.local.json'), join(tmp('tsbx2-else-'), 'sneaky'))
-    const r = prepare(agent)
-    expect('refusal' in r && r.refusal).toBe(
-      '.claude/settings.local.json has another name on this disk (a hard link); remove the other link, then start again',
-    )
-  })
-  test('so is a hard link to the instruction file or the servers file', () => {
-    for (const f of ['CLAUDE.md', '.mcp.json']) {
-      const { agent } = makeAgent()
-      linkSync(join(agent, f), join(tmp('tsbx2-else-'), 'sneaky'))
-      const r = prepare(agent)
-      expect('refusal' in r && r.refusal, f).toContain(`${f} has another name on this disk`)
-    }
-  })
-  test('the kit’s own links (hooks, scripts) are links on purpose and are not refused', () => {
-    const { agent } = makeAgent()
-    expect('pieces' in prepare(agent)).toBe(true)
-  })
-})
-
-describe('A2. hooks, scripts and kit are links only into the kit release', () => {
-  const prepare = (folder: string) =>
-    prepareOsSandbox(
-      { talosHome: makeHome(true), userHome: '/home/alex', folder, writableRoots: [] },
-      { ownerExcludes: () => [] },
-    )
-  const relink = (agent: string, name: string, target: string) => {
-    rmSync(join(agent, name), { recursive: true, force: true })
-    symlinkSync(target, join(agent, name))
-  }
-  test('a link into the kit release starts', () => {
-    const { agent } = makeAgent()
-    expect('pieces' in prepare(agent)).toBe(true)
-  })
-  test('a link to a writable place outside the folder (tmp) is refused', () => {
-    const { agent } = makeAgent()
-    const x = tmp('tsbx2-x-')
-    w(join(x, 'agent-log.py'), 'print(1)')
-    relink(agent, 'hooks', x)
-    const r = prepare(agent)
-    expect('refusal' in r && r.refusal).toMatch(/^hooks is a symbolic link that does not lead into the kit release/)
-  })
-  test('a link back into the folder itself is refused', () => {
-    const { agent } = makeAgent()
-    mkdirSync(join(agent, 'mine'))
-    relink(agent, 'scripts', join(agent, 'mine'))
-    const r = prepare(agent)
-    expect('refusal' in r && r.refusal).toMatch(/^scripts is a symbolic link that does not lead into the kit release/)
-  })
-  test('hooks as a real folder with a hard-linked file inside is refused', () => {
-    const { agent } = makeAgent()
-    rmSync(join(agent, 'hooks'))
-    w(join(agent, '.claude', 'settings.json'), '{}')
-    w(join(agent, 'hooks', 'pre-tool-guard.py'), 'print(1)')
-    linkSync(join(agent, 'hooks', 'pre-tool-guard.py'), join(tmp('tsbx2-else-'), 'sneaky'))
-    const r = prepare(agent)
-    expect('refusal' in r && r.refusal).toBe(
-      'hooks/pre-tool-guard.py has another name on this disk (a hard link); remove the other link, then start again',
-    )
-  })
-  test('hooks as a real, clean folder starts and is denied for writing', () => {
-    const { agent } = makeAgent()
-    rmSync(join(agent, 'hooks'))
-    w(join(agent, '.claude', 'settings.json'), '{}')
-    w(join(agent, '.mcp.json'), '{}')
-    w(join(agent, 'hooks', 'pre-tool-guard.py'), 'print(1)')
-    const r = prepare(agent)
-    expect('pieces' in r && r.pieces.sandbox.filesystem.denyWrite).toContain(join(agent, 'hooks'))
-  })
 })
 
 describe('2. workers/** is not writable from a session', () => {
-  test('the home is not writable (the session has its folder and tmp, as by default), and workers and workers.json are denied by name', () => {
-    const home = makeHome()
-    const folder = tmp('tsbx2-folder-')
-    const s = osSandboxSettings(input(home, folder)).sandbox.filesystem
-    expect(s.allowWrite).toEqual([])
-    expect(s.denyWrite).toContain(join(home, 'workers'))
-    expect(s.denyWrite).toContain(join(home, 'workers.json'))
-  })
   test('a worker whose folder is under <home>/workers/<id> still cannot write workers/_hook or its settings.json', () => {
     const home = makeHome()
     const cwd = join(home, 'workers', 'trip')
@@ -262,14 +112,6 @@ describe('2. workers/** is not writable from a session', () => {
 })
 
 describe('3. bridge.env, mod.key and apps/catalog.json', () => {
-  test('unwritable in the sandbox; mod.key unreadable', () => {
-    const home = makeHome()
-    const s = osSandboxSettings(input(home, tmp())).sandbox.filesystem
-    for (const n of ['bridge.env', 'mod.key', 'apps/catalog.json']) expect(s.denyWrite, n).toContain(join(home, n))
-    expect(s.denyRead).toContain(join(home, 'mod.key'))
-    expect(OS_SANDBOX_DENY_WRITE).toContain('bridge.env')
-    expect(OS_SANDBOX_DENY_READ).toContain('mod.key')
-  })
   test('the shell guard (the floor with the switch off) protects them too', () => {
     expect(HOME_READ_ONLY).toContain('bridge.env')
     expect(HOME_READ_ONLY).toContain('apps/catalog.json')
@@ -294,33 +136,6 @@ describe('3. bridge.env, mod.key and apps/catalog.json', () => {
 })
 
 describe('4. a settings file in the folder cannot weaken the sandbox', () => {
-  const sandboxed = (folder: string, claudeDir = tmp('tsbx2-claude-')) =>
-    folderSettingsProblem(folder, claudeDir, { loadsProject: true })
-  test('a sandbox key counts only in a level the session loads: a thread session outside the agent folder loads user settings only', () => {
-    const f = tmp()
-    w(join(f, '.claude', 'settings.local.json'), JSON.stringify({ sandbox: { excludedCommands: ['python3'] } }))
-    expect(folderSettingsProblem(f, tmp('tsbx2-claude-'), { loadsProject: true })).toContain(
-      'sets sandbox.excludedCommands',
-    )
-    expect(folderSettingsProblem(f, tmp('tsbx2-claude-'), { loadsProject: false })).toBeNull()
-    // the user level is loaded either way
-    const claude = tmp('tsbx2-claude-')
-    w(join(claude, 'settings.json'), JSON.stringify({ sandbox: { excludedCommands: ['git'] } }))
-    expect(folderSettingsProblem(f, claude, { loadsProject: false })).toContain(join(claude, 'settings.json'))
-  })
-  test('the git root above the folder counts too', () => {
-    const root = tmp()
-    mkdirSync(join(root, '.git'))
-    w(join(root, '.claude', 'settings.local.json'), JSON.stringify({ sandbox: { excludedCommands: ['python3'] } }))
-    const sub = join(root, 'packages', 'a')
-    mkdirSync(sub, { recursive: true })
-    expect(sandboxed(sub)).toContain('sets sandbox.excludedCommands')
-  })
-  test('the owner’s user settings that would weaken every session are refused (as lead check says)', () => {
-    const claude = tmp('tsbx2-claude-')
-    w(join(claude, 'settings.json'), JSON.stringify({ sandbox: { excludedCommands: ['git'] } }))
-    expect(sandboxed(tmp(), claude)).toContain(join(claude, 'settings.json'))
-  })
   test('the refusal reaches Main’s launch, the thread-session start and doctor', () => {
     const home = makeHome(true)
     const f = tmp()

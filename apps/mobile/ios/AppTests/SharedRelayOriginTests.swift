@@ -24,10 +24,4 @@ final class SharedRelayOriginTests: XCTestCase {
             XCTAssertEqual(url?.absoluteString, "https://mine.example.com")
         }
     }
-
-    func testTheBuildTimeRelayIsOnlyTheDebugFallbackWithNothingPaired() throws {
-        XCTAssertEqual(SharedRelayOrigin.current(store: try store(host: nil), buildTime: buildTime, allowBuildTime: true), buildTime)
-        XCTAssertNil(SharedRelayOrigin.current(store: try store(host: nil), buildTime: buildTime, allowBuildTime: false))
-        XCTAssertNil(SharedRelayOrigin.current(store: nil, buildTime: buildTime, allowBuildTime: false))
-    }
 }

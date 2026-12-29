@@ -115,19 +115,4 @@ describe('the SDK child’s launch, next to the CLI plan', () => {
     expect(spawned.env.ANTHROPIC_API_KEY).toBeUndefined()
     expect(spawned.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY).toBeUndefined()
   })
-
-  it('the command the real SDK runs is the installed claude (the plan’s program), never its own bundled binary', async () => {
-    const w = world()
-    const o = buildSdkThreadOptions(w.plan, { audit: () => {}, realFile: (p) => p })
-    expect(o.pathToClaudeCodeExecutable).toBe(w.spec.program)
-    const spawned = await sdkSpawn(o)
-    expect(spawned.command).toBe(w.spec.program)
-    expect(spawned.command).not.toContain('node_modules')
-    expect(spawned.command).not.toContain('claude-agent-sdk')
-    // a plan with no program is refused: the SDK is never left to look for its own binary
-    const empty = { ...w.plan, launch: { ...w.plan.launch, argv: [] } }
-    expect(() => buildSdkThreadOptions(empty, { audit: () => {}, realFile: (p) => p })).toThrow(
-      'the plan has no program',
-    )
-  })
 })

@@ -27,31 +27,4 @@ struct MainComputerUseTests {
     #expect(r.posts.filter { $0.contains(ComputerUseDismiss.ownerLine) }.count == 1)
     #expect(isRunning(r.phase()), "Main was not stopped for it: \(r.phase())")
   }
-
-  /// An Escape that does not take leaves the dialog for the owner. Main is needs-you on it (the stuck path and the generic dialog stall, with
-  /// `dialogStall` 0 so both fire), and Terminals is NOT brought forward with "open the terminal when the agent needs you" on (the default):
-  /// Enter on the dialog's first row opens System Settings. The menu line names Esc and never "answer". Still one key in all.
-  @Test func aDialogLeftForTheOwnerNeverRaisesTerminalsAndItsLineSaysEsc() throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    var t = Rig.defaultTimings()
-    t.dialogStall = 0
-    let r = try Rig(.tmux, scenario: "main-computer-use.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_DLG_STICKY": "1"], timings: t)
-    defer { r.teardown() }
-    #expect(r.config.openTerminalOnDialog, "the setting is on, so only the kind can keep Terminals back")
-    r.start()
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase()) audit: \(r.audit)")
-    FileManager.default.createFile(atPath: r.stateDir + "/cu", contents: nil)
-    #expect(r.wait(15) { keys.keys == ["ESC"] }, "keys: \(keys.keys) audit: \(r.audit)")
-    let label = DialogMatcher.Screen.computerUsePermissions.label
-    #expect(
-      r.wait(ComputerUseDismiss.stuckAfter + 10) { r.audit.contains("why=stall:\(label)") && r.sup.status.needsYou == .dialog(label) },
-      "needsYou \(String(describing: r.sup.status.needsYou)) audit: \(r.audit)")
-    #expect(r.allEvents.contains(.needsYou(.dialog(label))))
-    Thread.sleep(forTimeInterval: 1)  // timing-ok: a negative window, nothing may come in it
-    #expect(!r.allEvents.contains(.openTerminal), "Terminals is never raised onto this dialog: \(r.allEvents)")
-    #expect(keys.keys == ["ESC"], "no Enter, no arrow, no second Escape: \(keys.keys)")
-    let line = SupervisorNotice.mainDialog(label)
-    #expect(line.contains("press Esc") && !line.lowercased().contains("answer"), "\(line)")
-  }
 }

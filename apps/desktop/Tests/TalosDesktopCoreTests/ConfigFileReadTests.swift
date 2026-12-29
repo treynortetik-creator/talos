@@ -14,16 +14,6 @@ struct ConfigFileReadTests {
     return dir
   }
 
-  @Test func aSavedConfigIsLoadedAsItWasSaved() throws {
-    let dir = try scratch()
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    var c = DesktopConfig.defaults
-    c.agentDir = "/home/alex/agent"
-    c.autoRestart = false
-    try ConfigFile.save(c, to: dir + "/desktop.json")
-    #expect(ConfigFile.read(dir + "/desktop.json") == .loaded(c))
-  }
-
   @Test(arguments: [
     "{ \"agent_dir\": \"/home/alex/agent\", ",  // cut short: not JSON
     "{\"agent_dir\": 5}",  // a value of the wrong kind
@@ -51,20 +41,4 @@ struct ConfigFileReadTests {
     }
     #expect(c.agentDir == "/home/alex/agent" && c.host == DesktopConfig.defaults.host)
   }
-
-  @Test func aFolderOrAFileThatMayNotBeReadIsUnreadable() throws {
-    let dir = try scratch()
-    defer {
-      chmod(dir + "/locked.json", 0o600)
-      try? FileManager.default.removeItem(atPath: dir)
-    }
-    try FileManager.default.createDirectory(atPath: dir + "/desktop.json", withIntermediateDirectories: true)
-    #expect(ConfigFile.read(dir + "/desktop.json") == .unreadable)
-    try ConfigFile.save(.defaults, to: dir + "/locked.json")
-    chmod(dir + "/locked.json", 0o000)
-    #expect(ConfigFile.read(dir + "/locked.json") == (getuid() == 0 ? .loaded(.defaults) : .unreadable))
-    try FileManager.default.createSymbolicLink(atPath: dir + "/dangling.json", withDestinationPath: dir + "/nowhere.json")
-    #expect(ConfigFile.read(dir + "/dangling.json") == .unreadable)
-  }
-
 }

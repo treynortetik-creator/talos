@@ -14,7 +14,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_chronos import Env, job, cli, signal_group, as_environment, load_program, C, CLI, TICK, HOOK, SERVER, ROOT  # noqa: E402,F401
 
 RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
-SHA = re.compile(r"^sha256:[0-9a-f]{64}$")
 NY = "America/New_York"
 
 
@@ -36,20 +35,6 @@ def api(e, args, payload=None, now="2026-10-05T09:00", tz=NY, expect=0, stdin=No
     return out, r
 
 
-def walk(x, path=""):
-    """Yield (path, leaf) for every leaf of a JSON tree."""
-    if isinstance(x, dict):
-        for k, v in x.items():
-            for p in walk(v, "%s.%s" % (path, k)):
-                yield p
-    elif isinstance(x, list):
-        for i, v in enumerate(x):
-            for p in walk(v, "%s[%d]" % (path, i)):
-                yield p
-    else:
-        yield path, x
-
-
 def canon(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
@@ -64,12 +49,6 @@ def job_files(e, jid):
     p = os.path.join(cfg["jobs_dir"], jid, "prompt.md")
     g = os.path.join(cfg["jobs_dir"], jid, "guard.md")
     return rec, (open(p, "rb").read() if os.path.exists(p) else b""), (open(g, "rb").read() if os.path.exists(g) else b"")
-
-
-def expected_etag(e, jid):
-    rec, pb, gb = job_files(e, jid)
-    rec = {k: v for k, v in rec.items() if k not in ("created", "updated")}
-    return sha(canon(rec) + b"\0" + pb + b"\0" + gb)
 
 
 def expected_content_hash(e, jid):

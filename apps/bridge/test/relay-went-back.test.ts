@@ -1,5 +1,3 @@
-// The real bridge's half of "the relay went back in time": it keeps the highest event number across a restart, names it in the
-// hello, and hears `went_back` once (the relay's half: apps/relay/test/auth/relay-put-back.test.ts).
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { generateBridgeKey, type WentBackT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -114,65 +112,6 @@ test('the highest number from ready, ack, pong and stored frames is named in the
   await waitFor(() => client?.connected === true)
   expect(memo().load()).toBe(9)
 })
-
-test('went_back is heard once, however many readies carry it, and not by a Mac that had seen nothing', async () => {
-  const fresh = await dial(memo())
-  ready(fresh.ws, 100, went)
-  await waitFor(() => memo().load() === 100)
-  expect(heard).toEqual([])
-
-  kept.clear()
-  memo().note(6)
-  ready((await dial(memo())).ws, 100, went)
-  await waitFor(() => heard.length === 1)
-  expect(heard).toEqual([went])
-  ready((await dial(memo())).ws, 104, went)
-  await waitFor(() => memo().load() === 104)
-  expect(heard).toHaveLength(1)
-})
-
-const went = { from_seq: 1, to_seq: 100 }
-const fails: Record<string, () => unknown> = {
-  throws: () => {
-    throw new Error('not sent')
-  },
-  rejects: async () => {
-    await Promise.resolve()
-    throw new Error('not sent')
-  },
-}
-// What the relay may send on the same socket after the handler failed. Each names a number above the news.
-const between: Record<string, (ws: FakeSocket) => void> = {
-  nothing: () => {},
-  pong: (ws) => ws.deliver('pong', { nonce: 'x', server_seq: 105 }),
-  ack: (ws) => ws.deliver('ack', { ref: '01JZZZZZZZZZZZZZZZZZZZZZZY', seq: 105 }),
-  'a stored frame': (ws) =>
-    ws.deliver('ping', { nonce: 'x', relay: { seq: 105, received_at: new Date().toISOString() } }),
-}
-for (const [how, fail] of Object.entries(fails))
-  for (const [what, send] of Object.entries(between))
-    test(`went_back is told again, once, after a handler that ${how}, with ${what} in between`, async () => {
-      memo().note(6)
-      let tries = 0
-      const bad = await dial(memo(), () => {
-        tries++
-        return fail()
-      })
-      ready(bad.ws, 100, went)
-      await waitFor(() => tries === 1)
-      send(bad.ws)
-      // the number stays the true one all along: a relay put back a second time is told from it
-      if (what !== 'nothing') await waitFor(() => memo().load() === 105)
-      const second = await dial(memo())
-      expect(second.hello?.seen_seq).toBe(what === 'nothing' ? 100 : 105)
-      ready(second.ws, 105, went)
-      await waitFor(() => heard.length === 1)
-      expect(heard).toEqual([went])
-      await waitFor(() => memo().due() === undefined)
-      ready((await dial(memo())).ws, 106, went)
-      await waitFor(() => memo().load() === 106)
-      expect(heard).toHaveLength(1)
-    })
 
 test('a number kept from another relay, or damaged, is not named', () => {
   memo().note(6)

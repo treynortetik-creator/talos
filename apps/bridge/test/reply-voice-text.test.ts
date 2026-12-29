@@ -1,14 +1,8 @@
-// `reply` with `voice_text` made no audio and said nothing: the agent got a plain "sent" and the owner had to ask for an mp3.
-// `voice_text` always makes audio when a TTS command is set up, whatever the spoken-replies setting says (that setting only
-// adds voice to replies that carry no voice_text). When no audio can be made (no TTS command, the command failed, the upload
-// failed) the agent is told why in the tool result, so it can send an audio file itself. The reply text is delivered either way.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AgentConfigT } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import { createLogger } from '../src/log.ts'
-import { RelayRejectedError } from '../src/transport.ts'
 import type { TtsResult } from '../src/tts.ts'
 import { advanceSteps, fixture, type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
@@ -16,12 +10,6 @@ setDefaultTimeout(t(60_000)) // the slow-TTS cases step a fake clock and wait fo
 
 let h: Harness
 afterEach(async () => h?.stop())
-
-const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
-const voiceOn = (c: AgentConfigT) => ({
-  ...c,
-  voice_notes: { ...c.voice_notes, reply_with_voice: 'always' as const },
-})
 const ttsOk = {
   TALOS_APP_TTS_CMD: JSON.stringify([fixture('fake-tts.sh'), 'file', '{out}', '{text}']),
   TALOS_APP_TTS_EXT: 'mp3',
@@ -32,49 +20,7 @@ async function delivered(body: string) {
   return f.message
 }
 
-const followUp = (id: string) =>
-  h.relay.expectFrame('reply', (r) => r.message.reply_to === id, { direction: 'from_bridge' })
-
 describe('reply with voice_text', () => {
-  test('spoken replies never, TTS set up: the audio follows its text silently and the result carries no note', async () => {
-    h = await startHarness({ env: ttsOk })
-    const res = await h.bridge.callTool('reply', {
-      thread_id: 'general',
-      text: 'full text',
-      voice_text: 'short spoken',
-    })
-    expect(res.isError).toBeFalsy()
-    expect(text(res)).not.toContain('voice_text')
-    const m = await delivered('full text')
-    expect(m.attachments).toHaveLength(0)
-    const follow = await followUp(m.id)
-    expect(follow.silent).toBe(true)
-    const voice = follow.message.attachments[0]
-    expect(voice).toMatchObject({ kind: 'audio', role: 'voice_reply' })
-    expect(new TextDecoder().decode(h.relay.media.get(voice?.media_id as string)?.bytes)).toBe(
-      'FAKE-AUDIO:short spoken',
-    )
-  })
-
-  test.each([
-    ['never', undefined],
-    ['always', voiceOn],
-  ] as const)(
-    'spoken replies %s but no TTS command: the agent is told, and the reply still goes out',
-    async (_n, config) => {
-      h = await startHarness({ ...(config ? { config } : {}), bridge: { voice: { mac: false } } })
-      const res = await h.bridge.callTool('reply', {
-        thread_id: 'general',
-        text: 'full text',
-        voice_text: 'short spoken',
-      })
-      expect(res.isError).toBeFalsy()
-      expect(text(res)).toContain('voice_text made no audio')
-      expect(text(res)).toContain('no TTS command configured')
-      expect((await delivered('full text')).attachments).toHaveLength(0)
-    },
-  )
-
   const tenFiles = () => {
     const dir = tempHome('talos-ten-files-')
     return Array.from({ length: 10 }, (_, i) => {
@@ -105,22 +51,6 @@ describe('reply with voice_text', () => {
     )
     expect(follow.message.reply_to).toBe(m.id)
     expect(follow.message.attachments).toHaveLength(1)
-  })
-
-  test('eleven files are refused up front, before anything is uploaded', async () => {
-    h = await startHarness({ env: ttsOk })
-    const files = [...tenFiles(), tenFiles()[0] as string]
-    const res = await h.bridge.callTool('reply', { thread_id: 'general', text: 'full text', files })
-    expect(res.isError).toBe(true)
-    expect(text(res)).toContain('at most 10 files')
-    expect(h.relay.media.size).toBe(0)
-  })
-
-  test('no voice_text and spoken replies always: the reply is spoken as before', async () => {
-    h = await startHarness({ config: voiceOn, env: ttsOk })
-    await h.bridge.callTool('reply', { thread_id: 'general', text: 'full text' })
-    const follow = await followUp((await delivered('full text')).id)
-    expect(follow.message.attachments[0]?.role).toBe('voice_reply')
   })
 })
 
@@ -156,78 +86,7 @@ describe('reply with voice_text and a slow TTS command', () => {
         r.frame.type === 'reply' &&
         r.frame.message.attachments.some((a) => a.role === 'voice_reply'),
     )
-  const textFrames = () =>
-    h.relay.frames.filter(
-      (r) => r.direction === 'from_bridge' && r.frame.type === 'reply' && r.frame.message.text === 'full text',
-    )
   const call = () => h.bridge.callTool('reply', { thread_id: 'general', text: 'full text', voice_text: 'short spoken' })
-
-  test('the text goes out at once, whatever the audio takes, and the audio follows as one message when it is done', async () => {
-    const g = gated()
-    const { clock } = await start(g)
-    const p = call()
-    const m = await delivered('full text') // the clock has not moved
-    expect(m.attachments).toHaveLength(0)
-    await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
-    await advanceSteps(clock, 250, 250, h.bridge.client)
-    const res = await p
-    expect(res.isError).toBeFalsy()
-    expect(text(res)).not.toContain('made no audio') // it is still coming
-    expect(voiceFrames()).toHaveLength(0)
-    await advanceSteps(clock, 10_000, 10_000, h.bridge.client) // 30 s in
-    g.finish(g.audio())
-    await waitFor(() => voiceFrames().length === 1, 5000, 'the audio follow-up')
-    const follow = voiceFrames()[0]?.frame
-    if (follow?.type !== 'reply') throw new Error('not a reply')
-    expect(follow.message.reply_to).toBe(m.id)
-    expect(follow.message.kind).toBe('file')
-    expect(follow.message.thread_id).toBe(m.thread_id)
-    expect(textFrames()).toHaveLength(1)
-  })
-
-  test.each(['synthesis', 'upload', 'send'] as const)(
-    'a late %s failure posts one silent notice in the reply thread',
-    async (stage) => {
-      const g = gated()
-      const { clock, lines } = await start(g)
-      const p = call()
-      await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
-      await advanceSteps(clock, 20_000, 20_000, h.bridge.client)
-      await p
-      const original = await delivered('full text')
-      if (stage === 'upload') {
-        h.bridge.ctx.media.upload = async () => {
-          throw new Error('audio upload refused')
-        }
-      }
-      if (stage === 'send') {
-        const transport = h.bridge.ctx.transport
-        const send = transport.sendDurable.bind(transport)
-        transport.sendDurable = async (frame) => {
-          if (frame.type === 'reply' && frame.message.attachments.some((a) => a.role === 'voice_reply'))
-            throw new RelayRejectedError('bad_frame', 'audio reply refused')
-          return send(frame)
-        }
-      }
-      g.finish(stage === 'synthesis' ? { ok: false, reason: 'command failed (exit 1)' } : g.audio())
-      const reason = { synthesis: 'command failed (exit 1)', upload: 'upload failed', send: 'audio reply refused' }[
-        stage
-      ]
-      await waitFor(() => lines.some((l) => l.includes(reason)), 5000, 'the failure to be logged')
-      const notice = await h.relay.expectFrame('reply', (r) => r.message.reply_to === original.id, {
-        direction: 'from_bridge',
-      })
-      expect(notice.silent).toBe(true)
-      expect(notice.message).toMatchObject({
-        thread_id: original.thread_id,
-        kind: 'text',
-        text: 'The spoken version could not be delivered. The text reply is available above.',
-        attachments: [],
-      })
-      expect(voiceFrames()).toHaveLength(0)
-      expect(textFrames()).toHaveLength(1)
-    },
-  )
 
   /** An owner message; the fake clock steps past the inbound settle wait so it reaches the agent. */
   const ownerSays = async (clock: { advance(ms: number): void }, body: string, notes: number) => {

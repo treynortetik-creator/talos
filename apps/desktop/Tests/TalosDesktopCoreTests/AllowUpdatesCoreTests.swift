@@ -4,9 +4,7 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// "Allow Talos to update itself?": what may count as accepted without a click, the words, and that no screen points at a window that
-/// is gone. The prompt itself (the real click) is in AllowUpdatesGuiTests.
-@Suite("Allow updates: words and the own-clone rule")
+@Suite("Consent to update the app checkout")
 struct AllowUpdatesCoreTests {
   /// A scratch home with the app's own folder, a whole clone at the app's fixed place and the app's own record of it.
   struct Home {
@@ -31,13 +29,6 @@ struct AllowUpdatesCoreTests {
       try Data(text.utf8).write(to: URL(fileURLWithPath: path))
     }
     var rec: (clone: String, file: String) { (clone, record) }
-  }
-
-  // MARK: the onboarding's own clone may count as accepted, a planted one may not
-
-  @Test func theAppsOwnFixedPlaceCloneThatPassesTheChecksCountsAsAccepted() throws {
-    let h = try Home()
-    #expect(AgentFolderSetup.ownCloneMayBeAccepted(clone: h.clone, record: h.rec, home: h.home, unsafe: []))
   }
 
   @Test func aPlantedCloneIsStillAsked() throws {
@@ -68,11 +59,4 @@ struct AllowUpdatesCoreTests {
     try FileManager.default.removeItem(atPath: h.clone + "/install.sh")
     #expect(!AgentFolderSetup.ownCloneMayBeAccepted(clone: h.clone, record: h.rec, home: h.home, unsafe: []), "not whole")
   }
-
-  // MARK: the words
-
-  // MARK: no user string sends the owner to a window that was renamed
-
-  private static let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-
 }

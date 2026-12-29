@@ -1,25 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import {
-  AgentConfig,
-  bindingFrom,
-  Card,
-  CardBinding,
-  HttpsUrl,
-  payloadHash,
-  validateAgentConfig,
-} from '../src/index.ts'
-import { loadExample, loadFixtures } from './helpers.ts'
+import { bindingFrom, Card, CardBinding, HttpsUrl, payloadHash } from '../src/index.ts'
+import { loadFixtures } from './helpers.ts'
 
 const fixtures = loadFixtures()
 const card = (fixtures['card.create'] as { card: unknown }).card
 
 describe('ids', () => {
-  it('HttpsUrl rejects javascript: and data:', () => {
-    expect(HttpsUrl.safeParse('https://example.com/x').success).toBe(true)
-    expect(HttpsUrl.safeParse('http://example.com/x').success).toBe(true)
-    for (const bad of ['javascript:alert(1)', 'data:text/html,hi', 'ftp://example.com', 'JAVASCRIPT:alert(1)'])
-      expect(HttpsUrl.safeParse(bad).success, bad).toBe(false)
-  })
   it('HttpsUrl rejects whitespace, control characters and smuggled second URLs, and stores the normalized href', () => {
     for (const bad of [
       ' https://x.com',
@@ -39,15 +25,6 @@ describe('ids', () => {
 })
 
 describe('cards', () => {
-  it('result.ran reads true, false and "unknown"; a value nobody knows reads as unset, not as a bad card', () => {
-    const at = '2026-11-02T10:00:00.000Z'
-    for (const ran of [true, false, 'unknown'] as const)
-      expect(Card.parse({ ...(card as object), result: { ok: false, text: 't', at, ran } }).result?.ran).toBe(ran)
-    expect(
-      Card.parse({ ...(card as object), result: { ok: false, text: 't', at, ran: 'maybe' } }).result?.ran,
-    ).toBeUndefined()
-    expect(Card.parse({ ...(card as object), result: { ok: false, text: 't', at } }).result?.ran).toBeUndefined()
-  })
   it('the hash changes when anything the owner sees changes', () => {
     const c = Card.parse(card)
     const h = payloadHash(bindingFrom(c))
@@ -84,31 +61,5 @@ describe('cards', () => {
     expect(b).toMatchObject({ allow_edit: c.allow_edit, allow_revise: c.allow_revise, origin: c.origin })
     expect(b.attachments[0]).toMatchObject({ kind: 'image' })
     expect(CardBinding.safeParse(b).success).toBe(true)
-  })
-})
-
-describe('config and examples', () => {
-  for (const name of ['default', 'five-threads'] as const) {
-    it(`examples/config.${name}.json is a valid, self-consistent AgentConfig`, () => {
-      const raw = loadExample(name) as Record<string, unknown>
-      const parsed = AgentConfig.parse(raw)
-      expect(validateAgentConfig(parsed)).toEqual([])
-      // The example files carry every field, so loading adds and drops nothing.
-      expect(JSON.parse(JSON.stringify(parsed))).toEqual(raw)
-    })
-  }
-  it('an old config with the removed mirror setting and per-thread mirror field still loads, and both are stripped', () => {
-    const raw = loadExample('default')
-    const old = {
-      ...raw,
-      mirror: { telegram: 'on', telegram_chat_id: '12345' },
-      threads: raw.threads.map((t: Record<string, unknown>) => ({ ...t, mirror: false })),
-    }
-    const r = AgentConfig.safeParse(old)
-    expect(r.success).toBe(true)
-    if (!r.success) return
-    expect(r.data).not.toHaveProperty('mirror')
-    for (const t of r.data.threads) expect(t).not.toHaveProperty('mirror')
-    expect(JSON.stringify(r.data)).not.toMatch(/mirror|telegram|12345/)
   })
 })

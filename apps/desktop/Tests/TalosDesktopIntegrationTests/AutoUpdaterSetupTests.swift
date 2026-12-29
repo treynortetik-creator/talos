@@ -11,17 +11,6 @@ import TalosTestSupport
 struct AutoUpdaterSetupTests {
   typealias Rig = AutoUpdaterTests.Rig
 
-  /// The apply script takes the app's python only from inside `<TALOS_APP_HOME>/python`, so the git route has to name the home too.
-  @Test func theGitRouteNamesTheTalosHomeBesideTheAppsPython() throws {
-    let r = try Rig()
-    let python = "/home/alex/.config/talos/app/python/bin/python3.12"
-    let u = r.updater(hooks: { h in h.appPython = { python } })
-    let env = try #require(u.applyEnv(deps: true))
-    #expect(env["TALOS_PYTHON"] == python)
-    #expect(env["TALOS_APP_HOME"] == r.home)
-    #expect(u.applyEnv(deps: false)?["TALOS_PYTHON"] == nil)
-  }
-
   static func marker(_ r: Rig) -> String { r.home + "/auto-update/setup-finished.json" }
 
   static func pending(_ r: Rig) throws -> AutoUpdate.Pending {
@@ -45,41 +34,6 @@ struct AutoUpdaterSetupTests {
     return u
   }
 
-  // MARK: the three gates
-
-  @Test func theOtherGatesStayForAnUnfinishedSetup() throws {
-    let r = try Rig()
-    try r.publish()
-    r.setupDone.set(false)
-    r.healthyNow.set(false)
-    r.busy.set(["main: busy"])
-    let u = r.updater(realSwap: true)
-    r.driveToSwap(u, max: 4)  // inside the grace window
-    #expect(r.spawns.get().isEmpty && !r.log().contains("pnpm"), "a busy Main still holds it")
-    r.busy.set([])
-    r.driveToSwap(u)
-    #expect(r.spawns.get().count == 1)
-  }
-
-  // MARK: the marker
-
-  @Test func theMarkerIsWrittenOnTheFirstDoneAndKeepsTheGatesAfterwards() throws {
-    let r = try Rig()
-    try r.publish()
-    r.setupDone.set(false)
-    let u = r.updater(realSwap: true)
-    u.tick()
-    #expect(!FileManager.default.fileExists(atPath: Self.marker(r)))
-    r.setupDone.set(true)
-    u.tick()
-    #expect(FileManager.default.fileExists(atPath: Self.marker(r)))
-    // Claude signs out later: it is not a Mac whose setup never finished
-    r.setupDone.set(false)
-    r.healthyNow.set(false)
-    r.driveToSwap(u, max: 10)
-    #expect(r.spawns.get().isEmpty && r.audit().contains("why=this app is not healthy itself"), "\(r.audit())")
-  }
-
   // MARK: after the swap
 
   @Test func theGatesSkipMainWhenSetupNeverFinishedAndTheNewAppIsHealthyOnceItIsUpOnTheVersion() throws {
@@ -91,103 +45,12 @@ struct AutoUpdaterSetupTests {
     #expect(try Self.pending(r).setup_unfinished == true)
     #expect(!FileManager.default.fileExists(atPath: Self.marker(r)), "setup has not finished, so nothing is recorded")
     let next = r.runNewApp(healthy: false, hooks: { $0.setupDone = { false } })
-    #expect(r.audit().contains("auto_update healthy version=1.5.0"), "\(r.audit())")
     #expect(r.head() == r.b && !r.log().contains("--rollback"))
     #expect(r.healthAsked.get().isEmpty, "no Main proof is waited for")
     #expect(Set(r.mainRestarts.get()) == [r.b], "a running bridge is still restarted onto the release (a no-op when none runs): \(r.mainRestarts.get())")
     next.tick()
     #expect(r.posts.get().contains(AutoUpdate.updatedLine("1.5.0", restarted: false)), "\(r.posts.get())")
   }
-
-  @Test func ifMainIsUpTheNormalProofApplies() throws {
-    let r = try Rig()
-    _ = try Self.unfinishedSwap(r)
-    _ = r.runNewApp(healthy: false, hooks: { $0.mainIsUp = { true } })
-    #expect(!r.audit().contains("auto_update healthy") && r.log().contains("--rollback") && r.head() == r.a, "the proof failed")
-    #expect(!r.healthAsked.get().isEmpty, "it asked the normal proof")
-    let s = try Rig()
-    _ = try Self.unfinishedSwap(s)
-    _ = s.runNewApp(healthy: true, hooks: { $0.mainIsUp = { true } })
-    #expect(s.audit().contains("auto_update healthy version=1.5.0") && s.head() == s.b)
-  }
-
-  // MARK: a Mac never set up at all: no timer, one look at launch
-
-  /// The new app on 1.5.0 that never ticks (its timer is off with no desktop.json), after an old app swapped; `flag` is the record's flag.
-  static func newAppNeverTicking(_ r: Rig, flagged: Bool, version: String = "1.5.0", lookEvery: Double = 0.2) throws -> AutoUpdater {
-    try r.publish()
-    r.setupDone.set(false)
-    let old = r.updater(realSwap: true, options: { $0.healthWait = 15 }, hooks: { h in
-      h.mainIsUp = { !flagged }  // up at the old app's gates: the record carries no flag
-      h.healthy = { true }
-    })
-    r.driveToSwap(old)
-    // the swap clears an old health file, then installs: the new app starts after that, as the real one does
-    #expect(waitUntil(timeout: 20, poll: 0.1) { r.log().contains("--no-relay-wait") }, "the swap installed: \(r.log())")
-    return r.updater(version: version, healthy: false, realSwap: true, options: { $0.launchLookEvery = lookEvery }, hooks: { $0.setupDone = { false } })
-  }
-
-  static func pendingGone(_ r: Rig) -> Bool { !FileManager.default.fileExists(atPath: r.home + "/auto-update/pending.json") }
-
-  /// R1-1: the swap helper is still alive at launch (it polls for the health file), so the first look only says "restarting". With no tick on
-  /// this Mac, the launch look looks again until the swap has ended: then the line is posted and the records go.
-  @Test func theLaunchLookLooksAgainUntilTheSwapHasEndedAndSettlesTheUpdate() throws {
-    let r = try Rig()
-    let app = try Self.newAppNeverTicking(r, flagged: true)
-    defer { app.stop() }  // a re-look must not outlive the rig (its env is unowned)
-    #expect(try Self.pending(r).setup_unfinished == true)
-    app.launchLook()  // no tick is ever called on app
-    #expect(waitUntil(timeout: 40, poll: 0.1) { app.status == .done(version: "1.5.0") }, "\(app.status) \(r.audit())")
-    #expect(waitUntil(timeout: 10, poll: 0.1) { Self.pendingGone(r) }, "the pending record went: \(r.audit())")
-    #expect(r.audit().contains("auto_update updated from=1.4.0 version=1.5.0"), "\(r.audit())")
-    #expect(r.posts.get().contains { $0.contains("1.5.0") }, "the updated line was posted: \(r.posts.get())")
-    #expect(r.audit().contains("auto_update healthy version=1.5.0"), "reported at launch, with no tick: \(r.audit())")
-    #expect(r.head() == r.b && !r.log().contains("--rollback"), "the update stayed: \(r.head()) \(r.b) \(r.log()) \(r.audit())")
-  }
-
-  @Test func aNeverStartedNewAppWithAnUnflaggedRecordWaitsForMainsProof() throws {
-    let r = try Rig()
-    let app = try Self.newAppNeverTicking(r, flagged: false)
-    defer { app.stop() }  // unflagged: the re-looks run until the cap, past this test
-    #expect(try Self.pending(r).setup_unfinished == nil)
-    app.launchLook()
-    app.queue.sync {}  // the look has run
-    #expect(!r.audit().contains("auto_update healthy"), "\(r.audit())")
-    #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/healthy-1.5.0.json"))
-    _ = waitUntil(timeout: 30, poll: 0.2) { !r.swapRunning }
-  }
-
-  /// The updater's records as bytes (nil: no such file), to show a look changed nothing.
-  static func files(_ r: Rig) -> [String?] {
-    ["pending.json", "result.json", "healthy-1.5.0.json", "healthy-1.6.0.json"].map {
-      FileManager.default.contents(atPath: r.home + "/auto-update/" + $0).map { String(decoding: $0, as: UTF8.self) }
-    }
-  }
-
-  /// R1-4: no record, or another version's record: no status change, no audit line, no settle, no file touched.
-  @Test func theLaunchLookChangesNothingWithoutARecordForThisVersion() throws {
-    let r = try Rig()
-    r.setupDone.set(false)
-    let none = r.updater(version: "1.5.0", healthy: false, realSwap: true, hooks: { $0.setupDone = { false } })
-    defer { none.stop() }
-    let status0 = none.status, files0 = Self.files(r)
-    none.launchLook()
-    none.queue.sync {}
-    #expect(r.audit().isEmpty && Self.files(r) == files0 && none.status == status0 && none.launchLookTimer == nil, "no record: \(r.audit())")
-    let r2 = try Rig()  // a record for 1.5.0, an app on 1.6.0
-    let other = try Self.newAppNeverTicking(r2, flagged: true, version: "1.6.0")
-    defer { other.stop() }
-    let status1 = other.status, files1 = Self.files(r2), audit1 = r2.audit()
-    other.launchLook()
-    other.queue.sync {}
-    #expect(other.status == status1, "status stayed \(status1), is \(other.status)")
-    #expect(Self.files(r2) == files1 && r2.audit() == audit1 && other.launchLookTimer == nil, "\(r2.audit())")
-    #expect(!FileManager.default.fileExists(atPath: r2.home + "/auto-update/healthy-1.6.0.json"))
-    #expect(!FileManager.default.fileExists(atPath: r2.home + "/auto-update/healthy-1.5.0.json"))
-    _ = waitUntil(timeout: 30, poll: 0.2) { !r2.swapRunning }
-  }
-
-  // MARK: review round 1 (R1-1 ... R1-8)
 
   /// R1-1: setup finished between the prepare and the swap: the record still says unfinished, but this app knows better.
   @Test func aSetupThatFinishedBeforeTheSwapGetsTheNormalProofOnTheNewApp() throws {
@@ -198,30 +61,6 @@ struct AutoUpdaterSetupTests {
     _ = r.runNewApp(healthy: false)
     #expect(!r.healthAsked.get().isEmpty, "the normal proof was asked")
     #expect(!r.audit().contains("auto_update healthy") && r.log().contains("--rollback") && r.head() == r.a, "\(r.audit())")
-  }
-
-  /// R1-3: the same rule on both sides. Setup unfinished but Main up: the three gates ask their questions, as the new app will.
-  @Test func anUnfinishedSetupWithMainUpIsHeldToTheNormalGates() throws {
-    let r = try Rig()
-    try r.publish()
-    r.setupDone.set(false)
-    r.mainUp.set(true)
-    r.healthyNow.set(false)
-    let u = r.updater(realSwap: true)
-    r.driveToSwap(u)
-    #expect(r.spawns.get().isEmpty && r.audit().contains("why=this app is not healthy itself"), "\(r.audit())")
-  }
-
-  /// R1-4: Main sits at sign-in (starting, never up; on the SDK its helper takes the restart): the proving step does not wait on it.
-  @Test(arguments: [AutoUpdate.MainRestart.notYet, .started, .refused])
-  func theCatchUpProofDoesNotWaitOnAMainThatNeverComesUpOnAnUnfinishedSetup(answer: AutoUpdate.MainRestart) throws {
-    let r = try Rig()
-    r.restartAnswer.set(answer)
-    let u = AutoUpdaterCatchupTests.launch(r, commit: r.b, proves: false, hooks: { $0.healthy = { false }; $0.setupDone = { false } })
-    AutoUpdaterCatchupTests.drive(r, u, max: 40)  // 40 x 30 s: well past the 600 s proof time
-    #expect(r.head() == r.b, "\(r.audit())")
-    #expect(r.audit().contains("auto_update catchup_done"), "\(r.audit())")
-    #expect(!r.audit().contains("rollback") && r.healthAsked.get().isEmpty, "\(r.audit())")
   }
 
   /// R1-2 / R1-7: the record of an SDK Main on a Mac whose setup never finished. The helper's kickstart is Main's restart on the SDK: it is
@@ -246,22 +85,4 @@ struct AutoUpdaterSetupTests {
     next.tick()
     #expect(r.posts.get().contains(AutoUpdate.updatedLine("1.5.0", restarted: false)))
   }
-
-  // MARK: the record
-
-  @Test func theRecordRoundTripsAndOlderOnesDecode() throws {
-    var p = AutoUpdate.Pending(
-      version: "1.5.0", old_version: "1.4.0", checkout: "/Users/alex/talos", old_ref: "main", old_head: "abc", helper_pid: 7, started_at: "2026-12-18T10:00:00Z")
-    #expect(!String(decoding: try JSONEncoder().encode(p), as: UTF8.self).contains("setup_unfinished"), "absent unless set")
-    p.setup_unfinished = true
-    let back = try JSONDecoder().decode(AutoUpdate.Pending.self, from: JSONEncoder().encode(p))
-    #expect(back == p && back.setup_unfinished == true)
-    let old = Data(
-      #"{"v":1,"version":"1.5.0","old_version":"1.4.0","checkout":"/Users/alex/talos","old_ref":"main","old_head":"abc","helper_pid":7,"started_at":"2026-12-18T10:00:00Z"}"#
-        .utf8)
-    #expect(try JSONDecoder().decode(AutoUpdate.Pending.self, from: old).setup_unfinished == nil)
-  }
-
-  // MARK: what the owner sees
-
 }

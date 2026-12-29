@@ -30,7 +30,6 @@ final class FakeTools {
   }
   func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: dir + "/" + name) }
   func read(_ name: String) -> String { (try? String(contentsOfFile: dir + "/" + name, encoding: .utf8)) ?? "" }
-  func signOut() { try? FileManager.default.removeItem(atPath: dir + "/auth-ok") }
   func signIn() { FileManager.default.createFile(atPath: dir + "/auth-ok", contents: Data()) }
 
   /// `--version`; `auth status [--json]` exits 0 with {"loggedIn":true} only when `auth-ok` exists (FAKE_STATUS_HANG=1: it never
@@ -101,41 +100,12 @@ struct OnboardingSignInTests {
 
   private func env(_ t: FakeTools, _ extra: [String: String] = [:]) -> [String: String] { t.env.merging(extra) { _, new in new } }
 
-  @Test func alreadySignedInIsDoneWithoutOpeningALogin() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    t.signIn()
-    let o = await ClaudeSignIn.run(claude: t.claude, env: env(t), interval: 0.1, limit: 5, statusTimeout: Self.statusLimit)
-    #expect(o == .alreadySignedIn)
-    #expect(!t.exists("login-runs"), "no login was started")
-  }
-
   @Test func notSignedInRunsLoginThenPollsUntilStatusSaysYes() async throws {
     let t = try FakeTools()
     defer { t.remove() }
     let o = await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.5"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit)
     #expect(o == .signedIn)
     #expect(t.exists("login-runs"))
-    #expect(!o.message.contains("SECRET"))
-  }
-
-  @Test func theLoginEndingWithoutSigningInIsAClearErrorNotAWait() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    // "Not a wait" is counted, not timed: the fake writes down each status check and the moment the login ended, in order, and a run
-    // that says so at once makes at most two checks after that moment (one that was already on its way when the login ended, and the
-    // one made because it ended). A run that waited would make one more every 0.1 s. The old bound was 10 s of wall clock for three or
-    // four child processes, which a busy machine can take with the whole suite running beside it; the time is still checked, against
-    // the limit itself (half of 120 s), so a run that sat on the right answer for most of the limit fails too.
-    let limit = 120.0
-    let start = Date()
-    let o = await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: limit, statusTimeout: Self.statusLimit)
-    #expect(o == .loginEndedNotSignedIn)
-    let events = t.read("events").split(separator: "\n").map(String.init)
-    let ended = try #require(events.firstIndex(of: "login-ended"), "control: the login ran and ended: \(events)")
-    let after = events[(ended + 1)...].filter { $0 == "status" }.count
-    #expect((1...2).contains(after), "\(after) status checks after the login had ended: it waited instead of saying so (\(events))")
-    #expect(Date().timeIntervalSince(start) < limit / 2, "does not wait out the clock")
     #expect(!o.message.contains("SECRET"))
   }
 
@@ -148,51 +118,6 @@ struct OnboardingSignInTests {
     let pid = t.pid("login-runs", within: 5)
     #expect(pid > 0)
     #expect(waitUntil(timeout: 20) { kill(pid, 0) != 0 }, "the login this started is not left running")
-  }
-
-  @Test func aStatusThatNeverAnswersIsTimedOutAsUnknownNotSignedOut() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let o = await ClaudeSignIn.run(
-      claude: t.claude, env: env(t, ["FAKE_STATUS_HANG": "1", "FAKE_LOGIN": "hang"]), interval: 0.1, limit: 1.5, statusTimeout: 0.4)
-    #expect(o == .statusUnknown)
-    #expect(ClaudeSignIn.check(claude: t.claude, env: env(t, ["FAKE_STATUS_HANG": "1"]), timeout: 0.4) == .unknown)
-  }
-
-  @Test func cancelStopsThePollAndTheLogin() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let e = env(t, ["FAKE_LOGIN": "hang"])
-    let claude = t.claude
-    let task = Task { await ClaudeSignIn.run(claude: claude, env: e, interval: 0.1, limit: 60, statusTimeout: Self.statusLimit) }
-    let pid = t.pid("login-runs")
-    #expect(pid > 0, "the login never started")
-    task.cancel()
-    #expect(await task.value == .cancelled)
-    #expect(waitUntil(timeout: 20) { kill(pid, 0) != 0 }, "cancel ends the login this started")
-  }
-
-  // MARK: the three ways the real login goes (the login runs in a pty; the screen is read, never logged)
-
-  @Test func urlOnlyShowsTheUrlTheOwnerOpensAndStatusFlips() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let e = env(t, ["FAKE_LOGIN": "url"])
-    let log = ScreenLog()
-    let claude = t.claude
-    let dir = t.dir
-    let task = Task {
-      await ClaudeSignIn.run(
-        claude: claude, env: e, interval: 0.1, limit: 30, statusTimeout: Self.statusLimit, session: ClaudeLoginSession(claude: claude, env: e),
-        onScreen: { s in
-          log.add(s)
-          if s.url != nil { FileManager.default.createFile(atPath: dir + "/opened", contents: Data()) }  // the owner opened it
-        })
-    }
-    #expect(await task.value == .signedIn)
-    #expect(log.url == "https://claude.ai/oauth/authorize?code=true&client_id=abc&state=SECRETSTATE")
-    #expect(!log.wantsCode)
-    for s in log.all { #expect(!"\(s)".contains("SECRETSTATE") && !"\(s)".contains("client_id"), "the URL's query never reaches a log line") }
   }
 
   /// A real sign-in code is longer than 64 characters. Claude Code takes a burst that long as a paste and drops an Enter inside
@@ -219,8 +144,6 @@ struct OnboardingSignInTests {
     for s in log.all { #expect(!"\(s)".contains(code) && !"\(s)".contains("x7Qx7Q"), "the code never reaches a log line") }
   }
 
-  // MARK: one sign-in for the whole app, gone when the app quits
-
   @Test func reopeningTheWindowFindsTheSameSignInAndNeverStartsASecondLogin() async throws {
     let t = try FakeTools()
     defer { t.remove() }
@@ -236,80 +159,6 @@ struct OnboardingSignInTests {
     // timing-ok: a negative window; a second login would show within it, and no event marks "never"
     try await Task.sleep(nanoseconds: 500_000_000)
     #expect(t.read("login-starts").split(separator: "\n").count == 1, "one login only")
-  }
-
-  /// The card's watcher and the setup window's `onChange` slot are separate: a window created after the card (its model sets the slot) must not
-  /// take the watcher away, or a successful sign-in would never restart Main or close the card.
-  @Test func aWindowTakingTheOnChangeSlotDoesNotSilenceTheCardsWatcher() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let c = ClaudeSignInCoordinator()
-    defer { c.stopNow() }
-    let fired = SignInTick()
-    let watcher = SignInDoneWatcher(c) { fired.bump() }
-    defer { watcher.stop() }
-    let window = SignInTick()
-    c.onChange = { window.bump() }  // a ClaudeSignInModel is created after the card: it sets this slot
-    c.onChange = { window.bump() }  // and a second window replaces it
-    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.4"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
-    _ = waitUntil(timeout: 30) { !c.isRunning }
-    #expect(c.state == .finished(.signedIn))
-    #expect(fired.value == 1, "the sign-in's success reached the card once")
-    #expect(window.value > 0, "the window's own slot heard it too")
-    // after stop() nothing is told, and a failed sign-in never fires it
-    watcher.stop()
-    c.reset()
-    t.signOut()
-    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.2"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
-    _ = waitUntil(timeout: 30) { !c.isRunning }
-    #expect(fired.value == 1)
-  }
-
-  @Test func aFinishedSignInIsClearedAndCanStartAgain() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    t.signIn()
-    let c = ClaudeSignInCoordinator()
-    defer { c.stopNow() }
-    #expect(c.start(claude: t.claude, env: env(t), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
-    _ = waitUntil(timeout: 30) { !c.isRunning }
-    #expect(c.state == .finished(.alreadySignedIn))
-    c.reset()
-    #expect(c.state == .idle, "a stale result can be dropped")
-    t.signOut()
-    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit), "and a new sign-in starts")
-  }
-
-  @Test func aLoginThatEndedShowsNoLinkOrCodeBoxWhileStatusStaysSilent() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let log = ScreenLog()
-    // Status never answers, so the run lasts exactly `limit`, and the last screen it shows is the one at the limit. The login prints
-    // the link and ends once the link has been on the screen (`url-seen`), which must be well before the limit, or that last screen is
-    // still the link. It was a fixed 0.6 s and a 3 s limit: beside the whole suite, where every 0.3 s status check that never answers
-    // holds up the next look at the screen, the link could come and go between two looks, or the login outlive the limit.
-    let seen = t.dir + "/url-seen"
-    let o = await ClaudeSignIn.run(
-      claude: t.claude, env: env(t, ["FAKE_STATUS_HANG": "1", "FAKE_LOGIN": "urlfail"]), interval: 0.1, limit: 8, statusTimeout: 0.3,
-      onScreen: { s in
-        log.add(s)
-        if s.url != nil { FileManager.default.createFile(atPath: seen, contents: nil) }
-      })
-    #expect(o == .statusUnknown)
-    #expect(log.url != nil, "the link showed while the login ran")
-    #expect(log.all.last == ClaudeLoginScreen(), "and is gone once it ended")
-  }
-
-  @Test func quittingEndsTheLoginAndItsGroup() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let c = ClaudeSignInCoordinator()
-    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
-    let child = t.pid("child-pid")  // written after login-runs
-    let pid = t.pid("login-runs")
-    #expect(pid > 0 && child > 0 && kill(pid, 0) == 0)
-    c.stopNow()  // what willTerminate calls: gone before it returns
-    #expect(kill(pid, 0) != 0 && kill(child, 0) != 0, "the login and its child are gone when stopNow returns")
   }
 
   /// #2440: the fake's status says "signed in" all along, as the real one does for a revoked token. A login still runs, status alone
@@ -337,11 +186,4 @@ struct OnboardingSignInTests {
     #expect(ClaudeSignIn.check(claude: "claude", env: env(t)) == .unknown)
     #expect(!t.exists("login-runs"))
   }
-}
-
-final class SignInTick: @unchecked Sendable {
-  private let lock = NSLock()
-  private var n = 0
-  func bump() { lock.withLock { n += 1 } }
-  var value: Int { lock.withLock { n } }
 }

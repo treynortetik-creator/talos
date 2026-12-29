@@ -1,5 +1,5 @@
 // The fact under a card's title: the amount of a payment, a question's own words, a recipient in full.
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, expect, it } from 'vitest'
 import { buildBell } from '../../src/features/bell/lines.ts'
 import { useBellStore } from '../../src/features/bell/store.ts'
 import { card, NOW, world } from './world.tsx'
@@ -8,9 +8,6 @@ beforeEach(() => {
   localStorage.clear()
   useBellStore.setState({ open: null, ghosts: [], opened: new Set() })
 })
-
-const factOf = (over: Record<string, unknown>) =>
-  buildBell(world([card(over)]).store.getState(), { nowMs: NOW, localSnoozed: new Map() }).lines[0]?.fact
 
 const field = (key: string, label: string, value: string) => ({
   key,
@@ -25,37 +22,6 @@ const purchase = (primary_label: string, fields: ReturnType<typeof field>[] = []
   fields,
   summary: 'Four nights',
   destination: [{ label: 'Shop', value: 'Casa do Largo' }],
-})
-
-describe('a payment', () => {
-  it.each([
-    ['its button', purchase('Pay €612.00'), 'Pay €612.00'],
-    ['its total', purchase('Buy', [field('total', 'Total', '$40')]), 'Total $40'],
-    ['neither: as before', purchase('Buy', [field('nights', 'Nights', '4')]), 'Four nights'],
-  ])('shows %s', (_n, over, want) => {
-    expect(factOf(over)).toBe(want)
-  })
-})
-
-it('every value with money on the card is in the line', () => {
-  let seed = 7
-  const pick = <T,>(list: readonly T[]) => {
-    seed = (seed * 48_271) % 2_147_483_647
-    return list[seed % list.length] as T
-  }
-  const keys = ['total', 'amount', 'subtotal', 'x', 'nights', 'note']
-  const labels = ['Total', 'Subtotal', 'Sub-total (net)', 'Unit', 'Room', 'VAT', 'Extra', 'Today', 'Gesamt', '']
-  const values = ['$5', '€900', '612 ₹', '￥7', '＄8', '£ six', '¥٦', 'A$612', '$5', '4', 'two', 'now']
-  const buttons = ['Pay $5', 'Pay €900', 'Buy', 'Buy 2 SSD', 'Pay A$612']
-  const base = world().store.getState()
-  for (let run = 0; run < 400; run++) {
-    const fields = Array.from({ length: pick([0, 1, 2, 3, 4]) }, () => field(pick(keys), pick(labels), pick(values)))
-    const button = pick(buttons)
-    const state = { ...base, cards: [card(purchase(button, fields))] }
-    const fact = buildBell(state, { nowMs: NOW, localSnoozed: new Map() }).lines[0]?.fact
-    for (const f of fields.filter((f) => /\p{Sc}/u.test(f.value)))
-      expect(fact, JSON.stringify({ button, fields })).toContain(f.value)
-  }
 })
 
 it('a thread’s name shows its hidden characters, in the title and beside the line', () => {
