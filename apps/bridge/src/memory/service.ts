@@ -9,7 +9,6 @@ import {
   type FrameOf,
   MAX_FRAME_BYTES,
   MEMORY_FRAME_SLACK,
-  MEMORY_GRAPH_NODES_MAX,
   MEMORY_LINKS_MAX_BYTES,
   type MemoryEntryT,
   type MemoryHitT,
@@ -24,8 +23,9 @@ import { applyDurableSync } from '../sqlite-sync.ts'
 import { applySqliteTestSeam } from '../sqlite-test-seam.ts'
 import { type MemoryService, ReadError } from '../v2-seams.ts'
 import { loadMemoryConfig, type MemoryConfig, memoryIndexPath, memoryJsonMtime } from './config.ts'
-import { buildGraph, type GraphBody, graphPage, type WholeGraph } from './graph.ts'
+import { type GraphBody, graphPage, graphSteps, type WholeGraph } from './graph.ts'
 import { isOwnNote } from './note-group.ts'
+import { atOnce, inPieces, type Steps } from './pieces.ts'
 import { asText, MemoryScope, type Opened, readCapped } from './scope.ts'
 import { capLinks, extractLinks, resolveLinks, titleOf } from './text.ts'
 
@@ -52,6 +52,8 @@ type Body<T extends 'memory.listing' | 'memory.file' | 'memory.results'> = Await
   >
 >
 
+type RefreshSlot = { running: Promise<void> | null; again: boolean }
+type BuiltGraph = { scope: MemoryScope; body: WholeGraph; stamp: string }
 type Info = { size: number; mtimeMs: number; title: string }
 const jsonBytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), 'utf8')
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
@@ -153,8 +155,8 @@ export class MemoryBrowser implements MemoryService {
   private statTimer: unknown = null
   private debounce: unknown = null
   private pollTimer: unknown = null
-  private running: Promise<void> | null = null
-  private again = false
+  private readonly scan: RefreshSlot = { running: null, again: false }
+  private readonly index: RefreshSlot = { running: null, again: false }
   private stopped = false
   private skippedByTextLimit = 0
   private indexing = false
@@ -173,7 +175,7 @@ export class MemoryBrowser implements MemoryService {
 
   /** Resolves when the walk and the content indexing of the last refresh have finished (tests, `memory reindex`). */
   async idle(): Promise<void> {
-    while (this.running) await this.running
+    while (this.scan.running || this.index.running) await (this.scan.running ?? this.index.running)
   }
 
   stop() {
@@ -242,11 +244,12 @@ export class MemoryBrowser implements MemoryService {
     this.cfg = r.config
     this.cfgError = null
     this.scope = new MemoryScope(r.config)
+    this.files = new Map()
     if (r.config.enabled) {
       this.walkNow()
       this.armWatch()
       this.kick()
-    } else this.files.clear()
+    }
     return true
   }
 
@@ -306,8 +309,7 @@ export class MemoryBrowser implements MemoryService {
     if (this.debounce) this.o.clock.clearTimeout(this.debounce)
     this.debounce = this.o.clock.setTimeout(() => {
       this.debounce = null
-      this.walkNow()
-      this.kick()
+      this.kick(true)
     }, this.o.debounceMs ?? WATCH_DEBOUNCE_MS)
   }
   private armPoll() {
@@ -315,68 +317,76 @@ export class MemoryBrowser implements MemoryService {
       if (this.stopped) return
       // A missing folder can return without changing memory.json.
       const reloaded = this.syncConfig(this.cfgError !== null)
-      if (!reloaded && this.cfg?.enabled) {
-        this.walkNow()
-        this.kick()
-      }
+      if (!reloaded && this.cfg?.enabled) this.kick(true)
       this.armPoll()
     }, this.o.pollMs ?? POLL_MS)
   }
 
-  /** Walks the roots (stat only) so listings are right at once; the content indexing follows in `kick()`. */
   private walkNow() {
-    if (!this.scope) return
+    if (this.scope) atOnce(this.walkSteps(this.scope))
+  }
+
+  private *walkSteps(scope: MemoryScope): Steps<void> {
     const next = new Map<string, Map<string, Info>>()
-    this.directoryStamps.clear()
-    const perRoot = Math.floor(WATCH_STAT_FOLDERS / this.scope.roots.length)
+    let changed = scope.roots.length !== this.files.size
+    const stamps = new Map<string, string | null>()
+    const truncated = new Set<string>()
+    const perRoot = Math.floor(WATCH_STAT_FOLDERS / scope.roots.length)
     let total = 0
-    for (const root of this.scope.roots) {
+    for (const root of scope.roots) {
       let sampled = 0
       const sample =
         this.o.watch === false
           ? undefined
           : (dir: string) => {
-              if (sampled++ < perRoot) this.directoryStamps.set(dir, directoryStamp(dir, this.o.clock.now()))
+              if (sampled++ < perRoot) stamps.set(dir, directoryStamp(dir, this.o.clock.now()))
             }
-      const w = this.scope.walk(root, Math.max(0, MAX_FILES - total), sample)
+      const w = yield* scope.walkSteps(root, Math.max(0, MAX_FILES - total), sample)
       total += w.files.length
-      if (w.truncated) this.truncatedRoots.add(root.id)
-      else this.truncatedRoots.delete(root.id)
+      if (w.truncated) truncated.add(root.id)
       const prev = this.files.get(root.id)
+      if (w.files.length !== prev?.size) changed = true
       const m = new Map<string, Info>()
       for (const f of w.files) {
         const old = prev?.get(f.path)
-        // keep the title we already read while size and mtime are unchanged
-        m.set(f.path, {
-          size: f.size,
-          mtimeMs: f.mtimeMs,
-          title: old && old.size === f.size && old.mtimeMs === f.mtimeMs ? old.title : '',
-        })
+        if (old && old.size === f.size && old.mtimeMs === f.mtimeMs) m.set(f.path, old)
+        else {
+          changed = true
+          m.set(f.path, { size: f.size, mtimeMs: f.mtimeMs, title: '' })
+        }
       }
       next.set(root.id, m)
     }
-    this.files = next
+    this.directoryStamps = stamps
+    this.truncatedRoots = truncated
+    if (changed) this.files = next
+    // A private marker could have come and gone between walks.
+    if (this.graphCache?.filtered) this.graphCache = null
   }
 
-  private kick() {
-    if (this.running) {
-      this.again = true
+  private kick(scan = false) {
+    const scope = this.scope
+    const stale = () => this.stopped || (scan && this.syncConfig()) || !this.cfg?.enabled || this.scope !== scope
+    if (!scope || stale()) return
+    const slot = scan ? this.scan : this.index
+    if (slot.running) {
+      slot.again = true
       return
     }
-    this.running = this.indexAll()
+    slot.running = (scan ? inPieces(this.walkSteps(scope), stale) : this.indexAll())
       .then(() => {
-        this.indexError = null
+        if (!scan) this.indexError = null
+        else if (!stale()) this.kick()
       })
       .catch((e) => {
         this.indexError = (e as Error).message || 'unknown error'
         this.o.log.warn('memory indexing failed', { error: this.indexError })
       })
       .finally(() => {
-        this.running = null
-        if (this.again && !this.stopped) {
-          this.again = false
-          this.walkNow()
-          this.kick()
+        slot.running = null
+        if (slot.again && !this.stopped) {
+          slot.again = false
+          this.kick(scan)
         }
       })
   }
@@ -503,6 +513,7 @@ export class MemoryBrowser implements MemoryService {
           if (!loaded) {
             // not shown after all: drop it from listings too, and from search (an old row would keep serving old text)
             m.delete(path)
+            this.titleGen++
             if (old) {
               write(() => {
                 del.run(old.id)
@@ -616,42 +627,65 @@ export class MemoryBrowser implements MemoryService {
     throw new ReadError('memory_not_found', 'That note is not available.')
   }
 
-  /** Built once per file list (a new walk makes a new map), so opening the graph again is instant. */
-  private graphCache: { files: Map<string, Map<string, Info>>; gen: number; body: WholeGraph; stamp: string } | null =
-    null
-  /** Bumped whenever indexing fills in a title in place, which a file-map identity check cannot see. */
+  private graphCache: {
+    files: Map<string, Map<string, Info>>
+    gen: number
+    graph: BuiltGraph
+    filtered: boolean
+  } | null = null
+  private graphBuild: Promise<BuiltGraph | undefined> | null = null
+  /** Indexing can change a title or drop a note without replacing the map. */
   private titleGen = 0
 
   /** One page of the graph. A cursor from before the notes changed gets the first page again. */
-  graph(cursor?: string): GraphBody {
+  async graph(cursor?: string): Promise<GraphBody> {
     const [was, at] = cursor?.split('.') ?? []
-    const from = Number(at ?? 0)
-    const { body, stamp } = this.wholeGraph(from)
-    return graphPage(body, stamp, was === stamp && from < body.nodes.length ? from : 0)
+    const offset = Number(at ?? 0)
+    for (;;) {
+      const scope = this.need()
+      const c = this.graphCache
+      let graph = c?.files === this.files && c.gen === this.titleGen ? c.graph : undefined
+      if (!graph) {
+        this.graphBuild ??= this.wholeGraph(scope).finally(() => {
+          this.graphBuild = null
+        })
+        graph = await this.graphBuild
+        if (!graph || graph.scope !== this.need()) continue
+      }
+      const { body, stamp } = graph
+      const from = was === stamp && offset < body.nodes.length ? offset : 0
+      const page = graphPage(body, stamp, from)
+      // After the last pause, check both the page and any earlier notes its links name.
+      const allowed = (n: WholeGraph['nodes'][number]) => graph.scope.allowed(body.roots[n.r]?.id ?? '', n.p)
+      const earlier = new Set(page.edges.flat().filter((i) => i < from))
+      if (page.nodes.every(allowed) && [...earlier].every((i) => allowed(body.nodes[i]!))) return page
+      this.graphCache = null
+    }
   }
 
-  private wholeGraph(from: number): { body: WholeGraph; stamp: string } {
-    const scope = this.need()
-    const c = this.graphCache
-    // reused only while every note from there on that one page can hold may still be shown (a private marker or a move since the walk rebuilds it)
-    if (
-      c?.files === this.files &&
-      c.gen === this.titleGen &&
-      c.body.nodes
-        .slice(from, from + MEMORY_GRAPH_NODES_MAX)
-        .every((n) => scope.allowed(c.body.roots[n.r]?.id ?? '', n.p))
-    )
-      return c
-    const body = buildGraph({
+  private async wholeGraph(scope: MemoryScope) {
+    const files = this.files
+    const gen = this.titleGen
+    const stamps = this.directoryStamps
+    let filtered = false
+    const stale = () => this.need() !== scope
+    const steps = graphSteps({
       roots: scope.roots.map((r) => ({ id: r.id, label: r.cfg.label })),
-      files: this.files,
+      files,
       read: (r, p) => this.loadFile(scope, r, p)?.buf.toString('utf8') ?? null,
-      visible: (r, p) => scope.allowed(r, p),
+      visible: (r, p) => {
+        if (scope.allowed(r, p)) return true
+        filtered = true
+        return false
+      },
     })
-    // of what is in it, so a new walk that found the same notes does not start an asker over
+    const body = await inPieces(steps, stale)
+    if (!body || stale()) return
     const stamp = sha256(Buffer.from(JSON.stringify(body))).slice(0, 16)
-    this.graphCache = { files: this.files, gen: this.titleGen, body, stamp }
-    return this.graphCache
+    const graph = { scope, body, stamp }
+    if (files === this.files && gen === this.titleGen && (!filtered || stamps === this.directoryStamps))
+      this.graphCache = { files, gen, graph, filtered }
+    return graph
   }
 
   async tree(f: FrameOf<'memory.tree'>): Promise<Body<'memory.listing'>> {
@@ -850,7 +884,8 @@ export class MemoryBrowser implements MemoryService {
     const db = this.db
     if (!db) throw new ReadError('memory_off', 'The memory browser is off.')
     const q = buildFtsQuery(f.q)
-    const state = this.indexing || this.running ? 'indexing' : this.indexError ? 'dirty' : 'ready'
+    const state =
+      this.indexing || this.scan.running || this.index.running ? 'indexing' : this.indexError ? 'dirty' : 'ready'
     if (!q.match) return { hits: [], next_cursor: null, index: state }
     const roots = f.root_ids.filter((r) => scope.root(r))
     if (f.root_ids.length > 0 && roots.length === 0) return { hits: [], next_cursor: null, index: state }

@@ -375,7 +375,7 @@ describe('root install.sh --apply: a carry that stopped halfway', () => {
     const theirs = stopped(kitTest)
     expect(theirs).toContain("the failing tests are the kit's own (scripts/test-permission-relay.sh), unchanged")
     expect(theirs).toMatch(/1\) roll back: bash .*upgrade\.sh --rollback .* --into /)
-    expect(theirs).toContain(`2) update the kit: git -C ${REPO} pull`)
+    expect(theirs).toContain('2) update Talos in the app')
     expect(theirs).toContain('3) run ./install.sh --agent-dir')
     // the same test, edited in the folder: no longer said to be the kit's
     writeFileSync(join(dir, 'scripts', 'test-permission-relay.sh'), '# edited by the owner\n')

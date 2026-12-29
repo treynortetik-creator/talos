@@ -9,7 +9,6 @@ import { parseArgs } from 'node:util'
 import { DeviceId, type Frame, HookDigestFrame, PHONE_NEEDS_SERVER, signRotation } from '@talos-app/protocol'
 import { appManagedMessage } from './app-managed.ts'
 import { certifyRotation, rotationsProblem } from './attest.ts'
-import { Bridge } from './bridge.ts'
 import { CHANNEL_OFF_TEXT, launchEnv } from './claude-env.ts'
 import { BridgeRefusedError, BridgeRelay, callBridge, proofFromEnv, type RelayCalls } from './cli-link.ts'
 import { LAST_DEVICE } from './cli-ops.ts'
@@ -19,7 +18,7 @@ import { assertSecureRelayUrl, type BridgeEnv, defaultHome, loadEnv, paths } fro
 import { parseConfig } from './config-file.ts'
 import { seedConfig } from './config-seed.ts'
 import { DeviceStore } from './devices.ts'
-import { cmdEnroll, type EnrollCli } from './enroll-cli.ts'
+import type { EnrollCli } from './enroll-cli.ts'
 import { cmdEvents } from './events.ts'
 import { ensureDir, readJsonFile, removeFile, writeFileAtomic } from './fsutil.ts'
 import { withGuardsSettings } from './guards/install.ts'
@@ -54,7 +53,6 @@ import { redact } from './redact.ts'
 import { RelayHttp, RelayHttpError } from './relay-http.ts'
 import { feedDeps, relayReleaseReport } from './release-feed.ts'
 import { runCommand } from './run-command.ts'
-import { cmdSchedules } from './schedules/cli.ts'
 import { hostLabel } from './schedules/discovery.ts'
 import { releaseCheckout, type SourceStamp, stampName } from './source-stamp.ts'
 import { type BridgeLiveness, bridgeLiveness, readStatusFile, runningBridge } from './status-file.ts'
@@ -1002,6 +1000,7 @@ async function cmdPost(env: BridgeEnv, args: string[], io: CliIO) {
   const [thread, ...rest] = args
   const text = rest.join(' ')
   if (!thread || !text) throw new CliError('usage: talos-app post <thread> <text>')
+  const { Bridge } = await import('./bridge.ts')
   const bridge = await Bridge.create({ env, headless: true, keyless: true }) // the live bridge sends and signs
   try {
     const res = await bridge.callTool('reply', { thread_id: thread, text })
@@ -1185,6 +1184,7 @@ async function cmdCodex(env: BridgeEnv, args: string[], io: CliIO, deps: CliDeps
     throw new CliError('--sandbox must be read-only or workspace-write')
   for (const p of [values.dir, ...(values.image ?? [])])
     if (p !== undefined && !p.startsWith('/')) throw new CliError('--dir and --image need absolute paths')
+  const { Bridge } = await import('./bridge.ts')
   const bridge = await Bridge.create({ env, headless: true, keyless: true }) // the live bridge sends and signs
   try {
     const summary = await runCodex(
@@ -1605,7 +1605,7 @@ export async function runCli(
           !(rest.join(' ') === '--label Phone --no-qr' && ownPhoneReady(env.home))
         )
           throw new CliError(PHONE_NEEDS_SERVER)
-        return await cmdEnroll(env, rest, io, enrollCli(env, io, deps))
+        return await (await import('./enroll-cli.ts')).cmdEnroll(env, rest, io, enrollCli(env, io, deps))
       case 'enroll-own-window':
         return await (await import('./own-window.ts')).cmdOwnWindow(env, rest, io, enrollCli(env, io, deps), raw)
       case 'devices':
@@ -1703,7 +1703,7 @@ export async function runCli(
       case 'lead':
         return (await import('./lead/cli.ts')).cmdLead(env, rest, io)
       case 'schedules':
-        await cmdSchedules(env, rest, io)
+        await (await import('./schedules/cli.ts')).cmdSchedules(env, rest, io)
         break
       case 'install-app-hooks':
         return (await import('./apps/cli.ts')).cmdInstallAppHooks(env, rest, io)
@@ -1719,8 +1719,6 @@ export async function runCli(
         return await (await import('./relay-local.ts')).cmdRelayLocal(env, rest, io)
       case 'install-guards':
         return (await import('./guards/install.ts')).cmdInstallGuards(env, rest, io)
-      case 'guard-hook':
-        return await (await import('./guards/hook.ts')).mainGuardHook(rest)
       case 'guards':
         return (await import('./guards/refresh.ts')).cmdGuards(env, rest, io)
       case 'install-ask-rules':

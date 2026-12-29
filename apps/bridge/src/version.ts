@@ -52,7 +52,10 @@ export function resolveVersion(
   // A checkout set up from a release's source tarball (no .git): its stamp says the release and the commit, and git is not run
   // at all (on a Mac without the developer tools it is Apple's stub, which opens an install dialog).
   const stamp = releaseCheckout(repoDir)
-  if (stamp) return { version: fromEnv || stamp.version || pkg.version, commit: stamp.gitSha.slice(0, 7) }
+  if (stamp) {
+    const commit = stamp.gitSha.slice(0, 7)
+    return { version: fromEnv || stamp.version || commit, commit }
+  }
   // hardened git (updater-git.ts): the checkout may be an agent's to write to, and this runs at every start
   const git = (...a: string[]) => {
     const [cmd = 'git', ...args] = updaterGitArgv(repoDir, ...a)

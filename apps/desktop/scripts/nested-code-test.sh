@@ -40,6 +40,14 @@ $want"
 # the control: the old greedy pipeline on this same bundle
 old="$(find "$A" -type f ! -path "$A/MacOS/Talos" -print0 | xargs -0 file -h 2>/dev/null | sed -n 's/^\(.*\): *Mach-O.*/\1/p' | awk -F/ '{print NF "\t" $0}' | sort -rn | cut -f2-)"
 [ "$old" != "$want" ] && case "$old" in *"universal binary"*|*"[x86_64"*|*"(for architecture"*) ok "control: the old greedy pattern does get this bundle wrong" ;; *) bad "control: old pattern failed in an unexpected way: $old" ;; esac || bad "control: old pattern passed this bundle, so the test cannot see the bug"
+mkdir -p "$T/magic.app/Contents"
+for magic in feedface cefaedfe feedfacf cffaedfe cafebabe bebafeca cafebabf bfbafeca; do
+  perl -e 'print pack("H*", shift)' "$magic" >"$T/magic.app/Contents/$magic"
+done
+echo plain >"$T/magic.app/Contents/text"
+printf '#!/bin/bash\necho "${4##*/}" >>"$calls"\necho data\n' >"$T/file"; chmod +x "$T/file"
+got="$(PATH="$T:$PATH" calls="$T/calls" bash "$FIND" "$T/magic.app")" && [ -z "$got" ] &&
+  [ "$(sort -u "$T/calls" | wc -l)" -eq 8 ] && ! grep -qx text "$T/calls" && ok "file decides on all eight headers only" || bad "wrong Mach-O filter"
 bash "$FIND" "$T/none" >/dev/null 2>&1; [ $? = 64 ] && ok "a missing bundle is a usage error, not an empty list" || bad "missing bundle not refused"
 bash "$FIND" >/dev/null 2>&1; [ $? = 64 ] && ok "no argument is a usage error" || bad "no argument accepted"
 [ $fail = 0 ] && echo "nested-code-test: all passed" || { echo "nested-code-test: FAILED" >&2; exit 1; }

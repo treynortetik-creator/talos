@@ -26,10 +26,10 @@ export const MAC_NEWS_WAIT_MS = 28_000
 // A browser spec against a real-socket build sets window.__talosLinkGraceMs before the page loads (addInitScript); nothing
 // in the app sets it.
 // a spec run in Node imports this file too (through features/settings/offline.ts): no Vite env there
-const viteEnv: Record<string, string | undefined> = (import.meta as { env?: Record<string, string> }).env ?? {}
+type ViteMeta = { env?: Record<string, string> }
+const immediate = (import.meta as ViteMeta).env?.MODE === 'test' || (import.meta as ViteMeta).env?.VITE_FAKE === '1'
 const override = (globalThis as { __talosLinkGraceMs?: unknown }).__talosLinkGraceMs
-let graceOverride: number | null =
-  typeof override === 'number' ? override : viteEnv.MODE === 'test' || viteEnv.VITE_FAKE === '1' ? 0 : null
+let graceOverride: number | null = typeof override === 'number' ? override : immediate ? 0 : null
 /** Tests: how long a drop is held back, for the link and the Mac alike (null: the real app's own waits). */
 export function setLinkGraceForTests(ms: number | null): void {
   graceOverride = ms

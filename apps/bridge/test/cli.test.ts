@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { fakeClock } from '@talos-app/testkit'
+import { fakeClock, t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { ConfigFile, parseConfig } from '../src/config-file.ts'
@@ -36,7 +36,18 @@ function cliIO() {
 }
 const mode = (p: string) => statSync(p).mode & 0o777
 
+function checkCliImports() {
+  const cwd = join(import.meta.dir, '../src')
+  const code = `await import('./cli-main.ts')
+    for (const file of ['./bridge.ts', './schedules/cli.ts', './enroll-cli.ts'])
+      if (require.cache[require.resolve(file)]) throw Error(file)`
+  const child = Bun.spawnSync([process.execPath, '--no-env-file', '-e', code], { cwd })
+  expect(child.exitCode, child.stderr.toString()).toBe(0)
+}
+test('loading the CLI skips the bridge, schedules and enrollment', checkCliImports, t(30_000))
+
 describe('talos-app init', () => {
+  const initArgs = ['init', '--relay-url', 'https://relay.example.com']
   test('creates the home (0700), key (0600), config.json from the example and bridge.env, and prints BRIDGE_PUBKEY', async () => {
     const home = join(tempHome(), 'app')
     const { out, err, io } = cliIO()
@@ -61,27 +72,15 @@ describe('talos-app init', () => {
     expect(readFileSync(p.envFile, 'utf8')).toBe('TALOS_APP_RELAY_URL=https://relay.example.com\n')
   })
 
-  test('a fresh install writes permission_relay true to config.json, for both example configs', async () => {
-    for (const which of ['default', 'five-threads']) {
-      const home = join(tempHome(), 'app')
-      const { io } = cliIO()
-      const args = ['init', '--relay-url', 'https://relay.example.com', '--config', which]
-      expect(await runCli(args, io, { TALOS_APP_HOME: home })).toBe(0)
-      expect(JSON.parse(readFileSync(paths(home).configJson, 'utf8')).permission_relay).toBe(true)
-    }
-  })
-
   test('init never flips a saved permission_relay false, and a saved file with no key loads as false', async () => {
     const home = join(tempHome(), 'app')
-    expect(
-      await runCli(['init', '--relay-url', 'https://relay.example.com'], cliIO().io, { TALOS_APP_HOME: home }),
-    ).toBe(0)
+    const init = () => runCli(initArgs, cliIO().io, { TALOS_APP_HOME: home })
+    expect(await init()).toBe(0)
     const p = paths(home)
     const saved = JSON.parse(readFileSync(p.configJson, 'utf8'))
+    expect(saved.permission_relay).toBe(true)
     writeFileSync(p.configJson, JSON.stringify({ ...saved, permission_relay: false }))
-    expect(
-      await runCli(['init', '--relay-url', 'https://relay.example.com'], cliIO().io, { TALOS_APP_HOME: home }),
-    ).toBe(0)
+    expect(await init()).toBe(0)
     const kept = JSON.parse(readFileSync(p.configJson, 'utf8'))
     expect(kept.permission_relay).toBe(false)
     expect(new ConfigFile(p.configJson).load().permission_relay).toBe(false)
@@ -92,7 +91,6 @@ describe('talos-app init', () => {
 
   // #301: a new install starts Main and threads on the SDK (sdk_default in the new config.json)
   describe('sdk_default on a new install', () => {
-    const initArgs = ['init', '--relay-url', 'https://relay.example.com']
     const settings = (home: string) => writeFileSync(join(home, 'supervisor.json'), JSON.stringify({ agent_dir: home }))
 
     test('a new install writes sdk_default true, no main.runtime, and Main reads the SDK from the switch', async () => {
@@ -156,7 +154,9 @@ describe('talos-app init', () => {
         TALOS_APP_HOME: home,
       }),
     ).toBe(0)
-    const cfg = parseConfig(JSON.parse(readFileSync(paths(home).configJson, 'utf8')))
+    const raw = JSON.parse(readFileSync(paths(home).configJson, 'utf8'))
+    expect(raw.permission_relay).toBe(true)
+    const cfg = parseConfig(raw)
     expect(cfg.ok && cfg.config.threads.length).toBeGreaterThanOrEqual(5)
     const b = cliIO()
     expect(await runCli(['init'], b.io, { TALOS_APP_HOME: join(tempHome(), 'x', 'app') })).toBe(0) // no relay is a local-only install now

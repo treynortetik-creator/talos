@@ -9,7 +9,8 @@
 import { create } from 'zustand'
 import { mediaPlaying } from './reloadHold.ts'
 
-export const RUNNING_VERSION: string = import.meta.env.VITE_APP_VERSION ?? '0.0.0'
+export const RUNNING_VERSION =
+  globalThis.document?.querySelector<HTMLMetaElement>('meta[name="talos-version"]')?.content.trim() || 'unknown'
 /** When this page loaded (wall clock: a performance clock can stand still while the Mac sleeps). */
 export const LOADED_AT = Date.now()
 /** A page this young has shown nothing worth keeping: reload at once (the cold start case). */

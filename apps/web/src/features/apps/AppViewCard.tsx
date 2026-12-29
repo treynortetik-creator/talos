@@ -4,6 +4,7 @@
 // reloads when it grows. Real cards never render inside a frame.
 import type { AppViewT, FrameOf } from '@talos-app/protocol'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { RUNNING_VERSION } from '../../lib/appUpdate.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { clockTime } from '../../lib/format.ts'
 import { getPlatform } from '../../lib/platform.ts'
@@ -22,8 +23,6 @@ import { acquireSlot, releaseSlot, useHasSlot } from './liveSlots.ts'
 import { OpenLinkSheet } from './OpenLinkSheet.tsx'
 import { fetchResultMedia } from './result.ts'
 import { pageMissText, usePageBack } from './usePageBack.ts'
-
-const APP_VERSION = import.meta.env.VITE_APP_VERSION ?? '0.0.0'
 
 const UPDATE_TEXT = {
   superseded: 'Replaced by a newer view',
@@ -160,7 +159,7 @@ export function AppViewCard({ view }: { view: AppViewT }) {
           phone: isPhone(),
           touch: (navigator.maxTouchPoints ?? 0) > 0,
           hover: typeof matchMedia === 'function' && matchMedia('(hover: hover)').matches,
-          appVersion: APP_VERSION,
+          appVersion: RUNNING_VERSION,
         }),
       setHeight: (px) => setHeight(px),
       maxHeight: () => maxInlineHeight(window.innerHeight),

@@ -27,9 +27,10 @@ struct PaneTabsTests {
     #expect(TabsWanted.read(path: path, thread: "trip", now: t) && TabsWanted.read(path: path, thread: "trip", now: t + 45))
     #expect(!TabsWanted.read(path: path, thread: "other", now: t))
     #expect(!TabsWanted.read(path: path, thread: "trip", now: t + 46) && !TabsWanted.read(path: path, thread: "trip", now: t - 61))
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../packages/protocol/src/dialog-files.ts")
-    let ts = try String(contentsOf: root.standardizedFileURL, encoding: .utf8)
-    #expect(ts.contains("TABS_WANTED_FILE = '\(TabsWanted.fileName)'") && ts.contains("TABS_WANTED_MAX_AGE_MS = 45_000"))
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../packages/protocol/src").standardizedFileURL
+    let guardFiles = try String(contentsOf: root.appendingPathComponent("guard-files.ts"), encoding: .utf8)
+    let dialogFiles = try String(contentsOf: root.appendingPathComponent("dialog-files.ts"), encoding: .utf8)
+    #expect(guardFiles.contains("TABS_WANTED_FILE = '\(TabsWanted.fileName)'") && dialogFiles.contains("TABS_WANTED_MAX_AGE_MS = 45_000"))
   }
 
   struct Missing: Error { var name: String }

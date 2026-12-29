@@ -2,10 +2,12 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib'
 import { appCsp, newUlid, signBridgeHttp } from '@talos-app/protocol'
 import { fakeClock, mkFrame, sleep } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { macDiskImage } from '../../src/core/mac-download.ts'
+import { type FileAsk, fileResponse } from '../../src/core/static-files.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { bridgeFetch, kit, PNG, sub } from './helpers.ts'
 
@@ -22,18 +24,47 @@ const SESSION = { 'X-Test-Session': 'none', Origin: 'https://relay.example.com',
 function webDir() {
   const dir = mkdtempSync(join(tmpdir(), 'talos-web-'))
   mkdirSync(join(dir, 'assets'))
-  writeFileSync(
-    join(dir, 'index.html'),
-    '<!doctype html><title>Talos</title><script type="module" src="/assets/app.js"></script>',
-  )
-  writeFileSync(join(dir, 'assets', 'app.js'), 'console.log(1)')
+  const html = '<!doctype html><title>Talos</title><script type="module" src="/assets/app.js"></script>'
+  writeFileSync(join(dir, 'index.html'), html)
+  const js = 'console.log(1)'
+  writeFileSync(join(dir, 'assets', 'app.js'), js)
+  writeFileSync(join(dir, 'assets', 'app.js.br'), brotliCompressSync(js))
   writeFileSync(join(dir, 'sw.js'), 'self.addEventListener("fetch",()=>{})')
   writeFileSync(join(dir, 'manifest.webmanifest'), '{"name":"Talos"}')
   return dir
 }
 
 describe('security headers and static serving', () => {
-  it('/ carries every security header and the exact CSP', async () => {
+  it('validates each encoding separately and serves ranges from the original', async () => {
+    const dir = webDir()
+    const file = join(dir, 'sw.js')
+    const raw = readFileSync(file)
+    const get = (ask: FileAsk = {}) => fileResponse(dir, '/sw.js', ask) as Response
+    writeFileSync(`${file}.gz`, gzipSync(raw))
+    const gzip = get({ acceptEncoding: 'br, gzip' })
+    writeFileSync(`${file}.br`, brotliCompressSync(raw))
+    const br = get({ acceptEncoding: 'gzip, br' })
+    const plain = get()
+    expect(gzip.headers.get('content-encoding')).toBe('gzip')
+    expect(br.headers.get('content-encoding')).toBe('br')
+    for (const r of [plain, gzip, br]) expect(r.headers.get('vary')).toBe('Accept-Encoding')
+    expect(gunzipSync(await gzip.arrayBuffer())).toEqual(raw)
+    expect(brotliDecompressSync(await br.arrayBuffer())).toEqual(raw)
+    expect(await plain.text()).toBe(raw.toString())
+    expect(get({ acceptEncoding: 'br;q=0, gzip;q=0' }).headers.has('content-encoding')).toBe(false)
+    const tag = br.headers.get('etag') as string
+    const cached = get({ acceptEncoding: 'br', ifNoneMatch: tag })
+    expect(cached.status).toBe(304)
+    expect(cached.headers.get('vary')).toBe('Accept-Encoding')
+    expect(get({ acceptEncoding: 'gzip', ifNoneMatch: tag }).status).toBe(200)
+    const range = { range: 'bytes=0-3', acceptEncoding: 'br' }
+    expect(get({ ...range, ifRange: tag }).status).toBe(200)
+    const part = get({ ...range, ifRange: plain.headers.get('etag') as string })
+    expect(part.status).toBe(206)
+    expect(await part.text()).toBe('self')
+  })
+
+  it('serves security headers, the exact CSP and compressed assets, with app fallback only for page routes', async () => {
     relay = await startTestRelay({ webDir: webDir() })
     const res = await fetch(`${relay.httpBase}/`)
     expect(res.status).toBe(200)
@@ -46,12 +77,17 @@ describe('security headers and static serving', () => {
     expect(h('permissions-policy')).toBe('microphone=(), camera=(), geolocation=(), payment=()')
     expect(h('cross-origin-opener-policy')).toBe('same-origin')
     expect(h('cross-origin-resource-policy')).toBe('same-origin')
-  })
 
-  it('falls back to index.html for app routes, not for API paths or missing files', async () => {
-    relay = await startTestRelay({ webDir: webDir() })
+    const dir = webDir()
+    writeFileSync(
+      join(dir, 'index.html'),
+      '<title>Talos</title><script type="importmap">{"imports":{"/assets/a.js":"/assets/b.js"}}</script>',
+    )
+    await relay.stop()
+    relay = await startTestRelay({ webDir: dir })
     const deep = await fetch(`${relay.httpBase}/t/general`)
     expect(deep.status).toBe(200)
+    expect(deep.headers.get('content-security-policy')).toContain("script-src 'self' 'sha256-")
     expect(await deep.text()).toContain('<title>Talos</title>')
     const pdfViewer = await fetch(`${relay.httpBase}/pdf/md_${newUlid()}`)
     expect(pdfViewer.status).toBe(200)
@@ -60,13 +96,13 @@ describe('security headers and static serving', () => {
     expect((await fetch(`${relay.httpBase}/card/c_01JBF3V7Q8K2M4N6P8R0S2T4V6`)).status).toBe(200)
     expect((await fetch(`${relay.httpBase}/api/does-not-exist`)).status).toBe(404)
     expect((await fetch(`${relay.httpBase}/assets/missing.js`)).status).toBe(404)
-    const asset = await fetch(`${relay.httpBase}/assets/app.js`)
+    const asset = await fetch(`${relay.httpBase}/assets/app.js`, { headers: { 'Accept-Encoding': 'br' } })
+    expect(asset.headers.get('content-encoding')).toBe('br')
     expect(asset.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
     expect(asset.headers.get('content-type')).toContain('text/javascript')
     expect((await fetch(`${relay.httpBase}/sw.js`)).headers.get('cache-control')).toBe('no-cache')
-    expect((await fetch(`${relay.httpBase}/manifest.webmanifest`)).headers.get('content-type')).toContain(
-      'manifest+json',
-    )
+    const manifest = await fetch(`${relay.httpBase}/manifest.webmanifest`)
+    expect(manifest.headers.get('content-type')).toContain('manifest+json')
   })
 
   it('leaves the Nyx sign-in return to its own route when the web app is served', async () => {

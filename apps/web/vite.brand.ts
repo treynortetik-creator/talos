@@ -1,6 +1,7 @@
 // The brand a build is for (VITE_BRAND, default talos), written into index.html so the page matches what main.tsx sets
 // at start-up. Only a plain lowercase word is accepted, so the value cannot add markup to the page.
 import type { Plugin } from 'vite'
+import { buildVersion } from '../../scripts/version.mjs'
 
 const NAME = /^[a-z][a-z0-9-]{0,31}$/
 
@@ -18,5 +19,15 @@ export function brandHtml(html: string, raw: string | undefined): string {
 
 export function brandPlugin(raw: string | undefined): Plugin {
   brandName(raw)
-  return { name: 'talos-brand-html', transformIndexHtml: (html) => brandHtml(html, raw) }
+  let version: string
+  return {
+    name: 'talos-brand-html',
+    configResolved({ env }) {
+      version = env.VITE_APP_VERSION?.trim() || buildVersion()
+    },
+    transformIndexHtml: (html) => ({
+      html: brandHtml(html, raw),
+      tags: [{ tag: 'meta', attrs: { name: 'talos-version', content: version } }],
+    }),
+  }
 }

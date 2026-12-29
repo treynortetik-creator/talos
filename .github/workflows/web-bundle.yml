@@ -175,10 +175,10 @@ jobs:
           set -euo pipefail
           ver="${SHA:0:7}"
           APP_VERSION="$ver" VITE_APP_VERSION="$ver" pnpm --filter @talos-app/web build
-          grep -rqF "$ver" apps/web/dist/assets || { echo "the build does not carry its version $ver"; exit 1; }
+          grep -qF "name=\"talos-version\" content=\"$ver\"" apps/web/dist/index.html || { echo "the build does not carry its version $ver"; exit 1; }
           mkdir -p out/web
           cp -R apps/web/dist/. out/web/
-          find out/web \( -name '*.map' -o -name '*.md' \) -delete
+          find out/web \( -name '*.map' -o -name '*.md' -o -name '*.br' -o -name '*.gz' \) -delete
           node scripts/web-bundle-manifest.mjs make out/web "$SHA" "$ver" "$DEPLOYED_AT" > out/manifest.json
           tar -czf out/web-bundle.tar.gz --owner=0 --group=0 --numeric-owner -C out/web .
           echo "web-bundle-${SHA:0:8}: $(jq '.files | length' out/manifest.json) files"

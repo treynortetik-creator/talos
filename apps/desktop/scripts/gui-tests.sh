@@ -19,18 +19,22 @@ cd "$(dirname "$0")/.."
 suites() {
   # The type declared right after each top-level @Suite line (other attributes may sit between them). A suite written inside
   # `extension X { ... }` runs as part of X, so only X is listed.
-  awk '/^extension [A-Za-z0-9_]+ *\{/ { inext = 1; next }
+  LC_ALL=C awk '/^extension [A-Za-z0-9_]+ *\{/ { inext = 1; next }
        /^\}/ { inext = 0 }
-       /^@Suite/ { want = !inext; next }
+       /^@Suite/ { want = !inext }
        want && match($0, /(struct|final class|class|enum) [A-Za-z0-9_]+/) {
-         n = substr($0, RSTART, RLENGTH); sub(/^.* /, "", n); print n; want = 0 }' Tests/TalosDesktopGuiTests/*.swift | sort -u
+         n = substr($0, RSTART, RLENGTH); sub(/^.* /, "", n); print n; want = 0 }' Tests/TalosDesktopGuiTests/*.swift | LC_ALL=C sort -u
 }
 
-if [ "${1:-}" = "--list" ]; then suites; exit 0; fi
+if [ "${1:-}" = "--list" ]; then suites; exit $?; fi
 
-names="$(suites)"
+names="$(suites)" || exit 2
 [ -n "$names" ] || { echo "gui-tests: found no suites in Tests/TalosDesktopGuiTests" >&2; exit 2; }
 runner="${TALOS_GUI_TEST_RUNNER:-bash scripts/test.sh}"
+listed="$(printf '%s\n' "$names" | wc -l | tr -d ' ')"
+if [ "$runner" = "bash scripts/test.sh" ] && [ "$listed" -lt 20 ]; then
+  echo "gui-tests: refusing to run only $listed suites" >&2; exit 2
+fi
 # Suites that skip by design unless their own env var is set. None for now.
 # With the variable set they run and must pass like any other suite.
 # gui-tests-test.sh checks this list against the @Suite attributes in the sources.
@@ -40,7 +44,6 @@ ENV_GATED=" "
 install="${TALOS_GUI_INSTALL:-env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile --prefer-offline}"
 # shellcheck disable=SC2086
 (cd ../.. && $install </dev/null) || { echo "gui-tests: FAIL: the package install failed ($install)"; exit 1; }
-listed="$(printf '%s\n' "$names" | wc -l | tr -d ' ')"
 fail=0 ran=0 skipped=0
 while IFS= read -r name; do
   out="$(mktemp)"

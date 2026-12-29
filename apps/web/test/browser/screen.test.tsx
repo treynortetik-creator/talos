@@ -91,6 +91,19 @@ describe('the states, in words', () => {
     expect((await screen.findByTestId('browser-state-words')).textContent).toBe(BROWSER_WORDS.macAway)
     expect(client.fakeBrowser.sent).toEqual([])
   })
+  // an update restarts the Mac's helper: the old one goes away under a view that is open, or one that was still opening
+  it.each(['watching', 'opening'])('opens again by itself after the Mac went away while %s', async (phase) => {
+    if (phase === 'opening') client.fakeBrowser.refuseNext('gone')
+    mount()
+    await settle()
+    if (phase === 'watching') act(() => client.fakeBrowser.end('gone'))
+    expect(screen.getByTestId('browser-state-words').textContent).toBe(BROWSER_WORDS.macAway)
+    act(() => client.setMacOnline(false))
+    await settle()
+    act(() => client.setMacOnline(true))
+    await screen.findByTestId('browser-bar')
+    expect(client.fakeBrowser.sent.filter((f) => f.type === 'browser.open')).toHaveLength(2)
+  })
   describe('a browser that is not installed', () => {
     it('Install browser sends one open with install:true, shows the percent and a progress bar, and opens by itself when done', async () => {
       client.fakeBrowser.needInstall(202)

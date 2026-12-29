@@ -1,6 +1,8 @@
 // Small async key/value layer over IndexedDB (db `talos-app`). The device key, the signed-bytes outbox, offline voice
 // blobs, the render cache and composer drafts all live here. Tests use `createMemoryStorage()`.
 import { type DBSchema, type IDBPDatabase, openDB } from 'idb'
+import { SNAPSHOT } from './socket-constants.ts'
+import { mergeSnapshot } from './socket-state.ts'
 
 export type StoreName = 'keys' | 'outbox' | 'blobs' | 'cache' | 'drafts' | 'schedules' | 'problems'
 export const STORE_NAMES: readonly StoreName[] = ['keys', 'outbox', 'blobs', 'cache', 'drafts', 'schedules', 'problems']
@@ -11,9 +13,8 @@ export interface Storage {
   del(store: StoreName, key: string): Promise<void>
   /**
    * Like `put`, with an immediate local copy when available. Resolves false if neither store took it.
-   * A page closing during an IndexedDB write can recover the local copy on its next visit.
    */
-  putSync?(store: StoreName, key: string, value: unknown): undefined | Promise<boolean>
+  putSync?(store: StoreName, key: string, value: unknown, mirror?: unknown): undefined | Promise<boolean>
   /** Every value in the store, in key order. */
   all<T>(store: StoreName): Promise<T[]>
   /** Includes drafts saved just as the last page closed, without reading any file contents. */
@@ -344,14 +345,27 @@ export function createIdbStorage(): Storage {
         const raw = ls()?.getItem(pendingKey(store, key))
         if (raw) {
           // A write made as the last page went away: newer than anything in IndexedDB. Promote it, then drop the mirror.
-          const value = JSON.parse(raw) as T
+          const mirror = JSON.parse(raw)
+          let value: unknown = mirror
           try {
-            await run(store, (d) => d.put(store, value, key), key)
+            if (store === 'cache' && key === SNAPSHOT && mirror?.partial === true) {
+              // Another tab can save a full snapshot between separate read and write transactions.
+              const promote = async (d: IDBPDatabase<TalosDB>) => {
+                const tx = d.transaction(store, 'readwrite')
+                tx.done.catch(() => {})
+                value = await tx.store.get(key)
+                if (ls()?.getItem(pendingKey(store, key)) !== raw) return
+                value = mergeSnapshot(value, mirror)
+                await tx.store.put(value, key)
+                await tx.done
+              }
+              await run(store, promote, key)
+            } else await run(store, (d) => d.put(store, value, key), key)
             dropPending(store, key, raw)
           } catch {
             // The local copy is still the newest even if the database is full.
           }
-          return value
+          return value as T
         }
       } catch {}
       return (await run(store, (d) => d.get(store, key))) as T | undefined
@@ -361,13 +375,13 @@ export function createIdbStorage(): Storage {
       dropPending(store, key)
       await run(store, (d) => d.put(store, value, key), key)
     },
-    async putSync(store, key, value) {
+    async putSync(store, key, value, mirror = value) {
       if (refused(store, key)) return false
       let raw: string | undefined
       const local = ls()
       try {
         if (local) {
-          raw = JSON.stringify(value)
+          raw = JSON.stringify(mirror)
           local.setItem(pendingKey(store, key), raw)
         }
       } catch {

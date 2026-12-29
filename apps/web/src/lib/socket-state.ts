@@ -3,7 +3,7 @@
 import { type AgentConfigT, type CardT, type MessageT, newId, ownValue, ThreadUse } from '@talos-app/protocol'
 import { cardSeqOf, cardsToSave, withCardSeq } from './cardCache.ts'
 import { type ClientState, TalosClientError } from './client.ts'
-import { byPlace, placeSeqOf } from './historyPlace.ts'
+import { byPlace, placeOnly, placeSeqOf } from './historyPlace.ts'
 import { SNAPSHOT, UNREAD_SEQ_THREADS, UNREAD_SEQS_PER_THREAD } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { OutboxEntry } from './socket-types.ts'
@@ -65,6 +65,28 @@ export function pickSnapshot(snap: Partial<ClientState>): Partial<ClientState> {
   return out
 }
 
+const localOnly = (m: MessageT) =>
+  m.receipt === 'not_delivered' ||
+  (placeSeqOf(m) === undefined && !m.receipt && (m.author === 'owner' || m.author === 'system'))
+
+export function mergeSnapshot(saved: unknown, mirror: Partial<ClientState>): Partial<ClientState> {
+  const old = pickSnapshot(saved as Partial<ClientState>)
+  const local = pickSnapshot(mirror)
+  if (!saved) return { ...local, lastSeq: 0, catchingUp: true }
+  const messages = { ...old.messages, ...local.messages }
+  for (const [thread, rows] of Object.entries(old.messages ?? {})) {
+    const history = new Map(rows.filter((m) => !localOnly(m)).map((m) => [m.id, m]))
+    for (const m of ownValue(local.messages, thread) ?? []) {
+      const seq = history.get(m.id)?.seq
+      history.set(m.id, seq === undefined ? m : { ...m, seq })
+    }
+    messages[thread] = [...history.values()].sort(byPlace)
+  }
+  // Only the full snapshot knows how far its history goes.
+  const { unread, readUpto, lastUsed } = local
+  return { ...old, messages, unread, readUpto, lastUsed, lastSeq: old.lastSeq ?? 0, catchingUp: true }
+}
+
 /**
  * The owner's message as it is after what they did while it waited (the Mac's system rows with `waiting_change`, the newest one counts):
  * its new words, or undefined when it was withdrawn. Any other row is itself.
@@ -112,24 +134,35 @@ export function createSocketState(c: SocketCtx) {
     const messages: Record<string, MessageT[]> = Object.fromEntries(
       Object.entries(s.messages).map(([t, list]) => [t, list.slice(-cacheLimit)]),
     )
+    const local = { unread: s.unread, readUpto: s.readUpto, lastUsed: s.lastUsed, missedBefore: s.missedBefore }
     const body = {
+      ...local,
       messages,
       threads: s.threads,
       config: s.config,
       cards: cardsToSave(s.cards, { messages, inbox: s.inbox }, Date.now(), cacheLimit),
       inbox: s.inbox,
-      unread: s.unread,
-      readUpto: s.readUpto,
-      lastUsed: s.lastUsed,
       threadUse: s.threadUse,
-      missedBefore: s.missedBefore,
       statuses: s.statuses,
       appStates: s.appStates,
       lastSeq: s.lastSeq,
       catchingUp: s.catchingUp,
     }
-    if (sync && storage.putSync) storage.putSync('cache', SNAPSHOT, body)
-    else await storage.put('cache', SNAPSHOT, body)
+    if (!sync || !storage.putSync) return storage.put('cache', SNAPSHOT, body)
+    // History can fill localStorage. Until the Mac takes a message, the relay can still discard its text.
+    const kept = Object.entries(messages).flatMap(([t, rows]) => {
+      const here = rows.filter(
+        (m) => localOnly(m) || (m.author === 'owner' && (m.receipt === 'sent' || m.receipt === 'waiting')),
+      )
+      return here.length ? [[t, here.map(placeOnly)]] : []
+    })
+    storage.putSync('cache', SNAPSHOT, body, {
+      ...local,
+      partial: true,
+      messages: Object.fromEntries(kept),
+      lastSeq: 0,
+      catchingUp: s.lastSeq > 0 || s.catchingUp,
+    })
   }
   const scheduleSave = () => {
     // The store outlives close(): a state change after a sign-out or a 401 wipe must not write the chats back.
@@ -260,6 +293,7 @@ export function createSocketState(c: SocketCtx) {
    * answers in order, and a pong with no page before it means there is none.
    */
   const awaitCatchup = (more: boolean) => {
+    if (!more && c.seqHold.open) holdSeq(false) // a pong can finish a request with no page
     // The whole id: its first characters are the time, and two asks can fall in one millisecond.
     c.catchupNonce = more ? newId('m') : null
     if ((store.getState().catchingUp === true) !== more) set(() => ({ catchingUp: more }))

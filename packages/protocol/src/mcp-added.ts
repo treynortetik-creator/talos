@@ -11,8 +11,7 @@ import { MCP_NEVER_OPEN, WORKER_MCP_APP } from './worker-mcp.ts'
 
 /** The Mac answers `mcp_added.request` (a live main bridge): the app offers "Add a tool" only then. */
 export const MCP_ADDED_FEATURE = 'mcp-added/1'
-/** The list's file in the Talos home: a session may not read or write it (the guards and the OS sandbox name it). */
-export const MCP_ADDED_FILE = 'mcp-added.json'
+export { MCP_ADDED_FILE } from './guard-files.ts'
 /** The most tools the list holds, and the most one answer lists. */
 export const MCP_ADDED_MAX = 50
 export const MCP_ADDED_CANDIDATES_MAX = 100

@@ -13,6 +13,11 @@ import { quietUnread, withoutDeleted } from './unreadUpdate.ts'
 /** The most ids a `ready` list carries; a full one may have left some out. */
 const READY_LIST_MAX = 200
 
+export function requestReplay(ctx: FrameContext) {
+  ctx.send({ type: 'catchup.request', since_seq: 0 })
+  ctx.awaitCatchup(true)
+}
+
 export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
   rememberHost(hostOf(frame.presence.features)) // presence frames come only on a change: the host is learned here too
   const { store, set, now, lostIds, waitingIds, patchMessage } = ctx
@@ -21,6 +26,8 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
   ctx.dropHeldSeq()
   useLiveReply.getState().clear() // a reply written on the last connection may have finished while this one was away
   const s = store.getState()
+  // A hello at zero gets no replay. A recovered mirror, unlike a new device, still needs one.
+  const replay = s.lastSeq === 0 && s.catchingUp === true && frame.server_seq > 0
   ctx.listed.threads = frame.agent_config ? (frame.threads ?? frame.agent_config.threads) : null
   // `expires_at` is the relay's and the Mac's time: judged on the relay's clock (the offset this `ready` just taught).
   const relayNow = now() + (s.clockOffset ?? 0)
@@ -54,10 +61,12 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
     cards,
     lastSeq: Math.max(st.lastSeq, 0),
     serverSeq: frame.server_seq,
-    // Behind the relay, or ahead of a restored one: a replay follows. A device that never caught up (0) is sent none.
-    catchingUp: st.lastSeq > 0 && st.lastSeq !== frame.server_seq,
+    catchingUp: replay || (st.lastSeq > 0 && st.lastSeq !== frame.server_seq),
   }))
-  ctx.awaitCatchup(store.getState().catchingUp === true)
+  if (replay) {
+    ctx.holdSeq(true)
+    if (s.devicePinned) requestReplay(ctx)
+  } else ctx.awaitCatchup(store.getState().catchingUp === true)
   // The relay's own list of what waits for a pairing. A row it no longer names was settled while this device was away: it reads as
   // sent again, and the stored receipt in the catch-up says what became of it.
   const waits = new Set(frame.waiting ?? [])
@@ -154,17 +163,19 @@ export function onHistoryPage(ctx: FrameContext, frame: FrameOf<'history.page'>)
   // Dropped, not merged: beside rows from after the wipe it would leave a hole nobody asks for again.
   const stale = gen !== undefined && gen !== resetGen
   if (!contextRequests.has(frame.request_id) && !stale) {
-    for (const m of placePage(frame.messages.filter((x) => x.thread_id === asked))) upsertMessage(m)
-    // A page with no `before_seq` is the thread's newest. On a device that has never caught up (`lastSeq` 0) the
-    // relay sends no catch-up on the next hello (relay hub-app-conn appHello: only when last_seq > 0), so what this page
-    // holds is where the device now stands. Only a request made at lastSeq 0 is in `latestRequests`, and it counts only
-    // while lastSeq is still 0: one that moved meanwhile (a live frame, a catch-up page, a reset) means this device has a
-    // place of its own, and the top of ONE thread's page would jump over the other threads' rows below it. That also
-    // covers a catch-up that is pending or open (its first batch moves lastSeq off 0 or the hold is open).
-    if (latestRequests.delete(frame.request_id) && ctx.store.getState().lastSeq === 0) {
-      const top = frame.messages.reduce((n, m) => Math.max(n, m.seq ?? 0), 0)
-      ctx.advanceSeq(top)
-    }
+    ctx.batch(() => {
+      for (const m of placePage(frame.messages.filter((x) => x.thread_id === asked))) upsertMessage(m)
+      // A page with no `before_seq` is the thread's newest. On a device that has never caught up (`lastSeq` 0) the
+      // relay sends no catch-up on the next hello (relay hub-app-conn appHello: only when last_seq > 0), so what this page
+      // holds is where the device now stands. Only a request made at lastSeq 0 is in `latestRequests`, and it counts only
+      // while lastSeq is still 0: one that moved meanwhile (a live frame, a catch-up page, a reset) means this device has a
+      // place of its own, and the top of ONE thread's page would jump over the other threads' rows below it. That also
+      // covers a catch-up that is pending or open (its first batch moves lastSeq off 0 or the hold is open).
+      if (latestRequests.delete(frame.request_id) && ctx.store.getState().lastSeq === 0) {
+        const top = frame.messages.reduce((n, m) => Math.max(n, m.seq ?? 0), 0)
+        ctx.advanceSeq(top)
+      }
+    })
   }
   historyWaiters.get(frame.request_id)?.(frame)
   return

@@ -2,14 +2,17 @@
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
 import { type FrameOf, refusedMessageNote, refusedMessageNoteId } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
+import { requestReplay } from './socket-frames-catchup.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 
 export function onDevicePinned(ctx: FrameContext, frame: FrameOf<'device.pinned'>): void {
   const { set, flushOutbox } = ctx
   const key = ctx.getKey()
   if (key && frame.device_id === key.deviceId) {
+    const { devicePinned, lastSeq, catchingUp } = ctx.store.getState()
     set(() => ({ devicePinned: frame.ok }))
     if (frame.ok) {
+      if (!devicePinned && lastSeq === 0 && catchingUp) requestReplay(ctx)
       void flushOutbox()
       ctx.flushMediaFetches() // so do the files asked for before it
       ctx.flushReads() // read marks wait for the pin too

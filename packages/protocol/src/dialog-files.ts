@@ -401,21 +401,7 @@ export const DialogResult = z
   })
 export type DialogResultT = z.infer<typeof DialogResult>
 
-/**
- * `workers/<thread>/tabs-wanted.json` (the bridge writes, the Mac reads): a card of several questions could be made for this thread now (the relay
- * takes one, and no question of the hook's waits). Only then does the Mac press the arrows that read the other tabs. The bridge writes it again
- * every TABS_WANTED_REFRESH_MS and takes it away when that stops being true; the Mac ignores one older than TABS_WANTED_MAX_AGE_MS. It answers
- * nothing: written by anything else, the most it does is let the Mac read an ask no person is looking at.
- */
-export const TABS_WANTED_FILE = 'tabs-wanted.json'
-
-/**
- * Main's own card and result files, apart from a worker's `dialog-card.json` / `dialog-result.json` in the same folder (the
- * default thread holds both Main's dialog and its worker's). The bridge writes the card file; the Mac writes the result file.
- * Until the Mac app writes `main-dialog-result.json` the bridge also takes Main's result from the shared name.
- */
-export const MAIN_DIALOG_CARD_FILE = 'main-dialog-card.json'
-export const MAIN_DIALOG_RESULT_FILE = 'main-dialog-result.json'
+export { MAIN_DIALOG_CARD_FILE, MAIN_DIALOG_RESULT_FILE, TABS_WANTED_FILE } from './guard-files.ts'
 export const TABS_WANTED_REFRESH_MS = 10_000
 export const TABS_WANTED_MAX_AGE_MS = 45_000
 export type TabsWantedFileT = { v: 1; thread_id: string; at: string }

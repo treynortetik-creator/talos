@@ -609,7 +609,11 @@ describe('catchup snapshot', () => {
     const asked = () => rig.sent('history.request').filter((f) => f.before_seq === 61)
     await vi.waitFor(() => expect(asked()).toHaveLength(1))
     const { request_id } = asked()[0] as { request_id: string }
+    const updated = vi.fn()
+    const stop = client.store.subscribe(updated)
     rig.push(mkFrame('history.page', { request_id, thread_id: 'general', messages: all.slice(0, 60), has_more: false }))
+    stop()
+    expect(updated).toHaveBeenCalledTimes(1)
     await page
     expect(texts('general')).toEqual(all.map((m) => m.text))
   })

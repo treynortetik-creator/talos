@@ -189,7 +189,10 @@ export class BrowserSession {
       })
     } catch (e) {
       if (gen !== this.gen) return
-      if (!this.quiet) return this.fail(openErrorWords(e))
+      if (!this.quiet) {
+        const words = openErrorWords(e)
+        return this.fail(words, words === BROWSER_WORDS.macAway)
+      }
       // no answer says nothing new about the browser: the words stay, and a late view is not left open at the Mac
       this.teardown()
       this.viewId = null
@@ -451,7 +454,10 @@ export class BrowserSession {
     this.set({
       phase: 'ended',
       words: [words, notSentWords(lost.notSent)].filter(Boolean).join(' '),
-      ...(this.view.phase === 'watching' && !reason && !installableMb && (why === 'ended' || why === 'gone')
+      ...((this.view.phase === 'watching' || this.view.phase === 'opening') &&
+      !reason &&
+      !installableMb &&
+      (why === 'ended' || why === 'gone')
         ? { resumeOnReturn: true }
         : {}),
       ...(installableMb ? { installMb: installableMb } : {}),
@@ -460,11 +466,11 @@ export class BrowserSession {
     if (reason && !installableMb) this.askLater()
   }
 
-  private fail(words: string) {
+  private fail(words: string, resumeOnReturn = false) {
     this.stopInput()
     this.teardown()
     this.viewId = null
-    this.set({ phase: 'ended', words })
+    this.set({ phase: 'ended', words, ...(resumeOnReturn ? { resumeOnReturn } : {}) })
   }
 
   private startInput() {

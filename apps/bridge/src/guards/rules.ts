@@ -4,8 +4,13 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { MAIN_DIALOG_CARD_FILE, MAIN_DIALOG_RESULT_FILE, SIGNIN_FILES, WORKER_FILES } from '@talos-app/protocol'
-import { MAIN_APP_SIGNAL_FILES, MAIN_WAKE_FILE } from '../main-wake.ts'
+import {
+  MAIN_DIALOG_CARD_FILE,
+  MAIN_DIALOG_RESULT_FILE,
+  SIGNIN_FILES,
+  WORKER_FILES,
+} from '@talos-app/protocol/guard-files'
+import { MAIN_APP_SIGNAL_FILES, MAIN_WAKE_FILE } from '../main-wake-files.ts'
 import { MCP_SIGNIN_NEVER, MCP_SIGNIN_READ_DENIED } from '../mcp-signin-files.ts'
 import { realFileSync, walkLinks } from '../real-file.ts'
 import { appOnly, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'

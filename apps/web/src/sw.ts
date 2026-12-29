@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 // Service worker: precache the built app, show pushes from PushPayload, open in-scope URLs on click, set the badge.
 import { appCsp } from '@talos-app/protocol'
-import { addPlugins, cleanupOutdatedCaches, matchPrecache, precacheAndRoute } from 'workbox-precaching'
+import { addPlugins, addRoute, cleanupOutdatedCaches, matchPrecache } from 'workbox-precaching'
+import { getOrCreatePrecacheController } from 'workbox-precaching/utils/getOrCreatePrecacheController.js'
 import {
   notificationClickTarget,
   notificationForPush,
@@ -29,11 +30,12 @@ const TILE_PATH = /^\/icons\/greek\/[a-z]+-(?:terracotta|cream)-(?:28|56|96)\.pn
 async function withPolicy(res: Response): Promise<Response> {
   if (!stampPolicy) return res
   const headers = new Headers(res.headers)
-  headers.set('Content-Security-Policy', appCsp(self.location.origin))
-  return new Response(await res.clone().blob(), { status: res.status, statusText: res.statusText, headers })
+  const shell = await res.clone().blob()
+  headers.set('Content-Security-Policy', appCsp(self.location.origin, await shell.text()))
+  return new Response(shell, { status: res.status, statusText: res.statusText, headers })
 }
 
-// precacheAndRoute registers its own fetch listener before the one below, so it answers '/', '/index.html' and '/?utm_*' itself.
+// Workbox registers its own fetch listener before the one below, so it answers '/', '/index.html' and '/?utm_*' itself.
 // Every HTML response it serves from the cache is stamped here, whichever listener asks.
 addPlugins([
   {
@@ -45,16 +47,32 @@ addPlugins([
 ])
 // A device fetches tiles as it displays them. Installing the shell does not need either colour.
 const precachedPaths = new Set<string>()
-precacheAndRoute(
+const precache = getOrCreatePrecacheController()
+precache.addToCacheList(
   self.__WB_MANIFEST.filter((entry) => {
     const path = new URL(typeof entry === 'string' ? entry : entry.url, self.location.href).pathname
     precachedPaths.add(path)
     return !TILE_PATH.test(path)
   }),
 )
+addRoute()
+// Share the route's controller: activation removes everything outside its list.
+self.addEventListener('install', (event) => {
+  const entries = precache.getURLsToCacheKeys().entries()
+  async function download() {
+    for (const [url, cacheKey] of entries) {
+      const request = new Request(url, {
+        cache: url === cacheKey ? 'default' : 'reload',
+        credentials: 'same-origin',
+        integrity: precache.getIntegrityForCacheKey(cacheKey),
+      })
+      await Promise.all(precache.strategy.handleAll({ event, request, params: { cacheKey } }))
+    }
+  }
+  event.waitUntil(Promise.all(Array.from({ length: 4 }, download)).then(() => self.skipWaiting()))
+})
+self.addEventListener('activate', precache.activate)
 cleanupOutdatedCaches()
-
-self.addEventListener('install', () => void self.skipWaiting())
 // A new worker is a new release: hashed files of the old one are not wanted again, so the runtime cache starts empty.
 self.addEventListener('activate', (e) => e.waitUntil(Promise.all([self.clients.claim(), caches.delete(ASSET_CACHE)])))
 

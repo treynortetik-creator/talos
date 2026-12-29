@@ -67,6 +67,15 @@ export default defineConfig({
   // assetsInlineLimit 0: no `data:` fonts (the spec CSP is font-src 'self').
   build: {
     target: 'es2022',
+    chunkImportMap: true,
+    // Otherwise a change in platform.ts also ships the whole protocol again.
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{ name: 'platform', test: /\/src\/lib\/platform\.ts$/, includeDependenciesRecursively: false }],
+        },
+      },
+    },
     assetsInlineLimit: 0,
     // Maps are built so a fixer can read a minified stack, but carry no link from the bundle and are never served (the relay refuses .map).
     sourcemap: 'hidden',

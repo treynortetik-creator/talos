@@ -1319,54 +1319,53 @@ const sha = () => /--sha ([0-9a-f]{64})/.exec(hookCommand())?.[1] as string
 /** The rules file the installed hook names: its own file, by hash (install.ts rulesFileFor). */
 const rulesPath = () => JSON.parse(/--config ("(?:[^"\\]|\\.)*")/.exec(hookCommand())?.[1] as string) as string
 
-async function runGuardHookProcess(rules: string, extra: string[], stdin: string) {
-  const argv = [
-    process.execPath,
-    join(import.meta.dir, '..', 'src', 'cli.ts'),
-    'guard-hook',
-    '--config',
-    rules,
-    ...extra,
-  ]
+const preload = join(root, 'trap.ts')
+async function runGuardHookProcess(stdin: string, extra = ['--sha', sha()], failure?: string, worker = true) {
+  const cli = join(import.meta.dir, '..', 'src', 'cli.ts')
+  const argv = [process.execPath, '--preload', preload, cli, 'guard-hook', '--config', rulesPath(), ...extra]
+  const env = { TALOS_TEST_ROOT: root, HOME: userHome, TALOS_APP_WORKER_THREAD: worker ? 'trip' : undefined }
   const p = Bun.spawn(argv, {
     stdin: new Response(stdin),
     stdout: 'pipe',
     stderr: 'pipe',
-    env: bridgeChildEnv(argv, { TALOS_TEST_ROOT: root, HOME: userHome }).env,
+    env: bridgeChildEnv(argv, { ...env, FAIL_HOOK: failure }).env,
   })
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
   if (code !== 0) throw new Error(`guard-hook exited with ${code}: ${err.trim()}`)
-  return { out, code }
+  if (!out) return 'allow'
+  const hook = JSON.parse(out).hookSpecificOutput
+  expect(hook.hookEventName).toBe('PreToolUse')
+  expect(hook.permissionDecisionReason).toMatch(/\S/)
+  return hook.permissionDecision
 }
 
 describe('guard-hook process', () => {
   beforeEach(() => {
     expect(runInstallGuards(install, [], { out: () => {}, err: () => {} })).toBe(0)
-  })
-  const run = (stdin: string) => runGuardHookProcess(rulesPath(), ['--sha', sha()], stdin)
-  const ask = async (extra: string[]) => {
-    const { out } = await runGuardHookProcess(
-      rulesPath(),
-      extra,
-      JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }),
+    writeFileSync(
+      preload,
+      String.raw`Bun.plugin({ name: 'guard imports', setup(build) {
+        build.onLoad({ filter: /(cli-main|main-wake|protocol[/\\]src[/\\]index)\.ts$/ }, () => process.exit(91))
+        const filter = process.env.FAIL_HOOK === 'refusal' ? /cli-refusal\.ts$/ : /guards[/\\]hook\.ts$/
+        if (process.env.FAIL_HOOK) build.onLoad({ filter }, () => ({
+          loader: 'js', contents: process.env.FAIL_HOOK === 'run'
+            ? "export async function mainGuardHook() { throw Error('run failed') }" : "throw Error('load failed')"
+        }))
+      } })`,
     )
-    return out.trim() ? JSON.parse(out).hookSpecificOutput.permissionDecision : 'allow'
-  }
+  })
+  const ls = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } })
+  const ask = (extra: string[]) => runGuardHookProcess(ls, extra, undefined, false)
+  const decision = (o: Record<string, unknown>) => runGuardHookProcess(JSON.stringify(o))
 
   const HOOK_MS = t(10_000)
-  const decision = async (o: Record<string, unknown>) => {
-    const { out } = await run(JSON.stringify(o))
-    return out.trim() ? JSON.parse(out).hookSpecificOutput.permissionDecision : 'allow'
-  }
   test(
-    'answers a PreToolUse call with a deny, and fails closed on garbage',
+    'a thread gets the guard decision without loading the full CLI, including when the hook fails',
     async () => {
-      const [denied, bad] = await Promise.all([
-        decision({ tool_name: 'Bash', tool_input: { command: 'claude plugin install x' } }),
-        run('not json'),
-      ])
-      expect(denied).toBe('deny')
-      expect(JSON.parse(bad.out).hookSpecificOutput.permissionDecision).toBe('deny')
+      expect(await decision({ tool_name: 'Bash', tool_input: { command: 'claude plugin install x' } })).toBe('deny')
+      expect(await runGuardHookProcess('not json')).toBe('deny')
+      expect(await runGuardHookProcess(ls, ['--sha', '0'.repeat(64)])).toBe('deny')
+      for (const fail of ['load', 'run', 'refusal']) expect(await runGuardHookProcess(ls, undefined, fail)).toBe('deny')
     },
     HOOK_MS,
   )

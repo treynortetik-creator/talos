@@ -28,7 +28,7 @@ import { type BridgeContext, defaultThreadRef } from './context.ts'
 import { cardCreateFrame, cardUpdateFrame } from './frames-out.ts'
 import { PermissionModeConsent } from './permission-mode.ts'
 import { isDeniedScreenApp, refusalText, SCREEN_TEXT, type ScreenAnswer, screenTransport } from './screen.ts'
-import { assertFrameFits } from './transport.ts'
+import { assertFrameFits, OutboxEnqueueError } from './transport.ts'
 
 /** "Not now" holds this long for that app on this Mac. */
 export const SCREEN_NOT_NOW_MS = 3600_000
@@ -200,15 +200,18 @@ export class ScreenConsent {
     } catch (e) {
       return cant((e as Error).message, app.name)
     }
-    ctx.ledger.create(card, 'bridge')
-    ctx.store.kvSet(key, JSON.stringify({ card_id: card.id, name: app.name } satisfies Rec))
-    ctx.store.kvSet(HOUR_KEY, JSON.stringify([...made, now]))
     try {
-      await ctx.transport.sendDurable(cardCreateFrame(now, card))
+      await ctx.transport.sendDurable(cardCreateFrame(now, card), () => {
+        ctx.ledger.create(card, 'bridge')
+        ctx.store.kvSet(key, JSON.stringify({ card_id: card.id, name: app.name } satisfies Rec))
+        ctx.store.kvSet(HOUR_KEY, JSON.stringify([...made, now]))
+      })
     } catch (e) {
-      ctx.ledger.expire(card.id)
-      ctx.expiry?.cancel(card.id)
-      ctx.store.kvDelete(key)
+      if (!(e instanceof OutboxEnqueueError)) {
+        ctx.ledger.expire(card.id)
+        ctx.expiry?.cancel(card.id)
+        ctx.store.kvDelete(key)
+      }
       return cant(`the card could not be sent (${(e as Error).message}).`, app.name)
     }
     ctx.expiry?.sync()

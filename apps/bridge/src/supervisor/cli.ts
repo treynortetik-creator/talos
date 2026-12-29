@@ -58,7 +58,7 @@ import { buildLaunchEnv, dropTokenEnv, processEnv } from './launch-env.ts'
 import { isMacAppHome, readSupervisorConfig } from './main-config.ts'
 import { macMainWiring } from './main-mac-wiring.ts'
 import { mainPaneHost } from './main-pane-host.ts'
-import { MainRuntime } from './main-runtime.ts'
+import type { MainRuntime } from './main-runtime.ts'
 import { MainSignInNeed } from './main-sign-in-need.ts'
 import type { MainStateExtras } from './main-state.ts'
 import { NO_TMUX_LINE } from './no-pane-host.ts'
@@ -523,6 +523,7 @@ function mainSignInNeed(
 }
 
 async function runSupervisor(home: string, userHome: string, io: CliIO): Promise<number> {
+  const { MainRuntime } = await import('./main-runtime.ts')
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const audit = auditTo(join(home, SUPERVISOR_FILES.log))
   auditInvoked(audit) // before any refusal: a start that exits silently still leaves this line (#1277)

@@ -1,7 +1,6 @@
 // `talos-app schedules`, `schedules on`, `schedules adopt` and `schedules notify` (docs/SCHEDULES.md S1.4, S3.7, S7.4). These run at the
 // Mac, in the foreground. They never open the bridge socket (SPEC 4.10) and write nothing in $TALOS_APP_HOME.
 import { safeLine, triggerLines } from '@talos-app/protocol'
-import { Bridge } from '../bridge.ts'
 import type { CliIO } from '../cli.ts'
 import type { BridgeEnv } from '../config.ts'
 import { testGate, untestedLine } from '../heartbeat/tested.ts'
@@ -200,6 +199,7 @@ async function adopt(env: BridgeEnv, rawIo: CliIO, all = false) {
 async function notify(env: BridgeEnv, args: string[], io: CliIO) {
   const text = args.join(' ').trim()
   if (!text) throw new SchedulesCliError('usage: talos-app schedules notify <message>')
+  const { Bridge } = await import('../bridge.ts')
   // The one headless command that still signs with the bridge key itself (R0754): Chronos runs it when a job ends, usually with the
   // bridge not up, and an agent does not. It never prints or writes the key, and it posts only `text`: the agent's own text row in
   // the job's thread (or the default thread), nothing else it could be steered to.

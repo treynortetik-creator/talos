@@ -33,7 +33,6 @@ import {
   writePidFile,
 } from './lifecycle.ts'
 import { createLogger } from './log.ts'
-import { movedAwayHere } from './moved-away.ts'
 import { ancestorCommandLines, ancestorPids, otherChannelsFromLines } from './permission/doctor.ts'
 import { createExplainerFromEnv } from './permission/explainer.ts'
 import { startDeclaration } from './permission/start-declaration.ts'
@@ -89,6 +88,7 @@ async function main() {
   if (supervisorHosts)
     log.info('not taking the live bridge: the supervisor hosts the live bridge, so this server starts headless')
   const worker = env.workerThread !== undefined
+  const onMovedAway = env.live ? (await import('./moved-away.ts')).movedAwayHere(env, log) : undefined
   const independentOfMain =
     !!env.mainSdk && process.argv.includes('--supervisor-host') && lockHolder(p.home)?.pid === process.ppid
   let instance: string | undefined
@@ -113,7 +113,7 @@ async function main() {
         ? { pollMs: Number(process.env.TALOS_APP_POLL_MS) }
         : {}),
       ...(instance ? { instance } : {}),
-      onMovedAway: movedAwayHere(env, log),
+      ...(onMovedAway ? { onMovedAway } : {}),
       // the version `talos-app rollback` can return to: recorded when the relay answers, not merely when the process starts
       onHealthyStart: () => {
         const r = recordHealthyStart({ file: p.goodStarts, repoDir: REPO_DIR, started: BRIDGE_COMMIT })

@@ -151,8 +151,6 @@ describe('talos-app rollback on a release checkout', () => {
   })
 })
 
-// The Mac app's tarball carries only `.talos-commit` (40 hex) at its root: no .git, and no stamp with a version. It is still a release
-// checkout, and nothing may run git there (on a Mac without the developer tools git is Apple's stub, which opens an install dialog).
 describe('a tarball with only .talos-commit', () => {
   const commitOnly = (content: string | Buffer = `${SHA}\n`) => {
     const dir = checkout()
@@ -160,6 +158,9 @@ describe('a tarball with only .talos-commit', () => {
     return dir
   }
 
+  test('uses the first seven characters of the commit as the bridge version', () => {
+    expect(resolveVersion(commitOnly(), { env: {} })).toEqual({ version: '0123456', commit: '0123456' })
+  })
   test('anything but one full lowercase commit id is no stamp; never through a link, never a folder, never big', () => {
     for (const bad of [
       SHA.slice(0, 7),

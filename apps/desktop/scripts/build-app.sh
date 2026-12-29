@@ -386,6 +386,7 @@ for APP in "${APPS[@]}"; do
   PYSIGN=(codesign --force --sign "$ID" --options runtime)
   [ "$HARDENED" = 1 ] && PYSIGN+=(--timestamp)
   # Sign nested code deepest first so the outer signature seals the signed files.
+  programs="$(bash scripts/nested-code.sh "$APP")" || exit 1
   while IFS= read -r nested; do
     [ -n "$nested" ] || continue
     echo "build-app: signing nested code $nested"
@@ -397,7 +398,7 @@ for APP in "${APPS[@]}"; do
         "${PYSIGN[@]}" "$nested" ;;  # no entitlements
       *) "${SIGN[@]}" "$nested" ;;
     esac
-  done < <(bash scripts/nested-code.sh "$APP")  # the list is nested-code.sh, tested by nested-code-test.sh
+  done <<<"$programs"
   # The hardened build takes the release entitlements: the resources a local build has without asking (Resources/entitlements-release.plist).
   ENTITLEMENTS=Resources/entitlements.plist
   [ "$HARDENED" = 1 ] && ENTITLEMENTS=Resources/entitlements-release.plist

@@ -5,7 +5,7 @@
 // a thread is turned on (`writeSwitchOnFirstUse`): until then routing, and the Mac app, read it as off, and no thread is on its own session (`clearUnswitchedSessions`), so nothing starts that the owner did not turn on.
 import { z } from 'zod'
 import { CompactWindowRead, CompactWindowStrict } from './compact-window.ts'
-import { TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
+import { WorkerDialog } from './dialog-files.ts'
 import { HubPermAck, HubPermOver, HubPermSdk, HubPermToolUse } from './hub-perm-over.ts'
 import { CardId, IsoTs, ThreadId } from './ids.ts'
 import { MacAppFeatures } from './mac-app-features.ts'
@@ -621,47 +621,9 @@ export function supervisorFresh(file: WorkersFileT | null, now: number): boolean
   return Number.isFinite(at) && now - at < SUPERVISOR_STALE_MS
 }
 
+export { WORKER_FILES } from './guard-files.ts'
 // The wake file's schema lives in wake-file.ts (moved out to keep this file under 1,000 lines); re-exported for its readers.
 export { WAKE_COMMAND_MAX, WakeFile, type WakeFileT } from './wake-file.ts'
-
-/**
- * Files under `$TALOS_APP_HOME/workers/<thread>/`: `wake`, `control`, `command` and `stop` (hub writes, supervisor consumes and deletes), `nonce` (the
- * supervisor writes it before each start, 0600, and passes the same value in the worker's env as
- * TALOS_APP_WORKER_NONCE; the hub refuses a `hello` without it), `ready` (hub writes it on a good `hello`; the
- * supervisor's start is done when it appears), `mcp.json` and `WORKER.md` (supervisor / main).
- */
-export const WORKER_FILES = {
-  wake: 'wake',
-  // a control the owner tapped (park, resume, restart, fresh; the same WakeFile shape), apart from `wake` so a message pointer
-  // written after it can never replace it (BSUP-5). The reader takes it before `wake`, in the same tick.
-  control: 'control',
-  command: 'command', // the owner's slash command for an SDK thread (#1821): apart from `control`, so no tap or message replaces it
-  stop: 'stop', // the owner's Stop for one, likewise. Only the SDK runner reads these two
-  nonce: 'nonce',
-  ready: 'ready',
-  // the hub's word that a session said hello that the record cannot place (a parked or failed entry with no pane): the supervisor only
-  // looks at that thread's pane (worker-repair.ts) and deletes the file. It names nothing and asks for nothing else.
-  look: 'look',
-  // the hub's word that the session was told of its waiting messages at the end of a turn (hub/turn-end.ts): the Mac drops the typed line
-  // it owes until exactly the time named here, and deletes the file
-  handed: 'handed',
-  // Needs-you prompts (dialog-files.ts): the card's state for the Mac, the signed answer to press and the Mac's result
-  dialogCard: 'dialog-card.json',
-  dialogAnswer: 'dialog-answer.json',
-  // Main's own answer (the development-channels card): apart from a worker's, which can sit on the same default thread
-  mainDialogAnswer: 'main-dialog-answer.json',
-  dialogResult: 'dialog-result.json',
-  // the Mac's own record of the signed taps it has acted on, so a copy of one is refused after a relaunch too
-  dialogProofsUsed: 'dialog-proofs-used.json',
-  mainDialogProofsUsed: 'main-dialog-proofs-used.json',
-  // the bridge's record of the capped wakes it wrote (writeWake), for its up-front check when the reader keeps no state. 0600
-  wakeWritten: 'wake-written.json',
-  // the reader's own record (wake-decision.ts WakeState): the capped wakes it carried out. 0600
-  wakeState: 'wake-state.json',
-  // the bridge's words (dialog-files.ts): the Mac may walk an ask's other tabs; a permission hook's card is open (HOOK_CARD_FILE)
-  tabsWanted: TABS_WANTED_FILE,
-  hookCard: 'hook-card.json',
-} as const
 export const WORKER_NONCE_ENV = 'TALOS_APP_WORKER_NONCE'
 
 export const WorkerReady = z.object({

@@ -1,17 +1,17 @@
-// @vitest-environment node
-// createIdbStorage keeps a localStorage mirror for putSync (a write made inside pagehide). The mirror is promoted by the
-// next get, and dropped by put, del and clear. IndexedDB is faked in memory; localStorage is a Map.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// @vitest-environment jsdom
+// @vitest-environment-options {"storageQuota":5242880}
+import { Message, newId } from '@talos-app/protocol'
+import { mkFrame } from '@talos-app/testkit'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { createSocketClient } from '../src/lib/socketClient.ts'
+import { createIdbStorage, EMPTY_WAIT_MS, type Storage } from '../src/lib/storage.ts'
+import { scriptedSockets } from './helpers/scripted-socket.ts'
+import { AT, STAMP } from './helpers/socket-frames.ts'
 
-const idb = new Map<string, Map<string, unknown>>()
-const store = (n: string) => {
-  const m = idb.get(n) ?? new Map<string, unknown>()
-  idb.set(n, m)
-  return m
-}
+let idb: Record<string, Map<string, unknown>>
+const store = (n: string) => (idb[n] ??= new Map())
 let stuck = false
 let slowKeys: Promise<unknown> | undefined
-let deleted: string[] = []
 vi.mock('idb', () => ({
   openDB: async (db: string) => {
     const at = (s: string) => store(db === 'talos-app' ? s : `${db}/${s}`)
@@ -24,7 +24,8 @@ vi.mock('idb', () => ({
         if (db === 'talos-app') await slowKeys
         return [...at(s).keys()]
       },
-      transaction: () => ({
+      transaction: (name: string) => ({
+        store: { get: (k: string) => at(name).get(k), put: (v: unknown, k: string) => at(name).set(k, v) },
         done: Promise.resolve(),
         abort: () => {},
         objectStore: (s: string) => ({
@@ -38,36 +39,19 @@ vi.mock('idb', () => ({
   },
 }))
 
-import { createIdbStorage, EMPTY_WAIT_MS, type Storage } from '../src/lib/storage.ts'
-
-const g = globalThis as Record<string, unknown>
 const KEY = 'talos-app:pending:cache:snapshot'
-let ls: Map<string, string>
 let st: Storage
 
 beforeEach(() => {
-  idb.clear()
-  ls = new Map()
-  const methods = {
-    getItem: (k: string) => ls.get(k) ?? null,
-    setItem: (k: string, v: string) => void ls.set(k, v),
-    removeItem: (k: string) => void ls.delete(k),
-  }
-  // Object.keys(localStorage) is how clear() finds mirrored keys: list the map's keys as own enumerable props
-  g.localStorage = new Proxy(methods, {
-    ownKeys: () => [...ls.keys()],
-    getOwnPropertyDescriptor: (_t, p) =>
-      typeof p === 'string' && ls.has(p) ? { enumerable: true, configurable: true, value: ls.get(p) } : undefined,
-  })
+  idb = Object.create(null)
+  localStorage.clear()
   st = createIdbStorage()
 })
 afterEach(() => {
   stuck = false
   slowKeys = undefined
-  deleted = []
   vi.useRealTimers()
   vi.unstubAllGlobals()
-  delete g.localStorage
 })
 
 it('chats that can’t be emptied stay behind in the old database: a new one takes over, with the device key only', async () => {
@@ -78,8 +62,6 @@ it('chats that can’t be emptied stay behind in the old database: a new one tak
   const done = st.empty?.(['cache', 'schedules'])
   await vi.advanceTimersByTimeAsync(EMPTY_WAIT_MS)
   await done
-  vi.useRealTimers()
-  stuck = false
   const next = createIdbStorage()
   expect([await st.get('schedules', 's'), await next.get('schedules', 's')]).toEqual([undefined, undefined])
   expect(await next.get('keys', 'device')).toBe('mine')
@@ -87,8 +69,9 @@ it('chats that can’t be emptied stay behind in the old database: a new one tak
 
 it('a move whose copy is slow or fails leaves nothing behind, and a late copy never writes over a new key', async () => {
   vi.useFakeTimers()
-  vi.stubGlobal('indexedDB', { deleteDatabase: (n: string) => (deleted.push(n), {}) })
-  const left = () => JSON.parse(ls.get('talos-app:left-dbs') ?? '[]') as string[]
+  const deleteDatabase = vi.fn((_name: string) => ({}))
+  vi.stubGlobal('indexedDB', { deleteDatabase })
+  const left = () => JSON.parse(localStorage.getItem('talos-app:left-dbs') ?? '[]') as string[]
   store('keys').set('device', 'old')
   stuck = true
   let read = () => {}
@@ -98,7 +81,7 @@ it('a move whose copy is slow or fails leaves nothing behind, and a late copy ne
   expect(left()).toHaveLength(1) // listed while it is being filled
   await vi.advanceTimersByTimeAsync(EMPTY_WAIT_MS)
   await tooSlow
-  expect(deleted).toEqual(left())
+  expect(deleteDatabase.mock.calls.flat()).toEqual(left())
   const signedOut = st.empty?.(['cache', 'outbox'])
   await vi.advanceTimersByTimeAsync(2 * EMPTY_WAIT_MS)
   await signedOut
@@ -109,56 +92,73 @@ it('a move whose copy is slow or fails leaves nothing behind, and a late copy ne
   await st.del('keys', 'device')
   await vi.advanceTimersByTimeAsync(1)
   expect(await st.get('keys', 'device')).toBeUndefined()
-  expect(left()).not.toContain(ls.get('talos-app:db'))
+  expect(left()).not.toContain(localStorage.getItem('talos-app:db'))
   expect(left()).toContain('talos-app')
 })
 
 describe('putSync mirror', () => {
-  it('putSync writes the mirror at once, then IndexedDB, then drops the mirror', async () => {
-    st.putSync?.('cache', 'snapshot', { a: 1 })
-    expect(ls.get(KEY)).toBe('{"a":1}')
-    await vi.waitFor(() => expect(store('cache').get('snapshot')).toEqual({ a: 1 }))
-    await vi.waitFor(() => expect(ls.has(KEY)).toBe(false))
+  it.each(['offline', 'pinned', 'pairing'])('recover a hidden page with 8,000 messages, %s', async (mode) => {
+    const c = createSocketClient({ storage: st, isOnline: () => false, cacheLimit: 8000 })
+    const { deviceId } = await c.ensureDevice()
+    await c.start({ pinned: true })
+    const row = Message.parse({ id: newId('m'), thread_id: 'general', author: 'agent', kind: 'text', created_at: AT })
+    const local = { ...row, id: newId('m'), author: 'system' as const }
+    const sent = { ...row, id: newId('m'), author: 'owner' as const, text: 'keep me', receipt: 'sent' as const, seq: 8 }
+    const waiting = { ...sent, id: newId('m'), receipt: 'waiting' as const, seq: 9 }
+    const marks = { unread: { general: 2 }, readUpto: { general: 7 }, lastUsed: { general: 10 } }
+    const large = { ...row, thread_id: 'big', text: 'x'.repeat(500) }
+    const big = Array.from({ length: 8000 }, (_, i) => ({ ...large, id: newId('m'), seq: i + 10 }))
+    c.store.setState({ messages: { big, general: [sent, waiting, local] }, lastSeq: 8009, ...marks })
+    window.dispatchEvent(new Event('pagehide'))
+    c.close()
+    const raw = localStorage.getItem(KEY)
+    expect(raw?.length).toBeLessThan(1024)
+    await vi.waitFor(() => expect(localStorage.getItem(KEY)).toBeNull())
+    expect(store('cache').get('snapshot')).toMatchObject({ lastSeq: 8009, messages: { big } })
+    store('cache').clear() // the page closed before IndexedDB finished
+    const threads = [{ id: 'general', title: 'General' }]
+    const notice = { ...row, id: newId('m'), author: 'system' }
+    const general = [{ ...row, seq: 6 }, sent, notice]
+    const offline = mode === 'offline'
+    const done = offline && st.putSync?.('cache', 'snapshot', { threads, messages: { general }, lastSeq: 8 })
+    localStorage.setItem(KEY, String(raw)) // another tab's older write may still finish
+    await done
+    const rig = scriptedSockets({ server_seq: 8009, not_delivered: [sent.id] })
+    const storage = createIdbStorage()
+    const client = createSocketClient({ storage, WebSocketImpl: rig.Impl, isOnline: () => !offline })
+    onTestFinished(() => client.close())
+    await client.start({ pinned: mode !== 'pairing' })
+    expect(localStorage.getItem(KEY)).toBeNull()
+    if (offline) {
+      expect(client.store.getState()).toMatchObject({ threads, lastSeq: 8, catchingUp: true, ...marks })
+      expect(client.store.getState().messages.general).toMatchObject([general[0], sent, { id: waiting.id }, local])
+      return
+    }
+    expect(rig.sent('hello')).toMatchObject([{ last_seq: 0 }])
+    if (mode === 'pairing') {
+      expect(rig.sent('catchup.request')).toEqual([])
+      rig.push(mkFrame('device.pinned', { device_id: deviceId, ok: true }))
+    }
+    expect(rig.sent('catchup.request')).toMatchObject([{ since_seq: 0 }])
+    expect(client.store.getState().messages.general?.[0]).toMatchObject({ text: sent.text, receipt: 'not_delivered' })
+    rig.push({ ...mkFrame('reply', { message: { ...row, thread_id: 'other' } }), ...STAMP(8010) })
+    expect(client.store.getState().lastSeq).toBe(0)
+    const frames = [{ ...mkFrame('reply', { message: row }), ...STAMP(1) }]
+    rig.push(mkFrame('catchup.batch', { from_seq: 1, to_seq: 1, frames, more: false }))
+    expect(client.store.getState().messages.general?.[0]?.seq).toBe(1)
+    expect(client.store.getState().lastSeq).toBe(8010)
   })
 
-  it('get promotes a leftover mirror into IndexedDB and drops it', async () => {
-    store('cache').set('snapshot', { a: 'old' })
-    ls.set(KEY, '{"a":"new"}')
-    expect(await st.get('cache', 'snapshot')).toEqual({ a: 'new' })
-    expect(store('cache').get('snapshot')).toEqual({ a: 'new' })
-    expect(ls.has(KEY)).toBe(false)
-  })
-
-  it('put drops the mirror, so an older mirror cannot beat the newer put', async () => {
-    ls.set(KEY, '{"a":"mirror"}')
-    await st.put('cache', 'snapshot', { a: 'put' })
-    expect(ls.has(KEY)).toBe(false)
-    expect(await st.get('cache', 'snapshot')).toEqual({ a: 'put' })
-  })
-
-  it('del drops the mirror, so a deleted key is not promoted back', async () => {
-    ls.set(KEY, '{"a":"mirror"}')
-    await st.del('cache', 'snapshot')
-    expect(ls.has(KEY)).toBe(false)
-    expect(await st.get('cache', 'snapshot')).toBeUndefined()
-  })
-
-  it('clear drops every mirrored key of that store only', async () => {
-    ls.set(KEY, '{"a":1}')
-    ls.set('talos-app:pending:cache:me', '{"b":1}')
-    ls.set('talos-app:pending:drafts:x', '{"c":1}')
-    await st.clear('cache')
-    expect(ls.has(KEY)).toBe(false)
-    expect(ls.has('talos-app:pending:cache:me')).toBe(false)
-    expect(ls.has('talos-app:pending:drafts:x')).toBe(true)
-    expect(await st.get('cache', 'snapshot')).toBeUndefined()
-  })
-
-  it('a stale putSync completion does not drop a newer mirror', async () => {
-    st.putSync?.('cache', 'snapshot', { n: 1 })
-    ls.set(KEY, '{"n":2}') // a newer mirror lands before the first IndexedDB put resolves
-    await vi.waitFor(() => expect(store('cache').get('snapshot')).toEqual({ n: 1 }))
-    await new Promise((r) => setTimeout(r, 10))
-    expect(ls.get(KEY)).toBe('{"n":2}')
+  it.each(['get', 'put', 'del', 'clear'] as const)('%s drops only the mirrors it handles', async (op) => {
+    localStorage.setItem(KEY, '{"a":1}')
+    localStorage.setItem('talos-app:pending:cache:me', '{"b":1}')
+    localStorage.setItem('talos-app:pending:drafts:x', '{"c":1}')
+    if (op === 'clear') await st.clear('cache')
+    else if (op === 'del' || op === 'get') await st[op]('cache', 'snapshot')
+    else await st.put('cache', 'snapshot', 'put')
+    expect(localStorage.getItem(KEY)).toBeNull()
+    expect(localStorage.getItem('talos-app:pending:cache:me') === null).toBe(op === 'clear')
+    expect(localStorage.getItem('talos-app:pending:drafts:x')).not.toBeNull()
+    expect(await st.get('cache', 'snapshot')).toEqual(op === 'get' ? { a: 1 } : op === 'put' ? 'put' : undefined)
   })
 })

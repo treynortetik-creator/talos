@@ -33,13 +33,16 @@ import {
 } from '../../src/lib/reloadHold.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
+vi.hoisted(() => document.head.insertAdjacentHTML('beforeend', '<meta name="talos-version" content="a446f3e">'))
+
 type Listener = () => void
 /** A service worker container: `controller` set means a worker already serves this page. */
 function fakeWorker(controller: boolean) {
   const listeners: Listener[] = []
   const c = {
     controller: controller ? {} : null,
-    addEventListener: (_: string, f: Listener) => listeners.push(f),
+    register: async () => ({ update: async () => {} }),
+    addEventListener: (type: string, f: Listener) => type === 'controllerchange' && listeners.push(f),
     removeEventListener: (_: string, f: Listener) => listeners.splice(listeners.indexOf(f), 1),
   }
   Object.defineProperty(navigator, 'serviceWorker', { value: c, configurable: true })
@@ -146,15 +149,17 @@ describe('UpdateReady', () => {
     fakeWorker(false)
     const reload = vi.fn()
     show(reload)
-    act(() => noteServerVersion('b81c0de', 'a446f3e'))
+    act(() => noteServerVersion('a446f3e'))
+    expect(reload).not.toHaveBeenCalled()
+    act(() => noteServerVersion('b81c0de'))
     expect(reload).toHaveBeenCalledTimes(1)
     cleanup()
     resetAppUpdateKeepingClaim()
     show(reload) // what the reload brought back: the same old build
-    act(() => noteServerVersion('b81c0de', 'a446f3e'))
+    act(() => noteServerVersion('b81c0de'))
     expect(reload).toHaveBeenCalledTimes(1)
     expect(screen.queryByTestId('update-ready')).toBeNull()
-    act(() => noteServerVersion('c0ffee1', 'a446f3e'))
+    act(() => noteServerVersion('c0ffee1'))
     expect(reload).toHaveBeenCalledTimes(2) // a new target gets its one automatic reload
     // the banner was drawn before the reload claimed it and nothing re-renders in this simulation; the real page is gone
     expect(screen.getByTestId('update-ready')).toBeTruthy()
@@ -387,27 +392,8 @@ describe("the relay's version, read again while the page stays open", () => {
 // Sign-in after a deploy: the app starts from the old worker's precache on /login (Shell, and with it UpdateReady, is behind
 // the Gate). The new worker takes the page over while the owner is still signing in; the page-start registration watches.
 describe('a hand-over that happens before UpdateReady is mounted', () => {
-  /** A container that, like the browser's, keeps listeners per event type. */
-  function container() {
-    const l: Record<string, Array<(e?: unknown) => void>> = {}
-    const add = (t: string, f: (e?: unknown) => void) => {
-      l[t] = [...(l[t] ?? []), f]
-    }
-    const c = {
-      controller: {},
-      addEventListener: add,
-      removeEventListener: (t: string, f: (e?: unknown) => void) => void l[t]?.splice(l[t].indexOf(f), 1),
-      register: async () => ({ update: async () => {} }),
-    }
-    Object.defineProperty(navigator, 'serviceWorker', { value: c, configurable: true })
-    return {
-      handOver: () => {
-        for (const f of [...(l.controllerchange ?? [])]) f()
-      },
-    }
-  }
   it('still counts: the page on the old build reloads (or offers Reload) once the server reports the new version', async () => {
-    const w = container() // the old worker serves this page
+    const w = fakeWorker(true) // the old worker serves this page
     await registerServiceWorker(() => {}) // page start
     w.handOver() // the new worker claims it on /login; UpdateReady is not mounted
     const reload = vi.fn()

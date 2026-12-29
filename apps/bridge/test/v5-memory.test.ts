@@ -3,7 +3,7 @@
 // synthetic agent folder made in a temp dir. Nothing here reads a real notes folder.
 
 import { Database } from 'bun:sqlite'
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,10 +11,12 @@ import { join } from 'node:path'
 import { MAX_FRAME_BYTES, MEMORY_FRAME_SLACK, MEMORY_LINKS_MAX_BYTES, newUlid, parseFrame } from '@talos-app/protocol'
 import { fakeClock, mkFrame, t } from '@talos-app/testkit'
 import { ConfigFile } from '../src/config-file.ts'
+import { DeviceStore } from '../src/devices.ts'
+import { readsFrames } from '../src/inbound-reads.ts'
 import { nullLogger } from '../src/log.ts'
 import { cmdMemory } from '../src/memory/cli.ts'
 import { memoryIndexPath } from '../src/memory/config.ts'
-import { MemoryBrowser, WATCH_DEBOUNCE_MS } from '../src/memory/service.ts'
+import { MEMORY_INDEX_BATCH, MemoryBrowser, POLL_MS, WATCH_DEBOUNCE_MS } from '../src/memory/service.ts'
 import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
@@ -86,6 +88,7 @@ const settled = async () => {
 }
 
 const RESP = {
+  'memory.graph': 'memory.graph_result',
   'memory.tree': 'memory.listing',
   'memory.read': 'memory.file',
   'memory.search': 'memory.results',
@@ -113,8 +116,6 @@ const search = (x: Harness, q: string, root_ids: string[] = []) =>
   call(x, 'memory.search', { q, root_ids, cursor: null, limit: 20 })
 const wire = (raw: unknown) => Buffer.byteLength(JSON.stringify(raw), 'utf8')
 
-// ---- off ----------------------------------------------------------------------------------------------------------
-
 describe('off', () => {
   test('no memory.json -> memory_off; enabled:false -> memory_off', async () => {
     h = await startHarness()
@@ -124,8 +125,7 @@ describe('off', () => {
     expect((h.bridge.ctx.memory as MemoryBrowser).enabled()).toBe(false)
     await h.stop()
     h = undefined
-    const agent = makeAgent()
-    await start(agent, { enabled: false })
+    await start(makeAgent(), { enabled: false })
     expect((await tree(h as unknown as Harness)).code).toBe('memory_off')
   })
 
@@ -151,8 +151,6 @@ describe('off', () => {
   })
 })
 
-// ---- hidden paths -------------------------------------------------------------------------------------------------
-
 describe('hidden paths', () => {
   const HIDDEN = [
     '.env',
@@ -169,61 +167,18 @@ describe('hidden paths', () => {
 
   test('invisible in the tree, a direct read gets memory_not_found, and search never finds them', async () => {
     const x = await start(makeAgent())
-    const top = await tree(x)
-    const names = top.entries.map((e: any) => e.name)
-    expect(names).toEqual(['a', 'projects', 'Overview.md'])
-    const all: string[] = []
-    const walk = async (p: string) => {
-      const t = await tree(x, p)
-      for (const e of t.entries) {
-        all.push(e.path)
-        if (e.type === 'dir') await walk(e.path)
-      }
-    }
-    await walk('')
-    expect(all.sort()).toEqual(
-      [
-        'Overview.md',
-        'a',
-        'a/readme.md',
-        'projects',
-        'projects/example',
-        'projects/example/Launch checklist.md',
-        'projects/example/plan.md',
-      ].sort(),
-    )
-    for (const p of HIDDEN) {
-      const r = await read(x, p)
-      expect([p, r.code]).toEqual([p, 'memory_not_found'])
-    }
-    expect((await tree(x, 'private')).code).toBe('memory_not_found')
-    expect((await tree(x, 'drafts')).code).toBe('memory_not_found')
-    expect((await tree(x, 'a/.git')).code).toBe('memory_not_found')
-    const hits = await search(x, 'zzhidden')
-    expect(hits.type).toBe('memory.results')
-    expect(hits.hits).toEqual([])
+    const paths = async (p = '') => (await tree(x, p)).entries.map((e: any) => e.path)
+    expect(await paths()).toEqual(['a', 'projects', 'Overview.md'])
+    expect(await paths('a')).toEqual(['a/readme.md'])
+    expect(await paths('projects')).toEqual(['projects/example'])
+    const folder = 'projects/example'
+    expect(await paths(folder)).toEqual([`${folder}/Launch checklist.md`, `${folder}/plan.md`])
+    for (const p of HIDDEN) expect([p, (await read(x, p)).code]).toEqual([p, 'memory_not_found'])
+    for (const p of ['private', 'drafts', 'a/.git']) expect((await tree(x, p)).code).toBe('memory_not_found')
+    expect(await search(x, 'zzhidden')).toMatchObject({ type: 'memory.results', hits: [] })
     expect((await read(x, 'Overview.md')).type).toBe('memory.file')
-  })
-
-  test('../x and absolute paths fail the schema before they reach the service', async () => {
-    const x = await start(makeAgent())
-    for (const bad of ['../outside.md', '/etc/passwd', 'a/../../outside.md']) {
-      const f = await x.app.sign({
-        ...mkFrame('memory.read'),
-        request_id: newUlid(),
-        root_id: 'notes',
-        path: bad,
-        offset: 0,
-      })
-      x.app.send(f)
-      await waitFor(
-        () => x.app.rec.frames.some((r) => r.direction === 'in' && r.raw.type === 'error' && r.raw.ref === f.id),
-        t(5000),
-        bad,
-      )
-      const err = x.app.rec.frames.find((r) => r.direction === 'in' && r.raw.type === 'error' && r.raw.ref === f.id)
-      expect(err?.raw.code).toBe('bad_frame')
-    }
+    for (const bad of ['../outside.md', '/etc/passwd', 'a/../../outside.md'])
+      expect((await read(x, bad)).code).toBe('bad_frame')
   })
 
   test('a .talos-private file in the ROOT hides the whole root; the exclude glob applies to the tree, read and search', async () => {
@@ -239,24 +194,112 @@ describe('hidden paths', () => {
     const agent = makeAgent()
     const x = await start(agent)
     expect((await search(x, 'quarterly')).hits.length).toBe(1)
+    expect((await call(x, 'memory.graph', {})).edges.length).toBe(2)
     put(join(agent, 'notes/projects/example'), '.talos-private', '')
+    expect(await call(x, 'memory.graph', {})).toMatchObject({ total_nodes: 1, edges: [] })
     expect((await read(x, 'projects/example/plan.md')).code).toBe('memory_not_found')
     expect((await search(x, 'quarterly')).hits).toEqual([])
     expect((await tree(x, 'projects/example')).code).toBe('memory_not_found')
   })
 })
 
-// ---- frame caps ---------------------------------------------------------------------------------------------------
+describe('Memory during a pause', () => {
+  const clock = fakeClock()
+  let svc: MemoryBrowser
+  let agent: string
+  let home: string
+  const configure = (exclude: string[]) => put(home, 'memory.json', JSON.stringify(memJson(agent, {}, { exclude })))
+  const open = (extra = 0) => {
+    agent = tmp('notes-')
+    home = tmp('home-')
+    put(agent, 'notes/a/one.md', '# Hidden title')
+    put(agent, 'notes/two.md', '# Two\n[[one]]')
+    for (let i = 0; i < extra; i++) put(agent, `notes/n${i}.md`)
+    configure([])
+    svc = new MemoryBrowser({ home, clock, log: nullLogger, switchOn: () => true, watch: false })
+    let time = 0
+    spyOn(performance, 'now').mockImplementation(() => (time += 10))
+  }
+  afterEach(() => {
+    spyOn(performance, 'now').mockRestore()
+    svc.stop()
+  })
+  test('the first index can fill in titles without restarting a graph or caching it', async () => {
+    open(MEMORY_INDEX_BATCH)
+    const builds = spyOn(svc as any, 'wholeGraph')
+    expect((await svc.graph()).total_nodes).toBe(MEMORY_INDEX_BATCH + 2)
+    expect(builds).toHaveBeenCalledTimes(1)
+    await svc.idle()
+    expect((await svc.graph()).nodes.at(-1)?.t).toBe('Two')
+    expect(builds).toHaveBeenCalledTimes(2)
+  })
+  test('a device revoked while the graph is paused gets no answer', async () => {
+    open()
+    const { deviceId, publicJwk } = await import('@talos-app/protocol').then((p) => p.createDeviceKey())
+    const devices = new DeviceStore(join(home, 'devices.json'))
+    const frame = { ...mkFrame('memory.graph'), device_id: deviceId, request_id: newUlid(), osig: '' }
+    devices.pin({ id: deviceId, name: 'Phone', pubkey_jwk: publicJwk }, frame.ts)
+    const transport = { sendEphemeral: mock() }
+    const ctx = { devices, memory: svc, clock, transport }
+    const answer = readsFrames.answerRead.call({ ctx } as any, frame)
+    devices.revoke(deviceId, frame.ts)
+    await answer
+    expect(transport.sendEphemeral).not.toHaveBeenCalled()
+  })
+  test('two readers share one build and an unchanged poll keeps it', async () => {
+    open()
+    const reads = spyOn(svc as any, 'loadFile')
+    const pages = await Promise.all([svc.graph(), svc.graph()])
+    expect(pages[0]).toEqual(pages[1])
+    expect(pages[0]?.edges).toEqual([[1, 0]])
+    clock.advance(POLL_MS)
+    await svc.idle()
+    expect(await svc.graph()).toEqual(pages[0])
+    expect(reads).toHaveBeenCalledTimes(2)
+  })
+  test('a private marker added after the first visibility check hides names, titles and links', async () => {
+    open()
+    const page = svc.graph()
+    await new Promise((done) => setImmediate(done))
+    put(agent, 'notes/a/.talos-private', '')
+    expect(await page).toMatchObject({ nodes: [{ p: 'two.md', t: 'Two' }], total_nodes: 1, edges: [] })
+    rmSync(join(agent, 'notes/a/.talos-private'))
+    clock.advance(POLL_MS)
+    await svc.idle()
+    expect((await svc.graph()).edges).toEqual([[1, 0]])
+  })
+  test('a new exclusion during a build discards its titles and links', async () => {
+    open()
+    const page = svc.graph()
+    configure(['a/**'])
+    expect(await page).toMatchObject({ nodes: [{ p: 'two.md' }], total_nodes: 1, edges: [] })
+  })
+  test.each(['exclude', 'off', 'stop', 'edit'])('a paused scan followed by %s', async (action) => {
+    open()
+    put(agent, 'notes/three.md')
+    clock.advance(POLL_MS)
+    expect(svc.count()).toBe(2)
+    if (action === 'stop') svc.stop()
+    else if (action === 'edit') {
+      put(agent, 'notes/four.md')
+      clock.advance(POLL_MS)
+    } else {
+      if (action === 'off') put(home, 'memory.json', JSON.stringify(memJson(agent, { enabled: false })))
+      else configure(['a/**'])
+      svc.enabled()
+    }
+    await svc.idle()
+    expect(svc.count()).toBe({ stop: 2, off: 0, exclude: 2, edit: 4 }[action])
+    if (action === 'exclude') expect(svc.exposure()[0]?.first).toEqual(['three.md', 'two.md'])
+  })
+})
 
 describe('frame caps', () => {
-  const CAP = MAX_FRAME_BYTES - MEMORY_FRAME_SLACK + MEMORY_FRAME_SLACK // never over MAX_FRAME_BYTES on the wire
-
   test('a 192 KiB note full of quotes and newlines with 200 long links is chunked; the chunks equal the file and its sha256', async () => {
     const agent = tmp('talos-mem-chunk-')
     const links = Array.from({ length: 200 }, (_, i) => `[[${'L'.repeat(150)}${i}]]`).join(' ')
     let body = `# Big\n${links}\n`
     while (Buffer.byteLength(body) < 192 * 1024) body += '"q" \\ "\n"é 日本語 "\n'
-    body = body.slice(0, body.length)
     put(join(agent, 'notes'), 'big.md', body)
     const bytes = readFileSync(join(agent, 'notes/big.md'))
     const x = await start(agent, {}, { include: ['**/*.md'], exclude: [] })
@@ -285,13 +328,8 @@ describe('frame caps', () => {
     expect(first.size).toBe(bytes.length)
     expect(first.links.length).toBeGreaterThan(0)
     expect(JSON.stringify(first.links).length).toBeLessThanOrEqual(MEMORY_LINKS_MAX_BYTES + 64)
-    void CAP
   })
 })
-
-// ---- links --------------------------------------------------------------------------------------------------------
-
-// ---- search + freshness -------------------------------------------------------------------------------------------
 
 describe('search and freshness', () => {
   test('search finds titles and bodies, marks offsets into the snippet, and the root filter works', async () => {
@@ -323,15 +361,7 @@ describe('search and freshness', () => {
       const svc = new MemoryBrowser({ home, clock, log: nullLogger, switchOn: () => true })
       try {
         await svc.idle()
-        const q = (s: string) =>
-          svc.search({
-            ...mkFrame('memory.search'),
-            request_id: newUlid(),
-            q: s,
-            root_ids: [],
-            cursor: null,
-            limit: 10,
-          } as any)
+        const q = (q: string) => svc.search({ q, root_ids: [], cursor: null, limit: 10 } as any)
         // The watch has started when the OS reports a first change: macOS can miss a write made just as a watch opens (2 in 60
         // here), so a canary is written until one is seen. Only then is the file this test is about written, once.
         clock.advance(WATCH_DEBOUNCE_MS) // the catch-up pass the service runs once the watch is open
@@ -373,20 +403,16 @@ describe('search and freshness', () => {
   )
 })
 
-// ---- refs ---------------------------------------------------------------------------------------------------------
+const refOf = (agent: string, path: string) => ({
+  kind: 'memory',
+  root_id: 'notes',
+  path,
+  sha256: createHash('sha256')
+    .update(readFileSync(join(agent, 'notes', path)))
+    .digest('hex'),
+})
 
 describe('refs ([Ask agent])', () => {
-  const sha = (agent: string, rel: string) =>
-    createHash('sha256')
-      .update(readFileSync(join(agent, 'notes', rel)))
-      .digest('hex')
-  const refOf = (agent: string, rel: string) => ({
-    kind: 'memory',
-    root_id: 'notes',
-    path: rel,
-    sha256: sha(agent, rel),
-  })
-
   test('a message with refs -> memory_path (absolute); after an edit -> memory_changed; a now-excluded note is dropped with the note', async () => {
     const agent = makeAgent()
     const x = await start(agent)
@@ -414,8 +440,6 @@ describe('refs ([Ask agent])', () => {
   })
 })
 
-// ---- read-only ----------------------------------------------------------------------------------------------------
-
 function hashDir(dir: string): string {
   const hash = createHash('sha256')
   const walk = (d: string) => {
@@ -440,29 +464,15 @@ describe('no writes', () => {
     await tree(x, 'projects/example')
     await read(x, 'Overview.md')
     await search(x, 'release')
-    await x.app.sendMessage('general', 'ref', { refs: [refOf2(agent)] })
+    await x.app.sendMessage('general', 'ref', { refs: [refOf(agent, 'Overview.md')] })
     await x.waitNotes(1)
     expect(hashDir(agent)).toBe(before)
     // the index lives in the app home, not the agent dir
     expect(existsSync(join(x.home, 'memory-index.sqlite'))).toBe(true)
   })
-  function refOf2(agent: string) {
-    return {
-      kind: 'memory',
-      root_id: 'notes',
-      path: 'Overview.md',
-      sha256: createHash('sha256')
-        .update(readFileSync(join(agent, 'notes/Overview.md')))
-        .digest('hex'),
-    }
-  }
 })
 
-// ---- CLI ----------------------------------------------------------------------------------------------------------
-
 describe('memory CLI', () => {
-  const env = (home: string) => ({ home }) as any
-
   test('init asks per folder, then per subfolder, shows the hits, writes memory.json (0600) and turns both switches on', async () => {
     const agent = makeAgent()
     put(agent, 'other/x.md', 'x')
@@ -504,7 +514,6 @@ describe('memory CLI', () => {
     expect(await cmdMemory(h.bridge.ctx.env, ['off'], { out: () => {}, err: () => {} })).toBe(0)
     expect(JSON.parse(readFileSync(join(home, 'memory.json'), 'utf8')).enabled).toBe(false)
     expect(cfg.load().memory_browser).toBe(false)
-    void env
   })
 
   test('agent_dir may not be /, $HOME or the app home; roots may not leave the agent dir', async () => {
@@ -516,18 +525,9 @@ describe('memory CLI', () => {
     expect(parseMemoryConfig({ ...base, agent_dir: require('node:os').homedir() }, home).ok).toBe(false)
     expect(parseMemoryConfig({ ...base, agent_dir: home }, home).ok).toBe(false)
     const agent = makeAgent()
-    expect(
-      parseMemoryConfig({ ...base, agent_dir: agent, roots: [{ id: 'x', label: 'x', path: '..' }] }, home).ok,
-    ).toBe(false)
-    // a symlinked root that resolves outside the agent dir
-    const outside = tmp('talos-mem-outside-')
-    symlinkSync(outside, join(agent, 'linked'))
-    expect(
-      parseMemoryConfig({ ...base, agent_dir: agent, roots: [{ id: 'x', label: 'x', path: 'linked' }] }, home).ok,
-    ).toBe(false)
-    expect(
-      parseMemoryConfig({ ...base, agent_dir: agent, roots: [{ id: 'x', label: 'x', path: 'notes' }] }, home).ok,
-    ).toBe(true)
+    const valid = (path: string) => parseMemoryConfig(memJson(agent, {}, { path }), home).ok
+    symlinkSync(tmp('talos-mem-outside-'), join(agent, 'linked'))
+    expect([valid('..'), valid('linked'), valid('notes')]).toEqual([false, false, true])
   })
 })
 

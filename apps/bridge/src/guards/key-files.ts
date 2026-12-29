@@ -16,7 +16,7 @@ export const KEY_FILES = [
 export const KEY_DIRS = ['join-keys', 'own-server']
 
 /** The tools the owner added from the app: a header or env value in the list can be a key, so no session reads or writes it (the bridge and the supervisor read it from outside). */
-export { MCP_ADDED_FILE } from '@talos-app/protocol'
+export { MCP_ADDED_FILE } from '@talos-app/protocol/guard-files'
 
 /**
  * What the bridge asks the Mac app about a dropped folder (files/folder-drop.ts), and the folder of the answer and the copy: a forged one

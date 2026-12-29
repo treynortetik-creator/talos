@@ -12,6 +12,7 @@ import { setFakePages } from './features/pages/pagesData.ts'
 import { installProblems } from './features/problems/controller.ts'
 import { startReadSync } from './features/pwa/readSync.ts'
 import { audioPlayer } from './features/threads/audioPlayer.ts'
+import { RUNNING_VERSION } from './lib/appUpdate.ts'
 import { installNativePlatform } from './lib/capacitorPlatform.ts'
 import { watchClassicScrollbars } from './lib/classicScrollbars.ts'
 import { readClientPlatform } from './lib/clientPlatform.ts'
@@ -69,7 +70,7 @@ const client =
     : createSocketClient({
         storage,
         clientInfo: {
-          version: import.meta.env.VITE_APP_VERSION ?? '0.0.0',
+          version: RUNNING_VERSION,
           standalone: getPlatform().installState() === 'installed',
           platform: readClientPlatform(),
         },

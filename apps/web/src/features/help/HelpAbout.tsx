@@ -3,6 +3,7 @@ import { PROTOCOL_VERSION } from '@talos-app/protocol'
 import { ASK_DRAFT } from '@talos-app/protocol/help-content'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
+import { RUNNING_VERSION } from '../../lib/appUpdate.ts'
 import { useTalos } from '../../lib/client.ts'
 import { macPlace } from '../../lib/macPlace.ts'
 import { detectShell } from '../../lib/native/detect.ts'
@@ -53,7 +54,7 @@ export function AboutBuild() {
   const running = whereRunning()
   const relay = signedOut ? null : (state.status?.relay.version ?? null)
   const bridge = signedOut ? null : (state.status?.bridge?.version ?? null)
-  const app = import.meta.env.VITE_APP_VERSION ?? '0.0.0'
+  const app = RUNNING_VERSION
   const ua = globalThis.navigator?.userAgent
   const version =
     (running === 'Mac app' ? macAppVersion(ua) : running === 'iPhone app' ? iosAppVersion(ua) : null) ?? app

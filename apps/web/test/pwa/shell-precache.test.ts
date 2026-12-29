@@ -1,15 +1,16 @@
 // @vitest-environment node
 // What the service worker keeps for an offline start (vite.shell.ts): every built file, minus the heavy lazy chunks.
-import { describe, expect, it, vi } from 'vitest'
-import { type BuiltFile, heavyFiles, precachePolicy } from '../../vite.shell.ts'
-
-// the config is read, not built: the plugins it would load for a build stand aside, and the service worker's hands back its options
-vi.mock('vite-plugin-pwa', () => ({ VitePWA: (options: object) => options }))
-vi.mock('@vitejs/plugin-react', () => ({ default: () => ({}) }))
-vi.mock('@tailwindcss/vite', () => ({ default: () => ({}) }))
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { appCsp } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
+import { describe, expect, it } from 'vitest'
+import { type BuiltFile, heavyFiles } from '../../vite.shell.ts'
 
 const chunk = (facadeModuleId: string, imports?: string[]): BuiltFile => ({ type: 'chunk', facadeModuleId, imports })
-const ENGINE = '/app/src/features/look/engine.ts'
 
 describe('the files kept for an offline start', () => {
   it('leaves out only the heavy chunks, never a file that a kept script cannot load without', () => {
@@ -19,25 +20,40 @@ describe('the files kept for an offline start', () => {
       'assets/EnrollPage.js': chunk('/app/src/features/auth/EnrollPage.tsx'),
       'assets/engine.js': chunk('/app/src/ui/engine.ts'), // named like the heavy one
       'assets/pdf.js': chunk('/app/src/features/threads/pdfDocument.ts'),
-      'assets/engine-2.js': chunk(ENGINE),
+      'assets/engine-2.js': chunk('/app/src/features/look/engine.ts'),
     })
     expect([...heavy]).toEqual(['assets/engine-2.js'])
   })
 
-  it('keeps the page, the scripts and the styles, and drops what no start needs', () => {
-    const urls = ['index.html', 'manifest.webmanifest', 'assets/CardView.js', 'assets/index.css']
-    const all = [...urls, 'brand/mascot/idle.png', 'assets/78-H.bcmap']
-    const { manifest } = precachePolicy().transform(all.map((url) => ({ url, size: 1, revision: null })))
-    expect(manifest.map((e) => e.url)).toEqual(urls)
-  })
-
-  it('the build applies that rule to every kind of file a start loads', async () => {
-    const { default: config } = await import('../../vite.config.ts')
-    const pwa = (
-      config.plugins as { injectManifest?: { globPatterns: string[]; manifestTransforms: unknown[] } }[]
-    ).find((p) => p.injectManifest)?.injectManifest
-    for (const kind of ['js', 'css', 'html', 'svg', 'woff2', 'webmanifest', 'mjs', 'ttf', 'pfb', 'bcmap'])
-      expect(pwa?.globPatterns.join()).toMatch(new RegExp(`[{,]${kind}[,}]`))
-    expect(pwa?.manifestTransforms).toHaveLength(1)
+  it('a new version changes the precached page but no asset', { timeout: t(120_000) }, () => {
+    const hash = (body: string | Buffer) => createHash('sha256').update(body).digest('base64')
+    const build = (version: string) => {
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'))
+      try {
+        execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--outDir', dir], {
+          cwd: resolve(import.meta.dirname, '../..'),
+          env: { ...process.env, NODE_ENV: 'production', VITE_APP_VERSION: version },
+          stdio: 'pipe',
+        })
+        const html = readFileSync(join(dir, 'index.html'), 'utf8')
+        const worker = readFileSync(join(dir, 'sw.js'), 'utf8')
+        expect(html).toContain(`name="talos-version" content="${version}"`)
+        const map = html.match(/<script type="importmap">([^<]+)<\/script>/)?.[1]
+        expect(appCsp('https://relay.example.com', html)).toContain(`'sha256-${hash(map ?? '')}'`)
+        expect(worker).toContain(`sha256-${hash(html)}`)
+        for (const ext of ['js', 'css', 'html', 'svg', 'woff2', 'webmanifest', 'mjs', 'ttf', 'pfb'])
+          expect(worker).toMatch(new RegExp(`"url":"[^"]+\\.${ext}"`))
+        expect(worker).not.toMatch(/"url":"(?:brand\/mascot\/talos-beaming\.png|[^"]+\.bcmap)"/)
+        for (const [, file] of html.matchAll(/(?:href|src)="\/(assets\/[^"]+)"/g)) expect(worker).toContain(file)
+        const assets = join(dir, 'assets')
+        return readdirSync(assets)
+          .filter((file) => !file.endsWith('.map')) // the relay refuses source maps
+          .sort()
+          .map((file) => [file, hash(readFileSync(join(assets, file)))])
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+    expect(build('1.2.4')).toEqual(build('1.2.3'))
   })
 })

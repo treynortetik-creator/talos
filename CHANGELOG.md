@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.88
+
+This version is about speed.
+
+- Updates of the page download only what changed: about 0.4 MB instead of 3.4 MB. The first start loads about a third of what it did.
+- A new Mac sets up Talos with a much smaller download.
+- Long chats no longer redraw at every small update from your Mac.
+- **Memory** opens without holding up your agents, also with thousands of notes.
+- A phone keeps your last changes when it closes Talos, however much you have written.
+- If you switched on the safety check before an agent's commands, it now takes a moment you don't notice. If the check itself can't start, the command is refused.
+- A question about seeing your screen is never lost halfway.
+- Talos's browser also opens again by itself when an update interrupts it while it's still opening.
+
 ## 0.1.87
 
 - **A password for a shared page.** Under "Share link", switch on "Ask for a password", type one or let Talos make three easy words. You can change it or take it off later.

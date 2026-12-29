@@ -1,12 +1,21 @@
 // The Content-Security-Policy every app page is served with: the relay sets it on responses and the web service worker sets it on the
 // shell it answers from the precache. Pure, so both (and the web specs) build the identical string.
 
-export function appCsp(origin: string): string {
+import { utf8 } from './encoding.ts'
+import { sha256 } from './hash.ts'
+
+// Only Vite's map of local assets. Its inline bytes can differ from importmap.json after CSS-only chunks are removed.
+const IMPORT_MAP =
+  /<script type="importmap">(\{"imports":\{(?:"\/assets\/[\w.-]+":"\/assets\/[\w.-]+",?)+\}\})<\/script>/
+
+export function appCsp(origin: string, shell?: string): string {
   const u = new URL(origin)
   const ws = `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}`
+  const map = shell?.match(IMPORT_MAP)?.[1]
+  const hash = map ? ` 'sha256-${btoa(String.fromCharCode(...sha256(utf8(map))))}'` : ''
   return [
     "default-src 'none'",
-    "script-src 'self'",
+    `script-src 'self'${hash}`,
     "style-src 'self'",
     "style-src-attr 'unsafe-inline'",
     "img-src 'self' blob: data:",

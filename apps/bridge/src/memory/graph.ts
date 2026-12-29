@@ -12,6 +12,7 @@ import {
   sanitizeExternal,
 } from '@talos-app/protocol'
 import { groupOf, isOwnNote } from './note-group.ts'
+import { atOnce, type Steps } from './pieces.ts'
 import { extractLinks, type FileIndex, resolveLinks } from './text.ts'
 
 export type GraphBody = Omit<MemoryGraphResultT, 'v' | 'id' | 'ts' | 'type' | 'request_id'>
@@ -40,6 +41,10 @@ const lastOf = (p: string) => {
 }
 
 export function buildGraph(g: GraphInput): WholeGraph {
+  return atOnce(graphSteps(g))
+}
+
+export function* graphSteps(g: GraphInput): Steps<WholeGraph> {
   const roots = g.roots.slice(0, 20)
   const rootIndex = new Map(roots.map((r, i) => [r.id, i]))
   // each note checked now, as the Memory listing checks it (the walk can be behind a marker or a move)
@@ -57,6 +62,7 @@ export function buildGraph(g: GraphInput): WholeGraph {
   const all: Array<{ r: string; p: string; t: string; m: number }> = []
   for (const r of roots)
     for (const [p, info] of g.files.get(r.id) ?? new Map<string, { title: string; mtimeMs: number }>()) {
+      yield
       if (!isOwnNote(p) || !visible(r.id, p)) continue
       const name = p.slice(p.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '')
       all.push({ r: r.id, p, t: sanitizeExternal(info.title || name, MEMORY_GRAPH_TITLE_MAX), m: info.mtimeMs })
@@ -67,6 +73,7 @@ export function buildGraph(g: GraphInput): WholeGraph {
   // candidate files by the last part of their name, per root: the only ones a link can resolve to
   const byLast = new Map<string, Map<string, string[]>>()
   for (const n of all) {
+    yield
     let m = byLast.get(n.r)
     if (!m) {
       m = new Map()
@@ -85,6 +92,7 @@ export function buildGraph(g: GraphInput): WholeGraph {
   const seen = new Set<string>()
   const groups = all.map((n) => groupOf(n.p, ''))
   for (const [from, n] of all.entries()) {
+    yield
     const text = g.read(n.r, n.p)
     if (text === null) continue
     groups[from] = groupOf(n.p, text)

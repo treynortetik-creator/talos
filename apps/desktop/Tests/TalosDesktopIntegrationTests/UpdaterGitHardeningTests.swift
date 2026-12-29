@@ -621,10 +621,12 @@ extension UpdaterGitHardeningTests {
 /// download being checked is built by hardened calls from an explicit address.
 @Suite("Auto clone: git in the folder", .serialized, .enabled(if: AutoCloneWorld.git != nil))
 struct CloneGitHardeningTests {
-  @Test func theDownloadIsBuiltByHardenedCallsFromTheRepoAddressWithWholeHistory() throws {
+  @Test func restartingAGitSetupStillUsesHardenedCallsAndWholeHistory() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
-    #expect(w.provisioner({ w.viaArchive(&$0) }).run() == .ok(clone: w.dest))
+    try #require(w.provisioner().run() == .ok(clone: w.dest))
+    #expect(w.provisioner({ w.viaArchive(&$0); $0.startOver = true }).run() == .ok(clone: w.dest))
+    #expect(AutoUpdater.route(for: w.dest) == .clone)
     let log = (try String(contentsOfFile: w.home + "/git.log", encoding: .utf8)).split(separator: "\n").filter { $0.hasPrefix("git ") }
     let fetch = try #require(log.first { $0.contains(" fetch ") })
     #expect(fetch.contains("-c protocol.allow=never") && fetch.contains("-c credential.helper=") && fetch.contains("-c core.sshCommand="))
@@ -639,12 +641,14 @@ struct CloneGitHardeningTests {
       ["/bin/bash", AutoCloneWorld.applyScriptPath, "--preflight", "--checkout", w.dest, "--result", w.home + "/pf.json"],
       env: ["PATH": "/usr/bin:/bin", "HOME": w.home, "GIT_CONFIG_GLOBAL": "/dev/null"], timeout: 60)
     #expect(out.ok, "\(out.err)\(out.out)")
+    #expect(w.provisioner({ w.viaArchive(&$0); $0.startOver = true; $0.findGit = { _ in nil } }).run() == .ok(clone: w.dest))
+    #expect(AutoUpdater.route(for: w.dest) == .archive(git: nil))
   }
 
   @Test func aFolderAlreadyThereIsNotReadByGitWhenItsPreflightRefuses() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
-    #expect(w.provisioner({ w.viaArchive(&$0) }).run() == .ok(clone: w.dest))
+    try #require(w.provisioner().run() == .ok(clone: w.dest))
     // an agent plants an fsmonitor program in the clone's own config, then the setup runs again
     let marker = w.home + "/fsmonitor-ran"
     try Data("#!/bin/bash\ntouch '\(marker)'\nexit 0\n".utf8).write(to: URL(fileURLWithPath: w.home + "/evil.sh"))
@@ -660,7 +664,7 @@ struct CloneGitHardeningTests {
   @Test func aFolderAlreadyThereWithNoScriptToCheckItIsNeverReused() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
-    #expect(w.provisioner({ w.viaArchive(&$0) }).run() == .ok(clone: w.dest))
+    try #require(w.provisioner().run() == .ok(clone: w.dest))
     try? FileManager.default.removeItem(atPath: w.home + "/git.log")
     guard case .failed(.clone, _) = w.provisioner({ w.viaArchive(&$0); $0.preflightScript = nil }).run() else { Issue.record("expected a refusal"); return }
     #expect(w.gitCalls(containing: " rev-parse ") == 0)

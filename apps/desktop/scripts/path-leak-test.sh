@@ -17,7 +17,7 @@ mk "$T/clean"
 mk "$T/user" "$U/someone/x/apps/desktop/.build/Objects/a.o"
 mk "$T/home" "/home/alex/stuff"
 mk "$T/checkout" "/opt/work/talos/apps/desktop/Sources/A.swift"
-mk "$T/textonly"; printf '%s/someone/x\n' "$U" > "$T/textonly/Talos.app/Contents/notes.txt"
+mk "$T/textonly"; printf '%s/someone/x\n%s/another/y\n' "$U" "$U" > "$T/textonly/Talos.app/Contents/build notes:1.txt"
 
 bash "$CHECK" "$T/clean" /opt/work/talos >/dev/null 2>&1 && ok "clean app passes" || bad "clean app refused"
 out="$(bash "$CHECK" "$T/user" 2>&1)"; rc=$?
@@ -26,7 +26,9 @@ case "$out" in *someone*|*"$U/"*) bad "message prints the matched text" ;; *"Con
 HOME=/home/alex bash "$CHECK" "$T/home" >/dev/null 2>&1; [ $? = 1 ] && ok "\$HOME is refused" || bad "\$HOME not refused"
 bash "$CHECK" "$T/checkout" /opt/work/talos >/dev/null 2>&1; [ $? = 1 ] && ok "the checkout path is refused" || bad "checkout path not refused"
 bash "$CHECK" "$T/checkout" /opt/other >/dev/null 2>&1; [ $? = 0 ] && ok "another checkout path is not flagged" || bad "false positive on checkout"
-bash "$CHECK" "$T/textonly" >/dev/null 2>&1; [ $? = 1 ] && ok "a path in a text file of the bundle is refused too" || bad "text file not flagged"
+out="$(bash "$CHECK" "$T/textonly" 2>&1)"; rc=$?
+[ $rc = 1 ] && [[ "$out" == *" 2 build path(s)"* ]] && ok "paths at byte zero and after a newline are both refused" || bad "expected two paths in the text file"
+[[ "$out" == *"Contents/build notes:1.txt"* ]] && ok "the file name keeps its space and colon" || bad "wrong file name"
 mk "$T/case"; printf '\0%s\0' "/users/someone/x" >> "$T/case/Talos.app/Contents/MacOS/Talos"
 bash "$CHECK" "$T/case" >/dev/null 2>&1; [ $? = 1 ] && ok "a path in another case is refused" || bad "other-case path passed"
 mk "$T/route"; printf '\0%s\0' 'routes: { "/api/users/:id": {' >> "$T/route/Talos.app/Contents/MacOS/Talos"
@@ -36,5 +38,8 @@ bash "$CHECK" "$T/bare" >/dev/null 2>&1; [ $? = 1 ] && ok "another user's home f
 mk "$T/unread"; chmod 000 "$T/unread/Talos.app/Contents/MacOS/Talos"
 bash "$CHECK" "$T/unread" >/dev/null 2>&1; rc=$?; chmod 644 "$T/unread/Talos.app/Contents/MacOS/Talos"
 [ $rc = 2 ] && ok "an unreadable file fails the check (exit 2)" || bad "unreadable file gave exit $rc"
+chmod 000 "$T/unread/Talos.app/Contents"
+bash "$CHECK" "$T/unread" >/dev/null 2>&1; rc=$?; chmod 755 "$T/unread/Talos.app/Contents"
+[ $rc = 2 ] && ok "an unreadable folder fails the check (exit 2)" || bad "unreadable folder gave exit $rc"
 bash "$CHECK" "$T/none" >/dev/null 2>&1; [ $? = 64 ] && ok "a missing target is a usage error, not a pass" || bad "missing target passed"
 [ $fail = 0 ] && echo "path-leak-test: all passed" || { echo "path-leak-test: FAILED" >&2; exit 1; }

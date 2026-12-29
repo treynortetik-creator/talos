@@ -436,7 +436,5 @@ export function featureState(
 }
 
 export function useFeature(name: string): FeatureState {
-  const presence = useTalos((s) => s.presence)
-  const relay = useTalos((s) => s.relayFeatures)
-  return featureState(presence, relay, name)
+  return useTalos((s) => featureState(s.presence, s.relayFeatures, name))
 }

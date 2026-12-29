@@ -1,7 +1,7 @@
 // Work in flight that a reload for a new build must not interrupt: a message or Run being signed and saved or written to the
 // socket and not yet acked, a card answer or setting change waiting for its ack. The socket client holds while it works;
 // UpdateReady (features/pwa) waits for none. Kept apart from appUpdate.ts: the socket layer imports this, and appUpdate reads
-// the build's own version (import.meta.env).
+// the build's own version from the page.
 import { createStore } from 'zustand/vanilla'
 
 /** A hold older than this lets go by itself: a hung device store must not block the very reload that would cure it. */

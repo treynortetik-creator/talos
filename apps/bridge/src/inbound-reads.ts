@@ -58,6 +58,7 @@ export const readsFrames = {
         // 50 MB and a Nyx call waits up to 10 s; the upload and voice services bound their own work, and an upload's cap of
         // two at once (src/files/put.ts) limits it.
         if (
+          it.frame.type === 'memory.graph' ||
           it.frame.type === 'files.put' ||
           it.frame.type === 'files.folder' || // one at a time (src/files/folder-drop.ts)
           it.frame.type === 'readiness.request' ||
@@ -275,7 +276,9 @@ export const readsFrames = {
                   linux: 'The memory graph is not available on this computer.',
                 }),
               )
-            out = readAnswerFrame(now(), 'memory.graph_result', f.request_id, m.graph(f.cursor))
+            const page = await m.graph(f.cursor)
+            if (!ctx.devices.pinnedKey(f.device_id)) return
+            out = readAnswerFrame(now(), 'memory.graph_result', f.request_id, page)
           } else if (f.type === 'memory.tree')
             out = readAnswerFrame(now(), 'memory.listing', f.request_id, await m.tree(f))
           else if (f.type === 'memory.read') out = readAnswerFrame(now(), 'memory.file', f.request_id, await m.read(f))

@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "node ../../scripts/typecheck.mjs",
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node precompress.mjs",
     "preview": "vite preview",
     "test": "vitest run"
   },

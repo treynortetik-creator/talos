@@ -177,8 +177,9 @@ export const useBridgeWarm = (): BridgeCan => useBridgeCan('warm')
 type BridgeCan = 'on' | 'old' | 'waiting'
 function useBridgeCan(what: 'rewind' | 'folder_drop' | 'warm'): BridgeCan {
   const { status, statusHello } = useStore(useThreadSessionsController().store)
-  const presence = useTalos((s) => s.presence)
-  if (!presence.bridge_online || !status || statusHello !== presence.features_at) return 'waiting'
+  const online = useTalos((s) => s.presence.bridge_online)
+  const featuresAt = useTalos((s) => s.presence.features_at)
+  if (!online || !status || statusHello !== featuresAt) return 'waiting'
   return status[what] ? 'on' : 'old'
 }
 
@@ -188,13 +189,14 @@ function useBridgeCan(what: 'rewind' | 'folder_drop' | 'warm'): BridgeCan {
  */
 export function useSaveKey(): boolean {
   const { status, statusHello } = useStore(useThreadSessionsController().store)
-  const presence = useTalos((s) => s.presence)
+  const online = useTalos((s) => s.presence.bridge_online)
+  const featuresAt = useTalos((s) => s.presence.features_at)
   const relay = useTalos(
     (s) => s.relayFeatures.includes(SECRET_NEW_FEATURE) && s.relayFeatures.includes(SECRET_CARD_FEATURE),
   )
   if (!relay) return false
-  if (!presence.bridge_online) return status ? status.save_key === true : true
-  return status?.save_key === true && statusHello === presence.features_at
+  if (!online) return status ? status.save_key === true : true
+  return status?.save_key === true && statusHello === featuresAt
 }
 
 /** What the app shows for one thread. */

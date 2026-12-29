@@ -15,9 +15,9 @@ APPINFO="$(codesign -dv --verbose=4 "$APP" 2>&1)" || { echo "python-signature-ch
 TEAM="$(team_of "$APPINFO")"
 bad=0 count=0
 fail() { echo "python-signature-check: ${f#"$APP"/}: $*" >&2; bad=1; }
-while IFS= read -r -d '' f; do
-  IFS= read -r kind < <(file -b -h -- "$f" 2>/dev/null) || true
-  case "$kind" in Mach-O*) ;; *) continue ;; esac
+programs="$(bash "$(dirname "$0")/nested-code.sh" "$APP" --python)" || exit 1
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
   count=$((count + 1))
   codesign --verify --strict "$f" 2>/dev/null || { fail "is not signed, or its signature does not verify"; continue; }
   archs="$(lipo -archs "$f" 2>/dev/null)" || { fail "its architectures could not be read"; continue; }
@@ -29,7 +29,7 @@ while IFS= read -r -d '' f; do
     ents="$(codesign -d --arch "$a" --entitlements - --xml "$f" 2>/dev/null)"
     case "$ents" in *"<key>"*) fail "the $a slice carries entitlements; python gets none" ;; esac
   done
-done < <(find "$TREE" -type f -print0)
+done <<<"$programs"
 [ "$count" -gt 0 ] || { echo "python-signature-check: no program found under $TREE" >&2; exit 1; }
 [ "$bad" = 0 ] || exit 1
 echo "python-signature-check: $count program files signed ($([ "$STAMPED" = 1 ] && echo 'hardened runtime, timestamped' || echo 'hardened runtime'))"

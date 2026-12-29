@@ -77,7 +77,7 @@ PATH="$(dirname "$NODE"):$PATH"; export PATH
 # the one native package: without it the new relay could not start
 ( cd "$ROOT/apps/relay" && "$NODE" -e 'new (require("better-sqlite3"))(":memory:").close()' ) </dev/null 2>/dev/null || no "its database package is missing"
 [ -d "$BEFORE" ] || set_aside || no "its files could not be set aside"
-( cd "$ROOT/apps/web" && NODE_ENV=production "$NODE" node_modules/vite/bin/vite.js build ) </dev/null >/dev/null || no "the web app could not be built"
+( cd "$ROOT/apps/web" && NODE_ENV=production "$NODE" node_modules/vite/bin/vite.js build && "$NODE" precompress.mjs ) </dev/null >/dev/null || no "the web app could not be built"
 ( cd "$ROOT/apps/relay" && "$NODE" scripts/build.mjs ) </dev/null >/dev/null || no "the relay could not be built"
 : > "$BEFORE/restarted" || no "its files could not be set aside"
 restart || no "the new one did not answer"

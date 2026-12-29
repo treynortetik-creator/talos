@@ -210,7 +210,7 @@ struct CloneProvisionerTests {
     #expect(r == .ok(clone: w.dest), "\(r)")
     let listed = try String(contentsOfFile: lists + "/" + w.tagSha, encoding: .utf8).split(separator: "\n").map(String.init)
     let sum = ProcessRunner.run(["/usr/bin/shasum", "-a", "256", w.dest + "/install.sh"], timeout: 30 * waitScale).out.split(separator: " ")[0]
-    #expect(listed.contains("\(sum) install.sh") && listed.contains { $0.hasSuffix(" assets/art") } && !listed.contains { $0.contains(".git/") }, "\(listed)")
+    #expect(listed.contains("\(sum) install.sh") && !listed.contains { $0.hasSuffix(" assets/art") || $0.hasSuffix(" .talos-commit") }, "\(listed)")
     let b = try AutoCloneWorld()
     defer { b.cleanUp() }
     try Data().write(to: URL(fileURLWithPath: b.home + "/blocked"))
@@ -218,18 +218,17 @@ struct CloneProvisionerTests {
     #expect(again == .ok(clone: b.dest), "\(again)")
   }
 
-  @Test func theFirstSetupCompletesTheCheckedArchiveFromThePinnedCommit() throws {
+  @Test func firstSetupWithGitUsesTheCheckedArchiveAlone() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
     let steps = StepLog()
     let r = w.provisioner({ w.viaArchive(&$0) }).run { s, st in steps.add(s, st) }
     #expect(r == .ok(clone: w.dest), "\(r)")
-    #expect(w.gitCalls(containing: " clone ") == 0 && w.gitCalls(containing: " ls-remote ") == 0, "no git clone or lookup: the tarball is the source")
-    #expect(try String(contentsOfFile: w.dest + "/assets/art", encoding: .utf8) == "picture")
-    #expect(try w.git(["-C", w.dest, "rev-parse", "HEAD"]) == w.tagSha)
-    #expect(try w.git(["-C", w.dest, "rev-parse", "--show-toplevel"]) == w.dest)
-    #expect(try w.git(["-C", w.dest, "status", "--porcelain", "--ignored"]) == "")
-    #expect(try w.git(["-C", w.dest, "remote", "get-url", "origin"]) == w.url)
+    #expect(w.gitCalls(containing: "") == 0)
+    #expect(!FileManager.default.fileExists(atPath: w.dest + "/assets"))
+    #expect(!FileManager.default.fileExists(atPath: w.dest + "/.git"))
+    #expect(AgentFolderSetup.downloadCommit(w.dest) == w.tagSha)
+    #expect(AutoUpdater.route(for: w.dest) == .archive(git: nil))
     #expect(FileManager.default.fileExists(atPath: w.dest + "/install.sh"))
     #expect(!FileManager.default.fileExists(atPath: w.dest + "/main-only.txt"), "the tag's code")
     // git archive's group-writable modes are tightened: the app's own judge accepts the copy
@@ -241,10 +240,10 @@ struct CloneProvisionerTests {
     #expect(w.provisioner({ w.viaArchive(&$0) }).run() == .ok(clone: w.dest), "a second run reuses it")
   }
 
-  @Test func aTarballWithAnExtraOrChangedFileIsRefusedAtTheStatusCheckEvenWithItsOwnMatchingHash() throws {
+  @Test func rebuildingAnExistingGitCheckoutStillChecksTheArchiveAgainstTheCommit() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
-    // an asset that someone altered AND whose hash was stamped to match: the hash passes, the commit's own tree does not
+    try #require(w.provisioner().run() == .ok(clone: w.dest))
     for (label, change) in [("an extra file", "echo evil > talos-0.1.4/extra.txt"), ("a changed file", "echo '# changed' >> talos-0.1.4/install.sh")] {
       let work = w.home + "/tamper"
       try? FileManager.default.removeItem(atPath: work)
@@ -257,10 +256,10 @@ struct CloneProvisionerTests {
       try FileManager.default.moveItem(atPath: w.home + "/altered.tar.gz", toPath: w.home + "/altered/mac-v0.1.4/talos-source-mac-v0.1.4.tar.gz")
       let sum = ProcessRunner.run(["/usr/bin/shasum", "-a", "256", w.home + "/altered/mac-v0.1.4/talos-source-mac-v0.1.4.tar.gz"], timeout: 30)
       let altered = sum.out.split(separator: " ").first.map(String.init) ?? ""
-      let result = w.provisioner({ c in w.viaArchive(&c); c.expectedSourceSHA256 = altered; c.sourceBase = TestTemp.fileURL(w.home + "/altered") }).run()
+      let result = w.provisioner({ c in w.viaArchive(&c); c.startOver = true; c.expectedSourceSHA256 = altered; c.sourceBase = TestTemp.fileURL(w.home + "/altered") }).run()
       guard case .failed(.clone, let why) = result else { Issue.record("\(label): expected a clone failure, got \(result)"); continue }
       #expect(why.contains("not exactly the release's commit") && why.contains("Nothing was kept"), "\(label): \(why)")
-      #expect(!FileManager.default.fileExists(atPath: w.dest) && w.leftovers().isEmpty, "\(label): nothing kept")
+      #expect(AutoUpdater.route(for: w.dest) == .clone && w.leftovers().isEmpty, "\(label): original checkout kept")
     }
   }
 

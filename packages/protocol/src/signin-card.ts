@@ -16,15 +16,7 @@ import { cleanSignInCode, SIGNIN_URL_MAX, signInUrlAllowed } from './signin-rule
 
 export const SIGNIN_CODE_FIELD = 'code'
 
-/** Files in `$TALOS_APP_HOME`. The sign-in is the whole computer's, so they are not in a thread's folder. */
-export const SIGNIN_FILES = {
-  /** The supervisor writes: the login waiting for a code, or how the last one ended. */
-  state: 'signin.json',
-  /** The bridge writes, the supervisor takes by rename: the owner's signed Send. */
-  answer: 'signin-answer.json',
-  /** The bridge writes while the app it talks through can draw the code box. */
-  app: 'signin-app.json',
-} as const
+export { SIGNIN_FILES } from './guard-files.ts'
 
 /** The supervisor rewrites signin.json at every look (about a second) while a login waits; older than this proves nothing. */
 export const SIGNIN_STATE_FRESH_MS = 15_000

@@ -1,17 +1,32 @@
 #!/usr/bin/env bun
 // `talos-app` entry (spec 4.8). Thin on purpose: `talos-app subagent-tee` is Claude Code's `subagentStatusLine` command,
 // run every few seconds while subagent rows are on screen, and must exit in under 100 ms (docs/SUBAGENTS.md 5.2). So it
-// is dispatched here, before the rest of the CLI (relay, sqlite, MCP SDK) is loaded, and so are `rollback` and `restore-last-good` (they have to work
-// when the packages are broken); every other command loads
-// cli-main.ts on demand. Type exports are erased at build time, so importing them loads nothing.
-import { workerCliRefusal } from './worker/cli-refusal.ts'
-
+// is dispatched here, before the rest of the CLI (relay, sqlite, MCP SDK) is loaded, as are the per-call hooks,
+// `rollback` and `restore-last-good` (they have to work when the packages are broken).
 export type { CliDeps, CliIO } from './cli-main.ts'
 
 type Main = typeof import('./cli-main.ts')
 
+async function runGuardHook(args: string[]): Promise<number> {
+  try {
+    const { mainGuardHook } = await import('./guards/hook.ts')
+    if ((await mainGuardHook(args)) === 0) return 0
+  } catch {
+    // Claude Code lets the call through on a crash, so even a failed import needs a PreToolUse answer.
+  }
+  const hookSpecificOutput = {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'deny',
+    permissionDecisionReason:
+      'Talos blocked this call because the guard could not run. Restart the session and try again.',
+  }
+  process.stdout.write(`${JSON.stringify({ hookSpecificOutput })}\n`)
+  return 0
+}
+
 export async function runCli(...args: Parameters<Main['runCli']>): ReturnType<Main['runCli']> {
-  // a thread's own session runs only the commands on its allow list: checked before any of the early dispatches below
+  if (args[0][0] === 'guard-hook') return runGuardHook(args[0].slice(1))
+  const { workerCliRefusal } = await import('./worker/cli-refusal.ts')
   const refusal = workerCliRefusal(args[0], args[2] ?? process.env, args[3]?.cwd)
   if (refusal) {
     args[1].err(refusal)
@@ -35,6 +50,8 @@ export async function runCli(...args: Parameters<Main['runCli']>): ReturnType<Ma
 
 if (import.meta.main) {
   const argv = process.argv.slice(2)
+  if (argv[0] === 'guard-hook') process.exit(await runGuardHook(argv.slice(1)))
+  const { workerCliRefusal } = await import('./worker/cli-refusal.ts')
   const refusal = workerCliRefusal(argv, process.env)
   if (refusal) {
     process.stderr.write(`${refusal}\n`)

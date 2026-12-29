@@ -6,12 +6,15 @@ import {
   REWIND_FEATURE,
   THREAD_SESSIONS_FEATURE,
   type ThreadT,
+  WAITING_EDIT_FEATURE,
   type WorkersStatusT,
 } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Profiler } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Composer } from '../../src/features/composer/Composer.tsx'
 import { ThreadFilesScreen } from '../../src/features/files/ThreadFiles.tsx'
 import { MemoryTab } from '../../src/features/threads/overview/OtherTabs.tsx'
 import { ThreadOverviewPage } from '../../src/features/threads/overview/ThreadOverview.tsx'
@@ -19,9 +22,20 @@ import { ThreadSettings } from '../../src/features/threads/ThreadSettings.tsx'
 import { Timeline } from '../../src/features/threads/Timeline.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
+import { onPresence } from '../../src/lib/socket-frames-threads.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
-import { LocationProbe, makeCard, setup } from '../cards/helpers.tsx'
+import { LocationProbe, makeCard, renderWith, setup } from '../cards/helpers.tsx'
+
+const tripThread: ThreadT = {
+  id: 'trip',
+  name: 'Trip',
+  kind: 'agent',
+  order: 2,
+  notify: 'all',
+  archived: false,
+  created_at: '2026-10-28T00:00:00.000Z',
+}
 
 // #1628: the Memory link in a thread's settings opens the agent's own memory folder in Thread files, with Nyx beside it as an
 // extra. It opened the Nyx screen, which with no Nyx connected shows only an address to fill in.
@@ -29,20 +43,11 @@ describe('memory link', () => {
   afterEach(cleanup)
 
   const NOTE = 'memory/2026-12-16.md'
-  const trip: ThreadT = {
-    id: 'trip',
-    name: 'Trip',
-    kind: 'agent',
-    order: 2,
-    notify: 'all',
-    archived: false,
-    created_at: '2026-10-28T00:00:00.000Z',
-  }
 
   function seed(files: Record<string, string>, extra: Record<string, unknown> = {}, own: Partial<ThreadT> = {}) {
     const c = setup({ files: { root: '/Users/alex/talos-agent', files } })
     const cur = c.store.getState().config as AgentConfigT
-    const next = AgentConfig.parse({ ...cur, threads: [...cur.threads, { ...trip, ...own }], ...extra })
+    const next = AgentConfig.parse({ ...cur, threads: [...cur.threads, { ...tripThread, ...own }], ...extra })
     c.store.setState((s) => ({
       ...s,
       config: next,
@@ -88,16 +93,7 @@ describe('memory link', () => {
 describe('overview', () => {
   afterEach(cleanup)
 
-  const trip: ThreadT = {
-    id: 'trip',
-    name: 'Trip',
-    kind: 'agent',
-    order: 2,
-    notify: 'all',
-    archived: false,
-    created_at: '2026-10-28T00:00:00.000Z',
-    session_opts: { model: 'opus', idle_park_min: 30 },
-  }
+  const trip: ThreadT = { ...tripThread, session_opts: { model: 'opus', idle_park_min: 30 } }
   const garden: ThreadT = { ...trip, id: 'garden', name: 'Garden', order: 3 }
 
   function seed(extra: Record<string, unknown> = {}): FakeClient {
@@ -332,7 +328,7 @@ describe('rewind bridge feature', () => {
     bridge_online: online,
     last_seen: AT,
     queue_depth: 0,
-    features: [THREAD_SESSIONS_FEATURE],
+    features: [THREAD_SESSIONS_FEATURE, WAITING_EDIT_FEATURE],
     features_at: hello,
   })
   /** `workers.status` as a bridge from before rewind sends it, and as this one does. */
@@ -344,14 +340,7 @@ describe('rewind bridge feature', () => {
     at: AT,
   }
   const newMac = { ...oldMac, rewind: true } as WorkersStatusT
-  const thread = {
-    id: 'trip',
-    name: 'Trip',
-    kind: 'user',
-    session: 'dedicated',
-    runtime: 'sdk',
-    archived: false,
-  } as unknown as ThreadT
+  const thread: ThreadT = { ...tripThread, session: 'dedicated', runtime: 'sdk' }
   const msg = (i: number, author: 'owner' | 'agent'): MessageT => ({
     id: `m_${i}`,
     thread_id: 'trip',
@@ -366,14 +355,15 @@ describe('rewind bridge feature', () => {
   })
 
   const say = (client: FakeClient, status: WorkersStatusT) => act(() => client.emit('workers.status', { status }))
-  const connect = (client: FakeClient, p: PresenceT) => act(() => client.store.setState({ presence: p }))
+  const connect = (client: FakeClient, p: PresenceT) =>
+    act(() => onPresence({ set: client.store.setState, appliedSync: { seen: false } } as never, p as never))
+  const painted = vi.fn()
 
   async function mount(o: { mac?: WorkersStatusT; relay?: string[] } = {}) {
     const client = setup({})
     client.loadHistory = vi.fn(async () => ({ hasMore: false }))
     client.sendOwnerFrame = vi.fn(async () => {})
     client.store.setState((s) => ({
-      ...s,
       threads: [...s.threads, thread],
       messages: { ...s.messages, trip: [msg(1, 'owner'), msg(2, 'agent')] },
       lastSeq: 2,
@@ -382,12 +372,12 @@ describe('rewind bridge feature', () => {
       relayFeatures: o.relay ?? [THREAD_SESSIONS_FEATURE, REWIND_FEATURE],
       presence: presence(),
     }))
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <Timeline threadId="trip" scrollRef={{ current: null }} onOpenItem={vi.fn()} />
-        </MemoryRouter>
-      </ClientProvider>,
+    renderWith(
+      <Profiler id="chat" onRender={painted}>
+        <Timeline threadId="trip" scrollRef={{ current: null }} onOpenItem={vi.fn()} />
+        <Composer threadId="trip" />
+      </Profiler>,
+      client,
     )
     await act(async () => {}) // the fake client's own first `ready` (it carries no status) comes before what the test says
     if (o.mac) say(client, o.mac)
@@ -406,11 +396,15 @@ describe('rewind bridge feature', () => {
       expect(item()).toBeNull()
     })
 
-    it('goes while the Mac is offline', async () => {
+    it('keeps the chat still for a queue change and drops missing features', async () => {
       const client = await mount({ mac: newMac })
-      connect(client, presence(AT, false))
-      await openMenu()
-      expect(item()).toBeNull()
+      painted.mockClear()
+      connect(client, { ...presence(), last_seen: LATER, queue_depth: 2 })
+      expect(painted).not.toHaveBeenCalled()
+      expect(client.store.getState().presence.queue_depth).toBe(2)
+      connect(client, { ...presence(), features: [THREAD_SESSIONS_FEATURE] })
+      expect(client.store.getState().presence.features).toEqual([THREAD_SESSIONS_FEATURE])
+      expect(painted).toHaveBeenCalled()
     })
 
     it('goes at once when another bridge takes over, and comes back only when that one says it can', async () => {
@@ -423,6 +417,8 @@ describe('rewind bridge feature', () => {
       expect(item()).toBeNull()
       say(client, newMac)
       expect(item()).toBeTruthy()
+      connect(client, presence(LATER, false))
+      expect(item()).toBeNull()
     })
 
     it('reads it from `ready` too (the app opened after the Mac spoke)', async () => {

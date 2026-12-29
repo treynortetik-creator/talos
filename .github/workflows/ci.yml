@@ -108,15 +108,6 @@ jobs:
           rm -rf "$d" && mkdir -m 700 "$d"
           echo "SUITE_TMP=$d" >> "$GITHUB_ENV"
           echo "the suites' TMPDIR is $d"
-      # setup-python's 3.12 is not used here: the runner's own python3 must be 3.12, and the deps go into this run's own venv
-      # (scripts/companion-art.test.ts reads TALOS_ART_PYTHON), never into the runner user's Python
-      - name: Python 3.12 and the companion-art checks' deps (scripts/companion-art.test.ts), in this run's own venv
-        run: |
-          v="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)" || v=""
-          [ "$v" = 3.12 ] || { echo "::error::refusing: this job needs python3 3.12 on the runner; it has ${v:-no python3}"; exit 1; }
-          python3 -m venv "$RUN_TMP/py" || { echo "::error::refusing: python3 -m venv failed on this runner (no venv module?)"; exit 1; }
-          "$RUN_TMP/py/bin/python3" -m pip install --quiet --no-cache-dir -r assets/mascot/3d/requirements.txt
-          echo "TALOS_ART_PYTHON=$RUN_TMP/py/bin/python3" >> "$GITHUB_ENV"
       - name: No personal data (generic list; warns by default, see docs/CI-LOCAL.md, "The personal-data scan")
         continue-on-error: true
         run: pnpm check:personal

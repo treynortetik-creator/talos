@@ -269,14 +269,17 @@ def commit_of(src):
     """The short commit of the source: git's when src is in a clone and git is real (never Apple's stub), else the first 7 characters
     of .talos-commit / .talos-source.json (a release tarball has no .git)."""
     git_bin = _tg.real_git()
-    if git_bin and _tg.git_dir_above(src):
+    root = _tg.git_dir_above(src)
+    stamp = _tg.source_commit(src)[:7]
+    # A repository above a stamped download (for example, a home folder) has its own unrelated commit.
+    if git_bin and root and (not stamp or root in (src, os.path.dirname(src))):
         try:
             r = subprocess.run([git_bin, "-C", src, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=10)
             if r.returncode == 0:
                 return r.stdout.strip()
         except Exception:
             pass
-    return _tg.source_commit(src)[:7]
+    return stamp
 
 
 def stage(src, tmp, version):

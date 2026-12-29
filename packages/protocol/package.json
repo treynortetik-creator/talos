@@ -3,9 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
     "./event-loop-stall": "./src/event-loop-stall.ts",
+    "./guard-files": "./src/guard-files.ts",
     "./guarded-fetch": "./src/guarded-fetch.ts",
     "./help-content": "./src/help-content.ts",
     "./plain-call": "./src/plain-call.ts",

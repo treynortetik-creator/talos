@@ -1,6 +1,7 @@
 // Thread list, agent status, presence, read marks and the agent config the Mac pushes.
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
 import { type FrameOf, hostOf, ownValue, THREAD_SESSIONS_FEATURE, type ThreadT } from '@talos-app/protocol'
+import { shallow } from 'zustand/shallow'
 import { rememberHost } from './hostWords.ts'
 import { withSleep } from './lastUsed.ts'
 import type { FrameContext } from './socket-frames-context.ts'
@@ -27,13 +28,15 @@ export function onPresence(ctx: FrameContext, frame: FrameOf<'presence'>): void 
   // the bridge went away: the next one may be an older build, or another Mac, so what was learned about it is dropped
   if (!frame.bridge_online) appliedSync.seen = false
   rememberHost(hostOf(frame.features)) // the words before sign-in and while offline (lib/hostWords.ts)
-  set(() => ({
+  set((s) => ({
     // the bridge's features ride every presence (S1.5): dropping them here hid Schedules behind "Update Talos"
     presence: {
       bridge_online: frame.bridge_online,
       last_seen: frame.last_seen,
       queue_depth: frame.queue_depth,
-      ...(frame.features ? { features: frame.features } : {}),
+      ...(frame.features
+        ? { features: shallow(s.presence?.features, frame.features) ? s.presence.features : frame.features }
+        : {}),
       ...(frame.features_at ? { features_at: frame.features_at } : {}),
       ...(frame.superseded ? { superseded: true } : {}),
       ...(frame.new_mac !== undefined ? { new_mac: frame.new_mac } : {}), // a new Mac asks to take over, or did (NewMacAsk)

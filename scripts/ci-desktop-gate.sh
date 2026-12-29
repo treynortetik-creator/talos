@@ -22,7 +22,7 @@ paths=(
   package.json scripts/version.mjs scripts/ci-desktop-gate.sh scripts/ci-local.sh scripts/ci-local/
   # read by the Swift Core tests
   packages/protocol/fixtures/
-  packages/protocol/src/dialog-files.ts packages/protocol/src/main-restart.ts packages/protocol/src/pgp-words.ts
+  packages/protocol/src/dialog-files.ts packages/protocol/src/guard-files.ts packages/protocol/src/main-restart.ts packages/protocol/src/pgp-words.ts
   packages/protocol/src/release-manifest.ts packages/protocol/src/run.ts packages/protocol/src/supervisor.ts
   packages/protocol/src/thread-sessions.ts packages/protocol/src/workers-unreadable.ts packages/protocol/src/session.ts
   apps/bridge/src/apps/direct-oauth.ts apps/bridge/src/pane-run.ts apps/bridge/src/worker/handoff.ts

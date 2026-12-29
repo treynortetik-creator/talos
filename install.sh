@@ -589,7 +589,7 @@ $_n
       WHOSE="it may be this Mac's tools or something in your folder"; NEXT="fix what the FAIL lines name"; KITS=1
       for f in ${GATE_FAILS:--}; do [ "$f" != - ] && cmp -s "$KIT/$f" "$AGENT_DIR/$f" 2>/dev/null || KITS=0; done
       [ "$KITS" = 1 ] && WHOSE="the failing tests are the kit's own ($(printf '%s' "$GATE_FAILS" | tr '\n' ' ' | sed 's/ $//')), unchanged in your folder: a problem in this kit or this Mac's tools, not in your notes" \
-        && NEXT="update the kit: git -C $(printf '%q' "$REPO") pull (if that brings nothing new, the fix is not out yet: report the FAIL lines and wait)"
+        && NEXT="update Talos in the app (if that brings nothing new, the fix is not out yet: report the FAIL lines and wait)"
       fail 1 "THE GATE FAILED (the FAIL lines are above): $WHOSE. The carry is not done and nothing after the upgrade was written. What to do: 1) roll back: bash $(printf '%q' "$KIT/scripts/upgrade.sh") --rollback $(printf '%q' "${BACKUP:-<the backup folder upgrade.sh printed>}") --into $Q_AGENT; 2) $NEXT; 3) run ./install.sh --agent-dir $Q_AGENT --apply again. Without the rollback a new run tests the same copies in your folder, so a fixed kit does not reach them."
     fi
     printf 'gate=passed\n' >> "$CARRY_FILE"

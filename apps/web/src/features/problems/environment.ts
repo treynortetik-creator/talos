@@ -1,6 +1,7 @@
 // What a problem report may say about where it happened: versions and the kind of device, from the same sources
 // "Copy diagnostics" uses. Nothing here can hold a message, a name or an address.
 import { PROTOCOL_VERSION, type ProblemT } from '@talos-app/protocol'
+import { RUNNING_VERSION } from '../../lib/appUpdate.ts'
 import { detectShell } from '../../lib/native/detect.ts'
 import { isNativeShell } from '../../lib/native.ts'
 import { iosAppVersion, macAppVersion } from '../health/diagnostics.ts'
@@ -13,7 +14,7 @@ export function deviceKind(): DeviceKind {
   return 'browser'
 }
 
-export const appVersion = (): string => import.meta.env.VITE_APP_VERSION ?? '0.0.0'
+export const appVersion = (): string => RUNNING_VERSION
 
 /** `{ app, protocol, shell? }`: the shell version is the Mac app's or the iPhone app's own, when this page runs in one. */
 export function versionsNow(relay?: string | null): ProblemT['versions'] {

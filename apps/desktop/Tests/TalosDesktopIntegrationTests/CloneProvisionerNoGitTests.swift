@@ -15,11 +15,13 @@ struct CloneProvisionerNoGitTests {
     c.findGit = { _ in nil }  // no safe git on this Mac
   }
 
-  @Test func theTarballRouteNeedsNoDeveloperToolsAndNoGit() throws {
+  @Test(arguments: [true, false]) func theTarballNeedsNoDeveloperToolsOrGit(homebrewGit: Bool) throws {
     let w = try AutoCloneWorld(clt: false)
     defer { w.cleanUp() }
     let steps = StepLog()
-    let r = w.provisioner({ noGit(w, &$0) }).run { s, st in steps.add(s, st) }
+    let r = w.provisioner({ c in
+      if homebrewGit { w.viaArchive(&c) } else { noGit(w, &c) }
+    }).run { s, st in steps.add(s, st) }
     #expect(r == .ok(clone: w.dest), "\(r)")
     #expect(w.order() == [], "Apple's installer was never asked for, and no git ran: \(w.order())")
     #expect(steps.states(.developerTools) == [], "the screen never shows the developer tools step")
@@ -68,15 +70,6 @@ struct CloneProvisionerNoGitTests {
     #expect(w.provisioner({ noGit(w, &$0); $0.env["TALOS_PYTHON"] = py }).run() == .ok(clone: w.dest))
     let log = try String(contentsOfFile: w.home + "/installer.log", encoding: .utf8)
     #expect(log.contains("py=\(py)"), "\(log)")
-  }
-
-  @Test func aSafeGitThatIsThereStillGivesTheUpdaterItsCheckoutWithoutAskingForTheTools() throws {
-    let w = try AutoCloneWorld(clt: false)  // `xcode-select -p` fails, but a Homebrew-style git exists
-    defer { w.cleanUp() }
-    let r = w.provisioner({ w.viaArchive(&$0) }).run()  // findGit answers the wrapper whatever it is asked
-    #expect(r == .ok(clone: w.dest), "\(r)")
-    #expect(!w.order().contains("install"), "\(w.order())")
-    #expect(try w.git(["-C", w.dest, "rev-parse", "HEAD"]) == w.tagSha)
   }
 
   @Test func theGitRouteStillAsksForTheToolsBecauseItCannotWorkWithoutThem() throws {

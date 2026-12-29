@@ -2,6 +2,7 @@
 // chunks and files a start never needs. Starting needs more than what index.html links: the routes (home, thread list,
 // inbox, approval cards, share target, settings) are React.lazy chunks that the entry script imports on first
 // render. The deny-list files are cached by sw.ts the first time they are fetched (features/pwa/runtimeAssets.ts).
+import { createHash } from 'node:crypto'
 import type { Plugin } from 'vite'
 
 type Entry = { url: string; size: number; revision: string | null }
@@ -63,6 +64,7 @@ export function heavyFiles(bundle: Record<string, BuiltFile>): Set<string> {
  */
 export function precachePolicy() {
   let heavy = new Set<string>()
+  let integrity: string | undefined
   const plugin: Plugin = {
     name: 'talos-precache-policy',
     apply: 'build',
@@ -71,6 +73,9 @@ export function precachePolicy() {
       order: 'post',
       handler(_options, bundle) {
         heavy = heavyFiles(bundle as unknown as Record<string, BuiltFile>)
+        // A deploy during installation must not cache another release's import map under this page's revision.
+        const shell = bundle['index.html']
+        if (shell?.type === 'asset') integrity = `sha256-${createHash('sha256').update(shell.source).digest('base64')}`
       },
     },
   }
@@ -79,7 +84,7 @@ export function precachePolicy() {
     return heavy.has(path) || DENY_PATHS.some((p) => p.test(path))
   }
   const transform = (entries: Entry[]) => ({
-    manifest: entries.filter((e) => !isDenied(e.url)),
+    manifest: entries.filter((e) => !isDenied(e.url)).map((e) => (e.url === 'index.html' ? { ...e, integrity } : e)),
     warnings: [] as string[],
   })
   return { plugin, transform }

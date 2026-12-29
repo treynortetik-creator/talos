@@ -1,27 +1,27 @@
 // Screen helper lane 3: the owner's consent, one card per app per Mac. The real bridge, FakeRelay and a signing FakeApp; the Mac's
 // screen socket is a fake that answers the way TalosDesktopCore's ScreenProtocol does and refuses what it refuses: an `allow`
 // whose owner signature, device or binding does not check out against devices.json allows nothing.
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   type CardT,
   CONFIG_PROPOSE_FEATURE,
+  DedicatedConfig,
   type JwkP256T,
   sha256Hex,
   verifyOwnerSignedString,
 } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
+import { loadExampleConfig, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
-import type { ScreenAnswer } from '../src/screen.ts'
-import { SCREEN_DENIED_BUNDLES, SCREEN_TEXT } from '../src/screen.ts'
-import { SCREEN_CONSENT_TEXT, SCREEN_NOT_NOW_MS } from '../src/screen-consent.ts'
+import { SCREEN_DENIED_BUNDLES, SCREEN_TEXT, type ScreenAnswer } from '../src/screen.ts'
+import { askOwnerText, SCREEN_CONSENT_TEXT, SCREEN_NOT_NOW_MS } from '../src/screen-consent.ts'
 import { callTool } from '../src/tools/index.ts'
 import { screenTransport } from '../src/tools/screen.ts'
-import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { eventually, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
 // the waits of one test (card, owner tap, Mac check, next try) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -123,27 +123,13 @@ class FakeMac {
 async function start(o: { features?: string[]; dedicated?: boolean } = {}) {
   h = await startHarness({
     relay: { relayFeatures: o.features ?? ['schedules/1', CONFIG_PROPOSE_FEATURE] },
-    ...(o.dedicated
-      ? {
-          config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-            ...c,
-            dedicated: { enabled: true },
-            threads: [
-              ...c.threads,
-              {
-                id: 'trip',
-                name: 'Trip',
-                kind: 'fixed',
-                order: 5,
-                notify: 'all',
-                archived: false,
-                created_at: '2026-10-28T00:00:00.000Z',
-                session: 'dedicated',
-              },
-            ],
-          })) as never,
-        }
-      : {}),
+    config: (c) => {
+      const general = c.threads[0]
+      if (!o.dedicated || !general) return c
+      c.dedicated = DedicatedConfig.parse({ enabled: true })
+      c.threads.push({ ...general, id: 'trip', name: 'Trip', order: 5, session: 'dedicated' })
+      return c
+    },
   })
   const x = h
   if (x.bridge.ctx.screenConsent) x.bridge.ctx.screenConsent.macName = () => 'Test Mac'
@@ -168,6 +154,30 @@ const updates = (x: Harness, id: string) =>
 const typeHi = (x: Harness) => callTool(x.bridge.ctx, 'screen_type', { text: 'hi' })
 
 describe('the first use of an app asks the owner once', () => {
+  for (const target of ['outbox', 'cards', "kv WHEN NEW.key LIKE 'scr:%'", "kv WHEN NEW.key = 'scr-made'"]) {
+    test(`failed write to ${target} leaves nothing and two retries send one card`, async () => {
+      const env = loadEnv({ TALOS_APP_HOME: tempHome(), TALOS_APP_BRIDGE: '1' })
+      writeFileSync(join(env.home, 'config.json'), JSON.stringify(loadExampleConfig('default')))
+      const bridge = await Bridge.create({ env, logger: nullLogger })
+      workers.push(bridge)
+      const { store, ledger, http, screenConsent } = bridge.ctx
+      screenConsent?.setRelayFeatures([CONFIG_PROPOSE_FEATURE])
+      screenTransport.request = async () => ({ ok: true, body: NOTES })
+      const send = spyOn(http, 'post').mockImplementation(async (f) => ({ ack: { ref: f.id } }))
+      store.db.run(`CREATE TEMP TRIGGER fault AFTER INSERT ON ${target} BEGIN SELECT RAISE(FAIL, 'fault'); END`)
+      const ask = () => askOwnerText(bridge.ctx, { ok: false, code: 'app_not_allowed', text: '', ask: ASK })
+      expect(await ask()).toContain('fault')
+      store.db.run('DROP TRIGGER fault')
+      expect(ledger.list()).toHaveLength(0)
+      expect(store.kvKeys('scr')).toEqual([])
+      expect(store.outboxCount()).toBe(0)
+      expect(send).not.toHaveBeenCalled()
+      await Promise.all([ask(), ask()])
+      expect(ledger.list('pending')).toHaveLength(1)
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+  }
+
   test('the tool answers at once and one card goes to the owner; asking again while it waits makes no second card', async () => {
     const { x } = await start()
     const t0 = Date.now()
@@ -223,31 +233,21 @@ describe('the first use of an app asks the owner once', () => {
     expect(x.notes.filter((n) => n.meta?.kind === 'card_action')).toHaveLength(0)
   })
 
-  test('a Mac that refuses the proof allows nothing, and the owner sees why', async () => {
+  test.each(['device removed', 'app closed'])('Allow fails safely with %s', async (reason) => {
     const { x, mac } = await start()
     await typeHi(x)
     await eventually(() => expect(screenCards(x)).toHaveLength(1))
     const card = screenCards(x)[0] as CardT
-    // the Mac's device list no longer has this phone
-    mac.check = async () => 'device'
+    if (reason === 'device removed') mac.check = async () => 'device'
+    else mac.running = false
     await x.app.resolveCard(card, 'primary', card.payload_hash)
     await eventually(() => expect(updates(x, card.id).some((u) => u.state === 'failed')).toBe(true))
     const failed = updates(x, card.id).find((u) => u.state === 'failed') as { result: { text: string; ok: boolean } }
     expect(failed.result.ok).toBe(false)
-    expect(failed.result.text).toContain('Nothing was allowed: The approval did not check out on this Mac (device)')
+    if (mac.running)
+      expect(failed.result.text).toContain('Nothing was allowed: The approval did not check out on this Mac (device)')
+    else expect(failed.result.text).toBe(SCREEN_CONSENT_TEXT.macOff)
     expect(mac.allowed.size).toBe(0)
-  })
-
-  test('Talos.app closed when the owner taps Allow: the card fails in words, nothing allowed', async () => {
-    const { x, mac } = await start()
-    await typeHi(x)
-    await eventually(() => expect(screenCards(x)).toHaveLength(1))
-    const card = screenCards(x)[0] as CardT
-    mac.running = false
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await eventually(() => expect(updates(x, card.id).some((u) => u.state === 'failed')).toBe(true))
-    const failed = updates(x, card.id).find((u) => u.state === 'failed') as { result: { text: string } }
-    expect(failed.result.text).toBe(SCREEN_CONSENT_TEXT.macOff)
   })
 
   test(

@@ -991,6 +991,8 @@ routes.get('*', async (c, next) => {
     return c.html(EMPTY_PAGE, 200, { 'Cache-Control': 'no-store' })
   const root = resolve(dir)
   const ask = {
+    acceptEncoding: c.req.header('accept-encoding'),
+    origin: requestOrigin(c),
     range: c.req.header('range'),
     ifRange: c.req.header('if-range'),
     ifNoneMatch: c.req.header('if-none-match'),
@@ -998,7 +1000,7 @@ routes.get('*', async (c, next) => {
   const direct = path === '/' ? null : fileResponse(root, decodeURIComponentSafe(path), ask)
   if (direct) return direct
   if (extname(path)) return c.json({ error: 'not_found' }, 404)
-  return fileResponse(root, '/index.html', { ifNoneMatch: ask.ifNoneMatch }) ?? next()
+  return fileResponse(root, '/index.html', { origin: ask.origin, ifNoneMatch: ask.ifNoneMatch }) ?? next()
 })
 
 function decodeURIComponentSafe(p: string): string {

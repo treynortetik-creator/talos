@@ -7,7 +7,7 @@ import TalosTestSupport
 @testable import TalosSupervisor
 
 /// The updater on a code folder that is an unpacked download (AutoUpdaterArchive.swift), end to end with the REAL apply script: a
-/// folder as a first setup without git leaves it, a file:// feed and source tarball, stand-ins for the app's install.sh, pnpm, open and
+/// folder provisioned with git available, a file:// feed and source tarball, stand-ins for the app's install.sh, pnpm, open and
 /// osascript. git and python3 are stand-ins that write down every call and fail: none may happen.
 @Suite("Auto update: a code folder without git", .serialized)
 struct AutoUpdaterArchiveTests {
@@ -23,7 +23,7 @@ struct AutoUpdaterArchiveTests {
     let gitLog: String
     var sourceSHA = ""
 
-    init() throws {
+    init(listed: Bool = false) throws {
       r = try Rig()
       dl = r.root + "/talos"
       releases = r.root + "/releases"
@@ -33,13 +33,16 @@ struct AutoUpdaterArchiveTests {
       for name in ["git", "python3"] {
         try r.write(r.stub + "/" + name, "#!/bin/bash\necho \"\(name) $*\" >> \"\(gitLog)\"\nexit 1\n", mode: 0o755)
       }
-      // first setup without git: the release's tarball unpacked, closed to others, marked with the commit, and recorded
       let first = try tarball(version: "1.4.0")
-      try FileManager.default.createDirectory(atPath: dl, withIntermediateDirectories: true)
-      try sh("/usr/bin/tar -xzf '\(first)' -C '\(dl)' --strip-components 1 && /bin/chmod -R go-w '\(dl)'")
-      try r.write(dl + "/.talos-commit", AutoUpdaterArchiveTests.old + "\n")
-      try FileManager.default.createDirectory(atPath: r.root + "/record", withIntermediateDirectories: true)
-      try r.write(recordFile, dl + "\n", mode: 0o600)
+      var c = CloneProvisioner.Config(
+        version: "1.4.0", destination: dl, recordFile: recordFile, git: r.stub + "/git", pnpm: "/usr/bin/true", env: r.env)
+      c.allowedSchemes = ["https", "file"]
+      c.sourceBase = TestTemp.fileURL(releases)
+      c.expectedCommit = AutoUpdaterArchiveTests.old
+      c.expectedSourceSHA256 = AutoUpdater.sha256(first)
+      if listed { c.fileLists = r.home + "/auto-update/code-files" }
+      try #require(CloneProvisioner(c).run() == .ok(clone: dl))
+      #expect(!exists(dl + "/.git") && read(dl + "/.talos-commit") == AutoUpdaterArchiveTests.old + "\n")
       try plist(r.dest + "/Talos.app", version: "1.4.0")
       let next = try tarball(version: "1.5.0")
       sourceSHA = SHA256.hash(data: try Data(contentsOf: URL(fileURLWithPath: next))).map { String(format: "%02x", $0) }.joined()
@@ -68,8 +71,9 @@ struct AutoUpdaterArchiveTests {
         src + "/apps/desktop/scripts/install.sh",
         "#!/bin/bash\necho \"install \(version) $1\" >> '\(r.stubLog)'\nif [ \"$1\" = --rollback ]; then \(set("1.4.0")); exit 0; fi\n\(set(version))\n",
         mode: 0o755)
-      for f in ["install.sh", "apps/bridge/src/cli.ts", "plugins/talos-app-mod/mod", "package.json", "pnpm-lock.yaml"] {
-        try r.write(src + "/" + f, "\(version)\n", mode: f == "install.sh" ? 0o755 : 0o644)
+      try r.write(src + "/install.sh", "#!/bin/bash\nexit 0\n", mode: 0o755)
+      for f in ["apps/bridge/src/cli.ts", "plugins/talos-app-mod/mod", "package.json", "pnpm-lock.yaml"] {
+        try r.write(src + "/" + f, "\(version)\n")
       }
       let dir = releases + "/mac-v" + version
       try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -135,11 +139,10 @@ struct AutoUpdaterArchiveTests {
     String(decoding: (try? PropertyListSerialization.data(fromPropertyList: o, format: .xml, options: 0)) ?? Data(), as: UTF8.self)
   }
 
-  @Test func firstSetupWithoutGitUpdatesAndIsHealthyWithoutGitOrPython() throws {
-    let d = try Download()
+  @Test func firstSetupWithGitUpdatesFromTheArchiveWithoutGitOrPython() throws {
+    let d = try Download(listed: true)
     try d.r.publish()
     try d.r.write(d.dl + "/.env", "MINE=1\n")  // ignored by the repo: the git route leaves it in place, so does this one
-    #expect(CodeFileList.write(of: d.dl, commit: Self.old, into: d.r.home + "/auto-update/code-files"))  // as first setup does
     let u = try d.updater(realSwap: true)
     d.r.driveToSwap(u)
     try #require(!d.r.spawns.get().isEmpty, "\(d.r.audit())")
@@ -180,7 +183,7 @@ struct AutoUpdaterArchiveTests {
   }
 
   @Test func anUnhealthyNewAppPutsTheAppAndTheFolderBack() throws {
-    let d = try Download()
+    let d = try Download(listed: true)
     try d.r.publish()
     let u = try d.updater()
     d.r.driveToSwap(u)  // the swap runs inside the spawn; nobody reports healthy

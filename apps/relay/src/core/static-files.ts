@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { extname, normalize, resolve, sep } from 'node:path'
+import { appCsp } from '@talos-app/protocol'
 import { parseRange } from './media.ts'
 
 const asBody = (b: Uint8Array): BodyInit => b as unknown as BodyInit
@@ -33,7 +34,30 @@ const TYPES: Record<string, string> = {
 }
 
 /** What the browser said it wants: a part of the file (`range`, only while it is still `ifRange`), or nothing if it has `ifNoneMatch`. */
-export type FileAsk = { range?: string; ifRange?: string; ifNoneMatch?: string }
+export type FileAsk = {
+  acceptEncoding?: string
+  range?: string
+  ifRange?: string
+  ifNoneMatch?: string
+  origin?: string
+}
+
+function encodedFile(abs: string, accept: string, headers: Record<string, string>) {
+  const weights = new Map<string, number>()
+  for (const item of accept.toLowerCase().split(',')) {
+    const [name, q = '1'] = item.trim().split(/\s*;\s*q\s*=\s*/)
+    weights.set(name, Number(q))
+  }
+  const weight = (name: string) => weights.get(name) ?? weights.get('*') ?? 0
+  for (const name of ['br', 'gzip'].sort((a, b) => weight(b) - weight(a))) {
+    if (!(weight(name) > 0) || weight(name) < (weights.get('identity') ?? 0)) continue
+    const file = abs + (name === 'br' ? '.br' : '.gz')
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue
+    headers['Content-Encoding'] = name
+    return file
+  }
+  return abs
+}
 
 /** A proxy that packs an answer marks its tag weak (`W/`): it is still the same file. */
 const hasTag = (header: string | undefined, tag: string) =>
@@ -48,15 +72,26 @@ export function fileResponse(root: string, rel: string, ask: FileAsk = {}): Resp
     // Source maps are built for a fixer to read a minified stack. They are never served: nobody needs them off this host.
     if (ext === '.map') return null
     const hashed = rel.startsWith('/assets/')
-    const bytes = readFileSync(abs)
     const headers: Record<string, string> = {
       'Content-Type': TYPES[ext] ?? 'application/octet-stream',
       'Cache-Control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
       'Accept-Ranges': 'bytes',
     }
+    const compressible = ext === '.js' || ext === '.mjs' || ext === '.css'
+    if (compressible) headers.Vary = 'Accept-Encoding'
+    const bytes = readFileSync(
+      compressible && !ask.range && ask.acceptEncoding ? encodedFile(abs, ask.acceptEncoding, headers) : abs,
+    )
+    if (ask.origin && abs === resolve(root, 'index.html'))
+      headers['Content-Security-Policy'] = appCsp(ask.origin, bytes.toString('utf8'))
     // Files without a hash in their name are asked for at every start. With a tag, one that has not changed is not sent again.
-    // The tag is the content's: a deploy gives every file a new time, and two builds can give a file the same size.
-    if (!hashed) headers.ETag = `"${createHash('sha256').update(bytes).digest('base64url').slice(0, 27)}"`
+    // A relay restart can change the page's policy without changing its bytes. WebKit may keep the old policy on a 304.
+    if (!hashed || compressible) {
+      const hash = createHash('sha256')
+        .update(bytes)
+        .update(headers['Content-Security-Policy'] ?? '')
+      headers.ETag = `"${hash.digest('base64url').slice(0, 27)}"`
+    }
     if (headers.ETag && !ask.range && hasTag(ask.ifNoneMatch, headers.ETag))
       return new Response(null, { status: 304, headers })
     // WebKit's media loader probes video with a byte range and expects 206 + Content-Range.

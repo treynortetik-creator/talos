@@ -514,6 +514,7 @@ export class FakeRelay {
       }
       case 'search.results':
       case 'memory.listing':
+      case 'memory.graph_result':
       case 'memory.file':
       case 'memory.results':
       case 'speak.result':

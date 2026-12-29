@@ -239,13 +239,15 @@ public struct CloneProvisioner: Sendable {
     var dest = config.destination
     let fm = FileManager.default
 
-    // 0. How the code is fetched decides whether Apple's developer tools are needed at all. With the release's tarball hash (the shipped
-    // app has it) the route is the verified tarball: no git runs unless a safe one is already there (never Apple's stub), so a Mac with
-    // no developer tools is never asked to install them. Only the git route (a build with no tarball hash) waits for the tools.
-    let archiveGit: String? = config.expectedSourceSHA256 == nil ? nil : (config.git ?? config.findGit(toolsPresent()))
-    let route = SourceRoute.decide(expectedSourceSHA256: config.expectedSourceSHA256, safeGit: archiveGit)
-    var git: String? = archiveGit
-    if route.needsDeveloperTools {
+    var info = stat()
+    let existingCheckout = lstat(dest + "/.git", &info) == 0
+    let route = SourceRoute.decide(
+      expectedSourceSHA256: config.expectedSourceSHA256, safeGit: config.git ?? config.findGit(toolsPresent()), existingCheckout: existingCheckout)
+    let git: String?
+    switch route {
+    case .archive(let checkoutGit):
+      git = checkoutGit
+    case .clone:
       progress(.developerTools, .running)
       if let why = ensureDeveloperTools(progress: progress) { return fail(.developerTools, why) }
       progress(.developerTools, .done)
@@ -615,15 +617,13 @@ public struct CloneProvisioner: Sendable {
     guard x.ok else { return "The download could not be unpacked.\n\(Self.said(x))\nNothing was kept. Press Retry." }
     // Keep the verified archive for a retry, including a failure to fetch the commit.
     if rename(file, keep) != 0 { unlink(file) }
-    // A Mac with git needs the whole checkout for updates. Finish and check it before locking permissions and listing files.
+    // A retry over a git checkout must keep using the git updater.
     if let git, let why = makeCheckout(at: staging + "/src", commit: commit, git: git) { return why }
     // nobody but the owner may write what Talos will run
     let m = ProcessRunner.run(["/bin/chmod", "-R", "go-w", staging + "/src"], timeout: 60)
     guard m.ok else { return "Talos couldn't lock the download's permissions.\n\(Self.said(m))\nNothing was kept." }
     // the released files, listed before adding packages or a marker (a list that can't be written does not stop setup)
     if let lists = config.fileLists { CodeFileList.write(of: staging + "/src", commit: commit, into: lists) }
-    // No safe git on this Mac (no developer tools): nothing runs git. The copy is marked with the commit stamped in the signed app and the
-    // sha256 above is the proof; the bridge and the kit read `.talos-commit` and treat that alone as a release checkout.
     return git == nil ? markWithCommit(at: staging + "/src", commit: commit) : nil
   }
 
