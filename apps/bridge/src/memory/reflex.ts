@@ -536,8 +536,8 @@ export function scopeFor(
 
 /**
  * The notes memory.json describes, whatever thread asks; null while Memory is off. `pointers` false: they are there to be looked up, and none
- * comes along with a message by itself. Cached until memory.json changes; a failed load is not, so a folder that was away (a drive not
- * mounted yet) works again once it is back.
+ * comes along with a message by itself. Cached until memory.json changes or a folder that was away (a drive not mounted yet) is back; a failed
+ * load is not cached.
  */
 export function memoryScope(
   ctx: BridgeContext,
@@ -546,7 +546,7 @@ export function memoryScope(
     if (!ctx.config.config.memory_browser) return null
     const mtimeMs = memoryJsonMtime(ctx.env.home)
     let hit = scopes.get(ctx)
-    if (!hit || hit.mtimeMs !== mtimeMs) {
+    if (!hit || hit.mtimeMs !== mtimeMs || hit.scope?.anyBack()) {
       const cfg = loadMemoryConfig(ctx.env.home)
       hit = {
         mtimeMs,

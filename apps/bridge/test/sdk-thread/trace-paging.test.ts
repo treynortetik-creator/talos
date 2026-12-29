@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { WorkerEntry } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
@@ -60,6 +60,24 @@ describe('a roll in the middle of a read', () => {
     })
     expect(store.read('main').map((e) => e.seq)).toEqual([1, 2, 3, 4])
   })
+})
+
+it('an ask for what is new reads only the end of the history; a torn line, an old line and a roll lose nothing', () => {
+  const { home, clock } = setup(700) // more than the first look at the end reads
+  const path = tracePath(home, 'main')
+  const at = new Date(clock.now()).toISOString()
+  let whole = 0
+  const readText = (p: string) => (whole++, readFileSync(p, 'utf8'))
+  const store = new TraceStore({ home, now: () => clock.now(), clock, readText })
+  const after = (seq: number) => store.page('main', seq, 9).events.map((e) => e.seq)
+  appendFileSync(path, `${JSON.stringify({ seq: 701, at, kind: 'text', text: 'old form' })}\n{"seq":702,"at":"20`)
+  expect([after(699), after(701), store.nextSeq('main'), whole]).toEqual([[700, 701], [], 702, 0])
+  renameSync(path, `${path}.1`)
+  expect(after(699)).toEqual([700, 701])
+  writeFileSync(path, '')
+  expect([after(699), store.nextSeq('main')]).toEqual([[700, 701], 702])
+  writeFileSync(path, `${JSON.stringify({ seq: 702, at, type: 'error', status: 'failed', text: 'new' })}\n`)
+  expect(after(699)).toEqual([700, 701, 702])
 })
 
 it('a non-SDK thread exposes neither saved nor live text', () => {

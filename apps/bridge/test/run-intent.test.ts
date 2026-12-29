@@ -40,10 +40,8 @@ const runFrame = (x: Harness, script = SCRIPT, extra: Record<string, unknown> = 
   x.app.buildMessage(thread, runText(script, 'sh') as string, { intent: 'run', run_block: blockRef(), ...extra })
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
 
-/**
- * Everything sent before this has been handled when it returns: frames are taken in order, so a note for a plain message sent
- * last means the ones before it are done. (A test that says "nothing happened" waits on this, not on a pause.)
- */
+// Everything sent before this has been handled when it returns: frames are taken in order, so a note for a plain message sent last means
+// the ones before it are done.
 async function afterQueue(x: Harness) {
   const word = `sentinel ${newId('m')}`
   x.app.send(await x.app.buildMessage('general', word))

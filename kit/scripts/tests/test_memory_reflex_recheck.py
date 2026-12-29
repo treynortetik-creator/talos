@@ -120,6 +120,8 @@ class PointerTimeGate(unittest.TestCase):
         self.assertEqual(self.hook("Ask Vic Venv about the launch"), "")          # venv/
         self.assertEqual(self.hook("Ask Cora Credentials about the launch"), "")  # credentials*
         self.assertEqual(self.hook("Ask Hal Hidden about the launch"), "")        # .hid/
+        for who in ("Ann Example", "Fay Flow", "Bob Sample"):                       # confidential, a flow-list mark, a .talos-private folder
+            self.assertEqual(self.hook("Ask %s about the launch" % who), "", who)
 
     # R2-2: the configured roots, and Memory off
     def test_a_bridge_index_pointer_outside_the_roots_is_dropped(self):

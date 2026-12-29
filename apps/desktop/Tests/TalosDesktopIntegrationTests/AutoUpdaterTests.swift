@@ -513,7 +513,7 @@ struct AutoUpdaterTests {
     r.updater().tick()
     #expect(r.downloads.get() == 1)
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/1.5.0"), "the download is gone")
-    #expect(!r.log().contains("install A"), "install.sh is never asked about a file that is not the release's")
+    #expect(!r.log().contains("install B"), "install.sh is never asked about a file that is not the release's")
   }
 
   @Test func anAdHocAppIsRefusedByTheRealInstallSh() throws {

@@ -119,9 +119,7 @@ describe('timeline card placement', () => {
   })
 })
 
-// Sub-threads in the thread lists: each parent is followed by its sub-threads (the keyboard numbers follow that order), the
-// sidebar and the phone menu draw them as an accordion whose open state is remembered per device, a closed parent counts its
-// sub-threads' unread replies, and a list without sub-threads draws no chevron column at all.
+// Sub-threads: each parent is followed by its own, in an accordion remembered per device; a closed parent counts their unread replies.
 describe('sub threads', () => {
   afterEach(cleanup)
   beforeEach(() => {

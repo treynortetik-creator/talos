@@ -1,6 +1,4 @@
-// A saved-sessions file (or one thread's entry in it) that cannot be read while the bridge starts and reads again later:
-// the thread goes on with its saved conversation, and nothing is written over it meanwhile. The real store on a real file, and the
-// runner as the supervise command builds it (src/sdk-thread/wiring.ts), on the testkit's fake `query`.
+// A saved-sessions file that cannot be read while the bridge starts and reads again later: the thread goes on with its saved conversation.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

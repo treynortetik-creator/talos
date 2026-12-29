@@ -12,8 +12,7 @@ import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
-// While a waiting message is edited, the box holds that message's words. A skill picked there (Enter, a tap on its row) is its
-// new words, as with the Send button: never a second message beside the old one.
+// While a waiting message is edited, the box holds that message's words. A skill picked there (Enter, a tap on its row) is its new words, as with the Send button: never a second message beside the old one.
 describe('edit with a skill', () => {
   afterEach(() => {
     cleanup()
@@ -147,8 +146,7 @@ describe('skill picked with file', () => {
   })
 })
 
-// "Quote in chat": a quote waits in the draft as a removable item, the owner sees it and can take it out, and nothing goes
-// out until Send. It is in memory only and goes with the rest of the composer on a session end.
+// "Quote in chat": a quote waits in the draft as a removable item, the owner sees it and can take it out, and nothing goes out until Send. It is in memory only and goes with the rest of the composer on a session end.
 describe('terminal quote composer', () => {
   afterEach(() => {
     cleanup()
@@ -177,6 +175,8 @@ describe('terminal quote composer', () => {
     it('sends quoted terminal output without copying it to the stored draft', async () => {
       const { writes, send } = setup()
       act(() => useComposerStore.getState().addQuotes('general', [quote('private output')]))
+      await userEvent.type(await screen.findByLabelText('Message'), 'hello')
+      await waitFor(() => expect(JSON.stringify(writes.mock.calls)).toContain('hello')) // the draft is kept a moment later
       await userEvent.click(await screen.findByRole('button', { name: /send/i }))
       await waitFor(() =>
         expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('private output') })),
@@ -194,8 +194,7 @@ describe('terminal quote composer', () => {
   })
 })
 
-// The pure parts of "Quote in chat": the excerpt (bounded, labelled with its session), the fence that holds it, where it goes,
-// and the message it becomes on submit.
+// The pure parts of "Quote in chat": the excerpt (bounded, labelled with its session), the fence that holds it, where it goes, and the message it becomes on submit.
 describe('terminal quote pure', () => {
   describe('makeQuote on terminal text', () => {
     it('strips colour codes, title sequences and control characters but keeps newlines and tabs', () => {

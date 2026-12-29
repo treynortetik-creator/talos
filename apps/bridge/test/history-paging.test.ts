@@ -1,8 +1,5 @@
-// Scroll-back served by the Mac. The app pages with one cursor, the lowest seq it holds; the store orders by arrival
-// (`ord`), which is not seq order (an agent reply is written before the relay numbers it) and includes rows that never
-// get a seq (card rows). Whatever the mix, walking the pages must show every row exactly once.
-// Moving to another server, which numbers from 1 again, must put the old server's messages below the new one's, in order,
-// and a server that did not change must keep its numbers.
+// Scroll-back served by the Mac: walking the pages shows every row exactly once, whatever the mix of arrival order and seq, and after a
+// move to another server the old one's messages stay below the new one's.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'

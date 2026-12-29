@@ -79,6 +79,8 @@ describe('controls build the right signed frame', () => {
       ])
       await settled()
       gone()
+      rows(client, [shell('a')])
+      await screen.findByRole('button', { name: /Stop background tasks/ })
       rows(client, [shell('a')], { can_stop: false })
       await settled()
       gone()

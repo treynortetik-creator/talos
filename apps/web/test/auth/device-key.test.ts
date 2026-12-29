@@ -223,10 +223,8 @@ describe('auth device proof', () => {
   })
 })
 
-// PR #100 review, finding 9: a native shell that still holds the session of an EARLIER setup code (burned, expired, or the
-// Mac said N) is "signed in" but unpinned. The relay pins a setup-code session only with the code that minted it, so the new
-// code sent on that old session was refused 410 and each retry counted toward burning the new code. The shell now trades the
-// new code for a fresh session first. A pinned session, and a browser with a passkey session, are left alone.
+// A native shell still holding the session of an EARLIER setup code trades the new code for a fresh session first: the relay pins a
+// setup-code session only with the code that minted it. A pinned session and a browser's passkey session are left alone.
 describe('auth leftover session', () => {
   const g = globalThis as Record<string, unknown>
   const json = (status: number, body: unknown) =>

@@ -59,8 +59,7 @@ describe('redeem and collect', () => {
     expect(body).toEqual({ secret: m.c.secret }) // the connection's own secret, nothing else (no name)
     expect(res.headers.get('cache-control')).toBe('no-store')
     // the stored back secret is encrypted
-    const dump = JSON.stringify(links(x))
-    expect(dump).not.toContain(BACK_SECRET)
+    expect(Buffer.from(links(x)[0]?.back_secret_enc as Buffer).includes(BACK_SECRET)).toBe(false)
     const g = await x.mac('GET', '/bridge/peers/work/link')
     expect(g.status).toBe(200)
     expect(await g.json()).toEqual({ state: 'redeemed', back_url: BACK_URL, back_secret: BACK_SECRET })

@@ -299,10 +299,7 @@ describe('the arguments an app card shows', () => {
 })
 
 describe('an approved app request whose approval cannot be saved', () => {
-  /**
-   * What a full disk does to `dir`, for root too: no new file can be written there, while a rename and an unlink still work. Every
-   * atomic write goes through one temp name here, and a folder stands under that name.
-   */
+  // A full disk at `dir`, for root too: no new file can be written, a rename and an unlink still work (a folder stands under the temp name).
   let random: ReturnType<typeof spyOn> | undefined
   afterEach(() => {
     random?.mockRestore()

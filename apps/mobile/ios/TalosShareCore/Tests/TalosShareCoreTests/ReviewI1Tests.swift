@@ -1,4 +1,3 @@
-// Regression tests for the share extension core.
 import Darwin
 import Foundation
 import Testing
@@ -8,7 +7,6 @@ import Testing
 @Suite("Review I1: payload files")
 struct ReviewI1ContractTests {
 
-    // GUARD. A symlink, a directory and a FIFO are refused before any byte is read.
     @Test func nonRegularFilesAreRefused() throws {
         let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
         let target = try makeFile(d, name: "real", bytes: 4)
@@ -75,8 +73,7 @@ sys.stdin.read()
 
 @Suite("Review I1: default session on a real socket")
 struct ReviewI1RedirectTests {
-    // GUARD. Proves through URLSession itself (not a hand call of the delegate method) that the per-task delegate is
-    // consulted for `upload(for:fromFile:delegate:)`: the 307 is returned, and the Bearer never reaches the sink.
+    // GUARD. Through URLSession itself: the per-task delegate sees the 307, and the Bearer never reaches the sink.
     @Test func aRealRedirectIsNotFollowedAndTheBearerStaysHome() async throws {
         let rig = try RedirectRig(); defer { rig.stop() }
         let r = await ShareClient.send(

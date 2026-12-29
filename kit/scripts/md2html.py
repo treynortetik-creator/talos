@@ -116,10 +116,14 @@ def convert(md):
         if re.match(r"^([-*+]|\d+[.)])\s+", s):            # lists, one nesting level by indentation
             ordered = bool(re.match(r"^\d+[.)]\s+", s))
             items = []
-            while i < n and (re.match(r"^\s*([-*+]|\d+[.)])\s+", lines[i]) or (lines[i].startswith("  ") and lines[i].strip() and items)):
+            kind = r"\d+[.)]" if ordered else r"[-*+]"
+            while i < n and (re.match(r"^\s*([-*+]|\d+[.)])\s+", lines[i]) or
+                             (not lines[i].strip() and items and re.match(r"^\s*(%s)\s+" % kind, next((x for x in lines[i:] if x.strip()), ""))) or (lines[i].startswith("  ") and lines[i].strip() and items)):
                 raw = lines[i]
                 mm = re.match(r"^(\s*)([-*+]|\d+[.)])\s+(.*)$", raw)
-                if mm:
+                if not raw.strip():
+                    pass
+                elif mm:
                     depth = 1 if len(mm.group(1).replace("\t", "    ")) >= 2 and items else 0
                     items.append((depth, mm.group(3)))
                 else:

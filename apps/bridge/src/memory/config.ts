@@ -1,7 +1,7 @@
 // $TALOS_APP_HOME/memory.json: written on the Mac by `talos-app memory init`, never by the app.
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { MemoryRootId } from '@talos-app/protocol'
 import { mtimeMs, readJsonFile, writeJsonAtomic } from '../fsutil.ts'
 import { segmentDenied } from './deny.ts'
@@ -49,10 +49,22 @@ export function throughDenied(agentReal: string, real: string): boolean {
 
 export type ParseResult = { ok: true; config: MemoryConfig } | { ok: false; message: string }
 
-type RootMatch = (root: Pick<MemoryRootCfg, 'id' | 'label'>) => boolean
+/** Where a folder that is not there would be: its nearest folder that exists, by its real path, and the names below that. */
+function realOfMissing(path: string): string {
+  const up = dirname(path)
+  if (up === path) return path
+  try {
+    return resolve(realpathSync(up), relative(up, path))
+  } catch {
+    return resolve(realOfMissing(up), relative(up, path))
+  }
+}
 
-/** Validates the file's shape and its paths. `home` is $TALOS_APP_HOME (the agent dir may not be it). */
-export function parseMemoryConfig(raw: unknown, home: string, replacing?: RootMatch): ParseResult {
+/**
+ * Validates the file's shape and its paths. `home` is $TALOS_APP_HOME (the agent dir may not be it). `awayOk`: a shared folder that is
+ * not there is kept (it counts as empty, scope.ts): for a file that is read, and for a save that keeps such a folder (roots.ts).
+ */
+export function parseMemoryConfig(raw: unknown, home: string, awayOk = false): ParseResult {
   const bad = (message: string): ParseResult => ({ ok: false, message })
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return bad('memory.json is not an object')
   const o = raw as Record<string, unknown>
@@ -89,10 +101,9 @@ export function parseMemoryConfig(raw: unknown, home: string, replacing?: RootMa
       real = realpathSync(resolve(agentReal, x.path))
       if (!statSync(real).isDirectory()) return bad(`${at}.path is not a folder`)
     } catch (error) {
-      // Only set-root can replace a missing directory. It validates the complete result again before writing.
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !replacing?.({ id: x.id, label: x.label }))
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !awayOk)
         return bad(`${at}.path ${x.path} does not exist`)
-      real = resolve(agentReal, x.path)
+      real = realOfMissing(resolve(agentReal, x.path))
     }
     if (!within(agentReal, real)) return bad(`${at}.path leaves agent_dir`)
     if (throughDenied(agentReal, real)) return bad(`${at}.path goes through a protected folder`)
@@ -124,13 +135,12 @@ function safeReal(p: string): string {
 
 export function loadMemoryConfig(
   home: string,
-  replacing?: RootMatch,
 ): (ParseResult & { missing?: false }) | { ok: false; missing: true; message: string } {
   const p = memoryJsonPath(home)
   if (!existsSync(p)) return { ok: false, missing: true, message: 'no memory.json' }
   const raw = readJsonFile(p)
   if (raw === undefined) return { ok: false, message: 'memory.json is not valid JSON' }
-  return parseMemoryConfig(raw, home, replacing)
+  return parseMemoryConfig(raw, home, true)
 }
 
 export function writeMemoryConfig(home: string, c: MemoryConfig): void {

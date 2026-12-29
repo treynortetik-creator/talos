@@ -1,6 +1,4 @@
-// A checkout set up from a release's own source tarball (the Mac app's first setup; no .git) carries `.talos-source.json`.
-// Version, `talos-app update` and `talos-app rollback` read it instead of failing on git: the version and commit come from the
-// stamp, update asks the Talos app to look for the next release, and rollback says the app keeps the previous version.
+// A checkout from a release's source tarball (no .git) carries `.talos-source.json`: version, update and rollback read it instead of git.
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -62,11 +60,11 @@ describe('talos-app update on a release checkout', () => {
       },
     )
     expect(code).toBe(0)
+    expect(calls).toEqual([])
     const file = join(home, 'auto-update', 'check-now.json')
     const req = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
     expect(req).toMatchObject({ v: 1, action: 'check' })
     expect(statSync(file).mode & 0o777).toBe(0o600)
-    // made by us before the app ever ran its updater: the app's own folder mode (0700)
     expect(statSync(join(home, 'auto-update')).mode & 0o777).toBe(0o700)
   })
 })

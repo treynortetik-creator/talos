@@ -1,7 +1,4 @@
-// @vitest-environment jsdom
-// A tapped notification for a named thread, in the real App with its real router and sign-in gate. While the relay is asked
-// which thread it means, the app may move by itself (the session ends, the thread on screen is removed, a card is gone): that
-// must not lose the tap. The owner going somewhere else, or tapping another notification, does end it.
+// @vitest-environment jsdom A tapped notification for a named thread, in the real App with its real router and sign-in gate. While the relay is asked which thread it means, the app may move by itself (the session ends, the thread on screen is removed, a card is gone): that must not lose the tap. The owner going somewhere else, or tapping another notification, does end it.
 
 import { t } from '@talos-app/testkit'
 import { act, cleanup, render, waitFor } from '@testing-library/react'

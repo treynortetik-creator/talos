@@ -1,6 +1,4 @@
-// A keychain-wide store (macOS Keychain, Secret Service) keeps one item per (service, account) for the whole computer. Two Talos
-// homes on one account must not share or overwrite each other's peer secrets, and the legacy (un-namespaced) item is moved only by
-// the home that can own it. Fixed fake secrets only.
+// Two Talos homes on one account never share or overwrite each other's peer secrets in a keychain-wide store. Fixed fake secrets only.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'

@@ -13,9 +13,7 @@ import { setup } from '../cards/helpers.tsx'
 
 const H = (c: string) => c.repeat(64)
 
-// Pin in Library (#1819): a Pin in Library button on a page or file card in the chat (next to Expand and Open in new tab), a
-// Pinned section at the top of the Library (Unpin, then Pin again), and the list kept in config.json (`library_pins`) so every
-// device sees it. Real components and the fake client's real config.patch path; fetch is stubbed.
+// Pin in Library (#1819): the button on a page or file card, the Pinned section, and the list in config.json (`library_pins`).
 describe('library pins', () => {
   // a media id: `md_` + 26 ULID characters, made from a short name
   const mid = (n: string) => `md_${n.replace(/\W/g, '').toUpperCase().padStart(26, '0').slice(-26)}`
@@ -94,9 +92,7 @@ describe('library pins', () => {
   })
 })
 
-// The Files sheet's pages (useSentFiles): Show more appends without repeats, a cursor that comes back unchanged ends the list,
-// empty pages the Mac cut short at its scan cap are read through, and a failed Show more says so until a retry succeeds.
-// The arrow keys move the type chip.
+// The Files sheet's pages (useSentFiles), and the arrow keys on the type chip.
 describe('sent files paging', () => {
   const file = (n: number): SentFileT => ({
     message_id: `m_01JBF3V7Q8K2M4N6P8R0S2${String(n).padStart(4, '0')}`,

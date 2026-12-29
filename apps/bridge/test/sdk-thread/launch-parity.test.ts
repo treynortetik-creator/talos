@@ -1,7 +1,4 @@
-// What the SDK child is started with, next to the CLI plan it is built from (F2): the same settings sources in both folder cases
-// (inside the agent folder and outside it), and the child's real argv, as the real SDK builds it, holds no secret and no inline MCP
-// JSON. The SDK's `query()` is the real one; only its spawn hook is ours, and it starts nothing (a stub process), so no model and no
-// sign-in is involved.
+// What the SDK child is started with, next to the CLI plan it is built from (F2). The SDK's `query()` is real; its spawn hook starts nothing.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

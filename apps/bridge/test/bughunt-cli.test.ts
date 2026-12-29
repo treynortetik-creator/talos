@@ -12,6 +12,7 @@ test('rotate --help does not start a key rotation', async () => {
   const io = { out() {}, err() {}, prompt: async () => 'n', sleep: async () => {}, now: () => Date.now() }
   const env = { TALOS_APP_HOME: home }
   expect(await runCli(['init', '--relay-url', DEAD_RELAY], io, env)).toBe(0)
-  await runCli(['rotate', '--help'], io, env)
+  // exit 0: a rotation that went on would stop at the dead relay's descriptor with exit 1
+  expect(await runCli(['rotate', '--help'], io, env)).toBe(0)
   expect(existsSync(`${paths(home).bridgeKey}.next`)).toBe(false)
 })

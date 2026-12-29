@@ -148,9 +148,7 @@ describe('permission deny note', () => {
   })
 })
 
-// The plain explanation on a permission card: the card shows at once, the sentence fills in later, a mismatch makes Deny the main
-// button and Allow read "Allow anyway", and a failed or silent explainer says that Talos can't tell. The exact call is behind Details,
-// whole, whatever the explanation says. Allow does not wait for the explanation.
+// The plain explanation: the card shows at once and the sentence fills in later; a mismatch makes Deny the main button; Allow never waits.
 describe('permission explain', () => {
   const CMD = 'rm -rf build/ ~/Downloads/*'
   const make = (explain: boolean, ageMs = 1000, over: { input_preview?: string } = {}) => ({

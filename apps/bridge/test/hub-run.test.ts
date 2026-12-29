@@ -1,8 +1,7 @@
-// The hub socket lives in its own 0700 folder, <home>/run/hub.sock, not in home. On Linux, Bun cannot fs.watch a folder that
-// holds a unix socket (ENXIO, and the watch ends), and the bridge watches home for config edits: with the socket in home
-// every edit, from the app or the shell, waited for the 10 s poll (found on Titan, WSL; trust-mode.test.ts took 10 s there).
-import { afterEach, expect, test } from 'bun:test'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+// The hub socket lives in its own 0700 folder, <home>/run/hub.sock, not in home: Bun cannot fs.watch a folder that holds a unix
+// socket on Linux, so with it in home every config edit waited for the 10 s poll (found on Titan, WSL).
+import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
@@ -11,6 +10,7 @@ import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
 const servers: Server[] = []
+setDefaultTimeout(t(15_000)) // above the sum of a test's waits
 afterEach(async () => {
   await h?.stop()
   h = undefined
@@ -32,8 +32,7 @@ test(
     writeFileSync(p, JSON.stringify(cfg), { mode: 0o600 })
     // the poll is parked (an hour): only the watch of home can see the edit
     const name = () => (h?.bridge.ctx.config.config as { agent?: { name?: string } } | undefined)?.agent?.name
-    // 8 s of waiting (24 s at waitScale 3): 1 s and then 3 s timed out under a full gate's load beside
-    // a Swift build (flake inventory, hub-run, 11-16 and 11-19)
+    // 8 s of waiting: 1 s and then 3 s timed out under a full gate's load beside a Swift build
     await waitFor(() => name() === 'Watched', 8000, 'the edit, seen by the home watch (poll parked)')
     // a watch reported it: the file watch of config.json (the one that cannot lose an in-place edit), or the folder watch of home.
     // The folder watch of home alone is not asserted here: on macOS it misses an edit made in place and is late under load.
@@ -60,10 +59,8 @@ test('a worker reaches a bridge not yet restarted, at the old place, for one rel
   const home = tempHome()
   const listen = (path: string) => {
     let n = 0
-    const s = createServer((c) => {
-      n++
-      c.destroy()
-    }).listen(path)
+    const s = createServer((c) => void c.destroy()).listen(path)
+    s.on('connection', () => n++)
     servers.push(s)
     return { count: () => n, up: new Promise<void>((r) => s.once('listening', () => r())) }
   }
@@ -76,6 +73,14 @@ test('a worker reaches a bridge not yet restarted, at the old place, for one rel
   void a.connect()
   await waitFor(() => legacy.count() === 1, 2000, 'the old place, used')
   a.close()
+  mkdirSync(join(home, 'run'))
+  const fresh = listen(join(home, 'run', 'hub.sock'))
+  await fresh.up
+  const b = client({ sockPath: join(home, 'run', 'hub.sock'), legacySockPath: join(home, 'hub.sock') })
+  void b.connect()
+  await waitFor(() => fresh.count() === 1, 2000, 'the new place, used')
+  expect(legacy.count()).toBe(1)
+  b.close()
 })
 
 test(

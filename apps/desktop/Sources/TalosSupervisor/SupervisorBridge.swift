@@ -32,7 +32,7 @@ extension Supervisor {
 
   /// This start's bridge status when it is live (as `bridgeIsLive`), else nil.
   func liveBridgeStatus(_ l: Launch) -> BridgeStatus? {
-    guard let data = probe.readFile(talosAppHome + "/status.json"), let status = BridgeStatus.decode(data), status.mode == .live else { return nil }
+    guard let status = bridgeStatus.decode(probe.readFile(talosAppHome + "/status.json")), status.mode == .live else { return nil }
     let nowMs = options.wallClock()
     let stampMs = status.updatedAt.timeIntervalSince1970 * 1000
     // the bridge is Main's child: a process of Main's group (as `recordHolders` finds it), so an old bridge still running does not count
@@ -43,7 +43,7 @@ extension Supervisor {
   /// This start's bridge status when another copy of Talos took its connection, else nil. That status is written again only when
   /// its reason changes, so its age says nothing; its process must still be Main's.
   func takenOverBridgeStatus(_ l: Launch) -> BridgeStatus? {
-    guard let data = probe.readFile(talosAppHome + "/status.json"), let status = BridgeStatus.decode(data), status.mode == .superseded,
+    guard let status = bridgeStatus.decode(probe.readFile(talosAppHome + "/status.json")), status.mode == .superseded,
       status.updatedAt.timeIntervalSince1970 * 1000 >= l.startedWallMs, probe.snapshot(status.pid)?.pgid == l.childPid
     else { return nil }
     return status

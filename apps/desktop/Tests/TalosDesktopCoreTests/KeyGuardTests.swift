@@ -72,11 +72,9 @@ struct KeyGuardTests {
   static let rule = String(repeating: "─", count: 60)
   static let box = [rule, "❯ ", rule]
 
-  /// A capture whose intents the Mac reads differently from the shared table while a change waits for the table's owner (who agrees it
-  /// with the Linux side). Empty: the table holds every change. Remove an entry once the shared table says the same.
-  /// api-key.txt: the Mac answers the API-key question from its card (`ApiKeyCard`, a real click moves the cursor and presses Enter). The Linux
-  /// guard has no such key yet (its answer is the signed phone tap, the next round of docs/PANE-PROMPTS), so the shared table lists none.
-  /// Remove this entry when the table names `api_key` for it.
+  /// Captures whose intents the Mac reads differently from the shared table until the table's owner (who agrees it with the Linux side) adds
+  /// them; empty when it holds every change. api-key.txt: the Mac answers that question from its card (`ApiKeyCard`: a real click moves the
+  /// cursor and presses Enter), the Linux guard has no such key yet (docs/PANE-PROMPTS). Remove it when the table names `api_key` for it.
   static let pendingTableChanges: [String: [String]] = ["real-first-start-2.1.322/api-key.txt": ["api_key"]]
 
   @Test func everyRealCaptureAllowsExactlyWhatTheSharedTableSays() throws {

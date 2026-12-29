@@ -1,6 +1,4 @@
-// A message the agent has not read yet can be edited or withdrawn from the app (src/waiting-messages.ts), through the real Bridge: a signed
-// `waiting.request` from a (fake) app over the (fake) relay. The two places a message waits are covered: a thread's own session (its
-// route row) and Main on the SDK (its inbox). The agent's read is the real one, so "already read" is decided where it is in life.
+// A message the agent has not read yet can be edited or withdrawn (src/waiting-messages.ts), in both places one waits: a thread's route row, Main's inbox.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { newUlid } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'

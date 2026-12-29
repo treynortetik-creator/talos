@@ -1,7 +1,4 @@
-// gate-reads: apps/bridge/src/*
-// A phone the Mac already pinned signs out and signs in again with a new setup code: it proves its key, so nobody is asked and
-// nobody has to be at the Mac. Someone who only knows its id and public key gets nothing.
-// REAL relay over HTTP and WebSocket, and the REAL Mac side (Enrollment, DeviceStore); FakeBridge is only the socket.
+// gate-reads: apps/bridge/src/* A phone the Mac already pinned signs out and signs in again with a new setup code: it proves its key, so nobody is asked and nobody has to be at the Mac. Someone who only knows its id and public key gets nothing. REAL relay over HTTP and WebSocket, and the REAL Mac side (Enrollment, DeviceStore); FakeBridge is only the socket.
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

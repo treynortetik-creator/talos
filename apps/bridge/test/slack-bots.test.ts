@@ -1,11 +1,10 @@
-// Slack bot tokens on the bridge (#1812, part 2a): entering a token, the status key, revoke and rotate, and the rule that the token
-// never leaves the Authorization header of the one fetch that checks it.
+// Slack bot tokens on the bridge (#1812, part 2a): entering a token, revoke and rotate; the token never leaves the one fetch that checks it.
 import { describe, expect, test } from 'bun:test'
 import type { SecretStore, SlackBotConnectionT, SlackBotListItemT } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { RelayHttpError } from '../src/relay-http.ts'
 import { SecretError } from '../src/secrets/store.ts'
-import { SLACK_BOT_SERVICE, SlackBots, type SlackReplyStatus } from '../src/slack-bots.ts'
+import { SENTENCES, SLACK_BOT_SERVICE, SlackBots, type SlackReplyStatus } from '../src/slack-bots.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
 const CONN2 = 'cn_ZYXWVUTSRQPONMLKJIhgfe'
@@ -138,12 +137,14 @@ describe('entering a token', () => {
     for (const bad of [{ user_id: 'U0OTHER01' }, { team_id: 'T0OTHER01' }]) {
       const r = rig()
       r.state.slack = { ...GOOD, ...bad }
+      expect(await r.bots.setToken(CONN, SENTINEL)).toBe(SENTENCES.wrongBot)
       expect(r.store.items.size).toBe(0)
     }
   })
 
   test('a token that is not a bot token is refused before anything is called', async () => {
     const r = rig()
+    expect(await r.bots.setToken(CONN, `xox${'p'}-1234567890-notABotToken0001`)).toBe(SENTENCES.notABotToken)
     expect(r.calls.fetch).toEqual([])
     expect(r.calls.get).toEqual([])
   })
@@ -160,7 +161,9 @@ describe('entering a token', () => {
   test('a locked keyring is a plain error, and the token is not kept anywhere else', async () => {
     const r = rig()
     r.store.fail = 'locked'
+    expect(await r.bots.setToken(CONN, SENTINEL)).toBe(SENTENCES.keyringLocked)
     expect(r.store.items.size).toBe(0)
+    expect(r.logs.join('\n') + JSON.stringify(r.config() ?? {}) + JSON.stringify(r.writes)).not.toContain(SENTINEL)
   })
 })
 

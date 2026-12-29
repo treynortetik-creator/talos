@@ -1,7 +1,4 @@
-// When a background job of a thread's session ends, Claude starts a turn by itself to react to it. That turn's result (its origin is a
-// task notification, and it names no message of ours) is not the end of the turn of an owner message sent meanwhile: the CLI runs that
-// message next. Taking it for the end told the owner the message was not picked up, and a waiting restart then ended the session with
-// the message still unread in it. Real runner as the supervisor builds it (wiring.ts), the fake SDK query and a clock moved by hand.
+// The result of a turn that Claude starts for an ended background job is not the end of the turn of an owner message sent meanwhile.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

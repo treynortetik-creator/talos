@@ -2,6 +2,7 @@
 // a turn and an end keep. Kept apart so the runner stays within its size budget.
 
 import { AbsolutePath, WORKER_TIMING, type WorkerEntryT, type WorkerThread } from '@talos-app/protocol'
+import { paths } from '../config.ts'
 import type { UsageLimitHit } from '../router/stop-reason-words.ts'
 import { type LaunchDebounce, NO_CHANGE_PENDING, SDK_HOLD_S, type WorkerAsked } from '../worker-lifecycle/index.ts'
 import { helperRuns } from './background-tasks.ts'
@@ -280,6 +281,7 @@ export function recAsks(
         main: () => mainModeNow(talosHome),
         settings: () => askRuleSettings(settingsFileFor(talosHome, id), recs.get(id)?.entry.cwd ?? '/'),
         closed: () => closedFolders(talosHome, thread(id)?.project?.agentFolder === true),
+        inbox: process.env.TALOS_INBOX_ROOT || paths(talosHome).inbox,
       },
       mode: () => recs.get(id)?.mode,
       setMode: (m) => {

@@ -12,10 +12,8 @@ import { startTestRelay, type TestRelay } from './harness.ts'
 import { advance, kit, silentBridge } from './helpers.ts'
 
 describe('held problems', () => {
-  // A beta user's bug report is never silently lost while the owner's Mac is behind (Delphi 2026-11-15). A `problem.item` waits
-  // for a Mac that lists problems/1 (features.ts problemHeld); the 7-day buffer sweep used to delete it, and its screenshot,
-  // with the rest. Now a report the Mac has not taken stays (30 days, 500 reports as the backstop, with a log line), and at day
-  // 5 the owner's default thread gets ONE plain line, a system message the relay sends the apps itself.
+  // A bug report is never silently lost while the owner's Mac is behind. A `problem.item` waits for a Mac that lists problems/1 for 30 days
+  // (500 reports at most, with a log line), and at day 5 the owner's default thread gets ONE plain line the relay sends the apps itself.
   vi.setConfig({ testTimeout: t(30_000) })
   const DAY = 86_400_000
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52])

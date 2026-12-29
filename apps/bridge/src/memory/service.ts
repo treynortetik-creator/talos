@@ -224,7 +224,7 @@ export class MemoryBrowser implements MemoryService {
   private syncConfig(force = false): boolean {
     const m = memoryJsonMtime(this.o.home)
     const changed = m !== this.cfgSeenMtime
-    if (!force && !changed) return false
+    if (!force && !changed && !this.scope?.anyBack()) return false
     this.cfgSeenMtime = m
     const r = loadMemoryConfig(this.o.home)
     this.closeWatchers()
@@ -273,7 +273,7 @@ export class MemoryBrowser implements MemoryService {
       // Catch edits made between the first walk and the watch opening, including in-place edits to existing notes.
       this.watchers.push(openWatch(this.o.watches, open, () => this.schedule()))
     }
-    if (this.scope.roots.length > 0) this.armDirectoryPoll()
+    if (this.scope.roots.length > 0 || this.scope.allAway) this.armDirectoryPoll()
   }
   private armDirectoryPoll(delay = WATCH_STAT_MS) {
     this.statTimer = this.o.clock.setTimeout(() => {
@@ -283,6 +283,7 @@ export class MemoryBrowser implements MemoryService {
         return
       }
       const start = this.o.clock.now()
+      if (this.scope?.anyBack()) this.schedule()
       for (const [dir, stamp] of this.directoryStamps) {
         if (directoryStamp(dir) !== stamp) {
           this.schedule()
@@ -311,7 +312,7 @@ export class MemoryBrowser implements MemoryService {
   private armPoll() {
     this.pollTimer = this.o.clock.setTimeout(() => {
       if (this.stopped) return
-      // A missing folder can return without changing memory.json.
+      // What was wrong with a folder can be put right without changing memory.json.
       const reloaded = this.syncConfig(this.cfgError !== null)
       if (!reloaded && this.cfg?.enabled) this.kick(true)
       this.armPoll()
@@ -571,7 +572,7 @@ export class MemoryBrowser implements MemoryService {
         }
         await fresh.idle()
         // swap only a build that finished: it had a folder to read and no run stopped partway
-        if (fresh.indexError !== null || !fresh.scope) {
+        if (fresh.indexError !== null || !fresh.scope || fresh.scope.allAway) {
           throw new Error(
             `The rebuild stopped partway (${fresh.indexError ?? 'the notes folder could not be read'}). The old index was kept.`,
           )

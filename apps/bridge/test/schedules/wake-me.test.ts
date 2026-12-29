@@ -1,7 +1,5 @@
-// `wake_me` (docs/OPTION-C.md "Wake me"): an agent sets a one-shot timer with a note to itself; at the time the bridge wakes
-// the session that set it (a parked one is started, a live one just gets the item) with the note as kind=wake, trust=agent,
-// then deletes the job. Real bridges (main = the hub, a thread session in worker mode) over real Chronos and the FakeRelay, on
-// an injected clock; a workers.json written the way the supervisor writes it.
+// `wake_me` (docs/OPTION-C.md): an agent's one-shot timer wakes the session that set it (a parked one is started) with its note as kind=wake,
+// trust=agent, then deletes the job. Real bridges over real Chronos and the FakeRelay, on an injected clock; a made-up workers.json.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -57,10 +57,7 @@ async function apps() {
   return a
 }
 
-/**
- * What a crash at each step would leave on disk for one message: read through a second connection, which sees only what is
- * committed. Each entry is [history rows, outbox rows].
- */
+// What a crash at each step would leave on disk for one message, read through a second connection: [history rows, outbox rows].
 function watchCommitted(ctx: Ctx, message: Pick<MessageT, 'id'>): Array<[number, number]> {
   const seen: Array<[number, number]> = []
   const disk = new Database(ctx.store.db.filename, { readonly: true })

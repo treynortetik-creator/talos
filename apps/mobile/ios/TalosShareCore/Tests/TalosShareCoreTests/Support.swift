@@ -11,7 +11,6 @@ func token(_ scopes: Set<ShareScope> = [.text]) -> ShareToken {
 
 let relay = URL(string: "https://relay.example.com")!
 
-/// A scratch directory per test, removed by the caller's `defer`.
 func scratch() throws -> URL {
     let d = FileManager.default.temporaryDirectory.appendingPathComponent("tsc-test-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -49,8 +48,7 @@ struct Fixture: Decodable {
     }
 }
 
-/// Records what the client asked for and answers with a canned reply. Reads the body file at call time, because the
-/// client deletes it afterwards.
+/// Records what the client asked for and answers with a canned reply; reads the body file at call time (the client deletes it).
 final class MockSession: URLSessionProtocol, @unchecked Sendable {
     struct Call { let request: URLRequest; let body: Data; let bodyPath: String }
     private let lock = NSLock()

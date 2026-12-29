@@ -1,6 +1,4 @@
-// An SDK thread's own `/` list on its way to the app (session/sdk-thread-inventory.ts), gated on session-thread-commands/1: with the feature the
-// bridge sends one `session.thread_inventory` frame per changed list and judges a typed skill against it; without it nothing new goes out
-// and the thread keeps the fixed list of built-ins.
+// An SDK thread's own `/` list on its way to the app (session/sdk-thread-inventory.ts), only with the feature session-thread-commands/1.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

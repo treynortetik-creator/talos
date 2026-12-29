@@ -126,7 +126,7 @@ struct WorkerFenceTests {
     let perms = jsonObject(spec.settingsJSON)?["permissions"] as? [String: Any]
     #expect((perms?["allow"] as? [String]) == ["Bash(ls:*)"] + WorkerSpec.noteTools, "the guards' other permission keys stay")
     let hooks = jsonObject(spec.settingsJSON)?["hooks"] as? [String: Any]
-    #expect(hooks?["PreToolUse"] != nil && hooks?["PermissionRequest"] != nil, "hooks are a union")
+    #expect((hooks?["PreToolUse"] as? [[String: Any]])?.contains { $0["matcher"] as? String == "Bash" } == true && hooks?["PermissionRequest"] != nil, "hooks are a union")
   }
 
   @Test func aTalosHomeThatClaudeCodeWouldReadAsAGlobIsRefused() throws {

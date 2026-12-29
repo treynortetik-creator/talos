@@ -1,6 +1,4 @@
-// When a thread session's agent stops, its thread gets ONE line saying why (router/stop-watch.ts), within about 10 s of the last
-// write: the poll every 10 s, a re-check timer at the end of the quiet wait, and the worker engine's events at once. Fake clock
-// throughout (the file's mtime is set from it); the error watch is the real one, so a refusal or an error is its card, never a line here.
+// When a thread session's agent stops, its thread gets ONE line saying why (router/stop-watch.ts). Fake clock (the file's mtime is set from it).
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   mkdirSync,

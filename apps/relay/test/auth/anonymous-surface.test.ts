@@ -1,15 +1,13 @@
-// What an anonymous caller gets from the REAL relay (the production auth module: NODE_ENV is not "test", so a test-auth hook
-// would be refused at boot). Ports the cases of the old browser spec "09-security-surface" that needed no browser:
-// the test-auth headers do nothing, and the websocket upgrade refuses a missing cookie, a forged cookie and a foreign Origin.
-// The route-by-route default-deny is in enroll-session.test.ts; POST /bridge/join is in join.test.ts.
+// What an anonymous caller gets from the REAL relay (the production auth module: NODE_ENV is not "test", so a test-auth hook would be refused at boot). Ports the cases of the old browser spec "09-security-surface" that needed no browser: the test-auth headers do nothing, and the websocket upgrade refuses a missing cookie, a forged cookie and a foreign Origin. The route-by-route default-deny is in enroll-session.test.ts; POST /bridge/join is in join.test.ts.
 
 import { mkdtempSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { generateBridgeKey } from '@talos-app/protocol'
+import { createDeviceKey, generateBridgeKey } from '@talos-app/protocol'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
+import { authState } from '../../src/auth/state.ts'
 import { COOKIE_NAME } from '../../src/auth/util.ts'
 import { NoopTransport } from '../../src/core/push.ts'
 import { loadEnv } from '../../src/env.ts'
@@ -104,6 +102,17 @@ describe('the websocket upgrade, for a session cookie and an Origin', () => {
   afterEach(afterEachReset)
 
   it('refuses no cookie, a forged cookie and a foreign Origin, with or without a real cookie; only the real pair upgrades', async () => {
+    // the real /ws of the real relay (the harness below replaces its auth)
+    const core = authState(relay.services).core
+    const key = await createDeviceKey()
+    core.addCredential({ credentialId: 'c1', publicKey: new Uint8Array([1]), counter: 0, deviceName: 'p' })
+    const id = key.deviceId as never
+    core.upsertDevice({ id, name: 'Phone', pubkeyJwk: key.publicJwk, credentialId: 'c1', binding: 'c1', codeId: 'c1' })
+    core.setPinned(key.deviceId, true)
+    const real = `${COOKIE_NAME}=${core.createSession('c1', key.deviceId)}`
+    expect(await upgrade('/ws', { Origin: EVIL, Cookie: real })).toBe(403)
+    expect(await upgrade('/ws', { Cookie: real })).toBe(403)
+    expect(await upgrade('/ws', { Origin: ORIGIN, Cookie: real })).toBe(101)
     const h = await makeHarness()
     const cookie = h.login()
     const probe = (headers: Record<string, string>) => h.app.request('/probe/ws', { headers })

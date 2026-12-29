@@ -1,6 +1,4 @@
-// The one-time download of the local voice (src/voice/local-voice.ts) with the network and the child processes stubbed: it
-// refuses before the first byte when the disk is short, fails plainly offline, throws a checksum mismatch away, resumes after an
-// interruption, shows Ready only after a real sample was made, and Remove stops the worker first and leaves the preference.
+// The one-time download of the local voice (src/voice/local-voice.ts), with the network and the child processes stubbed.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'

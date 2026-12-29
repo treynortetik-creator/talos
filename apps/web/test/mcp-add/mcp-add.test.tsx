@@ -27,9 +27,7 @@ import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
-// The "Add a tool" sheet through its real entry points: the button in the session panel's Tools tab, and the choices in a thread's
-// tool list. Runs against the in-memory fake client, whose fake Mac keeps the list and refuses what the real one refuses.
-// The sheet starts no sign-in: the Sign in button lives in the Tools tab (another branch). The sheet only says where it will show.
+// The "Add a tool" sheet through its real entry points, against the fake client, whose Mac refuses what the real one refuses.
 describe('add tool sheet', () => {
   afterEach(cleanup)
 

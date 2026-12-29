@@ -1,6 +1,4 @@
-// A due job is offered by recording the offer in schedules-meta.json FIRST and then sending the schedule_run notification.
-// When that write fails for real (here: a directory sits where the file goes, so the rename fails), the notification
-// must not be lost for good: once the disk problem is gone, the next runner tick offers the job.
+// A due job whose offer cannot be written (here: a directory sits where the file goes) is offered again once the disk problem is gone.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'

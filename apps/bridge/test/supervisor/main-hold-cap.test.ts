@@ -1,6 +1,4 @@
-// #371 item 3 (R2-17): the app rewrites its hold every 30 s, so the 15-minute cap must run from the hold's FIRST time, which the app now
-// carries in a SEPARATE file (`run/main-sdk-switch-first`, epoch ms), so the switch file stays the bare word an older bridge reads. With no
-// first-time file the file's mtime is the time, as before.
+// #371 item 3 (R2-17): the app rewrites its hold every 30 s, so the 15-minute cap runs from the hold's FIRST time, kept in a separate file.
 
 import { afterEach, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'

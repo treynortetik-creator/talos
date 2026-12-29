@@ -18,10 +18,7 @@ import { FilesService } from '../src/files/service.ts'
 import { openSeam } from '../src/safe-open.ts'
 import { ReadError } from '../src/v2-seams.ts'
 
-/**
- * Where the test folders go: /tmp, not TMPDIR. A CI run's TMPDIR sits under ~/.cache (a hidden folder), and a thread folder
- * inside a hidden folder is refused by design, which made every case fail there.
- */
+// Test folders go in /tmp, not TMPDIR: a CI run's TMPDIR is under ~/.cache, and a thread folder inside a hidden folder is refused.
 const base = () => (process.platform === 'win32' ? tmpdir() : realpathSync('/tmp'))
 
 let top: string

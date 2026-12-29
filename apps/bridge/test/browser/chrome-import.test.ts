@@ -1,9 +1,9 @@
-// Importing the owner's Chrome logins: a fixture cookie database made here (values sealed the way Chrome seals them, with a test
-// password, in both the older layout and the one with a host hash in front), the Local State profile list, the keychain behind a
-// seam (the real one is never called) and the DevTools call against the stand-in Chrome.
+// Importing the owner's Chrome logins: a fixture cookie database (sealed as Chrome seals it, both layouts), the profile list, the
+// keychain behind a seam (the real one is never called) and the DevTools call against the stand-in Chrome.
 
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
+import { readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connectCdp } from '../../src/browser/cdp.ts'
@@ -115,15 +115,16 @@ describe('importing a profile into the panel browser', () => {
 
   test('the profile database is copied: the original is not opened, and no copy is left behind', async () => {
     const dir = chromeDir({ version: 20, cookies: [{ host: '.example.com', name: 'a', value: 'b' }] })
-    const before = Bun.spawnSync(['ls', tmpdir()])
-      .stdout.toString()
-      .split('\n')
-      .filter((n) => n.startsWith('talos-cookies-'))
-    await run(dir)
-    const after = Bun.spawnSync(['ls', tmpdir()])
-      .stdout.toString()
-      .split('\n')
-      .filter((n) => n.startsWith('talos-cookies-'))
-    expect(after.length).toBeLessThanOrEqual(before.length)
+    const left = () => readdirSync(tmpdir()).filter((n) => n.startsWith('talos-cookies-')).length
+    const before = left()
+    const orig = new Database(join(dir, 'Default', 'Network', 'Cookies'))
+    orig.exec('BEGIN EXCLUSIVE') // an open of the original would now fail as locked; a copy reads fine
+    try {
+      await run(dir)
+    } finally {
+      orig.close()
+    }
+    expect((cdp as FakeCdp).cookies).toHaveLength(1)
+    expect(left()).toBeLessThanOrEqual(before)
   })
 })

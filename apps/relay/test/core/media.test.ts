@@ -116,8 +116,17 @@ describe('media', () => {
     const c = fakeClock(new Date().toISOString())
     relay = await startTestRelay({ clock: c })
     const ref = (await (await upload(relay, PNG, { 'content-type': 'image/png' })).json()) as { media_id: string }
+    // a device that already holds the bytes gets none, only on a plain GET, and still hears when the file is gone
+    const held = { 'If-None-Match': `W/"${sha256Hex(PNG)}"` }
+    const path = `/media/${ref.media_id}`
+    const same = await get(relay, path, held)
+    expect(`${same.status} ${same.headers.get('content-security-policy')}`).toMatch(/^304 sandbox;/)
+    expect((await get(relay, path, { ...held, Range: 'bytes=0-3' })).status).toBe(206)
+    expect((await fetch(relay.httpBase + path, { method: 'HEAD', headers: { ...SESSION, ...held } })).status).toBe(200)
+    expect((await fetch(relay.httpBase + path, { headers: held })).status).toBe(401)
     // age past the buffer window with nobody connected; the hourly sweeper runs on the way
     c.jump(8 * 86_400_000)
+    expect((await get(relay, path, held)).status).toBe(410)
     expect((await get(relay, `/media/${ref.media_id}`)).status).toBe(410)
     expect(readdirSync(join(relay.dir, 'media'))).toHaveLength(0)
     const k = kit(relay)

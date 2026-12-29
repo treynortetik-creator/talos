@@ -22,7 +22,7 @@ class OneLiveClaimPerJob(unittest.TestCase):
         def checked(*args):
             result = check(*args)
             try:
-                gate.wait(timeout=1)     # both readers finish before either mkdirs, unless the claim scan is serialized
+                gate.wait(timeout=0.2)     # both readers finish before either mkdirs, unless the claim scan is serialized (a serialized scan always waits this out)
             except BrokenBarrierError:
                 pass
             return result

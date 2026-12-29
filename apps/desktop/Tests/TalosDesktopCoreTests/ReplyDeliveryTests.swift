@@ -13,6 +13,14 @@ private func pet(
     windowIsKey: key, workingThreads: working)
 }
 
+@Suite("Reply bubble line")
+struct ReplyLineTests {
+  @Test func onlyAMarkFollowedByASpaceIsDropped() {
+    #expect(ReplyBubbleContent.firstLine(of: "---\n-5 degrees tonight") == "-5 degrees tonight")
+    #expect(ReplyBubbleContent.firstLine(of: "- 5 degrees") == "5 degrees" && ReplyBubbleContent.firstLine(of: "## Title") == "Title")
+  }
+}
+
 @Suite("Reply delivery: bubble, banner or nothing")
 struct ReplyRouteTests {
   let body = "New reply in Work"

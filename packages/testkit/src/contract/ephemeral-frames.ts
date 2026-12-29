@@ -22,6 +22,8 @@ export type EphemeralEnd = {
   bridgeSend(frame: Raw): void
   /** Disconnects the bridge (and waits until the relay sees it gone). */
   bridgeOffline(): Promise<void>
+  /** Connects the Mac again (and waits until the relay sees it). */
+  bridgeOnline(): Promise<void>
   /** A fresh app connecting from seq 0: what catch-up hands it (raw frames, catch-up batches unpacked). */
   freshCatchup(): Promise<Raw[]>
   stop(): Promise<void>
@@ -104,6 +106,8 @@ export function defineEphemeralFramesContract(name: string, harness: EphemeralHa
       const f = await e.sendRead(reads()['search.query'])
       const err = await e.expectApp('error', (x) => x.ref === f.id, 3000)
       expect(err.code).toBe('mac_offline')
+      await e.bridgeOnline()
+      await expect(e.expectBridge('search.query', (x) => x.id === f.id, 500)).rejects.toThrow()
     })
 
     it('nothing is stored: a fresh app catching up from seq 0 sees no read, no answer and no system message about one', async () => {

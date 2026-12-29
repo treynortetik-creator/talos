@@ -53,7 +53,6 @@ function fakeCtx() {
     clock: { now: () => Date.now() },
     seen: { count: () => 0 },
     transport: { sendEphemeral: () => {} },
-    // a handler that touches the main bridge's own scheduler from a worker is a hole
     get schedules() {
       touched.push('schedules')
       return undefined
@@ -69,6 +68,7 @@ describe('every tool a worker is given is held to its own thread', () => {
     for (const t of TOOL_RECORDS.filter((r) => !r.worker)) {
       const r = await callTool(ctx, t.name, { thread_id: 'trip' })
       expect(r.isError, t.name).toBe(true)
+      expect(text(r), t.name).toBe(`unknown tool ${t.name}`)
     }
   })
 
@@ -119,6 +119,7 @@ describe('every tool a worker is given is held to its own thread', () => {
       store.setCardRaiser('c_other', 'garden', Date.now())
       const r = await callTool(ctx, 'card_result', { card_id: 'c_other', ok: true })
       expect(r.isError).toBe(true)
+      expect(text(r)).toBe('card c_other was not raised by this session')
     })
     test('card cannot supersede a card another session raised, or one main raised', async () => {
       const { ctx, store } = fakeCtx()

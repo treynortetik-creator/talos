@@ -51,10 +51,10 @@ class BridgeOwned(unittest.TestCase):
         self.assertEqual(self.source_of_file(), "bridge")
 
     def test_a_bridge_file_of_a_newer_format_is_never_overwritten(self):
-        self.put(format=4)
+        self.put(format=5)
         self.run_gaz("--if-stale", "--quiet")
         with open(self.out) as fh:
-            self.assertEqual(json.load(fh)["format"], 4)
+            self.assertEqual(json.load(fh)["format"], 5)
         self.assertEqual(self.source_of_file(), "bridge")
 
 

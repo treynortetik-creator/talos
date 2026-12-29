@@ -82,7 +82,7 @@ export type ToolAskContext = {
   /** The session was started as a project, and since when its thread is its own is known (projects.ts): it reads its own thread without a card. Absent: false. */
   project?(): boolean
   /** What says that a call needs no card (no-card.ts): the mode Main runs in now, the settings files of the session, and the folders closed to a project. Absent: every call gets one. */
-  noCard?: { main(): string | undefined; settings(): string[]; closed(): string[] | undefined }
+  noCard?: { main(): string | undefined; settings(): string[]; closed(): string[] | undefined; inbox?: string }
   /** Does the background helper with this `agentID` still run? Absent or unsure: false. */
   helperRuns?(agentId: string): boolean
 }
@@ -344,6 +344,7 @@ export function createToolAsks(
       settings: ctx.noCard.settings(),
       closed: ctx.project?.() === true ? ctx.noCard.closed() : [],
       ...(ctx.userHome === undefined ? {} : { userHome: ctx.userHome }),
+      ...(ctx.noCard.inbox === undefined ? {} : { inbox: ctx.noCard.inbox }),
     })
   }
 

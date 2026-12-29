@@ -27,9 +27,7 @@ function SchedulesProbe({ client }: { client: ReturnType<typeof setup> }) {
   )
 }
 
-// SETTINGS-MAP 3.1 / 3.2: every moved setting has one home, saves at once through a signed config.patch, is read-only with the
-// Mac offline, and goes back to the saved value when the Mac refuses (audit U11). Real components, the fake client (which
-// refuses what the Mac refuses: allowlist, schema, thread-session rules).
+// SETTINGS-MAP 3.1 / 3.2: each moved setting has one home, saves at once, is read-only with the Mac offline and goes back when refused.
 describe('home for settings', () => {
   afterEach(() => {
     cleanup()

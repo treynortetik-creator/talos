@@ -127,10 +127,13 @@ export class SdkContextRecorder {
     private readonly d: { home: string; now: () => number; file?: (thread: string) => string; askMs?: number },
   ) {}
 
-  /** After a restart no result has named the window yet: the one this session last had is in the file, and the first reply must not drop it. */
-  private recall(thread: string, sessionId: string): void {
+  /**
+   * After a restart or a rewind no result has named the window yet. The one this thread last had is in the file: the best figure
+   * until the first result, also when the conversation got a new id.
+   */
+  private recall(thread: string): void {
     const kept = readJsonFile<Partial<SdkContextFile> | null>(this.pathOf(thread))
-    const w = kept?.session_id === sessionId ? kept.window : undefined
+    const w = kept?.window
     if (typeof w === 'number' && Number.isInteger(w) && w >= CONTEXT_WINDOW_MIN && w <= CONTEXT_WINDOW_MAX)
       this.windows.set(thread, w)
   }
@@ -152,7 +155,7 @@ export class SdkContextRecorder {
       const window = resultWindow(m)
       if (tokens === undefined && window === undefined) return
       if (window !== undefined) this.windows.set(thread, window)
-      else if (this.windowOf(thread) === undefined && !this.last.has(thread)) this.recall(thread, sid)
+      else if (this.windowOf(thread) === undefined && !this.last.has(thread)) this.recall(thread)
       const prev = this.last.get(thread)
       const kept = prev && prev.session_id === sid ? prev : undefined
       if (!kept && tokens === undefined) return // a window with no reply to go with it says nothing yet

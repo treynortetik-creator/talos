@@ -1,7 +1,5 @@
-// What the floor has to see through: command words built by the shell (ANSI-C quotes, globs, braces), substitutions hidden in
-// `${}`, `$(( ))` and unquoted here-documents, scripts fed by here-documents and here-strings, the wrappers and tools that run a
-// command or delete something remotely, and the truncated-JSON previews Claude Code relays. A call the floor cannot read is
-// "opaque": at least Changes files, always a mismatch, and the card says so.
+// What the floor has to see through: command words built by the shell, substitutions hidden in `${}`, `$(( ))` and here-documents, scripts fed
+// by them, wrappers, remote deletes, and Claude Code's truncated-JSON previews. A call it cannot read is "opaque": a mismatch, and the card says so.
 import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

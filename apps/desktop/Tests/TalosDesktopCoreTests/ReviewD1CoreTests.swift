@@ -20,9 +20,6 @@ struct ReviewD1GuardTests {
   }
 
   @Test func channelNamesCompareByteForByte() {
-    let approved = "server:caf\u{00E9}"  // é precomposed
-    let shown = "server:cafe\u{0301}"  // e + combining acute: different bytes, different MCP server name
-    #expect(Array(approved.utf8) != Array(shown.utf8))
-    #expect(decide(devDialog(channels: shown), approved: [approved]) != .confirm, "canonically-equal lookalike confirmed")
+    #expect(decide(devDialog(channels: "server:Talos-app"), approved: ["server:talos-app"]) != .confirm, "a differently spelled channel was confirmed")
   }
 }

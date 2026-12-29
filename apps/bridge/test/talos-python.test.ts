@@ -1,6 +1,4 @@
-// G2: the python3 and git the bridge may run. On a Mac without the command line tools /usr/bin/python3 and /usr/bin/git are
-// stubs that open an install dialog when run, so a candidate is only looked at, never run. The stub here is a script that
-// leaves a mark when it runs; every test asserts the mark is absent.
+// G2: on a Mac without the command line tools python3 and git are stubs that open an install dialog, so a candidate is only looked at, never run.
 import { describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

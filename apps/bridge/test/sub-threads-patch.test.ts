@@ -1,6 +1,4 @@
-// Sub-threads on the Mac: a thread gets a parent only once the Mac app reports it checks a sub-thread's folder, through
-// either write path (the app's config.patch and the bridge's own update), the parent survives a patch that leaves it out,
-// taking it away is never refused, and the bridge advertises sub-threads only while the Mac app supports them.
+// Sub-threads on the Mac: a thread gets a parent only once the Mac app reports it checks a sub-thread's folder, through either write path.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

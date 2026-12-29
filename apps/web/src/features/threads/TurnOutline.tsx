@@ -20,12 +20,15 @@ function Preview({ turn }: { turn: Turn }) {
 
 export function TurnOutline({
   turns,
+  left,
   onSelect,
   scrollRef,
   header,
   onOpener,
 }: {
   turns: Turn[]
+  /** So many of the oldest rows are not drawn yet (newestFirst.ts). */
+  left: number
   onSelect: (id: string) => void
   scrollRef: RefObject<HTMLDivElement | null>
   /** Where the "Browse turns" button is drawn; none while a header has folded it into its menu. */
@@ -50,9 +53,12 @@ export function TurnOutline({
       Array.from(el.querySelectorAll<HTMLElement>('[data-msg-id]'), (node) => [node.dataset.msgId, node]),
     )
     const prompts = turns.map((turn) => byId.get(turn.id))
+    const drawn = prompts.findIndex(Boolean)
+    // what is not drawn yet stands above all that is
+    const from = left === 0 ? 0 : drawn < 0 ? prompts.length : drawn
     // Last prompt above a viewport edge. Only read logarithmically many row positions while scrolling.
     const at = (edge: number) => {
-      let low = 0
+      let low = from
       let high = prompts.length
       while (low < high) {
         const mid = (low + high) >>> 1
@@ -87,7 +93,7 @@ export function TurnOutline({
       rail.removeEventListener('wheel', wheel)
       observer?.disconnect()
     }
-  }, [turns, scrollRef])
+  }, [turns, left, scrollRef])
   const index = turns.findIndex((turn) => turn.id === activeId)
   const active = turns[index]
   // the phone's search asks for the turns as a plain list in its Conversation tab, newest first

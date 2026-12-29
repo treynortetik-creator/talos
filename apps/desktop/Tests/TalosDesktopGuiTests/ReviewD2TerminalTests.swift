@@ -7,16 +7,9 @@ import TalosSupervisor
 @testable import TalosDesktop
 import TalosTestSupport
 
-/// One process-wide scratch world for the real TerminalWindowController + SupervisorController.
-///
-/// HARD SAFETY. The controller is built on this world's own private `talos-test-*` socket (`SupervisorController(socket:)`), so everything it
-/// does by socket name (the reset of the background window looks at, signals and ends that socket's server through lsof, ps and kill) names it,
-/// and never `talos`, the owner's live agent. As a second guard it is handed a shim `tmux` that DROPS every `-L` it is given and adds the same
-/// private socket; the shim refuses to run if that file is missing. `controller(endingOnThrow:)` refuses a controller whose host is on any other
-/// socket, and `ControllerSocketGuardTests` (no GUI run needed) fails if a GUI test builds one without naming a socket. HOME and
-/// CFFIXED_USER_HOME point at the scratch folder, so `desktop.json` doesn't exist and nothing starts. `world()` fails the
-/// test before a controller exists if the config path isn't inside the scratch folder. The process can't be activated
-/// (`cannotTakeTheKeyboard`), so a test can never take the keyboard from a live session; keys are delivered to the view.
+/// One process-wide scratch world for the real TerminalWindowController + SupervisorController, on its own `talos-test-*` socket, with a
+/// shim `tmux` that forces that socket, so nothing names `talos`, the owner's live agent. HOME points at the scratch folder, `world()`
+/// fails if the config path is outside it, and the process can't take the keyboard from a live session.
 @MainActor
 final class TmuxWorld {
   nonisolated static let realTmux = "/opt/homebrew/bin/tmux"

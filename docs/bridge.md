@@ -765,6 +765,6 @@ the old key valid for 5 minutes. The live bridge notices the new file, closes it
 
 ## Tests
 
-`pnpm test:bun` (`bun test`; one file: `bun test test/<name>.test.ts` in `apps/bridge`): unit and integration tests with the testkit's FakeRelay and FakeClaude, including the real
+`pnpm test:bun` (`bun test`, one process per file, the schedules files first and by themselves; one file: `bun test test/<name>.test.ts` in `apps/bridge`): unit and integration tests with the testkit's FakeRelay and FakeClaude, including the real
 `server.ts` over stdio. `pnpm --filter @talos-app/bridge test:contract` runs the testkit's bridge contract under Vitest
 against a real bridge process. Neither needs a network.

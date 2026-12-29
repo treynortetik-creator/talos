@@ -116,7 +116,7 @@ export type HistoryRead =
   | { ok: false; reason: string }
 
 /** The most history.sqlite plus its -wal may be for a copy to be made of them (a bigger one is not read). */
-export const HISTORY_COPY_MAX = 200 * 1024 * 1024
+export const HISTORY_COPY_MAX = 1024 ** 3
 
 /** Does something exist at this path (a link counts, whatever it points at)? */
 const present = (p: string): boolean => {
@@ -143,6 +143,7 @@ export function plainFile(p: string): boolean {
 
 /** A refusal with its own plain reason. */
 class Refused extends Error {}
+const TOO_BIG = `history.sqlite is too big to read here (over ${HISTORY_COPY_MAX / 1024 ** 3} GB with its log)`
 const NOT_PLAIN = 'is not a plain file (a link, a pipe or something else)'
 
 /** Opens a file for reading without blocking and without following a link, and requires a regular file. */
@@ -180,8 +181,7 @@ function readPlainJson(path: string): unknown {
 function copyCapped(src: string, dest: string, what: string, left: { n: number }): void {
   const fd = openPlain(src, what)
   try {
-    if (fstatSync(fd).size > left.n)
-      throw new Refused('history.sqlite is too big to read here (over 200 MB with its log)')
+    if (fstatSync(fd).size > left.n) throw new Refused(TOO_BIG)
     const out = openSync(dest, 'wx', 0o600)
     try {
       const buf = Buffer.allocUnsafe(1 << 20)
@@ -189,7 +189,7 @@ function copyCapped(src: string, dest: string, what: string, left: { n: number }
         const n = readSync(fd, buf, 0, buf.length, null)
         if (n === 0) break
         left.n -= n
-        if (left.n < 0) throw new Refused('history.sqlite is too big to read here (over 200 MB with its log)')
+        if (left.n < 0) throw new Refused(TOO_BIG)
         writeSync(out, buf, 0, n)
       }
     } finally {

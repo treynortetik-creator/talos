@@ -1,8 +1,5 @@
-// A cold run in which no source answers has skipped nothing yet, so the cold period must outlive it. The store's `cold_since` marks
-// it: set on a cold run that no source answered, cleared by the first run that one does. Cold itself is still "the heartbeat was off
-// longer than its limit" (`last_run`, R1-8) or `cold_since` set. Seeding writes the ages straight into the store, so no test moves
-// the clock by days (that fires thousands of timers). A row is posted after the run returns, so every "is not in the text" check
-// first waits for a row of the same run that must be there.
+// A cold heartbeat run in which no source answers has skipped nothing yet, so the cold period outlives it (`cold_since`). Ages are written
+// straight into the store: moving the clock by days fires thousands of timers.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

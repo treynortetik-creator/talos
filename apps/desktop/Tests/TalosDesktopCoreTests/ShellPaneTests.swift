@@ -254,11 +254,9 @@ struct ShellPaneReachTests {
     for f in Self.files(under: "apps/bridge/src", ext: ["ts", "mts", "cts", "js", "mjs"]) {
       if Self.opensListener(try Self.tsCode(f)) { listeners.insert(String(f.dropFirst("apps/bridge/src/".count))) }
     }
-    // local-chat.ts (#1254) is the no-relay chat's Unix socket, for the app's own native window (signed frames, a 0600 token): a file
-    // path the page cannot dial, never a port. The bridge relies on the 0700 run dir, the 0600 socket and the bearer token; the peer's
-    // uid is checked by the app, which verifies the server's uid before it sends anything (LocalChat.swift), not by the bridge.
-    // hub/socket-bind.ts (#594) is the hub's own Unix socket bind, moved out of hub/server.ts: the same listener, on a file path
-    // (listened under its own name, made 0600, then renamed onto the hub path), never a port.
+    // local-chat.ts (#1254) is the no-relay chat's Unix socket, for the app's own native window: a file path the page cannot dial, never a port.
+    // It relies on the 0700 run dir, the 0600 socket and the bearer token; the app checks the server's uid before it sends (LocalChat.swift).
+    // hub/socket-bind.ts (#594) is the hub's own Unix socket bind: listened under its own name, made 0600, renamed onto the hub path.
     #expect(listeners == ["hub/server.ts", "hub/socket-bind.ts", "apps/direct-oauth.ts", "local-chat.ts"], "a new listener in the bridge: \(listeners)")
     let bind = try Self.tsCode("apps/bridge/src/hub/socket-bind.ts")
     func bindHits(_ p: String) -> Int { bind.ranges(of: try! Regex(p)).count }

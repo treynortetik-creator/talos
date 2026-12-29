@@ -1,6 +1,4 @@
-// Issue 2057 review: when the bridge looks at the notes again, and what it does with the index it has made. A lookup builds an index only when
-// there is none at all; the refresh (bridge start and its timer) follows the SET of files the memory scope shows (a copy with an old mtime, a rename,
-// a delete, a folder that became private), removes its own index when Memory is off, and does not fight a newer kit. Invented names only.
+// When the bridge looks at the notes again, and what it does with the index it has made (issue 2057). Invented names only.
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

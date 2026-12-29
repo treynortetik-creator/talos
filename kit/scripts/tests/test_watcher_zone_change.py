@@ -132,5 +132,30 @@ class ZoneMove(unittest.TestCase):
         self.assertNotIn("Lunch", msg)
 
 
+class OpenRows(unittest.TestCase):
+    def test_both_scripts_judge_a_row_alike(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("state_sweep", SCRIPTS / "state-sweep.py")
+        sweep = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sweep)
+        for row, done in (("Taxes done by 2026-04-15", False), ("Report done by Friday", False), ("Not yet done", False),
+                          ("Taxes done by 15.04.2026", False), ("Taxes done by May", False), ("Taxes done by the 2026-04-15", False),
+                          ("Taxes done by next Friday", False), ("Taxes done by Anna", True), ("Taxes done", True)):
+            self.assertEqual(sweep.finished(row, "BLOCKERS"), done, row)
+            self.assertEqual(bool(watcher.DONE_ROW.search(watcher.NOT_FINISHED.sub(" ", row))), done, row)
+        self.assertFalse(sweep.finished("Lease done by EOD 2027-01-05", "HARD DATES"))
+
+
+class ListsAcrossBlankLines(unittest.TestCase):
+    def test_numbered_list_keeps_going_and_separate_lists_stay_apart(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("md2html", SCRIPTS / "md2html.py")
+        md = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(md)
+        html = md.convert("1. a\n\n2. b\n\n3. c\n\n- x\n\nText\n\n1. d")[0]
+        self.assertEqual(html.count("<ol>"), 2)
+        self.assertEqual(html.count("<ul>"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

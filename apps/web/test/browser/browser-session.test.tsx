@@ -201,9 +201,7 @@ describe('keys', () => {
   })
 })
 
-// The Browser view's session (features/browser/session.ts) against the fake client's made-up browser and a fake canvas: what it
-// sends, what it draws and in what order, the credit after each frame drawn, the tabs, the states and how a view ends, and that
-// nothing drawn or done is kept.
+// The Browser view's session (features/browser/session.ts) against the fake client's made-up browser and a fake canvas.
 describe('session', () => {
   let client: FakeClient
   let session: BrowserSession

@@ -1,6 +1,4 @@
-// A command SDK Main moved to the background (#1660) must stay known as OURS while it runs: the steer-move class keeps the tool_use ids it
-// moved, the tracker joins them to the task through `task_started.tool_use_id`, and the host counts them (never the agent's own background
-// commands) into the live file, with the thread the last turn answered. Real classes, the SDK's own message shapes, a stub child.
+// A command SDK Main moved to the background (#1660) stays known as OURS while it runs. Real classes, the SDK's own message shapes, a stub child.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'

@@ -22,12 +22,9 @@ let realTmuxMissingReason: Comment = "needs the tmux binary at /opt/homebrew/bin
 @MainActor func appTmuxUsable() -> Bool { SupervisorController.locateTmux(env: ProcessInfo.processInfo.environment).path != nil }
 let appTmuxMissingReason: Comment = "needs a tmux the app can use (none found, or below the supported version)"
 
-/// One lock for the whole GUI test process. These suites share things a process has only one of: the environment
-/// (`HOME`, `PATH` and `TALOS_COMPANION_DIR` are set by fixtures), `NSApplication`, the main run loop, Carbon hot keys,
-/// the shared window and pairing singletons. A test that spins the run loop (`RunLoop.main.run`) lets any other suite's
-/// queued test start inside the spin, so two suites would change the environment or the windows under each other's feet.
-/// Swift Testing runs top-level suites in parallel, and `.serialized` orders only the tests inside one suite, so every
-/// top-level GUI suite takes this trait and runs one at a time. Nested suites inherit their parent's slot.
+/// One lock for the whole GUI test process. These suites share one environment, `NSApplication`, run loop, hot keys and window
+/// singletons, and a test that spins the run loop lets another suite start inside the spin. Swift Testing runs top-level suites in
+/// parallel and `.serialized` orders only one suite's tests, so every top-level GUI suite takes this trait. Nested suites inherit it.
 actor GuiLock {
   static let shared = GuiLock()
   private var held = false
@@ -108,12 +105,9 @@ extension SuiteTrait where Self == GuiExclusive {
   static var guiExclusive: GuiExclusive { GuiExclusive() }
 }
 
-/// A click, for a test: the button's own action, sent the way a mouse-up inside the button sends it.
-/// `NSButton.performClick` is not used: it runs a nested AppKit event loop (`nextEventMatchingMask`), and AppKit ends such
-/// a loop with a block on the main run loop that calls `CFRunLoopStop`. When the click finishes first, the block is still
-/// queued and the next time the OUTER loop runs it, it stops that loop: the whole test process ends with `exit(0)` in the
-/// middle of the run, with no summary and a success status, whichever test happens to be next (found by interposing
-/// `CFRunLoopStop` and `exit` under the helper, 2026-11-01).
+/// A click, for a test: the button's own action, sent the way a mouse-up inside the button sends it. Not `NSButton.performClick`: it runs a
+/// nested AppKit event loop that ends with a block calling `CFRunLoopStop`, and a click that finishes first leaves that block to stop the OUTER
+/// loop: the test process ends with `exit(0)` in the middle of the run, with no summary and a success status (2026-11-01).
 @MainActor func click(_ b: NSButton) {
   guard b.isEnabled, let action = b.action else { return }
   _ = b.sendAction(action, to: b.target)

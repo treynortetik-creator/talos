@@ -1,6 +1,4 @@
-// A com.talos.supervise agent on the Mac app's own home must never start a second Main beside the app's pane (#293 on #238).
-// It runs the real `supervise` entry (cmdSupervise) the way the LaunchAgent does: darwin, the app's home as TALOS_APP_HOME, a PATH
-// that has a tmux. That tmux is a stub which leaves a mark when anything runs it. The supervisor stops by SIGTERM, as launchd does.
+// A com.talos.supervise agent on the Mac app's own home never starts a second Main beside the app's pane (#293 on #238). Its tmux is a marking stub.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   existsSync,

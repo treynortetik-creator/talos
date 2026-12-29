@@ -1,6 +1,4 @@
-// The private card from a thread that has its own agent (#2464, review round): the worker's call goes over the hub to the main
-// bridge, which asks as the thread the connection proved. Real bridges, as option-c-oc1.test.ts: one live (the hub), one in worker
-// mode. Every value is made up.
+// The private card from a thread that has its own agent (#2464): the main bridge asks as the thread the connection proved. Every value is made up.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -6,8 +6,8 @@ import { type RefObject, useEffect, useRef, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { EDITABLE } from '../../lib/keyboardViewport.ts'
 import { IconBell } from '../../ui/icons.tsx'
+import { useNowTick } from '../agents/useNowTick.ts'
 import { loadEditDraft } from '../cards/editDrafts.ts'
-import { useNow } from '../cards/util.ts'
 import { cardBackAt, useLocalSnoozed } from '../home/snooze.ts'
 
 type RowIds = { key: string; card?: CardT; message?: { seq?: number | undefined; card_id?: string | undefined } }
@@ -105,7 +105,7 @@ export function useCardsFold(
   const now = folded?.opening === opening ? folded : null
   const ids = now ? atEnd.filter((id) => now.behind.has(id)) : []
   const snoozed = useLocalSnoozed()
-  const clock = useNow()
+  const clock = useNowTick(false)
   const offset = useTalos((s) => s.clockOffset ?? 0)
   return {
     open: now !== null && (now.open || finding),

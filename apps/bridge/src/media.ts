@@ -1,5 +1,6 @@
 // Files in and out (spec 4.4, 3.5). Downloads are verified against the signed sha256 before they touch disk under a
 // name we choose; uploads go to PUT /bridge/media/:id with X-Talos-Sha256. Paths the agent may not upload are refused.
+import { createHash } from 'node:crypto'
 import {
   type BigIntStats,
   closeSync,
@@ -15,7 +16,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
-import { type AttachmentRefT, newId, sha256Hex } from '@talos-app/protocol'
+import { type AttachmentRefT, newId } from '@talos-app/protocol'
 import type { BridgePaths } from './config.ts'
 import { runArgv } from './exec.ts'
 import { ensureDir, removeFile, writeFileAtomic } from './fsutil.ts'
@@ -28,6 +29,9 @@ import { realFileOrNull } from './real-file.ts'
 import type { RelayHttp } from './relay-http.ts'
 import { isSameOneNameFile, openResolvedNoFollow, readRegularFile } from './safe-open.ts'
 import { AUDIO_MIME, UPLOAD_COPY_PREFIX } from './tts.ts'
+
+/** SHA-256 of a whole file, in lowercase hex. The protocol's `sha256Hex` runs in browsers too and takes about 30 times as long. */
+const fileSha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
 /** `p` is `root` or inside it. On a Mac both sides are folded (case and Unicode form, `foldName`) as its disk compares them, so
@@ -168,7 +172,7 @@ export class MediaStore {
   async fetchVerified(ref: AttachmentRefT): Promise<Uint8Array> {
     const bytes = await this.http.getMedia(ref.media_id, Math.min(ref.size, MAX_FILE_BYTES))
     if (bytes.length !== ref.size) throw new MediaError(`size mismatch for ${ref.media_id}`)
-    if (sha256Hex(bytes) !== ref.sha256) throw new MediaError(`sha256 mismatch for ${ref.media_id}`)
+    if (fileSha256(bytes) !== ref.sha256) throw new MediaError(`sha256 mismatch for ${ref.media_id}`)
     return bytes
   }
 
@@ -410,7 +414,7 @@ export class MediaStore {
     const own = this.readChecked(path, { realPath, dev, ino }, opts.sender)
     const mime = opts.mime ?? mimeFor(realPath)
     const bytes = mime === 'text/html' ? this.withPageFiles(realPath, own, opts.sender) : own
-    const sha = sha256Hex(bytes)
+    const sha = fileSha256(bytes)
     const id = newId('md')
     const name = opts.name === undefined ? ownFileName(realPath) : storedFileName(opts.name, realPath, mime)
     await this.http.putMedia(id, bytes, sha, mime, name)
@@ -503,7 +507,7 @@ export class MediaStore {
     const data = readRegularFile(path, MAX_FILE_BYTES)
     if (!data) return false
     const bytes = new Uint8Array(data)
-    if (sha256Hex(bytes) !== ref.sha256) return false
+    if (fileSha256(bytes) !== ref.sha256) return false
     await this.http.putMedia(mediaId, bytes, ref.sha256, ref.mime, ref.name, headers ?? {})
     return true
   }
@@ -514,7 +518,7 @@ export class MediaStore {
       const raw = readRegularFile(join(this.p.media, `${ref.media_id}.json`), 64 * 1024)
       const path: unknown = raw && (JSON.parse(raw.toString('utf8')) as { path?: unknown }).path
       const bytes = typeof path === 'string' ? readRegularFile(path, MAX_FILE_BYTES) : null
-      return bytes && sha256Hex(new Uint8Array(bytes)) === ref.sha256 ? (path as string) : null
+      return bytes && fileSha256(bytes) === ref.sha256 ? (path as string) : null
     }
     if (this.removedInfo(ref.media_id)) throw new MediaError(`${ref.media_id} was removed`)
     const here = kept()

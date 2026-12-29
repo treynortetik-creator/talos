@@ -44,7 +44,7 @@ extension Supervisor {
   /// The status of the bridge that hosts SDK Main, while it can be believed: fresh, or the status of a bridge that was replaced
   /// (written again only when its reason changes, so its age says nothing), from a process that is there and is no later one with the same number.
   private func sdkBridgeStatus() -> BridgeStatus? {
-    guard let data = probe.readFile(talosAppHome + "/status.json"), let status = BridgeStatus.decode(data),
+    guard let status = bridgeStatus.decode(probe.readFile(talosAppHome + "/status.json")),
       let process = probe.snapshot(status.pid), process.startTime <= status.updatedAt.timeIntervalSince1970 + 1
     else { return nil }
     switch status.health(now: Date(timeIntervalSince1970: options.wallClock() / 1000), pidAlive: { _ in true }) {

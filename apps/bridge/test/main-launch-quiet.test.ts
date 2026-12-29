@@ -20,6 +20,7 @@ describe('Main launch settings hide the harmless notices', () => {
     const r = mainLaunchArgs([], h, { writableRoots: [], claudeDir: join(h, 'claude-dir'), userHome: h })
     const s = settingsOf(r.args)
     expect((s.permissions as { deny: string[] }).deny).toContain('Bash(rm:*)')
+    expect(s.spinnerTipsEnabled).toBe(false)
   })
 
   test('no key answers a consent question for the owner', () => {

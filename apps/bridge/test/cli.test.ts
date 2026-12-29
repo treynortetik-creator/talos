@@ -211,7 +211,7 @@ describe('talos-app post, digest, status, doctor', () => {
     const perm = cliIO()
     expect(await runCli(['doctor', '--agent-dir', agent], perm.io, env(h), { readReadiness: readyClaude })).toBe(1)
     rmSync(paths(h.home).devicesJson)
-    const empty = mkdtempSync(join(tmpdir(), 'talos-agent-'))
+    const empty = writeKit(mkdtempSync(join(tmpdir(), 'talos-agent-')))
     const none = cliIO()
     expect(await runCli(['doctor', '--agent-dir', empty], none.io, env(h), { readReadiness: readyClaude })).toBe(1)
   })

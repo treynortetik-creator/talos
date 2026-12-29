@@ -161,9 +161,7 @@ describe('card', () => {
   })
 })
 
-// The question sheet's arm rules, with the clock under the test's control: the main button ignores press, click and
-// Enter/Space for 600 ms after the sheet opens and again after the visual viewport moves. Nothing here tracks positions:
-// the sheet is fixed and modal, so there is nothing behind it that can move the button.
+// The question sheet's main button ignores press, click and Enter/Space for 600 ms after the sheet opens and after the viewport moves.
 describe('host chip', () => {
   beforeEach(() => {
     vi.useFakeTimers()

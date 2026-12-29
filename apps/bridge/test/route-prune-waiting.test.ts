@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { nullLogger } from '../src/log.ts'
 import type { Notification } from '../src/notify.ts'
+import { noCardReason } from '../src/sdk-thread/no-card.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
 import { InboxError, inboxPath, placeFilesInInbox } from '../src/worker/inbox.ts'
 import type { WorkerStore } from '../src/worker/store.ts'
@@ -224,6 +225,28 @@ describe('the inbox clean-up and the files still in use', () => {
       )
     expect(again(new Map([[copy, 'needed']])).meta.file_path).toBe(copy)
     expect(() => again(new Map())).toThrow(InboxError)
+  })
+
+  test('a session opens a file sent to its own thread without a card, and nothing else in or beside that folder', async () => {
+    const { root, put, home } = await inbox()
+    const own = put('md_a.png')
+    const at = (thread: string, file: string, tool = 'Read', main = 'default', more = {}) =>
+      noCardReason({
+        ...{ tool, input: { file_path: file }, at: home, folder: home, thread, mode: 'default', main },
+        options: { suggestions: [{}], decisionReasonType: 'workingDir', decisionReason: 'outside', ...more } as never,
+        ...{ project: false, talosHome: join(home, 't'), inbox: root, settings: [], closed: [], userHome: home },
+      }) !== null
+    const dir = inboxPath(root, 'trip')
+    writeFileSync(join(home, 'other.txt'), 'x')
+    symlinkSync(join(home, 'other.txt'), join(dir, 'link.png'))
+    linkSync(join(home, 'other.txt'), join(dir, 'twin.png'))
+    expect([at('trip', own), at('trip', own, 'Read', 'auto')]).toEqual([true, true])
+    const no = [at('boat', own), at('trip', own, 'Write'), at('trip', `${dir}/../trip/md_a.png`)]
+    // the owner's own rule to ask, and a helper
+    for (const more of [{ decisionReasonType: 'rule', suggestions: [] }, { agentID: 'h' }])
+      no.push(at('trip', own, 'Read', 'auto', more))
+    for (const f of ['link.png', 'twin.png', '.talos-inbox-folder', '']) no.push(at('trip', join(dir, f)))
+    expect(no).toEqual(no.map(() => false))
   })
 
   test('when what is in use cannot be read, the message still gets its file and nothing is removed', async () => {

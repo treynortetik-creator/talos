@@ -594,7 +594,7 @@ export class Hub implements Bus {
         continue
       }
       if (a.wideFeatures && wide === undefined) wide = this.bridgeFeatures.widenText(frame, text)
-      a.conn.send(textFor(a, a.wideFeatures ? (wide as string) : text))
+      a.conn.send(textFor(a, a.wideFeatures ? (wide as string) : text), PACKED.has(type))
     }
   }
 

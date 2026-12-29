@@ -1,6 +1,4 @@
-// Screen helper lane 3: the owner's consent, one card per app per Mac. The real bridge, FakeRelay and a signing FakeApp; the Mac's
-// screen socket is a fake that answers the way TalosDesktopCore's ScreenProtocol does and refuses what it refuses: an `allow`
-// whose owner signature, device or binding does not check out against devices.json allows nothing.
+// Screen helper lane 3: the owner's consent, one card per app per Mac, against a fake screen socket that refuses what the Mac refuses.
 
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -18,13 +16,12 @@ import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
-import { SCREEN_DENIED_BUNDLES, type ScreenAnswer, screenTransport } from '../src/screen.ts'
+import { SCREEN_DENIED_BUNDLES, SCREEN_TEXT, type ScreenAnswer, screenTransport } from '../src/screen.ts'
 import { askOwnerText } from '../src/screen-consent.ts'
 import { callTool } from '../src/tools/index.ts'
 import { eventually, type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 import { relayRoundTrip } from './schedules/harness.ts'
 
-// the waits of one test (card, owner tap, Mac check, next try) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
 
 let h: Harness | undefined
@@ -191,7 +188,6 @@ describe('the first use of an app asks the owner once', () => {
     }
     const r = await typeHi(x)
     expect(r.isError).toBeFalsy()
-    // the agent was never told (a bridge-handled card)
     expect(x.notes.filter((n) => n.meta?.kind === 'card_action')).toHaveLength(0)
   })
 
@@ -256,7 +252,6 @@ describe('a thread session asks through the main bridge', () => {
     await eventually(() => expect(screenCards(x)).toHaveLength(1))
     // the main bridge asked the Mac what the app is; the session sent nothing but the id
     expect(mac.seen.filter((s) => s.op === 'ask_info')).toEqual([{ op: 'ask_info', ask: ASK }])
-    // a session that makes up an id gets no card
     const forged = await w.hubClient?.rpc('screen_ask', { ask: 'ZZ0Bb1Cc2Dd3Ee4Ff5Gg6H', app: 'Terminal' })
     expect(forged?.ok).toBe(false)
     expect(screenCards(x)).toHaveLength(1)
@@ -280,7 +275,6 @@ describe('the lock screen and the security prompts are never offered to an agent
       const r = await callTool(x.bridge.ctx, 'screen_key', { keys: 'cmd+r' })
       expect(r.isError).toBe(true)
     }
-    // the same, with the id spelled in another case
     mac.measured = SYSTEM('COM.APPLE.LOGINWINDOW')
     expect((await typeHi(x)).isError).toBe(true)
     await relayRoundTrip(x)
@@ -290,7 +284,6 @@ describe('the lock screen and the security prompts are never offered to an agent
 
   test('a card for a system app that is somehow tapped Allow never reaches the Mac', async () => {
     const { x, mac } = await start()
-    // make a real card for an ordinary app, then swap what the bridge reads from it: build the ledger row from a system app
     await typeHi(x)
     await eventually(() => expect(screenCards(x)).toHaveLength(1))
     const card = screenCards(x)[0] as CardT
@@ -306,6 +299,8 @@ describe('the lock screen and the security prompts are never offered to an agent
     await x.bridge.ctx.screenConsent?.onResolved(bad, 'primary', {})
     expect(mac.proofs).toHaveLength(0)
     expect(mac.seen.some((r) => r.op === 'allow')).toBe(false)
+    const result = updates(x, card.id).find((u) => u.state === 'failed')?.result as { text?: string } | undefined
+    expect(result?.text).toBe(SCREEN_TEXT.denied('SecurityAgent'))
   })
 
   test('a locked Mac blocks input and capture without asking', async () => {

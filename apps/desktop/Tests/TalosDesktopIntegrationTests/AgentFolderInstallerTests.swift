@@ -69,15 +69,18 @@ struct AgentFolderInstallerTests {
   }
 
   @Test func aSlowUpdateIsStoppedAtTheLimitAndItsWholeProcessGroupWithIt() throws {
-    let marker = TestTemp.base + "talos-ai-slow-" + UUID().uuidString
-    defer { try? FileManager.default.removeItem(atPath: marker) }
-    let r = Repo("(sleep 30; touch '\(marker)') &\nsleep 30")
+    let pidFile = TestTemp.base + "talos-ai-slow-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: pidFile) }
+    let r = Repo("sleep 30 &\necho $! > '\(pidFile)'\nsleep 30")
     let t0 = Date()
     let run = AgentFolderInstaller.update(repo: r.root, dir: "/h/a", env: [:], timeout: 1, verify: { _ in Self.ok })
     #expect(Date().timeIntervalSince(t0) < 10)
     #expect(!run.ok && run.failure?.kind == .updateFailed)
     #expect(run.failure?.allText.joined().contains("exit") == false)
-    #expect(!FileManager.default.fileExists(atPath: marker))
+    let pid = try #require(Int32((try String(contentsOfFile: pidFile, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines)))
+    for _ in 0..<50 where kill(pid, 0) == 0 { usleep(100_000) }
+    #expect(kill(pid, 0) != 0, "the update's background child is still running")
+    if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
   }
 }
 

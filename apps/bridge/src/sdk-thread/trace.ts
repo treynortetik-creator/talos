@@ -377,6 +377,29 @@ export function legacyToItem(e: Record<string, unknown>): SdkTraceItemT | null {
   }
 }
 
+/** Adds the items of a trace file's text to `bySeq`. */
+function addItems(text: string, bySeq: Map<number, TraceEvent>): void {
+  for (const l of text.split('\n')) {
+    if (!l) continue
+    try {
+      const e = JSON.parse(l) as Record<string, unknown>
+      if (!Number.isInteger(e.seq) || typeof e.at !== 'string') continue
+      if (typeof e.type === 'string') bySeq.set(e.seq as number, e as unknown as TraceEvent)
+      else if (typeof e.kind === 'string') {
+        const item = legacyToItem(e)
+        if (item) bySeq.set(item.seq, item)
+      }
+    } catch {
+      // a torn last line
+    }
+  }
+}
+
+const oldestFirst = (bySeq: Map<number, TraceEvent>) => [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+
+/** How much of the end of a trace file `readFrom` reads at first. */
+const TAIL_BYTES = 64 * 1024
+
 export type TraceOptions = {
   home: string
   now: () => number
@@ -670,7 +693,7 @@ export class TraceStore {
     } catch {
       // nothing was ever dropped
     }
-    const evs = this.read(thread)
+    const evs = this.readFrom(thread, Number.POSITIVE_INFINITY)
     return Math.max(Number.isSafeInteger(mark) ? mark : 0, evs[evs.length - 1]?.seq ?? 0)
   }
 
@@ -689,22 +712,37 @@ export class TraceStore {
       } catch {
         continue
       }
-      for (const l of text.split('\n')) {
-        if (!l) continue
-        try {
-          const e = JSON.parse(l) as Record<string, unknown>
-          if (!Number.isInteger(e.seq) || typeof e.at !== 'string') continue
-          if (typeof e.type === 'string') bySeq.set(e.seq as number, e as unknown as TraceEvent)
-          else if (typeof e.kind === 'string') {
-            const item = legacyToItem(e)
-            if (item) bySeq.set(item.seq, item)
-          }
-        } catch {
-          // a torn last line
-        }
-      }
+      addItems(text, bySeq)
     }
-    return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+    return oldestFirst(bySeq)
+  }
+
+  /**
+   * At least every kept item after `afterSeq`, oldest first, from the end of the current file. An item at or below `afterSeq` found
+   * there proves that none is missing; when the file does not reach back that far (it was just rolled), every kept item is read.
+   */
+  private readFrom(thread: string, afterSeq: number): TraceEvent[] {
+    if (!ThreadId.safeParse(thread).success) return []
+    let fd: number | undefined
+    try {
+      fd = openSync(tracePath(this.o.home, thread), constants.O_RDONLY | constants.O_NOFOLLOW)
+      const size = fstatSync(fd).size
+      for (let want = TAIL_BYTES; ; want *= 4) {
+        const n = Math.min(want, size)
+        const buf = Buffer.alloc(n)
+        const text = buf.toString('utf8', 0, readSync(fd, buf, 0, n, size - n))
+        const bySeq = new Map<number, TraceEvent>()
+        addItems(n < size ? text.slice(text.indexOf('\n') + 1) : text, bySeq)
+        const items = oldestFirst(bySeq)
+        if (items[0] && items[0].seq <= afterSeq) return items
+        if (n === size) break
+      }
+    } catch {
+      // not there or not readable: the full read decides
+    } finally {
+      if (fd !== undefined) closeSync(fd)
+    }
+    return this.read(thread)
   }
 
   /**
@@ -726,7 +764,7 @@ export class TraceStore {
     prev_seq?: number
     has_older?: boolean
   } {
-    const kept = this.read(thread)
+    const kept = beforeSeq === undefined && afterSeq > 0 ? this.readFrom(thread, afterSeq) : this.read(thread)
     const all = kept.filter(
       (e) => e.seq > afterSeq && (beforeSeq === undefined || beforeSeq === 0 || e.seq < beforeSeq),
     )

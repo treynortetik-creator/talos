@@ -1,7 +1,4 @@
-// In the Mac app's own window the owner sits at the Mac: "Your Mac is offline" is false there (#1875). It says what is known: macOS
-// reports no network, only the server can't be reached, or only the agent's link is down.
-// The outages run the real socket client with its real keepalive and the real waits of lib/linkShown.ts, because which banner an
-// outage reaches is decided there: a store pinned to "online" never sees it.
+// In the Mac app's own window the owner sits at the Mac: "Your Mac is offline" is false there (#1875). It says what is known: macOS reports no network, only the server can't be reached, or only the agent's link is down. The outages run the real socket client with its real keepalive and the real waits of lib/linkShown.ts, because which banner an outage reaches is decided there: a store pinned to "online" never sees it.
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

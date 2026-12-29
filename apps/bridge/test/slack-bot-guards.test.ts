@@ -1,6 +1,4 @@
-// #1812 sections 2 and 9: an agent's shell can neither set a Slack bot token nor read the secret store. `talos-app slack` is terminal-only
-// (so the deny rule and the terminal gate both name it), and the Keychain and Secret Service read commands are in the deny list EVERY
-// session gets (Main, threads and workers), not only MCP-app agent folders.
+// #1812 sections 2 and 9: an agent's shell can neither set a Slack bot token nor read the secret store; EVERY session gets those deny rules.
 import { describe, expect, test } from 'bun:test'
 import { denyRules } from '../src/guards/rules.ts'
 import { KEYCHAIN_DENY } from '../src/guards/secret-store.ts'

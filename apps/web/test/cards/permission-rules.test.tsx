@@ -122,9 +122,7 @@ describe('always allow', () => {
   })
 })
 
-// "Always allow" on a permission card's tool rule (always-allow-tools.ts). A card that carries Claude Code's offer AND the scope the
-// bridge proved (`session_allow.always_scope`) shows Always Allow, with what it covers in plain words under it, only when the bridge
-// says it keeps such rules. One tap signs the session allow plus `always` and the hash of the rules and the scope the words named.
+// "Always allow" on a permission card's tool rule (always-allow-tools.ts). A card that carries Claude Code's offer AND the scope the bridge proved (`session_allow.always_scope`) shows Always Allow, with what it covers in plain words under it, only when the bridge says it keeps such rules. One tap signs the session allow plus `always` and the hash of the rules and the scope the words named.
 describe('permission always tools', () => {
   const RULES = [{ tool: 'Bash', content: 'git status' }]
 
@@ -249,10 +247,10 @@ describe('talos tool permission', () => {
 
   it.each([
     ['an unknown tool', 'mcp__talos-app__brand_new_tool'],
-    ['a spoofed name with a double underscore', 'mcp__talos-app__x__y'],
-    ['a name that starts with an underscore', 'mcp__talos-app___config_propose'],
-    ['a look-alike of a real tool', 'mcp__talos-app__config_propose_x'],
-    ['another server', 'mcp__other__config_propose'],
+    ['a spoofed name with a double underscore', 'mcp__talos-app__x__reply'],
+    ['a name that starts with an underscore', 'mcp__talos-app___reply'],
+    ['a look-alike of a real tool', 'mcp__talos-app__reply_x'],
+    ['another server', 'mcp__other-app__reply'],
   ])('%s falls back to the raw card', (_n, tool) => {
     expect(talosToolWords(req(tool, '{}'))).toBeUndefined()
   })

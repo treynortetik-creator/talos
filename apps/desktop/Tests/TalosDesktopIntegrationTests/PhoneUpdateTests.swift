@@ -76,6 +76,18 @@ struct PhoneUpdateTests {
     #expect(r.head() == r.b && r.spawns.get().count == 1, "quiet: it goes in")
   }
 
+  @Test func theMacsInstallAfterThePhonesTapIsNotIgnored() throws {
+    let r = try Rig(); try r.publish()
+    r.busy.set(["main running"])
+    let u = r.updater(realSwap: true)
+    u.tick()
+    let phone = Phone(); try phone.pair(r)
+    #expect(try phone.tap(r, u, "update_mac", "1.5.0", id: "c1") == "taken waiting 1.5.0")
+    u.updateNow()
+    u.queue.sync {}
+    #expect(FileManager.default.fileExists(atPath: u.ownerAskedPath))
+  }
+
   @Test func aVersionThatWentBackIsNeverOfferedOnThePhone() {
     func of(_ s: UpdateStatus, _ installed: String, ago: Double) -> String {
       let p = PhoneUpdateStatus.of(s, installed: installed, skipped: ["1.5.0": 1_000_000 - ago], now: 1_000_000, asked: nil)

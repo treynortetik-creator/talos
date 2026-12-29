@@ -1,7 +1,4 @@
-// @vitest-environment jsdom
-// An update is ready and the new worker already controls the page. A push arrives; the owner taps it. The service worker
-// focuses the open window, then posts talos:navigate to the thread (src/sw.ts notificationclick). Focusing makes the page
-// visible, and a reload started at once would load the URL the page had then: the tapped thread would never open.
+// @vitest-environment jsdom An update is ready and the new worker already controls the page. A push arrives; the owner taps it. The service worker focuses the open window, then posts talos:navigate to the thread (src/sw.ts notificationclick). Focusing makes the page visible, and a reload started at once would load the URL the page had then: the tapped thread would never open.
 import { act, cleanup, render } from '@testing-library/react'
 import { useEffect } from 'react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router'

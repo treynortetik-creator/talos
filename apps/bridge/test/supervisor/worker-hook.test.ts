@@ -1,7 +1,5 @@
-// The PermissionRequest hook a thread session runs (worker-hook.ts): from the active SEALED kit release only, never the checkout
-// (R1-1); copied into the fenced Talos home, never through a planted link (R1-9); run by a python3 from outside the session's
-// own folders (R1-7). Each refusal says how to fix it. Delphi, 2026-11-11, is why: a hook that runs nothing leaves every prompt
-// at the terminal, and a hook a thread can edit answers its own prompts.
+// The PermissionRequest hook a thread session runs (worker-hook.ts): only from the active SEALED kit release (R1-1), copied into the fenced
+// home, never through a planted link (R1-9), run by a python3 from outside the session's folders (R1-7). A hook a thread can edit answers itself.
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {

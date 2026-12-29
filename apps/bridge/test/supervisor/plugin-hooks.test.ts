@@ -1,6 +1,4 @@
-// What an installed plugin carries, read the way Claude Code reads it (checked on a real 2.1.332): hook events, malformed hooks files, MCP servers in every form
-// Claude Code starts them from, local-folder marketplaces (loaded from the SOURCE folder), and the commands a plugin runs. The card lists events and, for
-// PermissionRequest or PreToolUse, says it can approve tool calls without asking the phone; the Settings list says the same. Warnings, never refusals.
+// What an installed plugin carries, read the way Claude Code reads it (checked on a real 2.1.332). Warnings, never refusals.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

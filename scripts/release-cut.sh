@@ -128,6 +128,7 @@ SHA="$(g rev-parse HEAD)" || refuse "could not read HEAD"
 [ -z "$(g status --porcelain)" ] || refuse "the checkout is not clean"
 HAVE="$(node -p 'require(process.argv[1]).version' "$REL/package.json" 2>/dev/null)"
 [ "$HAVE" = "$VER" ] || refuse "package.json says version '${HAVE:-nothing}', not $VER: land the version commit first"
+[ -z "${RELEASE_CUT_PASS_NUMBER:-}" ] || [[ "$RELEASE_CUT_PASS_NUMBER" =~ ^[0-9a-f]{64}$ ]] || refuse "RELEASE_CUT_PASS_NUMBER is not 64 hex characters"
 case "$WORK_BASE" in /?*) ;; *) refuse "RELEASE_CUT_WORK_BASE '$WORK_BASE' is not an absolute folder" ;; esac
 guard_dirs
 check_markers() {
@@ -306,7 +307,7 @@ else
   ALL="$(runs)" || refuse "could not list the CI runs"
   [ -z "$(pick "/^CI runner nightly/.test(r.displayTitle) && $ACTIVE" <<<"$ALL")" ] || refuse "a nightly run is queued or running: it would take the desktop lane from the release run; wait for it"
   [ -z "$(pick "$RELRUN && $ACTIVE" <<<"$ALL")" ] || refuse "another release run is queued or running; wait for it"
-  gh workflow run ci-runner.yml --repo "$CIREPO" --ref main -f "ref=$SHA" -f run_anyway=true -f release=true ${CARRIED:+-f "jobs=$RUNJOBS"} </dev/null >/dev/null 2>&1 || refuse "could not dispatch the release run"
+  gh workflow run ci-runner.yml --repo "$CIREPO" --ref main -f "ref=$SHA" -f run_anyway=true -f release=true ${RELEASE_CUT_PASS_NUMBER:+-f "full_pass=$RELEASE_CUT_PASS_NUMBER"} ${CARRIED:+-f "jobs=$RUNJOBS"} </dev/null >/dev/null 2>&1 || refuse "could not dispatch the release run"
   mwrite 2.run "dispatched=$T0" # at once: a refusal below must never lead to a second dispatch of this sha
   say "dispatched the release run for ${SHA:0:7}"
 fi

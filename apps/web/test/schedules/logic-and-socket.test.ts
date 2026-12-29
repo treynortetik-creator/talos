@@ -138,8 +138,7 @@ describe('logic', () => {
   })
 })
 
-// The socket SchedulesClient (src/lib/socketSchedules.ts) against stub deps: gating, the protocol check, request/answer
-// matching, the 20 s silence, and what goes on the wire.
+// The socket SchedulesClient (src/lib/socketSchedules.ts) against stub deps: gating, the protocol check, request/answer matching, the 20 s silence, and what goes on the wire.
 describe('socket', () => {
   function rig(over: { features?: string[] | undefined; relayFeatures?: string[]; online?: boolean } = {}) {
     let slice: SchedulesSlice = initialSchedulesSlice()
@@ -189,6 +188,7 @@ describe('socket', () => {
       r.replyWith((f) => r.emit('ack', { ref: f.id, applied: true }))
       expect(await r.c.proposeScheduleChange(change, 'general', { formSave: true })).toMatchObject({ saved: true })
       const plain = rig()
+      plain.replyWith((f) => plain.emit('ack', { ref: f.id }))
       const res = await plain.c.proposeScheduleChange(change, 'general', { formSave: true })
       expect('saved' in res).toBe(false)
     })

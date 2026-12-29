@@ -100,10 +100,8 @@ async function run(
   }
 }
 
-/**
- * A relay that answers `reply` to a join and keeps what it was asked. The signed request that proves the key (GET /bridge/digest)
- * is answered `verifyStatus` (200: accepted) and kept in `digests`.
- */
+// A relay that answers `reply` to a join and keeps what it was asked. The signed request that proves the key (GET /bridge/digest) is
+// answered `verifyStatus` (200: accepted) and kept in `digests`.
 function fakeRelay(home: () => string, reply: (b: Seen['body']) => unknown, status = 200, verifyStatus = 200) {
   const seen: Seen[] = []
   const digests: Array<{ url: string; authorization: string }> = []
@@ -219,10 +217,13 @@ describe('talos-app join', () => {
   })
 
   test('an agent session may not join (the app does)', async () => {
+    const home = tempHome()
     const r = await run(link('relay'), {
       env: { CLAUDECODE: '1' },
+      fetch: okRelay(home).f,
+      home,
     })
-    expect(r.json).toMatchObject({ ok: false })
+    expect(r.json).toEqual({ ok: false, why: JOIN_WHY.agent })
     expect(existsSync(join(r.home, 'bridge.key'))).toBe(false)
   })
 
@@ -387,10 +388,8 @@ describe('talos-app join', () => {
       ...o,
     })
 
-  /**
-   * Plants a signed marker the way the CLI writes one: the bytes it covers are the home, kind, phase, id, address, host, both key ids and
-   * the signer. Signed by the key in `bridge.key.replaced` (the key in effect before the swap) unless `signWith` names another key file.
-   */
+  // Plants a signed marker the way the CLI writes one, signed by the key in `bridge.key.replaced` (in effect before the swap) unless
+  // `signWith` names another key file.
   async function plantMarker(
     home: string,
     fields: Record<string, unknown>,
@@ -893,7 +892,7 @@ describe('talos-app join', () => {
 
   test('an agent session cannot discard an unfinished join', async () => {
     const agent = await run(['join', '--discard-unfinished', '--json'], { env: { CLAUDECODE: '1' } })
-    expect(agent.json.ok).toBe(false)
+    expect(agent.json).toEqual({ ok: false, why: JOIN_WHY.agent })
   })
 
   // ---- an unverifiable marker NEVER drives a key or address change: discard only moves it aside (join-keys/join.swap.discarded-*) ----------

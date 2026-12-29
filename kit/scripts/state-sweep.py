@@ -35,7 +35,8 @@ DATE = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b")
 DONE = re.compile(r"\b(?:done|closed|shipped|resolved|complete[d]?|finished|merged|killed)\b|✅|~~", re.I)
 HARD_DONE = re.compile(r"\b(?:done|closed|shipped|resolved|complete[d]?|finished|merged|killed|paid|filed|submitted|sent|cancell?ed|attended|booked)\b|✅|~~", re.I)    # DONE's words plus the dated-row ones
 STILL_OPEN = re.compile(r"\b(?:pending|due|todo|waiting)\b|\bnot\s+(?:yet\s+)?booked\b", re.I)    # the row says part of it is still open
-NOT_FINISHED = re.compile(r"\b(?:done|due)\s+by\b|\bnot\s+(?:yet\s+)?\w+", re.I)    # a deadline phrase or a negation is not a finished row
+NOT_FINISHED = re.compile(r"\b(?:done|due)\s+by\s+[*_]*(?:(?:the|next|this|end\s+of)\s+)*(?:\d|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b)|\bnot\s+(?:yet\s+)?\w+", re.I)    # a deadline phrase or a negation is not a finished row
+DATED_OPEN = re.compile(r"\b(?:done|due)\s+by\b|\bnot\s+(?:yet\s+)?\w+", re.I)    # beside a hard date "done by" is always the deadline, also "by EOD"
 LIVE = ("FUSES", "ACTIVE FIVE", "WAITING ON", "BLOCKERS", "HARD DATES")
 STALE_DAYS, SOON_DAYS, CLOSED_KEEP = 14, 7, 15
 
@@ -70,10 +71,10 @@ def rows_by_section(text):
 
 def finished(row, k):
     if k != "HARD DATES":
-        return bool(DONE.search(row))
+        return bool(DONE.search(NOT_FINISHED.sub(" ", row)))
     if STILL_OPEN.search(row):
         return False
-    return bool(HARD_DONE.search(NOT_FINISHED.sub(" ", row)))
+    return bool(HARD_DONE.search(DATED_OPEN.sub(" ", row)))
 
 
 def kind(title):

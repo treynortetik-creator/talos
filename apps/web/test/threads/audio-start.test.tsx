@@ -179,9 +179,7 @@ describe('audio replay', () => {
   })
 })
 
-// An iPhone decode error (MediaError code 3) can hit a clip whose bytes are fine (the source decodes cleanly elsewhere): the
-// player loads the same source once more at the spot it reached and carries on if the owner was listening. A second code 3
-// shows the usual failure line. It never loops. jsdom loads no media: play/pause/load are stubs and the error is staged by hand.
+// An iPhone decode error (MediaError code 3) can hit a clip whose bytes are fine (the source decodes cleanly elsewhere): the player loads the same source once more at the spot it reached and carries on if the owner was listening. A second code 3 shows the usual failure line. It never loops. jsdom loads no media: play/pause/load are stubs and the error is staged by hand.
 describe('audio decode retry', () => {
   const att = (): AttachmentRefT => ({
     media_id: newId('md'),
@@ -263,10 +261,13 @@ describe('audio decode retry', () => {
       vi.useFakeTimers()
       const a = att()
       const m = await startPlaying(a, 12)
+      const first = loads
       m.fail(3)
+      expect(getAudioState().failed).toBe(false)
       m.meta()
       await act(async () => void vi.advanceTimersByTimeAsync(50))
       const loadsAfterRetry = loads
+      expect(loadsAfterRetry).toBe(first + 1)
       m.fail(3)
       expect(getAudioState().failed).toBe(true)
       expect(getAudioState().playing).toBe(false)

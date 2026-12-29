@@ -1,7 +1,4 @@
-// Sharing more than four files to Talos (Android / desktop Chrome share sheet). The service worker's share-target handler
-// keeps the first SHARE_LIMITS.files (4) and stops reading; nothing records that there were more, so the /share page
-// shows four files and Send sends four, with no word that the others were left out. The page's own rule for the shared
-// text is "nothing silently lost" (a trimmed text gets a note).
+// Sharing more than four files to Talos (Android / desktop Chrome share sheet). The service worker's share-target handler keeps the first SHARE_LIMITS.files (4) and stops reading; nothing records that there were more, so the /share page shows four files and Send sends four, with no word that the others were left out. The page's own rule for the shared text is "nothing silently lost" (a trimmed text gets a note).
 import { SHARE_LIMITS } from '@talos-app/protocol'
 import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'

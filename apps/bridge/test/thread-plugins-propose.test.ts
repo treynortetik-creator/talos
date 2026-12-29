@@ -1,6 +1,4 @@
-// A thread's own plugin list through the settings proposal, as the thread's icon goes: the thread's own session proposes `threads.<id>.plugins`, the
-// owner's tap applies an addition (always a card from a thread session, whatever the lock or trust state); taking a plugin off may be direct, and the proposal's answer says which listed plugins are not
-// installed yet. Another thread's list, and anything that is not a plugin key, is refused. Real bridge and ledger; a fake Main config folder.
+// A thread's own plugin list through the settings proposal: an addition is always a card, another thread's list is refused. Real bridge and ledger.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

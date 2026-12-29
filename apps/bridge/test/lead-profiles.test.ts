@@ -1,8 +1,5 @@
-// The two lead profiles (docs/OPTION-C.md "Leads and the fence"). LIGHT is the default: the deny rules (the agent folder,
-// ~/.claude*, the whole Talos home, the vault, --protect and the credential folders), no OS
-// sandbox, SendMessage allowed. `--sandbox` is the opt-in profile: the same rules plus the locked OS sandbox, the cache
-// variables and SendMessage denied. A re-run keeps the profile and never weakens; `lead check` accepts both and says plainly
-// what each does not stop. The MCP choice is the thread's one allow list (session_opts.mcp_allow), not a deny list.
+// The two lead profiles (docs/OPTION-C.md "Leads and the fence"): LIGHT is the default, `--sandbox` adds the locked OS sandbox. A re-run
+// keeps the profile and never weakens it.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

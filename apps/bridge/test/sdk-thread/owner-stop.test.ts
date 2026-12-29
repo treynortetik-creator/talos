@@ -1,6 +1,4 @@
-// The owner's Stop on an SDK thread, runner half (issue 249; the hub half is test/sdk-stop-hub.test.ts): the runner's tick takes the
-// `command` wake that carries OWNER_STOP_TEXT and interrupts the turn that is running. Fake SDK query, the runner as the supervisor
-// builds it (wiring.ts), a temp home and a clock moved by hand.
+// The owner's Stop on an SDK thread, runner half (issue 249; the hub half is test/sdk-stop-hub.test.ts).
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

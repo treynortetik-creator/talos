@@ -76,7 +76,7 @@ struct AutoUpdaterCheckNowTests {
     let r = try Rig(); try r.publish()
     r.busy.set(["main keys"])
     let u = r.updater(realSwap: true)
-    u.tick(); u.updateNow(); u.queue.sync {}
+    u.tick(); r.on.set(false); u.updateNow(); u.queue.sync {}  // automatic updates just switched off: the press still counts
     Self.step(r, u)
     Self.step(r, u)
     #expect(r.head() == r.a, "keys in a client hold it")

@@ -106,10 +106,8 @@ describe('socket handshake timeout', () => {
   })
 })
 
-// The keepalive (a ping every ping_ms, the link called dead after 2.5 of them without a pong), and what an answer to it is
-// worth. A socket the client closes itself must be dropped for good at that moment: the browser leaves a dead socket in
-// CLOSING for tens of seconds, and until it reports the close the page must not read "online" with nothing behind it.
-// Every timer here is vitest's fake one, the keepalive's interval too: time moves only when a test advances it.
+// The keepalive: the link is dead after 2.5 pings without a pong. A socket the client closes itself is dropped at that moment, since
+// the browser leaves a dead one in CLOSING for tens of seconds. Timers are vitest's fake ones.
 describe('socket keepalive', () => {
   const win = new EventTarget()
   const g = globalThis as Record<string, unknown>
@@ -163,10 +161,8 @@ describe('socket keepalive', () => {
   })
 })
 
-// A phone pings every 25 s so its radio can rest, and checks the link at once instead when something suggests it may be dead:
-// the page coming to the front and the network coming back (socket-probe.test.ts), the network changing or the shell resuming
-// (here), and the owner sending something after a quiet spell (here). All of them go through the one probe, probeSocket.
-// Timers are vitest's fake ones: time moves only when a test advances it.
+// A phone pings every 25 s and probes the link at once when it may be dead: to the front, network back or changed, shell resumed, or a
+// send after a quiet spell. Timers are vitest's fake ones.
 describe('socket phone probe', () => {
   const win = new EventTarget()
   const doc = new EventTarget()
@@ -233,10 +229,8 @@ describe('socket phone probe', () => {
   })
 })
 
-// #2054: a probe must not replace a healthy socket just because its pong is late. A big send crawling up a slow uplink holds the
-// pong back behind it, and replacing the socket cuts the send off to start over. When the probe's wait ends the socket is kept if
-// bytes are still waiting to leave it, an upload is running, or anything at all has arrived on it since the probe began.
-// Timers are vitest's fake ones: time moves only when a test advances it.
+// #2054: a late pong alone never replaces a socket: it is kept while bytes wait to leave it, an upload runs, or anything has arrived
+// since the probe began. Timers are vitest's fake ones.
 describe('socket probe busy', () => {
   const win = new EventTarget()
   const doc = new EventTarget()

@@ -116,15 +116,9 @@ BUN_RUNNER=apps/bridge/scripts/test-parallel.ts SLOW_PREFIX=test/schedules/
 #   - the record and its folder were made before this run began (ctime, which no one can backdate: the commit's own install and build
 #     scripts, run by this user after it began, cannot make one), and nothing else wrote them since
 # Not compared, because the tests are meant to be hermetic against them: the rest of the environment (PATH, TMPDIR, the Claude session
-# variables of a builder's shell) and the tools' versions but bun's.
-REUSE_MAX_AGE="${CI_REUSE_MAX_AGE:-86400}"
-REUSE_ENV_IGNORED="TALOS_MACHINE TALOS_HELD_LOCKS TALOS_HEAVY_SLOT TALOS_TEST_TMUX_PREFIX TALOS_SHARED_LOCK_HELD TALOS_CI_SLOT_RUN TALOS_CI_NESTED TALOS_LIVE_FENCE_ACTIVE TALOS_LIVE_FENCE_NO_LOCK TALOS_TEST_JUNIT_DIR TALOS_TEST_TIME_FACTOR BUN_INSTALL BUN_INSTALL_CACHE_DIR"
+# variables of a builder's shell) and the tools' versions but bun's. The checks themselves are record.sh's (reuse_check).
+. "$(dirname "${BASH_SOURCE[0]}")/record.sh"
 GATE_BUN_ALL='bun run scripts/test-parallel.ts' # the command gate.sh ran for its bun-all step
-reuse_sha() { perl -MDigest::SHA=sha256_hex -e 'local $/; print sha256_hex(scalar(<STDIN>) // "")'; }
-reuse_no() { # reuse_no <gate step> <this run's step> <why>: said in the log, false
-  echo "ci-local: not reusing the gate's result for $1 ($2): $3"
-  return 1
-}
 reuse_off_why() { # why this run never reuses, or nothing
   if [ "${CI_REUSE:-1}" != 1 ]; then echo "CI_REUSE is not 1 (it is '${CI_REUSE}'): reuse is off"
   elif [ -e "$CACHE/reuse-off" ]; then echo "the reuse-off file is there"
@@ -135,71 +129,17 @@ reuse_off_why() { # why this run never reuses, or nothing
   elif [ "${REUSE_FIRST_RUN:-0}" != 1 ]; then echo "this commit ran here before, and a rerun tests everything again"
   fi
 }
-reuse_val() { # reuse_val <key>: the record's value for it, when it has exactly one line for the key
-  awk -v k="$1" 'index($0, k "=") == 1 { n++; v = substr($0, length(k) + 2) } END { if (n == 1) print v; else exit 1 }' "$REUSE_REC"
-}
-reuse_env_now() { # NAME=<sha256 of the value> for each knob this process has, in the record's order
-  local v
-  for v in $(compgen -e | LC_ALL=C sort); do
-    case "$v" in TALOS_* | BUN_* | NODE_OPTIONS | TZ | CI_HOSTILE | CI_NIGHTLY | CI_RELEASE) ;; *) continue ;; esac
-    case " $REUSE_ENV_IGNORED " in *" $v "*) continue ;; esac
-    printf '%s=%s\n' "$v" "$(printf '%s' "${!v}" | reuse_sha)"
-  done
-}
-reuse_env_rec() { sed -n 's/^env\.//p' "$REUSE_REC" | awk -F= -v ig=" $REUSE_ENV_IGNORED " 'index(ig, " " $1 " ") == 0' | LC_ALL=C sort; }
 reuse_gate_step() { # reuse_gate_step <gate step> <the command the gate ran> <this run's step>: 0 when the gate's result stands in for it
-  local id="$1" cmd="$2" what="$3" why dir f at now tree gate slots tf stamp d k
+  local id="$1" cmd="$2" what="$3" why gate stamp REUSE_REC REUSE_TEXT="" REUSE_AT
   why="$(reuse_off_why)"
   [ -z "$why" ] || { reuse_no "$id" "$what" "$why"; return 1; }
   [ "${#SHA}" = 40 ] || { reuse_no "$id" "$what" "no commit sha"; return 1; }
-  dir="$CACHE/gate-results/$SHA" f="$dir/$id" REUSE_REC="$dir/$id"
-  [ -e "$f" ] || [ -L "$f" ] || { reuse_no "$id" "$what" "the gate left none for this commit"; return 1; }
-  # the gate's own file: not a link, this user's, nobody else may write it, its folder or the folder of folders
-  # (the record and its folder also: made before this run began, by their ctime)
-  perl -e 'sub ok { my ($p, $t, $before) = @_; my @s = lstat($p) or return 0; return 0 if -l _; return 0 if $t eq "d" ? !-d _ : !-f _; return 0 if $s[4] != $<; return 0 if $s[2] & 022; return 0 if defined $before && $s[10] > $before; 1 }
-    exit(ok($ARGV[0], "f", $ARGV[3]) && ok($ARGV[1], "d", $ARGV[3]) && ok($ARGV[2], "d") ? 0 : 1)' "$f" "$dir" "$CACHE/gate-results" "${T_SLOT:-$(date +%s)}" ||
-    { reuse_no "$id" "$what" "the record is not the gate's own file (a link, or another user's, or others can write it or its folders, or it was written after this run began)"; return 1; }
-  [ "$(head -1 "$f")" = "talos-gate-result v1" ] && [ "$(tail -1 "$f")" = end ] ||
-    { reuse_no "$id" "$what" "the record is partial or not the gate's format"; return 1; }
-  for k in step cmd sha tree gate at machine uid ci time_factor heavy_slots bun; do
-    reuse_val "$k" > /dev/null || { reuse_no "$id" "$what" "the record lacks $k, or has it twice"; return 1; }
-  done
-  [ "$(reuse_val step)" = "$id" ] || { reuse_no "$id" "$what" "the record is for another step"; return 1; }
-  [ "$(reuse_val cmd)" = "$cmd" ] || { reuse_no "$id" "$what" "the gate ran another command ($(reuse_val cmd))"; return 1; }
-  [ "$(git rev-parse HEAD 2>/dev/null)" = "$SHA" ] || { reuse_no "$id" "$what" "this checkout is not the commit"; return 1; }
-  [ "$(reuse_val sha)" = "$SHA" ] || { reuse_no "$id" "$what" "the record is for another commit"; return 1; }
-  tree="$(git rev-parse "$SHA^{tree}" 2>/dev/null)"
-  [ -n "$tree" ] && [ "$(reuse_val tree)" = "$tree" ] || { reuse_no "$id" "$what" "the record is for another tree"; return 1; }
-  at="$(reuse_val at)"
-  case "$at" in '' | *[!0-9]* | ???????????????*) reuse_no "$id" "$what" "the record has no usable time"; return 1 ;; esac
-  now="$(date +%s)"
-  [ $((now - 10#$at)) -ge -60 ] && [ $((now - 10#$at)) -le "$REUSE_MAX_AGE" ] ||
-    { reuse_no "$id" "$what" "the record is older than $REUSE_MAX_AGE s, or from the future (at $at, now $now)"; return 1; }
-  [ "$(reuse_val machine)" = "$(hostname -s 2>/dev/null)" ] || { reuse_no "$id" "$what" "the record is from another machine"; return 1; }
-  [ "$(reuse_val uid)" = "$(id -u)" ] || { reuse_no "$id" "$what" "the record is another user's"; return 1; }
-  [ "$(reuse_val ci)" = "${CI:-}" ] || { reuse_no "$id" "$what" "another CI variable (here '${CI:-}', the gate's '$(reuse_val ci)')"; return 1; }
-  tf="$(awk -v n="${TALOS_TEST_TIME_FACTOR:-}" 'BEGIN { print (n ~ /^[0-9]+(\.[0-9]+)?$/ && n + 0 >= 1) ? n + 0 : 1 }')"
-  # A higher factor gives every test a longer budget, so a pass at a higher factor proves less. The gate's factor may be lower than
-  # this run's or equal (its tests had budgets as tight as these or tighter: this run would pass too), never higher. The factor
-  # follows the machine's load (scripts/talos-machine.sh), so the two differ often and equal-only would almost never reuse.
-  # Known limit: a test that waits t(ms) and asserts nothing happened has a longer window at a higher factor. Those windows scale with
-  # the machine's speed (a loaded machine is slower), so a shorter window at a lower factor is the same strength for its machine and is taken as equal.
-  gtf="$(reuse_val time_factor)"
-  case "$gtf" in '' | *[!0-9.]* | *.*.* | .* | *.) reuse_no "$id" "$what" "the record's time factor is not a number ('$gtf')"; return 1 ;; esac
-  awk -v g="$gtf" -v h="$tf" 'BEGIN { exit (g + 0 >= 1 && g + 0 <= h + 0) ? 0 : 1 }' ||
-    { reuse_no "$id" "$what" "another time factor (the gate's $gtf, this run's $tf: the gate's must be 1 or more and no higher than this run's, or its tests had longer budgets)"; return 1; }
-  slots="${TALOS_HEAVY_SLOTS:-$(head -1 "$CACHE/heavy-slots" 2>/dev/null)}"
-  [ "$(reuse_val heavy_slots)" = "${slots//[!0-9]/}" ] || { reuse_no "$id" "$what" "another number of heavy slots"; return 1; }
-  [ "$(reuse_val bun)" = "${RUN_BUN:-none}" ] || { reuse_no "$id" "$what" "another bun (here ${RUN_BUN:-none}, the gate's $(reuse_val bun))"; return 1; }
-  if [ "$(reuse_env_now)" != "$(reuse_env_rec)" ]; then
-    d="$(diff <(reuse_env_now) <(reuse_env_rec) | sed -n 's/^[<>] \([^=]*\)=.*/\1/p' | LC_ALL=C sort -u | tr '\n' ' ')"
-    reuse_no "$id" "$what" "another environment (a knob that changes what a test does differs: ${d% })"
-    return 1
-  fi
+  REUSE_REC="$CACHE/gate-results/$SHA/$id"
+  reuse_check "$id" "$cmd" "$what" || return 1
   gate="$(reuse_val gate)"
   case "$gate" in '' | *[!0-9A-Za-z-]*) reuse_no "$id" "$what" "the record names no gate"; return 1 ;; esac
-  stamp="$(perl -e '@t = gmtime($ARGV[0]); printf "%04d-%02d-%02dT%02d:%02d:%02dZ", $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0]' "$((10#$at))")"
-  echo "ci-local: reused the gate's result for $id (gate $gate, $stamp) in place of $what: the same commit ${SHA:0:7} and tree ${tree:0:7}, the same command ($cmd), on $WHERE, $((now - 10#$at)) s old; not run again here"
+  stamp="$(perl -e '@t = gmtime($ARGV[0]); printf "%04d-%02d-%02dT%02d:%02d:%02dZ", $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0]' "$((10#$REUSE_AT))")"
+  echo "ci-local: reused the gate's result for $id (gate $gate, $stamp) in place of $what: the same commit ${SHA:0:7} and tree $(git rev-parse --short=7 "$SHA^{tree}"), the same command ($cmd), on $WHERE, $(($(date +%s) - 10#$REUSE_AT)) s old; not run again here"
   printf '%s\t%s\t%s\t%s\n' "$id" "$what" "$gate" "$stamp" >> "$(reuse_file)"
 }
 # the job's file of the steps it took from the gate ("<gate step>\t<its step>\t<gate>\t<time>"), beside its flake file in the run's results; report() reads it
@@ -213,8 +153,9 @@ reuse_prepare() { # once per run, before its jobs: the gate's results older than
 reuse_report() { # reuse_report <job>: a line of the run's output for each step the job took from the gate; REUSE_SAYS is the words for its status
   local f="$RESULTS/$1.reused"
   REUSE_SAYS=""
+  [ "$1" != check ] || [ ! -e "$RESULTS/chronos.unchanged" ] || REUSE_SAYS=", Chronos not run: no input changed since ${CHRONOS_BASE:0:7}"
   [ -s "$f" ] || return 0
-  REUSE_SAYS=", reused the gate's $(cut -f1 "$f" | sort -u | tr '\n' ' ' | sed 's/ $//; s/ /, /g') ($(cut -f2 "$f" | sort -u | sed 's/^step_bun_//' | tr '\n' '+' | sed 's/+$//'); gate $(head -1 "$f" | cut -f3))"
+  REUSE_SAYS="$REUSE_SAYS, reused the gate's $(cut -f1 "$f" | sort -u | tr '\n' ' ' | sed 's/ $//; s/ /, /g') ($(cut -f2 "$f" | sort -u | sed 's/^step_bun_//' | tr '\n' '+' | sed 's/+$//'); gate $(head -1 "$f" | cut -f3))"
   awk -F'\t' -v j="$1" '{ print "  ~ " j ": reused the gate'"'"'s result for " $1 " (gate " $3 ", " $4 ") in place of " $2 }' "$f"
 }
 reuse_timings() { # the reused=<job>:<gate step>[+<gate step>],... column of timings.tsv, or reused=-
@@ -223,6 +164,10 @@ reuse_timings() { # the reused=<job>:<gate step>[+<gate step>],... column of tim
     [ -s "$f" ] || continue
     out="${out:+$out,}$(basename "$f" .reused):$(cut -f1 "$f" | sort -u | tr '\n' '+' | sed 's/+$//')"
   done
+  for f in "$RESULTS"/*.fullpass; do
+    [ ! -s "$f" ] || out="${out:+$out,}$(basename "$f" .fullpass):full-pass"
+  done
+  [ ! -e "$RESULTS/chronos.unchanged" ] || out="${out:+$out,}check:chronos-unchanged"
   echo "reused=${out:--}"
 }
 # No failed file runs once more: the runner is never given --retry-failed (scripts/ci-no-retries.test.ts).
@@ -240,6 +185,22 @@ step_bun_rest() {
     TALOS_RACE_DENSE="$(race_dense)" bun run "$BUN_RUNNER" --jobs "$CI_WORKERS" --skip "$SLOW_PREFIX"
   else pnpm test:bun; fi
 }
+# A push or PR run leaves Chronos out as it does the install and kit tests, compared with the commit Chronos last REALLY ran and
+# passed on here, on the same python and macOS (<cache>/chronos-proof: "<sha> <versions>"; a run that skipped it, or another
+# machine's check, is no proof). No proof: it runs. So do a release, nightly, hostile, --full, dispatch, a rerun (no base) and reuse
+# switched off.
+chronos_versions() { printf '%s; macOS %s\n' "$(python3 --version 2>&1)" "$({ sw_vers -productVersion && sw_vers -buildVersion || uname -sr; } 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')"; }
+chronos_plan() { # sets CHRONOS_BASE: the commit since which nothing of Chronos's changed, when its suite may be left out
+  CHRONOS_BASE=""
+  [ -n "${FAST_BASE:-}" ] && [ "$FULL" = 0 ] && [ -z "${CI_RELEASE:-}${CI_NIGHTLY:-}${CI_HOSTILE:-}" ] || return 0
+  case "${GITHUB_EVENT_NAME:-push}" in push | pull_request) ;; *) return 0 ;; esac
+  [ "${CI_REUSE:-1}" = 1 ] && [ ! -e "$CACHE/reuse-off" ] || return 0
+  local ran="" on=""
+  { read -r ran on < "$CACHE/chronos-proof"; } 2>/dev/null
+  [ "$on" = "$(chronos_versions)" ] || return 0
+  bash "$ROOT/scripts/ci-affected.sh" chronos "$ran" "$SHA"
+  [ $? != 1 ] || CHRONOS_BASE="$ran"
+}
 # Chronos's own suite (apps/chronos), by Chronos's own runner: tests/run.sh runs each test file by itself, as Chronos has always run
 # it (a bare `python3 -m unittest` in apps/chronos finds no test). Its tests wait on real clocks and processes, so it runs in the
 # quiet hold. Python 3.9+, which Chronos needs: an older or missing python3 skips it with a line saying so, never a red. A commit
@@ -247,6 +208,11 @@ step_bun_rest() {
 # with where it ran). Its seconds go to $RESULTS/chronos.secs, a column of timings.tsv; the step's time is in the log as any step's.
 step_chronos() {
   local t rc
+  if [ -n "${CHRONOS_BASE:-}" ]; then
+    echo "ci-local: the Chronos suite not run: no Chronos input changed since ${CHRONOS_BASE:0:7}, where it really ran and passed here, with $(chronos_versions)"
+    : > "$RESULTS/chronos.unchanged"
+    return 0
+  fi
   if [ ! -f apps/chronos/tests/run.sh ]; then
     echo "ci-local: the Chronos suite skipped: this commit has no apps/chronos"
     return 0
@@ -257,12 +223,16 @@ step_chronos() {
     echo "ci-local: the Chronos suite skipped: python3 3.9 or newer is needed here ($have)"
     return 0
   fi
+  # the proof of the last real pass goes before the run: a red or unfinished one must not leave it standing
+  [ -z "${CACHE:-}" ] || rm -f "$CACHE/chronos-proof"
   t=$(date +%s)
   # 4 files at a time (tests/run.sh, CHRONOS_TEST_JOBS): they mostly sleep on real clocks, so side by side they end in about the
   # slowest one's time (530 s one at a time on the Mac, 12-11). A commit whose run.sh predates it ignores the setting.
   env -u CHRONOS_PR_BASE CHRONOS_TEST_JOBS="${CI_CHRONOS_JOBS:-4}" bash apps/chronos/tests/run.sh
   rc=$?
   echo "$(($(date +%s) - t))" > "$RESULTS/chronos.secs"
+  # a run the Mac slept through proves nothing, as for the full pass's records
+  [ "$rc" != 0 ] || [ -z "${CACHE:-}" ] || ci_slept_since "$T_SLOT" || printf '%s %s\n' "$SHA" "$(chronos_versions)" > "$CACHE/chronos-proof"
   return $rc
 }
 # the contract suite is a Vitest run of its own (apps/bridge): its tests go in check's per-test file too

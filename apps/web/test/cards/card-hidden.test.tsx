@@ -124,10 +124,8 @@ describe('card hidden text', () => {
   })
 })
 
-// A `peer link` card's pairing code (card.code, feature card-code/1) is shown the moment it arrives, with Copy and Dismiss, from the
-// sheet's own state only: never in the client's store, never in localStorage, and never in a bug report's picture (data-no-capture).
-// The code is not announced by itself: it is in no live region, and the dialog's title and description (what a screen reader reads
-// on open) do not hold it. Against the in-memory fake client.
+// A `peer link` card's pairing code (feature card-code/1) shows the moment it arrives, from the sheet's own state only: never in the
+// store, localStorage, a bug report's picture or a live region.
 describe('card code', () => {
   const CODE = 'talos-link:relay.example.com/cn_Zq7canaryAAAAAAAAAAAAA/canary-3d9f2b7e1c0a4d58-AAAAAAAAAAAAAAAAAAA'
   const CARD = 'c_01JBF3V7Q8K2M4N6P8R0S9AAAA'

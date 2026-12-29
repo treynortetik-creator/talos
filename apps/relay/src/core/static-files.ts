@@ -60,7 +60,7 @@ function encodedFile(abs: string, accept: string, headers: Record<string, string
 }
 
 /** A proxy that packs an answer marks its tag weak (`W/`): it is still the same file. */
-const hasTag = (header: string | undefined, tag: string) =>
+export const hasTag = (header: string | undefined, tag: string) =>
   !!header && header.split(',').some((t) => t.trim().replace(/^W\//, '') === tag)
 
 export function fileResponse(root: string, rel: string, ask: FileAsk = {}): Response | null {

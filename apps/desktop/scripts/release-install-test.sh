@@ -183,6 +183,7 @@ CW="$T/cw"; mkdir -p "$CW"
 cat > "$CW/codesign" <<'S'
 #!/bin/bash
 args=() skip=0 show_req=0
+[ -z "${CS_LOG:-}" ] || echo "$*" >> "$CS_LOG"
 for a in "$@"; do
   if [ "$skip" = 1 ]; then skip=0; continue; fi
   case "$a" in -R) skip=1 ;; -r-) show_req=1; args+=("$a") ;; *) args+=("$a") ;; esac
@@ -235,6 +236,13 @@ else
     ok "checked release installs on a clean Mac with the read-only hook intact"
   else bad "read-only file: exit $rc, flag: $(quarantined "$D/Talos.app" && echo kept || echo gone), mode: $(stat -f %Lp "$H" 2>/dev/null): $OUT"; fi
 fi
+
+# A zip without the flag (the updater's own download): the copy in place is checked once, not again for a flag that is not there.
+D="$T/dq-none"
+OUT="$(CS_LOG="$T/cs.log" pass_run --from-release "$Z/adhoc.zip" --sha256 "$GOOD_SHA" --team "$TEAM_X" --dest "$D" --no-open --no-quit --no-relay-wait 2>&1)"; rc=$?
+[ "$rc" = 0 ] && ! quarantined "$D/Talos.app" && [ "$(grep -c -- "^--verify --strict .*/dq-none/Talos.app\$" "$T/cs.log")" = 1 ] \
+  && ok "a release without the download flag: its signature is checked once in place" || bad "no flag: exit $rc, checks: $(cat "$T/cs.log"): $OUT"
+rm -f "$CHECKOUT_FILE"
 
 # A local build (--app: no --sha256, no --team): the flag stays.
 D="$T/dq-app"

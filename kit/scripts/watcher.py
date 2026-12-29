@@ -75,6 +75,7 @@ DEFAULTS = {"soon_minutes": 150, "changes_hours": 24, "deadline_hours": 48, "tra
 CLOSED_SECTIONS = re.compile(r"recently closed|closed|done|archive|completed", re.I)
 DONE_ROW = re.compile(r"\b(?:done|closed|shipped|resolved|complete[d]?|finished|merged|killed)\b|~~", re.I)
 DATE_RX = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b")
+NOT_FINISHED = re.compile(r"\b(?:done|due)\s+by\s+[*_]*(?:(?:the|next|this|end\s+of)\s+)*(?:\d|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b)|\bnot\s+(?:yet\s+)?\w+", re.I)    # a deadline phrase or a negation is not a finished row
 
 
 def warn(msg):
@@ -588,7 +589,7 @@ def deadline_items(cfg, now, tz):
                 continue
             if not (s.startswith("|") or re.match(r"^[-*+]\s+\S", s)):
                 continue
-            if DONE_ROW.search(s):
+            if DONE_ROW.search(NOT_FINISHED.sub(" ", s)):
                 continue
             for dm in DATE_RX.finditer(s):
                 try:

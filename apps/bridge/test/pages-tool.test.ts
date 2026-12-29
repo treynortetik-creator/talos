@@ -1,6 +1,4 @@
-// publish_page (docs/ORG-PAGES-SPEC.md, phase 1) through the real bridge against the fake relay's /bridge/pages: a signed
-// raw-HTML publish naming its thread and title, a new version by page_id, another thread's page refused, the relay's caps
-// said plainly, a bad title stopped before anything is sent, and no share tool anywhere.
+// publish_page (docs/ORG-PAGES-SPEC.md, phase 1) through the real bridge against the fake relay's /bridge/pages.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

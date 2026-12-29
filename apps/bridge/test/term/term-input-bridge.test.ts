@@ -1,7 +1,5 @@
-// Typing through the REAL Bridge, over the (fake) relay: a signed term.input is checked like every owner frame (signature over
-// the raw JSON, a pinned device, its own two-minute age, an id never seen) and then by the service (a type view, the opening
-// device, n exactly the next). The pane and the writer are made up here (the real tmux is in tmux-real.test.ts); everything else
-// is the real wiring. "Nothing was written" is proved by a good frame sent LAST: its ack means every frame before it was handled.
+// Typing through the REAL Bridge over the (fake) relay: a signed term.input is checked like every owner frame, then by the service. The pane
+// and the writer are made up (real tmux: tmux-real.test.ts). "Nothing was written" is proved by a good frame sent LAST: its ack means all were handled.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

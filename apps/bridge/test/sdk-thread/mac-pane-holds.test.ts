@@ -1,6 +1,4 @@
-// The Mac's panes are the Swift app's, not the bridge lifecycle's (which refuses every thread there): the runner must not start a thread
-// while the app's workers.json still lists it, or a new conversation would open beside the pane's. The app drops the entry only after it
-// left `session-handoff` (apps/desktop WorkerSdkHandover.swift). Also holds the hand-over file's text to the vectors the app's Swift tests read.
+// The runner must not start a thread while the Mac app's workers.json still lists it. Also holds the vectors the app's Swift tests read.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

@@ -173,10 +173,8 @@ describe('deleted thread unread', () => {
   })
 })
 
-// Audit O4: a thread patch carries only what the owner changed. The app reads a value it does not understand as a
-// fallback (`idle_park_min` past this build's range reads as the default, a `session_opts` it cannot read as
-// `{ mcp_allow: [] }`); echoing that back on a rename or reorder overwrote the Mac's real setting, because the Mac's merge
-// (resolveThreadsPatch) only keeps keys the app leaves out.
+// Audit O4: a thread patch carries only what the owner changed. Echoing back a value the app read as a fallback would overwrite the
+// Mac's real setting.
 describe('wire changed only', () => {
   const at = '2026-11-01T10:00:00.000Z'
   // what a newer Mac stores and sends

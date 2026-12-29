@@ -171,7 +171,7 @@ final class PhoneServerModel: ObservableObject {
     (problem, needsClearing, agentStopped, agentLine) = (nil, false, false, PhoneServerCopy.agentStarts)
     stage = .agent(host)
     Task {
-      let run = await deps.agent({ [weak self] in self?.agentLine = $0 }, { [weak self] in self?.agentPid = $0 })
+      let run = await deps.agent({ [weak self] in self?.agentLine = $0 }, { [weak self] in self?.agentStarted($0) })
       agentPid = nil
       stage = .steps(host)
       switch run {
@@ -185,9 +185,15 @@ final class PhoneServerModel: ObservableObject {
 
   /// Ends the command and what it started. What it made at Railway stays, and the next press goes on with it.
   func stopAgent() {
-    guard let pid = agentPid else { return }
+    guard case .agent = stage else { return }
     agentStopped = true
-    killpg(pid, SIGTERM)
+    if let pid = agentPid { killpg(pid, SIGTERM) }
+  }
+
+  /// The command's process number arrives only once it starts; a Stop pressed before that ends it at once.
+  private func agentStarted(_ pid: Int32) {
+    agentPid = pid
+    if agentStopped { killpg(pid, SIGTERM) }
   }
 
   private static func words(_ o: JoinOutcome) -> (String?, clearing: Bool) {

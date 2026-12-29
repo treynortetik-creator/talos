@@ -7,11 +7,10 @@ import WebKit
 
 @testable import TalosDesktop
 
-/// A Run for the terminal pane, end to end with real ptys: the page vouches (`run_witness`) with the owner's own click, the bridge's
-/// `pane_run` arrives, and the script reaches the owner's shell exactly once, as the script and Enter. Every way that must NOT write is
-/// driven through the same real path and the shell's input is read back (empty), beside a control that proves the check can see input.
-/// The window is the real `WebNSWindow` with events made the way `SyntheticInputGuiTests` makes them; the clock is a fake one. Needs
-/// TALOS_GUI_TESTS=1.
+/// A Run for the terminal pane, end to end with real ptys: the page vouches (`run_witness`) with the owner's own click, the bridge's `pane_run`
+/// arrives, and the script reaches the owner's shell exactly once, as the script and Enter. Every way that must NOT write is driven through the
+/// same path and the shell's input is read back (empty), beside a control that proves the check can see input. The window is the real
+/// `WebNSWindow`, the events are made as in `SyntheticInputGuiTests`, the clock is a fake one. Needs TALOS_GUI_TESTS=1.
 @MainActor
 @Suite("Shell pane run", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct ShellPaneRunGuiTests {

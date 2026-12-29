@@ -1,14 +1,24 @@
-// Which folders Memory's Notes show, picked in Settings (src/memory/roots.ts). The Mac lists the agent folder's own folders
-// by name, writes memory.json the way `talos-app memory init` does, and takes only names from its own listing: a path, "..",
-// a look-alike or a folder that is not there is refused before anything is joined or written. Roots it cannot show (a nested
-// path) are kept on a save, and a memory.json with a mistake is never overwritten. Neutral folder names only.
+// Which folders Memory's Notes show, picked in Settings (src/memory/roots.ts): only names from the Mac's own listing are taken, and a
+// memory.json with a mistake is never overwritten. Neutral folder names only.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MEMORY_ROOTS_WORDING } from '@talos-app/protocol'
+import { fakeClock } from '@talos-app/testkit'
+import { nullLogger } from '../src/log.ts'
 import { memoryJsonPath } from '../src/memory/config.ts'
 import { MemoryRoots } from '../src/memory/roots.ts'
+import { MemoryBrowser } from '../src/memory/service.ts'
 
 let dir: string
 let home: string
@@ -55,6 +65,26 @@ describe('saving a choice', () => {
     await roots.set(['journal', 'notes'])
     const again = written()
     expect(again.roots.find((r: { path: string }) => r.path === 'notes').exclude).toEqual(['drafts/**'])
+  })
+
+  test('a shared folder that is gone hides no other note, is noticed when it is back, and keeps its excludes at a save', async () => {
+    await roots.set(['journal', 'notes'])
+    const cfg = written()
+    const notes = Object.assign(cfg.roots[1], { exclude: ['drafts/**'] })
+    writeFileSync(memoryJsonPath(home), JSON.stringify(cfg))
+    const clock = fakeClock()
+    renameSync(agent, `${agent}-away`)
+    mkdirSync(agent)
+    const seen = new MemoryBrowser({ home, clock, log: nullLogger, switchOn: () => true })
+    expect([seen.enabled(), seen.count(), roots.list().error]).toEqual([true, 0, undefined])
+    renameSync(join(`${agent}-away`, 'journal'), join(agent, 'journal'))
+    clock.advance(60_000)
+    await seen.idle()
+    expect(seen.count()).toBe(1)
+    seen.stop()
+    mkdirSync(join(agent, 'new'))
+    expect(await roots.set(['journal', 'new'])).toMatchObject({ saved: true, chosen: ['journal', 'new'] })
+    expect(written().roots).toContainEqual(notes)
   })
 
   test.each([

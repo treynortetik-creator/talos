@@ -41,10 +41,8 @@ function Pane2() {
   return <FilesPane b={b} layout="pane" line={50} />
 }
 
-// Bug hunt (Fable, 2026-11-11), MEDIUM: the desktop Files pane kept thread A's open file after switching to thread B (the pane
-// is the same component across threads), and "Show more" then appended B's same-named file to A's text. The browser's state
-// (the open file, its paging, the tree, the filter) belongs to one thread; switching threads starts it over, and an answer
-// for the thread left behind is never shown in the new one.
+// The Files pane's state (open file, paging, tree, filter) belongs to one thread: switching threads starts it over, and an answer for
+// the thread left behind is never shown in the new one.
 describe('files per thread', () => {
   afterEach(cleanup)
 

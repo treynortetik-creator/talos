@@ -27,12 +27,10 @@ struct WorkerHookStartTests {
     #expect(r.up("trip"), "the session already up keeps running on the hook that was checked")
   }
 
-  /// CONTROL for the real signature check, and the check itself against real `codesign`: a small app signed ad hoc, with the hook
-  /// sealed in, passes through the real `Bundle` lookup and `SecStaticCodeCheckValidity`; the same app with the hook edited after
-  /// signing, or with a file added, or never signed, does not, and says so. And a bundle that is validly signed but is not the
-  /// app that is running ("not-this-app": the check the app itself makes, asked here of the test process) is refused too: that is
-  /// a hook edited and the bundle then signed again. The passing side of that check is the built app's own `--selftest`
-  /// (scripts/guards-test.sh, 0b2).
+  /// CONTROL for the real signature check, against real `codesign`: a small app signed ad hoc with the hook sealed in passes through the real
+  /// `Bundle` lookup and `SecStaticCodeCheckValidity`; with the hook edited after signing, a file added, or never signed, it does not, and says
+  /// so. A validly signed bundle that is not the running app ("not-this-app": a hook edited, then signed again) is refused too; the passing
+  /// side of that check is the built app's own `--selftest` (scripts/guards-test.sh, 0b2).
   @Test(
     .enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/codesign")),
     arguments: ["sealed", "edited", "added", "unsigned", "resigned-after-edit", "not-this-app"])

@@ -1,6 +1,4 @@
-// A run Chronos stopped because the plan's usage limit was reached is recorded as `launch_stalled` (the status an older Talos still reads) with
-// a summary that says why. Chronos has already told the owner in its own words, so the bridge must not add the "macOS may be waiting for
-// permission" line or wake Main to repair it, while a genuine launch stall is still reported.
+// A run stopped by the plan's usage limit is recorded as `launch_stalled`; Chronos told the owner already, so the bridge adds no line and no repair.
 import { describe, expect, test } from 'bun:test'
 import { noticesFor } from '../../src/schedules/service-snapshot.ts'
 

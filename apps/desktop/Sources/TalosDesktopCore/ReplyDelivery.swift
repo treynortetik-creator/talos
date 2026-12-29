@@ -100,15 +100,29 @@ public struct ReplyBubbleContent: Equatable, Sendable {
     return "/t/\(only.id)"
   }
 
+  /// A leading mark goes only when a space follows it ("- item", "## Title"), so "-5 degrees" keeps its sign.
+  private static func withoutLeadingMarks(_ line: String) -> String {
+    var rest = Substring(line)
+    while let c = rest.first {
+      let next = rest.dropFirst().first
+      if c == " " || c == "\t" || ("#>-*•".contains(c) && (next == " " || next == "\t" || (c == "#" && next == "#"))) {
+        rest = rest.dropFirst()
+      } else {
+        break
+      }
+    }
+    return String(rest)
+  }
+
   /// The first real line of a reply, for the bubble: control and bidi characters out, simple Markdown marks out, spaces
   /// collapsed, cut at `maxLine` with "…". `truncated` is the page saying it cut the text itself.
   public static func firstLine(of text: String, truncated: Bool = false) -> String? {
     let lines = CompanionPhrase.replyText(text).split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
     for (i, raw) in lines.enumerated() {
       var s = raw.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "").replacingOccurrences(of: "`", with: "")
-      s = String(s.drop { "#>-*• \t".contains($0) })
+      s = withoutLeadingMarks(s)
       s = s.split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
-      if s.isEmpty { continue }
+      if s.isEmpty || s.allSatisfy({ "#>-*• ".contains($0) }) { continue }  // nothing, or only a dividing line
       if s.count > maxLine {
         var cut = String(s.prefix(maxLine))
         if let space = cut.lastIndex(of: " "), cut.distance(from: cut.startIndex, to: space) > maxLine - 20 {

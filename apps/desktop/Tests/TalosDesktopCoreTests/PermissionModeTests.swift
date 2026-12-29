@@ -118,4 +118,10 @@ struct LaunchPendingTests {
     #expect(LaunchPending.argsForThreads(saved: saved, running: nil, pending: true) == [], "not known: no permission flag at all")
     #expect(PermissionModeSetting.read(LaunchPending.argsForThreads(saved: saved, running: nil, pending: true)) == .mode(.auto))
   }
+
+  @Test func aFolderRowReadsNothingUntilAskedOrStoredAndTrustsTheReadOverTheStore() {
+    #expect(PermissionsModel.folderState(asked: false, stored: nil, read: { Issue.record("read"); return true }) == .askedOnFirstUse)
+    #expect(PermissionsModel.folderState(asked: false, stored: true, read: { false }) == .missing)
+    #expect(PermissionsModel.folderState(asked: false, stored: false, read: { true }) == .granted)
+  }
 }

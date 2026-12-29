@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, realpathSync, truncateSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock, loadExampleConfig } from '@talos-app/testkit'
 import { loadEnv, paths } from '../src/config.ts'
 import { cmdFacts, collectFacts, type FactsDeps } from '../src/facts.ts'
+import { HISTORY_COPY_MAX, readHistory } from '../src/facts-parts.ts'
 import { openHistory } from '../src/history-store.ts'
 import { PeerLedger } from '../src/peer/ledger.ts'
 import { PEER_SECRET_SERVICE, peerSecretAccount } from '../src/peer/records.ts'
@@ -169,6 +170,14 @@ test('diagnostics are read-only and omit private history, secrets and relay addr
       expect(text).not.toContain(bad)
   expect(snapshot(w.root)).toEqual(before)
 })
+
+test('a history over 1 GB is not copied, and the refusal names that limit', () => {
+  const file = join(tempHome(), 'history.sqlite')
+  writeFileSync(file, '')
+  truncateSync(file, HISTORY_COPY_MAX + 1)
+  expect(readHistory(file)).toMatchObject({ ok: false, reason: expect.stringContaining('over 1 GB') })
+})
+
 test('a locked agent cannot see the linked peers a terminal can see', async () => {
   const w = world()
   w.w('config.json', { ...loadExampleConfig('default'), peers: [peer('work')], settings_lock: true })

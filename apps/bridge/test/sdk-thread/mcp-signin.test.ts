@@ -36,7 +36,6 @@ function rig(opts: { status?: string; submitThrows?: boolean; reconnectLeaves?: 
     },
     mcpSubmitOAuthCallbackUrl: async (n: string) => {
       calls.push(`submit:${n}`)
-      // a real failure's text can quote what was sent: nothing may carry it on
       if (opts.submitThrows) throw new Error(`bad callback ${CALLBACK}`)
     },
     reconnectMcpServer: async (n: string) => {
@@ -87,14 +86,15 @@ describe('mcp sign-in', () => {
   const refused: [string, string][] = [
     ['a pasted non-URL', 'not a url at all'],
     ['a foreign host', `https://evil.example.net/callback?code=${CODE}&state=${STATE}`],
-    ['a login in the address', `http://user:pw@localhost:3118/callback?code=${CODE}`],
-    ['a non-http scheme', `javascript://localhost/%0Aalert(1)?code=${CODE}`],
+    ['a login in the address', `http://user:pw@localhost:3118/callback?code=${CODE}&state=${STATE}`],
+    ['a non-http scheme', `javascript://localhost/%0Aalert(1)?code=${CODE}&state=${STATE}`],
   ]
   it.each(refused)('refuses %s and never calls the SDK', async (_why, pasted) => {
     const r = rig()
     await r.say(`/mcp ${MCP_SIGN_IN.startVerb} docs`)
     const a = await r.say(`/mcp ${MCP_SIGN_IN.completeVerb} docs ${pasted.replace(/\s/g, '')}`)
     expect(a.ok).toBe(false)
+    expect(pastedCallback(pasted.replace(/\s/g, '')).ok).toBe(false) // with no flow, only the address itself can refuse it
     expect(r.sdkCalls()).toEqual(['authenticate:docs'])
     expect(a.text).not.toContain(CODE)
     expect(r.typed).toEqual([])

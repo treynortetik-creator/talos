@@ -1,6 +1,4 @@
-// What the project settings a thread session loads may carry (worker/project-settings.ts, from the one table in
-// packages/protocol/tables/thread-folder-settings.json), which folders those are (its own and its git root), and the deny rules
-// that keep a session's file tools off every settings file it loads (worker-policy.ts settingsFileDenyRules). Temp folders only.
+// What a thread session's project settings may carry (worker/project-settings.ts), and the deny rules for every settings file it loads.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

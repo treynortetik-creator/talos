@@ -23,11 +23,44 @@ export const UNNAMED = [
   'for',
 ] as const
 
-/** A picture of `root` as it is now: a deep copy, made harmless (no ids or names, no frames, nothing that plays), inert and not for assistive tech. */
+/** What can be emptied in the copy: a message or card, and what the browser skips of a long thread (threads/farRows.ts). */
+const ROWS = '[data-far="skip"], [data-msg-id], [id^="card-"]'
+
+/** Empties the copy of every row that is wholly out of view, at the height it has. Returns the elements of `root` the copy still has. */
+function emptyUnseen(root: HTMLElement, node: HTMLElement): HTMLElement[] {
+  const viewH = root.ownerDocument.defaultView?.innerHeight ?? 0
+  const copies = node.querySelectorAll<HTMLElement>(ROWS)
+  const unseen = new Map<Element, { copy: HTMLElement; height: number }>()
+  // all are measured before the first is emptied, and nothing inside a skipped row is asked for: that would draw it
+  let last: Element | undefined
+  root.querySelectorAll(ROWS).forEach((row, i) => {
+    if (last?.contains(row)) return
+    const { top, bottom, height } = row.getBoundingClientRect()
+    if (!height || (bottom > 0 && top < viewH)) return
+    last = row
+    unseen.set(row, { copy: copies[i] as HTMLElement, height })
+  })
+  for (const { copy, height } of unseen.values()) {
+    copy.replaceChildren()
+    copy.style.boxSizing = 'border-box'
+    copy.style.height = `${height}px`
+  }
+  let inside: Element | undefined
+  return [...root.querySelectorAll<HTMLElement>('*')].filter((el) => {
+    if (inside?.contains(el)) return false
+    if (unseen.has(el)) inside = el
+    return true
+  })
+}
+
+/**
+ * A picture of `root` as it is now: a deep copy, made harmless (no ids or names, no frames, nothing that plays), inert and not for
+ * assistive tech. A message out of view keeps its height and none of its content.
+ */
 export function captureSnapshot(root: HTMLElement): Snapshot {
   const node = root.cloneNode(true) as HTMLElement
   const scrolls: Snapshot['scrolls'] = []
-  const orig = root.querySelectorAll<HTMLElement>('*')
+  const orig = emptyUnseen(root, node)
   for (let i = 0; i < orig.length; i++) {
     const el = orig[i] as HTMLElement
     if (el.scrollTop || el.scrollLeft) scrolls.push({ index: i, top: el.scrollTop, left: el.scrollLeft })

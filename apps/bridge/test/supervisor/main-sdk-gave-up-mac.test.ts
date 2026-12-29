@@ -1,6 +1,4 @@
-// A Mac where the SDK gives up (0.1.36 batch B): Main must never end with two owners or none. The hosted stdio bridge is closed so the app's
-// pane start finds nobody holding the channel, the SDK host does not retry beside the pane, and the bridge tells the owner when the app that
-// said it would speak did not. Fake SDK, fake bridge spies, fake app signals; nothing real runs.
+// A Mac where the SDK gives up (0.1.36 batch B): Main must never end with two owners or none. Fake SDK, bridge and app signals; nothing real runs.
 import { expect, it } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

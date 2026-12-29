@@ -179,10 +179,8 @@ describe('set aside draft', () => {
   })
 })
 
-// What the composer holds in memory (words of a send that failed, a prefill, dropped files, attachments, a quoted message)
-// goes when any session ends, whatever the reason: it is per-tab memory that no queue, Discard or other tab can reach, so
-// words left in it could go out later under another device key or after the owner signed out elsewhere. A send or an
-// attach that was started before a wipe never puts anything back after it.
+// What the composer holds in memory goes when any session ends, or it could go out later under another device key. A send or an
+// attach started before a wipe never puts anything back after it.
 describe('sign out clears composer', () => {
   afterEach(() => {
     cleanup()

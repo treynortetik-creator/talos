@@ -8,12 +8,8 @@ import { join } from 'node:path'
 import { checkCeiling, fsProbe, workerFolderProblem } from '../../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, noChannelDir, validateSpec, type WorkerInputs } from '../../src/supervisor/worker-spec.ts'
 
-/**
- * The fence refuses a Talos home or folder on a file system that folds case, and a Mac's temp folder is one (APFS ignores
- * case by default): tests that build a launch from temp folders run where the temp folder is case-exact (Linux). On a Mac
- * the refusal itself is tested instead; Mac thread sessions are the Swift app's job.
- */
-// a Mac's temp folder folds case, which a pane's plan refuses: here the probe says it does not
+// The fence refuses a Talos home on a file system that folds case, as a Mac's temp folder does. So launches are built from temp folders on
+// Linux only, and on a Mac the refusal is tested (its sessions are the Swift app's job). The probe here says it does not fold.
 const realStat = fsProbe.stat
 beforeEach(() => {
   fsProbe.stat = () => null

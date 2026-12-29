@@ -4,13 +4,11 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// A thread session is never parked for being idle while background work runs under it, the cap takes one without any first, and
-/// every park writes one line in the app's log (docs/OPTION-C.md, "Idle"). The 2026-11-15 loss: a session's `sleep` waker, started
-/// from the Bash tool, was killed by the idle park 30 min after its last turn, and nothing woke the session for hours.
-///
-/// Real private tmux (`talos-test-…`, never `-L talos`), the real process table, and the fake claude run the way Claude Code's native
-/// install runs: through a `claude` link to a file named for its version, so the kernel names the process "2.1.325" (measured on a
-/// real session). Its Bash tool command is a real `zsh -c` with the CLI's shape; its MCP server stand-in is a plain `sleep`.
+/// A thread session is never parked for being idle while background work runs under it, the cap takes one without any first, and every park
+/// writes one line in the app's log (docs/OPTION-C.md, "Idle"; the 2026-11-15 loss: a session's `sleep` waker was killed by the idle park).
+/// Real private tmux (`talos-test-…`, never `-L talos`), the real process table, and the fake claude run as Claude Code's native install runs:
+/// through a `claude` link to a file named for its version, so the kernel names the process "2.1.325". Its Bash tool command is a real
+/// `zsh -c` with the CLI's shape; its MCP server stand-in is a plain `sleep`.
 @Suite("Background work holds the idle park", .serialized, .enabled(if: Rig.hasTmux), .enabled(if: HostProbe.runsAdHocAppleCopies, Comment(rawValue: HostProbe.adHocCopyRefusal)))
 struct WorkerBackgroundTests {
   /// `<dir>/versions/2.1.325` (bash, re-signed ad hoc: a moved platform binary is refused) and `<dir>/bin/claude` linking to it.

@@ -16,10 +16,8 @@ struct SubThreadLaunchTests {
     """.write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
   }
 
-  /// The rig with the manager ticking; `subOpts` gets the fake home.
-  /// `parentOpts` gets the fake home too. The config is whole before the manager's first tick: a tick reads it once and takes the wakes
-  /// under that read, so a config rewritten after ticking has started can be missed by a tick that is already running (a wake taken
-  /// under the old config). `prepare` runs before ticking for the same reason (folders the config points at).
+  /// The rig with the manager ticking; `subOpts` and `parentOpts` get the fake home. The config is whole before the first tick (a tick
+  /// reads it once and takes the wakes under that read); `prepare` runs before ticking for the same reason.
   func rig(
     parentId: String = "par", parentOpts: ((String) -> String)? = nil, prepare: (WorkerRig) throws -> Void = { _ in },
     _ subOpts: (String) -> String
@@ -31,6 +29,7 @@ struct SubThreadLaunchTests {
     try prepare(r)
     try config(r, subOpts: subOpts(r.home), parentId: parentId, parentOpts: parentOpts?(r.home))
     r.manager(busyWindow: 0.5)
+    r.mgr.tune { $0.launchChangeSettle = 0.3 }
     r.mgr.startTicking()
     return r
   }
@@ -63,7 +62,7 @@ struct SubThreadLaunchTests {
     #expect(r.wait(3) { r.entry("sub")?.launched != nil })
     #expect(r.entry("sub")?.launched?.cwd == r.home + "/own")
     // it stays up well past the settle time: a running own-folder child is not judged "outside" and parked
-    #expect(!r.wait(2) { !r.up("sub") }, "\(r.why("sub"))")
+    #expect(!r.wait(1) { !r.up("sub") }, "\(r.why("sub"))")
     #expect(r.up("sub"))
   }
 
@@ -99,6 +98,6 @@ struct SubThreadLaunchTests {
     #expect(r.entry("sub")?.launched?.cwd == r.home + "/par")
     #expect(r.starts.count == 2, "the parent and the child both started")
     // it stays up well past the settle time: a running shared-folder child is not judged "outside" and parked
-    #expect(!r.wait(2) { !r.up("sub") }, "\(r.why("sub"))")
+    #expect(!r.wait(1) { !r.up("sub") }, "\(r.why("sub"))")
   }
 }

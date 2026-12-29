@@ -4,17 +4,13 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// An owed pointer survives the app going away (docs/OPTION-C.md). What is owed is the pointer line (a wake was taken, the line is
-/// not typed yet) and its Enter (the text is in Claude's input box and the Enter failed). Both are in `workers.json`, so a Quit, a
-/// crash or an update relaunch between taking the wake and finishing the line does not lose it. The claim deadline decides whether
-/// it is still wanted: past it the hub has given the message to main, so nothing is typed, and our own text is cleared from the
-/// box, but only when the box holds exactly that text.
+/// An owed pointer survives the app going away (docs/OPTION-C.md): the pointer line (a wake was taken, the line is not typed yet) and its
+/// Enter (the text is in Claude's input box and the Enter failed) are both in `workers.json`. The claim deadline decides whether it is still
+/// wanted: past it the hub has given the message to main, so nothing is typed, and our own text is cleared only when the box holds exactly it.
 ///
-/// How "the app is gone" is played: the app has no code that runs when it quits (a normal quit, a crash and an update's relaunch all
-/// end the process; `QuitCoordinator` stops no worker unless it is "Quit and stop"), so `detach()`, which writes nothing, is the
-/// same thing as far as the files go. `crash` also turns the heartbeat off, so the only writes the file ever got are the ones made
-/// at the moment a flag changed. A fake `claude` that draws what is typed into its input box (`FAKE_RV_ECHO_BOX`) stands in for the
-/// worker. Real private tmux; never `-L talos`.
+/// The app has no code that runs when it quits, so `detach()`, which writes nothing, plays a quit, a crash and an update's relaunch. `crash`
+/// also turns the heartbeat off, so the only writes are the ones made when a flag changed. The worker is a fake `claude` that draws what is
+/// typed into its input box (`FAKE_RV_ECHO_BOX`), in a real private tmux; never `-L talos`.
 private let scenario = "review-worker.sh"
 
 /// The wall clock of the second copy of the app, set ahead to play "the claim deadline has passed". `reading` pins what it says at

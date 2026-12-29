@@ -130,8 +130,10 @@ struct CloneProvisionerTests {
   @Test func aFolderThatIsNotThisReleasesCopyIsNotReusedOnTheArchiveRoute() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
-    try FileManager.default.createDirectory(atPath: w.dest, withIntermediateDirectories: true)
-    FileManager.default.createFile(atPath: w.dest + "/.talos-commit", contents: Data((String(repeating: "c", count: 40) + "\n").utf8))
+    guard case .ok = w.provisioner({ w.viaArchive(&$0) }).run() else { Issue.record("the first setup did not finish"); return }
+    let marker = w.dest + "/.talos-commit"
+    chmod(w.dest, 0o755); chmod(marker, 0o644)  // a finished setup is read-only
+    try Data((String(repeating: "c", count: 40) + "\n").utf8).write(to: URL(fileURLWithPath: marker))
     guard case .failed(.clone, _) = w.provisioner({ w.viaArchive(&$0) }).run() else { Issue.record("expected a clone failure"); return }
   }
 

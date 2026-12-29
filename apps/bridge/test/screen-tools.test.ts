@@ -1,6 +1,4 @@
-// The screen tools against a fake screen socket: the real client (src/screen.ts) over a real Unix socket, answered the way
-// TalosDesktopCore's ScreenSocket answers. Every failure must come back at once as one sentence, never a wait or an empty
-// success. The Mac app is not needed: the socket lives in a temp home under /tmp (socket paths are short on macOS).
+// The screen tools against a fake screen socket under /tmp (socket paths are short on macOS): every failure comes back at once as one sentence.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'

@@ -1,6 +1,4 @@
-// #1811: Main's SDK child runs under the Claude config folder the CLI Main uses (CLAUDE_CONFIG_DIR), never the default one; a switch
-// that cannot establish the same folder is refused before the pane is stopped; "No conversation found" is not retried and Main
-// falls back to the CLI where a pane can run. A fake SDK and a fake pane host: nothing here starts a real claude.
+// #1811: Main's SDK child runs under the Claude config folder the CLI Main uses, never the default one. A fake SDK and a fake pane host.
 import { expect, it } from 'bun:test'
 import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { childEnv, ID, macOf, world, X } from './config-dir-world.ts'

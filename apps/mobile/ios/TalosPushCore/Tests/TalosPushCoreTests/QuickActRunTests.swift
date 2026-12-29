@@ -76,6 +76,6 @@ final class QuickActRunTests: XCTestCase {
     func testTheTypedWordsNeverReachAFailureNotice() {
         let w = World(); w.answers = [(404, "unknown_thread")]
         w.go("secret typed words")
-        XCTAssertFalse(w.notices.joined().contains("secret"))
+        XCTAssertEqual(w.notices, ["That thread is gone. Open Talos."])
     }
 }

@@ -1,6 +1,4 @@
-// `talos-app memory init --defaults`: what the installers run so a new owner's phone can browse their memory with no
-// questions. It shares memory/ and wiki/ when they are real folders, never replaces an owner's memory.json (even a broken
-// one), never follows a link out of the agent folder, and turns the app's switch on only when the app's config exists.
+// `talos-app memory init --defaults`, as the installers run it: no questions, and an owner's memory.json is never replaced.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

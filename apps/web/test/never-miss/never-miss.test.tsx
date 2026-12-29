@@ -1,7 +1,4 @@
-// P1 "never miss a card or a reply" in the web app (owner calls O2, O19, O21), jsdom against the in-memory fake client.
-//   O2   an expired card says "Ask again"; it sends ONE ordinary message naming the card, no card frame.
-//   O19  an archived thread says so and offers Restore (the ThreadRowMenu patch path); Mac offline disables it.
-//   O21  the phone's icon and the web app's badge are the same number, and both count unread.
+// P1 "never miss a card or a reply" in the web app (owner calls O2, O19, O21), jsdom against the in-memory fake client.   O2   an expired card says "Ask again"; it sends ONE ordinary message naming the card, no card frame.   O19  an archived thread says so and offers Restore (the ThreadRowMenu patch path); Mac offline disables it.   O21  the phone's icon and the web app's badge are the same number, and both count unread.
 
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'

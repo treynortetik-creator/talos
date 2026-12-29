@@ -1,7 +1,4 @@
-// @vitest-environment jsdom
-// A link followed inside a framed agent page reaches the app as a `talos.open-link` message (the relay's link script,
-// packages/protocol csp.ts). SandboxedFrame opens it outside only when the message comes from its own frame, has the right
-// type and a string address, and the owner's gesture is live (a page cannot open tabs on its own).
+// @vitest-environment jsdom A link followed inside a framed agent page reaches the app as a `talos.open-link` message (the relay's link script, packages/protocol csp.ts). SandboxedFrame opens it outside only when the message comes from its own frame, has the right type and a string address, and the owner's gesture is live (a page cannot open tabs on its own).
 import { OPEN_LINK_MESSAGE } from '@talos-app/protocol'
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

@@ -1,7 +1,5 @@
-// Updater trust: the checkout is a folder an agent can write to (.git/config, hooks, refs), so the bridge's own update, rollback,
-// good-start record and version read run git as the updater's tool: no fsmonitor program, no hook, nothing from the caller's
-// GIT_* variables, and a branch with commits of its own is not pulled. Real git in throwaway repositories whose config and hooks
-// would leave a file in a marker folder if git ever ran them; pnpm is a recorder. Nothing here touches the checkout the test runs from.
+// Updater trust: an agent can write to the checkout (.git/config, hooks, refs), so the bridge's own git runs start no fsmonitor program, no
+// hook, take no GIT_* variable from the caller, and pull no branch with commits of its own. Real git in throwaway repositories; pnpm is a recorder.
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   appendFileSync,

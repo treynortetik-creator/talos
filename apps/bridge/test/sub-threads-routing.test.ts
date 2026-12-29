@@ -1,6 +1,4 @@
-// Sub-threads on the live bridge: an owner message in a sub-thread without a lead of its own goes to its parent's lead; that
-// lead may answer there (reply, attach, card, status) and read every sub-thread under it, but never post in a sub-thread that
-// has a lead of its own, and its other locked tools stay on its own thread. Real hub over the FakeRelay; no real claude.
+// Sub-threads on the live bridge: a message in one without a lead of its own goes to its parent's lead. Real hub over the FakeRelay; no real claude.
 
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'

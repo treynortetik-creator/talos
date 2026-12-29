@@ -10,6 +10,58 @@ DESKTOP_STEPS="test.sh pty-watch-test.sh gui-tests-test.sh build-app.sh path-lea
   guards-test.sh(auto-update-apply-test.sh,release-publish-test.sh,path-leak-test.sh,keychain-acl-check-test.sh,nested-code-test.sh,python-signature-check-test.sh,python-agent-test.sh,bundle-modes-check-test.sh,rpath-scrub-test.sh)
   install-lock-test.sh install-test.sh release-install-test.sh review-d6-install-test.sh bundle-tools-test.sh tmux-probe-test.sh release-dryrun-wanted-test.sh release-dryrun.sh
   install-record-clone-test.sh relay-wait-test.sh"
+# The desktop job's kept checkout, $CACHE/desktop-src: SwiftPM rebuilds by file time and build-app.sh puts the checkout's path into the
+# compiler's flags, so the run's fresh worktree (new path, new times) compiled everything every time. Here an unchanged file keeps its
+# time. Used only under the desktop mutex, and only when proven to be exactly $SHA.
+desktop_src_ready() { # desktop_src_ready <dir>: <dir> at $SHA and nothing else in it, with its node_modules; false on any doubt
+  local d="$1" common at st flags
+  common="$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)" || return 1
+  at="$([ ! -f "$d/.git" ] || git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+  if [ "$at" = "$common" ]; then
+    # checkout -f and clean wipe the work tree git says it is in: it must be this very folder
+    [ "$(git -C "$d" rev-parse --show-toplevel)" = "$(cd "$d" && pwd -P)" ] || return 1
+    git -C "$d" checkout -q -f --detach "$SHA" && git -C "$d" clean -q -ffdx || return 1
+  else # none yet, or another repository's: a new one
+    rm -rf "${d:?}" && git -C "$WT" worktree add -q -f -f --detach "$d" "$SHA" || return 1 # -f -f: over an add that was killed (locked)
+  fi
+  [ "$(git -C "$d" rev-parse HEAD)" = "$SHA" ] && [ "$(git -C "$d" write-tree)" = "$(git -C "$WT" rev-parse "$SHA^{tree}")" ] || return 1
+  st="$(git -C "$d" status --porcelain --untracked-files=all --ignored)" && [ -z "$st" ] || return 1
+  # assume-unchanged (a small letter) or skip-worktree (S) would hide a changed file from the status above
+  flags="$(git -C "$d" ls-files -v)" && ! grep -q '^[a-zS]' <<< "$flags" || return 1
+  (cd "$d" && env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile)
+}
+desktop_ci() { # desktop_ci <out dir>, the desktop mutex held: ci.sh in the kept checkout, or in the run's own when in doubt
+  local d="$CACHE/desktop-src" why="" rc scratch="${TALOS_SWIFT_SCRATCH:-}"
+  if [ "${CI_RELEASE:-}" = 1 ]; then # nothing an earlier run compiled: the run's own checkout, a new build folder in the run's record
+    why="a release builds fresh"
+    scratch="${RUN_DIR:?}/swift-build" # ci_end_run removes it
+    mkdir "$scratch" || { echo "desktop: the empty build folder $scratch could not be made"; return 1; }
+  elif [ "${CI_NIGHTLY:-}" = 1 ] || [ "${CI_HOSTILE:-}" = 1 ]; then why="a nightly or hostile run builds fresh"
+  elif [ -e "$CACHE/desktop-fresh" ]; then why="the desktop-fresh file is there"
+  elif [ -L "$d" ]; then # nothing may follow it: not the kill, not checkout -f or clean
+    why="$d is a link; only the link is removed"
+    rm -f "$d"
+  elif ! printf '%s\n' "$d" > "$RUN_DIR/kept"; then why="the run record could not note $d" # ci_end_run kills inside it
+  else
+    ci_kill_inside "$d" # what a cancelled run's tests left working there
+    if ! desktop_src_ready "$d"; then
+      why="the kept checkout $d could not be brought to ${SHA:0:7} and proven clean; it is removed"
+      git -C "$WT" worktree remove -f -f "$d" 2>/dev/null || rm -rf "${d:?}"
+    fi
+  fi
+  if [ -n "$why" ]; then
+    rm -f "$RUN_DIR/kept"
+    echo "desktop: building in the run's own checkout: $why"
+    TALOS_SWIFT_SCRATCH="$scratch" bash apps/desktop/scripts/ci.sh "$1"
+    return
+  fi
+  echo "desktop: building in the kept checkout $d at ${SHA:0:7}"
+  (cd "$d" && bash apps/desktop/scripts/ci.sh "$1")
+  rc=$?
+  ci_kill_inside "$d"
+  rm -f "$RUN_DIR/kept" # the next holder of the desktop mutex may be another run: this record must not reach into it
+  return $rc
+}
 job_desktop() {
   local log="$1"
   if ! command -v swift >/dev/null 2>&1; then
@@ -61,7 +113,7 @@ job_desktop() {
   # and CI_RELEASE=1 (ci-local keeps CI_NIGHTLY and CI_RELEASE out of every child's environment, export -n, so ci.sh cannot read them).
   # ci.sh (release-dryrun-wanted.sh --steps) skips some install steps and the universal release build only with a base and no FULL.
   CI_NOTRUN_FILE="${log%.log}.notrun" TALOS_DESKTOP_BASE="${DESKTOP_BASE:-}" TALOS_DESKTOP_FULL="$([ "$FULL" = 0 ] && [ "${CI_NIGHTLY:-}" != 1 ] && [ "${CI_RELEASE:-}" != 1 ] || echo 1)" TALOS_SIGN_ID=- TALOS_TOOLS_CACHE="$CACHE/tools" TALOS_GUI_TESTS="${TALOS_GUI_TESTS:-0}" TALOS_SWIFTPM_CACHE="$CACHE/swiftpm" TALOS_SWIFT_SCRATCH="$CACHE/desktop-build" \
-    run "$log" ci_mutex "$LOCKS" desktop ci_pty_during "$RESULTS/desktop.ptypeak" bash apps/desktop/scripts/ci.sh "$WT/.desktop-out"
+    run "$log" ci_mutex "$LOCKS" desktop ci_pty_during "$RESULTS/desktop.ptypeak" desktop_ci "$WT/.desktop-out"
   rc=$?
   [ "$rc" = 0 ] || [ -e "$RESULTS/desktop.ptypeak" ] || not_run "$log" "the desktop lock was not had in time" $DESKTOP_STEPS
   peak="$(cat "$RESULTS/desktop.ptypeak" 2>/dev/null)"

@@ -1,6 +1,4 @@
-// A thread's own plugin list (`threads.<id>.plugins`) at the launch: read from config.json, merged into that thread's launch signature and its
-// --settings enabledPlugins, and nothing else. Main's user-scope set still reaches every thread; the channel plugins stay refused even when
-// listed; a listed plugin that is not installed is skipped with an audit line. Nothing is launched.
+// A thread's own plugin list (`threads.<id>.plugins`) reaches that thread's launch signature and --settings, and nothing else. Nothing is launched.
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

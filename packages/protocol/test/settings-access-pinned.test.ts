@@ -54,7 +54,7 @@ describe('agent changes', () => {
         { v: 1, base_rev: 0, reason: 'asked', changes: [{ path, old: null, new: 'x' }] },
         config,
       )
-      expect(r.ok, path).toBe(false)
+      expect(r, path).toMatchObject({ ok: false, error: expect.stringContaining('a setting you may not change') })
     }
   })
 })

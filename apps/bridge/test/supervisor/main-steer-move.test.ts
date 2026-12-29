@@ -1,6 +1,4 @@
-// Main on the SDK reads a new message while a long command runs (issue 1660, src/supervisor/main-steer-move.ts): three seconds after a
-// root command started, with a pointer waiting, the class asks the CLI to move that one command to the background. A stub child that
-// records `backgroundTasks(id)` and a clock moved by hand; the host's own wiring is tried in main-sdk.test.ts.
+// Main on the SDK reads a new message while a long command runs (issue 1660, src/supervisor/main-steer-move.ts). A stub child, a clock moved by hand.
 import { expect, it } from 'bun:test'
 import { fakeClock } from '@talos-app/testkit'
 import type { SdkMessage, SdkQuery } from '../../src/sdk-thread/port.ts'

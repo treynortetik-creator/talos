@@ -7,11 +7,8 @@ import { renderWith, setup } from '../cards/helpers.tsx'
 
 const H = (c: string) => c.repeat(64)
 
-// The page card in the chat (org pages, phase 1), drawn for a message's `page` (page_id, title, version). The message is not
-// trusted for anything but which page to ask about (a thread session can mint it): the card shows only once GET /api/pages/:id
-// says the page is this thread's, with the relay's title, version count and share, never the message's. A 404 says the page
-// was deleted; a version the page no longer lists is called older; the card shows the current page inline in the sandboxed
-// frame from /p/<id>/frame, with Open in new tab (/p/<id>), Download (/p/<id>/download) and Expand; there is no Share button until sharing exists.
+// The page card for a message's `page`. The message is trusted only for which page to ask about: title, version count and share come
+// from GET /api/pages/:id, once it says the page is this thread's. A 404 says deleted; a version no longer listed is called older.
 describe('page card', () => {
   const NOW = Date.parse('2026-11-11T12:00:00.000Z')
   const ID = 'pg_01JBF3V7Q8K2M4N6P8R0S2T4AB'

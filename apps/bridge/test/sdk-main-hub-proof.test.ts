@@ -1,5 +1,4 @@
-// Main's SDK ask through a REAL live bridge (#236): a `perm` line with `sdk: true` and no thread_id is Main's, proven by the supervisor's own
-// process, main.runtime = sdk, Main's nonce and the settings check. Everything else stays refused, and a thread's own proof is untouched.
+// Main's SDK ask through a REAL live bridge (#236): proven by the supervisor's own process, Main's nonce and the settings check; all else refused.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
@@ -8,6 +7,7 @@ import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { processStartTime } from '../src/proc-identity.ts'
 import { MAIN_ASK_KEY } from '../src/sdk-thread/main-ask-proof.ts'
+import { sessionSettingsFolders } from '../src/worker/project-settings.ts'
 import { eventually, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -33,7 +33,17 @@ async function start(
     threads?: Record<string, unknown>
   } = {},
 ) {
-  h = await startHarness({ config: ((c: Record<string, unknown>) => ({ ...c, permission_relay: true })) as never })
+  h = await startHarness({
+    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
+      ...c,
+      permission_relay: true,
+      threads: [
+        ...c.threads,
+        { ...(c.threads[0] as object), id: 'sdk1', name: 'sdk1', session: 'dedicated', runtime: 'sdk' },
+      ],
+      dedicated: { enabled: true },
+    })) as never,
+  })
   writeFileSync(
     join(h.home, 'supervisor.json'),
     JSON.stringify({ agent_dir: h.home, main: { runtime: o.runtime ?? 'sdk' }, session: { id: SESSION } }),
@@ -57,7 +67,6 @@ async function start(
     )
   const dir = join(h.home, 'workers', MAIN_ASK_KEY)
   mkdirSync(dir, { recursive: true })
-  // the live record the running host writes (the hub never reads the owner's config for what runs)
   if (o.nonce !== false)
     writeFileSync(join(dir, 'live.json'), JSON.stringify({ v: 1, nonce: NONCE, child: process.pid }))
   if (o.check !== false)
@@ -158,6 +167,25 @@ describe("the hub: Main's SDK ask", () => {
 
   test("Main's nonce does not prove a thread", async () => {
     const x = await start()
+    const child = Bun.spawn(['sleep', '300'], { detached: true })
+    socks.push({ destroy: () => child.kill() })
+    const sdk = {
+      runtime: 'sdk',
+      state: 'busy',
+      tmux: 't-sdk1',
+      cwd: x.home,
+      error: null,
+      session_id: SESSION,
+      pane_pid: child.pid,
+    }
+    writeFileSync(
+      join(x.home, 'sdk-workers.json'),
+      JSON.stringify({ v: 1, threads: { sdk1: { ...sdk, pane_start: processStartTime(child.pid) } } }),
+    )
+    mkdirSync(join(x.home, 'workers', 'sdk1'), { recursive: true })
+    writeFileSync(join(x.home, 'workers', 'sdk1', 'nonce'), 'worker-nonce-0123456789abcdef01')
+    const folders = sessionSettingsFolders(x.home, join(x.home, 'agent'))
+    writeFileSync(join(x.home, 'workers', 'sdk1', 'project-check.json'), JSON.stringify({ v: 1, ...folders }))
     const r = await rawCall(x.home, mainLine({ thread_id: 'sdk1' })).result
     expect(r).toMatchObject({ decision: 'none' })
     expect(cards(x)).toHaveLength(0)

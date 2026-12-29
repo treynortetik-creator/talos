@@ -93,9 +93,9 @@ import { type CoreRuntime, findRuntime, runtimeOf } from './runtime.ts'
 import { registerShare, shareBytesSince } from './share.ts'
 import { burnNonce, signedTsFresh } from './signed-nonce.ts'
 import { isInlineMime, sniffMime } from './sniff.ts'
-import { fileResponse } from './static-files.ts'
+import { fileResponse, hasTag } from './static-files.ts'
 import { frameGate, SMALL_BODY_BYTES, uploadGate } from './upload-gate.ts'
-import { clientIp, DAY_MS } from './util.ts'
+import { clientIp, DAY_MS, fileSha256 } from './util.ts'
 import { onWidgetState } from './widgets.ts'
 
 export const routes = new Hono<AppEnv>()
@@ -683,7 +683,7 @@ routes.post('/api/media', ...mediaBodyGuard, requireSession, requireCsrf, async 
   const id = c.req.header('x-talos-upload-id')
   if (id !== undefined && !MediaId.safeParse(id).success) return refused({ error: 'bad_request' }, 400)
   const claimed = c.req.header('x-talos-sha256')
-  const sha = sha256Hex(bytes)
+  const sha = fileSha256(bytes)
   if (claimed && claimed.toLowerCase() !== sha) return refused({ error: 'sha256 mismatch' }, 400)
   const now = c.get('services').clock.now()
   // A lost reply can cause a second POST. Never replace an existing file or charge twice for it.
@@ -737,11 +737,6 @@ routes.get('/media/:id', requireSession, (c) => {
   const r = rt(c)
   const row = r.store.getMediaRow(id)
   if (!row) return c.json({ error: 'not_found' }, 404, { 'Cache-Control': 'no-store' })
-  const data = row.evicted ? null : r.media.read(id, c.req.method === 'HEAD')
-  // Past the buffer window the bytes live on the Mac; the app asks for them with `media.fetch` and waits for `media.ready`.
-  if (!data) return c.json({ error: 'gone', rehydrate: true }, 410, mediaHeaders({}))
-  const bytes = data.bytes
-  const size = bytes?.length ?? row.size
   const base = mediaHeaders({
     'Content-Type': row.mime,
     'Content-Disposition': dispositionHeader(isInlineMime(row.mime) ? 'inline' : 'attachment', row.name),
@@ -749,6 +744,19 @@ routes.get('/media/:id', requireSession, (c) => {
     ETag: `"${row.sha256}"`,
     'Cache-Control': 'private, max-age=3600',
   })
+  // The device's own copy is these bytes: nothing is read or sent. A removed file is still a 410 below, and HEAD still checks the file.
+  if (
+    !row.evicted &&
+    c.req.method === 'GET' &&
+    !c.req.header('range') &&
+    hasTag(c.req.header('if-none-match'), base.ETag)
+  )
+    return new Response(null, { status: 304, headers: base })
+  const data = row.evicted ? null : r.media.read(id, c.req.method === 'HEAD')
+  // Past the buffer window the bytes live on the Mac; the app asks for them with `media.fetch` and waits for `media.ready`.
+  if (!data) return c.json({ error: 'gone', rehydrate: true }, 410, mediaHeaders({}))
+  const bytes = data.bytes
+  const size = bytes?.length ?? row.size
   // A stale `If-Range` validator (RFC 9110 13.1.5) means the saved prefix belongs to other bytes: send everything.
   const ifRange = c.req.header('if-range')?.trim()
   const range = ifRange && ifRange !== base.ETag ? null : parseRange(c.req.header('range'), size)
@@ -917,7 +925,7 @@ routes.put('/bridge/media/:id', ...bridgeMediaBodyGuard, async (c) => {
   const id = c.req.param('id')
   if (!BridgeMediaId.safeParse(id).success) return c.json({ error: 'bad_request' }, 400)
   if (auth.body.length === 0) return c.json({ error: 'bad_request' }, 400)
-  const sha = sha256Hex(auth.body)
+  const sha = fileSha256(auth.body)
   const claimed = c.req.header('x-talos-sha256')
   if (claimed && claimed.toLowerCase() !== sha) return c.json({ error: 'sha256 mismatch' }, 400)
   const r = rt(c)

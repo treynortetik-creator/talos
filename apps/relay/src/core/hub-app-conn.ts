@@ -76,8 +76,12 @@ function sendReady(ctx: AppConnCtx, a: AppConn): void {
   if (a.limited) return
   const lists = ctx.ephemeral.threadLists
   if (lists.mainTools) a.conn.send(lists.mainTools)
-  if (a.threadCommands) for (const text of lists.texts()) a.conn.send(text)
-  if (a.helloSeq > 0) ctx.sendCatchup(a, ctx.d.store.wentBack.catchupFrom(a.helloSeq))
+  try {
+    if (a.helloSeq > 0) ctx.sendCatchup(a, ctx.d.store.wentBack.catchupFrom(a.helloSeq))
+  } finally {
+    // after the missed messages, which would wait behind them (about 30 KB for each thread), and also when those cannot be read
+    if (a.threadCommands) for (const text of lists.texts()) a.conn.send(text, true)
+  }
 }
 
 export const appConnFrames = {

@@ -1,7 +1,5 @@
-// Option C: a worker that ends between `read_inbound` and its answer. The phone showed 'seen' and the deadline stood down,
-// so the hub posts one row. Every state that doesn't prove the run ended must post nothing. Real hub, a real worker-mode
-// bridge claiming over read_inbound, and workers.json written the way the desktop supervisor writes it. No real claude.
-// Below it: the same after an update. Messages a worker left unanswered at the restart are offered to be sent again.
+// A worker that ends between `read_inbound` and its answer: the phone showed 'seen', so the hub posts one row, and nothing for a state that
+// doesn't prove the run ended. Real hub and worker-mode bridge, a made-up workers.json, no real claude. Below it: the same after an update.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

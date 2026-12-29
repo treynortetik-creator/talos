@@ -529,7 +529,10 @@ fault after-swap
 keep_old_as_previous
 if [ "$MODE" = install ] && [ -n "$RELEASE" ] && [ "$RELEASE_VERIFIED" = 1 ] && [ -n "$PIN" ] && [ -n "$TEAM" ]; then
   flag_rc=0
-  "$XATTR" -drs com.apple.quarantine "$TARGET" 2>/dev/null || flag_rc=$?
+  # Looked for first: Talos's own download carries no flag, and nothing was written to the copy since its signature was checked above. The
+  # removal fails on the read-only files even then, and that means one more check of the whole signature.
+  flag_left="$(/usr/bin/find "$TARGET" -xattrname com.apple.quarantine -print -quit 2>/dev/null)" || flag_left=unknown
+  [ -z "$flag_left" ] || "$XATTR" -drs com.apple.quarantine "$TARGET" 2>/dev/null || flag_rc=$?
   # A file the app ships read-only (the guard hooks are 0444) refuses the removal with EACCES: make it writable for the owner,
   # remove the flag, put its mode back. The mode is not part of the code signature; the signature is checked again below.
   if [ "$flag_rc" != 0 ]; then

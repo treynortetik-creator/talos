@@ -130,11 +130,8 @@ describe('https link takeover', () => {
   })
 })
 
-// A reload for a new build must never take the page while a send, a Run or a card answer is in flight: the page would lose
-// what it knows about it (a Run's "Sent" line, a retry button), though the Mac may already have the message (seen
-// in about one run in six of an old browser test: the new worker's hand-over reloaded the page 70 ms after
-// the click). The socket client marks each such send with holdReload (src/lib/reloadHold.ts) until it is saved and queued, or
-// the answer has come.
+// A reload for a new build never takes the page while a send, a Run or a card answer is in flight: the socket client marks each with
+// holdReload (src/lib/reloadHold.ts) until it is saved and queued, or the answer has come.
 describe('socket inflight holds reload', () => {
   let socket: FakeWs
   let client: SocketClient | undefined

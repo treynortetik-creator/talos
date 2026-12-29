@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { backfillAllThreads } from '../../src/usage/ledger-backfill.ts'
 import { LEDGER_FILE, TokenLedger } from '../../src/usage/token-ledger.ts'
 import { appendLines, assistantLine, SESSION, tmpDir, writeLines } from './fixtures.ts'
 
@@ -98,4 +99,24 @@ describe('the file and overlapping scans', () => {
     expect((await open(home).status()).setAside).toBe(true) // and stopped here
     expect((await open(home).backfill('t1', [f])).read).toBe(1)
   })
+})
+
+it('a pass looks through the project folders once for all threads, and gives each thread its own files', async () => {
+  const home = dir()
+  const root = join(home, 'projects')
+  const [a, b, gone, other] = [1, 2, 3, 4].map((n) => `${SESSION.slice(0, -1)}${n}`) as [string, string, string, string]
+  const files = [`p1/${a}.jsonl`, `p1/${a}/subagents/h.jsonl`, `p2/${a}.jsonl`, `p2/${b}/subagents/h.jsonl`]
+  for (const f of [...files, `p2/${other}.jsonl`]) writeLines(join(root, f), ['{}\n'])
+  mkdirSync(join(root, 'p2', `${gone}.jsonl`)) // a folder is no transcript
+  const base = { state: 'live', tmux: 't-x', cwd: '/x' }
+  const supervisor = { pid: 1, heartbeat_at: new Date(NOW).toISOString() }
+  const threads = { t1: { ...base, session_id: a, previous_ids: [gone] }, t2: { ...base, session_id: b } }
+  writeFileSync(join(home, 'workers.json'), JSON.stringify({ v: 1, supervisor, threads }))
+  const got = new Map<string, readonly string[]>()
+  const ledger = open(home)
+  ledger.backfill = async (id, f) => (got.set(id, [...f].sort()), { read: 0, skippedLines: 0, unreadableFiles: 0 })
+  let looks = 0
+  await backfillAllThreads({ ledger, home, roots: () => (looks++, [root]), audit: () => {} })
+  const all = files.map((f) => join(root, f)).sort()
+  expect([looks, got.get('t1'), got.get('t2')]).toEqual([1, all.slice(0, 3), all.slice(3)])
 })

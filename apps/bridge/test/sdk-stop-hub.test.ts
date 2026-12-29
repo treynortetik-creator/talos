@@ -1,6 +1,4 @@
-// The hub half of the owner's Stop on an SDK thread (issue 249; the runner half is sdk-thread/owner-stop.test.ts): the owner's
-// `session.control` stop becomes a `command` wake the runner reads, only while the thread's turn is running. A pane thread's stop
-// still goes to Main's mod, and a stop that is not the owner's own signed control writes nothing.
+// The hub half of the owner's Stop on an SDK thread (issue 249); the runner half is sdk-thread/owner-stop.test.ts.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

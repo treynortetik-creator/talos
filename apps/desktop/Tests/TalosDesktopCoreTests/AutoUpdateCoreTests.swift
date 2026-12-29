@@ -35,21 +35,21 @@ struct AutoUpdateCoreTests {
     #expect(AutoUpdate.fileURL(base, "latest.json")?.absoluteString == "https://example.com/a/b/latest.json")
   }
 
+  let now = Date(timeIntervalSince1970: 1_800_000_000)
+  let commit = "0123456789abcdef0123456789abcdef01234567"
+  var swap: Date { now.addingTimeInterval(-120) }
+  func status(commit c: String?, started: Date) -> BridgeStatus? {
+    let commitField = c.map { #","bridge_commit":"\#($0)""# } ?? ""
+    return BridgeStatus.decode(
+      Data(
+        (#"{"v":1,"pid":4242,"mode":"live","relay":{"connected":true},"started_at":"\#(ISOTime.string(started.timeIntervalSince1970))","updated_at":"\#(ISOTime.string(now.timeIntervalSince1970 - 3))""#
+          + commitField + "}").utf8))
+  }
+
   @Test func afterAnUpdateTheBridgeMustRunTheReleaseStartedAfterTheSwapUnderMain() {
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let commit = "0123456789abcdef0123456789abcdef01234567"
-    let swap = now.addingTimeInterval(-120)
-    func status(commit c: String?, started: Date) -> BridgeStatus? {
-      let commitField = c.map { #","bridge_commit":"\#($0)""# } ?? ""
-      return BridgeStatus.decode(
-        Data(
-          (#"{"v":1,"pid":4242,"mode":"live","relay":{"connected":true},"started_at":"\#(ISOTime.string(started.timeIntervalSince1970))","updated_at":"\#(ISOTime.string(now.timeIntervalSince1970 - 3))""#
-            + commitField + "}").utf8))
-    }
-    let alive: (Int32) -> Bool = { $0 == 4242 }
     func ok(_ b: BridgeStatus?, under: Bool = true, running: Bool = true) -> Bool {
       AutoUpdate.healthyAfterUpdate(
-        mainRunning: running, bridge: b, now: now, pidAlive: alive, commit: commit, since: swap, bridgeUnderMain: under)
+        mainRunning: running, bridge: b, now: now, pidAlive: { $0 == 4242 }, commit: commit, since: swap, bridgeUnderMain: under)
     }
     #expect(ok(status(commit: "0123456", started: now.addingTimeInterval(-30))))
     #expect(!ok(status(commit: "fedcba9", started: now.addingTimeInterval(-30))), "the old bridge's commit")
@@ -63,17 +63,7 @@ struct AutoUpdateCoreTests {
 
   @Test func afterAnUpdateTheSdkNeedsTheBridgeHelperAndMainToHaveRestartedOntoTheRelease() {
     // #1449: "Main is up" alone passed with every process still on the old code
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let commit = "0123456789abcdef0123456789abcdef01234567"
-    let swap = now.addingTimeInterval(-120)
     let fresh = now.addingTimeInterval(-30), old = now.addingTimeInterval(-9000)
-    func status(commit c: String?, started: Date) -> BridgeStatus? {
-      let commitField = c.map { #","bridge_commit":"\#($0)""# } ?? ""
-      return BridgeStatus.decode(
-        Data(
-          (#"{"v":1,"pid":4242,"mode":"live","relay":{"connected":true},"started_at":"\#(ISOTime.string(started.timeIntervalSince1970))","updated_at":"\#(ISOTime.string(now.timeIntervalSince1970 - 3))""#
-            + commitField + "}").utf8))
-    }
     func ok(_ b: BridgeStatus?, up: Bool = true, helper: Date? = fresh, main: Date? = fresh) -> Bool {
       AutoUpdate.healthyAfterUpdate(
         mainRunning: false, bridge: b, now: now, pidAlive: { $0 == 4242 }, commit: commit, since: swap, bridgeUnderMain: false,

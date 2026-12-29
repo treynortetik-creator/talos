@@ -128,7 +128,7 @@ public final class AutoUpdater: @unchecked Sendable {
     /// #1806: the switch's own restart of a stale helper: fresh, and never while `helperBusy` (`SdkHelperRestarter.restartForSwitch`).
     public var kickHelperForSwitch: @Sendable (_ head: String) -> SdkHelperRestarter.SwitchKick = { _ in .current }
     public var helperBusy: @Sendable () -> Bool = { false }
-    /// #1871: the background helper already runs `commit` (its own record names it, and its process): recorded before the swap.
+    /// #1871: the background helper already runs `commit` (its own record names it, and its process): recorded before the swap, and it ends `checkStaleHelper`.
     public var helperRunsCommit: @Sendable (_ commit: String) -> Bool = { _ in false }
     /// Before a swap: Main can be restarted onto the release afterwards (`Supervisor.mainCanRestartForUpdate`).
     public var mainCanRestart: @Sendable () -> Bool = { true }

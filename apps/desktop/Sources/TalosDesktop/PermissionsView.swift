@@ -37,8 +37,12 @@ enum PermissionChecks {
       default: return .askedOnFirstUse
       }
     case .desktopFolder, .documentsFolder, .downloadsFolder:
-      guard asked.contains(k) else { return .askedOnFirstUse }
-      return (try? FileManager.default.contentsOfDirectory(atPath: folder(k))) != nil ? .granted : .missing
+      let key = "permissionFolderAllowed." + k.rawValue
+      let state = PermissionsModel.folderState(
+        asked: asked.contains(k), stored: UserDefaults.standard.object(forKey: key) as? Bool,
+        read: { (try? FileManager.default.contentsOfDirectory(atPath: folder(k))) != nil })
+      if asked.contains(k) { UserDefaults.standard.set(state == .granted, forKey: key) }
+      return state
     case .automation, .mediaLibrary, .networkVolumes, .fileProvider, .appData:
       return .askedOnFirstUse
     case .notifications:

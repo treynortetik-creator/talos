@@ -243,7 +243,8 @@ it('keeps only issues assigned to the Linear key owner', async () => {
   const c = await s.create('linear')
   expect(await save(c, { api_key: KEY_ONE })).toMatchObject({ ok: true })
   expect(await kept(c)).toEqual([ONE])
-  expect(JSON.stringify(s.f.db.prepare('select * from hooks_connections').all())).not.toContain(KEY_ONE)
+  const row = s.f.db.prepare('select creds_enc from hooks_connections').get() as { creds_enc: Buffer }
+  expect(Buffer.from(row.creds_enc).includes(KEY_ONE)).toBe(false)
 })
 it('GitHub: the same signed body under a new delivery id is stored once', async () => {
   const s = setup()

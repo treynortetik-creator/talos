@@ -18,7 +18,7 @@ import { pinTestDevice } from '../helpers/test-auth.ts'
 import { type RealRelay, startRealRelay } from '../review/real-relay.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { handled, kit, silentBridge } from './helpers.ts'
-import { frame, startReplay } from './hub-harness.ts'
+import { frame, START_ISO, startReplay, uid } from './hub-harness.ts'
 
 describe('heartbeat frames', () => {
   const fx = (n: string) =>
@@ -209,4 +209,49 @@ it('replays tools and supported thread commands only after pairing and only whil
   bridge.at.onClose()
   await r.hello(r.app('after'), { client })
   expect(types('after')).toEqual(['ready'])
+})
+
+it('sends the thread lists packed and after the missed messages, also when those cannot be read', async ({
+  onTestFinished,
+}) => {
+  const r = await startReplay()
+  onTestFinished(() => r.stop())
+  const bridge = await r.bridge('mac')
+  const inventory = { commands: [], models: [], efforts: [], mcp_servers: [], plugins: [], at: r.clock.iso() }
+  const message = { thread_id: 'general', author: 'agent', kind: 'text', text: 'hi', created_at: START_ISO }
+  for (const id of [uid('m_'), uid('m_')]) await r.bridgeSend(bridge, frame('reply', { message: { id, ...message } }))
+  await r.bridgeSend(bridge, frame('session.thread_inventory', { thread_id: 'general', inventory }))
+  const client = { version: '1', standalone: true, platform: 'test', features: [SESSION_THREAD_COMMANDS_FEATURE] }
+  const back = async (name: string) => {
+    const app = r.app(name)
+    const send = vi.spyOn(app.conn, 'send')
+    await r.hello(app, { client, last_seq: 1 })
+    return send.mock.calls.map(([text, packed]) => [JSON.parse(text).type, packed ?? false])
+  }
+  const list = ['session.thread_inventory', true]
+  expect((await back('back')).slice(0, 3)).toEqual([['ready', true], ['catchup.batch', true], list])
+  vi.spyOn(r.relay.runtime.store, 'appEventsAfter').mockImplementation(() => {
+    throw new Error('disk')
+  })
+  expect((await back('broken')).slice(0, 3)).toEqual([['ready', true], list, ['error', false]])
+})
+
+it('packs the Memory graph and the Schedules list, never an answer with a sign-in link', async ({ onTestFinished }) => {
+  const r = await startReplay()
+  onTestFinished(() => r.stop())
+  const bridge = await r.bridge('mac')
+  const app = r.app('app')
+  await r.hello(app)
+  const send = vi.spyOn(app.conn, 'send')
+  const ask = async (type: string, asked: object, answer: string, fields: object) => {
+    const request_id = uid()
+    await r.appSend(app, await r.signed(frame(type, { request_id, ...asked })))
+    await r.bridgeSend(bridge, frame(answer, { request_id, ...fields }))
+    return send.mock.calls.find(([text]) => JSON.parse(text).type === answer)?.[1]
+  }
+  const graph = { roots: [], nodes: [], edges: [], total_nodes: 0, truncated: false }
+  expect(await ask('memory.graph', {}, 'memory.graph_result', graph)).toBe(true)
+  expect(await ask('schedules.list', {}, 'schedules.snapshot', { snapshot: { protocol: 1 } })).toBe(true)
+  const signin = { agent: 'codex', phase: 'waiting', url: 'https://example.com/', code: 'AB-12' }
+  expect(await ask('agent.signin', { agent: 'codex', op: 'start' }, 'agent.signin_result', signin)).toBe(false)
 })

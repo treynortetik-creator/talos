@@ -1,15 +1,11 @@
-// The sweep of a session's marked jobs (#1663) in the watch (descendants.ts), with a fake process table and a fake /proc: what is added
-// when the child's first sweep reads the table, what is never read before it, and what is signalled. Signals go through the kill seam;
-// the one test of the real signal rule spies on process.kill. Fixed 2020 dates only.
+// The sweep of a session's marked jobs (#1663) in the watch (descendants.ts), with a fake process table; signals go through the kill seam.
 import { describe, expect, it } from 'bun:test'
 import { makeDescendantWatch, type ProcessRow } from '../../src/sdk-thread/descendants.ts'
 import { bridgeProcs, bridgeRows, CLI_START, job, linuxWorld, MARKER, OTHER_MARKER, row, SELF } from './marked-fakes.ts'
 
 type Kill = [number, boolean | undefined]
-/**
- * A watch over a fake table. `tables` is a list of reads (the last repeats while there are no more), or a function. A killed pid leaves
- * the table at once unless `survive` is set (a process that does not die on the signal).
- */
+// A watch over a fake table. `tables` is a list of reads (the last repeats) or a function. A killed pid leaves the table at once unless
+// `survive` is set (a process that does not die on the signal).
 function mk(
   procs: Parameters<typeof linuxWorld>[0],
   tables: ProcessRow[][] | (() => ProcessRow[]),

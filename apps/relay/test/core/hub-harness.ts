@@ -56,7 +56,7 @@ export class FakeConn implements Conn {
     readonly name: string,
     private log: LogEntry[],
   ) {}
-  send(text: string): void {
+  send(text: string, _packed?: boolean): void {
     this.log.push({ to: this.name, frame: JSON.parse(text) })
   }
   close(code: number, reason?: string): void {

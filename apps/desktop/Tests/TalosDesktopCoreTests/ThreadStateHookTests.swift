@@ -212,7 +212,8 @@ struct ThreadStateRunTests {
   }
 
   @Test func theStagedKitHookPutsTheThreadsOwnStateInFrontOfTheSession() throws {
-    guard FileManager.default.fileExists(atPath: Self.kitHooks + "/thread-state.py"), FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") else { return }
+    try #require(FileManager.default.fileExists(atPath: Self.kitHooks + "/thread-state.py"), "the kit's thread-state hook is missing")
+    guard FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") else { return }
     let root = try tempFolder("run")
     defer { try? FileManager.default.removeItem(atPath: root) }
     let agent = root + "/agent"

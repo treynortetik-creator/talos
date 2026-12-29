@@ -179,6 +179,9 @@ describe('the relay keeps nothing of it', () => {
     expect(ofType(c.r, 'app', 'card.code')).toHaveLength(1)
     expect(onDisk(c.r.relay.dir, NEEDLES)).toEqual([])
     expect(holds(lines.join('\n'))).toEqual([])
+    const store = c.r.relay.runtime.store
+    const events = () => Array.from({ length: store.maxSeq() }, (_, i) => store.getEventBySeq(i + 1))
+    expect(holds(events())).toEqual([]) // sealed on disk, so only read back
     // control: a different string that IS stored is found in each form, so the empty results above mean something
     const control = 'talos-link:relay.example.com/cn_ControlControlControl00/control-0b5e83d1c9-AAAAAAAAAAAAAAAAAAAAAAA'
     for (const form of forms(control)) {
@@ -189,9 +192,7 @@ describe('the relay keeps nothing of it', () => {
     lines.push(control)
     expect(holds(lines.join('\n'), [control])).toEqual([control])
     // and a planted event is found by the event check
-    const store = c.r.relay.runtime.store
     store.appendEvent({ frame: { type: 'reply', id: uid(), ts: START_ISO, note: CANARY }, audience: 'both' })
-    const events = Array.from({ length: store.maxSeq() }, (_, i) => store.getEventBySeq(i + 1))
-    expect(holds(events)).toEqual([CANARY])
+    expect(holds(events())).toEqual([CANARY])
   })
 })

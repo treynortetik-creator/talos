@@ -113,7 +113,7 @@ struct LeadFenceLaunchTests {
     #expect(log.all.count == 1, "\(log.all)")
     let text = log.all.first?.text ?? ""
     #expect(text.contains("local-db") && text.contains("claude mcp add -s local local-db") && text.contains("does not count"), "\(text)")
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/mcp/mcp.json") || r.starts.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/mcp/mcp.json"), "a refused start left a file with server settings")
   }
 }
 

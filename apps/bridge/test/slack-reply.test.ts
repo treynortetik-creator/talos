@@ -1,6 +1,4 @@
-// #1812 part 2b, on a live bridge: a Slack bot event is kept as a reply record BEFORE the agent hears of it; `slack_reply` answers it
-// with a card (the owner's tap sends, the bridge sends the approved text) or, with the owner's switch on, at once; every refusal still
-// holds with the switch on; and the token is in none of the tool results, cards, notes, log lines or relay frames.
+// #1812 part 2b, on a live bridge: a Slack bot event is kept as a reply record BEFORE the agent hears of it, and the token is in nothing that goes out.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
   bindingFrom,

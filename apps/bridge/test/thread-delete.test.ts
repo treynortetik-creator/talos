@@ -1,6 +1,4 @@
-// Deleting an archived thread (`deleted_threads` in the config the Mac sends): an owner-signed config.patch that leaves the thread out. The Mac checks again, at that
-// moment, that the thread is archived and is not Main, the inbox or the default thread, then clears the history and worker folder it
-// kept for it, and nothing else. Failure classes: Trust (signature, who may delete), Deletion (only what Talos owns), Limits.
+// Deleting an archived thread by an owner-signed config.patch: the Mac checks again that it may, then clears only what Talos kept for that thread.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

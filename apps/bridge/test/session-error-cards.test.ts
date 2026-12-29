@@ -1,6 +1,4 @@
-// The card for a thread session that stopped on an API error or a refusal: made by the bridge from the transcript (session-error-watch.ts),
-// with Clear session and Retry, answered only by the owner's signed tap in the app. Real hub and bridge, a real transcript file in a temp
-// Claude folder, workers.json as the supervisor writes it. No real claude.
+// The card for a thread session that stopped on an API error or a refusal. Real hub and bridge, a real transcript file, no real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

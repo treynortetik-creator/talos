@@ -1,5 +1,4 @@
-// The Tools tab on an SDK Main: the SDK's server list in two groups, with words, Sign in, the on/off switch and the claude.ai link;
-// and the tmux Main's inventory view, which stays as it was.
+// The Tools tab on an SDK Main: the SDK's server list in two groups, with words, Sign in, the on/off switch and the claude.ai link; and the tmux Main's inventory view, which stays as it was.
 import type { McpServerEntryT, SessionInventoryT } from '@talos-app/protocol'
 import { AgentConfig, SESSION_TYPE_COMMAND_FEATURE } from '@talos-app/protocol'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -78,6 +77,7 @@ describe('Tools tab on an SDK Main', () => {
       const { ctl } = mount({ servers: own('connected') })
       const run = vi.spyOn(ctl, 'runPalette')
       expect(within(row('notes')).getByRole('switch')).toBeTruthy()
+      expect(row('talos-app').querySelector('button, [role=switch]')).toBeNull()
       fireEvent.click(row('talos-app'))
       fireEvent.keyDown(row('talos-app'), { key: ' ' })
       expect(run).not.toHaveBeenCalled()

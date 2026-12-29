@@ -1,7 +1,4 @@
-// A late Mac y for a device the relay already revoked, whose pairing sign-out-everywhere cancelled, or that it does not know:
-// no "New device pinned" push and no ok pin fanned out to the apps.
-// Below it: sign-out-everywhere also cancels a pairing in progress (the code is dead, a waiting device is never pinned).
-// Uses the real relay, real auth and HTTP, and the testkit FakeBridge as the Mac.
+// A late Mac y for a device the relay already revoked, whose pairing sign-out-everywhere cancelled, or that it does not know: no "New device pinned" push and no ok pin fanned out to the apps. Below it: sign-out-everywhere also cancels a pairing in progress (the code is dead, a waiting device is never pinned). Uses the real relay, real auth and HTTP, and the testkit FakeBridge as the Mac.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

@@ -20,7 +20,6 @@ describe('one supervisor per Talos home', () => {
     expect(takeLock(home, (p) => live[p] ?? null)).toBe(false) // a second supervisor (here: the same pid) is refused
     writeFileSync(join(home, SUPERVISOR_FILES.lock), JSON.stringify({ pid: 999_999, start: 'gone' }))
     expect(takeLock(home, (p) => live[p] ?? null)).toBe(true)
-    // a reused pid with another start time is not the holder
     writeFileSync(join(home, SUPERVISOR_FILES.lock), JSON.stringify({ pid: process.pid, start: 'an-older-process' }))
     expect(takeLock(home, (p) => live[p] ?? null)).toBe(true)
     releaseLock(home, (p) => live[p] ?? null)
@@ -100,7 +99,7 @@ describe('supervisor stop and restart authority', () => {
       for (const vars of set) {
         for (const k of Object.keys(saved)) delete process.env[k]
         Object.assign(process.env, vars)
-        const c = io()
+        const c = io(async () => rmSync(join(w.home, SUPERVISOR_FILES.control), { force: true })) // a taken request would return 0
         expect(await cmdSupervise(w.env, ['start'], c as never)).toBe(1)
         expect(existsSync(join(w.home, SUPERVISOR_FILES.control))).toBe(false)
       }

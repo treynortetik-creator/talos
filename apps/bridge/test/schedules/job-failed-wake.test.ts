@@ -1,7 +1,5 @@
-// A scheduled job that fails wakes Main with the error and the end of the run's report (wake bundle part c). Main fixes the cause
-// first, then calls `schedule_rerun`. One repair per job per day: the first failure of the day wakes Main and holds the owner's
-// alert; a second failure that day, or two hours without a good run, sends the normal alert. The count and the deadline live in
-// schedules-meta.json, so a restart keeps both. Real bridge, real Chronos, injected clock (harness.ts).
+// A scheduled job that fails wakes Main with the error, and Main calls `schedule_rerun`. One repair per job per day: a second failure that day,
+// or two hours without a good run, sends the normal alert. Count and deadline outlive a restart. Real bridge, real Chronos, injected clock.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { t } from '@talos-app/testkit'
 import {

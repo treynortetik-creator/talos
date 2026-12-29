@@ -2,6 +2,7 @@
 // the real bridge. It reads only: the owner's pins live in config.json (`library_pins`), written from the app's signed config.patch.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { AGENT_TOOLS } from '../src/tools/table.ts'
 import { HARNESS_START_MS, type Harness, pushConfigPatchPastRelay, startHarness, waitFor } from './helpers.ts'
@@ -49,11 +50,14 @@ describe('library_pinned', () => {
   )
 
   test('the agent cannot write a pin: library_pins is not a setting it may propose', async () => {
-    h = await startHarness()
+    h = await startHarness({ relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] } })
     const res = await h.bridge.callTool('config_propose', {
+      thread_id: 'general',
+      reason: 'pin a document',
       changes: [{ path: 'library_pins', value: [pin(X, '2026-12-16T09:00:00.000Z')] }],
     })
     expect(res.isError).toBe(true)
+    expect(res.content[0]?.text).toContain('library_pins')
     expect(h.bridge.ctx.config.config.library_pins).toEqual([])
   })
 })

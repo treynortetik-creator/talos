@@ -1,15 +1,6 @@
-// The beta user's first install: an agent folder from an OLD Agent Kit, with the root ./install.sh run over it later, then the
-// 0.1.11 Mac app. Today's ./install.sh used to print "Plan only" and exit 0 there, so the app took it for done; no talos-app
-// server reached .mcp.json, no bridge started, no status.json appeared.
-//
-// The folder is built from a real old kit: `git archive` of the commit that imported the kit into this repo (437bf4e5a,
-// 2026-11-03, kit/VERSION 1.2.0-cli, before the plugin layout of 11-04), installed by THAT kit's own install.sh into a sandbox
-// HOME. The kit 1.1.0 files the beta user started from are not in this repository's history (the import is its oldest commit), so
-// this commit is the nearest real kit: it has the same files the beta folder had (APPLE-NOTES.md, UPGRADE.md, VERSION, hooks/,
-// jobs/, scripts/). Then, as on her Mac: VERSION says 1.1.0 and .talos-version is gone (kits before 1.2 never stamped one: see
-// kit/scripts/upgrade.sh), and what the root ./install.sh of 11-03 or later left: start-talos.sh with "# talos-clone: <path>" naming
-// a clone that no longer exists (install.sh, "Written by the Talos install.sh."), a .mcp.json whose talos-app server runs that
-// old clone and a bun that is gone beside a server of the owner's, and pid files of programs that are not running.
+// A first install over an agent folder from an OLD Agent Kit: the root ./install.sh must do its work there, not print "Plan only" and exit 0.
+// The folder is built from the oldest kit in this repo (437bf4e5a), changed to look like a 1.1.0 one: no .talos-version, a start-talos.sh and
+// .mcp.json that name a clone that is gone, and pid files of programs that are not running (see kit/scripts/upgrade.sh).
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

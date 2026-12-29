@@ -1,8 +1,5 @@
-// An agent folder with only the bridge in it (apps/bridge/scripts/install.sh wrote .mcp.json, the root ./install.sh never
-// ran) has no CLAUDE.md, no hooks, no memory: the agent starts with none of Talos. Dante's setup (Pantheon 2026-11-19):
-// `talos-app start` refuses such a folder and `talos-app doctor` fails it, both naming the two ways out. A plain Claude Code
-// folder is still a supported choice (SETUP.md step 3, `talos-app adopt`): `start --no-kit` and adopt record it in the bridge
-// home, after which start takes it with no flag and doctor only warns; `doctor --no-kit` warns too.
+// An agent folder with only the bridge in it (no CLAUDE.md, no hooks) is refused by `talos-app start` and failed by `doctor`, both naming the two
+// ways out. A plain Claude Code folder stays a supported choice: `start --no-kit` and `adopt` record it, after which doctor only warns.
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'

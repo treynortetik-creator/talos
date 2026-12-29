@@ -69,7 +69,7 @@ describe('after /clear the file names a new session while workers.json still nam
   })
 })
 
-test("after a restart the first reply keeps the window this session last had, and never another session's", () => {
+test('after a restart or a rewind the first reply keeps the window this thread last had', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'ctx-window-')), 'sdk-context.json')
   dirs.push(join(file, '..'))
   const recorder = () => new SdkContextRecorder({ home: '', now: () => NOW, file: () => file })
@@ -81,6 +81,6 @@ test("after a restart the first reply keeps the window this session last had, an
   before.setWindow('trip', SID, 1_000_000)
   recorder().onMessage('trip', SID, reply(SID, 117_000))
   expect(window()).toBe(1_000_000)
-  recorder().onMessage('trip', 'other', reply('other', 9_000))
-  expect(window()).toBeUndefined()
+  recorder().onMessage('trip', 'rewound', reply('rewound', 9_000))
+  expect(window()).toBe(1_000_000)
 })

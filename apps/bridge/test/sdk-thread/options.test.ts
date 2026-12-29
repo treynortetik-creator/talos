@@ -1,6 +1,4 @@
-// The SDK options of a thread session are the CLI launch plan's, field by field (src/sdk-thread/options.ts). The plan here is the
-// real one: buildWorkerSpec's argv, env, cwd and settings for a thread, so a flag the launch gains later shows up as a stray
-// argument or an extraArgs entry, never as a silent difference.
+// The SDK options of a thread session are the CLI launch plan's, field by field (src/sdk-thread/options.ts), from the real plan.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

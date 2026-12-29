@@ -1,7 +1,5 @@
-// A Talos home that is not the account's default keeps its linked agents across the per-home key store update: it COPIES the legacy
-// (un-namespaced) peer secret into its own name when its config has a peer of that name. It never deletes or changes the legacy item
-// (only the default home moves it), marks the copy, and a send the other side rejects after a copy reads as "needs re-linking".
-// Fixed fake secrets only.
+// A Talos home that is not the account's default COPIES the legacy (un-namespaced) peer secret into its own name when its config has a peer of
+// that name, never deletes or changes it, marks the copy, and a send refused after a copy reads as "needs re-linking". Fixed fake secrets only.
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   existsSync,

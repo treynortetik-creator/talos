@@ -12,11 +12,8 @@ import { SlowPatch } from '../../src/lib/socketSchedules.ts'
 import { cards, snapshots } from './captured.ts'
 import { job } from './variants.ts'
 
-// The schedule form's Save is safe to press again and cannot overwrite an edit made elsewhere:
-//  - an update carries the revision the form was OPENED on, never the live row (another tab or an approved agent card may have
-//    changed the job meanwhile: the Mac then refuses in words and the typed values stay);
-//  - a create keeps its first id for the life of the form, so a second press after a lost answer can never make "name-2";
-//  - a slow or lost answer ends in words (check Schedules before saving again), and two quick taps send one frame.
+// The schedule form's Save is safe to press again (a create keeps its id, two quick taps send one frame, a lost answer ends in words)
+// and an update carries the revision the form was OPENED on, so it cannot overwrite an edit made elsewhere.
 describe('form save safety', () => {
   afterEach(cleanup)
 
@@ -139,10 +136,7 @@ describe('schedule proposal revisions', () => {
   afterEach(() => cleanup())
 
   describe('B3: "Review again" after a conflict re-sends the identical stale change', () => {
-    // A ProposalSheet (Delete, Turn on, Adopt) captures `change` when it opens. After the bridge fails the card with
-    // "The job changed on your Mac ... Nothing was saved", [Review again] proposes the SAME change again, base_etag and
-    // all. The bridge refuses a stale base_etag at patch time (capture 11, "schedule_conflict: a stale etag"), so the
-    // button can never produce a fresh card. It must re-propose against the job as it is now.
+    // After "The job changed on your Mac" [Review again] must propose against the job as it is now: a stale base_etag is refused.
     it('the second proposal is drawn against the current etag, not the one the sheet opened with', async () => {
       const client = createFakeClient()
       const snap = snapshots('02-list-three-jobs')[0]

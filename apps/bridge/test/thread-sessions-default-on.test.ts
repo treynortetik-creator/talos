@@ -1,6 +1,4 @@
-// The thread-sessions switch is shown on for a config that never wrote it (the owner, 2026-11-19). What the bridge WRITES makes
-// that real: the first thread turned on writes `dedicated.enabled: true`, so the Mac app (which reads a missing switch as off)
-// starts that thread's session, and only that one: threads left dedicated from before, shown off, go back to shared.
+// The first thread turned on writes `dedicated.enabled: true` (the Mac app reads a missing switch as off), and only that thread's session starts.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

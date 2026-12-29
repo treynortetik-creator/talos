@@ -10,10 +10,8 @@ import { WorkerTransport } from '../src/worker/transport.ts'
 
 type Ack = Partial<HubAckT> & { drop?: true }
 
-/**
- * A real HubClient on a fake clock. `backAt` is when the hub is up again (ms after the start), `acks` what `out` answers in
- * order (`drop` takes the link down with that answer), `onSleep` runs at each poll with the elapsed time.
- */
+// A real HubClient on a fake clock. `backAt`: when the hub is up again (ms after the start). `acks`: what `out` answers in order (`drop`
+// takes the link down with it). `onSleep` runs at each poll with the elapsed time.
 function rig(
   o: {
     backAt?: number | number[]

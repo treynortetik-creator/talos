@@ -1,12 +1,9 @@
 import Foundation
 
-/// Ends the private tmux servers of a test run that never reached its teardown. A rig's `defer` (or `close()`) ends its own server,
-/// but a run that is killed (a time limit, a crash, Ctrl-C) runs none of them, and the app's tmux.conf keeps a dead pane on screen
-/// (`remain-on-exit`), so such a server stays for ever.
-///
-/// One watcher per test process, in a session of its own so the signal that ends the run's process group does not end it too. It
-/// waits for that process to go, then ends the servers whose socket name carries that process's own pid (`talos-test-<pid>-…` and
-/// `talos-test-rv-<pid>-…`) and no other: another run's servers, and the owner's `talos`, never match.
+/// Ends the private tmux servers of a test run that was killed before its teardown: the app's tmux.conf keeps a dead pane (`remain-on-exit`),
+/// so such a server stays for ever. One watcher per test process, in a session of its own so the signal that ends the run does not end it
+/// too, waits for that process to go and ends the servers whose socket name carries its pid (`talos-test-<pid>-…`, `talos-test-rv-<pid>-…`)
+/// and no other: another run's servers, and the owner's `talos`, never match.
 public enum TmuxReaper {
   private static let own: Void = { _ = start(watching: getpid()) }()
 

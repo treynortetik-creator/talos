@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadExampleConfig } from '@talos-app/testkit'
@@ -33,7 +42,7 @@ describe('desktop.json settings from the phone and the agent', () => {
     expect(statSync(desktopHandoffPath(x.talosHome)).mode & 0o777).toBe(0o600)
     expect(x.handed()).toMatchObject({ v: 1, set: { keep_awake_on_ac: false, auto_update: true } })
     // no temp file is left behind
-    expect(Bun.spawnSync(['ls', '-A', x.talosHome]).stdout.toString()).not.toContain('.tmp')
+    expect(readdirSync(x.talosHome).filter((n) => n.includes('.tmp'))).toEqual([])
   })
 
   test('a patch with an ordinary setting too saves that setting and hands over the switch', () => {

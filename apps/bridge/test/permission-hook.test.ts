@@ -183,6 +183,7 @@ describe('no decision unless the owner answered', () => {
     // the relay itself knows the card is expired and turns the tap away; the bridge would refuse it too (permission_closed)
     const err = await x.relay.expectFrame('error', (e) => e.code === 'card_expired', { direction: 'to_app' })
     expect(err.code).toBe('card_expired')
+    expect(x.bridge.ctx.permission.precheck(card.id, 'primary')).toMatchObject({ ok: false, code: 'permission_closed' })
     expect(x.bridge.ctx.permission.openCount).toBe(0)
   })
 

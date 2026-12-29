@@ -71,6 +71,54 @@ When the gate ran the whole bridge suite on exactly the commit CI tests, on the 
 again. The job's status and log say `reused the gate's ...`. Every condition is in `reuse_gate_step`
 (`scripts/ci-local/jobs-check.sh`); any doubt runs the step. Off: `CI_REUSE=0`, or `touch ~/.cache/talos-ci/reuse-off`.
 
+### The desktop job's kept checkout
+
+The desktop job builds in `~/.cache/talos-ci/desktop-src`, one worktree moved to each commit, so SwiftPM compiles only what changed
+(measured: 85 s for a release build in a fresh checkout, 21 s with one file changed). It is checked to be exactly the commit and clean;
+on any doubt it is removed, the run builds in its own checkout and the job's log says why. The nightly, the hostile run and
+`touch ~/.cache/talos-ci/desktop-fresh` use the run's own checkout too. All of these, and the kept checkout, share one Swift build folder,
+`~/.cache/talos-ci/desktop-build`.
+Do not work inside `~/.cache/talos-ci/desktop-src`: a job ends the processes that sit in it.
+
+**A release builds from an empty build folder** (`CI_RELEASE=1`: the release run and the full pass): the run's own checkout, and a new
+Swift build folder in the run's record (`~/.cache/talos-ci/runs/`), removed with it at the end of the run or by the clean-up of a killed
+one. Still shared: the downloaded Swift packages (`~/.cache/talos-ci/swiftpm`) and the bundled tools' cache (`~/.cache/talos-ci/tools`:
+downloads, each checked against its pinned sha256, and the `tmux` built from them, which is reused as it is).
+That costs a few GB of disk while the run lasts (measured: 2.4 GB of build folder for the tests, the app and the universal build).
+
+### One full pass
+
+`scripts/full-pass.sh <sha>`, run by hand before the push from a clean checkout of exactly that commit, runs every job and step of the release run with
+the runner's settings, from an empty environment, and posts nothing. Each job that is truly green (not skipped, not flaky, nothing `NOT RUN`, no sleep) leaves a record
+under `~/.cache/talos-ci/gate-results/<sha>/`. It then counts for:
+
+- **the release run**, only when dispatched on main with the number the pass printed (`full_pass`, or `RELEASE_CUT_PASS_NUMBER` for
+  `release-cut.sh`): a job with a matching record is not run. Its status reads `passed on ..., not run now: from the full pass at HH:MM`,
+  and ends `with warnings (see its log)` when the pass had warnings: such a pass is recorded too.
+- **the gate of a push** (`gate.sh --push`, not `--full`), only with the same number, handed in as
+  `CI_PASS_NUMBER=<number> scripts/gate.sh --push`; without it, or with another, every suite runs (and the gate says why, if the
+  commit has records here). The check record
+  answers the contract, bridge and Vitest steps, the desktop record the `apps/desktop` Swift build. The tests a release run leaves out
+  still run, and so does every check. A rebase onto a new main is a new commit.
+
+`nyx` gets no record (the pass is not given its database), so a release run that includes `nyx` runs it.
+
+A record counts for the same commit and tree, machine, user, scripts and knobs, under 24 hours old (`CI_REUSE_MAX_AGE` can only shorten
+that), at a time factor no higher than the reader's, with the same versions of node, pnpm, vitest, bun, swift, Xcode, python3, tmux and
+macOS. The versions of Docker and xcodegen are not compared, nor is Claude Code's: the `mod` job runs the version the commit pins
+(`plugins/talos-app-mod/CLAUDE_CODE_VERSION`). Never for the nightly or the hostile run. The log says why a job ran anyway.
+
+A job red in a CI run, or a test step of the gate red on a checkout that was exactly the commit when the gate began, marks the commit: no
+full pass record of it is used after that. A red CI job also removes that job's records of the same tree. The mark is kept with the
+commit's records: a later CI run removes the folder, mark and records together, once nothing has been added to it or removed from it for
+three days.
+
+**Chronos on push and PR runs.** Its suite is left out when nothing it reads changed since the commit where it last really ran and
+passed on this machine, with the same python and macOS (`ci-affected.sh chronos`). No such proof: it runs. Releases, the nightly,
+`--full`, dispatches and reruns always run it.
+
+The same off switch: `CI_REUSE=0`, or `touch ~/.cache/talos-ci/reuse-off`. A carried job in a release cut (`release-carry.sh`) must have run.
+
 ## Inside a run
 
 `pnpm install` and `pnpm build` run once. `check`, `mod` and `image` start together; `desktop` then `mobile` wait for `check`'s quiet group

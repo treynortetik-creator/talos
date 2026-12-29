@@ -14,6 +14,7 @@ import { useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { create } from 'zustand'
 import { useTalosClient } from '../../lib/client.ts'
+import { isOldCard } from '../../lib/historyPlace.ts'
 import { replyExcerpt } from '../../lib/replyExcerpt.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { Button } from '../../ui/button.tsx'
@@ -40,7 +41,7 @@ export function answerableChoicesIds(messages: readonly MessageT[]): string[] {
   let open: string[] = []
   let afterAnswer = false
   for (const m of messages) {
-    if (m.author === 'system' || isSpokenFollowUp(m)) continue
+    if (m.author === 'system' || isSpokenFollowUp(m) || isOldCard(m)) continue
     if (isQuestion(m)) {
       open.push(m.id)
       afterAnswer = false

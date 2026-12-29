@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { runCli } from '../../src/cli.ts'
 import { ConfigFile } from '../../src/config-file.ts'
 import { PEER_SECRET_SERVICE, PEERS_INBOUND_FILE, peerSecretAccount, readInboundPeers } from '../../src/peer/records.ts'
-import { deleteIfSame, readSecretFile } from '../../src/peer/secret-file.ts'
+import { deleteIfSame, deletePeerSecretFile, readSecretFile } from '../../src/peer/secret-file.ts'
 import { validPeerSecret } from '../../src/peer/sign.ts'
 import { type Harness, startHarness } from '../helpers.ts'
 import { deliver, FAKE_SECRET, type Install, install, linkBoth, memorySecrets } from './helpers.ts'
@@ -108,6 +108,7 @@ describe('peer add --secret-file', () => {
     await start()
     const r = await cli(['peer', 'add', 'work', '--url', URL_ARG, '--secret-file', FAKE_SECRET])
     expect(r.code).toBe(1)
+    expect(r.err).toContain('never goes on the command line')
   })
 })
 
@@ -166,5 +167,8 @@ describe('the inbound side: create, rotate and a hand-edited name', () => {
     await deliver(a, '../x', {}, 'cn_handeditedhandedited0')
     await a.bridge.inbound?.idle()
     expect(readFileSync(join(a.home, 'x.secret'), 'utf8')).toBe('keep')
+    const { home } = a
+    expect(() => deletePeerSecretFile(home, '../x')).toThrow()
+    expect(readFileSync(join(home, 'x.secret'), 'utf8')).toBe('keep')
   })
 })

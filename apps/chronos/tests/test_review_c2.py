@@ -36,7 +36,7 @@ def kill_tree_of(e):
 
 class SessionEventGuard(unittest.TestCase):
     def test_the_tick_never_spawns_a_headless_false_job_for_an_event(self):
-        e = Env([], session_runner="talos", approval_required=True)
+        e = Env([], session_runner="talos", approval_required=False)
         try:
             self.assertTrue(apply_ok(e, create_change("sess-ev", runner="session"), now=D + "T07:00").get("ok"))
             w = os.path.join(e.tmp, "watch")

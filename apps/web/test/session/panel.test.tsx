@@ -19,9 +19,7 @@ import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
-// The one place for a chat's model, the first row of the Session panel: it names what is in use, a tap opens the list, a pick
-// goes to the session that answers this chat (Main's command, or the chat's own agent settings), and where nothing could be
-// changed the row only says it.
+// The one place for a chat's model, the first row of the Session panel: it names what is in use, a tap opens the list, a pick goes to the session that answers this chat (Main's command, or the chat's own agent settings), and where nothing could be changed the row only says it.
 describe('model row', () => {
   afterEach(() => {
     cleanup()
@@ -116,8 +114,7 @@ describe('model row', () => {
   })
 })
 
-// Settings > Session > Plugins: a line under each enabled plugin that can approve tool calls without asking the phone (a warning, nothing forced off), and
-// the form that asks the bridge for ONE card to add a plugin, shown only when the relay lists plugin-add/1.
+// Settings > Session > Plugins: a line under each enabled plugin that can approve tool calls without asking the phone (a warning, nothing forced off), and the form that asks the bridge for ONE card to add a plugin, shown only when the relay lists plugin-add/1.
 describe('plugins tab', () => {
   afterEach(cleanup)
 
@@ -171,12 +168,14 @@ describe('plugins tab', () => {
 
   describe('the add form', () => {
     it('names that are not plain are refused in words and nothing is sent', async () => {
-      mount(inv([]))
+      const client = mount(inv([]))
+      const send = vi.spyOn(client, 'sendOwnerFrame')
       const [a, b] = screen.getAllByRole('textbox') as HTMLInputElement[]
       fireEvent.change(a as HTMLInputElement, { target: { value: 'a;rm -rf' } })
       fireEvent.change(b as HTMLInputElement, { target: { value: 'market' } })
       fireEvent.click(screen.getByTestId('add-plugin-button'))
       expect(screen.getByTestId('add-plugin-said').textContent).toBe(W.badName)
+      expect(send).not.toHaveBeenCalled()
     })
 
     it('a signed request goes out with the names, and the bridge’s answer is shown under the form', async () => {

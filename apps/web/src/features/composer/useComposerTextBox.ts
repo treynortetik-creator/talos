@@ -111,14 +111,33 @@ export function useComposerTextBox(o: {
 
   // A tool that writes the value straight on the element fires no event at all. While the box has focus, notice a value
   // React did not draw. Comparing with what was last drawn (not with state) keeps a prefill that is still committing safe.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: taRef is stable; the list is kept as it was
-  useEffect(() => {
-    const id = setInterval(() => {
-      const ta = taRef.current
-      if (ta && document.activeElement === ta && ta.value !== drawnValue.current) syncFromDom()
+  // It ends when another element is the active one, never on `blur`: a dictation tool may take the window's focus, and the
+  // box stays the active element then.
+  const watching = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
+  const active = () => taRef.current !== null && document.activeElement === taRef.current
+  const unwatch = () => {
+    clearInterval(watching.current)
+    watching.current = undefined
+  }
+  const watch = () => {
+    if (!active()) return
+    watching.current ??= setInterval(() => {
+      if (!active()) unwatch()
+      else if (taRef.current?.value !== drawnValue.current) syncFromDom()
     }, 200)
-    return () => clearInterval(id)
-  }, [syncFromDom])
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: they read refs only
+  useEffect(() => {
+    document.addEventListener('focusin', watch)
+    window.addEventListener('focus', watch)
+    return () => {
+      document.removeEventListener('focusin', watch)
+      window.removeEventListener('focus', watch)
+      unwatch()
+    }
+  }, [])
+  // also after each draw: a page whose window is in the background is told of no focus
+  useEffect(watch)
 
   // Dictation tools only paste into a focused editable element, so the box keeps focus through a send. Not on phones:
   // refocusing there would pop the keyboard back up. On a phone the keyboard goes down after a send instead, so the whole

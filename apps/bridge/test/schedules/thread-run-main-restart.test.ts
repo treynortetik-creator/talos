@@ -1,6 +1,4 @@
-// A thread session's scheduled run while MAIN's bridge restarts (#2153, docs/OPTION-C.md "Thread schedules"): the session never
-// stopped, so the new bridge takes the run over and its report closes it. A session that is really gone still ends the run as failed.
-// Real bridges over real Chronos and the FakeRelay, on an injected clock; workers.json is written the way the supervisor writes it.
+// A thread session's scheduled run while MAIN's bridge restarts (#2153): the new bridge takes the run over. Real bridges and Chronos, injected clock.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

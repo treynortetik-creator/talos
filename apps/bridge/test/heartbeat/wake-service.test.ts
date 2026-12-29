@@ -16,10 +16,8 @@ longTimeouts()
 // the waits of one test (the slot, the wake record, the kill) add up past the harness's 60 s; the longest tests say so themselves
 setDefaultTimeout(t(120_000))
 
-// A configured second in real ms. The run's own limit (30 s configured = 6 s here) and a source's limit are real time: on a starved
-// box a `/bin/sh` source that takes longer fails the run (a `failed-` file, never the `ran-` the tests wait for), and the frozen
-// clock never offers the slot again. So the second stretches with the machine's time factor, and the sources get a 25 s limit
-// (max(25 x SECOND_MS, the 5 s floor): 5 s at factor 1, 15 s at 3), where the kit's 5 s would sit on the floor whatever the factor.
+// A configured second in real ms. Limits are real time: on a starved box a slow `/bin/sh` source fails the run and the frozen clock never
+// offers the slot again, so the second stretches with the machine's time factor and the sources get 25 s (never the kit's 5 s floor).
 const SECOND_MS = t(200)
 const cmd = (id: string, path: string, over: Record<string, unknown> = {}) =>
   kitCmd(id, path, { timeout_s: 25, ...over })

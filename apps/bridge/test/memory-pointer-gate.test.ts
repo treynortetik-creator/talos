@@ -1,6 +1,4 @@
-// Issue 2057 privacy review: the check made when a pointer is built is THE gate. The index is only a hint about where to look, so an index
-// that is stale, too generous or planted (it lists a note with a privacy mark, a note in a private folder, one outside the memory roots)
-// never produces a pointer for them, and with Memory off nothing is pointed at. Invented names only.
+// The check made when a pointer is built is THE gate (issue 2057): a stale or planted index never brings up a hidden note.
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -124,11 +124,8 @@ describe('a decision gets one attempt to reach the agent', () => {
 })
 
 describe('a backlog keeps what each message carried', () => {
-  /**
-   * The replay after `ready` is one burst that the bridge closes when no frame has come for a settle window. On the fake
-   * clock that window never closes by itself: wait until the bridge has acked EVERY frame (acked `delivered` = collected),
-   * then step past the window. A real-time window of 20 ms is shorter than a loaded box's gap between two frames.
-   */
+  // The replay after `ready` is one burst that ends when no frame has come for a settle window, which never closes by itself on the fake
+  // clock: wait until the bridge has acked EVERY frame (`delivered` = collected), then step past the window.
   const settleReplay = async (clock: { advance(ms: number): void }, ids: string[]) => {
     for (const id of ids)
       await h.relay.expectFrame('ack', (a) => a.ref === id && a.stage === 'delivered', { direction: 'from_bridge' })

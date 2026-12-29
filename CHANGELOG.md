@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.92
+
+- **Photos and files:** an agent looks at what you send to its own chat without asking first. It can't change those files, and other chats' files still need your OK.
+- **Long chats** open about twice as fast.
+- **Answer buttons** no longer go missing in a chat with an older card.
+- **Update now** also works right after you switched automatic updates off, and **Install** on the Mac works after you tapped Update on the phone.
+- **Memory:** a shared folder that was renamed or deleted no longer empties the whole page.
+- `/model` and other commands wake a chat that went to sleep.
+- **Reminders and deadlines:** "done by April 15" counts as open again and is announced.
+- The Mac app does less while nobody uses it, and a phone downloads much less when it comes back.
+- An update of a Mac set up by the app downloads about 63 MB less.
+- Your own server keeps finding new versions, however many there are.
+- The Mac's popup announces the real reply, and the header stays right after a rewind.
+- **iPhone:** text files can be shared from Files.
+- About ten smaller fixes in Permissions, Apple Notes, reports and schedules.
+
 ## 0.1.91
 
 - **Terminal:** "Switch to typing" opens the terminal you were watching, not the main agent's.

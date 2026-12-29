@@ -172,6 +172,27 @@ function isOurs(dir: string): boolean {
 }
 
 /**
+ * Whether `file` is a copy in this thread's own inbox folder that a session may look at without a question (owner, 2026-12-29): a plain
+ * file with one name, straight in a folder Talos made. A link above the inbox is fine; the inbox, the folder and the file may be none.
+ */
+export function inOwnInbox(root: string, thread: string, file: string): boolean {
+  try {
+    const st = lstatSync(file)
+    return (
+      ThreadId.safeParse(thread).success &&
+      dirname(file) === inboxPath(root, thread) &&
+      !basename(file).startsWith('.') &&
+      isOurs(dirname(file)) &&
+      st.isFile() &&
+      st.nlink === 1 &&
+      realFileSync(file) === join(realFileSync(dirname(root)), basename(root), thread, basename(file))
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
  * The folder `<root>/<thread>`, made if `create` (both 0700; an existing root looser than that is tightened). The root and the
  * thread folder must be real folders: a link there (made by anything running as this user) would send a copy somewhere else,
  * so it throws. Without `create`, a folder that is not there returns undefined. `recheck` looks at both again.

@@ -1,17 +1,11 @@
 import Foundation
 
-/// The test run's leak guard: what the whole `swift test` run changed in the process and did not put back. Swift Testing runs tests
-/// at the same time in one process, and the working folder, the environment, the umask and the default time zone belong to the
-/// process, so a change cannot be blamed on one test or one suite while others run. The guard therefore compares the process when the
-/// test bundle is loaded (before any test) with the process at exit (after every test), and names each thing that differs.
-/// It cannot say WHICH test did it: rerun the suspect suite alone (`--filter`) to find out; the guard runs on every filter.
-///
-/// Env values are never read into a message: a value can be a secret, so only key names appear (the state keeps a digest per key).
-/// The umask can only be read by setting it, so `current()` (the only reader of the real process) runs at load and at exit, when no
-/// test runs; no test calls it, and tests build a `State` from values.
-/// Same checks as the TypeScript guard in packages/testkit/src/leak-guard.ts, minus two: no Date or timer stubs (no Swift test fakes
-/// them), and no wall-clock check (nothing in a Swift test process can move the system clock without root, so the check could only
-/// raise a false alarm when the machine's clock is stepped by network time during a long run).
+/// The test run's leak guard: what the whole `swift test` run changed in the process and did not put back. Tests run at the same time in one
+/// process that shares the working folder, environment, umask and time zone, so it compares the process at load (before any test) with the
+/// process at exit and names what differs, not WHICH test did it: rerun the suspect suite alone (`--filter`) to find out.
+/// A value can be a secret, so messages name only env keys (the state keeps a digest per key). Reading the umask means setting it, so
+/// `current()` runs at load and at exit only; tests build a `State` from values. As packages/testkit/src/leak-guard.ts, but without the
+/// Date and timer stubs (no Swift test fakes them) and the wall clock (network time stepping it would be a false alarm).
 public enum LeakGuard {
   /// What the guard compares. Holds no env value: only a digest per key.
   public struct State: Equatable, Sendable {

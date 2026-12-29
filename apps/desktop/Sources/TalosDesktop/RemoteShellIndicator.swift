@@ -99,7 +99,7 @@ final class RemoteShellIndicator: NSObject {
     let label = NSTextField(labelWithString: "")
     label.font = .systemFont(ofSize: 13, weight: .semibold)
     label.textColor = .white
-    label.lineBreakMode = .byTruncatingTail
+    label.lineBreakMode = .byTruncatingMiddle
     label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     let button = FirstMouseButton(title: "Close", target: self, action: #selector(closePressed(_:)))
     button.bezelStyle = .rounded
@@ -114,7 +114,10 @@ final class RemoteShellIndicator: NSObject {
     row.layer?.backgroundColor = NSColor.systemRed.cgColor
     row.layer?.cornerRadius = 10
     p.contentView = row
-    p.setContentSize(row.fittingSize.width < 360 ? NSSize(width: 360, height: 44) : row.fittingSize)
+    label.stringValue = Self.line(device: device, minutes: 999)  // room for the longest minutes before the window is sized
+    var size = row.fittingSize.width < 360 ? NSSize(width: 360, height: 44) : row.fittingSize
+    if let screen = NSScreen.main { size.width = min(size.width, screen.visibleFrame.width - 32) }
+    p.setContentSize(size)
     if let screen = NSScreen.main {
       let f = screen.visibleFrame
       p.setFrameOrigin(NSPoint(x: f.maxX - p.frame.width - 16, y: f.maxY - p.frame.height - 12))

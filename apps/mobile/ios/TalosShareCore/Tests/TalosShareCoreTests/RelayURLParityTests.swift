@@ -1,6 +1,4 @@
-// The phone's copy of the relay's `HttpsUrl` decides whether the relay will fold `url` into `text` (and so whether the
-// 32,000 text cap counts the url). Expectations below were produced by running packages/protocol `HttpsUrl.safeParse`
-// in Node over these exact strings, not written by hand.
+// The phone's copy of the relay's `HttpsUrl` (does `url` fold into `text`); expectations came from running `HttpsUrl.safeParse`.
 import Foundation
 import Testing
 
@@ -68,17 +66,14 @@ struct RelayURLParityTests {
     }
 
     @Test func aFoldedURLCountsAgainstTheTextCapExactly() throws {
-        // "not a url" (9) + "\n" + text: the relay's text is exactly 32,000 at 31,990.
         try SharePayload(text: String(repeating: "t", count: 31_990), url: "not a url").validate(scopes: [.text])
         #expect(throws: ShareRefusal.fieldTooLong(.text)) {
             try SharePayload(text: String(repeating: "t", count: 31_991), url: "not a url").validate(scopes: [.text])
         }
-        // Blank text is dropped before the fold, so the url alone is the text.
         try SharePayload(text: "  ", url: "not a url").validate(scopes: [.text])
         #expect(throws: ShareRefusal.fieldTooLong(.text)) {
             try SharePayload(url: "x" + String(repeating: "y", count: 32_000)).validate(scopes: [.text])
         }
-        // A valid url is its own field: it never counts against text.
         try SharePayload(text: String(repeating: "t", count: 32_000), url: "https://example.com/x").validate(scopes: [.text])
     }
 }

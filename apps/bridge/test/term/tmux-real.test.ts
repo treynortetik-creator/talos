@@ -52,10 +52,8 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-/**
- * A tmux server of its own whose pane has the terminal in RAW mode with no echo and copies every byte it receives to a file: what
- * the test types is what the file holds, byte for byte, and nothing else is in it.
- */
+// A tmux server of its own whose pane is in RAW mode with no echo and copies every byte it receives to a file: the file holds what the
+// test types, byte for byte, and nothing else.
 function rawPane() {
   const socket = testTmuxSocket(`${process.pid}-${n++}`)
   sockets.push(socket)

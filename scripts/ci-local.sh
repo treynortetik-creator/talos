@@ -18,7 +18,7 @@
 #        CI_SETTLE=1 (ci-runner.sh sets it for a main push run only: wait for a quiet head first, scripts/ci-local/settle.sh;
 #        TALOS_CI_SETTLE_S, TALOS_CI_SETTLE_MAX_S, TALOS_CI_SETTLE_POLL_S, TALOS_CI_SETTLE_STALE_S; CI_PUSHED_AT: when the head was
 #        pushed), CI_STATUS_WHERE (the words in a status, default this machine's own name), CI_STATUS_URL (its link), CI_SHA_FILE (the sha tested,
-#        written here), CI_WT_BASE (where scratch worktrees go), CI_SLEEP_GUARD=1 (fail jobs of a run the Mac slept through; default is a warning)
+#        written here), CI_FULL_PASS=1 (with CI_RELEASE=1 --no-status: a hand-run full pass that writes the records, scripts/full-pass.sh), CI_WT_BASE (where scratch worktrees go), CI_SLEEP_GUARD=1 (fail jobs of a run the Mac slept through; default is a warning)
 #
 # Up to CI_SLOTS runs go at once. Each holds a slot (~/.cache/talos-ci/locks/slot-N) and gets its own scratch worktree, temp dir (~/.cache/talos-ci/tmp/talos-ci-sN), Playwright port, image-test port and container, so your checkout is never
 # touched and runs never share a port. A step that needs a machine-wide resource that can't be split (the desktop build, browser downloads, starting colima) takes a mutex for just that step. A queued run re-resolves the PR head once it has
@@ -34,7 +34,7 @@ umask 022
 # The parts of this script live in scripts/ci-local/ beside it and are sourced below (the jobs' before any wait). All of them are checked here,
 # first: a copy of ci-local.sh without them stops before it does anything (it never half-runs).
 CI_LOCAL_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ci-local"
-for _ci_part in locks turn machine settle lane jobs-check jobs-mod jobs-image jobs-nyx jobs-swift; do
+for _ci_part in locks turn machine settle lane record jobs-check jobs-mod jobs-image jobs-nyx jobs-swift; do
   [ -r "$CI_LOCAL_LIB/$_ci_part.sh" ] || { echo "ci-local: $CI_LOCAL_LIB/$_ci_part.sh is missing: ci-local.sh needs the scripts/ci-local/ folder beside it" >&2; exit 64; }
   # a part that does not parse would stop the run half-way through, where it is sourced: stop here instead
   bash -n "$CI_LOCAL_LIB/$_ci_part.sh" || { echo "ci-local: $CI_LOCAL_LIB/$_ci_part.sh does not parse" >&2; exit 64; }
@@ -103,6 +103,7 @@ if (return 0 2>/dev/null); then return 0; fi
 . "$CI_LOCAL_LIB/jobs-swift.sh"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[ "${CI_FULL_PASS:-}" != 1 ] || FP_SCRIPTS0="$(fp_scripts "$ROOT")" # (record.sh) the code this run loaded
 CACHE="${TALOS_CI_CACHE:-$HOME/.cache/talos-ci}"
 unset _ci_held # internal (report() sets it): an exported one must never hold back a post
 unset TALOS_CI_CACHE # for this run only: the tests start this script themselves, under a fake HOME, and must not inherit it
@@ -143,6 +144,7 @@ case "$CI_SLOTS" in '' | *[!0-9]* | 0) echo "ci-local: CI_SLOTS must be a whole 
 case "${CI_STATUS_PREFIX:-local-ci}" in local-ci | ci-part | report-ci) ;; *) echo "ci-local: CI_STATUS_PREFIX is local-ci, ci-part or report-ci, not '$CI_STATUS_PREFIX'" >&2; exit 64 ;; esac; [ "$QUICK" = 0 ] || { [ "$FULL$JOBS_ARG" = 00 ] && [ "${CI_STATUS_PREFIX:-local-ci}" = local-ci ]; } || { echo "ci-local: --quick is its own job: no --jobs or --full, and local-ci/quick only" >&2; exit 64; }
 # CI_NIGHTLY=1 (the nightly, from ci-runner.sh): every context of this run is under nightly-ci/ (ci_ns), never local-ci/*
 case "${CI_NIGHTLY:-}" in '' | 1) ;; *) echo "ci-local: CI_NIGHTLY is 1 or empty, not '$CI_NIGHTLY'" >&2; exit 64 ;; esac; case "${CI_RELEASE:-}" in '' | 1) ;; *) echo "ci-local: CI_RELEASE is 1 or empty, not '$CI_RELEASE'" >&2; exit 64 ;; esac # CI_RELEASE: a release dispatch, step_vitest
+case "${CI_FULL_PASS:-}" in '') ;; 1) [ "${CI_RELEASE:-}" = 1 ] && [ "$STATUS" = 0 ] && [ -z "${CI_NIGHTLY:-}${CI_HOSTILE:-}" ] || { echo "ci-local: CI_FULL_PASS=1 goes with CI_RELEASE=1 and --no-status, and is no nightly" >&2; exit 64; } ;; *) echo "ci-local: CI_FULL_PASS is 1 or empty, not '$CI_FULL_PASS'" >&2; exit 64 ;; esac
 # A release (CI_RELEASE=1) is a --full run: this one line is the only place that says so, so no path can ask for a release and get the skips of a push run.
 [ "${CI_RELEASE:-}" != 1 ] || FULL=1
 # CI_HOSTILE=1 (the hostile nightly): under hostile-ci/ instead, with the conditions of scripts/ci-local/hostile.sh
@@ -253,13 +255,14 @@ pinned() { # --sha: the plan fixed the commit for every machine; a PR or ref tha
   exit 0
 }
 pinned "$SHA"
+[ "${CI_FULL_PASS:-}" != 1 ] || fp_start || exit 64
 SLUG="${CI_REPO:-$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || true)}"
 [ -z "$SLUG" ] && STATUS=0
 WHERE="$(ci_where)" # what a status says it ran on: the machine's own name (CI_STATUS_WHERE overrides it)
 # These are for this script only. Left exported they reach every job: the test suites run ci-local.sh copies of their own (a fake
 # repo, a fake gh) and would post to the real repository's commit, write the real CI_SHA_FILE and say "ci-runner". Like TALOS_CI_CACHE
 # above they stay readable here and in the subshells, and no child process gets them.
-export -n CI_REPO CI_STATUS_WHERE CI_STATUS_URL CI_SHA_FILE CI_WT_BASE CI_SLEEP_GUARD TALOS_CI_FORCE_DESKTOP CI_ATTEMPT_URL CI_STATUS_PREFIX CI_SHARD_TOOLS CI_NIGHTLY CI_RELEASE CI_HOSTILE CI_SETTLE CI_PUSHED_AT CI_MOD_REAL CI_BROWSER_LINUX CI_NIGHTLY_LANES
+export -n CI_REPO CI_STATUS_WHERE CI_STATUS_URL CI_SHA_FILE CI_WT_BASE CI_SLEEP_GUARD TALOS_CI_FORCE_DESKTOP CI_ATTEMPT_URL CI_STATUS_PREFIX CI_SHARD_TOOLS CI_NIGHTLY CI_RELEASE CI_FULL_PASS CI_PASS_NUMBER CI_HOSTILE CI_SETTLE CI_PUSHED_AT CI_MOD_REAL CI_BROWSER_LINUX CI_NIGHTLY_LANES
 case "${CI_RUN_ID:-}" in *[!0-9]*) echo "ci-local: CI_RUN_ID is a run number, not '$CI_RUN_ID'" >&2; exit 64 ;; esac
 # The settle step (scripts/ci-local/settle.sh): a push run of main (ci-runner.sh sets CI_SETTLE=1 for that run alone) waits here, before
 # a slot, a record or a job, for main's head to stay the same; a head that is no longer this run's sha is a newer push's to test.
@@ -389,7 +392,7 @@ mkdir -p "$RESDIR"
 # nightly) runs all, and a run that posts nothing has nowhere to say a job was skipped. A run with TALOS_GUI_TESTS or
 # TALOS_CI_FORCE_DESKTOP set, and a rerun of a commit that already has statuses, run every job. Anything unsure (no pass of that
 # job in reach, GitHub unreadable, the script missing, an unknown path) runs the job. SKIP_WHYS[i] is the `why` of SKIP_JOBS[i].
-SKIP_JOBS=() SKIP_WHYS=() KIT_SKIP=0 FAST_BASE="" QUICK_BASE="" DESKTOP_BASE=""
+SKIP_JOBS=() SKIP_WHYS=() KIT_SKIP=0 CHRONOS_BASE="" FAST_BASE="" QUICK_BASE="" DESKTOP_BASE=""
 plan_skips() { local out affected j b keep=() skip=() whys=() f attempt
   [ "$QUICK" = 0 ] || { ci_quick_base; return 0; } # --quick: its own base, and no skipping (machine.sh)
   [ "$FULL" = 0 ] && [ "$JOBS_SET" = 0 ] && [ "$STATUS" = 1 ] && [ -f "$ROOT/scripts/ci-affected.sh" ] || return 0
@@ -431,6 +434,7 @@ plan_skips() { local out affected j b keep=() skip=() whys=() f attempt
     esac
   done
   case " $affected " in *" nyx "*) ! nyx_here || keep+=(nyx) ;; esac # nyx: outside the default list; the plan adds it for an apps/nyx change, only where nyx_here
+  chronos_plan # (jobs-check.sh)
   [ ${#keep[@]} -gt 0 ] || return 0 # nothing left to run (the first run of this commit did it): leave the list alone
   WANT=("${keep[@]}")
   SKIP_JOBS=(${skip[@]+"${skip[@]}"})
@@ -687,11 +691,20 @@ fold_poll() { # fold_poll <part context> <machine> <state file> <its "gone" coun
   printf -v "$4" '%s' "$n"
   printf '%s\n' "$st" > "$RESULTS/$3.new" && mv -f "$RESULTS/$3.new" "$RESULTS/$3"
 }
+fp_plan # (record.sh) what an earlier full pass answers, decided before any job runs
 noted() { printf '%s' "$2" | cut -c1-140; } # noted <job> <text>: the status text cut to 140 characters
 run_job() { # run_job <job>: one job start to finish; leaves "<exit code> <seconds> <why it skipped>" in $RESULTS/<job>
   local j="$1" log="$LOGS/$SHORT-$j.log" start rc=1 why=""
+  if [ -s "$RESULTS/$j.fullpass" ]; then
+    fp_skipped "$j" "$log"
+    echo 0 > "$RESULTS/$j.waited"
+    echo "0 0 " > "$RESULTS/$j.part" && mv -f "$RESULTS/$j.part" "$RESULTS/$j"
+    return 0
+  fi
+  [ "${CI_FULL_PASS:-}" != 1 ] || fp_drop "$j" # this pass replaces an earlier one; any other run removes it by a red alone
   keep_prev_log "$log"
   : > "$log"; : > "${log%.log}.notrun" # the NOT RUN lines of this run (not_run, jobs-check.sh): what a report reads
+  [ ! -s "$RESULTS/$j.fpwhy" ] || cat "$RESULTS/$j.fpwhy" >> "$log" # why nothing stood in for it
   echo "bun: $(ci_bun_version) ($(command -v bun 2>/dev/null || echo not on PATH))" >> "$log" # the bun this job runs
   # Where this job's test runners write each test that failed once and passed when run again ("<test>\t<file>"); report() reads it.
   export CI_FLAKE_FILE="$RESULTS/$j.flaky"
@@ -752,10 +765,10 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
   steps=$((secs > waited ? secs - waited : 0))
   took="${secs}s"
   [ "$waited" = 0 ] || took="${secs}s: ${steps}s of its own steps, ${waited}s waiting for another job"
-  [ -n "$why" ] || JOB_TIMES="${JOB_TIMES:+$JOB_TIMES,}$j=$secs/$steps"
+  [ -n "$why" ] || [ -s "$RESULTS/$j.fullpass" ] || JOB_TIMES="${JOB_TIMES:+$JOB_TIMES,}$j=$secs/$steps"
   # A job that "passed" while the Mac slept gets a warning: see ci_slept_since. CI_SLEEP_GUARD=1 makes it a failure instead.
   # Skips don't depend on the Mac being awake.
-  if [ "$rc" = 0 ] && [ -z "$why" ] && ci_slept_since "$T_SLOT"; then
+  if [ "$rc" = 0 ] && [ -z "$why" ] && [ ! -s "$RESULTS/$j.fullpass" ] && ci_slept_since "$T_SLOT"; then
     woke="the Mac slept during this run (last wake $(ci_wake_epoch 2>/dev/null || echo unknown), run began $T_SLOT)"
     case "${CI_SLEEP_GUARD:-0}" in
       1 | on | yes | true) echo "$woke; a pass cannot be trusted. Re-run." >> "$log"; rc=1 slept=1 ;;
@@ -826,6 +839,7 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
     REFUSED+=("$j")
   elif [ "$rc" != 0 ]; then
     echo "  ✗ $j ($took), log: $log"; tail -25 "$log" | sed 's/^/    /'
+    fp_mark_red; fp_drop "$j" # nothing about this commit, or this job of this tree, is reused from here on
     if [ -s "$RESULTS/$j.why" ]; then post "$j" failure "$(noted "$j" "$(head -1 "$RESULTS/$j.why")")"
     else post "$j" failure "$(noted "$j" "failed on $WHERE; see ~/.cache/talos-ci/logs${LOGS#"$CACHE/logs"}/$SHORT-$j.log")"; fi
     # held: the owner's pass stands for this job, so this run does not end red (the log above is kept)
@@ -838,7 +852,9 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
     esac
   else
     if [ -s "$RESULTS/$j.warn" ]; then warned=", with warnings (see its log)"; sed 's/^/  ! /' "$RESULTS/$j.warn"; fi; reuse_report "$j" # a step the gate answered is said, never a plain pass
+    [ -s "$RESULTS/$j.fullpass" ] || fp_record "$j" "$secs" "$log"
     if [ "$answered" = 1 ]; then echo "  ✓ $j ($took): answered first elsewhere in this attempt; nothing posted"
+    elif [ -s "$RESULTS/$j.fullpass" ]; then echo "  ✓ $j: $(fp_words "$j")"; post "$j" success "$(noted "$j" "$(fp_words "$j")")"
     else echo "  ✓ $j ($took)"; post "$j" success "$(noted "$j" "passed on $WHERE$([ "$j${CI_RELEASE:-}" = check1 ] && echo " (release)") in ${secs}s$REUSE_SAYS$parts$retried$warned")"; fi
   fi
   if [ "$n" -gt 0 ]; then
@@ -914,6 +930,8 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ
   "$((T_SLOT - T_ASKED))" "$((T_SETUP - T_SLOT))" "$((T_DONE - T_SETUP))" "${#FAILED[@]}" "$JOB_TIMES" "${_pty:--}" "bun=$RUN_BUN" \
   "chronos=${_chronos:--}" "$(reuse_timings)" >> "$LOGS/timings.tsv"
 [ ${#HELD[@]} -eq 0 ] || echo "::warning::ci-local: failed here, not posted: the owning machine's pass for this attempt stands: ${HELD[*]} ($SHORT)"
+# (record.sh) a full pass says what the push and the release dispatch must be given; not after a failure
+[ ${#FAILED[@]} -gt 0 ] || [ -n "$BAD_BEFORE" ] || fp_number
 if [ ${#FAILED[@]} -eq 0 ] && [ -z "$BAD_BEFORE" ] && [ ${#POSTFAIL[@]} -gt 0 ]; then
   echo "ci-local: FAILED: the jobs passed, but these statuses were not posted: ${POSTFAIL[*]} ($SHORT)"; exit 1
 fi

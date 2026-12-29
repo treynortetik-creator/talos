@@ -1,6 +1,4 @@
-// A lead (light or sandbox) cannot Edit threads/<id>.state.md: its fence denies Edit under the agent folder, and a deny beats an
-// allow. The fence stays whole; the lead's continuity file is its own BOARD.md instead. The planner knows a lead by the marker
-// `lead init` writes in its folder. Real planner, temp folders, the generated hook run for real.
+// A lead (light or sandbox) cannot Edit threads/<id>.state.md; its continuity file is its own BOARD.md. Real planner, the generated hook run for real.
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

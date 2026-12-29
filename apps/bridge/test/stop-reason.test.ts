@@ -1,7 +1,5 @@
-// Why a thread session's agent stopped, from the end of its transcript (router/stop-reason.ts). The new samples in
-// test/fixtures/transcripts are made-up content in Claude Code 2.1.332's record shapes (the same keys, kinds and order a real run
-// writes; every block record carries the reply's final stop_reason): open-ask-question, trailing-question, tool-no-result,
-// repeated-tool-call, turn-cut and normal-end. The older samples (refusal, real-run-overloaded, usage-limit) are real records.
+// Why a thread session's agent stopped, from the end of its transcript (router/stop-reason.ts). The samples in test/fixtures/transcripts are
+// made-up content in Claude Code 2.1.332's record shapes, but refusal, real-run-overloaded and usage-limit are real records.
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -1,10 +1,8 @@
-// The remote terminal's view through the REAL relay hub (core/term.ts): a stream of its own beside the chat path. The frames go
-// between one app socket and the Mac and are never stored, replayed, pushed or given a sequence number. The hub, the router and
-// the protocol's schemas are real; the sockets are the replay driver's fakes on a fake clock.
+// The remote terminal's view through the REAL relay hub (core/term.ts): a stream of its own beside the chat path. The frames go between one app socket and the Mac and are never stored, replayed, pushed or given a sequence number. The hub, the router and the protocol's schemas are real; the sockets are the replay driver's fakes on a fake clock.
 import { b64urlEncode, TERM_VIEW_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { frame, ofType, type Replay, sent, startReplay, uid } from './hub-harness.ts'
+import { frame, ofType, type Replay, START_ISO, sent, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -56,10 +54,22 @@ describe('a view through the relay is never stored, queued or pushed', () => {
     expect(r.relay.runtime.store.maxSeq()).toBe(seq)
     expect(r.relay.runtime.store.outboxDepth()).toBe(0)
     // the frames the app got carry no relay block (no seq, no received_at)
-    for (const f of sent(r, 'app')) if (String(f.type).startsWith('term.')) expect(f.relay).toBeUndefined()
+    const got = sent(r, 'app').filter((f) => String(f.type).startsWith('term.'))
+    expect(got.map((f) => f.type)).toEqual(expect.arrayContaining(['term.opened', 'term.out']))
+    for (const f of got) expect(f.relay).toBeUndefined()
+    for (const type of ['term.ack', 'term.resume', 'term.close']) expect(ofType(r, 'bridge', type)).toHaveLength(1)
     // control: this spy does see a stored frame
-    await r.bridgeSend(bridge, frame('thread.read', { thread_id: 'general', up_to_seq: 0 }))
-    expect(r.relay.runtime.store.maxSeq()).toBeGreaterThanOrEqual(seq)
+    const message = {
+      id: uid('m_'),
+      thread_id: 'general',
+      author: 'agent',
+      kind: 'text',
+      text: 'hi',
+      created_at: START_ISO,
+    }
+    await r.bridgeSend(bridge, frame('reply', { message }))
+    expect(r.relay.runtime.store.maxSeq()).toBeGreaterThan(seq)
+    expect(append).toHaveBeenCalled()
   })
 })
 

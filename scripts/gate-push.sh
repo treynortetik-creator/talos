@@ -31,6 +31,11 @@
 #   A test the gate fails that is failing on main's tip already, by main's CI, and that this change does not touch is excused,
 #   said, stamped and logged (excuse_prepare here, scripts/gate-excuse.sh in the gate; docs/CI-MACHINES.md).
 set -uo pipefail
+# the full pass number (scripts/gate.sh, fp_gate): kept here and handed to the gate of the push alone, so no test this script or the
+# push hook runs sees it
+unset FP_NUMBER
+FP_NUMBER="${CI_PASS_NUMBER:-}"
+unset CI_PASS_NUMBER
 # GS: where this script and the gate machinery live (the folder it was started from), read before the cd; the tree under test is the
 # folder it runs in. The same checkout normally; the land broker runs both from its pinned checkout of main (see scripts/gate.sh).
 GS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -395,7 +400,7 @@ gate_and_stamp() { # gate_and_stamp <base> <full|cheap> <sha>: gates the tree of
     local ex=() why=""
     EXCUSED="" EXCUSED_MAIN=""
     if why="$(excuse_prepare)"; then ex=(GATE_EXCUSE_MAIN="$EXCUSE_MAIN" GATE_EXCUSE_OUT="$EXCUSE_OUT"); fi
-    env ${ex[@]+"${ex[@]}"} HEAVY_LOCK_PUSH=1 HEAVY_LOCK_JUMP="$jump" bash "$GS/gate.sh" --base "$base" ${GATE_MODE:+"$GATE_MODE"} ||
+    CI_PASS_NUMBER="$FP_NUMBER" env ${ex[@]+"${ex[@]}"} HEAVY_LOCK_PUSH=1 HEAVY_LOCK_JUMP="$jump" bash "$GS/gate.sh" --base "$base" ${GATE_MODE:+"$GATE_MODE"} ||
       refuse "the gate failed (above)${why:+; no failure could be excused: $why}"
     if [ "${#ex[@]}" -gt 0 ] && [ -s "$EXCUSE_OUT" ]; then
       EXCUSED="$(cat "$EXCUSE_OUT")" EXCUSED_MAIN="$(sed -n '1s/^sha=//p' "$EXCUSE_MAIN")"

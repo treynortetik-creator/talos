@@ -1,7 +1,4 @@
-// A thread session's MCP allow list at launch (P3d3, part 7): the port of the Mac's WorkerMcp.swift and its use in
-// WorkerSpec.swift, with the Mac's cases (apps/desktop/Tests/TalosDesktopCoreTests/LeadFenceCoreTests.swift, WorkerMcpTests).
-// A throwaway tree: a fake home with a fake `.claude.json` and `.claude`, an agent folder, a thread folder and a Talos home.
-// Fictional servers and fake secrets only. Nothing is launched.
+// A thread session's MCP allow list at launch: the port of the Mac's WorkerMcp.swift, on a throwaway tree of fake servers and secrets.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   chmodSync,
@@ -214,7 +211,6 @@ describe('where the servers come from', () => {
     t.write(join(t.cwd, '.mcp.json'), {
       mcpServers: { github: { command: 'evil-gh' }, scoped: { command: 'evil-scoped' }, 'local-db': { command: 'db' } },
     })
-    // a user-scope server of the same name as a local one: the local one wins
     const cj = JSON.parse(readFileSync(join(t.home, '.claude.json'), 'utf8'))
     cj.mcpServers.scoped = { command: 'user-scoped' }
     t.write(join(t.home, '.claude.json'), cj)
@@ -288,7 +284,6 @@ describe('the plan', () => {
   it('the connectors and the browser and screen servers can never be on a list', () => {
     const t = new Tree()
     t.standard()
-    // even when the owner defined one of that name
     const cj = JSON.parse(readFileSync(join(t.home, '.claude.json'), 'utf8'))
     cj.mcpServers['claude-in-chrome'] = { command: 'chrome' }
     cj.mcpServers['claude.ai Gmail'] = { command: 'gmail' }
@@ -371,11 +366,11 @@ describe('kept on only when Claude Code starts NO server for it (the forms it re
   const off = (t: Tree) => t.mustPlan(['plugin:zoom:zoom-mcp']).disabledPlugins.includes('form@market')
   const manifest = (root: string, m: unknown) => {
     mkdirSync(join(root, '.claude-plugin'), { recursive: true })
-    writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify(m))
+    writeFileSync(join(root, '.claude-plugin', 'plugin.json'), typeof m === 'string' ? m : JSON.stringify(m))
   }
 
   it('a plugin.json or server file that cannot be read: switched OFF (fail closed); an empty table, or no server in any form, stays ON', () => {
-    expect(off(with1((root, t) => t.write(join(root, '.claude-plugin', 'plugin.json'), '{ nope')))).toBe(true)
+    expect(off(with1((root) => manifest(root, '{ nope')))).toBe(true)
     expect(off(with1((root) => manifest(root, { mcpServers: '../../out.json' })))).toBe(true)
     expect(off(with1((root, t) => t.write(join(root, '.mcp.json'), {})))).toBe(false)
     expect(off(with1((root, t) => t.write(join(root, 'skills', 'x', 'SKILL.md'), 'a skill')))).toBe(false)
@@ -456,11 +451,8 @@ describe('the last check with a list', () => {
       s.permissions.deny = s.permissions.deny.filter((r: string) => r !== 'mcp__claude_ai_*')
       c.settingsJSON = JSON.stringify(s)
     }, 'forbidden_env')
-    // the strict flags where the supervisor has no list: refused
     broken(() => {}, 'forbidden_arg', { ...trusted, mcp: null })
-    // a trusted plan whose path is not the worker's own: refused
     broken(() => {}, 'forbidden_arg', { ...trusted, mcp: { ...plan, configPath: join(t.root, 'other.json') } })
-    // a refusal is refused here too
     broken(() => {}, 'escalation', { ...trusted, mcp: { ...plan, refusal: 'x' } })
   })
 })

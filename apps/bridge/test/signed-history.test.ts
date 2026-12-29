@@ -1,6 +1,4 @@
-// Signed history and context paging (docs/PROTOCOL.md "Signed history reads"). The Mac keeps history forever, so a
-// history.request that reaches it through the relay is served only when a pinned, unrevoked owner device signed it, once.
-// Real bridge, FakeRelay, FakeApp; the frames travel app -> relay -> bridge exactly as in production.
+// Signed history reads: a request is verified like every owner frame, and a refused one shows nothing of the thread.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { newId, newUlid } from '@talos-app/protocol'
 import { FakeApp, t } from '@talos-app/testkit'
@@ -66,6 +64,7 @@ describe('signed history reads', () => {
     expect(err.code).toBe('sig_invalid')
     expect(pagesFor(h)).toHaveLength(0)
     const all = logs.join('\n')
+    expect(all).toContain('history.request')
     expect(all).not.toContain(SECRET)
   })
 

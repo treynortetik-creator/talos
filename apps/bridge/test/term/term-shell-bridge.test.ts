@@ -1,7 +1,4 @@
-// A shell through the REAL Bridge, over the (fake) relay, to a made-up Mac app on a REAL shell.sock (fake-shell-app.ts). The owner's
-// signed frames are checked like every owner frame (signature over the raw JSON, a pinned device, age, an id never seen) and then
-// handed to the app AS RECEIVED; the fake app verifies them itself, the way the real one must. It stands in for the Swift
-// RemoteShellHost: all real shell, indicator and sudo behaviour is that build's.
+// A shell through the REAL Bridge, over the fake relay, to a made-up Mac app on a REAL shell.sock: owner frames are checked, then handed on as received.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -96,13 +93,16 @@ describe('opening', () => {
     ]
     for (const f of forged) x.relay.sendToBridge(f as Raw, { durable: false })
     const sentinel = await openFrame(x, tid())
-    x.relay.sendToBridge(sentinel, { durable: false })
+    x.app.send(sentinel)
     await waitFor(() => a.received.length === 1, t(5000), 'only the good open')
     expect(decodeLine(a.received[0] as Raw).id).toBe(sentinel.id)
-    // the same open again: its id is used now
+    a.send(openedLine(sentinel.term_id as string)) // the shell is open: a replay that got through would close it as a repeated id
+    await waitFor(() => ofType(x, 'term.opened').length === 1, t(5000), 'the good open')
     x.relay.sendToBridge(sentinel, { durable: false })
-    await waitFor(() => x.bridge.ctx.store.hasSeen(sentinel.id as string), t(5000), 'the open to be marked seen')
-    expect(a.received).toHaveLength(1)
+    x.app.send(await openFrame(x, tid(), undefined, { tier: 'view', target: 'main' }))
+    await waitFor(() => ofType(x, 'term.opened').length === 2, t(5000), 'the open after the replay')
+    expect(ofType(x, 'term.closed')).toEqual([])
+    expect(a.ops().filter((o) => o === 'open')).toHaveLength(1)
   })
 })
 
@@ -213,12 +213,9 @@ describe('what is typed into a shell is stored nowhere', () => {
       expect(JSON.stringify(r.raw), type).not.toContain(canary)
       expect(JSON.stringify(r.raw), type).not.toContain(b64(canary))
     }
-    // the bug report's answer, the problem reports, the agent's notifications and the system rows: none has it
     expect(JSON.stringify(x.app.rec.frames.filter((r) => r.raw.type === 'bug.context_result'))).not.toContain(canary)
     expect(JSON.stringify(x.notes)).not.toContain(canary)
     expect(systemNotices(x).join('\n')).not.toContain(canary)
-    // (filed problem reports are files under the bridge's home: the scan below covers them)
-    // and on disk: databases, their logs, every file under the bridge's home
     expect(scan(x.home, needles)).toEqual([])
     // control: a different string that IS stored is found by the same scan, so an empty result above means something
     const control = 'control-9d3b77a0e4'

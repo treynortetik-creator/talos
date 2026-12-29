@@ -29,10 +29,7 @@ function LiveSubthreadInherit({ tab }: { tab: 'own' | 'tools' }) {
   return tab === 'own' ? <OwnSession thread={t} /> : <ToolsTab thread={t} />
 }
 
-// PR #69 review (Option C WP-OC4, docs/OPTION-C.md): adversarial tests against the real web components and the real
-// thread-sessions / session stores, driven through the in-memory fake client (signed owner frames, real merge-patch and
-// thread-patch rules). Tests named REVIEW-FAIL assert the correct behaviour and fail on fe43b0d; the rest document what
-// holds.
+// The real web components and thread-sessions / session stores, driven through the in-memory fake client.
 describe('Thread sessions', () => {
   afterEach(cleanup)
 

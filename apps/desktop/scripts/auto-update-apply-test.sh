@@ -640,6 +640,13 @@ afresh; APREP_SCRIPT="$APPLY_B" APREP_NOPNPM=1 APREP_BUN=1 aprep "$GOOD" "$GOODS
 if [ "$rc" = 0 ] && [ -n "$TREE" ] && [ "$(cat "$STUBLOG")" = "bun install --frozen-lockfile --ignore-scripts --filter=@talos-app/bridge (hooks=1, in aco.next, home bun-home, 0 files)" ] && nogit; then
   ok "prepare-archive with no pnpm: bun install --frozen-lockfile --ignore-scripts (no script of any package runs), in DIR.next, with an empty home of its own (no ~/.bunfig.toml, no cache)"
 else bad "bun prepare: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
+# a release that brings the bridge's own lock file and its installer: that alone, and today's command only when it fails
+BL="$T/bl/talos-9.9.9"; mkdir -p "$T/bl"; cp -R "$AS/talos-9.9.9" "$BL"; mkdir -p "$BL/scripts"; echo 1 > "$BL/scripts/install-bridge.mjs"
+( cd "$T/bl" && tar -cf - talos-9.9.9 | gzip -n -9 > "$T/bl.tgz" )
+afresh; APREP_SCRIPT="$APPLY_B" APREP_NOPNPM=1 APREP_BUN=1 aprep "$T/bl.tgz" "$(sha256f "$T/bl.tgz")"; rc=$?; one="$(cat "$STUBLOG")"
+afresh; BUN_RC=1 APREP_SCRIPT="$APPLY_B" APREP_NOPNPM=1 APREP_BUN=1 aprep "$T/bl.tgz" "$(sha256f "$T/bl.tgz")"
+[ "$rc" = 0 ] && [ "$one" = "bun --no-env-file scripts/install-bridge.mjs (hooks=1, in aco.next, home bridge-home, 0 files)" ] && [ "$(sed 1d "$STUBLOG" | cut -d' ' -f1-3)" = "bun install --frozen-lockfile" ] \
+  && ok "prepare-archive with no pnpm: the release's own bridge lock file is used, and pnpm-lock.yaml when that fails" || bad "bridge lock: exit $rc, log: $one; then: $(cat "$STUBLOG")"
 afresh; PNPM_TERM_AT=1 aprep "$GOOD" "$GOODSHA"; rc=$?
 [ "$rc" = 21 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare-archive","why":"stopped"}' ] && old_intact && nosnap && ok "prepare-archive stopped by a signal: DIR.next and the private copy removed, DIR untouched" || bad "TERM: exit $rc, result $(res), ls: $(ls -A "$T" | tr '\n' ' ')"
 

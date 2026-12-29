@@ -11,6 +11,7 @@ describe('splitMarkdownBlocks', () => {
   it('keeps the original text and rendering as a code fence streams in', () => {
     const text = 'First.\n\nNext.\n\n```html\n<div>\n\n</div>\n```\n\nDone.'
 
+    expect(splitMarkdownBlocks(text)?.length).toBeGreaterThan(1)
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end)
       const blocks = splitMarkdownBlocks(source) ?? [source]

@@ -10,6 +10,7 @@ extension AutoUpdater {
     guard var wait = staleHelper, catchupTried, catchup == nil, catchupOffer == nil, catchupBackoff == nil,
       let co = hooks.checkout(), let head = codeHead(co)
     else { return }
+    if hooks.helperRunsCommit(head) { staleHelper = nil; return }  // answered: no quiet moment is needed to know it
     switch wait.look(quiet: hooks.look().isEmpty && !hooks.helperBusy(), now: hooks.awake()) {
     case .wait: staleHelper = wait
     case .gaveUp: staleHelper = QuietWait()
@@ -76,8 +77,11 @@ public enum HelperRecord {
 extension SdkHelperRestarter {
   /// #1871: the running helper is the process its own record names, and that record's commit is `head` (so a restart would change nothing).
   public func runsCommit(head: String, record: Data?) -> Bool {
-    guard case .running(let pid) = SuperviseAgentRunner.state(uid: uid, via: run), let rec = HelperRecord.parse(record), rec.pid == Int32(pid) else { return false }
-    return head.lowercased().hasPrefix(rec.commit) || rec.commit.hasPrefix(head.lowercased())
+    // the record first: a helper on other code is told without starting launchctl
+    guard let rec = HelperRecord.parse(record), head.lowercased().hasPrefix(rec.commit) || rec.commit.hasPrefix(head.lowercased()),
+      case .running(let pid) = SuperviseAgentRunner.state(uid: uid, via: run)
+    else { return false }
+    return rec.pid == Int32(pid)
   }
 
   /// The running helper has no record, a record of another process, or one of other code than `head`: kickstart it (once per commit).

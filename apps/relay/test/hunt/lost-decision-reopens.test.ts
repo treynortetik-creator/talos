@@ -21,10 +21,8 @@ async function settled(app: FakeApp) {
   app.send({ type: 'ping', nonce })
   await app.expectFrame('pong', (f) => f.nonce === nonce)
 }
-/**
- * The Mac takes a first decision, refuses it, and the link drops before its `consumed` ack: the card is pending again and the
- * first frame is still queued. A day later, the Mac still away, the owner decides again (`second`, a tap in the app is a Kill).
- */
+// The Mac refuses a first decision and the link drops before its `consumed` ack: the card is pending again, the first frame still queued.
+// A day later, the Mac still away, the owner decides again (`second`, a tap in the app is a Kill).
 async function decidedTwice() {
   const clock = fakeClock(new Date().toISOString())
   relay = await startTestRelay({ clock, env: { BUFFER_DAYS: '2' } })

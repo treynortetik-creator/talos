@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { newUlid } from '@talos-app/protocol'
 import { pickClientIp } from '../client-ip.ts'
 import type { Clock } from '../services.ts'
@@ -28,5 +29,16 @@ export function longTimeout(clock: Clock, fn: () => void, ms: number, track: (h:
   track(clock.setTimeout(() => longTimeout(clock, fn, ms - MAX, track), MAX))
 }
 
-/** Packed for an app that offers compression (#435): the big answers to opening and reconnecting. No sign-in secret is in them. */
-export const PACKED: ReadonlySet<string> = new Set(['history.page', 'ready', 'catchup.batch', 'catchup.snapshot'])
+/** SHA-256 of a whole file, in lowercase hex. The protocol's `sha256Hex` runs in browsers too and takes about 30 times as long. */
+export const fileSha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
+
+/** Packed for an app that offers compression (#435): the big frames of opening and reconnecting, and big lists. No sign-in secret is in them. */
+export const PACKED: ReadonlySet<string> = new Set([
+  'history.page',
+  'ready',
+  'catchup.batch',
+  'catchup.snapshot',
+  'session.inventory',
+  'memory.graph_result',
+  'schedules.snapshot',
+])

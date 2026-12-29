@@ -11,6 +11,7 @@
 #                                       CI_ATTEMPT_URL: this workflow attempt's link; its own statuses are not a rerun.
 #   ci-affected.sh kit <base> <head>    do the install and kit tests (the kit group of scripts/test-groups.txt) need to run?
 #                                       Exit 0 run, 1 skip (nothing they run changed), 2 git could not say.
+#   ci-affected.sh chronos <base> <head>  the same question and exits for Chronos's suite
 # The rules: apps/web, apps/bridge, apps/relay, docs and CHANGELOG.md add no job of their own (check, mod and image always run); apps/mobile touches the mobile job;
 # desktop is whatever scripts/ci-desktop-gate.sh says (its path list is the one list of desktop paths); anything else (the
 # protocol, testkit, scripts, the lockfile, root config, a path nobody listed) is all five. check, mod and image always run:
@@ -73,6 +74,16 @@ kit_affected() { # kit_affected <base> <head>
   done < "$list"
   rm -f "$list"
   return $rc
+}
+
+# What Chronos's suite reads: its folder, the kit files its tests copy or its scripts look for, and what runs the step.
+chronos_affected() { # chronos_affected <base> <head>
+  local rc
+  case "$1" in '' | -*) return 2 ;; esac
+  git diff --quiet --no-renames "$1" "$2" -- apps/chronos kit/scripts kit/hooks kit/install.sh kit/uninstall.sh \
+    scripts/ci-local.sh scripts/ci-local scripts/ci-affected.sh 2>/dev/null
+  rc=$?
+  case "$rc" in 0) return 1 ;; 1) return 0 ;; *) return 2 ;; esac
 }
 
 status_rows() { # status_rows <repo> <sha>: the commit's statuses as context, state and description, newest first
@@ -212,5 +223,6 @@ case "${1:-}" in
   plan) plan "${2:-}" "${3:-HEAD}" ;;
   quick-base) quick_base "${2:-}" "${3:-HEAD}" ;;
   kit) kit_affected "${2:-}" "${3:-HEAD}" ;;
-  *) sed -n '2,13p' "$0"; exit 64 ;;
+  chronos) chronos_affected "${2:-}" "${3:-HEAD}" ;;
+  *) sed -n '2,14p' "$0"; exit 64 ;;
 esac

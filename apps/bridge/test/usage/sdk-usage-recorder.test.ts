@@ -1,6 +1,4 @@
-// An SDK thread's usage: its `rate_limit_event` messages and its `get_usage` probe become the SAME `workers/<thread>/usage.json` a pane's
-// status-line recorder writes, so the usage pool, the governor and the phone meter read an SDK thread as they read a pane. These run the
-// real recorder, the real file readers, the real pool and the real governor in a temp home; only the SDK's query is faked.
+// An SDK thread's usage lands in the SAME `workers/<thread>/usage.json` a pane writes. Real recorder, readers, pool and governor; only the SDK is faked.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

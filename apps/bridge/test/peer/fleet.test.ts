@@ -1,6 +1,4 @@
-// Fleet messages (docs/LINKED-AGENTS.md "Fleet messages"): the fleet lead thread of one machine sends a TASK to another machine over
-// the signed peer route, and the RESULT comes back to the lead's thread. Real installs, each with its own FakeRelay; the lead's
-// session is a real worker-mode bridge (a separate process in production), the way handoff.test.ts runs one.
+// Fleet messages (docs/LINKED-AGENTS.md): a TASK to another machine over the signed peer route, and its RESULT. Real installs, each with a FakeRelay.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'

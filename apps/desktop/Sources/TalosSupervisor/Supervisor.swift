@@ -98,6 +98,7 @@ public final class Supervisor: @unchecked Sendable {
   var recovery = RecoveryState()
   /// Main's runtime and its switch (SupervisorMainRuntime.swift).
   var mainRuntime = MainRuntimeState()
+  var bridgeStatus = BridgeStatusMemo()
   var lastAgentsPollAt: Double = -.infinity
   var agentsPollInFlight = false
   var cachedLaunchEnv: [String: String]?

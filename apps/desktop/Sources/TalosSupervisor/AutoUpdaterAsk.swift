@@ -29,11 +29,11 @@ extension AutoUpdater {
     queue.async {
       guard !self.isRetired else { return }
       switch self.phase {
-      case .waiting where self.forced && self.memoryWait == nil:
-        self.forcedThreads.byOwner = true
+      case .waiting where self.forced && self.memoryWait == nil && self.forcedThreads.byOwner:
         return  // already asked: a second press (the window's Install again) never restarts the thread wait
       case .waiting(let r, _, _), .notice(let r, _, _):
         let now = self.hooks.awake()
+        self.once = true  // the press is the yes for this release, also when automatic updates were switched off just before it
         self.forced = true
         self.memoryWait = nil
         self.forcedThreads = ForcedThreads()

@@ -100,13 +100,7 @@ public struct BridgeStatus: Equatable, Sendable {
     return status
   }
 
-  static func isoDate(_ s: String) -> Date? {
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = f.date(from: s) { return d }
-    f.formatOptions = [.withInternetDateTime]
-    return f.date(from: s)
-  }
+  static func isoDate(_ s: String) -> Date? { ISOTime.date(s) }
 
   public enum Health: Equatable, Sendable {
     case healthy
@@ -141,6 +135,20 @@ extension BridgeStatus {
     guard let data, let status = decode(data) else { return nil }
     if let notBefore, let began = status.startedAt, began < notBefore { return .stale }
     return status.health(now: now, pidAlive: pidAlive)
+  }
+}
+
+/// `status.json` as it was decoded last. The bridge writes it every 15 s and the app reads it every second: the same bytes are not decoded
+/// again. How old the status is and whether its process lives is for the reader to judge, each time.
+public struct BridgeStatusMemo {
+  private var bytes: Data?
+  private var status: BridgeStatus?
+
+  public init() {}
+
+  public mutating func decode(_ data: Data?) -> BridgeStatus? {
+    if data != bytes { (bytes, status) = (data, data.flatMap(BridgeStatus.decode)) }
+    return status
   }
 }
 

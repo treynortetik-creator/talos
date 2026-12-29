@@ -1,6 +1,5 @@
-// BYOR phase 4 (docs/specs/BYOR-phase4-frame.md §3, §6): the Mac answers a phone's nonce with a signature the phone's own check
-// (packages/protocol checkAttest) passes, at most one a second, never twice for one request, never off the current key; and
-// `rotate` leaves a certificate the old key signed, so a phone pinned to the old key can move.
+// BYOR phase 4 (docs/specs/BYOR-phase4-frame.md §3, §6): the Mac's signed answer to a phone's nonce (rate, once per request, current
+// key only), and the certificate `rotate` leaves for a phone pinned to the old key.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import {
@@ -24,6 +23,7 @@ import { diskSync } from '../src/fsutil.ts'
 import type { KeyMaterial } from '../src/keys.ts'
 import { createLogger } from '../src/log.ts'
 import { RelayClient } from '../src/relay-client.ts'
+import { FakeSocket } from './fake-socket.ts'
 import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
 const ORIGIN = 'https://relay.example.com:8443'
@@ -180,31 +180,6 @@ describe('the chain in the answer', () => {
 
 // ---- the answer goes out on the socket the request came in on ----------------------------------------------------------
 
-class FakeSocket {
-  static readonly OPEN = 1
-  static readonly CLOSED = 3
-  static made: FakeSocket[] = []
-  readyState = FakeSocket.OPEN
-  sent: Array<Record<string, unknown>> = []
-  onopen: (() => void) | null = null
-  onmessage: ((ev: { data: string }) => void) | null = null
-  onclose: ((ev: { code: number }) => void) | null = null
-  onerror: (() => void) | null = null
-  constructor(readonly url: string) {
-    FakeSocket.made.push(this)
-  }
-  send(text: string) {
-    this.sent.push(JSON.parse(text))
-  }
-  close(code = 1000) {
-    if (this.readyState === FakeSocket.CLOSED) return
-    this.readyState = FakeSocket.CLOSED
-    queueMicrotask(() => this.onclose?.({ code }))
-  }
-  deliver(type: string, fields: Record<string, unknown>) {
-    this.onmessage?.({ data: JSON.stringify({ v: 1, type, id: newUlid(), ts: new Date().toISOString(), ...fields }) })
-  }
-}
 const RealSocket = globalThis.WebSocket
 const clients: RelayClient[] = []
 afterEach(async () => {
@@ -252,8 +227,10 @@ async function connected(onAttest: (f: { id: string; nonce: string }) => Promise
 describe('on the wire', () => {
   test('the answer is a plain frame on the socket the request arrived on', async () => {
     const seen: string[] = []
+    let gate: Promise<void> = Promise.resolve()
     const { ws } = await connected(async (f) => {
       seen.push(f.nonce)
+      await gate
       return {
         v: 1,
         type: 'attest.response',
@@ -271,6 +248,13 @@ describe('on the wire', () => {
     expect((ws.sent.find((f) => f.type === 'attest.response') as { ref: string }).ref).toBe(
       'REQ0000000000000000000000A',
     )
+    const late = Promise.withResolvers<void>()
+    gate = late.promise
+    ws.deliver('attest.request', { id: 'REQ0000000000000000000000B', nonce: NONCE })
+    ws.onclose?.({ code: 1006 })
+    late.resolve()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(ws.sent.filter((f) => f.type === 'attest.response').length).toBe(1)
   })
 })
 

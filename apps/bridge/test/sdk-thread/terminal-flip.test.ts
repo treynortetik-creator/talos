@@ -1,6 +1,4 @@
-// Terminal on demand (SDK W4, ticket 188): "Open terminal" sets an SDK thread's runtime to `cli` (the existing switch ends the SDK child at
-// idle and the pane resumes the same conversation); closing the terminal, or TERMINAL_RETURN_MS without any, sets it back. The controller
-// owns no second switch: it only writes the runtime field and keeps its own small file so a restart cannot lose the deadline.
+// Terminal on demand (ticket 188): "Open terminal" sets an SDK thread's runtime to `cli`, and closing it or a time limit sets it back.
 import { expect, it } from 'bun:test'
 import { realpathSync } from 'node:fs'
 import { fakeClock } from '@talos-app/testkit'

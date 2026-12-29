@@ -77,7 +77,7 @@ struct WorkerSpecTests {
     let session = WorkerHook.Session(home: "/home/example", talosHome: "/home/example/.talos", threadId: "trip")
     let merged = WorkerSpec.withPermissionHook(["hooks": guards, "effortLevel": "high"], hook: testHook, session: session)
     let hooks = merged["hooks"] as? [String: Any]
-    #expect(hooks?["PreToolUse"] != nil, "the guards' hook was lost")
+    #expect((hooks?["PreToolUse"] as? [[String: Any]])?.contains { $0["matcher"] as? String == "Bash" } == true, "the guards' hook was lost")
     #expect(hooks?["PermissionRequest"] != nil)
     #expect(merged["effortLevel"] as? String == "high")
     // hooks of an unexpected shape are left alone, never overwritten

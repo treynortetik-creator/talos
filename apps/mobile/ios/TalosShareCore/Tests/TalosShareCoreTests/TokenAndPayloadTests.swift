@@ -21,13 +21,23 @@ struct ShareTokenTests {
 struct SharePayloadTests {
 
     @Test func lengthIsUTF16LikeTheRelay() {
-        // 2001 emoji is 2001 characters but 4002 UTF-16 units: the relay (JavaScript length) refuses it.
         let note = String(repeating: "😀", count: 2_001)
         #expect(note.count == 2_001)
         #expect(throws: ShareRefusal.fieldTooLong(.note)) { try SharePayload(text: "x", note: note).validate(scopes: [.text]) }
         #expect(throws: Never.self) {
             try SharePayload(text: "x", note: String(repeating: "😀", count: 2_000)).validate(scopes: [.text])
         }
+    }
+
+    @Test func titleIsCutOnAWholeCharacter() {
+        let t = ShareLimits.cutTitle("😀" + String(repeating: "a", count: 400))
+        #expect(t.utf16.count == 300)
+        #expect(throws: Never.self) { try SharePayload(text: "x", title: t).validate(scopes: [.text]) }
+    }
+
+    @Test func aFileFromFilesIsAFileAndNotesTextStaysText() {
+        #expect(ShareKind.isFile(["public.plain-text", "public.file-url"]) && ShareKind.fileType(["public.file-url", "public.plain-text"]) == .plainText)
+        #expect(!ShareKind.isFile(["public.plain-text"]))
     }
 
     @Test func fileCountAndSizeBoundaries() throws {

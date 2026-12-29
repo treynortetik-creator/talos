@@ -1,5 +1,4 @@
-// Roadmap #2 (c): Approve on a high-risk card's notification approves it once the app opens, with no second tap, and only
-// for a tap iOS delivered (the shell's one-time token), only for the card the notification showed, and only once.
+// Roadmap #2 (c): Approve on a high-risk card's notification approves it once the app opens, with no second tap, and only for a tap iOS delivered (the shell's one-time token), only for the card the notification showed, and only once.
 
 import {
   type AgentConfigT,
@@ -48,10 +47,7 @@ const highCard = (over: Record<string, unknown> = {}) =>
 const shownFor = (card: CardT, config: AgentConfigT) =>
   shownHash(cardNotice(card).text, noticeSubtitle(card.thread_id, config))
 
-/**
- * The shell's token store, as strict as the real one (ApproveHandoff): a token is good once, for its own card, and a token
- * the shell did not make gets nothing.
- */
+/** The shell's token store, as strict as the real one (ApproveHandoff): a token is good once, for its own card, and a token the shell did not make gets nothing. */
 function fakeShell() {
   const minted = new Map<string, { card: string; shown: string }>()
   const claims: Array<{ nonce: string; card: string }> = []
@@ -171,25 +167,29 @@ describe('the approval binds what the notification showed', () => {
         state: 'resolved',
         resolution: { action: 'primary', at: '2026-10-28T08:41:00.000Z', edited: false, payload_hash: 'sha256:x' },
       },
+      'not_pending',
     ],
-    ['expired', { expires_at: '2020-01-01T00:00:00.000Z' }],
-  ])('a card %s is never sent', async (_n, over) => {
+    ['expired', { expires_at: '2020-01-01T00:00:00.000Z' }, 'expired'],
+  ])('a card %s is never sent', async (_n, over, why) => {
     const card = highCard(over)
     const { client, shell } = tapped(card)
+    fakeClock()
     open(card, client)
-    await act(async () => {})
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull())
+    await advance(400)
+    expect(pushApproveRefusal(card, { config: config(client), nowMs: Date.now() })).toBe(why)
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
     expect(shell.claimApprove).not.toHaveBeenCalled()
     expect(sent(client)).toHaveLength(0)
   })
 
   it('an altered card (its hash does not match) is never sent', async () => {
-    const original = highCard()
-    const card = { ...original, body: 'Removes something else.' }
+    const card = { ...highCard(), body: 'Removes something else.' }
     const { client } = tapped(card)
+    fakeClock()
     open(card, client)
     screen.getByRole('alert')
-    await act(async () => {})
+    await advance(400)
+    expect(pushApproveRefusal(card, { config: config(client), nowMs: Date.now() })).toBe('altered')
     expect(sent(client)).toHaveLength(0)
   })
 

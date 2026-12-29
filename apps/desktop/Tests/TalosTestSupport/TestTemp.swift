@@ -1,12 +1,8 @@
 import Foundation
 
-/// Where the tests make their temp folders and files. On macOS `NSTemporaryDirectory()` ignores `TMPDIR` and always answers
-/// the per-user `/var/folders/.../T/`, so a run that sets `TMPDIR` (CI points it at a folder the antivirus skips) would still
-/// write there. This answers `TMPDIR` when it is an existing absolute directory, and `NSTemporaryDirectory()` otherwise.
-/// Like `NSTemporaryDirectory()`, it ends in "/".
-///
-/// Unix socket paths are limited to 103 usable bytes on macOS, and `TMPDIR` can be long. Keep sockets off this base: the
-/// tmux sockets live under /tmp (`-L`, with `TMUX_TMPDIR` unset).
+/// Where the tests make their temp folders and files: `TMPDIR` when it is an existing absolute directory (macOS's `NSTemporaryDirectory()`
+/// ignores it, and CI points it at a folder the antivirus skips), else `NSTemporaryDirectory()`; it ends in "/". Keep sockets off this base: a
+/// socket path has 103 usable bytes on macOS, so the tmux sockets live under /tmp (`-L`, with `TMUX_TMPDIR` unset).
 public enum TestTemp {
   public static let base: String = resolve(ProcessInfo.processInfo.environment["TMPDIR"])
   public static var url: URL { URL(fileURLWithPath: base, isDirectory: true) }

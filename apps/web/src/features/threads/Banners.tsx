@@ -10,6 +10,7 @@ import { liveBlockedCause, liveBlockedNext } from '../../lib/liveBlocked.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { onOwnServer } from '../../lib/ownServer.ts'
 import { Button } from '../../ui/index.ts'
+import { useNowTick } from '../agents/useNowTick.ts'
 import {
   AGENT_AWAY_CAUSE,
   AGENT_STOPPED_CAUSE,
@@ -56,11 +57,7 @@ export function Banners() {
   const words = useHostWords()
   const host = useHost()
   // dropped turns into asleep with the clock, not only when a frame arrives
-  const [nowMs, setNowMs] = useState(Date.now())
-  useEffect(() => {
-    const t = setInterval(() => setNowMs(Date.now()), 30_000)
-    return () => clearInterval(t)
-  }, [])
+  const nowMs = useNowTick(false)
   // the health notice (a refused key, or gone for a while) already says what the Mac banner would: say it once
   const health = useHealthBannerInfo()
   const healthOwnsMac = health?.kind === 'key_refused' || health?.kind === 'bridge_offline'

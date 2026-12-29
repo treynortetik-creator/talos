@@ -1,6 +1,5 @@
-// Offering the Chrome-login import through the real Bridge: the agent's tool raises a card whose buttons are the owner's Chrome
-// profiles, his signed tap on one imports it into the (stand-in) panel browser, and the counts land on the card. The keychain
-// is a seam of the test's own: the real `security` tool is never called here.
+// The Chrome-login import through the real Bridge: a card of the owner's Chrome profiles, his signed tap imports one into the
+// stand-in panel browser, the counts land on the card. The keychain is a seam: the real `security` tool is never called.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { type CardT, NEEDS_YOU_FEATURE, WIDE_FEATURES_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -71,6 +70,8 @@ const cardsOf = (x: Harness): CardT[] =>
   x.relay.frames
     .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.create' && f.frame.card.kind === 'dialog')
     .map((f) => (f.frame as { card: CardT }).card)
+const refusals = (x: Harness) =>
+  x.relay.frames.filter((f) => f.direction === 'from_bridge' && f.raw.type === 'error').length
 const updates = (x: Harness, id: string) =>
   x.relay.frames
     .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.update' && f.frame.card_id === id)
@@ -120,9 +121,6 @@ describe('the owner answers', () => {
   test('a tap that is not a button of the card is refused and the card stays open', async () => {
     const { x, cdp: c, asked } = await start()
     const card = await offer(x)
-    const refusals = () =>
-      x.relay.frames.filter((f) => f.direction === 'from_bridge' && (f.raw as { type?: string }).type === 'error')
-        .length
     // one at a time, each waiting for the Mac's refusal
     for (const [action, extra] of [
       ['primary', { choice: 9 }],
@@ -130,10 +128,10 @@ describe('the owner answers', () => {
       ['primary', {}],
       ['kill', { choice: 0 }],
     ] as const) {
-      const before = refusals()
+      const before = refusals(x)
       // past the relay, which refuses some of these itself: the Mac's own check is what is tested
       await pushCardResolvePastRelay(x, card, card.payload_hash, action, extra)
-      await eventually(() => expect(refusals()).toBe(before + 1))
+      await eventually(() => expect(refusals(x)).toBe(before + 1))
     }
     expect(asked.n).toBe(0)
     expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
@@ -149,8 +147,11 @@ describe('the owner answers', () => {
     const card = await offer(x)
     await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
     await eventually(() => expect(updates(x, card.id).map((u) => u.state)).toContain('done'))
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
+    for (let n = 1; n <= 2; n++) {
+      // past the relay, which refuses a tap on a done card itself: the Mac's own ledger is what is tested
+      await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', { choice: 0 })
+      await eventually(() => expect(refusals(x)).toBe(n))
+    }
     expect(asked.n).toBe(1)
     expect(c.of('Storage.setCookies')).toHaveLength(1)
   })

@@ -1,41 +1,17 @@
 // The Mac's half of the Nyx sign-in hop, as far as it goes today: it can list nyx-read/1, send `nyx.connect`, and hands a
 // relay `nyx.callback` to one hook (and to nothing else: the code never reaches the general frame handler or a log).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { generateBridgeKey, newUlid } from '@talos-app/protocol'
+import { generateBridgeKey } from '@talos-app/protocol'
 import { realClock } from '../src/clock.ts'
 import type { KeyMaterial } from '../src/keys.ts'
 import { createLogger } from '../src/log.ts'
 import { RelayClient } from '../src/relay-client.ts'
+import { FakeSocket } from './fake-socket.ts'
 
 const STATE = 'S'.repeat(43)
 const CODE = 'code-secret-qq91'
 const ISS = 'https://nyx.example.com'
 
-class FakeSocket {
-  static readonly OPEN = 1
-  static readonly CLOSED = 3
-  static made: FakeSocket[] = []
-  readyState = FakeSocket.OPEN
-  sent: Array<Record<string, unknown>> = []
-  onopen: (() => void) | null = null
-  onmessage: ((ev: { data: string }) => void) | null = null
-  onclose: ((ev: { code: number }) => void) | null = null
-  onerror: (() => void) | null = null
-  constructor(readonly url: string) {
-    FakeSocket.made.push(this)
-  }
-  send(text: string) {
-    this.sent.push(JSON.parse(text))
-  }
-  close(code = 1000) {
-    if (this.readyState === FakeSocket.CLOSED) return
-    this.readyState = FakeSocket.CLOSED
-    queueMicrotask(() => this.onclose?.({ code }))
-  }
-  deliver(type: string, fields: Record<string, unknown>) {
-    this.onmessage?.({ data: JSON.stringify({ v: 1, type, id: newUlid(), ts: new Date().toISOString(), ...fields }) })
-  }
-}
 const RealSocket = globalThis.WebSocket
 const clients: RelayClient[] = []
 afterEach(async () => {

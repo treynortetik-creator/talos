@@ -58,6 +58,11 @@ GS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # anything is spawned, so no step, test or CI record ever sees it
 TF_SOURCE="${TALOS_TIME_FACTOR_SOURCE:-}"
 unset TALOS_TIME_FACTOR_SOURCE
+# the full pass number the lander gives a push (CI_PASS_NUMBER): out of the environment before anything is spawned, so no step or test
+# sees it. Never printed. It goes on only to the gate of the push and, from there, to the run under the heavy lock (fp_gate)
+unset FP_NUMBER
+FP_NUMBER="${CI_PASS_NUMBER:-}"
+unset CI_PASS_NUMBER
 # the nightly lane's dense race test (jobs-check.sh sets it there only): a landing gate never runs it, whatever it inherited
 unset TALOS_RACE_DENSE
 # GATE_GIT (set by the land broker): git is always this file, never whatever PATH finds first (a test may have planted one)
@@ -68,13 +73,14 @@ cd "$(git rev-parse --show-toplevel)" || exit 2
 # from the folder it is in.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
-[ "${1:-}" = --push ] && { shift; exec bash "$GS/gate-push.sh" "$@"; }
+[ "${1:-}" = --push ] && { shift; CI_PASS_NUMBER="$FP_NUMBER" exec bash "$GS/gate-push.sh" "$@"; }
 NYX=0
-FULL=0 PLAN=0 CHECKS_ONLY=0 LIGHT=0 BASE="" IN_LOCK=0 COREPACK=0 FAST=0 DIRECT=0 READERS=0 READ_FILES=()
+FULL=0 PLAN=0 CHECKS_ONLY=0 LIGHT=0 BASE="" IN_LOCK=0 FP_PUSH=0 COREPACK=0 FAST=0 DIRECT=0 READERS=0 READ_FILES=()
 ARGS=("$@") # as given: the suites run again under the heavy lock with the same options (see the suites, below)
 while [ $# -gt 0 ]; do
   case "$1" in
     --approved | --approved=*) echo "gate: --approved goes with --push: scripts/gate.sh --push --approved <full sha> [--full]" >&2; exit 64 ;;
+    --push-gate) FP_PUSH=1 ;; # internal: the gate of a push, told to its own run under the heavy lock
     --in-heavy-lock) IN_LOCK=1 ;; # internal: this run is the suites only, inside scripts/heavy-lock.sh
     --full) FULL=1 ;;
     --fast) FAST=1 ;;
@@ -597,6 +603,16 @@ rec_end() {
   ) && say "recorded $for_: $id at ${sha:0:7} (gate $GATE_ID)" || say "not recorded $for_ ($id): $dir could not be written"
 }
 
+# A test step red on a clean HEAD (side-by-side.sh, red) marks the commit: a full pass's result recorded for it counts no more,
+# whatever a later try says (scripts/ci-local/record.sh, fp_red).
+FP_RED_SHA=""
+if [ -f "$GS/ci-local/record.sh" ] && st="$(rec_state)"; then FP_RED_SHA="${st%% *}"; fi
+fp_gate_red() {
+  [ -n "$FP_RED_SHA" ] || return 0
+  (. "$GS/ci-local/record.sh" && CACHE="$(rec_cache)" SHA="$FP_RED_SHA" && fp_mark_red) ||
+    say "the red could not be marked on ${FP_RED_SHA:0:7}: take no full pass number for this commit"
+}
+
 # checks_stamp: after a passed --checks-only, the stamp for HEAD (scripts/gate/checks-stamp.sh): a tag at refs/checks-ok/<sha>, local.
 # Only when the work tree is exactly the commit (rec_state) at the start and at the end of the steps, and no step was skipped; a stamp that cannot be written is said, never a failure
 # of the checks that passed.
@@ -729,6 +745,82 @@ lines_check() {
   [ -z "$out" ] || printf '%s\n' "$out" >&2
   return "$rc"
 }
+# ---- a full pass of exactly this commit stands in for the push's test steps -------------------------------------------------
+# A hand-run full pass (scripts/full-pass.sh) records each green job (scripts/ci-local/record.sh, which holds every rule a record
+# is read by). In the gate of a push (gate-push.sh; never --full or --light), with the tree exactly the commit: the check job's
+# record answers the contract suite, the bridge suite and every Vitest test a release run takes, and the desktop job's record the
+# Swift build of apps/desktop. The tests a release run leaves out (our own tools', and most of the installer's and the kit's) still
+# run here, and every check above and below this block runs as ever. A rebase onto a new main is another commit: no record.
+FP_CHECK="" FP_DESKTOP="" FP_CORE=0 FP_LEFT=() FP_COVERED="" FP_REL=()
+fp_gate_record() { # fp_gate_record <job> <what it stands for>: 0 with FP_SAYS when the record answers
+  local CACHE SHA RUN_BUN T_SLOT REUSE_CI=true LATEST=0 REUSE_TEXT REUSE_AT log
+  local text="FP_TEXT_$1" # what the number was checked over (fp_gate); "none": no record then, so one that appears now is not read
+  CACHE="$(rec_cache)" SHA="${st%% *}" T_SLOT="$GATE_STARTED"
+  RUN_BUN="$(bun --version 2>/dev/null | tr -d ' \r\n' | grep . || echo none)"
+  fp_read "$CACHE/gate-results/$SHA/job-$1" "$1" "$(fp_scripts "$(dirname "$GS")")" "$2" "${!text:-none}" >&2 || return 1
+  fp_log_ok || { say "not reusing the full pass's result for job-$1: the log it names is gone or changed"; return 1; }
+  log="$(reuse_val log)"
+  FP_SAYS="answered by the full pass at $(reuse_time "$REUSE_AT") (${log##*/}), not run now"
+}
+# The records are taken only with the number the full pass printed, as in a release run; without it, or with another, every suite runs
+fp_gate() {
+  local st CACHE SHA f p CI_PASS_NUMBER="$FP_NUMBER" # local and not exported: for fp_number_check alone
+  [ "$FP_PUSH" = 1 ] && [ "$FULL$LIGHT$CHECKS_ONLY" = 000 ] && [ -z "${GATE_FULL:-}${CI:-}${CI_NIGHTLY:-}${GATE_TEST_WRAP:-}" ] || return 0
+  [ "${CI_REUSE:-1}" = 1 ] && [ ! -e "$(rec_cache)/reuse-off" ] && [ -f "$GS/ci-local/record.sh" ] || return 0
+  st="$(rec_state)" || return 0
+  CACHE="$(rec_cache)" SHA="${st%% *}"
+  [ "$IN_LOCK" = 0 ] || [ -n "$FP_NUMBER" ] || return 0 # none, or refused: the run outside has said why
+  if [ ! -d "$CACHE/gate-results/$SHA" ]; then
+    [ -z "$FP_NUMBER" ] || say "not reusing the full pass's results: no records of this commit here"
+    FP_NUMBER=""
+    return 0
+  fi
+  # shellcheck source=scripts/ci-local/record.sh
+  . "$GS/ci-local/record.sh"
+  ! fp_red || { say "not reusing the full pass's results: a job of this commit failed here before"; FP_NUMBER=""; return 0; }
+  fp_number_check
+  [ -z "$FP_WHY" ] || { say "not reusing the full pass's results: $FP_WHY"; FP_NUMBER=""; return 0; }
+  if [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ] && fp_gate_record check "the test steps"; then FP_CHECK="$FP_SAYS"; fi
+  for p in "${SWIFT[@]+"${SWIFT[@]}"}"; do
+    [ "$p" != apps/desktop ] || ! fp_gate_record desktop "the Swift build" || FP_DESKTOP="$FP_SAYS"
+  done
+}
+# fp_answer: what the records answer is taken out of the plan; what a release run leaves out stays in it
+fp_answer() {
+  local p f kept=()
+  if [ -n "$FP_DESKTOP" ]; then
+    say "swift build (apps/desktop) $FP_DESKTOP"
+    for p in "${SWIFT[@]}"; do [ "$p" = apps/desktop ] || kept+=("$p"); done
+    SWIFT=("${kept[@]+"${kept[@]}"}")
+  fi
+  [ -n "$FP_CHECK" ] || return 0
+  [ "$CONTRACT" = 0 ] || say "tests (the bridge contract suite) $FP_CHECK"
+  [ "$BUN_ALL${#BUN[@]}" = 00 ] || say "tests (the bridge tests) $FP_CHECK"
+  [ "${#VPROJ[@]}" = 0 ] || say "tests (whole Vitest project: ${VPROJ[*]}) $FP_CHECK"
+  [ "$VIT_ALL${#VIT[@]}" = 00 ] || say "tests (Vitest, all a release run takes) $FP_CHECK"
+  if [ "$GROUPS_OK" = 1 ] && [ "$VIT_ALL${#VIT[@]}" != 00 ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      # TALOS_KIT_ONLY: a release run takes only part of the file that reads it
+      if { tg_in tool "${f#scripts/}" || { tg_in kit "${f#scripts/}" && ! tg_in kit-core "${f#scripts/}"; }; } || grep -q TALOS_KIT_ONLY "$f"; then FP_LEFT+=("$f")
+      else FP_COVERED="${FP_COVERED:+$FP_COVERED,}**/${f#scripts/}"; fi
+    done <<<"$(find scripts \( -name node_modules -prune \) -o -name '*.test.ts' -type f -print | LC_ALL=C sort)"
+    if [ "${#FP_LEFT[@]}" -gt 0 ]; then
+      if [ "$VIT_ALL" = 1 ]; then FP_REL=(run)
+      elif [ "$DIRECT" = 0 ]; then FP_REL=(related --run --passWithNoTests "${VIT[@]}")
+      else
+        kept=()
+        for f in "${VIT[@]}"; do for p in "${FP_LEFT[@]}"; do [ "$f" != "$p" ] || kept+=("$f"); done; done
+        [ "${#kept[@]}" = 0 ] || FP_REL=(run "${kept[@]}")
+      fi
+    fi
+  fi
+  CONTRACT=0 BUN_ALL=0 VIT_ALL=0 BUN=() VIT=() VPROJ=()
+  FP_CORE="$COREPACK" # the corepack tests a release run leaves out still want the heavy lock when they are all that is left
+}
+[ "${HEAVY_LOCK_PUSH:-}" != 1 ] || FP_PUSH=1 # heavy-lock.sh unsets it before the run inside, which gets --push-gate
+fp_gate
+fp_answer
 STAMP_BEFORE="" STAMP_SKIPPED="" # the state the steps start from, and what was skipped (checks_stamp)
 if [ "$IN_LOCK" = 0 ]; then
   STAMP_BEFORE="$(rec_state)" || STAMP_BEFORE=""
@@ -797,12 +889,14 @@ fi
 # The fast gate takes no lock: it runs a handful of test files beside whatever else runs, a few at a time (GATE_FAST_JOBS).
 if [ "$LIGHT" = 1 ] || [ "$FAST" = 1 ]; then
   : # the suites run straight (a light run never takes the lock, whatever it plans), below
-elif [ "$IN_LOCK" = 0 ] && [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ] && [ ! -f "$GS/heavy-lock.sh" ]; then
+elif [ "$IN_LOCK" = 0 ] && [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}${#FP_REL[@]}$FP_CORE" != 00000000 ] && [ ! -f "$GS/heavy-lock.sh" ]; then
   say "no heavy-lock.sh here, suites run unlocked" # a copy of the gate alone (its own tests); the checkout always has it
-elif [ "$IN_LOCK" = 0 ] && [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ]; then
+elif [ "$IN_LOCK" = 0 ] && [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}${#FP_REL[@]}$FP_CORE" != 00000000 ]; then
   TF_PASS=() # the mark, on the inner command only (the factor above)
   [ "$TF_MINE" = 0 ] || TF_PASS=(env TALOS_TIME_FACTOR_SOURCE=gate)
-  job_start "" bash "$GS/heavy-lock.sh" run "gate ($(basename "$PWD"))" -- "${TF_PASS[@]+"${TF_PASS[@]}"}" bash "$GS/gate.sh" --in-heavy-lock "${ARGS[@]+"${ARGS[@]}"}"
+  [ -z "$FP_NUMBER" ] || export CI_PASS_NUMBER="$FP_NUMBER" # for the run inside, which takes it out again at once
+  job_start "" bash "$GS/heavy-lock.sh" run "gate ($(basename "$PWD"))" -- "${TF_PASS[@]+"${TF_PASS[@]}"}" bash "$GS/gate.sh" --in-heavy-lock $([ "$FP_PUSH" = 0 ] || echo --push-gate) "${ARGS[@]+"${ARGS[@]}"}"
+  unset CI_PASS_NUMBER
   rc=0
   job_wait "$JOB_PID" || rc=$?
   if [ "$rc" = 75 ]; then
@@ -863,6 +957,7 @@ project_step() {
 }
 # CI=true, as CI runs them: under it Vitest refuses an obsolete snapshot (and writes no new one), which it lets pass without
 vitest_steps() {
+  [ "${#FP_REL[@]}" = 0 ] || red tstep "tests (the Vitest tests a release run leaves out)" env CI=true TALOS_VITEST_SKIP="$FP_COVERED" pnpm exec vitest "${FP_REL[@]}" --project scripts
   if [ "$VIT_ALL" = 1 ]; then
     red tstep "tests (every Vitest project)" env CI=true pnpm exec vitest run
   elif [ "$DIRECT" = 1 ]; then
@@ -984,5 +1079,5 @@ verdict # every red step, named
 lanes_drop
 [ "$IN_LOCK" = 1 ] && exit 0 # the run outside says passed
 [ "$CHECKS_ONLY" = 0 ] || checks_stamp
-[ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ] || say "no test suite is touched by this change"
+[ -n "$FP_CHECK" ] || [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ] || say "no test suite is touched by this change"
 say "passed"

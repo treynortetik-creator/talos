@@ -1,6 +1,4 @@
-// Dante's setup (2026-11-19): Main ran a whole morning without `--dangerously-load-development-channels server:talos-app`.
-// Every outbound tool worked; nothing the owner sent was pushed in. The live bridge now reads its claude's launch at start,
-// says it loudly in the log, writes it to status.json (talos_channel), and `doctor` FAILs and `status` says FAIL on it.
+// A Main started without `--dangerously-load-development-channels server:talos-app` gets no message pushed in: the log, `doctor` and `status` say so.
 import { describe, expect, test } from 'bun:test'
 import { type ProcReader, talosChannelState } from '../src/claude-env.ts'
 

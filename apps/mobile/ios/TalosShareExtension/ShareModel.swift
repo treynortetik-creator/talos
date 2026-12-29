@@ -23,6 +23,8 @@ final class ShareModel: ObservableObject {
     @Published private(set) var summary = ""
     /// Items left out because of the 4-file or 20 MB limits (shown in the preview, never silently dropped).
     @Published private(set) var skipped = 0
+    /// Something offered was over the size cap, or one file too many (not just impossible to load).
+    private var overCap = false
     /// The Mac this share goes to, only when several are paired. nil with one: the sheet then says nothing about it.
     @Published private(set) var macName: String?
     var onClose: () -> Void = {}
@@ -57,7 +59,7 @@ final class ShareModel: ObservableObject {
             }
             if payload.text == nil, payload.url == nil, payload.files.isEmpty {
                 // Everything offered was over the size cap: say that, not that the kind of item is unsupported (audit D50).
-                phase = .blocked(skipped > 0 ? Self.tooLargeMessage : "Talos can't share this kind of item.")
+                phase = .blocked(overCap ? Self.tooLargeMessage : "Talos can't share this kind of item.")
             } else {
                 phase = .ready
             }
@@ -111,7 +113,7 @@ final class ShareModel: ObservableObject {
         var files: [ShareFile] = []
         for item in items {
             if let t = item.attributedTitle?.string ?? item.attributedContentText?.string, payload.title == nil {
-                payload.title = String(t.prefix(ShareLimits.titleUTF16))
+                payload.title = ShareLimits.cutTitle(t)
             }
             for provider in item.attachments ?? [] {
                 if Self.isFileProvider(provider) {
@@ -153,17 +155,13 @@ final class ShareModel: ObservableObject {
     /// (`public.plain-text` and `public.url` conform to `public.data`, so a Notes or Messages share would otherwise be
     /// uploaded as a .txt file and refused for a text-only token.)
     nonisolated static func isFileProvider(_ p: NSItemProvider) -> Bool {
-        let has = { (t: UTType) in p.hasItemConformingToTypeIdentifier(t.identifier) }
-        if has(.plainText) || has(.text) { return false }
-        if has(.url) && !has(.fileURL) { return false }
-        return has(.image) || has(.movie) || has(.pdf) || has(.fileURL) || has(.data)
+        ShareKind.isFile(p.registeredTypeIdentifiers)
     }
 
     /// The system deletes the provider's file when the callback returns, so it is copied into this extension's own temp
     /// folder (and streamed from there by the upload; never read into memory). Over-size files are not copied.
     private func fileFrom(_ p: NSItemProvider) async -> ShareFile? {
-        let type = p.registeredTypeIdentifiers.compactMap { UTType($0) }.first { $0.conforms(to: .data) || $0.conforms(to: .image) }
-            ?? .data
+        let type = ShareKind.fileType(p.registeredTypeIdentifiers)
         let dir = scratchDir()
         let outcome: ShareFile?? = await withCheckedContinuation { cont in
             p.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
@@ -178,8 +176,10 @@ final class ShareModel: ObservableObject {
                 } catch { cont.resume(returning: .some(nil)) }
             }
         }
-        if case .none = outcome { skipped += 1; return nil }
-        return outcome ?? nil
+        if let file = outcome ?? nil { return file }
+        if case .none = outcome { overCap = true }
+        skipped += 1
+        return nil
     }
 
     nonisolated static func safeName(_ suggested: String?, fallback: String, ext: String) -> String {

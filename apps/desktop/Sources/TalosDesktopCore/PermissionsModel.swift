@@ -171,6 +171,13 @@ public enum PermissionsModel {
     table.map { kind, title, why, action in Row(kind: kind, title: title, why: why, state: check(kind), action: action, saidNo: saidNo(kind)) }
   }
 
+  /// A folder row: the folder is read only after the owner pressed Ask now or an earlier read left an answer, and the live read
+  /// decides, so an old answer never claims "Allowed" for access that is gone.
+  public static func folderState(asked: Bool, stored: Bool?, read: () -> Bool) -> State {
+    guard asked || stored != nil else { return .askedOnFirstUse }
+    return read() ? .granted : .missing
+  }
+
   /// Desktop, Documents and Downloads: three questions of macOS, one row in one Settings.
   public static let folders: Set<Kind> = [.desktopFolder, .documentsFolder, .downloadsFolder]
 

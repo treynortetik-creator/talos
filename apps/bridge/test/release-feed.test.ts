@@ -98,6 +98,22 @@ describe('loadReleaseList: the request', () => {
     expect(hits.map((h) => h.path)).toEqual(['/redirect'])
   })
 
+  test('a list of 3 MB is read as gzip, and one that unpacks past 8 MB is refused', async () => {
+    let mb = 3
+    srv = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const list = Buffer.from(JSON.stringify([...FEED, 'x'.repeat(mb * 1024 * 1024)]))
+        const gzip = req.headers.get('accept-encoding') === 'gzip'
+        return new Response(gzip ? Bun.gzipSync(list) : list, { headers: gzip ? { 'content-encoding': 'gzip' } : {} })
+      },
+    })
+    const read = () => loadReleaseList({ home: tempHome(), now: Date.now, url: `http://127.0.0.1:${srv?.port}/` })
+    expect(await read()).toEqual(VERSIONS)
+    mb = 9
+    expect(await read()).toBeUndefined()
+  })
+
   test('the real guarded fetch refuses a name that resolves to a private address', async () => {
     const resolved: string[] = []
     const got = await loadReleaseList({

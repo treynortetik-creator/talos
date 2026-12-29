@@ -1,6 +1,4 @@
-// Main on a Mac (#238): the supervisor hosts Main on the SDK with the app's facts, and runs nothing for Main on `cli` (the app's pane).
-// A fake SDK, a fake pty host that must stay unused, and a fake of the app's pane signals. `superviseHost.platform = 'darwin'` as
-// sdk-thread/mac-host.test.ts does, so every test here runs on Linux too.
+// Main on a Mac (#238), with a fake SDK, pty host and pane signals. `superviseHost.platform = 'darwin'`, so every test here runs on Linux too.
 
 import { dlopen, FFIType } from 'bun:ffi'
 import { afterEach, beforeEach, expect, it, setDefaultTimeout } from 'bun:test'

@@ -1,6 +1,5 @@
-// Option C, WP-OC1 (docs/OPTION-C.md): worker mode, the hub socket, read_inbound, routing with exactly-once claims and
-// deadlines, the governor and thread.session.control. Real bridges (one live = the hub, one in worker mode) over the
-// FakeRelay, a fake Bot API, and a workers.json written the way the desktop supervisor writes it. No real claude.
+// Option C, WP-OC1 (docs/OPTION-C.md): worker mode, the hub socket, read_inbound, routing, the governor and thread.session.control,
+// on real bridges (live = hub, and a worker) over the FakeRelay and a workers.json as the supervisor writes it. No real claude.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -147,8 +146,9 @@ describe('OC1: worker mode is fail-closed', () => {
       stdout: 'pipe',
       stderr: 'pipe',
     })
-    const code = await proc.exited
-    expect(code).not.toBe(0)
+    const [code, said] = await Promise.all([proc.exited, new Response(proc.stderr).text()])
+    expect(code).toBe(2)
+    expect(said).toContain('a thread session is never the live bridge')
     expect(existsSync(join(home, 'bridge.pid'))).toBe(false)
     expect(existsSync(join(home, 'run', 'hub.sock'))).toBe(false)
   })
@@ -224,12 +224,11 @@ describe('OC1: the hub socket', () => {
     // publish_page's row: a text message carrying exactly { page_id, title, version }; never a link, never on a file row
     const page = { page_id: `pg_${newUlid()}`, title: 'Rota', version: 'a'.repeat(64) }
     expect(await hh.bridge.hub?.onOut('trip', reply({ page }))).toMatchObject({ ok: true })
-    for (const extra of [{ page: { ...page, owner_url: 'https://evil.example.com/' } }, { kind: 'file', page }]) {
-      const r = await hh.bridge.hub?.onOut('trip', reply(extra))
-      // refused, or (a page the frame schema could not read) carried as absent, never through with a link
-      if (r?.ok) expect(JSON.stringify(hh.relay.frames.at(-1)?.frame)).not.toContain('evil.example.com')
-      else expect(r).toMatchObject({ ok: false })
-    }
+    const r = await hh.bridge.hub?.onOut('trip', reply({ page: { ...page, owner_url: 'https://evil.example.com/' } }))
+    // refused, or (a page the frame schema could not read) carried as absent, never through with a link
+    if (r?.ok) expect(JSON.stringify(hh.relay.frames.at(-1)?.frame)).not.toContain('evil.example.com')
+    else expect(r).toMatchObject({ ok: false })
+    expect(await hh.bridge.hub?.onOut('trip', reply({ kind: 'file', page }))).toMatchObject({ ok: false })
   })
 })
 
@@ -284,10 +283,8 @@ describe('OC1: routing and read_inbound', () => {
     expect(hh.notes.filter((n) => n.meta.kind === 'card_action')).toHaveLength(0)
   })
 
-  /**
-   * A card a thread session raised, the owner's tap on it held for that session, and main's channel closed. Returns what main
-   * was told once the channel is opened again, so a test can prove nothing is sent late.
-   */
+  // A card a thread session raised, the owner's tap on it held for that session, and main's channel closed. Returns what main was told once
+  // the channel is open again, so a test can prove nothing is sent late.
   async function heldTap(action: 'primary' | 'kill' | 'revise', clock: ReturnType<typeof fakeClock>) {
     const hh = await hub({ clock })
     writeWorkers(hh.home, clock.now(), { trip: { state: 'live', pane_pid: myPgid() } })

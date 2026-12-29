@@ -338,6 +338,25 @@ def free_port():
     return p
 
 
+class UIPort(unittest.TestCase):
+    def test_a_taken_port_is_waited_for_with_one_line_in_the_log(self):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import server; server.PORT_RETRY_S = 0.1; server.main()"
+        for way, line in (("the port is free again", "listening on"), ("another port in the config", "the config changed")):
+            held = socket.create_server(("127.0.0.1", 0))
+            self.addCleanup(held.close)
+            e = Env([job("alpha")], ui_port=held.getsockname()[1])
+            self.addCleanup(e.cleanup)
+            p = subprocess.Popen([sys.executable, "-c", code, os.path.dirname(SERVER)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                 env=e.env(), text=True)
+            self.addCleanup(p.wait)
+            self.addCleanup(p.kill)
+            self.assertIn("is taken", p.stderr.readline())
+            time.sleep(0.5)
+            self.assertIsNone(p.poll())
+            held.close() if line == "listening on" else write(e.cfg_path, json.dumps(dict(json.load(open(e.cfg_path)), ui_port=1)))
+            self.assertIn(line, p.stderr.readline(), way)
+
+
 class UI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

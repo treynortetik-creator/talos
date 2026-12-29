@@ -1,6 +1,4 @@
-// Sign-in on the SDK runtime: "signed out?" comes from the no-call account probe (never a terminal screen), a session whose sign-in
-// ran out raises ONE card for all of them, and the card clears once the login itself has ended well. Every dependency is a fake: no
-// real `claude auth login`, no model call, no tmux pane.
+// Sign-in on the SDK runtime: one card for all signed-out sessions, gone once the login itself has ended well. Every dependency is a fake.
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

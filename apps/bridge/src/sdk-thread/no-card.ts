@@ -1,6 +1,7 @@
 // The calls of a Claude session that go through without a card (owner, 2026-12-27). Two kinds and no more:
 //  1. Main is on "Auto": a project makes and changes files with the file tools, and plain folders, inside its own folder;
-//  2. Main is on "Ask me" or "Auto": a call that Talos knows only to look, in Main and its threads.
+//  2. Main is on "Ask me" or "Auto": a call that Talos knows only to look, in Main and its threads; a thread also opens the files that were
+//     sent to it (its own inbox folder, with Read only).
 // A thread's own mode is Claude Code's `default` under both (supervisor/worker-spec.ts), so it is Main's mode of this moment that counts.
 // Not Claude Code's own `acceptEdits`: that also deletes, copies and overwrites with commands, and writes package scripts and instruction files.
 // Everything here says yes only when it is sure: `null` is a card, as before. A call that something else than the mode stopped (a rule of the
@@ -16,6 +17,7 @@ import { landsAt, programs } from '../permission/call-places.ts'
 import { hostedMainPids } from '../permission/main-sdk-proof.ts'
 import { seenIn } from '../permission/seen.ts'
 import { managedSettingsDir } from '../supervisor/worker-policy.ts'
+import { inOwnInbox } from '../worker/inbox.ts'
 import { projectSettingsFiles, readProjectCheck, sessionSettingsFolders } from '../worker/project-settings.ts'
 import { MAIN_ASK_KEY, readMainLive } from './main-ask-proof.ts'
 
@@ -38,6 +40,8 @@ export type NoCardCall = {
   /** The session was started as a project. */
   project: boolean
   talosHome: string
+  /** Where the threads' inbox folders are: the files a person sends to a thread. Absent: a look there asks. */
+  inbox?: string
   /** The settings files the session loads: their ask rules are looked at for commands. */
   settings: readonly string[]
   /** The folders closed to a project (`closedFolders`); undefined: that can't be told, so it asks before each look. */
@@ -299,8 +303,8 @@ function looksWithTool(c: NoCardCall): boolean {
       text(file) &&
       isAbsolute(file) &&
       file === resolve(file) &&
-      plainToRead(c, file) &&
-      seenHere(c).length === 0
+      ((plainToRead(c, file) && seenHere(c).length === 0) ||
+        (c.inbox !== undefined && inOwnInbox(c.inbox, c.thread, file)))
     )
   const where = path ?? c.at
   if (!text(where) || !isAbsolute(where) || !text(pattern) || !plainToRead(c, where) || seenHere(c).length > 0)

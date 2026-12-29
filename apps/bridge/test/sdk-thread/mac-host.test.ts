@@ -1,6 +1,4 @@
-// The Mac host of the SDK runner (src/supervisor/sdk-mac-host.ts, src/sdk-thread/host-gate.ts): the app's files are read, and a session
-// starts only when the seal is fresh and the app's per-folder sandbox block is there, for this folder, and agrees with config.json.
-// No real claude, no network: the fake SDK query.
+// The Mac host of the SDK runner: a session starts only with a fresh seal and the app's sandbox block for this folder. No real claude, no network.
 import { afterEach, describe, expect, it } from 'bun:test'
 import {
   chmodSync,

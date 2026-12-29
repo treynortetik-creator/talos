@@ -1,7 +1,4 @@
-// Stopping an SDK session is bounded (F1): interrupt() has a limit, then close(), then SIGTERM and SIGKILL to the child's own process
-// GROUP, and the stop waits until the group is gone (close() is never taken for the child's exit). A child that never answers an
-// interrupt, ignores SIGTERM or never finishes starting costs only that thread: sdk.tick goes on for the others. The stand-in is `sh`
-// with a `sleep` under it, spawned through the SDK's own spawn option; no model, no sign-in.
+// Stopping an SDK session is bounded (F1) and waits until the child's process group is gone. The stand-in is `sh` with a `sleep` under it.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { spawn } from 'node:child_process'
 import { realpathSync } from 'node:fs'

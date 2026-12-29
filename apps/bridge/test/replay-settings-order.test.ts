@@ -42,10 +42,7 @@ async function asleep(): Promise<Harness> {
   return h
 }
 
-/**
- * The owner deletes "side". Only an archived thread can be deleted (#1816), and no shipped app ever sent a patch that drops a
- * live one, so "side" is archived first: written to the stopped bridge's config, as an earlier archive would have left it.
- */
+// The owner deletes "side". Only an archived thread can be deleted (#1816), so it is archived first: written to the stopped bridge's config.
 async function removeSide(x: Harness) {
   const path = `${x.home}/config.json`
   const cfg = JSON.parse(await Bun.file(path).text())

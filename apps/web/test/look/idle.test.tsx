@@ -108,6 +108,20 @@ it('the idle scene lets go of its copy of the page once that has faded', () => {
   expect(scene.layer.childElementCount).toBe(0)
 })
 
+it('the copy of a page holds only the messages in view, at the height and the scroll places they had', () => {
+  const root = document.createElement('main')
+  root.innerHTML = `${['a', 'b', 'c'].map((id) => `<p data-msg-id="${id}"><b>${id}</b></p>`).join('')}<pre>wide</pre>`
+  root.querySelectorAll('p').forEach((row, i) => {
+    row.getBoundingClientRect = () => new DOMRect(0, (i - 1) * innerHeight, 9, innerHeight)
+  })
+  ;(root.lastChild as HTMLElement).scrollLeft = 5
+  const { layer } = createIdleLayer(document, root, { w: 9, h: 9 }, '#000')
+  onTestFinished(() => layer.remove())
+  expect(layer.textContent).toBe('bwide')
+  expect([...layer.querySelectorAll('p')].map((row) => row.style.height)).toEqual(['768px', '', '768px'])
+  expect(layer.querySelector('pre')?.scrollLeft).toBe(5)
+})
+
 // Read receipts while the idle scene covers a thread: none are sent behind it, a reply that arrives meanwhile stays unread, and once
 // the thread is uncovered and painted it is read (Timeline's mark()). A thread left behind drops its pending check.
 describe('idle receipts', () => {

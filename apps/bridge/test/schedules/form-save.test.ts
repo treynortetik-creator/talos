@@ -1,7 +1,5 @@
-// "Save in my own schedule form" (`form_save` on the owner's signed schedule.patch): a create or an update from the form, no older
-// than a tap on a card may wait, is applied at once and never makes a card the apps could show (no Approve button, no "needs
-// you"). Nothing else can produce it: the field sits inside the device signature, so only the owner's device can set it, and
-// every other way to reach the bridge still ends in a card to approve.
+// `form_save` on the owner's signed schedule.patch: a create or an update from the owner's form, no older than a tap on a card may wait, is
+// applied at once without a card. The field is inside the device signature, so every other way to reach the bridge still ends in a card.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createDeviceKey, type ScheduleChangeT, signOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'

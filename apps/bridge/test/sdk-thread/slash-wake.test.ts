@@ -1,6 +1,5 @@
-// The supervisor half of a slash command for an SDK thread: the runner's tick (src/sdk-thread/wiring.ts) takes the `command` wake the hub
-// wrote, the runner runs or answers it, and every answer is posted in the thread. A wake that is too long, malformed or stale is
-// never carried out.
+// The supervisor half of a slash command for an SDK thread: the runner's tick (wiring.ts) takes the hub's `command` wake, and every answer
+// is posted in the thread.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -110,6 +109,24 @@ describe('a command wake on the runner’s tick', () => {
       expect(x.posts).toEqual([])
       expect(x.w.runner.stateOf('trip')).toBe('idle') // not parked either
     })
+})
+
+it('a command wakes a thread that sleeps and runs once; one the owner stopped stays down', async () => {
+  for (const [why, runs, says] of [
+    ['idle', ['/usage'], 'Sent /usage to the session.'],
+    ['owner', [], SLASH_WORDS.notRunning],
+  ] as const) {
+    const x = await rig()
+    await x.w.runner.park('trip', why)
+    x.command('/usage')
+    for (let i = 0; i < 20; i++) {
+      await x.w.tick()
+      await flush()
+      x.clock.advance(1000)
+    }
+    const typed = x.sdk.children.slice(1).flatMap((c) => c.inputs as Array<{ message: { content: string } }>)
+    expect([typed.map((m) => m.message.content), x.posts.map(([, text]) => text)]).toEqual([[...runs], [says]])
+  }
 })
 
 // #1821: a command the owner was told is on its way sits in a file of its own; every other writer of a thread's files runs beside it

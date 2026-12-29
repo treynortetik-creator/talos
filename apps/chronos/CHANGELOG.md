@@ -2,6 +2,9 @@
 
 ## Since 0.5.1 (in Talos, no version of its own)
 
+- **The Control Room waits for its port when another program holds it.** It ended with an error and launchd started it again every 10 seconds, for
+  as long as the port was taken; `ui.err` grew by 7 MB a day. Now it writes one line, tries again every 10 seconds and opens once the port is
+  free. Started by hand in a terminal, a taken port is still an error.
 - **`chronos runlog interrupt --reason moved|removed` ends every background run that is going.** Talos asks for it on the old Mac when its agent
   moves to another one, and when Talos is removed from a Mac (`end-runs.sh`): only the run script an owner file proves, the process group it made for the job and what the job started
   outside that group, TERM, five seconds, then KILL. The run's row says `session_ended` with the reason, and the day counts as over, so only Run now starts the job again.

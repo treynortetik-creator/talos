@@ -1,7 +1,5 @@
-// The fleet job follower (peer/fleet-follower.ts) on a real ledger and a real SQLite file: it asks each machine, in one frame for all
-// its open jobs, until the jobs are answered, survives a restart (a new follower and ledger over the same file), reads an
-// unreachable machine as no news, keeps to a daily budget, and ends only on a final refusal. The sender loop is played by the test:
-// it marks the ask rows sent, given up or refused. The far side's own answer is the real `landFleetStatus` on a second ledger.
+// The fleet job follower on a real ledger and SQLite file: one frame a machine for all its open jobs until they are answered, also after a
+// restart, within a daily budget; an unreachable machine is no news, only a final refusal ends it. The sender loop is played by the test.
 
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'

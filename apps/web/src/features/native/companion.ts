@@ -6,6 +6,7 @@
 //
 // The pet is off by default and this file does nothing visible by itself: it only keeps `web.companionFeed` honest in the
 // Mac app. An old Mac app drops the unknown message (`NativeBridge.dropped` goes up); an old page never sends it.
+
 import {
   COMPANION_REPLY_MAX,
   COMPANION_ROWS_MAX,
@@ -19,6 +20,7 @@ import {
 } from '@talos-app/protocol'
 import type { ClientState, TalosClient } from '../../lib/client.ts'
 import type { ConnectionMeta } from '../../lib/connectionMeta.ts'
+import { isOldCard } from '../../lib/historyPlace.ts'
 import { shownLinkAt } from '../../lib/linkShown.ts'
 import type { ShellBridge } from '../../lib/native/bridge.ts'
 import {
@@ -222,7 +224,7 @@ export function lastReplyText(
   threadId: string,
 ): { text: string | null; truncated: boolean } {
   const list = ownValue(messages, threadId) ?? []
-  const newest = list.findLast((m) => m.author === 'agent' && !isSpokenFollowUp(m))
+  const newest = list.findLast((m) => m.author === 'agent' && !isSpokenFollowUp(m) && !isOldCard(m))
   const raw = newest?.text
   if (typeof raw !== 'string') return { text: null, truncated: false }
   const plain = markdownToPlain(raw).replace(HOSTILE, '').replace(JOINERS, '').trim()

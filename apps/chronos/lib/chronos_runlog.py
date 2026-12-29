@@ -691,12 +691,12 @@ def closed_run(cfg, run_id):
     return None
 
 
-def schedule_run(cfg, row):
+def schedule_run(cfg, row, day_report=True):
     """A runs.jsonl row -> the ScheduleRun object the app shows."""
     jid, ds, rid = row.get("job"), row.get("ds"), row.get("run_id")
     has_report = row.get("has_report") is not False and (
         os.path.isfile(run_report_path(cfg, jid, ds, rid))
-        or os.path.isfile(C.report_path(cfg, jid, ds))
+        or (day_report and os.path.isfile(C.report_path(cfg, jid, ds)))
     )
     out = {"run_id": rid, "ds": ds, "started_at": row.get("started_at"), "runner": row.get("runner") or "headless",
            "trigger": row.get("trigger_kind") or "clock", "status": row.get("status") or ("ok" if row.get("ok") else "failed")}

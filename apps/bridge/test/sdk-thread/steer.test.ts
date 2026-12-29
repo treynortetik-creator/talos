@@ -1,7 +1,4 @@
-// An owner message that arrives while a turn runs is steered into it (src/sdk-thread/steer.ts): a priority user message with a uuid.
-// Claude names the uuid in a result's user_message_uuids when the turn folded it in. A steer the turn did not fold in is run by the CLI
-// as its own turn after the result, so that result is held: the message is delivered once, never twice and never lost.
-// The runner is the real one on the testkit's fake query (which runs an unfolded priority message as its own next turn, as the CLI does).
+// An owner message that arrives while a turn runs is steered into it (src/sdk-thread/steer.ts): delivered once, never twice, never lost.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { WORKER_POINTER_TEXT } from '@talos-app/protocol'
 import { startCanUseTool } from '@talos-app/testkit'

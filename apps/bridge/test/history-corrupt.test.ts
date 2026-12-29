@@ -113,13 +113,9 @@ function indexCheckOutcome(path: string): { rows?: string[]; code?: string; fts?
 }
 
 /**
- * Garbles 40 bytes inside one block of the search index until the check answers the way `accept` wants, and returns that
- * answer. The damage is by structure, not by file offset: each block of FTS5's own data table (`msg_fts_v2_data`, the segment
- * blocks, ids above the averages (1) and structure (10) records) is read through SQL, its bytes are found in the file by
- * content, and only those payload bytes are overwritten, so every page header and cell stays well formed and the damage is
- * in the search index alone. (Writing at fixed page offsets assumed one SQLite's page layout: on a newer one, Bun's bundled
- * 3.51+ on Linux or 3.54 here, the bytes landed in the b-tree. SQL cannot write the block itself: Bun opens databases in
- * defensive mode, where FTS5's shadow tables "may not be modified".) Each try is put back unless it is the damage wanted.
+ * Garbles 40 bytes inside one block of the search index until the check answers the way `accept` wants, and returns that answer. Each
+ * block is read through SQL and found in the file by content, so page headers and cells stay well formed on every SQLite's page layout
+ * (SQL cannot write it: Bun opens databases in defensive mode). Each try is put back unless it is the damage wanted.
  */
 function garbleSearchIndex<O extends { rows?: string[]; code?: string }>(
   path: string,
@@ -161,10 +157,8 @@ function garbleSearchIndex<O extends { rows?: string[]; code?: string }>(
   throw new Error('no search block could be damaged in that way')
 }
 /**
- * quick_check's answer when the damage is in the search index and nowhere else: every line names the FTS5 index msg_fts_v2. SQLite
- * words it differently by version (3.44-3.50: "malformed inverted index for FTS5 table main.msg_fts_v2"; newer, e.g. 3.54:
- * 'fts5: corruption found reading blob N from table "msg_fts_v2"'), so the lines are matched by what they name, not their words.
- * The bridge itself never reads these lines (history-recover.ts drops the search tables and checks again).
+ * quick_check's answer when only the search index is damaged: every line names msg_fts_v2. SQLite words it differently by version, so the
+ * lines are matched by what they name. The bridge never reads them (history-recover.ts drops the search tables and checks again).
  */
 const ftsOnly = (rows: readonly string[] | undefined): boolean =>
   Array.isArray(rows) &&

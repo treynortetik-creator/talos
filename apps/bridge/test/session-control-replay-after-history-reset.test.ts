@@ -1,6 +1,4 @@
-// A reset history forgot which owner controls it had handed over, so the relay's replay of one ran it again (`clear` twice, `fresh`
-// woke the session twice). The reset time is kept in the new history; a control signed before it (plus 2 minutes of phone clock) is
-// refused with a recorded result. Real inbound, real mod link, real damaged file; a plain restart is the control group.
+// After a history reset the relay's replay of an owner control must not run it again. Real inbound and mod link; a plain restart is the control group.
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'

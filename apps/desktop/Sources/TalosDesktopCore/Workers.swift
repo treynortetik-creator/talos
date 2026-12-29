@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The files the supervisor shares with main's bridge for Option C (docs/OPTION-C.md "Files"), and the pure rules the
 /// worker manager runs on: cap and LRU, idle parking and the pointer typing guard. The JSON shapes
@@ -783,17 +784,25 @@ public enum PointerTyper {
 }
 
 public enum ISOTime {
-  public static func string(_ t: Double) -> String {
+  /// Making a formatter costs far more than using one, and times are read several times a second. Each is used under its lock, and its
+  /// options are set here only.
+  private static let fractional = kept([.withInternetDateTime, .withFractionalSeconds])
+  private static let whole = kept([.withInternetDateTime])
+
+  private static func kept(_ options: ISO8601DateFormatter.Options) -> OSAllocatedUnfairLock<ISO8601DateFormatter> {
     let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return f.string(from: Date(timeIntervalSince1970: t))
+    f.formatOptions = options
+    return OSAllocatedUnfairLock(uncheckedState: f)
   }
 
-  public static func parse(_ s: String) -> Double? {
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = f.date(from: s) { return d.timeIntervalSince1970 }
-    f.formatOptions = [.withInternetDateTime]
-    return f.date(from: s)?.timeIntervalSince1970
+  public static func string(_ t: Double) -> String {
+    fractional.withLockUnchecked { $0.string(from: Date(timeIntervalSince1970: t)) }
+  }
+
+  public static func parse(_ s: String) -> Double? { date(s)?.timeIntervalSince1970 }
+
+  /// With or without fractions of a second.
+  static func date(_ s: String) -> Date? {
+    fractional.withLockUnchecked { $0.date(from: s) } ?? whole.withLockUnchecked { $0.date(from: s) }
   }
 }

@@ -16,8 +16,8 @@ const world = async () => {
 it('keeps only an encrypted copy of the secret', async () => {
   const x = await world()
   const c = await x.create('work')
-  const dump = JSON.stringify(x.r.relay.services.db.prepare('select * from hooks_connections').all())
-  expect(dump).not.toContain(c.secret)
+  const row = x.r.relay.services.db.prepare('select secret_enc from hooks_connections').get() as { secret_enc: Buffer }
+  expect(Buffer.from(row.secret_enc).includes(c.secret)).toBe(false)
 })
 it('revokes: the sender gets 404 at once, nothing is stored, a second delete is fine', async () => {
   const x = await world()

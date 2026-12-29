@@ -102,13 +102,19 @@ tree_unsafe() {
 # .pnpmfile.cjs loads and no other pnpm is fetched. pnpm: --ignore-scripts for the install (the root `prepare` would run git), then
 # `pnpm -r rebuild` of exactly the allowlist (the packages are dependencies of workspace members, not of the root, and -r runs only
 # those packages' own scripts, never the root's or a member's). bun: --frozen-lockfile --ignore-scripts, which runs no script of any package,
-# and only the bridge's packages (BUN_ONLY in auto-update-apply.sh). The way back needs none: DIR.previous keeps its own node_modules.
+# and only the bridge's packages (BUN_ONLY in auto-update-apply.sh). For those the release's own lock file comes first, as at the first setup
+# (scripts/install-bridge.mjs, frozen and scriptless too): from pnpm-lock.yaml a bun with an empty cache fetches every package's version list
+# (63 MB). That is a script of the release, whose sha256 was checked before it was unpacked. The way back needs none: DIR.previous keeps its own node_modules.
 archive_deps() {
   ( cd "$NEXT" || exit 1
     umask 022
     export NODE_USE_SYSTEM_CA=1   # as in deps()
     if [ "${TALOS_JS_RUNTIME:-}" = bun ] || [ -z "$PNPM_BIN" ]; then
       [ -n "$BUN_BIN" ] || exit 1   # neither given (or bun wanted and not given): no fallback to a PATH
+      if [ -n "$BUN_ONLY" ] && [ -f scripts/install-bridge.mjs ]; then
+        "$MKDIR" -p "$SNAPDIR/bridge-home" && HOME="$SNAPDIR/bridge-home" TALOS_NO_HOOKS=1 "$BUN_BIN" --no-env-file scripts/install-bridge.mjs </dev/null && exit 0
+        "$RM" -rf -- .talos-packages-*   # what it leaves only when it was killed: the next update would take it for a person's own
+      fi
       "$MKDIR" -p "$SNAPDIR/bun-home" && HOME="$SNAPDIR/bun-home" TALOS_NO_HOOKS=1 "$BUN_BIN" install --frozen-lockfile --ignore-scripts $BUN_ONLY </dev/null
     else
       # pnpm is a node script: node is looked for after the system folders, then beside pnpm itself

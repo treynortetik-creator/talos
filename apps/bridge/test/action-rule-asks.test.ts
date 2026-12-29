@@ -1,7 +1,6 @@
 // gate-reads: kit/hooks/*
-// The kit's "ask first" rules on the phone (audit item 28). The review question: can anything but the owner's signed tap on the
-// "Allow once" card (or a kind he always allows) make an approval? Each way it must not is a test here. Real live bridge, the hub
-// socket, FakeRelay and a signing FakeApp; the last block runs the REAL kit/hooks/action-rules.py the way Claude Code does.
+// The kit's "ask first" rules on the phone: nothing but the owner's signed tap on the "Allow once" card (or a kind he always allows) makes an
+// approval. Real live bridge, the hub socket, FakeRelay and a signing FakeApp; the last block runs the REAL kit/hooks/action-rules.py.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'

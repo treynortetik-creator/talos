@@ -101,7 +101,8 @@ import {
 } from './runner-util.ts'
 import { detachChild, reapChild, sayStartFailed } from './session-child.ts'
 import { folderProblem, launchChanged, launchChangeSettled, prepareSession, ranFolder } from './session-launch.ts'
-import { answerSlash, initCommandNames, type SlashAnswer, slashSeat } from './slash.ts'
+import { answerSlash, initCommandNames, SLASH_WORDS, type SlashAnswer, slashSeat } from './slash.ts'
+import { wakeForSlash } from './slash-wake.ts'
 import { SleepCompact } from './sleep-compact.ts'
 import * as retry from './start-retry.ts'
 import { moveTo, type SdkState } from './states.ts'
@@ -937,9 +938,19 @@ export class SdkThreadRunner {
 
   private readonly late = (rec: Rec): void => this.steerLate(rec, true)
 
-  /** A slash command typed on the phone for this thread: run, or answered in words (never dropped). */
-  slash(threadId: string, text: string, from: { owner?: boolean } = {}): Promise<SlashAnswer> {
-    return answerSlash(this.seat(this.recs.get(threadId)), text, from)
+  /** A slash command typed on the phone for this thread: run (a sleeping thread is woken for it), or answered in words (never dropped). */
+  async slash(threadId: string, text: string, from: { owner?: boolean } = {}): Promise<SlashAnswer> {
+    const rec = this.recs.get(threadId)
+    const inTime = await wakeForSlash(rec, text, {
+      clock: this.p.clock,
+      napping: () => !!rec && this.nap.active(rec),
+      endNap: async () => rec && this.endChild(rec, 'idle', 'parked'),
+      start: () => this.notify(threadId, 'resume'),
+      cancel: () => rec && void parkHeldStart(rec, this.p.clock, () => this.save(rec)),
+    })
+    if (!inTime) return { ok: false, text: SLASH_WORDS.stale }
+    if (this.p.runtime(threadId) !== 'sdk') return { ok: false, text: SLASH_WORDS.moved }
+    return answerSlash(this.seat(rec), text, from)
   }
 
   private seat(rec: Rec | undefined) {

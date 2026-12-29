@@ -70,10 +70,8 @@ const receiptsFor = (hh: Harness, messageId: string) =>
     (r) => r.direction === 'from_bridge' && r.raw.type === 'receipt' && r.raw.message_id === messageId,
   )
 
-/**
- * Everything the bridge had queued has run, and everything it sent for that has reached the relay: the inbound queue and lanes
- * are idle, and a marker frame sent after them has been recorded (the socket keeps its order, so what came before it is in).
- */
+// Everything the bridge had queued has run and reached the relay: the inbound queue and lanes are idle, and a marker frame sent after them
+// has been recorded (the socket keeps its order).
 let flushes = 0
 async function settled(hh: Harness) {
   await hh.bridge.inbound?.idle()

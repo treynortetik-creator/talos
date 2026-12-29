@@ -1,4 +1,4 @@
-// First setup only. Keep bun.lock out of the checkout root, where it would change how updates install.
+// First setup, and an update of a downloaded folder without pnpm. Keep bun.lock out of the checkout root, where it would change how updates install.
 import {
   lstatSync,
   mkdirSync,

@@ -20,6 +20,9 @@ export const byPlace = (a: MessageT, b: MessageT): number =>
   (placeSeqOf(a) ?? Number.MAX_SAFE_INTEGER) - (placeSeqOf(b) ?? Number.MAX_SAFE_INTEGER) ||
   Number(a.seq === undefined) - Number(b.seq === undefined)
 
+/** A card row from the Mac's history: it has no number and no place, so it stands last in a list whenever it was sent. */
+export const isOldCard = (m: MessageT): boolean => m.kind === 'card' && m.seq === undefined
+
 /** Card rows keep no place: the timeline puts them by their card's state and time. */
 const placeable = (m: MessageT) => m.seq === undefined && m.kind !== 'card'
 

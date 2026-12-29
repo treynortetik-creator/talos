@@ -22,7 +22,7 @@ carry_jobs() { # carry_jobs <checkout> <release sha> <owner/repo> <required job>
       { carry_no "'$old' is not the full sha of an older commit of ${sha:0:7}"; return 1; }
     row="$(carry_status "$repo" "$old" "$ctx")" || { carry_no "the statuses of ${old:0:7} cannot be read"; return 1; }
     IFS=$'\t' read -r state desc at who url <<<"${row%%$'\n'*}" # the newest
-    [ "$state" = success ] && [ "$who" = "github-actions[bot]" ] && case "$desc" in *[Ss]kipped*) false ;; "passed on ci-runner"*) true ;; *) false ;; esac ||
+    [ "$state" = success ] && [ "$who" = "github-actions[bot]" ] && case "$desc" in *[Ss]kipped* | *"not run now"*) false ;; "passed on ci-runner"*) true ;; *) false ;; esac ||
       { carry_no "on ${old:0:7} it is ${state:-missing} (\"$desc\"), not a pass of our runner"; return 1; }
     [ "$job" != check ] || case "$desc" in *" (release)"*) ;; *) carry_no "on ${old:0:7} it is not a release run's"; return 1 ;; esac
     node -e 'const s = ((process.argv[2] ? Date.parse(process.argv[2]) : Date.now()) - Date.parse(process.argv[1])) / 1000; process.exit(s >= -60 && s <= 86400 ? 0 : 1)' "$at" "${RELEASE_CARRY_AT:-}" || { carry_no "it passed on ${old:0:7} at $at, more than a day before the dispatch"; return 1; }

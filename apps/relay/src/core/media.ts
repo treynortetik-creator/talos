@@ -19,7 +19,6 @@ import {
   type AttachmentRefT,
   declaredFileType,
   newId,
-  sha256Hex,
   storedMime,
   TEXT_FILE_TYPES,
 } from '@talos-app/protocol'
@@ -27,6 +26,7 @@ import type { Clock, CryptoService, Logger, MediaStore } from '../services.ts'
 import { liveMediaBlobs, mediaBlobName } from './media-blobs.ts'
 import { bridgeMime, kindForMime, opensWithPageTag, sniffMime } from './sniff.ts'
 import type { MediaRow, Store } from './store.ts'
+import { fileSha256 } from './util.ts'
 import { type DiskSpace, hasRoomFor, readDiskSpace } from './volume.ts'
 
 export type SaveArgs = {
@@ -224,7 +224,7 @@ export class FileMediaStore implements MediaStore {
     const mime =
       args.origin === 'bridge' ? bridgeMime(sniffed, args.claimedMime) : storedMime(args.declaredType ?? null, sniffed)
     if (args.appCsp && mime !== 'text/html') throw new Error('an app CSP goes only with an HTML page')
-    const sha256 = sha256Hex(args.bytes)
+    const sha256 = fileSha256(args.bytes)
     const name = cleanName(args.name)
     const blob = this.crypto.encrypt(args.bytes, `media:${id}`)
     const blobName = `${id}.${sha256}.bin`

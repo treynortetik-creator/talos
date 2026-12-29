@@ -1,6 +1,4 @@
-// memory.graph (src/memory/graph.ts): every visible note and the [[links]] between them, resolved as memory.file resolves
-// them, each pair once, never a note to itself, nothing to a hidden or missing note; titles cleaned; all of it in
-// pages of one frame each. Neutral note names only.
+// memory.graph (src/memory/graph.ts): every visible note and the links between them, none to a hidden or missing note.
 import { describe, expect, test } from 'bun:test'
 import { MemoryGraphResultFrame } from '@talos-app/protocol'
 import { buildGraph, type GraphInput } from '../src/memory/graph.ts'

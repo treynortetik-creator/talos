@@ -107,4 +107,15 @@ struct StaleHelperTests {
     AutoUpdaterCatchupTests.drive(r, u, max: 5)
     #expect(asked.get() == [r.a], "then exactly one")
   }
+
+  @Test func aHelperOnTheKitsCodeIsAskedAboutOnceThoughNothingIsEverQuiet() throws {
+    let r = try AutoUpdaterTests.Rig()
+    let asked = AutoUpdaterTests.Box(0)
+    let u = AutoUpdaterCatchupTests.launch(r, commit: r.a, hooks: { [a = r.a] h in
+      h.look = { ["main_active"] }
+      h.helperRunsCommit = { head in asked.edit { $0 += 1 }; return head == a }
+    })
+    AutoUpdaterCatchupTests.drive(r, u, max: 6)
+    #expect(asked.get() == 1)
+  }
 }

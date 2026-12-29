@@ -1,6 +1,4 @@
-// R0754 step 1b: a thread session loads no key. Its files and pages go through the live bridge on the session's own hub connection:
-// a real live bridge (the harness) with its hub socket and the fake relay, and a real worker-mode Bridge made `keyless` as server.ts
-// makes it. The relay sees only the main bridge's signed calls; the session holds nothing that signs.
+// R0754 step 1b: a thread session holds nothing that signs; its files and pages go through the live bridge on the session's own hub connection.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import {

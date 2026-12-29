@@ -1,6 +1,4 @@
-// "Choose…" inside the Mac app: the page asks the Mac for its own open panel (`pick_folder`), and the Mac answers
-// `folder_picked` with the folder or null. The path then goes through the same thread patch as typing. A Mac app that
-// does not list `pick-folder` in its user agent (an older one) gets the in-app browser instead of a question nobody answers.
+// "Choose…" inside the Mac app: the page asks the Mac for its own open panel (`pick_folder`), and the Mac answers `folder_picked` with the folder or null. The path then goes through the same thread patch as typing. A Mac app that does not list `pick-folder` in its user agent (an older one) gets the in-app browser instead of a question nobody answers.
 import {
   AgentConfig,
   type AgentConfigT,
@@ -111,6 +109,7 @@ describe('Choose… in the Mac app', () => {
 
   it('an answer to a request nobody made is ignored', async () => {
     const c = await mount()
+    await userEvent.click(choose())
     await act(async () => {
       getShell()?.bridge.receive({ type: 'folder_picked', req: 'nobody', path: `${HOME}/Projects` })
     })

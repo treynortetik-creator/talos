@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { MODEL_SWITCH_TIMEOUT_MS, type ModControlT, newUlid } from '@talos-app/protocol'
-import { FakeMod, fakeClock, waitFor } from '@talos-app/testkit'
+import { FakeMod, fakeClock, t, waitFor } from '@talos-app/testkit'
 import { startHarness } from './helpers.ts'
 import { signingLink } from './mod-sign.ts'
 
 type H = Awaited<ReturnType<typeof startHarness>>
 let h: H | undefined
+setDefaultTimeout(t(15_000)) // above the sum of a test's waits
 afterEach(async () => {
   await h?.stop()
   h = undefined
@@ -117,10 +118,12 @@ describe('session.control through the real bridge', () => {
     const controls = await nextControls(sync, 'compact delivered')
     await mod.execute(controls[0] as ModControlT)
     sync() // the result travels on the next sync
-    const first = await resultFor(h, f.control_id as string)
-    expect(first.ok).toBe(true)
+    expect((await resultFor(h, f.control_id as string)).ok).toBe(true)
     // the relay replays the frame after a restart: same control, stored result back, nothing queued for the mod
     h.bridge.ctx.session.onControl({ ...(f as Record<string, unknown>), id: newUlid() } as never, () => {})
     expect(sync()).toEqual([])
+    const sent = () =>
+      h?.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.control_id === f.control_id).length
+    await waitFor(() => sent() === 2, 4000, 'the result sent again')
   })
 })

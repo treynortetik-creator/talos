@@ -40,11 +40,9 @@ function spy(handler: (c: Call) => Partial<SecretSpawnResult> = () => ({})) {
 }
 
 /**
- * A fake secret-tool with a real item table, behaving as secret-tool 0.21 with gnome-keyring 51 does:
- * - down: no bus, every call exits 1 with a message
- * - locked: lookup and clear exit 1 SAY NOTHING (like a missing item) and clear removes nothing; search still lists the item;
- *   store fails with a message
- * - cannotStore: answers lookups (quiet misses) but every store fails (headless WSL: no collection, no prompter)
+ * A fake secret-tool with a real item table, as 0.21 behaves with gnome-keyring 51. down: no bus, every call exits 1 with a message.
+ * locked: lookup and clear exit 1 silently (like a missing item), clear removes nothing, search still lists, store fails with a message.
+ * cannotStore: quiet misses on lookup, every store fails (headless WSL: no collection, no prompter).
  */
 function fakeSecretTool(opts: { down?: boolean; locked?: boolean; cannotStore?: boolean; onStore?: () => void } = {}) {
   const items = new Map<string, string>()

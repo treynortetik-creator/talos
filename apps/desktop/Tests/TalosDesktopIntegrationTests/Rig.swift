@@ -357,13 +357,9 @@ final class Rig: @unchecked Sendable {
   func phase() -> Supervisor.Phase { sup.status.phase }
 
   /// Launches a helper this test owns (a lookalike, a fake poller, a fake other session). Killed in teardown by pid.
-  ///
-  /// A fixture that renames itself (`exec -a NAME /bin/sleep`) is a plain `bash holder.sh` until its `exec` runs, and the fixed
-  /// 150 ms below is not always enough. The takeover check looks at the command line once, so a test that started the check in
-  /// that gap saw no poller (the real runner, 2026-11-01: argv still `/bin/bash holder.sh` when `spawn` returned; the same process
-  /// blocked fine once it had exec'd). On the self-hosted runner this test failed in every run before the wait (four commits) and on
-  /// the owner's Mac it passed; why the `exec` is that much slower there is not known. `commandLineHas` waits for the name the
-  /// test relies on, and fails with what it saw if the name never shows.
+  /// A fixture that renames itself (`exec -a NAME /bin/sleep`) is a plain `bash holder.sh` until its `exec` runs, which can take longer than
+  /// the fixed 150 ms below (OBSERVED on the self-hosted runner, 2026-11-01), and the takeover check looks at the command line once.
+  /// `commandLineHas` waits for the name the test relies on, and fails with what it saw if the name never shows.
   func spawn(_ argv: [String], cwd: String? = nil, commandLineHas: String? = nil) throws -> Int32 {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: argv[0])
@@ -546,12 +542,10 @@ func completeLines(_ path: String) -> [String] {
 }
 
 extension LocalProcess {
-  /// What the owner types into a viewer, written straight to the viewer's pty. `send(data:)` goes through a DispatchIO at default
-  /// QoS, and in a full run the @Tests that block in `usleep` hold every cooperative thread (OBSERVED, 2026-11-07: the viewer's
-  /// Enter reached the pty 22 to 24 s after the test sent it, two runs in a row; see
-  /// `anEnterGetsThroughWhileTheDispatchPoolIsStarved` for how the pool is held). The viewer tests are about what tmux does with
-  /// the bytes, not about how SwiftTerm queues them, so they must not wait on that queue. The descriptor is non-blocking, so a
-  /// full pty buffer (`EAGAIN`) is retried, bounded. False when the process is gone or the bytes did not all go in.
+  /// What the owner types into a viewer, written straight to the viewer's pty. `send(data:)` goes through a DispatchIO at default QoS, and in a
+  /// full run the @Tests that block in `usleep` hold every cooperative thread (OBSERVED: an Enter reached the pty 22 to 24 s late; see
+  /// `anEnterGetsThroughWhileTheDispatchPoolIsStarved`). The descriptor is non-blocking, so a full pty buffer (`EAGAIN`) is retried, bounded.
+  /// False when the process is gone or the bytes did not all go in.
   @discardableResult
   func typeDirectly(_ data: ArraySlice<UInt8>) -> Bool {
     let fd = childfd

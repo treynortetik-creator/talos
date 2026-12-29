@@ -312,8 +312,9 @@ class TestRevert(Base):
     def test_a_forged_ledger_path_is_not_followed(self):
         outside = os.path.join(TMP, "outside.md")
         open(outside, "w").write("keep me " + NEW)
-        w("memory/dream/2026-10-20/applied.json", json.dumps({"corrections": [{"id": "x", "file": "../outside.md", "old": OLD, "new": NEW,
-                                                                              "before_sha": "a", "after_sha": "b"}]}))
+        e = {"id": "x", "file": "../outside.md", "old": OLD, "new": NEW, "before_sha": "a", "after_sha": "b"}
+        e["seal"] = self.m["common"].corr_seal("2026-10-20", e)                      # sealed, so only the path can stop it
+        w("memory/dream/2026-10-20/applied.json", json.dumps({"corrections": [e]}))
         self.invoke("revert", "2026-10-20", expected=1)
         self.assertEqual(open(outside).read(), "keep me " + NEW)
 

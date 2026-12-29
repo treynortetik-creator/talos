@@ -7,9 +7,8 @@ import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { armed } from '../helpers/arm.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
-// The private card for a password or key (SecretCard.tsx, SecretField.tsx, #2464) against the fake Mac (lib/fakeSecret.ts), which seals
-// and opens with the real code. Every value here is made up. The words are the spec's; the value must be nowhere but the field until it
-// is saved, and then only in the fake Mac's file.
+// The private card for a password or key (#2464) against the fake Mac, which seals and opens with the real code. Every value is made
+// up, and must be nowhere but the field until it is saved.
 describe('secret card', () => {
   const VALUE = 'fake-test-value-0000 $x "q" #c'
 

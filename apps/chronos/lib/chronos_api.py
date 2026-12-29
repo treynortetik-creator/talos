@@ -84,12 +84,13 @@ def _recent_runs(cfg, jid, rows=None):
     failed-/stalled-/ran- marker (no run row)."""
     rows = [r for r in (rows if rows is not None else RL.run_rows(cfg, jid)) if r.get("job") == jid]
     out = []
+    last = {r.get("ds"): r for r in rows}
     for r in rows:
         try:
             ts = float(r.get("start_ts") or 0)
         except (ValueError, TypeError):
             ts = 0.0             # a hand-edited or old row: keep it, sort it first within its day
-        out.append((str(r.get("ds") or ""), ts, RL.schedule_run(cfg, r)))
+        out.append((str(r.get("ds") or ""), ts, RL.schedule_run(cfg, r, last[r.get("ds")] is r)))
     seen = set(x[0] for x in out)
     try:
         names = os.listdir(cfg["state_dir"])
@@ -364,7 +365,7 @@ def report(cfg, args, stdin=None):
     if got is None:
         raise W.WriteError("not_found", "no report stored for that run")
     text, truncated = got
-    run = RL.schedule_run(cfg, row) if row is not None else {}
+    run = RL.schedule_run(cfg, row, row is latest) if row is not None else {}
     out = {"job_id": jid, "date_key": ds, "run_id": row.get("run_id") if row else None, "status": run.get("status"),
            "runner": run.get("runner"), "started_at": run.get("started_at"), "ended_at": run.get("ended_at"),
            "report": text, "truncated": truncated}
@@ -392,7 +393,8 @@ def run_result(cfg, args):
         text = report(cfg, [args[0], "--run", args[1]], "").get("report")
     except W.WriteError:
         text = None                      # a run that left no report is still a run
-    return {"run": RL.schedule_run(cfg, row), "report": text}
+    newest = [r for r in RL.run_rows(cfg, args[0]) if r.get("ds") == row.get("ds")][-1]
+    return {"run": RL.schedule_run(cfg, row, newest == row), "report": text}
 
 
 def approved(cfg, jid):

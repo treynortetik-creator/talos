@@ -73,6 +73,12 @@ defineEphemeralFramesContract('real relay + FakeBridge', {
         await bridge.close()
         await waitFor(() => !w.relay.relay.services.bus.bridgeOnline(), 3000, 'relay sees the bridge gone')
       },
+      bridgeOnline: async () => {
+        bridge = await k
+          .bridge({ pinnedDevices: { [app.device.deviceId]: app.device.publicJwk }, autoReply: false })
+          .connect()
+        await waitFor(() => w.relay.relay.services.bus.bridgeOnline(), 3000, 'relay sees the bridge again')
+      },
       freshCatchup: async () => {
         const fresh = await k.connectedApp()
         fresh.send({ type: 'catchup.request', since_seq: 0 })

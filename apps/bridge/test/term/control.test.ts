@@ -1,6 +1,4 @@
-// tmux control mode, read as BYTES (src/term/control.ts): the escapes, a chunk that ends anywhere, the replies to our own commands
-// and not to the attach, and the keyframe that redraws a pane. The `%output` lines below are byte copies of what tmux 3.8 printed
-// for the commands noted beside them (a real run, see tmux-real.test.ts for the live one).
+// tmux control mode, read as BYTES (src/term/control.ts). The `%output` lines are byte copies of what tmux 3.8 printed for the commands beside them.
 import { describe, expect, test } from 'bun:test'
 import {
   ControlParser,

@@ -100,6 +100,7 @@ final class OwnServerHost: ObservableObject {
     guard watching == nil else { return }
     watching = Task { [weak self] in
       var care = OwnServerCare()
+      let look = OwnServerLook()
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(OwnServerCare.look))
         guard let self else { return }
@@ -115,7 +116,7 @@ final class OwnServerHost: ObservableObject {
           self.connect(model: model)
           continue
         }
-        let ok = await Self.answers(relay)
+        let ok = await look.answers(relay)
         guard self.turning == nil, web.relay == relay, !RemoveTalos.shared.isRunning else { continue }
         switch care.saw(answers: ok, at: ProcessInfo.processInfo.systemUptime) {
         case .nothing: break
@@ -128,15 +129,6 @@ final class OwnServerHost: ObservableObject {
         }
       }
     }
-  }
-
-  private static func answers(_ relay: RelayOrigin) async -> Bool {
-    var ask = URLRequest(url: relay.url.appending(path: "healthz"))
-    ask.timeoutInterval = OwnServerCare.wait
-    let session = URLSession(configuration: .ephemeral, delegate: OwnServerPin.Delegate(), delegateQueue: nil)
-    defer { session.finishTasksAndInvalidate() }
-    guard let (body, answer) = try? await session.data(for: ask), let status = (answer as? HTTPURLResponse)?.statusCode else { return false }
-    return RelayHealth.ok(status: status, body: body)
   }
 
   /// The own server is switched off or doesn't start: this Mac gets the chat window, which needs none, with the same messages.

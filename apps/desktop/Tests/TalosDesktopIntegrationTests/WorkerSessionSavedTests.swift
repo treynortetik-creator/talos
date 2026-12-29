@@ -58,8 +58,8 @@ struct WorkerSessionSavedTests {
   @Test func aFileUnderAnotherFolderNameIsResumedNotStartedOver() throws {
     let t = try R()
     defer { t.r.teardown() }
-    try t.r.wake("trip")
-    let sid = try t.up(1)
+    try t.startQuiet()  // no turn: only a file found under the other name can make this resume
+    let sid = try t.up(1, typed: 0)
     try t.save(sid, claudeDir: t.home, folder: "-home-alex-somewhere-else", lines: "{\"type\":\"user\"}\n{\"type\":\"assistant\"}\n")
     try t.crashThenMessage()
     #expect(t.r.wait(10) { t.r.state("trip") == "failed" }, "\(t.r.why("trip"))")

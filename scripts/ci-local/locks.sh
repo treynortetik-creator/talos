@@ -258,6 +258,8 @@ ci_end_run() { # ci_end_run <record dir> [locks dir] [own]: stop everything a ru
   ci_settle_run "$rec" # first, in parallel and quick: a runner gives a cancelled job only seconds
   ci_stop_groups "$rec/groups" "${3:-}" # own: the run itself ending (its cleanup, its watchdog); else a reap of a run that is gone
   [ ! -f "$rec/worktree" ] || ci_kill_inside "$(cat "$rec/worktree")"
+  # the desktop job's kept checkout, named only while its job has it (jobs-swift.sh), so before the run's locks go
+  [ ! -s "$rec/kept" ] || [ -L "$(cat "$rec/kept")" ] || ci_kill_inside "$(cat "$rec/kept")"
   [ ! -s "$rec/container" ] || docker rm -f "$(cat "$rec/container")" >/dev/null 2>&1
   [ ! -s "$rec/image" ] || docker image rm -f "$(cat "$rec/image")" >/dev/null 2>&1
   [ ! -e "$rec/colima-start" ] || { vm=1; cprof="$(cat "$rec/colima-start" 2>/dev/null)"; } # docker_up's marker: the profile; stopped last, below
@@ -270,6 +272,8 @@ ci_end_run() { # ci_end_run <record dir> [locks dir] [own]: stop everything a ru
   # what makes the directory ours to empty. chmod first: a read-only folder (a real kit release is) must not jam the slot.
   [ ! -s "$rec/tmp" ] || case "$(cat "$rec/tmp")" in */talos-ci-s[0-9]* | */talos-hv-s[0-9]*) chmod -R u+w "$(cat "$rec/tmp")" 2>/dev/null; rm -rf "$(cat "$rec/tmp")" ;; esac
   [ -z "${2:-}" ] || [ ! -s "$rec/owner" ] || ci_release_owned "$2" "$(cat "$rec/owner")"
+  # a release's build folder (jobs-swift.sh), before the record: cut off here, the record stays and the next reap finishes
+  [ ! -e "$rec/swift-build" ] || rm -rf "${rec:?}/swift-build"
   rm -rf "$rec"
   # Last, so a kill in the wait leaves no lock or record. A cut-off colima start leaves a half-up VM (a guest with its dockerd cut
   # off may still say running) that fails the next start and `docker info`: stopped if 3 looks, 2 s apart, at the marker's VM all fail.

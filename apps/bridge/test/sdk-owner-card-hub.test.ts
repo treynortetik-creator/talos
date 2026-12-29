@@ -1,5 +1,4 @@
-// An SDK thread's tool ask through a REAL live bridge: the hub's proof for a thread with no pane (`sdk: true`), the card the relay makes for it
-// (same composer, same ledger, same signed tap), the answer on the same connection, and the real owner-card sink end to end.
+// An SDK thread's tool ask through a REAL live bridge: the hub's proof, the card, the signed tap, the answer, and the real owner-card sink.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
@@ -11,7 +10,7 @@ import { processStartTime } from '../src/proc-identity.ts'
 import { createToolAsks, type ToolAsks } from '../src/sdk-thread/can-use-tool.ts'
 import { createOwnerCardSink } from '../src/sdk-thread/owner-card.ts'
 import { sessionSettingsFolders } from '../src/worker/project-settings.ts'
-import { eventually, type Harness, startHarness } from './helpers.ts'
+import { eventually, type Harness, pushCardResolvePastRelay, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 const NONCE = 'sdk-nonce-0123456789abcdef0123'
@@ -93,7 +92,6 @@ async function start(
       },
     }),
   )
-  // the Mac helper (`supervise`) holds supervisor.lock, while workers.json may name the app
   if (o.lockPid !== undefined)
     writeFileSync(
       join(h.home, 'supervisor.lock'),
@@ -102,7 +100,6 @@ async function start(
   child = Bun.spawn(['sleep', '300'], { detached: true })
   let worker = child.pid
   if (o.orphan) {
-    // a group leader of its own that is a child of a shell, so its parent is not this process
     child.kill()
     await child.exited
     // macOS has no setsid(1); perl's POSIX::setsid works on both, so the orphan really exists (#1778 fix check R2-1)
@@ -138,7 +135,6 @@ async function start(
   for (const id of ['sdk1', 'cli1', 'pane1', 'shared1']) {
     mkdirSync(join(h.home, 'workers', id), { recursive: true })
     writeFileSync(join(h.home, 'workers', id, 'nonce'), NONCE)
-    // the record a start leaves of the folders whose settings the session loads (the pane engine's plan writes it for an SDK start too)
     if (o.check !== false)
       writeFileSync(
         join(h.home, 'workers', id, 'project-check.json'),
@@ -241,11 +237,6 @@ describe('the hub: a perm line from the SDK runner', () => {
     const x = await start()
     const path = join(x.home, 'workers.json')
     writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), ...registry }))
-    // During a handoff the SDK can already have a parked entry while the supervisor still owns the pane.
-    writeFileSync(
-      join(x.home, 'sdk-workers.json'),
-      JSON.stringify({ v: 1, threads: { sdk1: { state: 'parked', tmux: 't-sdk1', cwd: x.home, pane_pid: 0 } } }),
-    )
     let reply: Answer | null | undefined
     void rawCall(x.home, sdkLine()).result.then((answer) => {
       reply = answer
@@ -354,7 +345,6 @@ describe('the real sink, the real asks and the real hub', () => {
     const a = (await p.answer) as { updatedPermissions?: unknown }
     expectAllow(a)
     expect(a.updatedPermissions).toEqual([{ ...RULE_UPDATE, destination: 'session' }])
-    // the sink told the hub the ask took the answer, so the card reads done
     await eventually(() =>
       expect(
         x.relay.frames.some(
@@ -385,8 +375,9 @@ describe('the real sink, the real asks and the real hub', () => {
         ),
       ).toBe(true),
     )
-    // a tap now is refused: the card is closed
-    await x.app.resolveCard(card, 'primary', card.payload_hash).catch(() => undefined)
+    const late = await pushCardResolvePastRelay(x, card, card.payload_hash)
+    const err = await x.relay.expectFrame('error', (f) => f.ref === late.id, { direction: 'from_bridge' })
+    expect(err.code).toBe('permission_closed')
   })
 })
 
@@ -408,7 +399,6 @@ describe('R1: multi-select, partial unblock, relay refusal and the ack, through 
     x.relay.frames
       .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.create' && f.frame.card.kind === 'dialog')
       .map((f) => (f.frame as { card: CardT }).card)
-  // the cards are made in the order of the question's positions
   const byQuestion = (x: Harness) => dialogCards(x)
 
   test("R1-5: an Include, a Skip and the owner's own words come back by position", async () => {

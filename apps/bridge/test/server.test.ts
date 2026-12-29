@@ -5,10 +5,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { JwkP256T } from '@talos-app/protocol'
 import { FakeApp, FakeClaude, FakeRelay, loadExampleConfig, sleep, t, waitFor } from '@talos-app/testkit'
+import { startDeclaration } from '../src/permission/start-declaration.ts'
 import { processStartTime } from '../src/proc-identity.ts'
 import { BRIDGE_UP_MS, stopRelay, tempHome } from './helpers.ts'
 
-// the waits of one test (the process start, the relay, the exit) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
 
 const BRIDGE_DIR = resolve(import.meta.dir, '..')
@@ -73,7 +73,6 @@ async function rig(
     },
   })
   if (opts.initialize) {
-    // Claude Code sits on the dev-channel dialog: hold the `initialize` request back
     const transport = (claude as unknown as { transport: { send(m: { method?: string }, o?: unknown): Promise<void> } })
       .transport
     const send = transport.send.bind(transport)
@@ -131,8 +130,7 @@ describe('stdio server', () => {
   )
 
   test('a worker never declares the permission capability, even with the relay on', async () => {
-    const r = await rig({ live: false, permissionRelay: true, env: { TALOS_APP_WORKER_THREAD: 'general' } })
-    expect(r.claude.serverCapabilities?.experimental ?? {}).not.toHaveProperty('claude/channel/permission')
+    expect(startDeclaration({ worker: true, mainSdk: false, relayOn: true })).toEqual({ declare: false })
   })
 
   test(

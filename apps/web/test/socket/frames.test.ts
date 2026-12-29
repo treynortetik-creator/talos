@@ -64,8 +64,7 @@ describe('socket frames cards', () => {
   })
 })
 
-// The catch-up family (src/lib/socket-frames-catchup.ts): ready, batches, the reset and the summary still move the store
-// and lastSeq the way they did inside createSocketClient.
+// The catch-up family (src/lib/socket-frames-catchup.ts): ready, batches, the reset and the summary still move the store and lastSeq the way they did inside createSocketClient.
 describe('socket frames catchup', () => {
   const row = (id: string, seq?: number) => ({
     id,
@@ -122,8 +121,7 @@ describe('socket frames catchup', () => {
   })
 })
 
-// The chat family (src/lib/socket-frames-chat.ts): a frame of each kind still reaches the store the way it did when the
-// handlers lived inside createSocketClient.
+// The chat family (src/lib/socket-frames-chat.ts): a frame of each kind still reaches the store the way it did when the handlers lived inside createSocketClient.
 describe('socket frames chat', () => {
   const agentRow = (id: string, text: string) => ({
     id,
@@ -254,8 +252,7 @@ describe('socket frames delivery', () => {
   })
 })
 
-// The agent's reply as it is being written (protocol reply-partial.ts): the text so far is kept in memory by thread, grows in place, goes
-// when the real message arrives in the same update, when the reply is refused, and when the connection is new. Never a row, never saved.
+// The agent's reply as it is being written (protocol reply-partial.ts): the text so far is kept in memory by thread, grows in place, goes when the real message arrives in the same update, when the reply is refused, and when the connection is new. Never a row, never saved.
 describe('socket frames live reply', () => {
   const partial = (text: string, over: Record<string, unknown> = {}) =>
     mkFrame('reply.partial', { thread_id: 'general', key: 'toolu_1', text, state: 'writing', ...over } as never)
@@ -296,8 +293,7 @@ describe('socket frames live reply', () => {
   })
 })
 
-// The last pane lines of a quiet session (protocol quiet-lines.ts): the app says in its hello that it reads them, keeps what arrives IN MEMORY only
-// (never in the thread's rows, the saved cache or the sequence), and cleans it again before it can be drawn.
+// The last pane lines of a quiet session (protocol quiet-lines.ts): the app says in its hello that it reads them, keeps what arrives IN MEMORY only (never in the thread's rows, the saved cache or the sequence), and cleans it again before it can be drawn.
 describe('socket frames quiet lines', () => {
   const frame = (id: string, lines: unknown) =>
     mkFrame('quiet.lines', { message_id: id, thread_id: 'general', lines } as never)
@@ -312,7 +308,7 @@ describe('socket frames quiet lines', () => {
       expect(got).toHaveLength(3)
       expect(JSON.stringify(got)).not.toContain(GH)
       expect(JSON.stringify(got)).not.toContain('me@example.com')
-      expect(JSON.stringify(got)).not.toContain('')
+      expect([...got.join('')].some((c) => c.charCodeAt(0) < 32)).toBe(false)
     })
   })
 })
@@ -365,8 +361,7 @@ describe('socket frames threads', () => {
   })
 })
 
-// What every device does with the Mac's row about a message the owner edited or withdrew while it waited (lib/socket-state.ts), and what
-// the client makes of the Mac's answer (lib/socketWaiting.ts).
+// What every device does with the Mac's row about a message the owner edited or withdrew while it waited (lib/socket-state.ts), and what the client makes of the Mac's answer (lib/socketWaiting.ts).
 describe('waiting change', () => {
   const rows = () => client.store.getState().messages.general ?? []
   const base = {

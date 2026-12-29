@@ -434,7 +434,7 @@ struct LivePhonePairingGuiTests {
     #expect(p.phase == .mismatch)
     let links = events.filter { if case .pairLink = $0 { return true } else { return false } }.count
     live.start()  // the next code
-    #expect(await pumpUntil(8) { events.filter { if case .pairLink = $0 { return true } else { return false } }.count > links || p.link != nil })
+    #expect(await pumpUntil(8) { events.filter { if case .pairLink = $0 { return true } else { return false } }.count > links })
     live.cancel()
   }
 }

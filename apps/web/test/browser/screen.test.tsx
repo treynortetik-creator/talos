@@ -92,14 +92,6 @@ describe('the page', () => {
       { type: 'click', x: 0, y: 0, button: 'left', count: 1 },
     ])
   })
-  it('keeps nothing typed or drawn: no storage, and no typed text in the page', async () => {
-    await live()
-    const stage = screen.getByTestId('browser-stage')
-    fireEvent.keyDown(stage, { key: 's', code: 'KeyS' })
-    await settle()
-    expect(localStorage.length + sessionStorage.length).toBe(0)
-    expect(document.body.innerHTML).not.toContain('secret-typed-value')
-  })
 })
 
 describe('the phone', () => {
@@ -131,5 +123,15 @@ describe('the phone', () => {
     ).toEqual(['h', 'i', 'Backspace:true', 'Backspace:false', 'Enter:true', 'Enter:false'])
     // what was typed is not left in the input: it holds the one sentinel, whatever was typed
     expect(input.value.replace(/[​]/g, '')).toBe('')
+  })
+  it('keeps nothing typed or drawn: no storage, and no typed text in the page', async () => {
+    await live()
+    const input = screen.getByTestId('browser-type-input')
+    const data = 'secret-typed-value'
+    fireEvent(input, new InputEvent('beforeinput', { inputType: 'insertText', data, bubbles: true }))
+    await settle()
+    expect(inputs()).toEqual([{ type: 'text', s: data }])
+    expect(localStorage.length + sessionStorage.length).toBe(0)
+    expect(document.body.innerHTML).not.toContain(data)
   })
 })

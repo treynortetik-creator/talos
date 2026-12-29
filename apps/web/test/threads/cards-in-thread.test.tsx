@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetEditDrafts, saveEditDraft } from '../../src/features/cards/editDrafts.ts'
 import { resetComposer, useComposerStore } from '../../src/features/composer/composerStore.ts'
 import type { FindRequest } from '../../src/features/find/ThreadFind.tsx'
-import { resetFailedTaps } from '../../src/features/threads/ChoiceButtons.tsx'
+import { lastReplyText } from '../../src/features/native/companion.ts'
+import { resetFailedTaps, shownChoicesIds } from '../../src/features/threads/ChoiceButtons.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { Timeline } from '../../src/features/threads/Timeline.tsx'
 import { withoutGuess } from '../../src/lib/cardCache.ts'
@@ -160,6 +161,14 @@ describe('choice buttons', () => {
       fireEvent.click(armed(screen.getByRole('button', { name: 'No' })))
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
       expect(send).toHaveBeenCalledWith({ threadId: 'general', text: 'Yes', replyTo: m.id })
+    })
+
+    it('a card row from the history has no number: the question before it stays open and stays the newest reply', () => {
+      const q = msg({ seq: 1 })
+      const card = { ...msg({ id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4V9', kind: 'card' }), choices: undefined } as MessageT
+      expect(shownChoicesIds([q, card], true)).toEqual([q.id])
+      expect(lastReplyText({ general: [q, card] }, 'general').text).toBe('Shall I go on?') // the Mac's popup
+      expect(shownChoicesIds([q, { ...card, seq: 2 }], true)).toEqual([])
     })
 
     it('a choice is drawn and sent as plain text, never a link or markup', () => {

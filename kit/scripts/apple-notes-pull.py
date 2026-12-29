@@ -81,23 +81,51 @@ def osascript(script: str) -> str:
     return p.stdout
 
 
-def list_folders() -> list[tuple[str, int]]:
+def list_folders() -> list[tuple[str, str, int]]:
+    """(account, folder, note count) for every folder, so two accounts that
+    both have a folder called Notes show up as two rows."""
     out = osascript(
         'tell application "Notes"\n'
         '  set acc to ""\n'
-        '  repeat with f in folders\n'
-        '    set acc to acc & (name of f) & "\\t" & (count of notes of f) & linefeed\n'
+        '  repeat with a in accounts\n'
+        '    repeat with f in folders of a\n'
+        '      set acc to acc & (name of a) & "\\t" & (name of f) & "\\t" & (count of notes of f) & linefeed\n'
+        '    end repeat\n'
         '  end repeat\n'
         '  return acc\n'
         'end tell'
     )
     rows = []
     for line in out.splitlines():
-        if "\t" in line:
-            name, _, n = line.rpartition("\t")
-            if name.strip():
-                rows.append((name.strip(), int(n.strip() or 0)))
+        parts = line.split("\t")
+        if len(parts) >= 3 and parts[1].strip():
+            rows.append((parts[0].strip(), parts[1].strip(), int(parts[-1].strip() or 0)))
     return rows
+
+
+def resolve_folders(wanted: list[str], rows: list[tuple[str, str, int]]) -> tuple[list[tuple[str, str]], list[str], list[str]]:
+    """Turn what the user typed into (account, folder) pairs. "Account/Folder"
+    names exactly one. A bare folder name (an older setting) is taken when one
+    account has it; when two do, the first is taken and the notice says so."""
+    chosen, missing, notices = [], [], []
+    for w in wanted:
+        exact = [(a, f) for a, f, _ in rows if f"{a}/{f}" == w]
+        if exact:
+            pair = exact[0]
+        else:
+            hits = [(a, f) for a, f, _ in rows if f == w]
+            if not hits:
+                missing.append(w)
+                continue
+            pair = hits[0] if len(hits) == 1 else ("", w)
+            if len(hits) > 1:
+                notices.append(f'"{w}" is in more than one account ({", ".join(a for a, _ in hits)}). '
+                               f'Notes picks one. To choose, name the account, like {hits[0][0]}/{w}.')
+            else:
+                notices.append(f'"{w}" is in the account {pair[0]}.')
+        if pair not in chosen:
+            chosen.append(pair)
+    return chosen, missing, notices
 
 
 class _Text(HTMLParser):
@@ -175,17 +203,20 @@ def index_staged(out: str) -> dict[str, str]:
     return found
 
 
-def pull(folder: str, days: int, limit: int, dry_run: bool = False) -> list[dict]:
+def pull(folder: str, days: int, limit: int, dry_run: bool = False, account: str = "") -> list[dict]:
     """One osascript call per folder. Per-note calls are ~50x slower and a
     300-note store turns a 4-second pull into three minutes."""
     esc = folder.replace("\\", "\\\\").replace('"', '\\"')
+    where = f'folder "{esc}"'
+    if account:
+        where += ' of account "%s"' % account.replace("\\", "\\\\").replace('"', '\\"')
     # A dry run asks only for the fields the manifest shows; the body slot stays
     # empty so the record layout (and the parser below) is the same either way.
     body_expr = '""' if dry_run else "(body of n as text)"
     script = f'''tell application "Notes"
   set cutoff to (current date) - ({days} * days)
   set acc to ""
-  set hits to notes of folder "{esc}" whose modification date is greater than cutoff
+  set hits to notes of {where} whose modification date is greater than cutoff
   set k to 0
   repeat with n in hits
     if k >= {limit} then exit repeat
@@ -246,11 +277,11 @@ def main() -> int:
         if not rows:
             print("No Notes folders found (or Notes has never been opened on this Mac).")
             return 1
-        w = max(len(n) for n, _ in rows)
-        print(f"{'FOLDER'.ljust(w)}  NOTES")
-        for n, c in rows:
-            print(f"{n.ljust(w)}  {c}")
-        print("\nPick the folders that are work. Pass them to --folders.")
+        w = max(len(f"{a}/{n}") for a, n, _ in rows)
+        print(f"{'ACCOUNT/FOLDER'.ljust(w)}  NOTES")
+        for a, n, c in rows:
+            print(f"{(a + '/' + n).ljust(w)}  {c}")
+        print("\nPick the folders that are work. Pass them to --folders as Account/Folder.")
         print("A folder you do not name is never read.")
         return 0
 
@@ -265,12 +296,13 @@ def main() -> int:
         )
         return 2
 
-    have = {n for n, _ in list_folders()}
-    missing = [f for f in wanted if f not in have]
+    chosen, missing, notices = resolve_folders(wanted, list_folders())
     if missing:
         print(f"No such folder(s): {', '.join(missing)}", file=sys.stderr)
-        print(f"Available: {', '.join(sorted(have))}", file=sys.stderr)
+        print(f"Available: {', '.join(sorted(f'{x}/{y}' for x, y, _ in list_folders()))}", file=sys.stderr)
         return 2
+    for line in notices:
+        print(line)
 
     os.makedirs(a.out, exist_ok=True)
     written = locked = empty = excluded = 0
@@ -278,8 +310,8 @@ def main() -> int:
     staged = {} if a.dry_run else index_staged(a.out)
     excludes = [x.strip().lower() for x in a.exclude.split(",") if x.strip()]
 
-    for folder in wanted:
-        for note in pull(folder, a.days, a.max, a.dry_run):
+    for account, folder in chosen:
+        for note in pull(folder, a.days, a.max, a.dry_run, account):
             if note["status"] == "LOCKED":
                 locked += 1
                 continue
@@ -324,7 +356,7 @@ def main() -> int:
     with open(os.path.join(a.out, "_manifest.md"), "w", encoding="utf-8") as fh:
         kind = "DRY RUN (titles only, no bodies read)" if a.dry_run else "staged"
         fh.write(f"# Apple Notes {kind} — last {a.days} days\n\n")
-        fh.write(f"Folders read: {', '.join(wanted)}\n\n")
+        fh.write(f"Folders read: {', '.join(f'{x}/{y}' for x, y in chosen)}\n\n")
         fh.write("| Folder | Title | Modified | File |\n|---|---|---|---|\n")
         for row in manifest:
             fh.write("| " + " | ".join(c.replace("|", "\\|") for c in row) + " |\n")

@@ -1,7 +1,10 @@
 # Changelog
 
-## 1.2.1-cli to 1.2.41-cli
+## 1.2.1-cli to 1.2.42-cli
 
+- 1.2.42-cli: "done by <a date>" and "not done yet" count as open in the daily check and the check-ins; "done by <a person>" is finished.
+- 1.2.42-cli: `scripts/apple-notes-pull.py` takes `Account/Folder` and reads exactly that folder; a folder name alone works as before.
+- 1.2.42-cli: `scripts/md2html.py` goes on counting when blank lines stand between numbered items.
 - 1.2.41-cli: about 150 leftover lines are gone from the hooks and scripts; nothing an agent uses changed.
 - 1.2.40-cli: the tests that ship with the scripts are fewer and quicker; nothing an agent uses changed.
 - 1.2.39-cli: `scripts/plugin-release.py` names the commit of a downloaded source, not that of an unrelated repository above it.

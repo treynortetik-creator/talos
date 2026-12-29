@@ -93,6 +93,7 @@ red() {
   job_wait "$JOB_PID" || rc=$?
   [ "$rc" != 0 ] || return 0
   red_add "$2 failed (above)"
+  ! type fp_gate_red >/dev/null 2>&1 || fp_gate_red # (gate.sh)
   if [ "$rc" = 67 ]; then
     if [ -n "$RED_FILE" ]; then verdict 67; else verdict; fi # a lane hands the 67 on to the gate that waits for it
   fi

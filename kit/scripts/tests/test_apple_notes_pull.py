@@ -21,7 +21,7 @@ def run(notes, tmp, batches):
     argv = ["notes", "--folders", "Work", "--out", tmp]
     for batch in batches:
         with patch.object(sys, "platform", "darwin"), patch.object(sys, "argv", argv), \
-             patch.object(notes, "list_folders", return_value=[("Work", 1)]), \
+             patch.object(notes, "list_folders", return_value=[("iCloud", "Work", 1)]), \
              patch.object(notes, "pull", return_value=batch):
             assert notes.main() == 0
 
@@ -84,7 +84,7 @@ class DryRunScriptTest(unittest.TestCase):
             argv = ["notes"] + extra + ["--folders", "Work", "--out", tmp]
             out = io.StringIO()
             with patch.object(sys, "platform", "darwin"), patch.object(sys, "argv", argv), \
-                 patch.object(notes, "list_folders", return_value=[("Work", 1)]), \
+                 patch.object(notes, "list_folders", return_value=[("iCloud", "Work", 1)]), \
                  patch.object(notes, "osascript", side_effect=fake), \
                  contextlib.redirect_stdout(out):
                 rc = notes.main()
@@ -99,6 +99,14 @@ class DryRunScriptTest(unittest.TestCase):
         for s in scripts:
             self.assertNotIn("body of n", s)
         self.assertIn("Plan", text)
+
+    def test_two_accounts_read_only_the_one_picked(self):
+        rows = [("iCloud", "Notes", 2), ("Work", "Notes", 3)]
+        notes = load()
+        self.assertEqual(notes.resolve_folders(["Work/Notes"], rows)[0], [("Work", "Notes")])
+        pairs, _, said = notes.resolve_folders(["Notes"], rows)
+        self.assertEqual(pairs, [("", "Notes")])
+        self.assertIn("name the account", said[0])
 
 
 if __name__ == "__main__":

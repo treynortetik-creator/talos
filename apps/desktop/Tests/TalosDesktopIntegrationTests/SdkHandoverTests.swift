@@ -4,9 +4,8 @@ import TalosDesktopCore
 import TalosSupervisor
 
 /// The Mac's side of the pane/SDK hand-over (WorkerSdkHandover.swift), against the contract in the bridge's switch.ts: a live pane thread goes
-/// to the runner at idle (the pane ends after its turn, `session-handoff` is written, then the entry goes), and back (the runner's
-/// hand-over is taken once it has let go, and the pane resumes the same id). Never two processes on one session, never a wake taken that is the
-/// runner's. Real private tmux (`talos-test-...`, never `-L talos`) and the fake claude; no runner and no bridge here, only its files.
+/// to the runner at idle (`session-handoff` is written, then the entry goes), and back (the pane resumes the same id). Never two processes
+/// on one session. Real private tmux (`talos-test-...`, never `-L talos`) and the fake claude; no runner and no bridge here, only its files.
 @Suite("The pane and SDK hand-over", .serialized, .enabled(if: Rig.hasTmux))
 struct SdkHandoverTests {
   private func ticks(_ r: WorkerRig, _ timeout: Double, _ cond: () -> Bool) -> Bool {
@@ -65,7 +64,7 @@ struct SdkHandoverTests {
     try "{".write(toFile: SdkHandoff.workersPath(talosHome: r.talosHome), atomically: true, encoding: .utf8)
     try r.wake("trip")
     r.ticksPass(6)
-    #expect(r.starts.isEmpty)
+    #expect(r.starts.isEmpty && (r.entry("trip")?.pane_pid ?? 0) <= 0, "a pane started: \(r.starts)")
   }
 
   private func switchFile(_ r: WorkerRig, _ on: Bool) throws {

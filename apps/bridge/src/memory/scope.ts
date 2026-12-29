@@ -14,6 +14,7 @@ import {
   closeSync,
   constants,
   type Dirent,
+  existsSync,
   fstatSync,
   lstatSync,
   readdirSync,
@@ -74,6 +75,8 @@ export class MemoryScope {
   private readonly agentDir: string
   /** realpath of the agent folder. */
   readonly agentReal: string
+  /** The shared folders that were not there when this was made. */
+  private readonly away: MemoryConfig['roots'] = []
   constructor(cfg: MemoryConfig) {
     this.agentDir = cfg.agent_dir
     const roots: ResolvedRoot[] = []
@@ -93,9 +96,20 @@ export class MemoryScope {
         roots.push(new ResolvedRoot(r, real))
       } catch {
         // a root folder that vanished is just empty until it returns
+        this.away.push(r)
       }
     }
     this.roots = roots
+  }
+
+  /** Folders are shared, and none of them was there. */
+  get allAway(): boolean {
+    return this.roots.length === 0 && this.away.length > 0
+  }
+
+  /** Is a shared folder there again that was not? Then memory.json is read, and its folders checked, anew. */
+  anyBack(): boolean {
+    return this.away.some((r) => existsSync(join(this.agentDir, r.path)))
   }
 
   root(id: string): ResolvedRoot | undefined {

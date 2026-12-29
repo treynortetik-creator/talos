@@ -92,10 +92,12 @@ struct TokenSecrecyTests {
 
     @Test func refusalsDoNotCarryFileNamesOrTheToken() async throws {
         let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let f = ShareFile(url: d.appendingPathComponent("secret-diagnosis.pdf"), filename: "secret-diagnosis.pdf", mimeType: "application/pdf")
-        let s = MockSession { _ in throw URLError(.badURL) }
+        let f = ShareFile(url: try makeFile(d, name: "secret-diagnosis.pdf", bytes: 4), filename: "secret-diagnosis.pdf", mimeType: "application/pdf")
+        let leak = "secret-diagnosis.pdf \(goodSecret)"
+        let s = MockSession { _ in throw URLError(.timedOut, userInfo: [NSLocalizedDescriptionKey: leak, NSURLErrorFailingURLStringErrorKey: leak]) }
         let r = await ShareClient.send(SharePayload(files: [f]), token: token([.text, .files]), relayHost: relay, session: s)
-        #expect(!"\(r)".contains("secret-diagnosis"))
+        #expect(r == .network(code: URLError.timedOut.rawValue))
+        #expect(!"\(r)".contains("secret-diagnosis") && !"\(r)".contains(goodSecret))
     }
 }
 

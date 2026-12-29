@@ -1,6 +1,4 @@
-// HB1 on the bridge: what the real bridge does with the answers Chronos 0.4 really prints (times + meta). The Chronos
-// side is a REPLAY of recorded CLI output (replay-box.ts, fixtures in packages/testkit/fixtures/chronos-0.4/); the bridge,
-// the relay and the app frames are the real ones. Item numbers are HB1-TALOS-TOLERATES.md's.
+// HB1 on the bridge: a REPLAY of recorded Chronos 0.4 output (replay-box.ts). Item numbers are HB1-TALOS-TOLERATES.md's.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { SCHEDULES_FEATURE, SCHEDULES_FEATURE_V2 } from '@talos-app/protocol'
 import { longTimeouts, type SchedHarness, startSched } from './harness.ts'

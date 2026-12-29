@@ -1,6 +1,4 @@
-// The terminal view through the REAL Bridge, over the (fake) relay: the Mac lists term-view/1, and a signed term.open from a
-// (fake) app is checked the way every owner frame is (signature over the raw JSON, pinned device, age, an id never seen), then
-// shows the pane. The pane is a made-up one (the live tmux is in tmux-real.test.ts); everything else is the real wiring.
+// The terminal view through the REAL Bridge over the fake relay: term-view/1, and a signed term.open checked like every owner frame.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createDeviceKey, newUlid } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
@@ -58,7 +56,6 @@ describe('an open is refused like every owner frame, and nothing opens', () => {
     x.app.send(close)
     await waitFor(() => x.bridge.ctx.term?.viewCount() === 0, t(5000), 'closed')
     expect(x.bridge.ctx.store.hasSeen(f.id as string)).toBe(true)
-    // the same signed bytes again, straight to the Mac past the relay
     x.relay.sendToBridge(f, { durable: false })
     await waitFor(() => errors(x, f.id as string).length > 0, t(5000), 'the refusal')
     expect(errors(x, f.id as string)[0]?.code).toBe('sig_invalid')
@@ -75,7 +72,6 @@ describe('an open is refused like every owner frame, and nothing opens', () => {
       expect(errors(x, f.id as string)[0]?.code).toBe('stale')
     }
     none(x)
-    // control: a minute either way is inside the window
     const ok = await openFrame(x, tid(), {}, new Date(Date.now() - 60_000).toISOString())
     x.app.send(ok)
     await waitFor(() => ofType(x, 'term.opened').length === 1, t(5000), 'an open inside the window')
@@ -83,7 +79,6 @@ describe('an open is refused like every owner frame, and nothing opens', () => {
 
   test('a device the Mac never pinned, a changed byte, and a missing signature each open nothing', async () => {
     const { x } = await start()
-    // a device key the Mac does not know
     const stranger = await createDeviceKey()
     const { signOwnerFrame } = await import('@talos-app/protocol')
     const f1 = await signOwnerFrame(
@@ -98,7 +93,6 @@ describe('an open is refused like every owner frame, and nothing opens', () => {
       },
       stranger.privateKey,
     )
-    // a signed frame with a byte changed after signing
     const f2 = { ...(await openFrame(x)), cols: 81 }
     // no signature at all (the relay's own schema refuses it before the Mac sees it; sent past the relay to prove the Mac does too)
     const { osig: _o, ...f3 } = await openFrame(x)
@@ -109,7 +103,8 @@ describe('an open is refused like every owner frame, and nothing opens', () => {
   })
 
   test('another pinned device cannot close or resume a view it did not open', async () => {
-    const { x } = await start()
+    const { x, pane } = await start()
+    const printed = () => ofType(x, 'term.out').map((f) => Buffer.from(String(f.bytes_b64), 'base64').toString())
     const other = await createDeviceKey()
     x.bridge.ctx.devices.pin(
       { id: other.deviceId, name: 'Other', pubkey_jwk: other.publicJwk },
@@ -118,6 +113,8 @@ describe('an open is refused like every owner frame, and nothing opens', () => {
     const id = tid()
     x.app.send(await openFrame(x, id))
     await waitFor(() => ofType(x, 'term.key').length === 1, t(5000), 'the keyframe')
+    pane.last().emit('first') // the ring holds output now, so a resume from 0 would send it again
+    await waitFor(() => ofType(x, 'term.out').length === 1, t(5000), 'the output')
     const { signOwnerFrame } = await import('@talos-app/protocol')
     const sent: string[] = []
     for (const frame of [
@@ -128,9 +125,12 @@ describe('an open is refused like every owner frame, and nothing opens', () => {
       sent.push(signed.id as string)
       x.relay.sendToBridge(signed, { durable: false })
     }
-    // both were verified and used up (they are good signatures from a pinned device), and neither touched the view
     await waitFor(() => sent.every((s) => x.bridge.ctx.store.hasSeen(s)), t(5000), 'both frames handled')
     expect(x.bridge.ctx.term?.viewCount()).toBe(1)
+    pane.last().emit('second') // everything the resume could have sent comes before this
+    await waitFor(() => printed().includes('second'), t(5000), 'the next output')
+    expect(printed()).toEqual(['first', 'second'])
+    expect(ofType(x, 'term.key')).toHaveLength(1)
   })
 
   test('a device revoked while it watches: its view ends at the next output, and the page is told', async () => {
@@ -151,7 +151,7 @@ describe('an open is refused like every owner frame, and nothing opens', () => {
     const id = tid()
     x.app.send(await openFrame(x, id))
     await waitFor(() => ofType(x, 'term.key').length === 1, t(5000), 'the keyframe')
-    x.bridge.ctx.term?.endDevice(x.app.device.deviceId)
-    expect(x.bridge.ctx.term?.viewCount()).toBe(0)
+    x.relay.sendToBridge({ ...mkFrame('device.revoked'), device_id: x.app.device.deviceId }, { durable: false })
+    await waitFor(() => x.bridge.ctx.term?.viewCount() === 0, t(5000), 'the view to end')
   })
 })

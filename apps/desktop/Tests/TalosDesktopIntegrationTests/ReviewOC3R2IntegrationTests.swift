@@ -67,13 +67,10 @@ extension WorkerRig {
   /// How many sends of `verb` the shim swallowed (`fault(verb, "swallow")`).
   func swallowed(_ verb: String) -> Int { lines(faultDir + "/" + verb + ".swallowed").count }
 
-  /// A live worker, then the app gone: tmux and the worker stay, `workers.json` stays. `pointerTyped`: not until the first pointer
-  /// is in too (it waits for Claude's input box, which can be drawn after the worker is live). An owed pointer is in `workers.json` and
-  /// survives the app (PointerOwedTests); these tests are about something else, and want exactly one line typed before the app goes.
-  /// The waits here are upper bounds on a start, not what a test is about: a start is a tmux session, the fake's shell and its ready
-  /// file, and with the whole suite running beside it that has taken longer than the 8 s these used to allow (the manager's own ready
-  /// timeout included, which then failed the start). They end the moment the worker is up, so a quiet machine waits no longer. A
-  /// worker that never came up throws here, as what it is, and is never handed on as pid 0 for a later check to misread as "killed".
+  /// A live worker, then the app gone: tmux, the worker and `workers.json` stay. `pointerTyped`: not until the first pointer is in too (it
+  /// waits for Claude's input box, which can be drawn after the worker is live; an owed pointer would survive the app, PointerOwedTests).
+  /// The waits are upper bounds on a start, long because the whole suite runs beside it. A worker that never came up throws here, and is never
+  /// handed on as pid 0 for a later check to misread as "killed".
   func liveWorkerThenAppGone(_ id: String = "trip", tmux: String? = nil, pointerTyped: Bool = false) throws -> Int32 {
     manager(tmux: tmux, readyTimeout: 60)
     mgr.startTicking()

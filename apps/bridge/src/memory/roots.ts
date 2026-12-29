@@ -149,8 +149,8 @@ export class MemoryRoots {
     const wanted = [...new Set(names)]
     if (wanted.length > MEMORY_ROOTS_MAX || wanted.some((n) => !listed.has(n)))
       return this.body(cur, { error: MEMORY_ROOTS_WORDING.unknown })
+    // roots the picker does not manage stay exactly as they are, and so does a folder that is away: its excludes hide notes once it is back
     const before = cfg?.roots ?? []
-    // roots the picker does not manage stay exactly as they are
     const untouched = before.filter((r) => !(plain(r.path) && shown.has(r.path)))
     const kept = new Map<string, MemoryRootCfg[]>()
     for (const r of before) if (plain(r.path)) kept.set(r.path, [...(kept.get(r.path) ?? []), r])
@@ -173,7 +173,7 @@ export class MemoryRoots {
       roots,
       max_file_kb: cfg?.max_file_kb ?? DEFAULT_MAX_FILE_KB,
     }
-    const parsed = parseMemoryConfig(next, this.d.home)
+    const parsed = parseMemoryConfig(next, this.d.home, true)
     if (!parsed.ok) return this.body(cur, { error: MEMORY_ROOTS_WORDING.saveFailed })
     try {
       writeMemoryConfig(this.d.home, parsed.config)

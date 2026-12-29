@@ -24,6 +24,7 @@
 ^scripts/test-env-clean\.ts$
 ^scripts/tmp-sweep-prefixes\.txt$
 ^scripts/ci-local/locks\.sh$
+^scripts/ci-local/record\.sh$
 ^scripts/gate-fast-keepout\.txt$
 # the list of paths that need the Mac app's tests: gate.sh and gate-push.sh's race check ask it
 ^scripts/ci-desktop-gate\.sh$

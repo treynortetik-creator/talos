@@ -38,11 +38,8 @@ const writeConfig = (home: string, list: unknown[]) => {
 /** The same list written behind the bridge's back (an agent, a hand edit): not recorded. */
 const editBehindBack = (home: string, list: unknown[]) =>
   writeFileSync(join(home, 'config.json'), JSON.stringify({ version: 1, always_allow_tools: list }))
-/**
- * Claude Code 2.1.327's split of an --allowedTools value (its `Wu`, as read from the shipped binary): a `(` opens a rule's content and
- * the first `)` closes it, backslashes are not escapes; outside a content, spaces and commas split. Used to prove each value we pass is
- * read back as exactly one rule.
- */
+// Claude Code 2.1.327's split of an --allowedTools value (`Wu` in the shipped binary): `(` opens a rule's content, the first `)` closes it,
+// a backslash escapes nothing, and outside a content spaces and commas split. Proves each value we pass is read back as one rule.
 function claudeFlagSplit(v: string): string[] {
   const out: string[] = []
   let cur = ''

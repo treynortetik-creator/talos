@@ -102,9 +102,10 @@ describe('mcp signin', () => {
   const ULID = '01JBF3V7Q8K2M4N6P8R0S1T2V4'
 
   it('mcp sign-in frames: a request without an owner signature does not parse, and an extra key is refused', () => {
-    const bare = { ...env('mcp_sign_in_start'), request_id: ULID, server: 'docs' }
+    const bare = { ...env('mcp_sign_in_start'), request_id: ULID, server: 'docs', device_id: `d_${'a'.repeat(20)}` }
     expect(parseFrame(bare).ok).toBe(false)
-    const signed = { ...bare, device_id: 'd_'.padEnd(10, 'a'), osig: 'A'.repeat(86) }
+    const signed = { ...bare, osig: 'A'.repeat(86) }
+    expect(parseFrame(signed).ok).toBe(true)
     expect(parseFrame({ ...signed, extra: 1 }).ok).toBe(false)
   })
 

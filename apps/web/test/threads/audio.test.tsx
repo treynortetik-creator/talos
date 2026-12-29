@@ -12,9 +12,7 @@ import {
 import { createCapacitorPlatform } from '../../src/lib/capacitorPlatform.ts'
 import { setPlatform, webPlatform } from '../../src/lib/platform.ts'
 
-// D37: audio belongs to the app, not to the message row. These drive the real store and the real rows; jsdom
-// loads no media, so the element's own events (loadedmetadata, timeupdate, ended, error) are fired by hand and play/pause
-// are stubs that fire the events a browser would.
+// D37: audio belongs to the app, not to the message row. jsdom loads no media, so the element's events are fired by hand.
 describe('audio player', () => {
   const att = (over: Partial<AttachmentRefT> = {}): AttachmentRefT => ({
     media_id: newId('md'),

@@ -35,7 +35,9 @@ describe('peer_send: who and what', () => {
     a = await install()
     const w = Object.create(a.bridge.ctx, { worker: { value: { thread: 'trip' } } })
     const { callTool } = await import('../../src/tools/index.ts')
-    expect((await callTool(w, 'peer_send', { peer: 'work', text: 'x' })).isError).toBe(true)
+    const refused = await callTool(w, 'peer_send', { peer: 'work', text: 'x' })
+    expect(refused.isError).toBe(true)
+    expect(text(refused)).toContain('needs the live main session')
   })
 
   test('a secret-looking string is redacted before it leaves, and the answer says so', async () => {

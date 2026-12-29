@@ -24,6 +24,7 @@ Security model
     even to READ file contents (see agent_files.py)
 """
 import datetime
+import errno
 import hashlib
 import hmac
 import json
@@ -1184,12 +1185,33 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, delete_job(m.group(1)))
 
 
+PORT_RETRY_S = 10  # as often as launchd would start this again
+
+
+def listen():
+    """The server on its port. Under launchd a port that is taken is waited for: ending would mean a new start every 10 seconds, each
+    with an error in ui.err, which nothing trims. In a terminal it is an error, as any other failure is everywhere."""
+    said = False
+    while True:
+        try:
+            return ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE or sys.stderr.isatty():
+                raise
+        if not said:
+            said = True
+            sys.stderr.write("%s Chronos UI: port %d is taken, waiting for it\n" % (time.strftime("%F %T"), PORT))
+        time.sleep(PORT_RETRY_S)
+        if C.load_config() != CFG:  # another port in config.json is the way out: launchd starts this again with it
+            raise SystemExit("Chronos UI: the config changed, starting again")
+
+
 def main():
     global TOKEN
     TOKEN = load_token()
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer.allow_reuse_address = True
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    srv = listen()
     sys.stderr.write("%s Chronos UI listening on http://127.0.0.1:%d/ (jobs: %s)\n" % (time.strftime("%F %T"), PORT, JOBS_FILE))
     try:
         srv.serve_forever()

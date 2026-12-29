@@ -6,11 +6,9 @@ import WebKit
 
 @testable import TalosDesktop
 
-/// Send in the compose panel against a real web view whose page answers `talosNative.receive` the way a real page can:
-/// takes the message, refuses it, has no receiver, or throws. The owner's text may only go when the page took the message.
-/// The panel is built but never put on screen (no `show`, no `contentViewForTest`), so a run does not flash a window.
-/// The relay origin is faked with `loadHTMLString(baseURL:)`. The controller still starts one load of that origin before the
-/// test page replaces it, so a run may make a request that fails to resolve. Needs TALOS_GUI_TESTS=1.
+/// Send in the compose panel against a real web view whose page answers `talosNative.receive` as a real page can: takes the message, refuses
+/// it, has no receiver, or throws. The owner's text may only go when the page took it. The panel is never put on screen, so no window flashes.
+/// The relay origin is faked with `loadHTMLString(baseURL:)`; a run may still make one request that fails to resolve. Needs TALOS_GUI_TESTS=1.
 @MainActor
 @Suite("QuickCompose send", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct QuickComposeSendGuiTests {

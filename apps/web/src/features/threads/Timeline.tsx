@@ -18,7 +18,7 @@ import { isCovered, whenUncovered } from '../look/idle/cover.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
 import { useAnswererName } from '../thread-sessions/threadAgent.ts'
 import { useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
-import { shownChoicesIds } from './ChoiceButtons.tsx'
+import { answerableChoicesIds, shownChoicesIds } from './ChoiceButtons.tsx'
 import { FoldedCards, freePlace, useCardsFold, useFoldOpener } from './cardsFold.tsx'
 import { DayLine, UnreadLine } from './DividerLines.tsx'
 import { EmptyThread } from './EmptyThread.tsx'
@@ -43,6 +43,7 @@ import {
 import { useBrowserMoves } from './landing.ts'
 import { takeLanded } from './liveReply.ts'
 import { MessageView, TimelineCard } from './MessageView.tsx'
+import { useNewestFirst } from './newestFirst.ts'
 import { outlineTurns } from './outlineTurns.ts'
 import { clearOwnerScroll, markOwnerScroll, ownerMayScroll, watchOwnerScroll } from './ownerScroll.ts'
 import { QuoteSelection } from './QuoteSelection.tsx'
@@ -139,7 +140,6 @@ export function Timeline({
   const [olderError, setOlderError] = useState<string | null>(null)
   const stick = useRef(true)
   const content = useRef<HTMLDivElement>(null)
-  useFarRows(content, rows.length)
   const boxes = useRowBoxes(threadId, rows)
   const footerBox = useRef<HTMLDivElement>(null)
   /**
@@ -256,6 +256,26 @@ export function Timeline({
   )
   if (pin.thread === threadId && pin.key === null && marker.key !== null) setPin({ thread: threadId, key: marker.key })
   const unreadKey = pin.thread === threadId ? pin.key : null
+  const finger = useRef(false)
+  const { left, drawAll } = useNewestFirst(scrollRef, content, rows.length, {
+    whole: (drawnFrom) =>
+      highlightCard !== undefined ||
+      find !== undefined ||
+      generation > 0 ||
+      cards.some((c) => c.state === 'pending') ||
+      answerableChoicesIds(messages).length > 0 ||
+      rows.slice(0, drawnFrom).some((r) => r.key === unreadKey),
+    // Nothing comes in above a finger or while the owner scrolls, which it would hold up, unless they get near the top.
+    wait: () => {
+      const el = scrollRef.current
+      if (!el || el.scrollTop < el.clientHeight) return false
+      return (
+        handMoves() || finger.current || ownerMayScroll(el) || (!leftEnd.current && el.scrollTop !== lastTop.current)
+      )
+    },
+    atEnd: () => !leftEnd.current && scrollRef.current !== null && atBottom(scrollRef.current),
+  })
+  useFarRows(content, rows.length - left)
   // Unread messages that are not loaded yet: page back until the line can be placed, within reason.
   const autoPages = useRef(0)
   const pageCap = Math.min(10, Math.ceil(opened.unread / SHORT_THREAD_ROWS) + 1)
@@ -297,14 +317,25 @@ export function Timeline({
   // what grows below them must not count. A decided card can stay the first row through a page, so two messages are
   // watched: the first stored one, and the first of any kind for a page that has no stored one.
   const firstMessage = rows.find((r) => r.message && r.message.kind !== 'card')?.key
-  // the lines above the messages, too: the button, and why a page did not come
-  const above = [oldestStoredKey(rows), firstMessage, hasMore, older === 'mac_offline', macOnline, olderError].join(' ')
+  // the lines above the messages, too: the button, and why a page did not come; and the rows still to be drawn
+  const above = [
+    oldestStoredKey(rows),
+    firstMessage,
+    hasMore,
+    older === 'mac_offline',
+    macOnline,
+    olderError,
+    left,
+  ].join(' ')
   const aboveDrawn = useRef(above)
   const readFrom = useRef<Places | null>(null)
   /** The line a reader has at the top of the view (holdPlace.ts). */
   const place = useRef<HeldPlace | null>(null)
-  if (above !== aboveDrawn.current && scrollRef.current)
-    readFrom.current = leftEnd.current ? placesInView(scrollRef.current) : null
+  const leftDrawn = useRef(left)
+  if (above !== aboveDrawn.current && scrollRef.current) {
+    const moreRows = left !== leftDrawn.current && (finger.current || !atBottom(scrollRef.current))
+    readFrom.current = leftEnd.current || moreRows ? placesInView(scrollRef.current) : null
+  }
   useLayoutEffect(() => {
     aboveDrawn.current = above
     const el = scrollRef.current
@@ -337,7 +368,6 @@ export function Timeline({
   )
 
   // The one who may take the thread from its end besides the owner: the paragraph being read aloud. It gives it back (readMark.ts).
-  const finger = useRef(false)
   const held = useRef(false)
   const reading = useThreadReading({ scrollRef, stick, leftEnd, held, finger, findOpen, pinToBottom })
 
@@ -378,6 +408,14 @@ export function Timeline({
     },
     [pinToBottom, noteEnd, landsOnEnd],
   )
+  useLayoutEffect(() => {
+    if (left === leftDrawn.current) return
+    leftDrawn.current = left
+    const el = scrollRef.current
+    if (!el || !stick.current || leftEnd.current) return
+    follow(el)
+    place.current?.note(el) // a scroll that begins now starts from here
+  }, [left, scrollRef, follow])
   /** A reader's line stays where it is while the finished message takes the live row's place, and as it settles (readerLine.ts). */
   const stayOnLine = useCallback((el: HTMLDivElement, key?: string): boolean => {
     if (!keepLine(el, key)) return false
@@ -772,10 +810,11 @@ export function Timeline({
     // A reader near the top with more behind it: fetch the next page before they hit the wall. Never for a thread at
     // its end, as it opens, and not again by itself after a refusal: the button asks then.
     const nearTop = leftEnd.current && el.scrollTop < NEAR_TOP_VIEWS * el.clientHeight
-    if (nearTop && hasMore && older === 'idle' && !olderError && rows.length > 0) void loadOlder()
+    if (nearTop && left === 0 && hasMore && older === 'idle' && !olderError && rows.length > 0) void loadOlder()
   }
 
   const selectTurn = (id: string) => {
+    if (left > 0) flushSync(drawAll)
     const el = scrollRef.current
     const node = Array.from(el?.querySelectorAll<HTMLElement>('[data-msg-id]') ?? []).find(
       (node) => node.dataset.msgId === id,
@@ -922,7 +961,8 @@ export function Timeline({
   // the effect above asks by itself when the Mac or the server connection is back. Until such an answer the button is
   // useful: the server may still hold earlier messages of its own.
   const olderNeedsMac = older === 'mac_offline' && !macOnline
-  let prevDay = ''
+  const before = rows[left - 1]
+  let prevDay = before ? dayLabel(before.at) : ''
   return (
     <ReadAlongProvider value={reading.messages}>
       <VoiceOrderContext.Provider value={order}>
@@ -930,6 +970,7 @@ export function Timeline({
           <TurnOutline
             key={threadId}
             turns={turns}
+            left={left}
             scrollRef={scrollRef}
             onSelect={(id) => {
               onTurnPicked?.()
@@ -1015,7 +1056,7 @@ export function Timeline({
               {rows.length === 0 && messages.length === 0 && !hasMore && !bare && (
                 <EmptyThread agent={agent} macOnline={macOnline} />
               )}
-              {inBoxes(rows, boxes, (r) => {
+              {inBoxes(rows.slice(left), boxes, (r) => {
                 const message = r.message
                 const grey = dimmed.has(r.key)
                 const cardId = r.card?.id ?? message?.card_id

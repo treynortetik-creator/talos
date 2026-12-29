@@ -53,9 +53,7 @@ describe('draft dirty', () => {
   })
 })
 
-// The draft is saved 300 ms after the last keystroke. A reload, a tab close or a swipe-away inside that window must not lose
-// the last edit: the page being hidden writes the pending draft at once, through the store's synchronous write (the one that
-// also leaves a copy a reload can read, see storage.ts putSync).
+// The draft is saved 300 ms after the last keystroke; a page hidden inside that window writes it at once (storage.ts putSync).
 describe('draft pagehide', () => {
   beforeEach(() => {
     useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {} })

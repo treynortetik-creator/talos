@@ -117,10 +117,8 @@ function resetAppUpdateKeepingClaim() {
   useAppUpdate.setState({ ready: false, handedOver: false, target: null })
 }
 
-// The service worker's hand-over reloads a freshly started page at once. A Run or send made just before it (the owner's first
-// tap, or the old-client spec's click 70 ms ahead of the claim) is in flight then: a reload would take the page's own record of
-// it (the Run's "Sent" line) while the message may already be with the agent. Anything in flight gives up that fast reload for
-// good: it must not fire the moment the ack lands (when the line says "Sent") either, so it waits for the owner to be still.
+// Anything in flight when the service worker's hand-over would reload a fresh page gives up that fast reload for good, also once the
+// ack lands: it waits for the owner to be still.
 describe('a hand-over while a send is in flight', () => {
   const show = (reload: () => void, meta = createMetaStore()) =>
     render(

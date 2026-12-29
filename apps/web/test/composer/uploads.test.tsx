@@ -91,10 +91,8 @@ describe('photo shrink', () => {
   })
 })
 
-// An attachment upload that never answers must not lock the message box (the owner, 2026-11-20 03:22: text and a photo in
-// the box, no Send, Enter did nothing, a reload fixed it). An upload with no progress for UPLOAD_STALL_MS gives up: the chip
-// says it could not upload and offers Retry and Remove, and the words can be sent. While an upload runs, Enter and Send say
-// why nothing is sent yet instead of doing nothing.
+// An upload with no progress for UPLOAD_STALL_MS gives up, so it never locks the message box: the chip offers Retry and Remove, and
+// the words can be sent. While an upload runs, Enter and Send say why nothing is sent yet.
 describe('upload stall', () => {
   beforeEach(() => {
     useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {} })

@@ -166,7 +166,7 @@ export const bridgeFrames = {
         // sent now to the apps that listed the feature and kept in memory for one that connects later (thread-lists.ts); never durable or counted
         const text = JSON.stringify(raw)
         this.ephemeral.threadLists.keep(frame.thread_id, text)
-        for (const a of this.apps.values()) if (a.authed && !a.limited && a.threadCommands) a.conn.send(text)
+        for (const a of this.apps.values()) if (a.authed && !a.limited && a.threadCommands) a.conn.send(text, true)
         return
       }
       case 'status': {

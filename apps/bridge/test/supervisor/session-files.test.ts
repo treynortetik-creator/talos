@@ -1,6 +1,4 @@
-// What a thread session's folders may hold besides their settings (worker/session-files.ts): no link in .claude, at .mcp.json or
-// at a .env file, and no skill, command or subagent whose frontmatter carries a refused key (the shared table), read as Claude
-// Code reads it. Temp folders only.
+// What a thread session's folders may hold besides their settings (worker/session-files.ts), read as Claude Code reads it. Temp folders only.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

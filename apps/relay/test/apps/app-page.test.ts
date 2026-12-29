@@ -1,9 +1,7 @@
-// MCP Apps AP2, the page route: PUT /bridge/media/:id with X-Talos-App-Csp and GET /media/:id/app (spec M3.5, M6.3).
-// Everything goes through the real relay over HTTP; the app content is hostile, so the assertions are on the exact bytes
-// of the headers and on what is (not) stored after a refusal.
+// MCP Apps AP2, the page route: PUT /bridge/media/:id with X-Talos-App-Csp and GET /media/:id/app (spec M3.5, M6.3). Everything goes through the real relay over HTTP; the app content is hostile, so the assertions are on the exact bytes of the headers and on what is (not) stored after a refusal.
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildAppCsp, jcs, LOCKED_PAGE_CSP } from '@talos-app/protocol'
+import { buildAppCsp, jcs, LOCKED_PAGE_CSP, signBridgeHttp } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from '../core/harness.ts'
 import { b64url, getApp, goodCsp, goodHeader, newMediaId, PAGE, putPage, SESSION } from './helpers.ts'
@@ -64,13 +62,16 @@ describe('PUT /bridge/media/:id with X-Talos-App-Csp refuses, and stores nothing
   it('an unsigned or wrongly signed PUT with a policy stores nothing', async () => {
     const r = await start()
     const id = newMediaId()
-    const res = await fetch(`${r.httpBase}/bridge/media/${id}`, {
-      method: 'PUT',
-      body: PAGE as BodyInit,
-      headers: { 'content-type': 'text/html', 'x-talos-app-csp': goodHeader() },
-    })
-    expect(res.status).toBe(401)
-    expect(r.runtime.store.getMediaRow(id)).toBeUndefined()
+    const path = `/bridge/media/${id}`
+    const { privateKey, keyId } = r.bridgeKey
+    const wrong = await signBridgeHttp({ privateKey, keyId, method: 'PUT', pathWithQuery: path, body: 'another body' })
+    for (const auth of [{}, { authorization: wrong }] as Array<Record<string, string>>) {
+      const headers = { ...auth, 'content-type': 'text/html', 'x-talos-app-csp': goodHeader() }
+      const res = await fetch(`${r.httpBase}${path}`, { method: 'PUT', body: PAGE as BodyInit, headers })
+      expect(res.status).toBe(401)
+      expect(r.runtime.store.getMediaRow(id)).toBeUndefined()
+      expect(mediaFiles(r, id)).toBe(false)
+    }
   })
 })
 

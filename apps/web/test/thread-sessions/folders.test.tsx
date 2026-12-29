@@ -8,9 +8,7 @@ import { createSocketAgentsMd, toAgentsMdFile } from '../../src/lib/socketAgents
 import { createSocketFolders } from '../../src/lib/socketFolders.ts'
 import { setup } from '../cards/helpers.tsx'
 
-// The relay carries `fs.listing` and can write what it likes into it. The app saves the folder it ASKED for, never the one the
-// answer names: a listing for another path is dropped, so is one whose home changed after the first, and a name that is
-// not one folder name (a slash, `.`, `..`) is left out.
+// The app saves the folder it ASKED for, never the one an answer names, and leaves out a name that is not one folder name.
 describe('folder forged', () => {
   const listing = (over: Record<string, unknown> = {}) => ({
     home: '/Users/alex',
@@ -61,9 +59,7 @@ it('reveals direction overrides in a folder name before selection', async () => 
   )
   expect((await screen.findByTestId('folder-entry')).textContent).toBe('ev⟦U+202E⟧il')
 })
-// The Instructions editor's client side: the relay carries the Mac's answer and could write anything into it, so an answer
-// for another thread, a sha that is not one, an over-cap text or a file with no sha to save over is refused, never shown or
-// saved over. The save sends the sha the editor loaded.
+// The Instructions editor refuses an answer for another thread, a bad or missing sha and an over-cap text; the save sends the sha it loaded.
 describe('agents md client', () => {
   const SHA = 'a'.repeat(64)
   const shaOf = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')

@@ -11,9 +11,7 @@ vi.mock('../../src/features/bugreport/capture.ts', async (orig) => ({
   })),
 }))
 
-// The bug reporter component against the fake client: the attached list and its checkboxes, the required field, what Send hands
-// to the client, the Mac-away note, Cancel. The picture export is stubbed (jsdom has no canvas), so capture and Blur are not
-// covered here.
+// The bug reporter against the fake client. The picture export is stubbed (jsdom has no canvas): capture and Blur are not covered.
 describe('reporter', () => {
   afterEach(() => {
     act(() => useBugReport.getState().close())

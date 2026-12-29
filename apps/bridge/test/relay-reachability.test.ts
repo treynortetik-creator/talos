@@ -186,6 +186,7 @@ describe('what the client tells it', () => {
     second.drop(4409)
     await waitFor(() => reach.trouble?.cause === 'superseded', 3000, 'the takeover')
     clock.advance(60_000)
+    await new Promise((r) => setTimeout(r, 50)) // a redial reads the keys first: it dials a few turns after the timer
     expect(FakeSocket.made.length).toBe(2)
   })
 

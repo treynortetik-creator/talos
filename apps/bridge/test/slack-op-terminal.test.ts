@@ -1,7 +1,5 @@
-// #1812 R1-5: `slack_bot_token` is the owner's, typed at a terminal. The hub refuses it unless the line says `terminal: true` (as
-// agent-cli.ts judges), and refuses it when the process at the other end of the socket (read by the kernel, not by the line) was started
-// with CLAUDECODE or TALOS_APP_WORKER_NONCE in its environment. A same-user process that writes a raw line and claims a terminal is
-// still trusted: docs/SECURITY.md says so.
+// #1812 R1-5: `slack_bot_token` is the owner's, typed at a terminal: refused without `terminal: true`, and when the peer process runs under an agent.
+// A same-user process that writes a raw line and claims a terminal is still trusted: docs/SECURITY.md says so.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { type CliOpDeps, runCliOp } from '../src/cli-ops.ts'
 import { peerRefused } from '../src/hub/peer-agent.ts'

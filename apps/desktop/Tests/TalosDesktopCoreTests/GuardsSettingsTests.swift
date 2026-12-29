@@ -37,13 +37,11 @@ struct GuardsSettingsTests {
     let spec = try WorkerSpec.build(inputs(try home(installed: rules)))
     let obj = try #require(try JSONSerialization.jsonObject(with: Data(spec.settingsJSON.utf8)) as? [String: Any])
     #expect(obj["enabledPlugins"] != nil)
-    #expect(obj["hooks"] != nil)
-    #expect((obj["permissions"] as? [String: Any])?["deny"] != nil)
+    #expect(((obj["hooks"] as? [String: Any])?["PreToolUse"] as? [[String: Any]])?.contains { $0["matcher"] as? String == "Bash" } == true)
+    #expect(((obj["permissions"] as? [String: Any])?["deny"] as? [String])?.contains("Bash(claude plugin:*)") == true)
     let plainHome = try home()
     let plain = try WorkerSpec.build(inputs(plainHome))
-    // A plain worker (no guards installed) has no guard hooks and no deny rules but the Talos-home fence and the workers-folder deny;
-    // the hooks are the permission relay's (always registered, because the hook and the bridge check `permission_relay` themselves,
-    // on every request), at the end of a turn too (Stop), and its PreToolUse record (WorkerPreTool), and nothing of the guards'.
+    // A plain worker (no guards) has only the fence's deny rules and the permission relay's hooks (PermissionRequest, Stop, the PreToolUse record).
     let plainObj = try #require(try JSONSerialization.jsonObject(with: Data(plain.settingsJSON.utf8)) as? [String: Any])
     let plainHooks = try #require(plainObj["hooks"] as? [String: Any])
     #expect(Set(plainHooks.keys) == ["PermissionRequest", "PreToolUse", "Stop"])

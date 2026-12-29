@@ -32,15 +32,13 @@ final class FakeTools {
   func read(_ name: String) -> String { (try? String(contentsOfFile: dir + "/" + name, encoding: .utf8)) ?? "" }
   func signIn() { FileManager.default.createFile(atPath: dir + "/auth-ok", contents: Data()) }
 
-  /// `--version`; `auth status [--json]` exits 0 with {"loggedIn":true} only when `auth-ok` exists (FAKE_STATUS_HANG=1: it never
-  /// answers); `auth login` runs in a pty like the real one and, per FAKE_LOGIN: `ok` (browser redirect: signs in after
-  /// FAKE_LOGIN_DELAY), `url` (prints the sign-in URL, signs in once the file `opened` exists), `paste` (prints the URL and a
-  /// "Paste code here" prompt, reads a line, writes it to `code-received`, signs in only for GOODCODE), `fail`, `hang`. It prints
-  /// a fake secret and starts a background child, to show neither is read and the child dies with the group. `urlfail` prints the URL
-  /// and fails once the file `url-seen` exists (the test writes it when the link reached the screen; 15 s at most), so the link is
-  /// on the screen for as long as a busy machine needs to show it, and the login still ends. `pasteburst` is `paste` the way the
-/// real Claude Code reads it (2.1.322, OBSERVED on Titan): one read of more than 64 bytes is a paste and its Enter is dropped, so
-/// a code and its Return in one write never submit; it signs in only for FAKE_GOODCODE.
+  /// `--version`; `auth status [--json]` exits 0 with {"loggedIn":true} only when `auth-ok` exists (FAKE_STATUS_HANG=1: it never answers);
+  /// `auth login` runs in a pty and, per FAKE_LOGIN: `ok` (browser redirect: signs in after FAKE_LOGIN_DELAY), `url` (prints the sign-in URL,
+  /// signs in once the file `opened` exists), `paste` (the URL and a "Paste code here" prompt, reads a line, writes it to `code-received`, signs
+  /// in only for GOODCODE), `fail`, `hang`, `urlfail` (prints the URL, fails once the file `url-seen` exists or after 15 s). It prints a fake
+  /// secret and starts a background child, to show neither is read and the child dies with the group. `pasteburst` is `paste` as the real
+  /// Claude Code reads it (2.1.322, OBSERVED on Titan): one read of more than 64 bytes is a paste and its Enter is dropped, so a code and its
+  /// Return in one write never submit; it signs in only for FAKE_GOODCODE.
   static let defaultClaude = """
     case "$1 $2" in
       "--version "*) echo "2.1.312 (Claude Code)"; exit 0 ;;

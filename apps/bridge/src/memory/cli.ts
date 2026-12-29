@@ -344,12 +344,7 @@ function setRoot(env: BridgeEnv, args: string[], io: MemoryIO): number {
   // can make the same id ("Project Notes", "Project-Notes"), so a derived id must never win over what was typed exactly.
   const pick = <T extends Pick<MemoryRootCfg, 'id' | 'label'>>(roots: T[]): T | undefined =>
     roots.find((r) => r.label === name) ?? roots.find((r) => r.id === name) ?? roots.find((r) => r.id === wanted)
-  // Only the root that will be changed may have a missing folder; which one that is is decided on the raw list, by the same rule.
-  const list = (readJsonFile(memoryJsonPath(env.home)) as { roots?: unknown } | null | undefined)?.roots
-  const named = Array.isArray(list)
-    ? pick(list.filter((r): r is MemoryRootCfg => typeof r?.id === 'string' && typeof r?.label === 'string'))?.id
-    : undefined
-  const existing = loadMemoryConfig(env.home, (r) => r.id === named)
+  const existing = loadMemoryConfig(env.home)
   if (!existing.ok && !('missing' in existing && existing.missing)) {
     io.err(`${memoryJsonPath(env.home)} is there but not usable (${existing.message}); not changed`)
     return 1

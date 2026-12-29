@@ -4,16 +4,11 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// A file keychain made for one test under the test temp folder, and the rules that keep it from ever putting a dialog on the
-/// owner's screen. A keychain made with `SecKeychainCreate` keeps the system defaults: it locks after five minutes idle and when the
-/// Mac sleeps, and a read from a locked keychain (or of an item whose access list does not trust this process) asks the owner, in a
-/// window, for its password. So every throwaway keychain here:
-/// - never locks on its own (no idle interval, no lock on sleep), and is unlocked with its own password right after it is made and
-///   again before each step that reads it from outside this process (`security`);
-/// - lives in a folder named `talos-test-keychain-<uuid>`, so a run that is killed leaves something a later run can recognise and
-///   remove (`sweepLeftovers`, once per test process, for folders over an hour old);
-/// - is used only inside the `.keychainPromptsOff` scope, which switches Keychain user interaction off for this process, so anything
-///   that would still ask fails with `errSecInteractionNotAllowed` instead.
+/// A file keychain made for one test, with rules that keep it from putting a dialog on the owner's screen. A new keychain locks
+/// after five minutes idle and on sleep, and a locked read asks for a password in a window. So every throwaway keychain here:
+/// - never locks on its own, and is unlocked with its own password after it is made and before each outside read (`security`);
+/// - lives in a folder named `talos-test-keychain-<uuid>`, so a killed run leaves something a later run can sweep (`sweepLeftovers`);
+/// - is used only inside the `.keychainPromptsOff` scope, so anything that would still ask fails with `errSecInteractionNotAllowed`.
 struct ThrowawayKeychain {
   /// The folder prefix this file makes. The older prefixes are what earlier versions of these tests made; the sweep knows them too.
   static let prefix = "talos-test-keychain-"

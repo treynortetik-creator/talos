@@ -6,6 +6,7 @@
 // 50 minutes (GitHub allows 60 an hour per address); a failed one keeps using a cache up to 7 days old; none ever blocks a
 // command for longer than its 10 second limit.
 import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import { createGuardedFetch, type GuardedFetch } from '@talos-app/protocol/guarded-fetch'
 import { readJsonFile, writeJsonAtomic } from './fsutil.ts'
 
@@ -14,7 +15,10 @@ export const RELEASE_FEED_URL = 'https://api.github.com/repos/treynortetik-creat
 export const FEED_FRESH_MS = 50 * 60_000
 export const FEED_STALE_MAX_MS = 7 * 86_400_000
 export const FEED_TIMEOUT_MS = 10_000
-export const FEED_MAX_BYTES = 2 * 1024 * 1024
+/** The most that is read from the network. A full page of 100 releases with 12 files each is 2.2 MB plain and 0.13 MB as gzip. */
+const FEED_MAX_BYTES = 4 * 1024 * 1024
+/** The most a gzip answer may unpack to: a small answer can hold a huge one. */
+const FEED_MAX_UNPACKED = 8 * 1024 * 1024
 /** Generic on purpose: no user, machine or address of the owner goes out. */
 const USER_AGENT = 'talos-app-release-check'
 
@@ -103,9 +107,9 @@ function readCache(file: string): Cache | undefined {
   return out
 }
 
-async function readCapped(res: Response, max: number): Promise<string> {
+async function readCapped(res: Response, max: number): Promise<Buffer> {
   const reader = res.body?.getReader()
-  if (!reader) return ''
+  if (!reader) return Buffer.alloc(0)
   const chunks: Uint8Array[] = []
   let total = 0
   for (;;) {
@@ -118,7 +122,7 @@ async function readCapped(res: Response, max: number): Promise<string> {
     }
     chunks.push(value)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
 }
 
 class FeedError extends Error {
@@ -169,7 +173,7 @@ export async function loadReleases(d: ReleaseFeedDeps): Promise<{
       })
     // no Authorization header, no cookie: a public list, asked anonymously. A redirect is an answer, not followed (guarded fetch).
     const res = await send(d.url ?? RELEASE_FEED_URL, {
-      headers: { accept: 'application/vnd.github+json', 'user-agent': USER_AGENT },
+      headers: { accept: 'application/vnd.github+json', 'user-agent': USER_AGENT, 'accept-encoding': 'gzip' },
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     })
@@ -178,7 +182,11 @@ export async function loadReleases(d: ReleaseFeedDeps): Promise<{
         `the releases list answered ${res.status}`,
         res.status === 403 || res.status === 429 ? 'rate-limited' : 'offline',
       )
-    const list = releases(JSON.parse(await readCapped(res, FEED_MAX_BYTES)))
+    const sent = await readCapped(res, FEED_MAX_BYTES)
+    // the guarded fetch hands the body over as it was sent, never unpacked
+    const gzip = res.headers.get('content-encoding')?.trim().toLowerCase() === 'gzip'
+    const body = gzip ? gunzipSync(sent, { maxOutputLength: FEED_MAX_UNPACKED }) : sent
+    const list = releases(JSON.parse(body.toString('utf8')))
     if (list.versions.length === 0) throw new FeedError('the releases list has no release in it', 'empty')
     if (file && !d.readOnly)
       try {
