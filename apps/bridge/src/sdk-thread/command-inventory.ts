@@ -1,8 +1,4 @@
 // Ported from t3code apps/server/src/provider/ClaudeProvider.ts, commit 9abb72871, MIT, Copyright (c) 2026 T3 Tools Inc., see THIRD_PARTY_NOTICES.md
-// The `/` list of an SDK session (docs: issue 175, "make every slash command work through the SDK"). The SDK's own command list
-// (`supportedCommands()`, or the `commands` of a `commands_changed` push) is parsed and deduped the way T3 does it, then shaped as the
-// SessionInventory the app already draws its picker from (the tmux mod's list takes the same road). Skills and custom commands are
-// in that list; the fixed built-ins the session runs stand ahead of it so the picker keeps its usual rows.
 import {
   CommandName,
   FIXED_BUILTINS,
@@ -29,12 +25,9 @@ export type SdkSlashCommand = {
 export type ProviderSlashCommand = {
   name: string
   description?: string
-  input?: { hint: string }
   builtin?: true
 }
 
-// Older Claude Code CLIs send a plugin's unquoted YAML `argument-hint: [a|b]` as an array,
-// despite the SDK typing these fields as strings.
 function nonEmptyProbeString(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const candidate = value.trim()
@@ -52,13 +45,11 @@ export function parseClaudeInitializationCommands(
       }
 
       const description = nonEmptyProbeString(command.description)
-      const argumentHint = nonEmptyProbeString(command.argumentHint)
 
       return [
         {
           name,
           ...(description ? { description } : {}),
-          ...(argumentHint ? { input: { hint: argumentHint } } : {}),
           ...(command.builtin === true ? { builtin: true as const } : {}),
         } satisfies ProviderSlashCommand,
       ]
@@ -90,7 +81,6 @@ export function dedupeSlashCommands(
     commandsByName.set(key, {
       ...existing,
       ...(existing.description ? {} : command.description ? { description: command.description } : {}),
-      ...(existing.input?.hint ? {} : command.input?.hint ? { input: { hint: command.input.hint } } : {}),
       // Talos: a name Claude Code itself owns stays a built-in, whichever row came first
       ...(existing.builtin || command.builtin ? { builtin: true as const } : {}),
     })
@@ -132,9 +122,7 @@ function runnableBuiltins(raw: ReadonlyArray<SdkSlashCommand> | undefined): Read
 
 /**
  * The inventory an SDK session's list makes. The fixed built-ins the session runs come first (so a skill with such a built-in's name
- * never takes its row); then the SDK's own rows. A row the SDK marks `builtin` is a
- * built-in; a name with a colon (`plugin:command`) is a plugin's; any other is a skill or a custom command (`user`). A name that is
- * no valid command name is dropped. The route is `routeFor`'s, never taken from the SDK. `supported` is what the session's Claude Code
+ * never takes its row). The route is `routeFor`'s, never taken from the SDK. `supported` is what the session's Claude Code
  * supports (supported-models.ts); absent, the inventory does not say.
  */
 export function inventoryFromSdkCommands(

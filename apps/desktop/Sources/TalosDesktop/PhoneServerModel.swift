@@ -47,7 +47,6 @@ final class PhoneServerModel: ObservableObject {
   @Published private(set) var pairExpires: Date?
   /// This Mac moved to a server while the app ran: setup keeps it.
   private(set) var moved = false
-  var hosts = PhoneHost.offered
 
   @Published private(set) var mac = MacPhone(state: .checking)
   @Published private(set) var sharing = false

@@ -15,9 +15,6 @@ import { DELETE_WAITING_CARDS } from '../manage/useThreadPatch.ts'
 export const canOfferDelete = (t: ThreadT, defaultThread: string): boolean =>
   t.archived && t.kind !== 'system' && t.id !== defaultThread && t.id !== 'general' && t.id !== 'main'
 
-/** Said beside Delete and on its confirm card while the thread has a card waiting: the Mac refuses it too. */
-export { DELETE_WAITING_CARDS }
-
 export function DeleteThread({
   thread,
   form,

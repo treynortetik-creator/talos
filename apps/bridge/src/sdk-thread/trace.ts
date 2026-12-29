@@ -182,11 +182,11 @@ const countOf = (v: unknown): number =>
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
-function assistantMessage(text: string): Part {
+function assistantMessage(text: string, status: 'completed' | 'interrupted' = 'completed'): Part {
   const c = cutBytes(text, EVENT_FIELD_MAX)
   return {
     type: 'assistant_message',
-    status: 'completed',
+    status,
     text: c.text,
     ...(c.truncated ? { truncated: true } : {}),
   }
@@ -623,14 +623,8 @@ export class TraceStore {
     if (items?.size === 0) this.liveText.delete(u.turnId)
     this.syncLive((JSON.parse(u.turnId) as [string, string])[0])
     if (!this.interrupting || u.text === '') return
-    const c = cutBytes(u.text, EVENT_FIELD_MAX)
     const thread = (JSON.parse(u.turnId) as [string, string])[0]
-    this.write(thread, {
-      type: 'assistant_message',
-      status: 'interrupted',
-      text: c.text,
-      ...(c.truncated ? { truncated: true } : {}),
-    })
+    this.write(thread, assistantMessage(u.text, 'interrupted'))
   }
 
   private write(thread: string, part: Part): void {

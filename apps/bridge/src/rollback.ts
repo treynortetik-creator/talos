@@ -9,8 +9,8 @@
 //
 // It must load when the rest of the CLI cannot (a pull, then a failed install), so it imports node builtins and a few small
 // files only, and cli.ts dispatches it before cli-main.ts is loaded.
-import { existsSync, realpathSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { cloneInstallArgv, cloneInstallWords } from './clone-install.ts'
 import { type BridgeEnv, loadEnv, paths } from './config.ts'
@@ -19,7 +19,7 @@ import { readGoodStarts } from './good-starts.ts'
 import { say } from './owner-words.ts'
 import { type Run, runCommand } from './run-command.ts'
 import { releaseCheckout, stampName } from './source-stamp.ts'
-import { checkoutProblemVia, NO_GIT, updaterGit } from './updater-git.ts'
+import { checkoutProblemVia, NO_GIT, realOr, updaterGit } from './updater-git.ts'
 import { REPO_DIR } from './version.ts'
 
 export type RollbackDeps = { repoDir?: string; run?: Run }
@@ -29,16 +29,6 @@ export type RollbackIo = {
   err(line: string): void
   /** Asks a question on the terminal and returns the answer line ('' when there is no terminal to answer). */
   prompt(question: string): Promise<string>
-}
-
-// for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
-/** A symlinked folder (/var -> /private/var) must compare equal to the path git prints. */
-function realpathOr(p: string): string {
-  try {
-    return realpathSync(p)
-  } catch {
-    return resolve(p)
-  }
 }
 
 const short = (sha: string) => sha.slice(0, 7)
@@ -102,11 +92,7 @@ export async function cmdRollback(
     )
   }
   const top = git('rev-parse', '--show-toplevel')
-  if (
-    top.code !== 0 ||
-    !existsSync(join(repo, 'apps', 'bridge', 'package.json')) ||
-    realpathOr(top.out) !== realpathOr(repo)
-  ) {
+  if (top.code !== 0 || !existsSync(join(repo, 'apps', 'bridge', 'package.json')) || realOr(top.out) !== realOr(repo)) {
     throw new Error(
       `this talos-app is not running from its own git checkout (${repo}), so it cannot roll itself back. Run it from the folder you cloned.`,
     )
@@ -128,7 +114,7 @@ export async function cmdRollback(
   }
   const head = git('rev-parse', 'HEAD')
   if (head.code !== 0) throw new Error(`could not read the current commit of ${repo}: ${head.out}`)
-  const here = realpathOr(top.out)
+  const here = realOr(top.out)
   // strictly older than where we are: an ancestor of HEAD, so a second run never goes back to the version the first left
   const mine = readGoodStarts(paths(env.home).goodStarts).filter(
     (s) => s.repo === here && s.commit !== head.out && git('cat-file', '-e', `${s.commit}^{commit}`).code === 0,

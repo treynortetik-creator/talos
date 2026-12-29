@@ -549,9 +549,6 @@ public final class Supervisor: @unchecked Sendable {
     args = withChannelsFlag(args)  // Main always passes the channels flag (MainChannelFlag)
     // the installed guards rebuilt by the bridge from this release, re-pinned to the bun and checkout found now, BEFORE they are read
     refreshGuards(env: env)
-    // optional guards (talos-app install-guards): added when installed; a --settings of the owner's own wins and is warned about
-    // and Claude Code's own computer use off (Talos's screen tools replace it), in the same one --settings
-    // (the OS sandbox switch rides in the same settings, and a start that cannot carry it does not happen: OsSandboxLaunch.swift)
     var mcpPlanned: (file: String, bytes: Data)?
     if let why = mainGuards(&args, env: env, cwd: cwd, mcp: &mcpPlanned) { return fail(.startFailed(why)) }
     publishSdkHostFacts(env: env, cwd: cwd, launched: true)  // the bridge's SDK host reads these (SdkHostFactsTick.swift)

@@ -69,7 +69,7 @@ export type DriveDeps = {
   }
 }
 
-type PendingText = { thread: string; text: string; handle: unknown; fire: () => void }
+type PendingText = { handle: unknown; fire: () => void }
 
 const firstLine = (s: string) => (s.split('\n').find((l) => l.trim()) ?? '').trim()
 
@@ -97,7 +97,6 @@ export class DriveController {
   private claimed = false
   /** /drive is open on this device. */
   private screenOpen = false
-  private textThread = new Map<string, string>()
   /** The owner left with Exit but turning driving off failed: it is tried again once the link is up (memory only). */
   private offWish = false
   /** The wish has had its one try for this stretch of being online. */
@@ -141,7 +140,7 @@ export class DriveController {
     const text = rt ? this.texts.get(rt) : undefined
     // It broke after it started, which had cancelled its text's backup: the phone reads the text instead.
     if (info.started && rt && text && !this.spoken.has(rt) && !this.pending.has(rt) && this.d.fallbackEnabled()) {
-      this.arm(rt, this.textThread.get(rt) ?? this.store.getState().thread, text, 0)
+      this.arm(rt, text, 0)
       return
     }
     this.say("Couldn't play that reply. It's in the thread.")
@@ -399,10 +398,7 @@ export class DriveController {
       for (const m of list)
         if (!this.seen.has(m.id)) {
           this.seen.add(m.id)
-          if (m.text) {
-            this.texts.set(m.id, m.text)
-            this.textThread.set(m.id, m.thread_id)
-          }
+          if (m.text) this.texts.set(m.id, m.text)
           if (this.isLive(m)) fresh.push(m)
         }
     // Oldest first, so a burst of missed replies keeps its order.
@@ -448,7 +444,7 @@ export class DriveController {
         return
       }
       this.set({ line: firstLine(spokenText(m.text) ?? m.text) })
-      if (this.d.fallbackEnabled()) this.arm(m.id, m.thread_id, m.text)
+      if (this.d.fallbackEnabled()) this.arm(m.id, m.text)
     }
   }
 
@@ -467,7 +463,7 @@ export class DriveController {
     return q.playing || q.unlocking || q.loading || q.waitingSpeech
   }
 
-  private arm(id: string, thread: string, text: string, ms = FALLBACK_MS) {
+  private arm(id: string, text: string, ms = FALLBACK_MS) {
     const fire = () => {
       const p = this.pending.get(id)
       if (!p) return
@@ -482,7 +478,7 @@ export class DriveController {
       const say = spokenText(text) ?? DETAILS_IN_THREAD
       if (say) this.d.speech.speak(say)
     }
-    this.pending.set(id, { thread, text, handle: this.d.setTimeout(fire, ms), fire })
+    this.pending.set(id, { handle: this.d.setTimeout(fire, ms), fire })
   }
 
   // ---- one speaker at a time: card lines wait for a quiet moment ------------------------------------------------

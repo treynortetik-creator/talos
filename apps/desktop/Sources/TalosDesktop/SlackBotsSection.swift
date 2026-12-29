@@ -10,32 +10,14 @@ struct SlackBotsSection: View {
   let configPath: String
   let config: DesktopConfig
   let typed: SettingsTyped
-  /// As the one row "Slack key" of Setup, which is there on every Mac and says so where there is no connection.
-  var asRow = false
   @State private var rows: [SlackBots.Row]?
 
+  /// The one row "Slack key" of Setup, which is there on every Mac and says so where there is no connection.
   var body: some View {
-    Group {
-      if asRow {
-        SettingsMacRow(.slackKey, line: rows?.isEmpty == false ? nil : "This Mac has no Slack connection.") {
-          EmptyView()
-        } below: {
-          ForEach(rows ?? [], id: \.id) { SlackBotRow(row: $0, config: config, typed: typed, onChanged: reload).padding(.horizontal, -18) }
-        }
-      } else if let rows {
-        SettingsSection(title: "Slack bots") {
-          if rows.isEmpty {
-            SettingsCaption("No Slack bot connections yet.", size: 12)
-          } else {
-            SettingsCard {
-              ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
-                if i > 0 { SettingsDivider() }
-                SlackBotRow(row: row, config: config, typed: typed, onChanged: reload)
-              }
-            }
-          }
-        }
-      }
+    SettingsMacRow(.slackKey, line: rows?.isEmpty == false ? nil : "This Mac has no Slack connection.") {
+      EmptyView()
+    } below: {
+      ForEach(rows ?? [], id: \.id) { SlackBotRow(row: $0, config: config, typed: typed, onChanged: reload).padding(.horizontal, -18) }
     }
     .onAppear { reload() }
   }

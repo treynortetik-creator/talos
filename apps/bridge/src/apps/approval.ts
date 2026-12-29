@@ -125,11 +125,8 @@ export function diffManifests(
   for (const name of before.keys()) if (!after.has(name)) out.push(`tool \`${name}\` is gone`)
   const pd = prev.direct
   const nd = next.direct
-  if (JSON.stringify(pd ?? null) !== JSON.stringify(nd ?? null)) {
-    if (pd?.config_fingerprint !== nd?.config_fingerprint)
-      out.push("the server's launch command, URL or headers changed")
-    if (pd?.type !== nd?.type || pd?.auth !== nd?.auth) out.push('how Talos reaches this server changed')
-  }
+  if (pd?.config_fingerprint !== nd?.config_fingerprint) out.push("the server's launch command, URL or headers changed")
+  if (pd?.type !== nd?.type || pd?.auth !== nd?.auth) out.push('how Talos reaches this server changed')
   const text = out.join('\n')
   if (text.length <= 2000) return out
   const cut: string[] = []

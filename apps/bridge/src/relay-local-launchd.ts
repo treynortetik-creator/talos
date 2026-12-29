@@ -33,7 +33,7 @@ const notLoaded = (path: string, target: string): string =>
 /** The Node the relay needs (24 or newer). */
 export const MIN_NODE_MAJOR = 24
 
-const xml = (label: string, v: string): string =>
+export const xml = (label: string, v: string): string =>
   noControl(label, v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 export const abs = (label: string, v: string): string => {
   if (!isAbsolute(v)) throw new Error(`${label} is not an absolute path (${v}); launchd does not search PATH`)

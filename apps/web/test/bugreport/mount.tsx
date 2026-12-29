@@ -36,7 +36,7 @@ export function mount(opts: { macOffline?: boolean } = {}, beforeOpen?: (client:
     canvas.height = 60
     useBugReport.setState({
       open: true,
-      capture: { canvas, ok: true, skipped: 0 },
+      capture: { canvas, ok: true },
       takenAt: new Date(),
       returnTo: null,
     })

@@ -34,17 +34,13 @@ export const wakeMe: ToolRecord = {
     const keep = ['at', 'in_minutes', 'note', 'cancel'] as const
     const clean: Record<string, unknown> = {}
     for (const k of keep) if (args[k] !== undefined) clean[k] = args[k]
-    try {
-      if (ctx.worker) return await viaMain(ctx, 'wake_me', clean)
-      if (!ctx.schedules)
-        return fail('Wakes need the scheduler, which is not available in this process. Nothing was set.')
-      const r =
-        clean.cancel !== undefined
-          ? await ctx.schedules.wakeMe.cancel(clean.cancel, { kind: 'main' })
-          : await ctx.schedules.wakeMe.set({ kind: 'main' }, clean)
-      return r.ok ? ok(r.text) : fail(r.text)
-    } catch (e) {
-      return fail((e as Error).message)
-    }
+    if (ctx.worker) return await viaMain(ctx, 'wake_me', clean)
+    if (!ctx.schedules)
+      return fail('Wakes need the scheduler, which is not available in this process. Nothing was set.')
+    const r =
+      clean.cancel !== undefined
+        ? await ctx.schedules.wakeMe.cancel(clean.cancel, { kind: 'main' })
+        : await ctx.schedules.wakeMe.set({ kind: 'main' }, clean)
+    return r.ok ? ok(r.text) : fail(r.text)
   },
 }

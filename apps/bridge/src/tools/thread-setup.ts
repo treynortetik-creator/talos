@@ -74,13 +74,9 @@ function setupValue(args: Record<string, unknown>): Record<string, unknown> {
   if (args.session === true) v.session = 'dedicated'
   const folder = str(args.folder)
   if (folder !== undefined) v.session_opts = { cwd: folder }
-  for (const [from, to] of [
-    ['color', 'color'],
-    ['model', 'model'],
-    ['effort', 'effort'],
-  ] as const) {
-    const s = str(args[from])
-    if (s !== undefined) v[to] = s
+  for (const k of ['color', 'model', 'effort'] as const) {
+    const s = str(args[k])
+    if (s !== undefined) v[k] = s
   }
   if (args.mcp !== undefined) {
     if (!Array.isArray(args.mcp) || args.mcp.some((x) => typeof x !== 'string'))
@@ -209,8 +205,8 @@ function saveStartingNotes(ctx: Ctx, id: string, notes: string, scope?: string):
   if (home.kind === 'lead' || home.kind === 'board' || (fence && home.kind !== 'shared')) return false
   const result =
     home.kind === 'shared'
-      ? seedThreadState(home.root, id, t.name, false, SHARED_STATE_DIR, notes)
-      : seedThreadState(roots.agentDir, id, t.name, false, undefined, notes)
+      ? seedThreadState(home.root, id, t.name, SHARED_STATE_DIR, notes)
+      : seedThreadState(roots.agentDir, id, t.name, undefined, notes)
   return 'ok' in result && result.ok === 'created'
 }
 

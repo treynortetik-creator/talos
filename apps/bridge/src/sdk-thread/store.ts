@@ -16,8 +16,6 @@ import type { RewindResult, SdkStore, StoredSdk } from './port.ts'
 import type { Conversation } from './rec.ts'
 import { readTurn } from './rerun.ts'
 
-export { SDK_WORKERS_FILE, sdkWorkersPath } from '../worker/files.ts'
-
 type Raw = { v?: number; threads?: Record<string, Record<string, unknown>> }
 type Read = { kind: 'absent' } | { kind: 'torn' } | { kind: 'ok'; raw: Raw }
 

@@ -24,8 +24,7 @@ const OFF_PUSH_LANE = process.env.TALOS_LINUX_LANE === '1' ? [] : ['**/windows-d
 // --exclude does nothing here: Vitest applies it to the root config, not to `test.projects`.
 const CI_SKIP = (process.env.TALOS_VITEST_SKIP ?? '').split(',').filter(Boolean)
 
-// Spec 2 names `vitest.workspace.ts`; Vitest 3.2+ replaced workspace files with `test.projects`
-// (see "Spec calls made" in the WP0 PR). The bridge is excluded: it runs under `bun test`.
+// The bridge is excluded: it runs under `bun test`.
 // Every project gets the same 30 s test budget: the testkit's positive waits scale 3x (TALOS_TEST_WAIT_SCALE), so the runner's 5 s
 // default would end a test before its own wait could report anything.
 export default defineConfig({

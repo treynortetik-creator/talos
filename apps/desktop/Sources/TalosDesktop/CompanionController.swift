@@ -4,9 +4,6 @@ import Foundation
 import OSLog
 import TalosDesktopCore
 
-/// The Talos desktop companion (DESKTOP-COMPANION-SPEC): a small character on the Mac desktop. Off by default. This class owns
-/// the windows, the timers and the listeners, and nothing else: every decision is `CompanionModel`'s. It talks to the Talos page
-/// through nothing at all; a send goes through the existing `QuickCompose` path, which signs in the page.
 @MainActor
 final class CompanionController: NSObject, ObservableObject {
   static let shared = CompanionController(defaults: .standard)
@@ -20,9 +17,6 @@ final class CompanionController: NSObject, ObservableObject {
   /// No art at all, so he cannot be shown (`character_art_problem`). Not a few rejected clips, nor a new size that failed while the old art stays.
   var hasNoArt: Bool { artProblem != nil && (atlas == nil || drawingFailed) }
   @Published private(set) var snoozedUntil: Date?
-  /// Bumps when the status list's rows change, so the menu bar submenu redraws. Not per frame.
-  @Published private(set) var trayRevision = 0
-  private var lastTray: CompanionTray?
 
   private let defaults: UserDefaults
   var host = Host()
@@ -92,11 +86,7 @@ final class CompanionController: NSObject, ObservableObject {
   private var legTimer: Timer?
   /// True from the start of the legs to `stopWalk`: the panel spans the whole path and ignores the mouse, and the sprite slides
   /// inside it. Nothing reads the panel frame as his place in that time (every reader stops the walk first).
-  /// Tests: where he is on screen now, mid-walk too (the panel spans the path then, so its origin is not his place).
-  var spriteOriginForTest: CGPoint? { spritePanel.map { p in walk.map { spriteOrigin($0, p) } ?? p.frame.origin } }
   var walkSpansPath: Bool { walk?.spanning == true }
-  /// Seconds of walk gone, 0 outside one. Tests: the pointer check runs from the plan at this time.
-  var walkElapsedForTest: TimeInterval { walk.map { CACurrentMediaTime() - $0.startedAt } ?? 0 }
   private var clickTimer: Timer?
   private var snoozeTimer: Timer?
 
@@ -147,8 +137,6 @@ final class CompanionController: NSObject, ObservableObject {
     var spanning = false
     var oldIgnoresMouse = false
     var home: CGPoint
-    var right: Bool
-    var zone: CGRect
     var stateAtStart: CompanionState
     /// Which way the figure faces now; the clip is swapped when the path turns.
     var facingRight: Bool
@@ -179,13 +167,9 @@ final class CompanionController: NSObject, ObservableObject {
   var outsideMonitorCount: Int { outsideMonitors.count }
   var currentBubbleForTest: CompanionBubble? { currentBubble }
   var seasonalOn: Bool { defaults.object(forKey: Key.seasonal) as? Bool ?? true }
-  var atlasDirectoryForTest: URL? { atlasDirectory }
   var replyBannersOn: Bool { defaults.bool(forKey: Key.replyBanners) }
   var replyBubblesOn: Bool { defaults.object(forKey: Key.replyBubbles) as? Bool ?? true }
   var spritePanelForTest: NSPanel? { spritePanel }
-  var spriteViewForTest: CompanionSpriteView? { spriteView }
-  var bubblePanelForTest: NSPanel? { bubblePanel }
-  var controlsPanelForTest: NSPanel? { controlsPanel }
   var bubbleViewForTest: CompanionBubbleView? { bubbleView }
   var controlsViewForTest: CompanionControlsView? { controlsView }
   var lastOutput: CompanionOutput? { output }
@@ -193,8 +177,6 @@ final class CompanionController: NSObject, ObservableObject {
   var systemForTest: CompanionSystem { system }
   var isWalking: Bool { walk != nil }
   var bubbleIsShowing: Bool { bubblePanel?.isVisible == true }
-  /// The walk's one timer (the get-up delay or the step timer) is alive.
-  var walkTimerIsLive: Bool { walkTimer?.isValid == true }
   var controlsAreShowing: Bool { controlsPanel?.isVisible == true }
 
   /// Live timers of this controller and its system watcher. Zero when he is off.
@@ -207,8 +189,6 @@ final class CompanionController: NSObject, ObservableObject {
     system.listenerCount + (occlusionObserver == nil ? 0 : 1) + (backingObserver == nil ? 0 : 1) + snoozeWakeObservers.count
       + outsideMonitors.count
   }
-  var snoozeWakeObserverCount: Int { snoozeWakeObservers.count }
-  var atlasScale: Int? { atlas?.scale }
 
   // MARK: start
 
@@ -652,7 +632,7 @@ final class CompanionController: NSObject, ObservableObject {
     { stopWalk() }
     var look = o
     if let a = walk?.anim { look.animation = a }  // the model knows nothing of the walk: keep asserting its clip
-    sv.apply(CompanionLook(output: look, stillOnly: env.stillOnly, animationsAllowed: allowed, mini: builtMini))
+    sv.apply(CompanionLook(output: look, stillOnly: env.stillOnly, animationsAllowed: allowed))
     replayWalkClipIfCut()
     controlsView?.wordLabel.stringValue = o.word
     if bubbleVisible, env.micRunning || o.quiet { hideBubble() }  // a bubble already up when a clamp starts goes too
@@ -665,10 +645,6 @@ final class CompanionController: NSObject, ObservableObject {
     if trayIsShowing { refreshTray() }
     let tray = trayContent()
     controlsView?.statusCount = tray.rows.count + tray.more
-    if tray != lastTray {  // the menu bar submenu redraws on a change of rows, not on every frame
-      lastTray = tray
-      trayRevision &+= 1
-    }
     if let b = o.bubble, b.seq != lastBubbleSeq {
       lastBubbleSeq = b.seq
       showBubble(b.bubble)
@@ -745,7 +721,7 @@ final class CompanionController: NSObject, ObservableObject {
     if !allowed { sv.removeAllMotion() }
     var look = o
     if let a = walk?.anim { look.animation = a }  // a redraw that is not the model's must keep asserting the walk's clip too
-    sv.apply(CompanionLook(output: look, stillOnly: env.stillOnly, animationsAllowed: allowed, mini: builtMini))
+    sv.apply(CompanionLook(output: look, stillOnly: env.stillOnly, animationsAllowed: allowed))
     replayWalkClipIfCut()
   }
 
@@ -1087,7 +1063,7 @@ final class CompanionController: NSObject, ObservableObject {
   }
 
   func showTray() {
-    guard let sp = spritePanel, !dragging else { return }
+    guard spritePanel != nil, !dragging else { return }
     hideCard()
     hideControls()
     stopWalk()
@@ -1109,7 +1085,6 @@ final class CompanionController: NSObject, ObservableObject {
     }
     refreshTray()
     guard let p = trayPanel else { return }
-    place(card: p, below: sp)
     p.orderFrontRegardless()
     installOutsideMonitors()
     noteActivity()
@@ -1277,11 +1252,6 @@ final class CompanionController: NSObject, ObservableObject {
     hideCard()
   }
 
-  /// The menu bar submenu's actions: the same ones a tray row has.
-  func openRow(_ row: CompanionTray.Row) { trayRowClicked(row) }
-  func openHome() { host.openPath("/") }
-  func openTalosFromMenu() { host.openTalos() }
-
   /// Spec 4.3: his bubble replaces the page's reply banner only while he can actually show it, and the thread on screen gets neither.
   func dropsReplyBanner(body: String, navigate: String = "/") -> Bool {
     ReplyDelivery.route(body: body, navigate: navigate, pet: petNow()) != .banner
@@ -1362,15 +1332,11 @@ final class CompanionController: NSObject, ObservableObject {
   // MARK: rounds
 
   func startRoundsForTest() { startRounds(.rounds) }
-  func stopWalkForTest() { stopWalk() }
-  func reapplyForTest() { reapply() }
   func hoverForTest(_ inside: Bool) { spriteHover(inside) }
-  func clickForTest(_ n: Int) { spriteClicked(n) }
   func dragBeganForTest(right: Bool) { dragBegan(right: right) }
   func dragMovedForTest(to o: CGPoint, right: Bool) { dragMoved(to: o, right: right) }
   func dragEndedForTest() { dragEnded() }
   func screensChangedForTest() { screensChanged() }
-  func wakeForTest() { wake() }
 
   /// Rounds and the short wander are the same walk: a wander goes out a shorter way, and the model keeps its own clock for it.
   private func startRounds(_ kind: CompanionWalkKind) {
@@ -1396,7 +1362,7 @@ final class CompanionController: NSObject, ObservableObject {
     homeAfterCutWalk = nil
     steppedAside = !savedIsFree
     stepWaits = false
-    walk = Walk(xs: xs, home: home, right: right, zone: zone, stateAtStart: output?.state ?? .idle, facingRight: right, anim: nil)
+    walk = Walk(xs: xs, home: home, stateAtStart: output?.state ?? .idle, facingRight: right, anim: nil)
     // Rounds can wake him from Asleep, and that changes the state the walk started from. Take the state after the pump, and
     // let the pump's own render leave the walk alone.
     let napping = output?.rest == .nap
@@ -1507,7 +1473,7 @@ final class CompanionController: NSObject, ObservableObject {
     guard var o = output, let sv = spriteView else { return }
     o.animation = walk?.anim
     let env = currentEnv()
-    sv.apply(CompanionLook(output: o, stillOnly: env.stillOnly, animationsAllowed: animationsAllowed, mini: builtMini))
+    sv.apply(CompanionLook(output: o, stillOnly: env.stillOnly, animationsAllowed: animationsAllowed))
   }
 
   private func decline(_ kind: CompanionWalkKind) { pump { $0.walkDeclined(kind, mono: $1, wall: $2) } }
@@ -1515,15 +1481,9 @@ final class CompanionController: NSObject, ObservableObject {
   /// The 6 Hz check: within 60 pt of him, he stops and goes home. Moving him is not its job. It reads his place from the plan,
   /// never from the panel, which spans the whole path.
   private func walkCheck() {
-    guard let w = walk, let p = spritePanel else { return stopWalk() }
+    guard let w = walk, spritePanel != nil, let plan = w.plan else { return stopWalk() }
     let size = CompanionPlacement.size(mini: builtMini)
-    let near: Bool
-    if w.spanning, let plan = w.plan {
-      near = plan.pointerIsNear(pointerProvider(), at: CACurrentMediaTime() - w.startedAt, y: w.home.y, size: size)
-    } else {
-      near = CGRect(origin: p.frame.origin, size: size).insetBy(dx: -60, dy: -60).contains(pointerProvider())
-    }
-    if near { stopWalk() }
+    if plan.pointerIsNear(pointerProvider(), at: CACurrentMediaTime() - w.startedAt, y: w.home.y, size: size) { stopWalk() }
   }
 
   /// Hover, a drag, a click, a bubble, a priority rise, a clamp or a display change stops him and he jumps to his saved spot, unless
@@ -1562,7 +1522,7 @@ final class CompanionController: NSObject, ObservableObject {
       let env = currentEnv()
       var rest = o
       rest.animation = nil
-      sv.apply(CompanionLook(output: rest, stillOnly: env.stillOnly, animationsAllowed: animationsAllowed, mini: builtMini))
+      sv.apply(CompanionLook(output: rest, stillOnly: env.stillOnly, animationsAllowed: animationsAllowed))
     }
   }
 

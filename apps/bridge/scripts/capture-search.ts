@@ -121,12 +121,9 @@ const norm = (o: unknown, top = true): unknown => {
 
 async function ask(h: Harness, label: string, frame: Json, want: 'search.results' | 'history.page' | 'error') {
   const before = h.relay.frames.length
-  if (want === 'history.page') {
-    h.app.send(await h.app.sign({ ...mkFrame('history.request'), ...frame } as never))
-  } else {
-    const f = await h.app.sign({ ...mkFrame('search.query'), ...frame } as never)
-    h.app.send(f)
-  }
+  h.app.send(
+    await h.app.sign({ ...mkFrame(want === 'history.page' ? 'history.request' : 'search.query'), ...frame } as never),
+  )
   for (let i = 0; i < 100; i++) {
     await new Promise((r) => setTimeout(r, 50))
     if (h.relay.frames.slice(before).some((x) => x.direction === 'from_bridge' && x.raw.type === want)) break
@@ -189,37 +186,14 @@ async function capture(): Promise<Record<string, string>> {
     put('05-bad-cursor.json', 'A cursor from another query is bad_query', [
       await ask(h, 'wrong cursor', sq('garden', { cursor }), 'error'),
     ])
+    const page = (label: string, thread_id: string, extra: Json) =>
+      ask(h, label, { request_id: newUlid(), thread_id, ...extra }, 'history.page')
     put('06-context.json', 'The context view pages by ord: around, older, newer', [
-      await ask(
-        h,
-        'around a hit',
-        { request_id: newUlid(), thread_id: 'projects', around_id: mid(3), limit: 50 },
-        'history.page',
-      ),
-      await ask(
-        h,
-        'around',
-        { request_id: newUlid(), thread_id: 'general', around_id: mid(130), limit: 20 },
-        'history.page',
-      ),
-      await ask(
-        h,
-        'older',
-        { request_id: newUlid(), thread_id: 'general', before_id: mid(120), limit: 20 },
-        'history.page',
-      ),
-      await ask(
-        h,
-        'newer',
-        { request_id: newUlid(), thread_id: 'general', after_id: mid(140), limit: 20 },
-        'history.page',
-      ),
-      await ask(
-        h,
-        'newer to the end',
-        { request_id: newUlid(), thread_id: 'general', after_id: mid(150), limit: 20 },
-        'history.page',
-      ),
+      await page('around a hit', 'projects', { around_id: mid(3), limit: 50 }),
+      await page('around', 'general', { around_id: mid(130), limit: 20 }),
+      await page('older', 'general', { before_id: mid(120), limit: 20 }),
+      await page('newer', 'general', { after_id: mid(140), limit: 20 }),
+      await page('newer to the end', 'general', { after_id: mid(150), limit: 20 }),
     ])
     // an index still being built: rows past the high-water mark
     const late = m(200, { text: 'late release arrival', created_at: at(0, 17) })

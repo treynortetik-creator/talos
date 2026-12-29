@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
-import { noteHidden } from '../src/memory/index-build.ts'
+import { judgeNote } from '../src/memory/note-privacy.ts'
 
 const CASES = `
 import sys, json
@@ -41,7 +41,7 @@ test(
     expect(run.status, run.stderr).toBe(0)
     const cases = JSON.parse(run.stdout) as Array<[string, boolean[]]>
     expect(cases.length).toBeGreaterThan(400)
-    const apart = cases.filter(([note, kit]) => kit.some((hidden) => hidden !== noteHidden(Buffer.from(note))))
+    const apart = cases.filter(([note, kit]) => kit.some((hidden) => hidden !== judgeNote(Buffer.from(note)).hidden))
     expect(apart.map(([note]) => note)).toEqual([])
   },
   t(90_000),

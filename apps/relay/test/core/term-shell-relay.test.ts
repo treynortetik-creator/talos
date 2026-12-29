@@ -1,8 +1,6 @@
-// The shell tier through the REAL relay hub (core/term.ts, piece 3). A shell is opened without a target, needs a Mac that lists
-// term-shell/1, is one per account (a second open is answered `too_many`, and it counts among the 4 open views), takes `term.input`
-// and `term.resize` only from the socket and device it is bound to, and is otherwise the same stream as a view: never stored,
-// queued, replayed, pushed or sequenced; a lag, a close and the Mac going away work as they do for a view. Sockets are the
-// replay driver's fakes on a fake clock.
+// The shell tier through the REAL relay hub (core/term.ts): opened without a target, needs a Mac that lists term-shell/1, one per account
+// (a second open is answered `too_many`), takes `term.input` and `term.resize` only from the socket and device it is bound to, and is
+// otherwise the same stream as a view: never stored, queued, replayed, pushed or numbered. Sockets are fakes on a fake clock.
 import { b64urlEncode, TERM_SHELL_FEATURE, TERM_TYPE_FEATURE, TERM_VIEW_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'

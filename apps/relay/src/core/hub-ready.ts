@@ -45,8 +45,6 @@ export type ReadyCtx = {
   /** The synced config as the Mac sent it (Hub.deviceConfig), or null before the first sync. */
   deviceConfig(): AgentConfigT | null
   threads(): ThreadT[]
-  /** The live Mac lists this feature in its hello. */
-  bridgeHas(feature: string): boolean
 }
 
 /** An app's hello features, as `ready` reads them: only whether it lists features-64/1. */

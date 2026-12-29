@@ -240,24 +240,8 @@ final class OutputBox: @unchecked Sendable {
   private var out = Data()
   private var err = Data()
   private var stopFlag = false
-  func stop() {
-    lock.lock()
-    defer { lock.unlock() }
-    stopFlag = true
-  }
-  var stopped: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return stopFlag
-  }
-  func set(_ d: Data, isOut: Bool) {
-    lock.lock()
-    defer { lock.unlock() }
-    if isOut { out = d } else { err = d }
-  }
-  func get() -> (Data, Data) {
-    lock.lock()
-    defer { lock.unlock() }
-    return (out, err)
-  }
+  func stop() { lock.withLock { stopFlag = true } }
+  var stopped: Bool { lock.withLock { stopFlag } }
+  func set(_ d: Data, isOut: Bool) { lock.withLock { if isOut { out = d } else { err = d } } }
+  func get() -> (Data, Data) { lock.withLock { (out, err) } }
 }

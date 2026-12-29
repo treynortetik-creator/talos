@@ -416,7 +416,6 @@ export class FakeScheduler implements SchedulerAdapter {
     if (!j) return null
     // Chronos v0.3.0 answers `runs: []` from `detail`; the fake does the same so S3 doesn't build on
     // a list the real scheduler doesn't send yet.
-    const runs: Run[] = []
     const prompt = cutBytes(j.prompt, DETAIL_PROMPT_MAX_BYTES)
     const detail: ScheduleDetailT = {
       schedule: this.schedule(j),
@@ -424,7 +423,7 @@ export class FakeScheduler implements SchedulerAdapter {
       prompt_truncated: prompt.length !== j.prompt.length,
       guard: j.guard,
       next_runs: this.nextFires(j.rec, 3),
-      runs: runs.map((r) => ({ ...r.run })),
+      runs: [],
     }
     const hit = reportRunId ? (this.runs.get(id) ?? []).find((r) => r.run.run_id === reportRunId) : undefined
     const report = hit?.report ? cutBytes(hit.report.replace(CONTROL, ''), REPORT_MAX_BYTES) : null

@@ -70,13 +70,4 @@ public enum LaunchEdit {
     if path == cfg.claudePath && MainChannelFlag.withoutTalosChannel(args) == MainChannelFlag.withoutTalosChannel(saved) { return .unchanged }
     return .updated(claudePath: path, args: args)
   }
-
-  /// The config after an accepted edit: only `claude_path` and `args` differ. Environment and conversation ids are copied
-  /// through untouched.
-  public static func applied(_ cfg: DesktopConfig, claudePath: String, args: [String]) -> DesktopConfig {
-    var c = cfg
-    c.claudePath = claudePath
-    c.args = args
-    return c
-  }
 }

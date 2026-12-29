@@ -151,7 +151,7 @@ final class RelayActiveOriginTests: XCTestCase {
 
     func testARelaySwitchDropsAWaitingPushTapAndTheOldThread() {
         TalosPushCenter.shared.deliver = nil
-        TalosPushCenter.shared.tapped(action: "open", path: "/threads/old")
+        TalosPushCenter.shared.tapped(["action": "open", "navigate": "/threads/old"])
         TalosPushCenter.shared.viewingThread = "old"
         TalosPushCenter.shared.unregisterRemote = {}
         TalosPushCenter.shared.resetForRelaySwitch()

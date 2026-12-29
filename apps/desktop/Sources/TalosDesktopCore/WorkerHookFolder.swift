@@ -198,11 +198,6 @@ extension WorkerHook {
     return .init(refusal: nil, warnings: warnings)
   }
 
-  /// The refusal alone (`folderCheck`).
-  public static func folderSettingsProblem(folder: String, isAgentFolder: Bool) -> String? {
-    folderCheck(folder: folder, isAgentFolder: isAgentFolder).refusal
-  }
-
   static func fileProblem(_ file: String, kitOwned: Bool) -> String? {
     let unknown = "the thread folder's \(file) cannot be read as settings, so what it sets for the session is not known"
     var st = stat()

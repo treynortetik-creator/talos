@@ -104,11 +104,10 @@ public struct MainAutoMemory: Equatable, Sendable {
   ) -> MainAutoMemory? {
     let folder = disk.real(agentDir) ?? agentDir
     let sources = sources(args, env)
-    func loads(_ s: MainArgs.Source) -> Bool { sources.map { $0.contains(s) } ?? true }
     // each file with whether its autoMemoryDirectory counts (Claude Code ignores that key in the project's settings)
     var files: [([String: Any]?, Bool)] = [(flagSettings(args, folder: folder, disk: disk), true)]
     for (scope, name) in [(MainArgs.Source.local, "settings.local.json"), (.project, "settings.json"), (.user, "")] {
-      guard loads(scope) else { files.append((nil, false)); continue }
+      guard MainArgs.loads(sources, scope) else { files.append((nil, false)); continue }
       let path = scope == .user ? join(claudeDir, "settings.json") : join(folder, ".claude", name)
       files.append((disk.read(path).flatMap(object), scope != .project))
     }

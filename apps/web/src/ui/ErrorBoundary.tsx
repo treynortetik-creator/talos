@@ -48,8 +48,6 @@ if (typeof window !== 'undefined') {
   })
 }
 
-export { isChunkError }
-
 /** A deploy replaced the chunk this tab asked for: reload once to pick up the new build. Returns true if it reloaded.
  *  If sessionStorage is unavailable the guard cannot hold, so it does not reload (a loop is worse than a button). */
 export function reloadOnceForChunk(): boolean {

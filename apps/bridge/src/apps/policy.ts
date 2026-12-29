@@ -28,10 +28,6 @@ export class Limits {
     return l
   }
 
-  count(key: string, windowMs: number): number {
-    return this.live(key, windowMs).length
-  }
-
   /** Checks every window first, records only if all pass (a refused call spends nothing). Returns the first limit hit. */
   take(takes: Array<[key: string, windowMs: number, max: number]>): { ok: true } | { ok: false; key: string } {
     for (const [key, w, max] of takes) if (this.live(key, w).length >= max) return { ok: false, key }

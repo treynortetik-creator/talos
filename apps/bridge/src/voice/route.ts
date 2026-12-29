@@ -58,15 +58,6 @@ export class VoiceRoute implements TtsRoute {
     return steps
   }
 
-  available(): boolean {
-    return this.steps().length > 0
-  }
-
-  /** The extension of the file the first step writes: what the pieces of a long message are expected to be. */
-  ext(): string {
-    return this.steps()[0]?.ext ?? this.d.env.ttsExt
-  }
-
   say(text: string, out: string, timeoutMs?: number, signal?: AbortSignal) {
     return this.d.say(text, out, timeoutMs, signal)
   }

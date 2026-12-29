@@ -9,8 +9,6 @@ import { statSync } from 'node:fs'
  */
 export const hostOs = { platform: process.platform as string }
 
-const trimSlash = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p)
-
 /**
  * The folder sits on a file system that folds case (a Windows drive under WSL, ext4 with casefold, vfat, exfat, ntfs3, CIFS):
  * the same file answers to another spelling, so an exact-case fence or folder check does not hold. Tested part by part (a
@@ -34,9 +32,7 @@ export function foldsCase(
   stat: (p: string) => { dev: number; ino: number } | null = fsProbe.stat,
 ): boolean {
   // part by part from the root: the first part whose name with its letters' case swapped is the same file folds case
-  const parts = trimSlash(path)
-    .split('/')
-    .filter((x) => x !== '')
+  const parts = path.split('/').filter((x) => x !== '')
   let parent = ''
   for (const name of parts) {
     const here = `${parent}/${name}`

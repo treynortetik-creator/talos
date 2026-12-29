@@ -463,12 +463,11 @@ def main(argv=None):
     for old in os.listdir(sdir):
         if old.startswith("shard-"):
             os.remove(os.path.join(sdir, old))
-    for sub in ("proposals",):
-        d = os.path.join(run, sub)
-        if os.path.isdir(d):
-            for old in os.listdir(d):
-                if old.endswith(".json"):
-                    os.remove(os.path.join(d, old))
+    d = os.path.join(run, "proposals")
+    if os.path.isdir(d):
+        for old in os.listdir(d):
+            if old.endswith(".json"):
+                os.remove(os.path.join(d, old))
     for fn in STALE_OUTPUTS:
         if os.path.isfile(os.path.join(run, fn)):
             os.remove(os.path.join(run, fn))

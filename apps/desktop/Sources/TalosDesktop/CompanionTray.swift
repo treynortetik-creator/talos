@@ -120,7 +120,6 @@ final class CompanionTrayView: NSView {
   private var applied = false
   private var height: CGFloat = 0
   private var stillRect: NSRect?
-  var stillRectForTest: NSRect? { stillRect }
   static let stillHeight: CGFloat = 52
 
   override var isFlipped: Bool { true }
@@ -217,7 +216,6 @@ final class CompanionReplyCardView: NSView {
   private let open: CompanionLinkView
   private var privacy: AnyCancellable?
   private(set) var shownText: String?
-  private(set) var bodyIsCapped = false
 
   override init(frame: NSRect) {
     open = CompanionLinkView(text: "Open in Talos", width: frame.width, height: CompanionTrayView.buttonHeight)
@@ -255,7 +253,6 @@ final class CompanionReplyCardView: NSView {
     body.frame = NSRect(x: 12, y: CompanionTrayView.pad + 4, width: textW, height: bodyH)
     open.frame = NSRect(x: 0, y: body.frame.maxY + 6, width: w, height: CompanionTrayView.buttonHeight)
     body.setAccessibilityLabel(isReply ? "Last reply: \(text)" : text)
-    bodyIsCapped = h > bodyH
     needsDisplay = true
     return open.frame.maxY + CompanionTrayView.pad
   }

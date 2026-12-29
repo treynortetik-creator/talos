@@ -123,9 +123,6 @@ export type StopReason =
   /** `recheckInMs`: a stop still inside its window; look again then. */
   | { kind: 'none'; recheckInMs?: number }
 
-/** The kind as one word, `error:<kind>` for errors (logs and tests). */
-export const stopLabel = (r: StopReason): string => (r.kind === 'error' ? `error:${r.error.kind}` : r.kind)
-
 export type StopInput = {
   /** How long the file has been unchanged (ms). */
   quietMs: number
@@ -212,10 +209,7 @@ const repeatExempt = (name: string): boolean => {
   return REPEAT_EXEMPT.prefixes.some((p) => s.startsWith(p)) || REPEAT_EXEMPT.suffixes.some((x) => s.endsWith(x))
 }
 
-/**
- * The last paragraph of a reply ends by asking something (see the header). The last paragraph ends where the text ends, so this is
- * the text's own end: a `?` anywhere earlier, even in that paragraph, is not a question to the owner.
- */
+/** The last paragraph of a reply ends by asking something (see the header): a `?` anywhere earlier is not a question to the owner. */
 export function endsWithQuestion(text: string): boolean {
   let fence: string | undefined
   let tail = ''

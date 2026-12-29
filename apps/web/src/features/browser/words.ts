@@ -4,9 +4,7 @@ import { macWords } from '../../lib/hostWords.ts'
 
 export const BROWSER_WORDS = {
   title: 'Browser',
-  menu: 'Browser',
   opening: 'Opening the browser…',
-  live: 'Live',
   point: 'Point at something',
   cancelPoint: 'Stop pointing',
   tapPart: 'Tap the part you want to ask about.',
@@ -31,7 +29,6 @@ export const BROWSER_WORDS = {
   typeButton: 'Keyboard',
   typeInputLabel: 'Type into the page',
   hideKeyboard: 'Hide keyboard',
-  keysLabel: 'Page keys',
   // states
   notRunning: "The browser isn't running on your Mac.",
   notInstalled: "The browser isn't installed on this Mac yet.",
@@ -46,7 +43,6 @@ export const BROWSER_WORDS = {
   loadFailed: "The browser view couldn't load. Try again.",
   noAnswer: 'Your Mac did not answer.',
   refusedUrl: 'Only web addresses (http or https) can be opened here.',
-  notSentLabel: 'Not sent',
   tooFast: 'Too fast for the connection. Slow down a little.',
   unusable: 'Your Mac sent pictures this page cannot show, so the browser view closed.',
   outOfStep: 'Your clicks and your Mac got out of step, so the browser view closed.',

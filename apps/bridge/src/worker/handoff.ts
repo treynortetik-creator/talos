@@ -25,7 +25,7 @@ export const HANDOFF_CLAIM_MS = 15 * 60_000
 const DAY_MS = 24 * 3600_000
 const KEEP_MS = 14 * DAY_MS
 
-const SCHEMA = `
+export const HANDOFF_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS handoffs (
   id TEXT PRIMARY KEY,
   lead TEXT NOT NULL,
@@ -235,11 +235,9 @@ export function leadAnsweredSince(db: Database, thread: string, at: number): boo
   }
 }
 
-export const HANDOFF_SCHEMA_SQL = SCHEMA
-
 export class HandoffLedger {
   constructor(private readonly db: Database) {
-    db.exec(SCHEMA)
+    db.exec(HANDOFF_SCHEMA_SQL)
     addColumnIfMissing(db, 'handoffs', 'posted_at', 'INTEGER')
     addColumnIfMissing(db, 'handoffs', 'num', 'INTEGER')
     addColumnIfMissing(db, 'handoffs', 'source', 'TEXT')

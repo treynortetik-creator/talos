@@ -10,7 +10,7 @@
 // - One install at a time: an exclusive lock file with a takeover when its holder is gone.
 // - "Done" is what readiness says (found, version known, not too old): the final check is `readReadiness` itself.
 import { type ChildProcess, spawn } from 'node:child_process'
-import { closeSync, constants, fchmodSync, openSync, statSync, writeSync } from 'node:fs'
+import { closeSync, constants, fchmodSync, openSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
@@ -22,19 +22,17 @@ import {
   lockHeld,
   lockWords,
   type ReasonCode,
-  readInstallStatus,
   readRegular,
   reasonSentence,
   type StoredStatus,
 } from './claude-install-status.ts'
+import { isExecutableFile } from './claude-path.ts'
 import type { CliIO } from './cli-main.ts'
 import type { BridgeEnv } from './config.ts'
 import { ensureDir, mtimeMs, removeFile, writeFileAtomic } from './fsutil.ts'
 import { withMacProxy } from './mac-network.ts'
 import { readReadiness } from './readiness.ts'
 import type { ProbeQuery } from './readiness-account.ts'
-
-export { type ClaudeFacts, claudeInstallStatusFile, type InstallPhase, type InstallStatus, readInstallStatus }
 
 export type RunResult = {
   code: number | null
@@ -186,14 +184,6 @@ export async function installClaude(d: {
     return end(0, write('done'), after)
   } finally {
     lock.release()
-  }
-}
-
-const isExecutableFile = (p: string): boolean => {
-  try {
-    return statSync(p).isFile() && (statSync(p).mode & 0o111) !== 0
-  } catch {
-    return false
   }
 }
 

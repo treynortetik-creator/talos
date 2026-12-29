@@ -158,14 +158,6 @@ enum AllowUpdatesWatch {
       }
     }
   }
-
-  /// Tests only: ends the watch so the next `start` is a fresh one.
-  static func stop() {
-    lock.withLock {
-      task?.cancel()
-      task = nil
-    }
-  }
 }
 
 /// The prompt's panel: like the update banner, it takes no focus and never becomes key (a key goes to what the owner is typing in).

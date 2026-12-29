@@ -53,7 +53,6 @@ export function chosenFolders(
   const was = new Map(before.map((t) => [t.id, t.session_opts?.cwd]))
   const out: Array<{ thread_id: string; cleared: boolean }> = []
   for (const t of after) {
-    if (!was.has(t.id) && t.session_opts?.cwd === undefined) continue
     const cwd = t.session_opts?.cwd
     if (cwd !== was.get(t.id)) out.push({ thread_id: t.id, cleared: cwd === undefined })
   }

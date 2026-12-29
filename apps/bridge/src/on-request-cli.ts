@@ -1,7 +1,7 @@
-// Owner ruling 2026-11-14: three commands that used to be typed only by the owner in a terminal (`theme reset`, `memory init`,
-// `lead init`) run from the agent too, when the owner asked for it and "Lock Talos settings" is off. Run from a terminal they are
-// the owner's own and nothing here applies. The proof of asking is the bridge's own (trust.ts ownerAskedIn): his words in the
-// thread, within two hours, with no outside text in that thread since. history.sqlite is read here, never written.
+// Commands that used to be typed only by the owner in a terminal run from the agent too, when the owner asked for it and "Lock
+// Talos settings" is off. Run from a terminal they are the owner's own and nothing here applies. The proof of asking is the
+// bridge's own (trust.ts ownerAskedIn): his words in the thread, within two hours, with no outside text in that thread since.
+// history.sqlite is read here, never written.
 import { existsSync } from 'node:fs'
 import { type BridgeEnv, paths } from './config.ts'
 import { ConfigFile } from './config-file.ts'

@@ -157,7 +157,6 @@ public final class WorkerManager: @unchecked Sendable {
     var paneId: String?
     var pgid: Int32 = 0
     var startedAt: Double = 0
-    var readyAt: Double = 0
     /// The last real activity: a pointer, a change in `body`, or an attached client's key (`WorkerIdle.swift`). Never raw pane output.
     /// On the wall clock: what `workers.json` keeps. Nothing is decided by it.
     var lastActive: Double = 0
@@ -521,7 +520,6 @@ public final class WorkerManager: @unchecked Sendable {
       publish()  // a long tick shows its progress
     }
     wakesRound(settings: settings, fresh: fresh, now: t)
-    if mainDialogFeed.changed() { dirty = true }  // Main's card appears (or goes) within the tick
     // abs: after the clock goes back, a heartbeat must not wait for it to catch up
     if abs(t - lastHeartbeat) >= options.heartbeat || dirty || activityUnsaved || Self.withoutTimes(fileModel()) != written {
       writeFile()
@@ -804,9 +802,7 @@ public final class WorkerManager: @unchecked Sendable {
     }
     r.paneId = TmuxCommands.isPaneId(pane) ? pane : nil
     r.pgid = 0
-    r.startedAt = t
     r.startedAwake = awake()
-    r.readyAt = 0
     r.lastActive = t
     r.activeAwake = r.startedAwake
     r.parkDeadline = nil
@@ -912,7 +908,6 @@ public final class WorkerManager: @unchecked Sendable {
           r.offer.declinedTrust = false  // a session that runs was not ended by a "No"
           r.offer.declinedExit = nil
           r.gaveNewId = false
-          r.readyAt = t
           r.markActive(wall: t, awake: awake())
           rt[id] = r
           dirty = true
@@ -949,7 +944,6 @@ public final class WorkerManager: @unchecked Sendable {
       }
       let next = busy ? "busy" : "live"
       if r.entry.state != next { dirty = true }
-      r.entry.state = next
       rt[id]?.entry.state = next
       if !r.pendingPointer { noteHeldPointer(id, .none) }
       if r.pendingPointer, typeOwedPointer(id, rows: rows, screen: scr, now: t) { return }

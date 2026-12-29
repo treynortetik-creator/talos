@@ -82,25 +82,8 @@ export type AgentRequest = {
   ts: number
   proof: RequestProof
   byThread: string | null
-  why: string | null
 }
 export type TakenRequest = { kind: 'absent' } | { kind: 'invalid'; why: string } | { kind: 'request'; r: AgentRequest }
-
-/** The Mac's AgentRequest.plainText: letters, digits and a few marks; anything else one space; 80 scalars, 320 bytes. */
-export function plainText(s: string, max = 80): string {
-  const out: string[] = []
-  let bytes = 0
-  for (const u of s) {
-    const c = /^[\p{L}\p{Nd}.,:;!?'()\-/]$/u.test(u) ? u : out.length > 0 && out[out.length - 1] !== ' ' ? ' ' : null
-    if (c === null) continue
-    const n = Buffer.byteLength(c)
-    if (out.length >= max || bytes + n > 320) break
-    out.push(c)
-    bytes += n
-  }
-  while (out[out.length - 1] === ' ') out.pop()
-  return out.join('')
-}
 
 function proofOf(v: unknown): RequestProof {
   if (v === undefined) return { kind: 'none' }
@@ -138,8 +121,7 @@ export function parseRequest(text: string): AgentRequest | null {
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return null
   if (typeof r.ts !== 'number' || !Number.isFinite(r.ts)) return null
   const by = typeof r.by_thread === 'string' && ThreadId.safeParse(r.by_thread).success ? r.by_thread : null
-  const why = typeof r.why === 'string' ? plainText(r.why) || null : null
-  return { controlId: id, ts: r.ts, proof: proofOf(r.proof), byThread: by, why }
+  return { controlId: id, ts: r.ts, proof: proofOf(r.proof), byThread: by }
 }
 
 /**

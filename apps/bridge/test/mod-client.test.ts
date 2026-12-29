@@ -30,7 +30,6 @@ function bridgeEnd(clock: FakeClock) {
       clock,
       log,
       keys: {
-        read: () => secret.value,
         write: (k) => {
           secret.value = k
         },

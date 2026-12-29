@@ -120,7 +120,6 @@ public enum AgentCopy {
     case "check": return .check
     case "inside": return .inside
     case "setup": return .setup
-    case "stopped": return .other
     case "read": return .unreadable(name)
     case "missing": return .missing(name)
     case "damaged": return .damaged(name)

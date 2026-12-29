@@ -10,9 +10,8 @@ export class SignInFailed extends Error {}
 export type SignInPage = { url: string; code?: string }
 
 export type SignInWay = {
-  /** The agent's word and its name (agent.ts AgentDriver). */
+  /** The agent's word (agent.ts AgentDriver). */
   id: string
-  name: string
   /** The program Talos can fetch when this Mac has none that fits; absent: `missing` says what the person can do. */
   fetch?:
     | {

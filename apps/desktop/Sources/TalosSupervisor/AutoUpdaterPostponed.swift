@@ -9,9 +9,7 @@ extension AutoUpdater {
     if case .failed = status { return }
     setStatus(.postponed(version: ready.manifest.version, why: why))
   }
-}
 
-extension AutoUpdater {
   /// A turn or the owner's typing began after the notice: `reasons` are what the look found.
   func sayPostponed(_ ready: Ready, reasons: [UpdateWaitReason]) {
     sayPostponed(ready, why: "Talos stopped because \(UpdateWaitReason.words(for: reasons.map(\.logToken)).clause).")

@@ -8,8 +8,7 @@
 //   - only the thread's own folder, as its resolved real path, and only when that folder is one the owner set for a thread
 //     (`chosen`), never a parent of it, the home folder, `/`, or a folder that holds the Talos data or the agent folder;
 //   - for a thread never the agent folder itself. Main's own start may write that one (`main`, main-kit.ts): only the configured agent
-//     folder, and only when it holds `.talos-version`. On a Mac this is new since 0.1.62: until then a person pressed yes in the terminal,
-//     and an agent without a terminal was never asked. first-start.ts answers that question on a screen, but only on Linux;
+//     folder, and only when it holds `.talos-version`;
 //   - never through a link: a configured folder that is a link leading up into its own parent is refused, and a path that is not
 //     already its own real path is refused;
 //   - only the one key: the file is read, that key is set, every other key is written back as it was read, in a temp file beside

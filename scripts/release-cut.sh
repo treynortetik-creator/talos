@@ -328,7 +328,7 @@ fi
 . "$REL/scripts/ci-runner/green.sh"
 . "$REL/scripts/release-jobs.sh"
 ci_pass() {
-  local repo="$CIREPO"
+  local repo="$CIREPO" # ci_green_run_id (ci-runner/green.sh) reads it from its caller
 # the push run of the sha would post "skipped" over the release run's statuses: cancel it whenever it is found, and never read
 # statuses while it is still active
 deadline=$((SECONDS + ${RELEASE_CUT_WAIT_MAX_S:-28800}))

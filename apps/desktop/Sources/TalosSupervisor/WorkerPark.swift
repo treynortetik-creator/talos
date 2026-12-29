@@ -70,7 +70,7 @@ extension WorkerManager {
   }
 
   /// Stops at once (a dialog, the cap on an idle worker, Quit): SIGTERM, a short wait, then SIGKILL, on our own group. `why` is the
-  /// `stopped_why` it records (`WorkersFile.stoppedWhyValues`), required so no caller leaves it unrecorded.
+  /// `stopped_why` it records (`WORKER_STOPPED_WHY` in the protocol), required so no caller leaves it unrecorded.
   func stopNow(_ id: String, why: String) {
     guard let r = rt[id] else { return }
     // a worker already failed (its pane kept for the owner) is not parked by this, and one already parking had its line at

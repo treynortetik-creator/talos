@@ -13,8 +13,7 @@
 // Along the way it asserts, for every `card.create` the bridge sent, that it equals composeScheduleCard() of the same inputs
 // (S9 N4), with the inputs read straight from the Chronos CLI rather than from the bridge.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { basename, join, resolve } from 'node:path'
 import {
   bindingFrom,
   type CardT,
@@ -34,8 +33,6 @@ import { type ChronosBox, draft, REPO } from '../test/schedules/chronos-box.ts'
 import { type SchedHarness, sleep, startSched } from '../test/schedules/harness.ts'
 
 export const CAPTURE_DIR = join(REPO, 'packages', 'testkit', 'fixtures', 'captured')
-const HERE = dirname(fileURLToPath(import.meta.url))
-void HERE
 
 // The check of whether the scheduler is up to date reads the tick's plist: never this Mac's own, or its state is in the capture.
 process.env.CHRONOS_LAUNCHAGENTS_DIR ??= '/nonexistent/talos-capture'
@@ -94,7 +91,6 @@ class Recorder {
     this.relayAt = h.relay.frames.length
     // Notes from BEFORE the recorder existed count too: startSched waits for the loops to arm, and a job already due at
     // arming (13's missed-job) is offered during that wait. The relay cursor stays put: the arming frames are not the capture's.
-    this.noteAt = 0
   }
 
   /** Runs one stimulus, waits for quiescence, records everything that crossed the bridge since. */
@@ -119,7 +115,6 @@ class Recorder {
   async tool(name: string, args: Json) {
     const r = await this.h.bridge.callTool(name, args)
     this.toolsLog.push({ name, args, result: r.content[0]?.text ?? '', is_error: Boolean(r.isError) })
-    return r
   }
 
   /** Moves the bridge's timers by `ms` (in steps the relay's heartbeat tolerates) with Chronos pinned at `chronosNow`. */
@@ -407,7 +402,6 @@ const patchStep = async (r: Recorder, change: Json, thread = 'general') => {
     const bad = checkCardEquation(r.h.box, r.h, cc.card, r.now)
     if (bad) r.problems.push(bad)
   }
-  return f
 }
 const approve = async (r: Recorder, cardId: string) => {
   const c = (await r.h.app.expectFrame('card.create', (x) => x.card.id === cardId, { direction: 'in' })).card
@@ -429,6 +423,18 @@ const lastCard = (r: Recorder) => {
   return (last.frame as { card: CardT }).card
 }
 
+/** The app asks for the list and waits for the snapshot that answers it. */
+const listAndWait = async (h: SchedHarness) => {
+  const f = await h.app.listSchedules()
+  await h.app.expectFrame(
+    'schedules.snapshot',
+    (s) => s.request_id === (f as unknown as { request_id: string }).request_id,
+    {
+      direction: 'in',
+    },
+  )
+}
+
 const FLOWS: Flow[] = [
   {
     name: '01-list-empty',
@@ -436,14 +442,7 @@ const FLOWS: Flow[] = [
     start: {},
     run: async (r, h) => {
       await r.step('app asks for the list', async () => {
-        const f = await h.app.listSchedules()
-        await h.app.expectFrame(
-          'schedules.snapshot',
-          (s) => s.request_id === (f as unknown as { request_id: string }).request_id,
-          {
-            direction: 'in',
-          },
-        )
+        await listAndWait(h)
       })
     },
   },
@@ -464,14 +463,7 @@ const FLOWS: Flow[] = [
     },
     run: async (r, h) => {
       await r.step('app asks for the list', async () => {
-        const f = await h.app.listSchedules()
-        await h.app.expectFrame(
-          'schedules.snapshot',
-          (s) => s.request_id === (f as unknown as { request_id: string }).request_id,
-          {
-            direction: 'in',
-          },
-        )
+        await listAndWait(h)
       })
     },
   },
@@ -599,7 +591,7 @@ const FLOWS: Flow[] = [
         await r.step(`control ${action}`, async () => {
           const f = await h.app.controlSchedule(action, id)
           await h.app
-            .expectFrame((action === 'retry_headless' ? 'ack' : 'ack') as 'ack', (a) => a.ref === f.id, {
+            .expectFrame('ack', (a) => a.ref === f.id, {
               direction: 'in',
               timeoutMs: 20_000,
             })
@@ -650,14 +642,7 @@ const FLOWS: Flow[] = [
       )
       await r.advance(2_100, '2026-10-05T11:30:40Z')
       await r.step('app asks for the list: the job is on hold', async () => {
-        const f = await h.app.listSchedules()
-        await h.app.expectFrame(
-          'schedules.snapshot',
-          (s) => s.request_id === (f as unknown as { request_id: string }).request_id,
-          {
-            direction: 'in',
-          },
-        )
+        await listAndWait(h)
       })
       const hash = h.box.api<{ schedules: Array<{ content_hash: string }> }>(['snapshot'], undefined, r.now)
         .schedules[0]?.content_hash
@@ -780,16 +765,7 @@ const FLOWS: Flow[] = [
       ],
     },
     run: async (r, h) => {
-      const list = async () => {
-        const f = await h.app.listSchedules()
-        await h.app.expectFrame(
-          'schedules.snapshot',
-          (x) => x.request_id === (f as unknown as { request_id: string }).request_id,
-          {
-            direction: 'in',
-          },
-        )
-      }
+      const list = () => listAndWait(h)
       let runId = ''
       await r.step(
         'the clock reaches 07:30: both due jobs are offered',
@@ -824,14 +800,7 @@ const FLOWS: Flow[] = [
     start: { jobs: [draft()], sessionRunner: 'hook', approvalRequired: false },
     run: async (r, h) => {
       await r.step('app asks for the list', async () => {
-        const f = await h.app.listSchedules()
-        await h.app.expectFrame(
-          'schedules.snapshot',
-          (x) => x.request_id === (f as unknown as { request_id: string }).request_id,
-          {
-            direction: 'in',
-          },
-        )
+        await listAndWait(h)
       })
       await r.step('app tries to pause a job', async () => {
         const f = await h.app.controlSchedule('pause', 'daily-digest')
@@ -855,14 +824,7 @@ const FLOWS: Flow[] = [
         await r.advance(2_100, T0)
       })
       await r.step('app asks for the list', async () => {
-        const f = await h.app.listSchedules()
-        await h.app.expectFrame(
-          'schedules.snapshot',
-          (x) => x.request_id === (f as unknown as { request_id: string }).request_id,
-          {
-            direction: 'in',
-          },
-        )
+        await listAndWait(h)
       })
     },
   },
@@ -972,16 +934,14 @@ export async function capture(only?: string | readonly string[]): Promise<Captur
   for (const flow of FLOWS) {
     if (!wanted(flow.name)) continue
     let recorder: Recorder | undefined
-    const holder: { r?: Recorder } = {}
     const h = await startSched({
       ...flow.start,
       scheduleWatch: false,
-      chronosNow: () => holder.r?.now ?? flow.start?.now ?? T0,
+      chronosNow: () => recorder?.now ?? flow.start?.now ?? T0,
     })
     try {
       recorder = new Recorder(h, flow.name, flow.title)
       recorder.now = flow.start?.now ?? T0
-      holder.r = recorder
       chronosVersion = h.box.cli(['--version']).out.trim()
       await flow.run(recorder, h)
       for (const p of recorder.problems) problems.push(`${flow.name}: ${p}`)

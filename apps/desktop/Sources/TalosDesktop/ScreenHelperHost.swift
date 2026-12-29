@@ -44,10 +44,4 @@ final class ScreenHelperHost {
       DesktopLog.screen("not started: \(error)")
     }
   }
-
-  func stop() {
-    socket?.stop()
-    socket = nil
-    Self.notServingReason = "it was stopped"
-  }
 }

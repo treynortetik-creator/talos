@@ -422,6 +422,3 @@ export function renderGmailScript(vars: GmailScriptVars): string {
     jsLiteral(values[k] as string),
   )
 }
-
-/** The unrendered template (placeholders intact). */
-export const GMAIL_SCRIPT_TEMPLATE = TEMPLATE

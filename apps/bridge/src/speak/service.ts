@@ -84,23 +84,17 @@ type Entry = {
   done?: true
   sha: string
   at: number
-  chars: number
-  total: number
-  truncated: boolean
 }
 type ReadKey = { sha: string; voice: string }
 type Failure = { reason: SpeakReason; message: string }
 type Outcome = { ok: true; entry: Entry } | ({ ok: false } & Failure)
 type Job = {
-  promise: Promise<Outcome>
   outcome?: Outcome
   doneAt?: number
   /** The pieces made and uploaded so far, in order (a message read in pieces). */
   parts: AttachmentRefT[]
   /** Settles when the first piece is out, or the job has ended either way. */
   first: Promise<void>
-  /** How many pieces the message is read in (1 = one file, as before pieces). */
-  count: number
   /** How many of `parts` an answer has listed: pieces put out as the job failed are listed once before the failure is. */
   shown: number
   /** A piece failed while PieceGate still held pieces made before it: those were put out with the failure. */
@@ -220,9 +214,7 @@ export class SpeakService {
 
   /** Jobs not finished yet (tests). */
   get active(): number {
-    let n = 0
-    for (const j of this.jobs.values()) if (!j.outcome) n++
-    return n
+    return this.open.size
   }
 
   async request(f: Pick<FrameOf<'speak.request'>, 'message_id' | 'thread_id' | 'fresh'>): Promise<SpeakBody> {
@@ -305,7 +297,7 @@ export class SpeakService {
     if (!job) {
       // A new job past the cap is refused where the owner sees it; a job already running is always joined.
       if (this.active >= this.maxParallel + this.maxWaiting) return failed({ reason: 'busy', message: busyMessage() })
-      job = this.start(f.message_id, chunks, { sha, voice }, say, Boolean(f.fresh))
+      job = this.start(f.message_id, chunks, { sha, voice }, say.text, Boolean(f.fresh))
       this.jobs.set(jobKey, job)
     }
     if (!f.fresh) this.measureLink(job)
@@ -333,19 +325,11 @@ export class SpeakService {
     return ready(out.entry)
   }
 
-  private start(
-    messageId: string,
-    chunks: string[],
-    key: ReadKey,
-    say: { text: string; total: number; truncated: boolean },
-    tapped: boolean,
-  ): Job {
+  private start(messageId: string, chunks: string[], key: ReadKey, text: string, tapped: boolean): Job {
     let firstOut: () => void = () => {}
     const job: Job = {
-      promise: Promise.resolve() as unknown as Promise<Outcome>,
       parts: [],
       first: new Promise<void>((r) => (firstOut = r)),
-      count: chunks.length,
       shown: 0,
       // the app counts from its tap and hears an answer later than it is given, so its asks slow down a little before ours
       soonUntil: tapped
@@ -358,9 +342,9 @@ export class SpeakService {
     this.open.add(job)
     const work =
       chunks.length > 1
-        ? this.runPieces(messageId, job, firstOut, chunks, key, say)
-        : this.run(messageId, job, say.text, key, say)
-    job.promise = work.then(
+        ? this.runPieces(messageId, job, firstOut, chunks, key, text)
+        : this.run(messageId, job, text, key)
+    const ended = work.then(
       (o) => this.finish(job, o),
       (e) => {
         this.d.log.error('read aloud crashed', { error: (e as Error).message })
@@ -374,7 +358,7 @@ export class SpeakService {
         })
       },
     )
-    void job.promise.then(firstOut) // a job that ended (either way) before its first piece settles `first` too
+    void ended.then(firstOut) // a job that ended (either way) before its first piece settles `first` too
     return job
   }
 
@@ -580,37 +564,19 @@ export class SpeakService {
   }
 
   /** A message that fits one piece: one synthesis, one file, as before pieces existed. */
-  private async run(
-    messageId: string,
-    job: Job,
-    text: string,
-    key: ReadKey,
-    say: { total: number; truncated: boolean },
-  ): Promise<Outcome> {
+  private async run(messageId: string, job: Job, text: string, key: ReadKey): Promise<Outcome> {
     const id = newId('m').slice(2)
     const made = await this.inPlace('read', job, (c) => this.make(key, text, id, c))
     if (!('tts' in made)) return made
     const ref = await this.send(made.tts, `read-aloud.${made.tts.ext}`)
     if ('ok' in ref) return ref
-    const entry = this.entry(key.sha, text, say, { ref })
+    const entry = this.entry(key.sha, { ref })
     this.keep(messageId, key, entry)
     return { ok: true, entry }
   }
 
-  private entry(
-    sha: string,
-    text: string,
-    say: { total: number; truncated: boolean },
-    files: Pick<Entry, 'ref' | 'parts' | 'done'>,
-  ): Entry {
-    return {
-      ...files,
-      sha,
-      at: this.d.clock.now(),
-      chars: Array.from(text).length,
-      total: say.total,
-      truncated: say.truncated,
-    }
+  private entry(sha: string, files: Pick<Entry, 'ref' | 'parts' | 'done'>): Entry {
+    return { ...files, sha, at: this.d.clock.now() }
   }
 
   /**
@@ -625,7 +591,7 @@ export class SpeakService {
     firstOut: () => void,
     chunks: string[],
     key: ReadKey,
-    say: { text: string; total: number; truncated: boolean },
+    text: string,
   ): Promise<Outcome> {
     const { paths, log } = this.d
     const env = this.env()
@@ -635,9 +601,6 @@ export class SpeakService {
     const failed = new Set<TtsStep['kind']>() // a voice that failed on one piece is not waited for on the next
     const ahead = Math.min(SPEAK_PIECES_AHEAD, this.maxParallel, chunks.length)
     const held = new PieceGate(() => this.d.clock.now(), chunks, ahead)
-    // Pieces are made AHEAD, up to SPEAK_PIECES_AHEAD at once (each in its own place in the parallel limit), and listed in
-    // order as each is uploaded: a voice that pays a fixed start per call (a model loaded on every call) has the next piece
-    // ready while this one plays, instead of starting it only after this one is out.
     const settles: Array<(m: Made) => void> = []
     const makes = chunks.map(() => new Promise<Made>((r) => settles.push(r)))
     let next = 0
@@ -683,7 +646,7 @@ export class SpeakService {
           })
           stop = true
           await Promise.all(workers)
-          return this.run(messageId, job, say.text, key, say)
+          return this.run(messageId, job, text, key)
         }
         const ref = await this.send(made.tts, `read-aloud-${i + 1}.${made.tts.ext}`)
         if ('ok' in ref) return putOut(ref)
@@ -698,7 +661,6 @@ export class SpeakService {
     } finally {
       stop = true // a piece that failed ends the message: nothing more is started
     }
-    job.parts.push(...held.rest()) // every piece is made: whatever was held goes out (the answer below lists them all)
     // The final answer always carries the whole message as one playable file (`media`, all an older app reads): the pieces
     // joined, or when they cannot be joined (or that file is refused), the whole text made once more. Without it: a failure.
     let whole: AttachmentRefT | Outcome | undefined
@@ -711,12 +673,12 @@ export class SpeakService {
     }
     if (!whole || 'ok' in whole) {
       log.warn('read aloud: the pieces could not be joined into one file; making the whole message once', { ext })
-      const made = await this.inPlace('next', job, (c) => this.make(key, say.text, `${id}-all`, c))
+      const made = await this.inPlace('next', job, (c) => this.make(key, text, `${id}-all`, c))
       if (!('tts' in made)) return made
       whole = await this.send(made.tts, `read-aloud.${made.tts.ext}`)
       if ('ok' in whole) return whole
     }
-    const entry = this.entry(key.sha, say.text, say, { ref: whole, parts: [...job.parts], done: true })
+    const entry = this.entry(key.sha, { ref: whole, parts: [...job.parts], done: true })
     this.keep(messageId, key, entry)
     return { ok: true, entry }
   }

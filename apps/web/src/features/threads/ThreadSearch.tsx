@@ -66,15 +66,12 @@ export function ThreadTools({
   search,
   editing,
   onEditing,
-  onSearchStart,
 }: {
   /** The bell, first on the line: it stays while searching. */
   bell?: ReactNode
   search: ThreadSearch
   editing: boolean
   onEditing: (v: boolean) => void
-  /** Runs first when the magnifier is pressed (the folded rail unfolds itself). */
-  onSearchStart?: () => void
 }) {
   // closing the box removes it from under the focus: the magnifier that opened it takes the focus back
   const magnifier = useRef<HTMLButtonElement>(null)
@@ -131,7 +128,6 @@ export function ThreadTools({
         title="Search all threads"
         data-testid="search-threads"
         onClick={() => {
-          onSearchStart?.()
           search.start()
         }}
         className={tool}

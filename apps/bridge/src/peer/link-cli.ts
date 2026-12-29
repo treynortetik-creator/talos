@@ -47,7 +47,6 @@ export type LinkCliDeps = {
 export type LinkEnv = {
   env: BridgeEnv
   io: Pick<CliIO, 'out' | 'err'>
-  agent: boolean
   http: () => Promise<RelayCalls>
   secrets: () => Promise<SecretStore>
   config: () => ConfigFile
@@ -55,7 +54,7 @@ export type LinkEnv = {
   deps: LinkCliDeps
 }
 
-const fail = (io: Pick<CliIO, 'err'>, text: string): number => {
+export const fail = (io: Pick<CliIO, 'err'>, text: string): number => {
   io.err(`talos-app: ${text}`)
   return 1
 }
@@ -326,7 +325,7 @@ export async function cmdPeerAccept(
   return 0
 }
 
-const parseCap = (v: string | undefined): number | undefined | 'bad' => {
+export const parseCap = (v: string | undefined): number | undefined | 'bad' => {
   if (v === undefined) return undefined
   const n = Number(v)
   return Number.isInteger(n) && n >= 1 && n <= PEER_DAILY_CAP_MAX ? n : 'bad'

@@ -4,8 +4,6 @@ import { z } from 'zod'
 import { FleetJobId, PeerMessageId } from './ids.ts'
 import { PeerLabel, PeerName } from './peer.ts'
 
-export const CHANNEL_NOTIFICATION_METHOD = 'notifications/claude/channel' as const
-
 export const CHANNEL_KINDS = [
   'text',
   'file',
@@ -145,9 +143,3 @@ export const ChannelMeta = z
       ctx.addIssue({ code: 'custom', path: ['chat_id'], message: 'chat_id must equal thread_id' })
   })
 export type ChannelMetaT = z.infer<typeof ChannelMeta>
-
-/**
- * Claude Code integration tool (docs/CLAUDE-CODE.md C4.6). `session_report` (WP-C7, agent-facing) has no tool yet. The
- * agent tools themselves, their lists and their instruction text are one table in the bridge (apps/bridge/src/tools/table.ts).
- */
-export const SESSION_BRIDGE_TOOLS = ['session_report'] as const

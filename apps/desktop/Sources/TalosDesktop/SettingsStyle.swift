@@ -2,9 +2,8 @@ import AppKit
 import SwiftUI
 import TalosDesktopCore
 
-/// The look of Mac settings, from the approved mock (SetAgent, SetPhone, SetAccess, SetGeneral, SetAdvanced): the same cream, Cinzel
-/// and Inter as the setup, update and About windows (`OB`, `UpdatePalette`), a sidebar, cards of one-line rows with green switches,
-/// and clay accents. It is dark when the Mac is. Everything here is looks only; what a row says and does is in the tab that uses it.
+/// The look of Mac settings, from the approved mock (SetAgent, SetPhone, SetAccess, SetGeneral, SetAdvanced). It is dark when the Mac
+/// is. Everything here is looks only; what a row says and does is in the tab that uses it.
 ///
 /// Drawn inside the Talos page (`settingsLook` in the environment is set), the same rows look like the page's: its theme, its text size, a
 /// thin line under a row instead of a card, outlined buttons. By itself, in the Mac's own window, nothing is different.
@@ -99,15 +98,11 @@ private struct SettingsRowPlace: ViewModifier {
   }
 }
 
-/// A tab's page: the Cinzel heading (with the robot and a status line on Your agent, and a button at the right), then the content,
-/// scrolling when the window is short.
+/// A tab's page: the Cinzel heading (with the robot on Your agent), then the content, scrolling when the window is short.
 struct SettingsPage<Content: View>: View {
   let title: String
   var subtitle: String?
   var icon: NSImage?
-  /// A coloured status line under the heading (Your agent: "Running · Talos server connected").
-  var status: (text: String, ok: Bool)?
-  var trailing: AnyView?
   @ViewBuilder var content: Content
   @Environment(\.settingsLook) private var look
 
@@ -143,20 +138,11 @@ struct SettingsPage<Content: View>: View {
           if let icon { Image(nsImage: icon).resizable().scaledToFit().frame(width: 56, height: 56).accessibilityHidden(true) }
           VStack(alignment: .leading, spacing: 4) {
             Text(title).font(OB.heading(26)).foregroundStyle(SP.ink).accessibilityAddTraits(.isHeader)
-            if let status {
-              HStack(spacing: 8) {
-                Circle().fill(status.ok ? SP.done : SP.orange).frame(width: 8, height: 8).accessibilityHidden(true)
-                Text(status.text).settingsFont(14, .medium).foregroundStyle(status.ok ? SP.done : SP.orange)
-              }
-              .accessibilityElement(children: .combine)
-              .accessibilityIdentifier("agent-status")
-            }
             if let subtitle {
               Text(subtitle).settingsFont(14).foregroundStyle(SP.muted).fixedSize(horizontal: false, vertical: true)
             }
           }
           Spacer(minLength: 0)
-          if let trailing { trailing }
         }
         content
       }

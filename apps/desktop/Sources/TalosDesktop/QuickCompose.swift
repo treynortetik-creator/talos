@@ -100,12 +100,6 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     refresh()
   }
 
-  /// Tests: where the panel would open when anchored, without showing it.
-  func anchoredOriginForTest(_ a: NSRect, visible: NSRect) -> NSRect? {
-    guard let p = panel else { return nil }
-    return CompanionPlacement.composeFrame(sprite: a, size: p.frame.size, in: visible)
-  }
-
   /// Beside the companion, clear of him, kept on screen.
   private func anchorTo(_ a: NSRect) {
     guard let p = panel else { return }
@@ -136,13 +130,10 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   }
 
   private var setUpNeeded: Bool {
-    setUpNeededForTest
-      ?? OnboardingMarker.isNeeded(
-        configured: FileManager.default.fileExists(atPath: SupervisorController.configPath),
-        pending: OnboardingMarker.isPending(home: NSHomeDirectory()))
+    OnboardingMarker.isNeeded(
+      configured: FileManager.default.fileExists(atPath: SupervisorController.configPath),
+      pending: OnboardingMarker.isPending(home: NSHomeDirectory()))
   }
-  /// Tests: whether setup is unfinished, whatever this Mac says.
-  var setUpNeededForTest: Bool?
 
   /// Before setup the window is only as big as its one line and button, on Talos's cream; else the usual box.
   private func fit(_ why: ComposeGate?) {
@@ -168,7 +159,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   }
 
   private func followWeb() {
-    guard isVisible, hidden != web.hidePrivateDetails || ComposeRefresh.needed(open: isVisible, shown: shownWorld, now: world()) else { return }
+    guard isVisible, hidden != web.hidePrivateDetails || shownWorld != world() else { return }
     // Reading rebuilds the picker: a draft keeps the thread it was written for, and so does the owner's pick in an empty box.
     rememberDraft()
     if (text?.string ?? "").isEmpty, let id = selectedThreadId() { requestedThread = id }
@@ -241,9 +232,6 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   /// Tests: what the picker and the status line say.
   var pickedThreadForTest: String? { selectedThreadId() }
   var statusForTest: String { status?.stringValue ?? "" }
-  var signInMessageForTest: String { signInMessage?.stringValue ?? "" }
-  var signInButtonForTest: String { signInButton?.title ?? "" }
-  func pressSignInButtonForTest() { signInButton?.performClick(nil) }
   /// Tests: whether this Mac has a server, for a controller that was given a page but no address.
   var hasServerForTest: Bool?
   var sendEnabledForTest: Bool { sendButton?.isEnabled ?? false }

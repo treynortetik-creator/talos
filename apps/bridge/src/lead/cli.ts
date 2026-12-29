@@ -19,6 +19,22 @@ export const LEAD_USAGE =
 
 type Out = { out(line: string): void; err(line: string): void }
 
+const parseLeadArgs = (args: string[]) =>
+  parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      folder: { type: 'string' },
+      'agent-dir': { type: 'string' },
+      'disable-mcp': { type: 'string' },
+      mcp: { type: 'string' },
+      sandbox: { type: 'boolean' },
+      light: { type: 'boolean' },
+      'remove-stopgap': { type: 'boolean' },
+      protect: { type: 'string', multiple: true },
+    },
+  })
+
 export function cmdLead(
   env: BridgeEnv,
   args: string[],
@@ -38,37 +54,14 @@ export function cmdLead(
     io.err(LEAD_USAGE)
     return 2
   }
-  let parsed: { values: Record<string, string | string[] | boolean | undefined>; positionals: string[] }
+  let parsed: ReturnType<typeof parseLeadArgs>
   try {
-    parsed = parseArgs({
-      args: rest,
-      allowPositionals: true,
-      options: {
-        folder: { type: 'string' },
-        'agent-dir': { type: 'string' },
-        'disable-mcp': { type: 'string' },
-        mcp: { type: 'string' },
-        sandbox: { type: 'boolean' },
-        light: { type: 'boolean' },
-        'remove-stopgap': { type: 'boolean' },
-        protect: { type: 'string', multiple: true },
-      },
-    })
+    parsed = parseLeadArgs(rest)
   } catch (e) {
     io.err(`talos-app: ${(e as Error).message}\n${LEAD_USAGE}`)
     return 2
   }
-  const { positionals } = parsed
-  const values = parsed.values as unknown as {
-    folder?: string
-    'agent-dir'?: string
-    'disable-mcp'?: string
-    mcp?: string
-    sandbox?: boolean
-    light?: boolean
-    'remove-stopgap'?: boolean
-    protect?: string[]
-  }
+  const { positionals, values } = parsed
   const home = deps.home ?? homedir()
   const talosHome = env.home
   // Claude Code's config folder, read once here and passed down. A CLAUDE_CONFIG_DIR that is not absolute is an error.

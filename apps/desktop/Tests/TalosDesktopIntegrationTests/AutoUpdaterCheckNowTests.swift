@@ -46,8 +46,7 @@ struct AutoUpdaterCheckNowTests {
   /// #1323: Install this update with the setting off fetches and readies this one release; the timer's next look keeps it (it is not
   /// dropped as "switched off"), and the setting itself stays off.
   @Test func switchedOffInstallThisUpdateReadiesThisOneAndTheSettingStaysOff() throws {
-    let r = try Rig()
-    try r.publish()
+    let r = try Rig(); try r.publish()
     r.on.set(false)
     let u = r.updater()
     u.installOnce()
@@ -59,6 +58,13 @@ struct AutoUpdaterCheckNowTests {
 
   // MARK: Update now
 
+  /// Switched off while a download waits: it is dropped, and the window offers the release for one install instead of a dead Update now.
+  @Test func switchingOffWhileAnUpdateWaitsTakesTheOfferAway() throws {
+    let r = try Rig(); try r.publish(); r.busy.set(["main keys"]); let u = r.updater(); u.tick(); r.on.set(false); u.tick(); #expect(u.status == .available(version: "1.5.0"))
+    u.installOnce(); u.queue.sync {}; u.tick()
+    #expect(u.status != .available(version: "1.5.0") && u.status != .off, "one press starts the install: \(u.status)")
+  }
+
   /// One tick, 30 s on.
   static func step(_ r: Rig, _ u: AutoUpdater) {
     r.clock.edit { $0 += 30 }
@@ -67,13 +73,10 @@ struct AutoUpdaterCheckNowTests {
 
   /// The owner typing (keys in a client, or a message since the last look) still holds an Update now; one quiet look after it goes.
   @Test func updateNowWaitsWhileTheOwnerIsTyping() throws {
-    let r = try Rig()
-    try r.publish()
+    let r = try Rig(); try r.publish()
     r.busy.set(["main keys"])
     let u = r.updater(realSwap: true)
-    u.tick()
-    u.updateNow()
-    u.queue.sync {}
+    u.tick(); u.updateNow(); u.queue.sync {}
     Self.step(r, u)
     Self.step(r, u)
     #expect(r.head() == r.a, "keys in a client hold it")
@@ -86,8 +89,7 @@ struct AutoUpdaterCheckNowTests {
   }
 
   @Test func updateNowStillStopsWhenMainCouldNotComeBack() throws {
-    let r = try Rig()
-    try r.publish()
+    let r = try Rig(); try r.publish()
     r.mainCanRestart.set(false)
     let u = r.updater(realSwap: true)
     u.tick()
@@ -103,8 +105,7 @@ struct AutoUpdaterCheckNowTests {
   /// App, clone, packages and agent in one action: the code folder moves to the release's commit and its packages install (prepare),
   /// the app is swapped (without waiting for the relay), and the new app restarts Main onto the release.
   @Test func oneUpdateMovesTheCloneInstallsPackagesSwapsTheAppAndRestartsTheAgent() throws {
-    let r = try Rig()
-    try r.publish()
+    let r = try Rig(); try r.publish()
     let u = r.updater(realSwap: true)
     u.tick()
     u.updateNow()
@@ -124,8 +125,7 @@ struct AutoUpdaterCheckNowTests {
   /// The updater only ever uses the clone its hook names, and never writes a record of any clone itself. An unaccepted one raises the
   /// owner's card; nothing is downloaded or moved until they say yes.
   @Test func theRecordedCloneIsNeverRepointedByTheUpdater() throws {
-    let r = try Rig()
-    try r.publish()
+    let r = try Rig(); try r.publish()
     let record = r.root + "/userhome/Library/Application Support/app.talos.desktop/checkout"
     try FileManager.default.createDirectory(atPath: (record as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
     try Data("/home/alex/talos-recorded\n".utf8).write(to: URL(fileURLWithPath: record))

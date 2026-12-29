@@ -755,10 +755,6 @@ def compose_message(job, soon, deadlines, changes, errors, tz, now):
     return " ".join(out), kept
 
 
-def build_message(job, soon, deadlines, changes, errors, tz, now):
-    return compose_message(job, soon, deadlines, changes, errors, tz, now)[0]
-
-
 # --------------------------------------------------------------------------- notify
 def notify_command():
     cmd = os.environ.get("TALOS_NOTIFY_CMD", "").strip()

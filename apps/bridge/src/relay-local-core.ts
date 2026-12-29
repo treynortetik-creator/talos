@@ -87,10 +87,8 @@ export type Backend = {
   /** The loopback port the installed service uses. */
   installedPort: () => number | undefined
   status: () => Promise<{ lines: string[]; ok: boolean }>
-  /** Stops the service and removes its definition (launchd). Absent: `off` only unpublishes. */
-  stop?: (dataDir: string, envFile: string) => Promise<{ lines: string[]; fail?: string }>
-  /** What `off` says after unpublishing when it does not stop the service. */
-  offTail?: string
+  /** Stops the service and removes its definition (launchd). */
+  stop: (dataDir: string, envFile: string) => Promise<{ lines: string[]; fail?: string }>
   logHint: string
 }
 

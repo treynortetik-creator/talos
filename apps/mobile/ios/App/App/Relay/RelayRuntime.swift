@@ -213,13 +213,11 @@ final class RelayContext {
 
     /// A paired relay starts `.unverified(.checking)`: it reaches `.pass` only when an attest passes. The one page that is no paired
     /// relay (a development build's compiled-in address, never in a release build) has no key to check and starts `.pass`.
-    init?(active: ActiveRelay?, trust: RelayTrust? = nil) {
+    init?(active: ActiveRelay?) {
         guard let active, let guardian = BridgeGuard(relayURL: active.origin) else { return nil }
         self.active = active
         self.guardian = guardian
-        if let trust {
-            self.trust = trust
-        } else if let profile = active.profile {
+        if let profile = active.profile {
             self.trust = RelayTrust(.unverified(lastVerified: profile.lastVerifiedAt, reason: .checking), lastVerified: profile.lastVerifiedAt)
         } else {
             self.trust = RelayTrust(.pass, hasWindow: false)

@@ -9,7 +9,6 @@ struct CompanionLook {
   var output: CompanionOutput
   var stillOnly: Bool
   var animationsAllowed: Bool
-  var mini: Bool
 }
 
 /// Ember opacity, as discrete steps. Smooth opacity loops made WindowServer run at full refresh (PROBE 15.1% of a core against
@@ -69,29 +68,11 @@ final class CompanionSpriteView: NSView {
   /// True while the rest is drawn as its base loop (Idle's breathing, Needs you's rock): one frame animation, glow baked into the
   /// body, no ember layer, no bob.
   private var restLooping = false
-  /// How many times a rest was drawn from scratch (a test hook: the 2 s recompute must not redraw a rest that is already moving).
-  private(set) var restDrawCount = 0
-  var isLoopingRest: Bool { restLooping }
   private var playingUntilCleared = false
   private(set) var playingClip: String?
   /// The sheet of the clip on screen: an acts or tree sheet is dropped from the atlas when the next clip is on another sheet or the clip ends.
   private var playingSheet: CompanionAtlas.Sheet?
-  private(set) var playingSeq = 0
   private(set) var emberMode: EmberMode = .resting
-  /// Animations currently attached to the layers: zero when everything is removed.
-  var attachedAnimationCount: Int {
-    (spriteLayer.animationKeys()?.count ?? 0) + (emberLayer.animationKeys()?.count ?? 0)
-  }
-  var spriteContentsRect: CGRect { spriteLayer.contentsRect }
-  var isShowingFallback: Bool { !fallbackLayer.isHidden }
-  var emberOpacity: Float { emberLayer.opacity }
-  var dotIsShowing: Bool { !dotLayer.isHidden }
-  var dotLayerForTest: CALayer { dotLayer }
-  var emberAnimationSignature: String? {
-    guard let a = emberLayer.animation(forKey: "ember") as? CAKeyframeAnimation else { return nil }
-    return "\(a.duration)|\(a.values?.count ?? 0)"
-  }
-  var spriteLayerForTest: CALayer { spriteLayer }
 
   /// The period of the ember's steps now running, 0 when it does not step: the idle bob uses it so the two change on the same frames.
   private var emberPeriod: Double = 0
@@ -331,7 +312,6 @@ final class CompanionSpriteView: NSView {
     playingClip = nil
     playingUntilCleared = false
     restAnimated = animated
-    restDrawCount += 1
     spriteLayer.removeAnimation(forKey: "frames")
     spriteLayer.removeAnimation(forKey: "breath")
     emberLayer.removeAnimation(forKey: "blink")
@@ -387,13 +367,12 @@ final class CompanionSpriteView: NSView {
     playGeneration += 1
     let gen = playGeneration
     playingClip = a.clip
-    playingSeq = a.seq
     playingUntilCleared = a.untilCleared
     restLooping = false
     pendingRest = (rest, state)
     spriteLayer.removeAnimation(forKey: "breath")  // a clip is its own motion
     // The model value is the rest frame, so a removed animation lands on the right pose (spec 3.2).
-    let restClip = Self.restClip(rest, atlas: atlas)
+    let restClip = atlas.manifest.clip(Self.restName(rest, atlas: atlas))
     spriteLayer.contents = img
     dropTransient(next: clip.sheet, in: atlas)
     // Ember runs only while no clip is playing: one mover.
@@ -433,10 +412,6 @@ final class CompanionSpriteView: NSView {
         spriteLayer.contentsRect = rectFor(clip, col: clip.frames.last?.col ?? clip.still, in: atlas)
       }
     }
-  }
-
-  private static func restClip(_ rest: CompanionRest, atlas: LoadedAtlas) -> CompanionAtlas.Clip? {
-    atlas.manifest.clip(restName(rest, atlas: atlas))
   }
 
   /// The clip whose still a rest shows. The nap falls back to the statue for art that has no antics sheet.

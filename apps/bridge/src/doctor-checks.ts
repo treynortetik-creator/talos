@@ -196,35 +196,31 @@ export async function runDoctorChecks(
       `the talos-app entry is the older form (it starts bun in the bridge folder${locked ? ', and the extra lock refuses it' : ''}). Fix it with one command: talos-app doctor --fix-mcp --agent-dir ${agentDir}`,
     )
   }
-  const memory = memorySearchCheck(agentDir)
-  if (memory) checks.push(memory)
-  const noteIndex = noteIndexCheck(env.home)
-  if (noteIndex) checks.push(noteIndex)
-  const timer = await schedulerTimerCheck(env, {
-    platform: deps.platform ?? process.platform,
-    now: io.now(),
-    raw,
-    ...(deps.launchctl ? { run: deps.launchctl } : {}),
-  })
-  if (timer) checks.push(timer)
+  const addCheck = (c: Check | null | undefined) => {
+    if (c) checks.push(c)
+  }
+  addCheck(memorySearchCheck(agentDir))
+  addCheck(noteIndexCheck(env.home))
+  addCheck(
+    await schedulerTimerCheck(env, {
+      platform: deps.platform ?? process.platform,
+      now: io.now(),
+      raw,
+      ...(deps.launchctl ? { run: deps.launchctl } : {}),
+    }),
+  )
   checks.push(...deafThreadChecks(env.home))
-  const helperBun = helperBunCheck(env.home, env.userHome, deps.platform)
-  if (helperBun) checks.push(helperBun)
-  const guards = guardTimeoutsCheck(agentDir)
-  if (guards) checks.push(guards)
-  const scheduler =
+  addCheck(helperBunCheck(env.home, env.userHome, deps.platform))
+  addCheck(guardTimeoutsCheck(agentDir))
+  addCheck(
     env.scheduler === 'off'
       ? undefined
-      : schedulerVersionCheck({ userHome: env.userHome, raw }, deps.platform ?? process.platform)
-  if (scheduler) checks.push(scheduler)
-  const links = cloneLinksDoctorRow(readOsSandboxSwitch(env.home), BRIDGE_DIR)
-  if (links) checks.push(links)
-  const sandbox = osSandboxCheck(env.home, agentDir)
-  if (sandbox) checks.push(sandbox)
-  const sandboxSockets = osSandboxSocketCheck(env.home)
-  if (sandboxSockets) checks.push(sandboxSockets)
-  const ruleFiles = actionRulesUnreadableCheck(agentDir)
-  if (ruleFiles) checks.push(ruleFiles)
+      : schedulerVersionCheck({ userHome: env.userHome, raw }, deps.platform ?? process.platform),
+  )
+  addCheck(cloneLinksDoctorRow(readOsSandboxSwitch(env.home), BRIDGE_DIR))
+  addCheck(osSandboxCheck(env.home, agentDir))
+  addCheck(osSandboxSocketCheck(env.home))
+  addCheck(actionRulesUnreadableCheck(agentDir))
   if (entry && !(typeof entry.env?.TALOS_AGENT_DIR === 'string' && entry.env.TALOS_AGENT_DIR !== ''))
     add(
       'warn',

@@ -40,9 +40,8 @@ const NAME = /^\d{8}T\d{9}Z$/
 type Warn = { warn(msg: string, fields?: Record<string, unknown>): void }
 
 /**
- * The agent folder the server serves. The server is started as `bun run --cwd <bridge folder>`, so its working folder is the
- * bridge's own and says nothing about the agent; `talos-app install-mcp` records the folder in the .mcp.json entry's env as
- * TALOS_AGENT_DIR, and this is the only place it is read.
+ * The agent folder: TALOS_AGENT_DIR, which `talos-app install-mcp` records in the .mcp.json entry's env. Undefined when it is
+ * missing (an older entry) or not an absolute path.
  */
 export function agentDirFromEnv(env: Record<string, string | undefined>): string | undefined {
   const v = env.TALOS_AGENT_DIR

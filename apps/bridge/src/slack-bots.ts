@@ -2,13 +2,9 @@
 // (the one that lets the agent answer as the bot) lives only here, in the bridge's secret store, service `talos-slack-bot`, account
 // `<connection id>`, with the identity `auth.test` reported ({user_id, team_id}).
 //
-// What this file does:
-//   - `setToken` / `removeToken`: the cli op behind `talos-app slack bot-token <connection> [--remove]`. The token is checked with
-//     `auth.test`, and against the bot the relay learned from the connection's own events, before it is stored.
-//   - the `slack_reply` status key in config.json (bridge-written only): `{ <conn>: { name, status: none | set | invalid } }`,
-//     refreshed at start and every ten minutes while the relay lists `slack-bot-read/1`.
-//   - revoke and rotate: a connection the relay says is gone loses its token; a token Slack no longer accepts, or one that no longer
-//     matches the bot the relay learned, is `invalid`.
+// `setToken` / `removeToken` are the cli op behind `talos-app slack bot-token <connection> [--remove]`: the token is checked with
+// `auth.test`, and against the bot the relay learned from the connection's own events, before it is stored. The `slack_reply` status
+// key in config.json (bridge-written only) is `{ <conn>: { name, status: none | set | invalid } }`.
 //
 // The token is read into exactly one place: the Authorization header of the `auth.test` fetch. It is never put in an error, a log
 // line, an answer or the config. Slack's answers are mapped by their `error` code to the fixed sentences below, and a failed fetch is
@@ -73,7 +69,7 @@ type Stored = { token: string; user_id: string; team_id: string }
 /** What a reply may go ahead on: the connection's name and thread (never the token). */
 export type ReplyGate = { ok: true; name: string; thread: string } | { ok: false; say: string }
 /** Who the bot is, for `slack_whoami`. */
-export type Whoami = { ok: true; name: string; thread: string; bot: string; team: string } | { ok: false; say: string }
+export type Whoami = { ok: true; name: string; bot: string; team: string } | { ok: false; say: string }
 type Check =
   | { kind: 'ok'; user_id: string; team_id: string; user: string; team: string }
   | { kind: 'refused' | 'revoked' | 'busy' | 'other' | 'unreachable' }
@@ -384,7 +380,6 @@ export class SlackBots {
       return {
         ok: true,
         name: g.name,
-        thread: g.thread,
         bot: plain(c.user, 'the bot'),
         team: plain(c.team, 'your workspace'),
       }

@@ -67,7 +67,6 @@ public enum SdkHostFacts {
     /// The switch is on and prepare refused the folder (its one plain line): no file for it.
     case refused(String)
   }
-  public static let offBlock = #"{"enabled":false}"#
 
   /// One folder an SDK thread works in. `isMain`: the agent folder, where Main runs; its refusal withholds the seal, another folder's only leaves it
   /// without a file.

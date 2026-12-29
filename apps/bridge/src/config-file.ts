@@ -230,11 +230,10 @@ export class ConfigFile {
   }
 
   /**
-   * While the Mac still counts archived threads (BRIDGE_TOTAL_CAP_ENFORCED, lifted by #1825) a hand-edited file with more than 40
-   * threads in all is not taken, as the old 40-thread schema bound refused it: the last good config stays, the owner is told in the
-   * log, and `write` leaves the file alone. Web bundles from before #1816 cannot read such a list. Judged as every write is
-   * (`activeThreadsIssue`): a config that was over the limit when it was loaded still takes a file that adds no thread to it.
-   * Why the file is not taken, or null.
+   * While the Mac still counts archived threads (BRIDGE_TOTAL_CAP_ENFORCED) a hand-edited file with more than 40 threads in all
+   * is not taken, because older clients cannot read such a list: the last good config stays, the owner is told in the log, and
+   * `write` leaves the file alone. A config that was over the limit when it was loaded still takes a file that adds no thread
+   * (`activeThreadsIssue`). Why the file is not taken, or null.
    */
   private overTotalCap(c: AgentConfigT): string | null {
     if (!BRIDGE_TOTAL_CAP_ENFORCED || !activeThreadsIssue(this.current ?? { threads: [] }, c)) return null

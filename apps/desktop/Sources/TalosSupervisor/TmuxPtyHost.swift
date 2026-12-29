@@ -252,15 +252,12 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   /// One whole look (session, pane lookup and pane read together) never holds the queue longer than this: each read's wait is cut to what is left
   /// of it, and once it is spent the remaining reads are unanswered without asking.
   static let lookBudget: Double = 10
-  /// This host's look budget (a test shortens it).
-  var lookBudgetSeconds: Double = TmuxPtyHost.lookBudget
-  public func setLookBudget(_ seconds: Double) { lookBudgetSeconds = seconds }
   static let boundedReadTimeout: Double = 1
   static let boundedReadTimeoutMax: Double = 8
   private var lookEnds: Date?
 
   /// Starts a look (an entry point: attach, adopt, start, restart, the poll).
-  func beginLook(budget: Double? = nil) { let b = budget ?? lookBudgetSeconds; lock.withLock { lookEnds = Date().addingTimeInterval(b) } }
+  func beginLook(budget: Double? = nil) { let b = budget ?? Self.lookBudget; lock.withLock { lookEnds = Date().addingTimeInterval(b) } }
   func endLook() { lock.withLock { lookEnds = nil } }
   var lookExpired: Bool { lock.withLock { lookEnds.map { Date() >= $0 } ?? false } }
 
@@ -395,8 +392,6 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
     } while Date() < until && !lookExpired
     return read
   }
-
-  public func sessionExists() -> Bool { baseCommands.hasValidSessionName && tmux(baseCommands.hasSession()).ok }
 
   /// Our pane's state. nil when it (or the session, or the server) is gone, or before we know which pane is ours.
   public func paneState() -> TmuxCommands.PaneState? {
@@ -858,9 +853,7 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   }
 
   public func clientActivity() -> Double? {
-    let r = tmux(commands.listClientsActivity())
-    guard r.ok, let times = TmuxCommands.parseClientActivity(r.out) else { return nil }
-    return times.max()
+    clientActivities()?.max()
   }
 
   public func clientActivities() -> [Double]? {

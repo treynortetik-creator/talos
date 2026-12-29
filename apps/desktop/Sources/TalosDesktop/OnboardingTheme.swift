@@ -23,7 +23,6 @@ enum OB {
   static let danger = Color(light: 0xA3241A, dark: 0xFF6B5E)
   static let width: CGFloat = 760
   static let height: CGFloat = 560
-  static let helloSize = CGSize(width: 960, height: 640)
 
   static func heading(_ size: CGFloat) -> Font { OnboardingFonts.font(family: "Cinzel", size: size, weight: .bold) }
   static func body(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> Font {
@@ -45,14 +44,13 @@ extension Color {
   }
 }
 
-/// Where the setup's art and type are: inside the app (`Contents/Resources/onboarding`), or a folder a test names.
+/// Where the setup's art and type are: inside the app (`Contents/Resources/onboarding`).
 @MainActor
 enum OnboardingFonts {
-  static var directoryOverride: URL?
   private static var registered = false
 
   static var directory: URL? {
-    directoryOverride ?? Bundle.main.resourceURL?.appendingPathComponent("onboarding", isDirectory: true)
+    Bundle.main.resourceURL?.appendingPathComponent("onboarding", isDirectory: true)
   }
 
   /// Registers Cinzel and Inter for this process (once). A missing file leaves the system's serif and sans in their place.
@@ -136,7 +134,6 @@ struct OBFrame<Content: View, Footer: View>: View {
   var flow: OnboardingFlow?
   var title = OnboardingCopy.windowTitle
   var size = CGSize(width: OB.width, height: OB.height)
-  var footerAlignment: HorizontalAlignment = .trailing
   @ViewBuilder var content: Content
   @ViewBuilder var footer: Footer
 

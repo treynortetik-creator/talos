@@ -13,7 +13,6 @@ struct OnboardingExtras: Equatable {
   var installFailed = false
   /// The agent folder is being updated ("Update it" was pressed): the ready screen says so.
   var updatingFolder = false
-  var failureDetail: String?
   /// Copy details was pressed on the failed screen showing now.
   var detailsCopied = false
   /// #1393: the failed Start screen offers "Fix it and start" (the helper's refusal names an older kit's helper).
@@ -127,7 +126,7 @@ struct OnboardingRootView: View {
       case .broughtBack: BroughtBackScreen(flow: flow, extras: extras, actions: actions)
       case .ready:
         switch flow.download {
-        case .offline: OfflineScreen(flow: flow, pct: flow.shownPct, extras: extras, actions: actions)
+        case .offline: OfflineScreen(flow: flow, pct: flow.shownPct, actions: actions)
         case .failed(_, let failure): StoppedScreen(flow: flow, failure: failure, actions: actions)
         default: ReadyScreen(flow: flow, extras: extras, actions: actions)
         }
@@ -345,7 +344,6 @@ private struct AppleWindowSketch: View {
 private struct OfflineScreen: View {
   var flow: OnboardingFlow
   var pct: Int
-  var extras: OnboardingExtras
   var actions: OnboardingActions
 
   var body: some View {

@@ -1,6 +1,6 @@
 // Two pieces of one thread start's plan, moved out of workers-wiring.ts's workerPlanner unchanged (that function stays under the size
 // limit): the thread's MCP plan and, outside the agent folder, its system prompt.
-import { realpathSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { WorkerPlanRequest } from '@talos-app/protocol'
 import { workerMcpConfigPath } from '@talos-app/protocol'
@@ -9,20 +9,12 @@ import { claudeMdExcludes, instructionsText } from '../worker/instruction-files.
 import { projectSettingsFiles } from '../worker/project-settings.ts'
 import { lockedThreadMcp } from './locked-mcp.ts'
 import { planWorkerMcp, type WorkerMcpPlan } from './worker-mcp.ts'
-import { INSTRUCTION_FILES_MODE } from './worker-policy.ts'
+import { INSTRUCTION_FILES_MODE, realOrNull } from './worker-policy.ts'
 import { workerPreamble } from './worker-preamble.ts'
 import { workerSystemPromptPath } from './worker-spec.ts'
 import type { PlannerInputs } from './workers-wiring.ts'
 
 type PlanRequest = WorkerPlanRequest
-
-function realOrNull(p: string): string | null {
-  try {
-    return realpathSync(p)
-  } catch {
-    return null
-  }
-}
 
 /**
  * The thread's MCP plan, made from the thread folder as it really is (no list: none, and the launch is as before); with the extra lock

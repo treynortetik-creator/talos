@@ -214,8 +214,6 @@ public enum LoginItemPlan {
     }
   }
 
-  public static func launchAgentLabel(bundleId: String) -> String { bundleId }
-
   public static func launchAgentPath(home: String, bundleId: String) -> String {
     "\(home)/Library/LaunchAgents/\(bundleId).plist"
   }

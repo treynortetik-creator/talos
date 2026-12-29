@@ -39,7 +39,7 @@ import {
 
 export type HookResponse = { status: number; contentType: string; body: string }
 
-const json = (status: number, body: unknown): HookResponse => ({
+export const json = (status: number, body: unknown): HookResponse => ({
   status,
   contentType: 'application/json',
   body: JSON.stringify(body),
@@ -52,11 +52,7 @@ const MISS_WINDOW_MS = 60_000
 const missLog = new WeakMap<HooksRuntime, Map<string, number[]>>()
 
 /** Records a miss; true when this client is over the limit. */
-export function recordMissFor(rt: HooksRuntime, ip: string): boolean {
-  return recordMiss(rt, ip)
-}
-
-function recordMiss(rt: HooksRuntime, ip: string, limit = MISS_LIMIT): boolean {
+export function recordMiss(rt: HooksRuntime, ip: string, limit = MISS_LIMIT): boolean {
   return recordMissCounted(rt, ip, limit).over
 }
 

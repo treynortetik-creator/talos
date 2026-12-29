@@ -157,9 +157,7 @@ public struct SetupFailure: Equatable, Sendable {
   public static let useCopyLabel = "Use this copy"
   public static let chooseAnotherFolderLabel = "Choose another folder"
   public static let reportBugLabel = "Report a bug"
-  public static let checksAgainNote = "Talos checks again every few seconds. You can also try now."
 
-  public var retriesByItself: Bool { kind == .network }
   /// Only a stop that may be the internet gets the offline check (a folder problem is never the internet).
   public var mayBeNetwork: Bool { kind == .download || kind == .versionCheck || kind == .needsChoice }
   public var primary: Primary? {

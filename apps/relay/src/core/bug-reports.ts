@@ -506,15 +506,6 @@ function standardWebhookHeaders(secret: string, id: string, timestampS: number, 
 // ---- where the webhook may go -------------------------------------------------------------------------------------------
 
 /**
- * True for an address the webhook must not reach: anything that is not a public unicast address. This is the one list all
- * of Talos uses for a URL someone else influences (`isBlockedAddress`, packages/protocol/src/address.ts), so it also covers
- * the IPv6 forms that carry an IPv4 address (mapped, NAT64, 6to4, Teredo) and the reserved ranges a shorter list forgets.
- */
-export function isPrivateAddress(ip: string): boolean {
-  return isBlockedAddress(ip)
-}
-
-/**
  * The webhook URL if it is allowed, else null: https only, no `user:pass@`, no `localhost`, `*.localhost`, `*.internal` or `*.local`
  * name, no single-label name, and no IP literal outside the public internet. `allowLocal` (tests only) lifts all of that. The address a name RESOLVES to is checked
  * again when the connection is made (`pinnedLookup`), so a name that points inward is refused too.
@@ -542,7 +533,7 @@ export function pinnedLookup(allowLocal: boolean) {
     dns.lookup(host, { ...opts, all: true }, (err, addrs) => {
       if (err) return cb(err, '', 0)
       const list = addrs as dns.LookupAddress[]
-      if (list.length === 0 || (!allowLocal && list.some((a) => isPrivateAddress(a.address))))
+      if (list.length === 0 || (!allowLocal && list.some((a) => isBlockedAddress(a.address))))
         return cb(new Error('webhook address refused'), '', 0)
       if (opts.all) return cb(null, list)
       const first = list[0] as dns.LookupAddress

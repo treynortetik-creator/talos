@@ -22,6 +22,7 @@ import {
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkWorkerCwd } from '@talos-app/protocol'
+import { readJsonFile } from '../fsutil.ts'
 import { osSandboxPreflight, readOsSandboxSwitch } from '../guards/os-sandbox.ts'
 import { real } from '../guards/rules.ts'
 import { say } from '../owner-words.ts'
@@ -32,7 +33,6 @@ import {
   LEAD_BOARD_MAX,
   LEAD_BRIEF_MAX,
   type LeadProfile,
-  type LeadSettings,
   leadSettings,
   mergeLeadSettings,
   stopgapMcpDenies,
@@ -111,11 +111,7 @@ type Marker = {
   stopgap_removed?: StopgapRecord
 }
 function markerOf(folder: string): Marker | null {
-  try {
-    return JSON.parse(readFileSync(join(folder, LEAD_MARKER), 'utf8')) as Marker
-  } catch {
-    return null
-  }
+  return readJsonFile<Marker>(join(folder, LEAD_MARKER)) ?? null
 }
 
 /** Everything refused before a byte is written. Returns the resolved folder and the roots to protect. */
@@ -220,7 +216,6 @@ export type LeadInitResult = {
   folder: string
   created: string[]
   kept: string[]
-  settings: LeadSettings
   profile: LeadProfile
   /** The profile changed because the owner asked. */
   switched: boolean
@@ -264,12 +259,7 @@ export function initLeadFolder(o: LeadInitOpts): LeadInitResult {
     folder,
     ...(o.pathDirs ? { pathDirs: o.pathDirs } : {}),
     ...(o.tmpDirs ? { tmpDirs: o.tmpDirs } : {}),
-    protect: roots.filter(
-      (r) =>
-        !defaultLeadRoots({ agentDir: agent, talosHome: o.talosHome, home: o.home, claudeDir: o.claudeDir }).includes(
-          r,
-        ),
-    ),
+    protect: roots,
   })
 
   // 1. look at everything first: no link anywhere on the way, nothing of the wrong kind
@@ -361,7 +351,6 @@ export function initLeadFolder(o: LeadInitOpts): LeadInitResult {
     folder,
     created,
     kept,
-    settings: fresh,
     profile,
     switched,
     stopgapRemoved: removal?.rules ?? [],
@@ -518,10 +507,7 @@ export function leadCheckNotes(folder: string): { profile: LeadProfile; notes: s
   const probable = probableStopgap(folder, marker)
   if (probable.length)
     notes.push(
-      say({
-        mac: `.claude/settings.json denies MCP servers the way the first version of the allow list wrote them (${probable.slice(0, 5).join(', ')}${probable.length > 5 ? `, and ${probable.length - 5} more` : ''}). A deny blocks a server the thread's list allows, and the Mac app applies the list itself now. If you did not write these yourself, remove them with: talos-app lead init ${marker?.thread ?? '<thread>'} --remove-stopgap`,
-        linux: `.claude/settings.json denies MCP servers the way the first version of the allow list wrote them (${probable.slice(0, 5).join(', ')}${probable.length > 5 ? `, and ${probable.length - 5} more` : ''}). A deny blocks a server the thread's list allows, and the supervisor applies the list itself now. If you did not write these yourself, remove them with: talos-app lead init ${marker?.thread ?? '<thread>'} --remove-stopgap`,
-      }),
+      `.claude/settings.json denies MCP servers the way the first version of the allow list wrote them (${probable.slice(0, 5).join(', ')}${probable.length > 5 ? `, and ${probable.length - 5} more` : ''}). A deny blocks a server the thread's list allows, and ${say({ mac: 'the Mac app', linux: 'the supervisor' })} applies the list itself now. If you did not write these yourself, remove them with: talos-app lead init ${marker?.thread ?? '<thread>'} --remove-stopgap`,
     )
   return { profile, notes }
 }

@@ -184,11 +184,8 @@ function post(event: 'post-tool-use' | 'post-tool-use-failure', stdin: string, d
     at: new Date(now).toISOString(),
   })
   pruneCapturesInUse(d.paths, now, [id], d.warn) // keep results still in use, or keep everything when that is not known
+  const label = hit.server.resources.find((r) => r.uri === hit.tool.resource_uri)?.owner.label ?? hit.server.server
   if (claimed) {
-    const owner = cat.catalog.servers
-      .find((s) => s === hit.server)
-      ?.resources.find((r) => r.uri === hit.tool.resource_uri)
-    const label = owner?.owner.label ?? hit.server.server
     const bytes = 'result' in norm ? new TextEncoder().encode(jcs(norm.result)).length : 0
     // PostToolUseFailure accepts only `additionalContext`: a failed call's error text reaches the agent as Claude Code shows it
     if (!ok)
@@ -205,8 +202,6 @@ function post(event: 'post-tool-use' | 'post-tool-use-failure', stdin: string, d
       },
     }
   }
-  const label = hit.server.resources.find((r) => r.uri === hit.tool.resource_uri)?.owner.label ?? hit.server.server
-  if (!ok) return undefined
   return {
     hookSpecificOutput: {
       hookEventName: eventName,
@@ -239,8 +234,6 @@ export function runHook(event: HookEvent, stdin: string, d: HookDeps): HookOutpu
 
 /** Our entries are the ones whose command contains this; nothing else in the file is touched. */
 export const HOOK_MARKER = '--silent cli hook'
-// the rules live with the guards' own lists (guards/key-files.ts), which every session gets; an MCP-app agent folder gets them here too
-export { KEYCHAIN_DENY }
 
 type Json = Record<string, unknown>
 

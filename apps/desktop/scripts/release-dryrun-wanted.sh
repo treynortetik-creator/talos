@@ -3,13 +3,9 @@
 #   exit 0  run it: TALOS_RELEASE_DRYRUN=1, or the change since the base (the argument, else the merge-base with origin/main) touches a
 #           release script, the entitlements, the package manifest or the root version file; and also whenever git cannot say
 #   exit 1  skip it: the change touches none of those
-# The list: build-app.sh, release-app.sh, bundle-tools.sh, path-leak-check.sh, nested-code.sh, release-dryrun*.sh, Package.swift,
-# Resources/entitlements*.plist, and the root package.json (a version bump is a cut).
-# release-dryrun-wanted.sh --steps: the same question for the steps ci.sh may skip (the install scripts' tests, the universal build). Wanted
-# too when ANYTHING under apps/desktop/scripts/ or apps/desktop/Resources/, Package.swift or Package.resolved, the install and version
-# files, the kit, the brand assets, System/ or the desktop gate and ci-local changed (kept in the case below). Differences from the
-# plain question: the base is TALOS_DESKTOP_BASE alone (the last green desktop commit, from ci-local); empty or unset means run, and
-# the merge-base is never used, since on main it would hide a change. Both forms say run for CI_NIGHTLY=1, CI_RELEASE=1 and
+# --steps: the same question for the steps ci.sh may skip (the install scripts' tests, the universal build), with a wider list of paths (the
+# case below). The base is TALOS_DESKTOP_BASE alone (the last green desktop commit, from ci-local); empty or unset means run, and the
+# merge-base is never used, since on main it would hide a change. Both forms say run for CI_NIGHTLY=1, CI_RELEASE=1 and
 # TALOS_DESKTOP_FULL=1 (ci-local sets the last for --full, the nightly and a release; its own export -n keeps the first two from ci.sh).
 set -uo pipefail
 cd "$(dirname "$0")/.."

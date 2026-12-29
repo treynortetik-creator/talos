@@ -40,12 +40,11 @@ export function buildScanOptions(i: ScanOptionInput): Options {
 }
 
 /** An async iterable that never yields and ends only when `end()` is called. */
-export function neverYielding(): { iterable: AsyncIterable<SDKUserMessage>; end: () => void; yielded: () => number } {
+export function neverYielding(): { iterable: AsyncIterable<SDKUserMessage>; end: () => void } {
   let release: () => void = () => {}
   const gate = new Promise<void>((r) => {
     release = r
   })
-  const n = 0
   return {
     iterable: {
       [Symbol.asyncIterator]() {
@@ -62,7 +61,6 @@ export function neverYielding(): { iterable: AsyncIterable<SDKUserMessage>; end:
       },
     },
     end: () => release(),
-    yielded: () => n,
   }
 }
 

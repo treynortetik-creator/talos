@@ -64,11 +64,15 @@ export class WidgetStore {
           )
         if (!old && this.kv.kvKeys(PREFIX).length >= WIDGET_LIMITS.widgets)
           throw new WidgetProblem(`There are already ${WIDGET_LIMITS.widgets} lists. Update or delete one.`)
-        const had = new Map<string, WidgetItemT>()
+        // equal texts are matched by their order: the second "milk" of the new list is the second "milk" of the old one
+        const had = new Map<string, WidgetItemT[]>()
         for (const i of old?.elements.flatMap((e) => (e.type === 'list' ? e.items : [])) ?? [])
-          if (!had.get(i.text)?.done) had.set(i.text, i)
+          had.set(i.text, [...(had.get(i.text) ?? []), i])
+        const seen = new Map<string, number>()
         const item = (i: { text: string; done?: boolean }): WidgetItemT => {
-          const was = had.get(i.text)
+          const nth = seen.get(i.text) ?? 0
+          seen.set(i.text, nth + 1)
+          const was = had.get(i.text)?.[nth]
           const done = i.done ?? was?.done ?? false
           // a mark that stays keeps its time, so a tick still on its way from a phone can land on it
           return { text: i.text, done, at: was?.at && was.done === done ? was.at : nextWidgetVersion(was?.at, now) }

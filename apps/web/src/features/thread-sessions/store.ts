@@ -245,12 +245,10 @@ export const WORKER_STATE_TEXT: Record<WorkerStatusItemT['state'], string> = {
 
 /** `{agent}` is the agent's own name: `workerErrorText` puts it in. */
 export const WORKER_ERROR_TEXT: Record<string, string> = {
-  needs_mac: hostSteps('mac').answerThere,
   resume_missing: "Its conversation can't be resumed. Start fresh to begin a new one",
   crash_loop: 'It kept crashing, so it was stopped',
   start_failed: "It didn't start",
   folder_claimed: 'Another thread’s agent works in that folder',
-  unknown: hostSteps('mac').lookThere,
   mode_escalation_denied:
     'It was not started: it would have more access than {agent}. Narrow its settings, then press Restart',
 }

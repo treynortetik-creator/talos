@@ -7,17 +7,13 @@ import Foundation
 public final class LazyOnce<Value> {
   private let make: @MainActor () -> Value
   private var made: Value?
-  public private(set) var makeCount = 0
 
   public init(_ make: @escaping @MainActor () -> Value) { self.make = make }
 
   public var value: Value {
     if let made { return made }
     let v = make()
-    makeCount += 1
     made = v
     return v
   }
-
-  public var isMade: Bool { made != nil }
 }

@@ -39,11 +39,6 @@ cortana bard gemini grok sonnet opus haiku`.split(/\s+/),
 )
 const CONNECTORS = new Set(['of', 'the', 'and', 'vs', 'for', 'de', 'van', 'von', 'la', 'di', 'da', 'le', 'du'])
 
-/** True when the note must stay out of the index: the kit builder's own verdict (note-privacy.ts, a port of the kit's rule). */
-export function noteHidden(raw: Buffer): boolean {
-  return judgeNote(raw).hidden
-}
-
 const asStr = (v: string | undefined): string | null => {
   if (v === undefined || /^[>|]/.test(v)) return null // a folded or literal block is not read as a value here
   const s = v
@@ -323,17 +318,15 @@ export function* buildIndex(scope: MemoryScope, opts: BuildOpts): Steps<BuiltInd
   } catch {
     // none
   }
-  const prune = (table: Map<string, number[]>, singleOk: (i: number[]) => boolean, minlen = 3) => {
+  const prune = (table: Map<string, number[]>, minlen = 3) => {
     for (const k of [...table.keys()]) {
       const toks = k.split(' ')
       if (!k || k.length < minlen || ignore.has(k)) table.delete(k)
       else if (toks.length === 1 && (NEVER_SINGLE.has(k) || /^\d+$/.test(k))) table.delete(k)
-      else if (toks.length === 1 && !singleOk(table.get(k) as number[])) table.delete(k)
       else if (toks.every((t) => CONNECTORS.has(t))) table.delete(k)
     }
   }
-  const entOnly = (idxs: number[]) => idxs.some((i) => (notes[i] as Row).e === 1)
-  prune(alias, () => true, 2)
+  prune(alias, 2)
   yield
   for (const k of [...tit.keys()]) {
     if (k.split(' ').length === 1 && !(tit.get(k) as number[]).every((i) => (notes[i] as Row).e === 1)) {
@@ -343,9 +336,9 @@ export function* buildIndex(scope: MemoryScope, opts: BuildOpts): Steps<BuiltInd
     }
   }
   yield
-  prune(tit, entOnly)
+  prune(tit)
   yield
-  prune(sur, () => true)
+  prune(sur)
   for (const k of [...giv.keys()]) if (ignore.has(k) || k.length < 2) giv.delete(k)
   // single words that are also ordinary English: the system dictionary and how this corpus uses the word
   const singles = new Set<string>()

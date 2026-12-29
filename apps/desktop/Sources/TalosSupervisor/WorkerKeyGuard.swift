@@ -7,9 +7,6 @@ import TalosDesktopCore
 /// and the computer-use Escape (WorkerComputerUse). A refusal is in the log; each caller treats it as "no key went", and a refused pointer is
 /// said to the thread, never silent (`noteHeldPointer(.refused)`).
 extension WorkerManager {
-  /// Why a key meant as `intent` may not go to this thread's pane now, or nil: it may. Logged when refused.
-  func keyRefusal(_ id: String, _ intent: KeyGuard.Intent) -> KeyGuard.Refusal? { guardRead(id, intent).refusal }
-
   /// The guard's read of the pane (its rows with colours; nil: it could not be read) and its answer for `intent`.
   func guardRead(_ id: String, _ intent: KeyGuard.Intent) -> (refusal: KeyGuard.Refusal?, rows: [String]?) {
     let rows = paneRows(id)
@@ -20,11 +17,11 @@ extension WorkerManager {
     }
     // the reason's code only; the refused parts' text is said once, masked, when the run is long (RefusalLog.partsText)
     // said once per change (RefusalLog): the same refusal tick after tick is counted, and told when it ends
-    for say in rt[id]?.refusalLog.refused(["thread": id, "intent": intent.name, "why": why.why]) ?? [] { auditRefusal(say) }
+    for say in rt[id]?.refusalLog.refused(["thread": id, "intent": intent.name, "why": why.why]) ?? [] { audit(say.line) }
     if why.why == "row_under_box" {
       noteRefusedStatusParts(rows, thread: id)
       // a refusal that outlasts a blip says the refused parts once (RefusalLog.partsText): the next incident can be named from the log
-      if let say = rt[id]?.refusalLog.partsText(KeyGuard.refusedStatusParts(rows ?? [])) { auditRefusal(say) }
+      if let say = rt[id]?.refusalLog.partsText(KeyGuard.refusedStatusParts(rows ?? [])) { audit(say.line) }
     }
     countDeafRefusal(id, why: why.why)  // the deaf-thread alarm's hourly count (WorkerDeaf.swift)
     return (why, rows)
@@ -32,12 +29,7 @@ extension WorkerManager {
 
   /// The episode of refusals for this thread is over (a key went, the pointer settled, the pane went, the thread left): the run's closing line.
   func endRefusalRun(_ id: String) {
-    for say in rt[id]?.refusalLog.allowed() ?? [] { auditRefusal(say) }
-  }
-
-  /// One refusal line, its fields in the order the log has always had them.
-  func auditRefusal(_ say: RefusalLog.Say) {
-    audit(say.line)
+    for say in rt[id]?.refusalLog.allowed() ?? [] { audit(say.line) }
   }
 
   /// A key went with status parts Talos does not know under the box: each new shape once per run of the supervisor, as its shape only

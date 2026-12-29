@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.2.1-cli to 1.2.40-cli
+## 1.2.1-cli to 1.2.41-cli
 
+- 1.2.41-cli: about 150 leftover lines are gone from the hooks and scripts; nothing an agent uses changed.
 - 1.2.40-cli: the tests that ship with the scripts are fewer and quicker; nothing an agent uses changed.
 - 1.2.39-cli: `scripts/plugin-release.py` names the commit of a downloaded source, not that of an unrelated repository above it.
 - 1.2.38-cli: an update also refreshes the `VERSION` file in the agent folder; before, it kept naming the old kit there.

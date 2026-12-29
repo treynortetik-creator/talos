@@ -4,12 +4,8 @@ import Foundation
 /// (`Contents/Resources/talos-hooks/`, put there read-only by build-app.sh before the bundle is signed). Never the checkout: a thread
 /// working in the checkout may edit files there without a prompt, and the hook is the script that answers that thread's prompts.
 ///
-/// Every start asks `verified()`, and gets the script's bytes only when all of this holds:
-///  - the script is no link, is really inside the app bundle (every link on the way resolved), a plain file with no write bit for
-///    anyone, owned by this account or root, in a folder that is a real folder of this account or root which no other account can
-///    write, and the app is not inside the starting thread's folder or the agent folder;
-///  - the app bundle's code signature checks out (`seal`: asked once per run of the app, and the answer kept, pass or fail);
-///  - the file is the one that was there at that check (device, inode, modification time, size) and holds the same bytes.
+/// Every start asks `verified()`, which hands back the script's bytes only when the file, its folders and the app's code signature
+/// (`seal`: asked once per run of the app, and the answer kept, pass or fail) all check out.
 /// Each file is opened once (never through a link) and everything is asked of that one open file: what it is, whose it is, and
 /// its bytes. So the file that was checked is the file that was read, whatever is done to its name in between, and the bytes
 /// handed back are the bytes that were compared: nothing can be swapped in between the check and the copy.
@@ -92,9 +88,9 @@ extension WorkerHook {
       if let why = WorkerHook.scriptProblem(script) { return .problem(why) }
       var link = stat()
       if lstat(script, &link) == 0, link.st_mode & S_IFMT == S_IFLNK { return .problem(Self.isLink(script)) }
-      guard let real = Self.real(script), let bundle = Self.real(bundlePath) else { return .problem("the permission hook \(script) is missing or cannot be read") }
+      guard let real = WorkerHook.resolved(script), let bundle = WorkerHook.resolved(bundlePath) else { return .problem("the permission hook \(script) is missing or cannot be read") }
       guard real.hasPrefix(bundle + "/") else { return .problem("the permission hook \(script) is not inside the Talos app (\(bundlePath))") }
-      for f in outside.filter({ $0.hasPrefix("/") }).compactMap(Self.real) where bundle == f || bundle.hasPrefix(f.hasSuffix("/") ? f : f + "/") {
+      for f in outside.filter({ $0.hasPrefix("/") }).compactMap(WorkerHook.resolved) where bundle == f || bundle.hasPrefix(f.hasSuffix("/") ? f : f + "/") {
         return .problem("the Talos app \(bundle) is inside \(f), a folder a thread session works in")
       }
       let folder = (real as NSString).deletingLastPathComponent
@@ -144,12 +140,6 @@ extension WorkerHook {
 
     private static func changed(_ script: String) -> String {
       "the permission hook \(script) changed after the app's signature was checked (quit and reopen Talos if it was just updated)"
-    }
-
-    private static func real(_ p: String) -> String? {
-      guard let r = realpath(p, nil) else { return nil }
-      defer { free(r) }
-      return String(cString: r)
     }
 
     private struct Why: Error { var text: String }

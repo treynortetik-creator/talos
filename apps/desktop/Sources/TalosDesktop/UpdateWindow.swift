@@ -138,8 +138,6 @@ final class UpdateController: ObservableObject {
   /// The updater's own full check, for after the owner has allowed the Talos code folder (the question is answered, the release waits).
   func recheckAfterAllow() { updater?.checkNow() }
 
-  /// How many checks the About window's button really started.
-  private(set) var aboutChecks = 0
   /// Tests replace the check itself (the real one reaches the network); nil means the updater's.
   var checkOverride: (() -> Void)?
 
@@ -147,7 +145,6 @@ final class UpdateController: ObservableObject {
   func checkFromAbout() {
     if status.isBusy { ownerWaits = true }
     guard !status.isBusy, status.pendingVersion == nil, status.allowClone == nil else { return }
-    aboutChecks += 1
     if let f = checkOverride { f() } else { ownerTry { self.startCheck() } }
   }
 
@@ -205,18 +202,15 @@ final class UpdateController: ObservableObject {
 
   private func finishCheck(_ gen: Int, _ r: UpdateProbeResult) {
     guard gen == checkGen, status == .checking else { return }
+    watchdog?.cancel()
     switch r {
     case .upToDate(let v):
-      watchdog?.cancel()
       apply(.upToDate(version: v))
     case .agentBehind(let v):
-      watchdog?.cancel()
       apply(.finishUpdate(version: v))
     case .problem(let p):
-      watchdog?.cancel()
       apply(.couldntCheck(p))
     case .newer(let v):
-      watchdog?.cancel()
       if !isSetUp() {
         // before setup there is no Talos code folder to update: said, with nothing to press, and installed after setup
         apply(.availableAfterSetup(version: v))
@@ -237,6 +231,7 @@ final class UpdateController: ObservableObject {
   func updateNow() {
     updateNowPresses += 1
     dismissBanner()
+    if status.offersInstallOnce { return installOnce() }
     updater?.updateNow()
   }
 
@@ -252,11 +247,6 @@ final class UpdateController: ObservableObject {
     guard case .finishUpdate(let v) = status, let u = updater else { return }
     apply(.preparing(version: v))
     u.finishCatchup()
-  }
-
-  /// Reached only from `RealClickButton`: skips the rest of the thread agents' wait (never Main's running turn).
-  func skipThreadWait() {
-    updater?.skipThreadWait()
   }
 
   func later() {
@@ -559,7 +549,7 @@ struct UpdateWindow: View {
     } else if s.offersSkipThreadWait {
       // only thread agents are left: their wait is the line above; Main's own turn never gets this button
       UpdateTextButton(title: "Later", escape: true) { controller.later() }
-      RealClickButton(title: UpdateStatus.skipThreadWaitButton, accent: true, width: 170) { controller.skipThreadWait() }
+      RealClickButton(title: UpdateStatus.skipThreadWaitButton, accent: true, width: 170) { controller.updater?.skipThreadWait() }
     } else if s.offersFinishUpdate {
       UpdateTextButton(title: "Later", escape: true) { NSApp.keyWindow?.close() }
       RealClickButton(title: UpdateStatus.finishUpdateButton, accent: true, width: 150) { controller.finishUpdate() }

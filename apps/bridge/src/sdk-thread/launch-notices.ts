@@ -14,7 +14,6 @@ export function sayLaunchNotices(p: SdkThreadPort, thread: string, plan: LaunchT
     new WorkerNotices({
       home,
       post: (id, text) => p.post(id, text),
-      threadName: (id) => p.threads()?.find((t) => t.id === id)?.name ?? id,
       where: () => ({ attach, restart, machine: 'this computer' }),
       now: () => p.clock.now() / 1000,
       wallS: () => p.clock.now() / 1000,

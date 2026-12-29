@@ -1,20 +1,14 @@
 // The login shell's environment as the Mac app writes it for the bridge (<home>/sdk-host/login-env.json, see sdk-mac-host.ts): a JSON object
 // of strings. It holds secrets: never logged or audited.
-import { lstatSync, readFileSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
+import { readTextOrNull } from '../fsutil.ts'
 import { processEnv } from './launch-env.ts'
 
 export const SDK_HOST_DIR = 'sdk-host'
 export const LOGIN_ENV_FILE = 'login-env.json'
 export const sdkHostDir = (home: string): string => join(home, SDK_HOST_DIR)
 
-export const plainRead = (p: string): string | null => {
-  try {
-    return readFileSync(p, 'utf8')
-  } catch {
-    return null
-  }
-}
 /** The file's permission bits (a plain file only, never a link), or null. */
 export const plainModeOf = (p: string): number | null => {
   try {
@@ -28,7 +22,7 @@ export const plainModeOf = (p: string): number | null => {
 /** What the file holds; null: not there, not readable, or readable by others. */
 export function loginEnvIn(
   file: string,
-  o: { read?: typeof plainRead; modeOf?: typeof plainModeOf; wrongMode?: (mode: string) => void } = {},
+  o: { read?: typeof readTextOrNull; modeOf?: typeof plainModeOf; wrongMode?: (mode: string) => void } = {},
 ): Record<string, string> | null {
   // only the owner may read it (0600), and it is a plain file; else it is as good as not read
   const mode = (o.modeOf ?? plainModeOf)(file)
@@ -36,7 +30,7 @@ export function loginEnvIn(
     if (mode !== null) o.wrongMode?.(mode.toString(8))
     return null
   }
-  const text = (o.read ?? plainRead)(file)
+  const text = (o.read ?? readTextOrNull)(file)
   if (text === null) return null
   try {
     const got: unknown = JSON.parse(text)

@@ -199,7 +199,7 @@ describe('thread search paging', () => {
       .mockRejectedValueOnce(new Error('disconnected'))
       .mockResolvedValueOnce({ hits: hits.slice(50), nextCursor: null, totalEstimate: 55 })
     Object.assign(c, { search: { search } })
-    renderWith(<ThreadSearchPanel threadId="general" threadName="General" onClose={() => {}} />, c)
+    renderWith(<ThreadSearchPanel threadId="general" onClose={() => {}} />, c)
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'release' } })
     fireEvent.click(await screen.findByRole('button', { name: /^Show all/ }))
     expect(await screen.findAllByTestId('hit-row')).toHaveLength(50)

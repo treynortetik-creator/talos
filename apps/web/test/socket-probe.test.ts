@@ -1,9 +1,6 @@
 // @vitest-environment node
-// 0.19: "back online", coming to the front, a window focus and a page restored from the back-forward cache PROBE the live
-// socket (a ping, a short wait) and replace it only when nothing answers. A healthy socket is never torn down: no new
-// socket, nothing re-sent, nothing rejected. Timers are vitest's fake ones: time moves only when a test advances it.
-// Below it: the resume race. Back after a long absence, a second socket is dialled beside the probe; whichever proves the link
-// first stays and the other is closed.
+// Coming back online or to the front probes the live socket (a ping, a short wait) and replaces it only when nothing answers; a healthy
+// one is never torn down. After a long absence a second socket is dialled beside the probe: the first to prove the link stays.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RESUME_RACE_AFTER_MS, RESUME_RACE_GRACE_MS, WAKE_PROBE_MS } from '../src/lib/socket-constants.ts'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'

@@ -173,7 +173,6 @@ export function Timeline({
   const [away, setAway] = useState(false)
   const [fresh, setFresh] = useState(0)
   const seen = useRef<Seen | null>(null)
-  const live = useRef<HTMLDivElement>(null)
 
   // Mark read while the thread is open and visible.
   const lastSeq = messages.reduce((n, m) => Math.max(n, m.seq ?? 0), 0)
@@ -1067,7 +1066,7 @@ export function Timeline({
             {fold.below === undefined && <FoldedCards fold={fold} onTap={tapFold} />}
           </div>
           {rewind.dialog}
-          <div ref={live} className="sr-only [overflow-anchor:none]" aria-live="polite" role="log">
+          <div className="sr-only [overflow-anchor:none]" aria-live="polite" role="log">
             {lastAgent?.text ? `${agent}: ${lastAgent.text.slice(0, 200)}` : ''}
           </div>
         </ScrollRegion>

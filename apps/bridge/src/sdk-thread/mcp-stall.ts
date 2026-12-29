@@ -3,7 +3,7 @@
 // A definition's value (a command line, an env value, a web address) never goes into a post, an audit line, an error or a file: it is
 // read only to make a fingerprint that changes when the settings do.
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readTextOrNull } from '../fsutil.ts'
 import { NYX_SERVER } from '../nyx-agents/entry.ts'
 import { lastSignInAt } from './mcp-signin.ts'
 import type { Clock, SdkQuery } from './port.ts'
@@ -30,14 +30,6 @@ export type McpSkip = { at: number; key: string; names: string[]; untold?: true 
 const NAMES_SHOWN = 5
 const NAME_MAX = 80
 
-const readText = (p: string): string | null => {
-  try {
-    return readFileSync(p, 'utf8')
-  } catch {
-    return null
-  }
-}
-
 /** The plan's server table, talos-app left out; empty when the start has no file or it does not read as one. */
 function userTable(path: unknown, readFile: (p: string) => string | null): Array<[string, unknown]> {
   if (typeof path !== 'string') return []
@@ -52,7 +44,7 @@ function userTable(path: unknown, readFile: (p: string) => string | null): Array
 }
 
 /** The fingerprint of the servers' settings. Talos's own entries count by name: what it writes in them may differ at every start. */
-export function mcpPlan(path: unknown, readFile: (p: string) => string | null = readText) {
+export function mcpPlan(path: unknown, readFile: (p: string) => string | null = readTextOrNull) {
   const table = userTable(path, readFile).map(([n, def]) => [n, TALOS_OWNED.has(n) ? null : def] as const)
   // A skip saved before individual status checks covered the whole list. Check it again once.
   const key = createHash('sha256').update('per-server:').update(JSON.stringify(table)).digest('hex')

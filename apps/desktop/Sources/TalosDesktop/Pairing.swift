@@ -32,10 +32,8 @@ enum PairingPhase: Equatable {
 }
 
 /// Sign in with the one-time setup code (DESKTOP-SPEC 5.2). Runs `talos-app enroll --label "Mac app" --no-qr` in a pty the owner
-/// does not have to see: reads the link it prints, hands the code to the page once, then shows the four words (read from the
-/// program's own question) in the app's sign-in window with Confirm and Cancel. Confirm writes `y` and Return to that pty,
-/// once; Cancel writes `n`, ends the child and cleans up. The terminal pane (tab 2 of the Terminals window) is only a
-/// "Show details" option after a failure.
+/// does not have to see, and shows the four words in the app's sign-in window with Confirm and Cancel. The terminal pane (tab 2 of
+/// the Terminals window) is only a "Show details" option after a failure.
 @MainActor
 final class PairingController: NSObject, ObservableObject, NSWindowDelegate, LocalProcessTerminalViewDelegate {
   static let shared = PairingController()
@@ -78,7 +76,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   var panelForTest: PairingPanel? { panel }
   var writeOverride: (([UInt8]) -> Void)?
   /// Starts the agent (the menu's Start): set by whoever opens the window. nil: only Try again is offered.
-  var startAgent: (() -> Void)?
+  var startAgent: ((_ asOwner: Bool) -> Void)?
   /// The app's own "Sign in to Claude" action, for the block that says it isn't signed in.
   var signInToClaude: (() -> Void)?
   var canStartAgent: Bool { startAgent != nil }
@@ -98,7 +96,6 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
 
   private var container: NSView?
   private var terminal: LocalProcessTerminalView?
-  private var label: NSTextField?
   private var session: PairingSession?
   private var web: WebController?
   private var starting = false
@@ -213,13 +210,6 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     signedInAgain = true
     pinTimer?.cancel()
     phase = .done("This device was already paired. It signed in again, so there is nothing to confirm.")
-  }
-
-  /// Tests hand a screen in directly.
-  func ingestForTest(screen: String) {
-    guard var s = session else { return }
-    ingest(screen: screen, session: &s)
-    session = s
   }
 
   private func ingest(screen text: String, session s: inout PairingSession) {
@@ -395,9 +385,9 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
 
   /// "Start Talos" on the block: starts the agent, waits on the supervisor's own phase (up to `startBound`), and then connects. If the agent
   /// does not come up, the block says why (the supervisor's reason) instead of waiting for ever.
-  func startAgentAndRetry() {
+  func startAgentAndRetry(asOwner: Bool = false) {
     guard let startAgent, let agentState else { return newCode() }
-    startAgent()
+    startAgent(asOwner)
     phase = .blocked(.starting)
     let bound = startBound
     let poll = startPoll
@@ -516,7 +506,6 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
       endChild()
     }
     container = nil
-    label = nil
     TerminalWindowController.shared.setPairingTab(nil)
     phase = .idle
     link = nil
@@ -561,7 +550,6 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     detailsShown += 1
     if container == nil {
       let l = NSTextField(wrappingLabelWithString: "The sign-in command's own output. You don't need to type here: use Confirm in the sign-in window.")
-      label = l
       let stack = NSStackView()
       stack.orientation = .vertical
       stack.alignment = .leading

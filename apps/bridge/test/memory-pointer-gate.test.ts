@@ -57,14 +57,7 @@ function setup(opts: { threads?: object[] } = {}) {
   )
   const cfg = loadMemoryConfig(home)
   if (!cfg.ok) throw new Error(cfg.message)
-  return {
-    agent,
-    home,
-    file,
-    ctx,
-    scope: new MemoryScope(cfg.config),
-    config,
-  }
+  return { agent, home, file, ctx, scope: new MemoryScope(cfg.config), config }
 }
 const pointers = (s: ReturnType<typeof setup>, text: string) => {
   const gaz = loadGazetteer(s.file)

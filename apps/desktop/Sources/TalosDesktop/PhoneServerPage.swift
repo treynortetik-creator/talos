@@ -91,7 +91,7 @@ struct PhoneServerPage: View {
       .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 8)
       .background(RoundedRectangle(cornerRadius: 16).fill(OB.paper))
       .overlay(RoundedRectangle(cornerRadius: 16).stroke(OB.line, lineWidth: 1))
-      HStack(spacing: PhoneChoiceLayout.gap) { ForEach(model.hosts, id: \.self, content: card) }
+      HStack(spacing: PhoneChoiceLayout.gap) { ForEach(PhoneHost.offered, id: \.self, content: card) }
       muted(PhoneServerCopy.macNote, size: 13)
     }
     .padding(.horizontal, PhoneChoiceLayout.sidePadding)

@@ -133,25 +133,11 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
   func attach(model: SupervisorController) { self.model = model }
   /// Tests: a launch on which nothing has attached a model to the Terminals window (it was never opened).
   func detachForTest() { model = nil }
-  func isAttached(to m: SupervisorController) -> Bool { model === m }
   /// The supervisor the window was attached to; the main window's terminal view reads the same facts.
   var supervisorModel: SupervisorController? { activeModel }
   /// The attached model, or the app's own controller when the Terminals window never attached one.
   private var activeModel: SupervisorController? { model ?? SupervisorController.current }
-  /// Tests: whether the last show() asked for the keyboard, and a way to put the window away again.
-  var wantsKeyboardForTest: Bool { wantsKeyboard }
-  func hideForTest() {
-    removeViewer()
-    threadsPane?.stopTerminal()
-    timer?.invalidate()
-    timer = nil
-    window?.orderOut(nil)
-  }
-
   var isVisible: Bool { window?.isVisible ?? false }
-
-  /// Tests: how many times a show() ran (a setup run with no terminal must leave it at zero).
-  private(set) static var showCalls = 0
 
   /// `takeFocus: false` (the agent raised a dialog, the owner did nothing): the window comes forward but the app is not
   /// activated and nothing is made first responder, so typing in another app does not land in the dialog.
@@ -159,7 +145,6 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
   /// making any window key, so it is not buried behind other apps and no key the owner types lands in a pane or a dialog. (Activating would
   /// let AppKit pick the key window, and a terminal's window must never be handed the keyboard that way.)
   func show(takeFocus: Bool = true, raise: Bool = false) {
-    Self.showCalls += 1
     if window == nil { build() }
     wantsKeyboard = takeFocus
     if !takeFocus, raise {
@@ -343,22 +328,18 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
   /// Whether the agent's tmux session exists, without waiting for tmux: the answer is the last one a background probe found
   /// (at most 3 s old), and a stale one starts a new probe. The 1.5 s looks on the main thread must never block on a subprocess.
   private var sessionProbe: (exists: Bool, at: Date, running: Bool) = (false, .distantPast, false)
-  /// Tests: what the probe runs (it runs off the main thread), instead of `tmux has-session`.
-  var sessionProbeOverride: (@Sendable () -> Bool)?
   func cachedAgentSessionExists() -> Bool {
     if !sessionProbe.running, Date().timeIntervalSince(sessionProbe.at) > 3 {
       sessionProbe.running = true
       let argv = activeModel?.tmuxHasSession
-      let override = sessionProbeOverride
       Task.detached {
-        let found = override?() ?? argv.map { ProcessRunner.run($0, timeout: 2).ok } ?? false
+        let found = argv.map { ProcessRunner.run($0, timeout: 2).ok } ?? false
         await MainActor.run { TerminalWindowController.shared.finishProbe(found) }
       }
     }
     return sessionProbe.exists
   }
   private func finishProbe(_ found: Bool) { sessionProbe = (found, Date(), false) }
-  func resetProbeForTest() { sessionProbe = (false, .distantPast, false) }
 
   /// The `tmux attach` for an entry of the list, nil when this Mac can't show it.
   func attachArgv(for e: SwitcherEntry) -> [String]? { activeModel.flatMap { switcherSource($0).attach(e) } }
@@ -450,12 +431,10 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
   }
 
   /// Tests: the switcher as the owner sees it.
-  var sidebarRowsForTest: [String] { sidebar.rowSummariesForTest }
   var infoTextForTest: String? { infoBox.isHidden ? nil : infoTitle.stringValue + " | " + infoDetail.stringValue }
   var resumeVisibleForTest: Bool { !infoBox.isHidden && !resumeButton.isHidden }
   func tapResumeForTest() { resumeTapped() }
   var viewerSessionForTest: String? { viewer?.process.running == true ? viewerSession : nil }
-  func refreshForTest() { tick() }
   var windowForTest: NSWindow? { window }
   /// The window is a process-wide singleton: a test starts from Main with nothing carried over.
   func resetSelectionForTest() {
@@ -555,9 +534,6 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
       ? Dictionary(uniqueKeysWithValues: entries.dropFirst().map { ($0.id, $0.title) }) : nil
     threadsPane?.refresh()
   }
-
-  /// Tests and the menu: the tab's pane.
-  var threadSessionsPaneForTest: ThreadSessionsPane? { threadsPane }
 
   // MARK: tab 2 (sign-in)
 
@@ -695,10 +671,6 @@ final class ThreadSessionsPane: NSObject, LocalProcessTerminalViewDelegate {
     return rows.indices.contains(i) ? rows[i] : nil
   }
   /// Tests: what the controls say.
-  var statusTextForTest: String { status.stringValue }
-  var attachEnabledForTest: Bool { attachButton.isEnabled }
-  var openClaudeVisibleForTest: Bool { !openButton.isHidden }
-  var pickerTitlesForTest: [String] { picker.itemTitles }
   var hasTerminalForTest: Bool { terminal != nil }
 
   func refresh() {

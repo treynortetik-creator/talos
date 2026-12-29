@@ -625,10 +625,6 @@ export class WorkerStore {
     return thread === lead && leadAnsweredSince(this.db, lead, at)
   }
 
-  answeredSince(threadId: string, at: number): boolean {
-    return this.answeredIn(threadId, threadId, at)
-  }
-
   settleClaims(messageIds: readonly string[], now: number): void {
     const add = this.db.query('INSERT OR IGNORE INTO claim_settled(message_id, at) VALUES (?, ?)')
     // one commit for the lot: each commit waits for a full sync to the disk (sqlite-sync.ts)

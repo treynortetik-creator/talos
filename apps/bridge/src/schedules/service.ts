@@ -119,7 +119,6 @@ import {
 import { Sidecar } from './sidecar.ts'
 import { hasHeartbeatMeta } from './worker-scope.ts'
 
-export { RUN_TIMEOUT_MS, readChronosLimits, runTimeoutMs } from './run-limits.ts'
 export const RUNNER_EVERY_MS = 60_000
 /** The look whether the jobs are worth reading again (refresh-when.ts); run-sleep.ts counts on it too. */
 export const REFRESH_EVERY_MS = 30_000
@@ -1008,20 +1007,5 @@ export class ScheduleService {
     // An archived thread is not a place to post (nobody sees it): fall back to the default thread, as the live path
     // does (threadOfJob). The live bridge pauses such a job and tells the owner (pauseJobsOfArchivedThreads).
     return t && this.ctx.config.thread(t) && !this.ctx.config.thread(t)?.archived ? t : null
-  }
-
-  /** `list_threads` marks the job's thread (S3.6). */
-  jobThreadMark(): string | null {
-    return this.headlessJobThread()
-  }
-
-  /** CLI/tests: the adapter after discovery. */
-  async adapterForCli(): Promise<Discovered> {
-    return this.ensure()
-  }
-
-  /** Runs after the card path wrote something outside the loops, e.g. the CLI's adopt: forget the cache. */
-  forget() {
-    this.chronos()?.invalidate()
   }
 }

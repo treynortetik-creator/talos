@@ -397,22 +397,6 @@ export class PeerLedger {
     this.db.query('UPDATE peer_messages SET emitted = 1 WHERE id = ?').run(id)
   }
 
-  /**
-   * The TASKs received since `since` (ms), oldest first, each with whether a reply to it was DELIVERED: a message this bridge
-   * sent in reply (in_reply_to is the TASK's id) that the other relay took (outbox state `sent`). A reply still queued is not an answer.
-   */
-  tasksSince(since: number): Array<{ id: string; at: number; answered: boolean }> {
-    const rows = this.db
-      .query(
-        `SELECT m.id AS id, m.at AS at, EXISTS (
-           SELECT 1 FROM peer_messages o JOIN peer_outbox b ON b.id = o.id
-           WHERE o.dir = 'out' AND o.in_reply_to = m.id AND b.state = 'sent') AS answered
-         FROM peer_messages m WHERE m.dir = 'in' AND m.label = 'TASK' AND m.at >= ? ORDER BY m.at, m.id`,
-      )
-      .all(since) as Array<{ id: string; at: number; answered: number }>
-    return rows.map((r) => ({ id: r.id, at: r.at, answered: r.answered === 1 }))
-  }
-
   /** Messages accepted for sending to `peer` since `since` (the start of the UTC day). */
   sentSince(peer: string, since: number): number {
     return (

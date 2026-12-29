@@ -67,13 +67,11 @@ extension Supervisor {
     // After the send returns, not the tick's start: host.send and visibleRows can each block for seconds, and the agent's
     // noticeWait begins when the Enter has been delivered.
     l.confirmSentAt = clock.now()
-    var shown: [String] = []
-    if case .devChannels(let d) = screen { shown = d.channels ?? [] }
     // The one line for every auto-accept (the time is the log's own).
     audit(
       "auto_confirm",
       [
-        "session": l.sessionId, "pid": "\(l.childPid)", "kind": l.kind.rawValue, "channels": shown.joined(separator: ","),
+        "session": l.sessionId, "pid": "\(l.childPid)", "kind": l.kind.rawValue, "channels": channels.joined(separator: ","),
         "cli": l.cliVersion ?? "unknown",
       ])
     return .sent

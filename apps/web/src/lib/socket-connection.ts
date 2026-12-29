@@ -177,7 +177,6 @@ export function createSocketConnection(c: SocketCtx) {
       }
       if (frame.type === 'pong') {
         c.lastPong = now()
-        c.pongs++
         // The answer to the probe of this socket (its own nonce: a frame the browser held while the page slept proves nothing).
         if (c.probeNonce !== null && frame.nonce === c.probeNonce) {
           c.readsHeard(c.probeBeganAt)

@@ -1,6 +1,7 @@
 // Memory links on the Mac side: what counts as a link, how `[[../x]]` resolves, and how many a note may list.
 import { describe, expect, test } from 'bun:test'
-import { extractLinks, type FileIndex, resolveLinks } from '../src/memory/text.ts'
+import { scanLinks } from '@talos-app/protocol'
+import { type FileIndex, resolveLinks } from '../src/memory/text.ts'
 
 const FILES = [
   'people/foo.md',
@@ -19,7 +20,7 @@ const resolve = (
   text: string,
   from = 'concepts/index.md',
   visible = (_r: string, p: string) => !p.startsWith('private/'),
-) => resolveLinks(extractLinks(text), { rootId: 'wiki', path: from }, index, visible).map((l) => l.path)
+) => resolveLinks(scanLinks(text), { rootId: 'wiki', path: from }, index, visible).map((l) => l.path)
 
 describe('relative wiki links', () => {
   test('[[../people/foo]] and [[./deep/leaf]] resolve against the note folder', () => {
@@ -42,7 +43,7 @@ describe('the root is a wall, whatever the file index says', () => {
     rootIds: () => ['wiki'],
   }
   const out = (text: string, from = 'concepts/index.md') =>
-    resolveLinks(extractLinks(text), { rootId: 'wiki', path: from }, liar, () => true).map((l) => l.path)
+    resolveLinks(scanLinks(text), { rootId: 'wiki', path: from }, liar, () => true).map((l) => l.path)
   test('relative links and ../ wiki links that leave the root are null even if the index says yes', () => {
     expect(out('[a](../../outside.md) [b](../../../x/outside.md) [c](a/../../../outside.md)')).toEqual([
       null,

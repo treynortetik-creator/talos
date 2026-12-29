@@ -10,6 +10,9 @@ import { isUnavailableStore, openSecretStore, SecretError } from '../secrets/sto
 export const KEYCHAIN_SERVICE = 'talos-app.direct'
 const ACCOUNT = /^[0-9a-f]{16}\/(oauth|refresh|config|hmac-key)$/
 const VALUE_PREFIX = 'v1.'
+const check = (account: string) => {
+  if (!ACCOUNT.test(account)) throw new KeychainError('bad keychain account', 'bad_account')
+}
 
 export class KeychainError extends Error {
   constructor(
@@ -134,9 +137,6 @@ export function securityRunner(
   spawn: KeychainSpawn = bunKeychainSpawn,
   opts: SecurityRunnerOptions = {},
 ): KeychainRunner {
-  const check = (account: string) => {
-    if (!ACCOUNT.test(account)) throw new KeychainError('bad keychain account', 'bad_account')
-  }
   const run = async (argv: string[], stdin?: string): Promise<SpawnResult> => {
     try {
       return await spawn(argv, stdin)
@@ -370,9 +370,6 @@ export function securityRunner(
  * same as on the Mac, and a store that cannot be read is reported as `unavailable`, never written over.
  */
 export function storeRunner(store: () => Promise<SecretStore>): KeychainRunner {
-  const check = (account: string) => {
-    if (!ACCOUNT.test(account)) throw new KeychainError('bad keychain account', 'bad_account')
-  }
   const call = async <T>(f: (s: SecretStore) => Promise<T>): Promise<T> => {
     try {
       return await f(await store())

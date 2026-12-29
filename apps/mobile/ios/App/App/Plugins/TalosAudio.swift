@@ -173,13 +173,9 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// A media-services reset drops the session's setup: the policy forgets what it applied, so the next set() applies again.
-    static func observeMediaServicesReset(
-        center: NotificationCenter = .default,
-        policy: AudioSessionPolicy = TalosAudioPlugin.policy,
-        queue: DispatchQueue = TalosAudioPlugin.queue
-    ) -> NSObjectProtocol {
-        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { _ in
-            queue.async { policy.mediaServicesWereReset() }
+    static func observeMediaServicesReset() -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { _ in
+            TalosAudioPlugin.queue.async { TalosAudioPlugin.policy.mediaServicesWereReset() }
         }
     }
 

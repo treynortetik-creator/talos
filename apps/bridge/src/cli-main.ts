@@ -1,7 +1,7 @@
 // `talos-app` CLI (spec 4.8). It never opens the bridge's relay socket (4.10): it reads files, or asks the live bridge on hub.sock
 // for a named operation that the bridge signs (cli-link.ts, cli-ops.ts). Only `enroll`, `enroll-own-window` and `rotate` load bridge.key.
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -56,7 +56,6 @@ import { runCommand } from './run-command.ts'
 import { hostLabel } from './schedules/discovery.ts'
 import { releaseCheckout, type SourceStamp, stampName } from './source-stamp.ts'
 import { type BridgeLiveness, bridgeLiveness, readStatusFile, runningBridge } from './status-file.ts'
-import { mainTee } from './subagent-tee.ts'
 import {
   describeTeePlan,
   planSubagentTee,
@@ -663,12 +662,20 @@ async function cmdStatus(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
   }
   io.out(`relay reachable: ${reachable}`)
   if (rr) io.out(`relay release: ${rr.text}`)
-  io.out(
-    say({
-      mac: `relay accepts this Mac: ${auth ? (auth.ok ? 'yes' : auth.notRunning ? "unknown (Talos isn't running on this computer)" : auth.noAnswer ? 'unknown (Talos did not answer in time)' : auth.threadSession ? 'unknown (a thread session does not make this check)' : `NO. ${auth.message}`) : reachableBool === false ? 'unknown (relay not reachable)' : 'unknown'}`,
-      linux: `relay accepts this computer: ${auth ? (auth.ok ? 'yes' : auth.notRunning ? "unknown (Talos isn't running on this computer)" : auth.noAnswer ? 'unknown (Talos did not answer in time)' : auth.threadSession ? 'unknown (a thread session does not make this check)' : `NO. ${auth.message}`) : reachableBool === false ? 'unknown (relay not reachable)' : 'unknown'}`,
-    }),
-  )
+  const accepts = auth
+    ? auth.ok
+      ? 'yes'
+      : auth.notRunning
+        ? "unknown (Talos isn't running on this computer)"
+        : auth.noAnswer
+          ? 'unknown (Talos did not answer in time)'
+          : auth.threadSession
+            ? 'unknown (a thread session does not make this check)'
+            : `NO. ${auth.message}`
+    : reachableBool === false
+      ? 'unknown (relay not reachable)'
+      : 'unknown'
+  io.out(say({ mac: `relay accepts this Mac: ${accepts}`, linux: `relay accepts this computer: ${accepts}` }))
   io.out(`bridge: ${describeBridge(live).text}`)
   if ((live.state === 'live' || live.state === 'stale') && live.status.talos_channel === 'off')
     io.out(`FAIL: ${CHANNEL_OFF_TEXT}`)
@@ -874,8 +881,6 @@ async function cmdStart(
 }
 
 // ---- logs / report (D62) -----------------------------------------------------------------------------------------
-
-export { formatLogLine }
 
 function parseCount(v: string | undefined, dflt: number, name: string): number {
   if (v === undefined) return dflt
@@ -1211,8 +1216,6 @@ async function cmdCodex(env: BridgeEnv, args: string[], io: CliIO, deps: CliDeps
   }
 }
 
-// ---- entry ---------------------------------------------------------------------------------------------------------
-
 // ---- update -------------------------------------------------------------------------------------------------------
 
 // for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
@@ -1225,10 +1228,6 @@ function realpathOr(p: string): string {
   }
 }
 
-/**
- * `talos-app update`: fast-forward this checkout and reinstall its packages, then say what is still left. It never restarts
- * the agent (a restart drops the live conversation) and never touches Railway, the Mac app or the phone.
- */
 /** The kit's release updater by its path, where plugin-release.py puts releases: no installer puts a `talos` command on PATH. */
 function kitUpdater(e: Record<string, string | undefined> = process.env): string {
   const vendor =
@@ -1246,11 +1245,7 @@ function askMacAppToCheck(appHome: string): string {
   const dir = join(appHome, 'auto-update')
   const file = join(dir, 'check-now.json')
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileSync(`${file}.tmp`, `${JSON.stringify({ v: 1, action: 'check', ts: new Date().toISOString() })}\n`, {
-      mode: 0o600,
-    })
-    renameSync(`${file}.tmp`, file)
+    writeFileAtomic(file, `${JSON.stringify({ v: 1, action: 'check', ts: new Date().toISOString() })}\n`, 0o600)
     return 'asked the Mac app to check for a new version (open its Talos menu, Check for Updates, to see the answer)'
   } catch (e) {
     return `could not ask the Mac app to check for a new version (${(e as Error).message}); open its Talos menu and choose Check for Updates`
@@ -1727,8 +1722,6 @@ export async function runCli(
       case 'install-subagent-tee':
         await cmdInstallSubagentTee(env, rest, io)
         break
-      case 'subagent-tee':
-        return mainTee(rest) // normally dispatched by cli.ts before this module loads (docs/SUBAGENTS.md 5.2)
       case 'events':
         return cmdEvents(rest, io)
       case 'errors': {

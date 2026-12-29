@@ -109,13 +109,9 @@ export function systemReapDeps(): ReapDeps {
   }
 }
 
-/** The processes whose environment holds exactly `TALOS_APP_WORKER_NONCE=<nonce>` (never ourselves, our group, or pid 1). */
-export function findLaunchProcs(nonce: string, d: ReapDeps, notBeforeBootMs?: number): Found[] {
-  return scan(nonce, d, notBeforeBootMs).found
-}
-
 type Scan = { found: Found[]; groups: Map<number, number[]> }
 
+/** The processes whose environment holds exactly `TALOS_APP_WORKER_NONCE=<nonce>` (never ourselves, our group, or pid 1), and every group's members. */
 function scan(nonce: string, d: ReapDeps, notBeforeBootMs?: number): Scan {
   const out: Scan = { found: [], groups: new Map() }
   if (!NONCE.test(nonce)) return out
@@ -150,7 +146,7 @@ function scan(nonce: string, d: ReapDeps, notBeforeBootMs?: number): Scan {
  */
 export function paneIsLaunch(pid: number, nonce: string, d: ReapDeps = systemReapDeps()): boolean {
   if (!Number.isInteger(pid) || pid <= 1 || d.pgid(pid) !== pid) return false
-  return findLaunchProcs(nonce, d).some((f) => f.pgid === pid)
+  return scan(nonce, d).found.some((f) => f.pgid === pid)
 }
 
 export type ReapResult = { found: number; killed: number[] }

@@ -39,8 +39,6 @@ import { applyInput, BUTTON_BITS, type Geometry, type Pointer, releaseButtons } 
 import { InstallError, NOT_INSTALLED_ON_MAC } from './install.ts'
 import { jpegSize, pointAt } from './point.ts'
 
-export { jpegSize }
-
 export const QUALITY = 60
 const QUALITY_STEP = 15
 const QUALITY_MIN = 15
@@ -125,8 +123,6 @@ type View = {
   started: boolean
   /** A look is waiting its turn: more changes need no second one. */
   looking: boolean
-  /** The browser is being installed for this view: it has not asked Chrome for anything yet. */
-  installing: boolean
   /** The tab shown, and this view's session on it (null while it moves). */
   tabId: string | null
   session: string | null
@@ -254,7 +250,6 @@ export class BrowserService {
       maxW: frame.max_w,
       maxH: frame.max_h,
       closed: false,
-      installing: down,
       started: false,
       looking: false,
       tabId: null,
@@ -292,7 +287,6 @@ export class BrowserService {
       const failed = await this.installFor(view)
       if (view.closed) return void this.release()
       if (failed) return void this.closeView(view, 'refused', true, failed.reason, failed.mb)
-      view.installing = false
     }
     // a browser that is up and wedged answers each command only at its own limit, and there are several
     view.answer = this.d.clock.setTimeout(() => {

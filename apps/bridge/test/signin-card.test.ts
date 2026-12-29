@@ -92,8 +92,5 @@ test('leaves no code the last one had taken, and says at once that its link is g
     now: () => Date.parse('2026-11-08T10:00:00.000Z'),
   })
   expect(existsSync(taken)).toBe(false)
-  expect(SignInFile.parse(JSON.parse(readFileSync(state, 'utf8')))).toEqual({
-    v: 1,
-    at: '2026-11-08T10:00:00.000Z',
-  })
+  expect(SignInFile.parse(JSON.parse(readFileSync(state, 'utf8')))).toEqual({ v: 1, at: '2026-11-08T10:00:00.000Z' })
 })

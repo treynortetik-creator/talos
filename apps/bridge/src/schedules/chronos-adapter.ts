@@ -60,8 +60,6 @@ import {
 } from './scheduler-copy.ts'
 import { chronosRefusal, testRootOf } from './test-root.ts'
 
-export { headlessOffMac }
-
 export class AdapterError extends Error {
   constructor(
     readonly kind: 'timeout' | 'parse' | 'spawn' | 'exit',

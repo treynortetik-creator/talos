@@ -8,7 +8,7 @@ import { retryAttachmentTool } from './attachments.ts'
 import { browserImportLogins } from './browser-import.ts'
 import { card, cardResult } from './card.ts'
 import { configPropose, settingsRead } from './config.ts'
-import { type AgentToolGroup, READ_THREAD_TOOLS, type ToolRecord } from './define.ts'
+import { READ_THREAD_TOOLS, type ToolRecord } from './define.ts'
 import { fleetSendTool, fleetStatusTool } from './fleet.ts'
 import { handoffTool } from './handoff.ts'
 import { talosHelp } from './help.ts'
@@ -100,30 +100,12 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
 export const AGENT_TOOLS: Readonly<Record<string, ToolRecord>> = Object.fromEntries(
   TOOL_RECORDS.map((t) => [t.name, t]),
 )
-export const AGENT_TOOL_NAMES: readonly string[] = TOOL_RECORDS.map((t) => t.name)
 
 const where = (test: (t: ToolRecord) => boolean): readonly string[] => TOOL_RECORDS.filter(test).map((t) => t.name)
-const inGroup = (g: AgentToolGroup) => where((t) => t.group === g)
 
-/** The 12 tools of spec 4.4. */
-export const BRIDGE_TOOLS = inGroup('core')
-/** The Schedules tools (docs/SCHEDULES.md S6.1), `wake_me`, which writes its one-shot job through the same scheduler, and `job_steps`. */
-export const SCHEDULE_BRIDGE_TOOLS = inGroup('schedule')
-/** The one tool by which the agent may PROPOSE a settings change (main session, live only); the owner's card applies it. */
-export const CONFIG_BRIDGE_TOOLS = inGroup('config')
-/** The tool that brings back an owner attachment whose download failed for a reason other than a failed check. */
-export const ATTACHMENT_BRIDGE_TOOLS = inGroup('attachment')
-/** The app-view tools (docs/APPS.md): registered only when the owner turned apps on. */
-export const APP_BRIDGE_TOOLS = inGroup('apps')
-/** `talos_mod_hello` / `talos_mod_sync`: mod-only, denied to the model by the mod's guard. */
-export const MOD_BRIDGE_TOOLS = inGroup('mod')
-/** Org pages (docs/ORG-PAGES-SPEC.md): publish only; sharing is the owner's. */
-export const PAGE_BRIDGE_TOOLS = inGroup('pages')
 /** Tools a scheduled headless job may call. */
 export const HEADLESS_BRIDGE_TOOLS = where((t) => t.headless)
-/** Tools a worker-mode `talos-app` server lists. */
-export const WORKER_BRIDGE_TOOLS = where((t) => t.worker)
-/** Of those, the tools that take a thread id and must be given the worker's own. */
+/** The tools that take a thread id and must be given the worker's own. */
 export const WORKER_THREAD_LOCKED_TOOLS = where((t) => t.locked)
 
 /** What does not fit in the records, for anything the types cannot see. */

@@ -53,7 +53,7 @@ it('waits while the command’s own approval card is open, and starts its 3 s wh
   const r = rig()
   r.state.cards = ['t1']
   r.move.message(call('t1'), r.child)
-  r.move.queued()
+  r.move.plan()
   await r.wait(8_000)
   expect(r.asked).toEqual([])
   r.state.cards = []

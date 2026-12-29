@@ -168,7 +168,6 @@ def strip(cells, out, per=8, marks=None, scale=2):
 
 
 def numbers(work, mv=1, clip='d_running_right'):
-    """planted foot step per cell, by the toe-side edge (index 1 walking right, 0 walking left), the other edge, and the area-weighted x"""
     ft = foot_x(work, clip, 8)
     steps = {}
     lines = ['planted foot x step per cell at 2x (spec: %+d +-1.5 px):' % (-8 * mv)]
@@ -178,7 +177,6 @@ def numbers(work, mv=1, clip='d_running_right'):
             cells = [(TC.WALK_START[side] + k) % 8 for k in range(4)]
             for a, b in zip(cells, cells[1:]):
                 row.append((side, a, b, ft[side][b][idx] - ft[side][a][idx]))
-        steps[label] = row
         v = [r[3] for r in row]
         lines.append('  %-9s %s   min %.2f max %.2f' % (label, ' '.join('%s%d>%d:%.1f' % r for r in row), min(v), max(v)))
     return lines, ft
@@ -208,9 +206,6 @@ def main():
     lines, ft = numbers(work)
     print('\n'.join(lines))
     mk = [None] * 8
-    for side in 'RL':
-        for k in range(4):
-            mk[(TC.WALK_START[side] + k) % 8] = None
     # foot marks: the planted foot's bbox centre in final px (the render cell's x origin differs by the window, so add the constant shift)
     shift = atlas.window_origin(json.load(open(os.path.join(work, 'r2x', 'meta.json'))), atlas.load(atlas.frames_of(os.path.join(work, 'f2x'), 'd_idle')[0]), 2)[0]
     for side in 'RL':

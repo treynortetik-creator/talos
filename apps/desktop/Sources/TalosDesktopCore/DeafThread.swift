@@ -14,18 +14,6 @@ public struct DeafWatch: Equatable, Sendable {
   /// A refusal that counts as deaf, by the guard's code.
   public static func isDeaf(why: String?) -> Bool { why.map(deafWhys.contains) ?? false }
 
-  /// Whether the screen `rows` (plain, no colours) is one Talos would refuse to type into for the screen's own sake. Reads the same guard
-  /// that decides a real key, for an empty-box press; sends nothing and writes no log. `escaped` (the same pane with its colours, read only
-  /// when the plain one looked deaf): a box at column 0 that holds the owner's draft is the draft hold's to say, not a screen Talos does not know.
-  public static func screenIsDeaf(_ rows: [String], escaped: [String]? = nil) -> Bool { why(rows, escaped: escaped) != nil }
-
-  /// The deaf reason for `rows`, or nil: the screen is fine for this purpose (or is not deaf for the screen's own sake).
-  public static func why(_ rows: [String], escaped: [String]? = nil) -> String? {
-    guard let w = KeyGuard.refusal(rows, intent: .box(.empty))?.why, isDeaf(why: w) else { return nil }
-    if w == "row_under_box", let escaped, InputBoxAttributes.draftPresent(escapedRows: escaped) == true { return nil }
-    return w
-  }
-
   /// What one read of the screen is worth. `none`: no evidence either way (the owner's text, or Talos's own typed line, sits in the box under
   /// a row Talos does not know, or the guard refused for another reason: a dialog, an unreadable pane). `clear`: a screen the guard would
   /// allow, or a box with text and nothing strange under it (the draft hold's to say, not a screen Talos does not know).
@@ -62,7 +50,6 @@ public struct DeafWatch: Equatable, Sendable {
   public private(set) var observed: Double = 0
   /// When the current run's first refusal was seen (wall clock; for the file, the tally and `needs_you.since`).
   public private(set) var sinceWall: Double?
-  public var since: Double? { sinceWall == nil ? nil : observed }
   private var lastLook: Double?
   private var clearSince: Double?
   private var clearSeen = false
@@ -161,9 +148,6 @@ public struct DeafWatch: Equatable, Sendable {
     // bounded: a loop pressing a key every second for an hour is 3,600
     if refusals.count > 5000 { refusals.removeFirst(refusals.count - 5000) }
   }
-
-  /// Whole minutes since the run began, at least 1 once it has begun; nil when it has not.
-  public func minutes() -> Int? { sinceWall == nil ? nil : max(1, Int(observed / 60)) }
 }
 
 /// Since when a message of the owner's own has waited unread for a thread, as the bridge says it (`owner-waiting.json`, worked out from its

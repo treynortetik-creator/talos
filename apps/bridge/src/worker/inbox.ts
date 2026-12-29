@@ -359,9 +359,30 @@ export function placeFilesInInbox(
 ): Notification {
   const keys = Object.keys(n.meta).filter((k) => FILE_KEY.test(k))
   if (!keys.length) return n
+  // a message sent again names the copies its first delivery made: this thread's own, still named by one of its routes
+  let routed: ReadonlyMap<string, FileUse> | undefined
+  try {
+    routed = o.inUse?.()
+  } catch {
+    routed = undefined
+  }
+  const ownCopy = (src: string): boolean => {
+    try {
+      return (
+        routed?.has(src) === true &&
+        dirname(src) === inboxPath(o.root, o.thread) &&
+        isOurs(dirname(src)) &&
+        lstatSync(src).isFile() &&
+        // a link above the inbox is fine (a home on another disk); the inbox, the thread's folder and the file may be none
+        realFileSync(src) === join(realFileSync(dirname(o.root)), basename(o.root), o.thread, basename(src))
+      )
+    } catch {
+      return false
+    }
+  }
   refuseWhenFull(
     o,
-    keys.map((k) => n.meta[k] as string),
+    keys.map((k) => n.meta[k] as string).filter((s) => !ownCopy(s)),
     limits.maxBytes,
   )
   const meta = { ...n.meta }
@@ -369,6 +390,10 @@ export function placeFilesInInbox(
   for (const k of keys) {
     const src = n.meta[k] as string
     let copy = done.get(src)
+    if (copy === undefined && ownCopy(src)) {
+      copy = src
+      done.set(src, copy) // still needed: the prune below leaves it
+    }
     if (copy === undefined) {
       copy = copyToInbox({ root: o.root, mediaDir: o.mediaDir, thread: o.thread, source: src })
       done.set(src, copy)

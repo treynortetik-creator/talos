@@ -6,7 +6,7 @@
 # counts when ALL of this holds for the suite's process: it exited 0, it printed Swift Testing's closing summary line saying the
 # run passed, and that at least one test in it actually passed. Swift Testing counts a skipped test in its summary ("Test run with
 # 2 tests ... passed"), so the gate is the per-test "✔ Test name passed" lines (not the closing "Test run" line): a suite whose tests were all skipped (its gate was off)
-# fails, except the suites in ENV_GATED, which need an extra env var (a recording length) and are listed as skipped. A process that exits 0 without the summary is a failure, never a pass.
+# fails. A process that exits 0 without the summary is a failure, never a pass.
 #
 #   gui-tests.sh            run every suite
 #   gui-tests.sh --list     print the suite names and stop
@@ -35,10 +35,6 @@ listed="$(printf '%s\n' "$names" | wc -l | tr -d ' ')"
 if [ "$runner" = "bash scripts/test.sh" ] && [ "$listed" -lt 20 ]; then
   echo "gui-tests: refusing to run only $listed suites" >&2; exit 2
 fi
-# Suites that skip by design unless their own env var is set. None for now.
-# With the variable set they run and must pass like any other suite.
-# gui-tests-test.sh checks this list against the @Suite attributes in the sources.
-ENV_GATED=" "
 # A fresh worktree has no node_modules: install the packages first, as the repo's own jobs do (ci-local.sh), from the repo root.
 # TALOS_GUI_INSTALL swaps the command; the guard test does.
 install="${TALOS_GUI_INSTALL:-env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile --prefer-offline}"
@@ -62,12 +58,7 @@ while IFS= read -r name; do
   elif printf '%s' "$summary" | grep -qE 'Test run with 0 tests'; then
     echo "  FAIL $name: the filter matched no tests"; fail=1
   elif [ "$(grep -E '^✔ Test ' "$out" | grep -vc '^✔ Test run ')" = 0 ]; then
-    if [[ "$ENV_GATED" == *" $name "* ]]; then
-      why="$(grep -oE 'skipped: ".*"' "$out" | head -1 | sed -E 's/^skipped: "(.*)"$/\1/')"
-      echo "  skip $name: every test was skipped (${why:-needs its own env var})"; skipped=$((skipped + 1))
-    else
-      echo "  FAIL $name: every test was skipped, so nothing ran (is the GUI gate on?)"; fail=1
-    fi
+    echo "  FAIL $name: every test was skipped, so nothing ran (is the GUI gate on?)"; fail=1
   else
     echo "  ok   $name: $(printf '%s' "$summary" | sed -E 's/^[^T]*//')"; ran=$((ran + 1))
   fi

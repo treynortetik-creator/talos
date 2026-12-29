@@ -9,24 +9,9 @@ Pure standard library plus `osascript`. macOS only. Nothing is installed, no
 API key, no connector: Apple ships no Notes API, so the only way in is
 AppleScript against the local app.
 
-WHY THIS SOURCE IS ALLOWED WHEN DRIVE AND NOTION ARE NOT
---------------------------------------------------------
-`SEED-WIKI.md` closes the source list at mail, calendar, chat and meeting summaries, and
-rejects shared document stores on two grounds. Apple Notes is checked against
-both and passes:
-
-  * REACH. The objection to Drive is that a recency listing returns whatever
-    the whole company touched, including other people's data (a bare listing
-    can surface a spreadsheet of customer records nobody asked for). Apple
-    Notes is single-user by construction. It is one person's own note store on
-    their own machine. Nothing another person wrote can appear in it. That is a
-    TIGHTER blast radius than Gmail, which is full of other people's words.
-
-  * YIELD. The objection is that documents do not tell you who works with whom.
-    True of a file store, false here: meeting notes are the user's own synthesis
-    of a conversation. Every other source captures what HAPPENED. This one
-    captures what they CONCLUDED, already filtered by a human deciding it was
-    worth writing down.
+The source list is closed at mail, calendar, chat and meeting summaries; Apple Notes passes because it is one person's own
+note store on their own machine (nothing another person wrote can appear in it), and meeting notes hold what they
+CONCLUDED, not only what happened.
 
 THE ONE THING THAT IS GENUINELY WORSE
 --------------------------------------

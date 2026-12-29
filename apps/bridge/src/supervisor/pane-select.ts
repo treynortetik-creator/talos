@@ -22,10 +22,6 @@ export type PaneRow = { number: number; label: string }
 
 export type PaneScreen = {
   kind: PaneKind
-  /** The tool's header as drawn (`Bash command`, with `· from the … agent` when a sub-agent asks); null otherwise. */
-  tool: string | null
-  /** The command or the file (without the tool). */
-  command: string
   /** What a card shows: the tool then the command or file; the question; the usage limit in Talos's words. At most 500. */
   subject: string
   rows: PaneRow[]
@@ -103,8 +99,6 @@ function usageScreen(m: UsageLimitMenu): PaneScreen | null {
   const bound = ['usage_limit', m.info.model ?? '', m.info.resets ?? '', ...m.rows].join('\u001f')
   return {
     kind: 'usage_limit',
-    tool: null,
-    command: subject,
     subject,
     rows,
     cursor: m.cursor,
@@ -179,8 +173,6 @@ function finish(
   const bound = [kind, tool ?? '', command, ...rows.map((r) => `${r.number}. ${r.label}`)].join('\u001f')
   return {
     kind,
-    tool,
-    command,
     subject,
     rows,
     cursor: found.findIndex((f) => f.cursor),

@@ -712,7 +712,7 @@ function checkExceeds(c: Ctx, tests: TestCall[]): void {
 }
 
 /** A kit test: python and shell, line by line. */
-function lintShell(file: string, text: string, opts: Opts): Hit[] {
+function lintShell(file: string, text: string): Hit[] {
   const out: Hit[] = []
   const lines = text.split('\n')
   const reason = (n: number) => /#\s*timing-ok:(.*)$/.exec(lines[n - 1] ?? '')?.[1]?.trim()
@@ -720,7 +720,6 @@ function lintShell(file: string, text: string, opts: Opts): Hit[] {
     if ([h.line, h.line - 1].some((n) => (reason(n) ?? '') !== '') && h.rule !== 'empty-reason') return
     out.push(h)
   }
-  void opts
   lines.forEach((l, i) => {
     const n = i + 1
     const text1 = l.trim().slice(0, 140)
@@ -841,7 +840,7 @@ export function lintSkips(file: string, text: string): Hit[] {
 }
 
 export function lintSource(file: string, text: string, opts: Opts = {}): Hit[] {
-  if (file.endsWith('.sh')) return lintShell(file, text, opts)
+  if (file.endsWith('.sh')) return lintShell(file, text)
   if (file.endsWith('.swift'))
     return [...lintSkips(file, text), ...lintSwiftWaits(file, text)].sort((a, b) => a.line - b.line)
   const out: Hit[] = []

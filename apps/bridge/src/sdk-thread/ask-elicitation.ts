@@ -89,13 +89,6 @@ function toMcpElicitationResponse(payload: McpElicitationResponseInput, decision
   }
 }
 
-export const ELICITATION_OPTIONS = [
-  { decision: 'cancel', label: 'Cancel' },
-  { decision: 'decline', label: 'Decline' },
-  { decision: 'acceptForSession', label: 'Always allow this session' },
-  { decision: 'accept', label: 'Approve' },
-] as const satisfies readonly { decision: SdkApprovalDecisionT; label: string }[]
-
 type ClaudeMcpElicitationValue = string | number | boolean | string[]
 type ElicitationAcceptance = { action: 'accept'; content: Record<string, ClaudeMcpElicitationValue> }
 
@@ -136,11 +129,6 @@ export function claudeMcpElicitationAcceptance(request: SdkElicitationT): Elicit
     content.push([key, value])
   }
   return { action: 'accept', content: Object.fromEntries(content) }
-}
-
-export function elicitationGrantKey(serverName: string, message: string): string {
-  // The boundary must be the first NUL, even if the server name itself contains one.
-  return `${serverName.replaceAll('%', '%25').replaceAll('\0', '%00')}\0${message}`
 }
 
 export function elicitationResult(

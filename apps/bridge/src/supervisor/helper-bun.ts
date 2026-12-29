@@ -1,24 +1,15 @@
 // Which bun the background helper's LaunchAgent starts (#2428). launchd runs the program by the path in the plist, with nobody there to
 // look for another, so the path must outlive a bun upgrade: Homebrew's versioned folder goes at the next upgrade's cleanup, its link stays.
 import { spawnSync } from 'node:child_process'
-import { accessSync, constants, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { BUN_FLOOR, bunAtLeast } from '../bun-floor.ts'
+import { defaultIsExec } from '../claude-path.ts'
 import { realFileOrNull } from '../real-file.ts'
 
 /** `<prefix>/Cellar/<formula>/<version>/bin/bun`: a path that lasts until Homebrew's next cleanup. */
 const CELLAR_BUN = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/bun$/
 
 export const isVersionedBun = (path: string): boolean => CELLAR_BUN.test(path)
-
-function isProgram(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK)
-    return statSync(path).isFile()
-  } catch {
-    return false
-  }
-}
 
 /**
  * The version the bun at `path` prints, or undefined when it does not run or prints none. Nothing of this process's environment goes to it.
@@ -62,7 +53,7 @@ export function lastingBun(
   const self = realFileOrNull(running)
   let tooOldLink: typeof itself | undefined
   for (const c of [...links, ...candidates]) {
-    if (!isProgram(c)) continue
+    if (!defaultIsExec(c)) continue
     // a link to the running bun needs no run: a busy Mac must not flip the answer, which would restart the helper
     const version = self !== null && realFileOrNull(c) === self ? runningVersion : versionOf(c)
     if (version === undefined) continue
@@ -77,7 +68,7 @@ export type HelperBunState = { level: 'ok' | 'warn' | 'FAIL'; detail: string }
 
 /** What is wrong with the bun an installed helper starts, and the command that sets it up again (`fix`). */
 export function helperBunState(bun: string, fix: string): HelperBunState {
-  if (!isProgram(bun))
+  if (!defaultIsExec(bun))
     return {
       level: 'FAIL',
       detail: `the background helper starts ${bun}, and that program is not there, so it cannot start again after a crash or a restart. Run ${fix}`,

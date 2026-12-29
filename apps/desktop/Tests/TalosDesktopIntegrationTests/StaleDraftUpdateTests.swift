@@ -49,7 +49,7 @@ struct StaleDraftUpdateTests {
   @Test func oneHourFiftyNineStillWaitsAndTwoHoursGoesAfterSavingACopy() throws {
     let r = try Rig()
     let d = Draft()
-    r.busy.set([AutoUpdate.mainDraftReason])
+    r.busy.set([UpdateWaitReason.mainDraft.logToken])
     let u = try Self.ready(r, d)  // the first look of the draft starts its clock
     Self.advance(r, u, 7140)  // 1 h 59 min
     #expect(r.spawns.get().isEmpty && d.kept.get() == 0 && !r.posts.get().contains(AutoUpdate.noticeLine("1.5.0")), "\(u.status)")
@@ -67,7 +67,7 @@ struct StaleDraftUpdateTests {
   @Test func aDraftThatChangesStartsTheTwoHoursAgain() throws {
     let r = try Rig()
     let d = Draft()
-    r.busy.set([AutoUpdate.mainDraftReason])
+    r.busy.set([UpdateWaitReason.mainDraft.logToken])
     let u = try Self.ready(r, d)
     Self.advance(r, u, 7000)  // nearly there
     d.fingerprint.set("b")  // the owner typed something
@@ -85,7 +85,7 @@ struct StaleDraftUpdateTests {
   @Test func aBoxThatCannotBeReadNeverCountsAsUnchanged() throws {
     let r = try Rig()
     let d = Draft()
-    r.busy.set([AutoUpdate.mainDraftReason])
+    r.busy.set([UpdateWaitReason.mainDraft.logToken])
     d.fingerprint.set(nil)
     let u = try Self.ready(r, d)
     Self.advance(r, u, 20_000)
@@ -97,7 +97,7 @@ struct StaleDraftUpdateTests {
     let r = try Rig()
     let d = Draft()
     d.keepAnswer.set(.cannotKeep)
-    r.busy.set([AutoUpdate.mainDraftReason])
+    r.busy.set([UpdateWaitReason.mainDraft.logToken])
     let u = try Self.ready(r, d)
     Self.advance(r, u, 7200)
     Self.settle(r, u, 14)
@@ -115,7 +115,7 @@ struct StaleDraftUpdateTests {
     let r = try Rig()
     let d = Draft()
     d.partial.set(true)
-    r.busy.set([AutoUpdate.mainDraftReason])
+    r.busy.set([UpdateWaitReason.mainDraft.logToken])
     let u = try Self.ready(r, d)
     Self.advance(r, u, 7200)
     Self.settle(r, u, 14)

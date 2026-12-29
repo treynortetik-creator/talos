@@ -349,7 +349,7 @@ export function savedThreadMap(this: ScheduleService): Map<string, string> {
 
 /** The last resort: a job whose thread (in the sidecar) is this one and which has ever kept a heartbeat store. */
 export function threadFromStores(this: ScheduleService, threadId: string): string | null {
-  for (const id of Object.keys(this.sidecar.jobThreads()))
+  for (const id of Object.keys(this.sidecar.all.jobs))
     if (
       this.sidecar.threadOf(id) === threadId &&
       (existsSync(storeFile(this.ctx.paths.home, false, id)) || existsSync(storeFile(this.ctx.paths.home, true, id)))
@@ -390,7 +390,7 @@ export function toolList(this: ScheduleService, id?: string, scope?: WorkerScope
       return yes(detailText(this.withRuns(x.detail)))
     }
     const snap = await this.safeSnapshot()
-    const table = listText(scope ? scopedSnapshot(snap, scope, (j) => this.inScope(scope, j)) : snap)
+    const table = listText(scope ? scopedSnapshot(snap, (j) => this.inScope(scope, j)) : snap)
     // the session's own wake_me timers (also rows above, as jobs named "Wake: …"), with their notes
     const wakes = this.wakeMe.listText(scope ? { kind: 'thread', thread: scope.thread } : { kind: 'main' })
     return yes(`${table}\n\n${wakes}`)

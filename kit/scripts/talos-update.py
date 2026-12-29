@@ -394,14 +394,10 @@ def reconcile_back(agent, cur_rel, tgt_rel, journal):
         raise Stop("the hook list in settings.json could not be put back (exit %d). `current` was not swapped." % rc, HALF)
     if not journal:
         return []
-    before = os.path.join(journal_dir_of(journal), "settings.before")
+    before = os.path.join(journal["_dir"], "settings.before")
     if os.path.exists(before):
         return restore_exact(agent, open(before, "rb").read())
     return []
-
-
-def journal_dir_of(journal):
-    return journal["_dir"]
 
 
 # --------------------------------------------------------------------------- update

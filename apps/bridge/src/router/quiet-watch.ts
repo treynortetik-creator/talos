@@ -1,13 +1,9 @@
 // A thread session that read an owner message, has said nothing since, and whose pane is idle, for five minutes: the owner is told once,
 // in the thread where he asked, with an "Open terminal" action (the words are quiet-words.ts). Plain checks on records the bridge
 // already holds and on workers.json; nothing here reads the pane, the transcript or any text.
-//   said nothing: the session read the message (an open claim, worker/store.ts) at least five minutes ago and has posted no message,
-//                 card or hand-off answer in the thread since (`answeredIn`)
-//   pane idle:    workers.json says the session is `live` (not busy, starting or parked), nothing waits on the owner (no `needs_you`, no
-//                 `dialog`), Claude Code is not in its own wait at a usage limit (`limit_wait`), and the supervisor's idle clock
-//                 (`last_active_at`: the screen above the input box last changed) is at least five minutes old. No idle clock: unknown,
-//                 so nothing.
-//   no job runs:  no background job the agent started for the message is still running
+// Plain checks: the session read the message (an open claim) at least five minutes ago and has posted nothing in the thread since, its
+// pane is idle by the supervisor's idle clock (no clock: unknown, so nothing), nothing waits on the owner, and no background job the
+// agent started for the message is still running.
 // Once per claimed message (kv `quiet_notice:<id>`, set before the post and cleared if it could not be queued). A session whose
 // run already ended is the "stopped before it answered" notice's job (router.ts reportUnanswered), not this one's. Main has no entry in
 // workers.json (no idle clock for the bridge to read), so only dedicated thread sessions are watched.

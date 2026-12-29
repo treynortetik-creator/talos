@@ -59,17 +59,11 @@ export function senderFor(ctx: Pick<BridgeContext, 'config' | 'env'>, thread: st
   }
 }
 
-/** Throws a ToolError when the list is too long or a path cannot be uploaded; uploads nothing. */
+/** Throws when the list is too long or a path cannot be uploaded; uploads nothing. */
 function checkAll(ctx: BridgeContext, paths: string[]): void {
   if (paths.length > MAX_FILES) throw new ToolError(`at most ${MAX_FILES} files per message`)
   // validate everything first so a bad third path does not leave two orphan uploads
-  for (const p of paths) {
-    try {
-      ctx.media.checkUploadable(p, workerOpts(ctx))
-    } catch (e) {
-      throw new ToolError((e as Error).message)
-    }
-  }
+  for (const p of paths) ctx.media.checkUploadable(p, workerOpts(ctx))
 }
 
 /** Without a relay no file can go into the chat: the agent hears what works instead, before anything goes out. */

@@ -43,7 +43,6 @@ import {
   FILES_ZIP_ENTRIES_MAX,
   type FilesEntryT,
   FilesPath,
-  type FilesZipEntryT,
   type FrameOf,
   filesNameHidden,
   filesPathParts,
@@ -537,13 +536,7 @@ export class FilesService {
       entries.sort(byKindThenName)
       const max = this.d.listMax ?? FILES_LIST_MAX
       // cut to the cap, and to what fits in one frame
-      const shown: FilesEntryT[] = []
-      let bytes = jsonBytes({ thread_id: f.thread_id, root, path: f.path })
-      for (const e of entries.slice(0, max)) {
-        bytes += jsonBytes(e) + 1
-        if (bytes > ANSWER_JSON_MAX) break
-        shown.push(e)
-      }
+      const shown = fitEntries(entries, max, jsonBytes({ thread_id: f.thread_id, root, path: f.path }))
       // `more` counts only what would have been shown (never a hidden name); past SCAN_MAX nothing is counted, `partial` says so
       return {
         thread_id: f.thread_id,
@@ -652,17 +645,23 @@ export class FilesService {
   }
 }
 
+/** The first `max` entries that still fit in one answer after `baseBytes`. */
+function fitEntries<T>(entries: T[], max: number, baseBytes: number): T[] {
+  const shown: T[] = []
+  let bytes = baseBytes
+  for (const e of entries.slice(0, max)) {
+    bytes += jsonBytes(e) + 1
+    if (bytes > ANSWER_JSON_MAX) break
+    shown.push(e)
+  }
+  return shown
+}
+
 /** What is inside the open ZIP: as many of its files as fit in one answer, or a sentence when its list can't be read. */
 async function zipAnswer(size: number, baseBytes: number, fd: number, stop: Stop) {
   try {
     const { entries, odd } = await listZip(size, (pos, len) => readAt(fd, pos, len, stop))
-    const shown: FilesZipEntryT[] = []
-    let bytes = baseBytes
-    for (const e of entries.slice(0, FILES_ZIP_ENTRIES_MAX)) {
-      bytes += jsonBytes(e) + 1
-      if (bytes > ANSWER_JSON_MAX) break
-      shown.push(e)
-    }
+    const shown = fitEntries(entries, FILES_ZIP_ENTRIES_MAX, baseBytes)
     // the plain words are for an app from before ZIPs, which shows a binary file (as for a PDF)
     return {
       kind: 'zip',

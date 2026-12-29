@@ -9,25 +9,9 @@ export function blocksOnMcpConnect(env: Record<string, string | undefined> | und
 }
 
 // Explicit child environment settings take precedence over the session defaults.
-export function claudeQueryEnvironment(
-  environment: NodeJS.ProcessEnv,
-  delegatedChild: boolean,
-  subagentPromptCacheTtl: '5m' | '1h' | undefined,
-  resume = false,
-): NodeJS.ProcessEnv {
-  const promptCacheTtl =
-    delegatedChild && subagentPromptCacheTtl !== undefined && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
-      ? subagentPromptCacheTtl
-      : undefined
-  const blockingMcpConnect = resume && environment[MCP_NONBLOCKING] === undefined
-  if (promptCacheTtl === undefined && !blockingMcpConnect) {
-    return environment
-  }
-  return {
-    ...environment,
-    ...(promptCacheTtl === undefined ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: promptCacheTtl }),
-    ...(blockingMcpConnect ? { [MCP_NONBLOCKING]: '0' } : {}),
-  }
+export function claudeQueryEnvironment(environment: NodeJS.ProcessEnv, resume = false): NodeJS.ProcessEnv {
+  if (!resume || environment[MCP_NONBLOCKING] !== undefined) return environment
+  return { ...environment, [MCP_NONBLOCKING]: '0' }
 }
 
 // Claude Code's auto tool search sends every MCP schema in full while they fit under a share of the

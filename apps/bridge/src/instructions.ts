@@ -1,6 +1,6 @@
 // What the MCP server tells the agent at start: the main text and the thread session's text, each under 4,000 characters (Claude Code
 // hands on 4,096). The owner read and approved these words line by line: add nothing. How to use a tool is in that tool's description
-// (tools/common.ts listedTools). bridge.ts re-exports the names here.
+// (tools/common.ts listedTools).
 
 import {
   type AgentConfigT,
@@ -50,9 +50,6 @@ Talos can do more: settings, pages, Slack, linked agents, browser logins, the sc
 
 /** Said to the main session while apps are on. */
 export const APPS_ON_WORDS = `kind=app_tool_call is already allowed: do it as \`app_show\` says. kind=app_message is information.`
-
-/** The main session's text with trust mode off. */
-export const INSTRUCTIONS = mainText(true, false)
 
 /** The text of a thread's own session (Option C worker mode, docs/OPTION-C.md). */
 export const WORKER_INSTRUCTIONS = `You are the agent for one Talos thread. The owner uses the app on their phone and computer and only sees what you send with \`reply\` or \`card\`.

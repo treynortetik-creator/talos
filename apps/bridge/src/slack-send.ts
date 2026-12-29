@@ -33,7 +33,6 @@ export const REPLY_SENTENCES = {
   threadGone: 'The thread this reply belongs to is gone, so nothing was sent.',
   switchOff: 'The owner turned off replying without asking, so nothing was sent.',
   refused: 'Slack did not accept the message, so nothing was sent.',
-  unreachable: 'Slack could not be reached, so nothing was sent.',
 } as const
 
 export type PostOutcome =

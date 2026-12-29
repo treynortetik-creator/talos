@@ -10,7 +10,7 @@ import { lostWork, wakesForWork, wakeWaitMs } from './lost-work.ts'
 import type { SdkThreadPort, StoredSdk } from './port.ts'
 import { type Rec, restoreRec } from './rec.ts'
 import { askInstead, cutTurn, goesOn } from './rerun.ts'
-import { isoOf, type NotifyResult, withError } from './runner-util.ts'
+import { isoOf, type NotifyResult } from './runner-util.ts'
 import * as retry from './start-retry.ts'
 import { type SdkState, stateFromFile } from './states.ts'
 
@@ -67,7 +67,7 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
   if (stuck) {
     askInstead(rec)
     const still = 'a session this thread had before is still running'
-    rec.entry = withError(rec.entry, 'start_failed', still, p.clock.now())
+    rec.entry = { ...rec.entry, error: { code: 'start_failed', detail: still, at: isoOf(p.clock.now()) } }
     p.audit('sdk_old_group_alive', { thread: id, pid: String(s.entry.pane_pid) })
     if (was === 'running') h.save(rec) // the cut turn is judged: another restart must not tell the thread twice
     return

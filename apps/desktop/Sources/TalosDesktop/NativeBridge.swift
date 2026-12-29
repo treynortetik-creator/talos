@@ -17,8 +17,6 @@ protocol NativeBridgeDelegate: AnyObject {
 final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
   weak var delegate: NativeBridgeDelegate?
   var relay: RelayOrigin
-  /// Count of dropped messages (tests and the About box).
-  private(set) var dropped = 0
 
   init(relay: RelayOrigin) { self.relay = relay }
 
@@ -28,7 +26,6 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
   ) {
     replyHandler(nil, nil)  // there is nothing to answer; the page learns state from native -> web messages
     guard delegate?.isCurrentView(message.webView) ?? true, accept(message.frameInfo, mainFrameURL: message.webView?.url), let m = WebToNative.decode(message.body) else {
-      dropped += 1
       return
     }
     delegate?.nativeMessage(m)

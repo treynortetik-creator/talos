@@ -4,11 +4,11 @@
 // the steps returned. The waits come from the protocol's constants when it is built, never copied here.
 
 import { DEAF_NEEDS_YOU_AFTER_S, DEAF_NOTICE_AFTER_S } from '@talos-app/protocol'
-import { DEAF_WHYS, type DeafLook, deafLookOf, isDeaf } from '../supervisor/deaf-look.ts'
+import { DEAF_WHYS, type DeafLook, isDeaf } from '../supervisor/deaf-look.ts'
 
-export { DEAF_WHYS, type DeafLook, deafLookOf, isDeaf }
+export { DEAF_WHYS, type DeafLook, isDeaf }
 
-export type DeafStep = { kind: 'notice' } | { kind: 'needsYou' } | { kind: 'recovered'; sinceWall: number }
+export type DeafStep = { kind: 'notice' } | { kind: 'recovered'; sinceWall: number }
 
 /** The conversation or a helper's was written to within this: at work. */
 const MOVED_WITHIN_S = 60
@@ -24,8 +24,6 @@ export const atWork = (silentS: number | null, busy: boolean): boolean =>
   silentS !== null && (silentS < MOVED_WITHIN_S || (busy && silentS < LONGEST_SILENCE_S))
 
 export class DeafWatch {
-  noticeAfter: number
-  needsYouAfter: number
   /** A clear look this long (looks no further apart than `maxGap`) ends a run. */
   recoverAfter = 10
   /** Looks further apart than this are not one stretch. */
@@ -38,11 +36,6 @@ export class DeafWatch {
   private lastLook: number | null = null
   private clearSince: number | null = null
   private clearSeen = false
-
-  constructor(noticeAfter: number = DEAF_NOTICE_AFTER_S, needsYouAfter: number = DEAF_NEEDS_YOU_AFTER_S) {
-    this.noticeAfter = noticeAfter
-    this.needsYouAfter = needsYouAfter
-  }
 
   /** One look: `deaf` says the screen is one Talos does not type into. Returns what became due, in order. */
   observe(deaf: boolean, awake: number, wall: number): DeafStep[] {
@@ -65,17 +58,12 @@ export class DeafWatch {
       this.sinceWall = wall
       this.observed = 0
     } else if (!apart) this.observed += gap
-    if (!this.noticed && this.observed >= this.noticeAfter) {
+    if (!this.noticed && this.observed >= DEAF_NOTICE_AFTER_S) {
       this.noticed = true
       out.push({ kind: 'notice' })
     }
-    if (!this.needsYou && this.observed >= this.needsYouAfter) {
+    if (!this.needsYou && this.observed >= DEAF_NEEDS_YOU_AFTER_S) {
       this.needsYou = true
-      if (!this.noticed) {
-        this.noticed = true
-        out.push({ kind: 'notice' }) // told before it is flagged, even when both waits pass in one look
-      }
-      out.push({ kind: 'needsYou' })
     }
     return out
   }
@@ -105,10 +93,5 @@ export class DeafWatch {
   private prune(wall: number): void {
     this.refusals = this.refusals.filter((t) => wall - t < 3600)
     if (this.refusals.length > 5000) this.refusals.splice(0, this.refusals.length - 5000) // a key a second for an hour is 3,600
-  }
-
-  /** Whole minutes since the run began, at least 1 once it has begun; null when it has not. */
-  minutes(): number | null {
-    return this.sinceWall === null ? null : Math.max(1, Math.floor(this.observed / 60))
   }
 }

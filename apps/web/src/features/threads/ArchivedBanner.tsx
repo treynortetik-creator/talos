@@ -1,9 +1,5 @@
-// An archived thread opened by link, search or a card still looks live. This says so and offers Restore (owner call O19).
-// The composer below stays on: writing to an archived thread is allowed, it just does not un-archive it. Delete does not
-// exist and is not added here.
-//
-// Restore is the same config patch ThreadRowMenu uses (`useThreadPatch`, owner-signed, applied by the Mac), so it needs the
-// Mac online and says so when it is not, exactly as the row menu does.
+// An archived thread opened by link, search or a card still looks live. This says so and offers Restore, the same config patch
+// ThreadRowMenu uses (owner-signed, applied by the Mac), so it needs the Mac online and says so when it is not.
 import type { ThreadT } from '@talos-app/protocol'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button } from '../../ui/index.ts'

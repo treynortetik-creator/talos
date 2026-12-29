@@ -161,14 +161,7 @@ describe('case variants of the denied paths stay denied on a real Mac disk', () 
       const userHome = join(root, 'UserHome')
       const folder = join(root, 'Agent')
       for (const d of [talosHome, userHome, folder]) mkdirSync(d)
-      const p = osSandboxSettings({
-        talosHome,
-        userHome,
-        folder,
-        platform: 'darwin',
-        trusted: null,
-        writableRoots: [],
-      })
+      const p = osSandboxSettings({ talosHome, userHome, folder, platform: 'darwin', trusted: null, writableRoots: [] })
       const denyWrite = (p.sandbox.filesystem as { denyWrite: string[] }).denyWrite
       expect(denyWrite).toContain(join(talosHome, 'sdk-host'))
       expect(denyWrite).toContain(join(talosHome, 'sdk-host-requests'))

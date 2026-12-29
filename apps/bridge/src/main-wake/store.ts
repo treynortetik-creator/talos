@@ -4,13 +4,7 @@
 import type { Database } from 'bun:sqlite'
 import type { Notification } from '../notify.ts'
 
-export type WakeRow = {
-  key: string
-  notification: Notification
-  created_at: number
-  delivered_at: number | null
-  tries: number
-}
+export type WakeRow = Omit<Raw, 'notification'> & { notification: Notification }
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS main_wakes (
   key TEXT PRIMARY KEY,
@@ -41,12 +35,9 @@ export class MainWakeStore {
     return r ? parse(r) : undefined
   }
 
-  /** Marks delivered; false when it already was (or the row is gone), so only one caller counts the send. */
-  markDelivered(key: string, now: number): boolean {
-    return (
-      this.db.query('UPDATE main_wakes SET delivered_at = ? WHERE key = ? AND delivered_at IS NULL').run(now, key)
-        .changes === 1
-    )
+  /** Marks delivered; a row already delivered keeps its first time. */
+  markDelivered(key: string, now: number): void {
+    this.db.query('UPDATE main_wakes SET delivered_at = ? WHERE key = ? AND delivered_at IS NULL').run(now, key)
   }
 
   bumpTries(key: string): number {

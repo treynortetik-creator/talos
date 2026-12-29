@@ -222,8 +222,6 @@ export class SessionControls {
     // A typed built-in needs no mod, so it is judged against the last list the session sent, even a stale one.
     // The inventory is Main's (the mod is Main's): a thread with its own session has none, and the fixed list of built-ins stands in.
     const ownSession = f.action === 'type_command' && leadThreadFor(ctx.config.config, f.thread_id) !== undefined
-    // SDK Main has no mod: its own session's list (sdk-main-inventory.ts) stands in, so a skill it lists is typed too
-    const mainList = () => (ctx.env?.mainSdk ? typedCheckInventory(ctx) : undefined)
     const threadList = () => {
       const lead = sdkLeadFor(ctx, f.thread_id)
       return lead ? this.threadInventory.listOf(lead) : undefined
@@ -233,8 +231,8 @@ export class SessionControls {
         ? ownSession
           ? threadList() // an SDK thread's own list, rows as they are (skills too); any other own session keeps the fixed one
           : ctx.env?.mainSdk
-            ? (mainList() ?? builtinRowsOnly(ctx.mod.snapshot().inventory)) // SDK Main: its own list only; a mod list left from before lends built-ins, never a skill
-            : (ctx.mod.snapshot().inventory ?? mainList())
+            ? (typedCheckInventory(ctx) ?? builtinRowsOnly(ctx.mod.snapshot().inventory)) // SDK Main has no mod: its own session's list (sdk-main-inventory.ts) stands in, so a skill it lists is typed too; a mod list left from before lends built-ins, never a skill
+            : ctx.mod.snapshot().inventory
         : ctx.mod.liveInventory()
     // Only an SDK session guards a typed skill itself: a tmux pane would type it blind
     const typesSkills =

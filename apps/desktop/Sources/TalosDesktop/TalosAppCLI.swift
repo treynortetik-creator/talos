@@ -62,14 +62,9 @@ enum TalosAppCLI {
 
   /// The owner-only commands (`devices`, `devices revoke`) refuse unless stdin and stdout are a terminal, so the child gets a
   /// pty, the way Pairing.swift gives `enroll` one. Output comes back through the pty's master side (lines end in \r\n). nil when
-  /// nothing ran or the time limit ran out (`outcome` tells which).
+  /// nothing ran or the time limit ran out. The child leads its own process group and the whole group ends at the time limit.
   static func run(_ r: Resolved, _ args: [String], timeout: Double = 30) -> Output? {
-    if case .finished(let status, let text) = outcome(r, args, timeout: timeout) { return Output(status: status, text: text) }
+    if case .finished(let status, let text) = PtyRunner.run(r.command + args, env: r.env, timeout: timeout) { return Output(status: status, text: text) }
     return nil
-  }
-
-  /// `run` with its three endings kept apart. The child leads its own process group and the whole group ends at the time limit.
-  static func outcome(_ r: Resolved, _ args: [String], timeout: Double = 30) -> PtyRunner.Outcome {
-    PtyRunner.run(r.command + args, env: r.env, timeout: timeout)
   }
 }

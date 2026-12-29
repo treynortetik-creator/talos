@@ -7,13 +7,7 @@
 //  - the swipe opens when the finger LIFTS, not when it crosses the distance, so a system `touchcancel` that arrives
 //    after the commit distance still leaves nothing open.
 // System gestures are UNVERIFIED: no real device has been tried. EDGE_PX is the same strip iOS uses for its back gesture.
-//  - Capacitor shell: neither the app nor Capacitor 8.5.3 turns that gesture on (WKWebView's default is off; the Swift
-//    side is pinned by apps/mobile/test), so nothing competes.
-//  - Safari and Home Screen apps with history: iOS probably takes the strip and goes back; whether it sends `touchcancel`
-//    early enough to stop us is not known.
-//  - Android gesture navigation claims both edges, so a right swipe may leave the thread instead of opening the panel.
-// The header buttons are the primary path on every surface; the swipes are a shortcut. A device pass (Safari, a Home
-// Screen install with history, Android gesture navigation) is still owed.
+// The header buttons are the primary path on every surface; the swipes are a shortcut.
 // Touch events are passive and never call preventDefault: scrolling is never blocked.
 
 export const EDGE_PX = 20

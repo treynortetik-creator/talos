@@ -1,6 +1,3 @@
-// The owner tapping Run on a script block.
-// Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
-// some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
 import { isPaneRun, parseRun } from '@talos-app/protocol'
 import { clockMeta } from './clock-meta.ts'
 import { postSystemNotice, type threadRef } from './context.ts'

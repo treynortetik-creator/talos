@@ -20,24 +20,21 @@ const PLACEHOLDER_TOKEN = '--surface-2'
 export type Capture = {
   canvas: HTMLCanvasElement
   ok: boolean
-  skipped: number
   unsupported?: boolean
   noChat?: boolean
 }
 
 /**
  * The longest stretch of copying between pauses, in ms of the page's own clock, so the open sheet keeps answering taps while a
- * big page is copied and the give-up (store.ts, CAPTURE_LIMIT_MS) can land. It was a count, 250 elements; each element copies
- * its whole computed style, so on a slow phone 250 of them held the page for seconds, and a 400-message thread at a tenth of
- * the speed settled after 22 s instead of 8 (2026-11-19). 40 ms, not less: each pause can let the page paint, and at 8 ms a
- * 120-message thread's picture took 7.5 s where it took 5.7 s before (6.3 s at 40 ms), close to the give-up itself.
+ * big page is copied and the give-up (store.ts, CAPTURE_LIMIT_MS) can land. 40 ms, not less: each pause can let the page paint,
+ * and shorter slices make a long thread's picture noticeably slower.
  */
 const SLICE_MS = 40
 const pause = () => new Promise<void>((r) => setTimeout(r, 0))
 
 /** Thrown inside a copy whose caller gave up on it (its signal aborted): the copy stops at once instead of running on. */
 class CaptureAborted extends Error {}
-type CopyCtx = { count: number; skipped: number; token: string; sliceAt: number; signal?: AbortSignal }
+type CopyCtx = { count: number; token: string; sliceAt: number; signal?: AbortSignal }
 /** Pauses when the slice is used up, and stops the copy once it was given up. */
 async function slice(ctx: CopyCtx): Promise<void> {
   if (performance.now() - ctx.sliceAt >= SLICE_MS) {
@@ -177,14 +174,12 @@ async function copyNode(src: Node, ctx: CopyCtx): Promise<Node | null> {
     return box
   }
   if (tag === 'video' || tag === 'iframe' || tag === 'object' || tag === 'embed' || tag === 'audio') {
-    ctx.skipped++
     return placeholder(src, ctx.token)
   }
   if (tag === 'img') {
     const img = src as HTMLImageElement
     const data = img.currentSrc || img.src ? await toDataUrl(img.currentSrc || img.src) : null
     if (!data) {
-      ctx.skipped++
       return placeholder(src, ctx.token)
     }
     const out = document.createElement('img')
@@ -200,7 +195,6 @@ async function copyNode(src: Node, ctx: CopyCtx): Promise<Node | null> {
       data = null
     }
     if (!data) {
-      ctx.skipped++
       return placeholder(src, ctx.token)
     }
     const out = document.createElement('img')
@@ -230,7 +224,6 @@ async function copyNode(src: Node, ctx: CopyCtx): Promise<Node | null> {
     if (data && !bg.includes('),')) out.style.setProperty('background-image', `url("${data}")`)
     else {
       out.style.setProperty('background-image', 'none')
-      if (!data) ctx.skipped++
     }
   }
   if (tag === 'input') {
@@ -296,8 +289,7 @@ export function readBackKnown(): boolean | null {
 let warmed = false
 /**
  * Asks canReadBackPage once, when the page is idle, before anyone opens Report a bug: on an iPhone the sheet then opens already
- * saying it takes no picture, instead of drawing "Getting the screen…" and swapping in that sentence a moment later, which
- * moved Preview and the rest down 52 px under a finger already on its way (Titan, 2026-11-19). Called by BugReporter, mounted with the shell.
+ * saying it takes no picture, instead of swapping that sentence in under a finger. Called by BugReporter, mounted with the shell.
  */
 export function warmReadBack(): void {
   if (warmed || typeof window === 'undefined') return
@@ -353,7 +345,7 @@ export async function pictureFromFile(file: Blob): Promise<Capture | null> {
     const c2d = canvas.getContext('2d')
     if (!c2d) return null
     c2d.drawImage(img, 0, 0, canvas.width, canvas.height)
-    return { canvas, ok: true, skipped: 0 }
+    return { canvas, ok: true }
   } catch {
     return null
   } finally {
@@ -365,8 +357,7 @@ export async function pictureFromFile(file: Blob): Promise<Capture | null> {
 export async function capturePage(root: HTMLElement = document.body, signal?: AbortSignal): Promise<Capture> {
   const width = Math.max(1, Math.round(window.innerWidth))
   const height = Math.max(1, Math.round(window.innerHeight))
-  if (!(await canReadBackPage()))
-    return { canvas: blankCapture(width, height), ok: false, skipped: 0, unsupported: true }
+  if (!(await canReadBackPage())) return { canvas: blankCapture(width, height), ok: false, unsupported: true }
   // `signal`: the caller gave up (store.ts, after CAPTURE_LIMIT_MS). The copy stops at its next slice, and the steps that cannot
   // be paused (writing the copy out, drawing it) are not started after that.
   const given = () => {
@@ -375,7 +366,7 @@ export async function capturePage(root: HTMLElement = document.body, signal?: Ab
   try {
     const rootStyle = getComputedStyle(document.documentElement)
     const token = rootStyle.getPropertyValue(PLACEHOLDER_TOKEN).trim() || 'gray'
-    const ctx: CopyCtx = { count: 0, skipped: 0, token, sliceAt: performance.now(), signal }
+    const ctx: CopyCtx = { count: 0, token, sliceAt: performance.now(), signal }
     const [copy, fonts] = await Promise.all([copyNode(root, ctx), loadedFonts().catch(() => '')]) // no fonts still leaves a picture
     given()
     if (!(copy instanceof HTMLElement)) throw new Error('nothing to draw')
@@ -409,9 +400,9 @@ export async function capturePage(root: HTMLElement = document.body, signal?: Ab
     if (!c2d) throw new Error('no canvas')
     c2d.drawImage(img, 0, 0, canvas.width, canvas.height)
     c2d.getImageData(0, 0, 1, 1) // throws if the browser tainted the canvas: then there is no usable picture
-    return { canvas, ok: true, skipped: ctx.skipped }
+    return { canvas, ok: true }
   } catch {
-    return { canvas: blankCapture(width, height), ok: false, skipped: 0 }
+    return { canvas: blankCapture(width, height), ok: false }
   }
 }
 

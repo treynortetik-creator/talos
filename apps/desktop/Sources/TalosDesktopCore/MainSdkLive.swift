@@ -134,9 +134,4 @@ public enum MainSdkLive {
     guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
     return n.doubleValue
   }
-
-  /// The same from the talos home.
-  public static func idle(talosHome: String, nowMs: Double, alive: (Int32) -> Bool = { kill($0, 0) == 0 }) -> Bool {
-    !running(FileManager.default.contents(atPath: talosHome + "/" + file), nowMs: nowMs, alive: alive)
-  }
 }

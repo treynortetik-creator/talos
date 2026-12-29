@@ -63,15 +63,9 @@ export function readRegistry(home: string): Registry {
   if (text.length === 0) return { ok: false, empty: true } // nothing to lose: missing, once adopt() is sure it is not a save in progress
   const prev = parseWorkersFile(text)
   if (!prev) return { ok: false } // torn, or a shape this version does not know
-  let rawThreads: Record<string, Record<string, unknown>> = {}
-  let aside: unknown
-  try {
-    const raw = JSON.parse(text) as { threads?: typeof rawThreads }
-    rawThreads = raw.threads ?? {}
-    aside = (raw as Record<string, unknown>)[WORKERS_UNREADABLE_KEY]
-  } catch {
-    rawThreads = {}
-  }
+  const raw = JSON.parse(text) as { threads?: Record<string, Record<string, unknown>> }
+  const rawThreads = raw.threads ?? {}
+  const aside: unknown = (raw as Record<string, unknown>)[WORKERS_UNREADABLE_KEY]
   // not an object: the file is refused as a whole, as the Mac's writer does (WORKERS_FILE_REFUSED_WHEN)
   if (aside !== undefined && (typeof aside !== 'object' || aside === null || Array.isArray(aside))) return { ok: false }
   return {

@@ -1,8 +1,6 @@
-// A thread that says "working" while its session is parked (owner's report 54fcdc740fd6). The bridge says "Starting a session for
-// this thread..." when a message goes to a cold thread, and a thread's own session says working and idle through `set_status`. Nothing
-// took the start row down when the session never started, or parked again before it said idle, so the app (which trusts a `working`
-// row for six hours) went on saying the session was working while its terminal was parked. A session that works without a word through
-// `set_status` left the start row up as well.
+// A thread that says "working" while its session is parked (owner's report 54fcdc740fd6). Nothing took the start row down when the
+// session never started, parked again before it said idle, or worked without a word through `set_status`, so the app (which trusts
+// a `working` row for six hours) went on saying the session was working.
 //
 // This remembers which threads were last told `working` by us or by their session, and on every router tick sends one `idle` for
 // each whose session is not running and which has no message waiting for it. What a running session ('starting', 'live', 'busy') said is

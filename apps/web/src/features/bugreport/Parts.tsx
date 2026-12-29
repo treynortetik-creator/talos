@@ -164,10 +164,8 @@ export function PicturePane({ r, fit }: { r: Reporter; fit?: boolean }) {
         </div>
       )}
       {fit ? (
-        // On a phone the line under the picture is always there and only its words change: "Getting the screen…", then why there
-        // is no picture, or what to do with the one there is. Every sentence it can show sits in the same grid cell, unseen, so
-        // the line is as tall as the longest of them at this width, whichever is showing. When it came and went, a late give-up
-        // or an iPhone's "can't take a picture" pushed Preview and the rest down 52 px under a finger on its way (2026-11-19).
+        // On a phone the line under the picture is always there and only its words change. Every sentence it can show sits in
+        // the same grid cell, unseen, so the line is as tall as the longest of them and nothing below it moves.
         <div data-testid="bug-capture-line" className="grid text-sm text-text-2">
           {CAPTURE_LINES.map((t) => (
             <span key={t} aria-hidden className="invisible col-start-1 row-start-1">

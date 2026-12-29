@@ -1,13 +1,10 @@
 import Foundation
 import TalosDesktopCore
 
-/// A question left standing. A tap-answerable dialog is offered for `cardLifetime` (a day; the card is closed sooner when the question leaves the screen); the person may be away
-/// from the Mac for longer, and the agent waits on the question all that time. When the offer's time is up and the SAME dialog is still on THIS look's screen (the check that
-/// finds the offer is still the same one, `syncOffer` / `offerPane`, runs on a fresh read of a screen that has held still), it is offered
-/// again as a new sighting: a new number, so a new card; the old card is over and a tap on it presses nothing (every answer is for its own
-/// offer number, `WorkerDialogAnswer`). There is only ever one offer in the entry, so two are never live for one question. Nothing here
-/// offers anything: it only says the old offer's time has passed, and every other rule of a re-offer is the one a first offer already has
-/// (an answered, changed or ended dialog is never offered again; a relaunch finds a new sighting; the same-screen checks stay).
+/// A question left standing. A tap-answerable dialog is offered for `cardLifetime`; the person may be away from the Mac for longer, and the
+/// agent waits on the question all that time. When the offer's time is up and the SAME dialog is still on screen, it is offered again as a
+/// new sighting: a new number, so a new card; the old card is over and a tap on it presses nothing (every answer is for its own offer
+/// number, `WorkerDialogAnswer`).
 ///
 /// Main's own dialogs do not use this: they re-offer at the same point in `SupervisorPanePrompt` and `SupervisorDevCard`.
 /// Twin: `offerRanOut` in apps/bridge/src/worker-lifecycle/worker-dialogs.ts.

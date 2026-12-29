@@ -43,9 +43,6 @@ public enum PermissionsModel {
     public var saidNo = false
     /// The names of the folders macOS keeps closed, for the row that stands for all three.
     public var refused: [String] = []
-    /// Always true: nothing on this page blocks (D10).
-    public var isWarningOnly: Bool { true }
-    public var needsAttention: Bool { state != .granted }
 
     /// The button the row shows. A row with no way to ask still gets a way to fix a denial: macOS never asks twice, so a denied
     /// Microphone or Camera can only be turned back on in System Settings.
@@ -104,19 +101,6 @@ public enum PermissionsModel {
     case (_, .askedOnFirstUse):
       return action == .none ? "Not checked here. macOS asks the first time your agent needs it." : nil
     }
-  }
-
-  /// Every note a row can show, for the words guard.
-  public static var allStateNotes: [String] {
-    var out: [String] = []
-    for k in Kind.allCases {
-      for s in [State.granted, .missing, .askedOnFirstUse, .unknown] {
-        for a in [Action.none, .triggerPrompt] {
-          for no in [false, true] { if let n = stateNote(kind: k, state: s, action: a, saidNo: no) { out.append(n) } }
-        }
-      }
-    }
-    return out
   }
 
   /// Where a row sits in Permissions: what is allowed, what is not allowed yet, and what has not come up yet.
@@ -209,18 +193,8 @@ public enum PermissionsModel {
     return rows.compactMap { r in !folders.contains(r.kind) ? r : r.kind == three.first?.kind ? one : nil }
   }
 
-  /// One line for the menu or onboarding header. Never "blocked": at most a count of warnings.
   /// After some grants macOS offers "Quit & Reopen". Talos starts a helper that opens it again if macOS doesn't (first real
   /// Mac run, 2026-11-01: Talos closed and stayed closed).
   public static let reopenNote =
     "If macOS offers Quit & Reopen after you allow something, say yes. Talos reopens itself a few seconds later; if it ever doesn't, open Talos from Applications."
-
-  public static func summary(_ rows: [Row]) -> String {
-    let n = rows.filter { $0.state == .missing || $0.state == .unknown }.count
-    switch n {
-    case 0: return "Nothing is missing that Talos can check"
-    case 1: return "1 thing you can still allow"
-    default: return "\(n) things you can still allow"
-    }
-  }
 }

@@ -54,17 +54,13 @@ export interface ClaudeScopedLimitNames {
 const SCOPED_WINDOW_PREFIX = 'seven_day_'
 const scopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '_')
 
-function scopedWindowId(displayName: string): string {
-  return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`
-}
-
 function scopedWindow(
   displayName: string,
   usedPercent: number,
   resetsAt: string | undefined,
 ): ServerProviderUsageWindow {
   return {
-    id: scopedWindowId(displayName),
+    id: `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`,
     kind: 'weekly',
     label: `Weekly · ${displayName}`,
     windowDurationMins: WEEK_MINS,
@@ -204,7 +200,6 @@ export function claudeUsageResponseToLimits(input: {
     overageIncluded ??= entry.display_name
   }
   const spendPercent = readSpendPercent(response.rate_limits)
-  const extra = response.rate_limits.extra_usage
   if (spendPercent !== undefined) {
     windows.push({
       id: 'monthly_spend',
@@ -213,11 +208,5 @@ export function claudeUsageResponseToLimits(input: {
       usedPercent: spendPercent,
     })
   }
-  return {
-    limits: {
-      ...makeUsageLimits({ checkedAt, windows }),
-      ...(extra?.is_enabled && extra.monthly_limit === 0 ? { zeroSpendCap: true } : {}),
-    },
-    names: { overageIncluded },
-  }
+  return { limits: makeUsageLimits({ checkedAt, windows }), names: { overageIncluded } }
 }

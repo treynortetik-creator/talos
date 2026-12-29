@@ -289,16 +289,13 @@ export function connectionFileBroken(home: string): boolean {
   return readConnection(home) === undefined
 }
 
-export const writeConnection = (
-  home: string,
-  value: RelayConnectFileT | Record<string, unknown>,
-  mode?: number,
-): void => writeOwnFile(connectPath(home), value, mode)
+export const writeConnection = (home: string, value: RelayConnectFileT | Record<string, unknown>): void =>
+  writeOwnFile(connectPath(home), value)
 
-/** Removes the four files; a missing one counts as removed. Returns the paths that could not be removed. */
-export const removeConnectionFiles = (home: string): string[] => {
+/** Removes the files at `paths`; a missing one counts as removed. Returns the paths that could not be removed. */
+const unlinkAll = (paths: string[]): string[] => {
   const failed: string[] = []
-  for (const p of [connectPath(home), statePath(home), requestPath(home), resultPath(home)]) {
+  for (const p of paths) {
     try {
       unlinkSync(p)
     } catch (e) {
@@ -307,6 +304,10 @@ export const removeConnectionFiles = (home: string): string[] => {
   }
   return failed
 }
+
+/** Removes the four files; a missing one counts as removed. Returns the paths that could not be removed. */
+export const removeConnectionFiles = (home: string): string[] =>
+  unlinkAll([connectPath(home), statePath(home), requestPath(home), resultPath(home)])
 
 /** A connection to a different project, environment or service is a different relay: what was tried for the old one is forgotten.
  *  Returns the paths that could not be removed (a missing file counts as removed). */
@@ -322,15 +323,7 @@ export function forgetAttemptsIfTargetChanged(
     before.service_id === after.service_id
   )
     return []
-  const failed: string[] = []
-  for (const p of [statePath(home), requestPath(home), resultPath(home)]) {
-    try {
-      unlinkSync(p)
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') failed.push(p)
-    }
-  }
-  return failed
+  return unlinkAll([statePath(home), requestPath(home), resultPath(home)])
 }
 
 // ---- what the bridge is following -------------------------------------------------------------------------------------------------

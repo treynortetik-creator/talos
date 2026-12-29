@@ -7,6 +7,7 @@ import {
   clipUnits,
   composeDialogCard,
   DIALOG_LABEL_MAX,
+  DIALOG_MAX_OPTIONS,
   IMPORT_DIALOG_PREFIX,
   isChromeImportDialog,
   newId,
@@ -52,7 +53,7 @@ export async function keychainChromePassword(): Promise<string> {
   return pw
 }
 
-type Offer = { thread: string; profiles: ChromeProfile[]; done: boolean }
+type Offer = { thread: string; profiles: ChromeProfile[] }
 
 export type ImportPrecheck =
   | { handled: false }
@@ -76,15 +77,23 @@ export class ChromeImportCards {
     const { ctx } = this
     if (!ctx.browser)
       return { ok: false, text: 'The browser panel is not running on this Mac, so there is nothing to import into.' }
-    const profiles = chromeProfiles(this.chromeDir)
-    if (profiles.length === 0)
+    const found = chromeProfiles(this.chromeDir)
+    if (found.length === 0)
       return { ok: false, text: 'No Chrome profiles were found on this Mac. Nothing was offered.' }
+    // a card holds DIALOG_MAX_OPTIONS buttons, "Not now" one of them: past that, the profiles used most recently
+    const room = DIALOG_MAX_OPTIONS - 1
+    const profiles =
+      found.length > room ? [...found].sort((a, b) => (b.used ?? 0) - (a.used ?? 0)).slice(0, room) : found
+    const more = found.length - profiles.length
     const now = ctx.clock.now()
     const options = [...profiles.map((p) => clipUnits(p.name, DIALOG_LABEL_MAX)), NOT_NOW]
     const dialog: WorkerDialogT = {
       id: `${IMPORT_DIALOG_PREFIX}${newUlid()}`,
       kind: 'agent_question',
-      subject: QUESTION,
+      subject:
+        more > 0
+          ? `${QUESTION} ${more} more Chrome ${more === 1 ? 'profile is' : 'profiles are'} not shown.`
+          : QUESTION,
       options,
       cursor: null,
       seen_at: new Date(now).toISOString(),
@@ -102,7 +111,7 @@ export class ChromeImportCards {
     try {
       assertFrameFits(cardCreateFrame(now, card))
       ctx.ledger.create(card, 'bridge')
-      this.offers.set(card.id, { thread, profiles, done: false })
+      this.offers.set(card.id, { thread, profiles })
       await ctx.transport.sendDurable(cardCreateFrame(now, card))
       ctx.expiry?.sync()
     } catch (e) {
@@ -139,7 +148,7 @@ export class ChromeImportCards {
     if (!row || !this.isOurs(row)) return { handled: false }
     if (row.state !== 'pending') return { handled: true, ok: true, choice: f.choice ?? -1 }
     const offer = this.offers.get(f.card_id)
-    if (!offer || offer.done) {
+    if (!offer) {
       if (this.ctx.ledger.expire(f.card_id)) this.ctx.expiry?.cancel(f.card_id)
       return { handled: true, ok: false, code: 'card_not_pending', reason: "This offer isn't waiting anymore." }
     }
@@ -156,8 +165,7 @@ export class ChromeImportCards {
     const { ctx } = this
     const offer = this.offers.get(row.id)
     this.offers.delete(row.id)
-    if (!offer || offer.done) return
-    offer.done = true
+    if (!offer) return
     const profile = offer.profiles[choice]
     const say = (ok: boolean, text: string) => {
       ctx.ledger.finish(row.id, ok)

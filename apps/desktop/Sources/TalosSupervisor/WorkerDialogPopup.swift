@@ -4,9 +4,7 @@ import TalosDesktopCore
 /// Needs-you prompts, the Mac popup: the manager's side (docs/OPTION-C.md "Needs-you prompts: the Mac side, as built"). The popup lists what is
 /// on offer (`popupOffers`) and asks `popupAnswer` for the owner's click. A click is the owner's, at the Mac, so it needs no proof; it reaches
 /// here only from the popup button's action on the main thread (nothing reads a file, a URL scheme, an AppleScript or a notification for it).
-/// It is then the SAME press as a verified card answer: the dialog id is the one offered now, the label is the one the owner saw and the one
-/// the screen shows now at that row, the typing guard fails closed, the arrows and the Enter come from the fresh cursor row, and the
-/// once-per-dialog rule is shared with the card (whichever comes first presses). It runs on the worker queue, so the main thread never waits.
+/// It is then the SAME press as a verified card answer. It runs on the worker queue, so the main thread never waits.
 extension WorkerManager: NeedsYouPopupSource {}
 
 extension WorkerManager {

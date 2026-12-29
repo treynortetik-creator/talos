@@ -393,7 +393,6 @@ export function hookEventNotification(a: {
   /** The main thread's id: with it, an event in the Inbox says where to tell the owner. */
   main?: string
   event: Event
-  delivery: 'live' | 'backlog'
 }): Notification {
   const e = a.event
   const from = e.actor.name ?? e.actor.email ?? e.actor.id
@@ -422,9 +421,8 @@ export function hookEventNotification(a: {
 }
 
 /**
- * One wrapper listing up to 200 events, one line each. Built here (not with wrapExternal) because that helper caps its
- * body at 4,000 characters, which is per event in the spec, not per digest. Every line is sanitized on its own and the
- * marker id is fresh and random like everywhere else.
+ * One wrapper listing up to 200 events, one line each. The 4,000-character cap is per event in the spec, not per digest. Every line
+ * is sanitized on its own and the marker id is fresh and random like everywhere else.
  */
 export function hookDigestNotification(a: {
   thread: ThreadRef

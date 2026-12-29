@@ -186,8 +186,6 @@ def snapshot(cfg):
     at = C.now()
     try:
         jobs = C.load_jobs(cfg)
-    except FileNotFoundError:
-        jobs = []
     except Exception as e:
         raise W.WriteError("registry_unreadable", "jobs file unreadable (%s): %s" % (cfg["jobs_file"], e))
     beat = C.session_beat_age_s(cfg, at)
@@ -203,7 +201,7 @@ def snapshot(cfg):
             except Exception as e:  # one broken record must not hide the others
                 out.append({"id": j["id"], "error": str(e)})
     return {
-        "api": C.API_VERSION, "chronos": C.CHRONOS_API_VERSION, "as_of": C.aware_iso(at), "tz": C.zone_name(),
+        "api": C.API_VERSION, "chronos": C.VERSION, "as_of": C.aware_iso(at), "tz": C.zone_name(),
         "session_runner": cfg["session_runner"], "approval_required": cfg["approval_required"],
         "paused_all": os.path.exists(cfg["pause_all"]),
         "session_beat_age_s": beat, "tick_age_s": _beat_age(cfg["beat_file"], at),
@@ -563,7 +561,7 @@ def dispatch(argv, cfg, stdin, stderr):
     verb = argv[0] if argv else ""
     args = argv[1:]
     if verb == "version":
-        return {"api": C.API_VERSION, "chronos": C.CHRONOS_API_VERSION, "session_runner": cfg["session_runner"], "approval_required": cfg["approval_required"],
+        return {"api": C.API_VERSION, "chronos": C.VERSION, "session_runner": cfg["session_runner"], "approval_required": cfg["approval_required"],
                 "features": list(C.FEATURES)}
     if verb == "snapshot":
         return snapshot(cfg)

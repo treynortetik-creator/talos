@@ -13,15 +13,6 @@ import type { SdkMessage, SdkThreadPort } from './port.ts'
 
 type Terminal = SDKResultMessage['terminal_reason']
 
-/** Exclude CLI-internal "[ede_diagnostic] ..." telemetry from error banners. */
-export function resultUserFacingError(result: SDKResultMessage): string | undefined {
-  const errors = 'errors' in result && Array.isArray(result.errors) ? result.errors : []
-  if (result.subtype === 'success' && !result.is_error) {
-    return undefined
-  }
-  return errors.find((error): error is string => typeof error === 'string' && !error.startsWith('[ede_diagnostic]'))
-}
-
 const CONTEXT_WINDOW_FULL_ERROR = 'This conversation got too long. Start a new thread to carry on.'
 
 export function terminalResultError(reason: Terminal, failureHint?: string): string | undefined {
@@ -151,12 +142,8 @@ export function sdkStopLine(
   const text = terminalResultError(result.terminal_reason, failureHint)
   if (text !== undefined) return SDK_STOP_LINE.reason(agent, text)
   if (isOverloadedResult(result)) return SDK_STOP_LINE.overloaded(agent)
-  if (result.subtype === 'success') {
-    if (result.api_error_status !== 429) return SDK_STOP_LINE.other(agent)
-    return isUsageLimit(result, limit?.hit)
-      ? SDK_STOP_LINE.usage(agent, limit?.hit, limit?.nowMs ?? 0, limit?.zone)
-      : SDK_STOP_LINE.rate(agent)
-  }
+  if (result.subtype === 'success')
+    return result.api_error_status === 429 ? SDK_STOP_LINE.rate(agent) : SDK_STOP_LINE.other(agent)
   switch (result.subtype) {
     case 'error_max_turns':
       return SDK_STOP_LINE.maxTurns(agent)

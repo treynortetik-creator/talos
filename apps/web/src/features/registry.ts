@@ -8,10 +8,7 @@ import type {
   ContextViewProps,
   DriveScreenProps,
   EventRowProps,
-  HealthScreenProps,
-  HomeScreenProps,
   InboxScreenProps,
-  IntegrationsScreenProps,
   MemoryScreenProps,
   SearchScreenProps,
   SettingsSectionDef,
@@ -31,10 +28,6 @@ export const CardView = lazyNamed<CardViewProps, typeof import('./cards/index.ts
   () => import('./cards/index.tsx'),
   'CardView',
 )
-export const HomeScreen = lazyNamed<HomeScreenProps, typeof import('./home/index.tsx')>(
-  () => import('./home/index.tsx'),
-  'HomeScreen',
-)
 export const InboxScreen = lazyNamed<InboxScreenProps, typeof import('./inbox/index.tsx')>(
   () => import('./inbox/index.tsx'),
   'InboxScreen',
@@ -42,10 +35,6 @@ export const InboxScreen = lazyNamed<InboxScreenProps, typeof import('./inbox/in
 export const EventRow = lazyNamed<EventRowProps, typeof import('./inbox/index.tsx')>(
   () => import('./inbox/index.tsx'),
   'EventRow',
-)
-export const IntegrationsScreen = lazyNamed<IntegrationsScreenProps, typeof import('./integrations/index.tsx')>(
-  () => import('./integrations/index.tsx'),
-  'IntegrationsScreen',
 )
 
 // v2 features (WP-V0 placeholders; WP-V3/V4/V5/V6 replace the screens)
@@ -72,10 +61,6 @@ export const DriveScreen = lazyNamed<DriveScreenProps, typeof import('./drive/in
 export const ShareScreen = lazyNamed<ShareScreenProps, typeof import('./share/index.tsx')>(
   () => import('./share/index.tsx'),
   'ShareScreen',
-)
-export const HealthScreen = lazyNamed<HealthScreenProps, typeof import('./health/index.tsx')>(
-  () => import('./health/index.tsx'),
-  'HealthScreen',
 )
 
 /** Settings sections owned outside WP6 (Agent, Voice, Integrations). WP6 merges them with its own by `order`. */

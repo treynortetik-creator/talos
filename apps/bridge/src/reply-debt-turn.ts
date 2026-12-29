@@ -431,13 +431,6 @@ export class SdkDebtGate<R extends { id: string; state: string }> {
     )
   }
 
-  /** The turn ended: a foreground sub-agent cannot outlive it, and whatever else still runs holds the extra pass. */
-  private ended(rec: R): MainTaskTracker {
-    const t = this.tracker(rec)
-    t.turnEnded()
-    return t
-  }
-
   /** A real turn ended with the session still running. True when the extra pass was typed (the session is in a turn again). */
   end(rec: R, m: SdkMessage, ownerStopped: boolean, unclaimed: boolean): boolean {
     const result = m as { subtype?: unknown; is_error?: unknown }
@@ -447,7 +440,9 @@ export class SdkDebtGate<R extends { id: string; state: string }> {
 
   private judge(rec: R, real: boolean, asked: boolean, ownerStopped: boolean): boolean {
     const p = this.h.p()
-    const tasks = this.ended(rec)
+    // the turn ended: a foreground sub-agent cannot outlive it, and whatever else still runs holds the extra pass
+    const tasks = this.tracker(rec)
+    tasks.turnEnded()
     const waited = this.waits.get(rec)?.waited
     this.stopWaiting(rec)
     let typed = false

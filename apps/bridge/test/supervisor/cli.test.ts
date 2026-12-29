@@ -4,14 +4,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from 'node:path'
 import { loadExampleConfig, t } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
-import {
-  cmdSupervise,
-  readSupervisorConfig,
-  releaseLock,
-  SUPERVISOR_FILES,
-  stopMarkerText,
-  takeLock,
-} from '../../src/supervisor/cli.ts'
+import { cmdSupervise, releaseLock, SUPERVISOR_FILES, stopMarkerText, takeLock } from '../../src/supervisor/cli.ts'
+import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
 import { testTempDir } from '../temp-dirs.ts'
 
 const tmp = () => {

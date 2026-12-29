@@ -101,15 +101,12 @@ export class JobMemory {
     private readonly onWipe: (id: string) => void = () => {},
   ) {}
 
-  private get dir(): string {
-    return join(this.home, 'job-memory')
-  }
   path(id: string): string {
-    return join(this.dir, `${id}.json`)
+    return join(this.folderPath, `${id}.json`)
   }
   /** The folder Chronos is pointed at (its `memory_dir`). */
   get folderPath(): string {
-    return this.dir
+    return join(this.home, 'job-memory')
   }
   /** Makes sure the folder is there (0700, never a link) before Chronos is pointed at it. False when it cannot be used. */
   ensureFolder(): boolean {
@@ -125,22 +122,19 @@ export class JobMemory {
   private folder(create: boolean): boolean {
     let st: ReturnType<typeof lstatSync> | undefined
     try {
-      st = lstatSync(this.dir)
+      st = lstatSync(this.folderPath)
     } catch {
       st = undefined
     }
     if (!st) {
       if (!create) return false
-      mkdirSync(this.dir, { mode: 0o700 })
+      mkdirSync(this.folderPath, { mode: 0o700 })
       return true
     }
     return !st.isSymbolicLink() && st.isDirectory()
   }
 
   /** The file is a regular file of ours, not a link, a pipe or a folder (a missing one is fine for a write). */
-  private fileState(id: string): 'missing' | 'file' | 'refused' {
-    return this.stateOf(this.path(id))
-  }
   private stateOf(path: string): 'missing' | 'file' | 'refused' {
     try {
       return lstatSync(path).isFile() ? 'file' : 'refused'
@@ -151,7 +145,7 @@ export class JobMemory {
 
   /** The file as stored (limits applied), with no regard to its binding; null for nothing, a link, or a file that is not ours. */
   private load(id: string): Omit<Stored, 'v'> | null {
-    if (!ID.test(id) || !this.folder(false) || this.fileState(id) !== 'file') return null
+    if (!ID.test(id) || !this.folder(false) || this.stateOf(this.path(id)) !== 'file') return null
     const buf = readRegularFile(this.path(id), FILE_MAX_BYTES)
     if (!buf) return null
     let raw: Partial<Stored> | null
@@ -207,7 +201,7 @@ export class JobMemory {
   ): { ok: true; truncated: boolean } | { ok: false; stale?: true } {
     if (!this.canWrite() || !ID.test(id)) return { ok: false }
     try {
-      if (!this.folder(true) || this.fileState(id) === 'refused') return { ok: false }
+      if (!this.folder(true) || this.stateOf(this.path(id)) === 'refused') return { ok: false }
       const found = this.load(id)
       if (found && !sameMemory(found.binding, binding)) return { ok: false, stale: true }
       const cur = found ?? { notepad: '', truncated: false, results: [] }
@@ -249,7 +243,7 @@ export class JobMemory {
 
   /** The one old copy a move to another thread leaves: <id>.old.json, beside the file, never read by a run. */
   oldCopyPath(id: string): string {
-    return join(this.dir, `${id}.old.json`)
+    return join(this.folderPath, `${id}.old.json`)
   }
 
   /**
@@ -261,7 +255,11 @@ export class JobMemory {
     if (!ID.test(id)) return
     if (this.folder(false)) {
       if (!o.keepOldCopy) removeFile(this.oldCopyPath(id))
-      else if (this.canWrite() && this.fileState(id) === 'file' && this.stateOf(this.oldCopyPath(id)) !== 'refused') {
+      else if (
+        this.canWrite() &&
+        this.stateOf(this.path(id)) === 'file' &&
+        this.stateOf(this.oldCopyPath(id)) !== 'refused'
+      ) {
         try {
           renameSync(this.path(id), this.oldCopyPath(id))
         } catch {
@@ -280,7 +278,7 @@ export class JobMemory {
   // gives a run the pack; out/<id>.<run>.txt is the notepad a run wrote. None of them is ever followed through a link.
 
   packPath(id: string): string {
-    return join(this.dir, `${id}.pack.json`)
+    return join(this.folderPath, `${id}.pack.json`)
   }
   /** The pack as it is on disk (to tell whether it already says what it should), or null. */
   readPack(id: string): string | null {
@@ -308,7 +306,7 @@ export class JobMemory {
   packIds(): string[] {
     if (!this.folder(false)) return []
     try {
-      return readdirSync(this.dir)
+      return readdirSync(this.folderPath)
         .map((n) => /^([a-z0-9-]{2,40})\.pack\.json$/.exec(n)?.[1])
         .filter((x): x is string => x !== undefined)
     } catch {
@@ -319,7 +317,7 @@ export class JobMemory {
   /** A sub-folder of ours (receipts, out): a real folder, not a link. */
   private sub(name: 'receipts' | 'out' | 'run'): string | null {
     if (!this.folder(false)) return null
-    const p = join(this.dir, name)
+    const p = join(this.folderPath, name)
     try {
       const st = lstatSync(p)
       return !st.isSymbolicLink() && st.isDirectory() ? p : null
@@ -450,11 +448,6 @@ export class JobMemory {
     } catch {
       // nothing to clear
     }
-  }
-
-  /** The memory section of a run's prompt (see `memoryPromptBlock`). */
-  promptBlock(id: string, binding: string): string {
-    return memoryPromptBlock(this.read(id, binding))
   }
 }
 

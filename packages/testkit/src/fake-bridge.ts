@@ -91,10 +91,9 @@ export type FakeBridgeOptions = {
   features?: string[]
   /**
    * Answer `heartbeat.test` (and advertise 'heartbeat/1'): the `result` of the `heartbeat.test_result`, or `{ error: code }`.
-   * The bridge acks at once, as the real one will (the test can take 150 s); `delayMs` holds the result back.
+   * The bridge acks at once, as the real one will (the test can take 150 s).
    */
   heartbeatTest?: (frame: Record<string, unknown>) => Record<string, unknown> | { error: string; message?: string }
-  heartbeatDelayMs?: number
   /**
    * Answers to the signed v2 reads, by frame type: the body of the answer frame (request_id is filled in), or
    * `{ error: code }`. Unset types get a valid empty answer.
@@ -347,12 +346,6 @@ export class FakeBridge {
     return true
   }
 
-  consumeAll(): number {
-    let n = 0
-    for (const id of [...this.pending.keys()]) if (this.consume(id)) n++
-    return n
-  }
-
   // ---- sending helpers -----------------------------------------------------------------------------------------
 
   reply(thread_id: string, text: string, extra: Record<string, unknown> = {}) {
@@ -414,9 +407,7 @@ export class FakeBridge {
       if ('error' in answer && typeof answer.error === 'string')
         return err(answer.error, typeof answer.message === 'string' ? answer.message : answer.error)
       this.send({ type: 'ack', ref: id })
-      const send = () => void this.send({ type: 'heartbeat.test_result', request_id: raw.request_id, result: answer })
-      if (this.opts.heartbeatDelayMs) setTimeout(send, this.opts.heartbeatDelayMs)
-      else send()
+      void this.send({ type: 'heartbeat.test_result', request_id: raw.request_id, result: answer })
       return
     }
     const sch = this.opts.scheduler

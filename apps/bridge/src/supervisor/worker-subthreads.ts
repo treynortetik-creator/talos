@@ -36,7 +36,6 @@ export type SubLaunch = {
   /** It runs in its parent's folder (the agent folder when the parent has none): it names none, or the parent's own. */
   shares: boolean
   inherited: string[]
-  dropped: string[]
   /** The sub-thread's own model and effort settings that were not valid, by name, with the value. */
   unreadable: Record<string, string>
   /** Why this session cannot start, when it cannot. */
@@ -205,7 +204,6 @@ export function subLaunch(t: Raw, threads: readonly Raw[]): SubLaunch | null {
     ownCwd: mine.cwd !== undefined && !shares,
     shares,
     inherited: eff.inherited,
-    dropped: eff.dropped,
     unreadable: mine.unreadable,
     refusal,
   }

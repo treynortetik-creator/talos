@@ -117,7 +117,6 @@ export type RelayCalls = Pick<
   | 'listPeers'
   | 'deletePeer'
   | 'mintPeerLink'
-  | 'getPeerLink'
   | 'rotatePeer'
 >
 
@@ -162,9 +161,6 @@ export class BridgeRelay implements RelayCalls {
   }
   mintPeerLink(name: string) {
     return this.call<Awaited<ReturnType<RelayHttp['mintPeerLink']>>>('peer_link_mint', { name })
-  }
-  getPeerLink(name: string) {
-    return this.call<Awaited<ReturnType<RelayHttp['getPeerLink']>>>('peer_link_get', { name })
   }
   rotatePeer(name: string) {
     return this.call<Awaited<ReturnType<RelayHttp['rotatePeer']>>>('peer_rotate', { name })

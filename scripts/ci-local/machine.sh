@@ -130,9 +130,6 @@ ci_with_limit() {
   [ "$rc" != 142 ] || echo "ci-local: stopped after ${secs}s, the time limit (CI_XCODE_TEST_LIMIT for the boot wait and the tests, CI_SIMCTL_LIMIT for the other simulator calls): $*"
   return $rc
 }
-# ci_group_limit <seconds> <command...>: ci_with_limit for a command with children (a test runner whose servers outlive pnpm). The command runs in a process group of its own, and at the limit, or when it ends, the whole group is
-# stopped (INT, TERM, KILL: scripts/gate/group-run.pl, the one helper for it). 142 at the limit, as ci_with_limit.
-ci_group_limit() { perl "$CI_LOCAL_LIB/../gate/group-run.pl" "$@"; }
 # ci_ios_test <log> <simulator id or name> <xcodebuild args...>: `xcodebuild ... test` on that simulator, into the log. The simulator
 # is booted first and waited for (`simctl bootstatus -b` returns once SpringBoard is up), because xcodebuild launches the app as
 # soon as it has booted the device itself, and on a loaded Mac that is too early: 'Busy ("Application failed preflight checks")'

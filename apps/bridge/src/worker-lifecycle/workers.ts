@@ -145,7 +145,6 @@ export class WorkerManager {
       },
       home: d.home,
       post: d.post ?? (async () => 'sent'),
-      threadName: (id) => this.known.find((t) => t.id === id)?.name ?? id,
       lastWrite: (w) => lastWrite(d, w),
       background: (w) => this.slots.background(w),
       restart: (w) => this.restartNow(w.id, {}),
@@ -181,10 +180,6 @@ export class WorkerManager {
   /** The state of one thread's session ('off' when it has none). */
   state(threadId: string): WorkerStateT {
     return this.workers.get(threadId)?.entry.state ?? 'off'
-  }
-
-  entry(threadId: string): WorkerEntryT | undefined {
-    return this.workers.get(threadId)?.entry
   }
 
   /** Process groups that are ours (the takeover check must not count them as another session). */
@@ -314,13 +309,11 @@ export class WorkerManager {
         }
         if (this.workers.has(id)) continue
         const resting = e.state === 'off' || e.state === 'parked' || e.state === 'failed'
-        this.workers.set(id, blankWorker(id, enterAt(e.state, resting ? { ...e, pane_pid: 0 } : e)))
+        const w0 = blankWorker(id, enterAt(e.state, resting ? { ...e, pane_pid: 0 } : e))
+        this.workers.set(id, w0)
         // this supervisor's own fields (the owed pointer) are not in the shared schema: read from the raw file
-        const w0 = this.workers.get(id)
-        if (w0) {
-          w0.owed = restored(rawThreads[id] ?? {})
-          this.cuts.restore(w0, rawThreads[id] ?? {}) // and the cut turn it kept (cut-turn-wiring.ts)
-        }
+        w0.owed = restored(rawThreads[id] ?? {})
+        this.cuts.restore(w0, rawThreads[id] ?? {}) // and the cut turn it kept (cut-turn-wiring.ts)
         if (!resting) this.adoptPending.set(id, e)
         else if (e.state !== 'off') this.lookAtStart.push(id)
       }

@@ -1,6 +1,6 @@
 // Pure helpers for the memory browser: titles, frontmatter, links. No file access.
 import { posix } from 'node:path'
-import { type MemoryLinkT, type RawLink, scanLinks } from '@talos-app/protocol'
+import type { MemoryLinkT, RawLink } from '@talos-app/protocol'
 
 /** The frontmatter block at the top of a note, and the body after it. */
 export function splitFrontmatter(text: string): { front: string; body: string } {
@@ -41,15 +41,6 @@ export function titleOf(text: string, fileName: string): string {
   if (h) return h.slice(0, 200)
   return fileName.replace(/\.[^.]+$/, '').slice(0, 200)
 }
-
-export type { RawLink }
-
-/**
- * `[[name]]`, `[[name|alias]]` and `[text](relative.md)`, each distinct link once, in the order it first appears. Links in
- * code (fenced, indented or inline) are not links. The rule lives in the protocol package so the app reads a note the
- * same way; see `scanLinks` there.
- */
-export const extractLinks = (text: string, max = 5000): RawLink[] => scanLinks(text, max)
 
 export type FileIndex = {
   /** Every visible file, per root. */

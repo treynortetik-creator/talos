@@ -268,7 +268,6 @@ public struct CloneProvisioner: Sendable {
         .lookup,
         "This build of Talos has no release commit stamped in it (it is a development build), so it won't download code by itself. Use Choose… to point at a clone you made.")
     }
-    let want = pinned
     if config.expectedSourceSHA256 == nil {
       // the git route: GitHub's tag must name the stamped commit
       guard let git else {
@@ -305,7 +304,7 @@ public struct CloneProvisioner: Sendable {
     let keep = Self.keptArchive(in: (config.recordFile as NSString).deletingLastPathComponent, tag: tag)
     dropKeptArchives(but: keep)
     if fm.fileExists(atPath: dest), !config.startOver {
-      if let why = existingProblem(dest, git: git, want: want, tag: tag) { return fail(.clone, why) }
+      if let why = existingProblem(dest, git: git, want: pinned, tag: tag) { return fail(.clone, why) }
     } else {
       let staging = parent + "/.talos-clone-" + UUID().uuidString
       func discard() { try? fm.removeItem(atPath: staging) }
@@ -313,16 +312,16 @@ public struct CloneProvisioner: Sendable {
       let made: String?
       if let sha = config.expectedSourceSHA256 {
         fresh = staging + "/src"
-        made = downloadSource(tag: tag, sha256: sha, commit: want, staging: staging, git: git, keep: keep) { progress(.clone, .loading($0)) }
+        made = downloadSource(tag: tag, sha256: sha, commit: pinned, staging: staging, git: git, keep: keep) { progress(.clone, .loading($0)) }
       } else if let git {
         fresh = staging
-        made = cloneWithGit(git, tag: tag, want: want, into: staging)
+        made = cloneWithGit(git, tag: tag, want: pinned, into: staging)
       } else { fresh = staging; made = "Talos can't find git." }
       if let why = made {
         discard()
         return fail(.clone, why)
       }
-      if config.startOver, let why = clearPlace(dest, for: fresh, want: want, bin: staging) {
+      if config.startOver, let why = clearPlace(dest, for: fresh, want: pinned, bin: staging) {
         discard()
         return fail(.clone, why)
       }
@@ -332,7 +331,7 @@ public struct CloneProvisioner: Sendable {
         discard()
         guard raced else { return fail(.clone, "Talos couldn't put the download in place at \(dest) (error \(code)). Nothing was kept.") }
         // another run finished first: its copy is used if it is the right one
-        if let why = existingProblem(dest, git: git, want: want, tag: tag) { return fail(.clone, why) }
+        if let why = existingProblem(dest, git: git, want: pinned, tag: tag) { return fail(.clone, why) }
       } else {
         madeHere = true  // this run's own verified download is what is at the destination now
         if fresh != staging { discard() }  // the archive's staging folder holds nothing that is needed now

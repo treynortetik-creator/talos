@@ -4,13 +4,11 @@ import TalosDesktopCore
 /// What an Update now knows about the thread agents: when it was pressed (awake), whether "Update now anyway" was pressed, and the
 /// thread ids the last look named as busy (they get their turn sent again after the restart). `listFailed`: the list could not be saved.
 struct ForcedThreads {
-  var pressedAt: Double?
   var skip = false
   var listFailed = false
   var busy: [String] = []
   /// The owner pressed Update now (not the grace window ending by itself): an open setup window does not hold it.
   var byOwner = false
-  init(pressedAt: Double? = nil) { self.pressedAt = pressedAt }
 }
 
 /// The automatic path's view of Main's draft: its fingerprint and since when (awake) it has been the same (any change resets it), whether the

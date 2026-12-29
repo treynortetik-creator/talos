@@ -5,7 +5,7 @@ import { moduleExtras, safeEqual } from '@talos-app/integrations'
 import type { IntegrationIdT } from '@talos-app/protocol'
 import { ConnId, IntegrationId } from '@talos-app/protocol'
 import type { HookResponse } from './ingest.ts'
-import { integrationEnabled, recordMissFor } from './ingest.ts'
+import { integrationEnabled, json, recordMiss } from './ingest.ts'
 import { getConn, newClaimCode, secretsFor } from './store.ts'
 import type { BodyRead, HooksRuntime } from './types.ts'
 
@@ -17,11 +17,6 @@ export const CLAIM_TTL_MS = 30 * 60_000
 const MAX_WRONG_CODES = 5
 
 const hash = (code: string) => createHash('sha256').update(code).digest('hex')
-const json = (status: number, body: unknown): HookResponse => ({
-  status,
-  contentType: 'application/json',
-  body: JSON.stringify(body),
-})
 
 /** A fresh claim code for the connection (any earlier code stops working). Returned once; only its hash is stored. */
 export function issueClaim(rt: HooksRuntime, connId: string): string {
@@ -50,7 +45,7 @@ export async function handleClaim(
   const idOk = IntegrationId.safeParse(args.integration)
   const conn = idOk.success && ConnId.safeParse(args.connId).success ? getConn(rt, args.connId) : null
   if (!conn || !idOk.success || conn.integration !== idOk.data || !claimsSecret(rt, conn.integration)) {
-    return recordMissFor(rt, args.ip) ? json(429, { error: 'too_many_requests' }) : json(404, { error: 'not_found' })
+    return recordMiss(rt, args.ip) ? json(429, { error: 'too_many_requests' }) : json(404, { error: 'not_found' })
   }
   if (!integrationEnabled(rt, conn.integration)) return json(403, { error: 'integration_disabled' })
   // The connection is known; only now is the body read, and only up to a kilobyte (anyone can POST here).

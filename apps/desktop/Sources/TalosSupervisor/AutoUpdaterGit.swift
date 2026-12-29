@@ -74,12 +74,8 @@ extension AutoUpdater {
       refuse(m, why)
       return false
     }
-    guard let install = extractInstallScript(co, m.gitSha, into: folder) else {
-      refuse(m, .checkout)
-      return false
-    }
     // (install.sh finds dirname, tr, cat and more by name: the fixed environment keeps the login PATH's folders out of it)
-    guard let checkEnv = applyEnv(deps: false) else {
+    guard let install = extractInstallScript(co, m.gitSha, into: folder), let checkEnv = applyEnv(deps: false) else {
       refuse(m, .checkout)
       return false
     }

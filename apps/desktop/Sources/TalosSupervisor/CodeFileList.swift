@@ -22,11 +22,7 @@ enum CodeFileList {
     var lines: [String] = []
     while let rel = names.nextObject() as? String {
       let type = names.fileAttributes?[.type] as? FileAttributeType
-      if skipping.contains(rel) {
-        if type == .typeDirectory { names.skipDescendants() }
-        continue
-      }
-      if (rel as NSString).lastPathComponent == "node_modules" {
+      if skipping.contains(rel) || (rel as NSString).lastPathComponent == "node_modules" {
         if type == .typeDirectory { names.skipDescendants() }
         continue
       }

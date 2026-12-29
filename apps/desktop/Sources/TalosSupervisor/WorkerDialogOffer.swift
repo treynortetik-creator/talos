@@ -3,12 +3,9 @@ import TalosDesktopCore
 
 /// Needs-you prompts, the Mac side. A known dialog the pane shows (folder trust, MCP server consent, login) that `DialogReader` can read
 /// exactly is put in the worker's `workers.json` entry as `dialog`, so the bridge can make a card the owner answers with a tap. The line
-/// the thread has always got ("This thread is waiting for you …") is the
-/// fallback, not the first thing: it waits `cardAckWait` (15 s) for the bridge's card file (`workers/<id>/dialog-card.json`, naming
-/// the dialog, in any status), and a dialog the bridge has a card for never gets it from the Mac. A dialog
-/// the reader refuses and every unknown question keep the line at once. So does a dialog whose subject cannot be read
-/// (a folder path wrapped over rows, a consent with no server name on its row): with nothing to tell it from another dialog of its kind, a
-/// card for it could be answered onto a lookalike that took its place. Answering is `WorkerDialogAnswer.swift`.
+/// the thread has always got ("This thread is waiting for you …") is the fallback, not the first thing. A dialog whose subject cannot
+/// be read (a folder path wrapped over rows, a consent with no server name on its row) keeps the line: with nothing to tell it from another
+/// dialog of its kind, a card for it could be answered onto a lookalike that took its place. Answering is `WorkerDialogAnswer.swift`.
 
 /// What the manager keeps about a worker's offered dialog (the offer itself is in `Runtime.entry.dialog`, so it is in `workers.json` and a
 /// relaunch finds it).
@@ -153,9 +150,7 @@ extension WorkerManager {
     dirty = true
   }
 
-  /// Whether the thread's line for the dialog on screen waits: its card is still on the way here (`cardComing`: the offer times a screen on its own,
-  /// so a slow look must not let the line's wait end first), the bridge has a card for it (then it never goes from the Mac), or the
-  /// bridge has had `cardAckWait` since the Mac first offered it and has not said so (then it goes, as it always did).
+  /// Whether the thread's line for the dialog on screen waits for the bridge's card.
   func lineWaitsForCard(_ id: String) -> Bool {
     guard let r = rt[id] else { return false }
     if r.offer.cardComing { return true }

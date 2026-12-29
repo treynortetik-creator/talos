@@ -72,11 +72,7 @@ async function restart(x: Harness) {
   Bun.gc(true) // the stopped bridge's database handle must really be gone before its file is damaged and moved
   smashRoot(join(x.home, 'history.sqlite'), 'messages')
   const clock = fakeClock(new Date().toISOString())
-  const env = loadEnv({
-    TALOS_APP_HOME: x.home,
-    TALOS_APP_RELAY_URL: x.relay.httpUrl,
-    TALOS_APP_BRIDGE: '1',
-  })
+  const env = loadEnv({ TALOS_APP_HOME: x.home, TALOS_APP_RELAY_URL: x.relay.httpUrl, TALOS_APP_BRIDGE: '1' })
   const b = await Bridge.create({ env, logger: nullLogger, clock, inbound: { settleMs: 20, maxSettleMs: 200 } })
   b.setEmit(async () => {})
   b2 = b

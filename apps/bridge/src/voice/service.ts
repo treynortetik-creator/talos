@@ -20,7 +20,6 @@ export type VoiceLocalDeps = {
   media: Pick<MediaStore, 'upload'>
   local: LocalVoice
   route: VoiceRoute
-  mac?: boolean
   /** Tests swap the synthesis. */
   synth?: typeof synthesize
 }

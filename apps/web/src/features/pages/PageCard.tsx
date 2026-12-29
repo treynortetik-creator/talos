@@ -3,13 +3,10 @@
 //
 // The message is not trusted for anything but which page to ask about: a thread session can mint `page`, so it could name
 // another thread's page under a made-up title. The card therefore shows nothing until GET /api/pages/:id answers, and only
-// when that page belongs to this message's thread; everything it shows (the title, which version, who can open it) is the
-// relay's, never the message's. A page the relay no longer has says so (without the message's title). A version that is no
-// longer the current one says this message is about an older one; the card still shows the current page, inline and full screen, in the
-// sandboxed frame the relay serves at /p/<id>/frame (an opaque origin, no network), with Open in new tab (/p/<id>, the relay's
-// wrapper) and Download (/p/<id>/download, only where the relay has that route). The drawing is HtmlFrameCard, the same card a reply's .html file gets. Sharing signs the version shown.
+// when that page belongs to this message's thread; everything it shows is the relay's, never the message's. The page is
+// drawn by HtmlFrameCard in the sandboxed frame the relay serves at /p/<id>/frame, with Open in new tab and Download.
 import type { PageInfoT, PageRefT } from '@talos-app/protocol'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { HtmlFrameCard } from './HtmlFrameCard.tsx'
@@ -67,13 +64,7 @@ function useAnswer<T>(id: string, ask: (id: string) => Promise<T>): T | null {
   return answer
 }
 
-function usePageInfo(id: string): PageInfoT | 'missing' | null {
-  const client = useTalosClient()
-  return useAnswer(
-    id,
-    useCallback((x: string) => fetchPage(client, x), [client]),
-  )
-}
+const usePageInfo = (id: string): PageInfoT | 'missing' | null => useAnswer(id, fetchPage)
 
 /** null until the relay has answered (or when it could not): no Download, and nothing said about it. */
 const useDownloadable = (id: string): boolean | null => useAnswer(id, fetchPageDownloadable)

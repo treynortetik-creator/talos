@@ -156,19 +156,14 @@ export type Clock = {
   clearTimeout(h: unknown): void
 }
 
-/**
- * What the runner needs from its machine. It extends the host contract (`SdkHostPort`, packages/protocol/src/sdk-host.ts) whole:
- * `claudePath`, `loginEnv`, `sandboxProfilePath`, `homePaths`, `sealOk`, `plan`, `post` and `audit` are inherited with the contract's
- * types, and the runner adds only what is its own below. `sealOk()` false: the runner starts nothing (fail closed).
- */
+/** What the runner needs from its machine, on top of the host contract. `sealOk()` false: the runner starts nothing (fail closed). */
 export interface SdkThreadPort extends SdkHostPort {
   clock: Clock
   queryFn: SdkQueryFn
   /** The dedicated threads; null when config.json cannot be read. */
   threads(): WorkerThread[] | null
   /**
-   * The thread's runtime: `cli` (a pane, the default) or `sdk`. The runner starts nothing for a thread that is not `sdk`. Step S2
-   * reads config.json's `runtime` field behind this; until then it is `cli` for every thread.
+   * The thread's runtime: `cli` (a pane, the default) or `sdk`. The runner starts nothing for a thread that is not `sdk`.
    */
   runtime(threadId: string): 'cli' | 'sdk'
   /** Who answers in this thread (thread-agents.ts); `saved`: the agent saved with it. Absent: only what is saved counts. */
@@ -236,8 +231,6 @@ export interface SdkThreadPort extends SdkHostPort {
   signInTold?(thread: string): boolean
   /** Who shows a tool ask to the owner and takes it down again (#172). None: an ask is denied at once, as a session with no callback did. */
   toolAsks?: ToolAskSink
-  /** The pointer line (default: WORKER_POINTER_TEXT, the one a pane gets). */
-  pointerText?: string
   /** How the child is spawned and its group ended (defaults: node's spawn, /proc, real signals); a test fills what it needs. */
   proc?: SpawnDeps & GroupDeps
   /** The waits of an interrupt, a start, SIGTERM and SIGKILL (group.ts DEFAULT_BOUNDS). */

@@ -30,7 +30,7 @@ const readJson = (path: string): Json | null => {
 }
 
 // for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
-const realOrNull = (p: string): string | null => {
+export const realOrNull = (p: string): string | null => {
   try {
     return realpathSync(p)
   } catch {

@@ -1,16 +1,12 @@
 // When to ask Claude Code for the company spend figure, and what to keep of the answer (spend-runner.ts runs the process; the
 // protocol's `spendReadingFromUsage` reads the answer). Never a pane, never a typed `/usage`, never Talos calling an API.
 //
-// Schedule: the first run after a jittered 30 to 90 seconds, then every 30 minutes after the last run finished, and when a phone
-// asks for a thread's history (`onOpen`, with the last good reading over 5 minutes old: a real foreground signal does not exist yet, so
-// in practice the 30-minute tick does the work). One run in flight at most. A failed run backs off to the next 30-minute slot and an
-// app open does not break the back-off. A seat with no company limit to show (a personal plan, no login, no extra-usage block) is
-// left alone for 6 hours, opens included; the next run notices a changed plan or a new login. Nothing runs while the relay is
-// disconnected (no app can see the figure); the first tick after it is back counts as an open. The poll (the hub's, every 10 s) calls
-// `tick`; there is no timer of its own.
+// The hub's poll calls `tick` (there is no timer of its own), and a phone asking for a thread's history calls `onOpen`. A real
+// foreground signal does not exist yet, so in practice the 30-minute tick does the work. A seat with no company limit to show is
+// left alone for 6 hours; the next run notices a changed plan or a new login.
 //
-// A plain failure (a bad exit, a timeout, no claude) keeps the last good reading, which carries its true time. An answer that was
-// understood but gives no reading (a personal plan, extra usage off, another currency) clears it: the plan changed.
+// A plain failure keeps the last good reading, which carries its true time. An answer that was understood but gives no reading (a
+// personal plan, extra usage off, another currency) clears it: the plan changed.
 // A failure logs one info line per distinct reason, a fixed code only: never an amount, a name or an id.
 import { type RateLimitT, spendReadingFromUsage } from '@talos-app/protocol'
 import type { Logger } from '../log.ts'

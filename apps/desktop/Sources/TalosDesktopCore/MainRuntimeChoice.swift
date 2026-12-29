@@ -17,7 +17,6 @@ public enum MainRuntime: String, Equatable, Sendable { case cli, sdk }
 ///     always the app's), so that half of the condition is absent here: a fleet-lead mark with no live fleet-lead thread is enough.
 public enum MainRuntimeChoice {
   public static let field = "main.runtime"
-  public static let sdkDefaultField = SdkDefault.field
 
   public enum Outcome: Equatable, Sendable {
     /// `sdkRefusedForFleetLead`: the owner wrote `main.runtime: "sdk"`, and the fleet-lead rule kept Main on `cli`.

@@ -5,10 +5,8 @@ run-name: Silent-failure sweep
 # went quiet for 26 h, or a live deploy with no saved web bundle, becomes one alert in the lead's inbox (scripts/lead-inbox.sh),
 # where the day and overnight inbox jobs read it. Two CI jobs broke unseen in one week of 2026-11. Read-only towards CI: it
 # reads runs, statuses and deployments, and its only write is the inbox comment. Twice a day (and by hand). It checks out main
-# only, keeps no token in .git/config, installs nothing. It ran on GitHub's runners so it would not depend on the CI machines it
-# watches; with no hosted minutes left it runs on the self-hosted talos-ci-linux-b (docs/CI-MACHINES.md, "Hosted jobs on our
-# runners"), a light job with no heavy lock slot. So a dead CI machine now silences this sweep too: its own runs stop, and
-# nothing here can say so.
+# only, keeps no token in .git/config, installs nothing. It runs on a self-hosted runner (docs/CI-MACHINES.md, "Hosted jobs on
+# our runners"), a light job with no heavy lock slot, so a dead CI machine silences this sweep too and nothing here can say so.
 on:
   schedule:
     - cron: "37 7,19 * * *" # not on the hour: GitHub delays, and can drop, scheduled runs at the top of the hour

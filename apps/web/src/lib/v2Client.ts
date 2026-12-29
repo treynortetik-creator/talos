@@ -1,6 +1,4 @@
-// v2 feature seams for the UI. FROZEN after WP-V0 (V2/V5 may extend, not change).
-//   `lib/fakeV2.ts` implements both clients in memory and is wired into fakeClient. WP-V2 / WP-V5 add the socket
-//   versions and make `TalosClient.search` / `.memory` required.
+// v2 feature seams for the UI. FROZEN (may extend, not change). `lib/fakeV2.ts` implements both clients in memory.
 // Every call sends one signed owner frame and rejects with `TalosClientError` on `error{code}`
 // (`mac_offline`, `search_unavailable`, `bad_query`, `memory_off`, `memory_not_found`).
 import {
@@ -270,7 +268,6 @@ export interface VoiceLocalClient {
   set(pick: { engine?: 'auto' | 'local' | 'openai'; voice?: string }): Promise<VoiceLocalStatus>
 }
 
-/** The thread's instructions in its settings. Both reject with `TalosClientError` (the Mac's sentence, `mac_offline`, ...). */
 /** Which folders Memory's Notes show (`memory.folders` / `memory.roots_set` -> `memory.folders_result`). */
 export type MemoryFolders = {
   folders: Array<{ name: string; notes: number }>

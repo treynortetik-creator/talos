@@ -51,10 +51,9 @@ export function rememberLimit(
   if (m.type !== 'rate_limit_event') return live
   const hit = limitFromEvent(m)
   if (hit) return hit
-  const i = (m.rate_limit_info ?? {}) as { status?: unknown; rateLimitType?: unknown; overageStatus?: unknown }
+  const i = (m.rate_limit_info ?? {}) as { rateLimitType?: unknown }
   const sameLimit = !live?.type || typeof i.rateLimitType !== 'string' || i.rateLimitType === live.type
-  const cleared = i.status === 'rejected' ? i.overageStatus === 'allowed' : true // rejected but extra usage allowed: not a limit
-  return sameLimit && cleared ? undefined : live
+  return sameLimit ? undefined : live
 }
 
 /** The hit a result may name: this turn's own, else the remembered one (still unexpired) when the result's own words say usage limit. */

@@ -1,13 +1,9 @@
 // The side that showed a link code (`peer link`) collects what the other install sent back. Called from the bridge's poll, before
 // the owner-facing rows (peer/changes.ts) are looked at. For every inbox record of a link still being watched it asks its relay about
 // the code (signed): when the other side has redeemed it, the relay hands over its inbox url and secret ONCE; we check both again, keep
-// the secret in the key store, add the peer to config.json, and the owner gets "Linked with <name>" (changes.ts). A second use of the
-// same valid code, noticed by the relay, is told as "Link to <name> was taken by another install; run talos-app peer remove <name>".
-// Only that says "taken". A full list of linked agents, or a key store that cannot be written, each has its own words. The relay hands
-// the url and secret over ONCE, so a key store failure keeps them in this bridge's memory (never on disk) and the next poll tries
-// again while the code is watched. The link record gets only a `key_failed` mark (no secret), so a restart, which forgets what was
-// held, or the watch running out closes the link with the key store words. A second use the relay noticed says "taken" first,
-// whatever else happens on this side.
+// the secret in the key store and add the peer to config.json. The relay hands the url and secret over ONCE, so a key store failure
+// keeps them in this bridge's memory (never on disk) and the next poll tries again while the code is watched. The link record gets only
+// a `key_failed` mark (no secret), so a restart, which forgets what was held, or the watch running out closes the link.
 // The owner can run `peer remove` while any of this is in flight: after each wait the record is read again, and a link whose record
 // is gone is dropped without writing anything back or saying anything (`peer remove` deletes the record first, for this). While the list
 // of inboxes cannot say whether the record is there (the file cannot be read, or an entry in it is damaged), nothing is written either:

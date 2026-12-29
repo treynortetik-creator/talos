@@ -1,5 +1,5 @@
 // Answers to what this device sent: the device pin, acks and errors.
-// Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
+// Handlers of the frame switch in socket-dispatch.ts, which dispatches to them. Each reads the closure through ctx.
 import { type FrameOf, refusedMessageNote, refusedMessageNoteId } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import { requestReplay } from './socket-frames-catchup.ts'
@@ -18,7 +18,6 @@ export function onDevicePinned(ctx: FrameContext, frame: FrameOf<'device.pinned'
       ctx.flushReads() // read marks wait for the pin too
     }
   }
-  return
 }
 
 export function onAck(ctx: FrameContext, frame: FrameOf<'ack'>): void {
@@ -34,7 +33,6 @@ export function onAck(ctx: FrameContext, frame: FrameOf<'ack'>): void {
     p.resolve(frame.seq)
   }
   void onAcked(frame.ref, frame.seq)
-  return
 }
 
 /**
@@ -128,5 +126,4 @@ export function onError(ctx: FrameContext, frame: FrameOf<'error'>): void {
   if (frame.code === 'device_not_pinned') set(() => ({ devicePinned: false }))
   else if (frame.code === 'sig_invalid')
     addSystemRow('A message failed its security check and was dropped.', frame.id, undefined, at)
-  return
 }

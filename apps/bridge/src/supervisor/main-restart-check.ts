@@ -127,8 +127,6 @@ export function reasonSentence(r: string): string {
       return 'the claude program cannot be found on this computer, so Main would not start.'
     case 'auto_confirm_off':
       return 'answering the startup warning automatically is off, so this machine needs you at the keyboard after a restart.'
-    case 'budget_spent':
-      return 'the automatic restarts are used up for now, so Main would wait at its startup warning.'
     case 'someone_typing':
       return 'someone is attached to Main’s window on this computer.'
     case 'takeover_held':
@@ -141,8 +139,6 @@ export function reasonSentence(r: string): string {
       return 'the saved conversation id is not a session id, so Main would not start.'
     case 'restart_limit':
       return 'it was already restarted on request 3 times in the last hour.'
-    case 'signing_changed':
-      return 'the approval of Main’s launch could not be carried over to the program now installed here, so Main would wait at its startup warning.'
     default:
       return 'this computer could not tell whether Main would come back.'
   }
@@ -154,9 +150,7 @@ export const refusedUnprovedLine = (reason: string): string =>
   `${refusedLine(reason)} If you tapped Restart on your phone, restart Main on this computer instead.`
 /** Main sits on a screen that needs someone at the keyboard: an agent's request is refused there. */
 export const refusedWaitingLine = (label: string): string =>
-  label === LABEL.usage
-    ? usageRefusedLine
-    : `Main was not restarted: it is waiting on this computer at the ${label}, and a restart would not get past that on its own.`
+  `Main was not restarted: it is waiting on this computer at the ${label}, and a restart would not get past that on its own.`
 /** The usage-limit menu: refused for everyone, the owner too (a restart lands on the same menu). */
 export const usageRefusedLine =
   'Main was not restarted: it is on Claude Code’s usage-limit menu, and a restart would land on the same menu; it clears when the limit resets.'

@@ -201,7 +201,6 @@ for f in $COMPANION_FILES; do
     exit 1
   fi
 done
-rm -rf "$APP/Contents/Resources/companion"
 mkdir -p "$APP/Contents/Resources/companion/christmas"
 for f in $COMPANION_FILES; do
   cp "$COMPANION_SRC/$f" "$APP/Contents/Resources/companion/$f"
@@ -228,7 +227,6 @@ for asset in $MENUBAR_ASSETS; do
     fi
   done
 done
-rm -rf "$APP/Contents/Resources/menubar"
 mkdir -p "$APP/Contents/Resources/menubar"
 for src in "$MENUBAR_SRC"/*.png; do
   f="$(basename "$src")"
@@ -282,16 +280,15 @@ if [ "$BUNDLE_TOOLS" = 1 ] && [ "${TALOS_APP_OWN_SERVER:-1}" != 0 ]; then
   node "$REPO/apps/relay/scripts/build-for-mac.mjs" "$APP/Contents/Resources/server" "$TOOLS_ARCH" >/dev/null || { echo "build-app: the server inside the app could not be built" >&2; exit 1; }
 fi
 
-# The thread sessions' permission hook and the helper it imports, plus the thread-state hook (thread-state.py) and the compaction guard
-# it shares its carry with (the app stages those two beside the permission hook the same way: WorkerHookState.swift, both or neither).
-# Copied before codesign so they are sealed into the bundle, and read-only (0444): the app takes the hook from here and from nowhere else (WorkerHookSource.swift), because a thread working in
-# the checkout could edit the kit's copy, which is the script that answers its own approval prompts.
-# For the same reason the files are NOT read from the working tree: they are the ones the checked-out commit holds
-# (`git cat-file blob HEAD:kit/hooks/...`), and the build is refused when the working tree's copy is not that same text. An edit
-# a thread session left in kit/hooks, never committed and never reviewed, would otherwise be sealed into the app and trusted by it.
-# No git checkout (an unpacked archive) has no commit to take them from: the build is refused, and says how to name a folder.
-# Absent is a broken checkout and the build fails: the app would refuse to start any thread session. TALOS_HOOKS_SRC names a
-# folder to take them from instead, as they are (scripts/guards-test.sh uses it to prove the gate gates; a build from an archive).
+# The thread sessions' hooks (permission-relay.py and its helper, thread-state.py, compaction-guard.py: the app stages the last two beside
+# the permission hook, both or neither). Copied before codesign so they are sealed into the bundle, and read-only (0444): the app takes the
+# hook from here and from nowhere else (WorkerHookSource.swift), because a thread working in the checkout could edit the kit's copy, which
+# is the script that answers its own approval prompts.
+# For the same reason the files are NOT read from the working tree: they are the ones the checked-out commit holds, and the build is
+# refused when the working tree's copy is not that same text. An edit a thread session left in kit/hooks, never committed and never
+# reviewed, would otherwise be sealed into the app and trusted by it.
+# TALOS_HOOKS_SRC names a folder to take them from instead, as they are (scripts/guards-test.sh uses it to prove the gate gates; a build
+# from an archive).
 # A file the app seals and then runs, taken from the checked-out commit: take_committed <path in the repo> <where to> <what it costs>.
 take_committed() {
   local rel="$1" out="$2" without="$3"
@@ -315,7 +312,6 @@ take_committed() {
 }
 
 HOOKS_OUT="$APP/Contents/Resources/talos-hooks"
-rm -rf "$HOOKS_OUT"
 mkdir -p "$HOOKS_OUT"
 # whatever the umask: the app refuses a hook folder another account can write (WorkerHookSource.swift)
 chmod 0755 "$HOOKS_OUT"

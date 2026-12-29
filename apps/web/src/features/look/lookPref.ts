@@ -51,17 +51,6 @@ export function setLook(next: Look) {
   for (const s of subs) s()
 }
 
-if (typeof window !== 'undefined') {
-  // another tab on this device changed it
-  window.addEventListener('storage', (e) => {
-    if (e.key !== LOOK_PREF_KEY && e.key !== null) return
-    const next = read()
-    if (next === current) return
-    current = next
-    for (const s of subs) s()
-  })
-}
-
 export function useLook(): Look {
   return useSyncExternalStore(
     (cb) => {

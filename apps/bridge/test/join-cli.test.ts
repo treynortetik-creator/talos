@@ -31,7 +31,9 @@ import { runCli } from '../src/cli.ts'
 import { loadEnv, paths } from '../src/config.ts'
 import { DeviceStore } from '../src/devices.ts'
 import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
-import { candidatePath, JOIN_WHY, joinServer, repairJoin, takeJoinLock } from '../src/join-cli.ts'
+import { candidatePath, joinServer, repairSwap } from '../src/join-cli.ts'
+import { takeLock } from '../src/join-lock.ts'
+import { JOIN_WHY } from '../src/join-text.ts'
 import { commitRotation, ensureBridgeKey, keyWriteTestSeam, prepareRotation, writeKeyFile } from '../src/keys.ts'
 import { tempHome } from './helpers.ts'
 
@@ -227,10 +229,7 @@ describe('talos-app join', () => {
   test('a failed join leaves a working machine alone: relay A stays relay A, and a lost answer is recovered by the same key', async () => {
     const home = tempHome()
     const good = okRelay(home)
-    const first = await run(link('a'), {
-      fetch: good.f,
-      home,
-    })
+    const first = await run(link('a'), { fetch: good.f, home })
     expect(first.json.ok).toBe(true)
     const envBefore = readFileSync(join(home, 'bridge.env'), 'utf8')
     const keyBefore = readFileSync(join(home, 'bridge.key'), 'utf8')
@@ -239,10 +238,7 @@ describe('talos-app join', () => {
     expect(readFileSync(join(home, 'bridge.env'), 'utf8')).toBe(envBefore)
     expect(readFileSync(join(home, 'bridge.key'), 'utf8')).toBe(keyBefore) // the key is never replaced
     // the answer to a join that DID succeed was lost: the same invite again, from the same key, gets ok again and saves the URL
-    const retry = await run(link('b', '--replace'), {
-      fetch: good.f,
-      home,
-    })
+    const retry = await run(link('b', '--replace'), { fetch: good.f, home })
     expect(retry.json.ok).toBe(true)
     expect(readFileSync(join(home, 'bridge.env'), 'utf8')).toContain('TALOS_APP_RELAY_URL=https://b.example.com')
     // B got a key of its own (never the key relay A knows), and the retry reached it
@@ -283,10 +279,7 @@ describe('talos-app join', () => {
       200,
       401,
     )
-    const r = await run(link('relay'), {
-      fetch: relay.f,
-      home,
-    })
+    const r = await run(link('relay'), { fetch: relay.f, home })
     expect(r.json).toEqual({
       ok: false,
       why: "That server took the invite but didn't accept this Mac's key, so nothing was changed. Try again in a minute.",
@@ -296,10 +289,7 @@ describe('talos-app join', () => {
     expect(relay.digests).toHaveLength(1)
     expect(relay.digests[0]?.authorization).toContain('TalosBridge') // a signed request, not a bare one
     const again = okRelay(home)
-    const ok = await run(link('relay'), {
-      fetch: again.f,
-      home,
-    })
+    const ok = await run(link('relay'), { fetch: again.f, home })
     expect(ok.json.ok).toBe(true)
     expect(again.seen[0]?.body.pubkey).toBe(relay.seen[0]?.body.pubkey)
   })
@@ -333,10 +323,7 @@ describe('talos-app join', () => {
     expect(after).toContain('TALOS_APP_RELAY_URL=https://a.example.com')
     expect(after).not.toContain('PREV')
     expect(existsSync(join(home, 'bridge.key.replaced'))).toBe(false)
-    expect((await run(UNDO, { home })).json).toEqual({
-      ok: false,
-      why: 'There is nothing to undo.',
-    })
+    expect((await run(UNDO, { home })).json).toEqual({ ok: false, why: 'There is nothing to undo.' })
   })
 
   /** Joins a.example.com on a fresh home with a good fake relay; returns what the next steps compare with. */
@@ -380,10 +367,7 @@ describe('talos-app join', () => {
   async function replacedToB() {
     const a = await joinedToA()
     const b = okRelay(a.home)
-    await run(link('b', '--replace'), {
-      fetch: b.f,
-      home: a.home,
-    })
+    await run(link('b', '--replace'), { fetch: b.f, home: a.home })
     return {
       ...a,
       idA: JSON.parse(a.keyA).key_id as string,
@@ -452,10 +436,7 @@ describe('talos-app join', () => {
     await plantMarker(s.home, { id: s.swapId, old_key_id: s.idA, new_key_id: s.idB })
     const b = okRelay(s.home)
     const before = snapshot(s.home)
-    const r = await run(link('b'), {
-      fetch: b.f,
-      home: s.home,
-    })
+    const r = await run(link('b'), { fetch: b.f, home: s.home })
     // signed and backed, but bridge.key is neither of its keys: it cannot be repaired, so no join runs (and none would overwrite the notes)
     expect(r.json).toEqual({
       ok: false,
@@ -1010,11 +991,11 @@ describe('talos-app join', () => {
     plantCandidate(s.home)
     await plantMarker(s.home, { id: s.swapId, old_key_id: s.idA, new_key_id: s.idB }) // a repairable, died swap
     const p = paths(s.home)
-    const lock = takeJoinLock(p)
+    const lock = takeLock(p)
     if (!lock) throw new Error('no lock')
     writeFileSync(join(s.home, 'join.lock'), 'someone-else.token\n') // another process took over
     const before = snapshot(s.home)
-    await expect(repairJoin(p, false, lock)).rejects.toThrow(/lock was lost/)
+    await expect(repairSwap(p, false, lock)).rejects.toThrow(/lock was lost/)
     expect(snapshot(s.home)).toEqual(before)
     expect(fields(s.home).key_id).toBe(s.idB) // bridge.key was not put back from .replaced
   })

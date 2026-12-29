@@ -9,7 +9,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import {
   crockfordEncode,
-  isWakeJobId,
   MAX_SCHEDULES_PER_SNAPSHOT,
   newUlid,
   type PendingWakeT,
@@ -456,10 +455,6 @@ export class WakeMe {
     for (const row of this.store.inState('fired')) await this.finish(row)
     const snap = this.svc.lastGood
     for (const row of this.store.inState('pending')) {
-      if (now - row.at > LATE_AFTER_MS) {
-        await this.deliver(row, true)
-        continue
-      }
       // gone from a whole snapshot taken after it was set: the owner deleted it in Schedules
       if (
         snap &&
@@ -469,6 +464,10 @@ export class WakeMe {
         !snap.unreadable.some((u) => u.id === row.id)
       ) {
         this.store.remove(row.id, ['pending'])
+        continue
+      }
+      if (now - row.at > LATE_AFTER_MS) {
+        if (!(await this.stopped(row.id))) await this.deliver(row, true)
         continue
       }
       // still here after the due jobs: the scheduler reads the job's wall time as a later instant, so the wake is sent from here
@@ -503,11 +502,6 @@ export class WakeMe {
 
   // ---- lists -----------------------------------------------------------------------------------------------------
 
-  /** A lane's pending wakes for `workers.status`: soonest first, at most WAKE_STATUS_MAX, and the total. */
-  pendingFor(lane: string): { wakes: PendingWakeT[]; total: number } {
-    return pendingOf(this.store, lane)
-  }
-
   /** Lines for `schedules_list`: the asking lane's own wakes (main: its own and those of threads that went back to it). */
   listText(lane: WakeLane): string {
     const rows = this.store.open(laneKey(lane))
@@ -532,5 +526,3 @@ export function pendingOf(store: WakeMeStore, lane: string): { wakes: PendingWak
     total: rows.length,
   }
 }
-
-export { isWakeJobId }

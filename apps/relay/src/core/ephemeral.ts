@@ -45,7 +45,6 @@ export class EphemeralRouter {
   /** The Mac's last list for each SDK thread, for an app that connects later (thread-lists.ts). Held here because both app and bridge sides already share this router. */
   readonly threadLists: ThreadLists
   private routes = new Map<string, Route>()
-  private responses = new Set<string>()
   private reqs = new Map<string, Pending>()
   /** frame id -> request_id, so an `error{ref}` from the bridge reaches the asker and is never stored. */
   private byFrame = new Map<string, { rid: string; at: number }>()
@@ -61,14 +60,6 @@ export class EphemeralRouter {
   /** `limit` names a per-socket bucket in auth/limits.ts (null = none); `ttlMs`, how long its answer may take. */
   register(requestType: string, responseType: string, limit: string | null = null, ttlMs = EPHEMERAL_TTL_MS): void {
     this.routes.set(requestType, { response: responseType, limit, ttlMs })
-    this.responses.add(responseType)
-  }
-
-  handles(type: string): boolean {
-    return this.routes.has(type)
-  }
-  answers(type: string): boolean {
-    return this.responses.has(type)
   }
 
   /** The hub has already checked the session's device against `device_id`. */

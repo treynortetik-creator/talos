@@ -22,7 +22,6 @@ public enum AppleInstallerFront {
   /// The bundle ids that can own Apple's install window, in the order they are tried. Verified on macOS 15.7: the first is the id of
   /// /System/Library/CoreServices/Install Command Line Developer Tools.app. A clean-VM finding of another id is added here, one line.
   public static let bundleIDs = ["com.apple.dt.CommandLineTools.installondemand"]
-  public static var bundleID: String { bundleIDs[0] }
 
   /// Looks for Apple's installer, asks it to come forward and checks that it really is frontmost, trying again for a few seconds because
   /// it takes a moment to appear after `xcode-select --install`. true: the helper is frontmost (read from the system, not from what
@@ -89,9 +88,5 @@ public enum AppLocation {
     if AutoUpdate.isTranslocated(bundlePath) { return .temporary }
     if isInstalledPlace(bundlePath, home: home) { return nil }
     return isSystemApplications(bundlePath) ? .systemApplications : .elsewhere
-  }
-
-  public static func shouldOfferMove(bundlePath: String, home: String, isRelease: Bool) -> Bool {
-    moveReason(bundlePath: bundlePath, home: home, isRelease: isRelease) != nil
   }
 }

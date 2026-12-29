@@ -69,7 +69,7 @@ extension WorkerManager {
   }
 
   /// A start with no MCP list removes the file an earlier start with a list wrote (`workers/<id>/mcp/mcp.json`): it holds the listed
-  /// servers' credentials, and nothing reads it any more. Only that file: `workers/<id>/mcp.json` (`mcpConfig` below, the `talos-app`
+  /// servers' credentials, and nothing reads it any more. Only that file: `workers/<id>/mcp.json` (`talosOnlyMcp`, the `talos-app`
   /// entry for a thread outside the agent folder) is another file and is never touched here. Never through a link: one at the worker's
   /// folder or at `mcp/` is left alone and said in the log. nil when the file is gone (or was never there), else why the start stops.
   func removeListConfig(_ id: String, quiet: Bool = false) -> String? {
@@ -89,12 +89,5 @@ extension WorkerManager {
     if errno == ENOENT || errno == ENOTDIR { return nil }
     if !quiet { audit("worker_mcp_config_not_removed thread=\(id) errno=\(errno)") }
     return "the old MCP config of this thread (it holds server credentials) could not be removed: \(file)"
-  }
-
-  /// `--mcp-config` for a folder outside the agent folder: the agent folder's `talos-app` server entry, nothing else, and
-  /// nothing in its env a worker must never have.
-  func mcpConfig(_ id: String, cwd: String) -> String? {
-    guard let made = talosOnlyMcp(id, cwd: cwd), (try? AtomicFile.write(made.bytes, to: made.path, mode: 0o600)) != nil else { return nil }
-    return made.path
   }
 }

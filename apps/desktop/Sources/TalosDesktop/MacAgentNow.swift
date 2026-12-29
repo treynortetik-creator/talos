@@ -14,15 +14,6 @@ struct MacAgentNow: View {
   @State private var asksToStop = false
   @State private var fixedHeight: CGFloat = 0
   @State private var moreHeight: CGFloat = 0
-  /// Tests: a state this Mac is not in.
-  var lineForTest: String?
-
-  init(model: SupervisorController, lineForTest: String? = nil, asksToStop: Bool = false) {
-    self.model = model
-    self.lineForTest = lineForTest
-    _asksToStop = State(initialValue: asksToStop)
-  }
-
   var body: some View {
     Group {
       if let look { inThePage(look) } else { alone }
@@ -131,7 +122,7 @@ struct MacAgentNow: View {
 
   /// The menu's own first line, so the two never disagree.
   private var line: String {
-    lineForTest ?? StatusMenuModel.status(model.menuFacts(web: web, status: status, helper: helper)).line
+    StatusMenuModel.status(model.menuFacts(web: web, status: status, helper: helper)).line
   }
 
   private var offered: MacAgentNowText.Button? {

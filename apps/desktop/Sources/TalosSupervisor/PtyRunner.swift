@@ -127,7 +127,6 @@ public enum PtyRunner {
     }
     let text = String(decoding: box.get().0, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
     if timedOut { return (.timedOut(text: text), wrote) }
-    guard ended else { return (.timedOut(text: text), wrote) }  // would not die even for SIGKILL: report it as the hang it is
     let code: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
     return (.finished(status: code, text: text), wrote)
   }

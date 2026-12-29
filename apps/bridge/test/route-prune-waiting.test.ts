@@ -6,7 +6,7 @@ import { Bridge } from '../src/bridge.ts'
 import { nullLogger } from '../src/log.ts'
 import type { Notification } from '../src/notify.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
-import { inboxPath, placeFilesInInbox } from '../src/worker/inbox.ts'
+import { InboxError, inboxPath, placeFilesInInbox } from '../src/worker/inbox.ts'
 import type { WorkerStore } from '../src/worker/store.ts'
 import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
 
@@ -213,6 +213,18 @@ describe('the inbox clean-up and the files still in use', () => {
     }
     return { root, mediaDir, put, age, home: x.home }
   }
+
+  test('a message sent again keeps its own copy of the file; a copy no route names is refused', async () => {
+    const { root, mediaDir, put } = await inbox()
+    const copy = put('md_old.png')
+    const again = (inUse: Map<string, 'needed'>) =>
+      placeFilesInInbox(
+        { content: '', meta: { file_path: copy } },
+        { root, mediaDir, thread: 'trip', now: 1, inUse: () => inUse },
+      )
+    expect(again(new Map([[copy, 'needed']])).meta.file_path).toBe(copy)
+    expect(() => again(new Map())).toThrow(InboxError)
+  })
 
   test('when what is in use cannot be read, the message still gets its file and nothing is removed', async () => {
     const { root, mediaDir, put, age, home } = await inbox()

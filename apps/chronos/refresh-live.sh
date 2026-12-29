@@ -1,36 +1,20 @@
 #!/bin/bash
 # refresh-live.sh: bring the INSTALLED Chronos (the copy in ~/.local/share/chronos) up to this checkout's apps/chronos. Talos's own updates call
 # it after they moved the checkout (talos-update.py, the Mac app's auto-update-apply.sh); you can run it by hand too. It says ONE plain line when
-# it did something or could not, and nothing when there was nothing to do. There are three lines, and only three:
-#   A  The scheduler was updated too. (Not said while launchd does not have it loaded: then only its files are new.)
-#   B  The scheduler wasn't updated this time (<a job was running | couldn't check | another update was doing it>). It'll try again soon.
-#      The scheduler wasn't updated this time (couldn't read its settings). It'll try again on the next update.
-#   C  The scheduler didn't finish updating (<its installer stopped>). Your Talos update is fine. Details: <the log>.
-# Everything else (the reason in full, the exit code, the command to run by hand with its options) goes to the log, ~/.config/talos/
-# chronos-refresh.log, and to stderr, never into that line. A hold lifted from an earlier refresh is only logged.
+# it did something or could not, and nothing when there was nothing to do (lineA, lineB and lineC below). Everything else (the reason in
+# full, the exit code, the command to run by hand) goes to the log, ~/.config/talos/chronos-refresh.log, and to stderr, never into that
+# line. A hold lifted from an earlier refresh is only logged.
 #
-#   refresh-live.sh
-#
-# What it decides, in this order (each "no" ends it silently):
-#   1. Chronos is installed and is Talos's own: the kit's record (~/.config/talos/chronos-dir) names this apps/chronos, or the
-#      apps/chronos of another Talos checkout (an older or second clone) while the Mac app uses this one or names none. The record then
-#      moves here, last, once the scheduler runs this checkout's files. Any other folder, or one that is gone, is left alone. The config
-#      exists, and the live copy is not the checkout itself.
-#   2. The scheduler runs from that copy: the tick's launchd plist names ~/.local/share/chronos. A Chronos that
-#      launchd runs from the checkout is never moved onto a copy. (One that runs from the other Talos checkout moves to this one, the way
-#      the kit installs it.) One that runs from this checkout itself has nothing to refresh, except as in 3.
-#   3. The copy differs from this checkout: bin lib ui hooks examples (the folders install.sh copies), __pycache__ left out. This is
-#      the whole test, so a refresh that was skipped or failed is caught up by the next update, and so is a copy that was already old.
-#      Or launchd starts the tick through the file "Talos" and that can't be run, or not through it yet (named-launcher.sh): then the
-#      installer runs too, where the scheduler runs now.
-# A launchd entry is rewritten only when the whole of it is what an installer wrote (chronos_entry_ours); any other stays as it is,
-# neither rewritten, reloaded nor unloaded, and the log says so.
-# Then, keeping how it was installed (a refresh never changes that): --no-ui when no UI agent is installed, --no-load when the tick is not loaded, and the config's workspace and ui_port. A config it cannot read means the options cannot be known:
-# no refresh, said plainly.
-# New starts are held while the files are replaced: `chronos hold` makes the PAUSED marker the tick already honours (an owner's own PAUSED is
-# never touched; a hold left by a killed refresh is taken over after an hour), the refresh waits a moment for a tick that was mid-pass, asks
-# `chronos busy` (every live claim: clock runs, Run now, trigger event runs) and replaces nothing under a running job. Each question has a
-# deadline (a stuck one is "could not tell", never a hang). The hold is lifted on every way out.
+# It acts only when Chronos is installed and is Talos's own (the kit's record names this apps/chronos, or another Talos checkout's while
+# the Mac app uses this one), the scheduler runs from the installed copy (a Chronos launchd runs from a checkout is never moved onto a
+# copy), and the copy differs from this checkout (bin lib ui hooks examples, __pycache__ left out; so a skipped refresh is caught up by the
+# next update), or launchd's tick does not yet start through the file "Talos". A launchd entry is rewritten only when the whole of it is
+# what an installer wrote; any other stays as it is.
+# The install keeps how it was installed (--no-ui when no UI agent is installed, --no-load when the tick is not loaded, the config's
+# workspace and ui_port); a config it cannot read means no refresh, said plainly.
+# New starts are held while the files are replaced (`chronos hold`: an owner's own PAUSED is never touched; our own hold is taken over
+# once stale), nothing is replaced under a running job (`chronos busy`), each question has a deadline (a stuck one is "could not tell",
+# never a hang), and the hold is lifted on every way out.
 # Then `install.sh --copy --quiet` with those options, and one line. It ALWAYS exits 0: a Chronos that was not refreshed never fails the update.
 #
 # A scheduler still running from the clone an older kit made (~/.local/share/talos/chronos, see old-clone.sh) is handled first (step 0): an

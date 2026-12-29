@@ -6,9 +6,6 @@ window.ICONS = {"player-play": "<path fill=\"none\" stroke=\"currentColor\" stro
     "chart-bar": p("M4 20V13M10 20V5M16 20V9M3 20h18"),
     "cpu": p("M7 7h10v10H7zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"),
     "broadcast": p("M12 12.01v.01M7.76 16.24a6 6 0 0 1 0-8.48M16.24 7.76a6 6 0 0 1 0 8.48M4.93 19.07a10 10 0 0 1 0-14.14M19.07 4.93a10 10 0 0 1 0 14.14"),
-    "layout-dashboard": p("M4 4h6v8H4zM14 4h6v4h-6zM14 12h6v8h-6zM4 16h6v4H4z"),
-    "shield": p("M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"),
     "copy": p("M8 8h11v11H8zM5 16V5h11"),
-    "key": p("M14 10a4 4 0 1 1-3-3.9L21 6v3h-3v3h-3v-2zM7 15l-4 4"),
-    "plug": p("M9 7v-4M15 7v-4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4")
+    "key": p("M14 10a4 4 0 1 1-3-3.9L21 6v3h-3v3h-3v-2zM7 15l-4 4")
   }); })();

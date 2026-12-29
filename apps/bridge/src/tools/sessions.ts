@@ -1,7 +1,7 @@
 // `thread_session` (docs/OPTION-C.md "Main controls a thread's session"): the main session reads how a thread's own session
 // stands and wakes or restarts one that is asleep, parked or stuck. It goes through the same check and wake file as the
 // owner's button (router/session-control.ts). It keeps the conversation: `fresh` and `park` stay the owner's.
-import { supervisorFresh, threadSessionMode, WORKER_TIMING, type WorkerEntryT } from '@talos-app/protocol'
+import { clipUnits, supervisorFresh, threadSessionMode, WORKER_TIMING, type WorkerEntryT } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { say } from '../owner-words.ts'
 import { controlThreadSession } from '../router/session-control.ts'
@@ -52,14 +52,6 @@ const ledgerOf = (ctx: BridgeContext): MainRestartLedger => {
     ledgers.set(ctx, l)
   }
   return l
-}
-
-/** At most `max` UTF-16 units, never ending on half of a pair. */
-function clip(s: string, max: number): string {
-  if (s.length <= max) return s
-  const cut = s.slice(0, max)
-  const last = cut.charCodeAt(max - 1)
-  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, max - 1) : cut
 }
 
 export const threadSession: ToolRecord = {
@@ -140,7 +132,7 @@ export const threadSession: ToolRecord = {
     const raw = typeof args.why === 'string' ? args.why.trim() : ''
     if (!raw) return fail(`why is required: what you saw, in up to ${THREAD_SESSION_WHY_MAX} characters`)
     if (raw.length > THREAD_SESSION_WHY_MAX) return fail(`why is over ${THREAD_SESSION_WHY_MAX} characters`)
-    const why = clip(cleanHandoffText(raw), THREAD_SESSION_WHY_MAX)
+    const why = clipUnits(cleanHandoffText(raw), THREAD_SESSION_WHY_MAX)
     if (!why) return fail(`why is required: what you saw, in up to ${THREAD_SESSION_WHY_MAX} characters`)
 
     const now = ctx.clock.now()

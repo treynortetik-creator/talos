@@ -40,10 +40,10 @@ export class MainWake {
   async fire(key: string, n: Notification): Promise<FireResult> {
     if (this.busy.has(key)) return 'duplicate'
     const isNew = this.store.add(key, n, this.d.now())
-    if (!isNew && this.store.get(key)?.delivered_at != null) return 'duplicate'
+    const old = isNew ? undefined : this.store.get(key)
+    if (old?.delivered_at != null) return 'duplicate'
     // an old undelivered row for this key is sent with its own words, not the new ones
-    const words = isNew ? n : (this.store.get(key)?.notification ?? n)
-    return (await this.send(key, words)) ? 'sent' : 'kept'
+    return (await this.send(key, old?.notification ?? n)) ? 'sent' : 'kept'
   }
 
   /** The bridge's poll: sends what is still waiting, forgets what is old. Returns how many it delivered. */

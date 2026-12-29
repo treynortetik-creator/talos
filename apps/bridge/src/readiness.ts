@@ -53,11 +53,6 @@ async function versionFacts({ path, launchEnv }: ReturnType<typeof resolveClaude
   }
 }
 
-export async function probeClaude(env: BridgeEnv, raw: NodeJS.ProcessEnv = process.env) {
-  const launch = resolveClaudeLaunch(env, raw)
-  return { ...launch, claude: await versionFacts(launch) }
-}
-
 /** A local snapshot for onboarding and doctor. A null measurement means the probe could not establish it. */
 export async function readReadiness(
   env: BridgeEnv,

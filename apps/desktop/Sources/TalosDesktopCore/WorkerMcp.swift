@@ -77,14 +77,8 @@ public enum WorkerMcp {
   /// checkout's). A `.git` that cannot be followed adds none here; a locked start refuses it (`OsSandboxMcp.projectKeys`).
   static func folderKeys(_ cwd: String) -> [String] {
     var out: [String] = []
-    for k in [cwd, real(cwd)] + OsSandboxMcp.gitRoots(cwd).roots where !out.contains(k) { out.append(k) }
+    for k in [cwd, WorkerHook.resolved(cwd) ?? cwd] + OsSandboxMcp.gitRoots(cwd).roots where !out.contains(k) { out.append(k) }
     return out
-  }
-
-  static func real(_ p: String) -> String {
-    guard let r = realpath(p, nil) else { return p }
-    defer { free(r) }
-    return String(cString: r)
   }
 
   /// A server and where it was defined: `user`, `local` (the owner's own entry for the folder in the global config), `project` (the

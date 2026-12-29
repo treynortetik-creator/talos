@@ -1,8 +1,6 @@
-// The browser panel's stream through the REAL relay hub (core/browser.ts, feature browser-view/1): a stream of its own beside the
-// chat path, copied closely from the terminal's. The frames go between one app socket and the Mac and are never stored, replayed,
-// pushed or given a sequence number. The hub, the router and the protocol's schemas are real; the sockets are the replay driver's
-// fakes on a fake clock. The input rate limit is the router's own and is driven on the router alone (the hub's per-socket bucket
-// delays frames before they get here).
+// The browser panel's stream through the REAL relay hub (core/browser.ts, feature browser-view/1): frames go between one app socket and
+// the Mac and are never stored, replayed, pushed or numbered. Hub, router and schemas are real; the sockets are the replay driver's fakes
+// on a fake clock. The input rate limit is driven on the router alone (the hub's per-socket bucket delays frames before they get here).
 import {
   BROWSER_OPEN_MAX_AGE_MS,
   BROWSER_SOCKET_BUFFER_MAX,

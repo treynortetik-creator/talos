@@ -159,14 +159,6 @@ export const systemMarkDeps = (): MarkDeps => {
 const usable = (r: PsRun | null): string | null =>
   r !== null && (r.code === 0 || (r.code === 1 && r.stdout.trim() !== '')) ? r.stdout : null
 
-const attempt = async (f: () => Promise<PsRun>): Promise<PsRun | null> => {
-  try {
-    return await f()
-  } catch {
-    return null
-  }
-}
-
 const chunks = <T>(xs: T[], n: number): T[][] => {
   const out: T[][] = []
   for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n))
@@ -351,7 +343,7 @@ async function macCandidates(
   let text = ''
   for (const chunk of chunks(candidates, PS_CHUNK)) {
     // this process is asked about too, as a sanity check of the output: our own row must show our own environment
-    const got = usable(await attempt(() => d.psEnv([...chunk.map((r) => r.pid), d.selfPid])))
+    const got = usable(await asafe(() => d.psEnv([...chunk.map((r) => r.pid), d.selfPid])))
     if (got === null) out.unread += chunk.length
     else if (!showsEnvironment(got, d.selfPid)) {
       out.unread += chunk.length
@@ -380,7 +372,7 @@ async function macCandidates(
     candidates,
     text,
     marker,
-    async (pids) => usable(await attempt(() => d.psComm(pids))) ?? '',
+    async (pids) => usable(await asafe(() => d.psComm(pids))) ?? '',
   )
   return res
 }
@@ -414,7 +406,7 @@ async function executables(
     }
   } else if (d.platform === 'darwin') {
     for (const chunk of chunks(pids, PS_CHUNK)) {
-      const found = parsePsExecutablePaths(usable(await attempt(() => d.psComm(chunk))) ?? '')
+      const found = parsePsExecutablePaths(usable(await asafe(() => d.psComm(chunk))) ?? '')
       for (const pid of chunk) out.set(pid, found.get(pid) ?? null)
     }
   }

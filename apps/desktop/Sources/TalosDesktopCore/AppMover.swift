@@ -46,11 +46,6 @@ public enum AppMoveCopy {
   public static func wontQuit(_ dir: String) -> String {
     "An older Talos is running from \(dir) and wouldn't quit, so Talos didn't replace it. Quit it yourself, then open this Talos again."
   }
-  public static let all = [
-    title, bodyElsewhere, bodyTemporary, failedFromSystemFolder("x"), move, doNotMove, failedTitle, keptTitle, keptTalos, keptOther, keptOlder,
-    replaceTitle, replaceBody, replace, keepOlder, wontQuit("x"), moving, movingNext, full, copiedNotOpened,
-    noWrite("x", other: nil), noWrite("x", other: "y"),
-  ]
 }
 
 /// What the mover needs to know about an app bundle to decide whether it may be replaced.

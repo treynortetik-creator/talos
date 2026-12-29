@@ -277,17 +277,6 @@ export function marketplaceInfo(
   }
 }
 
-/** Compatibility for callers that only want the entry and folder. */
-export const marketplaceEntryOf = (
-  claudeDir: string,
-  marketplace: string,
-  plugin: string,
-  memo?: Map<string, unknown>,
-): { root: string | null; entry: Json | null } => {
-  const m = marketplaceInfo(claudeDir, marketplace, plugin, memo)
-  return { root: m.root, entry: m.entry }
-}
-
 /**
  * The folder Claude Code loads an INSTALLED plugin from, and its marketplace entry: the cache copy (`installRoot`), except for a local-folder marketplace, where
  * it is the source folder. Hooks and servers are read from here, for the card and the Settings flag.

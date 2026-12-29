@@ -83,19 +83,18 @@ final class SuperviseAgentHost: ObservableObject {
     defer { installInFlight = nil }
     tracker.asked(at: Date())
     let run = run, resolve = resolve, userHome = userHome
-    let (problem, _, now) = await Task.detached { () -> (String, String, SuperviseAgent.State) in
+    let (problem, now) = await Task.detached { () -> (String, SuperviseAgent.State) in
       let settings = SuperviseAgentRunner.ensureSettings(home: home, agentDir: config.expandedAgentDir(home: userHome), userHome: userHome)
       var problem = settings.ok ? "" : settings.note
-      var output = ""
       if settings.ok {
         if let r = resolve(config) {
           let out = SuperviseAgentRunner.run(arguments: SuperviseAgent.installArguments, command: r.command, env: r.env, home: home, via: run)
-          if out.ok { output = out.note } else { problem = out.note }
+          if !out.ok { problem = out.note }
         } else {
           problem = "talos-app was not found"
         }
       }
-      return (problem, output, SuperviseAgentRunner.state(via: run))
+      return (problem, SuperviseAgentRunner.state(via: run))
     }.value
     finish(problem: problem, state: now)
     return problem
@@ -106,7 +105,6 @@ final class SuperviseAgentHost: ObservableObject {
   @discardableResult
   func retryInstall(config: DesktopConfig, home rawHome: String) async -> String {
     let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
-    requestedHome = nil
     tracker = SuperviseAgent.RestartTracker()
     requestedHome = home
     startPolling()

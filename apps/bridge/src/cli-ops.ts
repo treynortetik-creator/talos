@@ -23,6 +23,7 @@ import {
   ThreadId,
 } from '@talos-app/protocol'
 import { z } from 'zod'
+import type { RelayCalls } from './cli-link.ts'
 import { jobPostNote } from './clock-meta.ts'
 import type { DeviceStore } from './devices.ts'
 import { workerReplyProblem } from './hub/worker-fence.ts'
@@ -32,8 +33,6 @@ import { RemovalOwedError } from './owed-removals.ts'
 import { type RelayHttp, RelayHttpError } from './relay-http.ts'
 import { isDoneSentence } from './slack-bots.ts'
 import { RelayRejectedError } from './transport.ts'
-
-export { NOT_RUNNING } from './transport.ts'
 
 /**
  * The line on hub.sock. A thread session proves itself with `thread_id`, `pid` and `nonce` together, as its hooks do; with them it
@@ -72,19 +71,7 @@ export type CliResult =
 
 /** What the ops need from the live bridge. */
 export type CliOpDeps = {
-  http: Pick<
-    RelayHttp,
-    | 'getDigest'
-    | 'requeueBugReport'
-    | 'createShareToken'
-    | 'revokeShareToken'
-    | 'createPeer'
-    | 'listPeers'
-    | 'deletePeer'
-    | 'mintPeerLink'
-    | 'getPeerLink'
-    | 'rotatePeer'
-  >
+  http: Omit<RelayCalls, 'revokeDevice'> & Pick<RelayHttp, 'getPeerLink'>
   devices: Pick<DeviceStore, 'list'>
   /** The bridge's own key, public half; undefined when the bridge has none. */
   keyInfo(): PublicKeyInfo | undefined
@@ -101,8 +88,6 @@ export type CliOpDeps = {
   peerIsAgent?: () => boolean
   /** Keeps a note for the agent to read with the owner's next message (`agent_later:<id>`, context.ts). */
   noteForAgent?: (messageId: string, text: string) => void
-  /** Set by `runCliOp`: where the parity rules leave a notice for the answer. */
-  noteWarning?: (line: string) => void
   /**
    * The rest of the CLI's agent rules for this op (the settings lock for a device, the outside-text rule, the device his latest message
    * came from), judged by the bridge from its own records; a refusal is the CLI's own line. Undefined for an op they do not cover.
@@ -306,21 +291,19 @@ export const CLI_OPS: Record<string, Op> = {
  */
 export async function runCliOp(d: CliOpDeps, id: string, opName: string, rawArgs: unknown): Promise<CliResult> {
   let warning: string | undefined
-  const r = await runOne(
-    {
-      ...d,
-      noteWarning: (l) => {
-        warning = l
-      },
-    },
-    id,
-    opName,
-    rawArgs,
-  )
+  const r = await runOne(d, id, opName, rawArgs, (l) => {
+    warning = l
+  })
   return warning ? { ...r, warning } : r
 }
 
-async function runOne(d: CliOpDeps, id: string, opName: string, rawArgs: unknown): Promise<CliResult> {
+async function runOne(
+  d: CliOpDeps,
+  id: string,
+  opName: string,
+  rawArgs: unknown,
+  noteWarning: (line: string) => void,
+): Promise<CliResult> {
   const fail = (code: string, message: string): CliResult => ({
     t: 'cli_result',
     id,
@@ -335,7 +318,7 @@ async function runOne(d: CliOpDeps, id: string, opName: string, rawArgs: unknown
   if (d.caller && opName !== 'reply') return fail('not_available', NOT_IN_THREAD_SESSION)
   if (o.peers && d.settingsLocked()) return fail('settings_locked', PEERS_LOCKED)
   const par = d.parity?.(opName, a.data as Record<string, unknown>, {
-    warn: d.noteWarning ?? (() => {}),
+    warn: noteWarning,
     ...(d.terminal ? { terminal: true } : {}),
   })
   if (par) return fail(par.code, par.message)

@@ -74,16 +74,13 @@ export function withoutStatus(e: WorkerEntryT): WorkerEntryT {
   return rest as WorkerEntryT
 }
 
-/** A message typed in: a turn begins (`last_turn_at` moves when it ends). */
-export const withTurnStarted = (e: WorkerEntryT, at: string): WorkerEntryT => ({ ...e, turn_started_at: at })
-
 /** The pointer's Enter went: the turn begins in this conversation (`Entry.hadTurn`), and a quiet pane is no end until it drew. */
 export function pointerEntered(
   w: { entry: WorkerEntryT; turnSeenBusy?: boolean; turnTypedAtMs?: number },
   at: string,
   wallMs: number,
 ): void {
-  w.entry = { ...withTurnStarted(w.entry, at), ...(w.entry.session_id ? { turn_session: w.entry.session_id } : {}) }
+  w.entry = { ...w.entry, turn_started_at: at, ...(w.entry.session_id ? { turn_session: w.entry.session_id } : {}) }
   ;[w.turnSeenBusy, w.turnTypedAtMs] = [false, wallMs]
 }
 
@@ -106,18 +103,10 @@ export function turnLook(
       w.turnSeenBusy = true
     return false
   }
-  const ended = w.turnSeenBusy ? withTurnEnded(w.entry, at) : null
-  if (!ended) return false
-  w.entry = ended
+  if (!w.turnSeenBusy) return false
+  w.entry = { ...withTurnLost(w.entry), last_turn_at: at }
   w.turnSeenBusy = false
   return true
-}
-
-/** The pane has gone quiet after a turn began: it is over, and `last_turn_at` is its end. Null: no turn was running. */
-export function withTurnEnded(e: WorkerEntryT, at: string): WorkerEntryT | null {
-  if (!e.turn_started_at) return null
-  const { turn_started_at: _t, ...rest } = e
-  return { ...(rest as WorkerEntryT), last_turn_at: at }
 }
 
 /** The pane went away mid-turn: that turn did not finish, so `last_turn_at` stays the last one that did. */

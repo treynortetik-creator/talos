@@ -1,7 +1,4 @@
-// v2 feature routes that WP-V0 declares before their owners build them. Every route keeps its
-// declared guard, so default-deny holds from day one:
-//   - health (WP-V1): the real handlers below;
-//   - share (WP-V4): mounted from core/share.ts.
+// v2 feature routes. Every route keeps its declared guard, so default-deny holds.
 import { Hono } from 'hono'
 import { requireCsrf, requireSession } from '../auth/contract.ts'
 import { bugInboxRoutes } from '../core/bug-inbox.ts'

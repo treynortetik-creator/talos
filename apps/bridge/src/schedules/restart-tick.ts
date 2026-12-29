@@ -12,8 +12,6 @@ export const TICK_UNIT = 'chronos-tick.service'
 // Each tool call is short (kickstart, enable and `start --no-block` return at once), so a hang is a real fault; the three of them
 // on a Mac fit inside what the app waits for a restart (RESTART_SCHEDULER_ANSWER_MS).
 export const TOOL_DEADLINE_MS = 6_000
-/** The most tool calls one restart makes (a Mac: kickstart, bootstrap, print). */
-export const MAX_RESTART_STEPS = 3
 
 export type ToolResult = { status: number | null; stdout: string; stderr: string }
 /** Run one program with arguments; never rejects (a program that will not start is `status: null`). */
@@ -60,8 +58,6 @@ export type RestartResult = { ok: boolean; text: string }
 
 export const NOT_OWN_HOME_TEXT =
   "Talos won't restart the scheduler here: this bridge's home folder is not your own, so the scheduler it names isn't yours."
-
-export { notOwnHome }
 
 /** launchd answered that it has no such service: 113 "Could not find service", 3 "No such process". Any other failure is not that. */
 export const launchdDoesNotKnow = (x: ToolResult): boolean =>

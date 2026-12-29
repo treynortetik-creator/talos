@@ -40,7 +40,6 @@ export const COPY = {
   statusPaused: 'Paused',
   onHold: 'On hold',
   editWhy: 'Edit it at the Mac.',
-  title: 'Schedules',
   empty: 'No schedules yet',
   noScheduler: 'No scheduler on your Mac yet. {agent} needs it to run jobs on a schedule.',
   schedulerNotFinished:
@@ -54,7 +53,6 @@ export const COPY = {
   noAnswer: "Your Mac didn't answer. Try again.",
   offline: 'Your Mac is offline. This list is from {time}. Changes and Run now need your Mac.',
   conflict: '⚠ The job changed on your Mac before you approved. Nothing was saved.',
-  fullPerms: 'Full permissions, nobody watching',
 } as const
 
 export const fill = (s: string, vars: Record<string, string>): string =>

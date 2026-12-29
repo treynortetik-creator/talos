@@ -57,14 +57,7 @@ type Json = Record<string, unknown>
 
 const isObject = (v: unknown): v is Json => v !== null && typeof v === 'object' && !Array.isArray(v)
 
-function object(path: string): Json | null {
-  try {
-    const v = JSON.parse(regularText(path) ?? '') as unknown
-    return isObject(v) ? v : null
-  } catch {
-    return null
-  }
-}
+const object = (path: string): Json | null => jsonFile(path) ?? null
 
 /** A server table with the entries that are not objects, and the ones only an SDK host can register, left out. */
 function table(raw: unknown): Map<string, Json> {
@@ -207,10 +200,6 @@ export function deniedMcp(claudeDir: string, managedDir: string = managedSetting
   }
   return out
 }
-
-/** The server names the managed settings and the owner's settings.json deny by name. */
-export const deniedMcpNames = (claudeDir: string, managedDir?: string): Set<string> =>
-  deniedMcp(claudeDir, managedDir).names
 
 /** Is this definition (as the owner wrote it, before any rewriting) one a deny entry names by its command line or address? */
 function deniedByShape(def: Json, d: DeniedMcp): boolean {

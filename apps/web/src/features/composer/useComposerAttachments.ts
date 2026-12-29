@@ -306,8 +306,8 @@ export function useComposerAttachments(o: {
     else pickers[which].current?.click()
     setMenuOpen(false)
   }
-  // `cancel` fires on a dismissed picker (Safari 16.4+, Chromium); nothing else reports it. The inputs are unmounted
-  // while a voice note is locked and come back new, so the listener goes on through the ref, every time one mounts.
+  // `cancel` fires on a dismissed picker (Safari 16.4+, Chromium); nothing else reports it. The listener goes on
+  // through the ref, every time an input mounts.
   const pickerRef = (which: keyof typeof pickers) => (n: HTMLInputElement | null) => {
     pickers[which].current = n
     n?.addEventListener('cancel', pickerDone) // same function, same node: adding twice is a no-op

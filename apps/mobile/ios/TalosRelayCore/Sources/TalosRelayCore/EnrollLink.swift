@@ -54,7 +54,7 @@ public struct EnrollLink: Equatable {
                 fp = String(seg[seg.index(after: eq)...])
             } else if key == "name" {
                 if name == nil, let eq { name = String(seg[seg.index(after: eq)...]).removingPercentEncoding.flatMap(MacNames.clean) }
-            } else if isNearMiss(seg) {
+            } else if isNearMiss(key) {
                 return .failure(.badFp)
             }
         }
@@ -115,10 +115,8 @@ public struct EnrollLink: Equatable {
     }
 
     /// A key other than exactly `fp` that could be read as it: any key with a `%` (nothing is decoded), or any key starting
-    /// with "fp" in any case (`fpx`, `fP`, `FP`). The key is the text before the first `=`, or the whole segment when there
-    /// is none. Values of other keys are never looked at.
-    private static func isNearMiss(_ seg: String) -> Bool {
-        let key = seg.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)[0]
+    /// with "fp" in any case (`fpx`, `fP`, `FP`). Values of other keys are never looked at.
+    private static func isNearMiss(_ key: String) -> Bool {
         if key.contains("%") { return true }
         return key.lowercased().hasPrefix("fp")
     }

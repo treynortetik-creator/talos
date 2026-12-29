@@ -10,7 +10,7 @@ export function chatgptWay(d: SignInDeps): SignInWay {
   const release = d.release ?? RELEASE
   settleCodexHome(d.home)
   return {
-    ...{ id: chatgpt.id, name: chatgpt.name, code: 'typed on the page', forgetModels },
+    ...{ id: chatgpt.id, code: 'typed on the page', forgetModels },
     missing: 'ChatGPT does not run on this computer yet.',
     fetch: release && {
       bytes: release.bytes,

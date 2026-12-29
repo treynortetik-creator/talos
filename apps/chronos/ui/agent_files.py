@@ -122,11 +122,6 @@ def _slug(s):
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:90] or "file"
 
 
-def _home_label(p):
-    h = os.path.expanduser("~")
-    return "~" + p[len(h):] if _inside(p, h) else p
-
-
 def categories(cfg):
     cats = list(BUILTIN_CATS)
     for e in cfg.extra:
@@ -185,11 +180,11 @@ def enumerate_files(cfg):
         except (TypeError, ValueError):
             ceiling = None
         for p in sorted(glob.glob(pat)):
-            rel = os.path.relpath(os.path.realpath(p), cfg.root) if _inside(os.path.realpath(p), cfg.root) else _home_label(p)
+            rel = os.path.relpath(os.path.realpath(p), cfg.root) if _inside(os.path.realpath(p), cfg.root) else CR._home_label(p)
             add(cat, p, rel, os.path.basename(p), "x-" + rel, {"agent_edited": bool(e.get("agent_edited")), "ceiling": ceiling,
                                                                "guard": "ceiling" if ceiling else None})
     add_am = lambda p, label, name, slug, extra=None: add("automem", p, label, name, slug, extra)
-    add_am(os.path.join(cfg.automem, "MEMORY.md"), _home_label(os.path.join(cfg.automem, "MEMORY.md")), "MEMORY.md (index)", "automem-MEMORY-md", {"agent_edited": True})
+    add_am(os.path.join(cfg.automem, "MEMORY.md"), CR._home_label(os.path.join(cfg.automem, "MEMORY.md")), "MEMORY.md (index)", "automem-MEMORY-md", {"agent_edited": True})
     try:
         names = sorted(os.listdir(cfg.automem))
     except OSError:

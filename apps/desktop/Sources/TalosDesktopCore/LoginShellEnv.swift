@@ -25,11 +25,10 @@ public enum LoginShellEnv {
   /// Parses `env -0` output that follows the marker. nil when the marker is missing (the shell failed or timed out).
   public static func parse(_ data: Data) -> [String: String]? {
     let bytes = [UInt8](data)
-    let m = [UInt8](marker.utf8) + [0]
-    guard let start = find(m, in: bytes) else { return nil }
+    guard let found = data.range(of: Data(marker.utf8) + [0]) else { return nil }
     var out: [String: String] = [:]
     var field: [UInt8] = []
-    for b in bytes[(start + m.count)...] {
+    for b in bytes[(found.upperBound - data.startIndex)...] {
       if b == 0 {
         add(field, to: &out)
         field.removeAll(keepingCapacity: true)
@@ -46,16 +45,6 @@ public enum LoginShellEnv {
       eq != s.startIndex
     else { return }
     out[String(s[..<eq])] = String(s[s.index(after: eq)...])
-  }
-
-  static func find(_ needle: [UInt8], in hay: [UInt8]) -> Int? {
-    guard needle.count <= hay.count else { return nil }
-    var i = 0
-    while i + needle.count <= hay.count {
-      if hay[i] == needle[0], Array(hay[i..<(i + needle.count)]) == needle { return i }
-      i += 1
-    }
-    return nil
   }
 
   /// What a worker launch sets for itself (`WorkerSpec`): the claude.ai connectors switch and the no-channel state dirs. Leaked into the app's

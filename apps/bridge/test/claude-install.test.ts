@@ -15,22 +15,19 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { readPid, t } from '@talos-app/testkit'
 import {
-  type ClaudeFacts,
-  claudeInstallStatusFile,
   cmdClaude,
   type InstallRunner,
   installClaude,
   installerCommand,
   installerEnv,
-  readInstallStatus,
   spawnInstaller,
 } from '../src/claude-install.ts'
-import { resolveClaude } from '../src/claude-path.ts'
+import { type ClaudeFacts, claudeInstallStatusFile, readInstallStatus } from '../src/claude-install-status.ts'
+import { resolveClaude, resolveOnPath } from '../src/claude-path.ts'
 import type { CliIO } from '../src/cli-main.ts'
 import type { BridgeEnv } from '../src/config.ts'
 import { readReadiness } from '../src/readiness.ts'
 import type { ProbeQuery } from '../src/readiness-account.ts'
-import { resolveOnPath } from '../src/supervisor/cli.ts'
 import { waitFor } from './helpers.ts'
 
 const dirs: string[] = []
@@ -102,12 +99,7 @@ describe('installClaude', () => {
   test('the installer exits non-zero: failed, a short reason, and none of its output in the status', async () => {
     const home = mk()
     const userHome = mk()
-    const r = await installClaude({
-      home,
-      now: () => NOW,
-      probe: async () => missing,
-      run: fakeInstaller(userHome, 7),
-    })
+    const r = await installClaude({ home, now: () => NOW, probe: async () => missing, run: fakeInstaller(userHome, 7) })
     expect(r.code).toBe(1)
     expect(r.status.phase).toBe('failed')
     const text = readFileSync(claudeInstallStatusFile(home), 'utf8')
@@ -126,12 +118,7 @@ describe('installClaude', () => {
     const a = await installClaude({ home, now: () => NOW, probe: async () => missing, run: ok })
     expect(a.code).toBe(1)
     expect(a.status.reason).toContain("can't find")
-    const b = await installClaude({
-      home,
-      now: () => NOW,
-      probe: async () => found('1.0.0', true),
-      run: ok,
-    })
+    const b = await installClaude({ home, now: () => NOW, probe: async () => found('1.0.0', true), run: ok })
     expect(b.code).toBe(1)
     expect(b.status.phase).toBe('failed')
   })

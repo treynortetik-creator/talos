@@ -149,17 +149,6 @@ public struct FollowOutbox: Codable, Equatable {
         boxes = [:]
     }
 
-    public mutating func dropAll() {
-        boxes = [:]
-        seen = []
-        lastWake = nil
-        lastWakeBox = nil
-        lastThrough = nil
-        lastToldAt = nil
-        wakeIsProvisional = false
-        previous = nil
-    }
-
     // MARK: what to send
 
     /// The next request, or nil. A box's token before its "ended" note, and no token past the fifth change.
@@ -217,20 +206,5 @@ public struct FollowOutbox: Codable, Equatable {
     private mutating func prune(_ id: String) {
         guard let b = boxes[id], b.ended, b.endedToken == nil, b.waitingToken == nil else { return }
         boxes[id] = nil
-    }
-
-    /// What the trial line says, in plain words, from a state. Only a new box that iOS woke the app for counts, and only that box's own token.
-    /// Both times are clock times (never "just now"), so they can be compared: a request that went out only when the owner opened the app
-    /// shows a later time than the wake. No token, ticket or address in it.
-    public func trialLine(time: (Date) -> String) -> String {
-        guard let wake = lastWake else { return "Talos hasn't noticed a new box by itself yet." }
-        let woken = "Talos last noticed a new box by itself at \(time(wake))."
-        switch lastThrough {
-        case true?:
-            if let told = lastToldAt { return "\(woken) Your Talos server last heard how to update it at \(time(told))." }
-            return "\(woken) Your Talos server can update it."
-        case false?: return "\(woken) Your Talos server couldn't update it so far."
-        case nil: return "\(woken) Your Talos server can't update it yet."
-        }
     }
 }

@@ -6,10 +6,10 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { THREAD_FOLDER_ALLOWED_ENV } from '@talos-app/protocol'
 import { recheckSettings } from '../../src/hub/settings-recheck.ts'
 import { settingsFileDenyRules, settingsFileRules } from '../../src/supervisor/worker-policy.ts'
 import {
-  ALLOWED_ENV,
   FIX,
   gitRoots,
   projectSettingsProblem,
@@ -80,7 +80,7 @@ describe('a thread folder’s project settings: allow-lists, never deny-lists', 
       'NODE_OPTIONS',
       'SOMETHING_NEW',
     ]) {
-      expect(ALLOWED_ENV.has(key), key).toBe(false)
+      expect(THREAD_FOLDER_ALLOWED_ENV.has(key), key).toBe(false)
       for (const agent of [false, true]) {
         const d = folder({ local: { env: { [key]: 'x' } } })
         const why = projectSettingsProblem(d, agent)

@@ -1,28 +1,14 @@
-import CryptoKit
 import Darwin
 import Foundation
 import TalosDesktopCore
 
 /// The Mac app's own updater (the decisions are `AutoUpdate` and `ReleaseManifest` in the core). A look every `quietPoll` seconds on
-/// its own queue:
-///   1. A pending update from before (`pending.json`) is settled first: the running version says whether it took; the line is posted.
-///   2. With `desktop.json` `auto_update` off nothing is fetched, and a release waiting for its moment is dropped.
-///   3. On launch (after `firstCheckAfter`) and every `checkEvery`, unless this app runs from a translocated copy (then one line, once,
-///      says to move it to Applications and reopen it, and nothing is fetched): latest.json and its signature from the feed (size caps, timeouts),
-///      checked against the key pinned in this build; a newer release's zip downloaded and checked (its size and sha256 here, then
-///      install.sh --check-only: codesign, Gatekeeper, the Developer ID team), the bridge checkout checked clean and the release's
-///      public commit fetched into it (nothing moves yet). All the slow work happens here, while the sessions may be busy. A refusal
-///      is said once per version and reason, and a failed release is not tried again for a day; a fetch that fails is only logged.
-///   4. It waits for quiet (`look`: every session quiet, no background work), `quietLooks` looks in a row; an agent still mid-turn gets
-///      `AutoUpdate.graceWindow` (AutoUpdaterGrace.swift), then the update goes anyway: it never gives up and waits again (#1827).
-///   5. The 2-minute notice in the default thread. A message from the owner in it (`ownerActivity` changes) or a look that is not
-///      quiet postpones the update by `postponeFor`; then it waits for quiet again.
-///   6. `auto-update-apply.sh --prepare` (a copy) moves the checkout to the release's commit and installs its packages; the app waits.
-///   7. Quiet again, `quietLooks` looks in a row, and no owner message. Anything else puts the checkout back (`--restore`) and
-///      postpones. Then `--swap` runs in a session of its own: install.sh --from-release quits this app, swaps it and opens the new
-///      one; the swap writes its result before Talos opens again.
-/// Every step's outcome is one audit row (`auto_update <event> ...`). Nothing before the swap changes the app; nothing before step 6
-/// changes the checkout, and any way out of steps 6 and 7 but the swap puts it back.
+/// its own queue: it settles a pending update first, fetches and checks a newer release (signed feed, zip, `install.sh --check-only`,
+/// the bridge checkout and the release's commit), then waits for quiet and swaps. All the slow work happens before the wait, while the
+/// sessions may be busy, so the quiet moment is short. An agent still mid-turn gets `AutoUpdate.graceWindow` (AutoUpdaterGrace.swift),
+/// then the update goes anyway (#1827). A message from the owner or a look that is not quiet postpones it by `postponeFor`.
+/// Every step's outcome is one audit row (`auto_update <event> ...`). Nothing before the swap changes the app; nothing before
+/// `auto-update-apply.sh --prepare` changes the checkout, and any way out after it but the swap puts it back (`--restore`).
 public final class AutoUpdater: @unchecked Sendable {
   public struct Options: Sendable {
     public var talosHome: String
@@ -436,14 +422,17 @@ public final class AutoUpdater: @unchecked Sendable {
       unlink(retryZip)
       if !saidOff { audit("off") }
       saidOff = true
+      var dropped: String?
       switch phase {
       case .waiting(let r, _, _), .notice(let r, _, _):
         audit("dropped", ["version": r.manifest.version, "why": UpdateWaitReason.switchedOff.logToken])
         dropDownload(r)
+        dropped = r.manifest.version
       case .final(let r, _, _, let ref):
         audit("dropped", ["version": r.manifest.version, "why": UpdateWaitReason.switchedOff.logToken])
         restore(r, ref: ref)
         dropDownload(r)
+        dropped = r.manifest.version
       case .applying: return
       case .idle: break
       }
@@ -451,6 +440,7 @@ public final class AutoUpdater: @unchecked Sendable {
       memoryWait = nil
       browserBack()
       phase = .idle(next: hooks.awake())  // switched on again: a check at once
+      if let v = dropped { setStatus(.available(version: v)) }  // the download is gone: the window offers this release again, for one install
       return
     }
     saidOff = false

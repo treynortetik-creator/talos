@@ -113,8 +113,6 @@ export function noticeOutbox<F>(o: {
     } finally {
       busy = false
     }
-    // a line that arrived while the last one was out
-    if (queue.length > 0 && timer === null) void flush()
   }
 
   return {

@@ -22,8 +22,9 @@ import {
   type FrameOf,
   parentPath,
 } from '@talos-app/protocol'
+import { mainClaudeDir } from '../claude-dir.ts'
 import { agentDirFromEnv } from '../last-good.ts'
-import { claudeConfigDir, defaultLeadRoots } from '../lead/fence.ts'
+import { defaultLeadRoots } from '../lead/fence.ts'
 import { type FolderBody, type FolderServiceSeam, ReadError } from '../v2-seams.ts'
 
 /** The file system calls the lister makes. Tests swap them (a folder that never opens, a disk that spells a path another way). */
@@ -83,12 +84,7 @@ export function folderDeps(
   over: Partial<FolderDeps> = {},
 ): FolderDeps {
   const home = over.home ?? homedir()
-  let claudeDir: string
-  try {
-    claudeDir = claudeConfigDir(home, processEnv.CLAUDE_CONFIG_DIR)
-  } catch {
-    claudeDir = join(home, '.claude')
-  }
+  const claudeDir = mainClaudeDir(processEnv, home)
   const agentDir = agentDirFromEnv(processEnv)
   return { home, talosHome, claudeDir, ...(agentDir ? { agentDir } : {}), ...over }
 }
@@ -276,7 +272,7 @@ export class FolderService implements FolderServiceSeam {
 }
 
 // for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
-function realOrSync(p: string): string {
+export function realOrSync(p: string): string {
   try {
     return realpathSync(p)
   } catch {

@@ -26,7 +26,6 @@
   --text-xl: 1.5rem;
   --text-2xl: 2rem;
   --leading: 1.5;
-  --tracking-mono: 0.05em; /* mono data labels uppercase 12 px +0.05em */
   --tracking-caps: 0.08em; /* status words and small-caps labels in Inter */
 
   --radius-card: 12px;
@@ -38,8 +37,6 @@
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
-  --space-6: 24px;
-  --space-8: 32px;
 
   --hairline: 1px;
   --inset-highlight: inset 0 1px 0 rgb(255 255 255 / 0.04); /* depth without shadows */
@@ -244,7 +241,6 @@
   --color-info: var(--info);
   --color-focus: var(--focus);
   --color-wave: var(--wave);
-  --color-figure: var(--figure-bg);
   --color-chrome: var(--chrome);
   --color-on-chrome: var(--on-chrome);
   --color-on-chrome-2: var(--on-chrome-2);

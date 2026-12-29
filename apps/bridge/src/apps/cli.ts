@@ -11,7 +11,8 @@ import { type AppCatalogT, matcherFor, readCatalog, writeCatalog } from './catal
 import { DirectConfig, type DirectConnector, realDirectConnector } from './direct.ts'
 import { escapeForTerminal, type ListenFn, runLogin } from './direct-oauth.ts'
 import { HOOK_MARKER, installHookSettings } from './hooks.ts'
-import { type ServerSecrets, serverIdOf } from './keychain.ts'
+import { defaultKeychainRunner, ServerSecrets, serverIdOf } from './keychain.ts'
+import { readLiveVersion } from './live-version.ts'
 import { appPaths } from './paths.ts'
 import { noteRevoke, revokeMatches } from './revoke-log.ts'
 import { type McpStatusSource, runScan, ScanStop } from './scan.ts'
@@ -58,10 +59,8 @@ export function homeAsAgentDir(env: BridgeEnv, dir: string): boolean {
   return real(dir) === real(env.userHome)
 }
 
-async function loadSecrets(env: BridgeEnv, deps: AppsCliDeps): Promise<ServerSecrets> {
-  if (deps.secrets) return deps.secrets
-  const k = await import('./keychain.ts')
-  return new k.ServerSecrets(k.defaultKeychainRunner(env.home))
+function loadSecrets(env: BridgeEnv, deps: AppsCliDeps): ServerSecrets {
+  return deps.secrets ?? new ServerSecrets(defaultKeychainRunner(env.home))
 }
 
 function pickServer(cat: AppCatalogT, name: string) {
@@ -96,7 +95,7 @@ export async function cmdApps(env: BridgeEnv, argv: string[], io: CliIO, deps: A
         io.err('talos-app: the agent folder is your home folder; run this from the agent folder or pass --agent-dir')
         return 1
       }
-      const secrets = await loadSecrets(env, deps)
+      const secrets = loadSecrets(env, deps)
       let source = deps.source
       if (!source) {
         const { resolveClaude, sdkStatusSource } = await import('./sdk-source.ts')
@@ -112,12 +111,7 @@ export async function cmdApps(env: BridgeEnv, argv: string[], io: CliIO, deps: A
           excludePlugins: values['exclude-plugin'] ?? [],
         })
       }
-      let liveVersion: string | undefined
-      try {
-        liveVersion = readFileSync(P.liveVersion, 'utf8').trim() || undefined
-      } catch {
-        // no live session recorded
-      }
+      const liveVersion = readLiveVersion(env.home)
       try {
         const r = await runScan({
           paths: P,
@@ -241,7 +235,7 @@ export async function cmdApps(env: BridgeEnv, argv: string[], io: CliIO, deps: A
       }
       const server = pickServer(c.catalog, name)
       const id = serverIdOf(server.server, server.source)
-      const secrets = await loadSecrets(env, deps)
+      const secrets = loadSecrets(env, deps)
       if (sub === 'logout') {
         try {
           await secrets.logout(id)
@@ -326,12 +320,7 @@ export async function appsDoctor(a: {
     s.resources.some((r) => r.state === 'approved' || r.state === 'needs_reapproval'),
   )
   a.add('ok', 'apps catalog', `rev ${c.catalog.rev}, ${eligible.length} server(s) with an approved app`)
-  let live: string | undefined
-  try {
-    live = readFileSync(P.liveVersion, 'utf8').trim() || undefined
-  } catch {
-    // no live session recorded yet
-  }
+  const live = readLiveVersion(a.env.home)
   if (live && live !== c.catalog.claude_code_version)
     a.add(
       'warn',

@@ -14,12 +14,9 @@ struct StatusMenuContent: View {
   @ObservedObject var allowUpdates: CloneConfirmCenter
   @ObservedObject var helper = SuperviseAgentHost.shared
   @ObservedObject private var movedAway = MovedAwayController.shared
-  /// A test seam: the facts and the update dot, for a picture of a state this Mac is not in.
-  var factsForTest: StatusMenuModel.Facts?
-  var updateReadyForTest: Bool?
   @Environment(\.openWindow) private var openWindow
 
-  private var facts: StatusMenuModel.Facts { factsForTest ?? model.menuFacts(web: web, status: status, helper: helper) }
+  private var facts: StatusMenuModel.Facts { model.menuFacts(web: web, status: status, helper: helper) }
 
   var body: some View {
     let facts = facts
@@ -50,7 +47,7 @@ struct StatusMenuContent: View {
     if facts.moved == nil, StatusMenuModel.showsConnect(setupNeeded: facts.setupNeeded, notConnected: facts.notConnected, fix: line.fix) {
       Button(MacWords.connectThisMac) { SignInAction.start(model: model) }
     }
-    if updateReadyForTest ?? updates.menuDot {
+    if updates.menuDot {
       Button(MacWords.installUpdate) { updates.menuChoice() }
     }
     if allowUpdates.pending != nil {

@@ -34,6 +34,16 @@ export function defaultIsExec(p: string): boolean {
   }
 }
 
+/** A regular file with an execute bit set (the mode, not the permission check of `defaultIsExec`). */
+export const isExecutableFile = (p: string): boolean => {
+  try {
+    const st = statSync(p)
+    return st.isFile() && (st.mode & 0o111) !== 0
+  } catch {
+    return false
+  }
+}
+
 /**
  * `auto` = `claude` on the launch PATH, else the installer's own folder under the launch HOME (claude-path.ts resolveClaude, the one
  * resolver for it); an absolute path must be an executable file.
@@ -41,17 +51,9 @@ export function defaultIsExec(p: string): boolean {
 export function resolveOnPath(program: string, env: Record<string, string>): string | null {
   const name = program === 'auto' ? 'claude' : program
   if (name === 'claude') return resolveClaude(env.PATH, undefined, env.HOME) ?? null
-  const isExec = (p: string) => {
-    try {
-      const st = statSync(p)
-      return st.isFile() && (st.mode & 0o111) !== 0
-    } catch {
-      return false
-    }
-  }
-  if (isAbsolute(name)) return isExec(name) ? name : null
+  if (isAbsolute(name)) return isExecutableFile(name) ? name : null
   // tmux is no agent: a test may use the one that is there
-  const fits = (p: string) => isExec(p) && (name === 'tmux' || mayRun(p))
+  const fits = (p: string) => isExecutableFile(p) && (name === 'tmux' || mayRun(p))
   for (const dir of (env.PATH ?? '').split(delimiter)) if (dir && fits(join(dir, name))) return join(dir, name)
   return null
 }

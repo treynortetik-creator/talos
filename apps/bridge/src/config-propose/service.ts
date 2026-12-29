@@ -1,14 +1,11 @@
 // O1: the agent changes the settings the table opens to it (AGENT_CONFIG_ALLOWLIST) and threads (create, rename, topic, icon,
-// alerts, own session, archive, parent: `threads.<id>.<field>`); THE BRIDGE writes it, never the agent. Owner ruling 2026-11-14:
-// when the owner asked in that thread (ownerAskedIn: his own words, within two hours, with no untrusted text since) and "Lock
-// Talos settings" is off, the change is made straight away and he is told in the thread what changed and how to undo it.
-// Otherwise (he did not ask, or the lock is on) it is a card he approves. A thread's own session may change its own thread only
-// (`opts.scope`, set by the hub). Every applied change names how to revert it and emits its named events. The list is checked at
-// propose time and again at write time on the payload actually written.
+// alerts, own session, archive, parent: `threads.<id>.<field>`); THE BRIDGE writes it, never the agent. A change the owner asked
+// for in that thread is made at once and told with its undo; otherwise it is a card he approves. A thread's own session may
+// change its own thread only (`opts.scope`, set by the hub). Every applied change names how to revert it and emits its named
+// events. The list is checked at propose time and again at write time on the payload actually written.
 //
 // Why it is safe to let a model start this: it can only name the paths of the closed list (never trust_mode, devices, keys, the
-// relay's passkey settings); the owner's own words in that thread are required for a direct change (a share, a hook event, a
-// lead's hand-off cancel them); every direct change is told to him at once with its undo; and the lock turns all of it into cards.
+// relay's passkey settings), and the lock turns all of it into cards.
 import {
   type AgentConfigPath,
   type AgentConfigT,
@@ -67,14 +64,12 @@ import { isRunNowCard } from '../schedules/run-card.ts'
 import { isScreenAllowCard } from '../screen-consent.ts'
 import { isChannelPluginKey } from '../supervisor/worker-plugins.ts'
 import { assertFrameFits } from '../transport.ts'
-import { OWNER_SPOKE_MS, ownerAskedAt, quietSince, SETTINGS_LOCKED } from '../trust.ts'
+import { ownerAskedAt, quietSince, SETTINGS_LOCKED } from '../trust.ts'
 import { keptInboxThreadIds, removeGoneInboxes } from '../worker/inbox.ts'
 import { folderIssue } from './folder-check.ts'
 import { isSetupChange, strictlyQuiet, touchesSetup } from './setup-gate.ts'
 import { plainChanges, plainUndo, setupLines, withFolderWords } from './setup-lines.ts'
 
-/** How recently the owner must have spoken in the thread for the agent to propose a setting there. */
-export { OWNER_SPOKE_MS, SETTINGS_LOCKED }
 /** Setting proposals an hour past which the agent is warned (Pantheon 2026-11-15: a warning, not a refusal). */
 export const PROPOSALS_PER_HOUR = 6
 export const MAX_PENDING_CONFIG_CARDS = 5
@@ -151,11 +146,6 @@ export class ConfigProposals {
     return folderIssue(cur, applyMergePatch(cur, patch) as AgentConfigT, this.ctx.config.folderRoots, scoped)
   }
 
-  /** The owner asked in `threadId` (see `ownerAskedIn`: his own words, within two hours, no untrusted text since). */
-  private ownerAsked(threadId: string): number | undefined {
-    return ownerAskedAt(this.ctx, threadId)
-  }
-
   async propose(args: Record<string, unknown>, opts: ProposeOpts = {}): Promise<ProposeResult> {
     const { ctx } = this
     const fail = (text: string): ProposeResult => ({ ok: false, text })
@@ -229,12 +219,8 @@ export class ConfigProposals {
       return fail(
         'Nothing was proposed: the app needs updating before it can preview themes. Ask the owner to update the relay and the app, then try again.',
       )
-    // The owner's ruling (2026-11-14): when he asked in this thread and the settings lock is off, the change is made, and he is
-    // told at once what changed and how to undo it (a wrong change is one tap to undo; a refused right one is friction). Not
-    // asked, or locked: a card, which is his check. The rows the agent may never name (trust_mode, devices, keys, the relay's
-    // passkey settings) are not on its list at all (settings-table.ts), so they never reach here.
-    // A theme too: applying it is the preview, and its undo line names "reset the theme" (Pantheon, 2026-11-14).
-    const askedAt = this.ownerAsked(threadId)
+    // A theme too: applying it is the preview, and its undo line names "reset the theme".
+    const askedAt = ownerAskedAt(ctx, threadId)
     const asked = askedAt !== undefined
     const locked = ctx.config.config.settings_lock === true
     // ADDING an always-allow is always a one-tap card, asked or not, lock or not (Pantheon 2026-11-14): it is a standing grant to
@@ -245,11 +231,8 @@ export class ConfigProposals {
     // text reached main since his words, because the fence is what holds those sessions back.
     const opensFence = resolved.changes.some((c) => c.path === 'dev.thread_fence' && c.new === false)
     const fenceQuiet = !opensFence || (askedAt !== undefined && quietSince(ctx, askedAt))
-    // The fields that set a thread's session up (its own session, folder, model, MCP list): the owner need not have asked in the last
-    // two hours; with the lock off the change is made when nothing outside reached the agent since his latest words (setup-gate.ts),
-    // else it is a card. Everything else keeps the two-hour rule above.
-    // Direct only when EVERY part passes its own rule: the setup parts need the lock off and a quiet agent, the rest today's rule
-    // (he asked in the last two hours, the fence's quiet, no always-allow add). One part failing makes the whole proposal a card.
+    // Direct only when EVERY part passes its own rule: the setup parts (setup-gate.ts) need the lock off and a quiet agent, the rest
+    // need that he asked in the last two hours, the fence's quiet and no always-allow add. One part failing makes the whole proposal a card.
     const setup = touchesSetup(resolved.changes)
     const hasOther = resolved.changes.some((c) => !isSetupChange(c))
     const quiet = !locked && addsAlways.length === 0 && strictlyQuiet(ctx, opts.scope)
@@ -373,10 +356,8 @@ export class ConfigProposals {
   }
 
   /**
-   * A change made with no card in between: the owner asked (two hours, a low change) or nothing outside reached the agent since
-   * he last spoke (the fields that set a session up). The same checks as an approved card (the closed list, current values, the
-   * folder on disk, `applyPatch`). The owner is told in the thread, in words that name old and new and
-   * how to revert it.
+   * A change made with no card in between. The same checks as an approved card (the closed list, current values, the folder on
+   * disk, `applyPatch`). The owner is told in the thread, in words that name old and new and how to revert it.
    */
   private async applyDirect(
     threadId: string,
@@ -531,16 +512,8 @@ export class ConfigProposals {
         if (told || p.data.changes.every((c) => fresh(c.path, c.new))) {
           ok = true
           // the restart may have come before the line was posted; its fixed id says whether it was
-          if (!ctx.store.getMessage(toldId(row.id)))
-            await this.tellOwner(
-              row.thread_id,
-              p.data.changes.map((c) => ({ path: c.path, old: c.old, new: c.new })),
-              toldId(row.id),
-            )
-          text = savedText(
-            p.data.changes.map((c) => ({ path: c.path, old: c.old, new: c.new })),
-            ctx.config.config,
-          )
+          if (!told) await this.tellOwner(row.thread_id, p.data.changes, toldId(row.id))
+          text = savedText(p.data.changes, ctx.config.config)
         } else if (p.data.changes.every((c) => fresh(c.path, c.old)))
           text = 'The bridge restarted before this was saved. Nothing was changed. Ask again.'
       }

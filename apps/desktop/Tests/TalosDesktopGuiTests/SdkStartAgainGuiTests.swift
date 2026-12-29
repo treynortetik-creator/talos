@@ -89,8 +89,11 @@ struct SdkStartAgainGuiTests {
     ptyRecorder(pty)
     SuperviseAgentHost.shared.notePress(nil, site: .statusMenu)
     #expect(SuperviseAgentHost.shared.ownerPress == nil)
-    m.restartFromPress(site: .statusMenu)  // a test has no current event: fail closed, the plain runner
+    SignInAction.wire(model: m)
+    PairingController.shared.startAgent?(false)  // the pairing window's Start Talos
     #expect(await waitFor { calls.list.contains(Self.startCall) })
+    m.restartFromPress(site: .statusMenu)  // a test has no current event: fail closed, the plain runner
+    #expect(await waitFor { calls.list.filter { $0 == Self.startCall }.count == 2 })
     #expect(pty.list.isEmpty)
   }
 }

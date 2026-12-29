@@ -8,7 +8,7 @@ import { check, forgetModels, GEMINI_LINES, gemini, OWN_ARGS } from './driver.ts
 import { signIn } from './login.ts'
 
 export const geminiWay = (d: SignInDeps): SignInWay => ({
-  ...{ id: gemini.id, name: gemini.name, code: 'brought back', missing: GEMINI_LINES.missing, forgetModels, signIn },
+  ...{ id: gemini.id, code: 'brought back', missing: GEMINI_LINES.missing, forgetModels, signIn },
   signedIn: () => signedIn(d.home),
   find: () => check(d.env(), d.home),
   // the program's own `logout` would go to the person's keychain too, so the file goes and nothing else

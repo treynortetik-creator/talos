@@ -120,11 +120,6 @@ export function utcStartToken(utcText: string | null): string | null {
   return Number.isFinite(epoch) ? `utc:${epoch}` : null
 }
 
-/** Start identity written by join locks: the same token as `processStartTime` (an older lock's local ps time has no known time zone). */
-export function joinLockStartTime(pid: number, platform = process.platform): string | null {
-  return processStartTime(pid, { platform })
-}
-
 /**
  * Whether a stored start time names the process whose start time now reads `current`. Equal tokens do. A value an older build
  * wrote on macOS is ps's local-time text; it is read in the zone the machine is in now, which holds for the first launch after

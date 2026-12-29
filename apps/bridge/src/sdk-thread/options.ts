@@ -14,15 +14,12 @@
 // (`extraArgs['mcp-config']`, `settings`), the worker's prompt text goes in the SDK's initialize message (`systemPrompt.append`), and
 // the owner's token-file login goes into the child's environment only.
 //
-// Billing: the session runs on the owner's own login, as the pane does. So the key, provider and endpoint variables (BILLING_ENV) are
-// taken out of the child's environment, with one audit line that names them (never a value). The settings the child loads are
-// checked by the runner (checks.ts), which refuses a start that would bill per token. No `--bare` (it ignores the login) and no
-// `canUseTool` here: the runner adds its own per thread (can-use-tool.ts), and the hooks still decide first.
-import { readFileSync } from 'node:fs'
+// No `canUseTool` here: the runner adds its own per thread (can-use-tool.ts), and the hooks still decide first.
 import { resolve } from 'node:path'
 import type { Options, PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import type { WorkerPlan } from '@talos-app/protocol'
 import { BILLING_ENV } from '../claude-env.ts'
+import { readTextOrNull } from '../fsutil.ts'
 import { realFileSync } from '../real-file.ts'
 import { dropTokenEnv } from '../supervisor/launch-env.ts'
 import { clean as cleanLaunchEnv } from '../supervisor/tmux-host.ts'
@@ -48,14 +45,6 @@ export type SdkOptionDeps = {
 
 const MODES: readonly string[] = ['default', 'acceptEdits', 'bypassPermissions', 'plan', 'dontAsk', 'auto']
 
-const readText = (p: string): string | null => {
-  try {
-    return readFileSync(p, 'utf8')
-  } catch {
-    return null
-  }
-}
-
 /** The thread's id, from the launch's session name (`t-<thread>`). */
 export const threadOfLaunch = (session: string): string => session.replace(/^t-/, '')
 
@@ -66,7 +55,7 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
   if (!program) throw new SdkOptionsRefused('the plan has no program')
   if (argv.includes('--bare')) throw new SdkOptionsRefused('--bare ignores the login: an SDK thread never uses it')
   const realFile = deps.realFile ?? realFileSync
-  const readFile = deps.readFile ?? readText
+  const readFile = deps.readFile ?? readTextOrNull
 
   let settingsArg: string | undefined
   let settingSources: string | undefined
@@ -181,7 +170,7 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
     // child has no permission prompt tool, so a tool no allow rule covers is refused. These are the worker's own
     // inbox and reply, its plan and a read of the app's Help, nothing else (worker-allow.ts CHANNEL_TOOLS).
     allowedTools: [...CHANNEL_TOOLS, ...fleetToolsFor(deps)],
-    env: claudeQueryEnvironment(env, false, undefined, resume !== undefined),
+    env: claudeQueryEnvironment(env, resume !== undefined),
     ...(settingsArg !== undefined ? { settings: settingsArg } : {}),
     strictMcpConfig: true,
     ...(model !== undefined ? { model } : {}),

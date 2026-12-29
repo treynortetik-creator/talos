@@ -40,8 +40,7 @@ final class SupervisorController: ObservableObject {
   @Published var adoptNote: String = ""
   /// "Find a running session" is reading the other session (the login shell and `claude`, up to about 20 s), off the main thread.
   @Published private(set) var adoptLooking = false
-  /// The three reads behind "Find a running session". They block, so they never run on the main thread. Tests replace them.
-  var adoptLookup: @Sendable (Supervisor, SystemProbe, DesktopConfig) -> AdoptLookup = SupervisorController.lookForSession
+  private static let lookingNote = "Looking for a running session…"
   /// Bumps when Create, Adopt, Choose, Import or Adopt-a-session rewrites the config, so an open Settings window reloads its text boxes.
   @Published var configRevision = 0
 
@@ -62,8 +61,6 @@ final class SupervisorController: ObservableObject {
   var movingHome = false
   /// The app's own environment as it was at launch: the home is judged against it, not against a later `setenv`.
   let launchEnv: [String: String]
-  /// Whether a thread session may be running from the manager's home (a lock read). Tests replace it.
-  var workersMayRun: @MainActor (WorkerManager) -> Bool = { $0.snapshot().anyMayBeRunning }
   let workerBox = WorkerBox()
   /// The app's own updater (AutoUpdateWiring.swift); nil until set up, and never for a desktop.json that cannot be read.
   var autoUpdater: AutoUpdater?
@@ -341,7 +338,7 @@ final class SupervisorController: ObservableObject {
     let cfg = supervisor.currentConfig()
     let env = launchEnv
     let wanted = Self.talosHome(cfg: cfg, env: env)
-    switch TalosHomeChange.plan(built: workersHome, wanted: wanted, workersMayRun: workersMayRun(old), pythonBundled: BundledPython.isBundled) {
+    switch TalosHomeChange.plan(built: workersHome, wanted: wanted, workersMayRun: old.snapshot().anyMayBeRunning, pythonBundled: BundledPython.isBundled) {
     case .same:
       if notice.hasPrefix(TalosHomeChange.restartPrefix) { notice = "" }
     case .restartNeeded:
@@ -456,8 +453,6 @@ final class SupervisorController: ObservableObject {
     WorkerManager.makeLaunchSource(cfg, loginEnv: loginEnv, home: NSHomeDirectory())
   }
 
-  /// How many times tmux was looked for (it runs `tmux -V`). A test asserts a window being open adds none.
-  nonisolated(unsafe) static var findTmuxCalls = 0
   private static let findTmuxLock = NSLock()
   /// What the probe said about each tmux path in this launch (guarded by `findTmuxLock`).
   nonisolated(unsafe) private static var probed: [String: TmuxHealth.Check] = [:]
@@ -467,7 +462,6 @@ final class SupervisorController: ObservableObject {
   /// The tmux the app uses, and how it was judged. `tried` is the one that was found and asked, `path` is it when it answered. The copy
   /// inside the app is asked once per app version (`TmuxHealth`); one the owner installed is asked every time.
   static func locateTmux(env: [String: String]) -> (path: String?, tried: String?, check: TmuxHealth.Check?) {
-    findTmuxLock.withLock { findTmuxCalls += 1 }
     // the process PATH, then Homebrew and ~/.local (a Finder or login-item launch has none of them on its PATH)
     guard
       let t = TalosAppLocator.findTmux(
@@ -826,18 +820,18 @@ final class SupervisorController: ObservableObject {
   /// says "Looking…" meanwhile and a second click while one search runs does nothing.
   func findSessionToAdopt() {
     guard !adoptLooking else {
-      adoptNote = AdoptLookup.looking  // one search at a time; the window still says so
+      adoptNote = Self.lookingNote  // one search at a time; the window still says so
       return
     }
     adoptLooking = true
     adopt = nil
-    adoptNote = AdoptLookup.looking
-    let lookup = adoptLookup
+    adoptNote = Self.lookingNote
     let sup = supervisor
     let probe: SystemProbe = self.probe
     let cfg = configNow
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let found = lookup(sup, probe, cfg)
+      // the reads block (the login shell, `claude`): never on the main thread
+      let found = SessionLookup.look(blockers: sup.takeoverBlockers(), claudePath: cfg.claudePath, probe: probe)
       Task { @MainActor in
         guard let self else { return }
         self.adoptLooking = false
@@ -845,12 +839,6 @@ final class SupervisorController: ObservableObject {
         self.adoptNote = found.note
       }
     }
-  }
-
-  /// The blocking half of "Find a running session". Never on the main thread.
-  nonisolated static func lookForSession(supervisor: Supervisor, probe: SystemProbe, cfg: DesktopConfig) -> AdoptLookup {
-    let found = SessionLookup.look(blockers: supervisor.takeoverBlockers(), claudePath: cfg.claudePath, probe: probe)
-    return AdoptLookup(plan: found.plan, note: found.note)
   }
 
   func continueAdopt() {
@@ -885,11 +873,4 @@ extension WorkerBox: NeedsYouPopupSource {
     guard let m = manager else { return completion(.nothing(.notOffered)) }
     m.popupAnswer(thread: thread, dialogId: dialogId, action: action, completion: completion)
   }
-}
-
-/// What "Find a running session" found: the plan to show, or nil with the reason in `note`.
-struct AdoptLookup: Sendable, Equatable {
-  static let looking = "Looking for a running session…"
-  var plan: AdoptPlan?
-  var note: String
 }

@@ -18,12 +18,8 @@ capture it. That intersection is the research queue, it is explainable to the us
 and it DRAINS — every dive that fills a stub removes it from the ranking. An
 importance-ranker never terminates.
 
-⚠️ MENTION FREQUENCY IS NOT THE SIGNAL, and this is not hypothetical. A profile-refresh
-script in the reference agent this kit came from originally counted any dated file
-containing an entity's name as "activity." Writing an artifact that merely name-dropped a
-project re-flagged its profile, twice, before anyone diagnosed it. Counting mentions finds whatever is
-verbose. Counting inbound links finds what is load-bearing.
-
+⚠️ MENTION FREQUENCY IS NOT THE SIGNAL. Counting mentions finds whatever is verbose. Counting inbound links finds what is
+load-bearing.
 WHAT SCORES
 -----------
   dangling      a [[link]] whose target file does not exist at all.       weight 3.0

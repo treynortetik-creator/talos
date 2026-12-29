@@ -77,9 +77,6 @@ export type BridgeStatusFile = {
   updated_at: string
 }
 
-/** A key any writer may leave out; `STATUS_KEYS` are the ones always there (but see `permission_relay_declared`). */
-export const STATUS_OPTIONAL_KEYS = ['app_path'] as const
-
 /**
  * The folder a TALOS_APP_BUNDLE value names, or undefined: only an absolute path ending in .app that is a folder now (a link to one
  * stands for the real folder). Anything else, a relative path, a file, a missing folder or a path with a control character, is no answer.
@@ -100,7 +97,7 @@ export type GovernorStateT = (typeof GOVERNOR_STATES)[number]
 
 /**
  * The keys a reader may rely on (a test pins them), except that SDK Main leaves out `permission_relay_declared`. Beyond these and
- * `STATUS_OPTIONAL_KEYS` nothing is ever written.
+ * the optional `app_path` nothing is ever written.
  */
 export const STATUS_KEYS = [
   'v',
@@ -292,13 +289,13 @@ export class StatusWriter {
   /** Writes now, then every 15 s. */
   start() {
     if (this.state !== 'on') return
-    this.write(true)
+    this.writeNow()
     this.schedule()
   }
 
   /** Something changed (connected, closed, config): write now if the content differs from the last write. */
   poke() {
-    if (this.state === 'on') this.write(false)
+    if (this.state === 'on') this.writeNow(undefined, false)
     else if (this.state === 'superseded') this.restateTrouble()
   }
 
@@ -347,7 +344,7 @@ export class StatusWriter {
   private schedule() {
     if (this.state !== 'on') return
     this.timer = this.o.clock.setTimeout(() => {
-      this.write(true)
+      this.writeNow()
       this.schedule()
     }, this.o.heartbeatMs ?? STATUS_HEARTBEAT_MS)
   }
@@ -358,10 +355,6 @@ export class StatusWriter {
     if (!existing || existing.instance === this.o.instance) return false
     if (existing.started_at <= this.startedAt) return false
     return (this.o.alive ?? defaultAlive)(existing.pid)
-  }
-
-  private write(force: boolean) {
-    this.writeNow(undefined, force)
   }
 
   private writeNow(modeOverride?: StatusMode, force = true) {

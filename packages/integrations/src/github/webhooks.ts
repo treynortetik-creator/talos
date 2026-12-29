@@ -114,6 +114,11 @@ export function normalizeWebhook(raw: RawDelivery, conn: NormalizeConnection): N
           issue.updated_at,
         ),
       ]
+    if (action === 'edited') {
+      const previousBody = getPointer(p, '/changes/body/from')
+      if (previousBody !== null && typeof previousBody !== 'string') return []
+      if (mentions(previousBody, me)) return []
+    }
     if ((action === 'opened' || action === 'edited') && mentions(issue.body, me))
       return [
         mk(
@@ -213,63 +218,4 @@ export function normalizeWebhook(raw: RawDelivery, conn: NormalizeConnection): N
       ]
   }
   return []
-}
-
-// ---- creating the webhooks with a fine-grained token (Webhooks: read and write) ----------------------------------------
-
-export const GITHUB_HOOK_EVENTS = [
-  'issues',
-  'issue_comment',
-  'pull_request',
-  'pull_request_review',
-  'pull_request_review_comment',
-  'workflow_run',
-]
-
-export type CreateHookResult = { repo: string; ok: boolean; hookId?: number; error?: string }
-
-/**
- * Creates one webhook per repo (`POST /repos/{owner}/{repo}/hooks`). The token is used for these calls only; the caller
- * discards it afterwards unless the owner ticked auto-repair. Never throws; errors carry no token text.
- */
-export async function createRepoWebhooks(args: {
-  fetch: typeof fetch
-  token: string
-  repos: string[]
-  hookUrl: string
-  secret: string
-}): Promise<CreateHookResult[]> {
-  const out: CreateHookResult[] = []
-  for (const repo of args.repos) {
-    if (!/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo) || repo.includes('..')) {
-      out.push({ repo, ok: false, error: 'bad_repo_name' })
-      continue
-    }
-    try {
-      const res = await args.fetch(`https://api.github.com/repos/${repo}/hooks`, {
-        method: 'POST',
-        headers: {
-          accept: 'application/vnd.github+json',
-          authorization: `Bearer ${args.token}`,
-          'content-type': 'application/json',
-          'x-github-api-version': '2022-11-28',
-          'user-agent': 'talos-app-github/1',
-        },
-        body: JSON.stringify({
-          name: 'web',
-          active: true,
-          events: GITHUB_HOOK_EVENTS,
-          config: { url: args.hookUrl, content_type: 'json', secret: args.secret, insecure_ssl: '0' },
-        }),
-        signal: AbortSignal.timeout(15_000),
-      })
-      if (res.status === 201) {
-        const j: unknown = await res.json().catch(() => undefined)
-        out.push({ repo, ok: true, ...(isRecord(j) && typeof j.id === 'number' ? { hookId: j.id } : {}) })
-      } else out.push({ repo, ok: false, error: `github_${res.status}` })
-    } catch {
-      out.push({ repo, ok: false, error: 'network_error' })
-    }
-  }
-  return out
 }

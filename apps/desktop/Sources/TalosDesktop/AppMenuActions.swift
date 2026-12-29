@@ -84,10 +84,6 @@ enum HelpRouter {
 /// What each top-menu item does.
 @MainActor
 enum AppMenuActions {
-  /// The Window menu's "Show Companion": the same switch (`companion.enabled`) as the menu bar item, the setup screen
-  /// and Settings.
-  static func toggleCompanion(_ c: CompanionController = .shared) { c.isEnabled.toggle() }
-
   static func perform(_ a: AppMenuSpec.Action, model: SupervisorController, web: WebController = .shared, open: (String) -> Void) {
     func window(_ id: String) {
       open(id)
@@ -107,7 +103,7 @@ enum AppMenuActions {
       TerminalWindowController.shared.attach(model: model)
       TerminalWindowController.shared.show()
     case .quickCompose: QuickCompose.shared.show(anchor: QuickCompose.shared.anchorProvider?())
-    case .companionToggle: toggleCompanion()
+    case .companionToggle: CompanionController.shared.isEnabled.toggle()
     case .signIn: SignInAction.start(model: model)
     case .signOut: SignOutAction.run(web: web)
     case .quit: model.quitFromMenu()

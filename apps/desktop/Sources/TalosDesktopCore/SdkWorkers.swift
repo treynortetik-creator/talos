@@ -9,23 +9,13 @@ public enum SdkWorkers {
     public var id: String
     /// workers.json's word: off, starting, live (idle), busy (in a turn), parking, stopping, parked, failed.
     public var state: String
-    public var errorCode: String?
-    /// ISO time of the last turn or message, as the entry has it.
-    public var lastActiveAt: String?
-    /// End of the runner's switch hold (ms since 1970), while the thread changes runtime.
-    public var switchingUntil: Double?
     /// Its session is up and runs background work (`sdk_background` names it): a restart of the helper ends that work, in a turn or not.
     public var background: Bool
     /// Start of the newest task still running. Later turns leave this time alone.
     public var backgroundStartedAt: Date?
-    public init(
-      id: String, state: String, errorCode: String? = nil, lastActiveAt: String? = nil, switchingUntil: Double? = nil, background: Bool = false
-    ) {
+    public init(id: String, state: String, background: Bool = false) {
       self.id = id
       self.state = state
-      self.errorCode = errorCode
-      self.lastActiveAt = lastActiveAt
-      self.switchingUntil = switchingUntil
       self.background = background
     }
   }
@@ -61,12 +51,10 @@ public enum SdkWorkers {
     for (id, v) in threads where WorkerSpec.isThreadId(id) {
       // an entry that is not an object still means the runner lists the thread: it holds it, state unknown
       let e = v as? [String: Any] ?? [:]
-      let err = (e["error"] as? [String: Any])?["code"] as? String
       let state = e["state"] as? String ?? "unknown"
       let work = e["sdk_background"] as? [Any] ?? []
       out[id] = Thread(
-        id: id, state: state, errorCode: err, lastActiveAt: e["last_active_at"] as? String,
-        switchingUntil: (e["sdk_switching_until"] as? NSNumber)?.doubleValue,
+        id: id, state: state,
         background: !work.isEmpty && (state == "live" || state == "busy"))
       if out[id]?.background == true, let start = e["sdk_background_started_at"] as? Double {
         out[id]?.backgroundStartedAt = Date(timeIntervalSince1970: start / 1000)

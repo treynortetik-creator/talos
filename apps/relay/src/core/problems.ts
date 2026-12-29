@@ -8,7 +8,6 @@ import {
   framesFromV8Stack,
   newUlid,
   PROBLEM_LIMITS,
-  PROBLEMS_FEATURE,
   PROTOCOL_VERSION,
   Problem,
   type ProblemT,
@@ -22,13 +21,8 @@ import { rateLimit, requireCsrf, requireSession } from '../auth/contract.ts'
 import type { AppEnv, RelayServices } from '../services.ts'
 import { VERSION } from '../version.ts'
 import { reportIdTaken } from './bug-reports.ts'
-import { registerRelayFeature } from './features.ts'
 import { scrubError } from './log.ts'
 import { findRuntime } from './runtime.ts'
-
-export function registerProblems(_services: RelayServices): void {
-  registerRelayFeature(PROBLEMS_FEATURE)
-}
 
 /** What the Mac gets for a relay-made error. Class name and message only; the stack is cut to names and positions. */
 export function relayProblemFrom(err: unknown, now: number, fatal = false): ProblemT {

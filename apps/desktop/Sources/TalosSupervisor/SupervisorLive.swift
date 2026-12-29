@@ -115,12 +115,10 @@ extension Supervisor {
       if over { needsYou = Self.alarmUnderneath(l, phase: phase, devDialogOnScreen: dialogOnScreen) }
     }
 
-    // Dialog stall (4.3 step 3): no output for 60 s and a dialog on screen. The generic "a dialog needs you" is the
-    // fallback for dialogs nothing above has already named: while the dev-channel dialog is still on screen and the
-    // cold-start or refused-restart question about it is held, the stall must not replace it with the vaguer one. A
-    // different dialog (trust, consent, login) is not covered by that question, so the stall still raises for it. Nor does the dev-channel
-    // dialog stall once our own Enter is on its way and the start is still starting: it is answered, and the screen only has to catch
-    // up. A dev-channel dialog that shows up again after the notice (a running session) still stalls.
+    // Dialog stall (4.3 step 3): no output for 60 s and a dialog on screen. The generic "a dialog needs you" is the fallback for dialogs
+    // nothing above has already named: a held cold-start or refused-restart question about the dev-channel dialog is not replaced by the
+    // vaguer one, and that dialog does not stall once our own Enter is on its way and the start is still starting (the screen only has to
+    // catch up). Another dialog (trust, consent, login), or a dev-channel dialog that shows up again after the notice, still stalls.
     // Read only with a dialog up (a tmux call each time); the output that drew the dialog starts its quiet, so a pane found already on a
     // dialog (an attach after a relaunch) waits the full `dialogStall` from the first look.
     if screen.isDialog, let output = host.lastOutputAt(), output != l.outputSeen {
@@ -299,9 +297,7 @@ extension Supervisor {
   }
 
   /// The one place Main's conversation id is replaced, for the pane's reported id (above) and the SDK host's hand-off
-  /// (`applySessionHandoff`): the old id goes to the end of `previousIds` (no repeats, the last five), the first-start confirmation is
-  /// kept only when `keepConfirm`, the new id is saved, the host's marker follows when there is a pane host (`marksHost`), and the
-  /// `session_id_changed` line is written. `handoff` carries the hand-off's own list and its `conversation_seen`.
+  /// (`applySessionHandoff`). `handoff` carries the hand-off's own list and its `conversation_seen`.
   func adoptSessionId(
     _ sid: String, replacing old: String?, keepConfirm: Bool, marksHost: Bool, handoff: DesktopSessionHandoff.Handoff? = nil
   ) {

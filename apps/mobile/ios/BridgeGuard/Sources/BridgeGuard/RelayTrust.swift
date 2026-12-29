@@ -193,8 +193,6 @@ public struct AttestSchedule: Sendable {
 
     public init() {}
 
-    public var isRunning: Bool { inFlight }
-
     /// True when one may start now (and marks it running). A clock that stepped back counts as inside the gap.
     public mutating func begin(at now: Date, fromPage: Bool) -> Bool {
         guard !inFlight else { return false }

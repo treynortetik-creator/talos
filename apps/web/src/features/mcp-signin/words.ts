@@ -1,6 +1,5 @@
 // The words of the sign-in card and of what happens when the start does not go through. The app's own, whatever the message says.
 export const MCP_SIGN_IN_UI = {
-  title: (server: string) => `Sign in to ${server}`,
   openPage: (server: string) => `Sign in to ${server}`,
   fromMain: (agent: string, server: string) =>
     `Sign in from ${agent}. Once ${agent} is signed in to ${server}, run /mcp reconnect ${server} here.`,

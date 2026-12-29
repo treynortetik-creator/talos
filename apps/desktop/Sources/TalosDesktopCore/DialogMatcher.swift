@@ -1,11 +1,7 @@
 import Foundation
 
-/// Reads the agent's screen (DESKTOP-SPEC 4.3 steps 3 and 7, 4.4). Every CLI string lives in `Strings`, pinned to the
-/// tested CLI range; an unknown screen is never answered, only reported.
+/// Reads the agent's screen (DESKTOP-SPEC 4.3 steps 3 and 7, 4.4). Every CLI string lives in `Strings`; an unknown screen is never answered, only reported.
 public enum DialogMatcher {
-  /// The CLI versions these strings were read from (OBSERVED in the 2.1.312 binary, 2026-10-29/30).
-  public static let testedCLIVersions: ClosedRange<CLIVersion> = CLIVersion(2, 1, 312)...CLIVersion(2, 1, 312)
-
   public enum Strings {
     public static let devTitle = "WARNING: Loading development channels"
     public static let channelsPrefix = "Channels:"
@@ -379,7 +375,7 @@ public enum DialogMatcher {
 }
 
 /// `claude --version` → `2.1.312 (Claude Code)`.
-public struct CLIVersion: Comparable, Hashable, Sendable, CustomStringConvertible {
+public struct CLIVersion: Hashable, Sendable, CustomStringConvertible {
   public var major: Int, minor: Int, patch: Int
   public init(_ major: Int, _ minor: Int, _ patch: Int) {
     self.major = major
@@ -392,10 +388,6 @@ public struct CLIVersion: Comparable, Hashable, Sendable, CustomStringConvertibl
     let nums = tok.split(separator: ".").map { Int($0) }
     guard nums.count == 3, let a = nums[0], let b = nums[1], let c = nums[2] else { return nil }
     return CLIVersion(a, b, c)
-  }
-
-  public static func < (l: CLIVersion, r: CLIVersion) -> Bool {
-    (l.major, l.minor, l.patch) < (r.major, r.minor, r.patch)
   }
 
   public var description: String { "\(major).\(minor).\(patch)" }

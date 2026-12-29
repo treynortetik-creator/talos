@@ -75,8 +75,7 @@ export function inlineCommands(text: string): string[] {
     const b = list[p]
     if (b === undefined) continue
     const close = runs[b] as Run
-    let span = s.slice(open.at + open.len, close.at).replace(/\n/g, ' ')
-    if (span.length > 2 && span.startsWith(' ') && span.endsWith(' ') && span.trim() !== '') span = span.slice(1, -1)
+    const span = s.slice(open.at + open.len, close.at).replace(/\n/g, ' ')
     a = b // the closer is spent
     const words = span.trim().split(/\s+/)
     if (words.length >= 2 && WORDS.has(words[0] as string)) found.push(span.trim())

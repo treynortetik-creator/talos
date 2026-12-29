@@ -21,7 +21,6 @@ export { escHintShown } from './cut-turn.ts'
 export {
   type LoggedWorkerEvent,
   logWorkerEvents,
-  readWorkerEvents,
   WORKER_EVENTS_AHEAD_MS,
   WORKER_EVENTS_FILE,
   WORKER_EVENTS_READ_CAP,
@@ -36,7 +35,6 @@ export type {
   WorkerLifecycle,
   WorkerSnapshot,
 } from './interface.ts'
-export type { LifecycleClock } from './lifecycle.ts'
 
 // The bridge reads worker events through this entry point. Only the supervisor builds the manager.
 export const createWorkerLifecycle: typeof import('./lifecycle.ts').createWorkerLifecycle = (...args) => {
@@ -44,7 +42,7 @@ export const createWorkerLifecycle: typeof import('./lifecycle.ts').createWorker
   return lifecycle.createWorkerLifecycle(...args)
 }
 // and the shared files the runner keeps beside the pane engine (nonce, wake and control)
-export { giveSession, HANDOFF_FILE, type Handoff, peekHandoff, SDK_HOLD_S, takeHandoff, takeSession } from './switch.ts'
+export { giveSession, HANDOFF_FILE, type Handoff, peekHandoff, SDK_HOLD_S, takeHandoff } from './switch.ts'
 export { quietWake, WakeNotices } from './wake-notices.ts'
 export { decideControl } from './wake-reader.ts'
 export { SLOT_STATES } from './worker-cap.ts'

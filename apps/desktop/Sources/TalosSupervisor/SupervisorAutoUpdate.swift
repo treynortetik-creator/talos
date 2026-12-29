@@ -152,6 +152,7 @@ extension Supervisor {
   /// be read, "" when it is empty. The screen is all there is to read, so this is never promised to be exact.
   func mainDraftRead() -> (text: String, partial: Bool)? {
     guard let rows = host.visibleRows(), let raw = PointerTyper.boxText(rows: rows), let box = PointerTyper.inputBox(rows: rows) else { return nil }
+    guard mainDraftPresent(rows) else { return ("", false) }  // Claude's grey suggestion is not the owner's text
     let text = DraftNote.clean(raw)
     // the box's top rule is the first row of the pane: older lines of a long draft have scrolled out of sight
     return (text, DraftNote.looksPartial(text: text, boxStartsAtTop: box.lowerBound <= 1))

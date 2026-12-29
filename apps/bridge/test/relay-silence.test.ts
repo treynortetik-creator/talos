@@ -59,7 +59,10 @@ describe('RelaySilence', () => {
     expect(r.posts[0]?.url).toBe(URL_OK)
     await r.awake(60 * MIN)
     expect(r.posts).toHaveLength(1)
-    expect(r.s.inOutage).toBe(true)
+    r.setConnected(true)
+    await r.awake(MIN)
+    await new Promise((done) => setTimeout(done, 0))
+    expect(r.posts).toHaveLength(2)
   })
 
   test('sleep is not silence: a Mac that slept for hours does not alert on waking', async () => {

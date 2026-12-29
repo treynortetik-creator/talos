@@ -57,10 +57,7 @@ export type RestartWords = {
   notWritten: string
 }
 
-/**
- * The Mac's words, byte for byte as they were before Linux had a supervisor (Fable R1-8: pinned sentence by sentence in
- * restart-main.test.ts). Only `restart_limit` is new (the Mac never writes it).
- */
+/** The Mac's words, byte for byte. */
 const MAC_REASONS: Record<MainRestartReasonT, string> = {
   launch_changed:
     'The way Main starts has changed since the owner last confirmed it at the Mac, so its startup warning would not be answered and Main would wait at it.',

@@ -27,18 +27,13 @@ extension InviteInput {
   private static let leadSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}\u{2019}<(" + invisible))
   private static let trailSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}\u{2019}>).,;:!?" + invisible))
 
-  /// The invite in `text`, or nil. Wrappers and trailing punctuation come off in any order until nothing moves.
+  /// The invite in `text`, or nil. Wrappers and trailing punctuation come off.
   public static func parse(_ text: String) -> Parsed? {
     guard text.utf16.count <= 2048 else { return nil }
-    var s = text
-    while true {
-      var u = Substring(s).unicodeScalars
-      while let f = u.first, leadSet.contains(f) { u.removeFirst() }
-      while let l = u.last, trailSet.contains(l) { u.removeLast() }
-      let next = String(u)
-      if next == s { break }
-      s = next
-    }
+    var u = Substring(text).unicodeScalars
+    while let f = u.first, leadSet.contains(f) { u.removeFirst() }
+    while let l = u.last, trailSet.contains(l) { u.removeLast() }
+    let s = String(u)
     // ASCII only, no space inside, no percent escape: nothing a URL reader would rewrite
     guard !s.isEmpty, !s.contains("%"), s.unicodeScalars.allSatisfy({ (0x21...0x7E).contains($0.value) }) else { return nil }
     var rest = Substring(s)

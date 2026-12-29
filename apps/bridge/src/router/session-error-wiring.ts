@@ -1,6 +1,5 @@
 // The router's side of "a thread session stopped on an error": builds the card (ctx.sessionErrors) and the transcript watch from the
 // router's own pieces, so router.ts only constructs it and ticks it.
-import { claudeConfigDir } from '../claude-dir.ts'
 import type { BridgeContext } from '../context.ts'
 import type { Notification } from '../notify.ts'
 import type { WorkersReader } from '../worker/files.ts'
@@ -10,6 +9,7 @@ import { lastRecordUuid, SessionErrorWatch, SINCE_SLACK_MS } from './session-err
 import { stopToldKey } from './stop-watch.ts'
 import { noteStopRecord } from './stop-wiring.ts'
 import { turnEndedSince } from './update-resend.ts'
+import { safeClaudeDir } from './worker-context.ts'
 
 export function wireSessionErrors(
   ctx: BridgeContext,
@@ -23,13 +23,7 @@ export function wireSessionErrors(
     workers: () => WorkersReader
   },
 ): SessionErrorWatch {
-  const claudeDir = () => {
-    try {
-      return claudeConfigDir(ctx.env.userHome, ctx.env.claudeConfigDir)
-    } catch {
-      return undefined // a CLAUDE_CONFIG_DIR that is not absolute: nothing to read
-    }
-  }
+  const claudeDir = () => safeClaudeDir(ctx.env.userHome, ctx.env.claudeConfigDir)
   ctx.sessionErrors = new SessionErrorCards(ctx, {
     held: deps.held,
     workers: deps.workers,

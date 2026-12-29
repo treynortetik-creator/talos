@@ -349,5 +349,4 @@ export function treeHash(dir: string): string {
   return h.digest('hex')
 }
 
-export const FLAGS = ['--plugin-dir', MOD, '--dangerously-load-development-channels', 'server:talos-app']
 export const mac = { TALOS_INSTALL_OS: 'Darwin' }

@@ -45,6 +45,8 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   const connection = useTalos((s) => s.connection)
   const online = useTalos((s) => s.presence.bridge_online)
   const superseded = useTalos((s) => s.presence.superseded)
+  /** Which helper on the Mac is there: a new one that takes over within a second never shows as offline. */
+  const helper = useTalos((s) => s.presence.features_at)
   // a click's `mods` go only when the relay AND the Mac list them: both parse strictly, and an older one refuses the click
   const clickMods = useTalos(
     (s) =>
@@ -61,6 +63,7 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   const autoOpened = useRef(false)
   /** One fresh open after the Mac went away or the connection dropped before the first picture. */
   const retry = useRef(false)
+  const openedOn = useRef(helper)
   const phase = useRef(view.phase)
   phase.current = view.phase
   /** The box the picture is shown in, in the screen's own pixels. */
@@ -97,19 +100,20 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
     (install = false) => {
       if (unavailable) return
       retry.current = false
+      openedOn.current = helper
       const { maxW, maxH } = boxNow()
       setInput({ waiting: 0, notSent: 0 })
       setKeyboard(false)
       void session.start(maxW, maxH, install)
     },
-    [session, unavailable, boxNow],
+    [session, unavailable, boxNow, helper],
   )
 
-  // A shutdown can end the view before the Mac goes offline. A direct replacement never goes offline.
+  // A shutdown can end the view before the Mac goes offline. A direct replacement never goes offline: another helper is there.
   const resumeOnReturn = view.phase === 'ended' && view.resumeOnReturn
   useEffect(() => {
     if (superseded || view.phase === 'idle') retry.current = false
-    else if (!online && resumeOnReturn) retry.current = true
+    else if (resumeOnReturn && (!online || helper !== openedOn.current)) retry.current = true
     if (connection !== 'online' || unavailable) return
     if (!autoOpened.current && view.phase === 'idle') {
       autoOpened.current = true
@@ -122,7 +126,7 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
     resume()
     document.addEventListener('visibilitychange', resume)
     return () => document.removeEventListener('visibilitychange', resume)
-  }, [view.phase, resumeOnReturn, online, superseded, open, connection, unavailable])
+  }, [view.phase, resumeOnReturn, online, helper, superseded, open, connection, unavailable])
 
   const live = view.phase === 'watching' || view.phase === 'opening'
   // a view that opens by itself later does not bring the phone's keyboard up with it

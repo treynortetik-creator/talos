@@ -32,7 +32,6 @@ ci_quiet_hours_at() { # ci_quiet_hours_at [epoch]: 0 when that moment (default: 
   if [ -n "${1:-}" ]; then hm="$(ci_hhmm_at "$1")"; else hm="$(date +%H:%M)"; fi
   ci_in_window "${TALOS_CI_SCHEDULE_QUIET_HOURS-07:00-22:00}" "$hm"
 }
-ci_quiet_hours_now() { ci_quiet_hours_at; } # 0 when the local time is inside the window
 # When this scheduled run was dispatched (epoch): CI_SCHEDULE_DISPATCHED_AT when set, else the run's created_at; nothing (exit 1) when
 # neither can be had, and the caller then takes now.
 ci_dispatched_at() {

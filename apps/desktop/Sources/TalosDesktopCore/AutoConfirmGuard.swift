@@ -2,11 +2,8 @@ import Foundation
 
 /// Auto-accept of the development-channels warning on Main, at every start (DESKTOP-SPEC 4.4; docs/CLAUDE-CODE.md C5).
 ///
-/// The owner rule TG 24520, "cold starts are always human", was RETIRED by the owner on 2026-11-07. His words: "This keeps popping up
-/// when you reset your session. If there's a way to get around this, let's figure that out so we don't have to mess with it in the
-/// future. Or, if you can check that off for me somehow". The old conditions that tied the answer to a restart of a conversation a human
-/// had confirmed (cold start, resumed id, human-confirmed, same CLI version, the channels in desktop.json) are gone: they protected
-/// against a screen that is not the warning, and the exact-screen conditions below do that without them.
+/// The owner retired the rule TG 24520 ("cold starts are always human") on 2026-11-07, because the warning came up at every session
+/// reset. The exact-screen conditions below replaced the old ones.
 ///
 /// A pure function: `confirm` only when every condition holds, otherwise the first one that fails is the reason (and the start stays at
 /// Needs you, as it always did):

@@ -190,14 +190,8 @@ export class TermService {
 
   // ---- what a test or the status line may read --------------------------------------------------------------------
 
-  goneCount(): number {
-    return this.gone.size
-  }
   viewCount(): number {
     return this.views.size
-  }
-  watchCount(): number {
-    return this.watches.size
   }
   /** Whether a view that can type into this target's pane is open, or opening. */
   typingInto(target: string): boolean {

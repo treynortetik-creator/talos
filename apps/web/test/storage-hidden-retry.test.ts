@@ -1,8 +1,6 @@
 // @vitest-environment node
-// WebKit closes IndexedDB while the iPhone app is in the background: a write that lands then fails with UnknownError
-// ("Attempt to delete range from database without an in-progress transaction", seen once on a thread, 2026-11-15), and
-// the immediate retry on a fresh connection fails the same way. The write waits for the app to come back and runs then,
-// so a sent message's draft is still removed and nothing rejects unseen; unless a newer write already decided that row.
+// WebKit closes IndexedDB while the iPhone app is in the background: a write that lands then fails with UnknownError, and so does the
+// immediate retry. The write waits for the app to come back and runs then, unless a newer write already decided that row.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 let opens = 0

@@ -209,10 +209,7 @@ describe('what the Mac reports', () => {
     })
     x.bridge.optionCTick()
     await waitFor(() => lastUpdate(x, card.id)?.state === 'failed', 4000, 'failed')
-    expect((lastUpdate(x, card.id) as Upd).result).toMatchObject({
-      ok: false,
-      ran: 'unknown',
-    })
+    expect((lastUpdate(x, card.id) as Upd).result).toMatchObject({ ok: false, ran: 'unknown' })
   })
 
   test('no report in a minute: the card ends unconfirmed and the answer is taken back', async () => {

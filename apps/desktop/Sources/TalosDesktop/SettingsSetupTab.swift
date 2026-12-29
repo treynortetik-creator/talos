@@ -319,7 +319,7 @@ extension SettingsView {
         SignInPanel(model: model, showButton: false)
       }
       SettingsDivider()
-      SlackBotsSection(configPath: model.workersHome + "/config.json", config: cfg, typed: typed, asRow: true)
+      SlackBotsSection(configPath: model.workersHome + "/config.json", config: cfg, typed: typed)
     }
   }
 

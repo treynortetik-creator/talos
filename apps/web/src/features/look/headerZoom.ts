@@ -12,6 +12,8 @@
 // It outlives the switch's own layer by design (the switch is 400 ms past the lift; this is 550 ms), so it has a lifecycle of
 // its own: one at a time on the page, ended by the next switch, a tap, a resize or `end()`.
 
+import type { Rect } from './framing.ts'
+
 export const ZOOM_Z = '62'
 export const ZOOM_SCALE = 3
 export const ZOOM_HOLD_MS = 250
@@ -21,15 +23,8 @@ export const ZOOM_MAX_WIDTH = 0.92
 /** Room round the word for its halo, in em: the copy's box is padded by this, so the halo is not cut at its edges. */
 export const ZOOM_PAD_EM = 0.5
 
-export interface Box {
-  x: number
-  y: number
-  w: number
-  h: number
-}
-
 /** Where the copy starts: centred on the screen, scaled `ZOOM_SCALE` times or less so it fits. */
-export function zoomFrom(title: Box, vp: { w: number; h: number }): { dx: number; dy: number; scale: number } {
+export function zoomFrom(title: Rect, vp: { w: number; h: number }): { dx: number; dy: number; scale: number } {
   const scale = Math.max(1, Math.min(ZOOM_SCALE, (vp.w * ZOOM_MAX_WIDTH) / Math.max(1, title.w)))
   return { dx: vp.w / 2 - (title.x + title.w / 2), dy: vp.h / 2 - (title.y + title.h / 2), scale }
 }
@@ -38,7 +33,7 @@ const HOLD = ZOOM_HOLD_MS / (ZOOM_HOLD_MS + ZOOM_SHRINK_MS)
 const SHRINK_EASE = 'cubic-bezier(0.16, 1, 0.3, 1)' // an ease-out: fast at first, settling into place
 
 /** The copy's move: held big and centred, then onto the title's own box. Transform only. */
-export function zoomKeyframes(title: Box, vp: { w: number; h: number }): Keyframe[] {
+export function zoomKeyframes(title: Rect, vp: { w: number; h: number }): Keyframe[] {
   const { dx, dy, scale } = zoomFrom(title, vp)
   const big = `translate(${dx}px, ${dy}px) scale(${scale})`
   return [

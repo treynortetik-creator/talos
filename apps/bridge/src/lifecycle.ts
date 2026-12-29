@@ -1,7 +1,6 @@
 // Process lifecycle (spec 4.1): the single-bridge PID file, and exit on stdin EOF or a signal.
 
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
 import type { BridgePaths } from './config.ts'
 import { readJsonFile, removeFile, writeJsonAtomic } from './fsutil.ts'
 import type { Logger } from './log.ts'
@@ -121,13 +120,7 @@ export function writePidFile(p: BridgePaths, selfPs: (pid: number) => PsInfo | u
 }
 
 export function removePidFileIfOurs(p: BridgePaths, instance: string) {
-  if (!existsSync(p.pid)) return
-  try {
-    const rec = JSON.parse(readFileSync(p.pid, 'utf8')) as PidRecord
-    if (rec.instance === instance) removeFile(p.pid)
-  } catch {
-    // unreadable: leave it
-  }
+  if (readJsonFile<PidRecord>(p.pid)?.instance === instance) removeFile(p.pid)
 }
 
 /**

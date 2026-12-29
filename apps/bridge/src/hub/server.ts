@@ -97,8 +97,6 @@ export function pgidOf(pid: number): number | undefined {
   }
 }
 
-export { workerReplyProblem } from './worker-fence.ts'
-
 export type HubServerOptions = {
   store: WorkerStore
   workers?: WorkersReader
@@ -317,8 +315,8 @@ export class HubServer {
   }
 
   /**
-   * A thread session asks for one of the Schedules tools (docs/OPTION-C.md "Thread schedules"). The thread is the one this
-   * connection proved at `hello`; nothing in the request can name another. Always answered, so the worker never waits on silence.
+   * A thread session asks for one of its tools. The thread is the one this connection proved at `hello`; nothing in the request
+   * can name another. Always answered, so the worker never waits on silence.
    */
   private async onRpc(c: Conn, thread: string, msg: { id: string; tool: string; args: Record<string, unknown> }) {
     const { ctx } = this
@@ -566,10 +564,8 @@ export class HubServer {
   }
 
   /**
-   * A `talos-app` command asks the bridge to do ONE named operation and sign it (cli-ops.ts). It proves nothing beyond the
-   * socket itself (0600 in a 0700 folder, as a main-session hook does) and the bridge being live. A line that names a thread, a
-   * pid, a nonce or a session is a thread session's shape and is refused: no operation runs as a thread session. One line per
-   * connection; always answered, so the command never waits on silence.
+   * A `talos-app` command asks the bridge to do ONE named operation and sign it (cli-ops.ts). One line per connection; always
+   * answered, so the command never waits on silence.
    */
   private async onCli(c: Conn, raw: unknown) {
     if (c.perm || c.thread || c.cli) return

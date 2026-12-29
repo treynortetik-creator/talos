@@ -31,8 +31,6 @@ import { atOnce, type Steps } from './pieces.ts'
 export type ScopeFile = { path: string; size: number; mtimeMs: number }
 /** An open, verified file. The caller MUST `close()` it. */
 export type Opened = {
-  root: ResolvedRoot
-  path: string
   /** realpath of the file. */
   abs: string
   fd: number
@@ -184,8 +182,6 @@ export class MemoryScope {
       if (now.dev !== st.dev || now.ino !== st.ino) return fail(fd)
       const opened = fd
       return {
-        root,
-        path: rel,
         abs: real,
         fd: opened,
         mode: st.mode,

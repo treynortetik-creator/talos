@@ -346,6 +346,7 @@ export class MediaRetention {
   }
 
   private announce(days: number, now: number): void {
+    const here = say({ mac: 'your Mac', linux: 'this computer' })
     let r: SweepResult
     try {
       r = sweepMedia(this.ctx, this.mediaDir, days, now, false)
@@ -353,23 +354,14 @@ export class MediaRetention {
       if (!(e instanceof InUseUnknown)) throw e
       // the counts cannot be had: the change is still told, without them; tick logs the error
       this.post(
-        say({
-          mac: `Attachments are now kept on your Mac for ${days} days: in an hour, older ones nothing needs will be removed from your Mac. They can't be downloaded again. Change the setting back within the hour to keep them.`,
-          linux: `Attachments are now kept on this computer for ${days} days: in an hour, older ones nothing needs will be removed from this computer. They can't be downloaded again. Change the setting back within the hour to keep them.`,
-        }),
+        `Attachments are now kept on ${here} for ${days} days: in an hour, older ones nothing needs will be removed from ${here}. They can't be downloaded again. Change the setting back within the hour to keep them.`,
       )
       throw e
     }
     const text =
       r.files === 0
-        ? say({
-            mac: `Attachments are now kept on your Mac for ${days} days. Nothing is old enough to be removed yet.`,
-            linux: `Attachments are now kept on this computer for ${days} days. Nothing is old enough to be removed yet.`,
-          })
-        : say({
-            mac: `Attachments are now kept on your Mac for ${days} days: in an hour, about ${r.files} file${r.files === 1 ? '' : 's'} (${gb(r.bytes)}, the oldest from ${day(r.oldest as number)}) will be removed from your Mac. They can't be downloaded again. Change the setting back within the hour to keep them.`,
-            linux: `Attachments are now kept on this computer for ${days} days: in an hour, about ${r.files} file${r.files === 1 ? '' : 's'} (${gb(r.bytes)}, the oldest from ${day(r.oldest as number)}) will be removed from this computer. They can't be downloaded again. Change the setting back within the hour to keep them.`,
-          })
+        ? `Attachments are now kept on ${here} for ${days} days. Nothing is old enough to be removed yet.`
+        : `Attachments are now kept on ${here} for ${days} days: in an hour, about ${r.files} file${r.files === 1 ? '' : 's'} (${gb(r.bytes)}, the oldest from ${day(r.oldest as number)}) will be removed from ${here}. They can't be downloaded again. Change the setting back within the hour to keep them.`
     this.post(text)
   }
 

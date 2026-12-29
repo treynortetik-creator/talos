@@ -33,9 +33,6 @@ export const mainGroups = (groups: readonly string[]): AgentToolGroup[] =>
   groups.filter((g) => !NOT_MAIN.includes(g as AgentToolGroup)) as AgentToolGroup[]
 const MAIN_GROUPS = mainGroups(AGENT_TOOL_GROUPS)
 
-/** The 12 tools of spec 4.4 plus the two mod-only tools. */
-export const TOOLS: Tool[] = toolsOf(inGroups('core', 'mod'))
-
 export const ALL_TOOLS: Tool[] = toolsOf(inGroups(...MAIN_GROUPS))
 
 /** Option C worker mode (docs/OPTION-C.md): its own thread's tools only, plus `read_inbound`. */

@@ -16,20 +16,17 @@ export const SUPERVISOR_FILES = {
 
 type LockHolder = { pid: number; start: string }
 
+let ownStart: string | null = null
 /**
- * Reads start times, this process's own only once: it never changes while the process runs, and on a Mac every read starts `ps`
- * (the supervisor's loop asks each second). A read that failed is not kept, and any other pid is asked about each time: it can be
+ * A start time, this process's own only once: it never changes while the process runs, and on a Mac every read starts `ps` (the
+ * supervisor's loop asks each second). A read that failed is not kept, and any other pid is asked about each time: it can be
  * another process by now.
  */
-function startTimes(read: (pid: number) => string | null = (p) => processStartTime(p)) {
-  let own: string | null = null
-  return (pid: number): string | null => {
-    if (pid !== process.pid) return read(pid)
-    own ??= read(pid)
-    return own
-  }
+const startTime = (pid: number): string | null => {
+  if (pid !== process.pid) return processStartTime(pid)
+  ownStart ??= processStartTime(pid)
+  return ownStart
 }
-const startTime = startTimes()
 
 /** What the lock file says: the holder, `none` (no file: definite), or `unknown` (unreadable or torn: say nothing, look again). */
 function readLockState(home: string): LockHolder | 'none' | 'unknown' {
@@ -47,15 +44,8 @@ function readLockState(home: string): LockHolder | 'none' | 'unknown' {
 }
 
 function readLock(home: string): LockHolder | null {
-  try {
-    const held = JSON.parse(readFileSync(join(home, SUPERVISOR_FILES.lock), 'utf8')) as {
-      pid?: unknown
-      start?: unknown
-    }
-    return typeof held.pid === 'number' && typeof held.start === 'string' ? { pid: held.pid, start: held.start } : null
-  } catch {
-    return null
-  }
+  const state = readLockState(home)
+  return typeof state === 'object' ? state : null
 }
 
 /** The supervisor that holds the lock, when it is still that process; null when none runs. */

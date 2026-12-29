@@ -5,7 +5,7 @@
 // window's true size. Both are written to `workers/<thread>/sdk-context.json` (tmp + rename, 0600), which the context feed reads for an SDK
 // entry and sends as the same scoped `session.state` a pane thread gets. Never throws: a failed write only leaves the meter on the transcript.
 import { CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, ThreadId } from '@talos-app/protocol'
-import { removeFile, writeJsonAtomic } from '../fsutil.ts'
+import { readJsonFile, removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { workerDir } from '../worker/files.ts'
 import type { SdkContextUsage, SdkMessage } from './port.ts'
 
@@ -127,6 +127,14 @@ export class SdkContextRecorder {
     private readonly d: { home: string; now: () => number; file?: (thread: string) => string; askMs?: number },
   ) {}
 
+  /** After a restart no result has named the window yet: the one this session last had is in the file, and the first reply must not drop it. */
+  private recall(thread: string, sessionId: string): void {
+    const kept = readJsonFile<Partial<SdkContextFile> | null>(this.pathOf(thread))
+    const w = kept?.session_id === sessionId ? kept.window : undefined
+    if (typeof w === 'number' && Number.isInteger(w) && w >= CONTEXT_WINDOW_MIN && w <= CONTEXT_WINDOW_MAX)
+      this.windows.set(thread, w)
+  }
+
   /** One message of `thread`'s query. `sessionId` is the one the entry holds (a message's own id wins). */
   onMessage(thread: string, sessionId: string, m: SdkMessage): void {
     try {
@@ -144,6 +152,7 @@ export class SdkContextRecorder {
       const window = resultWindow(m)
       if (tokens === undefined && window === undefined) return
       if (window !== undefined) this.windows.set(thread, window)
+      else if (this.windowOf(thread) === undefined && !this.last.has(thread)) this.recall(thread, sid)
       const prev = this.last.get(thread)
       const kept = prev && prev.session_id === sid ? prev : undefined
       if (!kept && tokens === undefined) return // a window with no reply to go with it says nothing yet

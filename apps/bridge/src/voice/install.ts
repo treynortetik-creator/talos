@@ -6,7 +6,6 @@ import { type SpeakOptions, SpeakService } from '../speak/service.ts'
 import { TtsServer } from '../speak/tts-serve.ts'
 import { REPO_DIR } from '../version.ts'
 import { LOCAL_TIMEOUT_S, LocalVoice } from './local-voice.ts'
-import { MANIFEST } from './manifest.ts'
 import { VoiceRoute } from './route.ts'
 import { sayToWav } from './say.ts'
 import { VoiceLocalService } from './service.ts'
@@ -43,14 +42,15 @@ export function createVoice(ctx: BridgeContext, opts: VoiceOptions = {}) {
     },
     log,
   )
+  const local: LocalVoice = new LocalVoice({
+    home: env.home,
+    renderer: opts.renderer ?? join(REPO_DIR, 'kit', 'scripts', 'voice', 'kokoro_tts.py'),
+    onWarmStop: () => route.changed(),
+    log,
+  })
   const route: VoiceRoute = new VoiceRoute({
     env,
-    local: {
-      ready: () => local.ready(),
-      prefs: () => local.prefs(),
-      rendererCmd: () => local.rendererCmd(),
-      timeoutS: LOCAL_TIMEOUT_S,
-    },
+    local,
     say: (t, o, ms, signal) => sayToWav(t, o, ms, undefined, signal),
     mac,
     warmCommand,
@@ -64,14 +64,8 @@ export function createVoice(ctx: BridgeContext, opts: VoiceOptions = {}) {
       warmLocal.stop()
     },
   })
-  const local: LocalVoice = new LocalVoice({
-    home: env.home,
-    renderer: opts.renderer ?? join(REPO_DIR, 'kit', 'scripts', 'voice', 'kokoro_tts.py'),
-    onWarmStop: () => route.changed(),
-    log,
-  })
   const service = mac
-    ? new VoiceLocalService({ env, paths: ctx.paths, log, media: ctx.media, local, route, mac })
+    ? new VoiceLocalService({ env, paths: ctx.paths, log, media: ctx.media, local, route })
     : undefined
   return { local, route, service }
 }

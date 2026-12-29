@@ -28,20 +28,11 @@ final class CompanionSystem {
   private var processListeners: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]
   private var tailTimer: Timer?
   private(set) var started = false
-  /// Tests: stands in for CoreAudio's device list (nil = the query failed).
-  var inputDevicesProvider: () -> [AudioObjectID]? = { CompanionSystem.inputDevices() }
-  /// Tests: whether a device reads as running (playback on a device that also has an input reads as running too).
-  var deviceRunningProvider: (AudioObjectID) -> Bool = { CompanionSystem.isRunning($0) }
-  /// Whether any process has an input stream running; nil when the Mac can't say (then the device alone decides). A headset
-  /// or interface with an input stream reads as "running somewhere" while only playing music, and without this the bubbles and
-  /// beats would be held for it.
-  var processInputProvider: () -> Bool? = { CompanionSystem.anyProcessRunningInput() }
 
   /// Listeners and observers and timers alive. Zero after `stop()`.
   var listenerCount: Int {
     deviceListeners.count + (deviceListListener == nil ? 0 : 1) + observers.count + processListeners.count + (processListListener == nil ? 0 : 1)
   }
-  var processListenerCount: Int { processListeners.count }
   var timerCount: Int { tailTimer == nil ? 0 : 1 }
 
   static var mono: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -191,12 +182,12 @@ final class CompanionSystem {
     for gone in processListeners.keys where !ids.contains(gone) { removeProcessListener(gone) }
     for id in ids where processListeners[id] == nil {
       let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-        MainActor.assumeIsolated { self?.micChanged() }
+        MainActor.assumeIsolated { self?.recheckMic() }
       }
       var addr = Self.address(kAudioProcessPropertyIsRunningInput)
       if AudioObjectAddPropertyListenerBlock(id, &addr, DispatchQueue.main, block) == noErr { processListeners[id] = block }
     }
-    micChanged()
+    recheckMic()
   }
 
   private func removeProcessListener(_ id: AudioObjectID) {
@@ -208,7 +199,7 @@ final class CompanionSystem {
   /// Adds a listener to each input device not yet watched and drops those that went away.
   private func syncDevices() {
     guard started else { return }
-    guard let devices = inputDevicesProvider() else {
+    guard let devices = CompanionSystem.inputDevices() else {
       micUnavailable = true
       onChange?()
       return
@@ -216,7 +207,7 @@ final class CompanionSystem {
     for gone in deviceListeners.keys where !devices.contains(gone) { removeListener(gone) }
     for id in devices where deviceListeners[id] == nil {
       let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-        MainActor.assumeIsolated { self?.micChanged() }
+        MainActor.assumeIsolated { self?.recheckMic() }
       }
       var addr = Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere)
       if AudioObjectAddPropertyListenerBlock(id, &addr, DispatchQueue.main, block) == noErr {
@@ -225,7 +216,7 @@ final class CompanionSystem {
         micUnavailable = true
       }
     }
-    micChanged()
+    recheckMic()
   }
 
   private func removeListener(_ id: AudioObjectID) {
@@ -249,14 +240,12 @@ final class CompanionSystem {
     }
   }
 
-  private func micChanged() {
-    recheckMic()
-  }
-
   /// Tests and the listeners: the answer is a device that is running AND a process that has input open (when the Mac can say).
   func recheckMic() {
-    let deviceRunning = deviceListeners.keys.contains { deviceRunningProvider($0) }
-    let running = deviceRunning && (processInputProvider() ?? true)
+    // A device that also has an input reads as running while only playing music. So a process must have an input stream open
+    // too (nil when the Mac can't say: then the device alone decides), or the bubbles and beats would be held for playback.
+    let deviceRunning = deviceListeners.keys.contains { CompanionSystem.isRunning($0) }
+    let running = deviceRunning && (CompanionSystem.anyProcessRunningInput() ?? true)
     mic.update(anyRunning: running, mono: Self.mono)
     armTail()
     onChange?()

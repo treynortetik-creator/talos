@@ -1,6 +1,5 @@
 // How the live bridge wires the wake piece (main-wake/service.ts) to the rest of itself. Moved out of Bridge's constructor unchanged:
 // building MainWake, the line for a bug wake it gave up, the owner-report wake that ProblemService calls, and the poll's retry.
-import type { Database } from 'bun:sqlite'
 import type { Clock } from '../clock.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { Logger } from '../log.ts'
@@ -14,10 +13,11 @@ import { MainWake } from './service.ts'
 export const noticeRef = (ctx: BridgeContext) => threadRef(ctx, ctx.config.config.default_thread)
 
 /** Wakes Main on the bridge's own account (a bug report, a failed job): written down first, so a restart keeps them. */
-export function makeMainWake(ctx: BridgeContext, db: Database, clock: Clock, log: Logger): MainWake {
+export function makeMainWake(ctx: BridgeContext): MainWake {
+  const { log } = ctx
   return new MainWake({
-    db,
-    now: () => clock.now(),
+    db: ctx.store.db,
+    now: () => ctx.clock.now(),
     emit: (n) => ctx.emit(n),
     log,
     closing: () => ctx.closing === true,

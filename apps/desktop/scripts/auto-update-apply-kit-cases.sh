@@ -34,7 +34,6 @@ grep -q '^KIT_SYSTEM_PYTHON=/nonexistent/python3$' "$T/apply-nosys.sh" || bad "t
 fresh; prepare >/dev/null; : > "$STUBLOG"; env -u TALOS_PYTHON PATH="$NOPY" /bin/bash "$T/apply-nosys.sh" --swap --checkout "$T/co" --commit "$B" --to main --zip "$ZIP" --sha256 "$PIN" --team ABCDE12345 --dest "$DEST" --result "$T/result.json" >"$T/out.log" 2>&1; rc=$?
 [ "$rc" = 0 ] && [ "$(res)" = '{"v":1,"ok":true,"step":"swap","kit_warning":"no python3 for the kit release"}' ] && grep -q '^install B --from-release' "$STUBLOG" && ! grep -q '^kit-ensure' "$STUBLOG" \
   && ok "swap with no python3 at all: the kit step is skipped with kit_warning, the update goes on" || bad "no python: exit $rc, result $(res), out: $(cat "$T/out.log")"
-REALPY="$(command -v python3)"
 # nothing on PATH, so /usr/bin/python3 is the last choice, when it is a real interpreter (xcode-select answers; the file is never run to ask)
 if /usr/bin/xcode-select -p >/dev/null 2>&1 && [ -x /usr/bin/python3 ]; then
   fresh; prepare >/dev/null; : > "$STUBLOG"; env -u TALOS_PYTHON DEVELOPER_DIR=/nonexistent PATH="$NOPY" /bin/bash "$APPLY" --swap --checkout "$T/co" --commit "$B" --to main --zip "$ZIP" --sha256 "$PIN" --team ABCDE12345 --dest "$DEST" --result "$T/result.json" >"$T/out.log" 2>&1; rc=$?

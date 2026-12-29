@@ -1,6 +1,4 @@
-// The supervisor's wiring for Main's first start with nobody at the pane (first-start.ts), split out of cli.ts's runSupervisor:
-// the status and one-line state it publishes, the first-start answers (a Mac's launch is never root-approved), the security notes kept for the
-// owner.
+// The supervisor's wiring for Main's first start with nobody at the pane (first-start.ts).
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { MainStatus } from '@talos-app/protocol'

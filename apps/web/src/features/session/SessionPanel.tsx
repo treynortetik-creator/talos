@@ -32,7 +32,6 @@ import { useAgentName } from '../threads/useThreads.ts'
 import { AddPlugin } from './AddPlugin.tsx'
 import {
   CTX_LAST_KNOWN_TEXT,
-  compactTokens,
   groupCommands,
   NO_CONTROLS_TEXT,
   RESTART_THREAD_AGENT,

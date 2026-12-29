@@ -238,8 +238,10 @@ struct AgentFolderAdoptGuiTests {
     guard case .confirmRepoint(_, let why) = w.flow.step else { Issue.record("a confirm card, got \(w.flow.step)"); return }
     #expect(why.contains("/home/alex/other/apps/bridge"))
     #expect(tree(dir) == before && !w.model.configured, "nothing moves until the owner says so")
-    w.flow.cancel()
-    #expect(tree(dir) == before)
+    w.flow.path = w.agent("b")  // the box shows another folder now: the card no longer connects this one
+    await w.flow.confirm()
+    #expect(tree(dir) == before && !w.model.configured)
+    w.flow.path = dir
     await w.flow.adopt()
     await w.flow.confirm()
     #expect(w.model.configured)

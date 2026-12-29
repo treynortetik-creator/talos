@@ -27,11 +27,10 @@ import { revokeRefusal } from './agent-cli.ts'
 import type { LedgerRow } from './cards-ledger.ts'
 import type { CliIO } from './cli-main.ts'
 import type { BridgeContext } from './context.ts'
-import { AGENT_UNLESS_LOCKED, agentUnlessLocked } from './talos.ts'
+import { agentUnlessLocked } from './talos.ts'
 import { SETTINGS_LOCKED } from './trust.ts'
 
 export const CLI_PLAIN_KEY = 'talos_cli_plain'
-export { CLI_FIELD_KEY }
 export const CLI_HASH_KEY = 'talos_cli_hash'
 const RESERVED_KEYS: readonly string[] = [CLI_PLAIN_KEY, CLI_FIELD_KEY, CLI_HASH_KEY]
 export const CLI_PLAIN_LABEL = 'What will happen'

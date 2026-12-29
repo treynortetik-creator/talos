@@ -43,8 +43,6 @@ export function peerCopyState(home: string, name: string): 'none' | 'copied' | '
   return !c ? 'none' : c.rejected_at !== undefined ? 'rejected' : 'copied'
 }
 
-export const peerSecretWasCopied = (home: string, name: string): boolean => peerCopyState(home, name) !== 'none'
-
 /** Records that the other side refused a copied secret. True the first time (say it), false when it was already known. */
 export function markPeerRejected(home: string, name: string, now: number): boolean {
   const real = realOf(home)

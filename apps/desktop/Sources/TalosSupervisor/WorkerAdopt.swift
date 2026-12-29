@@ -95,7 +95,6 @@ extension WorkerManager {
     restoreCutRerun(&r, id)  // the re-run the last copy started is still guarded
     r.startedAt = e.started_at.flatMap(ISOTime.parse) ?? t
     r.startedAwake = awake()
-    r.readyAt = e.state == "starting" ? 0 : r.startedAt
     r.seenActivity = ps.activity
     // the clock carries on: a relaunch buys no extra idle time (spec 3.5). The file's times, never the pane's own output.
     let saved = e.last_active_at.flatMap(ISOTime.parse).map { min($0, t) }  // a time in the future is no later than now

@@ -1,12 +1,9 @@
 // Installs the browser panel's Chrome for Testing when there is none (docs/PROTOCOL.md, "The browser stream": `install` on
 // `browser.open`, `browser.install`). Only the download is `@puppeteer/browsers`' (loaded when an install starts, asked NOT to
 // unpack). Everything that decides whether the bytes are trusted is here, so none of it depends on what the library does with a
-// file it finds in its cache:
-//   1. any archive for this build already in the cache is removed before the download (lstat: a link is unlinked, never followed);
-//   2. the library downloads, checking the hash as the bytes arrive;
-//   3. we hash the file on disk ourselves and refuse a mismatch, before anything is unpacked;
-//   4. unpacking is the system's own tool by its full path (`/usr/bin/ditto -x -k`) into a fresh staging folder under the
-//      browsers folder, which is then renamed onto `<platform>-<build>` in one step, and the archive removed.
+// file it finds in its cache: we hash the file on disk ourselves and refuse a mismatch before anything is unpacked, and
+// unpacking is the system's own tool by its full path (`/usr/bin/ditto -x -k`) into a fresh staging folder under the browsers
+// folder, which is then renamed onto `<platform>-<build>` in one step.
 // Also here: one install at a time (a second ask joins it), progress at most twice a second, a stall limit (no bytes for three
 // minutes, no cap on the whole) whose abandoned download is joined, not repeated, plain reasons, and the clearing of what a
 // killed bridge left behind.

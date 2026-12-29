@@ -177,8 +177,6 @@ public final class MenuRepairScheduler {
   public static let settleLooks = 6
   private var looksUsed = 0
   private var lastInstall: Date?
-  /// How many repairs the settle rule made against the budget's refusal, in all (a test reads it; it is never reset).
-  public private(set) var settleRepairs = 0
 
   public init(
     budget: MenuRepairBudget = MenuRepairBudget(),
@@ -237,7 +235,6 @@ public final class MenuRepairScheduler {
       let left = Self.settle - now.timeIntervalSince(last)
       if left <= 0 {
         looksUsed += 1
-        settleRepairs += 1
         return repair(at: now)
       }
       delay = min(delay, left + 0.1)

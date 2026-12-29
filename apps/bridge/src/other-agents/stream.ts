@@ -47,9 +47,6 @@ export type Message = { uuid: string; text: string }
 
 /** A promise with its own end. */
 export function gate() {
-  let open: () => void = () => {}
-  const passed = new Promise<void>((r) => {
-    open = r
-  })
+  const { promise: passed, resolve: open } = Promise.withResolvers<void>()
   return { open, passed }
 }

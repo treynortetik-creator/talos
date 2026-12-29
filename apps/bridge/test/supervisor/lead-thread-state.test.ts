@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { leadSettings } from '../../src/lead/settings.ts'
 import { carriedFenceFolder } from '../../src/supervisor/state-fence.ts'
-import { leadBoardPath } from '../../src/supervisor/thread-state-seed.ts'
+import { stateHome } from '../../src/supervisor/thread-state-seed.ts'
 import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
 import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../../src/supervisor/workers-wiring.ts'
@@ -75,14 +75,7 @@ function start(o: { profile?: 'light' | 'sandbox'; marker?: string }) {
     resolvePython: () => py,
   })
   const p = planner({
-    thread: {
-      id: 'trip',
-      cwd: folder,
-      model: 'inherit',
-      effort: null,
-      parentCwd: null,
-      name: 'Trip',
-    },
+    thread: { id: 'trip', cwd: folder, model: 'inherit', effort: null, parentCwd: null, name: 'Trip' },
     sessionId: '11111111-2222-3333-4444-555555555555',
     resume: false,
     nonce: 'ab'.repeat(16),
@@ -128,12 +121,12 @@ describe('a lead marker in or under the agent folder is no lead (the Mac twin: T
     const w = lay('agent/sub')
     const via = join(w.root, 'via')
     symlinkSync(w.folder, via)
-    expect(leadBoardPath(via, w.agentDir, 'trip')).toBeNull()
+    expect(stateHome(via, w.agentDir, 'trip').kind).not.toBe('lead')
     const viaAgent = join(w.root, 'via-agent')
     symlinkSync(w.agentDir, viaAgent)
-    expect(leadBoardPath(join(viaAgent, 'sub'), w.agentDir, 'trip')).toBeNull()
+    expect(stateHome(join(viaAgent, 'sub'), w.agentDir, 'trip').kind).not.toBe('lead')
     // and the agent folder given through a link
-    expect(leadBoardPath(w.folder, viaAgent, 'trip')).toBeNull()
+    expect(stateHome(w.folder, viaAgent, 'trip').kind).not.toBe('lead')
   })
 })
 

@@ -46,7 +46,10 @@ extension Supervisor {
     }
     guard let d = DialogReader.read(rows: rows, mcpNames: WorkerMcp.projectNames(cwd: l.agentDir), folders: Self.folderSpellings(l)),
       d.kind == .bypass || ((d.kind == .trust || d.kind == .mcpConsent) && d.subject != nil)
-    else { return endSafetyOffer(&l) }
+    else {
+      l.safetyOffer = nil
+      return
+    }
     let seen = options.wallClock() / 1000
     if let o = l.safetyOffer, o.kind == d.kind, ExactText.equal(o.subject, d.subject), ExactText.equal(o.options, d.options),
       let expires = ISOTime.parse(o.expires_at), seen < expires
@@ -67,11 +70,6 @@ extension Supervisor {
 
   /// The agent's folder as the screen may write it: its real path, or as it was set.
   private static func folderSpellings(_ l: Launch) -> [String] { [PathUtil.canonical(l.agentDir), l.agentDir] }
-
-  func endSafetyOffer(_ l: inout Launch) {
-    guard l.safetyOffer != nil else { return }
-    l.safetyOffer = nil
-  }
 
   /// The popup item for Main's safety question, while it is offered and not past its time.
   func safetyPopupItem() -> NeedsYouPopupItem? {

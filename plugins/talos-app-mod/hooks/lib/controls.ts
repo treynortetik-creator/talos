@@ -447,10 +447,7 @@ export class ControlRunner {
           plain((v as { text?: string } | undefined)?.text, MAX_REASON) || 'The switch was refused.',
         )
       },
-      rejected: (e) => {
-        const r = this.refused(c.id, e, 'model_switch_denied', 'The switch was refused.')
-        return r
-      },
+      rejected: (e) => this.refused(c.id, e, 'model_switch_denied', 'The switch was refused.'),
       pending: () => fail(c.id, 'model_switch_pending', 'Waiting for confirmation at the Mac.'),
       settle: burn,
     })

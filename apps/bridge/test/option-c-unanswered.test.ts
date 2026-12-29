@@ -34,15 +34,7 @@ type Entry = { state: string; pane_pid?: number; started_at?: string; restarts?:
 function writeWorkers(home: string, entry: Entry | null, heartbeat = new Date().toISOString()) {
   const threads = entry
     ? {
-        trip: {
-          session_id: SESSION,
-          tmux: 't-trip',
-          pane_pid: 0,
-          cwd: home,
-          restarts: [],
-          error: null,
-          ...entry,
-        },
+        trip: { session_id: SESSION, tmux: 't-trip', pane_pid: 0, cwd: home, restarts: [], error: null, ...entry },
       }
     : {}
   writeFileSync(

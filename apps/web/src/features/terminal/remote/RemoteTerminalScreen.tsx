@@ -1,15 +1,14 @@
 // The Terminal screen in a browser and in the iPhone app (the Mac app keeps its native terminal; TerminalScreen routes here when
-// it is not in that app). Piece 1 of the remote terminal: a read-only view of the agent's tmux pane, Main's or a thread's own.
+// it is not in that app): a read-only view of the agent's tmux pane, Main's or a thread's own.
 //
-// Piece 3 adds a third fixed card, "Open a shell on your Mac" (only when the Mac lists term-shell/1): a login shell the Mac app runs, with a
-// red bar and the typing controls (Hide typing is there for a password, off to start: what is typed stays visible). It opens from a tap on that card, or from the owner's tap on the
-// play button of a command in a chat, which then runs in it (runOnMac.ts). No deep link, query, notification action or agent card can open or prefill it, and nothing here reads the URL.
-//
-// Piece 2 adds the type tier: a second fixed card, "Type into your agent's terminal" (its own tap, never an upgrade in place), and in a
-// type view the keys go to the pane: on a computer by typing in the terminal, on a phone by its own keyboard through a hidden input and a key strip (PhoneTyping).
-// The card is FIXED app UI. Nothing an agent writes can make, fill in or point at it: there is no agent card, no deep link and no
-// notification button that opens it, and one tap on Watch is one view. Before the tap nothing is asked of the Mac. After it the
-// terminal is xterm.js, read-only; closing it, leaving the screen, or losing the connection ends the view.
+// A second fixed card, "Type into your agent's terminal" (its own tap, never an upgrade in place): in a type view the keys go to
+// the pane, on a computer by typing in the terminal, on a phone by its own keyboard through a hidden input and a key strip (PhoneTyping).
+// A third, "Open a shell on your Mac" (only when the Mac lists term-shell/1): a login shell the Mac app runs, with a red bar and the
+// typing controls (Hide typing is there for a password, off to start: what is typed stays visible). It opens from a tap on that card,
+// or from the owner's tap on the play button of a command in a chat, which then runs in it (runOnMac.ts).
+// The cards are FIXED app UI. Nothing an agent writes can make, fill in or point at them: there is no agent card, no deep link, no
+// query, no notification button that opens them, and nothing here reads the URL. One tap on Watch is one view. Before the tap nothing
+// is asked of the Mac. After it the terminal is xterm.js, read-only; closing it, leaving the screen, or losing the connection ends the view.
 //
 // The ways IN to this screen are the menu's Terminal entry and a message's "Open terminal" action (features/terminal/openTerminal.ts).
 // Both only bring the owner to the cards: neither picks a card, a target or a tier, and nothing they carry is read here.

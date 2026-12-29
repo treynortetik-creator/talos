@@ -20,8 +20,6 @@ public class TalosRelayPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "recheck", returnType: CAPPluginReturnPromise)
     ]
 
-    /// Asks for one more Mac check. It takes no arguments, never waits for the answer and never sets a result: the phone's own check
-    /// decides. It runs only while the relay is verified (`TalosPluginGate`), one check at a time and 30 s apart.
     private var macsObserver: NSObjectProtocol?
 
     deinit { macsObserver.map(NotificationCenter.default.removeObserver) }

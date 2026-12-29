@@ -204,7 +204,6 @@ record() {
   log "$id ${tip:0:7}: $verdict $text"
   case "$verdict" in
     LANDED) line="broker: $id LANDED ${text%% *}" ;; # the sha that is on main (the text starts with it), not the ready ref's old tip
-    STOPPED) line="broker: $id STOPPED $text" ;;
     *) line="broker: $id $verdict $text" ;;
   esac
   line="$(clean "$line" 160)"

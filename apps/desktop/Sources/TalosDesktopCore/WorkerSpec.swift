@@ -27,7 +27,6 @@ public struct WorkerSpec: Equatable, Sendable {
   /// What keeps a project's commands out of the folders closed to it; written and tried before the start. nil: none for this session.
   public var projectLock: ProjectLock?
 
-  public var tmuxSession: String { WorkerSpec.tmuxName(threadId) }
   public var argv: [String] { [program] + args }
 
   public static func tmuxName(_ threadId: String) -> String { "t-\(threadId)" }
@@ -276,13 +275,8 @@ public struct WorkerSpec: Equatable, Sendable {
   /// Claude Code's own one-time prompts and notices, turned off in the settings a thread session gets (issue 1439): Talos cannot
   /// make a card of them, so one on a thread's pane stalled that thread and Main answered in its place. Only keys the Claude Code
   /// docs (code.claude.com/docs/en/settings-reference) list as taking effect from any settings file, each of which only HIDES
-  /// something and answers no question for the owner:
-  /// - `feedbackSurveyRate` 0: the "How is Claude doing this session?" survey, which takes keystrokes in the pane (docs: "Set 0 to
-  ///   keep the survey from appearing").
-  /// - `spinnerTipsEnabled` false: the tips under the spinner.
-  /// - `awaySummaryEnabled` false: the recap shown when the owner returns to the terminal.
-  /// - `tui` "default": the classic renderer (a pane runs it today). Docs, "Fullscreen by default": the startup dialog "Try the new
-  ///   fullscreen renderer?" is offered only to a session that has no saved `tui` setting. `QuietNotice` answers `Not now` if it shows anyway.
+  /// something and answers no question for the owner (the feedback survey, for one, takes keystrokes in the pane). `tui` "default" is the classic renderer: the startup dialog "Try the new
+  /// fullscreen renderer?" is offered only to a session that has no saved `tui` setting (`QuietNotice` answers `Not now` if it shows anyway).
   /// - NOT `autoCompactWindow`: a key in the `--settings` file outranks the owner's own `~/.claude/settings.json`, so it would silently replace a
   ///   window the owner set. The one-time "compact near 400k" question is answered `Keep` by the supervisor instead (`QuietNotice`).
   /// `cleanupPeriodDays` is no notice but rides along: how long Claude Code keeps its record of a conversation (its default is 30 days, 0 is
@@ -668,13 +662,7 @@ public struct WorkerSpec: Equatable, Sendable {
   /// `folderKey` with the volume's case rule given: names are folded only on a volume that ignores case, so `~/Talos-Agent` is not the agent
   /// folder `~/talos-agent` on one that does not.
   static func folderKey(_ cwd: String, caseSensitive: (String) -> Bool) -> String {
-    let r: String
-    if let p = realpath(cwd, nil) {
-      r = String(cString: p)
-      free(p)
-    } else {
-      r = cwd
-    }
+    let r = WorkerHook.resolved(cwd) ?? cwd
     let trimmed = r.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
     return caseSensitive(r) ? trimmed : trimmed.lowercased()
   }
@@ -697,20 +685,15 @@ public struct WorkerSpec: Equatable, Sendable {
   /// Compared case-insensitively, as APFS is. It must also fit the protocol's `AbsolutePath`: this resolved value goes into
   /// `workers.json`, and one entry the hub can't parse reads as "supervisor down" for every thread. nil = fine, else the reason.
   public static func folderProblem(_ cwd: String, home: String, talosHome: String) -> String? {
-    func real(_ p: String) -> String? {
-      guard let r = realpath(p, nil) else { return nil }
-      defer { free(r) }
-      return String(cString: r)
-    }
     guard cwd.hasPrefix("/"), !cwd.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
       return "the folder must be an absolute path without . or .."
     }
-    guard let r = real(cwd) else { return "the folder does not exist" }
+    guard let r = WorkerHook.resolved(cwd) else { return "the folder does not exist" }
     var isDir: ObjCBool = false
     guard FileManager.default.fileExists(atPath: r, isDirectory: &isDir), isDir.boolValue else { return "not a folder" }
     let unsendable = r.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
     guard r.utf16.count <= 512, !unsendable else { return "the folder path is too long or has control characters" }
-    let norm = { (p: String) in (real(p) ?? p).lowercased().replacingOccurrences(of: "/+$", with: "", options: .regularExpression) }
+    let norm = { (p: String) in (WorkerHook.resolved(p) ?? p).lowercased().replacingOccurrences(of: "/+$", with: "", options: .regularExpression) }
     let f = r.lowercased()
     let h = norm(home)
     func under(_ root: String) -> Bool { f == root || f.hasPrefix(root + "/") }

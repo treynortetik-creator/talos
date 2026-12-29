@@ -7,9 +7,7 @@ extension WorkerManager {
   /// The folder a thread's session would start in now, resolved the way `start` resolves it.
   func wantedFolder(_ s: ThreadSessionSettings) -> String {
     let wanted = s.cwd ?? options.agentDir
-    guard let p = realpath(wanted, nil) else { return wanted }
-    defer { free(p) }
-    return String(cString: p)
+    return Supervisor.realPath(wanted) ?? wanted
   }
 
   /// A running session whose folder, model, effort or MCP list differs from the config is restarted, once the difference has stood for

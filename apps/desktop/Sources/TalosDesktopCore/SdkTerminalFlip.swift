@@ -6,7 +6,7 @@ import Foundation
 ///   1. the record `<home>/terminal-flips.json`: `{<thread>: {deadline, by: "terminal", from: "sdk", wrote: "cli"}}` (deadline in ms since 1970,
 ///      `returnMs` from now). The bridge's tick gives the thread back to the SDK when the deadline passes, and drops a record the config
 ///      does not agree with.
-///   2. config.json: the thread's `runtime` key is taken out (the bridge's own write for `cli`).
+///   2. config.json: the thread's `runtime` is set to `cli` (the bridge's own write); a thread that followed the default is marked `inherited`.
 ///   3. the caller asks for the pane (`WorkerManager.requestResume`, a control wake), which the app holds until the runner has let go.
 ///
 /// The runner ends its session at idle (after a running turn), leaves the session id, and the pane resumes it: no second switch, no message to Main.
@@ -22,14 +22,14 @@ public enum SdkTerminalFlip {
     case failed(String)
   }
 
-  public static func open(talosHome: String, thread: String, nowMs: Double) -> Outcome {
+  public static func open(talosHome: String, thread: String, nowMs: Double, sdkDefault: Bool = false) -> Outcome {
     guard WorkerSpec.isThreadId(thread) else { return .failed("not a thread") }
     let configPath = talosHome + "/config.json"
     guard let data = FileManager.default.contents(atPath: configPath),
       var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], var list = root["threads"] as? [Any]
     else { return .failed("config.json cannot be read") }
     guard let at = list.firstIndex(where: { ($0 as? [String: Any])?["id"] as? String == thread }),
-      var entry = list[at] as? [String: Any], entry["runtime"] as? String == "sdk"
+      var entry = list[at] as? [String: Any], SdkDefault.runtimeIsSdk(entry, on: sdkDefault)
     else { return .notSdk }
     // the record first: a stop between the two writes leaves a record with the config unchanged, which the bridge's tick drops
     let recordPath = talosHome + "/" + fileName
@@ -38,10 +38,12 @@ public enum SdkTerminalFlip {
       guard let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return .failed("\(fileName) cannot be read") }
       records = o  // others' records are kept as they are
     }
-    records[thread] = ["deadline": Int64(nowMs + returnMs), "by": "terminal", "from": "sdk", "wrote": "cli"] as [String: Any]
+    var record: [String: Any] = ["deadline": Int64(nowMs + returnMs), "by": "terminal", "from": "sdk", "wrote": "cli"]
+    if entry["runtime"] == nil { record["inherited"] = true }  // it follows the default: the bridge gives it back by taking the key out
+    records[thread] = record
     do {
       try AtomicFile.write(try encode(records), to: recordPath, mode: 0o600)
-      entry["runtime"] = nil
+      entry["runtime"] = "cli"  // with the default on, no key would leave the thread on the SDK
       list[at] = entry
       root["threads"] = list
       var st = stat()

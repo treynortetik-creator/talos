@@ -103,9 +103,7 @@ enum ScreenSetupShared {
     isSetUp: { [path = SupervisorController.configPath] in FileManager.default.fileExists(atPath: path) })
 }
 
-/// What macOS lets the agent use, in Permissions (`SettingsPermissionsTab.swift`): what is not allowed yet, what has not come up, and what is
-/// allowed. Live checks where macOS has a read-only one; folder and Automation prompts only when the owner presses Ask now. Every row is a
-/// warning; nothing blocks (D10).
+/// What macOS lets the agent use, in Permissions (`SettingsPermissionsTab.swift`).
 struct PermissionsView: View {
   @ObservedObject var model: SupervisorController
   @Environment(\.settingsShownRow) private var shownRow
@@ -162,8 +160,6 @@ struct PermissionsView: View {
   }
 
   private func reloadNotify() { Notifier.shared.currentPermission { notify = $0 } }
-
-  private func rows(in g: PermissionsModel.Group) -> [PermissionsModel.Row] { rows.filter { PermissionsModel.group($0.state) == g } }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 20) { sharedRows }

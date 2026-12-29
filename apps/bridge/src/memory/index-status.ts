@@ -19,44 +19,28 @@ export function indexStatus(home: string, env: Record<string, string | undefined
   const r = loadMemoryConfig(home)
   if (!r.ok || !r.config.enabled || r.config.pointers === false || r.config.roots.length === 0) return null
   const path = gazetteerPath(r.config.agent_dir, env)
+  const none = (state: IndexStatus['state'], detail: string): IndexStatus => ({ state, notes: 0, path, detail })
   let raw: string
   try {
     raw = readFileSync(path, 'utf8')
   } catch {
-    return { state: 'missing', notes: 0, path, detail: `no name index yet, so no message brings up a note. ${HELP}` }
+    return none('missing', `no name index yet, so no message brings up a note. ${HELP}`)
   }
   let o: { format?: unknown; notes?: unknown }
   try {
     o = JSON.parse(raw)
   } catch {
-    return {
-      state: 'unreadable',
-      notes: 0,
-      path,
-      detail: `the name index cannot be read, so no message brings up a note. ${HELP}`,
-    }
+    return none('unreadable', `the name index cannot be read, so no message brings up a note. ${HELP}`)
   }
   if (typeof o !== 'object' || o === null || !Array.isArray(o.notes))
-    return {
-      state: 'unreadable',
-      notes: 0,
-      path,
-      detail: `the name index is not in a form this version reads. ${HELP}`,
-    }
+    return none('unreadable', `the name index is not in a form this version reads. ${HELP}`)
   if (o.format !== GAZETTEER_FORMAT)
-    return {
-      state: 'old-format',
-      notes: 0,
-      path,
-      detail: `the name index is of an older format and is not used. ${HELP}`,
-    }
+    return none('old-format', `the name index is of an older format and is not used. ${HELP}`)
   if (o.notes.length === 0)
-    return {
-      state: 'empty',
-      notes: 0,
-      path,
-      detail: 'the name index lists no note: the memory folders hold none it may list, so no message brings up a note.',
-    }
+    return none(
+      'empty',
+      'the name index lists no note: the memory folders hold none it may list, so no message brings up a note.',
+    )
   return {
     state: 'ok',
     notes: o.notes.length,

@@ -11,14 +11,14 @@
 // relay, is no list (the wide first hello, with its one fallback). A file that cannot be written is logged and costs at
 // most one extra dial at the next start.
 import { FeatureList } from '@talos-app/protocol'
-import { readJsonFile, removeFile, writeJsonAtomic } from './fsutil.ts'
+import { readJsonFile, writeJsonAtomic } from './fsutil.ts'
 import type { Logger } from './log.ts'
 
 export type RelayFeaturesMemo = {
   /** The list a `ready` from this relay last carried ([] after a 4401: the safe list), or null when there is none to trust. */
   load(): readonly string[] | null
-  /** Remembers `features` for this relay; null forgets it. Never throws. */
-  save(features: readonly string[] | null): void
+  /** Remembers `features` for this relay. Never throws. */
+  save(features: readonly string[]): void
 }
 
 export function relayFeaturesMemo(path: string, relayUrl: string, log: Logger): RelayFeaturesMemo {
@@ -31,8 +31,7 @@ export function relayFeaturesMemo(path: string, relayUrl: string, log: Logger): 
     },
     save(features) {
       try {
-        if (features === null) removeFile(path)
-        else writeJsonAtomic(path, { relay: relayUrl, features: [...features] })
+        writeJsonAtomic(path, { relay: relayUrl, features: [...features] })
       } catch (e) {
         log.warn('relay features not remembered: the next start dials twice', { error: (e as Error).message })
       }

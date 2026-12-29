@@ -30,8 +30,6 @@ export function buildWorkersFile(o: {
   pid: number
   nowMs: number
   mainPanePid: number
-  /** Tests only; none: the owner's switch (setWorkersOn). */
-  workersSupported?: boolean
   threads: Record<string, Record<string, unknown> & { state: WorkerStateT }>
   /** This supervisor's own fields per thread (the owed pointer): kept in its copy of the file, read by nobody else. */
   own?: Record<string, OwnFields>
@@ -53,7 +51,7 @@ export function buildWorkersFile(o: {
     supervisor: {
       pid: o.pid,
       heartbeat_at: new Date(o.nowMs).toISOString(),
-      workers_supported: (o.workersSupported ?? workersOn()) === true,
+      workers_supported: workersOn(),
       // sub-threads start here by the Mac's rules (worker-subthreads.ts, P3d5); as on the Mac, said whatever the switch
       subthreads_supported: true,
       // and, as on the Mac (c24c01f8), a dedicated sub-thread may keep its own existing folder outside its parent's

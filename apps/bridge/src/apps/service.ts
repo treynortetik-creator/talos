@@ -1,7 +1,7 @@
 // The live side of MCP apps: `app.request` handling, the pending-request lifecycle, results coming back from the hooks,
 // card outcomes, views and their revocation (MCP-APPS-SPEC M4, M5.2 to M5.6). One instance per live bridge.
 // Nothing here logs arguments, message text or results (M4.8).
-import { readFileSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import {
   type AppErrorCodeT,
   type AppPendingRequestT,
@@ -53,6 +53,7 @@ import {
   realDirectConnector,
 } from './direct.ts'
 import type { ServerSecrets } from './keychain.ts'
+import { readLiveVersion } from './live-version.ts'
 import { type AppPaths, appPaths } from './paths.ts'
 import {
   AUTHORISED_UNCLAIMED_MS,
@@ -154,7 +155,6 @@ export class AppService {
   private pokeQueued = false
   private offHandled = false
   private lastPrune = 0
-  private delivering = new Set<string>()
   /** Writes that a view's end still needs and the database refused (locked by another process): the next sweep tries again. */
   private owed: Array<{ what: string; write: () => void | Promise<void> }> = []
   /** Views whose own send has no answer yet, or was refused and the row is not closed yet: they replace nothing. */
@@ -587,7 +587,7 @@ export class AppService {
           created_at: iso(nowMs),
           expires_at: iso(nowMs + AUTHORISED_UNCLAIMED_MS),
         })
-        await this.notifyAgentOfCall(view, resource, f.request_id, tool.name, f.arguments, 'read_only')
+        await this.notifyAgentOfCall(view, resource, f.request_id, tool.name, f.arguments)
         return
       }
       return this.raiseCard(f, d, 'agent')
@@ -600,7 +600,6 @@ export class AppService {
         tool: tool.name,
         args: f.arguments,
         requestId: f.request_id,
-        cardId: undefined,
       })
       return
     }
@@ -618,9 +617,8 @@ export class AppService {
   }
 
   private labelOf(v: ViewRow): string {
-    const r =
-      this.catalog() &&
-      findServer(this.catalog() as AppCatalogT, v.server, v.source)?.resources.find((x) => x.uri === v.resource_uri)
+    const cat = this.catalog()
+    const r = cat && findServer(cat, v.server, v.source)?.resources.find((x) => x.uri === v.resource_uri)
     return r?.owner.label ?? v.server
   }
 
@@ -713,7 +711,6 @@ export class AppService {
     requestId: string,
     tool: string,
     args: Record<string, unknown>,
-    basis: 'read_only' | 'card',
   ): Promise<void> {
     const { ctx } = this
     await ctx.emit(
@@ -722,7 +719,7 @@ export class AppService {
         ts: iso(ctx.clock.now()),
         id: requestId,
         view: { viewId: view.view_id, requestId, server: view.server, tool, label: resource.owner.label },
-        basis,
+        basis: 'read_only',
         arguments: args,
       }),
     )
@@ -821,7 +818,6 @@ export class AppService {
     tool: string
     args: Record<string, unknown>
     requestId: string
-    cardId: string | undefined
   }): Promise<{ ok: boolean; text: string; sent: boolean }> {
     const { ctx } = this
     const { view, server } = a
@@ -1086,7 +1082,6 @@ export class AppService {
         tool: p.tool,
         args: p.arguments,
         requestId: p.request_id,
-        cardId: row.id,
       })
     }
     const ok = outcome.ok
@@ -1151,8 +1146,6 @@ export class AppService {
   private async deliverClaimed(now: number): Promise<void> {
     for (const c of listClaimed(this.paths)) {
       const req = c.req
-      const id = req.request_id
-      if (this.delivering.has(id)) continue
       if (!c.linked) {
         if (now - c.mtimeMs > CLAIM_TO_POST_MS) await this.dropClaim(req, 'timeout', 'The tool took too long.')
         continue
@@ -1160,12 +1153,7 @@ export class AppService {
       const linked = req as ClaimedRequestT
       const cap = readCapture(this.paths, linked.tool_use_id, now)
       if (cap) {
-        this.delivering.add(id)
-        try {
-          await this.finishAgentRequest(linked, cap)
-        } finally {
-          this.delivering.delete(id)
-        }
+        await this.finishAgentRequest(linked, cap)
         continue
       }
       if (now - Date.parse(linked.claimed_at) > CLAIM_TO_POST_MS)
@@ -1232,8 +1220,6 @@ export class AppService {
 
   /** Captures a show is working on right now: the claim is taken before the first await and given back when it ends. */
   private readonly showing = new Map<string, Promise<boolean>>()
-  /** How long the owner's tap waits for another show of its capture (a field so a test can shorten it). */
-  private showWaitMs = SHOW_WAIT_MS
 
   /**
    * Runs `run` as the one show of this capture. An agent's call that finds the capture claimed is refused (the other call
@@ -1254,7 +1240,7 @@ export class AppService {
           'Another app_show call is already showing this capture; it will appear once. Do not retry.',
         )
       waited = true
-      const until = this.ctx.clock.now() + this.showWaitMs
+      const until = this.ctx.clock.now() + SHOW_WAIT_MS
       for (let inflight = this.showing.get(captureId); inflight; inflight = this.showing.get(captureId)) {
         const left = until - this.ctx.clock.now()
         // the card is finished as failed after this: the words are the final outcome, not an invitation to tap again
@@ -1324,7 +1310,7 @@ export class AppService {
     const resource = server && tool ? approvedResourceOf(server, tool) : undefined
     if (!cat || !server || !tool || !resource)
       throw new AppToolError("That tool's app is not approved. The owner approves apps with talos-app apps scan.")
-    const live = this.liveVersion()
+    const live = readLiveVersion(this.ctx.paths.home)
     if (live && cat.claude_code_version && live !== cat.claude_code_version)
       throw new AppToolError(
         `The apps were scanned with Claude Code ${cat.claude_code_version} and this session runs ${live}. ${appsFix()}`,
@@ -1420,15 +1406,6 @@ export class AppService {
         }),
       )
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
-  }
-
-  private liveVersion(): string | undefined {
-    try {
-      const v = readFileSync(this.paths.liveVersion, 'utf8').trim()
-      return v || undefined
-    } catch {
-      return undefined
-    }
   }
 
   private async mintView(
@@ -1565,7 +1542,7 @@ export class AppService {
         windows: "No apps are approved, and MCP apps can't be set up on a Windows PC yet.",
       })
     const lines: string[] = []
-    const live = this.liveVersion()
+    const live = readLiveVersion(this.ctx.paths.home)
     if (live && cat.claude_code_version && live !== cat.claude_code_version)
       lines.push(
         `Warning: scanned with Claude Code ${cat.claude_code_version}, this session runs ${live}. Run talos-app apps scan.`,

@@ -136,7 +136,6 @@ final class FakeInput: ScreenInputBackend, @unchecked Sendable {
   var posted: [ScreenInputEvent] { lock.withLock { _posted } }
   /// The token each posted event carried (0 for a post made without one).
   var tokens: [Int64] { lock.withLock { _tokens } }
-  func post(_ event: ScreenInputEvent) throws { try post(event, token: 0) }
   func post(_ event: ScreenInputEvent, token: Int64) throws {
     if let error { throw error }
     let n = lock.withLock {

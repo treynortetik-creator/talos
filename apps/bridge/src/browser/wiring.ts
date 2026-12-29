@@ -18,15 +18,7 @@ import { addBrowserTool } from './tool.ts'
 import { type BrowserDeps, BrowserService } from './view.ts'
 
 /** What the wiring needs of the keeper (a test hands in its own). */
-export type ChromeLike = {
-  readonly reachable: boolean
-  readonly wsUrl: string | null
-  /** Why there is no browser, in plain words. */
-  readonly reason?: string | null
-  /** There is no browser on this computer to start. */
-  readonly notInstalled?: boolean
-  /** Look for the browser now (it was just installed). */
-  recheck?(): void
+export type ChromeLike = BrowserDeps['chrome'] & {
   start(): void
   stop(): Promise<void>
   /** Ends the browser politely and stops keeping it, until `start`. */

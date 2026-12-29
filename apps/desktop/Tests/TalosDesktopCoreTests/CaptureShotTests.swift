@@ -79,7 +79,7 @@ struct CaptureFlowTests {
     let data = try #require(Data(base64Encoded: text))
     #expect(data.starts(with: [0x89, 0x50, 0x4e, 0x47]))
     f.acknowledged(req: try #require(host.req), ok: true, reason: nil)
-    #expect(host.told.isEmpty && f.waitingCount == 0)
+    f.pageWentAway(); #expect(host.told.isEmpty, "nothing is waiting any more")
   }
 
   @Test func aSignOutWhileThePickerIsUpKeepsThePictureOut() async throws {

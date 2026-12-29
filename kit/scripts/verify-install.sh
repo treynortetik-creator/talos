@@ -3,15 +3,7 @@
 #
 # Run from your agent folder:   bash scripts/verify-install.sh
 #
-# WHY THIS EXISTS
-# ---------------
-# The bootstrap used to end in a checklist. A dry run found that the checklist
-# PASSED only when the agent deviated from the procedure, and FAILED when it
-# followed it -- and nothing caught that, because a checklist is just prose that
-# an agent (or a tired human) ticks off without executing.
-#
-# Six of the eight checks were mechanically verifiable all along. So they are
-# mechanical now. If this script says PASS, setup really is done.
+# The checks are mechanical, not a checklist ticked off by hand. If this script says PASS, setup really is done.
 
 HERE="$(cd "$(dirname "$0")" && pwd)" || exit 1
 _tp="$HERE/_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
@@ -43,9 +35,7 @@ if [ -z "$hits" ]; then ok "no unrendered {{placeholders}}"
 else bad "unrendered placeholders remain"; note "$(echo "$hits" | tr '\n' ' ')"; fi
 
 # 2. the config exists, is not the shipped placeholder, and the tutor section is gone
-# 2026-09-02 (review lane A, reproduced): this used to test only for the tutor phrase, which the
-# shipped placeholder CLAUDE.md never contained -- so an install where BOOTSTRAP step 2 never
-# rendered the config (no persona, nothing about the owner) printed ALL CHECKS PASSED.
+# The placeholder is checked for as well as the tutor phrase: a config never rendered must not pass.
 if [ ! -f CLAUDE.md ]; then bad "CLAUDE.md missing"
 elif grep -q '<!-- talos:placeholder -->' CLAUDE.md; then
   bad "CLAUDE.md is still the shipped placeholder -- BOOTSTRAP step 2 never rendered the config"
@@ -56,11 +46,7 @@ elif grep -q "you are the tutor" CLAUDE.md; then
 else ok "CLAUDE.md rendered, section 0 removed"; fi
 
 # 3. the hook is registered on the four required matchers (plus fork, when present)
-# 2026-08-27 (TALOS-05, reproduced): this used to `grep` settings.json for the WORDS
-# startup/resume/clear/compact and CLAUDE_PROJECT_DIR. A file that merely mentions those
-# strings (a comment, an unrelated key, a no-op hook) earned every PASS line and the green
-# ALL CHECKS PASSED. A verifier that greps for vocabulary certifies vocabulary. Parse the
-# real schema instead: right event, right matchers, right command.
+# Parse the real schema (right event, right matchers, right command); grepping settings.json for the words would pass a comment.
 if [ ! -f .claude/settings.json ]; then bad ".claude/settings.json missing"
 else
   _hookchk=$(python3 "$HERE/_check_hook_registration.py" 2>&1)
@@ -168,10 +154,7 @@ if [ -f scripts/wiki-lint.py ]; then
 fi
 
 # 8. the secret file is actually protected, not just mentioned in .gitignore
-# 2026-08-27 (TALOS-06, reproduced): this used to grep .gitignore for a `.env` line and
-# call it protected. A .env that was force-added and committed passed that check -- the
-# ignore rule does nothing once a file is tracked, and the secret was already in history.
-# Ask git what git actually thinks, and ask it both questions.
+# Ask git, both questions: an ignore rule does nothing once the .env is tracked.
 if [ -f .env ]; then
   if git rev-parse --git-dir >/dev/null 2>&1; then
     if git ls-files --error-unmatch .env >/dev/null 2>&1; then

@@ -1,14 +1,9 @@
 import Foundation
 import TalosDesktopCore
 
-/// The deaf-thread alarm on the Mac (`DeafWatch`): a thread's pane shows something Talos does not type into, so its messages wait. Every
-/// tick the pane is read for each worker (`advance`), whether or not anything wants to type: a thread that only gets scheduled runs is as
-/// deaf as one that gets messages. A session that is at work (`deafAtWork`: its conversation or a helper's moves) is never called deaf,
-/// whatever stands under its input box: its messages wait for the end of the turn. One that is not, and whose screen the typing guard has
-/// refused for its own sake for `options.deafAfter.notice` seconds, is listed in `deaf-threads.json` (`talos-app doctor`, the Health page,
-/// `workers.status`). After `.needsYou` seconds Talos restarts it by itself, with its conversation and the waiting message, at most once
-/// in `options.deafRestartEvery` (`restartStuck`). Only when that did not help, or cannot be done now, does the owner hear of it: Needs
-/// you (the phone and the thread list read `waitingOn`), with Restart on it, and the Mac's banner while a message of theirs is stuck.
+/// The deaf-thread alarm on the Mac (`DeafWatch`): a thread's pane shows something Talos does not type into, so its messages wait. A
+/// session that is at work (`deafAtWork`) is never called deaf, whatever stands under its input box: its messages wait for the end of the
+/// turn. Only a pane that is stuck is listed, restarted by Talos itself, and only when that did not help does the owner hear of it.
 struct DeafState {
   var watch = DeafWatch()
   /// The guard's reason for the last key it refused for this pane (`guardRead`).

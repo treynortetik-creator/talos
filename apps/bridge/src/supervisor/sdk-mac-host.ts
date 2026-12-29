@@ -9,17 +9,16 @@
 import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type SdkHostPort, WorkerState } from '@talos-app/protocol'
+import { readTextOrNull } from '../fsutil.ts'
 import { readOsSandboxSwitch } from '../guards/os-sandbox.ts'
 import { realFileSync } from '../real-file.ts'
 import { macGate } from '../sdk-thread/host-gate.ts'
 import { SLOT_STATES } from '../worker-lifecycle/index.ts'
-import { superviseHost } from './host-platform.ts'
-import { LOGIN_ENV_FILE, loginEnvIn, plainModeOf, plainRead, sdkHostDir } from './login-env-file.ts'
+import { LOGIN_ENV_FILE, loginEnvIn, plainModeOf, sdkHostDir } from './login-env-file.ts'
 import { isMacAppHome } from './main-config.ts'
 import { startSdkRunner } from './sdk-wiring.ts'
 
 export { superviseHost } from './host-platform.ts'
-export { LOGIN_ENV_FILE, SDK_HOST_DIR, sdkHostDir } from './login-env-file.ts'
 export const SEAL_FILE = 'seal-ok'
 /** A seal flag older than this is not ok. */
 export const SEAL_MAX_AGE_S = 120
@@ -52,7 +51,7 @@ const plainIsFile = (p: string): boolean => {
 }
 export function buildMacSdkHost(d: MacHostDeps): SdkHostPort {
   const dir = sdkHostDir(d.home)
-  const read = d.readFile ?? plainRead
+  const read = d.readFile ?? readTextOrNull
   const isFile = d.isFile ?? plainIsFile
   const now = d.now ?? Date.now
   const modeOf = d.modeOf ?? plainModeOf

@@ -13,7 +13,6 @@ import { mcpServersTick } from './main-mcp-servers-tick.ts'
 export type OptionCTickParts = {
   ctx: BridgeContext
   router: ThreadRouter | undefined
-  now: () => number
   relayFeatureNames: readonly string[]
   usageSentKey: string
   rememberUsageKey: (key: string) => void
@@ -32,7 +31,7 @@ export function tickOptionC(p: OptionCTickParts): void {
   ctx.session.pollMain()
   // a server of Main's session that needs a sign-in gets its card (mcp-signin-cards.ts): never rejects
   if (ctx.env.mainSdk) void raiseMcpSignInCards(ctx)
-  const now = p.now()
+  const now = ctx.clock.now()
   const sdk = ctx.env.mainSdk ? sdkMainState(ctx.paths.home, now)?.state : undefined
   r.tick(
     (status) => ctx.transport.sendEphemeral(frames.workersStatusFrame(now, status)),

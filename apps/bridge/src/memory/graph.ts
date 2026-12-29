@@ -10,10 +10,11 @@ import {
   MEMORY_NOTE_GROUPS,
   type MemoryGraphResultT,
   sanitizeExternal,
+  scanLinks,
 } from '@talos-app/protocol'
 import { groupOf, isOwnNote } from './note-group.ts'
 import { atOnce, type Steps } from './pieces.ts'
-import { extractLinks, type FileIndex, resolveLinks } from './text.ts'
+import { type FileIndex, resolveLinks } from './text.ts'
 
 export type GraphBody = Omit<MemoryGraphResultT, 'v' | 'id' | 'ts' | 'type' | 'request_id'>
 /** All of it, before it is cut into pages. */
@@ -90,15 +91,15 @@ export function* graphSteps(g: GraphInput): Steps<WholeGraph> {
   // links, by index into `all`
   const edges: Array<[number, number]> = []
   const seen = new Set<string>()
-  const groups = all.map((n) => groupOf(n.p, ''))
+  const groups: Array<ReturnType<typeof groupOf>> = []
   for (const [from, n] of all.entries()) {
     yield
     const text = g.read(n.r, n.p)
+    groups[from] = groupOf(n.p, text ?? '')
     if (text === null) continue
-    groups[from] = groupOf(n.p, text)
     if (edges.length >= LINKS_MAX) continue
     const tried = new Set<string>() // a note that names the same target many times resolves it once
-    for (const link of extractLinks(text)) {
+    for (const link of scanLinks(text)) {
       const key = `${link.kind}\0${link.target}`
       if (tried.has(key)) continue
       tried.add(key)

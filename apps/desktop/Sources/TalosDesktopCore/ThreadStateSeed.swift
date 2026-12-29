@@ -55,7 +55,7 @@ public enum ThreadStateSeed {
     let plain = StateHome(kind: .agent, file: path(agentDir: agentDir, id: threadId), rules: (agentDir, "threads"))
     let folder = normalized(cwd)
     guard isOwnFolder(cwd, agentDir: agentDir), !isInside(folder, agentDir: agentDir), !isInside(cwd, agentDir: agentDir),
-      real(folder) != nil, real(agentDir) != nil
+      WorkerHook.resolved(folder) != nil, WorkerHook.resolved(agentDir) != nil
     else { return plain }
     let marker = readMarker(folder + "/" + leadMarker)
     guard project || marker != nil else { return plain }
@@ -136,12 +136,6 @@ public enum ThreadStateSeed {
       """
   }
 
-  private static func real(_ p: String) -> String? {
-    guard let r = realpath(p, nil) else { return nil }
-    defer { free(r) }
-    return String(cString: r)
-  }
-
   /// Makes the file when it is missing (`sub`: the folder it is in, `threads` under the agent folder, or `.talos-threads` under a lead's
   /// shared folder, where `agentDir` is that folder): the folder 0700 if absent (refused when it is a link or not a folder), the file opened with
   /// O_CREAT|O_EXCL|O_NOFOLLOW (never overwrites, never follows a link), 0600. `dry` checks the same and writes nothing.
@@ -177,7 +171,7 @@ public enum ThreadStateSeed {
     var now = stat()
     var fine = fstat(fd, &made) == 0 && made.st_mode & S_IFMT == S_IFREG
     fine = fine && lstat(dir, &now) == 0 && now.st_mode & S_IFMT == S_IFDIR
-    if fine, let a = real(agentDir), let d = real(dir) { fine = d == a + "/" + sub } else { fine = false }
+    if fine, let a = WorkerHook.resolved(agentDir), let d = WorkerHook.resolved(dir) { fine = d == a + "/" + sub } else { fine = false }
     guard fine else {
       unlink(file)
       return .problem("\(dir) is not the folder's own \(sub) folder")

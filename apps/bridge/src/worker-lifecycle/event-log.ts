@@ -93,8 +93,6 @@ export const WORKER_EVENTS_READ_CAP = 2 * 1024 * 1024
 const HEAD_MAX = 4096
 
 type FileSeen = { head: Buffer; offset: number; events: LoggedWorkerEvent[] }
-const after_ = (e: { generation: number; seq: number }, a: { generation: number; seq: number }) =>
-  e.generation > a.generation || (e.generation === a.generation && e.seq > a.seq)
 
 /**
  * A reader of the log that keeps what it read: for each file (by device and inode) the byte offset after its last whole line and the
@@ -128,8 +126,8 @@ export class WorkerEventsReader {
     return false
   }
 
-  /** Every line in the log now (the older file and the current one), oldest first; after `after` when given. */
-  read(after?: { generation: number; seq: number }): LoggedWorkerEvent[] {
+  /** Every line in the log now (the older file and the current one), oldest first. */
+  read(): LoggedWorkerEvent[] {
     const main = pathOf(this.home)
     const old = `${main}.1`
     const kept: LoggedWorkerEvent[][] = []
@@ -147,7 +145,7 @@ export class WorkerEventsReader {
         const id = `${e.generation}:${e.seq}`
         if (seen.has(id)) continue
         seen.add(id)
-        if (!after || after_(e, after)) all.push(e)
+        all.push(e)
       }
     return all.sort((a, b) => a.generation - b.generation || a.seq - b.seq)
   }
@@ -243,15 +241,6 @@ function bytesAt(fd: number, position: number, length: number): Buffer {
 }
 
 /**
- * The events in the log, oldest first (the older file, then the current one), after `after` when given: of a later generation, or
- * of the same one with a higher seq. A reader that restarts passes the last (generation, seq) it handled and gets what it missed.
- * One read from nothing kept: a reader that reads again and again keeps a WorkerEventsReader instead.
- */
-export function readWorkerEvents(home: string, after?: { generation: number; seq: number }): LoggedWorkerEvent[] {
-  return new WorkerEventsReader(home).read(after)
-}
-
-/**
  * This run's generation: above every generation in the log that can be read (with the reader's rule: never through a link, only a
  * regular file within WORKER_EVENTS_READ_CAP), and never below the wall clock in ms. A log that is skipped, unreadable or removed
  * cannot take it back below what an earlier run wrote or a reader holds as its cursor, as long as the clock does not go back: ms, not
@@ -273,13 +262,13 @@ function nextGeneration(home: string, nowMs: number): number {
  * newline (a write cut off by a crash or a full disk) gets one in the same write, so the torn text does not swallow this line.
  * Throws on failure.
  */
-function appendLine(home: string, line: string, rollBytes: number): void {
+function appendLine(home: string, line: string): void {
   const path = pathOf(home)
   const open = () =>
     openSync(path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)
   let fd = open()
   try {
-    if (fstatSync(fd).size + Buffer.byteLength(line) > rollBytes && fstatSync(fd).size > 0) {
+    if (fstatSync(fd).size + Buffer.byteLength(line) > WORKER_EVENTS_ROLL_BYTES && fstatSync(fd).size > 0) {
       closeSync(fd)
       fd = -1
       renameSync(path, `${path}.1`) // the one older file kept: the last roll's goes
@@ -302,19 +291,15 @@ export async function logWorkerEvents(
   o: {
     home: string
     audit: (event: string, fields?: Record<string, string>) => void
-    rollBytes?: number
-    /** The wall clock in ms (the generation's floor); Date.now when not given. */
-    now?: () => number
   },
 ): Promise<void> {
-  const rollBytes = o.rollBytes ?? WORKER_EVENTS_ROLL_BYTES
-  const generation = nextGeneration(o.home, (o.now ?? Date.now)())
+  const generation = nextGeneration(o.home, Date.now())
   let seq = 0
   let said = ''
   for await (const e of lifecycle.events()) {
     seq++
     try {
-      appendLine(o.home, `${JSON.stringify({ v: 1, generation, seq, ...e })}\n`, rollBytes)
+      appendLine(o.home, `${JSON.stringify({ v: 1, generation, seq, ...e })}\n`)
       said = ''
     } catch (err) {
       const why = String((err as Error)?.message ?? err)

@@ -28,33 +28,26 @@ import type { BridgeEnv } from '../config.ts'
 import { DeviceStore } from '../devices.ts'
 import { isDirectory } from '../fsutil.ts'
 import { MOVED_AWAY_LINE, movedAway } from '../moved-away.ts'
-import { findTranscript } from '../session-transcript.ts'
-import { bridgeLiveness, readStatusFile } from '../status-file.ts'
-import { writeControl } from '../worker/files.ts'
-import { connectOnce } from './api-reach.ts'
-import { CONTROL_WORDS, queueControl, stopMarkerKind, stoppedAfter } from './control-file.ts'
-import { holdsLock, lockHeldAtStart, lockHolder, lockWatch, releaseLock, SUPERVISOR_FILES } from './lock.ts'
-import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
-
-export { parseLoginEnv, resolveOnPath, testSocket }
-
-import { isSessionId } from './session-id.ts'
-
-export { isSessionId }
-
 import { NO_PANES_FILE } from '../sdk-thread/terminal-flip.ts'
+import { findTranscript } from '../session-transcript.ts'
 import { readSmallFile } from '../small-file.ts'
+import { bridgeLiveness, readStatusFile } from '../status-file.ts'
 import { BRIDGE_COMMIT } from '../version.ts'
+import { writeControl } from '../worker/files.ts'
 import {
   createWorkerLifecycle,
   logWorkerEvents,
   type WorkerLifecycle,
   type WorkerSnapshot,
 } from '../worker-lifecycle/index.ts'
+import { connectOnce } from './api-reach.ts'
+import { CONTROL_WORDS, queueControl, stopMarkerKind, stoppedAfter } from './control-file.ts'
 import { handOffConversationSeen, handOffSessionId } from './desktop-session-handoff.ts'
 import { firstStartWiring } from './first-start-wiring.ts'
 import { takeLockRecorded } from './helper-record.ts'
 import { buildLaunchEnv, dropTokenEnv, processEnv } from './launch-env.ts'
+import { holdsLock, lockHeldAtStart, lockHolder, lockWatch, releaseLock, SUPERVISOR_FILES } from './lock.ts'
+import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
 import { isMacAppHome, readSupervisorConfig } from './main-config.ts'
 import { macMainWiring } from './main-mac-wiring.ts'
 import { mainPaneHost } from './main-pane-host.ts'
@@ -117,10 +110,6 @@ bind-key -T root MouseDrag1Pane if-shell -F "#{||:#{pane_in_mode},#{mouse_any_fl
 bind-key -T root WheelUpPane if-shell -F "#{||:#{pane_in_mode},#{mouse_any_flag}}" "send-keys -M" "copy-mode -e"
 bind-key -T root WheelDownPane select-pane -t = \\; send-keys -M
 `
-
-// ---- settings ---------------------------------------------------------------------------------------------------------------
-
-export { readSupervisorConfig } from './main-config.ts'
 
 /** The last session ids kept (the Mac keeps 5). */
 const PREVIOUS_IDS_KEPT = 5
@@ -273,9 +262,6 @@ function mcpLogReasonIn(dir: string): string | null | undefined {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export { findTranscript } from '../session-transcript.ts'
-export { mainClaudeDir }
-
 /** Saved: a transcript exists anywhere. An id that is not a UUID is never looked up and counts as saved (it is resumed). */
 export function sessionSaved(agentDir: string, sessionId: string, claudeDir: string): boolean {
   if (!UUID.test(sessionId)) return true
@@ -318,8 +304,7 @@ export function conversationEmpty(agentDir: string, sessionId: string, claudeDir
 
 // ---- the command ------------------------------------------------------------------------------------------------------------
 
-/** The OS `cmdSupervise` warns on (a test swaps it), and the warning. */
-export { superviseHost }
+/** The warning `cmdSupervise` prints on a Mac. */
 export const MAC_SUPERVISE_LINE = 'On a Mac, the Talos app runs thread sessions; this supervisor runs only Main.'
 export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): Promise<number> {
   const home = env.home
@@ -865,9 +850,6 @@ const auditOnce = (audit: ((e: string, f?: Record<string, string>) => void) | un
   lastControlError = code
   audit?.('control_unreadable', { error: code })
 }
-
-/** The words `talos-app supervise start|stop` writes, each with one newline, and nothing else is ever acted on. */
-export { CONTROL_WORDS }
 
 /**
  * Who stopped Main, as the stop marker (SUPERVISOR_FILES.stopped) records it. The plain `stop` word is the owner's own Stop and

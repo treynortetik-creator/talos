@@ -14,28 +14,17 @@ import TalosDesktopCore
 /// either way. The rule reads the wake's own time, never an id: a fresh wake the hub writes for an old unanswered message (once per
 /// recovery) is owed from its own time and typed; this only keeps the session from being woken for a pointer that ran out.
 ///
-/// The box tells the truth about the Enter: our own line, exactly and at normal intensity, in the box is ours (never an owner's draft,
-/// whether or not the flag survived); anything more than it is the owner's. An Enter is sent ONLY onto that: on one capture, with its
-/// colours, taken right before the send, the box holds exactly our line (`boxHoldsOnlyOurLine`; a read that fails sends nothing). An
-/// empty box after our line was SEEN in it means the owner cleared it, and the whole line is typed again; a line typed and, `screenLag`
-/// later, never seen in the box went somewhere else (a menu that kept the focus with an empty box drawn under it, or keys lost) and is
-/// never typed a second time on top: it is held and the thread told once (`WorkerNotice.unseenKind`). The box decides, not whether a
-/// draft hold was running or an earlier look was taken (only `unseenSince` says the screen may not have caught up yet), so a frame caught mid-redraw cannot turn the Enter into a keystroke on nothing (Claude drops it, the pointer is marked
-/// done, and the message goes to main). A line past its deadline is taken out of the box with
-/// Backspace, once per tick and at most three times, and only when the box holds exactly that line AND no tmux client is attached
-/// (nobody can type into a pane without one, so a Backspace can only delete our own characters). Text that may be the owner's, or any
-/// line while a client is attached, is never cleared, and the thread is told (`leftoverLine`).
+/// The box tells the truth about the Enter: our own line, exactly and at normal intensity, in the box is ours (never an owner's draft);
+/// anything more than it is the owner's. An Enter is sent ONLY onto that: on one capture, with its colours, taken right before the send
+/// (`boxHoldsOnlyOurLine`; a read that fails sends nothing). A line typed and, `screenLag` later, never seen in the box went somewhere
+/// else and is never typed a second time on top: it is held and the thread told once (`WorkerNotice.unseenKind`). A line past its
+/// deadline is taken out of the box with Backspace only when the box holds exactly that line AND no tmux client is attached (nobody can
+/// type into a pane without one, so a Backspace can only delete our own characters).
 ///
-/// Copy mode: a pane the owner scrolled back takes every key as a command of the mode, not as typing. Letters would run whatever
-/// they are bound to, an Enter would only leave the mode (and the line would be counted as delivered), a Backspace would move the
-/// mode's cursor (and be counted as a round of clearing). So nothing is typed, entered or cleared unless tmux says the pane is in no
-/// mode: it is asked at the start of a tick (`inCopyMode`; an answer that cannot be read is not "no mode"), and every send is itself
-/// conditional on the mode inside ONE tmux invocation (`sendUnlessInMode`), so a scroll between a check and a send has nowhere to
-/// land. What is owed stays owed and goes in once the mode is left, if it is still wanted: a pointer the mode held back has its claim
-/// deadline checked from then on like one read back from the file (`deadlined`), so a line for a message main already has is dropped
-/// (or taken out of the box), never typed late. The hold is not silent: once the pointer is past its deadline, or after
-/// `draftNoticeAfter`, the thread shows as Needs you, with no line in it (`noteCopyModeHold`). The bridge's port has the
-/// first rule (apps/bridge/src/worker-lifecycle/owed-pointer.ts).
+/// Copy mode: a pane the owner scrolled back takes every key as a command of the mode, not as typing. So nothing is typed, entered or
+/// cleared unless tmux says the pane is in no mode, and every send is itself conditional on the mode inside ONE tmux invocation
+/// (`sendUnlessInMode`), so a scroll between a check and a send has nowhere to land. What is owed stays owed and goes in once the mode is
+/// left, if it is still wanted. The bridge's port has the first rule (apps/bridge/src/worker-lifecycle/owed-pointer.ts).
 
 /// An Enter check under way (`scheduleEnterCheck`): the classes read so far and the pointer's deadline, to hold it by if flagged.
 struct EnterCheckReads {
@@ -224,7 +213,6 @@ extension WorkerManager {
     rt[id]?.enterHold.reset()
     rt[id]?.pendingPointer = false
     rt[id]?.enterOwed = false
-    rt[id]?.owed = OwedState()
     noteHeldPointer(id, .none)
     dirty = true
   }

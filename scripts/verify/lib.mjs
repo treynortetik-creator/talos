@@ -196,13 +196,12 @@ export function renderIndex(index) {
 
 /**
  * Runs a command in its own process group and, at the limit, stops the whole group (TERM, then KILL after 5 s). Resolves
- * {code, signal, timedOut, stdout, stderr}; never throws for a non-zero exit. `pid` is passed to onStart so a caller can track it.
+ * {code, signal, timedOut, stdout, stderr}; never throws for a non-zero exit.
  */
-export function runGroup(cmd, args, { cwd, env, timeoutMs, onStart, input } = {}) {
+export function runGroup(cmd, args, { cwd, env, timeoutMs } = {}) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
     trackGroup(child.pid)
-    onStart?.(child.pid)
     let stdout = ''
     let stderr = ''
     let timedOut = false
@@ -213,7 +212,7 @@ export function runGroup(cmd, args, { cwd, env, timeoutMs, onStart, input } = {}
       stderr += d
     })
     child.stdin.on('error', () => {})
-    child.stdin.end(input ?? '')
+    child.stdin.end('')
     const kill = (sig) => {
       try {
         if (signalable(child.pid)) process.kill(-child.pid, sig)

@@ -14,7 +14,6 @@ public enum NyxEntry {
   /// Main's extra launch file when the extra lock is off: one more `--mcp-config`, which adds to the servers Claude Code already has.
   public static let mainFile = "nyx-main.json"
   static let approvedFile = "nyx-agents.json"
-  static let seenFile = "nyx-agents-seen.json"
 
   /// What a launch plan needs to build the entry besides the Talos home: the recorded bridge (nil: none, so no entry) and, for a start with no
   /// extra lock, the folders a session can write (nil: the shared temp folders). A locked start uses the lock context's own list instead.
@@ -116,51 +115,5 @@ public enum NyxEntry {
   public static func mainFileText(_ entry: [String: Any]) -> String {
     let body = ["type", "url", "headersHelper"].map { "\(jsonString($0)):\(jsonString(entry[$0] as? String ?? ""))" }.joined(separator: ",")
     return "{\"mcpServers\":{\(jsonString(server)):{\(body)}}}"
-  }
-
-  // MARK: what a start shows
-
-  /// What the last session start showed of Nyx for one agent (`nyx-agents-seen.json`).
-  public struct Seen: Equatable, Sendable {
-    public var state: String
-    public var why: String?
-    public var tools: [String]?
-    public init(state: String, why: String? = nil, tools: [String]? = nil) {
-      self.state = state
-      self.why = why
-      self.tools = tools
-    }
-  }
-
-  /// `on` only when the session shows the server connected and the search tool in its tool list; anything else is `failed` (or `pending`), with words.
-  public static func readback(_ message: [String: Any]) -> Seen {
-    let prefix = "mcp__\(server)__"
-    let names = (message["tools"] as? [Any] ?? []).compactMap { $0 as? String }
-    let ours = names.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
-    let found = (message["mcp_servers"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }.first { $0["name"] as? String == server }
-    guard let found else { return Seen(state: "failed", why: "The session started without Nyx.") }
-    let status = found["status"] as? String
-    if status == "connected", names.contains(allow[0]) { return Seen(state: "on", tools: ours) }
-    if status == "pending" { return Seen(state: "pending", why: "Added, not verified: the session was still connecting to Nyx.") }
-    switch status {
-    case "failed": return Seen(state: "failed", why: "The session could not connect to Nyx.")
-    case "needs-auth": return Seen(state: "failed", why: "Nyx did not accept the sign-in.")
-    default: return Seen(state: "failed", why: "Nyx was not connected when the session started.")
-    }
-  }
-
-  /// A session's start message, kept for an approved agent only (the bridge's list reads it). Never throws: a start must not fail on it.
-  public static func noteInit(talosHome: String, agent: String, init message: [String: Any]) {
-    guard message["type"] as? String == "system", message["subtype"] as? String == "init",
-      isApproved(talosHome: talosHome, agent: agent)
-    else { return }
-    let seen = readback(message)
-    var rec: [String: Any] = ["state": seen.state]
-    if let why = seen.why { rec["why"] = why }
-    if let tools = seen.tools { rec["tools"] = tools }
-    var all = table(talosHome + "/" + seenFile)
-    all[agent] = rec
-    guard let data = try? JSONSerialization.data(withJSONObject: all, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
-    try? AtomicFile.write(data, to: talosHome + "/" + seenFile, mode: 0o600)
   }
 }

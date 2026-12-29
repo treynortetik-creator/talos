@@ -23,8 +23,6 @@ public enum MainRestartCheck {
   public static let fileName = "main-restart-check.json"
   /// `MAIN_RESTART_CHECK_WRITE_MS`, in seconds: the supervisor heartbeat.
   public static let writeEvery: Double = 5
-  /// `MAIN_RESTART_CHECK_STALE_MS`, in seconds: the reader's limit (three missed writes). The app never reads its own file's age.
-  public static let staleAfter: Double = 15
   /// `MAIN_RESTART_CHECK_MAX_BYTES`: a bigger file is not read by the bridge, so it is never written.
   public static let maxBytes = 4096
   /// `last.detail`, in characters: a dialog's label or a reason.

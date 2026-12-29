@@ -12,7 +12,6 @@ import {
   type SearchHitT,
   type SearchMatchInT,
 } from '@talos-app/protocol'
-import type { HistoryStore } from '../history-store.ts'
 import { say } from '../owner-words.ts'
 import { ReadError, type SearchService } from '../v2-seams.ts'
 import { clean, namedAttachments, SENTINEL_CLOSE, SENTINEL_OPEN } from './columns.ts'
@@ -163,7 +162,6 @@ function markRuns(text: string, patterns: RegExp[]): string {
 
 export type QueryDeps = {
   db: Database
-  store: HistoryStore
   indexer: SearchIndexer
   now: () => number
   /** Test seam: the 1.5 s budget. */
@@ -275,8 +273,6 @@ export function createQuery(d: QueryDeps) {
   }
 
   return {
-    indexState,
-
     async query(f: FrameOf<'search.query'>): Promise<Body> {
       const t0 = Date.now()
       const plan = planQuery(f.q, f.filters.from !== 'any')
@@ -298,7 +294,6 @@ export function createQuery(d: QueryDeps) {
       try {
         let picked: Cand[]
         let next: string | null
-        let total: number
         if (f.sort === 'newest') {
           const after = cur && typeof cur.o === 'number' ? cur.o : null
           const prior = cur && typeof cur.n === 'number' ? cur.n : 0
@@ -309,7 +304,6 @@ export function createQuery(d: QueryDeps) {
           picked = rows.slice(0, take)
           const last = picked[picked.length - 1]
           next = more && last ? b64({ o: last.ord, s: 'newest', h: hash, n: prior + picked.length }) : null
-          total = countCap(plan, f.filters)
         } else {
           // The first page keeps its ranking (the order of the ords) under a short key that the cursor carries. Later pages
           // page through that kept order, so a row re-indexed between two pages (a transcript or file text arrives, or an
@@ -339,7 +333,6 @@ export function createQuery(d: QueryDeps) {
             const rows = candidates({ ...plan, where, args }, f.filters, 'ord', null, page.length)
             const byOrd = new Map(rows.map((r) => [r.ord, r]))
             picked = page.flatMap((o) => byOrd.get(o) ?? [])
-            total = countCap(plan, f.filters)
             next =
               off + f.limit < kept.ords.length
                 ? b64({ o: off + f.limit, s: 'relevance', h: hash, m: seen ?? 0, k: cur?.k })
@@ -367,9 +360,9 @@ export function createQuery(d: QueryDeps) {
               off + f.limit < scored.length
                 ? b64({ o: off + f.limit, s: 'relevance', h: hash, m: newest, ...(key ? { k: key } : {}) })
                 : null
-            total = countCap(plan, f.filters)
           }
         }
+        const total = countCap(plan, f.filters)
         if (Date.now() - t0 > budget) throw new ReadError('search_unavailable', 'Search took too long. Try again.')
         const patterns = plan.runs.map(runPattern)
         const hits = picked.map((c) => hitFor(c, plan, patterns)).filter((h): h is SearchHitT => h !== null)

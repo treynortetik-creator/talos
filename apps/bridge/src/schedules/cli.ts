@@ -9,7 +9,6 @@ import { discover } from './discovery.ts'
 import { listText } from './format.ts'
 import { removedTriggersLine } from './removed-triggers.ts'
 
-class SchedulesCliError extends Error {}
 const USAGE = 'usage: talos-app schedules [on | adopt [--yes] | notify <message>]'
 
 const discovery = (env: BridgeEnv) =>
@@ -35,12 +34,12 @@ export async function cmdSchedules(env: BridgeEnv, args: string[], rawIo: CliIO)
   if (sub === undefined || sub === 'list') return list(env, io)
   if (sub === 'adopt') {
     const extra = rest.filter((a) => a !== '--yes')
-    if (extra.length) throw new SchedulesCliError(USAGE)
+    if (extra.length) throw new Error(USAGE)
     return adopt(env, io, rest.includes('--yes'))
   }
   if (sub === 'on' && !rest.length) return turnOn(env, io)
   if (sub === 'notify') return notify(env, rest, io)
-  throw new SchedulesCliError(USAGE)
+  throw new Error(USAGE)
 }
 
 async function list(env: BridgeEnv, io: CliIO) {
@@ -55,10 +54,10 @@ async function list(env: BridgeEnv, io: CliIO) {
 /** The Mac app's "Turn your schedules on again?" after "Remove Talos from this Mac": what Schedules' own button does. Paused jobs stay paused. */
 async function turnOn(env: BridgeEnv, io: CliIO) {
   const { chronos } = await discovery(env)
-  if (!chronos) throw new SchedulesCliError('No usable scheduler found.')
+  if (!chronos) throw new Error('No usable scheduler found.')
   if (!(await chronos.schedulesOff())) return io.out('Your schedules are not off.')
   const r = await chronos.restartScheduler()
-  if (!r.ok) throw new SchedulesCliError(r.text)
+  if (!r.ok) throw new Error(r.text)
   io.out(r.text)
 }
 
@@ -85,7 +84,7 @@ async function adopt(env: BridgeEnv, rawIo: CliIO, all = false) {
   const chronos = d.chronos
   if (!chronos) {
     io.out(d.adapter instanceof ClosedAdapter ? d.adapter.agentText() : 'No usable scheduler found.')
-    throw new SchedulesCliError('nothing to adopt')
+    throw new Error('nothing to adopt')
   }
   let snap = await chronos.snapshot()
   io.out(`Chronos ${snap.health.adapter.version ?? ''} on ${snap.health.host_label}: ${snap.schedules.length} job(s).`)
@@ -183,13 +182,13 @@ async function adopt(env: BridgeEnv, rawIo: CliIO, all = false) {
       io.out(
         `\nChronos refused the switch: ${sw.message}${sw.blocking.length ? ` (${sw.blocking.join(', ')})` : ''}. Talos stays read-only.`,
       )
-      throw new SchedulesCliError('the switch was refused')
+      throw new Error('the switch was refused')
     }
   } else {
     io.out(
       `\n${blocking} job(s) still have a background backup, so Talos stays read-only (session_runner_conflict). Run this again to convert them.`,
     )
-    throw new SchedulesCliError('jobs with a background backup remain')
+    throw new Error('jobs with a background backup remain')
   }
   // 5. Hand-off
   io.out('Restart your Claude session now: timers the Chronos hook armed earlier live until the session ends.')
@@ -198,7 +197,7 @@ async function adopt(env: BridgeEnv, rawIo: CliIO, all = false) {
 /** Chronos's `notify` command (S7.4): posts to the thread of $CHRONOS_JOB over signed HTTP, with no session. */
 async function notify(env: BridgeEnv, args: string[], io: CliIO) {
   const text = args.join(' ').trim()
-  if (!text) throw new SchedulesCliError('usage: talos-app schedules notify <message>')
+  if (!text) throw new Error('usage: talos-app schedules notify <message>')
   const { Bridge } = await import('../bridge.ts')
   // The one headless command that still signs with the bridge key itself (R0754): Chronos runs it when a job ends, usually with the
   // bridge not up, and an agent does not. It never prints or writes the key, and it posts only `text`: the agent's own text row in
@@ -208,7 +207,7 @@ async function notify(env: BridgeEnv, args: string[], io: CliIO) {
     const thread = bridge.ctx.schedules?.headlessJobThread() ?? bridge.ctx.config.config.default_thread
     const res = await bridge.callTool('reply', { thread_id: thread, text })
     io.out(res.content[0]?.text ?? '')
-    if (res.isError) throw new SchedulesCliError('notify failed')
+    if (res.isError) throw new Error('notify failed')
   } finally {
     await bridge.stop()
   }

@@ -70,8 +70,18 @@ function fnv1a(buffer: Buffer): number {
   return hash >>> 0
 }
 
-function tokenCount(value: unknown): number {
+export function tokenCount(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+}
+
+/** A usage object's four channel counts, named as the ledger names them. */
+export function channelsOf(u: Record<string, unknown>): Channels {
+  return {
+    input: tokenCount(u.input_tokens),
+    cacheNew: tokenCount(u.cache_creation_input_tokens),
+    cacheRead: tokenCount(u.cache_read_input_tokens),
+    output: tokenCount(u.output_tokens),
+  }
 }
 
 /** Skips every file that is not `.jsonl`; keeps readdir order, so the first copy of a shared line is the same each scan. */
@@ -166,12 +176,7 @@ export function parseClaudeLine(line: string, state: { entrypoint: string | null
       model: model || 'unknown',
       sessionId: typeof record.sessionId === 'string' ? record.sessionId : '',
       entrypoint: state.entrypoint,
-      tokens: {
-        input: tokenCount(u.input_tokens),
-        cacheNew: tokenCount(u.cache_creation_input_tokens),
-        cacheRead: tokenCount(u.cache_read_input_tokens),
-        output: tokenCount(u.output_tokens),
-      },
+      tokens: channelsOf(u),
     },
   ]
 }

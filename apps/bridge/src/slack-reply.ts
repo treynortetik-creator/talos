@@ -62,7 +62,6 @@ export class SlackReply {
   private readonly running = new Set<string>()
   /** How long main spends on one slack_reply for a thread's own session; the hub allows it more (RPC_TIMEOUT_BY_TOOL). */
   static readonly RPC_BOUND_MS = 140_000
-  rpcBoundMs = SlackReply.RPC_BOUND_MS
 
   constructor(
     private readonly ctx: BridgeContext,
@@ -376,7 +375,7 @@ export class SlackReply {
               'Slack is slow to answer, so that reply may or may not have been sent. Look in the thread before sending it again.',
             ),
           ),
-        this.rpcBoundMs,
+        SlackReply.RPC_BOUND_MS,
       )
     })
     return Promise.race([p, late]).finally(() => this.ctx.clock.clearTimeout(timer))

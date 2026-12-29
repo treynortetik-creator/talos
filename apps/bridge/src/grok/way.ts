@@ -21,7 +21,7 @@ export function grokWay(d: SignInDeps): SignInWay {
     await runArgv(['/bin/sh', '-c', 'cd "$0" && exec "$@"', cwd, command, ...args], LOGOUT_MS, env)
   }
   return {
-    ...{ id: grok.id, name: grok.name, code: 'none', missing: GROK_LINES.missing, forgetModels, signIn },
+    ...{ id: grok.id, code: 'none', missing: GROK_LINES.missing, forgetModels, signIn },
     offered: () => switchedOn(d.home),
     fetch: release && {
       bytes: release.bytes,

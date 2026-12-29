@@ -66,9 +66,6 @@ final class RemoteShellPty: LocalProcessDelegate, TerminalDelegate, @unchecked S
 
   deinit { if keysFd >= 0 { Darwin.close(keysFd) } }
 
-  /// The shell's pid (it leads its own session and process group), 0 when it is not running.
-  var pid: pid_t { process.shellPid }
-
   /// Whether the descriptor the replies are written to is O_NONBLOCK (SwiftTerm sets it on the pty's open file description, which this one
   /// shares). `flushReplies` never waits only while this is true; a test holds it.
   var replyFdIsNonBlocking: Bool { keysFd >= 0 && (fcntl(keysFd, F_GETFL) & O_NONBLOCK) != 0 }

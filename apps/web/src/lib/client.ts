@@ -1,7 +1,6 @@
-// The one interface the UI uses to talk to the app's state and to the relay. Seam: frozen after WP0 (WP8 may edit).
-//   WP6 implements `socketClient` (hello/ready, replay, signed-bytes outbox, reconnect, history paging).
-//   `lib/fakeClient.ts` is an in-memory implementation seeded from fixtures; WP4 and WP7 build against it, and WP6
-//   uses it until its socket client lands (`VITE_FAKE=1`).
+// The one interface the UI uses to talk to the app's state and to the relay. Seam: frozen.
+//   `socketClient` implements it (hello/ready, replay, signed-bytes outbox, reconnect, history paging).
+//   `lib/fakeClient.ts` is an in-memory implementation seeded from fixtures (`VITE_FAKE=1`).
 // Components never import a client directly: they call `useTalos(selector)` and `useTalosClient()`.
 import type {
   AgentConfigT,
@@ -49,7 +48,6 @@ import type {
   WidgetsClient,
 } from './v2Client.ts'
 
-/** Rejections the relay or the Mac would send as `error{code}`; clients and the fake throw this. */
 /** `onProgress` gets 0..1 as bytes go out; `signal` cancels the upload. Both optional. */
 export type UploadMeta = {
   uploadId?: string
@@ -61,6 +59,7 @@ export type UploadMeta = {
   signal?: AbortSignal
 }
 
+/** Rejections the relay or the Mac would send as `error{code}`; clients and the fake throw this. */
 export class TalosClientError extends Error {
   readonly code: ErrorCodeT
   /** Per-field errors (`schedule_invalid`), so a form can show each under its field. */

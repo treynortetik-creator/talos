@@ -296,13 +296,11 @@ function KeptLine({ words, onRemove }: { words: string[]; onRemove: () => void }
 
 export function ThreadSearchPanel({
   threadId,
-  threadName,
   onClose,
   tools,
   onFind,
 }: {
   threadId: string
-  threadName: string
   onClose: () => void
   /** What the Conversation tab holds (the turns of the chat). */
   tools?: ReactNode
@@ -443,15 +441,13 @@ export function ThreadSearchPanel({
         <>
           {all && (
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line/60 px-4 text-sm text-text-2">
-              <span data-mask={!all || undefined} className="min-w-0 truncate">
-                {all ? 'In all threads' : `In ${threadName}`}
-              </span>
+              <span className="min-w-0 truncate">In all threads</span>
               <button
                 type="button"
                 onClick={() => setAll((v) => !v)}
                 className="min-h-11 shrink-0 rounded-pill px-2 font-semibold text-text underline"
               >
-                {all ? 'Search only this thread' : 'Search all threads'}
+                Search only this thread
               </button>
             </div>
           )}

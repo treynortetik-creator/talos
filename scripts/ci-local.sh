@@ -68,10 +68,9 @@ CI_MAX_SUITES="${CI_MAX_SUITES:-2}"
 case "$CI_MAX_SUITES" in '' | *[!0-9]* | 0) CI_MAX_SUITES=2 ;; esac
 case "$CI_SLOTS" in '' | *[!0-9]*) ;; *) [ "$CI_SLOTS" -le "$CI_MAX_SUITES" ] || CI_SLOTS="$CI_MAX_SUITES" ;; esac
 # The web preview port of slot N is base + step * (N - 1) (ci_slot_env; TALOS_CI_PW_PORT moves the base). The browser tests are cut
-# (ad-hoc live runs now); the numbers stay so a run by hand does not take a port a slot may bind. PORT_SLOTS is the most slots the runners are sized for ("Several runs at once" in docs/CI-LOCAL.md).
+# (ad-hoc live runs now); the numbers stay so a run by hand does not take a port a slot may bind.
 CI_PW_PORT_BASE=4873
 CI_PW_PORT_STEP=10
-CI_PW_PORT_SLOTS=6
 CI_POLL="${CI_POLL:-5}" CI_LOCK_TIMEOUT="${CI_LOCK_TIMEOUT:-3600}"
 # The time limits of the mobile job's simulator steps (ci_ios_test). They hold the machine-wide `desktop` mutex, and a run waiting
 # for it gives up after CI_LOCK_TIMEOUT, so the worst case of the steps must stay under it: 6 simctl calls (the device list,

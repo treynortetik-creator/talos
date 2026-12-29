@@ -13,13 +13,14 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { HELPER_RECORD, writeHelperRecord } from '../../src/supervisor/helper-record.ts'
+import { HELPER_RECORD_FILE } from '../../src/main-wake.ts'
+import { writeHelperRecord } from '../../src/supervisor/helper-record.ts'
 
 it('writes {pid, commit, started_at} privately, in run/, and replaces an older record', () => {
   const home = mkdtempSync(join(tmpdir(), 'talos-lock-state-'))
   writeHelperRecord(home, 'a'.repeat(40), 4242, 1_700_000_000_000)
   writeHelperRecord(home, 'b'.repeat(40), 4343, 1_700_000_001_000)
-  const path = join(home, HELPER_RECORD)
+  const path = join(home, HELPER_RECORD_FILE)
   expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
     pid: 4343,
     commit: 'b'.repeat(40),
@@ -34,7 +35,7 @@ it('a symlink planted at the old predictable temp path is never written through,
   const elsewhere = join(home, 'elsewhere.txt')
   writeFileSync(elsewhere, 'untouched')
   mkdirSync(join(home, 'run'))
-  const path = join(home, HELPER_RECORD)
+  const path = join(home, HELPER_RECORD_FILE)
   symlinkSync(elsewhere, `${path}.${process.pid}.tmp`)
   symlinkSync(elsewhere, path) // and one at the record itself: it is replaced, never followed
   writeHelperRecord(home, 'f'.repeat(7), process.pid, 0)

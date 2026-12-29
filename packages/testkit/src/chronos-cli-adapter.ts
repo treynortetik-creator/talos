@@ -32,14 +32,6 @@ import {
 const here = dirname(fileURLToPath(import.meta.url))
 export const VENDORED_CHRONOS = join(here, '..', '..', '..', 'apps', 'chronos')
 
-/** python3 >= 3.9 on PATH (Chronos is stdlib-only). */
-export function hasPython3(): boolean {
-  const r = spawnSync('python3', ['-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'], {
-    encoding: 'utf8',
-  })
-  return r.status === 0
-}
-
 type Out = { exit: number; out: unknown }
 
 export class ChronosCliError extends Error {}

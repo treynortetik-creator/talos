@@ -198,7 +198,6 @@ public enum WorkerInstructions {
   }
 
   struct Entry {
-    var path: String
     var shown: String
     var real: String
     var scoped: Bool
@@ -244,7 +243,7 @@ public enum WorkerInstructions {
           continue
         }
         if excluded(full, by: patterns) { continue }
-        list.append(Entry(path: full, shown: shown(full), real: real, scoped: parts.contains("rules")))
+        list.append(Entry(shown: shown(full), real: real, scoped: parts.contains("rules")))
       }
     }
     // the budget, nearest folder first

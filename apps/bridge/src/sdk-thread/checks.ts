@@ -4,11 +4,11 @@
 // account report must say a paid claude.ai login (the probe's v6 rule, proven on the owner's Max login, which the SDK names "Claude
 // Ultra"). Also here: the older-claude warning, which never refuses a start.
 
-import { lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { lstatSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { BILLING_ENV } from '../claude-env.ts'
-import { smallText } from '../fsutil.ts'
+import { readTextOrNull, smallText } from '../fsutil.ts'
 import { say, TRAY } from '../owner-words.ts'
 import { sessionSettingsFolders } from '../worker/project-settings.ts'
 
@@ -25,14 +25,6 @@ export const billingSettingLine = (names: string[], session: 'thread' | 'main' =
   return session === 'main'
     ? `${setting} would bill Main per token, so remove it before starting Main.`
     : `${setting} would bill this thread per token, so its session did not start. Remove it, then send the message again.`
-}
-
-const readText = (p: string): string | null => {
-  try {
-    return readFileSync(p, 'utf8')
-  } catch {
-    return null
-  }
 }
 
 /** The folder the child's Claude Code keeps its files in: its CLAUDE_CONFIG_DIR, else `$HOME/.claude` (null when the env names neither). */
@@ -288,7 +280,7 @@ export function sdkPackageVersion(field: 'version' | 'claudeCodeVersion'): strin
   try {
     let dir = dirname(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk'))
     for (let i = 0; i < 4; i++, dir = dirname(dir)) {
-      const text = readText(join(dir, 'package.json'))
+      const text = readTextOrNull(join(dir, 'package.json'))
       if (!text) continue
       const pkg = JSON.parse(text) as { name?: string; version?: string; claudeCodeVersion?: string }
       if (pkg.name === '@anthropic-ai/claude-agent-sdk') return typeof pkg[field] === 'string' ? pkg[field] : null

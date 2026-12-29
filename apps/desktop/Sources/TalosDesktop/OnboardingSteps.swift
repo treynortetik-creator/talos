@@ -22,12 +22,6 @@ final class ClaudeSignInModel: ObservableObject {
     }
   }
 
-  func start(claude: String?, env: [String: String], needed: Bool) {
-    ClaudeSignInCoordinator.shared.start(claude: claude, env: env, needed: needed)
-  }
-  func cancel() { ClaudeSignInCoordinator.shared.cancel() }
-  @discardableResult func submit(code: String) -> Bool { ClaudeSignInCoordinator.shared.submit(code: code) }
-
   var running: Bool { if case .waiting = state { return true } else { return false } }
   var outcome: ClaudeSignInPlan.Outcome? { if case .finished(let o) = state { return o } else { return nil } }
 }
@@ -46,7 +40,7 @@ struct SignInClaudePanel: View {
         HStack {
           ProgressView().controlSize(.small)
           Text(OnboardingText.signInWaiting)
-          Button(OnboardingText.signInCancel) { sign.cancel() }
+          Button(OnboardingText.signInCancel) { ClaudeSignInCoordinator.shared.cancel() }
         }
         Text(OnboardingText.signInBrowser).font(.caption).foregroundStyle(.secondary)
         if let link = screen.url {
@@ -88,12 +82,12 @@ struct SignInClaudePanel: View {
   private func send() {
     let c = code
     code = ""
-    sign.submit(code: c)
+    ClaudeSignInCoordinator.shared.submit(code: c)
   }
 
   private func begin() {
     copied = false
-    sign.start(claude: ob.found?.claude?.path, env: ob.loginEnv, needed: ob.signInNeeded)
+    ClaudeSignInCoordinator.shared.start(claude: ob.found?.claude?.path, env: ob.loginEnv, needed: ob.signInNeeded)
   }
 }
 

@@ -54,9 +54,6 @@ extension WorkerMcp {
     return out
   }
 
-  /// The server names the managed settings and the owner's settings.json deny by name, whatever else says they are on.
-  public static func deniedNames(claudeDir: String, managedDir: String) -> Set<String> { denied(claudeDir: claudeDir, managedDir: managedDir).names }
-
   /// Is this definition (as the owner wrote it, before any rewriting) one a deny entry names by its command line or address?
   private static func deniedByShape(_ def: [String: Any], _ d: Denied) -> Bool {
     if let command = def["command"] as? String {
@@ -84,7 +81,7 @@ extension WorkerMcp {
     if let p = k.problem { return .problem(p) }
     var out: [String: Entry] = [:]
     var skipped: [String: String] = [:]
-    let top = real(cwd)
+    let top = WorkerHook.resolved(cwd) ?? cwd
     // project scope: every .mcp.json from the folder up; a nearer one is not replaced by a farther one
     var d = top
     while true {

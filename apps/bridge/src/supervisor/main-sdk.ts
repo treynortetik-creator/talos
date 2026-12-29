@@ -77,8 +77,6 @@ import { isSessionId } from './session-id.ts'
 import { blockerText } from './takeover.ts'
 import { lastFlagValue } from './worker-policy.ts'
 
-export { MAIN_INIT_MS } from './main-sdk-limits.ts'
-
 export class MainSdkHost {
   private state: MainStatus = { phase: 'idle', sessionId: null, panePid: null, bridgeLive: false, restarts: [] }
   private process: { pid: number; start: string } | null = null
@@ -618,9 +616,7 @@ export class MainSdkHost {
           ? startFailureFields(error, this.diag, { home: this.env?.TALOS_APP_HOME ?? this.home })
           : undefined
       const initError =
-        stage === 'SDK initialization'
-          ? classifyClaudeStartError(error, this.diag?.stderrTail() ?? '', false)
-          : undefined
+        stage === 'SDK initialization' ? classifyClaudeStartError(error, this.diag?.stderrTail() ?? '') : undefined
       if (
         stage === 'SDK initialization' &&
         !(error instanceof SdkOptionsRefused) &&
@@ -671,10 +667,6 @@ export class MainSdkHost {
     this.heldWhy = ''
     delete this.state.note
   }
-  /** Does a start wait for the Mac app now? */
-  held() {
-    return this.heldWhy !== ''
-  }
   /** No child runs and a later tick starts one: the start waits for the Mac app, or for another process to let go. */
   startsLater() {
     if (this.child) return false // `heldWhy` stays set until the child runs, and this one may have read the old login
@@ -719,7 +711,7 @@ export class MainSdkHost {
   }
   /** `reads`: the turn is started for what waits in the inbox. */
   private send(text: string, uuid?: string, reads = text === MAIN_POINTER) {
-    if (!this.input || !this.marker.ready) return false
+    if (!this.input) return false
     this.marker.mark()
     if (!this.busy) this.debt.turnStarts(reads)
     const message = userText(text, uuid)
@@ -961,7 +953,7 @@ export class MainSdkHost {
         if (this.input?.push(pointer)) {
           this.queuedPointer = pointer.uuid
           this.owed = false
-          this.steerMove.queued()
+          this.steerMove.plan()
         }
       }
     }

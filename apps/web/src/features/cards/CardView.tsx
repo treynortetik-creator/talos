@@ -347,12 +347,10 @@ function CardView({
     return () => clearTimeout(t)
   }, [highlighted])
 
-  // An Approve tap from a push: once, and only for a card that is still live and as rendered (live = pending, unaltered,
-  // unexpired). Without the shell's one-time token it only puts focus on the card's button: nothing is sent until the owner
-  // taps it here. With one (an Approve iOS delivered for a TALOS_CARD notification), pushApprove.ts decides whether this page
-  // signs and sends the approval at once: a plain high-risk card that still matches what the notification showed. Anything
-  // else is only focused, as before. The card is on screen for a moment first, and the check is made again when the moment is
-  // up, so a card that changed or expired in between is left alone.
+  // An Approve tap from a push: once, and only for a card that is still live. Without the shell's one-time token it only
+  // puts focus on the card's button: nothing is sent until the owner taps it here. With one (an Approve iOS delivered),
+  // pushApprove.ts decides whether this page signs and sends at once: only a plain high-risk card that still matches what
+  // the notification showed. The check is made again after a moment, so a changed or expired card is left alone.
   const armedInMemory = useArmedCard() === card.id
   const armedOnce = useRef(false)
   const latest = useRef<{ live: boolean; busy: boolean } | null>(null)

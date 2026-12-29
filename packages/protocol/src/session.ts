@@ -26,8 +26,6 @@ export const CONTROL_STALE_MS = 120_000
 /** A control stamped further in the future than this is stale too (a wrong phone clock must not stretch the window). */
 export const CONTROL_CLOCK_SKEW_MS = 30_000
 export const MODEL_SWITCH_TIMEOUT_MS = 15_000
-export const SESSIONS_POLL_MS = 15_000
-export const MOD_SYNC_INTERVAL_MS = 2_000
 /** No sync for this long = no live mod: a new `talos_mod_hello` is allowed (and rotates the key). */
 export const MOD_LIVE_WINDOW_MS = 30_000
 export const MAX_CONTROL_ARGS = 500
@@ -946,8 +944,3 @@ export function isStoppedAtMacReason(text: string): boolean {
 }
 
 // ---- threads (C7.2, C7.3, C8.1) -----------------------------------------------------------------------------------
-
-/** The one dismissible line at the top of the thread list. */
-export function threadsExplainer(agentName: string): string {
-  return `Threads keep topics apart. ${agentName} replies where you ask and files its own updates by topic.`
-}

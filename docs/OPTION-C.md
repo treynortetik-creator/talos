@@ -987,7 +987,7 @@ All of a thread session's lifecycle on Linux and WSL is one module, `apps/bridge
   are the lifecycle's own); a slow reader gets the newest, never a backlog.
 - `detach()` settles what is in flight and lets every session run on, for the next supervisor to adopt.
 - `events()` tells, in order and not coalesced, that a session exited (with what asked for it) or ended a turn; `logWorkerEvents` writes
-  them as lines in `<talos home>/worker-events.jsonl` and `readWorkerEvents` reads them back, for the bridge, which is another process.
+  them as lines in `<talos home>/worker-events.jsonl` and `WorkerEventsReader` reads them back, for the bridge, which is another process.
 
 The module owns the one-second heartbeat and the order of everything; no host ticks it, writes a state, or sequences a park and a
 restart. Every state change goes through `transitions.ts` (`moveTo`, over `WORKER_TRANSITIONS`). It takes one `WorkerPort`

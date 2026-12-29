@@ -10,10 +10,6 @@ protocol PowerSource {
   var batteryPercent: Int? { get }
 }
 
-extension PowerSource {
-  var batteryPercent: Int? { nil }
-}
-
 protocol SleepAssertions {
   /// An assertion id, or nil when macOS refused.
   func take(reason: String) -> UInt32?
@@ -49,9 +45,6 @@ final class KeepAwake: ObservableObject {
     self.assertions = assertions
   }
 
-  /// How many assertions Talos holds right now: 0 or 1, never more.
-  var holdsAssertion: Bool { held != nil }
-
   /// Called once at launch with the saved setting: also starts listening for power changes and for quit.
   func start(mode: DesktopConfig.AwakeMode) {
     self.mode = mode
@@ -66,8 +59,6 @@ final class KeepAwake: ObservableObject {
     }
     reconcile()
   }
-
-  func setEnabled(_ on: Bool) { setMode(on ? .pluggedIn : .never) }
 
   func setMode(_ mode: DesktopConfig.AwakeMode) {
     self.mode = mode

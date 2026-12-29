@@ -1,6 +1,6 @@
 // The bridge builds the name index itself from the memory roots set in Talos (issue 2057): no kit hook, no kit folder layout.
 import { describe, expect, test } from 'bun:test'
-import { noteHidden } from '../src/memory/index-build.ts'
+import { judgeNote } from '../src/memory/note-privacy.ts'
 import { lookupNotes } from '../src/memory/reflex.ts'
 import { memoryIndexFixture } from './memory-index-fixture.ts'
 
@@ -38,13 +38,13 @@ describe('what the index hides (the kit rule, failing closed)', () => {
       'note: "a\n---\nsecond"\n"private": true',
       'status: superseded by [[x]]',
     ])
-      expect(noteHidden(Buffer.from(note('X Y', `${header}\n`)))).toBe(true)
-    expect(noteHidden(Buffer.from('---\ntitle: X Y\nno closing fence\n'))).toBe(true)
-    expect(noteHidden(Buffer.from(note('X Y', 'confidential: false\n')))).toBe(false)
+      expect(judgeNote(Buffer.from(note('X Y', `${header}\n`))).hidden).toBe(true)
+    expect(judgeNote(Buffer.from('---\ntitle: X Y\nno closing fence\n')).hidden).toBe(true)
+    expect(judgeNote(Buffer.from(note('X Y', 'confidential: false\n'))).hidden).toBe(false)
   })
 
   test('a UTF-16 note is read as the kit reads it: shown when ordinary, hidden when it carries a mark', () => {
-    expect(noteHidden(Buffer.from(`\uFEFF${note('X Y')}`, 'utf16le'))).toBe(false)
-    expect(noteHidden(Buffer.from(`\uFEFF${note('X Y', 'confidential: true\n')}`, 'utf16le'))).toBe(true)
+    expect(judgeNote(Buffer.from(`\uFEFF${note('X Y')}`, 'utf16le')).hidden).toBe(false)
+    expect(judgeNote(Buffer.from(`\uFEFF${note('X Y', 'confidential: true\n')}`, 'utf16le')).hidden).toBe(true)
   })
 })

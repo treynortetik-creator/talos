@@ -10,7 +10,6 @@ export type SdkInput = {
   push(m: SDKUserMessage): boolean
   end(): void
   readonly ended: boolean
-  readonly pushed: number
 }
 
 /** One plain text user message: the pointer line is sent as one of these (with a uuid, so a result names it: steer.ts). */
@@ -21,7 +20,6 @@ export function sdkInput(nextMessage?: NextMessage): SdkInput {
   const queue: SDKUserMessage[] = []
   let waiter: ((r: IteratorResult<SDKUserMessage>) => void) | null = null
   let ended = false
-  let pushed = 0
   const finish = () => {
     ended = true
     queue.length = 0
@@ -54,7 +52,6 @@ export function sdkInput(nextMessage?: NextMessage): SdkInput {
     push(m) {
       if (ended) return false
       nextMessage?.start(m.uuid, m.message.content)
-      pushed++
       if (waiter) {
         const w = waiter
         waiter = null
@@ -65,9 +62,6 @@ export function sdkInput(nextMessage?: NextMessage): SdkInput {
     end: finish,
     get ended() {
       return ended
-    },
-    get pushed() {
-      return pushed
     },
   }
 }

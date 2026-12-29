@@ -89,19 +89,8 @@ except ImportError:           # a lone copy of this file without its neighbours:
 
 LINK_RE = re.compile(r"\[\[([^\]|#]+)")
 
-# 🔴 TWO PARSER GAPS, BOTH FOUND IN PRACTICE, BOTH FALSE POSITIVES.
-#
-# (1) CODE SPANS AND FENCES. Documentation that *shows* link syntax -- a schema
-#     template, a note explaining that renaming breaks inbound links -- types
-#     [[example]] inside backticks. Backticks do not stop a regex. 22 of 47
-#     reported broken links in a mature wiki turned out to be illustrative syntax in
-#     real notes, i.e. nearly half the error count was one authoring habit
-#     colliding with one parser blind spot.
-#
-# (2) ESCAPED PIPES INSIDE MARKDOWN TABLES. A piped link in a table cell must be
-#     written [[slug\|Label]] -- the backslash is REQUIRED or the cell splits on
-#     the pipe. The capture then swallows the backslash and the slug never matches.
-#     That is a correctly-authored link the linter calls broken.
+# Two parser gaps would give false positives: link syntax shown inside code spans and fences (backticks do not stop a regex),
+# and escaped pipes in table cells ([[slug\|Label]] -- the capture would swallow the backslash and the slug never match).
 CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)   # fenced blocks and inline spans
 FM_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)", re.S)
 TOKEN_RE = re.compile(r"\{\{[A-Z_]+\}\}")
@@ -116,20 +105,9 @@ OPENQ_RE   = re.compile(r"^##+\s*Open questions\s*$(.*?)(?=^##\s|\Z)", re.M | re
 VERIFYBY_RE = re.compile(r"verify[- ]by[: ]\s*(\d{4}-\d{2}-\d{2})", re.I)
 STUB_RE    = re.compile(r"^status:\s*stub\s*$", re.M)
 
-# 🔴 CHECKING THAT A KEY EXISTS IS NOT CHECKING ITS VALUE, and the gap is not
-# cosmetic. Before this check, `status: livng` passed the frontmatter rule AND
-# matched neither `living` nor `stub` -- so the typo silently exempted the note
-# from the staleness check and from the stub rules at the same time. The note
-# looked fine and was unpoliced. Enforce only the vocabulary this kit actually
-# declares; inventing an enum the docs never stated would manufacture false
-# positives, and a checker that cries wolf trains you to ignore it.
-# ⚠️ FIRST DRAFT OF THIS SET WAS TOO NARROW AND IT MATTERED. Seeded from the
-# kit template alone ({living, stub, superseded}), it flagged 42 notes in a real
-# 1,150-note wiki -- 35 of which were perfectly legal `draft` notes. A checker
-# that reports 42 problems where 7 exist is the wolf-crying failure this file
-# warns about twice elsewhere. Seed this set from the vocabulary your OWN
-# README declares, and widen it the moment you add a status, or the lint will
-# punish correct notes.
+# Checking that a key exists is not checking its value: `status: livng` would silently exempt a note from the staleness and stub
+# rules. Enforce only the vocabulary this kit declares, and keep the set as wide as the README (it includes `draft`), or the lint
+# punishes correct notes.
 VALID_STATUS = {"draft", "living", "stub", "superseded", "archived"}
 # The vocabulary wiki/README.md actually documents. Unknown types used to pass silently,
 # so a typo'd `type: conept` looked clean. (Adversarial review, 2026-08-26.)
@@ -724,14 +702,8 @@ def main():
                             note_fields.append((slug, f"{key}: names [[{name}]], which is not a note"))
 
         body = text[m.end():] if m else text
-        # 🔴 MEASURED ON A REAL 1,150-NOTE WIKI: this rule fired 190 times, and almost
-        # none were defects. Two false-positive classes dominate:
-        #   (a) QUOTED SPEECH. "the question that came up last week" inside a quotation
-        #       is the speaker's words. The note is not making a relative-time claim.
-        #   (b) DATED NOTES. A file named 2026-07-17-alex-1on1.md carries its anchor in
-        #       its own filename, so "today" in it is unambiguous.
-        # A rule that reports 190 problems where a handful exist is the cry-wolf failure
-        # this file warns about elsewhere, and it trains you to skip the whole report.
+        # Two false-positive classes dominate: (a) quoted speech, where "last week" is the speaker's words, and
+        # (b) dated notes (2026-07-17-alex-1on1.md), whose filename carries the anchor for "today".
         if not is_example(path) and not DATED_NAME_RE.match(slug):
             prose = CODE_RE.sub(" ", QUOTE_RE.sub(" ", body))   # strip quotes and code
             prose = "\n".join(l for l in prose.splitlines()
@@ -934,21 +906,8 @@ def main():
     section("NOTE FIELDS (description, verified, superseded_by / supersedes)", note_fields,
             lambda r: f"{r[0]}: {r[1]}")
 
-    # 🔴 TWO TIERS, AND THE SPLIT IS THE WHOLE DESIGN.
-    #
-    # Measured on a real 1,150-note wiki, a single-tier lint reported 290 issues.
-    # Nobody fixes 290 things. They stop running the lint, which is strictly worse
-    # than having no lint -- and this file already says as much about indexed_only.
-    #
-    # ERRORS are unambiguous and fixable now: a schema violation, a dead link, a
-    # leftover placeholder. If any exist, the run fails and the hook nags you.
-    #
-    # WARNINGS are judgment or gradual decay: an orphan may be deliberate, a thin
-    # note may be young, a stale note may still be true. They are printed every
-    # time and they never fail the run, so the error count can actually reach zero.
-    #
-    # The test of a good lint is not how much it finds. It is whether you still
-    # read it in month three.
+    # Two tiers: ERRORS are unambiguous and fixable now (a schema violation, a dead link, a leftover placeholder) and fail the
+    # run. WARNINGS are judgment or gradual decay, printed every time and never failing, so the error count can reach zero.
     errors   = [("UNFILLED PLACEHOLDERS", tokens), ("DUPLICATE SLUGS", dupes), ("BROKEN LINKS", broken),
                 ("FRONTMATTER", bad_fm), ("FRONTMATTER VALUES", bad_values),
                 ("CHANGELOG ORDER", log_order), ("TIMELINE", timeline)]
@@ -959,7 +918,6 @@ def main():
                 ("NOTE FIELDS", note_fields)]
     err_total  = sum(len(x) for _, x in errors)
     warn_total = sum(len(x) for _, x in warnings)
-    total = err_total
 
     # An empty wiki has nothing to complain about, which is exactly why it must not
     # be allowed to print "clean" -- that turns the install check into a check that

@@ -4,13 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { passwdHome } from '../../src/own-home.ts'
-import {
-  MAX_RESTART_STEPS,
-  NOT_OWN_HOME_TEXT,
-  restartTick,
-  type ToolResult,
-  type ToolRun,
-} from '../../src/schedules/restart-tick.ts'
+import { NOT_OWN_HOME_TEXT, restartTick, type ToolResult, type ToolRun } from '../../src/schedules/restart-tick.ts'
 
 const ok: ToolResult = { status: 0, stdout: '', stderr: '' }
 const fail = (stderr: string, status = 1): ToolResult => ({ status, stdout: '', stderr })
@@ -42,7 +36,7 @@ describe('restartTick', () => {
       'launchctl bootstrap gui/501 /h/Library/LaunchAgents/io.github.chronos.tick.plist',
       'launchctl print gui/501/io.github.chronos.tick',
     ])
-    expect(t.calls.length).toBeLessThanOrEqual(MAX_RESTART_STEPS)
+    expect(t.calls.length).toBeLessThanOrEqual(3)
   })
   test('mac (#2077): a bootstrap that launchd then does not list is a failure, and says so', async () => {
     let first = true

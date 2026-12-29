@@ -41,30 +41,21 @@ import {
 import { preToolInto } from './pretool-hook.ts'
 import { SHELL_ENV } from './project-lock.ts'
 import { SHELL_STEERING_ENV, SHELL_STEERING_PREFIXES, shellSteeringKey } from './shell-steering.ts'
-import {
-  HOOK_LANG,
-  STATE_HOOK_CLEAN_LINE,
-  shq,
-  threadStateHookCommand,
-  threadStateHookEntries,
-} from './thread-state-hook.ts'
+import { HOOK_LANG, shq, threadStateHookEntries } from './thread-state-hook.ts'
 import { hookStateFile, stateRuleSpot } from './thread-state-seed.ts'
 import { addAlwaysAllow, allowProblem, guardsAllowRules, workerAllowRules } from './worker-allow.ts'
 import { hookSharedState, STATE_HOOK, workerHookDir } from './worker-hook.ts'
-import { QUIET_NOTICE_SETTINGS } from './worker-quiet-settings.ts'
-
-export {
-  HOOK_LANG,
-  SHELL_STEERING_ENV,
-  SHELL_STEERING_PREFIXES,
-  STATE_HOOK_CLEAN_LINE,
-  shellSteeringKey,
-  threadStateHookCommand,
-  threadStateHookEntries,
-}
-
 import type { WorkerMcpPlan } from './worker-mcp.ts'
-import { checkMcpArgs, checkMcpSettings, connectorsOff, isAgentFolder, mcpArgs, projectMcp } from './worker-mcp-spec.ts'
+import {
+  checkMcpArgs,
+  checkMcpSettings,
+  checkProjectMcpApproval,
+  connectorsOff,
+  isAgentFolder,
+  mcpArgs,
+  withProjectMcpApproval,
+} from './worker-mcp-spec.ts'
+import { QUIET_NOTICE_SETTINGS } from './worker-quiet-settings.ts'
 
 /**
  * A best-effort layer: a thread session's shell is not to run `talos-app post`, since a post from there speaks in any thread
@@ -103,7 +94,6 @@ import {
 
 type Json = Record<string, unknown>
 
-export const workerTmuxName = (threadId: string) => `t-${threadId}`
 export const workerSessionName = (threadId: string) => `talos-${threadId}`
 
 /** Never in a worker's argv (OPTION-C 4.3): the protocol's own list, never a copy. */
@@ -426,10 +416,6 @@ export function workerHookFixed(i: WorkerInputs): HookFixed {
   }
 }
 
-/** The status line command the worker's settings run (the plan-usage recorder), from the supervisor's own values. */
-export const workerStatusLineCommand = (i: WorkerInputs): string =>
-  usageRecorderCommand(i.permissionHook.python, workerUsagePath(i.talosHome, i.threadId))
-
 /** `settings` with the permission hook under hooks.PermissionRequest, next to the hooks already there; another shape is left. */
 export function withPermissionHook(settings: Json, script: string, python: string, fixed: HookFixed): Json {
   if (
@@ -660,13 +646,13 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     disableSkillShellExecution: true,
     statusLine: {
       type: 'command',
-      command: workerStatusLineCommand(i),
+      command: usageRecorderCommand(i.permissionHook.python, workerUsagePath(i.talosHome, i.threadId)),
       padding: 0,
     },
   }
   // Talos's own project server, no other, and only where the folder is the agent folder (approval is by name: see worker-mcp-spec.ts)
   const inAgentFolder = isAgentFolder(cwd, i.agentDir)
-  if (inAgentFolder) settings = projectMcp.apply(settings)
+  if (inAgentFolder) settings = withProjectMcpApproval(settings)
   // the opt-in OS sandbox rides in the same file (the switch is on: the supervisor built it for this start)
   if (i.osSandbox) settings = withOsSandbox(settings, i.osSandbox)
   // an MCP server of the thread folder the owner has not approved there is not launched
@@ -818,7 +804,7 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
   if (stateVar !== undefined && stateVar !== '1') no('forbidden_env', THREAD_STATE_ENV)
   if ((stateVar === '1') !== stateRegistered)
     no('forbidden_env', `${THREAD_STATE_ENV} must be set exactly when the settings run the thread-state hook`)
-  projectMcp.check(settings, trusted.exactProjectMcp, trusted.inAgentFolder, no)
+  checkProjectMcpApproval(settings, trusted.exactProjectMcp, trusted.inAgentFolder, no)
   // a setting that switches every hook off drops the guards' hook and the permission relay: wider than Main
   if (settings.disableAllHooks !== undefined && settings.disableAllHooks !== false) no('escalation', 'disableAllHooks')
   const plugins = (settings.enabledPlugins ?? {}) as Json

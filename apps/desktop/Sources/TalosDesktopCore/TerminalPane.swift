@@ -1,8 +1,7 @@
 import Foundation
 
-/// What the terminal window's agent tab shows (audit D43). It used to attach only while the supervisor held a live child pid,
-/// so after a failed start the window said "No agent session yet" while `tmux ls` listed the session and its dead pane (the
-/// last screen, kept by `remain-on-exit`). The owner needs exactly that screen.
+/// What the terminal window's agent tab shows. A dead pane still counts: `remain-on-exit` keeps the last screen of a failed start,
+/// and the owner needs exactly that screen.
 public enum TerminalPane {
   public enum Choice: Equatable, Sendable {
     case attach
@@ -20,7 +19,6 @@ public struct ThreadSessionRow: Equatable, Sendable {
   public let threadId: String
   public let tmuxSession: String
   public let cwd: String
-  public let sessionId: String?
   /// "Working", "Parked", "Needs attention" ... in the words the app uses.
   public let stateText: String
   /// Why it stopped, or what it is doing, in a sentence.
@@ -40,7 +38,7 @@ public enum ThreadSessions {
       let needsMac = e.state == "failed" && e.error?.code == "needs_mac"
       let label = needsMac ? e.error?.detail.flatMap { $0.isEmpty ? nil : $0 } : nil
       return ThreadSessionRow(
-        threadId: id, tmuxSession: WorkerSpec.tmuxName(id), cwd: e.cwd, sessionId: e.session_id.flatMap { WorkerSpec.isUUID($0) ? $0 : nil },
+        threadId: id, tmuxSession: WorkerSpec.tmuxName(id), cwd: e.cwd,
         stateText: stateText(e.state), detail: detail(e), canAttach: !WorkersFile.restingStates.contains(e.state),
         needsMac: needsMac, dialogLabel: label)
     }

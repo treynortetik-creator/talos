@@ -2,8 +2,8 @@
 // /usr/bin/python3 and /usr/bin/git are stubs: running one opens the "install the developer tools?" dialog. So no candidate is
 // ever run to test it. TALOS_PYTHON is the Mac app's bundled python3. Twin of kit/scripts/_talos_py.sh: keep them the same.
 import { spawnSync } from 'node:child_process'
-import { accessSync, closeSync, constants, lstatSync, openSync, readSync, statSync } from 'node:fs'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { accessSync, closeSync, constants, openSync, readSync, statSync } from 'node:fs'
+import { delimiter, isAbsolute, join } from 'node:path'
 
 type Env = Record<string, string | undefined>
 
@@ -114,7 +114,7 @@ export function appPythonLaunch(
   return { cmd: python, args: [bin, ...args], env: { ...childEnv, TALOS_PYTHON: python } }
 }
 
-/** The path of a real git (not the stub) on PATH, or undefined. Callers also look for a `.git` where they use it (`gitDirAbove`). */
+/** The path of a real git (not the stub) on PATH, or undefined. */
 export function realGit(env: Env = process.env, platform: string = process.platform): string | undefined {
   const g = onPath('git', env)
   return g && !isShim(g, env, platform) ? g : undefined
@@ -130,12 +130,4 @@ export const hasRealGit = (env: Env = process.env, platform: string = process.pl
 export function gitWord(env: Env = process.env, platform: string = process.platform): string {
   const g = onPath('git', env)
   return g && isShim(g, env, platform) ? '/var/empty/git' : 'git'
-}
-
-/** The folder at or above `dir` holding a `.git` (folder or worktree file), found with lstat, never by running git. */
-export function gitDirAbove(dir: string): string | undefined {
-  for (let d = dir; ; d = dirname(d)) {
-    if (lstatSync(join(d, '.git'), { throwIfNoEntry: false })) return d
-    if (dirname(d) === d) return undefined
-  }
 }

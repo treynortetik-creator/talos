@@ -152,12 +152,7 @@ describe('thread sessions', () => {
       expect(text(await main.callTool('schedules_list', {}))).not.toContain('private main plan')
       await main.callTool('wake_me', { cancel: secret })
       expect(store().get(secret)?.state).toBe('pending')
-      const raw = await trip.hubClient?.rpc('wake_me', {
-        in_minutes: 15,
-        note: 'raw',
-        thread_id: 'main',
-        lane: 'main',
-      })
+      const raw = await trip.hubClient?.rpc('wake_me', { in_minutes: 15, note: 'raw', thread_id: 'main', lane: 'main' })
       expect(raw?.ok, raw?.text).toBe(true)
       expect(store().get(idIn(raw?.text ?? ''))).toMatchObject({ lane: 'trip', thread_id: 'trip' })
       await main.callTool('wake_me', { cancel: idIn(raw?.text ?? '') })

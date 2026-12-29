@@ -85,7 +85,8 @@ public enum NotificationPolicy {
     return t.isEmpty ? "Talos" : t
   }
 
-  /// The push builder's templates (`packages/protocol/src/push.ts buildPushPayload`): the only bodies a banner may carry.
+  /// The push builder's templates (`packages/protocol/src/push.ts buildPushPayload`): the only bodies a banner may carry. A test in
+  /// packages/protocol (push-text.test.ts) reads this list and fails when a template of the builder is missing from it.
   /// `<x>` is a thread label or the agent's name, short and free of control characters.
   static let phrasePatterns: [String] = [
     #"^New reply in [^\n\r]{1,40}$"#, #"^Needs you in [^\n\r]{1,40}$"#, #"^Answer ready in [^\n\r]{1,40}$"#,
@@ -95,6 +96,12 @@ public enum NotificationPolicy {
     #"^New sign-in to Talos$"#, #"^Sign-in on a device that did not prove its key$"#,
     #"^Another Mac took over your Talos bridge( at ([01][0-9]|2[0-3]):[0-5][0-9])?$"#,
     #"^A new Mac wants to take over your agent$"#, #"^Your agent moved to a new Mac\. To remove a device: Settings, Account & devices$"#,
+    #"^(Done|Failed) in [^\n\r]{1,40}$"#, #"^[^\n\r]{1,40} changed a setting that affects your alerts$"#,
+    #"^[^\n\r]{1,40} sent something you always allow$"#, #"^A shell on your Mac was opened$"#, #"^[^\n\r]{1,40}'s Mac disk is nearly full$"#,
+    #"^That tap did not go through\. Open Talos to check\.$"#, #"^Your messages have not reached [^\n\r]{1,40} yet\. Wake its Mac today\.$"#,
+    #"^Messages are waiting for a device to be paired with your Mac\. Pair it today\.$"#, #"^A card in [^\n\r]{1,40} expires soon$"#,
+    #"^(Nothing new|[0-9]{1,5} repl(y|ies)(, [0-9]{1,5} cards? waiting)?|[0-9]{1,5} cards? waiting)$"#,
+    #"^[0-9]{1,5} sessions are waiting on you$"#, #"^A session in [^\n\r]{1,40} is waiting on you$"#, #"^Test alert from Talos$"#,
   ]
 
   public static func isPushPhrase(_ body: String) -> Bool {

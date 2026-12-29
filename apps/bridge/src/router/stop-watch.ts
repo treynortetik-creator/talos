@@ -62,9 +62,6 @@ export function readRun(path: string, through?: number): ReturnType<typeof readE
   }
 }
 
-/** The port the worker engine calls: run the stop check for that thread now. */
-export type StopPort = { onWorkerStopped(evt: WorkerEvent): void }
-
 /** `session` and `last`: the session the stop is in and its transcript's last record then (the card made for the line binds both). */
 export type StopLine = Extract<StopReason, { kind: 'question' | 'stuck' }> & {
   exited?: boolean
@@ -112,7 +109,7 @@ type Look = { key: string; reason: StopReason; last: string | undefined; due?: n
 export const ASLEEP_GAP_MS = 3 * 10_000
 type Mode = { event?: 'turn_ended' | 'exited'; asked?: boolean; path?: string; session?: string }
 
-export class StopWatch implements StopPort {
+export class StopWatch {
   private looks = new Map<string, Look>()
   private timers = new Map<string, { at: number; handle: unknown }>()
   private found = new Map<string, { session: string; path: string | undefined; at: number }>()

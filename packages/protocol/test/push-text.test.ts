@@ -1,5 +1,6 @@
 // What a push says and counts, and when it is held.
 
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   badgeCount,
@@ -9,8 +10,10 @@ import {
   Card,
   isQuiet,
   localMinutes,
+  PUSH_TEMPLATES,
   type PushConfig,
   payloadHash,
+  REPLY_OUTCOMES,
   WorkersStatus,
   withoutKeys,
   withPushWords,
@@ -31,24 +34,26 @@ describe('push', () => {
   it('keeps message, card and private thread text off the lock screen', () => {
     const text = 'Private note'
     for (const template of ['reply', 'needs_you'] as const) {
-      const intent = {
-        template,
-        thread_id: 'secret_plan',
-        card_id: CARD,
-        text,
-        message_text: text,
-        title: text,
-        card_title: text,
-        sender: text,
-        subject: text,
-        summary: text,
-      }
+      const intent = { template, thread_id: 'secret_plan', card_id: CARD, text, message_text: text, title: text }
+      Object.assign(intent, { card_title: text, sender: text, subject: text, summary: text })
       const payload = buildPushPayload(intent, config)
       for (const wire of [payload, buildApnsBody(payload)]) {
         expect(JSON.stringify(wire)).not.toContain(text)
         expect(JSON.stringify(wire)).not.toContain('Q3 layoffs plan')
       }
     }
+  })
+  it('has every body it can build on the Mac list of phrases a banner may carry', () => {
+    const mac = new URL('../../../apps/desktop/Sources/TalosDesktopCore/NotificationPolicy.swift', import.meta.url)
+    const src = readFileSync(mac, 'utf8')
+    const rules = src.slice(src.indexOf('phrasePatterns')).split('\n  ]')[0]
+    const list = Array.from(rules.matchAll(/#"(.+?)"#/g), (m) => new RegExp(m[1]))
+    const ofs = REPLY_OUTCOMES.map((outcome) => ({ template: 'reply' as const, outcome }))
+    for (const i of [...PUSH_TEMPLATES.map((template) => ({ template })), ...ofs])
+      for (const x of [{}, { thread_id: 'general', count: 2, replies: 3, cards: 1, time: '09:30' }]) {
+        const body = buildPushPayload({ ...i, ...x }, config).notification.body
+        expect(list.some((r) => r.test(body)) ? '' : body).toBe('')
+      }
   })
 })
 
@@ -88,11 +93,8 @@ describe('push badge', () => {
     ]
     const workers = (ids: string[], supervisor_online = true) =>
       WorkersStatus.parse({
-        supported: true,
-        supervisor_online,
+        ...{ supported: true, supervisor_online, governor: { state: 'ok' }, at: SINCE },
         threads: ids.map((thread_id) => ({ thread_id, state: 'live', needs_you: { kind: 'sign in', since: SINCE } })),
-        governor: { state: 'ok' },
-        at: SINCE,
       })
     const count = (o: Partial<Parameters<typeof badgeCount>[0]>) =>
       badgeCount({ cards: [], unread: {}, threads, mac_online: true, ...o }, now)
@@ -102,9 +104,7 @@ describe('push badge', () => {
       expect(count({ ...wait, cards: [signed] })).toBe(1)
       expect(count({ ...wait, cards: [signed], unread: { general: 2 } })).toBe(3) // as before: the card and the unread
       expect(count({ ...wait, cards: [{ ...signed, title: 'Something else' } as typeof signed] })).toBe(0) // under "Can't verify"
-      expect(count({ ...wait, cards: [{ ...signed, expires_at: '2026-10-28T15:59:00.000Z' } as typeof signed] })).toBe(
-        1,
-      )
+      expect(count({ ...wait, cards: [{ ...signed, expires_at: '2026-10-28T15:59:00.000Z' } as never] })).toBe(1)
       expect(count({ workers: workers(['trip']), cards: [signed] })).toBe(2) // another thread's card
     })
   })

@@ -165,7 +165,7 @@ function urlBase64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(raw, (c) => c.charCodeAt(0))
 }
 
-/** Browser implementation. Stub-level: WP6 hardens it (service worker registration, re-subscribe on every open). */
+/** Browser implementation. */
 export const webPlatform: Platform = {
   push: {
     permission() {

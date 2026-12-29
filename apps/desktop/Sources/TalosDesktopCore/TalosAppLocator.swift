@@ -5,11 +5,6 @@ import Foundation
 /// `.mcp.json`: its `talos-app` entry names the bridge folder (`bun run --cwd <bridge folder> --silent src/server.ts`, or the newer
 /// `bun --no-env-file --config=<bridge folder>/bunfig.toml <bridge folder>/src/server.ts`), and `<bridge folder>/src/cli.ts`
 /// is the same CLI the alias runs. Pure: the file system is passed in.
-private extension String {
-  /// The folder above this path's last component (`/a/b/src` becomes `/a/b`).
-  func dropLastComponent() -> String { (self as NSString).deletingLastPathComponent }
-}
-
 public enum TalosAppLocator {
   public struct Found: Equatable, Sendable {
     public var command: [String]
@@ -32,7 +27,7 @@ public enum TalosAppLocator {
     if let cwdAt = args.firstIndex(of: "--cwd"), cwdAt + 1 < args.count {
       bridgeDir = PathUtil.expandTilde(args[cwdAt + 1], home: home)
     } else if let script = args.first(where: { $0.hasSuffix("/src/server.ts") }) {
-      bridgeDir = (PathUtil.expandTilde(script, home: home) as NSString).deletingLastPathComponent.dropLastComponent()
+      bridgeDir = ((PathUtil.expandTilde(script, home: home) as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
     } else {
       return nil
     }

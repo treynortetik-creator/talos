@@ -17,6 +17,7 @@ import {
   type SessionStateT,
   type ThreadT,
   TurnPushFrame,
+  type V2_READ_RESPONSE_FRAME_TYPES,
   wireSessionState,
   withLegacyMirror,
 } from '@talos-app/protocol'
@@ -245,34 +246,7 @@ export const widgetStateFrame = (
 ): Of<'widget.state'> => ({ ...env(now), type: 'widget.state', ...news })
 
 /** The answers to the signed v2 reads: routed by request_id, never stored. */
-type ReadAnswer =
-  | 'search.results'
-  | 'memory.listing'
-  | 'memory.file'
-  | 'memory.results'
-  | 'memory.graph_result'
-  | 'readiness.response'
-  | 'mcp_sign_in_started'
-  | 'mcp_sign_in_completed'
-  | 'thread.trace.response'
-  | 'speak.result'
-  | 'fs.listing'
-  | 'files.listing'
-  | 'files.file'
-  | 'bug.context_result'
-  | 'agents_md.file'
-  | 'files.put_result'
-  | 'files.folder_result'
-  | 'files.sent_list'
-  | 'memory.folders_result'
-  | 'mcp_added.result'
-  | 'waiting.result'
-  | 'widget.result'
-  | 'nyx.read_result'
-  | 'agent.signin_result'
-  | 'voice.local_result'
-  | 'secret.result'
-  | 'secret.keys_result'
+type ReadAnswer = (typeof V2_READ_RESPONSE_FRAME_TYPES)[number]
 export const readAnswerFrame = <T extends ReadAnswer>(
   now: number,
   type: T,

@@ -1,9 +1,6 @@
-// When an SDK thread that failed to start tries again by itself (runner.ts, `fail`). Only a cause that can clear on its own is retried:
-// a sealed kit release that is simply not there yet (never one that is there but not sealed, linked, writable or changed), a launch
-// or plan that threw, a session that did not come up, a sign-in that is missing. A refusal by policy or seal, a crash loop and a
-// session that ended but left processes behind (`group_alive`) are never retried; a cause nobody listed is not retried either. A
-// retryable failure whose old group will not die IS retried (a restore included): each try ends that group first, and holds while
-// it lives, so there is never a second child.
+// When an SDK thread that failed to start tries again by itself (runner.ts, `fail`). Only a cause that can clear on its own is retried;
+// a cause nobody listed is not. A retryable failure whose old group will not die IS retried (a restore included): each try ends that
+// group first, and holds while it lives, so there is never a second child.
 
 import { CAP_HOLD_MS } from '@talos-app/protocol'
 import type { Clock, SdkThreadPort } from './port.ts'
@@ -18,12 +15,6 @@ export type StartFailCause =
   | 'init_timeout' // the session did not finish starting in time
   | 'init_error' // the session said it could not start (no login yet, a full disk)
   | 'ended_starting' // the child ended while it was starting
-  | 'plan_refused' // the plan refused for any other reason (policy, seal, settings)
-  | 'options_refused' // the options were refused (billing keys, a launch argument)
-  | 'before_start_refused' // the last check before the start said no
-  | 'account_refused' // the account is not the owner's paid plan
-  | 'group_alive' // the session ended, some of its processes did not
-  | 'crash_loop'
 
 const RETRYABLE: ReadonlySet<StartFailCause> = new Set([
   'hook_missing',

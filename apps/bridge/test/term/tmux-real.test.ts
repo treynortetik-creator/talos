@@ -1,9 +1,7 @@
 // ci-requires: tmux
 // (CI deals this file only to a machine that has tmux 3.2+: docs/CI-MACHINES.md, "Tools a test file needs".)
-// The terminal view against a REAL tmux on a private socket (talos-test-<pid>-<n>, never the owner's `talos`): the control-mode
-// reader, the keyframe with its history, the order of live output, the skip ahead after an overrun, a pane that changes size
-// or ends, and the control client stopping with the last viewer. The pane prints what the test writes into a fifo, so a test
-// says exactly what the pane shows. The clock is a fake one (the 16 ms coalescing, the idle times); waits are for data to arrive.
+// The terminal view against a REAL tmux on a private socket (talos-test-<pid>-<n>, never the owner's `talos`). The pane prints what the
+// test writes into a fifo, so a test says exactly what it shows. The clock is a fake one; waits are for data to arrive.
 
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'

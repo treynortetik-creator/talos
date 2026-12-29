@@ -90,7 +90,7 @@ export function keepDigestEvents(kv: Kv, now: number, events: NormalizedEventT[]
     }
   }
   try {
-    prune(kv, now)
+    sweep(kv, now, false)
   } catch {
     // a failed sweep only leaves old copies for the next one
   }
@@ -119,10 +119,6 @@ export function pruneDigestCopies(
     // its own try: a failed sweep must not stop the rest of the bridge's cleanup
     log?.warn('digest copy prune failed', { error: (e as Error).message })
   }
-}
-
-function prune(kv: Kv, now: number) {
-  sweep(kv, now, false)
 }
 
 function sweep(kv: Kv, now: number, always: boolean) {

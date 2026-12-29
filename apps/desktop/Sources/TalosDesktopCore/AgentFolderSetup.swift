@@ -168,8 +168,6 @@ public enum AgentFolderSetup {
   /// The clone recorded for a prebuilt app (which carries no `TalosCheckout`): the first line of `<dir>/checkout`. nil when there is none.
   /// Any program running as the owner can write that file, so what it names is only a candidate: `recordedCloneProblem` judges it, and
   /// the owner confirms it once (`AgentFolderFlow`) before it is used. A clone the app made itself (`CloneProvisioner`) is accepted by it.
-  public static func recordedCheckout(supportDir: String) -> String? { recordedCheckout(in: [supportDir])?.clone }
-
   /// The first record that names a clone, and the file it was read from (judged for ownership): the new bundle-id folder first, then the
   /// old `Application Support/Talos` one that earlier installs made. An empty or missing new record falls back to the old.
   public static func recordedCheckout(in dirs: [String]) -> (clone: String, file: String)? {

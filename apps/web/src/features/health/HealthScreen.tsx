@@ -136,7 +136,7 @@ function ConnectionBlock({ agentAway }: { agentAway: boolean }) {
   )
 }
 
-/** Settings shown here: the tool-prompts switch, and the relay limits (set on the server, so only a line). */
+/** Settings shown here: the relay limits (set on the server, so only a line). */
 function ReadOnlySettings({ limits }: { limits: string | null }) {
   if (!limits) return null
   return (

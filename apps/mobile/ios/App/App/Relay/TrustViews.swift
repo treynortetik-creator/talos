@@ -67,7 +67,6 @@ enum TrustWords {
             + "so Talos is closed until it does. Try again, or remove this Talos server and pair again."
     }
 
-    static func repinTitle(host: String) -> String { "Your Mac's key changed" }
     static func repinMessage(host: String) -> String {
         "The Mac behind \(host) now uses a new security key. If you changed it yourself, continue. "
             + "If you didn't, or you're not sure, remove this Talos server."
@@ -314,12 +313,6 @@ final class RepinPrompt {
     func cancel() {
         alert?.dismiss(animated: false)
         finish(.decline)
-    }
-
-    /// For tests: answers the question as a tap on one of the three buttons would.
-    func choose(_ choice: RepinChoice) {
-        alert?.dismiss(animated: false)
-        finish(choice)
     }
 
     private func finish(_ choice: RepinChoice) {

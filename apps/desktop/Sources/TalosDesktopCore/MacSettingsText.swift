@@ -1,8 +1,6 @@
 import Foundation
 
-/// The words of Mac settings that more than one place needs, and the "when does this apply" line for every Mac setting
-/// (S6). The names follow the owner's call of 2026-11-01 (O6): "Mac settings" is this window, "Settings" is the page inside
-/// the Talos window, "Companion" is the character.
+/// The words of Mac settings that more than one place needs (S6).
 public enum MacSettingsText {
   public static let windowTitle = "Settings"
   public static let companionName = "Talos character"
@@ -43,50 +41,14 @@ public enum MacSettingsText {
     }
   }
 
-  public enum Setting: String, CaseIterable, Sendable {
-    case agentFolder, launchCommand, permissionMode, host, notifyThread
-    case autoRestart, autoConfirmRestart, startSessionOnLaunch, openTerminalOnDialog
-    case relayAddress, talosAppCommand
-    case composeHotkey, captureHotkey
-    case startAtLogin, dockIcon, quitShortcut, keepAwake, companion, openWindowAtLaunch, autoUpdate, unstickMain, sdkDefault
-  }
-
-  /// When a change takes effect. Never empty: a setting that applies at once says "Applies now."
-  public static func applies(_ s: Setting) -> String {
-    switch s {
-    case .agentFolder: return AgentFolderCheck.appliesNote
-    case .launchCommand: return "Applies the next time the agent starts, and that start is a cold start. Nothing restarts on its own."
-    case .permissionMode: return PermissionModeSetting.applies
-    case .host: return HostChoice.appliesNote
-    case .notifyThread: return "Applies to the next crash post."
-    case .autoRestart: return "Applies from the next crash."
-    case .autoConfirmRestart: return "Applies from the next start."
-    case .startSessionOnLaunch: return "Applies the next time Talos opens."
-    case .openTerminalOnDialog: return "Applies from the next time the agent needs you."
-    case .relayAddress: return "Applies when you press Return. The Talos window reloads then."
-    case .talosAppCommand: return "Applies to the next Sign in or Forget this Mac."
-    case .composeHotkey, .captureHotkey: return "Applies now."
-    case .startAtLogin: return "Applies the next time you log in."
-    case .dockIcon: return "Applies now."
-    case .quitShortcut: return "Applies now."
-    case .keepAwake: return "Applies now."
-    case .companion: return "Applies now."
-    case .openWindowAtLaunch: return "Applies the next time Talos starts."
-    case .unstickMain: return "Applies now."
-    case .sdkDefault: return "Applies now. Your agent and a thread that is quiet move within a few seconds; one that is replying moves when it is done."
-    case .autoUpdate: return "Applies now. Off stops a check or a waiting update; an update already being put in place finishes."
-    }
-  }
-
   // MARK: the Your agent tab (one line per setting, one caption per section)
 
   public static let changesApply = "Changes apply the next time your agent starts."
   public static let restartNow = "Restart now"
   /// Under Setup's Details, when the login shell has an API key or another provider for Claude.
   public static let keyLeftOut = "This Mac has a Claude API key or another provider for Claude. Your agent does not use it: it runs on your Claude plan."
-  // MARK: wording fixes (M22 to M30)
+  // MARK: wording fixes
 
-  /// M22. The old label read as if Talos asked you to confirm; on means Talos presses Enter for you.
   public static let autoConfirmHelp =
     "Claude asks at every start whether it may start with Talos. Talos says yes for you, but only to exactly that question. Anything else waits for you."
 
@@ -106,9 +68,6 @@ public enum MacSettingsText {
   public static func relayUsing(_ url: String?) -> String {
     url.map { "Using \($0)" } ?? "No address yet. Type one here, or run talos-app init --relay-url."
   }
-
-  /// M29. The menu entry that ends a snooze says so.
-  public static func snoozeEntry(until time: String) -> String { "End snooze (snoozed until \(time))" }
 
   /// M27. Start at login: what the line under the switch says for each state the system can report.
   public static let loginPending = "Waiting for you to approve Talos in System Settings \u{2192} General \u{2192} Login Items. It will not start at login until you do."

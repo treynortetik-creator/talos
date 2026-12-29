@@ -52,9 +52,6 @@ a {
 .safe-top {
   padding-top: env(safe-area-inset-top);
 }
-.safe-bottom {
-  padding-bottom: env(safe-area-inset-bottom);
-}
 
 /* ---- wordmark: TΛLOS, a vector (Wordmark.tsx); the span keeps the layout a line of text had. In the components layer,
    so a caller's utilities (a colour on the sign-in page, a margin) still apply; the svg fills with that colour. ---- */
@@ -263,10 +260,6 @@ a {
   /* a local or device-default wrap: the unbroken token breaks at the edge, the bytes stay as they are */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.prose-talos pre code {
-  background: none;
-  padding: 0;
 }
 .prose-talos blockquote {
   border-left: 3px solid var(--line);
@@ -487,11 +480,6 @@ th[data-picked] {
     -webkit-mask: var(--pattern-meander) repeat-x 0 0 / 14px 14px;
     mask: var(--pattern-meander) repeat-x 0 0 / 14px 14px;
   }
-  /* a horizontally scrolling strip fades at its trailing edge so a cut-off tab reads as "more" */
-  .fade-end {
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
-    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
-  }
   /* the incised line: a fine keyline scratched just inside a card's border */
   .incised {
     border: var(--hairline) solid var(--line);
@@ -563,9 +551,6 @@ input[type="search"]::-webkit-search-cancel-button {
   html[data-classic-scrollbars] :not([data-scrollbar-probe])::-webkit-scrollbar-thumb:active {
     background: var(--scroll-ink, var(--text-2)) padding-box;
   }
-}
-.dvh {
-  height: 100dvh;
 }
 /* On-screen keyboard (src/lib/keyboardViewport.ts). In the iPhone shell the web view itself shrinks to the space above
    the keyboard (native resize), so 100dvh is the visible height and nothing is pinned. `data-kb` is set from layout. */
@@ -713,11 +698,6 @@ html[data-kb-compact] .composer-send:focus-visible {
 html[data-kb-compact] .composer-send:focus-visible::before {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-}
-.composer-root[data-inline] .composer-send,
-html[data-kb-compact] .composer-send {
-  order: 3;
-  grid-column: 3;
 }
 /* Above a landscape keyboard the room is short: as before, the text is centred between the buttons and two lines at most. */
 html[data-kb-compact] .composer-root {

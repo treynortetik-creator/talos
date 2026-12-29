@@ -542,13 +542,10 @@ def reset():
     d = json.loads(sys.stdin.read(2_000_000) or "{}")
     if not isinstance(d, dict) or d.get("source") not in ("compact", "clear"):
         return
-    names = []
     sid = d.get("session_id")
     if isinstance(sid, str) and re.fullmatch(r"[\w\-]{1,128}", sid):
-        names.append(sid + ".json")
-    for n in names:
         try:
-            os.remove(os.path.join(SESS_DIR, n))
+            os.remove(os.path.join(SESS_DIR, sid + ".json"))
         except OSError:
             pass
     lane = own_lane()

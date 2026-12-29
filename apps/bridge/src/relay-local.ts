@@ -199,11 +199,6 @@ export async function cmdRelayLocal(
     const no = be.refused?.()
     if (no !== undefined) return fail(no)
     const un = await unpublish(deps, portOf())
-    if (be.stop === undefined) {
-      if (un.fail !== undefined) return fail(un.fail)
-      io.out(un.removed ? `${un.line} ${be.offTail ?? ''}`.trim() : un.line)
-      return 0
-    }
     // `off` also stops the service; a handler that could not be removed does not keep it running, but it is exit 1
     io.out(un.fail !== undefined ? `Not unpublished: ${un.fail}` : un.line)
     const s = await be.stop(dataDir, envFile)

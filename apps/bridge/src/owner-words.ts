@@ -38,11 +38,7 @@ export function oneLine(raw: string, max: number): string {
 /** The Windows PC's tray, as its owner finds it (Titan): the Talos icon by the clock, maybe behind the ^ arrow. */
 export const TRAY = 'click the Talos icon by the clock'
 
-/**
- * Where a Linux owner attaches to a thread's session, the Windows PC's owner opens it from the tray: Titan's "Open a thread's
- * session..." (three ASCII dots, as the tray writes it), which lists the threads by name and opens a window onto the one picked.
- * It follows the line's own first sentence (what the session is showing). One constant, pinned byte for byte.
- */
+/** Titan's tray item "Open a thread's session..." is written with three ASCII dots; the text here matches it byte for byte. */
 export const WINDOWS_OPEN_SESSION =
   "On the PC, click the Talos icon by the clock, choose Open a thread's session..., and pick this thread."
 

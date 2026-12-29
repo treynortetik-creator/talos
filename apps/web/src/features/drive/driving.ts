@@ -1,7 +1,7 @@
 // The driving toggle: one signed `config.patch {voice_notes:{driving_until}}`.
 //   On = now + 2 h; off = null. On `config_conflict` (another device changed the config) wait for the new config,
 //   then retry once. A second failure says so in plain words.
-import { DRIVING_DEFAULT_MS, DRIVING_REEXTEND_MS, drivingActive } from '@talos-app/protocol'
+import { DRIVING_DEFAULT_MS, drivingActive } from '@talos-app/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { type TalosClient, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { connectionRefusal } from '../threads/manage/useThreadPatch.ts'
@@ -58,7 +58,7 @@ export function waitForNewRev(client: Pick<TalosClient, 'store'>, ms: number): P
 }
 
 /** True and the expiry while `driving_until` is in the future. Flips to false by itself when the time is up. */
-export function useDrivingState(): { active: boolean; until: number | null; reextendDue: boolean } {
+export function useDrivingState(): { active: boolean; until: number | null } {
   const until = useTalos((s) => s.config?.voice_notes.driving_until ?? null)
   const [, tick] = useState(0)
   const t = until ? Date.parse(until) : Number.NaN
@@ -71,7 +71,7 @@ export function useDrivingState(): { active: boolean; until: number | null; reex
   }, [t])
   const active =
     until !== null && drivingActive({ voice_notes: { reply_with_voice: 'never', driving_until: until } }, Date.now())
-  return { active, until: Number.isFinite(t) ? t : null, reextendDue: active && t - Date.now() < DRIVING_REEXTEND_MS }
+  return { active, until: Number.isFinite(t) ? t : null }
 }
 
 /**

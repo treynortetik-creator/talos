@@ -30,4 +30,3 @@ export function effortKeepsCache(modelId: string | undefined): boolean {
   return typeof modelId === 'string' && /^claude-((opus|sonnet|haiku)-5-5|fable-5-1)(?![0-9])/.test(modelId)
 }
 export const EFFORT_MAY_ASK_NOTE = 'May ask at the Mac'
-export const THINKING_NOTE = 'This model always thinks; effort sets how much.'

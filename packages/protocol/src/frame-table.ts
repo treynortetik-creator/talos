@@ -21,16 +21,7 @@
 //   mustHearNo    the owner already believes it went through (the relay acked it, or the tap was answered "done"), so the
 //                 Mac's refusal of it is final only once the relay has it
 //
-// Where the hand-kept lists disagreed, this table keeps what the running relay and Mac do:
-//  - DURABLE_FRAME_TYPES left out session.control, thread.session.control, agent.recover, plugin.add.request and
-//    the three results, but the hub stores and acks them (BRIDGE_STORED, CONSUMABLE): durable is true for them.
-//  - SESSION_CONSUMABLE / SESSION_DURABLE listed session.spawn, which the relay and the Mac both ignore (they fail closed):
-//    its row keeps the protocol's rules and says `live: false`; every set the relay and the Mac read leaves it out.
-//  - SIGNED_FRAME_TYPES (read off the schemas) had six that OWNER_FRAME_TYPES lacks: hello, attest.response, native.act, agent.signin_result
-//    ('other') and history.request, media.fetch ('owner_read'). Both exports keep their meaning.
-//  - The test relay's OWNER_FRAMES (4 types) was a short copy of the owner frames the hub dedupes by id; it now follows the
-//    table, and so do its device check (the hub checks only signed frames), its fan-out (session.list reached the apps in the
-//    hub and not in the fake; history.page is answered to the asker only in the hub) and its pairing sets.
+// session.spawn keeps the protocol's rules here with `live: false`: the relay and the Mac both ignore it, so every set they read leaves it out.
 import type { FrameType } from './frames.ts'
 
 export type Direction = 'app_to_relay' | 'relay_to_app' | 'bridge_to_relay' | 'relay_to_bridge'
@@ -370,12 +361,7 @@ export const HEARTBEAT_OWNER_FRAME_TYPES = family('heartbeat', true) as readonly
   family: 'heartbeat'
   signed: 'owner'
 }>[]
-export const SESSION_OWNER_FRAME_TYPES = family('session', true)
 export const SESSION_BRIDGE_FRAME_TYPES = family('session', false)
-/** The session family's consumed and durable types as the protocol names them, `session.spawn` included on purpose (its row says
- *  so; `live: false`): no set the relay or the Mac reads takes it. */
-export const SESSION_CONSUMABLE_FRAME_TYPES = where((r) => r.family === 'session' && r.consume !== 'none')
-export const SESSION_DURABLE_FRAME_TYPES = where((r) => r.family === 'session' && r.durable)
 export const V2_READ_OWNER_FRAME_TYPES = family('v2_read', true) as readonly KeysWith<{
   family: 'v2_read'
   signed: 'owner'

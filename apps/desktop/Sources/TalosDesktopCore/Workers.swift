@@ -163,9 +163,6 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     var isValid: Bool { !kind.isEmpty && ISOTime.parse(since) != nil }
   }
 
-  /// Why a session is parked or stopping (`stopped_why`): the closed list the protocol reads (WORKER_STOPPED_WHY).
-  public static let stoppedWhyValues: Set<String> = ["idle", "cap", "owner", "crash", "interrupted", "restart", "governor"]
-
   /// The folder, model, effort and MCP list a running session was started with (`launched` in the protocol's WorkerEntry). Read tolerantly:
   /// what cannot be read is no record, which never restarts a session.
   public struct Launched: Codable, Equatable, Sendable {
@@ -229,20 +226,6 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       memory = ((try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? nil) == false ? false : nil
       project = (try? c.decodeIfPresent(String.self, forKey: .project)) ?? nil
     }
-
-    public func encode(to e: Encoder) throws {
-      var c = e.container(keyedBy: CodingKeys.self)
-      try c.encode(cwd, forKey: .cwd)
-      try c.encode(model, forKey: .model)
-      try c.encodeIfPresent(effort, forKey: .effort)
-      try c.encodeIfPresent(mcp_allow, forKey: .mcp_allow)
-      try c.encodeIfPresent(spec_hash, forKey: .spec_hash)
-      try c.encodeIfPresent(update_tried_hash, forKey: .update_tried_hash)
-      try c.encodeIfPresent(instructions_hash, forKey: .instructions_hash)
-      try c.encodeIfPresent(compact_window, forKey: .compact_window)
-      try c.encodeIfPresent(memory, forKey: .memory)
-      try c.encodeIfPresent(project, forKey: .project)
-    }
   }
 
   public struct Entry: Codable, Equatable, Sendable {
@@ -282,7 +265,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     public var stopping_since: String?
     /// What the session waits on the owner for right now: raised with the `worker_needs_you` line, gone when the prompt is. Absent otherwise.
     public var needs_you: NeedsYou?
-    /// Why it is parked or on its way out (`WorkersFile.stoppedWhyValues`); cleared at each start. Absent in a file an older build wrote.
+    /// Why it is parked or on its way out (`WORKER_STOPPED_WHY` in the protocol); cleared at each start. Absent in a file an older build wrote.
     public var stopped_why: String?
     /// When the running turn began (a pointer typed into it, ISO time); cleared when it ends, when `last_turn_at` takes the end.
     public var turn_started_at: String?
@@ -322,23 +305,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       pane_pid = 0
       self.cwd = cwd
       self.model = model
-      started_at = nil
-      last_turn_at = nil
-      parked_at = nil
       restarts = []
-      error = nil
-      pointer_owed_until = nil
-      enter_owed = nil
-      enter_uncertain = nil
-      last_active_at = nil
-      dialog = nil
-      launched = nil
-      turn_session = nil
-      stopping_since = nil
-      needs_you = nil
-      stopped_why = nil
-      turn_started_at = nil
-      pointer_hold = nil
     }
 
     public init(from d: Decoder) throws {

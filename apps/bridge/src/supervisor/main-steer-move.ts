@@ -114,11 +114,6 @@ export class MainSteerMove {
     return this.movedTools
   }
 
-  /** A pointer was queued behind the running turn: the commands that run now are planned. */
-  queued(): void {
-    this.plan()
-  }
-
   /**
    * The foreground turn ended with none behind it. True when it took a pointer and a message still waits that no `read_inbound` ever
    * handed out: the owner pressed Stop, or the turn failed, in the seconds between. Main is then pointed at it once more, and only
@@ -143,7 +138,8 @@ export class MainSteerMove {
     this.timers.clear()
   }
 
-  private plan(): void {
+  /** The commands that run now are planned for the move: a tool began, or a pointer was queued behind the running turn. */
+  plan(): void {
     const child = this.child
     const uuid = this.d.pointer()
     if (!child?.backgroundTasks || uuid === undefined) return

@@ -6,14 +6,6 @@ type NavLike = {
   userAgentData?: { brands?: ReadonlyArray<{ brand: string }> }
 }
 
-export function isChromiumEngine(nav: NavLike | undefined = typeof navigator === 'undefined' ? undefined : navigator) {
-  if (!nav) return false
-  const ua = nav.userAgent ?? ''
-  if (/\b(iPhone|iPad|iPod)\b/.test(ua) || /\b(CriOS|EdgiOS|FxiOS)\//.test(ua)) return false
-  if (nav.userAgentData?.brands?.some((b) => /chromium/i.test(b.brand))) return true
-  return /\b(Chrome|Chromium|HeadlessChrome)\//.test(ua)
-}
-
 /**
  * Safari, every browser on iPhone and iPad, and the Mac app's web view. WebKit does not let a frame focus its own field
  * without a tap (checked with Playwright WebKit), so nothing is guarded there and a tap into a page is never second-guessed.

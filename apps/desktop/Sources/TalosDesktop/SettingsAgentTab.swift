@@ -6,7 +6,7 @@ import TalosDesktopCore
 extension SettingsView {
   var agentTab: some View {
     SettingsPage(title: MacWords.tabAgent, icon: OnboardingFonts.robot()) {
-      if model.configured { MacAgentNow(model: model, lineForTest: agentLineForTest) }
+      if model.configured { MacAgentNow(model: model) }
       SettingsCard {
         SettingsKeyRow(key: .startSessionOnLaunch, isOn: bind(\.startSessionOnLaunch))
         SettingsDivider()

@@ -38,16 +38,7 @@ export function MacMessageText({ cause, next }: { cause: string; next: ReactNode
 export function useHealthBannerInfo(
   onShowing?: (kind: HealthBannerInfo['kind'] | null) => void,
 ): HealthBannerInfo | null {
-  return useHealthBanner(onShowing).info
-}
-
-/** The same, with whether the first answer is in: a screen that must not guess before it knows waits for `loaded`. */
-export function useHealthBanner(onShowing?: (kind: HealthBannerInfo['kind'] | null) => void): {
-  info: HealthBannerInfo | null
-  loaded: boolean
-} {
   const on = useFeature('health/1') === 'on'
-  const [answered, setAnswered] = useState(false)
   const config = useTalos((s) => s.config)
   const host = useHost()
   const [read, setInfo] = useState<HealthBannerInfo | null>(null)
@@ -71,12 +62,10 @@ export function useHealthBanner(onShowing?: (kind: HealthBannerInfo['kind'] | nu
           const quiet = config ? isQuiet(new Date(), config.quiet_window, config.timezone) : false
           if (!alive) return
           setInfo(bannerFor(s, quiet, undefined, host, getShell() !== null))
-          setAnswered(true)
         },
         () => {
           if (!alive) return
           setInfo(null)
-          setAnswered(true)
         },
       )
     look()
@@ -93,7 +82,7 @@ export function useHealthBanner(onShowing?: (kind: HealthBannerInfo['kind'] | nu
     onShowing?.(kind)
     return () => onShowing?.(null)
   }, [kind, onShowing])
-  return { info, loaded: !on || answered }
+  return info
 }
 
 /** The health notice's link, named as the page it opens. */

@@ -29,9 +29,6 @@ export const SLEEP_COMPACT_CACHE_MS = 50 * 60_000
 export const SLEEP_COMPACT_WAIT_MS = 5 * 60_000
 export const SLEEP_COMPACT_LINE =
   '/compact End the summary with this line: "Older details of this chat can be looked up with search_messages."'
-// the runner takes its idle pieces from here (it has no room for another import line)
-export { armIdleTimer, noteBackgroundTasks, runningWork, workChanged } from './background-tasks.ts'
-export { wakesForWork, withLostWork } from './lost-work.ts'
 
 /** A plan window this full is "nearly reached". */
 const NEARLY = 0.8

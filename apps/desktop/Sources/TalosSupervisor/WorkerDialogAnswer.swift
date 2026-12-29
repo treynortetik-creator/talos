@@ -6,14 +6,10 @@ import TalosDesktopCore
 /// owner's signature checked against devices.json and against the Mac's own record of the dialog) for the CURRENT offered dialog, taken
 /// once, becomes Up or Down presses and one Enter, each decided on a fresh read of the screen.
 ///
-/// Every guard, in order: the thread's folder is a real folder, not a link; the file is read with the hardening of an agent request (a
-/// link, a big file, a wrong or extra field is nothing); it is taken off the folder before anything is done, so no crash can act on it
-/// twice; each control id is acted on once, ever (in memory and in the last result); it is not older than five minutes; it names the
-/// current dialog id and the card has not expired; THE PROOF (nothing in the file is believed otherwise: the key must be a paired device's in
-/// devices.json, the signature must verify, what was signed must be this card for this dialog as the Mac recorded it, and the Mac has pressed
-/// nothing for this dialog id before); the screen has not been seen to change since the offer was made (a dialog that replaced the offered one
-/// can read exactly the same, and the tap was for the one the card showed); no tmux client typed within `clientQuiet`; the screen is read again,
-/// as the same kind of dialog with the same labels (and the same subject, if the offer had one). Then ONE arrow at a time, each followed by a read that must show the highlighted
+/// The file is taken off the folder before anything is done, so no crash can act on it twice. Nothing in it is believed but THE PROOF (the
+/// key must be a paired device's, the signature must verify, what was signed must be this card for this dialog as the Mac recorded it).
+/// The screen must not have been seen to change since the offer was made (a dialog that replaced the offered one can read exactly the
+/// same, and the tap was for the one the card showed). Then ONE arrow at a time, each followed by a read that must show the highlighted
 /// row one step on; Enter only when the highlighted label is the signed choice's, never twice for one dialog. Anything else sends nothing
 /// more and the result says "nothing pressed" and why. An Enter whose send timed out is not repeated for that card, and is not counted as answered either: after a short memory the same unchanged dialog is offered again, new id.
 extension WorkerManager {

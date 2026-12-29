@@ -28,7 +28,6 @@ final class OnboardingModel: ObservableObject {
 
   /// Main runs on the SDK (read from desktop.json at each check) and the SDK host says it is up (from the controller's status).
   private(set) var mainOnSdk = false
-  private(set) var sdkMainUp = false
   /// Where the checks read the SDK facts: the controller's own words, set by the screen that owns the model. Nothing is held between checks.
   var sdkFacts: () -> (onSdk: Bool, up: Bool) = { (false, false) }
 
@@ -100,7 +99,6 @@ final class OnboardingModel: ObservableObject {
         guard mine == self.generation else { return }  // a newer check already landed
         self.rows = rows
         self.mainOnSdk = sdk.onSdk
-        self.sdkMainUp = sdk.up
         self.auth = auth
         if !self.signInNeeded, case .finished(let o) = ClaudeSignInCoordinator.shared.state, ClaudeSignInPlan.isStale(outcome: o, authSignedIn: auth) {
           ClaudeSignInCoordinator.shared.reset()

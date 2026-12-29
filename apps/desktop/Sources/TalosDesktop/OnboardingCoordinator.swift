@@ -41,9 +41,7 @@ enum ProvisionOutcome: Equatable, Sendable {
   case stopped(SetupFailure)
 }
 
-/// Drives the new first-run screens: it owns an `OnboardingFlow`, turns its effects into the app's existing machinery (the Talos
-/// download and the agent's folder, Claude's sign-in, the phone pairing, starting the agent) and feeds what happens back in as
-/// events. It re-implements none of them.
+/// Drives the first-run screens by reusing the app's existing installers, sign-in and pairing; it re-implements none of them.
 @MainActor
 final class OnboardingCoordinator: ObservableObject {
   struct Deps {
@@ -76,8 +74,6 @@ final class OnboardingCoordinator: ObservableObject {
     var reportBug: () -> Void = {}
     /// The setup log (raw installer words go here, never on screen).
     var log: (String) -> Void = { _ in }
-    /// The scheduler could not be added: said plainly, never fatal.
-    var schedulerNote: (String) -> Void = { _ in }
     /// Claude's state on this Mac after the download: signed in, or not (nil: could not tell), with what sign-in needs.
     var checkSignIn: () async -> SignInCheck = { SignInCheck(claude: nil, env: [:], signedIn: nil) }
     var signIn: ClaudeSignInCoordinator = .shared
@@ -244,7 +240,6 @@ final class OnboardingCoordinator: ObservableObject {
   private var startBegan = false
   private var signInPollTask: Task<Void, Never>?
   private var signInToken: UUID?
-  private var signInCheck = SignInCheck(claude: nil, env: [:], signedIn: nil)
   private var ended = false
   /// What `deps.rememberLocalOnly` was last told (or `localOnlyChosen` read at the start).
   private var localOnlyKept = false
@@ -529,6 +524,7 @@ final class OnboardingCoordinator: ObservableObject {
     windowOpen = true
     deps.activity.opened(at: deps.now())
     watchInput()
+    if case .failed = flow.signIn, case .finished(let o) = deps.signIn.state, o.isSuccess { send(.signInEnded(success: true, message: nil)) }  // it finished as the window closed
     if joinWatch == nil {
       if let invite { join.edit(invite) }  // the pasted link is back in its field; nothing presses Join
       joinWatch = join.$screen.dropFirst().sink { [weak self] s in self?.joinChanged(s) }
@@ -541,6 +537,7 @@ final class OnboardingCoordinator: ObservableObject {
     if flow.step == .thisMac, flow.mac == .offer { deps.ownWindow.offer() }
     // a window opened again on the readiness screen looks at Claude again (closing stopped the looking)
     if flow.step == .readiness, !flow.loading, !resume.contains(.checkReadiness) { watchReadiness() }
+    if case .offline = flow.download { watchForInternet() }  // closing stopped the looking
   }
 
   /// "Join a server": a fresh screen with the field empty.
@@ -631,7 +628,6 @@ final class OnboardingCoordinator: ObservableObject {
       case .stopAgent: stopStart()
       case .restartAgent: if !join.bridgeWillConnect { deps.restartAgent() }
       case .startMacPairing: deps.macPairing.start()
-      case .cancelMacPairing: deps.macPairing.cancel()
       case .offerMacConnect: deps.ownWindow.offer()
       case .connectMac: deps.ownWindow.connect(server: extras.macServer ?? "")
       case .confirmWords: break  // already written by `wordsMatch`, on the real click
@@ -810,7 +806,6 @@ final class OnboardingCoordinator: ObservableObject {
       // the install is not asked for yet: the screen says how much is free, and Try again runs the same check again
       send(.toolsNeedSpace(have: have))
     case .ok:
-      guard !ended else { return }
       send(.downloadDone)
     case .failed(let message, let onTools):
       deps.log("setup stopped\(onTools ? " at Apple's tools" : ""): \(message)")
@@ -985,9 +980,8 @@ final class OnboardingCoordinator: ObservableObject {
     deps.signIn.reset()
     Task { [weak self] in
       guard let self else { return }
-      signInCheck = await deps.checkSignIn()
+      let c = await deps.checkSignIn()
       guard flow.signIn == .waiting, !ended else { return }
-      let c = signInCheck
       if !deps.signIn.start(claude: c.claude, env: c.env, needed: flow.signInAgain), !deps.signIn.isRunning {
         send(.signInEnded(success: false, message: OnboardingCopy.signInCouldNot))
       }
@@ -1017,22 +1011,23 @@ final class OnboardingCoordinator: ObservableObject {
         switch SignInPoll.verdict(signedIn: facts?.account?.signedIn, waited: waited, limit: limit) {
         case .signedIn:
           self.send(.readinessFacts(facts))
-          if self.flow.signIn == .waiting {
-            self.deps.signIn.cancel()
-            self.stopWatchingSignIn()
-            self.send(.signInEnded(success: true, message: nil))
-          }
+          if self.flow.signIn == .waiting { self.endSignIn(success: true) }
           return
         case .timedOut:
-          self.deps.signIn.cancel()
-          self.stopWatchingSignIn()
-          self.send(.signInEnded(success: false, message: OnboardingCopy.signInNotYet))
+          self.endSignIn(success: false, message: OnboardingCopy.signInNotYet)
           return
         case .keepWaiting:
           try? await Task.sleep(nanoseconds: UInt64(poll * 1_000_000_000))
         }
       }
     }
+  }
+
+  /// Cancels the running sign-in and puts the screen in its end state in one step: the listener goes with it, so nothing else would hear the cancel.
+  private func endSignIn(success: Bool, message: String? = nil) {
+    deps.signIn.cancel()
+    stopWatchingSignIn()
+    send(.signInEnded(success: success, message: message))
   }
 
   private func watchSignIn() {
@@ -1212,8 +1207,7 @@ final class OnboardingCoordinator: ObservableObject {
       perform(effects)
     }
     if flow.step == .readiness, flow.signIn == .waiting {
-      deps.signIn.cancel()
-      if flow.loading { send(.signInEnded(success: false, message: nil)) }  // nothing looks at Claude yet that would end it: the button is back
+      endSignIn(success: false)
     }
     signInPollTask?.cancel()
     signInPollTask = nil

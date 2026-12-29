@@ -59,7 +59,6 @@ public enum MacWords {
   public static let connectThisMac = "Connect this Mac\u{2026}"
   /// Status menu, once setup is done: pairs a phone in its own window (the same pairing as the setup screen's phone step).
   public static let connectAPhone = "Connect a phone\u{2026}"
-  public static let disconnectThisMac = "Disconnect this Mac\u{2026}"
   /// Signing out of the Talos window on this Mac is not the Claude account (Accounts, "Switch account\u{2026}").
   public static let signOutWindow = "Sign out of the Talos window\u{2026}"
   public static let signOutTitle = "Sign out of this Mac's Talos window?"
@@ -138,40 +137,5 @@ public enum MacWords {
     forbidden.filter { w in
       text.range(of: "(?<![A-Za-z])" + NSRegularExpression.escapedPattern(for: w) + "(?![A-Za-z])", options: [.regularExpression, .caseInsensitive]) != nil
     }
-  }
-
-  /// Every fixed string the owner reads in the menu bar menu and the Mac settings outside Setup, for the guard.
-  public static var outsideSetup: [String] {
-    [
-      MacSettingsText.windowTitle, MacSettingsText.companionName, MacSettingsText.companionHint, ThreadChoices.note(.unreadable), tabAgent, tabAccounts, tabPermissions, tabGeneral, tabSetup,
-      SuperviseAgent.menuLine(.running(pid: 1)), SuperviseAgent.menuLine(.idle), SuperviseAgent.menuLine(.notLoaded),
-      SuperviseAgent.problemLine("x\ny") ?? "", SuperviseAgent.problemLine("launchctl failed") ?? "",
-      startAgent, restartAgent, startMyAgent, restartMyAgent, openTalos, sendQuickMessage, signInToClaude, installUpdate, settings, quitAndStopMyAgent, macWindow, macWindowItem, signOutWindow, signOutTitle, signOutBody, signOutButton, removeTitle, removeBody, removeOwnServer, removeButton, removeRunning, removedTitle, removedBody, removedMovedBody, removedShowRest, removedButton, removeFailedTitle, removeFailedBody, disconnectTitle, disconnectBody, disconnectButton, disconnectAllTitle, disconnectAllBody, disconnectAllButton, needsServerAddress, shortcutNotSet, setShortcut, changeShortcut, screenRowTitle, appsItMayUse(3), agentScreenPath, finishSetup, SetupText.launchNeedsSetup, BlockedText.notSetUpLine, SupervisorNotice.noLogNotice(path: "/x/y"), anotherAgentRunning, quitKeepsAgent, quitStopsAgent,
-      threadAgentsTab, threadAgentsEmpty, quickMessage, ComposeGate.notSetUp.line, ComposeGate.notSetUp.button, ComposeGate.noServer.line, ComposeGate.noServer.button, ComposeGate.connecting.line, ComposeGate.signedOut.line, privacyAndAccess, connectThisMac, connectAPhone, disconnectThisMac, phoneNeedsServer,
-      quitHoldHint, quitTwiceHint, quitLetGoHint, MacSettingKey.quitShortcut.title,
-      MacSettingsText.quitShortcutChoice(.hold), MacSettingsText.quitShortcutChoice(.twice), MacSettingsText.quitShortcutChoice(.once),
-      MacSettingsText.quitShortcutHelp(.hold), MacSettingsText.quitShortcutHelp(.twice), MacSettingsText.quitShortcutHelp(.once),
-      MacSettingsText.noRelayYet, MacSettingsText.loginPending,
-      MacSettingsText.changesApply, MacSettingsText.restartNow,
-      SupervisorNotice.blocked, SupervisorNotice.restarted, SupervisorNotice.stoppedRestarting,
-      SupervisorNotice.startStalledLine(agentName: nil, waited: 120), SupervisorNotice.resumeFailedLine(agentName: nil), SupervisorNotice.couldNotStartLine(agentName: nil), OnboardingText.firstStartStalled,
-      SupervisorNotice.bridgeNotLive(nil), SupervisorNotice.relayUnreachable(), SupervisorNotice.relayUnreachable(takenOver: true), SupervisorNotice.relayUnreachable(thisMacOnly: true),
-      HelpPage.askTitle, HelpPage.askBody, HelpPage.askButton, schedulesFailedAlone, OnboardingText.firstStartBlocked, OnboardingText.firstStartFolderBusy, OnboardingText.firstStartEarlierSession, BlockedText.folderAgentLine(runsIn: "a background window named \u{201C}x\u{201D}", startedAgain: true), BlockedText.strangeSessionLine(folder: "/x"), BlockedText.folderUnknownLine, BlockedText.alsoOpenLine, BlockedText.telegramHolderLine(pid: 1, command: "bun"), OnboardingText.firstStartTelegramBusy, AgentFolderHooks.line([StaleFolderHook(file: ".claude/settings.local.json", event: "PreToolUse", command: "x", missing: "the program at /x/bun")]),
-      AutoUpdate.relayBehindLine,
-      GuardsRefresh.notUpdatedLine, GuardsRefresh.mainHookGoneLine, GuardsRefresh.threadHookGoneLine("Trip"), SignInHelp.noCode,
-      UpdateStatus.relayBehind(version: "0.1.9", relay: "abc", app: "def").words.headline,
-      UpdateStatus.relayBehind(version: "0.1.9", relay: "abc", app: "def").words.detail,
-      LocalChatBanner.message, LocalChatBanner.buttonTitle, LocalChatBanner.unavailable,
-      MacSettingsText.screenshotNeedsScreen, CaptureFlow.notTakenLine,
-    ]
-      + [CapturePage.connecting, .signedOut, .tooOld].compactMap(\.problem)
-      + StatusMenuModel.Fix.allCases.map(StatusMenuModel.title)
-      + PermissionMode.allCases.flatMap { [$0.settingsName, $0.settingsBlurb] }
-      + PermissionModeSetting.settingsTexts
-      + TmuxUnansweredText.all
-      + PermissionsModel.table.flatMap { [$0.1, $0.2] } + [PermissionsModel.notificationsWhy, PermissionsModel.reopenNote]
-      + PermissionsModel.allStateNotes
-      + MacSettingKey.allCases.flatMap { [$0.title, $0.line] }
-      + MacSettingsNativeRow.allCases.filter { $0.section != .setup }.flatMap { [$0.title, $0.line] }
   }
 }

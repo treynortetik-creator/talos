@@ -106,19 +106,7 @@ public enum BridgeAttest: Sendable {
     private static let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
 
     static func encode(_ d: Data) -> String {
-        var out = [UInt8]()
-        var acc = 0, bits = 0
-        for b in d {
-            acc = (acc << 8) | Int(b)
-            bits += 8
-            while bits >= 6 {
-                bits -= 6
-                out.append(alphabet[(acc >> bits) & 63])
-            }
-            acc &= (1 << bits) - 1
-        }
-        if bits > 0 { out.append(alphabet[(acc << (6 - bits)) & 63]) }
-        return String(decoding: out, as: UTF8.self)
+        d.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 
     /// The bytes of canonical base64url text of exactly `count` bytes, or nil (wrong length, wrong characters, or spare bits set).

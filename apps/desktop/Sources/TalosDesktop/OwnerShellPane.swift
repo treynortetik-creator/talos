@@ -26,10 +26,10 @@ final class TerminalRevealButton: NSButton {
 /// started in the thread's folder. It is not the agent's terminal: nothing here attaches to `tmux -L talos`, and there is no
 /// tmux socket anyone else could send keys through.
 ///
-/// What reaches a shell's input is what the owner types or pastes into the native view (AppKit), and the terminal's own answers
-/// to a program that asks where the cursor is or what kind of terminal this is. This file has no call that writes to a shell
-/// and no call that hands anything a shell printed to the page, the relay or the bridge; the page can move, show, hide and
-/// close the pane, and nothing else. `Tests/…/ShellPaneReachTests` holds the file to that.
+/// What reaches a shell's input is what the owner types or pastes into the native view (AppKit), the terminal's own answers
+/// to a program that asks where the cursor is, and scripts a ticket authorizes (`ShellRunChannel`). Nothing a shell printed goes to
+/// the page, the relay or the bridge; the page can move, show, hide and close the pane, and nothing else.
+/// `Tests/…/ShellPaneReachTests` holds the file to that.
 @MainActor
 final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
   /// Where the pane gets its facts. `live` reads this Mac; tests hand in their own.
@@ -405,7 +405,6 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
       self?.ending -= 1
       guard v.process.running, v.process.shellPid == pid, Self.isRunningChild(pid) else { return }
       kill(pid, SIGKILL)
-      self?.forcedKillsForTest += 1
     }
   }
 
@@ -502,9 +501,6 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
     }
   }
 
-  /// How many shells did not go on the hangup and had to be killed.
-  private(set) var forcedKillsForTest = 0
-
   #if DEBUG
     /// What `runScript` wrote and how many ran at once: tests only.
     private(set) var writesForTest: [[UInt8]] = []
@@ -531,16 +527,6 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
     var shellCountForTest: Int { threads.values.reduce(0) { $0 + $1.tabs.count } }
     var openThreadsForTest: [String] { threads.keys.sorted() }
     func pressPlusForTest() { plusPressed(nil) }
-    func pressCloseForTest(tab id: Int) {
-      let b = NSButton()
-      b.tag = id
-      closePressed(b)
-    }
-    func pressTabForTest(_ id: Int) {
-      let b = NSButton()
-      b.tag = id
-      tabPressed(b)
-    }
   #endif
 }
 

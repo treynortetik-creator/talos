@@ -12,7 +12,6 @@ import {
   type ScheduleT,
   safeLine,
   supervisorFresh,
-  type WorkerStoppedWhyT,
 } from '@talos-app/protocol'
 import { defaultThreadRef, postSystemNotice } from '../context.ts'
 import { scheduleStatusFrame } from '../frames-out.ts'
@@ -41,8 +40,7 @@ export async function safeSnapshot(this: ScheduleService): Promise<ScheduleSnaps
   try {
     const source = await d.adapter.snapshot()
     const snap = withoutSleptHung.call(this, this.overlay(source))
-    if (this.problem && (this.problem.code === 'adapter_timeout' || this.problem.code === 'registry_unreadable'))
-      this.problem = null
+    this.problem = null
     if (d.state === 'ready') {
       // Chronos may share one read across callers. The overlay makes a new object even for that same read.
       if (source !== this.lastGoodSource) {
@@ -319,12 +317,6 @@ const missOfJob = (svc: ScheduleService, s: ScheduleT): string | undefined =>
   s.today === 'missed' ? svc.missedSlot(s.id) : svc.earlierMiss(s.id)
 
 /**
- * The parks that are a session at rest: only the owner's own stop. An idle park looks the same whether the session was just
- * unused or Main was down or the Mac asleep at the slot, so the owner is told; a crash, a restart or any other end likewise.
- */
-const RESTING: ReadonlySet<WorkerStoppedWhyT> = new Set<WorkerStoppedWhyT>(['owner'])
-
-/**
  * Is the thread's own session at rest? Only a running supervisor's word counts: a dead one leaves `parked` in workers.json for
  * good (the same two checks as `thread_session status`).
  */
@@ -334,7 +326,9 @@ export function sessionResting(this: ScheduleService, threadId: string): boolean
   const file = this.workers.read()
   if (!file || !supervisorFresh(file, this.now()) || !file.supervisor.workers_supported) return false
   const e = file.threads[lead]
-  return e?.state === 'parked' && !!e.stopped_why && RESTING.has(e.stopped_why)
+  // only the owner's own stop is a session at rest: an idle park looks the same whether the session was just unused or Main was down
+  // or the Mac asleep at the slot, so the owner is told; a crash, a restart or any other end likewise
+  return e?.state === 'parked' && e.stopped_why === 'owner'
 }
 
 /**

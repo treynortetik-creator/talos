@@ -9,11 +9,11 @@ const exit = {
 
 it('retries a startup exit using the SDK status without exposing raw output', () => {
   for (const errorClass of ['process_exited_nonzero', 'process_killed_by_signal']) {
-    const error = classifyClaudeStartError({ ...exit, errorClass }, 'private output', false)
+    const error = classifyClaudeStartError({ ...exit, errorClass }, 'private output')
     expect(error).toBeInstanceOf(ClaudeCodeStartupExitError)
     expect(error?.retry).toBe(true)
     expect(error?.message).toContain(exit.telemetryMessage)
     expect(error?.message).not.toContain('private output')
   }
-  expect(classifyClaudeStartError(new Error('unrelated'), '', false)).toBeUndefined()
+  expect(classifyClaudeStartError(new Error('unrelated'), '')).toBeUndefined()
 })

@@ -81,7 +81,6 @@ def wiki_dir(project_dir):
     (so `Layout=2`, `layout: 2`, `layout=zz` and a second line are all refused with SystemExit "unknown layout ...").
     A private copy of scripts/_talos_layout.py (hooks stay standalone, like _agent_root.py); scripts/test-layout.sh checks that
     every copy gives the same answer."""
-    import re
     agent = os.path.abspath(project_dir)
     path = os.path.join(agent, ".talos-version")
     try:
@@ -282,7 +281,6 @@ def as_data(text):
     EVERY `=` of any run of three or more (`=====` once left a bare `===`), a combining mark after an `=` looked through (`==\u0301=` reads
     as `===`), so a second pass changes nothing. Measured 2026-09-02: a HANDOFF line carrying a forged `=== end continuity ===` reached
     the model byte for byte."""
-    import re
     mark = "[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]*"
     return re.sub("(?:=%s){3,}" % mark, lambda m: "\u200b".join(re.findall("=" + mark, m.group(0))), text)
 
@@ -539,7 +537,6 @@ def clean_note(value):
     """The owner's Deny note in a form that is safe in the model's context and in the output JSON: text only, NFC, every run of
     whitespace (line breaks and tabs too) one space, control / format / surrogate / private-use / unassigned characters removed,
     cut at NOTE_MAX_CHARS characters (code points). None when nothing is left or it is not text."""
-    import re
     import unicodedata
     if not isinstance(value, str):
         return None
@@ -612,7 +609,6 @@ def _session_unsafe(text):
 def _session_literal(content):
     """True when the rule's content names something: a literal character (not a blank, `*`, `?`, `:` or `/`) before its first
     wildcard, looking past a `domain:` prefix. Only wildcards (`*`, `:*`, `* *`, `domain:*`, `//**`) allow a whole tool: never offered."""
-    import re
     body = re.sub(r"^domain:", "", content, flags=re.I)
     m = re.search(r"[*?]", body)
     lead = body if m is None else body[:m.start()]
@@ -622,7 +618,6 @@ def _session_literal(content):
 def session_rules_hash(rules):
     """What the owner signs for "Allow for this session": the sha256 of the canonical list of {content, tool} the button shows. The
     protocol package computes the same (permission.ts sessionRulesHash); a test makes them agree. `rules` is [{"tool", "content"}]."""
-    import hashlib
     body = json.dumps([{"tool": r["tool"], "content": r["content"]} for r in rules], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return "sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
 

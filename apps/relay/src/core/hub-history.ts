@@ -1,8 +1,5 @@
 // Signed history reads and media re-uploads, routed to the Mac and the answer routed back to the asking socket; also the
 // catch-up an app gets after `hello` and the stored-frame-to-message conversion both use.
-// Handlers of the Hub class (hub.ts), which forwards to them. Dispatch and the first trust checks (session, pairing,
-// schema) are in hub-app-conn.ts and hub-app-frames.ts; some handlers here run their own device, seen-id, step-up
-// or card-state checks, so read both when auditing trust.
 import {
   type CardT,
   cardHistoryRow,

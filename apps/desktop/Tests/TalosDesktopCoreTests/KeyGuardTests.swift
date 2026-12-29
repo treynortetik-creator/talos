@@ -166,7 +166,7 @@ struct KeyGuardTests {
     func ready(_ tail: MainStall.Transcript?, at t: Double) -> Bool {
       var w = MainWatch()
       let told = Date(timeIntervalSince1970: 1_000)
-      var s = BridgeStatus(pid: 42, mode: .live, relayConnected: true, lastConnectAt: nil, lastCloseCode: nil, queueDepth: 0, permissionRelay: false, updatedAt: Date())
+      var s = BridgeStatus(pid: 42, mode: .live, relayConnected: true, lastCloseCode: nil, queueDepth: 0, permissionRelay: false, updatedAt: Date())
       s.unseenOldestAt = told
       s.mainResend = true
       for i in 0...Int(t) {

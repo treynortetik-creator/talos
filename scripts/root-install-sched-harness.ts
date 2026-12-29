@@ -34,7 +34,6 @@ export const cfgPath = (sb: SB) => join(sb.home, '.config', 'chronos', 'config.j
 export const plist = (sb: SB, label: string) =>
   join(sb.home, 'Library', 'LaunchAgents', `io.github.chronos.${label}.plist`)
 export const loaded = (sb: SB) => (existsSync(lc(sb, 'loaded')) ? readdirSync(lc(sb, 'loaded')).sort() : [])
-export const lcCalls = (sb: SB) => (existsSync(lc(sb, 'calls.log')) ? readFileSync(lc(sb, 'calls.log'), 'utf8') : '')
 
 /** The Mac: uname, plutil, a stateful launchctl (flags in <root>/lc: fail-bootstrap-tick|ui, print-lies, kill-on-bootstrap), ps and a bash that stubs the setups. */
 export function macSandbox(): SB {

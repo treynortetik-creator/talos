@@ -1,8 +1,6 @@
-// (`touch probe-N` here is only a synthetic hook input. Which commands Claude Code offers a rule for is its own choice and differs by version:
-// on 2.1.332 `touch` and `rm -rf` got no rule, and `python3 -c "open('probe-N','w').close()"` did.)
-// "Allow for this session" (Wave 1, item 1.10): a third choice on a permission card the hook raised, only when Claude Code offered
-// a rule that names what it allows. The owner's signed tap carries `session: true`; the hook prints its own copy of Claude
-// Code's rule with the destination forced to the session. Every new field is optional: an older app, bridge or hook behaves as before.
+// "Allow for this session": a third choice on a permission card, only when Claude Code offered a rule that names what it allows. The
+// owner's signed tap carries `session: true`; the hook prints its own copy of that rule with the destination forced to the session. Every
+// new field is optional: an older app, bridge or hook behaves as before. (`touch probe-N` is only a synthetic hook input.)
 import { describe, expect, it } from 'vitest'
 import {
   cleanSessionRules,

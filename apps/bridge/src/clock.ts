@@ -12,3 +12,14 @@ export const realClock: Clock = {
 }
 
 export const iso = (ms: number) => new Date(ms).toISOString()
+
+/** The local date (YYYY-MM-DD) of `ms` in `tz`. */
+export function localDate(ms: number, tz: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })
+      .format(new Date(ms))
+      .slice(0, 10)
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10)
+  }
+}

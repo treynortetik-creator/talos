@@ -53,14 +53,6 @@ export function sdkAssistantText(text: string): FakeSdkMessage {
   return sdkAssistant([{ type: 'text', text }])
 }
 
-/** An assistant message that carries an API error (rate limit, auth, server error), as the SDK reports one. */
-export function sdkAssistantError(
-  error: 'authentication_failed' | 'invalid_request' | 'rate_limit' | 'server_error',
-  text = 'Claude could not complete this request.',
-): FakeSdkMessage {
-  return sdkAssistant([{ type: 'text', text }], { error })
-}
-
 /** The assistant message that calls a tool. `id` is the tool use id its result (and a canUseTool request) will carry. */
 export function sdkToolUse(name: string, input: Record<string, unknown> = {}, id = 'toolu_1'): FakeSdkMessage {
   return sdkAssistant([{ type: 'tool_use', id, name, input }])
@@ -75,24 +67,6 @@ export function sdkToolResult(toolUseId: string, content: string, o: { isError?:
       content: [{ type: 'tool_result', tool_use_id: toolUseId, content, ...(o.isError ? { is_error: true } : {}) }],
     },
   }
-}
-
-/** A streamed text delta (only delivered when the start set `includePartialMessages`). */
-export function sdkTextDelta(text: string, index = 0): FakeSdkMessage {
-  return { type: 'stream_event', event: { type: 'content_block_delta', index, delta: { type: 'text_delta', text } } }
-}
-
-/** A streamed block start: the first sign of a tool call that is still being written (rerun.ts reads this one). */
-export function sdkToolUseStart(name: string, id = 'toolu_1', index = 0): FakeSdkMessage {
-  return {
-    type: 'stream_event',
-    event: { type: 'content_block_start', index, content_block: { type: 'tool_use', id, name, input: {} } },
-  }
-}
-
-/** One entry of a result's `permission_denials` (the SDK keeps the input; the runner must never audit it). */
-export function sdkDenial(toolName: string, toolUseId = 'toolu_1', input: Record<string, unknown> = {}) {
-  return { tool_name: toolName, tool_use_id: toolUseId, tool_input: input }
 }
 
 /** The system message the SDK sends where a compaction cut the conversation. */

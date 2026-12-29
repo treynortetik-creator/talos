@@ -671,11 +671,11 @@ def cap_file_backlog(events, ts2):
     if len(events) <= FILE_BACKLOG_CAP:
         return events, 0
     for ev in events[FILE_BACKLOG_CAP:]:
-        apply_mark(ts2, ev["_mark"], commit=False)
+        apply_mark(ts2, ev["_mark"])
     return events[:FILE_BACKLOG_CAP], len(events)
 
 
-def apply_mark(ts, mark, commit=True):
+def apply_mark(ts, mark):
     kind = mark[0]
     if kind == "files":
         ts.setdefault("files", {})[mark[1]] = mark[2]
@@ -683,11 +683,6 @@ def apply_mark(ts, mark, commit=True):
             ts["gone"].pop(mark[1], None)
     elif kind == "seen":
         ts.setdefault("seen", {})[mark[1]] = mark[2]
-    elif kind == "queue_file" and commit:
-        try:
-            os.remove(mark[1])
-        except OSError:
-            pass
 
 
 # --------------------------------------------------------------------------- test (UI "Test" button)
@@ -864,7 +859,7 @@ def tick(cfg, dry=False):
                             ts2["pending"][ev["hash"]] = {k: v for k, v in ev.items() if k != "_mark"}
                             while len(ts2["pending"]) > FILE_BACKLOG_CAP:
                                 ts2["pending"].popitem()   # the newest go: the oldest have waited longest
-                        apply_mark(ts2, ev["_mark"], commit=False)     # a webhook's queue file goes only once the event is claimed (consume_webhook)
+                        apply_mark(ts2, ev["_mark"])     # a webhook's queue file goes only once the event is claimed (consume_webhook)
                         if not repeat:
                             fires.append(now)
                             emitted[ev["hash"]] = now

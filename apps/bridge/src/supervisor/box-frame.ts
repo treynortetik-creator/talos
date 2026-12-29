@@ -55,13 +55,9 @@ const STATUS_PARTS = [
 
 /**
  * Talos's own status line in a thread session (packages/protocol usage-readings.ts USAGE_RECORDER_PY, the same program as the
- * Mac's WorkerUsage.recorderSource; its --settings replaces the user's statusLine): `Talos`, or `Talos: <model>`, or
- * `Talos: <model> | 7d: N%`. The recorder sanitises the model's name to exactly this pattern's set (letters, digits, space, dot,
- * parentheses, plus, hyphen; a letter or digit first; cut at 8, a trailing space or dot dropped) and clamps N to 0..100, so the
- * longest row, `Talos: Sonnet 4 | 7d: 100%`, is 26 characters: what Claude Code shows whole at 30 columns (measured on 2.1.325:
- * it cuts a longer row with an ellipsis; real-2.1.323-statusline/thread-long-30), so whatever Claude Code names a model,
- * what it prints is this shape (tested on the real program's output for awkward names); a percentage needs a model. Matched on
- * the row's first part as drawn; at most ONE such row under the box (strangeRowUnder). Any change to what the recorder prints
+ * Mac's WorkerUsage.recorderSource): `Talos`, `Talos: <model>` or `Talos: <model> | 7d: N%`. The longest row, `Talos: Sonnet 4 | 7d: 100%`,
+ * is 26 characters: what Claude Code shows whole at 30 columns (measured on 2.1.325: it cuts a longer row with an ellipsis;
+ * real-2.1.323-statusline/thread-long-30). At most ONE such row under the box (strangeRowUnder). Any change to what the recorder prints
  * needs a new capture (apps/desktop/Tests/Fixtures/real-2.1.323-statusline/README.md) and the Mac's pattern changed with it.
  */
 const RECORDER_ROW = /^Talos(?:: [A-Za-z0-9][A-Za-z0-9 .()+-]{0,7}(?: \| 7d: (?:100|[1-9]?[0-9])%)?)?$/
@@ -74,14 +70,12 @@ const RECORDER_ROW = /^Talos(?:: [A-Za-z0-9][A-Za-z0-9 .()+-]{0,7}(?: \| 7d: (?:
  */
 const OLD_RECORDER_ROW = /^(?:Opus|Sonnet|Haiku|Fable|Claude)(?: [A-Za-z0-9 .()+-]{0,32})? \| 7d: (?:100|[1-9]?[0-9])%$/
 /**
- * Main's own status line (kit/hooks/statusline.py main(), the lines that print `" | ".join(out)`: the model's display name, the ten-cell bar
- * of the context used (`"█" * filled + "░" * (10 - filled)`, then ` N%`, N clamped to 0..100), `7d: N%` when the plan reports one, and
- * `handoff: <age>` (`%dm`, `%dh` or `%dd`, after memory/HANDOFF.md; dropped when that file is missing, so the handoff part is optional)): `Sonnet 5.5 | ██████████ 100% | handoff: 2d`, real in
- * real-2.1.346-suggestion and real-2.1.346-login. The model is any display name (a letter first, then at most 31 of [A-Za-z0-9 .()+-]). It is
- * the first part of its row, read like Talos's own row (`rowKind`: the context parts and the tip slot may follow it, nothing else) and counts
- * as the one recorder row under the box (`strangeRowUnder`). Cut at the pane's edge it ends in "…" (`mainRowCut`) and is then the whole row.
- * The bar is required (a model alone is no Main row) with all ten cells, and a handoff part needs its number and unit: a row without them (`handoff: soon`, nine cells) is no Main row
- * (#2105 R2-1: every Main frame was refused as `row_under_box`). BoxFrame.swift `mainStatusRow`, the same.
+ * Main's own status line (kit/hooks/statusline.py main()): the model's display name, the ten-cell bar of the context used and ` N%`,
+ * then `7d: N%` and `handoff: <age>` when there are any: `Sonnet 5.5 | ██████████ 100% | handoff: 2d`, real in real-2.1.346-suggestion
+ * and real-2.1.346-login. It is the first part of its row, read like Talos's own row (`rowKind`) and counts as the one recorder row
+ * under the box (`strangeRowUnder`). Cut at the pane's edge it ends in "…" (`mainRowCut`) and is then the whole row. The bar is required
+ * with all ten cells, and a handoff part needs its number and unit (#2105 R2-1: every Main frame was refused as `row_under_box`).
+ * BoxFrame.swift `mainStatusRow`, the same.
  */
 const MAIN_STATUS_ROW =
   /^[A-Za-z][A-Za-z0-9 .()+-]{0,31} \| (?=█*░* )[█░]{10} (?:100|[1-9]?[0-9])%(?: \| 7d: (?:100|[1-9]?[0-9])%)?(?: \| handoff: [0-9]{1,4}[smhd])?$/
@@ -194,9 +188,8 @@ const artifactPart = (p: string): boolean => {
  */
 const NEUTRAL_GLYPH = /^[\u29c9\u26a0] /
 /**
- * Pantheon's narrow refusals on top of the shape (2026-11-14, on Fable's probes): not one word of four letters or fewer (an
- * answer), no option number at its start (a digit then `.` or `)`), no `y/n`, and not the word `enter` (the key a prompt asks
- * for; "entering" is another word). Hints shaped "x to y" stay allowed.
+ * Narrow refusals on top of the shape, so a prompt is never taken for a status part: not one word of four letters or fewer (an
+ * answer), no option number at its start, no `y/n`, and not the word `enter` (the key a prompt asks for).
  */
 const unknownPart = (p: string): boolean => {
   // the marker's place is the end of the row (`withoutRemoteMarker`): a part that starts like it is never unknown
@@ -240,9 +233,8 @@ export function refusedShape(p: string): string {
 
 /**
  * Claude Code 2.1.332 draws `/rc` at the right edge of the status row of a session connected through Remote Control
- * (real-2.1.332-remote-control; there it is a terminal hyperlink, which stripEscapes reads as the text `/rc`). It is a known part in
- * one place only: exactly that text, the last part of a row that has other parts before it. Anywhere else (not last, twice, on a row
- * of its own, with a letter or a word after it) it is no known part, and `unknownPart` never takes a part that starts with it.
+ * (real-2.1.332-remote-control; there it is a terminal hyperlink, which stripEscapes reads as the text `/rc`). It is a known part
+ * only as the last part of a row that has other parts before it; `unknownPart` never takes a part that starts with it.
  * BoxFrame.swift, the same.
  */
 const REMOTE_MARKER = '/rc'

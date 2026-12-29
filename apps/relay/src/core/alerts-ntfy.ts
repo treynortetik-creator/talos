@@ -44,18 +44,17 @@ export function createNtfySink(o: {
   }
   return {
     async send(text, title) {
-      try {
-        await once(text, title)
-        return true
-      } catch {
+      let failure: unknown
+      for (let attempt = 0; attempt < 2; attempt++) {
         try {
           await once(text, title)
           return true
         } catch (e) {
-          o.log.warn({ err: e instanceof Error ? e.name : 'error' }, 'ntfy alert failed')
-          return false
+          failure = e
         }
       }
+      o.log.warn({ err: failure instanceof Error ? failure.name : 'error' }, 'ntfy alert failed')
+      return false
     },
   }
 }

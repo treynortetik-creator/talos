@@ -107,10 +107,6 @@ export class BrowserSession {
     return { seq: this.lastDrawnSeq, tab: this.drawnTab, ...this.drawnPage }
   }
 
-  get receivedSeq(): number {
-    return this.lastSeq
-  }
-
   get id(): string | null {
     return this.viewId
   }

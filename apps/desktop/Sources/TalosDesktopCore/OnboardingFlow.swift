@@ -3,10 +3,7 @@ import Foundation
 /// The new first-run screens as a state machine: Welcome, Getting Talos ready (with its Apple-tools and offline variants), Sign in,
 /// Starting Talos, this Mac's own chat window, Use Talos on your phone, Scan and check the words, then the app's own hello. Whether this Mac
 /// stays awake is the agent's question after the first schedule. The old awake step still decodes for interrupted setups.
-/// Pure: it holds no process and no window. Every event
-/// is a fact the app learned or a button the owner pressed; `apply` answers with the things the app must now do (`Effect`), so a test
-/// can say "this press starts that and nothing else". The real work (fetching Talos, Claude's sign-in, the phone pairing) is the
-/// existing machinery, driven by `OnboardingCoordinator`.
+/// Pure: it holds no process and no window; `apply` answers each event with the things the app must now do (`Effect`).
 ///
 /// The agent starts BEFORE any pairing is offered and the flow waits for it (and, with a server, for its connection); then this Mac's own
 /// chat window is signed in; only then is the phone offered, and the chat window opens last.
@@ -237,7 +234,6 @@ public struct OnboardingFlow: Equatable, Sendable {
     case restartAgent
     /// Sign this Mac's own chat window in (its four words are answered in the small Talos window).
     case startMacPairing
-    case cancelMacPairing
     /// Show the Connect this Mac button (watch the page); nothing is started.
     case offerMacConnect
     /// The press: one try without the four words.
@@ -411,7 +407,6 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .ready: if case .running = download { return true }
     case .appleTools: if case .installing = tools { return true }
     case .readiness: return claude == .installing || start == .starting
-    case .awake: return start == .starting
     default: break
     }
     return false
@@ -819,7 +814,6 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .agentUp(let hasServer, let pinned):
       guard step == .readiness, start == .starting else { return [] }
       phoneLinkAvailable = hasServer
-      if choseLocalSetup, !hasServer { return afterStart() }
       if hasServer, !pinned {
         step = .thisMac
         if macPressed {
@@ -1142,10 +1136,7 @@ public struct OnboardingFlow: Equatable, Sendable {
 
   /// Start is lit only when the Claude row is Ready (and it has not been pressed already).
   public var startEnabled: Bool {
-    guard step == .readiness, claude.allowsStart, !signInDoubt, !loading, !needsInviteChoice else { return false }
-    if case .starting = start { return false }
-    if case .failed = start { return false }
-    return true
+    step == .readiness && claude.allowsStart && !signInDoubt && !loading && !needsInviteChoice && start == .idle
   }
 
   /// Talos may start without a press: Claude's server confirmed the sign-in, and there is no choice left on the page. Never when this Mac takes

@@ -165,7 +165,20 @@ final class AgentFolderFlow: ObservableObject {
   private var autoTried = false
   private var leaveRecorded = false
   /// The folder box.
-  @Published var path: String
+  @Published var path: String { didSet { if let d = shownDir, !isShown(d) { step = .idle } } }
+  /// The folder a Connect or Replace card is about.
+  private var shownDir: String? {
+    switch step {
+    case .confirmAdopt(let d, _, _), .confirmRepoint(let d, _): return d
+    case .stopped(let f): return f.dir?.isEmpty == false ? f.dir : nil
+    default: return nil
+    }
+  }
+  /// Whether the folder box still names `dir`: the card never connects a folder other than the one the owner sees.
+  private func isShown(_ dir: String) -> Bool {
+    func real(_ p: String) -> String { PathUtil.canonical(PathUtil.expandTilde(p.trimmingCharacters(in: .whitespaces), home: NSHomeDirectory())) }
+    return real(path) == real(dir)
+  }
   /// Set by the last Create when the folder is fine but the installer left its "scheduler not added" marker: the plain words, once.
   /// The setup screens read it; the checklist's card carries it in its own note.
   private(set) var schedulerNote: String?
@@ -329,6 +342,7 @@ final class AgentFolderFlow: ObservableObject {
     case .confirmRepoint(let d, _): (dir, repoint) = (d, true)
     default: return
     }
+    guard isShown(dir) else { step = .idle; return }
     guard let repo = cloneRoot(for: .adopt) else { return }
     step = .working("Connecting \(dir)…")
     // `adopt --yes` never removes a stale hook, and one that cannot run keeps every tool call blocked: the repair removes the ones Talos wrote

@@ -346,11 +346,8 @@ kit_current_back() {
     && "$RM" -f "$KIT_PREV_FILE" || say "could not put the kit's current link back on $KIT_PREV: ${out##*$'\n'}" >&2
   KIT_PREV=""
 }
-# The python3 for the kit step, found the way the bridge does (apps/bridge/src/supervisor/worker-hook.ts appPython, then the PATH): TALOS_PYTHON only
-# when it is an absolute executable file whose real name is python3[.N], not a #! script, and either root's own or inside the real
-# <TALOS_APP_HOME>/python, with no folder above it that anyone but root or this user owns or group/others can write (a sticky root folder aside);
-# else the first python3 on PATH that is not Apple's stub (no command line tools) and passes the same file and folder checks, with a real path outside $HOME.
-# Prints the path, or nothing.
+# The python3 for the kit step, found the way the bridge does (apps/bridge/src/supervisor/worker-hook.ts appPython, then the PATH): TALOS_PYTHON
+# when it passes kit_vet_python, else the first python3 on PATH that is not Apple's stub and passes it too. Prints the path, or nothing.
 kit_real_file() {  # the file with every link followed
   local p="$1" t n=0 d
   while [ -L "$p" ] && [ "$n" -lt 40 ]; do
@@ -536,10 +533,8 @@ plist_version() {
   case "$v" in [0-9]*) printf '%s\n' "$v" ;; esac
 }
 BEFORE_VERSION="$(plist_version "$DEST/Talos.app")"
-# The app is updated and healthy; the INSTALLED Chronos (the copy in ~/.local/share/chronos) follows the new checkout. refresh-live.sh (in the
-# new tree) compares the copy with the checkout itself, so it needs no old and new commit, and decides the rest (installed and Talos's own, the
-# scheduler runs from the copy, no job running, new starts held while the files are replaced). It says one line and always exits 0: a Chronos
-# that was not refreshed never undoes or fails the update, and it never changes the result file (already written).
+# The app is updated and healthy; the INSTALLED Chronos (the copy in ~/.local/share/chronos) follows the new checkout. refresh-live.sh always
+# exits 0: a Chronos that was not refreshed never undoes or fails the update, and it never changes the result file (already written).
 chronos_refresh() {
   local script="$CHECKOUT/apps/chronos/refresh-live.sh"
   [ -f "$script" ] && [ ! -L "$script" ] || return 0

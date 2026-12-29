@@ -65,7 +65,7 @@ enum SignInAction {
       return status.pairingState.behindSignIn(signedOut)
     }
     PairingController.shared.signInToClaude = { [weak model] in model?.showSignIn(startNow: true) }
-    PairingController.shared.startAgent = { [weak model] in _ = model?.start() }
+    PairingController.shared.startAgent = { [weak model] asOwner in _ = model?.startFromPress(asOwner: asOwner) }
   }
 
   /// Puts text on a pasteboard (the general one unless a test hands in its own).
@@ -79,10 +79,6 @@ enum SignInAction {
 /// when the owner would rather type it. Shown on the setup screen and in Settings.
 struct SignInPanel: View {
   @ObservedObject var model: SupervisorController
-  /// Runs just before the button starts the sign-in (Settings saves a half-confirmed talos-app command first).
-  var beforeSignIn: () -> Void = {}
-  /// What the disabled Sign in says while there is no server address.
-  var needsServerLine = MacWords.needsServerAddress
   /// Setup keeps only the run-it-yourself command: signing in has one button, in Accounts ("Connect this Mac").
   var showButton = true
   @ObservedObject private var web = WebController.shared
@@ -99,7 +95,7 @@ struct SignInPanel: View {
           case .needsRelay:
             HStack {
               Button("Sign in\u{2026}") {}.disabled(true)
-              Text(needsServerLine).settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary)
+              Text(MacWords.needsServerAddress).settingsFont(alone: .caption, page: 12).foregroundStyle(.secondary)
             }
           case .signedIn: Text("This Mac is signed in.").foregroundStyle(.secondary)
           case .connecting: Text("Connecting to Talos\u{2026}").foregroundStyle(.secondary)
@@ -110,7 +106,6 @@ struct SignInPanel: View {
             }
           case .button:
             Button("Sign in\u{2026}") {
-              beforeSignIn()
               SignInAction.start(model: model)
             }
             Text("Talos runs the sign-in for you. It shows four words in a small Sign this Mac in window: press The words match when they are the same as the Talos window.")

@@ -31,7 +31,7 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
   @objc private func wholeAppAgain() {
     if let model = SupervisorController.current { OwnServerHost.shared.tryAgain(model: model) }
   }
-  @objc private func getFullApp() { LocalChatBanner.press(open: { _ in joinServer() }) }
+  @objc private func getFullApp() { joinServer() }
 
   /// The strip over the chat: what this window is, and one button that opens Settings with the Join a server sheet up.
   private lazy var banner = strip(LocalChatBanner.message, button: LocalChatBanner.buttonTitle, action: #selector(getFullApp), id: "local-chat-banner")

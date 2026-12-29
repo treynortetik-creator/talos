@@ -256,7 +256,6 @@ export class WorkerSlots {
         n.promptWatch.current !== null ||
         !!w.entry.dialog ||
         w.owed.pending ||
-        w.owed.leftover ||
         n.draftSince !== null
       const busy =
         !running || (await this.isBusy(w)) || (full && (await waitsOnOwner(flagged, w.host, this.m.wallMs())))

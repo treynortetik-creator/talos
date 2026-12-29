@@ -18,8 +18,6 @@ import { ADD_TOOL_TEXT } from './add-tool-text.ts'
 import { type Draft, derivedName, draftProblem, emptyDraft, problemText, serverOf, withField } from './form-logic.ts'
 import { ADDED_TOOLS_TEXT, failureWords, useAddedTools } from './useAddedTools.ts'
 
-export { ADD_TOOL_TEXT }
-
 const label = 'text-sm font-medium text-text'
 const hint = 'm-0 text-xs text-text-2'
 

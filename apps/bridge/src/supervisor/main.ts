@@ -6,16 +6,6 @@
 // ONE AT A TIME: every entry point (tick, the exit callback, start, stop, attach) runs on one serial queue, as the Swift's run
 // on its dispatch queue. Their awaits (tmux calls) never let another one in between: an exit during a start, a stop during an
 // exit being handled or a restart in flight are each handled after it, on the state it left.
-//
-// Also from today's review of the Mac supervisor (Delphi fixes the Mac side), not carried over:
-// - settings that cannot be read start nothing and save nothing;
-// - a restart that cannot launch (no claude, no folder, no settings) backs off like a crash, and gives up at the crash loop;
-// - the resume error counts only on an exit right after the spawn;
-// - an adopted Main is read for a live warning at once;
-// - a start that finds Main already running adopts it, never fails;
-// - the login environment is built again at every start.
-// Not here yet (P3c2, P3c3): the auto-confirm of the development-channels warning (today the start waits for the owner's Enter,
-// as `confirm_cold_start`), the bridge-live check, the takeover check, the `claude agents` stuck poll, notices.
 
 import { resolve } from 'node:path'
 import {
@@ -28,7 +18,6 @@ import {
   type MainStatus,
   type MainStopReason,
   type PtyExit,
-  type PtyHost,
 } from '@talos-app/protocol'
 import { type FirstStartState, firstStartExtras, firstStartStep, newFirstStart, noteSignin } from './first-start.ts'
 import { adoptedMainEnv, buildMainEnv } from './launch-env.ts'
@@ -413,7 +402,6 @@ export class MainSupervisor {
     this.cannotLaunchTries = 0
     this.agentsMisses = 0
     this.lastAgentsPollAt = Number.NEGATIVE_INFINITY
-    this.blockers = []
     this.d.audit('start', { kind, pid: String(pid), session: sessionId, resume: 'resume' in mode ? 'yes' : 'no' })
     await this.d.host.setMarker('session', sessionId)
     this.publish()

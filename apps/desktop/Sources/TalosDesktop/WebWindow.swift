@@ -135,8 +135,6 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   var folderPanel: (FolderPanelSpec) -> String? = { WebController.runOpenPanel($0) }
   var pickingFolder = false
   var lastSessionsSent: [TerminalSessions.Item]?
-  /// Tests: whether the list is being kept current right now.
-  var terminalSessionsTimerRunningForTest: Bool { sessionsTimer != nil }
 
   var window: NSWindow?
   var lookWatch: [NSKeyValueObservation] = []  // the page's colour and the Mac's look, for the title bar (WebWindowLook.swift)
@@ -473,7 +471,6 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   func isCurrentView(_ v: WKWebView?) -> Bool { v != nil && v === webView }  // a retired page must not set pageReady/signedIn
   func heartbeatForTest() async { if let wv = webView { await judgeHang(of: wv) } }
-  var currentWebViewForTest: WKWebView? { webView }
 
   /// Closing only hides the window; the page keeps running.
   func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -534,7 +531,6 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   /// Tests: also records what the page sent after the gate.
   var testHook: ((WebToNative) -> Void)?
-  func deliverForTest(_ m: NativeToWeb) { deliver(m) }
 
   /// What the page said to a message that was handed to it.
   /// - taken: the page accepted it (and, for a page that does work first, finished it).
@@ -542,12 +538,9 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   /// - lost: the page went away before it answered. It may or may not have kept the message.
   enum AckOutcome: Equatable { case taken, notTaken, lost }
 
-  /// Hands a message to the page now and reports what it answered. No queueing: `.notTaken` means nothing was handed over
-  /// or the page said no, so the caller keeps the owner's text. A page that isn't ready, or a message the page's own rules
-  /// refuse (not signed in), is `.notTaken`. The page is asked through `receiveAck` when it has it: that answers with a promise
-  /// that settles when the work is done (a message is signed and stored), and `callAsyncJavaScript` waits for it. An older page
-  /// has only `receive`, a plain boolean. A page that goes away before it answers (a new document, a crash, the watchdog
-  /// replacing the view) ends the wait as `.lost`, once.
+  /// Hands a message to the page now and reports what it answered. No queueing: a page that isn't ready, or a message the page's
+  /// own rules refuse (not signed in), is `.notTaken`. The page is asked through `receiveAck` when it has it; an older page has
+  /// only `receive`, a plain boolean.
   func sendAcknowledged(_ m: NativeToWeb, completion: @escaping @MainActor (AckOutcome) -> Void) {
     guard pageReady, let wv = webView, let js = m.acknowledgedJavascript() else { return completion(.notTaken) }
     let id = UUID()
@@ -693,9 +686,6 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     }
   }
 
-  /// Tests: a shorter silence limit, so the real timer path runs in a second instead of 90.
-  func useCompanionStaleLimitForTest(_ limit: Duration) { companionGate = CompanionFeedGate(limit: limit) }
-
   func checkCompanionStale(at now: ContinuousClock.Instant = .now) {
     if companionGate.expireIfStale(at: now) {
       staleTimer?.invalidate()
@@ -786,8 +776,10 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     decisionHandler(missing || empty || PageState.isServerDown(status: status) ? .cancel : .allow)
   }
 
-  private func noteServerDown(_ status: Int?) {
-    loadFailed = Self.noted("HTTP \(status ?? -1)", first: retryAttempt == 0)
+  private func noteServerDown(_ status: Int?) { retryAfterFailure("HTTP \(status ?? -1)") }
+
+  private func retryAfterFailure(_ cause: String) {
+    loadFailed = Self.noted(cause, first: retryAttempt == 0)
     let delay = Self.retryDelays[min(retryAttempt, Self.retryDelays.count - 1)]
     retryAttempt += 1
     scheduleRetry(after: delay)
@@ -827,10 +819,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     let e = error as NSError
     if e.code == NSURLErrorCancelled { return }  // our own policy cancelled it (an external link), not a failure
     if e.domain == "WebKitErrorDomain", e.code == 102 { return }  // frame load interrupted by a policy change
-    loadFailed = Self.noted("\(e.domain) \(e.code)", first: retryAttempt == 0)
-    let delay = Self.retryDelays[min(retryAttempt, Self.retryDelays.count - 1)]
-    retryAttempt += 1
-    scheduleRetry(after: delay)
+    retryAfterFailure("\(e.domain) \(e.code)")
   }
 
   private func scheduleRetry(after delay: TimeInterval) {

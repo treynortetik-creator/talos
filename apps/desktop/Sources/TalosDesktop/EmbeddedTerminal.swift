@@ -23,13 +23,6 @@ final class EmbeddedTerminal: NSObject, LocalProcessTerminalViewDelegate {
   typealias ThreadTarget = TerminalSessions.ThreadTarget
   static let goneNote = TerminalSessions.goneNote
 
-  /// The thread target for a session id the page named (see `TerminalSessions.threadTarget`).
-  static func threadTarget(
-    _ id: String, snapshot: (entries: [SwitcherEntry], workers: WorkersFile?)?, attach: (SwitcherEntry) -> [String]?
-  ) -> ThreadTarget {
-    TerminalSessions.threadTarget(id, entries: snapshot?.entries, workers: snapshot?.workers, attach: attach)
-  }
-
   /// Where the view gets its facts. `live` reads the supervisor; tests hand in their own.
   struct Source {
     var host: () -> Host
@@ -54,7 +47,8 @@ final class EmbeddedTerminal: NSObject, LocalProcessTerminalViewDelegate {
         sessionExists: { TerminalWindowController.shared.cachedAgentSessionExists() },
         thread: { id in
           let c = TerminalWindowController.shared
-          return EmbeddedTerminal.threadTarget(id, snapshot: c.switcherSnapshot(), attach: { c.attachArgv(for: $0) })
+          let snapshot = c.switcherSnapshot()
+          return TerminalSessions.threadTarget(id, entries: snapshot?.entries, workers: snapshot?.workers, attach: { c.attachArgv(for: $0) })
         },
         mainSdkNote: { SessionSwitcher.sdkMainNote(TerminalWindowController.shared.switcherSnapshot()?.entries ?? []) })
     }

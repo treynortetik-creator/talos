@@ -16,7 +16,7 @@ import json
 import os
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 import label_font
 
 FPS = 25
@@ -194,7 +194,6 @@ def cmd_frames(d, out, photo):
         if not c['loop']:
             timeline += [(c['still'], 900)]
         total = sum(ms for _, ms in timeline)
-        t = 0.0
         frames = int(total / 1000 * FPS)
         for fi in range(frames):
             tt = fi * 1000.0 / FPS

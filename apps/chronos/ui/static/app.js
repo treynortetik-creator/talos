@@ -207,6 +207,11 @@
           btn(j.running ? "Running" : "Run now", "bolt", "sm primary", function () { runNow(j); }, j.running ? { disabled: "" } : {}))));
     return card;
   }
+  // An action that redraws the page would drop unsaved edits: ask first, with the page's own dialog.
+  function ifFree(go) {
+    if (dirtyGuard && dirtyGuard()) confirmDlg("Discard unsaved changes?", "You have unsaved changes on this page. This drops them.", "Discard", true).then(function (ok) { if (ok) go(); });
+    else go();
+  }
   function togglePause(j) {
     api("POST", "/api/jobs/" + j.id + "/pause", { paused: !j.paused })
       .then(function () { toast((j.paused ? "Resumed " : "Paused ") + j.name + ".", "ok"); route(true); }).catch(fail);
@@ -219,11 +224,11 @@
     };
     confirmDlg("Run " + j.name + " now?", "This starts a real headless Claude run in the background. It uses your Claude Code login, so it counts against your usage.", "Run now").then(function (ok) {
       if (!ok) return;
-      go(false).catch(function (e) {
+      ifFree(function () { go(false).catch(function (e) {
         if (e.status === 409 && e.data && e.data.need_confirm) {
           confirmDlg("Already ran", "Run it again? The finished marker of that run is removed first, so the job does its work a second time.", "Run again", true).then(function (ok2) { if (ok2) go(true).catch(fail); });
         } else fail(e);
-      });
+      }); });
     });
   }
 
@@ -241,7 +246,7 @@
     // refuses (409) if the job changed since.
     confirmDlg("Approve " + j.name + " as it is on disk?", "This job's prompt or settings were changed outside Chronos, so it will not run. Read the Prompt and Guardrails tabs and the meta below first. Approving lets it run exactly as it is now.", "Approve", false, metaBlock(j)).then(function (ok) {
       if (!ok) return;
-      api("POST", "/api/jobs/" + j.id + "/approve", { content_hash: j.content_hash }).then(function () { toast("Approved " + j.name, "ok"); route(true); }).catch(fail);
+      ifFree(function () { api("POST", "/api/jobs/" + j.id + "/approve", { content_hash: j.content_hash }).then(function () { toast("Approved " + j.name, "ok"); route(true); }).catch(fail); });
     });
   }
 
@@ -318,7 +323,7 @@
       return { time: timeIn.value, days: days, once: null, catchup_min: +catchIn.value };
     }
     var tmr = null;
-    function changed() {
+    function changed(first) {
       vis(); clearTimeout(tmr);
       tmr = setTimeout(function () {
         var v = value(), q = new URLSearchParams({ time: v.time || "", days: v.days || "", once: v.once || "", catchup_min: String(v.catchup_min || "") });
@@ -329,7 +334,7 @@
           preview.appendChild(h("div", { class: "muted", text: "Next fire times" }));
           preview.appendChild(h("ol", null, r.next.map(function (t) { return h("li", { text: fmtWhen(parseLocal(t)) }); })));
         }).catch(function () {});
-        if (opts.onchange) opts.onchange();
+        if (opts.onchange && first !== true) opts.onchange();
       }, 250);
     }
     [timeIn, onceIn, catchIn, kindSel, domIn].forEach(function (e) { e.addEventListener("input", changed); e.addEventListener("change", changed); });
@@ -338,7 +343,7 @@
       ? h("div", { class: "formgrid" }, h("label", { class: "f" }, "Date and time", onceIn), catchRow)
       : h("div", { class: "formgrid" }, h("label", { class: "f" }, "Time of day", timeIn), catchRow, daysRow);
     var root = h("div", null, grid, h("div", { style: "margin-top:14px" }, preview));
-    vis(); changed();
+    vis(); changed(true);
     return { el: root, value: value };
   }
 
@@ -376,16 +381,16 @@
       return h("button", { type: "button", role: "tab", class: t[0] === tab ? "on" : "", onclick: function () { go(t[0]); } }, ic(t[2]), t[1]);
     }));
     function go(t) {
-      if (dirtyGuard && dirtyGuard() && !window.confirm("You have unsaved changes. Leave this tab and discard them?")) return;
-      history.replaceState(null, "", "#/job/" + j.id + "/" + t);
-      renderJob(j, t);
+      function leave() { history.replaceState(null, "", "#/job/" + j.id + "/" + t); shownHash = location.hash; renderJob(j, t); }
+      if (dirtyGuard && dirtyGuard()) confirmDlg("Leave this tab?", "You have unsaved changes. Leaving this tab discards them.", "Discard", true).then(function (ok) { if (ok) leave(); });
+      else leave();
     }
     app.appendChild(head); app.appendChild(strip14(j)); if (metaBlock(j)) app.appendChild(h("div", { class: "panel" }, metaBlock(j))); app.appendChild(bar); app.appendChild(body);
     ({ work: tabWork, schedule: tabSchedule, triggers: tabTriggers, model: tabModel, guard: tabGuard, history: tabHistory, runs: tabRuns }[tab] || tabWork)(j, body);
-    if (j.running) every(4000, function () { api("GET", "/api/jobs/" + j.id).then(function (n) { if (!n.running) { toast(j.name + " finished.", "ok"); viewJob(j.id, tab); } }).catch(function () {}); });
+    if (j.running) every(4000, function () { api("GET", "/api/jobs/" + j.id).then(function (n) { if (!n.running) { if (dirtyGuard && dirtyGuard()) { clearTimers(); toast(j.name + " finished. Your unsaved changes are kept.", "ok"); } else { toast(j.name + " finished.", "ok"); viewJob(j.id, tab); } } }).catch(function () {}); });
   }
   function togglePauseDetail(j) {
-    api("POST", "/api/jobs/" + j.id + "/pause", { paused: !j.paused }).then(function () { toast(j.paused ? "Resumed." : "Paused.", "ok"); viewJob(j.id, currentTab()); }).catch(fail);
+    ifFree(function () { api("POST", "/api/jobs/" + j.id + "/pause", { paused: !j.paused }).then(function () { toast(j.paused ? "Resumed." : "Paused.", "ok"); viewJob(j.id, currentTab()); }).catch(fail); });
   }
   function currentTab() { var m = /^#\/job\/[^/]+\/([a-z]+)/.exec(location.hash); return m ? m[1] : "work"; }
   function strip14(j) { return h("div", { class: "panel" }, h("div", { class: "strip-wrap" }, h("div", { class: "cap" }, h("span", { text: "Last 14 days" }), h("span", { text: "today at right" })), dotsFor(j), legend())); }
@@ -411,7 +416,7 @@
     function doSave() {
       save.disabled = true;
       api("POST", "/api/jobs/" + j.id + "/prompt", { content: ta.value, base_sha: baseSha }).then(function (r) {
-        base = ta.value; baseSha = r.sha; upd(); toast(r.saved ? "Saved. The previous version is in History." : "No changes to save.", "ok");
+        base = ta.value; baseSha = r.sha; j.prompt_md = base; j.prompt_sha = baseSha; upd(); toast(r.saved ? "Saved. The previous version is in History." : "No changes to save.", "ok");
       }).catch(function (e) { fail(e); upd(); });
     }
     body.appendChild(h("div", { class: "panel" },
@@ -423,7 +428,7 @@
   }
   function deleteJob(j) {
     confirmDlg("Delete " + j.name + "?", "The schedule entry is removed. The job folder, with every file in it, is moved to history/deleted/ in the Chronos home folder.", "Delete", true).then(function (ok) {
-      if (ok) api("DELETE", "/api/jobs/" + j.id).then(function () { toast("Deleted.", "ok"); location.hash = "#/"; }).catch(fail);
+      if (ok) api("DELETE", "/api/jobs/" + j.id).then(function () { toast("Deleted.", "ok"); dirtyGuard = null; location.hash = "#/"; }).catch(fail);
     });
   }
 
@@ -514,16 +519,15 @@
   }
   function tabTriggers(j, body) {
     var list = (j.triggers || []).map(function (t) { return Object.assign({}, t); });
-    var clock = j.clock !== false;
     var defText = (j.default_allowed_tools || []).join("\n");
     var allowedIn = h("textarea", { spellcheck: "false", "aria-label": "Allowed tools for event runs", style: "min-height:120px", value: (j.allowed_tools || j.default_allowed_tools || []).join("\n") });
-    var clockCb = h("input", { type: "checkbox", checked: clock });
+    var clockCb = h("input", { type: "checkbox", checked: j.clock !== false });
     var save = btn("Save triggers", "device-floppy", "primary", doSave, { disabled: "" });
     var listEl = h("div", { class: "trows" });
     var dirty = false;
     function touch() { dirty = true; save.disabled = false; }
     dirtyGuard = function () { return dirty; };
-    clockCb.addEventListener("change", function () { clock = clockCb.checked; touch(); });
+    clockCb.addEventListener("change", touch);
     allowedIn.addEventListener("input", touch);
 
     function paintList() {
@@ -682,6 +686,7 @@
     }
     sel.addEventListener("change", function () { paint(); save.disabled = false; });
     idIn.addEventListener("input", function () { save.disabled = false; });
+    dirtyGuard = function () { return !save.disabled; };
     function doSave() {
       var v = sel.value === "custom" ? idIn.value.trim() : sel.value;
       api("POST", "/api/jobs/" + j.id + "/model", { model: v }).then(function (r) { toast(r.changed ? "Model saved. It applies from the next run." : "No change.", "ok"); viewJob(j.id, "model"); }).catch(fail);
@@ -866,9 +871,9 @@
     var histBox = h("div", { class: "panel" });
     var meta = h("span", { class: "muted mono sm" });
 
-    var back = h("a", { class: "back", href: "#/control", onclick: function (e) { if (dirty() && !window.confirm("You have unsaved changes. Leave and discard them?")) e.preventDefault(); } }, ic("arrow-left"), "Control room");
+    var back = h("a", { class: "back", href: "#/control" }, ic("arrow-left"), "Control room");
     root.appendChild(h("div", { class: "pagehead" }, h("div", null, back, h("h1", { text: f.name }), h("p", { class: "lede mono-lede", text: f.path })),
-      h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, btn("Reload from disk", "refresh", "", reload))));
+      h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, btn("Reload from disk", "refresh", "", function () { reload(); }))));
     if (f.warn) root.appendChild(h("div", { class: "banner note" }, ic("alert-triangle"), h("span", { text: f.warn })));
     if (!f.editable) root.appendChild(h("div", { class: "banner" }, ic("lock"), h("span", { text: "Read only: this file " + f.reason + "." })));
     if (f.also && f.also.length) root.appendChild(h("p", { class: "hint", text: "Same file also reachable as: " + f.also.join(", ") }));
@@ -936,9 +941,9 @@
       else { ta.select(); toast("Select all and copy by hand.", "bad"); }
     }
     function reload(force) {
-      if (!force && dirty() && !window.confirm("Reload discards your unsaved edits. Continue?")) return;
-      dirtyGuard = null;
-      viewAgentFile(f.id);
+      function go() { dirtyGuard = null; viewAgentFile(f.id); }
+      if (!force && dirty()) confirmDlg("Reload from disk?", "Reloading discards your unsaved edits.", "Reload", true).then(function (ok) { if (ok) go(); });
+      else go();
     }
 
     function loadHist() {
@@ -1103,6 +1108,7 @@
     var idTouched = false;
     nameIn.addEventListener("input", function () { if (!idTouched) idIn.value = nameIn.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40); });
     idIn.addEventListener("input", function () { idTouched = true; });
+    dirtyGuard = function () { return [nameIn, idIn, descIn, promptIn].some(function (e) { return e.value !== ""; }); };
     var descIn = h("input", { type: "text", maxlength: "300", placeholder: "One line on what this job does", "aria-label": "Description" });
     var notifyIn = notifySelect("failure");
     var promptIn = h("textarea", { spellcheck: "false", placeholder: "Write the job as instructions to Claude, as if briefing a new teammate who cannot ask questions. Chronos adds the done-marker instructions for you.", "aria-label": "Prompt", style: "min-height:30vh" });
@@ -1123,7 +1129,7 @@
     var create = btn("Create job", "plus", "primary", function () {
       create.disabled = true;
       var payload = Object.assign({ mode: mode, name: nameIn.value, id: idIn.value, description: descIn.value, notify: notifyIn.value, prompt: promptIn.value, in_session: ins.checked }, w.value());
-      api("POST", "/api/jobs", payload).then(function (r) { toast("Created " + r.job.name + ".", "ok"); location.hash = "#/job/" + r.job.id; }).catch(function (e) { create.disabled = false; fail(e); });
+      api("POST", "/api/jobs", payload).then(function (r) { toast("Created " + r.job.name + ".", "ok"); dirtyGuard = null; location.hash = "#/job/" + r.job.id; }).catch(function (e) { create.disabled = false; fail(e); });
     });
     app.appendChild(h("div", { class: "pagehead" }, h("div", null, h("h1", { text: "A new job" }), h("p", { class: "lede", text: "Name it, set the hour, tell Claude what to do." })), h("div", { class: "seg", role: "group", "aria-label": "Job type" }, segRec, segOnce)));
     app.appendChild(h("div", { class: "panel" },
@@ -1174,7 +1180,16 @@
     if ((m = /^#\/view\/(log|report)\/([A-Za-z0-9._-]+)$/.exec(hash))) return viewFile(m[1], m[2]);
     return viewDashboard();
   }
-  window.addEventListener("hashchange", function () { route(false); window.scrollTo(0, 0); });
+  var shownHash = location.hash;
+  window.addEventListener("hashchange", function () {
+    var to = location.hash;
+    if (to !== shownHash && dirtyGuard && dirtyGuard()) {  // a link or Back: stay with the edits until the person says to drop them
+      history.replaceState(null, "", shownHash || "#/");
+      confirmDlg("Leave without saving?", "You have unsaved changes on this page. Leaving drops them.", "Leave", true).then(function (ok) { if (ok) { dirtyGuard = null; location.hash = to; } });
+      return;
+    }
+    shownHash = to; route(false); window.scrollTo(0, 0);
+  });
   window.addEventListener("beforeunload", function (e) { if (dirtyGuard && dirtyGuard()) { e.preventDefault(); e.returnValue = ""; } });
 
   drawTicks("ticks1", 176, 120, 10, 6, 14);

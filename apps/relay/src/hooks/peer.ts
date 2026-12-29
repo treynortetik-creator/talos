@@ -7,7 +7,6 @@
 // integrations module: the module interface can only return events for the pipeline, and the whole point is that the text
 // must not become one. The module in packages/integrations/src/peer stays an inert catalog entry.
 import {
-  PEER_DAILY_CAP_DEFAULT,
   PEER_DAILY_CAP_MAX,
   PEER_MAX,
   PEER_TEXT_MAX_BYTES,
@@ -101,8 +100,6 @@ export function purgePeerFrames(rt: HooksRuntime): void {
   const stored = bus.storedFrameIds(all)
   for (const id of all) if (!stored.has(id)) db.prepare('delete from hooks_peer_frames where frame_id = ?').run(id)
 }
-
-export const defaultCap = PEER_DAILY_CAP_DEFAULT
 
 // ---- the inbox -------------------------------------------------------------------------------------------------------------
 

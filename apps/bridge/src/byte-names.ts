@@ -8,9 +8,6 @@ const BASE = 0x10ff00
 const BAD = /[\u{10FF00}-\u{10FFFF}]/u
 const BAD_ALL = new RegExp(BAD.source, 'gu')
 
-/** True when `s` holds a byte that is not valid UTF-8 (or a real character of the escape range). */
-const hasBadBytes = (s: string): boolean => BAD.test(s)
-
 const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 /** The text of `b`, each byte that is not valid UTF-8 kept as an escape (see above). */
@@ -45,7 +42,7 @@ export function bytesToName(b: Uint8Array): string {
 
 /** The exact bytes of a name made by bytesToName. */
 export function nameBytes(s: string): Buffer {
-  if (!hasBadBytes(s)) return Buffer.from(s, 'utf8')
+  if (!BAD.test(s)) return Buffer.from(s, 'utf8')
   const parts: Buffer[] = []
   let at = 0
   for (const m of s.matchAll(BAD_ALL)) {

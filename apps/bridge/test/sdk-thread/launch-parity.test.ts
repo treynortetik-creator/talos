@@ -50,11 +50,7 @@ function world(over: Partial<WorkerInputs> = {}) {
     resume: false,
     claudePath: '/usr/bin/claude',
     permissionHook: { script: join(talosHome, 'workers', '_hook', 'permission-relay.py'), python: '/usr/bin/python3' },
-    baseEnv: {
-      PATH: '/usr/bin',
-      HOME: '/nohome/alex',
-      ANTHROPIC_API_KEY: SECRET_KEY,
-    },
+    baseEnv: { PATH: '/usr/bin', HOME: '/nohome/alex', ANTHROPIC_API_KEY: SECRET_KEY },
     talosHome,
     agentDir,
     cwd: null,

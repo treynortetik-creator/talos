@@ -8,10 +8,10 @@
 // allowlist does not take is asked for again (sdk-host-requests/<hash>.json) and the start waits; a profile whose `enabled` disagrees
 // with config.json's os_sandbox fails the start. Nothing is ever let through on a guess.
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { WorkerThread } from '@talos-app/protocol'
-import { writeFileAtomic } from '../fsutil.ts'
+import { readTextOrNull, writeFileAtomic } from '../fsutil.ts'
 import { realFileSync } from '../real-file.ts'
 import { folderGoneText } from './folder-gone.ts'
 import type { SdkQueryFn, SdkThreadPort } from './port.ts'
@@ -35,14 +35,6 @@ export type MacGateDeps = {
   request?: (home: string, hash: string, folder: string) => void
   /** Writes a file whole, atomically (default: temp file and rename). */
   writeFile?: (file: string, text: string) => void
-}
-
-const plainRead = (p: string): string | null => {
-  try {
-    return readFileSync(p, 'utf8')
-  } catch {
-    return null
-  }
 }
 
 /** The folder's name as the app hashes it: its real path, UTF-8, no trailing slash. */
@@ -145,7 +137,7 @@ const resolveDirOr = (resolveDir: (p: string) => string, p: string): string => {
 // ---- reading the profile ----------------------------------------------------------------------------------------------------------
 
 export function folderSandbox(d: MacGateDeps, cwd: string): FolderSandbox {
-  const read = d.readFile ?? plainRead
+  const read = d.readFile ?? readTextOrNull
   const resolveDir = d.resolveDir ?? realFileSync
   let real: string
   try {
@@ -192,7 +184,7 @@ export function folderSandbox(d: MacGateDeps, cwd: string): FolderSandbox {
 
 /** The app's own words for a folder (`why/<hash>`) or for the seal (`why/_seal`): one short line, only text. */
 function whyOf(d: MacGateDeps, name: string): string {
-  const text = (d.readFile ?? plainRead)(join(d.home, 'sdk-host', 'why', name)) ?? ''
+  const text = (d.readFile ?? readTextOrNull)(join(d.home, 'sdk-host', 'why', name)) ?? ''
   return text
     .replace(/\p{Cc}+/gu, ' ')
     .trim()
@@ -213,7 +205,7 @@ export function applyProfile(
   file: string,
   r: Extract<FolderSandbox, { state: 'ok' }>,
 ): { text: string } | { reason: string } {
-  const old = (d.readFile ?? plainRead)(file)
+  const old = (d.readFile ?? readTextOrNull)(file)
   let settings: unknown
   try {
     settings = old === null ? null : JSON.parse(old)

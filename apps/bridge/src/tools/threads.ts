@@ -46,7 +46,7 @@ export const listThreads: ToolRecord = {
     ctx.config.refresh()
     const c = ctx.config.config
     // a headless job Chronos started (CHRONOS_JOB) posts to its own thread by default (docs/SCHEDULES.md S3.6)
-    const jobThread = ctx.schedules?.jobThreadMark() ?? null
+    const jobThread = ctx.schedules?.headlessJobThread() ?? null
     // A lead (a dedicated thread's session) sees its own lane only (its own thread and its live sub-threads), so it cannot learn
     // the other threads' names or topics.
     const own = ctx.worker?.thread
@@ -154,39 +154,35 @@ export const archiveThread: ToolRecord = {
 
 /** `archive_thread` (Main only). A thread session archives its own sub-thread with `config_propose` (threads.<id>.archived). */
 export async function runArchiveThread(ctx: Parameters<ToolRecord['handler']>[0], args: Record<string, unknown>) {
-  try {
-    const id = threadArg(ctx, args)
-    const t = ctx.config.thread(id)
-    if (t?.kind !== 'agent') throw new ToolError(`thread ${id} is not an agent thread and cannot be archived`)
-    if (ctx.config.config.default_thread === id)
-      throw new ToolError(`thread ${id} is the owner's default thread and cannot be archived; ask the owner first`)
-    // a parent goes with its sub-threads, in one change (one card, or applied at once when the owner asked)
-    const subs = subThreadsOf(ctx.config.config, id).filter((s) => !s.archived)
-    const notAgent = subs.find((s) => s.kind !== 'agent')
-    if (notAgent)
-      throw new ToolError(
-        `thread ${id} has the sub-thread ${notAgent.id}, which the owner made; only the owner can archive them, so ask the owner`,
-      )
-    const changes = [id, ...subs.map((s) => s.id)].map((x) => ({ path: `threads.${x}.archived`, value: true }))
-    const names = subs.map((s) => `"${s.name}"`).join(', ')
-    const r = await proposeThreadChange(
-      ctx,
-      undefined,
-      args,
-      changes,
-      subs.length
-        ? `The agent wants to archive the thread "${t.name}" and its sub-threads ${names}.`
-        : `The agent wants to archive the thread "${t.name}".`,
+  const id = threadArg(ctx, args)
+  const t = ctx.config.thread(id)
+  if (t?.kind !== 'agent') throw new ToolError(`thread ${id} is not an agent thread and cannot be archived`)
+  if (ctx.config.config.default_thread === id)
+    throw new ToolError(`thread ${id} is the owner's default thread and cannot be archived; ask the owner first`)
+  // a parent goes with its sub-threads, in one change (one card, or applied at once when the owner asked)
+  const subs = subThreadsOf(ctx.config.config, id).filter((s) => !s.archived)
+  const notAgent = subs.find((s) => s.kind !== 'agent')
+  if (notAgent)
+    throw new ToolError(
+      `thread ${id} has the sub-thread ${notAgent.id}, which the owner made; only the owner can archive them, so ask the owner`,
     )
-    if (!r.ok) return fail(r.text)
-    const also = subs.length ? ` with its sub-threads ${subs.map((s) => s.id).join(', ')}` : ''
-    // the direct path (the owner asked, lock off) answers "Saved. ..."; a card answers "card c_... pending"
-    if (r.text.startsWith('Saved'))
-      return ok(`${r.text} Thread ${id}${also} is archived now; its saved file copies are kept.`)
-    return ok(`${r.text}. Thread ${id}${also} is archived when the owner approves the card.`)
-  } catch (e) {
-    return fail((e as Error).message)
-  }
+  const changes = [id, ...subs.map((s) => s.id)].map((x) => ({ path: `threads.${x}.archived`, value: true }))
+  const names = subs.map((s) => `"${s.name}"`).join(', ')
+  const r = await proposeThreadChange(
+    ctx,
+    undefined,
+    args,
+    changes,
+    subs.length
+      ? `The agent wants to archive the thread "${t.name}" and its sub-threads ${names}.`
+      : `The agent wants to archive the thread "${t.name}".`,
+  )
+  if (!r.ok) return fail(r.text)
+  const also = subs.length ? ` with its sub-threads ${subs.map((s) => s.id).join(', ')}` : ''
+  // the direct path (the owner asked, lock off) answers "Saved. ..."; a card answers "card c_... pending"
+  if (r.text.startsWith('Saved'))
+    return ok(`${r.text} Thread ${id}${also} is archived now; its saved file copies are kept.`)
+  return ok(`${r.text}. Thread ${id}${also} is archived when the owner approves the card.`)
 }
 
 /** One history row as the agent reads it, outside text marked. With `hit` (a search result) its snippet stands for the row's text. */
@@ -259,34 +255,30 @@ export const readThread: ToolRecord = {
     required: ['thread_id'],
   },
   async handler(ctx, args) {
-    try {
-      const id = threadArg(ctx, args)
-      const limit = Math.min(50, Math.max(1, Math.floor(typeof args.limit === 'number' ? args.limit : 20)))
-      const before = str(args.before)
-      if (before !== undefined && !/^m_[0-9A-HJKMNP-TV-Z]{26}$/.test(before))
-        throw new ToolError('before must be a message id (m_...)')
-      const page = ctx.store.page({ thread_id: id, limit, timeline: true, ...(before ? { beforeId: before } : {}) })
-      const own = ctx.worker?.thread
-      const since = id === own && args.older !== true ? projectOf(ctx.config.thread(id))?.since : undefined
-      if (since !== undefined) {
-        const kept = page.messages.filter((m) => Date.parse(m.created_at) >= Date.parse(since))
-        if (kept.length < page.messages.length) {
-          const rows = kept.map((m) => `${historyLine(ctx, m)}\n`).join('')
-          return ok(
-            neutralizeControlTags(
-              `${rows}(older messages are left out: call again with older=true and the owner is asked)`,
-            ),
-          )
-        }
+    const id = threadArg(ctx, args)
+    const limit = Math.min(50, Math.max(1, Math.floor(typeof args.limit === 'number' ? args.limit : 20)))
+    const before = str(args.before)
+    if (before !== undefined && !/^m_[0-9A-HJKMNP-TV-Z]{26}$/.test(before))
+      throw new ToolError('before must be a message id (m_...)')
+    const page = ctx.store.page({ thread_id: id, limit, timeline: true, ...(before ? { beforeId: before } : {}) })
+    const own = ctx.worker?.thread
+    const since = id === own && args.older !== true ? projectOf(ctx.config.thread(id))?.since : undefined
+    if (since !== undefined) {
+      const kept = page.messages.filter((m) => Date.parse(m.created_at) >= Date.parse(since))
+      if (kept.length < page.messages.length) {
+        const rows = kept.map((m) => `${historyLine(ctx, m)}\n`).join('')
+        return ok(
+          neutralizeControlTags(
+            `${rows}(older messages are left out: call again with older=true and the owner is asked)`,
+          ),
+        )
       }
-      if (!page.messages.length) return ok('(no messages)')
-      if (own && !leadReadThreads(ctx.config.config, own).includes(id)) noteLinkedRead(ctx, own, page.messages)
-      const lines = page.messages.map((m) => historyLine(ctx, m))
-      const more = page.hasMore ? `\n(more: call again with before=${(page.messages[0] as { id: string }).id})` : ''
-      // a row's text is anyone's words: a forged channel or other control tag in it stays words (bridge.ts setEmit)
-      return ok(neutralizeControlTags(lines.join('\n') + more))
-    } catch (e) {
-      return fail((e as Error).message)
     }
+    if (!page.messages.length) return ok('(no messages)')
+    if (own && !leadReadThreads(ctx.config.config, own).includes(id)) noteLinkedRead(ctx, own, page.messages)
+    const lines = page.messages.map((m) => historyLine(ctx, m))
+    const more = page.hasMore ? `\n(more: call again with before=${(page.messages[0] as { id: string }).id})` : ''
+    // a row's text is anyone's words: a forged channel or other control tag in it stays words (bridge.ts setEmit)
+    return ok(neutralizeControlTags(lines.join('\n') + more))
   },
 }

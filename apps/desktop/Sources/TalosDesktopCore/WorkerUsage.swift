@@ -8,9 +8,6 @@ public enum WorkerUsage {
   /// The file the status line writes, beside the session's settings file.
   public static func path(talosHome: String, threadId: String) -> String { talosHome + "/workers/" + threadId + "/usage.json" }
 
-  /// The window file the same status line writes beside it (protocol usage-readings.ts `workerContextPath`).
-  public static func contextPath(talosHome: String, threadId: String) -> String { talosHome + "/workers/" + threadId + "/context.json" }
-
   /// The recorder: reads the status-line JSON on stdin, keeps `rate_limits` (each figure only when it is a finite number under 1e15 in
   /// size; the `spend_limit` window also `used_usd` and `limit_usd` the same way and `period` when daily, weekly or monthly) and the
   /// session id, writes them with `at` through a temporary file and a rename. With a context window in the status line (a whole number,

@@ -15,6 +15,7 @@ import {
   type MemoryLinkT,
   type MemoryRootInfoT,
   type MessageRefT,
+  scanLinks,
 } from '@talos-app/protocol'
 import type { Clock } from '../clock.ts'
 import { openWatch, type WatchQueue } from '../fs-watch.ts'
@@ -27,7 +28,7 @@ import { type GraphBody, graphPage, graphSteps, type WholeGraph } from './graph.
 import { isOwnNote } from './note-group.ts'
 import { atOnce, inPieces, type Steps } from './pieces.ts'
 import { asText, MemoryScope, type Opened, readCapped } from './scope.ts'
-import { capLinks, extractLinks, resolveLinks, titleOf } from './text.ts'
+import { capLinks, resolveLinks, titleOf } from './text.ts'
 
 export const MAX_FILES = 20_000
 export const MAX_TEXT_BYTES = 200 * 1024 * 1024
@@ -85,16 +86,12 @@ export type MemoryServiceOptions = {
   switchOn: () => boolean
   /** `fs.watch` on the roots (default on). Off = only the 5-minute poll. */
   watch?: boolean
-  debounceMs?: number
-  pollMs?: number
   /** Where the index file is (default: memory-index.sqlite in the app home). `reindex` builds its new copy elsewhere. */
   indexPath?: string
   /** Test seam: called with the running count after each note is indexed; a throw simulates a failure partway. */
   afterNoteIndexed?: (n: number) => void
   /** Test seam: the index text cap (default MAX_TEXT_BYTES). */
   maxTextBytes?: number
-  /** Test seam: opens a watch (default `fs.watch`); a test gives one that misses a change. */
-  watchFn?: typeof watch
   /** The bridge's queue of folder watches; without one a watch opens at once. */
   watches?: WatchQueue | undefined
 }
@@ -149,7 +146,6 @@ export class MemoryBrowser implements MemoryService {
   private cfgSeenMtime = -1
   private scope: MemoryScope | null = null
   private files = new Map<string, Map<string, Info>>()
-  private truncatedRoots = new Set<string>()
   private watchers: Array<{ close(): void }> = []
   private directoryStamps = new Map<string, string | null>()
   private statTimer: unknown = null
@@ -266,7 +262,7 @@ export class MemoryBrowser implements MemoryService {
     for (const r of this.scope.roots) {
       const open = () => {
         try {
-          const w = (this.o.watchFn ?? watch)(r.dir, { recursive: true }, () => this.schedule())
+          const w = watch(r.dir, { recursive: true }, () => this.schedule())
           w.on('error', () => {})
           return w
         } catch (e) {
@@ -310,7 +306,7 @@ export class MemoryBrowser implements MemoryService {
     this.debounce = this.o.clock.setTimeout(() => {
       this.debounce = null
       this.kick(true)
-    }, this.o.debounceMs ?? WATCH_DEBOUNCE_MS)
+    }, WATCH_DEBOUNCE_MS)
   }
   private armPoll() {
     this.pollTimer = this.o.clock.setTimeout(() => {
@@ -319,7 +315,7 @@ export class MemoryBrowser implements MemoryService {
       const reloaded = this.syncConfig(this.cfgError !== null)
       if (!reloaded && this.cfg?.enabled) this.kick(true)
       this.armPoll()
-    }, this.o.pollMs ?? POLL_MS)
+    }, POLL_MS)
   }
 
   private walkNow() {
@@ -330,7 +326,6 @@ export class MemoryBrowser implements MemoryService {
     const next = new Map<string, Map<string, Info>>()
     let changed = scope.roots.length !== this.files.size
     const stamps = new Map<string, string | null>()
-    const truncated = new Set<string>()
     const perRoot = Math.floor(WATCH_STAT_FOLDERS / scope.roots.length)
     let total = 0
     for (const root of scope.roots) {
@@ -343,7 +338,6 @@ export class MemoryBrowser implements MemoryService {
             }
       const w = yield* scope.walkSteps(root, Math.max(0, MAX_FILES - total), sample)
       total += w.files.length
-      if (w.truncated) truncated.add(root.id)
       const prev = this.files.get(root.id)
       if (w.files.length !== prev?.size) changed = true
       const m = new Map<string, Info>()
@@ -358,7 +352,6 @@ export class MemoryBrowser implements MemoryService {
       next.set(root.id, m)
     }
     this.directoryStamps = stamps
-    this.truncatedRoots = truncated
     if (changed) this.files = next
     // A private marker could have come and gone between walks.
     if (this.graphCache?.filtered) this.graphCache = null
@@ -571,7 +564,6 @@ export class MemoryBrowser implements MemoryService {
       const clear = () => {
         for (const ext of ['', '-wal', '-shm']) rmSync(scratch + ext, { force: true })
       }
-      clear()
       const fresh = new MemoryBrowser({ ...this.o, indexPath: scratch, watch: false, switchOn: () => true })
       try {
         if (!fresh.available) {
@@ -601,19 +593,6 @@ export class MemoryBrowser implements MemoryService {
     let n = 0
     for (const m of this.files.values()) n += m.size
     return n
-  }
-  /** For `memory show`: counts per root, the first 20 paths, and whether a cap cut the walk short. */
-  exposure(): { id: string; label: string; files: number; first: string[]; truncated: boolean }[] {
-    return (this.cfg?.roots ?? []).map((r) => {
-      const m = this.files.get(r.id)
-      return {
-        id: r.id,
-        label: r.label,
-        files: m?.size ?? 0,
-        first: [...(m?.keys() ?? [])].sort().slice(0, 20),
-        truncated: this.truncatedRoots.has(r.id),
-      }
-    })
   }
 
   // ---- reads -------------------------------------------------------------------------------------------------------
@@ -826,7 +805,7 @@ export class MemoryBrowser implements MemoryService {
     if (start === 0) {
       const text = buf.toString('utf8')
       const resolved = resolveLinks(
-        extractLinks(text),
+        scanLinks(text),
         { rootId: f.root_id, path: f.path },
         {
           has: (r, p) => this.files.get(r)?.has(p) ?? false,
@@ -890,7 +869,6 @@ export class MemoryBrowser implements MemoryService {
     const roots = f.root_ids.filter((r) => scope.root(r))
     if (f.root_ids.length > 0 && roots.length === 0) return { hits: [], next_cursor: null, index: state }
     const start = f.cursor ? Math.max(0, Number(/^i(\d+)$/.exec(f.cursor)?.[1] ?? 0)) : 0
-    const t0 = this.o.clock.now()
     let rows: Array<{ root: string; path: string; mtime_ms: number; title: string; snip: string }>
     try {
       const where = roots.length ? `AND f.root IN (${roots.map(() => '?').join(',')})` : ''
@@ -906,7 +884,6 @@ export class MemoryBrowser implements MemoryService {
       this.o.log.warn('memory search failed', { error: (e as Error).message })
       throw new ReadError('bad_query', 'That search is not valid.')
     }
-    void t0
     const hits: MemoryHitT[] = []
     let used = 0
     let consumed = 0

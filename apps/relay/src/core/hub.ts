@@ -301,7 +301,6 @@ export class Hub implements Bus {
       d,
       readyExtras: this.readyExtras,
       presence: () => this.presence(),
-      bridgeHas: (feature) => this.bridgeFeatures.has(feature),
       deviceConfig: () => this.deviceConfig(),
       threads: () => this.threads(),
     }
@@ -386,7 +385,6 @@ export class Hub implements Bus {
       browser: this.browser,
       schedules: this.schedules,
       lateCards: new LateCards(d, this.timers, () => ({ bridge: this.bridge, stopped: this.stopped })),
-      getConfig: () => this.config,
       setConfig: (config, sent) => {
         this.config = config
         this.sentConfig = sent

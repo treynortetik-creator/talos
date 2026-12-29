@@ -8,8 +8,9 @@ import { join } from 'node:path'
 import { WorkerEntry, type WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
-import { fileSdkStore, sdkWorkersPath } from '../../src/sdk-thread/store.ts'
+import { fileSdkStore } from '../../src/sdk-thread/store.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
+import { sdkWorkersPath } from '../../src/worker/files.ts'
 import { peekHandoff } from '../../src/worker-lifecycle/index.ts'
 
 const flush = async () => {

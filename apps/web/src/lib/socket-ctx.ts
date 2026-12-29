@@ -160,7 +160,6 @@ export type SocketCtx = {
   uploads: number
   /** When the latest probe began (local clock): a frame counts as proof of life only if the relay sent it after this. */
   probeBeganAt: number
-  pongs: number
   flushRetryTimer: ReturnType<typeof setTimeout> | null
   outbox: OutboxEntry[]
   outboxOrder: number
@@ -488,7 +487,6 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     lastRxAt: 0,
     uploads: 0,
     probeBeganAt: 0,
-    pongs: 0,
     flushRetryTimer: null,
     outbox: [],
     outboxOrder: 0,

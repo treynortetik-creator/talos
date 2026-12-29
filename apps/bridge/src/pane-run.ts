@@ -85,13 +85,11 @@ export const PANE_PROBE_MS = 15_000
  */
 export class PaneChannel {
   private up: boolean | null = null
-  private timer: ReturnType<BridgeContext['clock']['setTimeout']> | null = null
-  private stopped = true
+  private started = false
 
   constructor(
     private readonly ctx: BridgeContext,
     private readonly onChange: () => void,
-    private readonly everyMs: number = PANE_PROBE_MS,
   ) {}
 
   get available(): boolean {
@@ -100,15 +98,9 @@ export class PaneChannel {
 
   /** Starts looking. Idempotent; it ends by itself when the bridge begins to stop (`ctx.closing`). */
   start() {
-    if (!this.stopped) return
-    this.stopped = false
+    if (this.started) return
+    this.started = true
     void this.tick()
-  }
-
-  stop() {
-    this.stopped = true
-    if (this.timer) this.ctx.clock.clearTimeout(this.timer)
-    this.timer = null
   }
 
   /** What a pane Run learned: the channel answered, or it did not. */
@@ -136,11 +128,11 @@ export class PaneChannel {
   }
 
   private async tick() {
-    if (this.stopped || this.ctx.closing) return
+    if (this.ctx.closing) return
     await this.probe()
-    if (this.stopped || this.ctx.closing) return
-    this.timer = this.ctx.clock.setTimeout(() => void this.tick(), this.everyMs)
-    ;(this.timer as { unref?: () => void } | null)?.unref?.()
+    if (this.ctx.closing) return
+    const timer = this.ctx.clock.setTimeout(() => void this.tick(), PANE_PROBE_MS)
+    ;(timer as { unref?: () => void } | null)?.unref?.()
   }
 }
 

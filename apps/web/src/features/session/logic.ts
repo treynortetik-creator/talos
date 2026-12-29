@@ -90,12 +90,6 @@ export function contextUsed(
   }
 }
 
-export function compactTokens(n: number): string {
-  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1000) return `${Math.round(n / 1000)}k`
-  return String(n)
-}
-
 /**
  * "resets 4:10 PM" (today), "resets Mon" (within six calendar days), "resets Nov 3"; '' when there is no time. Calendar
  * days (lib/format.ts dayForm), not 7 × 24 h: a reset next Wednesday an hour earlier is "Nov 4", never "Wed" on a Wednesday.

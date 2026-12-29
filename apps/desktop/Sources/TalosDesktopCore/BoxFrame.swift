@@ -228,8 +228,7 @@ public enum BoxFrame {
 
   // MARK: status parts Talos does not know (Pantheon's spec after Fable R3, both sides; the shared table's `status_row_vectors`)
 
-  /// The most characters one unknown part may have, and the most unknown parts one row may carry.
-  static let unknownPartMax = 24
+  /// The most unknown parts one row may carry.
   static let unknownPartsPerRow = 2
   /// The heads of Claude Code's status row that may open unknown parts, exactly as the captures show them (real-2.1.318 to 2.1.325):
   /// the mode glyph and words, then optionally " (shift+tab to cycle)" or its cut " (shift+tab". Any other head (a mode Talos has not
@@ -509,12 +508,6 @@ public enum BoxFrame {
     }
   }
 
-  /// The row is (or begins with) Talos's own thread status line (`rowKind`).
-  public static func isTalosStatusLine(_ row: String) -> Bool { rowKind(row) == .recorder }
-
-  /// One row under the input box is a status row Claude Code draws there (or blank). Talos's own row is not one (`isTalosStatusLine`).
-  public static func statusRow(_ row: String) -> Bool { rowKind(row) == .claude }
-
   /// The first row under the box that is not a status row (its cleaned text), or nil when every row is one. `bottomRule`: the box's
   /// bottom rule row. Strict: a user's own status line is not a status row; Talos's own is allowed once (`rowKind`).
   public static func strangeRowUnder(_ rows: [String], bottomRule: Int) -> String? { strangeRowDetail(rows, bottomRule: bottomRule)?.row }
@@ -573,15 +566,6 @@ public enum BoxFrame {
       }
     }
     return nil
-  }
-
-  /// Claude's input box is the live frame: the last box on the pane (`PointerTyper.inputBox`; rows without escapes, trailing blanks
-  /// dropped) with only status rows under it. The rows inside it (its bottom rule is `upperBound`), or nil.
-  public static func liveBox(_ rows: [String]) -> Range<Int>? {
-    var all = rows
-    while let l = all.last, l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { all.removeLast() }
-    guard let box = PointerTyper.inputBox(rows: all), strangeRowUnder(all, bottomRule: box.upperBound) == nil else { return nil }
-    return box
   }
 
   /// The text in the box EXACTLY as typed, or nil when it is not drawn the way Claude Code draws typed text: the first row is the pointer

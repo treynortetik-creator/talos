@@ -9,7 +9,6 @@ struct TmuxDoubt {
   /// A start or restart whose pane tmux could not read (`PtyHostError.paneUnreadable`): the agent may be running.
   struct PendingAdopt {
     let finish: (Int32) -> Void
-    let crashRestart: Bool
     /// true: the launch command ran or may have (`finish` when the pane is found). false: nothing was created: `relaunch` when nothing runs.
     let launched: Bool
     let relaunch: () -> Void
@@ -292,7 +291,7 @@ extension Supervisor {
     if case PtyHostError.paneUnreadable(let launched) = error {
       let afterCrash = restartingAfterCrash
       doubt.pendingAdopt = TmuxDoubt.PendingAdopt(
-        finish: finish, crashRestart: afterCrash, launched: launched,
+        finish: finish, launched: launched,
         relaunch: { [weak self] in
           guard let self else { return }
           self.restartingAfterCrash = afterCrash

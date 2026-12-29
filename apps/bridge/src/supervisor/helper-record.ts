@@ -8,8 +8,6 @@ import { HELPER_RECORD_FILE } from '../main-wake.ts'
 import { BRIDGE_COMMIT } from '../version.ts'
 import { takeLock } from './lock.ts'
 
-export const HELPER_RECORD = HELPER_RECORD_FILE
-
 type Audit = (event: string, fields?: Record<string, string>) => void
 
 /** Written whole through a temp file, mode 0600. A failure never stops the helper (the app then restarts it once): it is audited, with the
@@ -22,7 +20,7 @@ export function writeHelperRecord(
   audit?: Audit,
   suffix: () => string = () => randomBytes(8).toString('hex'),
 ): void {
-  const path = join(home, HELPER_RECORD)
+  const path = join(home, HELPER_RECORD_FILE)
   // an unpredictable name, made new (O_EXCL) and never through a link (O_NOFOLLOW): a sandboxed agent cannot plant one to steer the write
   const tmp = `${path}.${suffix()}.tmp`
   try {

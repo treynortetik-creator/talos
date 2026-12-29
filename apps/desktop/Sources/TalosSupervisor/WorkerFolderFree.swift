@@ -11,19 +11,16 @@ extension WorkerManager {
     for id in rt.keys.sorted() { freeFolderClaim(id, settings, now: t) }
   }
 
-  /// One thread. True when it was refused for its folder and is parked now. Held, or not refused for its folder: nothing changes, nothing
-  /// is said.
-  @discardableResult
-  func freeFolderClaim(_ id: String, _ settings: DedicatedSettings, now t: Double) -> Bool {
+  /// One thread. Held, or not refused for its folder: nothing changes, nothing is said.
+  func freeFolderClaim(_ id: String, _ settings: DedicatedSettings, now t: Double) {
     guard let r = rt[id], r.entry.state == "failed", r.entry.error?.code == "folder_claimed", !r.adoptPending, let s = settings.threads[id]
-    else { return false }
-    if folderIsHeld(s, by: id, settings) { return false }
+    else { return }
+    if folderIsHeld(s, by: id, settings) { return }
     rt[id]?.entry.state = "parked"
     rt[id]?.entry.error = nil
     rt[id]?.entry.parked_at = ISOTime.string(t)
     dirty = true
     publish()
     audit("worker_folder_free thread=\(id)")
-    return true
   }
 }

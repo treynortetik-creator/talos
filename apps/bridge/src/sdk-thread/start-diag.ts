@@ -87,10 +87,7 @@ export function saveStderrTail(home: string, tail: string, o: Paths = {}): strin
   }
 }
 
-/**
- * The fields for the audit line of a failed start: the error's message (cleaned, then cut short), the exit code or signal when the child ended,
- * and `stderr_file`, the name of the file in `<home>/problems/sdk-start/` that holds the end of its stderr. Never the stderr itself.
- */
+/** The fields for the audit line of a failed start: the error's message, the exit, and the name of the stderr file. */
 export function startFailureFields(
   error: unknown,
   diag: StartDiag | undefined,

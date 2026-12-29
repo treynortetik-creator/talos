@@ -115,15 +115,6 @@ final class FollowActivityCenter {
         }
     }
 
-    /// One line for the trial build, shown nowhere: when the app was last woken for a box and whether the token got through. Plain words.
-    static func trialLine() -> String {
-        let outbox = FollowVault.load()?.outbox ?? FollowOutbox()
-        let f = DateFormatter()
-        f.dateStyle = .none
-        f.timeStyle = .short
-        return outbox.trialLine(time: { f.string(from: $0) })
-    }
-
     /// What a tap on the box means: the top row of the newest box that carries a mark this phone made, as the in-app path for its opaque
     /// reference. Read from the app's own boxes, never from anything the tap brings.
     static func tapTarget() -> (mark: String, path: String)? {
@@ -279,9 +270,6 @@ enum FollowCleanup {
 }
 
 /// `TalosFollow` (#1713). Calls run only while the web view is on the relay origin (`TalosPluginGate`).
-///   getStatus()     -> { supported: Bool, enabled: Bool, env }   supported = iOS 17.2+ and Live Activities allowed for Talos
-///   clear()         sign-out: this pairing's box ends at once and its mark is deleted
-///   setEnabled({enabled}) the owner's switch, kept on this phone; off also ends the box that is showing
 ///   event "token"   -> { kind: 'start' | 'activity' | 'ended', token?: hex, mark, env }   mark = this pairing's opaque mark (FollowMarks)
 @objc(TalosFollowPlugin)
 public class TalosFollowPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -325,9 +313,7 @@ public class TalosFollowPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func getStatus(_ call: CAPPluginCall) {
         guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }
         guard #available(iOS 17.2, *) else { return call.resolve(["supported": false, "enabled": false]) }
-        call.resolve([
-            "supported": FollowActivityCenter.supported, "enabled": FollowActivityCenter.wanted, "trial": FollowActivityCenter.trialLine(),
-        ])
+        call.resolve(["supported": FollowActivityCenter.supported, "enabled": FollowActivityCenter.wanted])
     }
 
     /// Sign-out: this pairing's boxes end now and its mark is deleted.

@@ -67,11 +67,6 @@ export class RelaySilence {
     if (url && !this.enabled) o.log.warn('TALOS_APP_ALERT_NTFY_URL is ignored: it must be an https:// URL')
   }
 
-  /** Tests: has an outage alert gone out that is not yet answered by a "back"? */
-  get inOutage(): boolean {
-    return this.alerted
-  }
-
   start() {
     if (!this.enabled || !this.stopped) return
     this.stopped = false
@@ -137,14 +132,12 @@ export class RelaySilence {
       await res.arrayBuffer().catch(() => undefined)
       if (!res.ok) throw new Error(`ntfy answered ${res.status}`)
     }
-    try {
-      await once()
-      return true
-    } catch {
+    for (let attempt = 1; ; attempt++) {
       try {
         await once()
         return true
       } catch (e) {
+        if (attempt < 2) continue
         this.o.log.warn('relay-silence alert could not be sent', { err: e instanceof Error ? e.name : 'error' })
         return false
       }

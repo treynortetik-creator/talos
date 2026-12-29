@@ -67,12 +67,7 @@ export const PATTERNS: Pattern[] = [
   },
   {
     kind: 'RUNNER',
-    re: /Page crashed|Browser closed unexpectedly|browser has crashed|SIGSEGV/i,
-    why: 'the browser crashed',
-  },
-  {
-    kind: 'RUNNER',
-    re: /Target crashed|Failed to launch the browser process|Process failed to launch/i,
+    re: /Page crashed|Browser closed unexpectedly|browser has crashed|SIGSEGV|Target crashed|Failed to launch the browser process|Process failed to launch/i,
     why: 'the browser crashed',
   },
   {

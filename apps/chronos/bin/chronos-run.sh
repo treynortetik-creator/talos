@@ -103,7 +103,6 @@ hold_claim_for() {  # hold_claim_for <seconds>: the claim keeps the job (sticky 
 }
 end_stalled_claim() {
   if [ -n "$EVENT" ] || [ -e "$CH_STATE/stalled-$id-$D" ] || [ -e "$CH_HOME/headless.blocked" ]; then release_claim; return 0; fi
-  rm -f "$CLAIM.owner.json"
   hold_claim_for 3600
   echo "$(date '+%F %T') NEEDS-YOU STALL-CLAIM-KEPT $id: neither the stalled marker nor the block could be written, so this claim holds the job for an hour, then it is tried again; check that the disk can be written ($CLAIM)" | tee -a "$LOG"
 }

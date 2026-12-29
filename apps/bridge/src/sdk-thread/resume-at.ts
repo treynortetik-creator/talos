@@ -7,11 +7,12 @@ import { forkSession, getSessionMessages, type Options, type SessionStoreEntry }
 import { writeFileAtomic } from '../fsutil.ts'
 import { firstRequestResult, MAIN_FIRST_LINE, MAIN_REWOUND_LINE } from '../main-wake.ts'
 import { findTranscript } from '../session-transcript.ts'
+import { isSessionId } from '../supervisor/session-id.ts'
 import { newNonce } from '../worker-lifecycle/index.ts'
 import { childConfigDir } from './checks.ts'
 import type { SdkThreadPort } from './port.ts'
 import type { Rec } from './rec.ts'
-import { isUuid, withSessionId } from './runner-util.ts'
+import { withSessionId } from './runner-util.ts'
 import { launchChanged } from './session-launch.ts'
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
@@ -243,22 +244,6 @@ export async function forkAtOwnerMessage(
   return (await forkSession(sessionId, { ...options, upToMessageId: boundary })).sessionId
 }
 
-const CONVERSATION_NOT_FOUND = 'No conversation found with session ID:'
-
-export class ClaudeConversationNotFoundError extends Error {
-  override name = 'ClaudeConversationNotFoundError'
-
-  static from(cause: unknown, answered: boolean, stderrTail: string, resultErrors: readonly string[]) {
-    if (
-      resultErrors.some((error) => error.startsWith(CONVERSATION_NOT_FOUND)) ||
-      (!answered && stderrTail.includes(CONVERSATION_NOT_FOUND))
-    ) {
-      return new ClaudeConversationNotFoundError('Claude Code could not find this conversation to resume.', { cause })
-    }
-    return undefined
-  }
-}
-
 export function applySavedResumeBoundary(
   options: Options,
   cwd: string,
@@ -266,7 +251,7 @@ export function applySavedResumeBoundary(
   thread: string,
 ) {
   const configDir = childConfigDir(options.env ?? {})
-  if (!options.resume || !isUuid(options.resume) || !configDir) return
+  if (!options.resume || !isSessionId(options.resume) || !configDir) return
   return savedResumeBoundary(cwd, options.resume, configDir)
     .then((boundary) => {
       if (boundary) options.resumeSessionAt = boundary
@@ -302,7 +287,7 @@ export async function rewindStoredThread(
   }
   const source = rec.entry.session_id
   const env = port.loginEnv()
-  if (!source || !env || !isUuid(source) || launchChanged(rec, thread, port)) {
+  if (!source || !env || !isSessionId(source) || launchChanged(rec, thread, port)) {
     finish('This message has no saved point to go back to.')
     return
   }

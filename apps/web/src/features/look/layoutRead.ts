@@ -3,21 +3,16 @@
 // an image. It reads (getComputedStyle, getBoundingClientRect, Range.getClientRects); it changes nothing.
 //
 // Not reproduced: pictures, icons (svg), shadows and gradients. The panel is small and moving when they would show.
+import type { Rect } from './framing.ts'
 import type { DrawOp, PanelDraw } from './panelDraw.ts'
 
-interface Round extends Box {
+interface Round extends Rect {
   r: number
-}
-interface Box {
-  x: number
-  y: number
-  w: number
-  h: number
 }
 const MAX_NODES = 5000
 const SKIP = new Set(['SCRIPT', 'STYLE', 'CANVAS', 'AUDIO', 'IFRAME', 'OBJECT', 'EMBED', 'NOSCRIPT'])
 
-const intersect = (a: Box, b: Box): Box | null => {
+const intersect = (a: Rect, b: Rect): Rect | null => {
   const x = Math.max(a.x, b.x)
   const y = Math.max(a.y, b.y)
   const r = Math.min(a.x + a.w, b.x + b.w)
@@ -41,7 +36,7 @@ const SHADOW =
  * The rings a box-shadow draws when it has no offset and no blur, only a spread (a medallion's incised rings): each as a stroke, the
  * first listed on top. Anything blurred or offset is left out.
  */
-export function shadowRings(shadow: string, box: Box, radius: number, a: number): DrawOp[] {
+export function shadowRings(shadow: string, box: Rect, radius: number, a: number): DrawOp[] {
   if (!shadow || shadow === 'none') return []
   const list = shadow.match(/(?:rgba?\([^)]*\)|#[0-9a-f]{3,8})[^,]*?(?:inset)?(?=,\s*(?:rgba?\(|#)|$)/gi) ?? []
   const rings: DrawOp[] = []
@@ -103,7 +98,7 @@ function lineRects(node: Text, from: number, to: number): DOMRect | undefined {
 }
 
 /** The lines of one text node as the page wrapped them. */
-function textLines(node: Text, upper: boolean, clip: Box): Array<{ text: string; rect: Box }> {
+function textLines(node: Text, upper: boolean, clip: Rect): Array<{ text: string; rect: Rect }> {
   const data = node.data
   const whole = document.createRange()
   whole.selectNodeContents(node)
@@ -117,7 +112,7 @@ function textLines(node: Text, upper: boolean, clip: Box): Array<{ text: string;
     const text = norm(data.replace(/\s+/g, ' ').trim())
     return text ? [{ text, rect: { x: r.left, y: r.top, w: r.width, h: r.height } }] : []
   }
-  const lines: Array<{ text: string; rect: Box; top: number }> = []
+  const lines: Array<{ text: string; rect: Rect; top: number }> = []
   for (const m of data.matchAll(/\S+/g)) {
     const r = lineRects(node, m.index, m.index + m[0].length)
     if (!r || r.width === 0) continue
@@ -149,7 +144,7 @@ const SVG_PAINT = [
  */
 function svgPicture(
   svg: SVGSVGElement,
-  box: Box,
+  box: Rect,
   cs: CSSStyleDeclaration,
 ): { img: HTMLImageElement; decoded: Promise<unknown> } {
   const clone = svg.cloneNode(true) as SVGSVGElement
@@ -182,7 +177,7 @@ export function readLayout(root: HTMLElement | null, vp: { w: number; h: number 
   let texts = 0
   let aborted = false
 
-  const walk = (el: Element, clip: Box, alpha: number, round: Round | null) => {
+  const walk = (el: Element, clip: Rect, alpha: number, round: Round | null) => {
     if (aborted) return
     if (++nodes > MAX_NODES) {
       aborted = true
@@ -225,7 +220,7 @@ export function readLayout(root: HTMLElement | null, vp: { w: number; h: number 
             a,
           })
         else {
-          const sides: Box[] = [
+          const sides: Rect[] = [
             { x: box.x, y: box.y, w: box.w, h: bw[0] as number },
             { x: box.x + box.w - (bw[1] as number), y: box.y, w: bw[1] as number, h: box.h },
             { x: box.x, y: box.y + box.h - (bw[2] as number), w: box.w, h: bw[2] as number },
@@ -239,7 +234,7 @@ export function readLayout(root: HTMLElement | null, vp: { w: number; h: number 
       }
     }
     const own = cs.overflowX !== 'visible' || cs.overflowY !== 'visible'
-    let inner: Box | null = clip
+    let inner: Rect | null = clip
     if (own && seen) inner = intersect(clip, box)
     else if (own) inner = null
     if (!inner) return

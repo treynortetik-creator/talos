@@ -29,7 +29,6 @@ public struct SwitcherEntry: Equatable, Sendable, Identifiable {
   public let badge: Badge
   /// The tmux session behind this entry (`agent` for Main, `t-<thread>` for a thread).
   public let tmuxSession: String
-  public let cwd: String?
   /// One plain sentence for the entry: why it stopped, what it waits on.
   public let detail: String
   /// Whether a pane may exist to look at.
@@ -93,7 +92,7 @@ public enum SessionSwitcher {
       let waiting = needsYou[id]
       let badge = threadBadge(e, waiting: waiting)
       return SwitcherEntry(
-        id: id, kind: .thread, title: title, badge: badge, tmuxSession: WorkerSpec.tmuxName(id), cwd: e.cwd,
+        id: id, kind: .thread, title: title, badge: badge, tmuxSession: WorkerSpec.tmuxName(id),
         detail: threadDetail(e, waiting: waiting), canAttach: !WorkersFile.restingStates.contains(e.state))
     }
     out += threads.sorted { ($0.title.lowercased(), $0.id) < ($1.title.lowercased(), $1.id) }
@@ -135,7 +134,7 @@ public enum SessionSwitcher {
       }
     }
     return SwitcherEntry(
-      id: mainId, kind: .main, title: "Main", badge: badge, tmuxSession: TmuxCommands.mainSession, cwd: nil, detail: detail,
+      id: mainId, kind: .main, title: "Main", badge: badge, tmuxSession: TmuxCommands.mainSession, detail: detail,
       canAttach: m.hasScreen && !m.onSdk, onSdk: m.onSdk)
   }
 

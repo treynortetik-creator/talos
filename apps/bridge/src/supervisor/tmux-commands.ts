@@ -78,9 +78,6 @@ export class TmuxCommands {
     return this.paneId ?? `=${this.session}:`
   }
 
-  version(): string[] {
-    return [this.tmux, '-V']
-  }
   hasSession(): string[] {
     return [...this.base, 'has-session', '-t', this.sessionTarget]
   }
@@ -161,10 +158,6 @@ export class TmuxCommands {
   captureEscaped(): string[] {
     return [...this.base, 'capture-pane', '-p', '-e', '-J', '-t', this.paneTarget]
   }
-  /** `n` Backspaces (our own pointer line, never typed over by anyone, cleared when nobody read it). */
-  sendBackspaces(n: number): string[] {
-    return [...this.base, 'send-keys', '-t', this.paneTarget, '-N', String(n), 'BSpace']
-  }
   /** The screen plus `lines` of history (a dead pane's last output is scrolled into history). */
   captureRecent(lines: number): string[] {
     return [...this.base, 'capture-pane', '-p', '-J', '-S', `-${lines}`, '-t', this.paneTarget]
@@ -224,13 +217,6 @@ export class TmuxCommands {
       // the keys, then the marker that says so (tmux runs the two in order): any other output is not a send
       `send-keys -t ${this.paneTarget} ${keys} ; display-message -p ${SENT_MARKER}`,
     ]
-  }
-  /** Literal text (`-l`, no key names). Enter goes separately: a program reads one chunk as a paste. */
-  sendLiteral(text: string): string[] {
-    return [...this.base, 'send-keys', '-t', this.paneTarget, '-l', '--', literalArg(text)]
-  }
-  sendEnter(): string[] {
-    return [...this.base, 'send-keys', '-t', this.paneTarget, 'Enter']
   }
   clearHistory(): string[] {
     return [...this.base, 'clear-history', '-t', this.paneTarget]

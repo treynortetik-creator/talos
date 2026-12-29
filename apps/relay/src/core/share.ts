@@ -439,7 +439,6 @@ async function parseShare(c: Context<AppEnv>, bytes: Uint8Array): Promise<Parsed
   if (!body.success) return { error: 'bad_request', status: 400 }
   if (files.length > SHARE_LIMITS.files) return { error: 'too_many_files', status: 413 }
   if (files.some((f) => f.size > SHARE_LIMITS.fileBytes)) return { error: 'too_large', status: 413 }
-  files = files.slice(0, SHARE_LIMITS.files)
   return { body: body.data, files }
 }
 

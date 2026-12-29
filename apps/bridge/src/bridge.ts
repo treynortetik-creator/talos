@@ -43,7 +43,6 @@ import { HubClient } from './hub/client.ts'
 import { HubServer } from './hub/server.ts'
 import { Inbound } from './inbound.ts'
 import { peerFrames } from './inbound-peer.ts'
-import { INSTRUCTIONS as INSTRUCTIONS_TEXT } from './instructions.ts'
 import { restartForCertificates } from './join-restart.ts'
 import { keylessMedia } from './keyless-media.ts'
 import { commitRotation, type KeyMaterial, loadBridgeKey, loadKeyFile } from './keys.ts'
@@ -106,19 +105,14 @@ import { Tripwire } from './tripwire.ts'
 import { noteFenceFlip, noteLockFlip, noteTrustFlip } from './trust.ts'
 import { BRIDGE_CLIENT_NAME, BRIDGE_COMMIT, BRIDGE_VERSION } from './version.ts'
 import { installVoice } from './voice/install.ts'
+import { WaitingMessages } from './waiting-messages.ts'
+import { WidgetService } from './widgets/service.ts'
+import { WidgetStore } from './widgets/store.ts'
 import { WorkersReader } from './worker/files.ts'
 import { WorkerStore } from './worker/store.ts'
 import { WorkerTransport } from './worker/transport.ts'
 
-export { agentInstructions, WORKER_INSTRUCTIONS } from './instructions.ts'
-
-import { WaitingMessages } from './waiting-messages.ts'
-import { WidgetService } from './widgets/service.ts'
-import { WidgetStore } from './widgets/store.ts'
-
 export type { BridgeOptions }
-// The text itself lives in instructions.ts.
-export const INSTRUCTIONS = INSTRUCTIONS_TEXT
 
 export const PRUNE_EVERY_MS = 6 * 3600_000
 /**
@@ -431,9 +425,9 @@ export class Bridge {
         () => this.ctx.schedules?.lastGood ?? null,
       )
     // the bug reporter's read: versions, filed errors and the cleaned log tail, for the owner's signed device only
-    if (live && !worker) this.ctx.bugContext = bugContextFor(p, () => this.claudeCodeVersion())
+    if (live && !worker) this.ctx.bugContext = bugContextFor(p, () => this.clientVersion())
     // Wakes Main on the bridge's own account (a bug report, a failed job): written down first, so a restart keeps them
-    if (live && !worker) this.ctx.mainWake = makeMainWake(this.ctx, store.db, this.clock, this.log)
+    if (live && !worker) this.ctx.mainWake = makeMainWake(this.ctx)
     // Problem reports: the live main bridge files them, and sees its own `error` log lines (never a worker or a headless run)
     if (live && !worker) {
       this.ctx.problems = new ProblemService({
@@ -631,9 +625,6 @@ export class Bridge {
     this.ctx.permission.setClientVersion(fn)
   }
   private clientVersion: () => string | undefined = () => undefined
-  private claudeCodeVersion(): string | undefined {
-    return this.clientVersion()
-  }
 
   /** Whether server.ts declares `claude/channel/permission` (read once at start; changing it needs a restart). */
   get permissionRelayEnabled(): boolean {
@@ -991,7 +982,6 @@ export class Bridge {
     tickOptionC({
       ctx: this.ctx,
       router: this.router,
-      now: () => this.clock.now(),
       relayFeatureNames: this.relayFeatureNames,
       usageSentKey: this.usageSentKey,
       rememberUsageKey: (key) => {

@@ -67,9 +67,7 @@ extension WorkerManager {
     n.entry.error = nil
     n.entry.parked_at = nil
     n.entry.clearStatusFields()  // stopped_why, needs_you and the turn the entry had: none of them describes this session
-    n.startedAt = t
     n.startedAwake = awake()
-    n.readyAt = t
     n.lastActive = t
     n.activeAwake = n.startedAwake
     n.cut.rerunSeenBusy = false

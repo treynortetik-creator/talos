@@ -4,7 +4,7 @@
 // injected so a test never reaches the real one. Nothing secret is written: the plist holds the Talos home and a PATH.
 import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bunTooOld } from '../bun-floor.ts'
 import type { CliIO } from '../cli-main.ts'
@@ -12,7 +12,8 @@ import type { BridgeEnv } from '../config.ts'
 import { MOVED_AWAY_LINE, movedAway } from '../moved-away.ts'
 import { notOwnHome, notOwnHomeLine, passwdHome } from '../own-home.ts'
 import { realFileSync } from '../real-file.ts'
-import { BOOTOUT_UNDER_WAY, type LaunchctlRunner, noControl, readOr, runCtl, writeAtomic } from '../relay-local-core.ts'
+import { BOOTOUT_UNDER_WAY, type LaunchctlRunner, readOr, runCtl, writeAtomic } from '../relay-local-core.ts'
+import { abs, xml } from '../relay-local-launchd.ts'
 import { validAppPath } from '../status-file.ts'
 import { homeFor } from '../test-run.ts'
 import { lockHolder } from './cli.ts'
@@ -60,14 +61,8 @@ export type SuperviseLaunchdDeps = {
   offAll?: OffAllDeps
 }
 
-const xml = (label: string, v: string): string =>
-  noControl(label, v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 const unxml = (v: string): string =>
   v.replaceAll('&quot;', '"').replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&')
-const abs = (label: string, v: string): string => {
-  if (!isAbsolute(v)) throw new Error(`${label} is not an absolute path (${v}); launchd does not search PATH`)
-  return xml(label, v)
-}
 
 /** The bin folders a login shell would give: where claude (~/.local/bin), bun and Homebrew put programs. */
 export function agentPath(userHome: string, bun: string): string {

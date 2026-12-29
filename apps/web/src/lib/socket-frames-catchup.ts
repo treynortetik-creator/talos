@@ -1,5 +1,5 @@
 // What happens after a connection: `ready`, catch-up batches (the lastSeq logic), the reset, and history pages.
-// Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
+// Handlers of the frame switch in socket-dispatch.ts, which dispatches to them. Each reads the closure through ctx.
 import { cardExpiryMs, type FrameOf, hostOf, parseFrame } from '@talos-app/protocol'
 import { useLiveReply } from '../features/threads/liveReply.ts'
 import { cardSeqOf, cardsAfterReset, guessExpired, withCardSeq } from './cardCache.ts'
@@ -85,7 +85,6 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
     waitingIds.delete(id)
     patchMessage(id, (m) => ({ ...m, receipt: 'not_delivered' as const }))
   }
-  return
 }
 
 export function onCatchupBatch(ctx: FrameContext, frame: FrameOf<'catchup.batch'>): void {
@@ -110,7 +109,6 @@ export function onCatchupBatch(ctx: FrameContext, frame: FrameOf<'catchup.batch'
     send({ type: 'catchup.request', since_seq: frame.to_seq })
     ctx.awaitCatchup(true)
   }
-  return
 }
 
 export function onCatchupReset(ctx: FrameContext, frame: FrameOf<'catchup.reset'>): void {
@@ -135,7 +133,6 @@ export function onCatchupReset(ctx: FrameContext, frame: FrameOf<'catchup.reset'
       lastSeq: frame.min_seq - 1,
     }
   })
-  return
 }
 
 export function onCatchupSummary(ctx: FrameContext, frame: FrameOf<'catchup.summary'>): void {
@@ -148,7 +145,6 @@ export function onCatchupSummary(ctx: FrameContext, frame: FrameOf<'catchup.summ
       ...(frame.overnight ? { overnight: frame.overnight } : {}),
     },
   }))
-  return
 }
 
 export function onHistoryPage(ctx: FrameContext, frame: FrameOf<'history.page'>): void {
@@ -178,5 +174,4 @@ export function onHistoryPage(ctx: FrameContext, frame: FrameOf<'history.page'>)
     })
   }
   historyWaiters.get(frame.request_id)?.(frame)
-  return
 }

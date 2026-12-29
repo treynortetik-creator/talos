@@ -136,21 +136,6 @@ export interface PtyHost {
   marker(name: 'launch' | 'session' | 'pane'): Promise<string | null>
 }
 
-/**
- * The command an owner types to watch a session: `tmux -L talos -f <conf> -u attach-session -t =<session>`.
- */
-export const viewerArgv = (conf: string, session: string) => [
-  'tmux',
-  '-L',
-  TMUX_SOCKET,
-  '-f',
-  conf,
-  '-u',
-  'attach-session',
-  '-t',
-  `=${session}`,
-]
-
 // ---- 2. Main ----------------------------------------------------------------------------------------------------------------
 
 export type MainPhase =
@@ -406,19 +391,6 @@ export const WORKER_TRANSITIONS: Readonly<Record<WorkerStateT, readonly WorkerSt
   failed: ['starting', 'off', 'parked'],
 }
 
-/** What a supervisor does with one thread session. The wake file (WakeFile.action) asks for these. */
-export interface WorkerControl {
-  start(threadId: string, opts?: { fresh?: boolean }): Promise<void>
-  /** Ends the session but keeps its session id, so the next start resumes it. */
-  park(threadId: string, why: 'idle' | 'cap' | 'owner' | 'crash'): Promise<void>
-  restart(threadId: string, opts?: { fresh?: boolean }): Promise<void>
-  stop(threadId: string): Promise<void>
-  /** Types WORKER_POINTER_TEXT when the pointer guard allows it (no viewer typed for POINTER_CLIENT_QUIET_MS). */
-  pointer(threadId: string, wake: WakeFileT): Promise<void>
-  state(threadId: string): WorkerStateT
-  fail(threadId: string, code: WorkerFailureT, detail?: string): void
-}
-
 /**
  * What a supervisor says it can do, in workers.json `supervisor`: `workers_supported` (thread sessions at all) and
  * `subthreads_supported` (sub-threads, a thread with a `parent_id`). Missing or not a boolean reads as false; the bridge
@@ -510,19 +482,6 @@ export const AUTO_CONFIRM = {
 } as const
 
 /**
- * The kinds a supervisor raises as a card or a popup (DialogKind). The Mac app's supervisor may auto-answer one Main kind,
- * dev_channels, and shows the rest to the owner. The TypeScript supervisor's first start, with nobody at the pane, has its own
- * narrow rules for a few more screens (apps/bridge/src/supervisor/first-start.ts).
- */
-export const SUPERVISOR_DIALOG_KINDS: readonly DialogKindT[] = [
-  'trust',
-  'mcp_consent',
-  'login',
-  'dev_channels',
-  'bypass',
-]
-
-/**
  * The launch seal: proof that the owner confirmed THIS launch (folder, program, flags, env) on a card or a popup. An Enter typed
  * in the pane never seals. HMAC-SHA256 with a 32-byte key kept by the SecretStore (LAUNCH_SEAL_SECRET), over
  * `[LAUNCH_SEAL_DOMAIN, fingerprint, ...sorted k=v parts].join('\n')`, with no trailing newline. A missing key, a missing MAC or a store that
@@ -594,24 +553,6 @@ export interface Notifier {
 
 // ---- 7. The rest of the platform ---------------------------------------------------------------------------------------------
 
-/** Starts the supervisor at login: one part on the Mac (SMAppService). `enabled` is true only when every part is. */
-export type LoginStartPart = 'smappservice'
-export interface LoginStart {
-  readonly parts: readonly LoginStartPart[]
-  enabled(): Promise<boolean>
-  /** Which parts are on; doctor names a missing one. */
-  partsEnabled(): Promise<Partial<Record<LoginStartPart, boolean>>>
-  setEnabled(on: boolean): Promise<void>
-}
-
-/** Keeps the machine awake while on AC power when the owner asked: an IOPMAssertion. */
-export type KeepAwakeBackend = 'iopm'
-export interface KeepAwake {
-  readonly backend: KeepAwakeBackend
-  hold(reason: string): Promise<void>
-  release(): Promise<void>
-}
-
 /**
  * Platform facts an implementation must not hard-code from the Mac: signal numbers (SIGUSR1 is 30 on macOS, 10 on Linux), the
  * awake clock, the login shell (`$SHELL -lic 'env -0'`, not /bin/zsh), and folder comparison (fold case only where the disk is
@@ -643,13 +584,3 @@ export const WSL_WINDOWS_FS_TYPES: readonly string[] = ['drvfs', '9p', 'virtiofs
 
 /** The default mount root of the Windows drives: a path under it is refused whatever its mount's type says. */
 export const WSL_WINDOWS_MOUNTS = /^\/mnt\/[a-z](\/|$)/
-
-/** Everything one supervisor is made of. A platform supplies each piece; the lifecycle code above them is shared. */
-export interface SupervisorParts {
-  host: (session: string) => PtyHost
-  secrets: SecretStore
-  notifier: Notifier
-  loginStart: LoginStart
-  keepAwake: KeepAwake
-  platform: PlatformFacts
-}

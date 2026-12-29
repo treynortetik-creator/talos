@@ -97,7 +97,7 @@ struct WebWindowTests {
       """
     wv.loadHTMLString(html, baseURL: URL(string: "https://relay.example.com/")!)
     await until { !wv.isLoading }
-    c.deliverForTest(.navigate(path: "/t/general"))
+    c.deliver(.navigate(path: "/t/general"))
     await until { (try? await wv.evaluateJavaScript("typeof window.__got")) as? String == "string" }
     await pump(0.2)
     let top = try await wv.evaluateJavaScript("window.__got") as? String
@@ -140,7 +140,7 @@ struct WebWindowWatchdogTests {
     let (c, wv, retired) = rig(answers: [false, false])
     await c.heartbeatForTest()
     #expect(retired().count == 1 && retired().first === wv, "the old view is retired exactly once")
-    #expect(c.currentWebViewForTest !== wv)
+    #expect(c.webView !== wv)
   }
 
   @Test func onlyTheCurrentViewIsHeardByTheBridge() {
@@ -149,6 +149,6 @@ struct WebWindowWatchdogTests {
     #expect(!c.isCurrentView(nil))
     c.replaceWebViewForTest()
     #expect(!c.isCurrentView(wv), "a retired page can no longer set pageReady or signedIn")
-    #expect(c.isCurrentView(c.currentWebViewForTest))
+    #expect(c.isCurrentView(c.webView))
   }
 }

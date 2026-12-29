@@ -21,7 +21,6 @@ final class DraftNoticeCenter: ObservableObject {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
   }
-  private(set) var copies = 0
   /// Where the digest of the saved copy is kept (the Keychain); tests hand in a memory store.
   var digests: any DraftDigestStore = DraftDigests.store
 
@@ -52,15 +51,10 @@ final class DraftNoticeCenter: ObservableObject {
 
   func copy() {
     guard let n = note else { return }
-    copies += 1
     copyText(n.text)
   }
 
-  func dismiss() {
-    if let p = path() { DraftNote.remove(path: p, digests: digests) }
-    note = nil
-    hide()
-  }
+  func dismiss() { discard() }
 }
 
 @MainActor

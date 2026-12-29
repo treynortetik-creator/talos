@@ -6,26 +6,13 @@ import { SdkUsageEvent, type SdkUsageEventT } from '@talos-app/protocol'
 import type { SdkMessage } from '../sdk-thread/port.ts'
 import { normalizeClaudeTurnTokenUsage } from './claude-turn-token-usage.ts'
 import type { TokenLedger } from './token-ledger.ts'
-import type { Channels } from './transcript-reader.ts'
+import { channelsOf, tokenCount } from './transcript-reader.ts'
 
 export type TurnUsageDeps = {
   ledger: TokenLedger
   now: () => number
   emit?: (e: SdkUsageEventT) => void
   audit: (event: string, fields?: Record<string, string>) => void
-}
-
-const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0)
-
-/** The result's own channel counts, named as the ledger names them. */
-export function resultChannels(usage: unknown): Channels {
-  const u = (usage ?? {}) as Record<string, unknown>
-  return {
-    input: count(u.input_tokens),
-    cacheNew: count(u.cache_creation_input_tokens),
-    cacheRead: count(u.cache_read_input_tokens),
-    output: count(u.output_tokens),
-  }
 }
 
 /**
@@ -45,8 +32,8 @@ export function createTurnUsageHook(
       }
       const endMs = d.now()
       const started = startedAt == null ? Number.NaN : Date.parse(startedAt)
-      const duration = count(result.duration_ms)
-      const tokens = resultChannels(result.usage)
+      const duration = tokenCount(result.duration_ms)
+      const tokens = channelsOf((result.usage ?? {}) as Record<string, unknown>)
       const cost =
         typeof result.total_cost_usd === 'number' && result.total_cost_usd >= 0 ? result.total_cost_usd : undefined
       const turn = await d.ledger.recordLive({

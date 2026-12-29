@@ -3,7 +3,7 @@ import Testing
 @testable import TalosDesktop
 
 fileprivate final class FakePower: PowerSource {
-  var onAC = true
+  var onAC = true; let batteryPercent: Int? = nil
 }
 
 fileprivate final class FakeAssertions: SleepAssertions {
@@ -36,7 +36,7 @@ struct KeepAwakeTests {
 
   @Test func onBatteryHoldsNothingAndLetsGoWhenUnplugged() {
     let (k, p, a) = make(ac: false)
-    k.setEnabled(true)
+    k.setMode(.pluggedIn)
     #expect(a.live.isEmpty)
     #expect(k.status == .waitingForPower)
     p.onAC = true

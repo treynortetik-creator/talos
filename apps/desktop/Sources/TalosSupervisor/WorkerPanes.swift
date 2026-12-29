@@ -1,9 +1,7 @@
 import Foundation
 import TalosDesktopCore
 
-/// Option C: how a worker's pane is read each tick (its state, who owns it, whether it is busy). Split out of `WorkerManager` to keep that
-/// file under the size limit. What a tick has read is shared inside that tick (below), which `WorkerManager` used to ask again for every
-/// decision.
+/// Option C: how a worker's pane is read each tick (its state, who owns it, whether it is busy).
 ///
 /// What a tick has read is kept for the rest of that tick (`TickReads`), so nothing is asked of tmux twice: every launch of tmux costs CPU
 /// and an antivirus scan. The reading is dropped when the tick ends and whenever anything is sent to tmux that is not a read (a key, a

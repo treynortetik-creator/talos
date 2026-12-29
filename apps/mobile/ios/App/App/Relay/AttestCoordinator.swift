@@ -82,8 +82,6 @@ final class AttestCoordinator {
         return { task.cancel() }
     }
 
-    var isRunning: Bool { schedule.isRunning }
-
     /// The controller is going away: nothing more is written into the trust object.
     func stop() {
         stopped = true

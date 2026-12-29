@@ -37,17 +37,3 @@ export function isQuiet(at: Date, qw: QuietWindow, tz: string): boolean {
   const now = localMinutes(at, tz)
   return s < e ? now >= s && now < e : now >= s || now < e
 }
-
-/**
- * The first whole-minute instant at which the window is over. If `at` is not quiet, returns `at` unchanged.
- * Walks minute by minute (at most 48 h), so a window end that falls inside a DST gap still resolves correctly.
- */
-export function nextQuietEnd(at: Date, qw: QuietWindow, tz: string): Date {
-  if (!isQuiet(at, qw, tz)) return at
-  const step = 60_000
-  let t = Math.floor(at.getTime() / step) * step + step
-  for (let i = 0; i < 48 * 60; i++, t += step) {
-    if (!isQuiet(new Date(t), qw, tz)) return new Date(t)
-  }
-  return new Date(t)
-}

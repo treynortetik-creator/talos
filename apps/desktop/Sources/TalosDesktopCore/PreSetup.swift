@@ -175,10 +175,7 @@ public struct PreSetup: Equatable, Sendable {
 
   /// A Settings change while no file exists: hold what the config now says.
   public static func record(_ c: DesktopConfig, in store: SettingsStore) {
-    var p = snapshot(of: c)
-    p.hotkey = store.string(forKey: hotkeyKey)
-    p.captureHotkey = store.string(forKey: captureHotkeyKey)
-    p.save(store)
+    snapshot(of: c).save(store)
   }
 
   /// Import or Adopt is about to create the file: the config it will write, with the held values laid over the current one.

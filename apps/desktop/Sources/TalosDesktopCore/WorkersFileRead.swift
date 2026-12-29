@@ -6,7 +6,6 @@ import Foundation
 /// be read at all is refused, so nothing is saved over it.
 public struct WorkersFileRead: Equatable, Sendable {
   public static let unreadableKey = "unreadable_threads"
-  public static let entriesNoticeId = "workers_entries_unreadable"
   public static let fileNoticeId = "workers_file_unreadable"
   public static let entriesNoticeText =
     "Talos could not read the saved sessions of {threads}. They are kept in workers.json. To start their own sessions again, quit Talos, fix or delete those entries, and open Talos again."

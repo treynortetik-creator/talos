@@ -55,10 +55,10 @@ describe('the steer-move class keeps what it moved', () => {
     const answer = Promise.withResolvers<boolean>()
     const child = { backgroundTasks: () => answer.promise } as unknown as SdkQuery
     move.message(call('t1'), child)
-    move.queued()
+    move.plan()
     clock.advance(3_000)
     state.pointer = 'p-2' // the owner wrote again before the CLI answered
-    move.queued()
+    move.plan()
     answer.resolve(true)
     await flush()
     expect([...move.movedIds()]).toEqual(['t1'])

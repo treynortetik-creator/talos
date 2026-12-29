@@ -107,17 +107,16 @@ export class WorkerEventsFeed {
       return
     }
     this.ok('log_read')
-    let cursor = this.cursor
+    const cursor = this.cursor
     if (!cursor) {
       this.moveTo(all.at(-1) ?? { generation: 0, seq: 0 })
       return
     }
-    let events = all.filter((e) => before(cursor as Cursor, e))
+    let events = all.filter((e) => before(cursor, e))
     const last = all.at(-1)
     if (events.length === 0 && last && before(last, cursor) && !this.reader.skipped) {
       // the log started over below the cursor: what it holds came after the last line this bridge read. Not when a file was
       // skipped: what was read is then only part of the log, and the older part looks like a log that started over.
-      cursor = { generation: 0, seq: 0 }
       events = all
     }
     let moved: Cursor | undefined

@@ -1,10 +1,9 @@
 import Foundation
 import TalosDesktopCore
 
-/// #1827: the grace window. An update that is due while an agent is mid-turn used to wait for every thread to be idle at once, gave up after 2
-/// hours and waited again, and on a Mac whose agents are always working never installed. Now the owner is told, the turns get
-/// `AutoUpdate.graceWindow` (3 minutes) to end, and then the update installs and restarts the agents even if they are still working. All of
-/// them idle sooner: it goes at once. Only the owner's own hands (keys in an attached client, a message just sent) still hold it
+/// #1827: the grace window. An update that is due while an agent is mid-turn would never install on a Mac whose agents are always
+/// working, so the owner is told, the turns get `AutoUpdate.graceWindow` (3 minutes) to end, and then the update installs and restarts
+/// the agents even if they are still working. All of them idle sooner: it goes at once. Only the owner's own hands (keys in an attached client, a message just sent) still hold it
 /// (`UpdateWaitReason.holdsPastGrace`). What the restart cuts off is saved first (`writeInterruptedMarker`) and told after it
 /// (`restartedLine`, `settleRestartedThreads`).
 extension AutoUpdater {
@@ -28,7 +27,7 @@ extension AutoUpdater {
     audit("grace_over", ["version": ready.manifest.version])
     forced = true
     graceOver = true
-    forcedThreads = ForcedThreads(pressedAt: now)
+    forcedThreads = ForcedThreads()
     forcedThreads.skip = true
     forcedWait = QuietWait(since: now)
     forcedOwner = hooks.ownerActivity()

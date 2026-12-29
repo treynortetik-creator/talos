@@ -2,12 +2,6 @@
 // so while text is on the relay can read it),
 // and two buttons (Reply, Approve) that the phone can press without opening the app.
 //
-// STATUS: all three halves are in this tree. The relay and the Mac implement the protocol here; the phone half is the Swift in
-// apps/mobile/ios (TalosPushCore RichPush, TalosPushShared NativeKeyStore, TalosPushExtension NotificationService,
-// App/Plugins TalosQuickAct) and the grant call in apps/web/src/features/pwa/nativePush.ts. The Swift is checked against bytes
-// this side generates (fixtures/push-rich, scripts/gen-push-rich-vectors.ts). What has NOT run is the phone itself: the
-// extension, the shared Keychain and the background buttons need a signed TestFlight build (docs/IOS-PUSH.md says what to try).
-//
 // Three pieces, all inert until a phone has registered a grant:
 //
 //   1. GRANT   `native.grant`: the device key (the one the Mac pinned at enrollment, non-extractable, in the web view)
@@ -503,10 +497,6 @@ export async function openPush(args: {
   }
 }
 
-/**
- * Builds the sealed content for one push, from what the relay already has. Text is cut to fit APNs; nothing here is
- * ever used for the alert Apple sees.
- */
 export function normalizeNoticeText(text: string): string {
   return text.replace(/\s+\n/g, '\n').trim()
 }

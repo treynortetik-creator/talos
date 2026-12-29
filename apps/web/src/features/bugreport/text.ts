@@ -3,9 +3,7 @@ import type { BugReportDestinationT } from '@talos-app/protocol'
 // The words of the bug reporter. One copy: the dialog, the phone sheet, the palette item and the Help page read these.
 export const BUG_TEXT = {
   title: 'Report a bug',
-  paletteLabel: 'Report a bug',
   helpRow: 'Report a bug',
-  helpRowNote: 'Take a picture of this screen, mark it up and send it with the details below.',
   screenshotTaken: (time: string, where: string) => `Screenshot taken ${time} · ${where}`,
   tools: { pen: 'Pen', arrow: 'Arrow', box: 'Box', text: 'Text', blur: 'Blur', undo: 'Undo' },
   inks: ['Amber ink', 'Blue ink', 'White ink'],
@@ -28,7 +26,6 @@ export const BUG_TEXT = {
   messages: 'Last 5 messages in this thread',
   preview: 'Preview everything that will be sent',
   previewTitle: 'Everything that will be sent',
-  previewClose: 'Close preview',
   privacy:
     'Keys, sign-in codes and your home folder are removed. Blur anything else on the screenshot. Opening this form brings recent errors and log lines from your Mac to this screen, through your Talos server, which doesn’t store them. The report is sent only when you press Send.',
   /** Where the report goes, as the relay says (`null` while it has not said, or could not). */
@@ -70,7 +67,6 @@ export const BUG_TEXT = {
   pictureUnreadable: "That file isn't a picture this app can open.",
   phone: {
     cancel: 'Cancel',
-    title: 'Report a bug',
     send: 'Send',
     previewRow: 'Versions, recent errors, cleaned logs',
     previewAction: 'Preview',

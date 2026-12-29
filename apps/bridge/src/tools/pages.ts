@@ -97,7 +97,6 @@ function pageBytes(ctx: BridgeContext, args: Record<string, unknown>): Uint8Arra
     throw new ToolError('give exactly one of html or file_path')
   if (args.file_path === undefined) {
     const html = new TextEncoder().encode(needStr(args, 'html'))
-    if (html.length === 0) throw new ToolError('html is empty')
     if (html.length > PAGE_LIMITS.versionBytes) throw new ToolError('html is over 10 MB')
     return html
   }

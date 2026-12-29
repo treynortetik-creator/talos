@@ -14,7 +14,7 @@ export function claudeConfigDir(home: string, configured?: string): string {
 }
 
 /** Main's Claude Code config folder: its own CLAUDE_CONFIG_DIR (from the login shell or the settings), else ~/.claude. */
-export function mainClaudeDir(mainEnv: Record<string, string>, userHome: string): string {
+export function mainClaudeDir(mainEnv: Record<string, string | undefined>, userHome: string): string {
   try {
     return claudeConfigDir(userHome, mainEnv.CLAUDE_CONFIG_DIR || undefined)
   } catch {

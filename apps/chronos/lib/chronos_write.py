@@ -20,11 +20,9 @@ import threading
 import chronoslib as C
 
 MAX_API_PROMPT = 16 * 1024            # bytes; what the API accepts. A longer prompt on disk is read-only for it.
-MAX_UI_PROMPT = 200_000               # the Chronos web UI has always allowed this much
 _THREAD = threading.RLock()
 _local = threading.local()
 C0 = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-WEEKDAYS = C.DAY_NAMES
 
 
 class WriteError(Exception):
@@ -116,10 +114,7 @@ def snapshot_prompt(cfg, jid):
 
 
 def read_jobs(cfg):
-    try:
-        return C.load_jobs(cfg)
-    except FileNotFoundError:
-        return []
+    return C.load_jobs(cfg)
 
 
 def write_jobs(cfg, jobs):
@@ -236,20 +231,16 @@ def check_model(cfg, m):
     return m
 
 
-def check_prompt(text, ui=False):
+def check_prompt(text):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("the prompt is empty")
     n = len(text.encode("utf-8"))
     if "\x00" in text:
         raise ValueError("binary content refused")
-    if ui:
-        if n > MAX_UI_PROMPT:
-            raise ValueError("prompt.md is too large (200 KB max)")
-    else:
-        if n > MAX_API_PROMPT:
-            raise ValueError("the prompt is longer than 16 KiB")
-        if C0.search(text):
-            raise ValueError("the prompt has control characters (only newline and tab are allowed)")
+    if n > MAX_API_PROMPT:
+        raise ValueError("the prompt is longer than 16 KiB")
+    if C0.search(text):
+        raise ValueError("the prompt has control characters (only newline and tab are allowed)")
     return text
 
 
@@ -284,7 +275,7 @@ def when_to_fields(when):
     return f
 
 
-def _check_fields(cfg, d, ui=False):
+def _check_fields(cfg, d):
     """Validate + normalize a dict of draft fields (all or some). Returns the normalized dict; raises WriteError(schedule_invalid)."""
     out, errs = {}, []
 
@@ -317,10 +308,7 @@ def _check_fields(cfg, d, ui=False):
             clean, e2 = C.validate_schedule({"once": f["once"], "time": f["time"], "days": f["days"], "times": f.get("times"), "catchup_min": 180})
             if e2:
                 raise ValueError("; ".join(e2))
-            probe = {"enabled": True, "catchup_min": 180, "time": clean["time"], "days": clean["days"], "once": clean.get("once")}
-            if clean.get("times") is not None:
-                probe["times"] = clean["times"]
-            out["when"] = C.when_obj(probe)
+            out["when"] = C.when_obj(clean)
             out["_sched"] = clean
         except (ValueError, KeyError, TypeError) as e:
             bad("when", str(e))
@@ -371,7 +359,7 @@ def _check_fields(cfg, d, ui=False):
                 bad("meta", str(e))
     if "prompt" in d:
         try:
-            out["prompt"] = check_prompt(d["prompt"], ui)
+            out["prompt"] = check_prompt(d["prompt"])
         except ValueError as e:
             bad("prompt", str(e))
     if errs:
@@ -467,7 +455,7 @@ def _check_once_runner(cfg, job):
         raise invalid("runner", "a one-shot with runner session can fire only when session_runner is talos; use runner headless, or switch the session runner")
 
 
-def plan_change(cfg, change, jobs, ui=False):
+def plan_change(cfg, change, jobs):
     """Validate a change against the current jobs. Never writes. Returns (normalized_change, plan).
     plan = {op, id, old, new (record or None), prompt (bytes or None = unchanged), etag (the etag the write produces, None for delete)}."""
     if not isinstance(change, dict) or change.get("op") not in ("create", "update", "delete", "adopt"):
@@ -483,7 +471,7 @@ def plan_change(cfg, change, jobs, ui=False):
         if missing:
             raise WriteError("schedule_invalid", "missing: " + ", ".join(missing), [{"path": "draft." + k, "message": "required"} for k in missing])
         try:
-            n = _check_fields(cfg, d, ui)
+            n = _check_fields(cfg, d)
         except WriteError as e:
             for f in e.fields:
                 f["path"] = "draft." + f["path"]
@@ -534,7 +522,7 @@ def plan_change(cfg, change, jobs, ui=False):
     if cur_runner == "both" and "runner" not in change["set"]:
         raise invalid("runner", "this job runs in the session with a background backup; choose a runner (session or headless) to edit it")
     try:
-        n = _check_fields(cfg, change["set"], ui)
+        n = _check_fields(cfg, change["set"])
     except WriteError as e:
         for f in e.fields:
             f["path"] = "set." + f["path"]
@@ -572,13 +560,13 @@ def validate_change(cfg, change):
 
 
 # --------------------------------------------------------------------------- the single writer
-def apply_change(cfg, change, expected_etag, via="api_apply", ui=False, normalized_only=True):
+def apply_change(cfg, change, expected_etag, via="api_apply", normalized_only=True):
     """Apply one change under the jobs flock: re-validate, refuse if the change is not already normalized or if the etag it
     would produce is not `expected_etag`, then write the prompt (byte-exact), jobs.json and the approved record together.
     Returns {"ok": True, "etag": <new etag or None for delete>}."""
     with jobs_lock(cfg):
         jobs = read_jobs(cfg)
-        normalized, plan = plan_change(cfg, change, jobs, ui)
+        normalized, plan = plan_change(cfg, change, jobs)
         if normalized_only and normalized != change:
             raise WriteError("schedule_invalid", "the change is not normalized; send the `normalized` value validate returned",
                              [{"path": "", "message": "not normalized"}])
@@ -738,10 +726,7 @@ def delete_files(cfg, jid, jobs):
                 shutil.rmtree(old, ignore_errors=True)       # everything is in the archive by now
         _put_texts(arch, linked)
     for p in (os.path.join(cfg["paused_dir"], jid), C.approved_path(cfg, jid), C.limit_hold_path(cfg, jid)):
-        try:
-            os.remove(p)
-        except OSError:
-            pass
+        C._unlink_quiet(p)
     TR.delete_secret(cfg, jid)
     TR.clear_queue(cfg, jid)
     try:

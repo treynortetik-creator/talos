@@ -22,7 +22,8 @@ afterEach(async () => {
   cdp = undefined
 })
 
-async function start(o: { password?: () => Promise<string>; browser?: boolean } = {}) {
+type Profiles = Record<string, { name: string; active_time?: number }>
+async function start(o: { password?: () => Promise<string>; browser?: boolean; profiles?: Profiles } = {}) {
   cdp = new FakeCdp()
   const keeper: ChromeLike = {
     reachable: true,
@@ -34,6 +35,7 @@ async function start(o: { password?: () => Promise<string>; browser?: boolean } 
   const asked = { n: 0 }
   const dir = chromeDir({
     version: 24,
+    ...(o.profiles ? { profiles: o.profiles } : {}),
     // the card's import judges expiry on the bridge's clock (the real one, which the hostile lane shifts), so these stay valid far
     // ahead of any run; the fixture's default (NOW_SEC + a day) would be in the past from 2027-01-16
     cookies: [
@@ -80,6 +82,16 @@ async function offer(x: Harness) {
   await eventually(() => expect(cardsOf(x)).toHaveLength(1))
   return cardsOf(x)[0] as CardT
 }
+
+test('with more than five Chrome profiles the card offers the five used last and says how many are left out', async () => {
+  const profiles = Object.fromEntries(
+    [1, 2, 3, 4, 5, 6, 7].map((i) => [`Profile ${i}`, { name: `P${i}`, active_time: i }]),
+  )
+  const { x } = await start({ profiles })
+  const card = await offer(x)
+  expect((card.payload as { options: string[] }).options).toEqual(['P7', 'P6', 'P5', 'P4', 'P3', 'Not now'])
+  expect(JSON.stringify(card)).toContain('2 more Chrome profiles are not shown.')
+})
 
 describe('the owner answers', () => {
   test('a profile imports its cookies into the panel browser without disclosing them on the relay', async () => {

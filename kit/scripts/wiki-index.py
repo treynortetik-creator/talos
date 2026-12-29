@@ -94,10 +94,6 @@ def _scalar2(raw):
     return re.sub(r"\s+#.*$", "", raw).strip(), True
 
 
-def _scalar(raw):
-    return _scalar2(raw)[0]
-
-
 def _fields(fm):
     """{key: one-line text} for the top-level keys of a frontmatter block."""
     lines = fm.splitlines()

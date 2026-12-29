@@ -30,7 +30,14 @@ import {
   writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { AGENTS_MD_DIFF_MAX, AGENTS_MD_MAX_BYTES, AGENTS_MD_WORDING, type FrameOf, lineDiff } from '@talos-app/protocol'
+import {
+  AGENTS_MD_DIFF_MAX,
+  AGENTS_MD_MAX_BYTES,
+  AGENTS_MD_WORDING,
+  clipUnits,
+  type FrameOf,
+  lineDiff,
+} from '@talos-app/protocol'
 import { openLooked, openResolvedNoFollow } from '../safe-open.ts'
 import { ReadError } from '../v2-seams.ts'
 
@@ -201,8 +208,8 @@ export class AgentsMdService {
     const CUT = '\n… (cut)'
     const room = ANSWER_JSON_MAX - used - jsonBytes(CUT)
     if (room < 64) return {}
-    let body = wholeCut(diff, AGENTS_MD_DIFF_MAX)
-    while (body.length > 0 && jsonBytes(body) > room) body = wholeCut(body, body.length >> 1)
+    let body = clipUnits(diff, AGENTS_MD_DIFF_MAX)
+    while (body.length > 0 && jsonBytes(body) > room) body = clipUnits(body, body.length >> 1)
     if (!body) return {}
     return { outside_diff: body.length < diff.length ? `${body}${CUT}` : body }
   }
@@ -220,13 +227,6 @@ export class AgentsMdService {
     })
     return run
   }
-}
-
-/** The first `end` UTF-16 units of `s`, moved back so a surrogate pair is never split. */
-function wholeCut(s: string, end: number): string {
-  if (end >= s.length) return s
-  const c = s.charCodeAt(end - 1)
-  return s.slice(0, c >= 0xd800 && c <= 0xdbff ? end - 1 : end)
 }
 
 /** AGENTS.md as it is now, through one handle that follows no link anywhere in the path. */

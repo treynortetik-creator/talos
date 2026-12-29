@@ -9,7 +9,7 @@ test('the ps start time used by join is stable across caller time zones', () => 
       [
         process.execPath,
         '-e',
-        `import { joinLockStartTime } from ${JSON.stringify(src)}; console.log(joinLockStartTime(${process.pid}, 'darwin'))`,
+        `import { processStartTime } from ${JSON.stringify(src)}; console.log(processStartTime(${process.pid}, { platform: 'darwin' }))`,
       ],
       { env: { ...process.env, TZ: tz }, stdout: 'pipe', stderr: 'pipe' },
     )

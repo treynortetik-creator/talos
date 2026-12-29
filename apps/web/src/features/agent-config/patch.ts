@@ -1,13 +1,6 @@
 // Draft ⇄ config.patch for the Agent settings section. Pure: builds an RFC 7386 merge patch that touches only
 // allowlisted fields (CONFIG_PATCH_ALLOWLIST) and only what the owner actually changed.
-import {
-  type AgentConfigT,
-  applyMergePatch,
-  checkConfigPatch,
-  isIanaZone,
-  isInheritedName,
-  type ThreadT,
-} from '@talos-app/protocol'
+import { type AgentConfigT, applyMergePatch, isIanaZone, isInheritedName, type ThreadT } from '@talos-app/protocol'
 
 export type AgentDraft = {
   agentName: string
@@ -49,11 +42,6 @@ export function validateDraft(d: AgentDraft): DraftIssues {
   if (on.length < 1 || on.length > 40) issues.ownerName = 'Use 1 to 40 characters.'
   if (!isIanaZone(d.timezone)) issues.timezone = 'Pick a timezone from the list, like UTC or Europe/Paris.'
   return issues
-}
-
-/** What the patch would produce, checked against the allowlist: the UI never sends a forbidden path. */
-export function patchIsAllowed(patch: Record<string, unknown>): boolean {
-  return checkConfigPatch(patch).ok
 }
 
 export function previewConfig(base: AgentConfigT, patch: Record<string, unknown>): unknown {

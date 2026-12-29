@@ -21,10 +21,7 @@ export const STEER_MOVE_RETRY_MS = 1_000
 /** How long asking goes on, counted from the first ask (ms). */
 export const STEER_MOVE_WINDOW_MS = 15_000
 
-/**
- * The tools moved to the background: commands only. T3 also moves a running subagent (Agent, Task); here that is left out. A command
- * asks for nothing once it runs.
- */
+/** The tools moved to the background: commands only, which ask for nothing once they run. */
 export const MOVABLE = new Set(['Bash', 'PowerShell'])
 
 type MovePort = Pick<SdkThreadPort, 'clock' | 'audit'>

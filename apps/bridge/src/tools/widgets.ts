@@ -155,12 +155,8 @@ export const widgetDelete: ToolRecord = {
     required: ['thread_id', 'widget_id'],
   },
   async handler(ctx, args) {
-    try {
-      const store = new WidgetStore(ctx.store)
-      store.delete(named(ctx, store, needStr(args, 'widget_id')).id)
-      return ok('deleted')
-    } catch (e) {
-      return problem(e)
-    }
+    const store = new WidgetStore(ctx.store)
+    store.delete(named(ctx, store, needStr(args, 'widget_id')).id)
+    return ok('deleted')
   },
 }

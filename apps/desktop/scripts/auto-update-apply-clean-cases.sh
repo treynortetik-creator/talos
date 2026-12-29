@@ -2,8 +2,6 @@
 # The clean-check cases of auto-update-apply-test.sh (#1322: what Talos builds and the repo ignores is not a change; tracked edits, stray
 # files, .git/info/exclude and a planted .gitignore still are). Not run alone: the test sources it after the other clean cases, so it
 # shares that file's trees (A, B), fresh/pre/prepare, res, head_is, pre_refused and ok/bad.
-# what Talos builds in its own clone (the local relay's apps/web/dist and apps/relay/dist, kit bytecode) and config the repo ignores on
-# purpose are not changes of its own (#1322); a tracked edit, a stray file and a file hidden by .git/info/exclude still are, named
 made() { mkdir -p "$T/co/apps/web/dist/assets" "$T/co/apps/relay/dist" "$T/co/kit/scripts/__pycache__"; echo a > "$T/co/apps/web/dist/assets/a.js"
   echo r > "$T/co/apps/relay/dist/index.js"; echo b > "$T/co/kit/scripts/__pycache__/x.pyc"; echo k=v > "$T/co/.env.railway"; }
 fresh; made; pre; rc=$?

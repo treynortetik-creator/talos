@@ -403,16 +403,9 @@ export class TurnPush {
     if (raw === undefined) return undefined
     try {
       const o = JSON.parse(raw) as Partial<Stored>
-      if (typeof o.thread === 'string' && typeof o.text === 'string' && typeof o.at === 'number')
-        return {
-          earlier: Array.isArray(o.earlier) ? o.earlier.filter(isOwed).map(stripped) : [],
-          thread: o.thread,
-          text: o.text,
-          at: o.at,
-          first: typeof o.first === 'number' ? o.first : o.at,
-          heardAt: typeof o.heardAt === 'number' ? o.heardAt : o.at,
-          ...(typeof o.seen === 'number' ? { seen: o.seen } : {}),
-        }
+      const { earlier } = o
+      if (isOwed(o))
+        return { earlier: Array.isArray(earlier) ? earlier.filter(isOwed).map(stripped) : [], ...stripped(o) }
     } catch {
       // unreadable: still owed, with no words
     }

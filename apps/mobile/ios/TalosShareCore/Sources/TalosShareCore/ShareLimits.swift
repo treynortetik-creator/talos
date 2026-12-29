@@ -1,5 +1,3 @@
-import Foundation
-
 /// The relay's share limits (packages/protocol/src/share.ts `SHARE_LIMITS`, `SharePostBody`). Lengths are UTF-16 code
 /// units because the relay measures JavaScript string length.
 public enum ShareLimits {

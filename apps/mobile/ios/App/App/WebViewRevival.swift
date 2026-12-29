@@ -16,13 +16,9 @@ enum PagePulse: Equatable {
 /// The page can be dead or stuck while the shell thinks it is fine. iOS can kill the web content process while the app is in
 /// the background (WebKit does not always report that), and a web process that does not wake up leaves a black view that never
 /// answers a touch, with `webView.url` still the relay URL, so `needsRetry` says "fine". On every return to the front this
-/// asks the page a trivial question and acts only when it is not there:
-///  - no URL (and no load running): load the start URL;
-///  - the process is gone: leave it to the load that follows a process death for a moment, then load the page again if
-///    nothing is loading;
-///  - the document is empty and nothing is loading: load the page again;
-///  - no answer: ask once more, with more time (a page that is busy waking up answers late). Only a second silence means
-///    the process is stuck, and a load would queue behind it, so the web view is built again.
+/// asks the page a trivial question and acts only when it is not there. A process that is gone is left to the load that follows a
+/// process death for a moment. No answer is asked once more, with more time (a page that is busy waking up answers late): only a second
+/// silence means the process is stuck, and a load would queue behind it, so the web view is built again.
 ///
 /// While a check has gone on longer than `noticeDelay` the owner sees "Reconnecting…" (`waiting`), never a bare black view.
 ///
@@ -53,15 +49,9 @@ final class WebViewRevival {
     private var checking = false
     private var noticeUp = false
 
-    /// - hasPage: the web view has a URL (nil after a process death that took the document with it).
     /// - isBusy: a load is running or the offline page is up. A load that is already going is never replaced by a reload; it does
     ///   not stop the check for a stuck process, which a loading page cannot hide from.
-    /// - isActive: the app is in front and taking input.
     /// - hop: runs the closure after one turn of the run loop.
-    /// - after: runs the closure after the given time.
-    /// - waiting: true while a check has been open for longer than `noticeDelay` (the "Reconnecting…" notice), then false.
-    /// - reload: loads the page again, on the route it was on.
-    /// - rebuild: replaces the web view (and its web process) with a new one.
     init(hasPage: @escaping () -> Bool, isBusy: @escaping () -> Bool, isActive: @escaping () -> Bool,
          ping: @escaping Ping, hop: @escaping (@escaping () -> Void) -> Void,
          after: @escaping (TimeInterval, @escaping () -> Void) -> Void, waiting: @escaping (Bool) -> Void,

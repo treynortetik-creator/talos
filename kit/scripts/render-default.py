@@ -17,7 +17,6 @@ VALUES = {
     "FAMILIAR_TONE": "Plain, brief, no filler.",
     "DATE": datetime.date.today().isoformat(),
 }
-PLACEHOLDER_MARKER = "<!-- talos:placeholder -->"
 # sha256 of the shipped kit/CLAUDE.md. Pinned here because in an installed agent this script sits beside the live
 # CLAUDE.md, so "the shipped file" is not on disk to compare with. scripts/kit-default-agent.test.ts keeps it in step.
 PLACEHOLDER_SHA256 = "7d380cb6a4d6a00d1d48b5804038156677c05268b55ca0da83e77f7812204724"

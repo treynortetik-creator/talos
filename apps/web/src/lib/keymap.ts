@@ -3,8 +3,6 @@
 //
 // The owner's own bindings are a separate thing. `resolveKeymap(DEFAULT_KEYMAP, overrides)` lays an override map over the defaults and
 // returns a new table; the defaults are never edited, so an update that ships new defaults cannot overwrite what the owner chose.
-// Not built yet (a later package): the rebinding screen, the per-device overrides file, and the named event `keymap:changed` that
-// the screen will emit when a binding changes. Nothing emits it today.
 //
 // Cmd+N is not here on purpose: browsers keep it for a new window and the Mac app's menu already gives it to Quick message, so
 // "New thread" has no chord and lives in the palette. Cmd+[ and Cmd+] are Mac-app-only (in a browser they stay Back and Forward).

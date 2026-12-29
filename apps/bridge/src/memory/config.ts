@@ -65,12 +65,7 @@ export function parseMemoryConfig(raw: unknown, home: string, replacing?: RootMa
   } catch {
     return bad(`memory.json: agent_dir ${o.agent_dir} does not exist`)
   }
-  let homeReal = home
-  try {
-    homeReal = realpathSync(home)
-  } catch {
-    // a missing app home cannot be the agent dir
-  }
+  const homeReal = safeReal(home) // a missing app home cannot be the agent dir
   // / , your home folder, anything that contains it (/Users), and the Talos app folder or anything that contains it
   if (within(agentReal, safeReal(homedir())) || within(agentReal, homeReal))
     return bad(

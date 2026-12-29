@@ -69,12 +69,16 @@ public enum JoinCopy {
   public static let copyDetails = "Copy details"
   public static let copied = "Copied"
   public static let copyForIT = "Copy for your IT team"
+  private static func hasPort(_ host: String) -> Bool {
+    guard let colon = host.lastIndex(of: ":") else { return false }
+    return !host[colon...].contains("]") && host[host.index(after: colon)...].allSatisfy(\.isNumber)
+  }
   /// The request a sentence holds for the company's IT team (the words in quotes after "ask your IT team:"), with the server's address
   /// when the sentence doesn't name it; nil when it holds none.
   public static func forIT(_ line: String, host: String? = nil) -> String? {
     // nothing answered: the sentence only offers the request (join-text.ts noAnswer), as a typing mistake looks the same
     if line.hasSuffix("Copy a request for your IT team.") {
-      return host.map { "Please let this Mac reach \($0) on port 443, WebSocket included." }
+      return host.map { "Please let this Mac reach \($0)\(hasPort($0) ? "" : " on port 443"), WebSocket included." }
     }
     guard let ask = line.range(of: "sk your IT team: \""), let end = line[ask.upperBound...].firstIndex(of: "\"") else { return nil }
     let please = String(line[ask.upperBound..<end])
@@ -118,16 +122,5 @@ public enum JoinCopy {
     case .unreadable: return unreadable
     case .cannotRun: return cannotRun
     }
-  }
-
-  /// What a screen can show on its own (the command's own sentences come from it and are shown as they are).
-  public static var all: [String] {
-    [
-      choiceTitle, choiceBody, title, firstRunTitle, refusedTitle, firstRunBody, whatInvite, whatInviteAnswer, body, goOn, withoutInvite, fieldLabel, fieldHint, lost, confirm, joinButton, back,
-      joining, joined, startButton, closeButton, tryAgain, switchButton, keepButton,
-      goBack(host: "talos.example.com"), askDiscard(why: "A sentence."), discardButton, notNow, discarding, undoNeededButton, rejoinButton, askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, copyForIT, oldServerWarning(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerMoved(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerNotMoved,
-      oldServerLeftInPlace, oldServerStuck(folder: "~/.config/talos/app/app-old-2026-12-13"), startedNote, restartNote, restartButton, settingsButton,
-      notALink, noCode, timedOut, unreadable, cannotRun, repairStuck,
-    ]
   }
 }

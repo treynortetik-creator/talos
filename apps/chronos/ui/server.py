@@ -24,7 +24,6 @@ Security model
     even to READ file contents (see agent_files.py)
 """
 import datetime
-import fcntl
 import hashlib
 import hmac
 import json
@@ -32,7 +31,6 @@ import mimetypes
 import os
 import re
 import secrets
-import shutil
 import sys
 import threading
 import time
@@ -70,7 +68,6 @@ MAX_TRIGGERS = 8
 ID_RE = C.ID_RE
 MAX_PROMPT = 200_000
 MAX_VIEW_BYTES = 600_000
-GRACE_MIN = CFG["grace_min"]
 STRIP_DAYS = 14
 
 LOCK = threading.RLock()
@@ -91,40 +88,8 @@ def read_text(path, default=""):
         return default
 
 
-def atomic_write(path, text, mode=None):
-    """Write text to path via a same-directory temp file + os.replace. Keeps the old file's mode."""
-    d = os.path.dirname(path)
-    os.makedirs(d, exist_ok=True)
-    if mode is None:
-        try:
-            mode = os.stat(path).st_mode & 0o777
-        except OSError:
-            mode = 0o644
-    tmp = os.path.join(d, ".%s.tmp.%d.%s" % (os.path.basename(path), os.getpid(), secrets.token_hex(3)))
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(text)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
-
-
 def sha(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def stamp():
-    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-
-
-def unique_path(d, base, suffix):
-    os.makedirs(d, exist_ok=True)
-    p = os.path.join(d, base + suffix)
-    n = 1
-    while os.path.exists(p):
-        n += 1
-        p = os.path.join(d, "%s-%d%s" % (base, n, suffix))
-    return p
 
 
 def now():
@@ -412,7 +377,7 @@ def global_status():
 def snapshot_text(jid, text, label):
     """Store a copy of text as history/<id>/<ts>-<label>."""
     d = os.path.join(HISTORY_DIR, jid)
-    p = unique_path(d, stamp() + "-" + label.rsplit(".", 1)[0], "." + label.rsplit(".", 1)[1])
+    p = W._unique(d, W._stamp() + "-" + label.rsplit(".", 1)[0], "." + label.rsplit(".", 1)[1])
     with open(p, "w", encoding="utf-8") as fh:
         fh.write(text)
     return p
@@ -514,7 +479,7 @@ def write_prompt(jid, content, base_sha):
         settings_clean = rec is not None and C.record_content_hash(
             job_rec, (rec.get("prompt") or "").encode("utf-8"), C._read_bytes(C.guard_file(CFG, jid))) == rec["content_hash"] \
             and (rec.get("guard") is None) == (not os.path.isfile(C.guard_file(CFG, jid)))
-        atomic_write(path, content)
+        W.atomic_write(path, content)
         if settings_clean:
             W.approve(CFG, job_rec, "ui")
         return {"saved": True, "sha": sha(content), "snapshot": os.path.basename(snap) if snap else None}
@@ -546,10 +511,7 @@ def update_schedule(jid, body):
         job = find_job(jobs, jid)
         was_clean = not C.changed_outside(CFG, job)
         if C.clock_on(job):
-            merged = {k: job.get(k) for k in ("time", "days", "once", "catchup_min")}
-            for k in ("time", "days", "once", "catchup_min"):
-                if k in body:
-                    merged[k] = body[k]
+            merged = {k: body.get(k, job.get(k)) for k in ("time", "days", "once", "catchup_min")}
             revert = "times" in body and body["times"] is None and C.is_times(job)
             if revert:
                 # an explicit `times: null` turns the job back into a plain single-time job (the form's `time`, else the first of the list)
@@ -804,10 +766,7 @@ def create_job(body):
     if mode == "once" and C.parse_once(clean["once"]) <= now() - datetime.timedelta(minutes=1):
         raise ApiError(422, "that one-shot time is already in the past")
     with JobsLock():
-        try:
-            jobs = load_jobs()
-        except FileNotFoundError:
-            jobs = []
+        jobs = load_jobs()
         if any(j.get("id") == jid for j in jobs) or os.path.exists(os.path.join(JOBS_DIR, jid)):
             raise ApiError(409, "a job with that id already exists")
         stamp_now = iso(now())
@@ -896,11 +855,8 @@ def preview(q):
     clean, errors = C.validate_schedule(fields)
     res = {"ok": not errors, "errors": errors, "text": "", "next": []}
     if not errors:
-        job = {"time": clean["time"], "days": clean["days"], "once": clean.get("once")}
-        if clean.get("times") is not None:
-            job["times"] = clean["times"]
-        res["text"] = C.english(job)
-        res["next"] = [iso(x) for x in C.next_fires(job, now(), 3)]
+        res["text"] = C.english(clean)
+        res["next"] = [iso(x) for x in C.next_fires(clean, now(), 3)]
         if clean.get("once") and not res["next"]:
             res["errors"] = ["that one-shot time has already passed"]
             res["ok"] = False

@@ -20,10 +20,6 @@ public struct CompanionFeed: Equatable, Sendable {
   public struct LastReply: Equatable, Sendable {
     public var threadId: String
     public var seq: Int
-    public init(threadId: String, seq: Int) {
-      self.threadId = threadId
-      self.seq = seq
-    }
   }
 
   public var link: Link
@@ -51,27 +47,6 @@ public struct CompanionFeed: Equatable, Sendable {
   ]
   /// Newer pages add these; an older page omits them.
   static let optionalKeys: Set<String> = ["viewing", "held", "replies_epoch"]
-
-  public init(
-    link: Link, macOnline: Bool, busy: Bool, needs: Int = 0, working: Int = 0, queued: Int = 0, onCall: Int = 0,
-    unread: Int = 0, failed: Int = 0, rows: [Row] = [], lastReply: LastReply? = nil, viewing: String? = nil, held: [HeldReply] = [],
-    repliesEpoch: Int? = nil
-  ) {
-    self.link = link
-    self.macOnline = macOnline
-    self.busy = busy
-    self.needs = needs
-    self.working = working
-    self.queued = queued
-    self.onCall = onCall
-    self.unread = unread
-    self.failed = failed
-    self.rows = rows
-    self.lastReply = lastReply
-    self.viewing = viewing
-    self.held = held
-    self.repliesEpoch = repliesEpoch
-  }
 
   /// Decodes the fields of a `companion_state` object (the `type` key already checked). nil = the frame is invalid, and
   /// the caller clears the feed rather than keep an old one standing.
@@ -157,13 +132,6 @@ public struct CompanionReply: Equatable, Sendable {
   public var truncated: Bool
 
   public static let maxText = 500
-
-  public init(req: String, threadId: String, text: String?, truncated: Bool) {
-    self.req = req
-    self.threadId = threadId
-    self.text = text
-    self.truncated = truncated
-  }
 
   static func decode(_ o: [String: Any]) -> CompanionReply? {
     guard Set(o.keys) == ["type", "req", "thread_id", "text", "truncated"],

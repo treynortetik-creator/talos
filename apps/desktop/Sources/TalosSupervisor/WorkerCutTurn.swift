@@ -49,12 +49,6 @@ struct CutTurnFacts {
 extension WorkerManager {
   func cutPath(_ id: String) -> String { CutTurn.path(talosHome: options.talosHome, threadId: id) }
 
-  func noteCutScreen(_ id: String, rows: [String]) {
-    let read = CutTurnScreen.read(rows)
-    rt[id]?.cut.planMode = read.planMode
-    rt[id]?.cut.escaped = read.escaped
-  }
-
   /// A pane that went quiet ends the turn. A re-run's turn is on file from its start, and is over only once it has been seen running.
   func noteTurnState(_ id: String, busy: Bool, now t: Double) {
     noteTurnBound(id, busy: busy, now: t)
@@ -95,7 +89,9 @@ extension WorkerManager {
 
   /// What every look at a live pane keeps: the screen's marks, and the groups the session's descendants lead (`CutTurnGroups`).
   func noteCutLook(_ id: String, rows: [String]) {
-    noteCutScreen(id, rows: rows)
+    let read = CutTurnScreen.read(rows)
+    rt[id]?.cut.planMode = read.planMode
+    rt[id]?.cut.escaped = read.escaped
     noteCutGroups(id)
   }
 

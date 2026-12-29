@@ -316,11 +316,9 @@ final class CameraPreviewView: UIView {
         }
     }
 
-    /// False when the preview has no connection yet or does not support that angle (then nothing changes).
-    @discardableResult
-    func applyRotation(_ angle: CGFloat) -> Bool {
-        guard let connection = previewLayer.connection, connection.isVideoRotationAngleSupported(angle) else { return false }
+    /// Nothing changes when the preview has no connection yet or does not support that angle.
+    func applyRotation(_ angle: CGFloat) {
+        guard let connection = previewLayer.connection, connection.isVideoRotationAngleSupported(angle) else { return }
         connection.videoRotationAngle = angle
-        return true
     }
 }

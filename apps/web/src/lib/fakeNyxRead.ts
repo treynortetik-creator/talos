@@ -40,11 +40,7 @@ export function createFakeNyxRead(d: { macOnline: () => boolean; nyxUrl: () => s
     async signIn() {
       online()
       signedIn = true
-      const base = d.nyxUrl()
-      return {
-        state: 'signed_out',
-        url: `${base ? new URL(base).origin : 'https://nyx.example.com'}/authorize?client_id=fake`,
-      }
+      return { state: 'signed_out', url: fakeAuth(d.nyxUrl()) }
     },
     async search(q) {
       online()

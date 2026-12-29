@@ -1,8 +1,8 @@
 // The live permission card (docs/CLAUDE-CODE.md C3.2, C3.9). Claude Code asked to run a tool; the bridge turned the request into
 // this card. The same card on a computer and a phone: a plain title and one sentence made from the real call (plain-call.ts), else
 // Talos's explanation, else a line that says Talos can't check it, with the agent's own words under it. Every warning stands on the face. The exact call and the agent's own
-// words, always in quotes, are behind Details, which opens in place. One tap answers (owner, 2026-11-21: "If I click Approve, it's
-// approved"); nothing has to be opened first, and what is signed is the card as the bridge composed it, whatever words are drawn.
+// words, always in quotes, are behind Details, which opens in place. One tap answers: nothing has to be opened first, and what
+// is signed is the card as the bridge composed it, whatever words are drawn.
 // Allow exists only when the card is exactly what the bridge composed (permissionCardAllowsPrimary, the same function the bridge
 // re-checks). Hidden and direction-changing characters are shown as visible markers. Deny is always there. "Allow this until your agent
 // restarts" (in Details) and "Always Allow" show only when Claude Code offered a plain rule that has content (`session_allow`,

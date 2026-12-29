@@ -1,14 +1,9 @@
 // `talos-app repair-agent-folder <dir> [--json] [--yes] [--no-layout]`: one idempotent action that makes an agent folder from an
 // OLDER Talos (an old Agent Kit, an old clone) work with THIS install. Run by the Talos app and by install.sh, never by a session
 // (it refuses under CLAUDECODE or a worker nonce, and talos.ts / the guards list it as app-only). It changes only what is Talos's own:
-//   1. the talos-app server in <dir>/.mcp.json (command and cli path now run this clone; the owner's other servers stay);
-//   2. the launch script start-talos.sh, when this installer wrote it and its "# talos-clone:" line names another clone: only that
-//      clone's path is replaced, in the clone line and the exec line; the owner's other edits stay;
-//   3. bridge.pid / bot.pid files whose process is not running (runtime state, never the owner's notes);
-//   4. the kit's hook registrations in .claude/settings.json (settings-merge.py, which only ever adds; only hooks whose script is in
-//      the folder's hooks/) and, when the guards are installed, `guards refresh` (re-pins them to this bun and this clone);
-//   5. an old plain layout (hooks/ and scripts/ as real folders) moves onto the plugin layout with the kit's own migration
-//      (talos-migrate.py, the move `talos update` runs), when a release is installed and the folder is stamped (--no-layout: not).
+//   the talos-app server in <dir>/.mcp.json, the launch script start-talos.sh (only when this installer wrote it), dead bridge.pid /
+//   bot.pid files, the kit's hook registrations in .claude/settings.json (and, when the guards are installed, `guards refresh`), and
+//   an old plain layout, which moves onto the plugin layout (--no-layout: not). The owner's other servers and edits stay.
 // Then it CHECKS that the talos-app entry really launches: the command exists, is a new enough bun and starts, and every path in it
 // exists; the entry's own bun runs this clone's cli.ts.
 // Without --yes nothing is written: it says what it would change and exits 10. Exit codes: 0 done and verified (or nothing to do),
@@ -62,6 +57,7 @@ import {
 } from './safe-settings.ts'
 import { guardHookInfo, redactCommand, removeStaleHooks, type StaleHook, staleHooks } from './stale-hooks.ts'
 import { talosPython } from './talos-python.ts'
+import { realOr } from './updater-git.ts'
 
 const BRIDGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO = resolve(BRIDGE_DIR, '..', '..')
@@ -99,13 +95,6 @@ export type RepairDeps = {
   claudeConfigDir?: string
 }
 
-const real = (p: string): string => {
-  try {
-    return realpathSync(p)
-  } catch {
-    return resolve(p)
-  }
-}
 const defaultAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
@@ -171,7 +160,7 @@ export function pairingDrop(dir: string, appHome: string): string | undefined {
     entry && typeof entry === 'object' && entry.env && typeof entry.env === 'object'
       ? entry.env.TALOS_APP_HOME
       : undefined
-  if (typeof given !== 'string' || !given || real(given) === real(appHome)) return undefined
+  if (typeof given !== 'string' || !given || realOr(given) === realOr(appHome)) return undefined
   return `The talos-app server in .mcp.json used its own Talos home (${given}), which holds a phone pairing. It will use this app's home (${appHome}) instead, so that pairing is not used anymore: pair the phone again from the app.`
 }
 
@@ -194,7 +183,7 @@ function launchRewrite(dir: string): { path: string; text: string } | undefined 
   let changed = false
   const at = lines.findIndex((l) => l.startsWith('# talos-clone: '))
   const old = at < 0 ? '' : (lines[at] as string).slice('# talos-clone: '.length)
-  if (old && real(old) !== real(REPO)) {
+  if (old && realOr(old) !== realOr(REPO)) {
     // The clone's own two files, whole paths only (the cli and the mod), in ONE pass over each exec line: this clone may sit inside the old
     // one, and the agent folder may too, so the bare old path is never replaced (a second pass or a bare prefix would damage them).
     const oldPath = new RegExp(
@@ -394,7 +383,7 @@ function inspectGuards(home: string): {
         const info = typeof h.command === 'string' ? guardHookInfo(h.command) : undefined
         if (!info) continue
         if (info.files.some((f) => !existsSync(f))) return { state: 'stale', checkout: info.checkout }
-        return { state: real(info.checkout) === real(REPO) ? 'this' : 'other-live', checkout: info.checkout }
+        return { state: realOr(info.checkout) === realOr(REPO) ? 'this' : 'other-live', checkout: info.checkout }
       }
   } catch {
     // unreadable: the refresh below decides

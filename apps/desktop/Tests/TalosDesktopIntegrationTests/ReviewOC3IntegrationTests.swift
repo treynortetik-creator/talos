@@ -131,7 +131,7 @@ struct ReviewOC3Folders {
     #expect(r.entry("bb")?.error?.code == "folder_claimed", "two workers in one folder (\(kind))")
   }
 
-  /// `mcpConfig` copies the talos-app entry whole, env included, into a file the worker reads.
+  /// `talosOnlyMcp` copies the talos-app entry whole, env included, into a file the worker reads.
   @Test func theWorkerMcpConfigCarriesNoTelegramEnv() throws {
     let r = try WorkerRig(scenario: reviewScenario)
     defer { r.teardown() }

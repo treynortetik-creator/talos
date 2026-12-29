@@ -205,7 +205,6 @@ def wiki_dir(project_dir):
     (so `Layout=2`, `layout: 2`, `layout=zz` and a second line are all refused with SystemExit "unknown layout ...").
     A private copy of scripts/_talos_layout.py (hooks stay standalone, like _agent_root.py); scripts/test-layout.sh checks that
     every copy gives the same answer."""
-    import re
     agent = os.path.abspath(project_dir)
     path = os.path.join(agent, ".talos-version")
     try:

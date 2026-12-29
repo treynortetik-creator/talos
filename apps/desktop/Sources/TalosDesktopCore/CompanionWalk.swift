@@ -28,8 +28,6 @@ public struct CompanionWalkPlan: Equatable, Sendable {
   public static let speed: CGFloat = 48
   /// The pointer check's rate during a walk: the only repeating timer a walk has.
   public static let checkInterval: TimeInterval = 1.0 / 6.0
-  /// A walk, its get-up delay aside, may not last longer than this.
-  public static let ceiling: TimeInterval = 8
 
   public struct Leg: Equatable, Sendable {
     public var fromX: CGFloat
@@ -57,8 +55,6 @@ public struct CompanionWalkPlan: Equatable, Sendable {
     self.legs = legs
   }
 
-  public var total: TimeInterval { legs.last?.end ?? 0 }
-
   /// The leg running at `elapsed` seconds, nil once the walk is over.
   public func legIndex(at elapsed: TimeInterval) -> Int? {
     legs.firstIndex { elapsed < $0.end }
@@ -83,18 +79,6 @@ public struct CompanionWalkPlan: Equatable, Sendable {
   /// the panel spans the whole path.
   public func pointerIsNear(_ pointer: CGPoint, at elapsed: TimeInterval, y: CGFloat, size: CGSize, margin: CGFloat = 60) -> Bool {
     CGRect(origin: CGPoint(x: x(at: elapsed), y: y), size: size).insetBy(dx: -margin, dy: -margin).contains(pointer)
-  }
-
-  /// The cell of a looping clip showing `elapsed` seconds after the clip (re)started, from the clip's own per-cell milliseconds.
-  public static func cell(at elapsed: TimeInterval, cellMs: [Int]) -> Int {
-    let total = cellMs.reduce(0, +)
-    guard total > 0, elapsed >= 0 else { return 0 }
-    var t = (elapsed * 1000).truncatingRemainder(dividingBy: Double(total))
-    for (i, ms) in cellMs.enumerated() {
-      if t < Double(ms) { return i }
-      t -= Double(ms)
-    }
-    return cellMs.count - 1
   }
 }
 

@@ -247,12 +247,6 @@ public enum WebToNative: Equatable, Sendable {
     else { return nil }
     return TerminalViewRect(x: x, y: y, width: w, height: h)
   }
-
-  /// Decodes message text (what a test or a log holds).
-  public static func decode(json: Data) -> WebToNative? {
-    guard let v = try? JSONSerialization.jsonObject(with: json) else { return nil }
-    return decode(v)
-  }
 }
 
 /// What the shell sends to the page. `javascript` is the one line the web view evaluates; the payload is a JSON string
@@ -402,12 +396,9 @@ public enum NativeToWeb: Equatable, Sendable {
   /// The validated message as one JavaScript string literal.
   private func stringLiteral() -> String? {
     guard let m = NativeToWeb.validated(self), let json = m.jsonString(),
-      let lit = try? JSONSerialization.data(withJSONObject: [json], options: [.fragmentsAllowed]),
-      var s = String(data: lit, encoding: .utf8)
+      let lit = try? JSONSerialization.data(withJSONObject: json, options: [.fragmentsAllowed])
     else { return nil }
-    s.removeFirst()  // [
-    s.removeLast()  // ]
-    return s
+    return String(data: lit, encoding: .utf8)
   }
 }
 

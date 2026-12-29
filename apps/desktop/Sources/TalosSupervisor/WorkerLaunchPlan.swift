@@ -2,8 +2,7 @@ import Foundation
 import TalosDesktopCore
 
 /// A thread session's launch, as the start builds it and as the update check's dry plan works it out (restart on update, the Linux
-/// twin is workers-wiring.ts `plan({dry})`). Both build the spec through `specInputs` and hash it through `launchSpecHash`, so the hash
-/// a dry plan gives is the one a start records. Split out of `WorkerManager` to keep that file under the size limit.
+/// twin is workers-wiring.ts `plan({dry})`).
 extension WorkerManager {
   /// Any value for the dry plan's nonce: the spec never holds it.
   static let dryNonce = String(repeating: "0", count: 32)
@@ -233,7 +232,7 @@ extension WorkerManager {
     spec.foldersSettingsOff ? parts.instructionsHash : nil
   }
 
-  /// The `--mcp-config` for a folder outside the agent folder (`mcpConfig`), worked out and not written: where it goes and its bytes.
+  /// The `--mcp-config` for a folder outside the agent folder (`talosOnlyMcp`), worked out and not written: where it goes and its bytes.
   func talosOnlyMcp(_ id: String, cwd: String) -> (path: String, bytes: Data)? {
     guard cwd != options.agentDir, let out = talosMcpBytes() else { return nil }
     return (dir(id) + "/mcp.json", out)

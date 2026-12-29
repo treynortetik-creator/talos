@@ -13,16 +13,6 @@ Layout (all of it configurable, see config.example.json):
   home     ~/.chronos/                            PAUSED, paused-jobs/, chronos.beat, ui-token, history/,
                                                   trigger-state/, trigger-queue/, hook-secrets/, runs.jsonl, rate-limits.json
 
-v0.2.0 adds event triggers (chronos_triggers.py), the usage meter (chronos_runlog.py) and the per-run
-settings that keep event runs untrusted (job_env, event prompt). Event runs never skip permissions.
-
-v0.2.1 adds the command job: {"kind": "command", "command": "<shell command>"} runs a plain command on the
-schedule (no claude, no prompt.md, no tokens) with the same claim, done-marker, watchdog, log and notify.
-
-v0.3.0 adds `chronos api <verb>` (lib/chronos_api.py): a JSON interface for other programs, the single writer
-(lib/chronos_write.py), the approved record and the optional hold it can enforce (`approval_required`), session
-eligibility (`due --for session`) and RFC 3339 times with an IANA zone.
-
 Testing hooks: CHRONOS_CONFIG (alternate config file), CHRONOS_NOW (fake clock, 2026-10-05T09:00), CHRONOS_TEST_BLOCK_FIFO
 (tests only: make `chronos due` block in the kernel so the tick's external deadline can be proven).
 """
@@ -42,7 +32,6 @@ from chronos_defuse import neutralize_control_tags
 
 VERSION = "0.5.1"
 API_VERSION = 1                      # `chronos api version` -> {"api": 1, ...}; the same major means compatible
-CHRONOS_API_VERSION = VERSION        # what `chronos api version` reports as "chronos"
 SESSION_RUNNERS = ("hook", "talos")
 
 ID_RE = re.compile(r"^[a-z0-9-]{2,40}\Z")          # \Z, not $: "$" also matches before a trailing newline
@@ -893,11 +882,7 @@ def run_now_blocked(cfg, jid, at=None):
 
 
 def _session_claim(cp):
-    try:
-        with open(cp + ".owner.json", encoding="utf-8") as fh:
-            return json.load(fh).get("runner") == "session"
-    except (OSError, ValueError, AttributeError):
-        return False
+    return _read_obj(cp + ".owner.json").get("runner") == "session"
 
 
 def live_claims(cfg, jid, at=None):
@@ -985,11 +970,7 @@ def busy_claims(cfg):
 
 def claim_has_pid(cp):
     """True when the claim's owner file records a run script pid (a headless clock run, and since 0.4 an event run)."""
-    try:
-        with open(cp + ".owner.json", encoding="utf-8") as fh:
-            pid = json.load(fh).get("pid")
-    except (OSError, ValueError, AttributeError):
-        return False
+    pid = _read_obj(cp + ".owner.json").get("pid")
     return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
 
 
@@ -1302,10 +1283,7 @@ def settle_run_now(cfg, job, ds, at=None, own=None):
                     open(ran_path(cfg, job["id"], k), "a").close()
                 except OSError:
                     continue            # keep the stall rather than lose it: the slot would reopen
-            try:
-                os.remove(stalled_path(cfg, job["id"], k))
-            except OSError:
-                pass
+            _unlink_quiet(stalled_path(cfg, job["id"], k))
 
 
 def newer_slot_started(job, ds, at):
@@ -1374,10 +1352,7 @@ def owner_path(cfg, jid, ds):
 
 def remove_claim(cp):
     """Release a claim directory and its sibling owner file (owner first, so a half-released claim never looks owned)."""
-    try:
-        os.remove(cp + ".owner.json")
-    except OSError:
-        pass
+    _unlink_quiet(cp + ".owner.json")
     try:
         os.rmdir(cp)
     except OSError:
@@ -1580,10 +1555,7 @@ def limit_hold_left(cfg, jid):
         return 0
     left = until - time.time()
     if left <= 0:
-        try:
-            os.remove(p)
-        except OSError:
-            pass
+        _unlink_quiet(p)
         return 0
     return left
 
@@ -2044,10 +2016,6 @@ def event_ran_path(cfg, jid, ds, ehash):
     return os.path.join(cfg["state_dir"], "ran-%s-%s-%s" % (jid, ds, ehash))
 
 
-def event_report_path(cfg, jid, ds, ehash):
-    return os.path.join(cfg["reports_dir"], "%s-%s-%s.md" % (jid, ds, ehash))
-
-
 def claim_event(cfg, jid, ehash, at=None):
     """Atomic claim for ONE event of a job (claim-<id>-<date>-<hash>). CLAIMED | ALREADY_DONE | RUNNING_ELSEWHERE | BAD_ARGS."""
     at = at or now()
@@ -2069,21 +2037,21 @@ def claim_event(cfg, jid, ehash, at=None):
     return "CLAIMED"
 
 
-def event_claims(cfg, jid, ds):
-    """Names of claim dirs held right now by event runs of this job on this date."""
-    pat = re.compile(r"^claim-%s-%s-[a-f0-9]{10}\Z" % (re.escape(jid), re.escape(ds)))
+def _event_names(cfg, prefix, jid, ds):
+    pat = re.compile(r"^%s-%s-%s-[a-f0-9]{10}\Z" % (prefix, re.escape(jid), re.escape(ds)))
     try:
         return sorted(n for n in os.listdir(cfg["state_dir"]) if pat.match(n))
     except OSError:
         return []
+
+
+def event_claims(cfg, jid, ds):
+    """Names of claim dirs held right now by event runs of this job on this date."""
+    return _event_names(cfg, "claim", jid, ds)
 
 
 def event_ran(cfg, jid, ds):
-    pat = re.compile(r"^ran-%s-%s-[a-f0-9]{10}\Z" % (re.escape(jid), re.escape(ds)))
-    try:
-        return sorted(n for n in os.listdir(cfg["state_dir"]) if pat.match(n))
-    except OSError:
-        return []
+    return _event_names(cfg, "ran", jid, ds)
 
 
 def validate_allowed_tools(items):
@@ -2148,15 +2116,6 @@ def event_deny_rules(cfg):
     return rules
 
 
-def _read_json_file(path):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            d = json.load(fh)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
 HOOK_PATH_RE = re.compile(r'\$\{?CLAUDE_PROJECT_DIR\}?/([^\s"\'`;&|<>()$]+)')
 
 
@@ -2165,7 +2124,7 @@ def hook_script_dirs(cfg):
     reading `$CLAUDE_PROJECT_DIR/<path>` out of the hook commands in the workspace's .claude/settings.json (and the local file)."""
     dirs = []
     for name in ("settings.json", "settings.local.json"):
-        hooks = _read_json_file(os.path.join(cfg["workspace"], ".claude", name)).get("hooks")
+        hooks = _read_obj(os.path.join(cfg["workspace"], ".claude", name)).get("hooks")
         if not isinstance(hooks, dict):
             continue
         for entries in hooks.values():
@@ -2188,9 +2147,9 @@ def run_settings_json(cfg):
     plugins = [str(p) for p in cfg["disable_plugins"] if str(p).strip()]
     if plugins:
         out["enabledPlugins"] = dict((p, False) for p in plugins)
-    user = _read_json_file(os.path.join(cfg["claude_home"], "settings.json"))
-    proj = _read_json_file(os.path.join(cfg["workspace"], ".claude", "settings.json"))
-    local = _read_json_file(os.path.join(cfg["workspace"], ".claude", "settings.local.json"))
+    user = _read_obj(os.path.join(cfg["claude_home"], "settings.json"))
+    proj = _read_obj(os.path.join(cfg["workspace"], ".claude", "settings.json"))
+    local = _read_obj(os.path.join(cfg["workspace"], ".claude", "settings.local.json"))
     if isinstance(proj.get("hooks"), dict):
         out["hooks"] = proj["hooks"]
     if isinstance(proj.get("autoMemoryEnabled"), bool):

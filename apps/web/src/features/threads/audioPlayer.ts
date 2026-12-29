@@ -52,9 +52,8 @@ export { isTransientPath, screenOf } from './audioPaths.ts'
 
 export const SAVE_EVERY_MS = 5000
 export const SEEK_STEP_S = 10
-export { ROUTE_WAIT_MS } from './audioRouteWait.ts'
 export const AUDIO_ELEMENT_ID = 'talos-audio'
-export { clearSavedPositions, MAX_SAVED, NEAR_END_S, POSITIONS_KEY, savedPosition } from './audioPositions.ts'
+export { POSITIONS_KEY, savedPosition } from './audioPositions.ts'
 
 onPositionsChanged(() => set({ rev: state.rev + 1 }))
 

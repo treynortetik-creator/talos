@@ -1,18 +1,12 @@
 import Foundation
 import TalosDesktopCore
 
-/// Restart on update (the Mac's half; the Linux twin is apps/bridge/src/worker-lifecycle/update-restart.ts). Right after the app starts (once
-/// the running sessions are adopted), and whenever the release the app sees (its own build, the bridge's commit and the guards' settings
-/// as Main's start refreshed them, `releaseId`) differs
-/// from the one recorded at the last check, each running thread session whose launch spec changed (the hash a dry plan gives now,
-/// `dryPlan`, against `WorkersFile.Launched.spec_hash`) is restarted ONCE for that spec, resuming its conversation, one at a time, and
-/// never by cutting into the owner: only while it is quiet (no turn, nothing owed or held for it, nothing on the pane asking the owner,
-/// no draft in its box, no key in an attached client lately, the pane silent and readable), so one that is always busy just waits. The
-/// spec is written down BEFORE the try (`update_tried_hash`, kept across the start it gives, published at once), so no spec is tried
-/// twice. It holds while the bridge's fresh status.json does not say the usage governor is `ok`, `off` or `unknown` (no usage reading yet: a start is allowed then too), and does nothing while
-/// `dedicated.restart_on_update` is off. A dry plan refused, a start that fails or a restart that never comes back leaves the session
-/// alone (never retried). The owner gets one line in the default thread (`UpdateRestartLine`, the protocol's words), and a result after
-/// that line gets a line of its own. None of these restarts count as crashes.
+/// Restart on update (the Mac's half; the Linux twin is apps/bridge/src/worker-lifecycle/update-restart.ts). Whenever the release the app
+/// sees (`releaseId`) differs from the one recorded at the last check, each running thread session whose launch spec changed (the hash a
+/// dry plan gives now, `dryPlan`, against `WorkersFile.Launched.spec_hash`) is restarted ONCE for that spec, resuming its conversation, one
+/// at a time, and never by cutting into the owner: only while it is quiet, so one that is always busy just waits. The spec is written
+/// down BEFORE the try (`update_tried_hash`), so no spec is tried twice. A dry plan refused, a start that fails or a restart that never
+/// comes back leaves the session alone (never retried). None of these restarts count as crashes.
 public struct UpdateRestartWiring: Sendable {
   /// The release the app runs now (nil: cannot be told; the poll looks again). nil closure: the app's build (`TalosGitSha`, else its
   /// version), the bridge's commit from status.json and the hash of the guards' settings file (`WorkerManager.releaseId`).

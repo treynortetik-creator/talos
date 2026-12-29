@@ -1,6 +1,5 @@
-// In-memory TalosClient seeded from the protocol fixtures. Seam: frozen after WP0 (WP8 may edit).
-// Used by WP4 and WP7 (`VITE_FAKE=1`) and by WP6 until the socket client lands. It behaves like a Mac that is online and,
-// importantly, as strictly as the spec: the checks WP7's acceptance tests exercise (hash, state, expiry, edit
+// In-memory TalosClient seeded from the protocol fixtures (`VITE_FAKE=1`). It behaves like a Mac that is online and,
+// importantly, as strictly as the spec: the checks the acceptance tests exercise (hash, state, expiry, edit
 // rules, config allowlist, config_conflict) really reject, so those tests cannot pass vacuously.
 
 import { listSetupSpecs } from '@talos-app/integrations/catalog'
@@ -241,7 +240,6 @@ export function seedState(): ClientState {
       TERM_VIEW_FEATURE,
       TERM_TYPE_FEATURE,
       TERM_SHELL_FEATURE,
-      BROWSER_VIEW_FEATURE,
     ],
     config,
     threads: config.threads,

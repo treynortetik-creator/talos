@@ -33,8 +33,6 @@ import type { PostOutcome } from './worker-notices.ts'
 const WAKE_MAX_BYTES = 4096
 const STATE_MAX_BYTES = 4096
 
-export { WAKE_NOTICE_BACKOFF_MS, WAKE_NOTICE_TRIES } from './wake-notices.ts'
-
 export type WakeDropWhy = 'unreadable' | 'not_json' | 'bad_shape' | 'other_thread'
 export type WakeTake = { wake: WakeFileT } | { dropped: WakeDropWhy; fields?: string } | null
 

@@ -1,6 +1,5 @@
 export * from './bridge.ts'
 export * from './ephemeral-frames.ts'
-export * from './frames.ts'
 export * from './harness.ts'
 export * from './mod-control.ts'
 export * from './relay.ts'

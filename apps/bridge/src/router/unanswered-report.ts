@@ -1,6 +1,6 @@
-// What the router tells the owner about a thread session that ended after it read a message (a pure move out of router.ts, which has a
-// size limit): the "stopped before it answered" row, a scheduled job it never reported on, a card tap it never finished, and the offer to send
-// a turn an Update cut off again. Nothing here changes what is routed or claimed.
+// What the router tells the owner about a thread session that ended after it read a message: the "stopped before it answered" row, a
+// scheduled job it never reported on, a card tap it never finished, and the offer to send a turn an Update cut off again. Nothing here
+// changes what is routed or claimed.
 import { createHash } from 'node:crypto'
 import type { WorkersFileT } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'

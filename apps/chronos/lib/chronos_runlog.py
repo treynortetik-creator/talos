@@ -40,15 +40,14 @@ def _iso(ts):
 
 
 def parse_stream(path):
-    """-> dict(result, text, init_model, rate, lines, parsed). Tolerates junk lines and truncated output."""
-    out = {"result": None, "text": "", "init_model": None, "rate": None, "lines": 0, "parsed": 0, "last_assistant": "", "tool_uses": 0}
+    """-> dict(result, text, init_model, rate, parsed). Tolerates junk lines and truncated output."""
+    out = {"result": None, "text": "", "init_model": None, "rate": None, "parsed": 0, "last_assistant": "", "tool_uses": 0}
     try:
         fh = open(path, encoding="utf-8", errors="replace")
     except OSError:
         return out
     with fh:
         for line in fh:
-            out["lines"] += 1
             line = line.strip()
             if not line.startswith("{"):
                 continue
@@ -81,7 +80,7 @@ def parse_stream(path):
 
 
 def empty_stream():
-    return {"result": None, "text": "", "init_model": None, "rate": None, "lines": 0, "parsed": 0, "last_assistant": "", "tool_uses": 0}
+    return {"result": None, "text": "", "init_model": None, "rate": None, "parsed": 0, "last_assistant": "", "tool_uses": 0}
 
 
 def build_row(a, ps):
@@ -443,9 +442,6 @@ def summarize(cfg, rows, now=None, days=14):
     return {"days": [by_day[d] for d in dates], "jobs": jobs, "order": order, "rate": rate}
 
 
-# =========================================================================== v0.3.0: runs (claim, finish, orphans, start, session-prompt, health, probe)
-# Everything below is the Chronos side of "who is running what": run ids, the claim's sibling owner file, per-run reports, the
-# launch-stall block, and the signals `health` reports. The api verbs in chronos_api.py are thin wrappers over these functions.
 RUN_ID_RE = re.compile(r"^r_[0-9A-HJKMNP-TV-Z]{26}\Z")
 DS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
 FINISH_STATUSES = ("ok", "failed", "timed_out", "session_ended")
@@ -1217,8 +1213,6 @@ def health(cfg, at=None):
     at = at or C.now()
     try:
         jobs = [j for j in C.load_jobs(cfg) if isinstance(j, dict) and C.ID_RE.match(str(j.get("id", "")))]
-    except FileNotFoundError:
-        jobs = []            # a new install has no jobs.json yet: healthy and empty, not an error
     except Exception as e:
         raise RunError("registry_unreadable", "jobs file unreadable (%s): %s" % (cfg["jobs_file"], e))
     issues = []

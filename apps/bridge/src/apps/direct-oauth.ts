@@ -10,14 +10,7 @@ import type {
   OAuthClientMetadata,
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js'
-import {
-  b64urlEncode,
-  findBlockedAddress,
-  isBlockedAddress,
-  isBlockedHost,
-  isIpLiteral,
-  normalizeHost,
-} from '@talos-app/protocol'
+import { b64urlEncode, findBlockedAddress, isBlockedHost, isIpLiteral, normalizeHost } from '@talos-app/protocol'
 import { BlockedAddressError, createGuardedFetch } from '@talos-app/protocol/guarded-fetch'
 import type { ServerSecrets } from './keychain.ts'
 
@@ -38,10 +31,6 @@ export const BODY_MAX = 1024 * 1024
 export const REDIRECT_MAX = 3
 
 // ---- addresses ---------------------------------------------------------------------------------------------------------
-
-// The address rules are the shared ones in @talos-app/protocol: the same list the RSS poller uses. Re-exported because this
-// module has always been where the bridge's tests reach for the classifier.
-export { isBlockedAddress }
 
 const BLOCKED_MESSAGE = 'the host resolves to an address Talos will not contact'
 
@@ -267,9 +256,6 @@ export class TalosOAuthProvider implements OAuthClientProvider {
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
     }
-  }
-  get expectedState(): string {
-    return this.stateValue
   }
   state(): string {
     return this.stateValue
@@ -553,7 +539,7 @@ export async function runLogin(a: {
     }
     a.io.print('Open this address in your browser (Talos does not open it for you):')
     a.io.print(escapeForTerminal(checked.toString()))
-    const got = await listener.wait(provider.expectedState)
+    const got = await listener.wait(provider.state())
     if (!got) return { ok: false, reason: 'timed out waiting for the sign-in (5 minutes)' }
     try {
       const second = await auth(provider, { serverUrl: a.serverUrl, authorizationCode: got.code, fetchFn })

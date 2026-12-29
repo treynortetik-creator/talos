@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type SessionStateT, type WorkersFileT, workerContextPath } from '@talos-app/protocol'
 import { transcriptPath, WorkerContextFeed } from '../src/router/worker-context.ts'
+import { SdkContextRecorder } from '../src/sdk-thread/context-meter.ts'
 
 const SID = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
 const CWD = '/home/alex/trip'
@@ -66,4 +67,20 @@ describe('after /clear the file names a new session while workers.json still nam
     s.writeCtx({ session_id: OTHER, window: 200_000, pad: 'new' }, NOW - 30_000)
     expect(s.tick()).toEqual([]) // nothing changed for the owner
   })
+})
+
+test("after a restart the first reply keeps the window this session last had, and never another session's", () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'ctx-window-')), 'sdk-context.json')
+  dirs.push(join(file, '..'))
+  const recorder = () => new SdkContextRecorder({ home: '', now: () => NOW, file: () => file })
+  const reply = (sid: string, n: number) =>
+    ({ type: 'assistant', session_id: sid, message: { model: 'claude-opus-5-5', usage: { input_tokens: n } } }) as never
+  const window = () => JSON.parse(readFileSync(file, 'utf8')).window
+  const before = recorder()
+  before.onMessage('trip', SID, reply(SID, 116_000))
+  before.setWindow('trip', SID, 1_000_000)
+  recorder().onMessage('trip', SID, reply(SID, 117_000))
+  expect(window()).toBe(1_000_000)
+  recorder().onMessage('trip', 'other', reply('other', 9_000))
+  expect(window()).toBeUndefined()
 })

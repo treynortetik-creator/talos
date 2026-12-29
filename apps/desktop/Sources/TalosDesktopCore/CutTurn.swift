@@ -74,10 +74,6 @@ public enum CutTurn {
   public struct Rerun: Codable, Equatable, Sendable {
     public var session_id: String
     public var nonce: String
-    public init(session_id: String, nonce: String) {
-      self.session_id = session_id
-      self.nonce = nonce
-    }
   }
 
   public enum Why: String, Sendable { case crash, stopLimitRestart = "stop_limit_restart" }
@@ -201,10 +197,6 @@ public enum CutTurnScreen {
   public struct Read: Equatable, Sendable {
     public var planMode: Bool
     public var escaped: Bool
-    public init(planMode: Bool, escaped: Bool) {
-      self.planMode = planMode
-      self.escaped = escaped
-    }
   }
 
   static func isRule(_ row: String) -> Bool {

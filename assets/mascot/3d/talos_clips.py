@@ -30,11 +30,6 @@ def smooth(t):
     return t * t * (3 - 2 * t)
 
 
-def ease_out_back(t, s=1.6):
-    t = max(0.0, min(1.0, t)) - 1
-    return t * t * ((s + 1) * t + s) + 1
-
-
 def seg(i, a, b):
     """0..1 progress of frame i through [a, b], smoothstepped"""
     return smooth((i - a) / max(1e-6, (b - a)))

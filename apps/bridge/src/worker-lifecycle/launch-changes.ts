@@ -1,18 +1,12 @@
 // A running session whose launch settings changed after it started, restarted once the change has stood (worker-launch.ts decides what
 // counts; workers.ts is the manager this works on).
 import { folderOf, launchCheck, refusedSubCheck, stuck, subFenceProblem, wantedFolder } from './worker-launch.ts'
-import type { WorkerSlots } from './worker-slots.ts'
-import type { WorkerDeps, WorkerRuntime, WorkerThread } from './worker-types.ts'
+import type { WorkerManager } from './workers.ts'
 
-export type LaunchChangeHost = {
-  d: WorkerDeps
-  workers: Map<string, WorkerRuntime>
-  known: WorkerThread[]
-  dirty: boolean
-  slots: WorkerSlots
-  subRefusedSince: Map<string, number>
-  beginEnd(threadId: string, endAs: 'parked' | 'off', why: string): void
-}
+export type LaunchChangeHost = Pick<
+  WorkerManager,
+  'd' | 'workers' | 'known' | 'dirty' | 'slots' | 'subRefusedSince' | 'beginEnd'
+>
 
 /**
  * A running session whose folder, model, effort or MCP list differs from what it was started with, the difference having stood

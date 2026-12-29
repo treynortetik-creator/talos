@@ -8,12 +8,10 @@ public enum SignInHelp {
   /// `bun run <file>`); nil when it was not found, which shows the plain name.
   ///
   /// The path is kept as resolved: a Terminal may not have the same PATH as Talos (a binary found only under `~/.bun/bin`,
-  /// or a path typed in Settings, gives "command not found" if shortened). `onTerminalPath` is true only when the caller
-  /// knows the login PATH finds the bare name, which then reads better. `env` (for example `TALOS_APP_HOME`) leads the
+  /// or a path typed in Settings, gives "command not found" if shortened). `env` (for example `TALOS_APP_HOME`) leads the
   /// command so a custom home reaches it too.
-  public static func command(resolved: [String]?, env: [String: String] = [:], onTerminalPath: Bool = false) -> String {
-    var base = (resolved?.isEmpty == false) ? resolved! : ["talos-app"]
-    if onTerminalPath, base.count == 1, base[0].split(separator: "/").last == "talos-app" { base = ["talos-app"] }
+  public static func command(resolved: [String]?, env: [String: String] = [:]) -> String {
+    let base = (resolved?.isEmpty == false) ? resolved! : ["talos-app"]
     let prefix = env.keys.filter { Self.carried.contains($0) }.sorted().map { "\($0)=\(LaunchSpec.shellQuote(env[$0] ?? ""))" }
     return (prefix + (base + ["enroll", "--label", label]).map(LaunchSpec.shellQuote)).joined(separator: " ")
   }

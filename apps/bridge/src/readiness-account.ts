@@ -22,29 +22,23 @@ function claudeSubscriptionLabel(subscriptionType: string | undefined): string |
   switch (normalized) {
     case 'claudemaxsubscription':
     case 'claudemax5xsubscription':
-      return 'Max'
-    case 'claudemax20xsubscription':
-      return 'Ultra'
-    case 'claudeenterprisesubscription':
-      return 'Enterprise'
-    case 'claudeteamsubscription':
-      return 'Team'
-    case 'claudeprosubscription':
-      return 'Pro'
-    case 'claudefreesubscription':
-      return 'Free'
     case 'max':
     case 'maxplan':
     case 'max5':
       return 'Max'
+    case 'claudemax20xsubscription':
     case 'max20':
       return 'Ultra'
+    case 'claudeenterprisesubscription':
     case 'enterprise':
       return 'Enterprise'
+    case 'claudeteamsubscription':
     case 'team':
       return 'Team'
+    case 'claudeprosubscription':
     case 'pro':
       return 'Pro'
+    case 'claudefreesubscription':
     case 'free':
       return 'Free'
     default:
@@ -56,16 +50,9 @@ function formatClaudeSubscriptionAuthLabel(subscriptionType: string): string {
   const subscriptionLabel = claudeSubscriptionLabel(subscriptionType) ?? toTitleCaseWords(subscriptionType)
   const normalized = subscriptionLabel.toLowerCase().replace(/[\s_-]+/g, '')
 
-  if (normalized.startsWith('claude') && normalized.endsWith('subscription')) {
-    return subscriptionLabel
-  }
-  if (normalized.startsWith('claude')) {
-    return `${subscriptionLabel} Subscription`
-  }
-  if (normalized.endsWith('subscription')) {
-    return `Claude ${subscriptionLabel}`
-  }
-  return `Claude ${subscriptionLabel} Subscription`
+  const prefix = normalized.startsWith('claude') ? '' : 'Claude '
+  const suffix = normalized.endsWith('subscription') ? '' : ' Subscription'
+  return `${prefix}${subscriptionLabel}${suffix}`
 }
 
 function hasApiKey(apiKeySource: string | undefined): boolean {

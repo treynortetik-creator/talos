@@ -1,5 +1,5 @@
 // One module per IntegrationId (spec 7.5). The browser-safe half of this table, the setup specs, is `setup-catalog.ts`.
-import type { IntegrationIdT, SetupSpecT } from '@talos-app/protocol'
+import type { IntegrationIdT } from '@talos-app/protocol'
 import { integration as calendly } from './calendly/index.ts'
 import { integration as forward } from './forward/index.ts'
 import { integration as gcal } from './gcal/index.ts'
@@ -45,10 +45,4 @@ export const catalog: Record<IntegrationIdT, IntegrationModule> = {
 
 export function getIntegration(id: IntegrationIdT): IntegrationModule {
   return catalog[id]
-}
-
-export function listSetupSpecs(): SetupSpecT[] {
-  return Object.values(catalog)
-    .map((m) => m.setup)
-    .filter((s) => s.id !== 'peer') // see setup-catalog.ts
 }

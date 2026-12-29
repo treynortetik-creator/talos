@@ -25,7 +25,6 @@ import type { BridgeEnv } from './config.ts'
 import type { parseConfig } from './config-file.ts'
 import type { GhRun, GitRun } from './facts-dev.ts'
 import { realRunAsync } from './facts-dev.ts'
-import { readJsonFile } from './fsutil.ts'
 import { PEER_SECRET_SERVICE, peerSecretAccount, readInboundPeers } from './peer/records.ts'
 import { peerCopyState, peerScopedStore } from './peer/secret-store.ts'
 import { realFileSync } from './real-file.ts'
@@ -372,15 +371,16 @@ export type ConfigRead =
   | { ok: true; config: ReturnType<typeof parseConfig> & { ok: true } }
   | { ok: false; reason: string }
 
+export async function guarded(fn: () => Promise<Field> | Field, why: string): Promise<Field> {
+  try {
+    return await fn()
+  } catch {
+    return no(why)
+  }
+}
+
 export function appField(c: Ctx): Promise<Field> {
   const { env, deps, clock, platform, ok } = c
-  const guarded = async (fn: () => Promise<Field> | Field, why: string): Promise<Field> => {
-    try {
-      return await fn()
-    } catch {
-      return no(why)
-    }
-  }
   return guarded(async () => {
     if (platform !== 'darwin') return no('no desktop app here')
     // every step (ps, mdfind, plutil) shares one 5 s limit and is killed at it
@@ -448,60 +448,53 @@ export function peersField(c: Ctx, config: ConfigRead, history: HistoryRead): Pr
           ({ state: 'locked', reason: 'Lock Talos settings is on', count: linkNames.length } as unknown as Field)
         : ok(
             await Promise.all(
-              [
-                ...new Set([
-                  ...config.config.config.peers.map((c) => c.name),
-                  ...readInboundPeers(env.home).map((i) => i.name),
-                ]),
-              ]
-                .sort()
-                .map(async (name) => {
-                  const sends = config.config.config.peers.some((c) => c.name === name)
-                  const receives = readInboundPeers(env.home).some((i) => i.name === name)
-                  const copy = peerCopyState(env.home, name)
-                  let secret: Field = no('this install does not send to it (no outgoing link here)')
-                  if (sends)
-                    try {
-                      const r = await within(clock, () => secretThere(name))
-                      secret = r.late
-                        ? no(LATE)
-                        : r.value === undefined
-                          ? no('the key store could not tell whether the item is there')
-                          : ok(r.value, 'key store')
-                    } catch (e) {
-                      secret = no(storeReason(e))
-                    }
-                  const needsRelink: Field = !sends
-                    ? no('this install does not send to it (no outgoing link here)')
-                    : copy === 'rejected'
-                      ? ok(true, 'peer-copied.json')
-                      : isUnknown(secret)
-                        ? no(secret.reason)
-                        : ok(secret.value !== true, 'key store')
-                  const sent = history.ok ? history.sends.get(name) : undefined
-                  const lastSend: Field = !history.ok
-                    ? no(history.reason)
-                    : sent
-                      ? ok(
-                          {
-                            // the ledger's own states stay apart: revoked, refused and gave_up are different news
-                            state: sent.state === 'sent' ? 'ok' : sent.state,
-                            at: isoOf(sent.at),
-                          },
-                          'history.sqlite',
-                        )
-                      : ok({ state: 'none' }, history.absent ? 'history.sqlite (not created yet)' : 'history.sqlite')
-                  return {
-                    name,
-                    sends,
-                    receives,
-                    linked: sends && receives,
-                    secret_present: secret,
-                    needs_relink: needsRelink,
-                    copied_legacy: ok(copy !== 'none', 'peer-copied.json'),
-                    last_send: lastSend,
+              linkNames.map(async (name) => {
+                const sends = config.config.config.peers.some((c) => c.name === name)
+                const receives = readInboundPeers(env.home).some((i) => i.name === name)
+                const copy = peerCopyState(env.home, name)
+                let secret: Field = no('this install does not send to it (no outgoing link here)')
+                if (sends)
+                  try {
+                    const r = await within(clock, () => secretThere(name))
+                    secret = r.late
+                      ? no(LATE)
+                      : r.value === undefined
+                        ? no('the key store could not tell whether the item is there')
+                        : ok(r.value, 'key store')
+                  } catch (e) {
+                    secret = no(storeReason(e))
                   }
-                }),
+                const needsRelink: Field = !sends
+                  ? no('this install does not send to it (no outgoing link here)')
+                  : copy === 'rejected'
+                    ? ok(true, 'peer-copied.json')
+                    : isUnknown(secret)
+                      ? no(secret.reason)
+                      : ok(secret.value !== true, 'key store')
+                const sent = history.ok ? history.sends.get(name) : undefined
+                const lastSend: Field = !history.ok
+                  ? no(history.reason)
+                  : sent
+                    ? ok(
+                        {
+                          // the ledger's own states stay apart: revoked, refused and gave_up are different news
+                          state: sent.state === 'sent' ? 'ok' : sent.state,
+                          at: isoOf(sent.at),
+                        },
+                        'history.sqlite',
+                      )
+                    : ok({ state: 'none' }, history.absent ? 'history.sqlite (not created yet)' : 'history.sqlite')
+                return {
+                  name,
+                  sends,
+                  receives,
+                  linked: sends && receives,
+                  secret_present: secret,
+                  needs_relink: needsRelink,
+                  copied_legacy: ok(copy !== 'none', 'peer-copied.json'),
+                  last_send: lastSend,
+                }
+              }),
             ),
             'config.json',
           ))()

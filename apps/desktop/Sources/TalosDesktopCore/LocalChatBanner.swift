@@ -10,11 +10,6 @@ public enum LocalChatBanner {
 
   /// Only while there is no server. With one, the full app opens instead of this window.
   public static func isShown(relayConfigured: Bool) -> Bool { !relayConfigured }
-
-  /// What the button asks for: the Join a server sheet itself, not Settings in general.
-  public enum Ask: Equatable { case joinSheet }
-
-  public static func press(open: (Ask) -> Void) { open(.joinSheet) }
 }
 
 /// The strip above the same window while Claude is signed out: a message sent now gets no answer, and the button is the way out of that.

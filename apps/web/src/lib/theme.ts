@@ -21,6 +21,10 @@ export type ThemeChoice = 'system' | 'light' | 'dark'
 const KEY = 'talos-theme'
 const SIZE_KEY = 'talos-text-size'
 const subs = new Set<() => void>()
+const subscribe = (cb: () => void) => {
+  subs.add(cb)
+  return () => void subs.delete(cb)
+}
 
 export function getTheme(): ThemeChoice {
   try {
@@ -102,10 +106,7 @@ export function resetCodeType() {
 /** Font and size together, as one snapshot string so useSyncExternalStore sees a stable value. */
 export function useCodeType(): { font: CodeFont; size: number } {
   const snap = useSyncExternalStore(
-    (cb) => {
-      subs.add(cb)
-      return () => void subs.delete(cb)
-    },
+    subscribe,
     () => `${getCodeFont()}|${getCodeSize()}`,
     () => `default|${DEFAULT_CODE_SIZE}`,
   )
@@ -163,25 +164,11 @@ export function repaintFromStorage() {
 }
 
 export function useTextSize(): TextSize {
-  return useSyncExternalStore(
-    (cb) => {
-      subs.add(cb)
-      return () => void subs.delete(cb)
-    },
-    getTextSize,
-    () => 'default',
-  )
+  return useSyncExternalStore(subscribe, getTextSize, () => 'default')
 }
 
 export function useTheme(): ThemeChoice {
-  return useSyncExternalStore(
-    (cb) => {
-      subs.add(cb)
-      return () => void subs.delete(cb)
-    },
-    getTheme,
-    () => 'system',
-  )
+  return useSyncExternalStore(subscribe, getTheme, () => 'system')
 }
 
 /**
@@ -323,10 +310,7 @@ export function setStockTheme(t: AppliedTheme) {
 
 export function useStockTheme(mode?: ThemeMode): StockThemeId | 'custom' {
   return useSyncExternalStore(
-    (cb) => {
-      subs.add(cb)
-      return () => void subs.delete(cb)
-    },
+    subscribe,
     () => themeKey(getStockTheme(), mode ?? currentThemeMode()),
     () => 'talos',
   )

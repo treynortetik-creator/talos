@@ -53,8 +53,7 @@ public struct FolderAgent: Equatable, Sendable {
   public var pid: Int32
   public var pgid: Int32
   public var cwd: String
-  /// The tmux server's socket (its file name) and session the claude runs in, when a pane of one holds it.
-  public var tmuxSocket: String?
+  /// The tmux session the claude runs in, when a pane of one holds it.
   public var tmuxSession: String?
   /// A sign that this is an old kit's agent and not the owner's own Claude: its launcher above it, the old kit's channels, or a pane of
   /// someone else's terminal server. Only with one is Stop offered.
@@ -62,10 +61,10 @@ public struct FolderAgent: Equatable, Sendable {
   /// What Stop would signal.
   public var stop: OtherTarget?
   public init(
-    pid: Int32, pgid: Int32, cwd: String, tmuxSocket: String? = nil, tmuxSession: String? = nil, oldKitSign: Bool = true, stop: OtherTarget? = nil
+    pid: Int32, pgid: Int32, cwd: String, tmuxSession: String? = nil, oldKitSign: Bool = true, stop: OtherTarget? = nil
   ) {
-    (self.pid, self.pgid, self.cwd, self.tmuxSocket, self.tmuxSession, self.oldKitSign, self.stop) =
-      (pid, pgid, cwd, tmuxSocket, tmuxSession, oldKitSign, stop)
+    (self.pid, self.pgid, self.cwd, self.tmuxSession, self.oldKitSign, self.stop) =
+      (pid, pgid, cwd, tmuxSession, oldKitSign, stop)
   }
 
   /// "a background window named “x”": where it runs, in words the owner can find.
@@ -202,7 +201,7 @@ public enum FolderAgents {
         pid: s.pid, pgid: s.pgid, startTime: s.startTime, mode: groupOK ? .group : .tree,
         members: members.map { OtherTarget.Member(pid: $0.pid, startTime: $0.startTime) })
       found.append(
-        FolderAgent(pid: s.pid, pgid: s.pgid, cwd: cwd, tmuxSocket: pane.map { base($0.socket) }, tmuxSession: pane?.session, oldKitSign: sign, stop: stop))
+        FolderAgent(pid: s.pid, pgid: s.pgid, cwd: cwd, tmuxSession: pane?.session, oldKitSign: sign, stop: stop))
     }
     return found
   }

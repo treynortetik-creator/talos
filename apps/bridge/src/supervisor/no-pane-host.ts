@@ -41,9 +41,6 @@ export class NoPaneHost implements PtyHost, WorkerHost {
   sendDialogKey(_key: PtyDialogKey, _kind?: DialogKeyKind): Promise<PtySendResult> {
     return Promise.resolve('refused')
   }
-  sendLine(_text: string): Promise<PtySendResult> {
-    return Promise.resolve('refused')
-  }
   sendText(_text: string): Promise<PtySendResult> {
     return Promise.resolve('refused')
   }

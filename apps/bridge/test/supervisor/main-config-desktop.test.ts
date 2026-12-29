@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { writeJsonAtomic } from '../../src/fsutil.ts'
-import { readSupervisorConfig } from '../../src/supervisor/cli.ts'
+import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
 
 const roots: string[] = []
 afterEach(() => {

@@ -389,11 +389,6 @@ def installed_chronos():
     return v, "Chronos %s at %s" % (".".join(str(x) for x in v), runtime)
 
 
-def chronos_version():
-    """The version of the Chronos that launchd runs, or None when it cannot be determined (see installed_chronos)."""
-    return installed_chronos()[0]
-
-
 def restricted_blocker():
     """None when the Chronos that launchd runs is known to be 0.2.2 or newer; otherwise the plain-English reason a restricted
     job must not be registered or enabled. An older Chronos IGNORES "restricted": true and would run the job with permission
@@ -622,7 +617,7 @@ def cmd_register(a):
     added, kept, skipped, restricted_skipped = [], [], [], []
     writing = False
     made = []        # job folders this run created: removed again if the run fails before jobs.json is written
-    cv = None if a.refresh_only else chronos_version()
+    cv = None if a.refresh_only else installed_chronos()[0]
     old_chronos = None if a.full_access or a.refresh_only else restricted_blocker()
     if re.search(r"\s", agent) and not a.full_access and not a.refresh_only:
         print("  WARNING: %r contains a space. A restricted job's command rules name the agent folder, and a path with a space "

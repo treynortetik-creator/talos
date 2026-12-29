@@ -1,5 +1,5 @@
 // Cards, MCP app views and the inbox: creation, updates, and the unread count a new inbox item adds.
-// Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
+// Handlers of the frame switch in socket-dispatch.ts, which dispatches to them. Each reads the closure through ctx.
 import type { FrameOf, InboxItemT } from '@talos-app/protocol'
 import { cardSeqOf, withCardSeq, withoutGuess } from './cardCache.ts'
 import type { FrameContext } from './socket-frames-context.ts'
@@ -8,7 +8,6 @@ export function onCardCreate(ctx: FrameContext, frame: FrameOf<'card.create'>): 
   const { upsertCard, bumpSeq } = ctx
   upsertCard(withCardSeq(frame.card, frame.relay?.seq))
   bumpSeq(frame)
-  return
 }
 
 export function onCardUpdate(ctx: FrameContext, frame: FrameOf<'card.update'>): void {
@@ -40,7 +39,6 @@ export function onCardUpdate(ctx: FrameContext, frame: FrameOf<'card.update'>): 
     }),
   }))
   bumpSeq(frame)
-  return
 }
 
 export function onAppUpdate(ctx: FrameContext, frame: FrameOf<'app.update'>): void {
@@ -52,7 +50,6 @@ export function onAppUpdate(ctx: FrameContext, frame: FrameOf<'app.update'>): vo
     },
   }))
   bumpSeq(frame)
-  return
 }
 
 export function onInboxItem(ctx: FrameContext, frame: FrameOf<'inbox.item'>, isCatchup: boolean): void {
@@ -69,7 +66,6 @@ export function onInboxItem(ctx: FrameContext, frame: FrameOf<'inbox.item'>, isC
     if (isCatchup) noteUnreadSeq(frame.item.thread, frame.relay?.seq)
     else bumpUnread(frame.item.thread, frame.relay?.seq)
   }
-  return
 }
 
 export function onInboxUpdate(ctx: FrameContext, frame: FrameOf<'inbox.update'>): void {
@@ -96,5 +92,4 @@ export function onInboxUpdate(ctx: FrameContext, frame: FrameOf<'inbox.update'>)
   bumpSeq(frame)
   if ((frame.state || frame.priority) && !store.getState().inbox.some((i) => i.id === frame.event_id))
     void refreshUnlisted(frame.state)
-  return
 }

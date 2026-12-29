@@ -44,7 +44,7 @@ async function slackDm(text: string): Promise<NormalizedEventT> {
   if (!e) throw new Error('the integration returned no event')
   return e
 }
-const tell = (event: NormalizedEventT) => hookEventNotification({ thread, delivery: 'live', event }).content
+const tell = (event: NormalizedEventT) => hookEventNotification({ thread, event }).content
 
 /** The lines between the rule and the wrapper's end marker. */
 const inside = (content: string) =>

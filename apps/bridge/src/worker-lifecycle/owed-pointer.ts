@@ -125,9 +125,6 @@ export function mayType(o: {
   return o.lastClientMs === null || o.lastClientMs <= 0 || o.nowMs - o.lastClientMs >= POINTER_CLIENT_QUIET_MS
 }
 
-/** The pane as the pointer needs it (TmuxPtyHost has all of it). */
-export type PointerPane = WorkerPointerPane
-
 export type PointerStep = {
   state: OwedState
   /** The tick is used up (no idle check after it). */
@@ -178,7 +175,7 @@ function look(escaped: string[], extraDialog: (rows: string[]) => boolean): Look
  * (the screen lag). Reads that fail use the tick up and type nothing.
  */
 export async function typeOwedPointer(o: {
-  pane: PointerPane
+  pane: WorkerPointerPane
   state: OwedState
   nowMs: number
   awake: number
@@ -242,7 +239,6 @@ export async function typeOwedPointer(o: {
   const lastClient = clients.length > 0 ? Math.max(...clients) : null
   if (!mayType({ dialog: l.dialog, box: l.box, draft, lastClientMs: lastClient, nowMs: o.nowMs }))
     return step(false, { held })
-  let justTyped = false
   let wroteLine = false
   if (!s.enterOwed) {
     // a send that timed out may have landed: it counts as typed (the looks decide), never typed a second time on top
@@ -252,11 +248,10 @@ export async function typeOwedPointer(o: {
     if (typed === 'failed') return step(true, { held })
     s.enterOwed = true
     s.unseenSince = o.awake
-    justTyped = true
     wroteLine = true
   }
   // never an Enter on a look that does not show exactly our line; right after typing the screen is given ten short looks
-  if (!(await boxHoldsOnlyOurLine(o.pane, justTyped ? WORKER_POINTER.looks_after_typing : 1, sleep, extra)))
+  if (!(await boxHoldsOnlyOurLine(o.pane, wroteLine ? WORKER_POINTER.looks_after_typing : 1, sleep, extra)))
     return step(true, { wroteLine })
   // an Enter whose send timed out may have landed: counted as sent, never followed by a second copy of the line
   if ((await o.pane.inCopyMode()) !== false) return step(true, { wroteLine })
@@ -286,7 +281,7 @@ export async function typeOwedPointer(o: {
 }
 
 async function settleLate(
-  pane: PointerPane,
+  pane: WorkerPointerPane,
   s: OwedState,
   l: Look,
   attached: boolean,
@@ -315,7 +310,7 @@ async function settleLate(
 }
 
 async function boxHoldsOnlyOurLine(
-  pane: PointerPane,
+  pane: WorkerPointerPane,
   looks: number,
   sleep: (ms: number) => Promise<void>,
   extra: (rows: string[]) => boolean,
@@ -331,7 +326,7 @@ async function boxHoldsOnlyOurLine(
 }
 
 /** Backspace for exactly our line, after one more look, and still no client attached. */
-async function clearOurLine(pane: PointerPane, extra: (rows: string[]) => boolean): Promise<boolean> {
+async function clearOurLine(pane: WorkerPointerPane, extra: (rows: string[]) => boolean): Promise<boolean> {
   if (!(await boxHoldsOnlyOurLine(pane, 1, async () => {}, extra))) return false
   const clients = await pane.clientActivities()
   if (clients === null || clients.length > 0) return false

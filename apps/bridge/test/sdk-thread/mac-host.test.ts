@@ -26,13 +26,8 @@ import {
   WAITING,
 } from '../../src/sdk-thread/host-gate.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
-import {
-  buildMacSdkHost,
-  LOGIN_ENV_FILE,
-  SEAL_FILE,
-  sdkHostDir,
-  startMacSdkHost,
-} from '../../src/supervisor/sdk-mac-host.ts'
+import { LOGIN_ENV_FILE, sdkHostDir } from '../../src/supervisor/login-env-file.ts'
+import { buildMacSdkHost, SEAL_FILE, startMacSdkHost } from '../../src/supervisor/sdk-mac-host.ts'
 import { writeWake } from '../../src/worker/files.ts'
 
 const flush = async () => {

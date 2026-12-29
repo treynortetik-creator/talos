@@ -17,7 +17,7 @@ import {
   RollingLimit,
   scrubProblem,
 } from '@talos-app/protocol'
-import type { Clock } from '../clock.ts'
+import { type Clock, localDate } from '../clock.ts'
 import { readJsonFile, writeJsonAtomic } from '../fsutil.ts'
 import type { ErrorTap, Logger } from '../log.ts'
 import { say } from '../owner-words.ts'
@@ -37,9 +37,6 @@ const PLACE: Record<string, string> = {
   relay: 'your server',
   bridge: 'the part of Talos on your computer',
 }
-
-/** Log lines the tap leaves alone: the rejection handler reports with a stack through `recordError` itself. */
-const OWN_LINES = new Set(['problem not filed', 'problem notice not sent'])
 
 type State = {
   /** Local day (owner's zone) the counters below belong to. */
@@ -66,19 +63,6 @@ export type ProblemServiceDeps = {
   fetchScreenshot?: (ref: NonNullable<ProblemT['screenshot']>) => Promise<{ path: string }>
 }
 
-function dayKey(ms: number, zone: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: zone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date(ms))
-  } catch {
-    return new Date(ms).toISOString().slice(0, 10)
-  }
-}
-
 export class ProblemService {
   private busy = false
   private lastLocal = new Map<string, number>()
@@ -97,7 +81,7 @@ export class ProblemService {
 
   private loadState(): State {
     const s = readJsonFile<State>(this.statePath)
-    const today = dayKey(this.d.clock.now(), this.d.timezone())
+    const today = localDate(this.d.clock.now(), this.d.timezone())
     if (s && typeof s.day === 'string' && s.dropped && Array.isArray(s.notices)) return s
     return { day: today, dropped: { notices: 0, full: 0, failed: 0 }, notices: [] }
   }
@@ -208,7 +192,6 @@ export class ProblemService {
 
   /** The `error` tap for the logger: every error line the live bridge writes becomes at most one report per window. */
   readonly tap: ErrorTap = (msg, fields, detail) => {
-    if (OWN_LINES.has(msg)) return
     const err = typeof fields?.error === 'string' ? fields.error : ''
     this.recordError({
       name: 'logged error',
@@ -294,7 +277,7 @@ export class ProblemService {
   /** One line per day, only when something was dropped: how many, and why. Safe to call as often as you like. */
   async maybeDailyNotice(): Promise<boolean> {
     const s = this.loadState()
-    const today = dayKey(this.d.clock.now(), this.d.timezone())
+    const today = localDate(this.d.clock.now(), this.d.timezone())
     if (s.day === today) return false
     const limited = this.limited
     this.limited = 0

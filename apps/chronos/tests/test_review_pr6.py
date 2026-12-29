@@ -568,5 +568,19 @@ class TheUiShowsMetaItApproves(Base):
         self.assertIn("metaBlock(j)", js[js.index("function renderJob"):])
 
 
+class ThePageAsksBeforeItDropsUnsavedEdits(unittest.TestCase):
+    def test_a_link_back_a_finished_job_and_reload_keep_the_edits_and_a_save_updates_the_job(self):
+        js = open(os.path.join(ROOT, "ui", "static", "app.js")).read()
+        self.assertNotIn("window.confirm", js)
+        hc = js[js.index('addEventListener("hashchange"'):]
+        self.assertIn("dirtyGuard()", hc[:hc.index("route(false)")])
+        fin = js[js.index("if (!n.running)"):]
+        self.assertIn("dirtyGuard()", fin[:fin.index("viewJob(")])
+        self.assertIn('"Reload from disk", "refresh", "", function () { reload(); }', js)
+        self.assertIn("j.prompt_md = base", js[js.index("function doSave"):])
+        self.assertIn("changed(true)", js)
+        self.assertIn("ifFree(function () { api(\"POST\", \"/api/jobs/\" + j.id + \"/pause\"", js)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

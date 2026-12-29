@@ -231,5 +231,3 @@ export function effectiveState(
   if (nowMs <= deadline) return { state: req.state }
   return { state: nowMs <= deadline + TOMBSTONE_MS ? 'expired' : 'gone' }
 }
-
-export { AppRequestId }

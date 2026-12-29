@@ -52,16 +52,6 @@ export class QuietWatch {
     }
   }
 
-  /** How many hold or wait on the listeners now (0: none are on; for tests). */
-  listening(): number {
-    return this.waiters
-  }
-
-  /** When the last activity was seen (for tests). */
-  lastActivity(): number {
-    return this.last
-  }
-
   /**
    * Resolves in an idle slot once nothing has happened for `quietMs`. Rejects with `signal.reason` when aborted.
    * Activity during the idle wait starts the count again.

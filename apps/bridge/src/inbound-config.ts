@@ -1,6 +1,3 @@
-// Settings patches from the app.
-// Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
-// some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
 import { HANDOVER_FILES_KEY } from '@talos-app/protocol'
 import { defaultThreadRef } from './context.ts'
 import { emitConfigEvents, emitFolderEvents } from './events.ts'

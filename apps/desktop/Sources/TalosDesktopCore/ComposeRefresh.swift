@@ -14,9 +14,4 @@ public enum ComposeRefresh {
       self.page = page
     }
   }
-
-  /// `shown` is what the panel last read; nil before its first read.
-  public static func needed(open: Bool, shown: World?, now: World) -> Bool {
-    open && shown != now
-  }
 }

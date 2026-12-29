@@ -44,17 +44,13 @@ export const TERM_WORDS = {
   keyPageUp: 'pg ↑',
   keyPageDown: 'pg ↓',
   hideTyping: 'Hide typing',
-  showTyping: 'Show typing',
-  hideTypingOn: 'Typing is hidden',
   tooLong: "That's more than 4 KiB. Send it in smaller pieces.",
   tooFast: 'Typing too fast for the connection. Slow down a little.',
   stalled: 'Your Mac stopped answering, so the terminal closed.',
   outOfStep: 'Your keys and your Mac got out of step, so the terminal closed.',
-  notSentLabel: 'Not sent',
   ctrl: 'Ctrl',
   esc: 'Esc',
   tab: 'Tab',
-  enter: 'Enter',
   ctrlC: '^C',
   // piece 3: a shell on the Mac (docs/PROTOCOL.md, "The shell"). The card is fixed app UI, like the other two.
   shellCardTitle: 'Open a shell on your Mac',
@@ -72,9 +68,6 @@ export const typingLine = (device: 'phone' | 'browser', left: string): string =>
 
 /** `60 min left`: under a shell's title, which already says what it is. */
 export const shellLine = (left: string): string => (left === 'closing' ? left : `${left} left`)
-
-/** The hint under the terminal, with the pane's name in it. */
-export const withName = (text: string, name: string): string => text.replace('{name}', name)
 
 /** What never left the page, as a count of keys (never what they were): the owner types them again. Null when nothing was lost. */
 export function notSentWords(keys: number): string | null {

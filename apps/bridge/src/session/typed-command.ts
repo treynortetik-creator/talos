@@ -3,6 +3,7 @@
 // same writer the phone terminal types with (term/wiring.ts), `/<name> <args>` first and one Enter after. What the pane
 // then printed comes back as ONE system row in the thread. Nothing here is a second way to write to a pane.
 import {
+  clipUnits,
   isInteractiveBuiltin,
   leadThreadFor,
   MAIN_TMUX_SESSION,
@@ -85,14 +86,6 @@ function isStatusRow(row: string): boolean {
 }
 const PROMPT = /^\s*[│|]\s*>/
 
-/** Clip to at most `max` UTF-16 units without cutting a surrogate pair in half. */
-function clip(text: string, max: number): string {
-  if (text.length <= max) return text
-  const hi = text.charCodeAt(max - 1)
-  const cut = hi >= 0xd800 && hi <= 0xdbff ? max - 1 : max
-  return text.slice(0, cut)
-}
-
 /** The rows a command printed: after the last prompt echoing the full input, minus the input box and status lines. */
 export function printedRows(rows: readonly string[], line: string): string[] {
   const clean = rows.map((r) => r.replace(ANSI, '').replace(CTRL, '').trimEnd())
@@ -107,11 +100,11 @@ export function printedRows(rows: readonly string[], line: string): string[] {
   return clean
     .slice(from + 1, end)
     .filter((r) => r.trim() !== '' && !BOX_ONLY.test(r) && !isStatusRow(r) && !isTurnRow(r) && !PROMPT.test(r))
-    .map((r) => clip(r.trim(), MAX_LINE))
+    .map((r) => clipUnits(r.trim(), MAX_LINE))
 }
 
 export function printedText(rows: readonly string[], line: string): string {
-  return clip(redact(printedRows(rows, line).slice(-LAST_LINES).join('\n')), MAX_OUT)
+  return clipUnits(redact(printedRows(rows, line).slice(-LAST_LINES).join('\n')), MAX_OUT)
 }
 
 /**

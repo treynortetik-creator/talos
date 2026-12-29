@@ -30,9 +30,6 @@ export const requestStop = (): void => {
   stopping = true
   for (const c of active) c.kill('SIGTERM')
 }
-export const resetStop = (): void => {
-  stopping = false
-}
 
 export interface GroupResult {
   exit: number

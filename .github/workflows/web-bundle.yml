@@ -1,13 +1,11 @@
 name: Save the deployed web bundle
 run-name: Save the deployed web bundle
 
-# Room decision 4, docs/OLD-CLIENT.md. After each successful production deploy of talos-app, build the web app at the
-# deployed sha exactly as apps/relay/Dockerfile does and save it as a prerelease (never latest) named web-bundle-<sha8>.
-# It holds only the built files and manifest.json (sha, version, deployed_at, file hashes): no source maps, no environment,
-# no host. The newest 3 are kept, newest by when they were published, so a redeploy of an older sha (a rollback) is saved
-# again and becomes the newest (a sha from 2026-11-18 on: an older one has no web-bundle-deploy.yml that starts this). The
-# gate's old-client step used to run today's relay and bridge against the newest one; that step went with the browser tests
-# (2026-12-11), and the bundle is kept for a person to try an older page by hand (docs/OLD-CLIENT.md).
+# After each successful production deploy of talos-app, build the web app at the deployed sha exactly as apps/relay/Dockerfile
+# does and save it as a prerelease (never latest) named web-bundle-<sha8>. It holds only the built files and manifest.json
+# (sha, version, deployed_at, file hashes): no source maps, no environment, no host. The newest 3 are kept, newest by when they
+# were published, so a redeploy of an older sha (a rollback) is saved again and becomes the newest. The bundle is kept for a
+# person to try an older page by hand (docs/OLD-CLIENT.md).
 #
 # Three jobs, so no code from the repository or its dependencies ever runs where the write token is:
 #   build    read-only token: checkout, install, build, manifest, personal-data scan, save the two files to the Actions cache

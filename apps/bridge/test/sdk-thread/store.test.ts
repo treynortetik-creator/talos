@@ -3,8 +3,8 @@
 import { describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { WorkerEntry } from '@talos-app/protocol'
-import { fileSdkStore, sdkThreadIds, sdkWorkersPath } from '../../src/sdk-thread/store.ts'
-import { workersJsonPath } from '../../src/worker/files.ts'
+import { fileSdkStore, sdkThreadIds } from '../../src/sdk-thread/store.ts'
+import { sdkWorkersPath, workersJsonPath } from '../../src/worker/files.ts'
 import { testTempDir } from '../temp-dirs.ts'
 
 const home = () => {

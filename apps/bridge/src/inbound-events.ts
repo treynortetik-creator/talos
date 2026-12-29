@@ -1,10 +1,8 @@
-// Shared items, problem reports and webhook events.
-// Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
-// some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
 import { SHARE_THREAD } from '@talos-app/protocol'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
 import { keepDigestEvents } from './digest-copies.ts'
 import type { Inbound } from './inbound.ts'
+import { seqOf } from './inbound-reask.ts'
 import type { Item, Of } from './inbound-shared.ts'
 import { noticeRef } from './main-wake/wiring.ts'
 import { hookDigestNotification, hookEventNotification, shareItemNotification } from './notify.ts'
@@ -71,7 +69,7 @@ export const eventsFrames = {
           `(${dropped === 1 ? 'a shared file' : `${dropped} shared files`} could not be fetched or verified and was dropped)`,
         ]
       : []
-    this.record({ ...m, ...(this.seq(it) !== undefined ? { seq: this.seq(it) as number } : {}) })
+    this.record({ ...m, ...(seqOf(it) !== undefined ? { seq: seqOf(it) as number } : {}) })
     const filing = { shareId: f.share_id, label: f.token_label, files: files.map((x) => x.path) }
     const filedPath = fileShare(ctx, { ...filing, message: m })
     if (!filedPath) ctx.store.kvSet(pendingKey, JSON.stringify(filing))
@@ -114,9 +112,7 @@ export const eventsFrames = {
     } catch (e) {
       ctx.log.warn('slack reply record not kept', { error: (e as Error).message })
     }
-    await ctx.emit(
-      hookEventNotification({ thread, main: ctx.config.config.default_thread, event: f.event, delivery: f.delivery }),
-    )
+    await ctx.emit(hookEventNotification({ thread, main: ctx.config.config.default_thread, event: f.event }))
     await tellPaused(ctx, f.event)
     this.noteHandedOver([it.frame.id])
     this.done(it)

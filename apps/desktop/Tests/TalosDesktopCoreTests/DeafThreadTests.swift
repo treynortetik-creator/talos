@@ -9,7 +9,7 @@ struct DeafThreadTests {
   /// The screen that kept a thread deaf for hours: a menu under the empty box. The same guard that refuses the key says so, with no key.
   @Test func theScreenThatKeptThreadsDeafIsDeaf() throws {
     let rows = try RealScreens.rows("unknown-menu-under-box", in: "synthetic")
-    #expect(DeafWatch.screenIsDeaf(rows))
+    #expect(DeafWatch.look(rows) == .deaf("row_under_box"))
   }
 
   /// A real owner draft: a box at column 0 holding the owner's own text, with a row under it that Claude Code never draws. The draft hold
@@ -17,10 +17,10 @@ struct DeafThreadTests {
   @Test func aBoxHoldingTheOwnersDraftIsTheDraftHoldsToSay() throws {
     var rows = try RealScreens.rows("unknown-menu-under-box", in: "synthetic")
     let at = try #require(rows.lastIndex { $0.hasPrefix("\u{276F}") })
-    #expect(DeafWatch.why(rows, escaped: rows) == "row_under_box", "control: an empty box is deaf")
+    #expect(DeafWatch.look(rows, escaped: rows) == .deaf("row_under_box"), "control: an empty box is deaf")
     rows[at] = "\u{276F}\u{00A0}remind me to call the plumber"
-    #expect(DeafWatch.why(rows, escaped: rows) == nil, "the owner's text is in the box")
-    #expect(DeafWatch.why(rows) == "row_under_box", "without the colours it cannot be told: the plain read stays deaf")
+    #expect(DeafWatch.look(rows, escaped: rows) == .none, "the owner's text is in the box")
+    #expect(DeafWatch.look(rows) == .deaf("row_under_box"), "without the colours it cannot be told: the plain read stays deaf")
   }
 
   private func waiting(at: Double, _ threads: String, v: Int = 1) -> Data {

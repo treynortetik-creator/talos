@@ -15,14 +15,8 @@ export type TailscaleStatus = {
   backendState: string | undefined
   /** `<machine>.<tailnet>.ts.net`, no trailing dot; undefined when not a MagicDNS name. */
   dnsName: string | undefined
-  tailnetIpv4: string[]
   /** Whether this node may use HTTPS certificates (`https` in its capability map). null: the status does not say. */
   httpsEnabled: boolean | null
-}
-
-const isTailnetIpv4 = (a: string): boolean => {
-  const m = /^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(a)
-  return m !== null && Number(m[1]) >= 64 && Number(m[1]) <= 127
 }
 
 /** Never throws; undefined when the text is not a status. */
@@ -36,16 +30,14 @@ export function parseTailscaleStatus(json: string): TailscaleStatus | undefined 
   if (typeof j !== 'object' || j === null || Array.isArray(j)) return undefined
   const o = j as {
     BackendState?: unknown
-    Self?: { DNSName?: unknown; TailscaleIPs?: unknown; CapMap?: unknown } | null
+    Self?: { DNSName?: unknown; CapMap?: unknown } | null
   }
   const self = typeof o.Self === 'object' && o.Self !== null ? o.Self : undefined
   const dns = typeof self?.DNSName === 'string' ? self.DNSName.trim().toLowerCase().replace(/\.+$/, '') : ''
-  const ips = Array.isArray(self?.TailscaleIPs) ? (self.TailscaleIPs as unknown[]) : []
   const cap = self?.CapMap
   return {
     backendState: typeof o.BackendState === 'string' ? o.BackendState : undefined,
     dnsName: isTailnetName(dns) ? dns : undefined,
-    tailnetIpv4: ips.filter((a): a is string => typeof a === 'string' && isTailnetIpv4(a)),
     httpsEnabled:
       typeof cap === 'object' && cap !== null && !Array.isArray(cap) ? Object.hasOwn(cap as object, 'https') : null,
   }

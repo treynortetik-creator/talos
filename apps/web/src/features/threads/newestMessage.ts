@@ -4,8 +4,6 @@ import { placeSeqOf } from '../../lib/historyPlace.ts'
 import { joinSpoken } from './spokenFollowUp.ts'
 import { orderTimelineRows } from './timelineRows.ts'
 
-export { newestSeq } from './readSeq.ts'
-
 /**
  * A row of the app's own (a notice, an unsent message) has no seq and sits last in the store, however old it is. The
  * thread view places it by time through `orderTimelineRows`; this takes the last row of that same order. When every row

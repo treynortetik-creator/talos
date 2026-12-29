@@ -204,11 +204,6 @@ import _talos_common as C  # noqa: E402
 ss_src = open(os.path.join(release, "hooks", "session-start.py"), encoding="utf-8").read()
 ss_rule = ss_src[ss_src.index("def _is_release"):ss_src.index("PROJECT_DIR = _find_project_dir()")]
 os.makedirs(os.path.join(sb, "elsewhere"), exist_ok=True)
-link_hook = os.path.join(agent, "hooks")
-link_scripts = os.path.join(agent, "scripts")
-if not os.path.lexists(link_hook):
-    os.symlink(os.path.join(release, "hooks"), link_hook)
-    os.symlink(os.path.join(release, "scripts"), link_scripts)
 cases = [
     ("CLAUDE_PROJECT_DIR is the agent", agent, os.path.join(agent, "hooks", "x.py"), sb),
     ("CLAUDE_PROJECT_DIR is a subfolder of the agent", os.path.join(agent, "wiki"), os.path.join(release, "hooks", "x.py"), sb),

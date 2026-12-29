@@ -3,14 +3,10 @@ import Foundation
 import TalosDesktopCore
 
 /// The update of a Talos code folder that is an unpacked download (no `.git`; `AutoUpdate.isDownloadedCopy`). Same steps as the git
-/// route, with the release's source tarball in place of the fetch, and no git or python of this app's own anywhere:
-///   - check: the folder has no changes of its own (`--preflight --archive`); the zip's sha256, then this app's own copy of
-///     install.sh checks its signature and team and hands out the new app's Info.plist from the very copy it checked; that plist says
-///     the version, the commit (which must be the manifest's `git_sha`) and the tarball's sha256; the tarball is downloaded from where
-///     first setup gets it and checked against that sha256.
-///   - prepare: `--prepare-archive` unpacks into `<folder>.next` and installs the packages; the folder itself is not touched.
-///   - swap: `--swap --archive` renames the folder to `<folder>.previous` and `.next` into its place, installs the app, waits for its
-///     healthy report, and only then lets `.previous` go. Without the report both go back. The guard (`--resume`) is the same one.
+/// route, with the release's source tarball in place of the fetch, and no git or python of this app's own anywhere. `--prepare-archive`
+/// unpacks into `<folder>.next` and leaves the folder itself alone; `--swap --archive` renames the folder to `<folder>.previous` and
+/// `.next` into its place, installs the app, waits for its healthy report, and only then lets `.previous` go. Without the report both
+/// go back. The guard (`--resume`) is the same one.
 /// The chain of trust: the signed manifest names the zip's sha256, the zip holds an app signed by our team, and its sealed
 /// Info.plist names the tarball's sha256: the same value first setup trusts.
 extension AutoUpdater {

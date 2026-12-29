@@ -163,6 +163,3 @@ export function sanitizePaneLines(rows: unknown): string[] {
   })
   return out.slice(-PANE_LINES_MAX)
 }
-
-/** One row on its own, made safe to show (kept for callers of the old name). */
-export const cleanPaneLine = (row: string): string => sanitizePaneLines([row])[0] ?? ''

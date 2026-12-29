@@ -6,7 +6,7 @@ import Testing
 struct BridgeStatusTests {
   @Test func exactly45SecondsOldAndFutureStampsAreNotHealthy() {
     func st(_ at: Date) -> BridgeStatus {
-      BridgeStatus(pid: 1, mode: .live, relayConnected: true, lastConnectAt: nil, lastCloseCode: nil, queueDepth: 0, permissionRelay: false, updatedAt: at)
+      BridgeStatus(pid: 1, mode: .live, relayConnected: true, lastCloseCode: nil, queueDepth: 0, permissionRelay: false, updatedAt: at)
     }
     let t = Date(timeIntervalSince1970: 1_000_000)
     #expect(st(t.addingTimeInterval(-44)).health(now: t, pidAlive: { _ in true }) == .healthy)

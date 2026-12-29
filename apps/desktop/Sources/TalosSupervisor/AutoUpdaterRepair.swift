@@ -138,6 +138,10 @@ extension AutoUpdater {
 
   private func dropRepair(_ p: AutoUpdate.Pending, why: String) {
     audit("repair_dropped", ["version": p.version, "why": why])
+    endRepair(p)
+  }
+
+  private func endRepair(_ p: AutoUpdate.Pending) {
     clearUpdateFiles(p)
     repairHold = nil
     stopAskedAt = nil
@@ -171,10 +175,7 @@ extension AutoUpdater {
       audit("repair_failed", ["version": p.version])
       return holdForRepair(p)
     }
-    clearUpdateFiles(p)
-    repairHold = nil
-    stopAskedAt = nil
-    phase = .idle(next: nextCheck(hooks.awake()))
+    endRepair(p)
     audit("repair_done", ["version": p.version])
     return true
   }

@@ -44,7 +44,6 @@ struct SettingsView: View {
   @ObservedObject var login = LoginItemController.shared
   @ObservedObject var removal = RemoveTalos.shared
   @ObservedObject var awake = KeepAwake.shared
-  @ObservedObject var updates = UpdateController.shared
   @ObservedObject var status = StatusCoordinator.shared
   @ObservedObject var helper = SuperviseAgentHost.shared
   @State var cfg = DesktopConfig.defaults
@@ -70,17 +69,12 @@ struct SettingsView: View {
   @AppStorage("showDockIcon") var showDock = false
   @AppStorage(QuitShortcut.defaultsKey) var quitShortcut = QuitShortcut.hold
   @AppStorage(CompanionController.Key.replyBanners) var replyBanners = false
-  /// A test seam: type this into the start-up command box and press Return when the window appears, to look at the error state.
-  var typedLaunchLine: String?
-  /// A test seam: the state "My agent now" shows, for a picture of a running agent.
-  var agentLineForTest: String?
 
-  init(model: SupervisorController, part: MacSettingsSection? = nil, typedLaunchLine: String? = nil) {
+  init(model: SupervisorController, part: MacSettingsSection? = nil) {
     _model = ObservedObject(wrappedValue: model)
     _typed = ObservedObject(wrappedValue: model.typed)
     self.part = part
     _join = StateObject(wrappedValue: JoinServerModel(deps: JoinLive.deps(model: model, connectAfterDismissal: true)))
-    self.typedLaunchLine = typedLaunchLine
   }
 
   var body: some View {
@@ -103,10 +97,6 @@ struct SettingsView: View {
       loadThreads()
       loaded = true
       if part == nil { login.refresh() }
-      if let t = typedLaunchLine {
-        typed.launchDraft = t
-        commitLaunch()
-      }
       if part == nil { takeJoinRequest() }
     }
     .onChange(of: nav.joinRequested) { if part == nil { takeJoinRequest() } }

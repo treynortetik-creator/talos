@@ -112,7 +112,7 @@ type Group = { thread: string; lead: string; ids: string[]; reason: string; card
 /** One thread's parked messages as the line shows them, with the ids a take of that line acts on (in message order). */
 export type WaitingList = StatusWaitingT & { ids: string[] }
 /** `failed`: the taken ones whose hand-over to Main threw (a stop is not one); Talos tries those again by itself. */
-export type TakeResult = { taken: string[]; answered: string[]; gone: string[]; failed: string[] }
+export type TakeResult = { taken: string[]; failed: string[] }
 
 export type OfferDeps = {
   store: WorkerStore
@@ -307,30 +307,20 @@ export class ThreadOffers {
 
   private async doTake(ids: readonly string[]): Promise<TakeResult> {
     const { store } = this.d
-    const out: TakeResult = { taken: [], answered: [], gone: [], failed: [] }
-    const want = new Set(ids)
+    const out: TakeResult = { taken: [], failed: [] }
     const stamped = store.stampTaken(ids, this.ctx.clock.now())
-    for (const id of want) {
-      if (stamped.includes(id)) continue
-      const by = store.claimedBy(id)
-      if (by?.startsWith('worker:')) out.answered.push(id)
-      else if (by === 'main')
-        out.taken.push(id) // an earlier tap, or a repeat of this one: Main has it (or its hand-over row repeats it)
-      else if (!store.route(id)) out.gone.push(id)
+    for (const id of new Set(ids)) {
+      if (!stamped.includes(id) && store.claimedBy(id) === 'main') out.taken.push(id) // an earlier tap, or a repeat of this one: Main has it (or its hand-over row repeats it)
     }
     const failed: string[] = []
     for (const id of stamped) {
       const row = store.route(id)
       const offer = store.offer(id)
-      if (!row || !offer) {
-        out.gone.push(id)
-        continue
-      }
+      if (!row || !offer) continue
       if (!this.d.claimForMain(id)) {
         const by = store.claimedBy(id)
         if (by?.startsWith('worker:')) {
           store.dropOffer(id)
-          out.answered.push(id)
         } else if (by === undefined && this.ctx.closing) {
           // refused only because the bridge is stopping: nobody has it. Not "someone else has it": the stamp stays, the card stays as the
           // owner left it, and the next start hands it over and says so

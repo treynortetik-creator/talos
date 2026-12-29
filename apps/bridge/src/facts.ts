@@ -24,6 +24,7 @@ import {
   type Facts,
   type FactsDeps,
   type Field,
+  guarded,
   isoOf,
   isUnknown,
   type Known,
@@ -37,7 +38,7 @@ import {
 import { readJsonFile } from './fsutil.ts'
 import { proxyFor } from './mac-network.ts'
 import { connectionFileBroken, readConnection, readState } from './relay/files.ts'
-import { type FetchFn, RelayHttp, RelayHttpError } from './relay-http.ts'
+import { RelayHttp, RelayHttpError } from './relay-http.ts'
 import { compareSemver, FEED_FRESH_MS, loadReleases, relayReleaseState, releaseFeedTestSeam } from './release-feed.ts'
 import { type BridgeLiveness, bridgeLiveness, runningBridge } from './status-file.ts'
 import { hasRealGit } from './talos-python.ts'
@@ -69,13 +70,6 @@ export async function collectFacts(env: BridgeEnv, deps: FactsDeps = {}): Promis
     ...extra,
   })
   const ctx: Ctx = { env, deps, clock, nowMs, iso, platform, ok }
-  const guarded = async (fn: () => Promise<Field> | Field, why: string): Promise<Field> => {
-    try {
-      return await fn()
-    } catch {
-      return no(why)
-    }
-  }
 
   // ---- shared sources
   // A file of the home that is a pipe (or any non-regular file) would block a plain read forever: its fields say so instead.
@@ -248,16 +242,10 @@ export async function collectFacts(env: BridgeEnv, deps: FactsDeps = {}): Promis
     const src = 'GET /healthz'
     switch (state.state) {
       case 'latest':
-        relayRelease = ok({ state: 'latest', version: state.relay, latest: state.latest }, src)
-        relayBehind = ok(0, src)
-        break
       case 'ahead':
-        relayRelease = ok({ state: 'ahead', version: state.relay, latest: state.latest }, src)
-        relayBehind = ok(0, src)
-        break
       case 'behind':
-        relayRelease = ok({ state: 'behind', version: state.relay, latest: state.latest }, src)
-        relayBehind = ok(state.n, src)
+        relayRelease = ok({ state: state.state, version: state.relay, latest: state.latest }, src)
+        relayBehind = ok(state.state === 'behind' ? state.n : 0, src)
         break
       case 'not-a-release':
         relayRelease = ok({ state: 'not-a-release', ...(state.commit ? { commit: state.commit } : {}) }, src)

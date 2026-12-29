@@ -61,8 +61,6 @@ export class TermInput {
   private queuedKeys = 0
   private flight: { n: number; keys: number; timer: unknown; done?: () => void } | null = null
   private slow = false
-  /** Acks above the frame in flight that were ignored (a count; nothing else is kept). */
-  ignoredAcks = 0
   private notSent: number
   private maybe = 0
   private open = true
@@ -141,10 +139,7 @@ export class TermInput {
       this.broken(f.n)
       return
     }
-    if (n > f.n) {
-      this.ignoredAcks++
-      return
-    }
+    if (n > f.n) return
     this.d.clearTimer(f.timer)
     f.done?.() // the frame's pending entry is forgotten
     this.flight = null

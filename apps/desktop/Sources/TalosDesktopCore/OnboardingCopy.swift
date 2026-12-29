@@ -8,7 +8,6 @@ public enum OnboardingCopy {
 
   // 1 Welcome
   public static let welcomeTitle = "Welcome to Talos"
-  public static let welcomeBody = welcome(toolsRoute: true)
   /// `toolsRoute`: this setup gets Talos by a route that needs Apple's tools.
   public static func welcome(toolsRoute: Bool) -> String {
     "Talos gives you an agent: a Claude assistant that can do things for you on this Mac, not only chat. You need a paid Claude plan. "
@@ -83,12 +82,9 @@ public enum OnboardingCopy {
   public static let updatingBody = "Your notes and memory are kept. This takes about a minute."
 
   // 3 Sign in
-  public static let signInTitle = "Sign in to Claude"
-  public static let signInBody = "Talos runs on your Claude account. Your browser opens; sign in there and come back. Talos notices by itself."
   public static let signInButton = "Sign in with Claude"
   public static let signInWaiting = "Waiting for you in the browser\u{2026}"
   public static let signInNoBrowser = "The browser didn't open? Open the sign-in page"
-  public static let signInFooter = "Already signed in on this Mac? Talos skips this step."
   public static let back = "Back"
 
   public static let signInNotYet = "Still not signed in. Press Sign in with Claude and finish the page in your browser."
@@ -140,7 +136,6 @@ public enum OnboardingCopy {
 
   // 3b Starting Talos (the agent starts before any pairing is offered)
   public static let startTitle = "Starting Talos"
-  public static let startBody = "Talos is starting your agent on this Mac. This takes a moment."
   public static let startConnecting = "Starting\u{2026}"
   public static let stopStart = "Stop"
   public static let stoppingStart = "Stopping\u{2026}"
@@ -232,53 +227,11 @@ public enum OnboardingCopy {
   public static let offlineSafe = "Nothing is lost"
   public static let offlineNote = "Talos checks again every few seconds. You can also try now."
   public static let offlineButton = "Try again now"
-  /// A download that stopped for another reason: the one button is the same.
-  public static let downloadStopped = "Talos couldn't finish downloading. Nothing is lost; press Try again now."
-
-  // 5 Hello (the greeting after someone closed the first question; its text is in apps/bridge/src/onboarding-hello.ts). No screen here draws these lines.
-  public static let helloGreeting = [
-    "Hi, I'm Talos, your agent on this Mac.",
-    "Let's do one small thing now.",
-  ]
-  public static let helloOffers = [
-    "I can also get to know you better. Any time, in Settings.",
-  ]
-  public static let helloStatusConnected = "Your phone is connected"
-  public static let helloStatusNoPhone = "Phone not connected"
-  public static let helloAsk = "What would help?"
-  public static let helloChips = ["Write a message", "Plan my day", "Make a checklist"]
-  /// Not offered any more: the phone step has just asked.
-  public static let helloChipsNoPhone = ["Connect my phone"] + helloChips
 
   // Advanced and the menu
   public static let menuSetUp = "Set up Talos\u{2026}"
   public static let menuUseFolder = "Use a folder I already have\u{2026}"
   public static let advancedTitle = "Use a folder I already have"
-
-  /// Everything above that a screen can show, for the guard.
-  public static var all: [String] {
-    var s: [String] = [
-      windowTitle, welcomeTitle, welcomeBody, welcome(toolsRoute: false), getStarted, robotAlt, readyTitle, readyBody, readyNotes, notesOnTop,
-      loading(pct: 40), loadingThenInvite(pct: 40), inviteNow, loadingOffline, loadingStopped, inviteLater, rowGettingClaude, rowSignedInWaits,
-      continueButton, appleTitle, appleAsking, appleClick, appleClickRest, appleNoWindow, appleBehind, appleInstalling,
-      appleInstallingLabel, appleWorking, appleWindowTitle, appleWindowText, appleWindowAgree, appleFooter, appleClosed, tryAgain, spaceTitle, spaceBody(have: 19_160_000_000), spaceHow, spaceAnyway, spaceFooter, signInTitle, signInBody,
-      details, signInButton, signInNotYet, signInCouldNot, signInCodeSend, signInWaiting, signInNoBrowser, signInFooter, back, phoneTitle, phoneBody, phoneYes, phoneYesBody, phoneNo,
-      phoneNoBody, pairTitle, pairScanLabel, pairPoint, pairPointApp, pairMatch, pairNoMatch, pairFooter, pairCopyHint, pairMaking, pairConnecting, pairNoCode, pairNoAgent, pairFailed,
-      updatingTitle, updatingBody, offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
-      advancedTitle, stepLabel(1), stepLabel(2), stepLabel(3), offlinePaused(pct: 62),
-      startTitle, startBody, startConnecting, stopStart, stoppingStart, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, replaceHelper, replaceHelperOnly, replacingHelper, dismissNotice, startNoServer, startNoStatus,
-      startConnectionStopped, startDidNotStart, startKeptStopping, startNotStarted, startClosed, macOfferBody, macConnect, macNeedsWords,
-      macWordsInstead, macClosedFinish, macTitle, macBody, macWorking, macFailed, setUpWithoutServer, macClosed, macNotSignedIn,
-      MacSettingsText.noRelayYet,
-      readinessTitle, readinessBody, readinessStartHint, rowClaude, rowChecking, rowInstalling, rowInstall, rowUpdate,
-      rowSignIn, rowAttention, rowUnreadable, rowReady, rowNotChecked, rowSignInUnknown, rowSignInDoubt, signInAgainButton, startAnyway, rowReadyPlan("Claude Max"), phoneNext, noPlan, noPlanAnswer, noPlanLink, installButton, updateButton, startButton, installFailed,
-      helloStatusConnected, helloStatusNoPhone,
-      awakeTitle(battery: true), awakeTitle(battery: false), awakeBody, awakeYes, awakeYesBody, awakeNo, awakeNoBody, awakeLidNote,
-    ]
-    s += AgentRestore.all + PastChatsCopy.all
-    s += readyLines + welcomeSteps + appleWindowButtons + pairStepsCamera + pairStepsApp + helloGreeting + helloOffers + helloChips + helloChipsNoPhone
-    return s
-  }
 
   /// Words the owner never sees on these screens (the one-word table in the plain-words list). Whole words, any case.
   public static let forbidden = ["session", "sessions", "bridge", "relay", "tmux", "terminal", "terminals", "launch command", "worker", "pane"]

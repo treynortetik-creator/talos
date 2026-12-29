@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 /// The system share sheet's "Talos" entry (IOS-SPEC 6.1, WP-I3b). A thin UIKit host for the SwiftUI view; every rule
 /// (limits, scopes, https, the Bearer token, what the relay answered) lives in TalosShareCore.

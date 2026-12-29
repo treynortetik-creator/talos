@@ -2,10 +2,6 @@
 # release-dryrun.sh [--out DIR]: the release build's own steps without a Developer ID or Apple, so the bugs a real cut finds are found
 # on an ordinary run instead. One universal build with the pinned bun and tmux bundled (build-app.sh --release --universal
 # --bundle-tools --no-checkout-stamp, signed ad hoc: TALOS_SIGN_ID=-, no hardened runtime, no notarization), then check both the universal app and its arm64 copy:
-#   1. the expected slices of the app, python and the two helpers, plus one database module per chip when the server is bundled
-#   2. every one carries a valid signature, the python one with the hardened runtime (python-signature-check.sh); running python writes
-#      nothing into the app, and codesign --verify --deep --strict accepts the whole of it
-#   3. path-leak-check.sh on the result (what release-app.sh runs before it sends anything to Apple)
 # Env: TALOS_TOOLS_CACHE (the bundle-tools downloads and the built tmux; set it to a folder that outlives the run, or the run
 # downloads and builds tmux again). Exit 0 all held; 1 a step failed (it says which); 64 bad arguments.
 set -euo pipefail

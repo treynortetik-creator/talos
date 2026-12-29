@@ -80,25 +80,23 @@ const unsafeChar = (c: number) =>
   (c >= 0x202a && c <= 0x202e) ||
   (c >= 0x2066 && c <= 0x2069)
 
-/** An app's own name for display: one line, no control or direction-changing characters, at most 80 characters. */
-export function displayName(s: string | undefined): string {
-  const one = [...(s ?? '')]
+const oneLine = (s: string): string =>
+  [...s]
     .map((ch) => (unsafeChar(ch.codePointAt(0) ?? 0) ? ' ' : ch))
     .join('')
     .replace(/\s+/g, ' ')
     .trim()
+
+/** An app's own name for display: one line, no control or direction-changing characters, at most 80 characters. */
+export function displayName(s: string | undefined): string {
+  const one = oneLine(s ?? '')
   const chars = [...one]
   return chars.length === 0 ? 'That app' : chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : one
 }
 
 /** The Mac's one plain line about a list it started (shown after "Allowed."): one line, no control or direction characters, clipped. */
 export function noticeLine(s: string): string {
-  const one = [...s]
-    .map((ch) => (unsafeChar(ch.codePointAt(0) ?? 0) ? ' ' : ch))
-    .join('')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return clipUnits(one, 300)
+  return clipUnits(oneLine(s), 300)
 }
 
 /** The Mac's `ask_info` answer, strictly; null for anything else. */

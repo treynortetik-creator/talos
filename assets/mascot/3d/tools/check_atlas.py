@@ -233,9 +233,6 @@ def run(root, quiet=False, skip=()):
                 kp = keyline_px(cl)
                 if kp is not None:
                     r.check(kp >= KEYLINE_MIN_PX[sc] - 0.01, 'keyline %s %s #%d' % (cname, SCALE_KEY[sc], col), '%.2f px' % kp)
-    for sc in (2, 1):
-        for cname in m['clips']:
-            pass
     for cname in m['clips']:
         if (cname, 2) in used and (cname, 1) in used:
             r.check(used[(cname, 2)] == used[(cname, 1)], 'clip %s: 2x and 1x draw the same columns' % cname)

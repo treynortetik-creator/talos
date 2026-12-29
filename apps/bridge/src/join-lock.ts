@@ -6,7 +6,7 @@ import { basename, join } from 'node:path'
 import type { BridgePaths } from './config.ts'
 import { ensureDir, mtimeMs, removeFile } from './fsutil.ts'
 import { ensureKeyDirAt } from './keys.ts'
-import { joinLockStartTime } from './proc-identity.ts'
+import { processStartTime } from './proc-identity.ts'
 
 const LOCK_STALE_MS = 5 * 60_000
 
@@ -35,7 +35,7 @@ function holderOf(text: string): 'gone' | 'live' | 'bare' | 'unnamed' {
   const match = /^\d+\.[0-9a-f]{16}(?: (linux:[a-f0-9]{12}:\d+)|:v2 (utc:\d+))\n$/.exec(text)
   const recorded = match?.[1] ?? match?.[2]
   if (!recorded) return 'bare'
-  const current = joinLockStartTime(pid)
+  const current = processStartTime(pid)
   return current && recorded.split(':')[0] === current.split(':')[0] && recorded !== current ? 'gone' : 'live'
 }
 
@@ -97,7 +97,7 @@ export function takeLock(p: BridgePaths): Lock | null {
   const path = join(p.home, 'join.lock')
   const gate = join(p.bridgeKeyJoinDir, 'join.lock.takeover') // inside join-keys/, which the guards and the sandbox deny whole
   ensureDir(p.home)
-  const start = joinLockStartTime(process.pid)
+  const start = processStartTime(process.pid)
   // Older readers compare any ps text in the original slot. Give UTC records a distinct format.
   const suffix = start?.startsWith('utc:') ? `:v2 ${start}` : start ? ` ${start}` : ''
   const token = `${process.pid}.${randomBytes(8).toString('hex')}${suffix}\n`

@@ -3,7 +3,7 @@
 // live busy session; a hold the supervisor wrote (`pointer_hold` in workers.json) shows its own reason; `needs_you`, when set,
 // wins over a hold (the phone already says what the session waits on). The line is a `status` frame in the thread, picked again
 // on every hub tick and taken down with `idle` once nothing waits there. In memory only (a status frame is ephemeral).
-import { NEEDS_YOU_UNTYPEABLE, type WorkerEntryT } from '@talos-app/protocol'
+import { clipUnits, NEEDS_YOU_UNTYPEABLE, type WorkerEntryT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { threadRef } from '../context.ts'
 import { statusFrame } from '../frames-out.ts'
@@ -31,12 +31,7 @@ const LABEL_MAX = 80
 export function clippedLabel(name: string, rest: string): string {
   const room = LABEL_MAX - rest.length
   if (name.length <= room) return name + rest
-  let out = ''
-  for (const ch of name) {
-    if (out.length + ch.length > room - 1) break
-    out += ch
-  }
-  return `${out.trimEnd()}…${rest}`
+  return `${clipUnits(name, room - 1).trimEnd()}…${rest}`
 }
 
 /** While a message waits. Null: nothing to say (an idle session, or one that already tells the owner what it waits on). */

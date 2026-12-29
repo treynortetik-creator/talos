@@ -27,7 +27,6 @@ export function wireQuiet(
   errorDeps: Parameters<typeof wireSessionErrors>[1],
 ): {
   tick(file: WorkersFileT | null, dedicated: (thread: string) => boolean): void
-  quiet: QuietWatch
   /** Says why a thread's agent stopped (stop-watch.ts); its onWorkerStopped is the worker engine's port. */
   stop: StopWatch
   /** From `ready.features`: the pane lines are sent only to a relay that lists them. */
@@ -179,7 +178,6 @@ export function wireQuiet(
     warn: (msg, f) => ctx.log.warn(msg, f),
   })
   return {
-    quiet,
     stop,
     setRelayFeatures: (features) => {
       linesOk = features.includes(QUIET_LINES_FEATURE)

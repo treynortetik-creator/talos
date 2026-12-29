@@ -22,6 +22,8 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+import chronoslib as C  # noqa: E402
 
 
 def w(path, text, mode=None):
@@ -105,8 +107,7 @@ def build(dest):
                         w(os.path.join(logs, "%s-%s-%s-%s.log" % (j["id"], ds, at.strftime("%H%M"), h)), "Handled the event. Nothing needs your attention.\n")
                         w(os.path.join(state, "reports", "%s-%s-%s.md" % (j["id"], ds, h)), report_for(j["id"], ds))
                 continue
-            kind, vals = parse(j["days"])
-            if not due(kind, vals, d):
+            if not C.is_due_day(j, d):
                 continue
             if back == 5 and j["id"] == "weekly-review" or (back == 3 and j["id"] == "morning-brief"):
                 open(os.path.join(state, "failed-%s-%s" % (j["id"], ds)), "w").close()
@@ -128,7 +129,6 @@ def build(dest):
 
     # ---- trigger status (what the Triggers tab shows) and a webhook secret
     os.makedirs(os.path.join(home, "trigger-state"), exist_ok=True)
-    sys.path.insert(0, os.path.join(ROOT, "lib"))
     import chronos_triggers as TR
     for j in JOBS:
         if not j.get("triggers"):
@@ -175,25 +175,6 @@ def build(dest):
     w(os.path.join(claude, "projects", slug, "memory", "prefers-short.md"), "# Prefers short answers\n\nKeep replies under five lines unless asked.\n")
     w(os.path.join(claude, "projects", slug, "memory", "release-process.md"), "# Release process\n\nTag on Thursday, announce on Friday.\n")
     return dest
-
-
-def parse(days):
-    if days in ("daily", "weekdays"):
-        return days, []
-    if days.startswith("dom:"):
-        return "dom", [int(x) for x in days[4:].split(",")]
-    names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-    return "dow", [names.index(x) for x in days.split(",")]
-
-
-def due(kind, vals, d):
-    if kind == "daily":
-        return True
-    if kind == "weekdays":
-        return d.weekday() < 5
-    if kind == "dom":
-        return d.day in vals
-    return d.weekday() in vals
 
 
 def row(j, when, rnd, models, event=None):

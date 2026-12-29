@@ -1,11 +1,9 @@
-// Which folder the Files pane shows for a thread, and what it never shows: the Mac's own rules, never the app's.
-import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { BridgeOptions } from '../bridge-options.ts'
-import { claudeConfigDir } from '../claude-dir.ts'
+import { mainClaudeDir } from '../claude-dir.ts'
 import type { BridgeContext } from '../context.ts'
-import { FOLDER_EXTRA_REFUSED, foldPath } from '../folders/service.ts'
+import { FOLDER_EXTRA_REFUSED, foldPath, realOrSync } from '../folders/service.ts'
 import { agentDirFromEnv } from '../last-good.ts'
 import { LEAD_SECRET_PATHS } from '../lead/fence.ts'
 import type { AgentsMdDeps } from './agents-md.ts'
@@ -62,12 +60,7 @@ export function filesDeps(o: {
 }): FilesDeps {
   const env = o.env ?? process.env
   const home = o.home ?? homedir()
-  let claudeDir: string
-  try {
-    claudeDir = claudeConfigDir(home, env.CLAUDE_CONFIG_DIR)
-  } catch {
-    claudeDir = join(home, '.claude')
-  }
+  const claudeDir = mainClaudeDir(env, home)
   const agentDir = agentDirFromEnv(env)
   return {
     rootFor: (id) => filesRootFor(o.config(), agentDir, id),
@@ -86,13 +79,7 @@ export function agentsMdFolderFor(config: unknown, agentDir: string | undefined,
   // a sub-thread that works in its parent's folder (none of its own, or the same) uses the parent's file: it must not edit it
   if (own.sub && !own.sub.ownCwd) return null
   // for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
-  const real = (p: string) => {
-    try {
-      return foldPath(realpathSync(p))
-    } catch {
-      return foldPath(p)
-    }
-  }
+  const real = (p: string) => foldPath(realOrSync(p))
   // the agent folder, or a folder it is inside: Claude Code reads AGENTS.md from the folders above a session's too, so a save
   // there would reach Main's sessions as well. A sub-thread's folder inside its parent's is meant to (it inherits).
   if (agentDir) {

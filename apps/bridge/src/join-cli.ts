@@ -39,7 +39,7 @@ import type { CliIO } from './cli-main.ts'
 import { assertSecureRelayUrl, type BridgeEnv, type BridgePaths, parseEnvFile, paths } from './config.ts'
 import { DeviceStore } from './devices.ts'
 import { ensureDir, removeFile, writeFileAtomic, writeJsonAtomic } from './fsutil.ts'
-import { type Lock, lockTestSeam, takeLock } from './join-lock.ts'
+import { type Lock, takeLock } from './join-lock.ts'
 import { joinRequestBody, refusalWhy } from './join-replace.ts'
 import { type RestartAsk, type RestartDep, restartNote, withRestart } from './join-restart.ts'
 import { restorableKey } from './join-saved-key.ts'
@@ -62,8 +62,6 @@ import { askToTakeOver, type NewMacAsk, trustConnected } from './new-mac-ask.ts'
 import { ownServerPaths } from './own-server-files.ts'
 import { preInviteRelease } from './relay/invite-cli.ts'
 import { RelayHttp } from './relay-http.ts'
-
-export { JOIN_WHY }
 
 export type JoinCliDeps = {
   /** Saves the relay URL and makes the config when missing (init, quietly). Throws when it cannot. Called only after the relay accepted the key. */
@@ -202,11 +200,6 @@ function copyKey(
 function stampKeyHost(p: BridgePaths, host: string): void {
   if (keyMeta(p.bridgeKey)?.for_host === undefined) copyKey(p.bridgeKey, p.bridgeKey, { for_host: host })
 }
-
-/** TESTS ONLY: the lock and the repair, taken directly. */
-export { lockTestSeam }
-export const takeJoinLock = takeLock
-export const repairJoin = (p: BridgePaths, allowUndo: boolean, lock?: Lock) => repairSwap(p, allowUndo, lock)
 
 /**
  * `rotate` and a join must not run at once (both move bridge.key): rotate takes the join lock, and refuses while a join's change is
@@ -388,7 +381,7 @@ type Repair = 'none' | 'junk' | 'stale' | 'repaired' | 'cleaned' | 'dropped' | '
  * 'ignored' nothing at all is changed, and no new marker is ever written over them.
  * `allowUndo` is true only for an explicit --undo: a join never acts on an undo marker.
  */
-async function repairSwap(p: BridgePaths, allowUndo: boolean, lock?: Lock): Promise<Repair> {
+export async function repairSwap(p: BridgePaths, allowUndo: boolean, lock?: Lock): Promise<Repair> {
   if (!existsSync(swapPath(p))) return 'none'
   const s = await readSwap(p)
   if (!s) return 'junk'

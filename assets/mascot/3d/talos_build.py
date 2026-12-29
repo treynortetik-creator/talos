@@ -222,16 +222,6 @@ def line_mask(N, L, lines):
             mx = N.new('ShaderNodeMath'); mx.operation = 'MAXIMUM'; L.new(acc, mx.inputs[0]); L.new(cur, mx.inputs[1]); acc = mx.outputs[0]
     return acc
 
-def mat_outline(name='outline', hexc=CREAM):
-    m = bpy.data.materials.new(name); N, L = _clear(m)
-    out = N.new('ShaderNodeOutputMaterial'); em = N.new('ShaderNodeEmission'); em.inputs['Color'].default_value = hexlin(hexc)
-    L.new(em.outputs['Emission'], out.inputs['Surface'])
-    m.use_backface_culling = True
-    m['flat'] = hexc
-    return m
-
-OUTLINE = mat_outline()
-OUTLINE_THIN = OUTLINE
 M_BLACK = mat_flat('black', BLACK)
 M_CREAM = mat_flat('cream', CREAM)
 M_BLUSH = mat_flat('blush', BLUSH)
@@ -607,7 +597,6 @@ hb = finish('gear_hub', bm_cyl(0.05, 0.0, 0.03, seg=24), [M_HUB], hull=0.0); pla
 for az, el in [(-60, 30), (-34, 50), (36, 48), (60, 30), (-64, 4), (-62, -22), (-50, -42), (56, -14), (44, -40)]:
     a, e = math.radians(az), math.radians(el)
     d = Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e)))
-    o, _ = TORSO_C, None
     p = ray_ellipsoid(TORSO_C + d * 3, -d, TORSO_C, TORSO_R)
     rivet(p, ell_normal(p, TORSO_C, TORSO_R), 'chest', min_facing=0.15)
 

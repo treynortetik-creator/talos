@@ -49,7 +49,7 @@ final class PushTapReplaceTests: XCTestCase {
     /// The center takes a tap through `deliver`, the way the notification delegate hands it over.
     private func deliverTap(_ c: TalosPushCenter, to sink: @escaping ([String: Any]) -> Bool) {
         c.deliver = sink
-        c.tapped(action: "open", path: "/t/th_one")
+        c.tapped(["action": "open", "navigate": "/t/th_one"])
     }
 
     func testTwoSwapsBeforeAPageTakesTheTapGiveItOnce() {
@@ -67,7 +67,7 @@ final class PushTapReplaceTests: XCTestCase {
         let (c, _) = center(at: Date(timeIntervalSince1970: 1_000))
         deliverTap(c) { _ in true }
         c.deliver = { _ in false } // the page cannot take taps yet
-        c.tapped(action: "approve", path: "/card/c_new")
+        c.tapped(["action": "approve", "navigate": "/card/c_new"])
         c.requeueRecentlyDelivered()
         var got: [String] = []
         c.deliver = { got.append($0["navigate"] as? String ?? ""); return true }

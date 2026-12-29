@@ -305,7 +305,6 @@ export async function heartbeatRun(
             id: a.id,
             ds: a.ds ?? this.iso().slice(0, 10),
             status: 'skipped',
-            busy: true,
             trigger: a.trigger,
             started_at: this.iso(),
             finished_at: this.iso(),

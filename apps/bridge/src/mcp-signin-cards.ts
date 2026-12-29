@@ -80,27 +80,24 @@ export async function raiseMcpSignInCards(ctx: BridgeContext): Promise<void> {
         (e.epoch !== run || !want.has(e.server) || (e.retryAt !== undefined && now >= e.retryAt))
       )
         map.delete(key)
-    if (run === undefined) {
-      await raiseThreadNotes(ctx, map, run, now)
-      return
-    }
-    for (const [name, need] of want) {
-      const key = `${run}\0${name}`
-      if (map.has(key)) continue
-      map.set(key, { epoch: run, server: name, at: now }) // reserved before the post: a second tick finds it
-      const action: MessageActionT = { kind: 'mcp_signin', server: name, ...(need.host ? { host: need.host } : {}) }
-      try {
-        await postSystemNotice(ctx, `Sign in to ${name}`, {
-          thread: defaultThreadRef(ctx),
-          actions: [action],
-          throwIfUnsent: true,
-        })
-      } catch (e) {
-        // tried again soon, not at every tick
-        map.set(key, { epoch: run, server: name, at: now, retryAt: now + MCP_CARD_RETRY_MS })
-        ctx.log.warn('mcp sign-in card not posted', { error: (e as Error).message.slice(0, 120) })
+    if (run !== undefined)
+      for (const [name, need] of want) {
+        const key = `${run}\0${name}`
+        if (map.has(key)) continue
+        map.set(key, { epoch: run, server: name, at: now }) // reserved before the post: a second tick finds it
+        const action: MessageActionT = { kind: 'mcp_signin', server: name, ...(need.host ? { host: need.host } : {}) }
+        try {
+          await postSystemNotice(ctx, `Sign in to ${name}`, {
+            thread: defaultThreadRef(ctx),
+            actions: [action],
+            throwIfUnsent: true,
+          })
+        } catch (e) {
+          // tried again soon, not at every tick
+          map.set(key, { epoch: run, server: name, at: now, retryAt: now + MCP_CARD_RETRY_MS })
+          ctx.log.warn('mcp sign-in card not posted', { error: (e as Error).message.slice(0, 120) })
+        }
       }
-    }
     await raiseThreadNotes(ctx, map, run, now)
   } catch (e) {
     ctx.log.warn('mcp sign-in cards failed', { error: (e as Error).message.slice(0, 120) })

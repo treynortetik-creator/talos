@@ -2,9 +2,6 @@ import Foundation
 
 // The companion's brain (DESKTOP-COMPANION-SPEC 2): a pure reducer. Inputs and a clock go in, a picture comes out. It owns
 // no timers: it returns the next moment it needs to be asked again, and the controller schedules one one-shot for it.
-//
-// State 2 ("On a call") exists in the spec but nothing emits `on_call` today, so it has no case here and the PR does not
-// claim it. Trouble and Done need the C-FEED message and arrive with C-LIVE.
 
 public enum CompanionState: String, Equatable, Sendable, CaseIterable {
   case down, needsYou, trouble, done, working, idle, asleep
@@ -193,22 +190,16 @@ public struct CompanionModel {
     "sit": 7.02, "stretch": 3.88, "scratch": 4.41, "tinker": 4.15, "review": 2.0, "waving": 1.14, "idle-look": 5.0,
     "doze": 5.4, "tinker-gear": 2.2, "read-scroll": 2.6, "water-plant": 2.64, "cheer": 1.28, "facepalm": 1.76, "peek": 1.76,
   ]
-  /// A season's beat in the idle pool: how long it plays, how often it comes up against a normal antic (a share of one, so 0.4 is two
-  /// in five of a normal antic's turns), and the least time between two of them. The pool has it only when the art on screen has the
-  /// clip (the Christmas folder's manifest does, the plain one does not). A test pins the length to the manifest.
+  /// A season's beat in the idle pool: how often it comes up against a normal antic (a share of one, so 0.4 is two in five of a
+  /// normal antic's turns), and the least time between two of them. The pool has it only when the art on screen has the clip (the
+  /// Christmas folder's manifest does, the plain one does not); the manifest gives its length.
   public struct SeasonalAntic: Equatable, Sendable {
-    public var seconds: TimeInterval
     public var weight: Double
     public var cooldown: TimeInterval
-    public init(seconds: TimeInterval, weight: Double, cooldown: TimeInterval) {
-      self.seconds = seconds
-      self.weight = weight
-      self.cooldown = cooldown
-    }
   }
   public static let seasonalAntics: [String: SeasonalAntic] = [
-    "xmas-tree": SeasonalAntic(seconds: 5.93, weight: 0.4, cooldown: 150),
-    "xmas-eyes": SeasonalAntic(seconds: 1.39, weight: 0.5, cooldown: 90),
+    "xmas-tree": SeasonalAntic(weight: 0.4, cooldown: 150),
+    "xmas-eyes": SeasonalAntic(weight: 0.5, cooldown: 90),
   ]
   /// What he rotates through while he waits for you (Needs you): a beckon and a toe tap. Their stance is the waiting pose, so each starts
   /// and ends on his base Needs-you loop with no pop.
@@ -572,8 +563,6 @@ public struct CompanionModel {
       // It waits for a working thread to finish (one hop per turn). A reply the owner is looking at is not news: the check
       // below drops it while the Talos window is key.
       armedDone[lr.threadId] = lr.seq
-    } else if let lr = f.lastReply {
-      baseReplySeq = max(baseReplySeq ?? lr.seq, lr.seq)
     }
     for thread in armedDone.keys.sorted() {
       if inputs.windowIsKey {
@@ -959,7 +948,6 @@ public struct CompanionModel {
 /// Times are set by local clock reading, so a 23- or 25-hour DST day still holds all nine on that day. Spec 2.4.
 public enum RoundsPlan {
   public static let perDay = 9
-  public static let minimumGapMinutes = 40
 
   public static func slots(on day: Date, quiet: QuietWindow?, random: (ClosedRange<Double>) -> Double) -> [Date] {
     var cal = Calendar(identifier: .gregorian)

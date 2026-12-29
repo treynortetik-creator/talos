@@ -1,6 +1,4 @@
 // Card decisions: taps from the app, taps from a notification, and what happens when the agent is not told.
-// Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
-// some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
 
 import { join } from 'node:path'
 import {

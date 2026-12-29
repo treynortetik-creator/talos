@@ -61,15 +61,8 @@ from datetime import datetime, timedelta
 # CONFIG -- the only part you should need to touch.
 # ---------------------------------------------------------------------------
 
-# Where the agent lives, and where the code comes from. Two roots, never mixed.
-#
-# 🔴 2026-08-27 (TALOS-03, reproduced): this used to read CLAUDE_PROJECT_DIR FIRST and fall back to __file__. That made the
-# environment the authority on two things at once -- the trusted root AND the path of the linter this hook EXECUTES (see
-# LINT_SCRIPT below). Point the hook at a project containing its own scripts/wiki-lint.py and that file ran, as the user,
-# at every session-start event.
-#
-# The hole is closed by splitting the two jobs, not by banning the variable (in the plugin layout this file sits in a release outside
-# the agent folder, so the agent folder can only come from CLAUDE_PROJECT_DIR):
+# Where the agent lives, and where the code comes from. Two roots, never mixed, so the environment can never choose what the hook
+# executes (in the plugin layout this file sits in a release outside the agent folder, so the agent folder can only come from CLAUDE_PROJECT_DIR):
 #   CODE_ROOT   = where THIS FILE is (the release, or the agent folder in the old layout). Everything the hook executes or
 #                 imports (the linter, the indexer, hooks/_talos_*.py) is read from here, so the environment can never
 #                 choose what runs.
@@ -115,7 +108,6 @@ def wiki_dir(project_dir):
     (so `Layout=2`, `layout: 2`, `layout=zz` and a second line are all refused with SystemExit "unknown layout ...").
     A private copy of scripts/_talos_layout.py (hooks stay standalone, like _agent_root.py); scripts/test-layout.sh checks that
     every copy gives the same answer."""
-    import re
     agent = os.path.abspath(project_dir)
     path = os.path.join(agent, ".talos-version")
     try:
@@ -912,7 +904,6 @@ def trusted_keys_notice():
     '' when there is nothing to say."""
     try:
         import hashlib
-        import subprocess
         import tempfile
         root = os.path.dirname(os.path.realpath(os.path.join(PROJECT_DIR, "hooks")))
         if not os.path.isfile(os.path.join(root, ".claude-plugin", "plugin.json")):

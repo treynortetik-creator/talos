@@ -1,18 +1,11 @@
 // The fleet job follower. A fleet_send TASK is a job whose id is also the far machine's idempotency key (fleet-arrival.ts keeps one
-// job per id). Until the job is answered, the sending bridge follows it: it asks the far machine, now and then, what it knows of its
-// jobs, over the same signed peer route. The ask is ONE read-only frame per MACHINE (`kind=fleet_status`, packages/protocol peer.ts):
-// a request lists the open jobs to that machine (`jobs`, at most 20) and the report carries one state per job (`job_states`). The
-// relay counts every frame against the link's daily cap, so the asking is paced per machine, not per job: the first ask 5 minutes
-// after the first open job, the next 30 minutes later, then every 3 hours, at most 8 a UTC day, and `fleet_status` may ask for news
-// at most every 10 minutes. The follower keeps what it learned in the same database as the rest of the peer records, so it survives
-// a restart, and it rebuilds its list from the jobs on file.
-//
-// An unreachable far machine is "no news": the ask is dropped after a short while and made again later. A machine that has not
-// answered 3 asks in a row (an older Talos that drops or refuses the frame, or a link the far side has not marked fleet) is not asked
-// any more (no_status); the jobs just wait for their RESULT, and any later report or RESULT from it asks again. Only a final refusal
-// ends a follow with a reason: the link was revoked or is not a fleet link any more, the task was refused or given up before it left,
-// the far machine says twice that it has no such job, the sending thread is no longer the fleet lead, or 7 days. `fleetStatusText`
-// is what the `fleet_status` tool says.
+// job per id). Until the job is answered, the sending bridge asks the far machine, now and then, what it knows of its jobs, over the
+// same signed peer route: ONE read-only frame per MACHINE (`kind=fleet_status`, packages/protocol peer.ts). The relay counts every
+// frame against the link's daily cap, so the asking is paced per machine, not per job. What the follower learned is kept in the
+// same database as the rest of the peer records, so it survives a restart. A machine that has not answered 3 asks in a row (an
+// older Talos that drops or refuses the frame, or a link the far side has not marked fleet) is not asked any more (no_status); the
+// jobs just wait for their RESULT, and any later report or RESULT from it asks again. `fleetStatusText` is what the `fleet_status`
+// tool says.
 import type { Database } from 'bun:sqlite'
 import {
   FLEET_STATUS_JOBS_MAX,

@@ -9,15 +9,6 @@
 // oldest unseen message has waited with no tool call from Main for `STALL_MIN_MS` (model_stall_s, or the shorter model_stall_blank_s only when the Mac's request says `blank: true`; a forged flag is the same accepted residual, but the default window stays narrow). A forged or early file
 // can then at most re-deliver the owner messages already stalled, once. It answers every request it understood in `main-resend-result.json`
 // (outcome sent or failed) so the Mac's line says only what happened.
-//
-// What it will not do:
-//   - Act on a request for a message that is no longer the oldest unseen one (Main read it, or another is now oldest): stale.
-//   - Act before the message has waited `STALL_MIN_MS`, or deliver anything but the owner messages told to Main since its last tool
-//     call (`SeenTracker.unseenIds`): never one Main already took in.
-//   - Act twice for one message: `unseen_oldest_at` stays the same while the message waits, so a second request for it is ignored.
-//   - Act on anything it did not hold itself: only owner text and file notices of this process are kept (a bounded list), so
-//     a request cannot make the bridge deliver anything but what the owner sent.
-//   - Hide a failure: a request it cannot read, a message it no longer holds, and a delivery that fails each leave a log line.
 
 import { readFileSync, unlinkSync } from 'node:fs'
 import { MAIN_RESTART } from '@talos-app/protocol'

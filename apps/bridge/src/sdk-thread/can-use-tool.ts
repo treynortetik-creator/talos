@@ -247,7 +247,6 @@ type Frame = { type?: string; id?: unknown; message?: Frame; content?: unknown; 
 
 type Waiting = {
   ask: ToolAsk
-  options: CallbackOptions
   settle: (r: PermissionResult) => void
   unlisten: () => void
   /** A question or form: settles with the owner's outcome, or null when withdrawn. */
@@ -298,7 +297,6 @@ export function createToolAsks(
       const ask: ToolAsk = { ...a, thread, cwd: ctx.cwd(), updates: [], warnings: [], nonce: randomUUID() }
       waiting.set(toolUseID, {
         ask,
-        options: { signal } as CallbackOptions,
         settle: () => {},
         unlisten,
         custom: resolve,
@@ -413,7 +411,6 @@ export function createToolAsks(
       }
       waiting.set(toolUseID, {
         ask,
-        options,
         settle: resolve,
         unlisten: () => options.signal.removeEventListener('abort', onAbort),
       })

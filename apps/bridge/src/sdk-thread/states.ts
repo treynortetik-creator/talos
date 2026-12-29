@@ -6,12 +6,6 @@ import type { WorkerStateT } from '@talos-app/protocol'
 export const SDK_STATES = ['off', 'starting', 'running', 'idle', 'parked', 'stopping', 'failed'] as const
 export type SdkState = (typeof SDK_STATES)[number]
 
-/**
- * off -> starting (a start); starting -> running (a message went in), idle (up, nothing owed), failed, stopping, parked (the child
- * died while starting is a failed start, so not here); running (in a turn) -> idle (the turn ended), stopping (an asked end),
- * parked (the child died: a crash parks a live session at once), failed (crash loop); idle -> running, stopping, parked (child
- * died), failed; stopping -> parked, off, failed; parked -> starting, off; failed -> starting, off, parked.
- */
 export const SDK_TRANSITIONS: Readonly<Record<SdkState, readonly SdkState[]>> = {
   off: ['starting'],
   starting: ['running', 'idle', 'failed', 'stopping'],

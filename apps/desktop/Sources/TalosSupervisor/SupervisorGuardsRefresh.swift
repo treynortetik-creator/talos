@@ -17,7 +17,6 @@ struct GuardsRefreshState {
   var goneCheckedAt: Double?
   /// The stale guard hooks of the agent folder's own settings the owner was told about (`AgentFolderHooks.key`); a different set is told again.
   var folderHooksTold: String?
-  var folderHooksCheckedAt: Double?
 }
 
 extension Supervisor {
@@ -99,12 +98,12 @@ extension Supervisor {
       settings: settings, bunCandidates: options.guardsBunCandidates ?? GuardsRefresh.bunCandidates(home: options.home),
       unsafeRoots: sessionFolders(), isExecutable: { probe.isExecutable($0) }, realPath: { Self.realPath($0) },
       fileExists: { FileManager.default.fileExists(atPath: $0) })
-    guard case .command(let command) = resolved else {
-      if case .failed(let why) = resolved { return .failed(why) }
-      return .failed("unreadable answer")
+    switch resolved {
+    case .failed(let why): return .failed(why)
+    case .command(let command):
+      let r = probe.guardsRefresh(command: command, env: GuardsRefresh.childEnv(home: options.home, talosHome: talosAppHome))
+      return GuardsRefresh.parse(status: r.status, timedOut: r.timedOut, stdout: r.stdout)
     }
-    let r = probe.guardsRefresh(command: command, env: GuardsRefresh.childEnv(home: options.home, talosHome: talosAppHome))
-    return GuardsRefresh.parse(status: r.status, timedOut: r.timedOut, stdout: r.stdout)
   }
 
   static func realPath(_ p: String) -> String? {

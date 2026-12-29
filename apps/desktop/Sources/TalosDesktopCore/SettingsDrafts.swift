@@ -2,9 +2,8 @@ import Foundation
 
 /// The three text boxes in Settings (agent folder, relay address, talos-app command) hold a draft until Return or until
 /// the window closes. A draft is loaded from the config when the window opens, and again whenever the config changes
-/// behind the window's back: Adopt and Import both rewrite `desktop.json` while Settings is open on the Session tab, and
-/// before this a box kept showing the default `~/talos-agent` while the file held the real folder (first real Mac run,
-/// 2026-11-01). A box the owner is part-way through typing in is never overwritten.
+/// behind the window's back (Adopt and Import both rewrite `desktop.json` while Settings is open). A box the owner is part-way
+/// through typing in is never overwritten.
 public struct SettingsDrafts: Equatable, Sendable {
   public var dir = ""
   public var relay = ""

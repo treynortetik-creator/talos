@@ -6,12 +6,12 @@
                       [--rewrite script]... [--drop script]... [--check-fail] [--check-fail-b] [--min-relay X] [--notes TEXT]
     update-fixture.py yours AGENT                    one hash over everything of the owner's in an agent folder (bytes, size, mtime)
 
-Migration modes: plain, hold (waits while $TALOS_TEST_HOLD exists), slow (sleeps a minute), baddown (down fails), nodown,
+Migration modes: plain, hold (waits while $TALOS_TEST_HOLD exists),
 half (up leaves a file behind and fails; down removes it), delmem (up deletes a file under memory/),
-baddownb / failupb (down / up fail, for the agent folder named agentB only),
+baddownb (down fails, for the agent folder named agentB only),
 slowundo (for agentB only: up leaves a file behind, waits while $TALOS_TEST_HOLD.up exists and fails; down waits while $TALOS_TEST_HOLD
 exists and removes the file, or fails when $TALOS_TEST_HOLD.bad exists).
-Every migration appends to $TALOS_TEST_LOG, with its own pid for hold and slow."""
+Every migration appends to $TALOS_TEST_LOG, with its own pid for hold."""
 import argparse
 import hashlib
 import json
@@ -42,18 +42,14 @@ MIG = {
     "plain": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; }}\ndown() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; }}\n',
     "hold": 'up() {{ echo "up {id} pid $$" >> "$TALOS_TEST_LOG"; while [ -e "$TALOS_TEST_HOLD" ]; do sleep 0.1; done; }}\n'
             'down() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; }}\n',
-    "slow": 'up() {{ echo "up {id} pid $$" >> "$TALOS_TEST_LOG"; sleep 60; }}\ndown() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; }}\n',
-    "baddown": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; }}\ndown() {{ echo "down {id} fails" >> "$TALOS_TEST_LOG"; return 1; }}\n',
     "half": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; : > "$TALOS_TEST_LOG.half"; return 1; }}\n'
             'down() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; rm -f "$TALOS_TEST_LOG.half"; }}\n',
     "delmem": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; rm -f "$TALOS_AGENT/memory/note.md"; }}\ndown() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; }}\n',
     "baddownb": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; }}\ndown() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; case "$TALOS_AGENT" in *agentB) return 1;; esac; }}\n',
-    "failupb": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; case "$TALOS_AGENT" in *agentB) return 1;; esac; }}\ndown() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; }}\n',
     "slowundo": 'up() {{ case "$TALOS_AGENT" in *agentB) : > "$TALOS_TEST_LOG.half"; echo "up {id}" >> "$TALOS_TEST_LOG"; '
                 'while [ -e "$TALOS_TEST_HOLD.up" ]; do sleep 0.1; done; return 1;; esac; }}\n'
                 'down() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; while [ -e "$TALOS_TEST_HOLD" ]; do sleep 0.1; done; '
                 '[ ! -e "$TALOS_TEST_HOLD.bad" ] || return 1; rm -f "$TALOS_TEST_LOG.half"; }}\n',
-    "nodown": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; }}\n# down: none (a test migration that cannot be undone)\n',
 }
 
 

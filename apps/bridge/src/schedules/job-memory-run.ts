@@ -6,7 +6,7 @@ import {
   type ScheduleChangeT,
   type toChronosChange,
 } from '@talos-app/protocol'
-import { bindingOf, type JobMemory, NOTEPAD_MAX_BYTES } from './job-memory.ts'
+import { bindingOf, type JobMemory, memoryPromptBlock, NOTEPAD_MAX_BYTES } from './job-memory.ts'
 import type { Sidecar } from './sidecar.ts'
 
 /** What a notepad sent through a tool is cut to before it is even looked at (the stored cap is NOTEPAD_MAX_BYTES). */
@@ -28,7 +28,7 @@ export function memoryForRun(
   if (sidecar.memoryEpoch(id) === undefined) sidecar.bumpEpoch(id) // a switch from before epochs: give it one
   const first = sidecar.memoryEpoch(id)
   if (first === undefined) return null
-  const block = mem.promptBlock(id, bindingOf(prompt, first))
+  const block = memoryPromptBlock(mem.read(id, bindingOf(prompt, first)))
   const epoch = sidecar.memoryEpoch(id) ?? first
   return { block, binding: bindingOf(prompt, epoch), epoch }
 }

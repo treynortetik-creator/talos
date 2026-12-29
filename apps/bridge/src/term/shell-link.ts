@@ -140,9 +140,6 @@ class ShellLink implements ShellSource {
     private termId: string,
     private opened: (r: ShellSource | { error: string }) => void,
   ) {
-    sock.on('connect', () => {
-      if (this.phase === 'connecting') this.phase = 'opening'
-    })
     sock.on('data', (d: Buffer) => this.onData(d))
     sock.on('error', () => this.finish(this.phase === 'connecting' ? 'no_mac_app' : 'socket_closed'))
     sock.on('close', () => this.finish(this.phase === 'connecting' ? 'no_mac_app' : 'socket_closed'))

@@ -65,9 +65,6 @@ export function checkProjectMcpApproval(
     no('forbidden_env', 'enabledMcpjsonServers must not approve talos-app outside the agent folder')
 }
 
-/** The two uses of the project-server approval in worker-spec.ts: written into the settings, and held by the last check. */
-export const projectMcp = { apply: withProjectMcpApproval, check: checkProjectMcpApproval }
-
 /** The arguments a plan adds, in their place. */
 export const mcpArgs = (mcp: WorkerMcpPlan): string[] => [
   '--strict-mcp-config',

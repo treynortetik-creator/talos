@@ -5,13 +5,13 @@ let pending: Array<(c: Capture) => void> = []
 vi.mock('../../src/features/bugreport/capture.ts', () => ({
   capturePage: () => new Promise<Capture>((r) => pending.push(r)),
   blankCapture: () => document.createElement('canvas'),
-  pictureFromFile: async () => ({ canvas: document.createElement('canvas'), ok: true, skipped: 0 }),
+  pictureFromFile: async () => ({ canvas: document.createElement('canvas'), ok: true }),
   readBackKnown: () => null,
 }))
 
 import { useBugReport } from '../../src/features/bugreport/store.ts'
 
-const pic = (ok = true): Capture => ({ canvas: document.createElement('canvas'), ok, skipped: 0 })
+const pic = (ok = true): Capture => ({ canvas: document.createElement('canvas'), ok })
 beforeEach(() => {
   pending = []
   vi.useFakeTimers()

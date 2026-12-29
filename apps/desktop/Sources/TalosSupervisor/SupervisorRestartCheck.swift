@@ -27,7 +27,6 @@ struct RestartCheckState {
   var resetsAt: Double?
 
   struct HeldLine {
-    var kind: MainRestartCheck.PhoneLine
     var asMac: Bool
     /// True of what stays true after a later request is acted on: a forged proof's alert, and a refusal that carries the phone-clock lead
     /// (both are about the owner's proof or phone, not about this one request not restarting Main).
@@ -187,10 +186,8 @@ extension Supervisor {
 
   /// The one way the four request lines go out: spaced and one at a time (`MainRestartCheck.PhoneLines`: at most 30 an hour of each
   /// kind, one `talos-app post` child at a time). A line that may not go is dropped, and the audit log says so. `hold`: a line that is only
-  /// held back by a post still running is kept and sent when that post has ended (`postHeldRefusals`), not dropped; a line held back by
-  /// the spacing is dropped as before, and so is a held one that is retried inside the spacing. One line is kept per kind, the newest
-  /// (the older one is dropped as `replaced`). A held line that is replaced or dropped for a later request says so in the audit log, so
-  /// every `restart_line_held` row has an end. `survivesARestart`: see `HeldLine`.
+  /// held back by a post still running is kept and sent when that post has ended (`postHeldRefusals`); a line held back by the spacing is
+  /// dropped. One line is kept per kind, the newest. `survivesARestart`: see `HeldLine`.
   func postRequestLine(
     _ kind: MainRestartCheck.PhoneLine, asMac: Bool = true, hold: Bool = false, survivesARestart: Bool = false,
     _ text: @escaping (String?) -> String
@@ -199,7 +196,7 @@ extension Supervisor {
       let inFlight = recovery.restartCheck.lines.inFlight
       if hold, inFlight {
         if recovery.restartCheck.heldRefusals[kind] != nil { audit("restart_line_dropped", ["kind": kind.rawValue, "why": "replaced"]) }
-        recovery.restartCheck.heldRefusals[kind] = .init(kind: kind, asMac: asMac, survivesARestart: survivesARestart, text: text)
+        recovery.restartCheck.heldRefusals[kind] = .init(asMac: asMac, survivesARestart: survivesARestart, text: text)
         audit("restart_line_held", ["kind": kind.rawValue, "why": "in_flight"])
         return
       }
@@ -221,7 +218,7 @@ extension Supervisor {
     for kind in [MainRestartCheck.PhoneLine.proofBad, .refused] {
       guard !recovery.restartCheck.lines.inFlight else { return }
       guard let held = recovery.restartCheck.heldRefusals.removeValue(forKey: kind) else { continue }
-      postRequestLine(held.kind, asMac: held.asMac, held.text)
+      postRequestLine(kind, asMac: held.asMac, held.text)
     }
   }
 

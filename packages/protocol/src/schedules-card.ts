@@ -8,7 +8,6 @@ import { heartbeatMuteOnlyChange } from './heartbeat.ts'
 import { heartbeatSection } from './heartbeat-card.ts'
 import { bindingFrom, type CardT } from './models.ts'
 import {
-  DISPLAY_LIMITS,
   type JobMetaT,
   metaForDisplay,
   runsInSession,
@@ -298,10 +297,7 @@ function toolsDiff(
   const toFull = cur.permissions === 'full' && was.permissions !== 'full'
   // the app clips a long list on the way in (200 tools, 200 characters each): a tool past the cut is not in `cur`, so it can
   // not show as added. Say so and treat it as wider, rather than read as "unchanged" (#1770)
-  const cutList =
-    cur.permissions === 'restricted' &&
-    (cur.allowed_tools.length >= DISPLAY_LIMITS.allowed_tools ||
-      cur.allowed_tools.some((t) => t.length >= DISPLAY_LIMITS.tool))
+  const cutList = toolListCut(cur)
   if (cutList)
     lines.push(
       'Tool list cut: only the first 200 tools (200 characters each) are shown. Tools past the cut are not compared; check them at the Mac.',

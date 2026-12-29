@@ -20,7 +20,6 @@ import {
   type CatalogResourceT,
   type CatalogServerT,
   matcherFor,
-  normaliseAnnotations,
   readCatalog,
   runsWithoutTap,
   toolPrefixFor,
@@ -135,7 +134,6 @@ type Seen = {
   server: string
   source: string
   id: string
-  status: RawServer['status']
   tools: CatalogToolT[]
   prefix: string
   uiUris: string[]
@@ -168,31 +166,6 @@ const appLog = (p: AppPaths, line: string) => {
     appendFileSync(p.scanLog, `${line}\n`, { mode: 0o600 })
   } catch {
     // the log must never fail a scan
-  }
-}
-
-function uiOf(t: RawTool): { uri?: string; visibility?: Array<'model' | 'app'> } {
-  const meta = t._meta ?? {}
-  const ui = (meta.ui !== null && typeof meta.ui === 'object' ? meta.ui : {}) as {
-    resourceUri?: unknown
-    visibility?: unknown
-  }
-  const flat = typeof meta['ui/resourceUri'] === 'string' ? (meta['ui/resourceUri'] as string) : undefined
-  const uri = typeof ui.resourceUri === 'string' ? ui.resourceUri : flat
-  const vis = Array.isArray(ui.visibility)
-    ? (ui.visibility.filter((v) => v === 'model' || v === 'app') as Array<'model' | 'app'>)
-    : []
-  return { ...(uri?.startsWith('ui://') ? { uri } : {}), ...(vis.length ? { visibility: vis } : {}) }
-}
-
-/** The SDK's view of a tool, in catalog shape. */
-function sdkTool(t: RawTool): CatalogToolT {
-  const u = uiOf(t)
-  return {
-    name: t.name,
-    ...(u.uri ? { resource_uri: u.uri } : {}),
-    visibility: u.visibility ?? ['model', 'app'],
-    ...normaliseAnnotations(t.annotations),
   }
 }
 
@@ -269,24 +242,19 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
         io.print(`Skipped ${s.name}: ${why}.`)
         continue
       }
-      const tools = (s.tools ?? []).map(sdkTool)
+      const tools = (s.tools ?? []).map(toCatalogTool)
       const uiUris = [...new Set(tools.map((t) => t.resource_uri).filter((u): u is string => !!u))]
       seen.push({
         server: s.name,
         source,
         id,
-        status: s.status,
         tools: (s.tools ?? []).map((_t, i) => tools[i] as CatalogToolT),
         prefix: toolPrefixFor(s.name),
         uiUris,
         directType: directTypeOf(s.config),
       })
     }
-    // capability signal: _meta.ui on any tool (Claude Code sends it only under mcp_tool_ui_meta_v1)
-    const anyUi = raw.some((s) =>
-      (s.tools ?? []).some((t) => t._meta && ('ui' in t._meta || 'ui/resourceUri' in t._meta)),
-    )
-    if (!anyUi || seen.every((s) => s.uiUris.length === 0)) {
+    if (seen.every((s) => s.uiUris.length === 0)) {
       io.print(
         "No app tools found. Some servers only offer apps to clients that announce MCP Apps support, which Claude Code doesn't (checked 2026-10-29).",
       )
@@ -311,8 +279,7 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
         continue
       }
       if (!seen.some((x) => x.server === old.server && x.source === old.source && x.uiUris.length > 0))
-        if (!evaluated.some((x) => x.server === old.server && x.source === old.source))
-          result.drift.push({ server: old.server, what: 'server gone' })
+        result.drift.push({ server: old.server, what: 'server gone' })
     }
     if (d.check) {
       for (const dr of result.drift) io.print(`drift: ${dr.server}${dr.uri ? ` ${dr.uri}` : ''}: ${dr.what}`)
@@ -353,7 +320,7 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
       servers: outServers,
     }
     writeCatalog(P, cat)
-    pinResources(P, cat, d)
+    pinResources(P, cat)
     const eligible = outServers.filter((s) =>
       s.resources.some((r) => r.state === 'approved' || r.state === 'needs_reapproval'),
     )
@@ -396,7 +363,7 @@ async function pollStatuses(d: ScanDeps, budgetMs: number): Promise<RawServer[]>
 }
 
 /** Keeps `resources/<sha>.html` for approved resources and removes every other one. */
-function pinResources(p: AppPaths, cat: AppCatalogT, d: ScanDeps): void {
+function pinResources(p: AppPaths, cat: AppCatalogT): void {
   const keep = new Set<string>()
   for (const s of cat.servers)
     for (const r of s.resources) if (r.state === 'approved' || r.state === 'needs_reapproval') keep.add(r.html_sha256)
@@ -408,7 +375,6 @@ function pinResources(p: AppPaths, cat: AppCatalogT, d: ScanDeps): void {
   } catch {
     // nothing pinned yet
   }
-  void d
 }
 
 async function evaluateServer(
@@ -506,9 +472,8 @@ async function evaluateServer(
     const prevRes = old?.resources.find((r) => r.uri === uri)
     const boundTools = tools.filter((t) => t.resource_uri === uri)
     const decided = iso(d.now())
-    // `placeholder`: only the entry a read-only scan keeps for an app nobody has decided on; it is no refusal, so it is not counted or announced
-    const refuse = (reason: string, placeholder = false): CatalogResourceT => {
-      if (!placeholder) result.refused++
+    const refuse = (reason: string): CatalogResourceT => {
+      result.refused++
       if (d.check) {
         if (prevRes?.state === 'approved' || prevRes?.state === 'needs_reapproval')
           result.drift.push({ server: s.server, uri, what: `could not verify approved app: ${reason}` })
@@ -518,12 +483,12 @@ async function evaluateServer(
           JSON.stringify({ at: decided, server: s.server, source: s.source, uri, decision: 'refused', reason }),
         )
       }
-      if (!placeholder) io.print(`Refused ${uri} (${s.server}): ${reason}`)
+      io.print(`Refused ${uri} (${s.server}): ${reason}`)
       return {
         uri,
         html_sha256: prevRes?.html_sha256 ?? '0'.repeat(64),
         size: 0,
-        csp: emptyCsp(),
+        csp: fromSpecCsp(undefined).csp,
         permissions_requested: [],
         approval_key: prevRes?.approval_key ?? '0'.repeat(64),
         state: 'refused',
@@ -642,7 +607,7 @@ async function evaluateServer(
       result.drift.push({ server: s.server, uri, what: prevRes.reapproval_diff ?? 'needs re-approval' })
     else if (!prevRes) result.drift.push({ server: s.server, uri, what: 'new app' })
     if (d.check) {
-      resources.push(prevRes ?? refuse('not approved yet', true))
+      if (prevRes) resources.push(prevRes)
       continue
     }
     const dl: string[] = [...lines]
@@ -655,6 +620,15 @@ async function evaluateServer(
       const un = direct.type === 'unsupported'
       if (hasAppOnly) dl.push(directLines({ kind: un ? 'unsupported_app_only' : 'stdio_app_only' }))
       if (hasStdioNoTap) dl.push(directLines({ kind: strict ? 'strict' : un ? 'unsupported_no_tap' : 'stdio_no_tap' }))
+    }
+    const shared = {
+      uri,
+      html_sha256: resource.html_sha256,
+      size: bytes.length,
+      csp,
+      permissions_requested: permissions,
+      ...(resource.prefers_border !== undefined ? { prefers_border: resource.prefers_border } : {}),
+      approval_key: key,
     }
     const screen = renderApproval({
       server: s.server,
@@ -683,13 +657,7 @@ async function evaluateServer(
         JSON.stringify({ at: decided, server: s.server, source: s.source, uri, key, csp, decision: 'declined' }),
       )
       resources.push({
-        uri,
-        html_sha256: resource.html_sha256,
-        size: bytes.length,
-        csp,
-        permissions_requested: permissions,
-        ...(resource.prefers_border !== undefined ? { prefers_border: resource.prefers_border } : {}),
-        approval_key: key,
+        ...shared,
         state: 'declined',
         owner: prevRes?.owner ?? {
           label: `${s.server} · ${boundTools[0]?.name ?? 'app'}`.slice(0, 60),
@@ -735,13 +703,7 @@ async function evaluateServer(
     pinHtml(d.paths, uri, resource.html_sha256, bytes)
     result.approved++
     resources.push({
-      uri,
-      html_sha256: resource.html_sha256,
-      size: bytes.length,
-      csp,
-      permissions_requested: permissions,
-      ...(resource.prefers_border !== undefined ? { prefers_border: resource.prefers_border } : {}),
-      approval_key: key,
+      ...shared,
       state: 'approved',
       owner: { label, show, direct: ownerDirect },
       decided_at: decided,
@@ -755,18 +717,6 @@ async function evaluateServer(
     ...(askEach.size ? { ask_each_time: [...askEach].sort() } : {}),
     tools,
     resources,
-  }
-}
-
-function emptyCsp(): AppCspT {
-  return {
-    connect_domains: [],
-    resource_domains: [],
-    frame_domains: [],
-    base_uri_domains: [],
-    script_hashes: [],
-    script_urls: [],
-    style_urls: [],
   }
 }
 
@@ -787,13 +737,7 @@ export function manifestFromCatalog(server: CatalogServerT, r: CatalogResourceT)
   return manifestOf({
     server: server.server,
     source: server.source,
-    resource: {
-      uri: r.uri,
-      html_sha256: r.html_sha256,
-      csp: r.csp,
-      permissions_requested: r.permissions_requested,
-      prefers_border: r.prefers_border,
-    },
+    resource: r,
     tools: server.tools,
     direct: server.direct,
   })

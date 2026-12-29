@@ -12,8 +12,6 @@ export function FilesSheet({
   onOpenChange,
   fallbackFocus,
 }: {
-  /** The thread it was opened from (the list covers every thread). */
-  threadId: string
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Takes the focus on close when the button or menu row that opened the sheet is gone. */

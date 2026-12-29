@@ -232,11 +232,6 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
     /// Whether the page of this pairing may have the waiting tap: after a scan is saved, the old Mac's page is on screen until Done.
     func takesTap(pageKeyId: String?) -> Bool { tapFrom == nil || tapFrom == pageKeyId }
 
-    /// A tap with no token (tests, and every tap but a TALOS_CARD Approve).
-    func tapped(action: String, path: String) {
-        tapped(["action": action, "navigate": path])
-    }
-
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         // The owner is looking at the thread this is about, on the Mac it is from: the reply is already on screen, so no banner or sound.
@@ -254,8 +249,6 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
 /// view is on the relay origin (`TalosPluginGate`).
 ///   getStatus()            -> { permission: 'granted' | 'denied' | 'prompt', capable: Bool }
 ///   register({prompt})     -> { token, env }   rejects: denied | prompt | unavailable | timeout
-///   unregister()
-///   setBadge({count})
 ///   setViewing({thread})   thread = the key Apple's pushes carry for it (General/Inbox id, or the relay's opaque ref), or null
 ///   nativeKeys()           -> { enc_pub, act_pub }  makes this relay's notification keys the first time (public halves only ever leave)
 ///   storeGrant({grant})    keeps the device-key-signed grant, only if it names this relay's keys; rejects otherwise

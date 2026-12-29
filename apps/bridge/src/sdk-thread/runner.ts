@@ -21,9 +21,23 @@ import { SdkDebtGate } from '../reply-debt-turn.ts'
 import { ownerZone } from '../router/owner-zone.ts'
 import { hitForResult, noteLimit } from '../router/stop-reason-words.ts'
 import { continuePrompt } from '../supervisor/main-continuation.ts'
-import { crashLooping, type Handoff, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
+import { isSessionId } from '../supervisor/session-id.ts'
+import {
+  crashLooping,
+  type Handoff,
+  SDK_HOLD_S,
+  type WorkerAsked,
+  type WorkerEvent,
+} from '../worker-lifecycle/index.ts'
 import type { ToolAsks } from './ask-wire.ts'
-import { holdsBackground, reportDue } from './background-tasks.ts'
+import {
+  armIdleTimer,
+  holdsBackground,
+  noteBackgroundTasks,
+  reportDue,
+  runningWork,
+  workChanged,
+} from './background-tasks.ts'
 import { overLine, parkLine, roomFor, slotsHeld, waitingLine } from './cap-room.ts'
 import { isNativeMaintenanceCommand } from './command-policy.ts'
 import { notStartedLine, RESTART } from './control-notice.ts'
@@ -34,6 +48,7 @@ import { DEFAULT_BOUNDS, type GroupBounds } from './group.ts'
 import { type CancelledStart, hasConversation, noteAsk, parkHeldStart, waitsOf } from './held-start.ts'
 import { userText } from './input.ts'
 import { launchPastStall, type TryHost } from './launch-try.ts'
+import { wakesForWork, withLostWork } from './lost-work.ts'
 import { mcpDroppedLine, STALL_FAILED_DETAIL, safeMcpName } from './mcp-stall.ts'
 import { type OwnerStopHow, ownerStop } from './owner-stop.ts'
 import type { SdkMessage, SdkQuery, SdkThreadPort, StoredSdk } from './port.ts'
@@ -75,11 +90,9 @@ import {
   exitedEvent,
   HOLD,
   isoOf,
-  isUuid,
   keptFor,
   type NotifyCause,
   type NotifyResult,
-  SDK_HOLD_S,
   setAside,
   storedOf,
   takeHandoffFor,
@@ -88,16 +101,8 @@ import {
 } from './runner-util.ts'
 import { detachChild, reapChild, sayStartFailed } from './session-child.ts'
 import { folderProblem, launchChanged, launchChangeSettled, prepareSession, ranFolder } from './session-launch.ts'
-import { answerSlash, initCommandNames, type SdkCommandInfo, type SlashAnswer, slashSeat } from './slash.ts'
-import {
-  armIdleTimer,
-  noteBackgroundTasks,
-  runningWork,
-  SleepCompact,
-  wakesForWork,
-  withLostWork,
-  workChanged,
-} from './sleep-compact.ts'
+import { answerSlash, initCommandNames, type SlashAnswer, slashSeat } from './slash.ts'
+import { SleepCompact } from './sleep-compact.ts'
 import * as retry from './start-retry.ts'
 import { moveTo, type SdkState } from './states.ts'
 import { holdAgain, jobResult, noteTaken, releaseSteer, steerEcho, steerResult } from './steer.ts'
@@ -507,10 +512,7 @@ export class SdkThreadRunner {
     this.p.audit('sdk_switched_out', { thread: threadId })
   }
 
-  /**
-   * The pane engine handed this thread over (a switch to sdk): its session id is taken, and a message it left owed is delivered by a
-   * start, with no wake and no message having to come. Asked by the tick each pass; nothing happens when nothing was left.
-   */
+  /** The pane engine handed this thread over (a switch to sdk): a message it left owed is delivered by a start, with no wake needed. */
   async acceptHandoff(threadId: string): Promise<void> {
     await this.adopt(threadId)
     const thread = this.thread(threadId)
@@ -724,7 +726,7 @@ export class SdkThreadRunner {
   }
 
   private messageLine(left: boolean): string {
-    const line = this.p.pointerText ?? WORKER_POINTER_TEXT
+    const line = WORKER_POINTER_TEXT
     return left ? `${line} ${CUT_LEFT_WORDS}` : line
   }
 
@@ -811,7 +813,7 @@ export class SdkThreadRunner {
     if (recordReportedMode(rec, m)) this.save(rec)
     if (m.type === 'system' && m.subtype === 'init') {
       rec.initCommands = initCommandNames(m.slash_commands)
-      if (typeof m.session_id === 'string' && isUuid(m.session_id) && m.session_id !== rec.entry.session_id) {
+      if (typeof m.session_id === 'string' && isSessionId(m.session_id) && m.session_id !== rec.entry.session_id) {
         // the session id the child really runs: kept, and the one it replaced is not lost
         rec.entry = withSessionId(rec.entry, m.session_id)
         this.save(rec)
@@ -934,11 +936,6 @@ export class SdkThreadRunner {
   }
 
   private readonly late = (rec: Rec): void => this.steerLate(rec, true)
-
-  /** The command list of one thread's session: the SDK's own (`supportedCommands()`), else the names its init message gave. */
-  commandList(threadId: string): Promise<SdkCommandInfo[]> {
-    return this.seat(this.recs.get(threadId)).commands()
-  }
 
   /** A slash command typed on the phone for this thread: run, or answered in words (never dropped). */
   slash(threadId: string, text: string, from: { owner?: boolean } = {}): Promise<SlashAnswer> {

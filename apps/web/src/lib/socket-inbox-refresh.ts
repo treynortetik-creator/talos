@@ -1,4 +1,4 @@
-// The inbox lists asked again after a change to an item this device does not list (moved out of socket-inbox.ts, unchanged).
+// The inbox lists asked again after a change to an item this device does not list.
 import type { InboxItemT } from '@talos-app/protocol'
 import type { SocketCtx } from './socket-ctx.ts'
 

@@ -103,15 +103,7 @@ function setup(opts: { entry?: Entry; permission?: () => boolean; seen?: Set<str
       clock.advance(Math.min(POLL, end - clock.now() + 1))
     }
   }
-  return {
-    clock,
-    claude,
-    posts,
-    watch,
-    put,
-    poll,
-    run,
-  }
+  return { clock, claude, posts, watch, put, poll, run }
 }
 
 describe('once per stop', () => {

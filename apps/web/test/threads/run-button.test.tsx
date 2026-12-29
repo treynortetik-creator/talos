@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// The Run button under a shell code block in an agent message. A tap sends the owner's own signed message (the script in one
-// fence, `intent: 'run'`). These tests hold: which blocks get a button, what is sent, one message per tap, the one-tap rule on
-// the bytes (any plain ASCII script, whatever its length) and the second confirm for everything else. One block, one Run
-// is the Mac's rule (run-intent.test.ts): here a tap names its block (message id and place), the screen shows what its own tap
-// did, no Run while that tap is still sending or waiting, and Run again once it has left or failed; a reload shows Run too. In a thread with its own
-// session the command runs in a shell on the Mac, and only the owner's own tap opens it.
+// The Run button under a shell code block: which blocks get one, what is sent, one message per tap, one tap for any plain ASCII script
+// and a second confirm for everything else. One block, one Run is the Mac's rule (run-intent.test.ts).
 
 import { createHash } from 'node:crypto'
 import { type MessageT, parseRun, RUN_PANE_FEATURE } from '@talos-app/protocol'

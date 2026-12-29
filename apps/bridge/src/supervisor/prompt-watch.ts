@@ -32,13 +32,10 @@ export class PromptWatch {
     if (!p) {
       this.seen = null
       if (!this.current) return { kind: 'none' }
-      if (o.idle) {
-        this.current = null
-        this.goneSince = null
-        return { kind: 'cleared' }
+      if (!o.idle) {
+        if (this.goneSince === null) this.goneSince = t
+        if (t - this.goneSince < clearAfter) return { kind: 'none' }
       }
-      if (this.goneSince === null) this.goneSince = t
-      if (t - this.goneSince < clearAfter) return { kind: 'none' }
       this.current = null
       this.goneSince = null
       return { kind: 'cleared' }

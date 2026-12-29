@@ -517,7 +517,7 @@ export class DialogCards {
     if (!card) return
     assertFrameFits(cardCreateFrame(now, card))
     // the record first: a second look at the same file while this one is being sent finds it and makes nothing
-    this.save(d.id, {
+    const rec: Rec = {
       card_id: card.id,
       thread,
       kind: d.kind,
@@ -525,21 +525,15 @@ export class DialogCards {
       at: now,
       ...(isMain ? { main: true as const } : {}),
       ...(again ? { again: true as const } : {}),
-    })
+    }
+    this.save(d.id, rec)
     ctx.ledger.create(card, 'bridge')
     try {
       await ctx.transport.sendDurable(cardCreateFrame(now, card))
     } catch (e) {
       ctx.ledger.expire(card.id)
-      this.save(d.id, {
-        card_id: card.id,
-        thread,
-        kind: d.kind,
-        phase: 'closed',
-        at: now,
-        ...(isMain ? { main: true as const } : {}),
-        ...(again ? { again: true as const } : {}),
-      })
+      rec.phase = 'closed'
+      this.save(d.id, rec)
       throw e
     }
     ctx.expiry?.sync()
@@ -751,7 +745,7 @@ export class DialogCards {
    */
   private takeMacResult(id: string, rec: Rec): void {
     const got = this.readResult(rec.thread, id, rec.main)
-    if (!got || got.r.source !== 'mac') return
+    if (got?.r.source !== 'mac') return
     const r = got.r
     this.removeOwn(rec.thread, got.name)
     const row = this.ctx.ledger.get(rec.card_id)

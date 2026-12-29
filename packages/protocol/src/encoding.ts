@@ -18,12 +18,6 @@ export function toHex(b: Uint8Array): string {
   for (const x of b) s += x.toString(16).padStart(2, '0')
   return s
 }
-export function fromHex(h: string): Bytes {
-  if (h.length % 2 !== 0 || /[^0-9a-f]/i.test(h)) throw new Error('bad hex')
-  const out = new Uint8Array(h.length / 2)
-  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(h.slice(i * 2, i * 2 + 2), 16)
-  return out
-}
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 

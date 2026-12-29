@@ -51,7 +51,6 @@ export type BridgeFramesCtx = {
   browser: BrowserRouter
   schedules: ScheduleRouter
   lateCards: LateCards
-  getConfig(): ReturnType<Store['getConfig']>
   /** `sent`: the config as the Mac sent it, for the apps' `ready`. */
   setConfig(config: NonNullable<ReturnType<Store['getConfig']>>, sent: object): void
   cfg(): { default_thread: string }
@@ -88,8 +87,6 @@ export const bridgeFrames = {
         return this.sendBridge(mkFrame(this.d.clock, 'pong', { nonce: frame.nonce, server_seq: store.maxSeq() }))
       case 'pong':
         return this.lateCards.onPong(frame.nonce)
-      case 'hello':
-        return
       case 'ack': {
         // A schedule frame's ack has no seq and no outbox row: it goes to the socket that sent the frame.
         const ref = this.refs.get(frame.ref)
@@ -453,8 +450,6 @@ export const bridgeFrames = {
           store.setConfig(frame.config, sentConfig ?? frame.config)
           applyConfig = true
           break
-        default:
-          break
       }
       return s
     })()
@@ -529,8 +524,6 @@ export const bridgeFrames = {
       case 'device.pinned':
         // a device the Mac already trusted is not a new one: the owner hears of it as any other sign-in
         if (frame.ok) this.notify({ template: frame.again ? 'sign_in' : 'device_pinned' })
-        break
-      default:
         break
     }
     this.fanOut(stamped)

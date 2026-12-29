@@ -1,6 +1,5 @@
 // The router's side of "say why the agent stopped": builds the stop watch (stop-watch.ts) from the bridge's own pieces.
 import { threadSessionMode } from '@talos-app/protocol'
-import { claudeConfigDir } from '../claude-dir.ts'
 import { realClock } from '../clock.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { WorkersReader } from '../worker/files.ts'
@@ -8,6 +7,7 @@ import { lastRecordUuid, type SessionErrorWatch, SINCE_SLACK_MS } from './sessio
 import { STOP_LINE } from './stop-reason-words.ts'
 import { type StopAt, type StopLine, StopWatch, stopToldKey } from './stop-watch.ts'
 import { turnEndedSince } from './update-resend.ts'
+import { safeClaudeDir } from './worker-context.ts'
 
 /** The words for a line (stop-reason-words.ts). */
 export function stopLineText(name: string, l: StopLine): string {
@@ -29,13 +29,7 @@ function needsYouToldSince(ctx: BridgeContext, thread: string, since: number): b
 }
 
 const stopLastKey = (thread: string) => `stop_last:${thread}`
-const claudeDirOf = (ctx: BridgeContext): string | undefined => {
-  try {
-    return claudeConfigDir(ctx.env.userHome, ctx.env.claudeConfigDir)
-  } catch {
-    return undefined // a CLAUDE_CONFIG_DIR that is not absolute: nothing to read
-  }
-}
+const claudeDirOf = (ctx: BridgeContext): string | undefined => safeClaudeDir(ctx.env.userHome, ctx.env.claudeConfigDir)
 
 /**
  * Was this thread's session told a stop line about the stop it is at now (the same session, and its transcript's last record still

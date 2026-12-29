@@ -1,8 +1,5 @@
-// The "Own session" switch for one thread (docs/OPTION-C.md 9.2). Shown when the master switch is on (it is, until the owner turns
-// it off: threadSessionsAllowed), the Mac can host thread sessions, and the thread may have one (never the default thread, General
-// or Inbox). No card: it is a config.patch like any thread setting, under the cost note. Off by default. The first one turned on
-// on a config that never wrote the switch writes it on, and turns back to shared any thread left dedicated from before (shown
-// off here): the same change the bridge makes (writeSwitchOnFirstUse), sent here too for a Mac with an older bridge.
+// The "Own session" switch for one thread (docs/OPTION-C.md 9.2): a config.patch under the cost note, off by default. The first
+// one turned on writes the master switch too, as the bridge does (writeSwitchOnFirstUse), for a Mac with an older bridge.
 
 import {
   DEFAULT_IDLE_PARK_MIN,

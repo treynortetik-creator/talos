@@ -15,22 +15,16 @@ const SWEEP_KEY = 'slack-reply-sweep'
 export const BOT_EVENT_KINDS = ['slack.bot_dm', 'slack.bot_mpim', 'slack.bot_mention'] as const
 export const replyKey = (eventId: string): string => `${REPLY_PREFIX}${eventId}`
 
-export type ReplyRecord = {
-  connection: string
-  /** The thread the event resolved to on this bridge (not the one the relay named). */
-  thread: string
-  kind: (typeof BOT_EVENT_KINDS)[number]
-  reply_to: ReplyToT
-  received_at: number
-}
-
 const Stored = z.object({
   connection: z.string(),
+  /** The thread the event resolved to on this bridge (not the one the relay named). */
   thread: z.string(),
   kind: z.enum(BOT_EVENT_KINDS),
   reply_to: ReplyTo,
   received_at: z.number(),
 })
+
+export type ReplyRecord = z.infer<typeof Stored>
 
 type Kv = Pick<HistoryStore, 'kvGet' | 'kvSet' | 'kvDelete' | 'kvKeys'>
 

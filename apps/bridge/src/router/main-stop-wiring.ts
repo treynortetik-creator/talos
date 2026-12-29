@@ -2,14 +2,13 @@
 // Main's session is the mod's (ctx.mod.liveState()) while the mod is live. Otherwise it is the record of a permission hook that the relay
 // proved is Main's own (permission/relay.ts calls `noteMainSession`): it names the claude process that made it, and is read only while that
 // same claude is the session this bridge serves, so a restarted or replaced Main never reads an old session's transcript.
-import { claudeConfigDir } from '../claude-dir.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { type MainLine, MainStopWatch, type MainTarget } from './main-stop.ts'
 import { claimMainStop } from './main-stop-claim.ts'
 import { lastConversationRecord, readEnd, SINCE_SLACK_MS } from './session-error-watch.ts'
 import { LONG_TOOL_CAP_MS } from './stop-reason.ts'
 import { MAIN_AGENT, MAIN_ERROR_LINE, MAIN_SDK_ERROR_LINE, STOP_LINE } from './stop-reason-words.ts'
-import { findTranscript, pathInProjects } from './worker-context.ts'
+import { findTranscript, pathInProjects, safeClaudeDir } from './worker-context.ts'
 
 const TARGET_KEY = 'main_session'
 const DECLINED_KEY = 'main_declined'
@@ -105,13 +104,7 @@ export function mainTarget(ctx: BridgeContext): MainTarget | undefined {
   return { session: rec.session, ...(rec.path ? { path: rec.path } : {}) }
 }
 
-const claudeDirOf = (ctx: BridgeContext): string | undefined => {
-  try {
-    return claudeConfigDir(ctx.env.userHome, ctx.env.claudeConfigDir)
-  } catch {
-    return undefined // a CLAUDE_CONFIG_DIR that is not absolute: nothing to read
-  }
-}
+const claudeDirOf = (ctx: BridgeContext): string | undefined => safeClaudeDir(ctx.env.userHome, ctx.env.claudeConfigDir)
 
 /**
  * Was Main told a stop line about the stop it is at now (the same session, and its transcript's last record still the one the line was

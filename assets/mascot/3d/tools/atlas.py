@@ -394,7 +394,6 @@ def core_reach(rdir, clip, x0, y0, size, k, ppb):
 
 
 def build_mini(work, out, cell2):
-    ppb2 = None
     for sc in (2, 1):
         size = MINI[sc]
         ppb = size / (2 * BUST_RADIUS_BU)                 # px per BU
@@ -554,13 +553,7 @@ def cmd_sheet(src, out, scale=2):
     tiles = []
     for name, c in m['clips'].items():
         atlas = Image.open(os.path.join(src, m['atlases'][c['atlas']]['files'][sc]))
-        cols = []
-        for col, ms in c['frames']:
-            cols.append(col)
-        seen = []
-        for col in cols:
-            if col not in seen:
-                seen.append(col)
+        seen = list(dict.fromkeys(col for col, ms in c['frames']))
         for col in seen:
             cell = atlas.crop((col * w, c['row'] * h, (col + 1) * w, (c['row'] + 1) * h))
             tiles.append((name, col, cell))

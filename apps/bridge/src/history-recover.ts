@@ -183,8 +183,6 @@ export type RecoverHooks = {
   dropSearch?: (path: string) => boolean
   /** Test seam: opens the history that checked out (a test makes a migration fail). */
   openExisting?: (path: string) => HistoryStore
-  /** Test seam: called when the -wal and -shm are held (links taken). */
-  onHold?: () => void
 }
 
 function readThrough(path: string, readAt: typeof readSync) {
@@ -479,7 +477,6 @@ export function openHistoryOrKeepAside(
   // quick_check misses FTS5 (before SQLite 3.44.0: the index's own check needs the read-write connection).
   if (readOnly === 'whole') return { store: (hooks.openExisting ?? openHistory)(path) }
   const hold = platform === 'linux' && readOnly === null
-  if (hold) hooks.onHold?.()
   const side = hold ? holdSideFiles(path) : NO_HOLD
   const seen = new Set<number>()
   let verdict: 'healthy' | 'repaired' | 'damaged' = 'damaged'

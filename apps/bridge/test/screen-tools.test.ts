@@ -6,9 +6,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import type { BridgeContext } from '../src/context.ts'
-import { refusalText, screenRequest, screenSockPath } from '../src/screen.ts'
+import { refusalText, screenRequest, screenSockPath, screenTransport } from '../src/screen.ts'
 import { callTool } from '../src/tools/index.ts'
-import { screenTransport } from '../src/tools/screen.ts'
 
 const homes: string[] = []
 const servers: Server[] = []

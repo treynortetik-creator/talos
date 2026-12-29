@@ -30,16 +30,8 @@ public enum AutoUpdate {
   /// Quiet must be seen this many looks in a row (a look every `quietPoll` seconds) before anything moves.
   public static let quietLooks = 2
   public static let quietPoll: Double = 30
-  /// `UpdateWaitReason.mainDraft` as the quiet look carries it.
-  public static let mainDraftReason = UpdateWaitReason.mainDraft.logToken
   /// An automatic update that waits on unsent text in Main's box goes anyway once the text has been the same this long (a copy is saved).
   public static let draftStaleAfter: Double = 2 * 3600
-  /// How a quiet look's reason for background work under a thread's session begins.
-  public static let threadBackgroundReason = UpdateWaitReason.threadBackgroundPrefix
-  /// `UpdateWaitReason.isThread` of a quiet look's reason.
-  public static func isThreadReason(_ why: String) -> Bool { UpdateWaitReason(logToken: why).isThread }
-  /// `UpdateWaitReason.threadId` of a quiet look's reason.
-  public static func threadId(in why: String) -> String? { UpdateWaitReason(logToken: why).threadId }
   /// The folder under the Talos home where the updater keeps its downloads and records (0700).
   public static let folder = "auto-update"
   /// The owner's warning before Talos quits for an update; a message from the owner in it postpones the update.
@@ -439,12 +431,6 @@ public enum AutoUpdate {
     public var kit_warning: String?
     /// What `--prepare-archive` digested: the swap moves in only that very tree.
     public var tree_sha256: String?
-    public init(ok: Bool, why: String? = nil, restored: Bool? = nil, kit_warning: String? = nil) {
-      self.ok = ok
-      self.why = why
-      self.restored = restored
-      self.kit_warning = kit_warning
-    }
   }
 
   public enum Settled: Equatable, Sendable {

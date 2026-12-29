@@ -207,17 +207,6 @@ export function prune(store: HeartbeatStore, nowMs: number): void {
     for (const id of refused.slice(0, refused.length - MAX_ITEMS)) delete store.refused[id]
 }
 
-/** The local date (YYYY-MM-DD) of `ms` in `tz`. */
-export function localDate(ms: number, tz: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })
-      .format(new Date(ms))
-      .slice(0, 10)
-  } catch {
-    return new Date(ms).toISOString().slice(0, 10)
-  }
-}
-
 /**
  * Wakes spent on `date`: the count only when the store's day IS that day. A day the store has not seen, or a stored day
  * later than today (the clock was once set forward), is zero, so a stale bucket never pins the count.

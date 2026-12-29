@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { t } from '@talos-app/testkit'
-import { AGENT_TOOLS, WORKER_BRIDGE_TOOLS } from '../src/tools/table.ts'
+import { AGENT_TOOLS } from '../src/tools/table.ts'
 import { HARNESS_START_MS, type Harness, pushConfigPatchPastRelay, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness
@@ -28,7 +28,6 @@ describe('library_pinned', () => {
   test('is for Main and scheduled jobs only: a thread session does not get it (it would read titles from other threads)', () => {
     expect(AGENT_TOOLS.library_pinned?.worker).toBe(false)
     expect(AGENT_TOOLS.library_pinned?.headless).toBe(true)
-    expect(WORKER_BRIDGE_TOOLS).not.toContain('library_pinned')
   })
 
   test(

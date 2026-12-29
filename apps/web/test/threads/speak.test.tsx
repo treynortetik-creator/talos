@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Read aloud in the app (the Listen button on an agent message): it is mounted in the real message row, it asks the Mac with
-// ids only, it never talks over Drive or another clip, it says so when the browser refuses sound, a late file does
-// not start playing after the owner was told it failed, and sign-out stops it. The audio element is a stub (no sound anywhere);
-// the fake client is the in-memory one with a scripted Mac behind `speak`.
+// Read aloud (the Listen button on an agent message). The audio element is a stub (no sound anywhere); the fake client is the in-memory
+// one with a scripted Mac behind `speak`.
 import { type AttachmentRefT, type MessageT, newId, SPEAK_PARTIAL_POLL_MS } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'

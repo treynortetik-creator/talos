@@ -145,13 +145,11 @@ public enum ComposeRules {
   /// "A thread", so equal names stay possible and are kept apart here.
   public static func labels(_ threads: [WebToNative.Thread]) -> [String] {
     var seen: [String: Int] = [:]
-    var total: [String: Int] = [:]
-    for t in threads { total[t.name, default: 0] += 1 }
     var used = Set<String>()
     return threads.map { t in
       seen[t.name, default: 0] += 1
       var label = t.name
-      if total[t.name, default: 1] > 1, let n = seen[t.name], n > 1 { label = "\(t.name) \(n)" }
+      if let n = seen[t.name], n > 1 { label = "\(t.name) \(n)" }
       var k = 2
       while used.contains(label) { label = "\(t.name) \(seen[t.name] ?? 1).\(k)"; k += 1 }
       used.insert(label)

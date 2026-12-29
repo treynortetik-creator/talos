@@ -374,12 +374,6 @@ export class DirectPool {
     }
   }
 
-  /** Closes this server's session (revocation, logout). */
-  async closeServer(s: CatalogServerT): Promise<void> {
-    const e = this.entries.get(this.keyOf(s))
-    if (e) await this.drop(e)
-  }
-
   /**
    * The owner scanned, signed in or signed out: every open session still holds the old settings and tokens. None takes a new
    * call; an idle one closes now, a busy one when its call ends. The next call reads the Keychain again.

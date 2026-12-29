@@ -1,4 +1,5 @@
-import { type FSWatcher, statSync, watch } from 'node:fs'
+import { type FSWatcher, watch } from 'node:fs'
+import { fileStamp } from './fsutil.ts'
 
 /**
  * A non-persistent `fs.watch` whose 'error' events are swallowed. An FSWatcher error with no listener is thrown as an
@@ -92,19 +93,10 @@ export const openWatch = (
  * measured), so an edit could wait for the slow poll. This costs one stat per interval.
  */
 export function quietWatchFile(path: string, onChange: () => void, intervalMs = 1000): { close(): void } {
-  type Seen = { mtimeMs: number; size: number; ino: number }
-  const look = (): Seen => {
-    try {
-      const { mtimeMs, size, ino } = statSync(path)
-      return { mtimeMs, size, ino }
-    } catch {
-      return { mtimeMs: 0, size: 0, ino: 0 } // no file (yet): the file appearing is a change
-    }
-  }
-  let seen = look()
+  let seen = fileStamp(path) // '' while there is no file: the file appearing is a change
   const timer = setInterval(() => {
-    const now = look()
-    const same = now.mtimeMs === seen.mtimeMs && now.size === seen.size && now.ino === seen.ino
+    const now = fileStamp(path)
+    const same = now === seen
     seen = now
     if (!same) onChange()
   }, intervalMs)

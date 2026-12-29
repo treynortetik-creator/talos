@@ -285,7 +285,6 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
               />
             </header>
             <FilesSheet
-              threadId={threadId}
               open={libraryOpen}
               onOpenChange={setLibraryOpen}
               fallbackFocus={() => headerOpener(headerEl, 'library')}
@@ -378,13 +377,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
         <ItemSheet item={item} onClose={() => setItem(null)} />
       </div>
       {phone && searching && (
-        <ThreadSearchPanel
-          threadId={threadId}
-          threadName={thread.name}
-          onClose={closeSearch}
-          onFind={findBar.findHit}
-          tools={turnList}
-        />
+        <ThreadSearchPanel threadId={threadId} onClose={closeSearch} onFind={findBar.findHit} tools={turnList} />
       )}
     </DropZone>
   )

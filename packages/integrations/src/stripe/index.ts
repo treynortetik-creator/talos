@@ -14,19 +14,6 @@ import type {
 } from '../types.ts'
 import { stripeSetup } from './setup.ts'
 
-export const STRIPE_EVENTS = [
-  'checkout.session.completed',
-  // the outcome of a checkout that completed unpaid (bank debits and other delayed methods)
-  'checkout.session.async_payment_succeeded',
-  'checkout.session.async_payment_failed',
-  'invoice.paid',
-  'charge.dispute.created',
-  'customer.subscription.deleted',
-]
-
-/** Version header shown in Stripe's v2 event destinations docs (docs.stripe.com/api/v2/core/event-destinations/create, checked 2026-10-28). */
-export const STRIPE_V2_VERSION = '2026-09-30.endive'
-
 /** Parses `t=…,v1=…,v1=…`; unknown schemes (v0 and the like) are ignored. */
 export function parseSigHeader(h: string): { t: string; v1: string[] } | null {
   let t = ''
@@ -201,42 +188,4 @@ export const integration: IntegrationModule & ModuleExtras = {
     if (key === 'other') return event.kind === 'stripe.event' ? enabled : true
     return true
   },
-}
-
-/**
- * Creates the endpoint through the v2 event destinations API with a restricted key (spec 7.5). `events_from: ["@self"]` and the `Stripe-Version` header follow Stripe's docs (2026-10-28); a snapshot
- * destination may also want `snapshot_api_version`, which must be checked against a real account. Never throws.
- */
-export async function createStripeDestination(args: {
-  fetch: typeof fetch
-  restrictedKey: string
-  url: string
-}): Promise<{ ok: boolean; signingSecret?: string; error?: string }> {
-  try {
-    const res = await args.fetch('https://api.stripe.com/v2/core/event_destinations', {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${args.restrictedKey}`,
-        'content-type': 'application/json',
-        'stripe-version': STRIPE_V2_VERSION,
-      },
-      body: JSON.stringify({
-        name: 'Talos',
-        type: 'webhook_endpoint',
-        event_payload: 'snapshot',
-        events_from: ['@self'],
-        enabled_events: STRIPE_EVENTS,
-        webhook_endpoint: { url: args.url },
-        include: ['webhook_endpoint.signing_secret'],
-      }),
-      signal: AbortSignal.timeout(15_000),
-    })
-    if (!res.ok) return { ok: false, error: `stripe_${res.status}` }
-    const j: unknown = await res.json().catch(() => undefined)
-    const we = isRecord(j) && isRecord(j.webhook_endpoint) ? j.webhook_endpoint : undefined
-    const secret = we && typeof we.signing_secret === 'string' ? we.signing_secret : undefined
-    return secret ? { ok: true, signingSecret: secret } : { ok: false, error: 'no_signing_secret' }
-  } catch {
-    return { ok: false, error: 'network_error' }
-  }
 }

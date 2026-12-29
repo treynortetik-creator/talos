@@ -94,7 +94,7 @@ export function refusedForWorkers(argv: readonly string[], opsRead = false): boo
   return !(opsRead && listed(WORKER_OPS_READ_OK, argv))
 }
 
-type Caller = { how: string; folder?: string; thread?: string }
+type Caller = { how: string; thread?: string }
 
 /** Who is calling from a thread session, or undefined for the main session. The thread id is the supervisor's variable, or the marker's `thread`; if both say something they must agree. */
 function threadCaller(raw: Record<string, string | undefined>, cwd: string): Caller | undefined {
@@ -112,7 +112,6 @@ function threadCaller(raw: Record<string, string | undefined>, cwd: string): Cal
   const thread = envThread && markThread && envThread !== markThread ? undefined : (envThread ?? markThread)
   return {
     how: byEnv ? 'a thread session' : `a lead's folder (${folder}/.talos-lead exists)`,
-    ...(folder ? { folder } : {}),
     ...(thread ? { thread } : {}),
   }
 }

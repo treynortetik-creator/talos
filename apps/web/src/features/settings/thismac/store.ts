@@ -55,15 +55,6 @@ export function useMacSettings(): MacState {
 export const shownValue = (s: MacState, key: MacSettingKey): MacValue | undefined =>
   s.held[key] ? s.held[key].value : s.rows?.get(key)?.value
 
-/** Forget everything (tests, and a new shell). */
-export function resetMacSettings() {
-  clearTimeout(askTimer)
-  for (const t of waits.values()) clearTimeout(t)
-  waits.clear()
-  rev = -1
-  put(EMPTY)
-}
-
 const send = (m: WebToNativeT) => getShell()?.bridge.send(m) === true
 
 export function requestMacSettings() {

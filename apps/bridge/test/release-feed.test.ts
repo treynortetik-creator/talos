@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { fakeClock } from '@talos-app/testkit'
-import { FEED_STALE_MAX_MS, loadReleaseList, loadReleases, parseReleaseFeed } from '../src/release-feed.ts'
+import { FEED_STALE_MAX_MS, loadReleases, parseReleaseFeed } from '../src/release-feed.ts'
 import { tempHome } from './helpers.ts'
 
 const rel = (tag: string, extra: Record<string, unknown> = {}) => ({
@@ -10,6 +10,7 @@ const rel = (tag: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 const VERSIONS = ['0.1.6', '0.1.8', '0.1.10']
+const loadReleaseList = async (d: Parameters<typeof loadReleases>[0]) => (await loadReleases(d)).versions
 const FEED = [
   rel('mac-v0.1.8'),
   rel('mac-v0.1.6'),

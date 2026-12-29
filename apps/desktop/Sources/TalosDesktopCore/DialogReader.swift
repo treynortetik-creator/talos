@@ -1,7 +1,7 @@
 import Foundation
 
-/// Needs-you prompts: reads one of the three known dialogs off a worker's pane so a tap can answer it. Only what `DialogMatcher.liveDialog`
-/// already calls trust, MCP consent or login-expired, and only when it can be read EXACTLY; anything else is nil and keeps today's
+/// Needs-you prompts: reads one of the known dialogs off a worker's pane so a tap can answer it. Only what `DialogMatcher.liveDialog`
+/// already calls trust, MCP consent, login-expired, bypass or development channels, and only when it can be read EXACTLY; anything else is nil and keeps today's
 /// "open Terminals" line.
 ///
 /// Read from real Claude Code captures (Tests/Fixtures/real-2.1.318 and real-2.1.319/needs-you-capture): after the last frame rule row the

@@ -137,7 +137,10 @@ export type Downloaded = { path: string; mime: string; ref: AttachmentRefT }
 
 const HEIC_CONVERT_MS = 20_000
 
-/** Whose path is being judged: a thread's own session (`worker`) has the tighter rules `checkUploadable` applies. */
+/**
+ * Whose path is being judged: a thread's own session (`worker`) has the tighter rules `checkUploadable` applies. `closed` is the
+ * folders closed to this project (supervisor/project-start.ts).
+ */
 export type Sender = { worker?: boolean; leadCwd?: string; leadParentCwd?: string; thread?: string; closed?: string[] }
 
 export class MediaStore {
@@ -271,13 +274,7 @@ export class MediaStore {
    */
   checkUploadable(
     path: string,
-    opts: {
-      worker?: boolean
-      leadCwd?: string
-      leadParentCwd?: string
-      thread?: string
-      /** The folders closed to this project (supervisor/project-start.ts). */
-      closed?: string[]
+    opts: Sender & {
       /** Which system's disk rules to judge by (a test sets it); the running system's by default. */
       platform?: NodeJS.Platform
     } = {},

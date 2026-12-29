@@ -178,9 +178,6 @@ export async function noThread(all: AgentFound, args = ARGS) {
   return { ...(await locked(found, folder, args)), cwd: folder, env: found.env }
 }
 
-/** What xAI's program calls the kind of a call, in a request and in what it tells of it alike. */
-const variant = (call: Json): unknown => obj(call.rawInput).variant
-
 /**
  * Has it to ask before this call? Some calls have no kind, or "other": there what it is given tells a command, a change or another server's
  * tool. The rest of those never ask (it looks up our tools so, and waits for a command), and ending it there would end every thread.
@@ -195,13 +192,13 @@ export function asksFirst(call: Json): boolean {
 export function answer(call: Json, folder: string, closed: readonly string[], project?: boolean): AcpAnswer {
   const input = obj(call.rawInput)
   const no = (path: unknown, write: boolean) => whyNot(path, folder, closed, write, FOLLOWED)
-  if (variant(call) === 'MCPTool') return ours(project).includes(String(input.tool_name)) ? 'yes' : { no: NO.unknown }
-  if (call.kind === 'execute' && variant(call) === 'Bash') {
+  if (input.variant === 'MCPTool') return ours(project).includes(String(input.tool_name)) ? 'yes' : { no: NO.unknown }
+  if (call.kind === 'execute' && input.variant === 'Bash') {
     const { command, description } = input
     if (typeof command !== 'string' || command.trim() === '') return { no: NO.unknown }
     return { card: ['Bash', { command }], reason: description }
   }
-  if (call.kind === 'read' && variant(call) === 'ReadFile') {
+  if (call.kind === 'read' && input.variant === 'ReadFile') {
     // a search names no place here: it finds what the lock leaves open
     const why = input.target_file === '' ? null : no(input.target_file, false)
     return why ? { no: why } : 'yes'

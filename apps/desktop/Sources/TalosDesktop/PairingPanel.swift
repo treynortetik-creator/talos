@@ -16,7 +16,6 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
   var handlingEvent: () -> NSEvent? = { NSApp.currentEvent }
   private(set) var approveButton: NSButton?
   private(set) var declineButton: NSButton?
-  private(set) var wordLabels: [NSTextField] = []
   /// "Expires in 9m 30s" under a phone's code.
   private(set) var expiryField: NSTextField?
 
@@ -114,7 +113,6 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
     approveButton = nil
     declineButton = nil
-    wordLabels = []
     expiryField = nil
     func row(_ views: [NSView]) -> NSStackView {
       let r = NSStackView(views: views)
@@ -160,7 +158,6 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
         t.heightAnchor.constraint(equalToConstant: 36).isActive = true
         return t
       }
-      wordLabels = chips
       stack.addArrangedSubview(row(chips))
       let no = button("They don't match", action: #selector(declineTapped))
       let yes = button("The words match", action: #selector(approveTapped), enabled: c.confirmEnabled)
@@ -222,7 +219,9 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     controller?.closeWindow()
     controller?.signInToClaude?()
   }
-  @objc private func startAgentTapped() { controller?.startAgentAndRetry() }
+  @objc private func startAgentTapped(_ sender: NSButton) {
+    controller?.startAgentAndRetry(asOwner: NeedsYouPopupView.isRealClick(handlingEvent(), on: sender))  // the press proof for a Stop of the owner's own
+  }
   @objc private func newCodeTapped() { controller?.newCode() }
   @objc private func detailsTapped() { controller?.showDetails() }
 }

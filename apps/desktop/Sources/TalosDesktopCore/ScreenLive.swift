@@ -124,8 +124,6 @@ public struct LiveScreenInput: ScreenInputBackend {
     move.post(tap: .cghidEventTap)
   }
 
-  public func post(_ event: ScreenInputEvent) throws { try post(event, token: 0) }
-
   /// Every CGEvent carries `token` in its user data (`SyntheticInput`), so each window that receives one knows it is an agent's, which
   /// request it belongs to, and answers it. The ones a window answers (`ScreenInputEvent.answers`): a release, a key-up, a scroll.
   public func post(_ event: ScreenInputEvent, token: Int64) throws {

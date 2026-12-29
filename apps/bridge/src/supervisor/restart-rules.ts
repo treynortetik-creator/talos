@@ -18,14 +18,11 @@ export function nextAttempt(previous: number, runStartedAt: number, crashAt: num
 }
 
 /**
- * The crash-loop cap: MAIN_RESTART.crash_loop restarts in its window, and auto-confirmed warnings per hour, counted apart for
- * restarts after a crash and for cold starts (an owner's resets never spend the crash loop's budget). An entry counts while
+ * The crash-loop cap: MAIN_RESTART.crash_loop restarts in its window. An entry counts while
  * `now - t < window`; one "in the future" (a clock that moved back) counts too.
  */
 export class CrashLoop {
   restarts: number[] = []
-  crashConfirms: number[] = []
-  coldConfirms: number[] = []
 
   private static count(list: number[], now: number, window: number) {
     return list.filter((t) => now - t < window).length
@@ -37,18 +34,8 @@ export class CrashLoop {
   mayRestart(now: number): boolean {
     return this.restartsInWindow(now) < MAIN_RESTART.crash_loop.count
   }
-  mayAutoConfirm(now: number, kind: 'cold' | 'crash_restart'): boolean {
-    return kind === 'cold'
-      ? CrashLoop.count(this.coldConfirms, now, 3600) < MAIN_RESTART.cold_auto_confirms_per_hour
-      : CrashLoop.count(this.crashConfirms, now, 3600) < MAIN_RESTART.auto_confirms_per_hour
-  }
   recordRestart(now: number): void {
     this.restarts = [...this.restarts, now].filter((t) => now - t < MAIN_RESTART.crash_loop.window_s)
-  }
-  recordAutoConfirm(now: number, kind: 'cold' | 'crash_restart'): void {
-    const keep = (l: number[]) => [...l, now].filter((t) => now - t < 3600)
-    if (kind === 'cold') this.coldConfirms = keep(this.coldConfirms)
-    else this.crashConfirms = keep(this.crashConfirms)
   }
 }
 

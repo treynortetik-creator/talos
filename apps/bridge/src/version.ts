@@ -86,8 +86,6 @@ export const REPO_DIR: string = resolve(dirname(fileURLToPath(import.meta.url)),
 const RESOLVED = resolveVersion(REPO_DIR)
 export const BRIDGE_VERSION: string = RESOLVED.version
 export const BRIDGE_COMMIT: string | undefined = RESOLVED.commit
-/** True when the checkout had edited tracked files at start (`git describe --dirty`). Read once, like the commit. */
-export const BRIDGE_DIRTY: boolean = RESOLVED.version.endsWith('-dirty')
 
 export type Skew = { level: 'ok' | 'warn'; text: string } | undefined
 

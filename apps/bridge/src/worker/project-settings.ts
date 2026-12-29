@@ -12,17 +12,17 @@
 // Checked at each start (the planner), and again by the bridge at every permission request (hub/server.ts) from the folders the
 // start recorded. The second check only stops an honest hook (a hijacked one never asks the bridge): the start check and the
 // hook's clean environment are the controls.
-import { lstatSync, realpathSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import {
   permissionRuleProblem,
-  THREAD_FOLDER_ALLOWED_ENV,
   THREAD_FOLDER_ALLOWED_KEYS,
   THREAD_FOLDER_ALLOWED_PERMISSION_KEYS,
   threadFolderEnvAllowed,
 } from '@talos-app/protocol'
 import { ensureDir, smallText, writeFileAtomic } from '../fsutil.ts'
 import { workerDir } from './files.ts'
+import { realFolder } from './patch-check.ts'
 
 /** One folder whose project settings a session loads, and whether it is the agent folder. */
 export type CheckedFolder = { folder: string; agent_folder: boolean }
@@ -39,12 +39,11 @@ export type ProjectCheck = {
   sources?: string | null
 }
 export const PROJECT_CHECK_FILE = 'project-check.json'
-const CHECK_FILE = PROJECT_CHECK_FILE
 
 export function writeProjectCheck(talosHome: string, threadId: string, c: ProjectCheck): void {
   const dir = workerDir(talosHome, threadId)
   ensureDir(dir)
-  writeFileAtomic(join(dir, CHECK_FILE), projectCheckText(c), 0o600)
+  writeFileAtomic(join(dir, PROJECT_CHECK_FILE), projectCheckText(c), 0o600)
 }
 
 /** The record's bytes as written (the launch spec hashes exactly these). */
@@ -53,7 +52,7 @@ export const projectCheckText = (c: ProjectCheck): string =>
 
 export function projectCheckMissing(home: string, thread: string): boolean {
   try {
-    return !lstatSync(join(workerDir(home, thread), CHECK_FILE), { throwIfNoEntry: false })
+    return !lstatSync(join(workerDir(home, thread), PROJECT_CHECK_FILE), { throwIfNoEntry: false })
   } catch {
     return false
   }
@@ -62,7 +61,7 @@ export function projectCheckMissing(home: string, thread: string): boolean {
 /** The start's record, or null when there is none (a session started by a build before it) or it is not that shape. */
 export function readProjectCheck(talosHome: string, threadId: string): ProjectCheck | null {
   try {
-    const text = smallText(join(workerDir(talosHome, threadId), CHECK_FILE), MAX_SETTINGS_BYTES, true)
+    const text = smallText(join(workerDir(talosHome, threadId), PROJECT_CHECK_FILE), MAX_SETTINGS_BYTES, true)
     if (text === null) return null
     const r = JSON.parse(text) as {
       v?: unknown
@@ -82,7 +81,6 @@ export function readProjectCheck(talosHome: string, threadId: string): ProjectCh
 }
 
 // the allow-lists: one table for Linux and the Mac (packages/protocol/tables/thread-folder-settings.json)
-export const ALLOWED_ENV = THREAD_FOLDER_ALLOWED_ENV
 export const ALLOWED_KEYS = THREAD_FOLDER_ALLOWED_KEYS
 const ALLOWED_PERMISSION_KEYS = THREAD_FOLDER_ALLOWED_PERMISSION_KEYS
 
@@ -105,15 +103,6 @@ const shown = (keys: string[]) =>
     .map((k) => (/^[A-Za-z0-9_$]{1,40}$/.test(k) ? k : 'a key that cannot be shown'))
     .join(', ')
 
-// for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
-const real = (p: string) => {
-  try {
-    return realpathSync(p)
-  } catch {
-    return null
-  }
-}
-
 /**
  * The repo roots whose `.claude/settings.local.json` Claude Code loads for a session in `folder`: the nearest folder at or
  * above it that holds `.git`, and, when that `.git` is a worktree's FILE, the canonical root it leads to (`gitdir:`, then that
@@ -122,7 +111,7 @@ const real = (p: string) => {
  * `.git` that is a link, or a pointer that cannot be followed, is a problem (the start is refused), never guessed past.
  */
 export function gitRoots(folder: string): { roots: string[] } | { problem: string } {
-  let d = real(folder)
+  let d = realFolder(folder)
   while (d) {
     const dotGit = join(d, '.git')
     let st: ReturnType<typeof lstatSync> | null = null
@@ -163,7 +152,7 @@ function canonicalOf(root: string, dotGit: string): string[] | null {
   const gitdirText = text.slice('gitdir:'.length).trim()
   if (gitdirText === '' || ODD_PATH.test(gitdirText)) return null
   const g = resolve(root, gitdirText)
-  if (real(g) !== g) return null
+  if (realFolder(g) !== g) return null
   let u = g
   const commondirFile = join(g, 'commondir')
   let st: ReturnType<typeof lstatSync> | null = null
@@ -174,7 +163,7 @@ function canonicalOf(root: string, dotGit: string): string[] | null {
     const c = smallText(commondirFile, 4096)?.trim()
     if (!c || ODD_PATH.test(c)) return null
     u = resolve(g, c)
-    if (real(u) !== u) return null
+    if (realFolder(u) !== u) return null
   }
   return [...new Set([basename(u) === '.git' ? dirname(u) : u, u, dirname(u)])]
 }
@@ -187,8 +176,8 @@ export function sessionSettingsFolders(
   folder: string,
   agentDir: string,
 ): { folders: SettingsFolder[] } | { problem: string } {
-  const agent = real(agentDir)
-  const own = real(folder) ?? folder
+  const agent = realFolder(agentDir)
+  const own = realFolder(folder) ?? folder
   const roots = gitRoots(own)
   if ('problem' in roots) return roots
   // the first root is the working tree; any after it is what a worktree's `.git` leads to

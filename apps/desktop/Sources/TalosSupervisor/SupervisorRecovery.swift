@@ -372,12 +372,11 @@ extension Supervisor {
       if !started { settled?(.failed) }
       return started
     }
-    let text = line
     let probe = self.probe
     let queue = q
     let me = WeakRef(self)
     options.background {  // as the restore: not the shared dispatch pool
-      let outcome = probe.postOutcome(command: cmd, thread: thread, text: text, env: env)
+      let outcome = probe.postOutcome(command: cmd, thread: thread, text: line, env: env)
       queue.sync {
         me.value?.audit("post", ["ok": outcome == .sent ? "1" : "0"])
         // refused (a config.json the CLI can't load, say): the Mac's own row; a timeout may have been sent, so never twice
@@ -393,12 +392,6 @@ extension Supervisor {
       }
     }
     return true
-  }
-
-  /// The thread the Mac's other owner lines go to, as `postToPhone` picks it: the chosen notify thread, else the app's default thread.
-  /// Takes the supervisor's queue, so never from the worker queue.
-  public func ownerLineThread() -> String? {
-    q.sync { config.notifyThread ?? CrashPost.readAppConfig(probe.readFile(talosAppHome + "/config.json")).defaultThread }
   }
 
   /// #2115: `talos-app threads rest`: the bridge asks the threads without a terminal to park if they are at rest. Returns the threads that

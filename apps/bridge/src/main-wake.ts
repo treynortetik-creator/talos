@@ -47,12 +47,6 @@ export const CONFIRMED_NOTE =
   'Message confirmed, nothing else is waiting: no more read_inbound until Talos tells you of a new message.'
 /** The cut-turn marker the SDK host leaves while a turn runs (supervisor/main-sdk.ts). */
 export const MAIN_TURN_FILE = 'run/main-sdk-turn'
-/**
- * What a reader (the Mac app: "the SDK Main has a turn running") treats as running: the file is there and its `at` (wall-clock ms) is
- * younger than this. The host writes it again at least every 60 s while a turn runs, even with no stream event, so an older one is a
- * supervisor that left mid-turn (the file stays then, for the restart continuation) and no turn is running.
- */
-export const MAIN_TURN_STALE_MS = 150_000
 
 /**
  * Beside the live file: the thread SDK Main's running turn is answering, written by read_inbound (the only place Main is handed the owner's
@@ -224,18 +218,9 @@ function firstOf(
 export type MainSwitchState = { pending: boolean; capped?: number }
 
 /** The hold names the supervisor that wrote it and when. A hold from a supervisor that is gone (a crash never released it),
- * one nobody has written again within the bound, or one in an unknown shape, does not count.
+ * one nobody has written again within the bound, or one in an unknown shape, does not count. For the app's hold, `capped` says
+ * whether the cap released it (so the caller can tell the owner once).
  * `appLock`: on a Mac, whether the app's agent lock is held now (the caller asks; undefined = cannot tell). */
-export function mainSwitchPending(
-  home: string,
-  now = Date.now(),
-  macApp = process.platform === 'darwin',
-  appLock?: boolean,
-  audit?: (event: string, fields?: Record<string, string>) => void,
-) {
-  return mainSwitchState(home, now, macApp, appLock, audit).pending
-}
-/** `mainSwitchPending` and, for the app's hold, whether the cap released it (so the caller can tell the owner once). */
 export function mainSwitchState(
   home: string,
   now = Date.now(),

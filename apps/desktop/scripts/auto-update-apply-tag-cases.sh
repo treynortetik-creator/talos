@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# The release-tag cases of auto-update-apply-test.sh: --prepare --version X.Y.Z fetches only refs/tags/mac-v<X.Y.Z> so `git describe` names the
-# release. Not run alone: the test sources it right after the first prepare case, so it shares that file's trees (A, B), fresh/prepare,
-# head_is, ORIGIN, T and ok/bad.
-# the release's tag (issue: "bridge up" read mac-v0.1.24-1-g...): with --version the clone gets ONLY mac-v<version>, so `git describe` names the release
+# The release-tag cases of auto-update-apply-test.sh (issue: "bridge up" read mac-v0.1.24-1-g...): with --version the clone gets ONLY
+# mac-v<version>, so `git describe` names the release. Not run alone: the test sources it right after the first prepare case, so it shares
+# that file's trees (A, B), fresh/prepare, head_is, ORIGIN, T and ok/bad.
 # (the tags are made AFTER the clone, as a release tag is: a fresh clone would carry them all)
 fresh; git -C "$ORIGIN" tag mac-v9.9.20 "$B"; git -C "$ORIGIN" tag v9.9.60 "$A"
 prepare --version 9.9.20 --repo-url "$ORIGIN"; rc=$?

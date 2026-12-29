@@ -60,6 +60,7 @@ describe('edit with a skill', () => {
     await userEvent.keyboard('{Enter}')
     expect(await out(send, replace)).toEqual({ ...want, box: '/release-notes' })
     await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(box().value).toBe('')) // the box empties a moment after the message has left
     expect(await out(send, replace)).toEqual({ ...want, sent: ['/release-notes'] })
   })
 })

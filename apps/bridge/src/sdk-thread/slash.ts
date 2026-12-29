@@ -1,13 +1,12 @@
-// Slash commands on an SDK thread (docs: issue 175). A slash command from the phone for an SDK thread is answered the way a pane thread
-// answers it (session/typed-command.ts), but there is no pane to type into: a command the SDK lists is typed into the session's input
-// stream as its own turn (`/compact` compacts it; the SDK's `compact_boundary` message reaches the trace, trace.ts), and so is a name it
-// does not list (the CLI answers it in its own words). Only a sign-out is refused. Nothing is dropped without an answer.
+// Slash commands on an SDK thread (docs: issue 175): answered the way a pane thread answers them (session/typed-command.ts), but with no pane
+// to type into. A command the SDK lists is typed into the session's input stream as its own turn, and so is a name it does not list (the
+// CLI answers it in its own words). A sign-in or sign-out is refused. Nothing is dropped without an answer.
 // The command list is the SDK's own (`supportedCommands()`, else the names the init message gave), never a list kept here.
 import { typedCommandLine, WORKER_MCP_APP } from '@talos-app/protocol'
 import { validMcpOffName } from '../mcp-off.ts'
 import { launchOffOf, startingOf, withOffServers } from '../mcp-off-list.ts'
 import { writeThreadNeeds } from '../session/mcp-signin-needs.ts'
-import { isSlashCommand, resolveMessageDispatch, type ThreadProjection } from './command-policy.ts'
+import { isSlashCommand } from './command-policy.ts'
 import { CONTEXT_ASK_MS } from './context-meter.ts'
 import {
   MCP_SIGN_IN,
@@ -20,7 +19,7 @@ import {
   mcpSignInStart,
   needsSignIn,
 } from './mcp-signin.ts'
-import type { SdkContextUsage } from './port.ts'
+import type { SdkContextUsage, SdkQuery } from './port.ts'
 import { SLASH_REPLY_MS, type SlashReplyPort, type SlashReplyWait } from './slash-reply.ts'
 import { answerModelNow, answerSetting, type SlashSettings } from './slash-setting.ts'
 import type { SdkState } from './states.ts'
@@ -92,10 +91,7 @@ export const SLASH_WORDS = {
   mcpSignedOut: (name: string) => `Signed out of ${name}.`,
 }
 
-/**
- * `/mcp` for a session that has no terminal: bare, it lists the servers one per line; `enable|disable <name>` flips one, `reconnect <name>` redials one and
- * `sign-out <name>` forgets its sign-in, all through the SDK. Anything else (`/mcp add ...`) is not handled here (undefined): it takes the usual road. Nothing is typed into the session.
- */
+/** `/mcp` for a session that has no terminal, through the SDK. A verb it does not handle (`/mcp add ...`) gives undefined: it takes the usual road. Nothing is typed into the session. */
 async function answerMcp(seat: SlashSeat, args: string, owner: boolean): Promise<SlashAnswer | undefined> {
   const [verb = '', ...rest] = args.split(/\s+/).filter(Boolean)
   // a sign-in verb is always answered, never typed into the session (it carries a login code): not the owner's, or no way to sign in, is a refusal
@@ -190,31 +186,6 @@ export function initCommandNames(v: unknown): string[] {
   return v.flatMap((x) => (typeof x === 'string' && x.replace(/^\//, '') !== '' ? [x.replace(/^\//, '')] : []))
 }
 
-/** A turn is running: the projection T3's dispatch rules read, with one active turn that can be steered. */
-function runningProjection(): ThreadProjection {
-  const turns = {
-    supportsActiveSteering: true,
-    supportsQueuedMessages: true,
-    supportsInterrupt: true,
-    supportsSteeringByInterruptRestart: false,
-  }
-  return {
-    runs: [
-      {
-        id: 'run',
-        status: 'running',
-        providerThreadId: 'thread',
-        activeAttemptId: 'attempt',
-        userMessageId: 'message',
-      },
-    ],
-    messages: [{ id: 'message', text: '', attachments: [] }],
-    providerThreads: [{ id: 'thread', providerSessionId: 'session' }],
-    providerSessions: [{ id: 'session', capabilities: { turns } }],
-    providerTurns: [{ runAttemptId: 'attempt', status: 'running' }],
-  }
-}
-
 /** The whole answer's budget: under Main's 20 s wait for its host (MAIN_COMMAND_WAIT_MS), with margin. */
 export const SLASH_TOTAL_MS = 18_000
 
@@ -257,14 +228,7 @@ export async function answerSlash(
   if (seat.state !== 'idle' && seat.state !== 'running') return { ok: false, text: SLASH_WORDS.notRunning }
   const has = (await seat.commands()).some((c) => c.name === name)
   // while a turn runs a command waits (T3's rule), and there is no queue here: the owner is told, and sends it again
-  if (seat.state === 'running') {
-    const mode = resolveMessageDispatch(runningProjection(), {
-      dispatchMode: { type: 'start_immediately' },
-      deliveryIntent: 'auto',
-      ...message,
-    })
-    if (mode.type !== 'start_immediately') return { ok: false, text: SLASH_WORDS.busy }
-  }
+  if (seat.state === 'running') return { ok: false, text: SLASH_WORDS.busy }
   // the CLI's own answer (a result that ran no turn) is the thread's answer; /compact is a real turn with its own words
   const wait = name === 'compact' ? undefined : seat.reply?.arm()
   if (!seat.type(typedCommandLine(name, args))) {
@@ -287,16 +251,17 @@ export function slashSeat(
     id?: string
     state: SlashSeat['state']
     initCommands: string[]
-    q: {
-      supportedCommands?: () => Promise<unknown>
-      mcpServerStatus?: () => Promise<SdkMcpInfo[]>
-      toggleMcpServer?: (name: string, enabled: boolean) => Promise<void>
-      reconnectMcpServer?: (name: string) => Promise<void>
-      mcpClearAuth?: (name: string) => Promise<unknown>
-      mcpAuthenticate?: (name: string) => Promise<unknown>
-      mcpSubmitOAuthCallbackUrl?: (name: string, callbackUrl: string) => Promise<unknown>
-      getContextUsage?: (opts?: { detail?: 'summary' | 'full' }) => Promise<SdkContextUsage>
-    } | null
+    q: Pick<
+      SdkQuery,
+      | 'supportedCommands'
+      | 'mcpServerStatus'
+      | 'toggleMcpServer'
+      | 'reconnectMcpServer'
+      | 'mcpClearAuth'
+      | 'mcpAuthenticate'
+      | 'mcpSubmitOAuthCallbackUrl'
+      | 'getContextUsage'
+    > | null
   } | null,
   within: <T>(p: Promise<T>, ms?: number) => Promise<T>,
   type: SlashSeat['type'],
@@ -326,9 +291,7 @@ export function slashSeat(
     },
     commands: async () => {
       const q = rec?.q
-      const live = q?.supportedCommands
-        ? await within(q.supportedCommands() as Promise<SdkCommandInfo[]>).catch(() => null)
-        : null
+      const live = q?.supportedCommands ? await within(q.supportedCommands()).catch(() => null) : null
       return live ?? (rec?.initCommands ?? []).map((name) => ({ name }))
     },
     type,

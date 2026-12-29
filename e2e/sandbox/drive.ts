@@ -8,11 +8,9 @@ import { copyFileSync, existsSync, readFileSync, rmSync, statSync, truncateSync,
 import { join } from 'node:path'
 import { bindingFrom, type CardT, newUlid, payloadHash } from '@talos-app/protocol'
 import type { FakeApp } from '@talos-app/testkit'
-import { BRIDGE_CLI, BRIDGE_DIR } from '../harness/paths.ts'
 import { type Raw, rowsAfterAck } from './frames.ts'
 import { connectPhone, type Phone } from './phone.ts'
 import {
-  cleanEnv,
   files,
   groupAlive,
   isAlive,

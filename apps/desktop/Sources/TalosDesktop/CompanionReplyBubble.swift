@@ -123,7 +123,6 @@ final class CompanionReplyBubble {
 
   private enum Phase { case idle, pending, showing }
 
-  var lifetime = ReplyBubbleContent.lifetime
   private let hooks: Hooks
   private(set) var panel: CompanionPanel?
   private(set) var view: CompanionReplyBubbleView?
@@ -237,7 +236,6 @@ final class CompanionReplyBubble {
     p.orderFrontRegardless()
     shownOnce = true
     bubbleHovered = f.contains(hooks.pointer())
-    restartClock()
     if !wasShowing { hooks.moved() }
     apply(ledger.shown(content.held))  // now the page may forget them
   }
@@ -319,7 +317,7 @@ final class CompanionReplyBubble {
     timer?.invalidate()
     timer = nil
     guard phase == .showing, !suspended, !spriteHovered, !bubbleHovered else { return }
-    let t = Timer(timeInterval: lifetime, repeats: false) { [weak self] _ in
+    let t = Timer(timeInterval: ReplyBubbleContent.lifetime, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated { self?.dismiss() }
     }
     RunLoop.main.add(t, forMode: .common)

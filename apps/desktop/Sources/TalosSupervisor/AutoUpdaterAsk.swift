@@ -36,7 +36,7 @@ extension AutoUpdater {
         let now = self.hooks.awake()
         self.forced = true
         self.memoryWait = nil
-        self.forcedThreads = ForcedThreads(pressedAt: now)
+        self.forcedThreads = ForcedThreads()
         self.forcedThreads.skip = true  // #1827: Restart now only skips the grace window
         self.forcedThreads.byOwner = true
         self.graceOver = true
@@ -52,7 +52,7 @@ extension AutoUpdater {
         if !self.forced {  // the automatic path already moved the folder: it goes on with its own looks (a second press changes nothing)
           self.forced = true
           self.graceOver = true
-          self.forcedThreads = ForcedThreads(pressedAt: self.hooks.awake())
+          self.forcedThreads = ForcedThreads()
           self.forcedThreads.skip = true
         }
         self.forcedThreads.byOwner = true

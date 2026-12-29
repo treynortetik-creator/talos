@@ -13,7 +13,7 @@ import {
   MAIN_SWITCH_FIRST_FILE,
   MAIN_SWITCH_MAX_AGE_MS,
   MAIN_SWITCH_TOLD_FILE,
-  mainSwitchPending,
+  mainSwitchState,
 } from '../../src/main-wake.ts'
 
 const MIN = 60_000
@@ -62,10 +62,10 @@ it('a hold left by a supervisor that is gone, or not written again in time, no l
   const now = 1_000_000_000_000
   const hold = (pid: number) => writeFileSync(join(h, MAIN_SWITCH_FILE), JSON.stringify({ pid, at: now }))
   hold(process.pid)
-  expect(mainSwitchPending(h, now + MAIN_SWITCH_MAX_AGE_MS)).toBe(true)
-  expect(mainSwitchPending(h, now + MAIN_SWITCH_MAX_AGE_MS + 1)).toBe(false)
+  expect(mainSwitchState(h, now + MAIN_SWITCH_MAX_AGE_MS).pending).toBe(true)
+  expect(mainSwitchState(h, now + MAIN_SWITCH_MAX_AGE_MS + 1).pending).toBe(false)
   hold(2_000_000_000) // no such process
-  expect(mainSwitchPending(h, now)).toBe(false)
+  expect(mainSwitchState(h, now).pending).toBe(false)
 })
 
 it('a notice the transport did not take is tried again at the next look, and not twice while one is in flight', async () => {

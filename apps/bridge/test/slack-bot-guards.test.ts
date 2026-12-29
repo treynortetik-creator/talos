@@ -2,8 +2,8 @@
 // (so the deny rule and the terminal gate both name it), and the Keychain and Secret Service read commands are in the deny list EVERY
 // session gets (Main, threads and workers), not only MCP-app agent folders.
 import { describe, expect, test } from 'bun:test'
-import { KEYCHAIN_DENY } from '../src/apps/hooks.ts'
 import { denyRules } from '../src/guards/rules.ts'
+import { KEYCHAIN_DENY } from '../src/guards/secret-store.ts'
 import { terminalOnly, terminalOnlyNames } from '../src/talos.ts'
 
 const rules = denyRules({ home: '/home/alex/talos', writeDenied: [] } as never)

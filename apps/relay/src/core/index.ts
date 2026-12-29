@@ -34,6 +34,7 @@ import {
   NativeGrantRevoke,
   type NativeGrantT,
   PAGE_CSP,
+  PROBLEMS_FEATURE,
   PushSubscriptionJson,
   parseFrame,
   routes as protocolRoutes,
@@ -85,7 +86,6 @@ import { type Conn, FrameRejected } from './hub.ts'
 import { scrubError } from './log.ts'
 import { macDownloadUrl } from './mac-download.ts'
 import { cleanName, dispositionHeader, MEDIA_CSP, mediaHeaders, parseRange } from './media.ts'
-import { registerProblems } from './problems.ts'
 import { pushEndpointAllowed } from './push.ts'
 import { dropPushLast, dropPushLastIfTokenChanged, pushLast } from './push-last.ts'
 import { relayDescriptor } from './relay-descriptor.ts'
@@ -124,7 +124,7 @@ export function register(services: RelayServices): void {
   hub?.onBridgeGone(() => hub.ephemeral.threadLists.clear()) // the SDK threads' lists are the Mac's: gone with it, sent again by its next hello
   hub?.onBridgeGone(() => hub.term.bridgeGone()) // the terminal views end with the Mac; nothing waits for its next hello
   services.bus.onBridgeFrame('widget.state', (f) => onWidgetState(services, f)) // the last copy, for a phone while the Mac is away
-  registerProblems(services)
+  registerRelayFeature(PROBLEMS_FEATURE)
   registerBugReports(services) // the Mac's `consumed` for a report marks it filed
   registerShare(services) // share/1 is a relay feature (works with the Mac offline)
   registerRelayFeature(FILES_EDIT_FEATURE)

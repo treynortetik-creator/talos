@@ -298,11 +298,7 @@ export type MacMessage = {
 /** The Mac counts as gone (asleep, or its session stopped) after this long offline: the relay's BRIDGE_GONE_MS. */
 export const MAC_GONE_MS = 5 * 60_000
 
-const lastSeenNote = (lastSeen: string | null | undefined, nowMs: number) => {
-  if (!lastSeen) return null
-  const r = relativeTime(lastSeen, nowMs)
-  return r === 'now' || r === '' ? 'just now' : `${r} ago`
-}
+const lastSeenNote = (lastSeen: string | null | undefined, nowMs: number) => (lastSeen ? agoAt(lastSeen, nowMs) : null)
 
 /** Why a Mac that has been gone for minutes is offline; it opens the next step, so the cause fits a phone's banner. */
 const WHY_ASLEEP = 'It is probably asleep, or your agent has stopped.'

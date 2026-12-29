@@ -9,7 +9,7 @@ import Testing
   private let told = Date(timeIntervalSince1970: 1_000)
   private let idle = ["❯ hello", "", "⏺ Read(file)", "", String(repeating: "─", count: 80), "❯ ", String(repeating: "─", count: 80), "  ⏵⏵ bypass permissions on"]
   private func status(unseen: Date?, resends: Bool = true, stop: Date? = nil) -> BridgeStatus {
-    var s = BridgeStatus(pid: 42, mode: .live, relayConnected: true, lastConnectAt: nil, lastCloseCode: nil, queueDepth: 0, permissionRelay: false, updatedAt: Date())
+    var s = BridgeStatus(pid: 42, mode: .live, relayConnected: true, lastCloseCode: nil, queueDepth: 0, permissionRelay: false, updatedAt: Date())
     s.unseenOldestAt = unseen
     s.mainResend = resends
     s.lastStopAt = stop

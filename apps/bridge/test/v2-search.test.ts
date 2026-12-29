@@ -174,11 +174,7 @@ describe('file contents (P1)', () => {
       sha256: sha256Hex('outsideword lives here'),
       mime: 'text/plain',
     })
-    const m = msg({
-      kind: 'file',
-      text: '',
-      attachments: [outsideRef, linkRef],
-    })
+    const m = msg({ kind: 'file', text: '', attachments: [outsideRef, linkRef] })
     s.addMessage(m)
     while (svc.tickFiles());
     expect(ids(await svc.query(q('outsideword')))).toEqual([]) // outside the media folder, even via a symlink

@@ -69,11 +69,6 @@ const BRIDGE_NO_EXPLANATION = 'Talos could not get a plain explanation'
 /** The bridge's own sentence for a call that nothing explained: it says nothing about the call. */
 export const unexplained = (sentence: string): boolean => sentence.startsWith(BRIDGE_NO_EXPLANATION)
 
-/** The same, word for word and with nothing that Talos did not see: no text of the model's can hide behind it. */
-export const bridgesOwn = (sentence: string, finds: readonly string[] = []): boolean =>
-  sentence === `${BRIDGE_NO_EXPLANATION}.` ||
-  finds.some((f) => sentence === `${BRIDGE_NO_EXPLANATION}, but it sees that this ${f}.`)
-
 /** The warning mark is Talos's: one typed in an explanation reads as its code. */
 export const unsigned = (sentence: string): string => sentence.replace(/\u26a0\ufe0f?/g, '[U+26A0]')
 

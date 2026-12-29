@@ -23,10 +23,8 @@ STAMP="$(bash scripts/tests-green-stamp.sh || true)"  # the tree the suite runs 
 # the install and release steps want the app that build-app.sh made. The names are the ones scripts/ci-local/jobs-swift.sh lists
 # (DESKTOP_STEPS), for a run that never started this script.
 FIRST_RED=""
-# Seven steps may be skipped, the install scripts' tests and the universal release build (is_release_step below), and only when no
-# release or install file changed since the last green desktop commit (release-dryrun-wanted.sh --steps: it says run for --full, the
-# nightly and a release, with no base, and whenever it fails or cannot tell; only its exit 1 skips). A skipped step is one `[skip]`
-# line saying why. guards-test.sh and the path-leak check of the release app (build-app.sh --release) are NEVER skipped.
+# Only the steps of is_release_step below may be skipped, and only when release-dryrun-wanted.sh --steps exits 1 (any other answer, or a
+# failure, runs them). guards-test.sh and the path-leak check of the release app (build-app.sh --release) are NEVER skipped.
 RELEASE_SKIP="" # asked at the first of them (a run that went red before them asks nothing)
 is_release_step() {
   case "$1" in install-lock-test.sh | install-test.sh | release-install-test.sh | review-d6-install-test.sh | bundle-tools-test.sh | tmux-probe-test.sh | release-dryrun.sh) return 0 ;; esac

@@ -446,14 +446,6 @@ export function dialogAnswersFit(
   })
 }
 
-/** The option the owner chose, if the index is one of the card's. */
-export function dialogChoiceLabel(
-  d: Pick<DialogCardPayloadT, 'dialog_kind' | 'options'>,
-  choice: number,
-): string | null {
-  return d.dialog_kind === 'login' ? null : (d.options[choice] ?? null)
-}
-
 /** Room an answer file needs besides the card's binding: the signed frame with four of the longest answers, the signature and the labels. */
 const ANSWER_REST_BYTES = 3500
 

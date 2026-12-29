@@ -20,5 +20,3 @@ export function deafRead(escaped: string[] | null): { look: DeafLook; why: strin
   if (why === 'row_under_box' && escaped && draftPresent(escaped) === true) return { look: 'none', why }
   return { look: 'deaf', why }
 }
-
-export const deafLookOf = (escaped: string[] | null): DeafLook => deafRead(escaped).look

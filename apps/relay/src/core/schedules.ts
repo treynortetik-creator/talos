@@ -159,11 +159,7 @@ export class ScheduleRouter {
       const mine = h.deviceOf(socketId)
       // the frame's own (signed) device id must agree with the socket's, so a claim on one side alone is not enough
       const sameDevice = mine !== null && frame.device_id === mine && h.requests.ownerDevice(rid) === mine
-      if (h.socketLive(owner) && !sameDevice) {
-        h.appError(socketId, 'bad_frame', 'that request id is already in use', frame.id)
-        return 'refused'
-      }
-      if (!h.requests.rebind(rid, socketId, mine)) {
+      if ((h.socketLive(owner) && !sameDevice) || !h.requests.rebind(rid, socketId, mine)) {
         h.appError(socketId, 'bad_frame', 'that request id is already in use', frame.id)
         return 'refused'
       }

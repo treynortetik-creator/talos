@@ -47,8 +47,6 @@ export const UPDATER_GIT_OPTS: readonly string[] = [
   '-c',
   'fetch.recurseSubmodules=false',
 ]
-/** How many arguments follow `git` before the git subcommand: the options, safe.directory, --git-dir and --work-tree. */
-export const UPDATER_GIT_OPTS_LEN = UPDATER_GIT_OPTS.length + 4
 
 /** What git is given from the caller's environment; everything else, GIT_* included, is dropped. The agent socket is for an ssh remote. */
 const KEEP = [
@@ -83,7 +81,9 @@ export function updaterGitEnv(src: Record<string, string | undefined> = process.
   return env
 }
 
-function realOr(p: string): string {
+// for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
+/** A symlinked folder (/var -> /private/var) must compare equal to the path git prints. */
+export function realOr(p: string): string {
   try {
     return realpathSync(p)
   } catch {

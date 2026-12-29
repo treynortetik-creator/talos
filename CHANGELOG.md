@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.90
+
+- A message with a photo or file that you send again now reaches your agent with the file.
+- A reminder you switched off or paused stays silent.
+- **Setup** goes on by itself when the internet comes back, and no longer waits for a sign-in whose window you closed. **Start Talos** in the pairing window works.
+- After you switched automatic updates off, **Update now** still installs the update that was waiting.
+- Chrome logins can be brought along with six or more Chrome profiles.
+- The scheduler's page asks before it drops a change you haven't saved.
+- Two items with the same words in a list keep their own check marks.
+- Right after an update, the header shows how full a chat really is.
+- Talos's browser opens again by itself, also after a very quick update.
+- About 4,500 leftover lines of code are gone. Nothing works differently.
+
 ## 0.1.89
 
 - Sending stays quick in a chat where your agent posts a lot by itself.

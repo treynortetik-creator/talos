@@ -244,17 +244,16 @@ export const peerFrames = {
     }
     const { msg } = f
     const peer = known.name
-    const on = svc.ledger.get(msg.id)
-    if (on && (on.dir !== 'in' || on.peer !== peer)) {
+    const had = svc.ledger.get(msg.id)
+    if (had && (had.dir !== 'in' || had.peer !== peer)) {
       // an id this install already has for another peer, or one of its own outbound ids: never a message, and it marks nothing
       ctx.log.warn('peer message id already used by another record; dropped', {
         peer,
-        record_dir: on.dir,
-        record_peer: on.peer,
+        record_dir: had.dir,
+        record_peer: had.peer,
       })
       return this.done(it)
     }
-    const had = on
     if (had?.emitted) return this.done(it) // the same message again (a replay under a fresh frame id)
     const answered = msg.in_reply_to ? svc.ledger.find(msg.in_reply_to, 'out', peer) : undefined
     const chain = Math.max(msg.chain, answered ? answered.chain + 1 : 0)

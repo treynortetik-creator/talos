@@ -1,7 +1,5 @@
-// A throwaway origin for the iPhone shell's UI tests (docs/ios.md "UI tests"). The shell loads ONE origin, fixed at build time from
-// TALOS_RELAY_URL; ui-test.sh builds it with http://127.0.0.1:<port> and starts this server on that port. It serves the composer
-// fixture page at "/" and "/offline.html" (the shell's own offline page is bundled, so that path is never asked of us) and
-// answers 404 to everything else. It binds loopback only, never reads the owner's Talos home, and holds no data.
+// A throwaway origin for the iPhone shell's UI tests (docs/ios.md "UI tests"): ui-test.sh builds the shell against
+// http://127.0.0.1:<port> and starts this server on that port. It binds loopback only, never reads the owner's Talos home, and holds no data.
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 

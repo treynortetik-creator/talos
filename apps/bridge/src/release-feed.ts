@@ -210,11 +210,6 @@ export async function loadReleases(d: ReleaseFeedDeps): Promise<{
   }
 }
 
-/** The versions only (see loadReleases). */
-export async function loadReleaseList(d: ReleaseFeedDeps): Promise<string[] | undefined> {
-  return (await loadReleases(d)).versions
-}
-
 export type RelayReleaseState =
   | { state: 'latest'; relay: string; latest: string }
   | { state: 'behind'; n: number; relay: string; latest: string }

@@ -464,15 +464,10 @@ public protocol ScreenCaptureBackend: Sendable {
 
 /// CGEvent, or a fake. Each call is one event already allowed by the gate.
 public protocol ScreenInputBackend: Sendable {
-  func post(_ event: ScreenInputEvent) throws
-  /// The same, with the token the events carry in their CGEvent user data (`SyntheticInput`); the live one sets it, a fake may record it.
+  /// Posts the event with the token the events carry in their CGEvent user data (`SyntheticInput`); the live one sets it, a fake may record it.
   func post(_ event: ScreenInputEvent, token: Int64) throws
   /// Setup's live test: proves an event can be posted, and posts nothing an app would notice. Throws when it cannot.
   func probe() throws
-}
-
-extension ScreenInputBackend {
-  public func post(_ event: ScreenInputEvent, token: Int64) throws { try post(event) }
 }
 
 /// A text field as read: which element it is (two reads of the same element have the same number) and what it holds.

@@ -1,9 +1,6 @@
 import Foundation
 import TalosDesktopCore
 
-/// Option C: what a worker's pane says to the owner. A dialog on it (`noteScreen`), the one line the thread gets (`sendNotice`,
-/// with its record `notice.json` and debounce), and a pointer held back by the owner's draft or by a pane with no input box
-/// (`noteHeldPointer`). Split out of `WorkerManager` so neither file passes the size limit; nothing here is called from anywhere else.
 extension WorkerManager {
   /// thread id → the dialog its pane showed at the last tick, for every worker waiting on the owner. Never waits for the queue.
   public func needsYou() -> [String: String] { published().needsYou }
@@ -84,8 +81,7 @@ extension WorkerManager {
   }
 
   /// A prompt nobody named (a tool permission, the agent's own question, any Select) is announced like a known dialog, once it has
-  /// held still. `noteScreen` has the known four; this has the rest (`PromptDetector`), which answers nothing for those. Nothing is
-  /// ever typed into either.
+  /// held still. `noteScreen` has the known four; this has the rest (`PromptDetector`), which answers nothing for those.
   func noteScreens(_ id: String, rows: [String], seen: DialogMatcher.Screen, settled: Bool) {
     syncOffer(id, rows: rows, seen: seen, settled: settled)
     let before = rt[id]?.promptWatch.current
@@ -332,7 +328,7 @@ extension WorkerManager {
     let hold = shown == .noBox && (rt[id]?.needsYouPrompt != nil || rt[id]?.deaf.watch.noticed == true) ? PointerHold.none : shown
     noteDraftHold(id, held: hold == .draft)
     noteNoBoxHold(id, held: hold == .noBox)
-    noteTimedHold(id, \.unseenHold, kind: WorkerNotice.unseenKind, held: hold == .unseen)
+    noteUnseenHold(id, held: hold == .unseen)
     if hold == .refused { noteRefusedPointer(id) }  // a refused pointer is a look at the deaf-thread alarm (WorkerDeaf.swift)
     noteCopyModeHold(id, held: false)  // every caller has read the pane as in no mode, or has no pointer left to hold
   }
@@ -348,7 +344,6 @@ extension WorkerManager {
         rt[id]?.copyHold.since = nil
         rt[id]?.copyHold.due = false
         rt[id]?.copyHold.late = false
-        rt[id]?.copyHold.notice.reset()
         // The next hold is a new one, and is announced. Except after a hold on a pointer already past its deadline: that pointer can
         // stay owed once the mode is left (our line kept in the box beside a client), and each scroll back would be a new hold told at
         // once. Its record is closed, not removed, so the same kind keeps quiet for `noticeDebounce`.
@@ -422,15 +417,15 @@ extension WorkerManager {
   /// A pointer typed and never seen in the input box is not silent (the Linux supervisor's timedHold): the same wait as a draft's, so a
   /// frame caught mid-redraw passes, then the thread shows as Needs you until the hold ends. No line in the thread. (A refused pointer is
   /// the deaf-thread alarm's: WorkerDeaf.swift.)
-  func noteTimedHold(_ id: String, _ slot: WritableKeyPath<Runtime, NoBoxHold>, kind: String, held: Bool) {
+  func noteUnseenHold(_ id: String, held: Bool) {
     if !held {
-      if rt[id]?[keyPath: slot].since != nil {
-        rt[id]?[keyPath: slot] = NoBoxHold()
-        forgetNoticeRecord(id, kind: kind)
+      if rt[id]?.unseenHold.since != nil {
+        rt[id]?.unseenHold = NoBoxHold()
+        forgetNoticeRecord(id, kind: WorkerNotice.unseenKind)
       }
       return
     }
-    if rt[id]?[keyPath: slot].since == nil { rt[id]?[keyPath: slot].since = awake() }
+    if rt[id]?.unseenHold.since == nil { rt[id]?.unseenHold.since = awake() }
   }
 }
 
@@ -441,7 +436,6 @@ struct CopyModeHold {
   var due = false
   /// The pointer was past its deadline while this hold stood (`noteCopyModeHold`).
   var late = false
-  var notice = WorkerManager.NoticeState()
 }
 
 /// A pointer held back because Claude's input box is not on the pane: since when (awake clock), and its one notice.

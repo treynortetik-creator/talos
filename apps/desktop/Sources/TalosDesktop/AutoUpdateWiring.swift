@@ -66,7 +66,6 @@ extension SupervisorController {
     CloneConfirmCenter.shared.setupRuns = { [weak self] in
       OnboardingMarker.isNeeded(configured: self?.configured ?? true, pending: OnboardingMarker.isPending(home: NSHomeDirectory()))
     }
-    CloneConfirmCenter.shared.onAccepted = { UpdateController.shared.recheckAfterAllow() }
     let look = cloneLook()
     let log = Logger(subsystem: "app.talos.desktop", category: "allow-updates")
     AllowUpdatesWatch.start {

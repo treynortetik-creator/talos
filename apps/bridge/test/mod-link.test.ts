@@ -24,7 +24,6 @@ function rig(opts: { extraCommands?: Array<{ name: string; description: string; 
     sink: { state() {}, inventory() {} },
     approvingPlugins: () => [],
     keys: {
-      read: () => secret,
       write: (k) => {
         secret = k
       },
@@ -68,7 +67,6 @@ describe('hello and the key', () => {
           log,
           sink,
           keys: {
-            read: () => undefined,
             write: () => {
               throw new Error('read-only')
             },
@@ -82,7 +80,6 @@ describe('hello and the key', () => {
       log,
       sink,
       keys: {
-        read: () => secret,
         write: (k) => {
           if (n++ > 0) throw new Error('disk full')
           secret = k

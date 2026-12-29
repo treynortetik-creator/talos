@@ -46,8 +46,6 @@ export const WAKE_IDLE_ONLY_ACTIONS = ['fresh'] as const
 /** The names a reader logs a refusal under. */
 export const WAKE_AUDIT_EVENTS = ['wake_refused', 'wake_stale'] as const
 export type WakeAuditEventT = (typeof WAKE_AUDIT_EVENTS)[number]
-/** Every audit record carries exactly these keys, in this order. */
-export const WAKE_AUDIT_FIELDS = ['thread', 'action', 'reason', 'at', 'why'] as const
 
 /** Why a wake was refused: one per branch. */
 export const WAKE_REFUSAL_WHYS = ['too_old', 'in_future', 'busy', 'gap', 'hour'] as const
@@ -240,7 +238,7 @@ export type WakeAuditT = {
   at: string
   why: WakeRefusalWhyT
 }
-/** One audit record, keys in WAKE_AUDIT_FIELDS order. */
+/** One audit record. */
 export function wakeAudit(wake: WakeFileT, why: WakeRefusalWhyT): WakeAuditT {
   return { thread: wake.thread_id, action: wake.action, reason: wake.reason, at: wake.at, why }
 }

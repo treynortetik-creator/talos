@@ -53,7 +53,7 @@ CLI=(bun --no-env-file run "$REPO/apps/bridge/src/cli.ts")
 DESKTOP="${TALOS_INSTALL_DESKTOP_SCRIPTS:-$REPO/apps/desktop/scripts}"
 OS="${TALOS_INSTALL_OS:-$(uname -s)}"
 
-AGENT_DIR="$HOME/talos-agent"; AGENT_DIR_GIVEN=0; VAULT_RAW=""; WANT_APP=1; DRY=0; YES=0; APPLY=0; NO_TMUX=0; CHRONOS=1; NO_CHRONOS=0; REPOINT=0; RELAY_URL=""; NO_MEMSEARCH=0; NO_RERANKER=0; MOVE_ASIDE=0
+AGENT_DIR="$HOME/talos-agent"; AGENT_DIR_GIVEN=0; VAULT_RAW=""; WANT_APP=1; DRY=0; YES=0; APPLY=0; NO_TMUX=0; CHRONOS=1; REPOINT=0; RELAY_URL=""; NO_MEMSEARCH=0; NO_RERANKER=0; MOVE_ASIDE=0
 APP_RELAY_FLAG=""     # --no-relay-wait when given here: passed to apps/desktop/scripts/install.sh
 KIT_ARGS=()          # kit/install.sh flags given on our command line, passed through unchanged
 KIT_CHRONOS_ONLY=()  # the subset that means nothing without Chronos (refused with --no-chronos, never silently dropped)
@@ -70,7 +70,7 @@ while [ $# -gt 0 ]; do
     --no-tmux) NO_TMUX=1; shift ;;
     --yes|-y) YES=1; shift ;;
     --with-chronos) echo "Chronos always installs now; --with-chronos does nothing."; shift ;;
-    --no-chronos) NO_CHRONOS=1; CHRONOS=0; shift ;;  --no-memory-search) NO_MEMSEARCH=1; shift ;;  --no-reranker) NO_RERANKER=1; shift ;;
+    --no-chronos) CHRONOS=0; shift ;;  --no-memory-search) NO_MEMSEARCH=1; shift ;;  --no-reranker) NO_RERANKER=1; shift ;;
     --repoint) REPOINT=1; shift ;;  --move-existing-aside) MOVE_ASIDE=1; KIT_ARGS+=("$1"); shift ;;   # the kit sets the folder aside
     --relay-url) need_value "$@"; RELAY_URL="$2"; shift 2 ;;
     # kit/install.sh flags that take a value

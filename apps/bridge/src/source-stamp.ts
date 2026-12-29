@@ -3,8 +3,9 @@
 // version, and `talos-app update` / `rollback` cannot move it: the Talos app updates it from the next release's tarball.
 // The release build writes the file: {"v":1,"tag":"mac-v1.2.3","version":"1.2.3","gitSha":"<40 hex>"}; keys this build does not
 // know are ignored. Node builtins only: rollback.ts loads this when the rest of the CLI cannot.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
+import { smallText } from './fsutil.ts'
 
 export const SOURCE_STAMP = '.talos-source.json'
 
@@ -33,19 +34,11 @@ export const COMMIT_STAMP = '.talos-commit'
  * at most 64 bytes holding one full lowercase commit id. Never runs git.
  */
 export function readCommitStamp(repoDir: string): SourceStamp | undefined {
-  let fd: number | undefined
   try {
-    fd = openSync(join(repoDir, COMMIT_STAMP), constants.O_RDONLY | constants.O_NOFOLLOW)
-    const st = fstatSync(fd)
-    if (!st.isFile() || st.size > 64) return undefined
-    const buf = Buffer.alloc(st.size)
-    const got = readSync(fd, buf, 0, st.size, 0)
-    const sha = buf.subarray(0, got).toString('utf8').replace(/\s+$/, '')
-    return /^[0-9a-f]{40}$/.test(sha) ? { tag: '', version: '', gitSha: sha } : undefined
+    const sha = smallText(join(repoDir, COMMIT_STAMP), 64, true)?.replace(/\s+$/, '')
+    return sha !== undefined && /^[0-9a-f]{40}$/.test(sha) ? { tag: '', version: '', gitSha: sha } : undefined
   } catch {
     return undefined
-  } finally {
-    if (fd !== undefined) closeSync(fd)
   }
 }
 
@@ -59,19 +52,10 @@ const SEMVER = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/
  * most 64 KiB, JSON with v 1, a semver version, a tag that is that version (bare, v<version>, or mac-v<version>, the tag the public repo gives a release) and a full commit id.
  */
 export function readSourceStamp(repoDir: string): SourceStamp | undefined {
-  let fd: number | undefined
   try {
-    fd = openSync(join(repoDir, SOURCE_STAMP), constants.O_RDONLY | constants.O_NOFOLLOW)
-    const st = fstatSync(fd)
-    if (!st.isFile() || st.size > MAX_BYTES) return undefined
-    const buf = Buffer.alloc(st.size)
-    let got = 0
-    while (got < st.size) {
-      const n = readSync(fd, buf, got, st.size - got, got)
-      if (n <= 0) break
-      got += n
-    }
-    const o = JSON.parse(buf.subarray(0, got).toString('utf8')) as Record<string, unknown>
+    const text = smallText(join(repoDir, SOURCE_STAMP), MAX_BYTES, true)
+    if (text === null) return undefined
+    const o = JSON.parse(text) as Record<string, unknown>
     if (!o || typeof o !== 'object' || Array.isArray(o) || o.v !== 1) return undefined
     const { tag, version, gitSha } = o
     if (typeof version !== 'string' || !SEMVER.test(version)) return undefined
@@ -81,7 +65,5 @@ export function readSourceStamp(repoDir: string): SourceStamp | undefined {
     return { tag, version, gitSha }
   } catch {
     return undefined
-  } finally {
-    if (fd !== undefined) closeSync(fd)
   }
 }

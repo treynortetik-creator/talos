@@ -2,10 +2,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CapacitorConfig } from '@capacitor/cli'
 
-// The shell loads ONE origin, the relay, fixed at build time from TALOS_RELAY_URL (environment, or apps/mobile/.env.local
-// for local builds). There is deliberately no default: an unset variable yields a config with no server.url, so the shell
-// shows www/index.html, an "unconfigured build" page. The URL never comes from page content, a deep link or a runtime
-// setting (IOS-SPEC rev 2, security item 1).
+// server.url is the unpaired DEBUG fallback only, from TALOS_RELAY_URL (environment, or apps/mobile/.env.local); the paired relay comes
+// from the native scan. There is deliberately no default, and the URL never comes from page content, a deep link or a runtime setting.
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
 

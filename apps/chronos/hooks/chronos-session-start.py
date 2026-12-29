@@ -138,7 +138,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except SystemExit:
-        raise
     except Exception:
         emit("")  # last resort: never let a hook crash break session startup

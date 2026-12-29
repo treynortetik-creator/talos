@@ -1,13 +1,9 @@
-// The hub's half of the reply debt (#2058). Three jobs, both read from the reply_debt table and workers.json:
-//   1. a row marked `due` (the extra pass also ended without an answer) becomes one row in the thread, "<name> read your message but
-//      didn't answer", with the Ask again action (the update-resend card, router/update-resend.ts); never silent: if the card cannot be
-//      made the plain words are posted instead;
-//   2. a thread that runs in a terminal pane (no stream for the bridge to watch) is judged from workers.json: a turn ended after the message
-//      was read and nothing answered it. The one more pass is the pointer wake the router already types; the nudge's words reach the
-//      session in read_inbound's note (tools/read-inbound.ts). A second end of a turn after that marks the row due;
-//      while a job the agent started for the message runs, the pane thread is not judged: what runs is read from the list the kit's Stop hook
-//      writes at each turn's end (kit/hooks/mod-fallback.py). A job's end starts a turn of its own, whose end writes the list again (#2484);
-//   3. a message that has waited long for a job of the agent gets one quiet line that the work goes on (#2484).
+// The hub's half of the reply debt (#2058), read from the reply_debt table and workers.json: a row marked `due` becomes one row in the
+// thread ("<name> read your message but didn't answer", with the Ask again action); a thread that runs in a terminal pane (no stream
+// for the bridge to watch) is judged from workers.json: a turn ended after the message was read and nothing answered it. While a job
+// the agent started for the message runs, the pane thread is not judged: what runs is read from the list the kit's Stop hook writes at
+// each turn's end (kit/hooks/mod-fallback.py). A job's end starts a turn of its own, whose end writes the list again (#2484). The
+// nudge's words reach the session in read_inbound's note (tools/read-inbound.ts).
 import { join } from 'node:path'
 import { supervisorFresh, type WorkerEntryT, type WorkersFileT } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'

@@ -254,6 +254,12 @@ export type RunNowOutcome =
   | { ok: true; untested?: boolean }
   | { ok: false; code: ErrorCodeT; message: string; fields?: Array<{ path: string; message: string }> }
 
+const refuse = (
+  code: ErrorCodeT,
+  message: string,
+  fields?: Array<{ path: string; message: string }>,
+): Extract<RunNowOutcome, { ok: false }> => ({ ok: false, code, message, ...(fields ? { fields } : {}) })
+
 /** What "run this job now" refuses before anything is started (startRunNow; `schedule_run_now` asks it before it asks the owner). */
 export function runNowRefusal(
   this: ScheduleService,
@@ -262,11 +268,6 @@ export function runNowRefusal(
 ):
   | { ok: false; code: ErrorCodeT; message: string; fields?: Array<{ path: string; message: string }> }
   | { ok: true; untested: boolean; sessionable: boolean; inSession: boolean; isHeartbeat: boolean } {
-  const refuse = (
-    code: ErrorCodeT,
-    message: string,
-    fields?: Array<{ path: string; message: string }>,
-  ): Extract<RunNowOutcome, { ok: false }> => ({ ok: false, code, message, ...(fields ? { fields } : {}) })
   // Chronos says `held` only on a day the job is due; on others (also a job that is off) only `changed_outside` tells, and it refuses
   // the run all the same while it requires approval (the app's rule: apps/web/src/features/schedules/logic.ts onHold)
   const has = (code: string) => this.lastGood?.health.issues.some((i) => i.code === code) ?? false
@@ -303,11 +304,6 @@ export async function startRunNow(
     progress?: { started: boolean }
   },
 ): Promise<RunNowOutcome> {
-  const refuse = (
-    code: ErrorCodeT,
-    message: string,
-    fields?: Array<{ path: string; message: string }>,
-  ): RunNowOutcome => ({ ok: false, code, message, ...(fields ? { fields } : {}) })
   const gate = runNowRefusal.call(this, job, o.where)
   if (!gate.ok) return gate
   const { untested, inSession } = gate
@@ -318,10 +314,7 @@ export async function startRunNow(
     if (!r.ok) {
       if (r.testRequired)
         return refuse('schedule_invalid', r.testRequired, [{ path: TEST_REQUIRED_FIELD, message: r.testRequired }])
-      return refuse(
-        r.code === 'held' ? 'held' : r.code,
-        r.code === 'held' ? 'The job is on hold.' : 'The scheduler refused that job.',
-      )
+      return refuse(r.code, r.code === 'held' ? 'The job is on hold.' : 'The scheduler refused that job.')
     }
   } else {
     if (o.progress) o.progress.started = true

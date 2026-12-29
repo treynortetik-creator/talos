@@ -104,10 +104,9 @@ public enum TmuxServerCheck {
   }
 }
 
-/// #1827: a tmux that failed its start-up probe while a server of ours runs (a pane Main from before an update may be alive in it). Time-outs
-/// were already kept; any other failure of the OWNER's tmux is now too: dropping to the app's own terminal would make "is the agent running"
-/// always no, and the cold start would find Main's own claude holding the channels. The bundled tmux crashing stays what it was (Main moves to
-/// the SDK). The failure is always in the audit log, with whether it was kept.
+/// A tmux that failed its start-up probe while a server of ours runs (a pane Main from before an update may be alive in it). Dropping to the
+/// app's own terminal would make "is the agent running" always no, and the cold start would find Main's own claude holding the channels.
+/// The bundled tmux crashing stays what it was (Main moves to the SDK).
 public enum TmuxRescue {
   public static func keeps(_ check: TmuxHealth.Check, bundled: Bool, ownServerRuns: Bool) -> Bool {
     !check.works && ownServerRuns && (check.timedOut || !bundled)

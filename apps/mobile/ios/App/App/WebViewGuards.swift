@@ -3,9 +3,6 @@ import Capacitor
 import UIKit
 import WebKit
 
-// The web view's guards and helpers, moved out of TalosBridgeViewController.swift unchanged (to keep that file under the size budget):
-// the "Reconnecting..." cover, the share-media handler, the media fetcher, the bridge message handler and the navigation gate.
-
 /// The "Reconnecting…" cover: the brand background (so nothing black shows through), a spinner and one line of text.
 final class ReconnectNoticeView: UIView {
     static let text = "Reconnecting…"

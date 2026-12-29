@@ -34,9 +34,6 @@ export interface ServerProviderUsageWindow {
   readonly id: string
   readonly kind: 'session' | 'weekly' | 'monthly' | 'other'
   readonly label: string
-  /** When present, this limit applies only to these provider model IDs. */
-  readonly modelIds?: ReadonlyArray<string>
-  readonly providerIds?: ReadonlyArray<string>
   /** 0 to 100. */
   readonly usedPercent: number
   /** ISO date-time. */
@@ -44,36 +41,12 @@ export interface ServerProviderUsageWindow {
   readonly windowDurationMins?: number
 }
 
-/** One kind of banked reset, such as Claude's weekly reset or its Fable-only reset. */
-interface ServerProviderResetCreditOption {
-  readonly creditId: string
-  readonly label: string
-  readonly description: string
-  readonly availableCount: number
-  readonly expiresAt?: string
-}
-
-interface ServerProviderResetCredits {
-  readonly availableCount: number
-  readonly nextExpiresAt?: string
-  /** Pins hub redemption to the displayed credit, including retries from another client. */
-  readonly nextCreditId?: string
-  /** Present when resets differ in what they refill; redeem one by its `creditId`. */
-  readonly options?: ReadonlyArray<ServerProviderResetCreditOption>
-}
-
 /** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
 export interface ServerProviderUsageLimits {
   readonly checkedAt: string
   readonly windows: ReadonlyArray<ServerProviderUsageWindow>
-  /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
-  readonly zeroSpendCap?: boolean
-  readonly credentialFingerprint?: string
-  readonly resetCredits?: ServerProviderResetCredits
-  readonly externalUsage?: { readonly label: string; readonly url: string }
   readonly unavailable?: {
     readonly reason: 'unsupported' | 'probeFailed'
-    readonly message?: string
   }
 }
 

@@ -45,7 +45,7 @@ afterAll(() => {
 export function chromeDir(opts: {
   version: number
   cookies: Fixture[]
-  profiles?: Record<string, { name: string }>
+  profiles?: Record<string, { name: string; active_time?: number }>
   network?: boolean
 }) {
   const root = mkdtempSync(join(tmpdir(), 'talos-import-test-'))

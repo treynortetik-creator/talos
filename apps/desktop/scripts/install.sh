@@ -257,7 +257,6 @@ if [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
 fi
 # Another signer: macOS keeps Screen Recording and Accessibility tied to the installed Talos's requirement. Checked here, so a
 # refusal comes before the relay wait, and again inside the lock, where nothing else can swap Talos.app in between.
-REGRANT=0
 identity_check() {
   local old_dr new_dr incoming="$APP" installed="$TARGET"
   REGRANT=0
@@ -528,9 +527,6 @@ if ! "$CODESIGN" --verify --strict "$TARGET" 2>/dev/null; then
 fi
 fault after-swap
 keep_old_as_previous
-# The download flag goes only from a release whose every check passed (sha256 pinned, notarized, signed by the pinned team), only
-# from the copy now in place, never from the zip given and never from a local build. One line says what was checked; a flag that
-# could not be removed is said too, since macOS would then ask and run Talos from a temporary copy.
 if [ "$MODE" = install ] && [ -n "$RELEASE" ] && [ "$RELEASE_VERIFIED" = 1 ] && [ -n "$PIN" ] && [ -n "$TEAM" ]; then
   flag_rc=0
   "$XATTR" -drs com.apple.quarantine "$TARGET" 2>/dev/null || flag_rc=$?
@@ -575,10 +571,9 @@ if [ "$MODE" = install ] && [ -z "$(plist_val "$TARGET" TalosCheckout)" ]; then
       rm -f "$dir/.checkout.$$"; return 1
     }
     # A clone is already recorded and passes the app's own rules for a recorded clone (AgentFolderSetup.recordedCloneProblem): it stays,
-    # unless --use-this-clone says otherwise. Running this script from another checkout used to repoint the app at that checkout without
-    # a word (seen on 2026-11-19). A record that fails the rules (a link, another owner, writable by others, inside a folder agent
-    # sessions work in) is not kept: the record is then written as before. Any program running as the owner can write that file, so
-    # "it names a folder with three files in it" is not enough. TALOS_TEST_CLONE_UNSAFE replaces the temp roots (tests only).
+    # unless --use-this-clone says otherwise. A record that fails the rules (a link, another owner, writable by others, inside a folder
+    # agent sessions work in) is not kept. Any program running as the owner can write that file, so "it names a folder with three files
+    # in it" is not enough. TALOS_TEST_CLONE_UNSAFE replaces the temp roots (tests only).
     under() { case "$1/" in "$2"/*) return 0 ;; esac; return 1; }
     owned_ok() {  # a real file or folder, not a link, ours, writable by no one else
       local f="$1" me st perm

@@ -136,6 +136,15 @@ export function renameDurable(from: string, to: string): void {
   if (dirname(from) !== dirname(to)) syncDir(dirname(from))
 }
 
+/** The file's text, or null when it cannot be read. */
+export const readTextOrNull = (p: string): string | null => {
+  try {
+    return readFileSync(p, 'utf8')
+  } catch {
+    return null
+  }
+}
+
 export function readJsonFile<T = unknown>(path: string): T | undefined {
   try {
     return JSON.parse(readFileSync(path, 'utf8')) as T

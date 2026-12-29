@@ -10,7 +10,6 @@
 // The mod lives in Claude Code's TUI pane; SDK Main has no pane, so while Main's runtime (the supervisor config, the same read
 // readiness.ts makes) is sdk the mod is not expected at all: state 'absent', expected false, however recently it last synced.
 // The config is read at each beat, so a flip back to the pane re-arms "quiet" at once.
-import type { Database } from 'bun:sqlite'
 import { lstatSync, readFileSync, statfsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DISK_LOW_BYTES, type Frame, type HealthBeatT, type MainStateT, mainBeatOf, newUlid } from '@talos-app/protocol'
@@ -21,6 +20,7 @@ import { agentDirFromEnv } from '../last-good.ts'
 import { macUpdateBeat } from '../mac-update.ts'
 import { mediaByAge } from '../media-retention.ts'
 import { type AccountProblemCode, accountSentence } from '../sdk-thread/checks.ts'
+import { probeFts5 } from '../search/schema.ts'
 import { readSupervisorConfig } from '../supervisor/main-config.ts'
 import { MAIN_ACCOUNT_FILE, MAIN_STATE_FILE } from '../supervisor/main-state.ts'
 import type { HealthService } from '../v2-seams.ts'
@@ -31,17 +31,6 @@ export const POLL_MS = 1_000
 export const MOD_SEEN_KEY = 'mod_seen_at'
 const MOD_EXPECTED_MS = 7 * 24 * 3600_000
 const KV_WRITE_EVERY_MS = 60_000
-
-/** FTS5 in the SQLite this process loaded (macOS's system library under Bun). A probe in a throwaway temp table. */
-export function probeFts5(db: Database): boolean {
-  try {
-    db.exec('CREATE VIRTUAL TABLE temp.talos_fts5_probe USING fts5(x)')
-    db.exec('DROP TABLE temp.talos_fts5_probe')
-    return true
-  } catch {
-    return false
-  }
-}
 
 /** Free disk is read at most this often: it is a syscall, and the beat only needs it to the minute. */
 const DISK_READ_EVERY_MS = 30_000
@@ -86,8 +75,6 @@ export class HealthMonitor implements HealthService {
     private readonly dep: {
       connected: () => boolean
       freeBytes?: () => number | null
-      /** The company rule that stops Talos here, as one sentence, or null. */
-      companyRule?: () => Promise<string | null>
     },
   ) {
     this.startedAt = ctx.clock.now()
@@ -176,15 +163,11 @@ export class HealthMonitor implements HealthService {
     const now = this.ctx.clock.now()
     if (now - this.ruleAt < BEAT_EVERY_MS) return
     this.ruleAt = now
-    const look =
-      this.dep.companyRule ??
-      (() =>
-        companyRule({
-          env: process.env,
-          cwd: agentDirFromEnv(process.env) ?? this.ctx.env.home,
-          how: { via: 'inside' }, // this bridge runs, so no rule keeps it out
-        }))
-    void look()
+    void companyRule({
+      env: process.env,
+      cwd: agentDirFromEnv(process.env) ?? this.ctx.env.home,
+      how: { via: 'inside' }, // this bridge runs, so no rule keeps it out
+    })
       .then((rule) => {
         this.rule = rule
       })

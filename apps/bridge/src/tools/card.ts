@@ -26,7 +26,7 @@ import { mintRisk } from '../trust.ts'
 import { killLabelProblem, plainNo } from './card-kill-label.ts'
 import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord, WORKER_NO_THREAD } from './define.ts'
-import { confirmAnswered, confirmedNote, snapshotUnanswered, uploadAll } from './send.ts'
+import { confirmedNote, settleAnswered, snapshotUnanswered, uploadAll } from './send.ts'
 
 // Owner call O2: a background card used to die unseen after 30 minutes. It now lives a day, like a chat card; the relay
 // sends one reminder about an hour before it expires. (An app card's 10 minutes is a different thing: `APP_CARD_EXPIRY_MS`.)
@@ -352,12 +352,7 @@ export const card: ToolRecord = {
         )
       }
       ctx.expiry?.sync()
-      try {
-        ctx.seen.answered(threadId, answeredIds)
-        confirmAnswered(ctx, answeredIds)
-      } catch (e) {
-        ctx.log.warn('card answer receipt not saved', { error: (e as Error).message })
-      }
+      settleAnswered(ctx, threadId, answeredIds)
       const tail = r.state === 'acked' ? '' : ' (relay unreachable; queued)'
       const next = args.cli
         ? 'If approved, Talos runs the commands and posts the result in the thread; you get no message.'

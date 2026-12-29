@@ -1,6 +1,3 @@
-// Signed schedule frames: the owner signature is checked here, then the scheduler service answers.
-// Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
-// some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
 import { type Frame, ScheduleChange } from '@talos-app/protocol'
 import { errorFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'

@@ -116,12 +116,6 @@ export function stateHome(
   return { kind: 'shared', root, file: threadStatePath(root, threadId, SHARED_STATE_DIR) }
 }
 
-/** A lead's own continuity file (its BOARD.md), or null for any other thread. */
-export const leadBoardPath = (folder: string | null, agentDir: string, threadId: string): string | null => {
-  const h = stateHome(folder, agentDir, threadId)
-  return h.kind === 'lead' ? h.file : null
-}
-
 /** The file the state hook injects in place of `<agent>/threads/<id>.state.md` (a lead's BOARD.md, a shared folder's own), or undefined. */
 export const hookStateFile = (
   folder: string | null,
@@ -197,14 +191,13 @@ function previousState(root: string, id: string): Buffer | null {
 
 /**
  * Makes the file when it is missing: `threads/` (`sub`: `.talos-threads` in a lead's shared folder, where `agentDir` is that folder) 0700 if absent (refused when it is a link or not a folder), the file opened with
- * O_CREAT|O_EXCL|O_NOFOLLOW (never overwrites, never follows a link), 0600. `dry` checks the same and writes nothing.
+ * O_CREAT|O_EXCL|O_NOFOLLOW (never overwrites, never follows a link), 0600.
  * Returns what happened, or why not.
  */
 export function seedThreadState(
   agentDir: string,
   id: string,
   name: string | null | undefined,
-  dry = false,
   sub = STATE_DIR,
   notes = '',
   previousRoot?: string,
@@ -212,26 +205,15 @@ export function seedThreadState(
   const dir = join(agentDir, sub)
   const file = threadStatePath(agentDir, id, sub)
   try {
-    let st: ReturnType<typeof lstatSync> | null = null
-    try {
-      st = lstatSync(dir)
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    }
+    const st = lstatSync(dir, { throwIfNoEntry: false })
     if (st && (st.isSymbolicLink() || !st.isDirectory())) return { problem: `${dir} is not a plain folder` }
-    let fst: ReturnType<typeof lstatSync> | null = null
-    try {
-      fst = lstatSync(file)
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    }
+    const fst = lstatSync(file, { throwIfNoEntry: false })
     if (fst) {
       if (fst.isSymbolicLink()) return { problem: `${file} is a link` }
       // a folder (or anything else) there is not a state file: the session's rules deny what is under it, and it would not be read
       if (!fst.isFile()) return { problem: `${file} is not a regular file` }
       return { ok: 'exists' }
     }
-    if (dry) return { ok: 'created' }
     const previous = previousRoot && sub === SHARED_STATE_DIR ? previousState(previousRoot, id) : null
     if (!st) mkdirSync(dir, { mode: 0o700 })
     const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)

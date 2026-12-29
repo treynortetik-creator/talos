@@ -16,11 +16,7 @@ const testHome = () => tempHome('thread-delete-work-')
 let h: Harness
 afterEach(async () => h?.stop())
 
-const base = {
-  notify: 'all',
-  kind: 'fixed',
-  created_at: '2030-01-01T00:00:00.000Z',
-}
+const base = { notify: 'all', kind: 'fixed', created_at: '2030-01-01T00:00:00.000Z' }
 const mk = (id: string, order: number, extra: Record<string, unknown> = {}) => ({
   ...base,
   id,

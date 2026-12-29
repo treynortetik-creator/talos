@@ -164,9 +164,7 @@ export function leadSettings(o: LeadSettingsOpts) {
   const deny: string[] = []
   // each root in whole, in the spelling given and in lower case (macOS compares names without case)
   const forms = (r: string) => uniq([r, r.toLowerCase()])
-  for (const tool of READERS)
-    for (const r of roots) for (const f of forms(r)) deny.push(`${tool}(${abs(f)}/**)`, `${tool}(${abs(f)})`)
-  for (const tool of WRITERS)
+  for (const tool of [...READERS, ...WRITERS])
     for (const r of roots) for (const f of forms(r)) deny.push(`${tool}(${abs(f)}/**)`, `${tool}(${abs(f)})`)
   const env: Record<string, string> = { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }
   const own = o.folder ? needAbs(o.folder, 'the lead folder') : undefined

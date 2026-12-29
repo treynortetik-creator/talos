@@ -14,7 +14,6 @@ public enum OnboardingText {
   public static let signInRetry = "Try again"
   public static let signInNoClaude = "Claude Code isn't installed yet. Install it first (see claude above), then come back here."
   public static let signInCancelled = "Canceled. Nothing was changed."
-  public static let signInNotYet = "Claude is not signed in yet."
   /// What a repeating sign-in failure says to do. The sign-in stays in the app: no terminal, no command to type.
   public static let terminalFallback = "If it keeps failing, update Claude Code (the claude row above) and press Try again."
   public static let signInTimedOut =
@@ -31,7 +30,6 @@ public enum OnboardingText {
   public static let signInUnknown = "Talos couldn't tell whether Claude is signed in. Press Try again."
 
   // Tools
-  public static let toolsTitle = "Tools Talos needs"
   public static let installTmuxWithBrew = "Install tmux with Homebrew"
   public static let openClaudePage = "Open the Claude Code page"
   public static let openBunPage = "Open bun.sh"
@@ -39,7 +37,6 @@ public enum OnboardingText {
   public static let brewNeedsUser = "Homebrew will install tmux as you, never as an administrator."
   public static let brewRefusedRoot = "Talos will not install anything as an administrator. Open Talos as yourself and try again."
   public static let brewFailed = "The install did not finish. Open Terminal and run: brew install tmux"
-  public static let brewMissingForTmux = "tmux needs Homebrew first. Open brew.sh, install it, then press Check again."
 
   /// The first sentence of the "Sign in to Claude again" window (`ClaudeSignInPlan.cardSentence`): Claude is signed out.
   public static let signInAgainSentence = "Claude is signed out. Sign in below: open the link, then paste the code it gives you."

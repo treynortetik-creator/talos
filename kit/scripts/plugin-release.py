@@ -94,7 +94,6 @@ AGENT_FILES = (".claude/rules/talos-defaults.md", "wiki/README.md", "wiki/_priva
 # (_update_files.py).
 MEMORY_FILE = ".claude/rules/talos-memory.md"
 SIGN_NAMESPACE = "talos-kit-release"
-SIGN_PRINCIPAL = "talos-release"
 
 
 # What `ensure` says, in one place (kit/scripts/test-plugin-ensure.sh pins each; kit/install.sh and the Mac updater read them). A CHANGE prints exactly
@@ -318,13 +317,7 @@ def build(src, vendor):
             if c:
                 fh.write("source_commit=%s\n" % c)
         if os.path.exists(final_top):
-            have = ""
-            try:
-                for line in open(os.path.join(final_top, PLUGIN_DIR, ".talos-release"), encoding="utf-8"):
-                    if line.startswith("content_sha256="):
-                        have = line.strip().split("=", 1)[1]
-            except OSError:
-                pass
+            have = release_sha(final_top)
             why = ""
             if have != sha:  # said in the refusal, so a red names its cause: an unreadable record, or which files differ
                 if not have:

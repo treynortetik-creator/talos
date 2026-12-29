@@ -407,7 +407,6 @@ public struct TmuxCommands: Equatable, Sendable {
     public var session: String
     public var paneId: String
     public var state: PaneState?
-    public var inMode: Bool
     /// The pane `=session:` names: the active pane of the active window.
     public var isSessionsPane: Bool
     /// A row that had too few columns to say whose it is.
@@ -450,11 +449,11 @@ public struct TmuxCommands: Equatable, Sendable {
       // the session name is the last column and takes the rest of the row: a name may hold a `|`
       let f = line.split(separator: "|", maxSplits: 10, omittingEmptySubsequences: false).map(String.init)
       guard f.count == 11 else {
-        rows.append(PaneRow(session: "", paneId: "", state: nil, inMode: false, isSessionsPane: false))  // too short to say whose
+        rows.append(PaneRow(session: "", paneId: "", state: nil, isSessionsPane: false))  // too short to say whose
         continue
       }
       let state = parsePaneState([f[1], f[2], f[3], f[4], f[5], f[6], f[0]].joined(separator: "|"))
-      rows.append(PaneRow(session: f[10], paneId: f[0], state: state, inMode: f[7] == "1", isSessionsPane: f[8] == "1" && f[9] == "1"))
+      rows.append(PaneRow(session: f[10], paneId: f[0], state: state, isSessionsPane: f[8] == "1" && f[9] == "1"))
     }
     return PaneTable(rows: rows)
   }

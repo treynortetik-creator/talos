@@ -68,7 +68,6 @@ import { safeClaudeDir, WorkerContextFeed } from './worker-context.ts'
 import { workersStatus } from './workers-status.ts'
 
 export type Emit = (n: Notification) => Promise<void>
-export type { Decision }
 
 export class ThreadRouter {
   /** Threads already told their supervisor is older than their settings, this run (old-supervisor-notice.ts). */
@@ -308,10 +307,6 @@ export class ThreadRouter {
     this.follow.setRelayFeatures(features)
   }
 
-  governor(): GovernorReading {
-    return governorNow(this.ctx)
-  }
-
   decide(n: Notification): Decision {
     const { ctx } = this
     if (ctx.mode !== 'live') return { to: 'main' }
@@ -376,7 +371,7 @@ export class ThreadRouter {
     if (this.switching(thread)) return { to: 'worker', thread, cold: true }
     const hears = this.workerFeatures(thread) !== undefined
     return reachThread(
-      { ctx: this.ctx, file: this.workers.read(), hears, governor: () => this.governor(), notes: this.hubLive },
+      { ctx: this.ctx, file: this.workers.read(), hears, governor: () => governorNow(this.ctx), notes: this.hubLive },
       thread,
       ownerWroteAt,
     )
@@ -443,7 +438,7 @@ export class ThreadRouter {
       startRow(this.ctx, shownIn, now)
       // Only trust mode gets here in the "limits are close" band (allowsStart); say so, as the phone's resume button does
       // Said once, on the message that starts the worker; later messages to the same starting thread do not repeat it
-      if (startsWorker && this.governor().state === 'paused')
+      if (startsWorker && governorNow(this.ctx).state === 'paused')
         postSystemNotice(this.ctx, 'Plan limits are close, so this thread session may run out sooner.', {
           thread: threadRef(this.ctx, shownIn),
         }).catch((e) => this.ctx.log.warn('limits notice not posted', { error: (e as Error).message }))
@@ -886,7 +881,7 @@ export class ThreadRouter {
     const file = this.workers.read()
     // every thread session's latest usage reading first, so the governor below sees the newest
     ctx.usage?.readThreads(ctx.paths.home, file, now, mainSession)
-    const g = this.governor()
+    const g = governorNow(this.ctx)
     this.noteSessionStarts(file)
     tellOldSupervisor(ctx, file, this.oldSupervisorTold)
     this.releaseSwitchedOff()
@@ -953,7 +948,7 @@ export class ThreadRouter {
     const now = ctx.clock.now()
     const file = this.workers.read()
     ctx.usage?.readThreads(ctx.paths.home, file, now, mainSession) // the governor in the status reads these
-    this.sendIfChanged(this.status(file, this.governor(), now), send)
+    this.sendIfChanged(this.status(file, governorNow(this.ctx), now), send)
   }
   private sendIfChanged(status: WorkersStatusT, send: (status: WorkersStatusT) => void): void {
     const key = JSON.stringify({ ...status, at: '' })

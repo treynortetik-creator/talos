@@ -1,5 +1,5 @@
 // Thread list, agent status, presence, read marks and the agent config the Mac pushes.
-// Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
+// Handlers of the frame switch in socket-dispatch.ts, which dispatches to them. Each reads the closure through ctx.
 import { type FrameOf, hostOf, ownValue, THREAD_SESSIONS_FEATURE, type ThreadT } from '@talos-app/protocol'
 import { shallow } from 'zustand/shallow'
 import { rememberHost } from './hostWords.ts'
@@ -20,7 +20,6 @@ export function onStatus(ctx: FrameContext, frame: FrameOf<'status'>): void {
       },
     },
   }))
-  return
 }
 
 export function onPresence(ctx: FrameContext, frame: FrameOf<'presence'>): void {
@@ -44,7 +43,6 @@ export function onPresence(ctx: FrameContext, frame: FrameOf<'presence'>): void 
       ...(frame.restart_helper ? { restart_helper: true } : {}), // the agent is away, but its Mac can restart it
     },
   }))
-  return
 }
 
 export function onThreadUpsert(ctx: FrameContext, frame: FrameOf<'thread.upsert'>): void {
@@ -59,14 +57,12 @@ export function onThreadUpsert(ctx: FrameContext, frame: FrameOf<'thread.upsert'
     return { threads }
   })
   bumpSeq(frame)
-  return
 }
 
 export function onThreadArchive(ctx: FrameContext, frame: FrameOf<'thread.archive'>): void {
   const { set, bumpSeq } = ctx
   set((s) => ({ threads: s.threads.map((t) => (t.id === frame.thread_id ? { ...t, archived: true } : t)) }))
   bumpSeq(frame)
-  return
 }
 
 export function onThreadRead(ctx: FrameContext, frame: FrameOf<'thread.read'>): void {
@@ -89,7 +85,6 @@ export function onThreadRead(ctx: FrameContext, frame: FrameOf<'thread.read'>): 
         }
       : {}),
   }))
-  return
 }
 
 export function onThreadUnread(ctx: FrameContext, frame: FrameOf<'thread.unread'>): void {
@@ -103,7 +98,6 @@ export function onThreadUnread(ctx: FrameContext, frame: FrameOf<'thread.unread'
       ? { readUpto: { ...s.readUpto, [frame.thread_id]: frame.up_to_seq } }
       : {}),
   }))
-  return
 }
 
 export function onThreadSleep(ctx: FrameContext, frame: FrameOf<'thread.sleep'>): void {
@@ -148,5 +142,4 @@ export function onConfigSync(ctx: FrameContext, frame: FrameOf<'config.sync'>, i
     // the conflict path) says nothing about a save in flight: the save waits for its own `applied`, its own error, or the timeout.
     for (const [id, w] of configWaiters) if (frame.rev > w.baseRev) settleConfig(id)
   }
-  return
 }

@@ -79,7 +79,7 @@ export class MainBridge {
    * What a relaunch needs without a Main turn: the last launch parameters and the home whose lock proves we are the supervisor.
    * `ran`: a bridge came up with these parameters once.
    */
-  private last?: { params: Params; build: string; launch: string; home: string; ran: boolean }
+  private last?: { params: Params; launch: string; home: string; ran: boolean }
   /** Bumped by close(): a launch that sees it changed was cancelled and undoes itself. */
   private gen = 0
   private queue: Promise<void> = Promise.resolve()
@@ -205,14 +205,7 @@ export class MainBridge {
    * Starts the stdio bridge and keeps a watch on its process: an exit we did not ask for schedules a relaunch. Failure closes
    * only this launch's own client (Main's proxy session is not touched); a close() or the owner's Stop meanwhile cancels it quietly.
    */
-  private async launchBridge(
-    params: Params,
-    launch: string,
-    build: string,
-    home: string,
-    gen: number,
-    stop: AbortSignal,
-  ) {
+  private async launchBridge(params: Params, launch: string, home: string, gen: number, stop: AbortSignal) {
     const identity = await identityNow(home)
     if (this.gen !== gen || stop.aborted) throw new Cancelled() // nothing was started yet
     const client = new Client({ name: 'talos-supervisor', version: '1' })
@@ -246,7 +239,7 @@ export class MainBridge {
       throw this.gen !== gen ? new Cancelled() : error
     }
     live.ready = true
-    this.last = { params, build, launch, home, ran: true }
+    this.last = { params, launch, home, ran: true }
     return live
   }
 
@@ -297,7 +290,7 @@ export class MainBridge {
       await old?.client.close().catch(() => {})
       if (this.gen !== gen) return
       try {
-        await this.launchBridge(last.params, last.launch, last.build, last.home, gen, stop)
+        await this.launchBridge(last.params, last.launch, last.home, gen, stop)
         this.audit('main_bridge_restarted', { why, delay_ms: String(waited) })
       } catch (error) {
         if (this.gen !== gen) return
@@ -327,7 +320,7 @@ export class MainBridge {
     }
     const build = this.build()
     const launch = JSON.stringify([params, build])
-    const own = { params, build: build ?? '', launch, home, ran: false }
+    const own = { params, launch, home, ran: false }
     const stop = this.stopping.signal
     const asked = this.gen
     this.starts++
@@ -354,7 +347,7 @@ export class MainBridge {
       this.last = before ?? own // what a close() for a Restart keeps while this launch runs
       await closed
       try {
-        await this.launchBridge(params, launch, own.build, home, gen, stop)
+        await this.launchBridge(params, launch, home, gen, stop)
       } catch (error) {
         // A close() meanwhile was asked for: it decided what is retried. launchBridge has undone its own launch.
         if (this.gen !== gen) throw error

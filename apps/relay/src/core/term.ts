@@ -93,11 +93,6 @@ export class TermRouter {
 
   constructor(private h: TermHost) {}
 
-  /** Input ids remembered now (tests: bounded). */
-  rememberedInputs(): number {
-    return this.inputIds.size
-  }
-
   /** Views open now (tests, and the limit). */
   count(): number {
     return this.subs.size

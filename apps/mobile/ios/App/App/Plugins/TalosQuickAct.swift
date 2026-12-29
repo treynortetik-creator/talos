@@ -47,7 +47,7 @@ enum TalosQuickAct {
                 actKey: { NativeKeyStore.actKey(keyId: $0) },
                 grant: { NativeKeyStore.grant(keyId: $0) },
                 post: { url, body, reply in TalosQuickAct.post(url, body, reply) },
-                fail: { message, done in TalosQuickAct.fail(message, done: done) },
+                fail: { message, done in TalosQuickAct.notify(message, done: done) },
                 trusted: { keyId in TalosQuickAct.trusts(profile: SharedRelayOrigin.currentActive()?.profile, keyId: keyId, now: Date()) },
                 now: Date.init,
                 startBackgroundTask: { expired in
@@ -196,9 +196,7 @@ enum TalosQuickAct {
     }
 
     /// One local notice with no message text: a quick action that failed, or one that was not done (TalosPush's preview gate).
-    static func notify(_ message: String, done: @escaping () -> Void) { fail(message, done: done) }
-
-    private static func fail(_ message: String, done: @escaping () -> Void) {
+    static func notify(_ message: String, done: @escaping () -> Void) {
         let content = UNMutableNotificationContent()
         content.title = "Talos"
         content.body = message

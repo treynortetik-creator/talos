@@ -8,10 +8,7 @@
 import { execFile } from 'node:child_process'
 import { isTailnetName } from '@talos-app/protocol'
 
-/**
- * What was learned about the owner's tailnet. `read: false` means "could not tell"; it is NOT the same as `read: true` with a
- * suffix that does not match the name being asked about.
- */
+/** What was learned about the owner's tailnet. `read: false` means "could not tell". */
 export type TailnetRead = { read: true; suffix: string } | { read: false }
 /** Never throws. */
 export type TailnetSuffixReader = () => Promise<TailnetRead>

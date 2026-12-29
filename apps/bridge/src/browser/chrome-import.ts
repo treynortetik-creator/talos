@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Cdp } from './cdp.ts'
 
-export type ChromeProfile = { folder: string; name: string }
+export type ChromeProfile = { folder: string; name: string; used?: number }
 
 /** The Chrome the owner uses, as macOS keeps it. */
 export const chromeUserDir = (userHome: string): string =>
@@ -30,8 +30,12 @@ export function chromeProfiles(chromeDir: string): ChromeProfile[] {
   for (const [folder, info] of Object.entries(cache)) {
     // a folder name is one path segment of Chrome's own: anything else is never joined to a path
     if (!/^[\w ().-]{1,64}$/.test(folder) || folder.includes('..')) continue
-    const name = (info as { name?: unknown } | null)?.name
-    out.push({ folder, name: typeof name === 'string' && name.trim() !== '' ? name.trim() : folder })
+    const { name, active_time: used } = (info ?? {}) as { name?: unknown; active_time?: unknown }
+    out.push({
+      folder,
+      name: typeof name === 'string' && name.trim() !== '' ? name.trim() : folder,
+      ...(typeof used === 'number' ? { used } : {}),
+    })
   }
   return out
 }

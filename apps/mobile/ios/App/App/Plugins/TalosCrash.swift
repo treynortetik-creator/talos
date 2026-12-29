@@ -47,9 +47,7 @@ final class TalosCrashSubscriber: NSObject, MXMetricManagerSubscriber {
         MXMetricManager.shared.add(self)
     }
 
-    func didReceive(_ payloads: [MXDiagnosticPayload]) { take(payloads) }
-
-    private func take(_ payloads: [MXDiagnosticPayload]) {
+    func didReceive(_ payloads: [MXDiagnosticPayload]) {
         for p in payloads { TalosCrashStore.shared.add(CrashCore.summaries(fromPayloadJSON: p.jsonRepresentation())) }
     }
 }

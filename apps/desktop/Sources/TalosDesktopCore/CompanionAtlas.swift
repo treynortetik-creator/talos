@@ -70,10 +70,6 @@ public struct CompanionAtlas: Equatable, Sendable {
   public struct Grid: Equatable, Sendable {
     public var columns: Int
     public var rows: Int
-    public init(columns: Int, rows: Int) {
-      self.columns = columns
-      self.rows = rows
-    }
   }
 
   /// Which cell of the ember sheet glows for a clip, and for which of the clip's columns that cell is right.
@@ -85,10 +81,6 @@ public struct CompanionAtlas: Equatable, Sendable {
   public struct Frame: Equatable, Sendable {
     public var col: Int
     public var ms: Int
-    public init(col: Int, ms: Int) {
-      self.col = col
-      self.ms = ms
-    }
   }
 
   public struct Clip: Equatable, Sendable {

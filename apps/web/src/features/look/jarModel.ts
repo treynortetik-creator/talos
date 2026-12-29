@@ -192,7 +192,6 @@ export interface GpuLimits {
   maxTextureSize: number
 }
 
-/** Builds the jar, waiting for its texture files (same origin; the smaller set on a device with little memory). */
 /** How many of the jar's own textures there are (`Jar.baseTextures`, at most): the maps and the blank cartouche. */
 export const BASE_TEXTURES = 4
 

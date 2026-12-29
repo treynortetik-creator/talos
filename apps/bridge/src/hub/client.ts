@@ -159,11 +159,6 @@ export class HubClient {
     })
   }
 
-  /** True once `close()` was called. */
-  get isClosed(): boolean {
-    return this.closed
-  }
-
   /** A wait for the hub ran out with no welcome since: the next sends fail at once until the hub says welcome (hub-hold.ts). */
   private gaveUp = false
   /** The sends that wait for the hub, in the order they came (see `turn`). */

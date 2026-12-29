@@ -20,6 +20,7 @@ extension Supervisor {
       guard case .dialog(let label)? = self.needsYou, Self.isSignIn(label: label) else { return }
       self.needsYou = nil
       self.publish()
+      if self.ownerStopped { return }  // the owner pressed Stop at the question: signing in does not start the agent
       self.restartColdLocked()
     }
   }

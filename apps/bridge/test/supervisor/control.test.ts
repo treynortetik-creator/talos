@@ -4,7 +4,8 @@ import { describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONTROL_WORDS, claimControl } from '../../src/supervisor/cli.ts'
+import { claimControl } from '../../src/supervisor/cli.ts'
+import { CONTROL_WORDS } from '../../src/supervisor/control-file.ts'
 import { testTempDir } from '../temp-dirs.ts'
 
 function setup() {

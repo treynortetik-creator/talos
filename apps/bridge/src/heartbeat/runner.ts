@@ -1,10 +1,11 @@
-// The heartbeat check runner (HB2; docs/HEARTBEAT.md, docs/SCHEDULES.md S1.7). One call is one claimed slot:
+// The heartbeat check runner (docs/HEARTBEAT.md, docs/SCHEDULES.md S1.7). One call is one claimed slot:
 //   quiet window -> read the store -> finish a post an earlier crash left half-done -> run the enabled sources in parallel
 //   (each with its own time limit, the run with another) -> parse -> merge, dedupe by key and sig -> mutes, work gate, levels
-//   -> decide wake / digest -> write the store -> post -> mark shown. No agent is woken here: `wake` is a seam, and the
-//   default one hands nothing over, so act items become plain lines the owner can answer (HB4 wires the real wake).
+//   -> decide wake / digest -> write the store -> post -> mark shown. `wake` is a seam: ScheduleService wires the real one, and
+//   without it act items become plain lines the owner can answer.
 //
-// Nothing here talks to Chronos. The caller (ScheduleService) claims the slot before and closes it after.
+// Nothing here talks to Chronos. The caller (ScheduleService) claims the slot before and closes it after, and keeps it open
+// while the agent works on a wake (service-runner.ts).
 import { existsSync } from 'node:fs'
 import {
   HEARTBEAT_SOURCE_TIMEOUT_MIN_S,
@@ -20,6 +21,7 @@ import {
   newUlid,
   parseHeartbeatSourceResponse,
 } from '@talos-app/protocol'
+import { localDate } from '../clock.ts'
 import type { BridgeContext } from '../context.ts'
 import type { ThreadRef } from '../notify.ts'
 import { type BuiltinDeps, runBuiltin } from './builtin.ts'
@@ -47,7 +49,6 @@ import {
   type HeartbeatStore,
   itemId,
   loadStore,
-  localDate,
   prune,
   type Running,
   type StoredItem,
@@ -55,8 +56,6 @@ import {
   storeFile,
   wakesOn,
 } from './store.ts'
-
-export { SHADOW_LOG } from './run-parts.ts'
 
 /** The least a source's own limit is, in real milliseconds, while `secondMs` is set (see `RunnerDeps.secondMs`). */
 export const SOURCE_FLOOR_MS = HEARTBEAT_SOURCE_TIMEOUT_MIN_S * 1000
@@ -75,7 +74,6 @@ export const sourceLimitMs = (timeoutS: number, secondMs?: number): number =>
 export type HeartbeatWake = (req: {
   run_key: string
   job_id: string
-  thread_id: string
   /** The run id of this slot (the claim's), which the pack and every card of this wake carry. */
   run_id: string
   /** At most MAX_PACK_ITEMS; the rest wait for the next wake and are counted here. */
@@ -190,10 +188,7 @@ export class HeartbeatRunner {
   private tail: Promise<unknown> = Promise.resolve()
 
   run(input: RunInput): Promise<RunOutput> {
-    const next = this.tail.then(
-      () => this.runOne(input),
-      () => this.runOne(input),
-    )
+    const next = this.tail.then(() => this.runOne(input))
     this.tail = next.catch(() => {})
     return next
   }
@@ -216,12 +211,11 @@ export class HeartbeatRunner {
     input: RunInput,
     o: Omit<HeartbeatResultT, 'run_key'> & {
       aborted?: boolean
-      status?: 'ok' | 'failed'
       wakeOpen?: boolean
       test?: TestDetail | undefined
     },
   ): RunOutput {
-    const { aborted, status, wakeOpen, test, ...rest } = o
+    const { aborted, wakeOpen, test, ...rest } = o
     const result = HeartbeatResult.parse({ run_key: input.runKey, ...rest })
     const n = result.new_by_level.fyi + result.new_by_level.act
     const report = [
@@ -235,7 +229,7 @@ export class HeartbeatRunner {
       result,
       summary: SUMMARY[result.outcome](n, result),
       report,
-      status: status ?? (result.outcome === 'failed' ? 'failed' : 'ok'),
+      status: result.outcome === 'failed' ? 'failed' : 'ok',
       aborted: aborted ?? false,
       said: false,
       ...(wakeOpen ? { wakeOpen: true } : {}),
@@ -266,7 +260,7 @@ export class HeartbeatRunner {
       const said =
         !dry &&
         this.alive() &&
-        (await this.plainPost(input, text, false, nowMs).then(
+        (await this.postLine(input.jobId, text, false, nowMs).then(
           () => true,
           () => false,
         ))
@@ -330,9 +324,22 @@ export class HeartbeatRunner {
     try {
       outs.push(
         ...(await Promise.all(
-          enabled.map((s) =>
-            this.runSource(s, store, dry ? null : file, nowMs, dry, input.jobId, lim, ac, cold, input.test),
-          ),
+          enabled.map(async (s) => {
+            const out = await this.runSource(
+              s,
+              store,
+              dry ? null : file,
+              nowMs,
+              dry,
+              input.jobId,
+              lim,
+              ac,
+              cold,
+              input.test?.windowH,
+            )
+            input.test?.onSource?.(out)
+            return out
+          }),
         )),
       )
     } finally {
@@ -522,7 +529,7 @@ export class HeartbeatRunner {
     let postError: Error | null = null
     if (store.pending) {
       try {
-        await this.sendPending(store.pending, nowMs)
+        await sendRow(this.d.ctx, store.pending, nowMs)
       } catch (e) {
         postError = e as Error
       }
@@ -621,7 +628,6 @@ export class HeartbeatRunner {
             w = await (this.d.wake ?? stubWake)({
               run_key: input.runKey,
               job_id: input.jobId,
-              thread_id: this.d.threadFor(input.jobId).id,
               run_id: runId,
               items: picked,
               left_for_next_wake: left.length,
@@ -704,23 +710,6 @@ export class HeartbeatRunner {
     lim: { hit: boolean },
     run: AbortController,
     cold: boolean,
-    test?: RunInput['test'],
-  ): Promise<SrcOut> {
-    const out = await this.runSourceOne(cfg, store, file, nowMs, dry, jobId, lim, run, cold, test?.windowH)
-    test?.onSource?.(out)
-    return out
-  }
-
-  private async runSourceOne(
-    cfg: HeartbeatSourceConfigT,
-    store: HeartbeatStore,
-    file: string | null,
-    nowMs: number,
-    dry: boolean,
-    jobId: string,
-    lim: { hit: boolean },
-    run: AbortController,
-    cold: boolean,
     windowH?: number,
   ): Promise<SrcOut> {
     const { ctx } = this.d
@@ -745,6 +734,14 @@ export class HeartbeatRunner {
       cursor: null,
       items: [],
     })
+    const stopped = (timeout: boolean) =>
+      fail(
+        timeout
+          ? `no answer within ${cfg.timeout_s} s; it was stopped`
+          : lim.hit
+            ? "the run's time limit was reached; it was stopped"
+            : 'stopped',
+      )
     try {
       let text: string
       if (cfg.kind === 'command') {
@@ -769,14 +766,7 @@ export class HeartbeatRunner {
             : {}),
         })
         if (!r.ok) {
-          if (r.reason === 'aborted' || r.reason === 'timeout')
-            return fail(
-              timedOut || r.reason === 'timeout'
-                ? `no answer within ${cfg.timeout_s} s; it was stopped`
-                : lim.hit
-                  ? "the run's time limit was reached; it was stopped"
-                  : 'stopped',
-            )
+          if (r.reason === 'aborted' || r.reason === 'timeout') return stopped(timedOut || r.reason === 'timeout')
           if (r.reason === 'too_big') return fail('the source printed more than 262144 bytes (256 KiB)')
           return fail(r.message)
         }
@@ -792,14 +782,7 @@ export class HeartbeatRunner {
         try {
           text = await runBuiltin(cfg, req, this.d.builtin(jobId), own.signal, limitMs)
         } catch (e) {
-          if (own.signal.aborted)
-            return fail(
-              timedOut
-                ? `no answer within ${cfg.timeout_s} s; it was stopped`
-                : lim.hit
-                  ? "the run's time limit was reached; it was stopped"
-                  : 'stopped',
-            )
+          if (own.signal.aborted) return stopped(timedOut)
           return fail((e as Error).message)
         }
       }
@@ -830,24 +813,6 @@ export class HeartbeatRunner {
 
   // ---- posting
 
-  /** A row with no store behind it (an unreadable config). Never throws. */
-  private async plainPost(input: RunInput, text: string, silent: boolean, nowMs: number): Promise<void> {
-    const thread = this.d.threadFor(input.jobId)
-    await this.send({ message_id: newId('m'), frame_id: newUlid(), thread_id: thread.id, text, silent }, nowMs)
-  }
-
-  private async sendPending(p: NonNullable<HeartbeatStore['pending']>, nowMs: number) {
-    await this.send(
-      { message_id: p.message_id, frame_id: p.frame_id, thread_id: p.thread_id, text: p.text, silent: p.silent },
-      nowMs,
-    )
-  }
-
-  /** One row, idempotent on its message id (send.ts). Throws when the frame cannot be accepted. */
-  private send(p: Parameters<typeof sendRow>[1], nowMs: number) {
-    return sendRow(this.d.ctx, p, nowMs)
-  }
-
   /**
    * A crash between the store write and the post leaves `pending`. The post is retried ONCE: if its history row already exists
    * the post is taken as made and nothing is sent; otherwise it is sent now. Either way its items are then marked shown. The row
@@ -873,7 +838,7 @@ export class HeartbeatRunner {
       p.attempts += 1
       try {
         saveStore(file, store) // the retry is recorded before it is made: a crash inside it is not retried again
-        await this.sendPending(p, nowMs)
+        await sendRow(this.d.ctx, p, nowMs)
         delivered = true
       } catch (e) {
         this.d.ctx.log.warn('heartbeat post retry failed', { error: (e as Error).message })
@@ -902,10 +867,7 @@ export class HeartbeatRunner {
    * Matches the open wake by run id in the saved store, so it works after a restart and ignores any other run.
    */
   wakeEnded(jobId: string, runId: string, how: 'ok' | 'failed' | 'killed'): Promise<{ matched: boolean }> {
-    const next = this.tail.then(
-      () => this.endWake(jobId, runId, how),
-      () => this.endWake(jobId, runId, how),
-    )
+    const next = this.tail.then(() => this.endWake(jobId, runId, how))
     this.tail = next.catch(() => {})
     return next
   }
@@ -957,7 +919,7 @@ export class HeartbeatRunner {
     saveStore(file, store)
     let posted = false
     try {
-      await this.sendPending(store.pending, nowMs)
+      await sendRow(this.d.ctx, store.pending, nowMs)
       posted = true
     } catch (e) {
       ctx.log.warn('heartbeat degrade post failed', { error: (e as Error).message })
@@ -977,10 +939,11 @@ export class HeartbeatRunner {
   }
 
   /** One plain heartbeat row in the job's thread (drawn under the fixed "Heartbeat" label). Throws when it cannot be sent. */
-  async postLine(jobId: string, text: string, silent = false): Promise<void> {
-    await this.send(
+  async postLine(jobId: string, text: string, silent = false, nowMs = this.d.ctx.clock.now()): Promise<void> {
+    await sendRow(
+      this.d.ctx,
       { message_id: newId('m'), frame_id: newUlid(), thread_id: this.d.threadFor(jobId).id, text, silent },
-      this.d.ctx.clock.now(),
+      nowMs,
     )
   }
 }

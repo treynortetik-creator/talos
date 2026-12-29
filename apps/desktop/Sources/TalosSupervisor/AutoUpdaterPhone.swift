@@ -167,7 +167,7 @@ extension AutoUpdater {
       if forced { return .taken }
       let now = hooks.awake()
       forced = true
-      forcedThreads = ForcedThreads(pressedAt: now)
+      forcedThreads = ForcedThreads()
       forcedWait = QuietWait(since: now)
       forcedOwner = hooks.ownerActivity()
       forcedWhySaid = nil

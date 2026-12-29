@@ -161,8 +161,6 @@ export class TmuxPtyHost implements PtyHost {
   private generation = 0
   /** What the last pane lookup found: `unknown` keeps a missing pane id from reading as "gone". */
   private paneLookup: 'found' | 'none' | 'unknown' = 'none'
-  /** Names the last launch could not pass to a shell (exported bash functions, read-only shell variables); for the log. */
-  droppedEnv: string[] = []
 
   private readonly identity: ProcIdentity
 
@@ -282,10 +280,8 @@ export class TmuxPtyHost implements PtyHost {
     if (program.startsWith('-')) throw new PtyHostError('start_failed', 'a program name cannot start with -')
     if (launch.argv.some((a) => a.includes('\0')))
       throw new PtyHostError('start_failed', 'an argument holds a NUL byte')
-    const shell = shellEnv(clean(launch.env))
-    this.droppedEnv = shell.dropped
     // a token variable is never written into this file
-    const env = dropTokenEnv(shell.env)
+    const env = dropTokenEnv(shellEnv(clean(launch.env)))
     if (Object.values(env).some((v) => v.includes('\0')))
       throw new PtyHostError('start_failed', 'a variable holds a NUL byte')
     // with `env -i` the pane has only this: the terminal type tmux used to give it (tmux.conf default-terminal) comes too
@@ -629,18 +625,6 @@ export class TmuxPtyHost implements PtyHost {
     return r.ok ? parseCapture(r.out) : null
   }
 
-  async sendLine(text: string): Promise<PtySendResult> {
-    // a line break inside the text would submit early, before the Enter this sends on purpose
-    if (!this.paneId || /[\r\n]/.test(text)) return 'failed'
-    // an arbitrary line states no intent the guard knows: refused by the real guard (no production caller)
-    if (await this.keysRefused()) return 'refused'
-    const typed = this.sent(await this.tmux(this.cmd.sendLiteral(text)))
-    if (typed !== 'sent') return typed
-    // looked at again before the Enter: a menu may have come up between the two calls (Fable R1-4)
-    if (await this.keysRefused()) return 'refused'
-    return this.sent(await this.tmux(this.cmd.sendEnter()))
-  }
-
   async visibleRows(opts: { scrollback?: number } = {}): Promise<string[] | null> {
     if (!this.paneId) return null
     const n = opts.scrollback ?? 0
@@ -760,13 +744,10 @@ export class TmuxPtyHost implements PtyHost {
  */
 /** bash's read-only variables (an export of one ends the script); BASH_ENV and the other BASH_ settings pass. */
 const SHELL_RESERVED = new Set(['SHELLOPTS', 'BASHOPTS', 'BASH_VERSINFO', 'UID', 'EUID', 'PPID'])
-function shellEnv(env: Record<string, string>): { env: Record<string, string>; dropped: string[] } {
+function shellEnv(env: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
-  const dropped: string[] = []
-  for (const [k, v] of Object.entries(env))
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || SHELL_RESERVED.has(k)) dropped.push(k)
-    else out[k] = v
-  return { env: out, dropped: dropped.sort() }
+  for (const [k, v] of Object.entries(env)) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && !SHELL_RESERVED.has(k)) out[k] = v
+  return out
 }
 
 /** One shell word: single-quoted, a `'` as `'\\''`. */

@@ -92,11 +92,9 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     private var launchStarted = Date()
     private var shareInFlight = false
     private var relayPageFinished = false
-    var relayPageFinishedForTests: Bool { relayPageFinished }
     /// For tests: what a finish sees as the web view's url. A real web view's url changes with the real (unreachable) load, so a
     /// test that must be exact sets it.
     var shownURLForTests: URL?
-    var relayPageCommittedForTests: Bool { relayPageCommitted }
     /// The navigation `loadRelay` started, until it finishes or the next `loadRelay`. A finish or commit for any OTHER navigation while it is
     /// pending is an earlier load's late news (Capacitor's offline page, which the gate's cancelled first load leaves behind):
     /// `webView.url` already names the relay by then, so the url alone cannot tell them apart.
@@ -200,9 +198,6 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             reconnectNotice.stop()
         }
     }
-
-    /// For tests: whether the notice is on screen.
-    var isShowingReconnectNotice: Bool { !reconnectNotice.isHidden }
 
     /// ` TalosIOS/<marketing version>+<build number>`, appended to the web view's user agent (audit D62), the way the Mac app
     /// appends `TalosDesktop/<version>`. The page reads it for "Copy diagnostics". Anything outside `[A-Za-z0-9.-]` is
@@ -338,7 +333,11 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             },
             pageLoadAllowed: { [weak trust] in trust?.allowsPageLoad ?? false },
             retry: { [weak self] in self?.retryIfNeeded(tapped: true) },
-            processDied: { [weak self] in self?.webProcessDied() },
+            // The web process died (WebKit said so). Capacitor's own answer is a bare `reload()`: nothing watches it, no spinner shows,
+            // and with no URL left it does nothing, so a relay that is slow to answer left an empty view for as long as it took. The
+            // page is loaded through `loadRelay` instead (it replaces that reload): the notice is up, and the launch watchdog falls to
+            // the offline page, with its "Try again", if the relay does not answer.
+            processDied: { [weak self] in self?.loadRelay(keepingRoute: true, recovering: true) },
             didCommit: { [weak self] nav in self?.pageDidCommit(nav) },
             didFinish: { [weak self] nav in self?.pageDidFinish(nav) }
         )
@@ -742,14 +741,6 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         // `startingAt` is only ever a scanned code's page. Any later load forgets it, so a reload asks for Continue.
         connectLoad = startingAt.map { (relayNavigation, $0) }
         startLaunchWatchdog()
-    }
-
-    /// The web process died (WebKit said so). Capacitor's own answer is a bare `reload()`: nothing watches it, no spinner shows,
-    /// and with no URL left it does nothing, so a relay that is slow to answer left an empty view for as long as it took. The
-    /// page is loaded through `loadRelay` instead (it replaces that reload): the notice is up, and the launch watchdog falls to
-    /// the offline page, with its "Try again", if the relay does not answer.
-    private func webProcessDied() {
-        loadRelay(keepingRoute: true, recovering: true)
     }
 
     /// The web process does not answer, so a load would queue behind it: put a new controller (a new web view and web process)

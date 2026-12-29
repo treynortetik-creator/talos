@@ -66,7 +66,7 @@ export function createSearchService(store: HistoryStore, opts: SearchServiceOpts
   const indexer = indexerFor(store)
   const now = opts.now ?? Date.now
   const q = indexer
-    ? createQuery({ db: store.db, store, indexer, now, ...(opts.budgetMs ? { budgetMs: opts.budgetMs } : {}) })
+    ? createQuery({ db: store.db, indexer, now, ...(opts.budgetMs ? { budgetMs: opts.budgetMs } : {}) })
     : null
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false

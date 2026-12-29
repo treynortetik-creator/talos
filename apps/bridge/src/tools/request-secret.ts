@@ -36,8 +36,6 @@ const oneLine = (v: unknown, max: number, what: string): { ok: true; text: strin
   return { ok: true, text: whole }
 }
 
-export { FLEET_LEAD_NO }
-
 export const requestSecret: ToolRecord = {
   name: 'request_secret',
   group: 'core',

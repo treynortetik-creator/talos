@@ -759,19 +759,13 @@ def read_fields(path, limit=READ_LIMIT):
 
 
 def get(fields, key):
-    """A field by name, key case ignored. When the key is written in more than one case the exact-case one answers; use values()
-    when every spelling has to be looked at."""
+    """A field by name, key case ignored. When the key is written in more than one case the exact-case one answers."""
     if key in fields:
         return fields[key]
     for k, v in fields.items():
         if str(k).lower() == key:
             return v
     return None
-
-
-def values(fields, key):
-    """The values of a top-level field written in any case and spelling (key normalised by _norm())."""
-    return [v for k, v in fields.items() if _norm(k) == key]
 
 
 def _status_says(v, wanted):
@@ -821,7 +815,6 @@ DENY_PREFIX = ("id_rsa", "id_ed25519", "credentials")
 
 
 def segment_denied(segment):
-    import unicodedata
     s = unicodedata.normalize("NFKC", segment).casefold()
     if s.startswith("."):
         return True

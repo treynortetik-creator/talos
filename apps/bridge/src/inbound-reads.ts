@@ -1,6 +1,4 @@
-// Signed owner reads (search, memory, speak, history pages, media re-upload) and signed app requests.
-// Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
-// some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
+// Signature and replay checks span inbound.ts (dispatch) and these handlers: read both when auditing trust.
 import {
   AGENTS_MD_WORDING,
   APP_REQUEST_MAX_AGE_MS,

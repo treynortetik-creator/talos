@@ -11,24 +11,21 @@ public enum AudioMode: String, Sendable, CaseIterable {
     case idle
 }
 
-/// The category the session is parked in. Mirrors AVAudioSession's, minus the framework.
+/// How the session is set up (always the playback category). Mirrors AVAudioSession's, minus the framework.
 public struct SessionConfig: Equatable, Sendable {
-    public enum Category: Sendable { case playback }
-    public var category: Category
     /// Spoken-word mode: lets other apps' audio pause and resume around a reply.
     public var spokenAudio: Bool
     public var mixWithOthers: Bool
 
-    public init(category: Category, spokenAudio: Bool, mixWithOthers: Bool) {
-        self.category = category
+    public init(spokenAudio: Bool, mixWithOthers: Bool) {
         self.spokenAudio = spokenAudio
         self.mixWithOthers = mixWithOthers
     }
 
     /// Parked: set at launch and after every reply. Mixing, and never activated, so opening Talos does not stop his music.
-    public static let parked = SessionConfig(category: .playback, spokenAudio: true, mixWithOthers: true)
+    public static let parked = SessionConfig(spokenAudio: true, mixWithOthers: true)
     /// A reply is playing: not mixing, so it takes the route (and his podcast pauses for it).
-    public static let playing = SessionConfig(category: .playback, spokenAudio: true, mixWithOthers: false)
+    public static let playing = SessionConfig(spokenAudio: true, mixWithOthers: false)
 }
 
 /// An AVAudioSession interruption (a call, Siri, an alarm), without the framework. The plugin passes each one to the page as
@@ -147,12 +144,8 @@ public final class AudioSessionPolicy: @unchecked Sendable {
     private func setLocked(_ new: AudioMode) throws {
         needsApply = true
         switch new {
-        case .playback:
-            try driver.apply(.playing)
-            try driver.setActive(true, notifyOthers: false)
-            releasePending = false
-        case .paused:
-            // Same category as playing; active stays on. Nothing is made to pause here: the page already stopped its audio.
+        case .playback, .paused:
+            // Paused is the same category as playing; active stays on. Nothing is made to pause here: the page already stopped its audio.
             try driver.apply(.playing)
             try driver.setActive(true, notifyOthers: false)
             releasePending = false

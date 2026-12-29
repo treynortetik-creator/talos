@@ -24,7 +24,6 @@ final class MediaViewerController: UIViewController, WKNavigationDelegate, WKUID
     private let statusStack = UIStackView()
     private var downloadedFile: URL?
     private var tempDir: URL?
-    private var preview: QLPreviewController?
     private var activeDownload: WKDownload?
 
     init(url: URL, dataStore: WKWebsiteDataStore, guardian: BridgeGuard, openExternal: @escaping (URL) -> Void) {
@@ -213,7 +212,6 @@ final class MediaViewerController: UIViewController, WKNavigationDelegate, WKUID
         ql.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(ql.view)
         ql.didMove(toParent: self)
-        preview = ql
         let share = UIBarButtonItem(systemItem: .action, primaryAction: UIAction { [weak self] _ in self?.share() })
         navigationItem.leftBarButtonItem = share
     }

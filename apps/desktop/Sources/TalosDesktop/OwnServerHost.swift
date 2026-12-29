@@ -5,11 +5,8 @@ import TalosSupervisor
 import WebKit
 
 /// The Talos server inside this app, for a Mac without an invite. launchd runs it (`talos-app own-server`), so it goes on while the app is
-/// closed; the app asks for it at each launch, which starts it anew only after an update or a move of the app, and then connects its own
-/// window by itself. It begins at "Continue" without an invite, or, on a Mac that was set up without a server before, at the first launch
-/// that knows it. While the app runs it looks after the server: one that ended is started again, with damaged data put aside. When it can't
-/// run, the Mac has the chat window; the app tries again by itself every 15 minutes, and "Try again" there or the next launch does at once.
-/// TALOS_APP_OWN_SERVER=0 in bridge.env switches it off.
+/// closed. It begins at "Continue" without an invite, or, on a Mac that was set up without a server before, at the first launch
+/// that knows it. TALOS_APP_OWN_SERVER=0 in bridge.env switches it off.
 @MainActor
 final class OwnServerHost: ObservableObject {
   static let shared = OwnServerHost()

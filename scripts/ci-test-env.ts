@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -179,16 +179,6 @@ export function copyCiLocalParts(scriptsDir: string): void {
   )
 }
 
-/** scripts/ci-runner/main-queue.sh (the part ci-runner.sh sources for run, fallback, settled, superseded and dispatch-wait) and schedule.sh copied beside a copy of ci-runner.sh. */
-export function copyRunnerMainQueue(scriptsDir: string): void {
-  const dir = join(scriptsDir, 'ci-runner')
-  mkdirSync(dir, { recursive: true })
-  cpSync(join(dirname(fileURLToPath(import.meta.url)), 'ci-runner', 'main-queue.sh'), join(dir, 'main-queue.sh'))
-  cpSync(join(dirname(fileURLToPath(import.meta.url)), 'ci-runner', 'schedule.sh'), join(dir, 'schedule.sh')) // plan reads the dispatch marker
-  for (const f of ['online.sh', 'gh-account.sh'])
-    cpSync(join(dirname(fileURLToPath(import.meta.url)), 'ci-runner', f), join(dir, f)) // plan asks which runners are online
-}
-
 /**
  * A PATH entry standing in for the system's own folders (/usr/bin, /bin, /usr/sbin, /sbin), minus `without`: a folder of links,
  * made under `dir`, to every tool there but those. "The system folders only" is not enough to keep a tool off PATH: Titan's WSL
@@ -215,16 +205,4 @@ export function systemPathWithout(dir: string, without: readonly string[]): stri
     }
   }
   return out
-}
-
-/** All of scripts/ci-local.sh's code: the script and the parts it sources (scripts/ci-local/), for tests that read its text. */
-export function ciLocalSource(): string {
-  const here = dirname(fileURLToPath(import.meta.url))
-  const parts = readdirSync(join(here, 'ci-local'))
-    .filter((f) => f.endsWith('.sh'))
-    .sort()
-  return [
-    readFileSync(join(here, 'ci-local.sh'), 'utf8'),
-    ...parts.map((f) => readFileSync(join(here, 'ci-local', f), 'utf8')),
-  ].join('\n')
 }

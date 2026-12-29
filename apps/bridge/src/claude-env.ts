@@ -136,11 +136,7 @@ export type TalosChannel = 'on' | 'off' | 'unknown'
 export const CHANNEL_OFF_TEXT =
   "Talos can't push messages to this agent: it was started without the Talos channel (--dangerously-load-development-channels server:talos-app), so the owner's messages reach it only when it reads them itself. Restart it with talos-app start --agent-dir <your agent folder>, which adds the channel."
 
-/**
- * The live bridge's check at start, for status.json: started without the Talos channel, the session gets none of the owner's
- * messages pushed in while every outbound tool still works, so it looks fine (Dante's setup, 2026-11-19). Said loudly in the
- * log as well.
- */
+/** The live bridge's check at start, for status.json. Without the channel every outbound tool still works, so the session looks fine. */
 export function startupTalosChannel(log: { error(msg: string): void }): TalosChannel {
   const state = talosChannelState()
   if (state === 'off') log.error(CHANNEL_OFF_TEXT)

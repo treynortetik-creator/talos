@@ -51,7 +51,6 @@ const HOLD_RECHECK_MS = 30 * 60_000
 /** The name sent as `from`: shown only, the receiver uses the name of its own connection. */
 const SENDER_NAME = 'linked'
 
-export { notePeerChanges } from './changes.ts'
 export { notePeers } from './link-poll.ts'
 export type PeerFetch = (url: string, init: RequestInit) => Promise<Response>
 export type PeerServiceOptions = {

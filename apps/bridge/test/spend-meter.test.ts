@@ -11,13 +11,7 @@ const good = (): UsageRun => ({
   answer: {
     subscription_type: 'enterprise',
     rate_limits: {
-      extra_usage: {
-        is_enabled: true,
-        monthly_limit: 50_000,
-        used_credits: 41_250,
-        utilization: 1,
-        currency: 'USD',
-      },
+      extra_usage: { is_enabled: true, monthly_limit: 50_000, used_credits: 41_250, utilization: 1, currency: 'USD' },
     },
   },
 })

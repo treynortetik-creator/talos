@@ -5,16 +5,20 @@
 /** Printed before `env -0`, so a profile that prints a greeting cannot glue it onto a variable. */
 export const ENV_MARKER = '__TALOS_LOGIN_ENV__'
 
-/** `env -0` output after the marker; null when the marker is missing. */
-export function parseLoginEnv(out: string): Record<string, string> | null {
-  const at = out.indexOf(`${ENV_MARKER}\0`)
-  if (at < 0) return null
+/** `NAME=value` entries separated by NUL (`env -0`, /proc/<pid>/environ) as a record; an entry with no name is skipped. */
+export function parseNulEnv(text: string): Record<string, string> {
   const env: Record<string, string> = {}
-  for (const entry of out.slice(at + ENV_MARKER.length + 1).split('\0')) {
+  for (const entry of text.split('\0')) {
     const eq = entry.indexOf('=')
     if (eq > 0) env[entry.slice(0, eq)] = entry.slice(eq + 1)
   }
   return env
+}
+
+/** `env -0` output after the marker; null when the marker is missing. */
+export function parseLoginEnv(out: string): Record<string, string> | null {
+  const at = out.indexOf(`${ENV_MARKER}\0`)
+  return at < 0 ? null : parseNulEnv(out.slice(at + ENV_MARKER.length + 1))
 }
 
 /** A good read is refreshed this often: an owner who edits their profile gets it in later starts. */

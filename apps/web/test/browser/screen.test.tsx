@@ -56,6 +56,25 @@ describe('the states, in words', () => {
     await screen.findByTestId('browser-bar')
     expect(client.fakeBrowser.sent.filter((f) => f.type === 'browser.open')).toHaveLength(2)
   })
+  it.each(['before', 'after'])(
+    'opens again once when a new helper took over at once, its hello %s the end',
+    async (order) => {
+      const opens = () => client.fakeBrowser.sent.filter((f) => f.type === 'browser.open')
+      const hello = () =>
+        act(() =>
+          client.store.setState((s) => ({ presence: { ...s.presence, features_at: '2026-10-28T15:00:09.000Z' } })),
+        )
+      await live()
+      if (order === 'before') hello()
+      act(() => client.fakeBrowser.end('ended'))
+      if (order === 'after') hello()
+      await screen.findByTestId('browser-bar')
+      expect(opens()).toHaveLength(2)
+      act(() => client.fakeBrowser.end('ended')) // the same helper ends it: that is no reason to open again
+      await settle()
+      expect(opens()).toHaveLength(2)
+    },
+  )
 })
 
 describe('the page', () => {

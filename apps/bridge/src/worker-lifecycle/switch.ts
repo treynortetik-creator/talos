@@ -66,12 +66,6 @@ export function takeHandoff(home: string, thread: string): Handoff | null {
   return h
 }
 
-/** The session id left for this thread, or null (nothing is removed). */
-export const peekSession = (home: string, thread: string): string | null => peekHandoff(home, thread)?.sessionId ?? null
-
-/** The session id left for this thread, taken. */
-export const takeSession = (home: string, thread: string): string | null => takeHandoff(home, thread)?.sessionId ?? null
-
 /** A start that waits for the SDK side to end its session: held like a start the cap holds (retryHeld asks again each tick). */
 export function holdForSdk(
   w: WorkerRuntime,
@@ -151,7 +145,7 @@ export function handOverToSdk(
 /**
  * The pane engine's side of a switch back to `cli`: a session id the SDK runner left for a thread of this engine's list becomes that
  * thread's own, once the SDK side has let go of the thread and no pane of ours holds it; a message it left owed is owed on the pane
- * (a cold start for it, once). Returns whether anything changed.
+ * (a cold start for it, once).
  */
 export function takeFromSdk(o: {
   home: string
@@ -162,8 +156,7 @@ export function takeFromSdk(o: {
   pending(id: string): boolean
   wallMs(): number
   publish(): void
-}): boolean {
-  let changed = false
+}): void {
   for (const t of o.known) {
     if (o.sdkOwns?.(t.id)) continue
     const h = peekHandoff(o.home, t.id)
@@ -180,7 +173,5 @@ export function takeFromSdk(o: {
     if (h.owed) w.owed = owe(w.owed.pending ? w.owed : NOTHING_OWED, { cold: true, nowMs: o.wallMs(), wakeAtMs: null })
     o.publish() // Both the session and its owed pointer must survive before the handoff is acknowledged.
     rmSync(handoffPath(o.home, t.id), { force: true })
-    changed = true
   }
-  return changed
 }

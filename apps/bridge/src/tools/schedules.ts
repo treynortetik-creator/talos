@@ -49,12 +49,8 @@ export const schedulesList: ToolRecord = {
   },
   async handler(ctx, args) {
     if (ctx.worker) return viaMain(ctx, 'schedules_list', args)
-    try {
-      const r = await service(ctx).toolList(str(args.id))
-      return r.ok ? ok(r.text) : fail(r.text)
-    } catch (e) {
-      return fail((e as Error).message)
-    }
+    const r = await service(ctx).toolList(str(args.id))
+    return r.ok ? ok(r.text) : fail(r.text)
   },
 }
 
@@ -119,20 +115,16 @@ export const schedulePropose: ToolRecord = {
     required: ['op', 'thread_id', 'reason'],
   },
   async handler(ctx, args) {
-    try {
-      needStr(args, 'op')
-      if (ctx.worker) return await viaMain(ctx, 'schedule_propose', args)
-      // A card is an answer: when it is all Main sends, the owner's message in that thread still goes Delivered -> Seen and
-      // leaves the saved pending list, or a restart reports it as unanswered (#1809). The snapshot comes before the first await.
-      const thread = str(args.thread_id)
-      const settles = thread ? snapshotUnanswered(ctx, thread) : undefined
-      if (thread) touchThread(ctx, thread)
-      const r = await service(ctx).toolPropose(args)
-      if (r.ok && thread && settles) settleAnswered(ctx, thread, settles)
-      return r.ok ? ok(r.text) : fail(r.text)
-    } catch (e) {
-      return fail((e as Error).message)
-    }
+    needStr(args, 'op')
+    if (ctx.worker) return await viaMain(ctx, 'schedule_propose', args)
+    // A card is an answer: when it is all Main sends, the owner's message in that thread still goes Delivered -> Seen and
+    // leaves the saved pending list, or a restart reports it as unanswered (#1809). The snapshot comes before the first await.
+    const thread = str(args.thread_id)
+    const settles = thread ? snapshotUnanswered(ctx, thread) : undefined
+    if (thread) touchThread(ctx, thread)
+    const r = await service(ctx).toolPropose(args)
+    if (r.ok && thread && settles) settleAnswered(ctx, thread, settles)
+    return r.ok ? ok(r.text) : fail(r.text)
   },
 }
 
@@ -148,14 +140,10 @@ export const scheduleRunStart: ToolRecord = {
     "Claim a fired scheduled job for the run id in its `kind=schedule_run` note. Answers GO, or `SKIP: <reason>` (already done, running elsewhere, window passed, on hold, paused): then stop. On GO, do the job (Main: give a helper the standing rules and the job text as written), `reply` with the result in its thread, then call `schedule_run_done`. `kind=schedule_held`: the job's text changed outside the app and it did not run; tell the owner.",
   inputSchema: { type: 'object', properties: { run_id: { type: 'string' } }, required: ['run_id'] },
   async handler(ctx, args) {
-    try {
-      const runId = needStr(args, 'run_id', 64)
-      if (ctx.worker) return await viaMain(ctx, 'schedule_run_start', { run_id: runId })
-      const r = await service(ctx).toolRunStart(runId)
-      return r.ok ? ok(r.text) : fail(r.text)
-    } catch (e) {
-      return fail((e as Error).message)
-    }
+    const runId = needStr(args, 'run_id', 64)
+    if (ctx.worker) return await viaMain(ctx, 'schedule_run_start', { run_id: runId })
+    const r = await service(ctx).toolRunStart(runId)
+    return r.ok ? ok(r.text) : fail(r.text)
   },
 }
 
@@ -185,33 +173,22 @@ export const scheduleRunDone: ToolRecord = {
     required: ['run_id', 'ok', 'summary'],
   },
   async handler(ctx, args) {
-    try {
-      const runId = needStr(args, 'run_id', 64)
-      if (typeof args.ok !== 'boolean') throw new ToolError('ok must be true or false')
-      const summary = needStr(args, 'summary', 280)
-      const report = str(args.report)
-      if (report !== undefined && Buffer.byteLength(report) > 64 * 1024) throw new ToolError('report is over 64 KiB')
-      if (args.notepad !== undefined && typeof args.notepad !== 'string') throw new ToolError('notepad must be text')
-      const notepad = args.notepad === undefined ? undefined : args.notepad.slice(0, NOTEPAD_INPUT_MAX_CHARS)
-      if (ctx.worker)
-        return await viaMain(ctx, 'schedule_run_done', {
-          run_id: runId,
-          ok: args.ok,
-          summary,
-          ...(report !== undefined ? { report } : {}),
-          ...(notepad !== undefined ? { notepad } : {}),
-        })
-      const r = await service(ctx).toolRunDone({
-        runId,
-        ok: args.ok,
-        summary,
-        ...(report !== undefined ? { report } : {}),
-        ...(notepad !== undefined ? { notepad } : {}),
-      })
-      return r.ok ? ok(r.text) : fail(r.text)
-    } catch (e) {
-      return fail((e as Error).message)
+    const runId = needStr(args, 'run_id', 64)
+    if (typeof args.ok !== 'boolean') throw new ToolError('ok must be true or false')
+    const summary = needStr(args, 'summary', 280)
+    const report = str(args.report)
+    if (report !== undefined && Buffer.byteLength(report) > 64 * 1024) throw new ToolError('report is over 64 KiB')
+    if (args.notepad !== undefined && typeof args.notepad !== 'string') throw new ToolError('notepad must be text')
+    const notepad = args.notepad === undefined ? undefined : args.notepad.slice(0, NOTEPAD_INPUT_MAX_CHARS)
+    const done = {
+      ok: args.ok,
+      summary,
+      ...(report !== undefined ? { report } : {}),
+      ...(notepad !== undefined ? { notepad } : {}),
     }
+    if (ctx.worker) return await viaMain(ctx, 'schedule_run_done', { run_id: runId, ...done })
+    const r = await service(ctx).toolRunDone({ runId, ...done })
+    return r.ok ? ok(r.text) : fail(r.text)
   },
 }
 
@@ -227,12 +204,8 @@ export const scheduleRerun: ToolRecord = {
     'Run a scheduled job again after you have fixed what made it fail (a `kind=job_failed` note). It comes back to this session as a new `kind=schedule_run`. One repair per job per day: if it fails again, or no good run follows within two hours, the owner is told.',
   inputSchema: { type: 'object', properties: { job_id: { type: 'string' } }, required: ['job_id'] },
   async handler(ctx, args) {
-    try {
-      const r = await service(ctx).toolRerun(needStr(args, 'job_id', 64))
-      return r.ok ? ok(r.text) : fail(r.text)
-    } catch (e) {
-      return fail((e as Error).message)
-    }
+    const r = await service(ctx).toolRerun(needStr(args, 'job_id', 64))
+    return r.ok ? ok(r.text) : fail(r.text)
   },
 }
 
@@ -248,11 +221,7 @@ export const scheduleRunNow: ToolRecord = {
   description: "Runs a job now, after the owner's tap.",
   inputSchema: { type: 'object', properties: { job_id: { type: 'string' } }, required: ['job_id'] },
   async handler(ctx, args) {
-    try {
-      const r = await service(ctx).askRunNow(needStr(args, 'job_id', 64))
-      return r.ok ? ok(r.text) : fail(r.text)
-    } catch (e) {
-      return fail((e as Error).message)
-    }
+    const r = await service(ctx).askRunNow(needStr(args, 'job_id', 64))
+    return r.ok ? ok(r.text) : fail(r.text)
   },
 }

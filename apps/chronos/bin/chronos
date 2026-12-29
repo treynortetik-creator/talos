@@ -104,15 +104,9 @@ def main(argv):
         res = C.claim(cfg, args[0], unattended="--unattended" in args, ds=next((a for a in args[1:] if not a.startswith("--")), None))
         print(res)
         return 0 if res == "CLAIMED" else 1
-    elif cmd == "done" and args:
+    elif cmd in ("done", "release") and args:
         try:
-            C.mark_done(cfg, args[0], args[1] if len(args) > 1 else None)
-        except ValueError as e:
-            sys.stderr.write("%s\n" % e)
-            return 1
-    elif cmd == "release" and args:
-        try:
-            C.release(cfg, args[0], args[1] if len(args) > 1 else None)
+            (C.mark_done if cmd == "done" else C.release)(cfg, args[0], args[1] if len(args) > 1 else None)
         except ValueError as e:
             sys.stderr.write("%s\n" % e)
             return 1

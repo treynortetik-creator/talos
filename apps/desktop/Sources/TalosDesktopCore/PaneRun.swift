@@ -238,7 +238,6 @@ public struct PaneRunAnswer: Equatable, Sendable {
   /// Not in the protocol's first list of reasons: the page is told `bad_script` (docs/TERMINAL-PANE.md).
   public static func badScript(_ why: String) -> PaneRunAnswer { no("bad_script", why) }
   public static let busy = no("pane_busy", "the shell is busy or not at its prompt. Wait for it, or open a new tab (+) and tap Run again")
-  public var isNotStarted: Bool { code == "not_started" }
 
   public static func outcome(_ o: RunWitnessBook.Outcome) -> PaneRunAnswer? {
     switch o {

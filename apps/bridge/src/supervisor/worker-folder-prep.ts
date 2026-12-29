@@ -43,7 +43,6 @@ export function prepareWorkerFolder(
             home.root,
             thread.id,
             thread.name,
-            false,
             SHARED_STATE_DIR,
             '',
             thread.agent === undefined ? undefined : i.agentDir,

@@ -39,13 +39,10 @@ import type { HomeRow } from './groups.ts'
 import { askWhatDidIMiss, hasMissed } from './missed.ts'
 import { rowReason, rowTitle } from './rowWords.ts'
 import { SetupCard } from './SetupCard.tsx'
-import { loadSnoozed, saveSnoozed } from './snooze.ts'
 import { useHomeModel } from './useHomeModel.ts'
 import { useRowSnooze } from './useRowSnooze.ts'
 
 const LONG_PRESS_MS = 500
-
-export { loadSnoozed, saveSnoozed }
 
 const CAPS = 'text-xs font-semibold uppercase tracking-[var(--tracking-caps)]'
 

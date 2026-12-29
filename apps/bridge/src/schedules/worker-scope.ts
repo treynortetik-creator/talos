@@ -25,11 +25,7 @@ export const notYourJob = (scope: WorkerScope, id: string): string =>
   `"${id}" is not one of this thread's jobs ("${scope.thread}"). A thread session lists, changes and deletes only jobs that run in its own thread; ask the main session for anything else. Nothing was proposed.`
 
 /** The snapshot as the thread's session sees it: its own jobs, no unreadable files, no issues (they name other jobs). */
-export function scopedSnapshot(
-  snap: ScheduleSnapshotT,
-  _scope: WorkerScope,
-  keep: (j: ScheduleT) => boolean,
-): ScheduleSnapshotT {
+export function scopedSnapshot(snap: ScheduleSnapshotT, keep: (j: ScheduleT) => boolean): ScheduleSnapshotT {
   return { ...snap, schedules: snap.schedules.filter(keep), unreadable: [], health: { ...snap.health, issues: [] } }
 }
 

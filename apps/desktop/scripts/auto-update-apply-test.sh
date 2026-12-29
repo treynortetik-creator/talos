@@ -474,13 +474,8 @@ export MVCOUNT="$T/mv-count" HASHLOG="$T/hash.log" HASHCOUNT="$T/hash-count"
 STUBB="$T/stubB"; mkdir -p "$STUBB"; cp "$STUBA/osascript" "$STUBA/open" "$STUBA/git" "$STUBB/"
 printf '#!/bin/bash\necho "bun $* (hooks=${TALOS_NO_HOOKS:-}, in $(basename "$PWD"), home $(basename "$HOME"), $(ls -A "$HOME" | wc -l | tr -d " ") files)" >> "$STUBLOG"\nexit ${BUN_RC:-0}\n' > "$STUBB/bun"; chmod +x "$STUBB"/*; addenv "$STUBB/bun"
 STUBG="$T/stubG"; mkdir -p "$STUBG"; cp "$STUBA/git" "$STUBG/"
-APATH="$STUBA:$PATH"; BPATH="$STUBB:/usr/bin:/bin"
-# The archive modes take every tool from the one SAFE_PATH line of the script (never from the caller's PATH, and no override exists in
-# the installed script). THIS TEST runs copies of the script in its temp dir whose SAFE_PATH line is rewritten to the stub folders, and
-# checks that the rewrite really happened. The copies exist only here; the app runs the real file.
-patched_copy() { tool_dirs_copy "$@"; }
-patched_copy apply-a "$(nospace "$STUBA") /usr/bin /bin /usr/sbin /sbin"; patched_copy apply-b "$(nospace "$STUBB") /usr/bin /bin"; patched_copy apply-g "$(nospace "$STUBG") /usr/bin /bin /usr/sbin /sbin"
-patched_copy apply-esc 'a&b|c\d'; grep -F -q -x 'TOOL_DIRS="a&b|c\d"' "$T/apply-esc.sh" && ok "the test's TOOL_DIRS rewrite escapes & | and a backslash in the new value" || bad "SAFE_PATH rewrite did not escape & | \\"
+tool_dirs_copy apply-a "$(nospace "$STUBA") /usr/bin /bin /usr/sbin /sbin"; tool_dirs_copy apply-b "$(nospace "$STUBB") /usr/bin /bin"; tool_dirs_copy apply-g "$(nospace "$STUBG") /usr/bin /bin /usr/sbin /sbin"
+tool_dirs_copy apply-esc 'a&b|c\d'; grep -F -q -x 'TOOL_DIRS="a&b|c\d"' "$T/apply-esc.sh" && ok "the test's TOOL_DIRS rewrite escapes & | and a backslash in the new value" || bad "SAFE_PATH rewrite did not escape & | \\"
 APPLY_A="$T/apply-a.sh"; APPLY_B="$T/apply-b.sh"; APPLY_G="$T/apply-g.sh"
 sha256f() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
 mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
@@ -918,7 +913,6 @@ afresh; arestore; rc=$?
 afresh; mkdir -p "$T/victim"; echo keep > "$T/victim/KEEP"; ln -s "$T/victim" "$ACO.previous"; arestore; rc=$?
 [ "$rc" = 20 ] && [ "$(cat "$ACO/OLD")" = old ] && [ "$(cat "$T/victim/KEEP")" = keep ] && ok "restore --archive with a DIR.previous that is a symlink: refused" || bad "restore symlink: exit $rc, result $(res)"
 
-ACO="$T/aco"
 nogit && ok "no git process ran on any archive path above (the PATH stub git logged no call)" || bad "git was called: $(cat "$GITLOG")"
 cases "$HERE/scripts/auto-update-apply-archive-cases.sh"   # changes of its own, the folder that is kept, the guard
 

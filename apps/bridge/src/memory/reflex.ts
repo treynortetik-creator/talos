@@ -1,16 +1,7 @@
 // "Notes that may matter" (the TypeScript twin of kit/hooks/memory-reflex.py). A thread's own session never runs the kit hook, so
-// the bridge does the same lookup for it: find the names an owner message uses, resolve them against the gazetteer the kit already
-// builds from the owner's own wiki (kit/scripts/wiki-gazetteer.py), and hand back up to three POINTERS (root, path, title, one
-// line, the start of the note). The matcher is a faithful port, rule for rule: alias, then exact title, then a unique surname;
-// a name that lands on two notes is dropped; precision over recall. After those, and ranked LAST, come the looser person forms
-// (reflex-names.ts: "R. Harlow", "Harlow, Robin", a one-letter surname typo); they never replace a strict hit. test/memory-reflex-parity.test.ts runs the python hook and
-// this port over the same cases and requires the same notes in the same order.
-//
-// What it adds over the hook: a pointer is given only for a note the memory browser's scope (scope.ts) says is readable, so the
-// OS fence and every deny rule stay as they are, and a note is pointed at once per thread session: the list is kept in the state
-// folder (reflex-sessions/thread-<id>.json, the file the hook's `reset` mode deletes after a compaction or a clear), and a list
-// not written for 6 hours is forgotten, for a thread whose settings do not run that hook. It reads no model and no index, it
-// never throws (any failure is "no pointers"), and it never logs a message.
+// the bridge does the same lookup for it and hands back up to three POINTERS. The matcher is a faithful port, rule for rule:
+// test/memory-reflex-parity.test.ts runs the python hook and this port over the same cases and requires the same notes in the
+// same order. It never throws (any failure is "no pointers"), and it never logs a message.
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -146,7 +137,7 @@ export type Gazetteer = {
   caps: Set<string>
   ignore: Set<string>
   /** Who built the file and from what (`source: 'bridge'` is this module's own build; the kit's builder writes none). */
-  meta?: { source?: string; sig?: string; built?: number; nsig?: string }
+  meta?: { source?: string; sig?: string; nsig?: string }
 }
 
 const uniq = (xs: number[]): number[] => [...new Set(xs)]
@@ -347,7 +338,6 @@ function parseGazetteer(raw: unknown): Gazetteer | null {
     meta: {
       source: typeof o.source === 'string' ? o.source : undefined,
       sig: typeof o.roots_sig === 'string' ? o.roots_sig : undefined,
-      built: typeof o.built_ms === 'number' ? o.built_ms : undefined,
       nsig: typeof o.notes_sig === 'string' ? o.notes_sig : undefined,
     },
   }
@@ -476,7 +466,6 @@ function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
   const defuse = deps.defuse ?? defuseNote
   const out: NotePointer[] = []
   const paths = new Set<string>()
-  const chosenIdx: number[] = []
   for (const idx of matchNames(text, deps.gaz)) {
     if (out.length >= MAX_POINTERS) break
     const note = deps.gaz.notes[idx] as GazNote
@@ -507,13 +496,12 @@ function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
     }
     if (body === null) continue
     paths.add(note.p)
-    chosenIdx.push(idx)
     const { title, description } = pointerFields(now, defuse)
     out.push({ root: at.root, path: at.rel, title, description, date, excerpt: defuse(excerptOf(body)) })
   }
   // marked only once every pointer was made: a read that throws part way gives none, and none are spent
   for (const p of out) deps.seen.add(`${p.root}/${p.path}`)
-  for (const idx of chosenIdx) deps.seen.add((deps.gaz.notes[idx] as GazNote).p)
+  for (const p of paths) deps.seen.add(p)
   return out
 }
 
@@ -659,18 +647,12 @@ const checks = new Map<string, { at: number; sig: string }>()
 const inMemory = new Map<string, Gazetteer>()
 /** The build under way for each index: one that is no longer named here was overtaken, and keeps its result to itself. */
 const runs = new Map<string, symbol>()
-const problems = new Map<string, string>()
 const logged = new Set<string>()
 
 const sigOf = (scope: MemoryScope, agentDir: string): string =>
   createHash('sha1')
     .update(JSON.stringify([agentDir, scope.roots.map((r) => [r.id, r.cfg.path, r.cfg.include, r.cfg.exclude])]))
     .digest('hex')
-
-/** The memory roots are set but no usable index could be had: what to tell the owner (doctor, Settings), or null. */
-export function indexProblem(path: string): string | null {
-  return problems.get(path) ?? null
-}
 
 /** The `format` number written in the file at `path`, or null when there is none to read. */
 function peekFile(path: string): { format: number | null; source: string | null } {
@@ -761,7 +743,6 @@ function* ensureIndex(
       } catch {
         inMemory.set(path, parsed) // not writable: kept for this process
       }
-    problems.delete(path)
     yield
     gaz = loadGazetteer(path) ?? parsed
     yield
@@ -776,7 +757,6 @@ function* ensureIndex(
 }
 
 function setProblem(ctx: BridgeContext, path: string, reason: string): void {
-  problems.set(path, reason)
   if (logged.has(path + reason)) return
   logged.add(path + reason)
   try {
@@ -882,7 +862,6 @@ export function forgetIndexState(): void {
   checks.clear()
   runs.clear()
   inMemory.clear()
-  problems.clear()
   logged.clear()
 }
 

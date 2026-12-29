@@ -1,8 +1,6 @@
 // One row per setting in config.json: who may change it, its default, and for the few
-// settings the agent may propose, what to call it, what values it takes and how to read it. The lists that used to be kept
-// by hand (CONFIG_PATCH_ALLOWLIST, CONFIG_SESSION_STEPUP_FIELDS, AGENT_CONFIG_ALLOWLIST, AGENT_CONFIG_REFUSED, the value
-// rules, labels and readers of config_propose, the words the agent is told, the work and memory-browser rules in
-// checkConfigPatch and the bridge) are read from this table.
+// settings the agent may propose, what to call it, what values it takes and how to read it. Every list the code needs
+// (allowlists, value rules, labels, readers, the words the agent is told) is read from this table.
 //
 // Every row carries a `risk`, required so a row added without one fails `pnpm typecheck`: `low` and `high` (the agent may change
 // it: made at once when the owner asked and his settings are not locked, otherwise a card; `high` is how much it matters, marked
@@ -951,22 +949,6 @@ export const AGENT_VALUE_HINTS: string = PATH_FORMS.map((f) => `${f.form} (${f.h
 
 /** The paths a proposal may name, as the tool lists them. */
 export const AGENT_PATH_FORMS: readonly string[] = PATH_FORMS.map((f) => f.form)
-
-/**
- * The words of every high agent row and thread field (what matters most; kept for the docs and tests),
- * for the tool's description. Built from the risk column, so a row that turns high shows up here without anyone editing text.
- */
-export const AGENT_ALWAYS_CARD_PHRASE: string = (() => {
-  const words = unique([
-    ...AGENT_SETTING_PATHS.filter((p) => p !== 'threads' && SETTINGS_TABLE[p].risk === 'high').map(
-      (p) => AGENT_RULES[p].phrase,
-    ),
-    ...AGENT_SETTING_PATHS.flatMap((p) => AGENT_RULES[p].alsoHigh?.phrase ?? []),
-    ...THREAD_FIELDS.filter((f) => THREAD_FIELD_RULES[f].risk === 'high').map((f) => THREAD_FIELD_RULES[f].rule.phrase),
-    ...THREAD_FIELDS.flatMap((f) => THREAD_FIELD_RULES[f].alsoHigh?.phrase ?? []),
-  ])
-  return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
-})()
 
 /**
  * The setting names an event may carry (`setting.changed`): every table path but the thread list, plus `threads.<field>` for the

@@ -62,13 +62,9 @@ const MCP_REJECT_FOOTER = 'enter to confirm · esc to reject'
 const MAX_ROW = 62
 
 /**
- * One of the three known dialogs on a worker's pane, read EXACTLY so a tap can answer it; anything else is null and keeps the
- * "open Terminals" line. After the last frame rule the dialog is its text, then a Select whose rows are not numbered, one of
- * them carrying the `❯` cursor (which starts on a different row in each dialog, so it is always read, never assumed), every
- * sibling aligned under the cursor row's text, then `Enter to confirm · Esc to cancel` and nothing else. Login is no Select
- * (the input box stays): it has a kind and nothing else. With the escaped capture (`capture-pane -e`) given, it must show the
- * same screen, the cursor row must be the coloured one, every other option plain and none dim: the Select Claude draws, not
- * text that looks like one.
+ * One of the known dialogs on a worker's pane, read EXACTLY so a tap can answer it; anything else is null and keeps the "open
+ * Terminals" line. With the escaped capture (`capture-pane -e`) given, it must show the same screen, the cursor row must be the
+ * coloured one, every other option plain and none dim: the Select Claude draws, not text that looks like one.
  */
 export function readDialog(rows: string[], escapedRows?: string[], mcpNames: readonly string[] = []): Dialog | null {
   if (escapedRows !== undefined) {
@@ -438,8 +434,6 @@ export type Prompt = {
    * the row above the options is transcript chrome (`✻ Worked for 2s`, `⏺ …`, `⎿ …`) and not a question.
    */
   question: string | null
-  /** One of the CLI's footer lines was the last row. */
-  footer: boolean
   /** The prompt's own rows (the stillness is measured on these, not on the transcript above them). */
   region: string[]
   /**
@@ -518,19 +512,14 @@ function isQuestionHeader(row: string): boolean {
   return t[0] === '☐' || (t[0] === '←' && (t.includes('☐') || t.includes('☒')))
 }
 
-/** `❯ label`: the cursor column and the label's column; null when it is not a cursor row with something after it. */
-function promptCursor(row: string): { col: number; label: number } | null {
+/** `❯ label`: the label's column; null when it is not a cursor row with something after it. */
+function promptCursor(row: string): number | null {
   const l = lead(row)
   if (l.text[0] !== STRINGS.pointer) return null
   let k = 1
-  let lab = l.col + 1
-  while (k < l.text.length && SPACE.has(l.text[k] as string)) {
-    k++
-    lab++
-  }
-  if (lab <= l.col + 1 || k >= l.text.length) return null
-  if (startsWith(l.text.slice(k), '✔ ')) lab += 2
-  return { col: l.col, label: lab }
+  while (k < l.text.length && SPACE.has(l.text[k] as string)) k++
+  if (k === 1 || k >= l.text.length) return null
+  return l.col + k + (startsWith(l.text.slice(k), '✔ ') ? 2 : 0)
 }
 
 function isSibling(row: string, labelCol: number): boolean {
@@ -587,13 +576,10 @@ export function maskQueueCounter(rows: string[]): string[] {
   })
 }
 
-/**
- * The countdown row of Claude Code's own auto-block (` ⚠ Claude Code will automatically block this request in 1:54, …`): its
- * seconds, and the rows with its digits masked. Only a row that says "automatically block" is touched.
- */
 /** The longest auto-block countdown taken from the screen as one (a day); anything longer is not a countdown Claude Code draws. */
 export const MAX_COUNTDOWN_S = 24 * 3600
 
+/** The countdown row of Claude Code's own auto-block (` ⚠ Claude Code will automatically block this request in 1:54, …`): its seconds, and the rows with its digits masked. */
 export function maskCountdown(rows: string[]): { rows: string[]; seconds: number | null } {
   let seconds: number | null = null
   const masked = rows.map((row) => {
@@ -648,7 +634,7 @@ export function detectPrompt(rows: string[]): Prompt | null {
     // an input box is its block between two rules
     if (first > 0 && last + 1 < tail.length && isFrameRule(at(first - 1)) && isFrameRule(at(last + 1))) continue
     let siblings: number[] = []
-    for (let i = first; i <= last; i++) if (i !== c && isSibling(at(i), cur.label)) siblings.push(i)
+    for (let i = first; i <= last; i++) if (i !== c && isSibling(at(i), cur)) siblings.push(i)
     // the cursor alone under a second rule: its options are the block right above that rule
     let upper: number | null = null
     if (
@@ -661,7 +647,7 @@ export function detectPrompt(rows: string[]): Prompt | null {
       let uf = first - 2
       while (uf > 0 && !blank(at(uf - 1)) && !isFrameRule(at(uf - 1))) uf--
       const above: number[] = []
-      for (let i = uf; i <= first - 2; i++) if (isSibling(at(i), cur.label)) above.push(i)
+      for (let i = uf; i <= first - 2; i++) if (isSibling(at(i), cur)) above.push(i)
       if (above.length > 0) {
         siblings = above
         upper = uf
@@ -673,7 +659,7 @@ export function detectPrompt(rows: string[]): Prompt | null {
     const blockFirst = upper ?? first
     // where the options start: up from the first option while rows are options or their descriptions
     let top = seed
-    while (top > blockFirst && (isSibling(at(top - 1), cur.label) || lead(at(top - 1)).col > cur.label)) top--
+    while (top > blockFirst && (isSibling(at(top - 1), cur) || lead(at(top - 1)).col > cur)) top--
     // the question: the group of rows right above the options (blank rows skipped), its first row
     let q = top - 1
     while (q >= 0 && blank(at(q))) q--
@@ -689,11 +675,10 @@ export function detectPrompt(rows: string[]): Prompt | null {
       return null
     const footer = FOOTERS.includes(cleaned[tail.length - 1] as string)
     const kind = kindOf(region, questionRow === null ? null : (cleaned[questionRow] as string))
-    const signature = signatureOf(tail, start, top, cur.label, footer)
+    const signature = signatureOf(tail, start, top, cur, footer)
     return {
       kind,
       question: questionRow === null ? null : questionFrom(at(questionRow)),
-      footer,
       region,
       signature,
       hash: promptHash(signature),

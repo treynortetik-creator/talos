@@ -91,4 +91,21 @@ describe('github webhook normalizer', () => {
     )
     expect(other).toEqual([])
   })
+
+  it('an edited pull request mentions the owner only when the edit added the mention to its text', async () => {
+    const pr = {
+      title: 'Fix',
+      number: 7,
+      body: 'cc @octo-owner',
+      html_url: 'https://github.com/example-org/example-repo/pull/7',
+    }
+    const edit = (changes: unknown) =>
+      gh.normalize(
+        raw(body({ action: 'edited', pull_request: pr, changes, repository: repo }), hdr('pull_request')),
+        me,
+      )
+    expect((await edit({ body: { from: 'cc nobody' } })).map((e) => e.kind)).toEqual(['github.mention'])
+    expect(await edit({ body: { from: 'cc @octo-owner' } })).toEqual([])
+    expect(await edit({ title: { from: 'Old' } })).toEqual([])
+  })
 })

@@ -1,6 +1,6 @@
 // What the thread-session manager reads from the config each tick (split out of cli.ts): the dedicated threads, the live cap,
 // the start refused before it takes a slot, and whether Main runs in a mode no thread session can be held to.
-import { readFileSync, realpathSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AUTO_CONTINUE_AT_LIMIT_DEFAULT, dedicatedSettings, type MainLaunchConfig } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
@@ -12,7 +12,7 @@ import { processEnv } from './launch-env.ts'
 import { phoneThread, readAppConfig } from './notices.ts'
 import { kitVendor, permissionHookProblem } from './worker-hook.ts'
 import { enabledPluginKeys, threadPluginSplit } from './worker-mcp.ts'
-import { mainNarrowedMode, managedSettingsDir, workerFolderProblem } from './worker-policy.ts'
+import { mainNarrowedMode, managedSettingsDir, realOrNull, workerFolderProblem } from './worker-policy.ts'
 import {
   dedicatedMaxLive,
   dedicatedThreads,
@@ -161,16 +161,8 @@ export function workerConfigReaders(
     // resolved for a moment is no verdict: never a reason to stop a session that runs)
     parentFolderProblem: (parent: string) => {
       const c = launchCfg()
-      // for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
-      const real = (p: string) => {
-        try {
-          return realpathSync(p)
-        } catch {
-          return null
-        }
-      }
-      const r = real(parent)
-      if (!c || r === null || r === real(c.agentDir)) return null
+      const r = realOrNull(parent)
+      if (!c || r === null || r === realOrNull(c.agentDir)) return null
       return workerFolderProblem(parent, userHome, home)
     },
     mainNarrowed: () => {

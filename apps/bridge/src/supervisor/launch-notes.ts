@@ -1,6 +1,3 @@
-// What Main's launch says about itself, where the launch is made (worker-policy.ts mainArgsWithGuards): the audit line for what the
-// guards missed, and, when config.json could not be read, one audit line (which way the extra lock was kept) and, only when it was kept
-// on, one plain notice.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { MainLaunch } from '../guards/main-launch.ts'

@@ -43,10 +43,8 @@ function readSmall(path: string): Read {
   }
 }
 
-function wavesDone(progress: string): number {
-  const done = new Set<string>()
-  for (const m of progress.matchAll(/^\|\s*([1-8])\s*\|[^|\n]*\|\s*done\s*\|/gm)) done.add(m[1] as string)
-  return done.size
+function anyWaveDone(progress: string): boolean {
+  return /^\|\s*[1-8]\s*\|[^|\n]*\|\s*done\s*\|/m.test(progress)
 }
 
 /** True only for an agent folder that shows no setup at all. */
@@ -59,7 +57,7 @@ export function agentNeverSetUp(agentDir: string | undefined): boolean {
   if (!untuned) return false // someone made this agent their own
   const progress = readSmall(join(agentDir, 'wiki', '_onboarding-progress.md'))
   if (progress.kind === 'odd') return false
-  if (progress.kind === 'text' && wavesDone(progress.text) > 0) return false
+  if (progress.kind === 'text' && anyWaveDone(progress.text)) return false
   const state = readSmall(join(agentDir, '.agent-state', 'onboarding.json'))
   if (state.kind === 'odd') return false
   if (state.kind === 'missing') return true // the kit's "old agent" rule is the untuned CLAUDE.md and no wave above

@@ -74,7 +74,7 @@ struct ShellPaneGuiTests {
     /// What the page does: a JSON message, through the decoder the bridge uses. false = refused.
     @discardableResult
     func page(_ json: String) -> Bool {
-      guard let m = WebToNative.decode(json: Data(json.utf8)) else { return false }
+      guard let v = try? JSONSerialization.jsonObject(with: Data(json.utf8)), let m = WebToNative.decode(v) else { return false }
       c.nativeMessage(m)
       return true
     }

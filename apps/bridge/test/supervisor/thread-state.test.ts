@@ -142,9 +142,9 @@ describe('the seed', () => {
   it('a folder inherits earlier notes once and skips links', () => {
     const agent = tmp()
     const folder = tmp()
-    const seed = (id: string) => seedThreadState(folder, id, id, false, '.talos-threads', '', agent)
+    const seed = (id: string) => seedThreadState(folder, id, id, '.talos-threads', '', agent)
     const read = (id: string) => readFileSync(join(folder, '.talos-threads', `${id}.state.md`), 'utf8')
-    seedThreadState(agent, 'trip', 'Trip', false, undefined, 'starting notes')
+    seedThreadState(agent, 'trip', 'Trip', undefined, 'starting notes')
     seed('trip')
     writeFileSync(threadStatePath(agent, 'trip'), 'later')
     seed('trip')

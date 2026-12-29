@@ -38,24 +38,10 @@ final class FirstMouseButton: NSButton {
 }
 
 enum CompanionColors {
-  /// Bubble ground and text: the same in light and dark (spec 3.4). Contrast is measured in a test. Cream is the brand's
+  /// Bubble ground and text: the same in light and dark (spec 3.4). Cream is the brand's
   /// `--talos-cream` (apps/web/src/theme/tokens.css), and a test reads that file so the two cannot drift.
   static let ground = NSColor(srgbRed: 0x14 / 255.0, green: 0x11 / 255.0, blue: 0x10 / 255.0, alpha: 1)
   static let cream = NSColor(srgbRed: 0xF3 / 255.0, green: 0xE6 / 255.0, blue: 0xCF / 255.0, alpha: 1)
-
-  /// WCAG relative luminance contrast of two sRGB colors.
-  static func contrast(_ a: NSColor, _ b: NSColor) -> Double {
-    func lum(_ c: NSColor) -> Double {
-      let s = c.usingColorSpace(.sRGB) ?? c
-      func ch(_ v: CGFloat) -> Double {
-        let x = Double(v)
-        return x <= 0.03928 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
-      }
-      return 0.2126 * ch(s.redComponent) + 0.7152 * ch(s.greenComponent) + 0.0722 * ch(s.blueComponent)
-    }
-    let (l1, l2) = (lum(a), lum(b))
-    return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
-  }
 }
 
 /// The bubble: black ground, cream text, a 1.5 px cream inner line, system font, one line (spec 3.4).

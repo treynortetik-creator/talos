@@ -146,8 +146,6 @@ export type TmuxSourceOptions = {
   env?: Record<string, string | undefined>
   /** Test seam: extra attach flags, for a flag tmux refuses (an old tmux). Production passes none. */
   extraArgs?: string[]
-  /** How many lines of history a keyframe carries above the screen. */
-  historyLines?: number
   /** Where a fixed line goes when the view's own work fails (never pane content or an exception's text). */
   log?: (line: string) => void
 }
@@ -191,11 +189,10 @@ export function askOn<T>(
   stdin: { write(data: string): unknown },
   cmd: string,
   ended: () => boolean,
-  gone?: T,
 ): Promise<T | null> {
   if (!isAllowedControlCommand(cmd)) return Promise.resolve(null)
   return new Promise((res) => {
-    if (ended()) return res(gone ?? null)
+    if (ended()) return res(null)
     waiters.push(res as (r: T) => void)
     try {
       writeControl(stdin, cmd)
@@ -311,7 +308,7 @@ export function tmuxSourceOpener(o: TmuxSourceOptions): OpenSource {
           // the cursor a little ahead of the picture, so then it is asked again (three tries; the last one is taken as it is).
           for (let attempt = 0; attempt < 3; attempt++) {
             const [cap, cur] = await Promise.all([
-              ask(controlCommands.capture(paneId, o.historyLines ?? HISTORY_LINES)),
+              ask(controlCommands.capture(paneId, HISTORY_LINES)),
               ask(controlCommands.cursor(paneId)),
             ])
             if (!cap?.ok || !cur?.ok) return null

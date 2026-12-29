@@ -41,11 +41,10 @@ export function lineWire(o: {
   onRequest: (method: string, params: unknown, id: string | number) => unknown
   /** The talk ended without `close`: once. */
   onEnd: (why: Error) => void
-  maxLineBytes?: number
   /** Each message says `jsonrpc: "2.0"` (ACP); Codex leaves it out. */
   jsonrpc?: true
 }): Wire {
-  const max = o.maxLineBytes ?? MAX_INCOMING_MESSAGE_BYTES
+  const max = MAX_INCOMING_MESSAGE_BYTES
   const pending = new Map<string, { resolve(v: unknown): void; reject(e: Error): void }>()
   const decoder = new StringDecoder('utf8')
   let nextId = 1

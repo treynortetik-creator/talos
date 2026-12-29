@@ -3,11 +3,9 @@
 // fact, not who did it (the agent, a terminal, a hand edit all look the same), so the CLI posts nothing. Rows are fixed templates; the
 // only text that is not ours is a validated peer name or a device label with its odd characters taken out. No url, conn id or secret.
 // Compared against a snapshot kept in kv, so a restart re-posts nothing and a change made while the bridge was down is told once at the
-// next start. Called from the bridge's poll (every 10 s, and at once on a change in the Talos home: bridge.ts noteTrust). What is told:
-// a peer added, removed, or changed (its url's host, its url on the same host, its daily cap, or its fleet mark), an inbox made, removed or replaced (a new conn id under the same
-// name), an approved device revoked, and an AGENT run of `peer rotate` (it leaves a `secret_file` mark in the inbox record with a newer
-// time). A `peer rotate` typed in a terminal changes nothing this bridge can see (the relay swaps the secret, the record stays the
-// same), so it has no row.
+// next start. Called from the bridge's poll (every 10 s, and at once on a change in the Talos home: bridge.ts noteTrust). An AGENT run
+// of `peer rotate` leaves a `secret_file` mark in the inbox record with a newer time and is told; a `peer rotate` typed in a terminal
+// changes nothing this bridge can see (the relay swaps the secret, the record stays the same), so it has no row.
 import { createHash } from 'node:crypto'
 import { ConnId, PeerName } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'

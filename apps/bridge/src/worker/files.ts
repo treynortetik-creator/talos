@@ -30,9 +30,6 @@ import { workerDir } from './nonce.ts'
 export { NONCE_IN_FILE, readNonce, workerDir } from './nonce.ts'
 
 export const workersJsonPath = (home: string) => join(home, 'workers.json')
-/** The live bridge's hub socket, in its own folder (config.ts `hubSock`); `hubSockLegacyPath` is where it was before. */
-export const hubSockPath = (home: string) => join(home, 'run', 'hub.sock')
-export const hubSockLegacyPath = (home: string) => join(home, 'hub.sock')
 
 /** A stopped receiver has a known next launch only when neither registry still names a running query. */
 export function workerAwaitingLaunch(home: string, thread: string, runtime: 'cli' | 'sdk', now: number): boolean {
@@ -119,17 +116,11 @@ export const sdkWorkersPath = (home: string) => join(home, SDK_WORKERS_FILE)
 
 /** The session id the runner holds for an SDK thread now (sdk-workers.json), or undefined: no entry, or none readable. */
 export function sdkLiveSessionId(home: string, thread: string): string | undefined {
-  try {
-    const all = (
-      JSON.parse(readFileSync(sdkWorkersPath(home), 'utf8')) as {
-        threads?: Record<string, { session_id?: unknown } | undefined>
-      }
-    ).threads
-    const id = all?.[thread]?.session_id
-    return typeof id === 'string' && id !== '' ? id : undefined
-  } catch {
-    return undefined
-  }
+  const all = readJsonFile<{ threads?: Record<string, { session_id?: unknown } | undefined> }>(
+    sdkWorkersPath(home),
+  )?.threads
+  const id = all?.[thread]?.session_id
+  return typeof id === 'string' && id !== '' ? id : undefined
 }
 
 /**
@@ -137,14 +128,9 @@ export function sdkLiveSessionId(home: string, thread: string): string | undefin
  * hold exists exactly while the thread has left `sdk` and the runner has not yet let go.
  */
 export function sdkSwitchingUntil(home: string, thread: string): number | null {
-  try {
-    const all = (JSON.parse(readFileSync(sdkWorkersPath(home), 'utf8')) as { threads?: Record<string, unknown> })
-      .threads
-    const v = (all?.[thread] as { sdk_switching_until?: unknown } | undefined)?.sdk_switching_until
-    return typeof v === 'number' && Number.isFinite(v) ? v : null
-  } catch {
-    return null
-  }
+  const all = readJsonFile<{ threads?: Record<string, unknown> }>(sdkWorkersPath(home))?.threads
+  const v = (all?.[thread] as { sdk_switching_until?: unknown } | undefined)?.sdk_switching_until
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
 }
 
 /** The threads whose runtime is `sdk` in config.json now (none when it cannot be read: nothing is then the runner's to prove). */

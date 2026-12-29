@@ -29,11 +29,7 @@ let refusalLogged = false
 /** The whole discovery's budget: stays well inside the app's SCHEDULES_ANSWER_MS (test/schedules/discovery-budget). */
 export const DISCOVERY_TOTAL_MS = 10_000
 
-/**
- * The whole discovery's budget in ms. The product's is DISCOVERY_TOTAL_MS. When a test gives `timeoutMs` (a test seam only), the
- * whole run is max(DISCOVERY_TOTAL_MS, 2 x timeoutMs), so a widened per-call budget is not cut short by the fixed total.
- * `totalMs`, when given, wins.
- */
+/** The whole discovery's budget in ms: `totalMs` when given, else widened to 2 x a test's `timeoutMs` so it is not cut short. */
 export function discoveryTotalMs(deps: { timeoutMs?: number; totalMs?: number }): number {
   if (deps.totalMs !== undefined) return deps.totalMs
   return deps.timeoutMs ? Math.max(DISCOVERY_TOTAL_MS, 2 * deps.timeoutMs) : DISCOVERY_TOTAL_MS

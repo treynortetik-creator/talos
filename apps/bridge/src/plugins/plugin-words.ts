@@ -1,10 +1,8 @@
 // What the owner reads about adding a plugin to his agent (agent-plugins.ts, and the Settings plugin list in the app), in ONE place. The card
 // names the exact command the bridge runs on his tap; the warning is plain, one tick, never a refusal (Pantheon, 2026-11-26).
 export const PLUGIN_WORDS = {
-  /** On the card, and in the Settings list line for an enabled plugin that has such a hook. Exactly these words. */
+  /** On the card. Exactly these words. */
   approves: 'This plugin can approve tool calls without asking your phone.',
-  /** The Settings list line (the app draws it under the plugin's name). */
-  approvesLine: 'Can approve tool calls without asking your phone',
   title: (plugin: string) => `Add the ${plugin} plugin to your agent?`,
   summary:
     'It is installed for your agent: thread sessions load it (a running one restarts after its turn) and Main loads it after its next restart or reload. Plugin code runs with your agent’s rights.',
@@ -74,7 +72,6 @@ export const PLUGIN_WORDS = {
     keys.length === 1
       ? `${keys[0]} is not installed on this computer yet, so it is left out of the launch until it is`
       : `${keys.join(', ')} are not installed on this computer yet, so they are left out of the launch until they are`,
-  notSigned: 'This approval was not signed by your device.',
   restarted:
     'The bridge restarted while this was running, so it is not known whether the plugin was added. Look in Settings > Session > Plugins, and ask again if it is not there.',
 } as const

@@ -2,20 +2,13 @@
 // inbound queue, so other sessions go on. Everything that acts on the same session must keep its place behind such a message: a stop sent after a message
 // must stop that message's turn, not run first and let the message start a fresh one.
 //
-// - message: always on its session's lane.
-// - session and thread-session controls, card answers: on their session's lane while it has
-//   work queued, inline on the serial queue as before when it has none (a card answer with files, which are fetched
-//   first, is always on it). A session control
-//   acts on main's session, so it also waits on main's lane.
-// - frames that can touch any session (a config patch or a settings card's answer, a notification action whose thread
-//   is only known after its check, an agent restart): wait until every lane is idle, then run inline. That holds the
-//   serial queue while a lane finishes its delivery. A notification Reply, once checked,
-//   goes on its session's lane like any message (inbound-cards.ts).
+// Each frame's lane is decided by `lanePlan` below. A notification Reply, once checked, goes on its session's lane like
+// any message (inbound-cards.ts).
 // A message can also give its lane up for a while: it waits, up to 2 minutes, behind an earlier message of its thread whose
 // hand-over failed (inbound-reask.ts). A frame the owner acts with (`ownerActs`) does not overtake such a message: on its lanes,
 // the waiting ones are handed over first and then it runs (Inbound.releaseHeld).
 //
-// - anything else (an integration event, a digest, a share, a problem report: frames for main's session): behind every
+// Anything else (an integration event, a digest, a share, a problem report: frames for main's session): behind every
 //   lane that has work queued (a thread's message may yet fall back to main), inline as before when
 //   none has. A replay is told in the order it was sent.
 import { leadThreadFor } from '@talos-app/protocol'
@@ -57,6 +50,8 @@ export function lanePlan(ctx: BridgeContext, it: Item): LanePlan {
     case 'config.patch':
     case 'native.act':
     case 'agent.recover':
+      // these can touch any session (a notification action's thread is only known after its check; a restart ends them
+      // all): wait until every lane is idle
       return 'barrier'
     default:
       // everything else that reaches a session reaches main's (an integration event, a digest, a share, a problem

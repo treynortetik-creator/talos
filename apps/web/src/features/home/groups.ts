@@ -4,7 +4,7 @@ import { liveSessionWait, ownValue, threadsWaitingWithoutCard } from '@talos-app
 import { finishedAt } from '../../lib/cardCache.ts'
 import type { ClientState } from '../../lib/client.ts'
 import { calendarDays } from '../../lib/format.ts'
-import { freshStatus, STALE_STATUS_MS } from '../../lib/threadStatus.ts'
+import { freshStatus } from '../../lib/threadStatus.ts'
 import { awaitsOwner, isAltered } from '../cards/logic.ts'
 import { type MainWait, mainWaitThread } from '../thread-sessions/mainWait.ts'
 import { sessionWords } from '../thread-sessions/words.ts'
@@ -38,8 +38,6 @@ export type HomeModel = {
   /** "Up next" tab: queued threads, and what the owner snoozed (threads, open cards, inbox items). */
   upNext: HomeRow[]
 }
-
-export { STALE_STATUS_MS }
 
 type Input = Pick<ClientState, 'cards' | 'threads' | 'statuses' | 'unread' | 'inbox'> &
   Partial<Pick<ClientState, 'connection' | 'presence'>> & {

@@ -30,10 +30,6 @@ export class MainTurnMarker {
       stopped?: boolean
     }>(this.file)
   }
-  /** False until a start has named the file. */
-  get ready() {
-    return this.file !== undefined
-  }
   /**
    * Writes the marker. Never throws: a turn, a restart and a shutdown go on without it when the disk is full. A failed write is
    * audited once until one works again, and tried again with the next refresh.

@@ -137,9 +137,7 @@ import sys
 pats = load(sys.argv[1])
 rc = 0
 for line in sys.stdin.read().splitlines():
-    # Strip a './' prefix, NEVER bare leading dots -- lstrip('./') would turn '.env' into
-    # 'env' and '.claude/x' into 'claude/x', and this command would then confidently give
-    # the right answer for the wrong path. Caught 2026-09-04.
+    # Strip a './' prefix, NEVER bare leading dots: lstrip('./') would turn '.env' into 'env'.
     rel = line.strip()
     while rel.startswith('./'):
         rel = rel[2:]
@@ -310,9 +308,7 @@ for root, dirs, files in os.walk(src):
     # .git is enormous and is never kit content; skip the walk, not just the copy
     dirs[:] = [d for d in dirs if not (rel_root == '' and d == '.git')]
     for name in files:
-        # NOT lstrip('./') -- that strips leading dots too, turning '.claude/agents/x' into
-        # 'claude/agents/x', which sails straight past the '.claude/' rule and lands the file
-        # in a directory that does not exist. Caught 2026-09-04 by reading a dry-run plan.
+        # NOT lstrip('./'): it strips leading dots too, so '.claude/agents/x' would slip past the '.claude/' rule.
         rel = (rel_root + '/' + name) if rel_root else name
         s = os.path.join(root, name)
         if relpats and verdict(rel, relpats)[0]:
@@ -360,14 +356,8 @@ n_only=$(grep -c '^ONLY-IN-INSTALL	' "$PLAN")
 n_skip=$(grep -c '^SKIPPED-NOT-KIT	' "$PLAN")
 
 # A source stamped kind=upgrade is expected to have had .upgradeignore applied already, so our
-# matcher should find nothing protected inside it. When it does, note it -- but do NOT refuse.
-#
-# 2026-09-04: this WAS a hard refusal, and it broke a build that overlaid an upgrade stamp onto a
-# full tree and self-tested the result: that tree holds every kit file AND carries kind=upgrade,
-# so it trips a check whose premise ("stamped upgrade, therefore already filtered") is false for
-# it. The same shape appears in any upgraded folder. Refusing bought nothing either: the protection is that these
-# files are skipped and then re-verified byte-for-byte after the write, which happens anyway.
-# A guard that blocks a valid case and guards nothing is worse than the warning it replaced.
+# matcher should find nothing protected inside it. When it does, note it -- but do NOT refuse: an upgrade overlaid onto a
+# full kit trips this legitimately, and the protected files are skipped and re-verified byte-for-byte after the write anyway.
 if [ "$NEW_KIND" = upgrade ] && [ "$n_prot" -gt 0 ]; then
   printf '  note: bundle is stamped kind=upgrade yet %d of its files match .upgradeignore.\n' "$n_prot"
   printf '        Expected when an upgrade has been overlaid onto a full kit. They are skipped either way.\n'

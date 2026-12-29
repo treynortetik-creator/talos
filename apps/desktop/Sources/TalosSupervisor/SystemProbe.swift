@@ -114,7 +114,7 @@ public final class LiveSystem: SystemProbe, @unchecked Sendable {
         else { continue }
         // no -f and no environment of the owner's: only the list is asked, and a server that does not answer says nothing
         let r = ProcessRunner.run([tmux, "-S", path, "list-panes", "-a", "-F", TmuxPane.format], env: ["PATH": "/usr/bin:/bin"], timeout: 3)
-        switch Self.paneListing(socket: path, status: r.status, timedOut: r.timedOut, stdout: r.out, talosServerRuns: { Self.talosServerRuns() }) {
+        switch Self.paneListing(socket: path, status: r.status, timedOut: r.timedOut, stdout: r.out, talosServerRuns: { TmuxServerCheck.runs(socket: TmuxCommands.defaultSocket) }) {
         case .panes(let p): panes += p
         case .noServer: break
         case .unknown: return nil
@@ -140,13 +140,6 @@ public final class LiveSystem: SystemProbe, @unchecked Sendable {
     if status == 0 { return .panes(TmuxPane.parse(socket: socket, output: stdout)) }
     if (socket as NSString).lastPathComponent == TmuxCommands.defaultSocket { return talosServerRuns() ? .unknown : .noServer }
     return .noServer
-  }
-
-  /// Whether a tmux server process for Talos's own socket runs (the server keeps its argv while it refuses connections). Unreadable: yes.
-  static func talosServerRuns() -> Bool {
-    let r = ProcessRunner.run(["/bin/ps", "-u", "\(getuid())", "-o", "command="], env: ["PATH": "/usr/bin:/bin"], timeout: 5)
-    guard r.ok else { return true }
-    return TmuxPtyHost.listsServer(r.out, socket: TmuxCommands.defaultSocket)
   }
 
   public func signalOther(_ target: OtherTarget, _ sig: Int32) -> Bool {

@@ -19,7 +19,7 @@ export const RAILWAY_OPERATIONS = Object.freeze({
   projectToken: 'query ProjectToken { projectToken { projectId environmentId } }',
   me: 'query Me { me { id } }',
   project:
-    'query Project($id: String!) { project(id: $id) { id name environments { edges { node { id name } } } services { edges { node { id name } } } } }',
+    'query Project($id: String!) { project(id: $id) { id environments { edges { node { id name } } } services { edges { node { id name } } } } }',
   service:
     'query Service($id: String!) { service(id: $id) { id name projectId serviceInstances { edges { node { environmentId } } } } }',
   domains:
@@ -195,12 +195,10 @@ export class Railway {
   }
 
   async project(id: string): Promise<{
-    name: string
     environments: Array<{ id: string; name: string }>
     services: Array<{ id: string; name: string }>
   }> {
     const p = (await this.call('project', { id })).project as {
-      name?: unknown
       environments?: { edges?: Array<{ node?: { id?: unknown; name?: unknown } }> }
       services?: { edges?: Array<{ node?: { id?: unknown; name?: unknown } }> }
     } | null
@@ -211,7 +209,7 @@ export class Railway {
           ? [{ id: x.node.id, name: plainLine(x.node.name) }]
           : [],
       )
-    return { name: plainLine(String(p.name ?? '')), environments: list(p.environments), services: list(p.services) }
+    return { environments: list(p.environments), services: list(p.services) }
   }
 
   async service(id: string): Promise<{ id: string; name: string; projectId: string; environmentIds: string[] }> {

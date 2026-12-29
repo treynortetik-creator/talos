@@ -44,7 +44,7 @@ struct ForcedUpdateWaitTests {
   @Test func updateNowWithADraftDoesNotWaitOnItSavesItAndGoes() throws {
     let r = try Rig()
     let d = Drafts()
-    r.busy.set([AutoUpdate.mainDraftReason, "main running"])  // unsent text in Main's box, and a turn running (#1827: it holds nothing)
+    r.busy.set([UpdateWaitReason.mainDraft.logToken, "main running"])  // unsent text in Main's box, and a turn running (#1827: it holds nothing)
     let u = try Self.ready(r, d)
     u.updateNow()
     u.queue.sync {}
@@ -59,13 +59,13 @@ struct ForcedUpdateWaitTests {
     let d = Drafts()
     d.plan.set(.cannotKeep)
     d.keepAnswer.set(.cannotKeep)
-    r.busy.set([AutoUpdate.mainDraftReason, "main keys"])
+    r.busy.set([UpdateWaitReason.mainDraft.logToken, "main keys"])
     let u = try Self.ready(r, d)
     u.updateNow()
     u.queue.sync {}
     #expect(u.status == .waitingForTurn(version: "1.5.0", why: ["main keys"], draft: .cannotKeep))
     #expect(u.status.words.detail.contains("couldn\u{2019}t keep a copy of your unsent text"))
-    r.busy.set([AutoUpdate.mainDraftReason])
+    r.busy.set([UpdateWaitReason.mainDraft.logToken])
     for _ in 0..<6 { Self.step(r, u) }
     #expect(r.spawns.get().count == 1, "still updates")
     #expect(r.posts.get().contains(AutoUpdate.draftLostLine), "and says the text is gone")
@@ -74,7 +74,7 @@ struct ForcedUpdateWaitTests {
   @Test func theAutomaticPathStillWaitsOnADraftAndSavesNothing() throws {
     let r = try Rig()
     let d = Drafts()
-    r.busy.set([AutoUpdate.mainDraftReason])
+    r.busy.set([UpdateWaitReason.mainDraft.logToken])
     let u = try Self.ready(r, d)  // no Update now
     for _ in 0..<12 { Self.step(r, u) }
     #expect(r.spawns.get().isEmpty && d.kept.get() == 0)

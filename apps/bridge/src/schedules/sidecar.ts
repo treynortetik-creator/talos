@@ -60,8 +60,6 @@ export type RunNote = {
   started_at: string
   trigger: 'clock' | 'run_now'
   status?: 'ok' | 'failed' | 'timed_out' | 'session_ended' | 'running' | 'skipped'
-  /** A heartbeat slot that did not run because the earlier wake still held the claim: no source was read. */
-  busy?: boolean
   /** The bridge sent the agent a wake for this run (whatever the run's outcome says: a failed source makes it `partial`). */
   wake?: boolean
   summary?: string
@@ -205,10 +203,6 @@ export class Sidecar {
     return !this.dirty || this.save()
   }
 
-  /** Every job the sidecar holds a thread for. */
-  jobThreads(): Record<string, { thread_id: string | null; memory?: true; epoch?: string }> {
-    return this.data.jobs
-  }
   threadOf(id: string): string | null {
     return this.data.jobs[id]?.thread_id ?? null
   }

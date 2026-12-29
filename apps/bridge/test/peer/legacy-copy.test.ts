@@ -21,7 +21,7 @@ import type { SecretStore } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../../src/config-file.ts'
 import { PEER_SECRET_SERVICE, peerSecretAccount } from '../../src/peer/records.ts'
-import { PEER_COPIED_FILE, peerScopedStore, peerSecretWasCopied } from '../../src/peer/secret-store.ts'
+import { PEER_COPIED_FILE, peerCopyState, peerScopedStore } from '../../src/peer/secret-store.ts'
 import { homeScopedService } from '../../src/secrets/home-scope.ts'
 
 const SVC = PEER_SECRET_SERVICE
@@ -89,7 +89,7 @@ describe('a non-default home copies a legacy peer secret it has a peer entry for
     expect(await store(kc, t.custom, t.account, (l) => logs.push(l)).get(SVC, ACC)).toBe(S1)
     expect(own(kc, t.custom)).toBe(S1)
     expect(legacy(kc)).toBe(S1) // never deleted
-    expect(peerSecretWasCopied(t.custom, 'atlas')).toBe(true)
+    expect(peerCopyState(t.custom, 'atlas')).not.toBe('none')
     expect(logs[0]).not.toContain(S1)
     expect(readFileSync(join(t.custom, PEER_COPIED_FILE), 'utf8')).not.toContain(S1)
     expect((statSync(join(t.custom, PEER_COPIED_FILE)).mode & 0o777).toString(8)).toBe('600')

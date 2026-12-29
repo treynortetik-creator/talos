@@ -38,6 +38,17 @@ struct MainFirstStartTests {
     #expect(FirstStartCheck.state(r.sup.status) == .signIn)
   }
 
+  @Test func signingInAfterStopDoesNotStartTheAgent() throws {
+    let r = try Rig(.tmux, scenario: "main-first-start.sh", env: ["FAKE_FS_END": "login-method"]); defer { r.teardown() }
+    r.start()
+    #expect(r.wait(25) { r.sup.status.needsYou == .dialog(Supervisor.signInLabel) }, "audit: \(r.audit)")
+    r.sup.stop()
+    #expect(r.wait(10) { r.sup.status.phase == .stopped(.user) }, "\(r.sup.status.phase)")
+    r.sup.restartAfterSignIn()
+    Thread.sleep(forTimeInterval: 0.6)  // timing-ok: a negative window, nothing may start in it
+    #expect(r.sup.status.phase == .stopped(.user), "\(r.sup.status.phase)")
+  }
+
   @Test func theApiKeyQuestionIsAPopupAndOnlyItsClickPressesAnything() throws {
     let keys = KeyLog()
     defer { keys.remove() }

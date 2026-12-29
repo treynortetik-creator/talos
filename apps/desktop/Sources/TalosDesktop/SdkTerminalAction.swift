@@ -9,7 +9,8 @@ import TalosSupervisor
 enum SdkTerminalAction {
   static func open(_ thread: String, model: SupervisorController) {
     let home = model.workersHome
-    switch SdkTerminalFlip.open(talosHome: home, thread: thread, nowMs: Date().timeIntervalSince1970 * 1000) {
+    let on = SdkDefault.read(atPath: SupervisorController.configPath)
+    switch SdkTerminalFlip.open(talosHome: home, thread: thread, nowMs: Date().timeIntervalSince1970 * 1000, sdkDefault: on) {
     case .flipped:
       _ = model.workers?.requestResume(thread)
       TerminalWindowController.shared.attach(model: model)

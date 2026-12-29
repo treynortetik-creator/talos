@@ -10,10 +10,9 @@ final class ScreenHost: PtyHost, @unchecked Sendable {
   private var rows: [String]?
   private var sentKeys: [[UInt8]] = []
   init(_ base: PtyHost) { self.base = base }
-  var screen: [String]? {
-    get { lock.withLock { rows } }
-    set { lock.withLock { rows = newValue } }
-  }
+  var screen: [String]? { get { lock.withLock { rows } } set { lock.withLock { rows = newValue } } }
+  private var escapedRows: [String]?
+  var coloured: [String]? { get { lock.withLock { escapedRows } } set { lock.withLock { escapedRows = newValue } } }
   var sent: [String] { lock.withLock { sentKeys.map { String(decoding: $0, as: UTF8.self) } } }
   var kind: HostKind { base.kind }
   func start(executable: String, args: [String], env: [String: String], cwd: String) throws {
@@ -23,12 +22,10 @@ final class ScreenHost: PtyHost, @unchecked Sendable {
     try base.restart(executable: executable, args: args, env: env, cwd: cwd)
   }
   func attachIfRunning() -> Bool { base.attachIfRunning() }
-  func send(keys: [UInt8]) -> SendOutcome {
-    lock.withLock { sentKeys.append(keys) }
-    return .sent
-  }
+  func send(keys: [UInt8]) -> SendOutcome { lock.withLock { sentKeys.append(keys) }; return .sent }
   func sendDialogKey(_ key: DialogKey) -> SendOutcome { base.sendDialogKey(key) }
   func visibleRows() -> [String]? { screen ?? base.visibleRows() }
+  func visibleRowsEscaped() -> [String]? { coloured }
   func lastOutputAt() -> Date? { base.lastOutputAt() }
   func terminate(graceSeconds: Double) { base.terminate(graceSeconds: graceSeconds) }
   func close() { base.close() }
@@ -36,10 +33,7 @@ final class ScreenHost: PtyHost, @unchecked Sendable {
   func clientActivity() -> Double? { base.clientActivity() }
   func clientActivities() -> [Double]? { base.clientActivities() }
   var childPid: Int32? { base.childPid }
-  var onExit: (@Sendable (ExitInfo) -> Void)? {
-    get { base.onExit }
-    set { base.onExit = newValue }
-  }
+  var onExit: (@Sendable (ExitInfo) -> Void)? { get { base.onExit } set { base.onExit = newValue } }
   func setMarker(_ key: String, _ value: String) { base.setMarker(key, value) }
   func marker(_ key: String) -> String? { base.marker(key) }
 }
@@ -56,11 +50,7 @@ struct MainDraftKeepTests {
     DraftDigests.store = MemoryDraftDigest()  // never the real Keychain
     let r = try Rig(.tmux, scenario: "idle.sh") { c in c.args = ["--dangerously-skip-permissions"] }
     var made: ScreenHost?
-    r.wrapHost = {
-      let h = ScreenHost($0)
-      made = h
-      return h
-    }
+    r.wrapHost = { let h = ScreenHost($0); made = h; return h }
     r.makeSupervisor()
     r.start()
     #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase())")
@@ -71,12 +61,7 @@ struct MainDraftKeepTests {
     let (r, host) = try rig()
     defer { r.teardown() }
     let path = r.sup.draftNotePath
-    func ticks() {
-      for _ in 0..<10 {
-        r.sup.tickNow()
-        usleep(20_000)
-      }
-    }
+    func ticks() { for _ in 0..<10 { r.sup.tickNow(); usleep(20_000) } }
     // an unreadable box cannot be kept, an empty one is nothing to keep
     host.screen = ["nothing like a box here"]
     #expect(r.sup.draftPlanForUpdate() == .cannotKeep)
@@ -113,6 +98,10 @@ struct MainDraftKeepTests {
     host.screen = Array(rows[ruleAt...])
     #expect(r.sup.keepDraftForUpdate(version: "1.5.2") == .keep)
     #expect(DraftNote.read(path: path, forVersion: "1.5.2")?.partial == true)
+    // Claude's grey suggestion in an empty box is not the owner's text
+    host.coloured = TmuxCommands.parseCapture(try SuggestionScreen.escaped()); host.screen = host.coloured?.map(InputBoxAttributes.stripEscapes)
+    #expect(r.sup.draftPlanForUpdate() == .none && r.sup.keepDraftForUpdate(version: "1.5.3") == .none)
+    host.coloured = nil
     // a planted file that would SEND a message as the owner if it were ever typed, even with a matching digest
     let planted = DraftNote(version: "1.5.0", text: "do the thing\r", partial: false, saved_at: Date().timeIntervalSince1970)
     #expect(DraftNote.write(planted, to: path))

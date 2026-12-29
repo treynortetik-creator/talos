@@ -1,5 +1,5 @@
 // Message frames: the stored copy of an owner message, the agent reply, voice transcripts and delivery receipts.
-// Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
+// Handlers of the frame switch in socket-dispatch.ts, which dispatches to them. Each reads the closure through ctx.
 import { type FrameOf, isSpokenFollowUp, ownValue, sanitizePaneLines } from '@talos-app/protocol'
 import { noteLanded, useLiveReply } from '../features/threads/liveReply.ts'
 import { useQuietLines } from '../features/threads/quietLines.ts'
@@ -35,7 +35,6 @@ export function onMessageStored(ctx: FrameContext, frame: FrameOf<'message.store
     if (isCatchup) noteUnreadSeq(frame.message.thread_id, seq)
     else bumpUnread(frame.message.thread_id, seq)
   }
-  return
 }
 
 export function onReply(ctx: FrameContext, frame: FrameOf<'reply'>, isCatchup: boolean): void {
@@ -56,7 +55,6 @@ export function onReply(ctx: FrameContext, frame: FrameOf<'reply'>, isCatchup: b
     if (isCatchup) noteUnreadSeq(frame.message.thread_id, frame.relay?.seq)
     else bumpUnread(frame.message.thread_id, frame.relay?.seq)
   }
-  return
 }
 
 export function onTranscript(ctx: FrameContext, frame: FrameOf<'transcript'>): void {
@@ -66,7 +64,6 @@ export function onTranscript(ctx: FrameContext, frame: FrameOf<'transcript'>): v
     transcript: { text: frame.text, engine: frame.engine, status: frame.status },
   }))
   bumpSeq(frame)
-  return
 }
 
 /** The last lines of a quiet pane for a notice (an ephemeral frame): kept in memory under the notice's id, cleaned again, never a row. */
@@ -111,5 +108,4 @@ export function onReceipt(ctx: FrameContext, frame: FrameOf<'receipt'>): void {
   // A relay that stores receipts stamps them. One that is the newest stored frame must move `lastSeq`, or every later
   // hello asks for it again. A receipt from a relay that does not store them has no seq and moves nothing.
   bumpSeq(frame)
-  return
 }

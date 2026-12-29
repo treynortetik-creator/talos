@@ -1,6 +1,5 @@
-// The relay's own limits (BUFFER_DAYS, MEDIA_MAX_MB), read from GET /api/status `limits`. Copy that used to
-// say "7 days" and "50 MB" as if they were fixed now says the real number, and falls back to exactly those old words when
-// the relay is older and sends no `limits` (audit M34). One fetch per page load, shared by every caller.
+// The relay's own limits (BUFFER_DAYS, MEDIA_MAX_MB), read from GET /api/status `limits`. Falls back to "7 days" and
+// "50 MB" when the relay is older and sends no `limits`. One fetch per page load, shared by every caller.
 import type { RelayLimitsT } from '@talos-app/protocol'
 import { useEffect, useSyncExternalStore } from 'react'
 import { fetchStatus } from './useHealthStatus.ts'

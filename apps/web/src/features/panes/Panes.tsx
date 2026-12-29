@@ -25,7 +25,6 @@ import { closeShellPane, TerminalSlot } from './TerminalSlot.tsx'
 export const PANE_TEXT = {
   toolbar: 'Panes',
   column: 'Panes',
-  add: 'Add a pane',
   collapse: (t: string) => `Collapse ${t}`,
   expand: (t: string) => `Expand ${t}`,
   close: (t: string) => `Close ${t}`,

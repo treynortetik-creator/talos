@@ -8,16 +8,9 @@ import { askOwnerText } from '../screen-consent.ts'
 import { fail, ok, type ToolResult } from './common.ts'
 import { type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 
-/** Tests replace the transport (one object, shared with the consent cards). */
-export { screenTransport }
-
 const base = { group: 'screen', headless: false, ...WORKER_NO_THREAD, instructions: null, told: [] } as const
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-
-async function send(ctx: BridgeContext, req: Record<string, unknown>): Promise<ScreenAnswer> {
-  return await screenTransport.request(ctx, req)
-}
 
 /**
  * A refusal, in one sentence. An app the Mac measured and found off the list is put to the owner as a card (once per app per
@@ -64,7 +57,7 @@ export const screenShot: ToolRecord = {
         return fail('region needs x, y, width and height as numbers. Nothing was done.')
       area = { kind: 'region', x: r.x, y: r.y, width: r.width, height: r.height }
     }
-    const a = await send(ctx, { op: 'shot', area })
+    const a = await screenTransport.request(ctx, { op: 'shot', area })
     if (!a.ok) return refused(ctx, a)
     const b = a.body
     const png = b.png_base64
@@ -119,7 +112,7 @@ function inputTool(
     async handler(ctx, args): Promise<ToolResult> {
       const req = build(args)
       if (typeof req === 'string') return fail(`${req} Nothing was done.`)
-      const a = await send(ctx, req)
+      const a = await screenTransport.request(ctx, req)
       if (!a.ok) return refused(ctx, a)
       const r = done(args, a.body)
       return typeof r === 'string' ? ok(r) : r
@@ -200,7 +193,7 @@ export const screenApps: ToolRecord = {
     'List the apps running on this Mac, and which of them the screen tools may show and control (allowed: any app, except the list-only ones, while "Let my agent use any app" is on; otherwise the apps on this Mac\'s allowed list).',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   async handler(ctx): Promise<ToolResult> {
-    const a = await send(ctx, { op: 'apps' })
+    const a = await screenTransport.request(ctx, { op: 'apps' })
     if (!a.ok) return refused(ctx, a)
     const apps = Array.isArray(a.body.apps) ? (a.body.apps as Array<Record<string, unknown>>) : null
     if (!apps) return fail(refusalText({ code: 'bad_answer', text: '' }))

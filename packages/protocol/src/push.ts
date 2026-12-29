@@ -122,8 +122,6 @@ export const PUSH_TEMPLATES = Object.keys(PUSH_TEMPLATE_FLAGS) as PushTemplate[]
 
 /** Templates that open Settings -> Health. `session_stopped` gets the same deep link. */
 export const HEALTH_TEMPLATES = ['session_stopped', 'mod_quiet', 'mac_back', 'disk_low'] as const
-/** Mac-side health templates: they respect the quiet window and are rate-limited. */
-export const MAC_SIDE_HEALTH_TEMPLATES = ['session_stopped', 'mod_quiet', 'mac_back', 'disk_low'] as const
 
 /**
  * What the relay wants to tell the owner. Deliberately has NO free-text field: message text, card titles, senders

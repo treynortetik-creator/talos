@@ -7,20 +7,9 @@ public struct HealthSummary: Equatable, Sendable {
     public enum Icon: String, Equatable, Sendable, CaseIterable { case ok, working, needsYou, down, unknown }
   public var icon: Icon
   public var lines: [String]
-  /// The one line the Your agent tab shows under its heading, and whether it is good news.
-  public var headline: Headline = Headline(text: "", ok: false)
   /// The same word the menu's "Your Mac:" line ends with (connected / not connected / checking): whether Talos on this Mac is
   /// carrying the agent's messages to the Talos server. The Accounts tab reads it, so the two never disagree.
   public var macConnection: String = ""
-
-  public struct Headline: Equatable, Sendable {
-    public var text: String
-    public var ok: Bool
-    public init(text: String, ok: Bool) {
-      self.text = text
-      self.ok = ok
-    }
-  }
 }
 
 public enum HealthModel {
@@ -47,11 +36,10 @@ public enum HealthModel {
     public var relayReachable: Bool?
     /// False when no relay address is known: the relay line says so instead of "checking" forever.
     public var relayConfigured: Bool
-    public var host: String  // "tmux" | "owned pty"
 
     public init(
       session: Session, sessionNeedsYou: Bool = false, badge: Int = 0, bridge: BridgeStatus.Health? = nil,
-      relayReachable: Bool? = nil, relayConfigured: Bool = true, host: String = "tmux"
+      relayReachable: Bool? = nil, relayConfigured: Bool = true
     ) {
       self.session = session
       self.sessionNeedsYou = sessionNeedsYou
@@ -59,12 +47,11 @@ public enum HealthModel {
       self.bridge = bridge
       self.relayReachable = relayReachable
       self.relayConfigured = relayConfigured
-      self.host = host
     }
   }
 
   public static func summarize(_ i: Inputs) -> HealthSummary {
-    HealthSummary(icon: icon(i), lines: lines(i), headline: headline(i), macConnection: macWord(i))
+    HealthSummary(icon: icon(i), lines: lines(i), macConnection: macWord(i))
   }
 
   static func icon(_ i: Inputs) -> HealthSummary.Icon {
@@ -96,21 +83,6 @@ public enum HealthModel {
     out.append(MacWords.macLine(macWord(i)))
     if i.badge > 0 { out.append("Needs you: \(i.badge)") }
     return out
-  }
-
-  /// "Running · Talos server connected": the agent first, then how far it can be reached. Orange until both are well.
-  static func headline(_ i: Inputs) -> HealthSummary.Headline {
-    let busy: Bool = { if case .running(let a) = i.session { return a == "busy" } else { return false } }()
-    let lead: String
-    switch i.session {
-    case .notConfigured: return .init(text: "Not set up yet", ok: false)
-    case .notStarted, .stopped, .blocked: return .init(text: "Not running", ok: false)
-    case .starting, .restarting: return .init(text: "Starting\u{2026}", ok: false)
-    case .stopping: return .init(text: "Stopping\u{2026}", ok: false)
-    case .running: lead = busy ? "Working" : "Running"
-    }
-    let server = serverWord(i)
-    return .init(text: lead + " \u{00B7} Talos server " + server, ok: server == "connected")
   }
 
   /// running / starting / not running (and not set up before the Mac has an agent folder).

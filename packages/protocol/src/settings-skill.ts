@@ -17,8 +17,6 @@ import {
   type ThreadField,
 } from './settings-table.ts'
 
-export const SETTINGS_SKILL_REGENERATE = `bun -e "import { renderSettingsSkill as r } from './packages/protocol/src/settings-skill.ts'; await Bun.write('kit/.claude/skills/talos-settings/SKILL.md', r())"   (run from the repo root)`
-
 /** The thread fields a thread's own session may change on its own thread. Every other field is Main's or the owner's. */
 export const OWN_THREAD_FIELDS: readonly ThreadField[] = [
   'name',

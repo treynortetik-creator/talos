@@ -40,8 +40,8 @@ public enum SdkMenu {
 
   public static func word(_ state: String) -> String { state == "live" ? "Ready" : ThreadSessions.stateText(state) }
 
-  /// `threads`: the config's SDK threads (id, name), in the order the owner gave them. A thread the runner has no entry for yet reads "Not started".
-  public static func snapshot(threads: [(id: String, name: String)], workers: SdkWorkers.Read, bridge: BridgeStatus.Health?) -> Snapshot {
+  /// `threads`: the config's SDK threads (id, name, whether a pane can open), in the order the owner gave them. `noPanes`: the supervisor has no tmux. A thread the runner has no entry for yet reads "Not started".
+  public static func snapshot(threads: [(id: String, name: String, terminal: Bool)], workers: SdkWorkers.Read, bridge: BridgeStatus.Health?, noPanes: Bool = false) -> Snapshot {
     let stale = isStale(bridge)
     var known: [String: SdkWorkers.Thread] = [:]
     if case .ok(let all) = workers { known = all }
@@ -52,23 +52,23 @@ public enum SdkMenu {
       let w = workers == .torn ? "Unknown" : word(state)
       out.rows.append(
         Row(
-          id: t.id, name: t.name, word: w, canOpenTerminal: !stale,
+          id: t.id, name: t.name, word: w, canOpenTerminal: !stale && !noPanes && t.terminal,
           title: "\(t.name): \(w)\(stale ? staleSuffix : "")"))
     }
     return out
   }
 
-  /// The SDK threads of config.json, in its order, with their names (the id when a thread has none). Empty when the file cannot be read, the
-  /// dedicated switch is off, or none is on the SDK.
-  public static func configThreads(_ config: Data?) -> [(id: String, name: String)] {
-    guard let config, let root = (try? JSONSerialization.jsonObject(with: config)) as? [String: Any],
-      let list = root["threads"] as? [Any]
+  /// The SDK threads of config.json, in its order, with their names (the id when a thread has none). A thread with no `runtime` of its own is
+  /// the runner's when `sdkDefault` (desktop.json's switch) is on, as on the bridge's side (`DedicatedSettings`). Empty when the file cannot be
+  /// read, the dedicated switch is off, or none is on the SDK. `terminal`: the thread has a Claude pane to open (another agent's has none).
+  public static func configThreads(_ config: Data?, sdkDefault: Bool = false) -> [(id: String, name: String, terminal: Bool)] {
+    guard let config, let sdk = DedicatedSettings.readable(config, sdkDefault: sdkDefault)?.sdkThreads,
+      let root = (try? JSONSerialization.jsonObject(with: config)) as? [String: Any], let list = root["threads"] as? [Any]
     else { return [] }
     return list.compactMap { raw in
-      guard let t = raw as? [String: Any], t["runtime"] as? String == "sdk", t["archived"] as? Bool != true,
-        let id = t["id"] as? String, WorkerSpec.isThreadId(id)
-      else { return nil }
-      return (id, (t["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id)
+      guard let t = raw as? [String: Any], let id = t["id"] as? String, sdk[id] != nil else { return nil }
+      let agent = t["agent"] as? String ?? "claude"
+      return (id, (t["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id, agent == "claude" || agent.isEmpty)
     }
   }
 }

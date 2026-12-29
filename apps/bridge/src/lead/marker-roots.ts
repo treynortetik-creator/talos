@@ -35,7 +35,6 @@ function rootsOf(file: string): string[] | { refusal: string } {
 export function leadAttachRefusal(cwd: string | undefined, realPath: string, parentCwd?: string): string | undefined {
   // every marker at or above each folder, as the CLI fence looks for them
   const roots: string[] = []
-  let found = false
   for (const start of [cwd, parentCwd]) {
     if (!start || !isAbsolute(start)) continue
     for (let dir = resolve(start); ; dir = dirname(dir)) {
@@ -53,12 +52,10 @@ export function leadAttachRefusal(cwd: string | undefined, realPath: string, par
         const r = rootsOf(at)
         if (!Array.isArray(r)) return r.refusal
         roots.push(...r)
-        found = true
       }
       if (dirname(dir) === dir) break
     }
   }
-  if (!found) return undefined
   const p = fold(realPath)
   for (const r of roots)
     if (within(p, fold(real(r))) || within(p, fold(r)))

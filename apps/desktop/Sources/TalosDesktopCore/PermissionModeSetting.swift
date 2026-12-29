@@ -56,7 +56,6 @@ public enum PermissionModeSetting {
   }
 
   public static let bypassLine = "Bypass never asks you, on this Mac or on your phone."
-  public static let customLabel = "Custom (set in Setup)"
   public static let customLine = "Your agent starts with its own custom setting (see Setup). Choosing one of the three above replaces it."
   public static let title = MacSettingsNativeRow.permissionMode.title
   public static let applies = "Applies now: Talos restarts your agent for you."
@@ -119,11 +118,6 @@ public enum PermissionModeSetting {
     "The agent asked to switch the permission mode to \(mode.label), and the setting is saved. Your agent keeps running in that mode, so nothing restarts."
   }
 
-  /// A saved mode the running agent does not have yet: (saved, running); nil when they are the same or either is not one of the three.
-  public static func notYetActive(saved: [String], running: [String]?) -> (saved: PermissionMode, running: PermissionMode)? {
-    guard let running, case .mode(let s) = read(saved), case .mode(let r) = read(running), s != r else { return nil }
-    return (s, r)
-  }
   /// The one line under the cards when the app knows the saved launch is not the running one but not what the running mode is.
   public static func unappliedUnknownLine(saved: PermissionMode) -> String {
     "Saved as \(saved.label). Your agent does not have it until it restarts."
@@ -145,10 +139,6 @@ public enum PermissionModeSetting {
     }
   }
 
-  /// What the Your agent tab says around the three cards, for the words guard.
-  public static var settingsTexts: [String] {
-    [title, customLabel, customLine, bypassLine, applies, askFirstTitle, askFirstBody, savedNotRunning, restartingNote, unsavedNote, ownPressNote, voiceOverNote(.auto), ownPressCommandNote]
-  }
   public static let restartingNote = "Restarting your agent. If Claude asks a question, answer it in the Talos window."
   public static let unsavedNote = "There are changes in Setup that are not saved. Save or undo them first, then choose again."
 
@@ -359,10 +349,6 @@ public enum PermissionModeRequestFile: Equatable, Sendable {
 /// A saved launch command the running agent does not have yet: the Session tab says so, with one button that restarts cold (stop the
 /// old process, start with the saved arguments and the same conversation). A saved command is never left unapplied without a word.
 public enum LaunchPending {
-  public static let button = "Restart to apply"
-  public static let line =
-    "The saved launch command is not the one the agent is running with. Restarting stops it and starts it again with the saved command and the same conversation. Claude then asks once whether it may start with Talos: press the first button in the Talos popup."
-
   /// `running`: the pieces of the launch the agent was started with (`launchParts`); empty when it was found already running with some
   /// other command (the app reopened on an agent started before). `saved`: the config now. The program is left out: it is resolved at
   /// each start and is not what the owner edits here.

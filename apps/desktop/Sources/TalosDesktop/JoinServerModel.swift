@@ -55,10 +55,6 @@ final class JoinServerModel: ObservableObject {
   @Published private(set) var copied = false
   /// What "Copy details" gives for the last run: redacted when it was made.
   private(set) var details = ""
-  #if DEBUG
-    /// Every effect the screen asked for, in order (tests read it). Not kept in a release build: an effect holds the invite.
-    private(set) var performed: [JoinScreen.Effect] = []
-  #endif
   /// The code of the invite being joined, only until the answer is in (the pasteboard is cleaned of it after a join).
   private var secrets: [String] = []
 
@@ -158,9 +154,6 @@ final class JoinServerModel: ObservableObject {
 
   private func perform(_ effects: [JoinScreen.Effect]) {
     for e in effects {
-      #if DEBUG
-        performed.append(e)
-      #endif
       switch e {
       case .runJoin(let plan, let replace):
         moveStarted = Date()

@@ -13,12 +13,6 @@ public final class LoadedAtlas {
     case missing(file: String)
     case corrupt(file: String, why: String)
 
-    public var file: String {
-      switch self {
-      case .manifest(let f, _), .missing(let f), .corrupt(let f, _): return f
-      }
-    }
-
     /// One line for Settings and the log: which file, and what is wrong with it.
     public var description: String {
       switch self {
@@ -35,8 +29,6 @@ public final class LoadedAtlas {
   private var images: [CompanionAtlas.Sheet: CGImage] = [:]
   /// A sheet that failed stays failed until the next enable, so a recompute doesn't hit the disk again for it.
   private var failures: [CompanionAtlas.Sheet: LoadError] = [:]
-
-  public var loadedSheetCount: Int { images.count }
 
   public static func load(directory: URL, scale: Int, mini: Bool) -> Result<LoadedAtlas, LoadError> {
     let name = "companion.json"
@@ -56,14 +48,10 @@ public final class LoadedAtlas {
     if !mini {
       if case .failure(let e) = a.load(.talosExt) { return .failure(e) }
       a.images[.talosExt] = nil
-      // The antics sheet the same way: a manifest that lists clips on it must have the file, found now and named.
-      if manifest.clips.values.contains(where: { $0.sheet == .talosLife }) {
-        if case .failure(let e) = a.load(.talosLife) { return .failure(e) }
-        a.images[.talosLife] = nil
-      }
-      // The acts and December's tree the same way: validated now, decoded again while one of their clips plays and dropped by the sprite
+      // The antics, the acts and December's tree the same way: a manifest that lists clips on a sheet must have the file, found now and
+      // named. Validated now, decoded again while one of their clips plays and dropped by the sprite
       // when it ends or another sheet starts (`Sheet.isTransient`).
-      for sheet in [CompanionAtlas.Sheet.talosActsA, .talosActsB, .talosTree] where manifest.clips.values.contains(where: { $0.sheet == sheet }) {
+      for sheet in [CompanionAtlas.Sheet.talosLife, .talosActsA, .talosActsB, .talosTree] where manifest.clips.values.contains(where: { $0.sheet == sheet }) {
         if case .failure(let e) = a.load(sheet) { return .failure(e) }
         a.images[sheet] = nil
       }
@@ -136,9 +124,6 @@ public final class LoadedAtlas {
     if case .success(let i) = load(s) { return i }
     return nil
   }
-
-  /// What went wrong with a sheet that was asked for and failed, so the view can say so.
-  public var firstFailure: LoadError? { CompanionAtlas.Sheet.allCases.compactMap { failures[$0] }.first }
 
   /// Gives back one decoded sheet. A failure record stays (a sheet that failed is still failed); a sheet that is dropped and asked
   /// for again is read from disk again.

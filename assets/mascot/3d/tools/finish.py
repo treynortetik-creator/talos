@@ -254,7 +254,6 @@ def cmd_preview(fdir, odir, proof, meta_p=None, repeat=3):
         cm = meta['clips'].get(clip.replace('-glow', ''), {})
         loops = repeat if cm.get('loop', True) else 1
         raw = os.path.join(odir, f'_{clip}.mp4')
-        listing = []
         # loops repeat; one-shots play once then hold the last frame ~1 s
         seq = []
         for _ in range(loops):

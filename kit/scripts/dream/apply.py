@@ -84,11 +84,6 @@ def has_link(s, to):
     return bool(re.search(r"\[\[" + re.escape(to) + r"(\||\]|#)", s))
 
 
-def frozen(s):
-    """Text-only form of the one frozen rule (common.is_frozen): a status word, or a note that says confidential or archived."""
-    return C.is_frozen("", s)
-
-
 def to_line_level(v):
     """A supersession marks a WHOLE note replaced, which is right only when the extractor says scope="note". Otherwise (line, or no
     scope at all) it is queued as a stale fact about the one quoted line. The queue key keeps the ORIGINAL type, so an item queued

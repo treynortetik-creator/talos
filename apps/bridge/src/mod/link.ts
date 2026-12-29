@@ -13,7 +13,6 @@
 // read the key, which is why this is hygiene and the owner's signature on controls is the boundary.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import {
   type AgentsSnapshotT,
   inventoryCommandsFromEngine,
@@ -47,24 +46,14 @@ export interface ModEventSink {
   agents?(snapshot: AgentsSnapshotT): void
 }
 
-/** Where the shared secret lives. The bridge's is a 0600 file; tests use memory. */
+/** Where the shared secret is written. The bridge's is a 0600 file the mod reads; tests use memory. */
 export interface ModKeyStore {
-  read(): string | undefined
   write(key: string): void
 }
 
 /** The live bridge's store: `mod.key` under $TALOS_APP_HOME, 0600, written atomically. */
 export function fileKeyStore(path: string): ModKeyStore {
-  return {
-    read: () => {
-      try {
-        return readFileSync(path, 'utf8').trim()
-      } catch {
-        return undefined
-      }
-    },
-    write: (key) => writeFileAtomic(path, `${key}\n`, 0o600),
-  }
+  return { write: (key) => writeFileAtomic(path, `${key}\n`, 0o600) }
 }
 
 export type ModHelloResult = { ok: true } | { ok: false; code: 'already_connected' | 'refused'; message: string }
@@ -93,12 +82,7 @@ const bodyOf = (raw: Record<string, unknown>) =>
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const digest = (s: string) => createHash('sha256').update(s).digest()
-const sameState = (a: SessionStateT, b: SessionStateT) => {
-  const { at: _a, ...x } = a
-  const { at: _b, ...y } = b
-  return JSON.stringify(x) === JSON.stringify(y)
-}
-const sameInventory = (a: SessionInventoryT, b: SessionInventoryT) => {
+const sameIgnoringAt = (a: { at: unknown }, b: { at: unknown }) => {
   const { at: _a, ...x } = a
   const { at: _b, ...y } = b
   return JSON.stringify(x) === JSON.stringify(y)
@@ -152,13 +136,7 @@ export class ModLink {
     this.log = deps.log
     this.sink = deps.sink
     this.random = deps.random ?? ((n) => randomBytes(n))
-    let mem: string | undefined
-    this.keys = deps.keys ?? {
-      read: () => mem,
-      write: (k) => {
-        mem = k
-      },
-    }
+    this.keys = deps.keys ?? { write: () => {} }
     this.agents = new ModAgents(this.clock, this.log, (s) => this.sink.agents?.(s))
     this.mainAgents = new ModAgents(this.clock, this.log, (s) => this.sink.agents?.(s))
     this.key = this.newKey()
@@ -425,7 +403,7 @@ export class ModLink {
     }
     if (dropped > 0) this.log.info('mod sync: commands dropped', { count: dropped })
     this.inventory = parsed.data
-    if (!this.sentInventory || !sameInventory(this.sentInventory, parsed.data)) {
+    if (!this.sentInventory || !sameIgnoringAt(this.sentInventory, parsed.data)) {
       this.sentInventory = parsed.data
       this.lastInventoryPublish = this.clock.now()
       this.sink.inventory(parsed.data)
@@ -515,7 +493,7 @@ export class ModLink {
 
   private publishState() {
     if (!this.state) return
-    if (this.sentState && sameState(this.sentState, this.state)) return
+    if (this.sentState && sameIgnoringAt(this.sentState, this.state)) return
     this.sentState = this.state
     this.lastStatePublish = this.clock.now()
     this.sink.state(this.state)

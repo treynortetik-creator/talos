@@ -1,6 +1,5 @@
 // The per-thread settings the agent may change (`threads.<id>.<field>`): which fields there are, each one's risk, its words and
-// how it is read and written. Moved out of settings-table.ts unchanged, so that file stays under the size limit; settings-table.ts
-// re-exports everything here, so every import of these names still works.
+// how it is read and written. settings-table.ts re-exports everything here.
 
 import { z } from 'zod'
 import type { AgentConfigT } from './config.ts'

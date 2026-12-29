@@ -44,8 +44,6 @@ export class TtsServer {
   /** The caller stopped the piece being made: its process was ended on purpose, which is no fault of the command. */
   private cut = false
   private seq = 0
-  /** Tests: how many processes were started. */
-  starts = 0
 
   constructor(
     private env: Pick<BridgeEnv, 'ttsCmd' | 'ttsTimeoutS' | 'ttsServe'>,
@@ -132,7 +130,6 @@ export class TtsServer {
   private start(): Promise<boolean> {
     if (this.proc && this.ready) return this.ready
     const argv = serveArgv(this.env.ttsCmd ?? [])
-    this.starts++
     let p: Subprocess<'pipe', 'pipe', 'ignore'>
     try {
       p = Bun.spawn(argv, { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore', detached: true })

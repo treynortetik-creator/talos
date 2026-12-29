@@ -94,7 +94,7 @@ export function PhoneChrome() {
   const set = usePhonePanel((s) => s.set)
   const [sessionSeen, setSessionSeen] = useState(false)
   const nav = useNavigate()
-  const thread = useTalosThread(threadId)
+  const thread = useTalos((s) => s.threads.find((t) => t.id === threadId))
   // Links made before the Overview page (/t/<id>?settings=1) land on its Settings tab.
   useLegacySettingsLink(thread?.id, phone && !!thread)
   // A ref-shaped getter: focus goes back to the header button, unless a panel is open again by then (see returnFocus).
@@ -196,10 +196,6 @@ export function PhoneChrome() {
       )}
     </>
   )
-}
-
-function useTalosThread(id: string | undefined) {
-  return useTalos((s) => s.threads.find((t) => t.id === id))
 }
 
 /** The status the slim header only hints at with a dot: word, label and what it is waiting on. */

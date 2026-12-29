@@ -31,8 +31,7 @@ const event = (over: Record<string, unknown> = {}) => ({
   dedup_key: `slack:${newUlid()}`,
   ...over,
 })
-const note = (over: Record<string, unknown> = {}) =>
-  hookEventNotification({ thread, delivery: 'live', event: event(over) as never })
+const note = (over: Record<string, unknown> = {}) => hookEventNotification({ thread, event: event(over) as never })
 
 /** The text inside the wrapper: between the `---` line and the end marker. */
 const inside = (content: string) => {

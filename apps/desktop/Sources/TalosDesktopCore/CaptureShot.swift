@@ -172,7 +172,6 @@ public final class CaptureFlow {
   private var picking = false
   /// Pictures handed to the page and not answered yet, each with its time limit.
   private var waiting: [String: Task<Void, Never>] = [:]
-  public var waitingCount: Int { waiting.count }
 
   public init(host: any CaptureHost, permissions: any ScreenPermissionProbe, picker: any RegionPicking, ackLimit: Duration = CaptureFlow.ackLimit) {
     self.host = host

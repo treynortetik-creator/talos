@@ -17,7 +17,7 @@ public enum BundledTools {
     guard let dir, !dir.isEmpty else { return path }
     let parts = (path ?? "").split(separator: ":", omittingEmptySubsequences: true).map(String.init)
     if parts.contains(dir) { return path }
-    return (parts.isEmpty ? ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] : parts).appending(dir).joined(separator: ":")
+    return ((parts.isEmpty ? ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] : parts) + [dir]).joined(separator: ":")
   }
 
   /// Whether the install should use bun for the packages: the Mac has no pnpm on the PATH. The clone's installer reads the variable.
@@ -27,8 +27,4 @@ public enum BundledTools {
     if !hasPnpm { e["TALOS_JS_RUNTIME"] = "bun" } else { e["TALOS_JS_RUNTIME"] = nil }
     return e
   }
-}
-
-extension Array {
-  fileprivate func appending(_ x: Element) -> [Element] { self + [x] }
 }

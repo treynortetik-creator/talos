@@ -35,10 +35,6 @@ public struct RelayTrouble: Equatable, Sendable {
 public struct NetworkAsk: Equatable, Sendable {
   public var reason: String
   public var ask: String
-  public init(reason: String, ask: String) {
-    self.reason = reason
-    self.ask = ask
-  }
 }
 
 /// `$TALOS_APP_HOME/status.json`, written by the live bridge (DESKTOP-SPEC 6.2). Content-free by design: pid, mode and
@@ -49,7 +45,6 @@ public struct BridgeStatus: Equatable, Sendable {
   public var pid: Int32
   public var mode: Mode
   public var relayConnected: Bool
-  public var lastConnectAt: String?
   public var lastCloseCode: Int?
   public var queueDepth: Int
   public var workPending = false
@@ -88,7 +83,7 @@ public struct BridgeStatus: Equatable, Sendable {
       let when = isoDate(ua)
     else { return nil }
     var status = BridgeStatus(
-      pid: Int32(pid), mode: mode, relayConnected: connected, lastConnectAt: relay["last_connect_at"] as? String,
+      pid: Int32(pid), mode: mode, relayConnected: connected,
       lastCloseCode: JSONValue.int(relay["last_close_code"]), queueDepth: JSONValue.int(o["queue_depth"]) ?? 0,
       permissionRelay: JSONValue.bool(o["permission_relay"]) ?? false, updatedAt: when,
       unseenOldestAt: (o["unseen_oldest_at"] as? String).flatMap(isoDate),

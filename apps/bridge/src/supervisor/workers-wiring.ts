@@ -927,7 +927,7 @@ function sortedJSON(v: unknown): string {
 }
 
 /**
- * `--mcp-config` for a session with no MCP list in a folder outside the agent folder (the Mac's WorkerManager.mcpConfig):
+ * `--mcp-config` for a session with no MCP list in a folder outside the agent folder (the Mac's WorkerManager.talosOnlyMcp):
  * the agent folder's `talos-app` server entry, nothing else, and nothing in its env a worker must never have. Claude Code
  * reads a project .mcp.json from the session's own folder, so without this a thread folder has no talos-app server. Null in
  * the agent folder (its .mcp.json is read there) unless the plan is an SDK session's: that reads this file strictly instead, or when there is no such entry to give (the launch is as before).

@@ -48,13 +48,9 @@ export async function cmdV2(
     io.err(`talos-app share${sub ? ` ${sub}` : ''}: unknown.\n${SHARE_USAGE}`)
     return 2
   }
-  if (cmd === 'search') {
-    io.err(
-      `talos-app search${sub ? ` ${sub}` : ''}: unknown.\nusage: talos-app search reindex   (rebuilds the message search index)`,
-    )
-    return 2
-  }
-  io.err(`talos-app ${cmd}${sub ? ` ${sub}` : ''}: not available in this build yet.`)
+  io.err(
+    `talos-app search${sub ? ` ${sub}` : ''}: unknown.\nusage: talos-app search reindex   (rebuilds the message search index)`,
+  )
   return 2
 }
 

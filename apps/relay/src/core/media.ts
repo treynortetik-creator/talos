@@ -244,7 +244,18 @@ export class FileMediaStore implements MediaStore {
       throw e
     }
     try {
-      this.putRow(id, { mime, name, size: args.bytes.length, sha256, kind, blobName, args })
+      this.store.putMediaRow({
+        media_id: id,
+        mime,
+        name,
+        size: args.bytes.length,
+        sha256,
+        kind,
+        origin: args.origin,
+        duration_ms: args.durationMs ?? null,
+        app_csp: args.appCsp ?? null,
+        blob_name: blobName,
+      })
     } catch (e) {
       if (ours) rmSync(final, { force: true })
       throw e
@@ -267,33 +278,6 @@ export class FileMediaStore implements MediaStore {
       ...(args.durationMs ? { duration_ms: args.durationMs } : {}),
     }
     return { ref, row }
-  }
-
-  private putRow(
-    id: string,
-    m: {
-      mime: string
-      name: string
-      size: number
-      sha256: string
-      kind: ReturnType<typeof kindForMime>
-      blobName: string
-      args: SaveArgs
-    },
-  ) {
-    const { args, mime, name, sha256, kind } = m
-    this.store.putMediaRow({
-      media_id: id,
-      mime,
-      name,
-      size: m.size,
-      sha256,
-      kind,
-      origin: args.origin,
-      duration_ms: args.durationMs ?? null,
-      app_csp: args.appCsp ?? null,
-      blob_name: m.blobName,
-    })
   }
 
   async put(args: { bytes: Uint8Array; mime: string; name: string; durationMs?: number }): Promise<AttachmentRefT> {
@@ -357,10 +341,6 @@ export class FileMediaStore implements MediaStore {
       }
     }
     return stuck
-  }
-
-  age(): number {
-    return this.clock.now()
   }
 }
 

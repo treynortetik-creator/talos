@@ -74,9 +74,6 @@ public enum AppMenuSpec {
   public static let helpMenu = Menu(title: "Help", items: [Item(.help, "Talos Help", key: "?")])
 
   public static var all: [Menu] { [talosMenu, viewMenu, windowMenu, helpMenu] }
-
-  /// Every action the spec offers.
-  public static var actions: Set<Action> { Set(all.flatMap { $0.items.compactMap { $0?.action } }) }
 }
 
 /// Whether Talos is a Dock app right now. macOS shows a top menu only for a regular app, so a window being open makes it one.

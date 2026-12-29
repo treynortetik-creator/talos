@@ -96,7 +96,7 @@ export const useBugReport = create<State>((set, get) => ({
     usePalette.getState().close()
     if (opts?.noChat) {
       starting = false
-      const capture = { canvas: blankCapture(innerWidth, innerHeight), ok: false, skipped: 0, noChat: true as const }
+      const capture = { canvas: blankCapture(innerWidth, innerHeight), ok: false, noChat: true as const }
       set({ open: true, capture, capturing: false, takenAt: new Date(), returnTo })
       return
     }
@@ -117,7 +117,7 @@ export const useBugReport = create<State>((set, get) => ({
     // no-picture layout, and nothing below the picture moves after its first frame
     const unsupported: Capture | null =
       native === null && readBackKnown() === false
-        ? { canvas: blankCapture(innerWidth, innerHeight), ok: false, skipped: 0, unsupported: true }
+        ? { canvas: blankCapture(innerWidth, innerHeight), ok: false, unsupported: true }
         : null
     const first = native ?? unsupported
     set({ open: true, capture: first, capturing: first === null, takenAt: new Date(), returnTo })
@@ -131,7 +131,7 @@ export const useBugReport = create<State>((set, get) => ({
     const giveUp = new Promise<Capture>((r) => {
       mineRun.limit = setTimeout(() => {
         mineRun.stop.abort()
-        r({ canvas: blankCapture(innerWidth, innerHeight), ok: false, skipped: 0 })
+        r({ canvas: blankCapture(innerWidth, innerHeight), ok: false })
       }, CAPTURE_LIMIT_MS)
     })
     const capture = await Promise.race([capturePage(document.body, mineRun.stop.signal), giveUp])

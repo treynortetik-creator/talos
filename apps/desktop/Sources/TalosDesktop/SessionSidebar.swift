@@ -12,7 +12,6 @@ final class SessionSidebar: NSView {
   var onPick: (String) -> Void = { _ in }
   private let stack = NSStackView()
   private let scroll = NSScrollView()
-  private let empty = NSTextField(wrappingLabelWithString: "")
   private var signature = ""
   private(set) var rows: [SessionRow] = []
 
@@ -76,9 +75,6 @@ final class SessionSidebar: NSView {
   }
 
   @objc private func pick(_ sender: SessionRow) { onPick(sender.entryId) }
-
-  /// Tests: what the owner reads, row by row.
-  var rowSummariesForTest: [String] { rows.map { "\($0.titleText)|\($0.badgeText)|\($0.isSelected ? "selected" : "")" } }
 }
 
 private final class FlippedView: NSView {
@@ -90,14 +86,10 @@ private final class FlippedView: NSView {
 @MainActor
 final class SessionRow: NSButton {
   let entryId: String
-  let titleText: String
-  let badgeText: String
   let isSelected: Bool
 
   init(entry: SwitcherEntry, index: Int, selected: Bool) {
     entryId = entry.id
-    titleText = entry.title
-    badgeText = entry.badge.text
     isSelected = selected
     super.init(frame: .zero)
     isBordered = false

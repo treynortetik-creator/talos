@@ -53,11 +53,7 @@ export function enterClass(escaped: readonly string[] | null): EnterClass {
 
 const isPrompt = (c: EnterClass) => c === 'prompt' || c === 'dialog' || c === 'usage_limit'
 
-/**
- * The verdict on one Enter from its captures (null: could not be read; `latest` undefined: not taken). Our line still in the box
- * at the last look taken: line_still_in_box. Else a select or dialog the pre-send capture did not have: at once after the Enter, or
- * later unless the box was seen empty at once after it (then the line went in and the select is its turn's own).
- */
+/** The verdict on one Enter from its captures (null: could not be read; `latest` undefined: not taken). */
 export function checkEnter(
   pre: readonly string[] | null,
   after: readonly string[] | null,
@@ -81,10 +77,7 @@ export function checkEnter(
   return { flagged: why !== null, why, classes }
 }
 
-/**
- * After a pointer's look: a flagged Enter's audit row (`enterAudit`) and the status-part shapes the key guard noted on the pane (each
- * event with its shape), never any screen text. Kept here so workers.ts stays within its size.
- */
+/** After a pointer's look: a flagged Enter's audit row (`enterAudit`) and the status-part shapes the key guard noted on the pane, never any screen text. */
 export function auditPointerLook(
   audit: (event: string, fields?: Record<string, string>) => void,
   thread: string,

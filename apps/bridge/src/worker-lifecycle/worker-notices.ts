@@ -63,7 +63,6 @@ export function postOutcome(send: () => Promise<unknown>, timeoutMs = NOTICE_POS
 
 /** The `needs you` kinds of the holds (not dialogs): the Mac's WorkerNotice.draftKind, noBoxKind and leftoverKind. */
 export const HOLD_KIND = {
-  draft: 'unsent text',
   noBox: 'no input box',
   leftover: 'left-over line',
   enterUncertain: 'enter may have answered',
@@ -93,10 +92,9 @@ const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
 const SIGNIN_DETAILS = new Set(['sign in', 'prompt'])
 
 /**
- * A thread whose start met the sign-in screen before Main was signed in was failed as needs_mac, and a failed worker answers no
- * message, so the thread said "stopped at a question" until someone restarted it by hand (Titan's day-one find on Windows). Once
- * Main is signed in, a message to that thread moves it to off (`toOff`), and the message starts it. Nothing else that failed is
- * touched. Returns the state the wake goes on with.
+ * A failed worker answers no message, and a thread whose start met the sign-in screen before Main was signed in was failed as
+ * needs_mac, so it would sit there until restarted by hand. Once Main is signed in, a message to that thread moves it to off
+ * (`toOff`), and the message starts it. Nothing else that failed is touched. Returns the state the wake goes on with.
  */
 export function stateAfterSignin(
   entry: WorkerEntryT,
@@ -152,7 +150,6 @@ function blockedSoon(p: Prompt): string {
   return ` If you don't answer, Claude says no by itself ${s < 60 ? 'in under a minute' : `in about ${Math.floor((s + 30) / 60)} min`}.`
 }
 
-/** Where the owner goes: the command that attaches to the thread's session, the one that restarts it, and this computer's name. */
 /**
  * Where the owner answers a worker's pane: its attach command, the restart command and the machine's name; `windows` on the
  * Windows PC, whose owner has no terminal (the tray's Open a thread's session..., WINDOWS_OPEN_SESSION; the tray for the rest).
@@ -208,8 +205,6 @@ export const lines = {
     w.windows
       ? `${turnCutSentence(why)} ${WINDOWS_OPEN_SESSION}`
       : `${turnCutSentence(why)} Attach on ${w.machine} to see where it stopped: ${w.attach}`,
-  /** The key guard refused the pointer: the session shows something other than its empty input box (key-guard.ts). */
-  /** The pointer was typed and never showed in the input box: it went somewhere else, and is not typed again (owed-pointer.ts). */
   /** The pointer's Enter may have answered a prompt that opened just then (enter-check.ts): said at once, once per pointer. */
   enterUncertain: (w: Where) =>
     w.windows
@@ -371,8 +366,7 @@ export type NoticeRuntime = {
 /**
  * How long an attached client's typing may hold back the line for a TOOL prompt (Bash, a file create or edit), counted from when
  * that prompt first showed. A question or picker is the owner's own and is held for as long as the typing goes on; a tool prompt
- * is what the phone must hear about, so past this it is told whoever is at the keys (Delphi, 2026-11-11: a sub-agent's prompt sat
- * in the pane and nothing reached the thread).
+ * is what the phone must hear about, so past this it is told whoever is at the keys.
  */
 export const TOOL_PROMPT_HOLD_MAX_S = 60
 
@@ -418,7 +412,6 @@ export type NoticeDeps = DeafDeps & {
   home: string
   /** One system row into the thread: 'unknown' when it timed out (it may have been sent). */
   post(thread: string, text: string): Promise<PostOutcome>
-  threadName(id: string): string
   where(id: string): Where
   /** The line for a dialog offered as a card waits for that card (part 4b-ii); none waits without it. */
   lineWaits?(id: string): boolean
@@ -593,9 +586,9 @@ export class WorkerNotices {
   }
 
   /**
-   * A pointer held back is not silent. By a draft (or a line of ours that may be mixed with the owner's text, past its deadline:
-   * `leftover`): one line after draft_notice_after_s. By no input box on the pane: one line after ready_s. A dialog or prompt
-   * that is flagged has its own notice, so it is not also counted as a missing box.
+   * A held pointer says a line only for a leftover (a line of ours that may be mixed with the owner's text, past its deadline:
+   * after draft_notice_after_s) and for no input box on the pane (after ready_s). A dialog or prompt that is flagged has its own
+   * notice, so it is not also counted as a missing box.
    */
   heldPointer(
     id: string,
@@ -605,7 +598,7 @@ export class WorkerNotices {
   ): void {
     const h = hold === 'no_box' && r.needsYou !== null ? null : hold
     this.draftHold(id, r, h === 'draft', leftover)
-    this.noBoxHold(id, r, h === 'no_box')
+    this.timedHold(id, r.noBox, HOLD_KIND.noBox, lines.noBox, h === 'no_box', WORKER_TIMING.ready_s)
     // scrolled back, refused by the key guard, typed and never seen in the box, and a draft: no line of their own any more. The
     // hub says why a message waits (`pointer_hold` in workers.json) and, when Main takes it, says so itself.
     // the Enter that may have answered a prompt: at once (the owner should look now), once per pointer
@@ -635,22 +628,13 @@ export class WorkerNotices {
     this.send(id, slot.notice, kind, line(this.d.where(id)))
   }
 
-  /**
-   * The pointer was dropped at its claim deadline while a hold kept it back (the message has gone to Main). Only a missing input box
-   * still says its line here; the draft, scrolled-back, refused and typed-but-not-seen holds have none (the hub says why Main
-   * answered), and the hold is over.
-   */
+  /** The pointer was dropped at its claim deadline while a hold kept it back (the message has gone to Main). The hub says why Main answered. */
   heldAtDrop(
     id: string,
     r: NoticeRuntime,
     hold: 'draft' | 'no_box' | 'copy_mode' | 'refused' | 'unseen' | 'enter_uncertain',
   ): void {
     const where = this.d.where(id)
-    // already said, at once, when it was held: no second line at the drop
-    if (hold === 'enter_uncertain') {
-      this.heldPointer(id, r, null, false)
-      return
-    }
     if (hold === 'no_box' && r.needsYou === null) this.send(id, r.noBox.notice, HOLD_KIND.noBox, lines.noBox(where))
     this.heldPointer(id, r, null, false)
   }
@@ -669,21 +653,6 @@ export class WorkerNotices {
     if (t - r.draftSince < WORKER_TIMING.draft_notice_after_s) return
     const where = this.d.where(id)
     if (leftover) this.send(id, r.held, HOLD_KIND.leftover, lines.leftover(where))
-  }
-
-  private noBoxHold(id: string, r: NoticeRuntime, held: boolean): void {
-    if (!held) {
-      if (r.noBox.since !== null) {
-        r.noBox.since = null
-        resetSlot(r.noBox.notice)
-        forgetNoticeRecord(this.d.home, id, HOLD_KIND.noBox)
-      }
-      return
-    }
-    const t = this.d.now()
-    if (r.noBox.since === null) r.noBox.since = t
-    if (t - r.noBox.since < WORKER_TIMING.ready_s) return
-    this.send(id, r.noBox.notice, HOLD_KIND.noBox, lines.noBox(this.d.where(id)))
   }
 
   /** A start stopped at a question nobody answered: its line, kept for `retry` until it went (or three clear failures). */
@@ -795,27 +764,14 @@ export class WorkerNotices {
     this.send(id, r.folder, `folder: ${folder}`, lines.folder())
   }
 
-  /** A start refused because Main's own --settings cannot be read: one line per episode, naming the file and the fix. */
-  mainSettingsUnreadable(id: string, r: NoticeRuntime, what: string): void {
-    // through the failed-start slot, so a post that failed is tried again each tick; set once per episode (a start that runs
-    // clears it), so a refused start after another never posts a second line
-    const kind = `main settings unreadable: ${what}`
-    if (r.failedLine?.kind !== kind) {
-      resetSlot(r.failed)
-      r.failedLine = { kind, text: lines.mainSettings(what, id) }
-    }
-    this.retry(id, r)
-  }
-
   /** A start refused for a reason the thread is told about (Main's own --settings unreadable, or Main restricted). */
   startRefused(
     id: string,
     r: NoticeRuntime,
     why: { mainSettingsUnreadable?: string; mainRestricted?: string; hookMissing?: string; notClaude?: string },
   ): void {
-    if (why.mainSettingsUnreadable !== undefined) this.mainSettingsUnreadable(id, r, why.mainSettingsUnreadable)
-    if (why.mainRestricted) this.mainRestricted(id, r, why.mainRestricted)
-    // one line per reason, through the failed-start slot (retried while a clear failure leaves it unsent)
+    // one line per reason and episode, through the failed-start slot (retried while a clear failure leaves it unsent; a start
+    // that runs clears it, so a refused start after another never posts a second line)
     const once = (kind: string, text: string) => {
       if (r.failedLine?.kind !== kind) {
         resetSlot(r.failed)
@@ -823,19 +779,15 @@ export class WorkerNotices {
       }
       this.retry(id, r)
     }
+    if (why.mainSettingsUnreadable !== undefined)
+      once(
+        `main settings unreadable: ${why.mainSettingsUnreadable}`,
+        lines.mainSettings(why.mainSettingsUnreadable, id),
+      )
+    if (why.mainRestricted) once(`main narrowed: ${why.mainRestricted}`, lines.mainRestricted(id, why.mainRestricted))
     if (why.hookMissing)
       once(`hook missing: ${why.hookMissing}`, lines.hookMissing(why.hookMissing, id, this.d.where(id)))
     if (why.notClaude) once('not claude', why.notClaude)
-  }
-
-  /** A start refused because Main runs in restricted mode: one line per episode, through the failed-start slot (retried). */
-  mainRestricted(id: string, r: NoticeRuntime, mode: string): void {
-    const kind = `main narrowed: ${mode}`
-    if (r.failedLine?.kind !== kind) {
-      resetSlot(r.failed)
-      r.failedLine = { kind, text: lines.mainRestricted(id, mode) }
-    }
-    this.retry(id, r)
   }
 
   /** Each tick: a line that failed clearly is tried again once notice_retry_s has passed. */

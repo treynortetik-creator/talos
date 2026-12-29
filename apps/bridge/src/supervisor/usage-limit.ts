@@ -1,15 +1,11 @@
-// Claude Code's usage-limit menu (the Mac's UsageLimitScreen.swift, 94f1d16b, ported and widened after Fable's review of the
-// port, which read the installed CLI 2.1.323): when the session hits a limit, Claude Code shows a select titled "What do you want
-// to do?" whose options include ways to wait ("Stop and wait for limit to reset", "Wait here, then continue automatically ...")
-// and ways that cost money or a plan change ("Add funds to continue with usage credits", "Switch to usage ...", "Adjust monthly
-// spend limit", "Upgrade your plan ...", "Ask your admin for more usage"). Talos never sends that menu a key of any kind, and,
-// failing safe, no key goes to ANY select Talos cannot name (key-guard.ts). The owner is told what kind of limit it is, when it
-// resets if the screen says so, and how to go on.
+// Claude Code's usage-limit menu (the Mac's UsageLimitScreen.swift): when the session hits a limit, Claude Code shows a select titled
+// "What do you want to do?" whose options include ways to wait and ways that cost money or a plan change ("Add funds to continue
+// with usage credits", "Upgrade your plan ..."). Talos sends that menu no key but a guarded Escape, and no key goes to ANY select
+// Talos cannot name (key-guard.ts). The owner is told what kind of limit it is, when it resets if the screen says so, and how to go on.
 //
-// Recognised by its structure, not its headline (which varies: a model's limit, the weekly or 5-hour limit, a team's shared
-// budget, a trial that ended): in the bottom rows, the title row, below it numbered options from 1 with the one cursor on one of
-// them, at least one option of a known paying or waiting form (wrapped rows joined), and below them anything but Claude's input
-// box (a conversation that quotes the menu ends in that box). The headline above the title, when there is one, gives the kind.
+// Recognised by its structure, not its headline (which varies): the title row in the bottom rows, numbered options from 1 below it
+// with the one cursor on one of them, at least one option of a known paying or waiting form (wrapped rows joined), and below them
+// anything but Claude's input box (a conversation that quotes the menu ends in that box). The headline above the title gives the kind.
 // No real capture is in the fixtures yet: apps/desktop/Tests/Fixtures/synthetic/usage-limit*.txt are built from the CLI's own
 // strings and say SYNTHETIC.
 import type { MainNeedsYou } from '@talos-app/protocol'

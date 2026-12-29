@@ -10,6 +10,7 @@ import { join, sep } from 'node:path'
 import { MAIN_ENV } from '@talos-app/protocol'
 import { ALWAYS_DROP, BILLING_ENV, isInheritedClaudeVar, SESSION_MARKERS } from '../claude-env.ts'
 import { realFileOrNull } from '../real-file.ts'
+import { parseNulEnv } from './login-env.ts'
 import { parseProcArgs2Environ, readProcArgs2 } from './proc-args.ts'
 
 /**
@@ -116,12 +117,8 @@ export function buildMainEnv(
   return { ...buildLaunchEnv({ ...login, ...appPythonEnv(shellEnv) }, overrides), ...MAIN_ENV }
 }
 
-/**
- * A session's environment, Main's or a thread session's (the Mac's LoginShellEnv.build): the login shell's, less what only a
- * terminal or another Claude session sets, with the owner's `env` from the settings on top (never a session marker), and a
- * colour terminal. Main adds MAIN_ENV; a thread session's spec strips what a worker must not have.
- */
 const BILLING: ReadonlySet<string> = new Set(BILLING_ENV)
+/** A session's environment, Main's or a thread session's (the Mac's LoginShellEnv.build). Main adds MAIN_ENV; a thread session's spec strips what a worker must not have. */
 export function buildLaunchEnv(
   shellEnv: Record<string, string>,
   overrides: Record<string, string>,
@@ -160,12 +157,7 @@ export function processEnviron(
   } catch {
     return null
   }
-  const env: Record<string, string> = {}
-  for (const entry of raw.toString('utf8').split('\0')) {
-    const eq = entry.indexOf('=')
-    if (eq > 0) env[entry.slice(0, eq)] = entry.slice(eq + 1)
-  }
-  return env
+  return parseNulEnv(raw.toString('utf8'))
 }
 
 /**

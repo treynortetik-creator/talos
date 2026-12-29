@@ -173,6 +173,18 @@ struct OnboardingCoordinatorGuiTests {
     #expect(co.flow.download == .done)
   }
 
+  @Test func aWindowClosedWhileOfflineGoesOnByItselfWhenItOpensAgainAndTheNetIsBack() async throws {
+    var online = false
+    let (co, _, _, h) = make(provisions: [.failed(message: "x", onTools: false), .ok], signedIn: true, online: { online })
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .offline = co.flow.download { return true } else { return false } })
+    co.windowClosed()
+    online = true
+    co.windowOpened()
+    #expect(await pumpUntil(3) { co.flow.step == .phone })
+  }
+
   @Test func notEnoughSpaceHoldsBackAppleAndTryAgainChecksAgain() async throws {
     let (co, _, c, h) = make(provisions: [.needSpace(have: 19_160_000_000), .needSpace(have: 19_160_000_000), .ok], signedIn: true)
     defer { try? FileManager.default.removeItem(atPath: h) }

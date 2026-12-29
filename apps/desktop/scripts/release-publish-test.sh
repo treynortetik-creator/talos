@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Tests release-sign-manifest.sh and release-publish.sh with temp folders and a stub gh on PATH (nothing is uploaded, no account is
-# asked anything). The signing key is a SOFTWARE P-256 key made here by release-key.swift --software (no test ever creates a Secure
-# Enclave key); the committed "test" key must be refused.
-# Pin the throwaway key in a private copy. Both real scripts must refuse that same key.
+# Tests release-sign-manifest.sh and release-publish.sh with temp folders and a stub gh on PATH (nothing is uploaded). The signing key is a
+# SOFTWARE P-256 key made here by release-key.swift --software (no test ever creates a Secure Enclave key); the committed "test" key must
+# be refused, so the throwaway key is pinned in a private copy of the scripts.
 # Run by guards-test.sh. Usage: release-publish-test.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"

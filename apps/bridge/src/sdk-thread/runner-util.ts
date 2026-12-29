@@ -7,9 +7,6 @@ import type { Clock, SdkThreadPort, StoredSdk } from './port.ts'
 import type { Rec } from './rec.ts'
 import { publishedEntry } from './warm.ts'
 
-/** The switch hold's length, from the lifecycle's switch rules (through its index.ts, the module boundary). */
-export { SDK_HOLD_S } from '../worker-lifecycle/index.ts'
-
 export const isoOf = (ms: number): string => new Date(ms).toISOString()
 
 /** A wait that ran out (bounded()). */
@@ -42,20 +39,11 @@ export function exitOf(err: unknown): { code: number | null; signal: number | nu
   return { code: code ? Number(code[1]) : err ? null : 0, signal: sig ? (SIGNALS[sig[1] as string] ?? 0) : null }
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-
-export const isUuid = (s: string): boolean => UUID.test(s)
-
 /** The entry with a new session id; the one it replaced is kept (the last five) so it is not lost. */
 export function withSessionId(entry: WorkerEntryT, id: string | null): WorkerEntryT {
   const old = entry.session_id
   const previous_ids = old ? [...entry.previous_ids, old].slice(-5) : entry.previous_ids
   return { ...entry, session_id: id, previous_ids, limit_reset: null, cut_turn: null } // nothing to go on with in another conversation
-}
-
-/** The entry with a failure stamped on it. */
-export function withError(entry: WorkerEntryT, code: string, detail: string, nowMs: number): WorkerEntryT {
-  return { ...entry, error: { code: code as 'start_failed', detail, at: isoOf(nowMs) } }
 }
 
 /** What the pane engine left for this thread (a conversation to go on with, a message owed) is taken into the record; null: nothing, or the session runs. */
@@ -131,15 +119,13 @@ export function storedOf(rec: Rec): StoredSdk {
 
 /** The quiet session that makes room under the live cap: one with no background task running first (parking it ends the task; cap-room.ts leaves such a session out until the task's ceiling has passed), then one with no /loop or cron job, then the one idle longest (ties by id), or none. */
 export function idleVictim(recs: Iterable<Rec>): Rec | undefined {
-  return [...recs]
-    .filter((r) => r.state === 'idle')
-    .sort(
-      (a, b) =>
-        Number(holdsBackground(a)) - Number(holdsBackground(b)) ||
-        Number(a.hasCrons) - Number(b.hasCrons) ||
-        Date.parse(a.entry.last_active_at ?? '') - Date.parse(b.entry.last_active_at ?? '') ||
-        a.id.localeCompare(b.id),
-    )[0]
+  return [...recs].sort(
+    (a, b) =>
+      Number(holdsBackground(a)) - Number(holdsBackground(b)) ||
+      Number(a.hasCrons) - Number(b.hasCrons) ||
+      Date.parse(a.entry.last_active_at ?? '') - Date.parse(b.entry.last_active_at ?? '') ||
+      a.id.localeCompare(b.id),
+  )[0]
 }
 
 /** The entry of a session that is being started now: its ids and place set, the last failure and stop reason cleared. */

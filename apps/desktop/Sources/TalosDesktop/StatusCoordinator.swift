@@ -13,8 +13,7 @@ extension ObservableObject {
 }
 
 /// Gathers the four inputs of `HealthModel` (session, `status.json`, relay `/healthz`, the page's badge) and turns
-/// supervisor events into notifications. Read-only: it never signals a process. The bridge's `status.json` writer lands
-/// after WP-V6; until then the bridge line says "unknown".
+/// supervisor events into notifications. Read-only: it never signals a process.
 @MainActor
 final class StatusCoordinator: ObservableObject {
   static let shared = StatusCoordinator()
@@ -69,7 +68,6 @@ final class StatusCoordinator: ObservableObject {
 
   /// The quiet decision for the companion: nil until the bridge has been read, then whether this moment is inside the window.
   var quietNow: Bool? { bridgeRead ? (quiet?.isQuiet(now()) ?? false) : nil }
-  var quietWindow: QuietWindow? { quiet }
   /// The companion's inputs with the two clock-dependent values taken now, not at the last recompute: a wake after a long sleep
   /// must not decide Morning on a quiet value from before the lid closed.
   var companionInputsNow: CompanionInputs {
@@ -177,6 +175,7 @@ final class StatusCoordinator: ObservableObject {
 
   private func readBridge() {
     let home = appHome
+    let desktopJson = SupervisorController.configPath
     Task.detached {
       let data = FileManager.default.contents(atPath: home + "/status.json")
       let cfgData = FileManager.default.contents(atPath: home + "/config.json")
@@ -192,7 +191,10 @@ final class StatusCoordinator: ObservableObject {
       let stopped = SdkMainStop.helperStopped(supStatus)
       let stuck = SdkMainStop.helperStuck(supStatus)
       let workers = SdkWorkers.read(talosHome: home)
-      let sdk = SdkMenu.snapshot(threads: SdkMenu.configThreads(cfgData), workers: workers, bridge: h)
+      let noPanes = FileManager.default.fileExists(atPath: home + "/run/no-tmux")
+      let sdk = SdkMenu.snapshot(
+        threads: SdkMenu.configThreads(cfgData, sdkDefault: SdkDefault.read(atPath: desktopJson)), workers: workers, bridge: h,
+        noPanes: noPanes)
       let threadBusy = if case .ok(let threads) = workers { threads.values.contains { $0.state == "busy" } } else { false }
       let backgroundStart: Date? = if case .ok(let threads) = workers { threads.values.compactMap(\.backgroundStartedAt).max() } else { nil }
       await MainActor.run {
@@ -303,12 +305,12 @@ final class StatusCoordinator: ObservableObject {
     let next = HealthModel.summarize(
       .init(
         session: session, sessionNeedsYou: SdkMainStop.menuNeedsYou(own: st.needsYou != nil || st.agentUnreachable, onSdk: st.mainRuntime == .sdk, helperStuck: helperStuck), badge: WebController.shared.needsYou, bridge: bridge,
-        relayReachable: relayOK, relayConfigured: WebController.shared.hasRelay, host: st.host == .tmux ? "tmux" : "owned pty"))
+        relayReachable: relayOK, relayConfigured: WebController.shared.hasRelay))
     setIfChanged(\.summary, to: next)  // @Published fires on every set: the menu bar scene rebuilds only on a real change
     companionInputs = Self.companionInputs(
       phase: st.phase, configured: model.configured, activity: st.agentActivity, sessionNeedsYou: SdkMainStop.menuNeedsYou(own: st.needsYou != nil, onSdk: st.mainRuntime == .sdk, helperStuck: helperStuck),
       badge: WebController.shared.needsYou, relayFailures: relayChecks.failures, relayConfigured: WebController.shared.hasRelay,
-      agentName: agentName, quiet: quietNow, quietWindow: quiet, collected: collected,
+      agentName: agentName,
       feed: WebController.shared.companionFeed, pageStatus: WebController.shared.companionPageStatus,
       threads: WebController.shared.threads.map { CompanionThreadRef(id: $0.id, name: $0.name) },
       windowIsKey: WebController.shared.windowIsKey, onSdk: st.mainRuntime == .sdk)
@@ -346,7 +348,7 @@ final class StatusCoordinator: ObservableObject {
   /// running is Down; one failure is not.
   static func companionInputs(
     phase: Supervisor.Phase, configured: Bool, activity: String?, sessionNeedsYou: Bool, badge: Int, relayFailures: Int,
-    relayConfigured: Bool, agentName: String, quiet: Bool?, quietWindow: QuietWindow?, collected: Int,
+    relayConfigured: Bool, agentName: String,
     feed: CompanionFeed? = nil, pageStatus: CompanionPageStatus = .down, threads: [CompanionThreadRef] = [],
     windowIsKey: Bool = false, onSdk: Bool = false
   ) -> CompanionInputs {
@@ -369,9 +371,6 @@ final class StatusCoordinator: ObservableObject {
     i.needs = badge
     i.relayDown = relayConfigured && relayFailures >= 2
     i.agentName = agentName
-    i.quiet = quiet
-    i.quietWindow = quietWindow
-    i.collected = collected
     i.feed = feed
     i.pageStatus = pageStatus
     i.threads = threads

@@ -4,14 +4,7 @@
 // to <home>/peer-secrets/<name>.secret and `add --secret-file` reads that file. Never from the command line.
 import { existsSync } from 'node:fs'
 import { parseArgs } from 'node:util'
-import {
-  PEER_DAILY_CAP_DEFAULT,
-  PEER_DAILY_CAP_MAX,
-  PEER_MAX,
-  PeerConfig,
-  PeerName,
-  type SecretStore,
-} from '@talos-app/protocol'
+import { PEER_DAILY_CAP_DEFAULT, PEER_MAX, PeerConfig, PeerName, type SecretStore } from '@talos-app/protocol'
 import type { RelayCalls } from '../cli-link.ts'
 import type { CliIO } from '../cli-main.ts'
 import { type BridgeEnv, paths } from '../config.ts'
@@ -21,7 +14,7 @@ import { type RelayHttp, RelayHttpError } from '../relay-http.ts'
 import { openSecretStore } from '../secrets/store.ts'
 import { isStatusBody } from './fleet-follower.ts'
 import { PeerLedger } from './ledger.ts'
-import { type LinkCliDeps, type LinkEnv, runLink } from './link-cli.ts'
+import { fail, type LinkCliDeps, parseCap, runLink } from './link-cli.ts'
 import {
   addInboundPeer,
   damagedMayBe,
@@ -77,20 +70,9 @@ export type PeerCliDeps = {
   deleteSecretFile?: (home: string, name: string) => boolean
 }
 
-const fail = (io: Pick<CliIO, 'err'>, text: string): number => {
-  io.err(`talos-app: ${text}`)
-  return 1
-}
-
 /** The one line an agent run of `create` ends with: what to carry where. */
 const secretCarryLine = (name: string, url: string): string =>
   `Carry the inbox URL and that file to the other install and run there: talos-app peer add <the name it calls this one> --url ${url} --secret-file <file>. The file is deleted when the first message arrives (or run: talos-app peer secret-forget ${name}).`
-
-const parseCap = (v: string | undefined): number | undefined | 'bad' => {
-  if (v === undefined) return undefined
-  const n = Number(v)
-  return Number.isInteger(n) && n >= 1 && n <= PEER_DAILY_CAP_MAX ? n : 'bad'
-}
 
 /** The agent markers in an environment: the same two signals `join` goes by (cli-main.ts). */
 export const agentMarkers = (raw: Record<string, string | undefined>): boolean =>
@@ -99,16 +81,6 @@ export const agentMarkers = (raw: Record<string, string | undefined>): boolean =
 /** Is this run an agent's, for what only the owner may do at the computer: no terminal, the agent profile, or an agent marker. */
 const byAgent = (io: Pick<CliIO, 'isTerminal'>, deps: PeerCliDeps): boolean =>
   deps.agent === true || deps.agentEnv === true || io.isTerminal === false
-
-export async function cmdPeer(
-  env: BridgeEnv,
-  args: string[],
-  io: CliIO,
-  http: () => Promise<RelayCalls>,
-  deps: PeerCliDeps = {},
-): Promise<number> {
-  return runPeer(env, args, io, http, deps)
-}
 
 /**
  * Saves the local record of an inbox just made on the relay. The record is what `peer remove` and a retry go by, so when it cannot be
@@ -250,7 +222,7 @@ function removeRecord(env: BridgeEnv, io: CliIO, name: string): boolean | undefi
   }
 }
 
-async function runPeer(
+export async function cmdPeer(
   env: BridgeEnv,
   args: string[],
   io: CliIO,
@@ -309,7 +281,21 @@ async function runPeer(
   switch (sub) {
     case 'link':
     case 'accept':
-      return runLink(sub, positionals, values, linkEnvOf(env, io, http, deps, secrets, config), PEER_USAGE)
+      return runLink(
+        sub,
+        positionals,
+        values,
+        {
+          env,
+          io,
+          http,
+          secrets,
+          config,
+          clearRevoked: (n) => withLedger(env, (l) => l.clearRevoked(n)),
+          deps: deps.link ?? {},
+        },
+        PEER_USAGE,
+      )
     case 'create': {
       const n = needName()
       if (typeof n === 'number') return n
@@ -428,7 +414,7 @@ async function runPeer(
       return 0
     }
     case 'fleet':
-      return runFleet(env, io, deps, positionals, values, config())
+      return runFleet(io, deps, positionals, values, config())
     case 'list': {
       if (positionals.length > 0 || values.cap || values.url) {
         io.err(PEER_USAGE)
@@ -441,11 +427,9 @@ async function runPeer(
       const n = needName()
       if (typeof n === 'number') return n
       if (values['inbox-only']) return removeInboxOnly(env, io, http, n)
-      const found: string[] = []
       let code = 0
       try {
         await (await http()).deletePeer(n)
-        found.push('the inbox on your relay')
       } catch (e) {
         code = 1
         io.err(
@@ -459,7 +443,6 @@ async function runPeer(
         const file = config()
         if (file.load().peers.some((p) => p.name === n)) {
           file.update((c) => ({ ...c, peers: c.peers.filter((p) => p.name !== n) }))
-          found.push('the link in config.json')
         }
       } catch (e) {
         code = 1
@@ -467,18 +450,16 @@ async function runPeer(
       }
       try {
         await (await secrets()).delete(PEER_SECRET_SERVICE, peerSecretAccount(n))
-        found.push('its secret')
       } catch (e) {
         code = 1
         io.err(`talos-app: could not delete the secret of "${n}" (${(e as Error).message}).`)
       }
       try {
-        if (deletePeerSecretFile(env.home, n)) found.push('its secret file')
+        deletePeerSecretFile(env.home, n)
       } catch (e) {
         code = 1
         io.err(`talos-app: could not delete the secret file of "${n}" (${(e as Error).message}).`)
       }
-      if (record) found.push('the local record')
       const lost = retireQueued(env, n)
       io.out(
         code === 0
@@ -561,10 +542,6 @@ function deleteReadSecretFile(io: CliIO, secretFile: string, fileId: FileId): vo
   }
 }
 
-/** Does this `peer add` move a fleet link to another address? */
-const movesFleet = (existing: { url: string; fleet?: boolean } | undefined, url: string): boolean =>
-  existing?.fleet === true && existing.url !== url
-
 /**
  * Moving a fleet link sends the owner's fleet messages somewhere else, so the mark follows only when the owner at a terminal types the
  * new host. An agent is refused (an exit code). Otherwise: true keeps the mark, false moves the link without it, undefined is no
@@ -577,7 +554,7 @@ async function askFleetMove(
   existing: { url: string; fleet?: boolean } | undefined,
   url: string,
 ): Promise<number | boolean | undefined> {
-  if (!existing || !movesFleet(existing, url)) return undefined
+  if (existing?.fleet !== true || existing.url === url) return undefined
   if (byAgent(io, deps))
     return fail(
       io,
@@ -599,7 +576,6 @@ const keptFleetLine = (n: string, url: string): string =>
 
 /** `peer fleet <name> on|off`: the owner's mark on one link, written by the same config writer as `peer add`. */
 function runFleet(
-  env: BridgeEnv,
   io: CliIO,
   deps: PeerCliDeps,
   positionals: string[],
@@ -636,24 +612,6 @@ function runFleet(
   io.out('Note: the other machine needs the same mark on its link to this one.')
   return 0
 }
-
-const linkEnvOf = (
-  env: BridgeEnv,
-  io: CliIO,
-  http: () => Promise<RelayCalls>,
-  deps: PeerCliDeps,
-  secrets: () => Promise<SecretStore>,
-  config: () => ConfigFile,
-): LinkEnv => ({
-  env,
-  io,
-  agent: deps.agent === true,
-  http,
-  secrets,
-  config,
-  clearRevoked: (n) => withLedger(env, (l) => l.clearRevoked(n)),
-  deps: deps.link ?? {},
-})
 
 /** Runs `fn` on the peer ledger in this home's history, when there is one (a fresh home has nothing to clear). */
 function withLedger<T = void>(env: BridgeEnv, fn: (l: PeerLedger) => T): T | undefined {

@@ -15,11 +15,6 @@ public struct CompanionTray: Equatable, Sendable {
     public var title: String
     public var word: String
     public var action: Action
-    public init(title: String, word: String, action: Action) {
-      self.title = title
-      self.word = word
-      self.action = action
-    }
   }
 
   public static let maxRows = 8

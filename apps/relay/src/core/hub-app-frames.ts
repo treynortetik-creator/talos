@@ -229,10 +229,6 @@ export const appFrames = {
         return this.browser.onApp(a.id, frame.device_id, frame, raw)
       case 'browser.ack':
         return this.browser.onAck(a.id, frame, raw)
-      case 'pong':
-      case 'error':
-      case 'hello':
-        return
       default:
         return
     }

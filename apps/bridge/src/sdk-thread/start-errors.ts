@@ -20,11 +20,7 @@ export class ClaudeCodeRootRefusalError extends ClaudeStartError {
 
 export class ClaudeCodeStartupExitError extends ClaudeStartError {
   readonly retry = true
-  constructor(
-    readonly status: string,
-    readonly guidance: string,
-    cause: unknown,
-  ) {
+  constructor(status: string, guidance: string, cause: unknown) {
     super(`${status} before it started. ${guidance}`, cause)
   }
 }
@@ -44,13 +40,7 @@ const NO_CONVERSATION = 'No conversation found with session ID'
 const ROOT_REFUSAL = '--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons'
 const EXIT_CLASSES: ReadonlySet<unknown> = new Set(['process_killed_by_signal', 'process_exited_nonzero'])
 
-// TODO: Feed startup failures here before the first answer. Post one needs-you line for permanent errors and use crash backoff for retryable ones.
-export function classifyClaudeStartError(
-  cause: unknown,
-  stderrTail: string,
-  answered: boolean,
-): ClaudeStartError | undefined {
-  if (answered) return undefined
+export function classifyClaudeStartError(cause: unknown, stderrTail: string): ClaudeStartError | undefined {
   if (cause instanceof ClaudeStartError) return cause
   if (stderrTail.includes(ROOT_REFUSAL)) return new ClaudeCodeRootRefusalError(cause)
   if (stderrTail.includes(NO_CONVERSATION) || (cause instanceof Error && cause.message.includes(NO_CONVERSATION)))

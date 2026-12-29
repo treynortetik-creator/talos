@@ -72,7 +72,6 @@ type Payload = {
   record: string
   /** The transcript's last record when the card was made, when that is not `record` (a stop). */
   last?: string
-  reason: string
   primary: Act
   other: Act
   message?: string
@@ -97,7 +96,6 @@ function payloadOf(row: LedgerRow): Payload | undefined {
     thread: p.thread,
     session: p.session,
     record: p.record,
-    reason: p.reason,
     primary,
     other,
     ...(typeof p.last === 'string' ? { last: p.last } : {}),
@@ -410,11 +408,9 @@ export class SessionErrorCards {
     const shown = row.binding.fields.map((f) => f.value)
     if (!id || !offerable(n) || n.meta.thread_id !== p.thread || shownLine(n) !== shown[0])
       return this.end(row, false, W.RESULT.gone, true)
-    const copy = (() => {
-      const c = redelivered(n, 'retry')
-      // one copy per failed record: the same message can fail again and be offered again
-      return { content: c.content, meta: { ...c.meta, message_id: `${id}~retry~${p.record}` } }
-    })()
+    const c = redelivered(n, 'retry')
+    // one copy per failed record: the same message can fail again and be offered again
+    const copy = { content: c.content, meta: { ...c.meta, message_id: `${id}~retry~${p.record}` } }
     const key = `session_error_retried:${p.record}`
     const claim = `session_error_retrying:${p.record}`
     // the main session already took the original (its time to wait passed): it answered, so nothing is sent again

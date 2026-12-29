@@ -58,7 +58,6 @@ public final class NowPlayingController: @unchecked Sendable {
 
     public init(driver: NowPlayingDriving) { self.driver = driver }
 
-    public var info: NowPlayingInfo? { lock.withLock { current } }
     public var enabledActions: Set<RemoteAction> { lock.withLock { held } }
 
     static func finite(_ v: Double?) -> Double? {
