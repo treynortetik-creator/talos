@@ -121,7 +121,7 @@ describe('launching', () => {
       `--user-data-dir=${b.profileDir}`,
       ...'--no-first-run --no-default-browser-check --deny-permission-prompts'.split(' '),
       ...'--disable-notifications --disable-media-stream --disable-geolocation'.split(' '),
-      '--disable-features=MediaRouter,CastMediaRouteProvider,DialMediaRouteProvider,CastStreaming',
+      '--disable-features=MediaRouter,CastMediaRouteProvider,DialMediaRouteProvider,CastStreaming,NativeNotifications,SystemNotifications',
       '--webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--disable-mdns',
       ...'--password-store=basic --use-mock-keychain --window-size=1280,900 about:blank'.split(' '),

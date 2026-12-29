@@ -99,6 +99,9 @@ export type BrowserDeps = {
 
 type Tab = { url: string; title: string }
 type DrawnGeometry = Geometry & { url: string; seq: number }
+function sameDevice(g: Geometry, other: Picture['metadata']) {
+  return g.deviceWidth === other.deviceWidth && g.deviceHeight === other.deviceHeight && g.offsetTop === other.offsetTop
+}
 function samePage(g: DrawnGeometry | null, other: DrawnGeometry | null) {
   return (
     g &&
@@ -107,9 +110,7 @@ function samePage(g: DrawnGeometry | null, other: DrawnGeometry | null) {
     other.url === g.url &&
     other.w === g.w &&
     other.h === g.h &&
-    other.deviceWidth === g.deviceWidth &&
-    other.deviceHeight === g.deviceHeight &&
-    other.offsetTop === g.offsetTop
+    sameDevice(g, other)
   )
 }
 /** The newest picture waiting, as Chrome sent it. `cast` is which start of the screencast it came from. */
@@ -385,6 +386,7 @@ export class BrowserService {
             g?.tabId === target.tabId &&
             seq >= v.sameSince &&
             samePage(g, v.geometry) &&
+            (!v.held || sameDevice(g, v.held.picture.metadata)) &&
             v.inflight.every((f) => samePage(g, f.geometry)) &&
             this.tabs.get(target.tabId)?.url === url
           // A newer frame may be acknowledged while the signed input is in transit.

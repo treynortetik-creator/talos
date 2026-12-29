@@ -14,7 +14,7 @@ export const BROWSER_VIEW_FEATURE = 'browser-view/1'
 /** The bridge's hello lists this when it takes `mods` on a `click` (the schema is strict, so an older bridge refuses a click that has them). */
 export const BROWSER_CLICK_MODS_FEATURE = 'browser-click-mods/1'
 
-export const BROWSER_POINT_FEATURE = 'browser-point/2'
+export const BROWSER_POINT_FEATURE = 'browser-point/3'
 
 /** The largest side, in pixels, of a frame the Mac sends and of the area an open asks for. */
 export const BROWSER_SIZE_MAX = 4096
@@ -200,6 +200,7 @@ export const BrowserTabsFrame = strictFrame('browser.tabs', {
   point: z
     .strictObject({
       request: INPUT_N,
+      // Bounds in the drawn frame's pixels. The app crops the full viewport JPEG to these bounds.
       part: BrowserPart.optional(),
       jpeg: BrowserFrameFrame.shape.jpeg.optional(),
       moved: z.literal(true).optional(),

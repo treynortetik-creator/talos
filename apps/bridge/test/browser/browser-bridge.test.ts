@@ -3,22 +3,15 @@
 // The browser is a stand-in (fake-cdp.ts); everything else is the real wiring. Frames are pushed straight to the Mac, as a relay
 // that does as it likes could. "Nothing happened" is proved by a good frame sent LAST: once it lands, those before it were handled.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import {
-  type BrowserEventT,
-  createDeviceKey,
-  newUlid,
-  signOwnerFrame,
-  WIDE_FEATURES_FEATURE,
-} from '@talos-app/protocol'
+import { type BrowserEventT, createDeviceKey, signOwnerFrame, WIDE_FEATURES_FEATURE } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import type { BrowserWiringOptions, ChromeLike } from '../../src/browser/wiring.ts'
 import { type Harness, startHarness, waitFor } from '../helpers.ts'
 import { FakeCdp, fakeJpeg } from './fake-cdp.ts'
+import { vid } from './rig.ts'
 
 setDefaultTimeout(t(300_000))
-
 type Raw = Record<string, unknown>
-
 class FakeKeeper implements ChromeLike {
   reachable = false
   wsUrl: string | null = null
@@ -47,7 +40,6 @@ class FakeKeeper implements ChromeLike {
     for (const fn of this.changed) fn()
   }
 }
-
 let h: Harness | undefined
 let cdp: FakeCdp | undefined
 afterEach(async () => {
@@ -56,7 +48,6 @@ afterEach(async () => {
   h = undefined
   cdp = undefined
 })
-
 let ups = 0
 async function start(up = true, installer?: NonNullable<BrowserWiringOptions['installer']>) {
   ups = 0
@@ -70,20 +61,16 @@ async function start(up = true, installer?: NonNullable<BrowserWiringOptions['in
   })
   return { x: h, cdp, keeper }
 }
-
-const vid = () => `bv_${newUlid()}`
 const fromBridge = (x: Harness, type: string) =>
   x.relay.frames.filter((r) => r.direction === 'from_bridge' && (r.raw as Raw).type === type).map((r) => r.raw as Raw)
 const answered = (x: Harness, ref: unknown) =>
   x.relay.frames.some((r) => r.direction === 'from_bridge' && (r.raw as Raw).ref === ref)
 const push = (x: Harness, f: Raw) => void x.relay.sendToBridge(f, { durable: false })
-
 const openFrame = (x: Harness, id: string, ts?: string, extra: Raw = {}) =>
   x.app.sign({ ...mkFrame('browser.open', {}, ts), view_id: id, max_w: 640, max_h: 400, ...extra })
 const inputFrame = (x: Harness, id: string, n: number, ev: BrowserEventT, ts?: string) =>
   x.app.sign({ ...mkFrame('browser.input', {}, ts), view_id: id, n, ev })
 const text = (s: string): BrowserEventT => ({ type: 'text', s })
-
 async function openShown(x: Harness, c: FakeCdp) {
   const id = vid()
   push(x, await openFrame(x, id))
@@ -99,7 +86,6 @@ async function barrier(x: Harness, c: FakeCdp, id: string, n: number) {
   push(x, await inputFrame(x, id, n, text('GOOD')))
   await waitFor(() => typed(c).includes('GOOD'), t(5000), 'the good input')
 }
-
 describe('the browser through the bridge', () => {
   test('a signed open sends tabs and pictures; the ack gives credit; a signed input reaches the page', async () => {
     const { x, cdp: c } = await start()
@@ -120,16 +106,13 @@ describe('the browser through the bridge', () => {
     push(x, { ...mkFrame('browser.ack'), view_id: id, upto: 4 })
     await waitFor(() => fromBridge(x, 'browser.frame').length === 5, t(5000), 'the held picture')
   })
-
   test('an open that is unsigned, from a stranger, changed, old or replayed starts nothing', async () => {
     const { x, cdp: c } = await start()
     const stranger = await createDeviceKey()
     const good = await openFrame(x, vid())
     const { osig: _o, ...unsigned } = await openFrame(x, vid())
-    const strange = await signOwnerFrame(
-      { ...mkFrame('browser.open'), view_id: vid(), max_w: 640, max_h: 400, device_id: stranger.deviceId },
-      stranger.privateKey,
-    )
+    const open = { ...mkFrame('browser.open'), view_id: vid(), max_w: 640, max_h: 400 }
+    const strange = await signOwnerFrame({ ...open, device_id: stranger.deviceId }, stranger.privateKey)
     const changed = { ...(await openFrame(x, vid())), max_w: 641 }
     const old = await openFrame(x, vid(), new Date(Date.now() - 3 * 60_000).toISOString())
     for (const f of [unsigned, strange, changed, old]) push(x, f as Raw)
@@ -142,7 +125,6 @@ describe('the browser through the bridge', () => {
     expect(c.of('Page.startScreencast')).toHaveLength(2)
     expect(fromBridge(x, 'browser.closed')).toEqual([]) // a replay neither opens nor ends anything
   })
-
   test('an input that is unsigned, from a stranger, changed, old or replayed does nothing', async () => {
     const { x, cdp: c } = await start()
     const id = await openShown(x, c)
@@ -151,10 +133,8 @@ describe('the browser through the bridge', () => {
     push(x, first)
     await waitFor(() => typed(c).length === 1, t(5000), 'the first')
     const { osig: _o, ...unsigned } = await inputFrame(x, id, 2, text('unsigned'))
-    const strange = await signOwnerFrame(
-      { ...mkFrame('browser.input'), view_id: id, n: 2, ev: text('stranger'), device_id: stranger.deviceId },
-      stranger.privateKey,
-    )
+    const input = { ...mkFrame('browser.input'), view_id: id, n: 2, ev: text('stranger') }
+    const strange = await signOwnerFrame({ ...input, device_id: stranger.deviceId }, stranger.privateKey)
     const changed = { ...(await inputFrame(x, id, 2, text('a'))), ev: text('changed') }
     const old = await inputFrame(x, id, 2, text('old'), new Date(Date.now() - 3 * 60_000).toISOString())
     const ahead = await inputFrame(x, id, 2, text('ahead'), new Date(Date.now() + 3 * 60_000).toISOString())
@@ -166,14 +146,11 @@ describe('the browser through the bridge', () => {
     expect(typed(c)).toEqual(['once', 'GOOD'])
     expect(fromBridge(x, 'browser.closed')).toEqual([])
   })
-
   test('another PINNED device cannot type into or close a view it did not open', async () => {
     const { x, cdp: c } = await start()
     const other = await createDeviceKey()
-    x.bridge.ctx.devices.pin(
-      { id: other.deviceId, name: 'Other', pubkey_jwk: other.publicJwk },
-      new Date().toISOString(),
-    )
+    const device = { id: other.deviceId, name: 'Other', pubkey_jwk: other.publicJwk }
+    x.bridge.ctx.devices.pin(device, new Date().toISOString())
     const id = await openShown(x, c)
     const sign = (f: Raw): Promise<Raw> => signOwnerFrame({ ...f, device_id: other.deviceId }, other.privateKey)
     const input = await sign({ ...mkFrame('browser.input'), view_id: id, n: 1, ev: text('mine now') })
@@ -183,7 +160,6 @@ describe('the browser through the bridge', () => {
     await barrier(x, c, id, 1)
     expect(typed(c)).toEqual(['GOOD'])
   })
-
   test("the owner's close ends the view; so do the relay's word that the page left, a revoke and a lost relay", async () => {
     const { x, cdp: c } = await start()
     let id = await openShown(x, c)
@@ -206,7 +182,6 @@ describe('the browser through the bridge', () => {
     await waitFor(() => c.casting().length === 0, t(5000), 'revoked')
     await waitFor(() => fromBridge(x, 'browser.closed').some((f) => f.view_id === id), t(5000), 'and told')
   })
-
   test('a missing browser that can be installed: the refusal says so, and a signed open with install:true installs it and opens', async () => {
     let finish: () => void = () => {}
     const heard: Array<(pct: number) => void> = []
@@ -224,11 +199,8 @@ describe('the browser through the bridge', () => {
     const plain = vid()
     push(x, await openFrame(x, plain))
     await waitFor(() => fromBridge(x, 'browser.closed').length === 1, t(5000), 'the refusal')
-    expect(fromBridge(x, 'browser.closed')[0]).toMatchObject({
-      view_id: plain,
-      why: 'refused',
-      reason: "The browser isn't installed on this Mac yet.",
-    })
+    const reason = "The browser isn't installed on this Mac yet."
+    expect(fromBridge(x, 'browser.closed')[0]).toMatchObject({ view_id: plain, why: 'refused', reason })
     expect(fromBridge(x, 'browser.closed')[0]).not.toHaveProperty('installable_mb')
     // the hint is its own frame, ahead of the close
     expect(fromBridge(x, 'browser.install')).toMatchObject([{ view_id: plain, pct: 0, installable_mb: 202 }])

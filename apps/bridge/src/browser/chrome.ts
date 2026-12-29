@@ -96,7 +96,7 @@ export function chromeArgs(
     '--disable-media-stream',
     '--disable-geolocation',
     // Skip local discovery and direct UDP candidates. Leave WebRTC's local address masking on.
-    '--disable-features=MediaRouter,CastMediaRouteProvider,DialMediaRouteProvider,CastStreaming',
+    '--disable-features=MediaRouter,CastMediaRouteProvider,DialMediaRouteProvider,CastStreaming,NativeNotifications,SystemNotifications',
     '--webrtc-ip-handling-policy=disable_non_proxied_udp',
     '--disable-mdns',
     // The agent's browser tools made this profile with these two: without them its saved logins cannot be read, and macOS asks

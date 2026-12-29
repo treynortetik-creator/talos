@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.86
+
+- **Point at something** no longer disturbs the page while it takes the picture, so parts of YouTube, GitHub and other lively pages arrive every time.
+- A drawn button brings its word along, whatever stands behind it.
+
 ## 0.1.85
 
 - **Hide private details** covers the terminal beside your chat too, until you press **Show the terminal**.

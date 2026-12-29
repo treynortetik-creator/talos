@@ -89,10 +89,8 @@ test('picking a custom button tolerates small moves, skips fields and closed roo
   await until(() => answer()?.request === 1, 'the pick')
   const part = { role: 'button', words: 'Save', x: 20, y: 10, w: 40, h: 16 }
   press(35)
-  const jpeg = Buffer.from(fakeJpeg(80, 32)).toString('base64url')
+  const jpeg = Buffer.from(fakeJpeg(1280, 800)).toString('base64url')
   expect(answer()).toEqual({ request: 1, part, jpeg })
-  const clip = r.cdp.of('Page.captureScreenshot')[0]?.params.clip
-  expect(clip).toEqual({ x: 40, y: 320, width: 80, height: 32, scale: 1 })
   async function check(request: number, shift = 0, expected: Raw = {}) {
     r.cdp.shiftOnCapture = shift
     point(request)
@@ -118,6 +116,12 @@ test('picking a custom button tolerates small moves, skips fields and closed roo
   expect(r.cdp.of('Page.captureScreenshot')).toHaveLength(6)
   r.cdp.spill = 'none'
   await check(13, 0, { part, jpeg })
+  r.cdp.hideText = true
+  await check(14, 0, { part: { ...part, words: '' }, jpeg })
+  r.cdp.screenshot = fakeJpeg(640, 400)
+  await check(15)
+  const capture = { format: 'jpeg', quality: 85, captureBeyondViewport: false, fromSurface: true }
+  for (const call of r.cdp.of('Page.captureScreenshot')) expect(call.params).toEqual(capture)
   const inputs = r.cdp.calls.filter((c) => c.method.startsWith('Input.'))
   expect(inputs.map(({ params: p }) => [p.type, p.x, p.buttons])).toEqual([
     ['mousePressed', 30, 1],

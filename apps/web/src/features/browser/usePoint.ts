@@ -11,8 +11,33 @@ type Position = { x: number; y: number }
 let nextRequest = 0
 const inside = (p: BrowserPartT, { x, y }: Position) => x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h
 
-function cutout(jpeg: string, part: BrowserPartT, url: string, title: string, width: number, height: number) {
+export async function cutout(
+  jpeg: string,
+  part: BrowserPartT,
+  url: string,
+  title: string,
+  width: number,
+  height: number,
+) {
   const { x, y, w, h, role, words } = part
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error()
+  const image = await createImageBitmap(new Blob([b64urlDecode(jpeg) as BlobPart], { type: 'image/jpeg' }))
+  try {
+    // In the picture's own pixels, which can be finer than the view's (a phone). Rounded inward: nothing from beside the part.
+    const sx = image.width / width
+    const sy = image.height / height
+    const left = Math.ceil(x * sx)
+    const top = Math.ceil(y * sy)
+    canvas.width = Math.max(1, Math.floor((x + w) * sx) - left)
+    canvas.height = Math.max(1, Math.floor((y + h) * sy) - top)
+    ctx.drawImage(image, -left, -top)
+  } finally {
+    image.close()
+  }
+  const crop = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
+  if (!crop?.size) throw new Error()
   const address = new URL(url)
   address.username = address.password = ''
   // Keep only a slash-led route for pages that put their path after a hash or question mark.
@@ -21,7 +46,7 @@ function cutout(jpeg: string, part: BrowserPartT, url: string, title: string, wi
   address.search = address.hash = ''
   const link = address.href + (route?.[0] ?? '')
   const name = `Part of ${address.hostname.slice(0, 180)}.jpg`
-  const file = new File([b64urlDecode(jpeg) as BlobPart], name, { type: 'image/jpeg' })
+  const file = new File([crop], name, { type: 'image/jpeg' })
   browserPictures.set(file, {
     title: clipUnits(
       title.replaceAll(url, () => link),
@@ -141,7 +166,7 @@ export function usePoint(session: BrowserSession, canvas: RefObject<HTMLCanvasEl
     const timer = take ? undefined : setTimeout(ask, 45)
     const timeout = setTimeout(fail, 4000)
     let cancelled = false
-    const off = client.onFrame('browser.tabs', (f) => {
+    const off = client.onFrame('browser.tabs', async (f) => {
       if (cancelled || f.view_id !== session.id || f.point?.request !== request) return
       off()
       const p = f.point.part
@@ -155,7 +180,12 @@ export function usePoint(session: BrowserSession, canvas: RefObject<HTMLCanvasEl
         if (!take) return clearTimeout(timeout)
         const thread = captureThread(client, null)
         if (!thread || !f.point.jpeg) return fail()
-        const file = cutout(f.point.jpeg, p, frozen.url, frozen.title, frozen.w, frozen.h)
+        const file = await cutout(f.point.jpeg, p, frozen.url, frozen.title, frozen.w, frozen.h)
+        if (cancelled) return
+        const live = canvas.current
+        const { tab, url } = session.picture
+        if (tab !== frozen.tab || url !== frozen.url || live?.width !== frozen.w || live.height !== frozen.h)
+          return fail(true)
         if (reset !== composerResets() || captureThread(client, null) !== thread) return stop()
         stop()
         useComposerStore.getState().dropFiles(thread, [file], { focus: true })

@@ -10,6 +10,7 @@ export const HIT_TEST = String.raw`function(x, y, url, w, h, deviceWidth, device
   if (verify) {
     delete globalThis.__pickedPart
     if (!prior) return {moved:true}
+    if (prior.width !== globalThis.innerWidth || prior.height !== globalThis.innerHeight) return
     // Follow a press near the edge, but still require the same element at that spot.
     const now = prior.element.getBoundingClientRect()
     x = now.left + (x - prior.box.left) * now.width / prior.box.width
@@ -32,7 +33,6 @@ export const HIT_TEST = String.raw`function(x, y, url, w, h, deviceWidth, device
   const r = Math.min(deviceWidth, Math.ceil(box.right)), b = Math.min(deviceHeight - offsetTop, Math.ceil(box.bottom))
   const left = Math.floor(l * sx), top = Math.floor((t + offsetTop) * sy)
   const right = Math.min(w, Math.ceil(r * sx)), bottom = Math.min(h, Math.ceil((b + offsetTop) * sy))
-  const clip = {x:l + scrollX, y:t + scrollY, width:r-l, height:b-t, scale:1/(globalThis.devicePixelRatio || 1)}
   const first = verify ? prior : {left, top, right, bottom, box}
   if (verify) {
     const dx = box.left - first.box.left + (box.width - first.box.width) / 2
@@ -78,8 +78,8 @@ export const HIT_TEST = String.raw`function(x, y, url, w, h, deviceWidth, device
   const part = verify ? prior.part : {x:left, y:top, w:right-left, h:bottom-top, role, words:''}
   if (!take) return part
   if (!verify) {
-    globalThis.__pickedPart = {...first, element:el, part, scrollX, scrollY}
-    return {part, clip}
+    globalThis.__pickedPart = {...first, element:el, part, scrollX, scrollY, width:globalThis.innerWidth, height:globalThis.innerHeight}
+    return {part}
   }
   // Prefer visible letters inside the cutout. Skip clipped and covered characters.
   const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
@@ -91,13 +91,15 @@ export const HIT_TEST = String.raw`function(x, y, url, w, h, deviceWidth, device
     const ink = style.webkitTextFillColor
     if (parseFloat(style.fontSize) < 6 || style.webkitTextSecurity !== 'none' ||
         !ink.startsWith('rgb(') || !['none','uppercase','lowercase'].includes(style.textTransform)) continue
-    let hidden = false
+    let hidden = false, behind = true
     for (let up = parent; up; up = up.parentElement) {
       const s = getComputedStyle(up)
-      if (+s.opacity < 0.5 || s.filter !== 'none' || s.maskImage !== 'none' || s.backgroundColor === ink) {
+      if (+s.opacity < 0.5 || s.filter !== 'none' || s.maskImage !== 'none' || (behind && s.backgroundColor === ink)) {
         hidden = true
         break
       }
+      // A solid fill covers outer colors. Masks, filters and opacity still apply.
+      if (s.backgroundImage === 'none' && s.backgroundColor.startsWith('rgb(')) behind = false
     }
     if (hidden) continue
     for (let i = 0; i < node.length && budget-- > 0 && words.length < 400; i++) {
@@ -147,7 +149,6 @@ type PickResult = { part?: BrowserPartT; jpeg?: string; moved?: true }
 type Hit = {
   part?: unknown
   moved?: true
-  clip?: { x: number; y: number; width: number; height: number; scale: number }
 }
 
 type DomNode = {
@@ -256,25 +257,18 @@ export async function pointAt(
   const part = BrowserPart.safeParse(take ? first?.part : first).data
   if (!part || x < part.x || y < part.y || x >= part.x + part.w || y >= part.y + part.h) return
   if (!take) return { part }
-  const clip = first?.clip
-  if (!clip || clip.width <= 0 || clip.height <= 0) return
+  // Clipping during capture can resize the page and replace the selected element.
   for (const quality of [85, 55, 25]) {
     const { data } = await cdp.send<{ data: string }>(
       'Page.captureScreenshot',
-      {
-        format: 'jpeg',
-        quality,
-        clip,
-        captureBeyondViewport: false,
-        fromSurface: true,
-      },
+      { format: 'jpeg', quality, captureBeyondViewport: false, fromSurface: true },
       session,
       1500,
     )
     const bytes = Buffer.from(data, 'base64')
     if (bytes.length > BROWSER_JPEG_MAX_BYTES) continue
     const size = jpegSize(bytes)
-    if (size?.w !== clip.width || size.h !== clip.height) return
+    if (size?.w !== g.deviceWidth || size.h !== g.deviceHeight) return
     const second = await hit(true)
     if (second?.moved) return { moved: true }
     const checked = BrowserPart.safeParse(second?.part).data

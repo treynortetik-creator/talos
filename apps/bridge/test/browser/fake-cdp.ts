@@ -16,8 +16,13 @@ function picker() {
   let covered = false
   let spill = ''
   let shift = 0
+  const white = 'rgb(255, 255, 255)'
+  const green = 'rgb(0, 128, 0)'
   const box = () => ({ left: 40 + shift, top: 20, right: 120 + shift, bottom: 52, width: 80, height: 32 })
   const button = {
+    parentElement: { backgroundColor: white },
+    backgroundColor: green,
+    getAttribute: () => null,
     closest: (selector: string) => (selector.startsWith('button') ? button : null),
     matches: (selector: string) => selector.startsWith('button'),
     checkVisibility: () => true,
@@ -63,10 +68,12 @@ function picker() {
       }),
     }),
   }
-  const style = () => ({
+  const style = (node: { backgroundColor: string }) => ({
     fontSize: '16px',
     webkitTextSecurity: 'none',
-    webkitTextFillColor: 'rgb(0, 0, 0)',
+    webkitTextFillColor: white,
+    backgroundColor: node.backgroundColor,
+    backgroundImage: 'none',
     textTransform: 'none',
     opacity: '1',
     filter: 'none',
@@ -85,6 +92,7 @@ function picker() {
   )
   return (url: string, cdp: FakeCdp, args: { value?: unknown; objectId?: string }[]) => {
     covered = cdp.fieldOverButton
+    button.backgroundColor = cdp.hideText ? white : green
     spill = cdp.spill
     shift = args[9]?.value ? cdp.shiftOnCapture : 0
     text = [{ parentElement: button, data: 'SaveX', length: 5 }]
@@ -106,6 +114,8 @@ export class FakeCdp {
   calls: Call[] = []
   fieldOverButton = false
   coverOnCapture = false
+  hideText = false
+  screenshot = fakeJpeg(1280, 800)
   shiftOnCapture = 0
   closedRoot = false
   spill = ''
@@ -373,7 +383,7 @@ export class FakeCdp {
       case 'Page.captureScreenshot':
         if (this.coverOnCapture) this.fieldOverButton = true
         if (this.closeOnCapture) this.closedRoot = true
-        return reply({ data: Buffer.from(fakeJpeg(80, 32)).toString('base64') })
+        return reply({ data: Buffer.from(this.screenshot).toString('base64') })
       case 'Page.createIsolatedWorld':
         return params.frameId === target ? reply({ executionContextId: 1 }) : fail('Unknown frame')
       case 'Runtime.evaluate':
