@@ -7,8 +7,6 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
-import { writeJsonAtomic } from '../../src/fsutil.ts'
-import { MAIN_TURN_THREAD_FILE } from '../../src/main-wake.ts'
 import type { SdkMessage, SdkQuery } from '../../src/sdk-thread/port.ts'
 import { MainAgentsHost } from '../../src/supervisor/main-agents-host.ts'
 import { MainSteerMove } from '../../src/supervisor/main-steer-move.ts'
@@ -70,24 +68,12 @@ describe('the steer-move class keeps what it moved', () => {
   }
 
   test('a yes that comes after the pointer was taken is still recorded: the command runs on', async () => {
-    const clock = fakeClock()
-    const state = { pointer: 'p-1' as string | undefined }
+    const { state, move, wait: advance } = rig([])
     let answer: (v: boolean) => void = () => {}
     const child = { backgroundTasks: () => new Promise<boolean>((res) => (answer = res)) } as unknown as SdkQuery
-    const move = new MainSteerMove({
-      clock,
-      audit: () => {},
-      pointer: () => state.pointer,
-      taken: () => {
-        state.pointer = undefined
-      },
-      cardOpen: () => false,
-      live: () => true,
-    })
     move.message(call('t1'), child)
     move.queued()
-    clock.advance(3_000)
-    await flush()
+    await advance(3_000)
     state.pointer = 'p-2' // the owner wrote again before the CLI answered
     move.queued()
     answer(true)
@@ -109,16 +95,13 @@ describe('the steer-move class keeps what it moved', () => {
 describe('the host counts, carries the thread and stops only what was moved', () => {
   function rig() {
     const dir = mkdtempSync(join(tmpdir(), 'talos-moved-work-'))
-    let wall = Date.parse('2030-05-06T10:00:00.000Z')
-    let mono = 1_000_000
-    let epoch = 'epoch-1'
     const moved = new Set<string>()
     const stopped: string[] = []
     const host = new MainAgentsHost({
       file: join(dir, 'talos-main-agents.json'),
-      wallMs: () => wall,
-      monoMs: () => mono,
-      epoch: () => epoch,
+      wallMs: () => 1_000_000,
+      monoMs: () => 1_000_000,
+      epoch: () => 'epoch-1',
       audit: () => {},
       moved: () => moved,
       home: dir,
@@ -130,25 +113,7 @@ describe('the host counts, carries the thread and stops only what was moved', ()
     } as unknown as SdkQuery
     const say = (m: Record<string, unknown>) => host.message(m as unknown as SdkMessage, child)
     say(init)
-    const noteThread = (thread: string) => {
-      writeJsonAtomic(join(dir, MAIN_TURN_THREAD_FILE), { epoch, thread })
-    }
-    return {
-      host,
-      moved,
-      stopped,
-      child,
-      say,
-      noteThread,
-      newEpoch: (e: string) => {
-        epoch = e
-      },
-      tick: (ms = 3_000) => {
-        wall += ms
-        mono += ms * 1000
-        return host.tick(false)
-      },
-    }
+    return { host, moved, stopped, child, say }
   }
 
   test('two moved commands count as two, and a Stop ends both and a dev server survives', async () => {
@@ -159,7 +124,7 @@ describe('the host counts, carries the thread and stops only what was moved', ()
     r.say(level('task-1', 'task-2', 'task-dev'))
     r.moved.add('toolu_1')
     r.moved.add('toolu_2')
-    expect(r.host.liveFields()).toMatchObject({ tasks: 3, moved: 2 })
+    expect(r.host.liveFields()).toMatchObject({ tasks: 3, taskStartedAt: 1_000_000, moved: 2 })
     expect(await r.host.stopMoved(r.child)).toEqual({ stopped: 2, failed: 0 })
     expect(r.stopped.sort()).toEqual(['task-1', 'task-2'])
     expect(r.stopped).not.toContain('task-dev')

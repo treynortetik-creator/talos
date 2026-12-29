@@ -59,14 +59,7 @@ private final class World: @unchecked Sendable {
       runTool: { args in
         if self.failStrip { return false }
         self.duringStrip?(args.last ?? "")
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: args[0])
-        p.arguments = Array(args.dropFirst())
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return false }
-        p.waitUntilExit()
-        return p.terminationStatus == 0
+        return runTool(args[0], Array(args.dropFirst()))
       },
       team: { self.teams[$0] ?? self.teams[($0 as NSString).standardizingPath] }, isRunning: { self.running.contains($0) },
       trash: { p in
@@ -252,8 +245,7 @@ struct AppMoverTests {
 
   /// Talos was started twice and the other one was quicker: its copy stays, and no half one is left.
   @Test func aCopyThatArrivesMeanwhileIsKept() throws {
-    let (w, src, dest, dir) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, dir) = try fresh(); defer { w.cleanUp() }
     var s = w.seam()
     let copy = s.copy
     s.copy = { a, b in try copy(a, b); try w.app(dest, marker: "first") }
@@ -265,24 +257,21 @@ struct AppMoverTests {
   // MARK: what is already at the destination (R1-2)
 
   @Test func aForeignAppCalledTalosIsNeverTouched() throws {
-    let (w, src, dest, _) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, _) = try fresh(); defer { w.cleanUp() }
     try w.app(dest, id: "com.example.talos-lookalike", short: "0.0.1", build: "1", marker: "foreign")
     #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b1") == .kept(at: dest, isTalos: false))
     #expect(w.marker(dest) == "foreign" && w.trashed().isEmpty && w.marker(src) == "new")
   }
 
   @Test func aNewerTalosIsNeverTouched() throws {
-    let (w, src, dest, _) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, _) = try fresh(); defer { w.cleanUp() }
     try w.app(dest, short: "0.2.0", build: "200", marker: "newer")
     #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b2") == .kept(at: dest, isTalos: true))
     #expect(w.marker(dest) == "newer" && w.trashed().isEmpty)
   }
 
   @Test func aRunningOlderTalosIsQuitThenReplaced() throws {
-    let (w, src, dest, _) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, _) = try fresh(); defer { w.cleanUp() }
     try w.app(dest, short: "0.1.5", build: "105", marker: "running")
     w.running = [dest]
     #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b3") == .moved(to: dest, originalTrashed: true))
@@ -291,8 +280,7 @@ struct AppMoverTests {
   }
 
   @Test func aRunningOlderTalosThatWontQuitIsSaidAndNothingChanges() throws {
-    let (w, src, dest, dir) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, dir) = try fresh(); defer { w.cleanUp() }
     try w.app(dest, short: "0.1.5", build: "105", marker: "running")
     w.running = [dest]
     w.quitWorks = false
@@ -307,8 +295,7 @@ struct AppMoverTests {
   }
 
   @Test func aSourceBuiltTalosFromInstallShIsNeverTouchedEvenWhenOlderAndNeverAsked() throws {
-    let (w, src, dest, _) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, _) = try fresh(); defer { w.cleanUp() }
     try w.app(dest, short: "0.1.5", build: "105", checkout: true, marker: "mine")
     w.replaceAnswer = true
     #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b4") == .keptOlder(at: dest))
@@ -328,8 +315,7 @@ struct AppMoverTests {
   }
 
   @Test func anOlderTalosSignedByAnotherTeamIsKeptAndNeverOpenedOnNo() throws {
-    let (w, src, dest, _) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, _) = try fresh(); defer { w.cleanUp() }
     try w.app(dest, short: "0.1.5", build: "105", team: "OTHERTEAM1", marker: "theirs")
     let r = AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b5b")
     #expect(r == .keptOlder(at: dest) && w.replaceAsked == 1)
@@ -340,8 +326,7 @@ struct AppMoverTests {
   }
 
   @Test func aCopyWithNoSigningTeamOfItsOwnReplacesNothingWithoutAYes() throws {
-    let (w, _, dest, _) = try fresh()
-    defer { w.cleanUp() }
+    let (w, _, dest, _) = try fresh(); defer { w.cleanUp() }
     let src = try w.app(w.home + "/Downloads/Other/Talos.app", team: nil, marker: "new")
     try w.app(dest, short: "0.1.5", build: "105", team: nil, marker: "old")
     #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b6") == .keptOlder(at: dest))
@@ -349,8 +334,7 @@ struct AppMoverTests {
   }
 
   @Test func anOlderStoppedReleaseTalosOfTheSameTeamGoesToTheTrashAndTheNewOneTakesItsPlace() throws {
-    let (w, src, dest, _) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, _) = try fresh(); defer { w.cleanUp() }
     try w.app(dest, short: "0.1.5", build: "105", marker: "old")
     #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "c1") == .moved(to: dest, originalTrashed: true))
     #expect(w.marker(dest) == "new")
@@ -358,8 +342,7 @@ struct AppMoverTests {
   }
 
   @Test func ifTheFinalRenameFailsAfterTheOldOneWasTrashedItIsPutBackAndSaid() throws {
-    let (w, src, dest, dir) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, dir) = try fresh(); defer { w.cleanUp() }
     try w.app(dest, short: "0.1.5", build: "105", marker: "old")
     w.failRename = true
     let r = AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "c2")
@@ -386,43 +369,60 @@ struct AppMoverTests {
 
   // MARK: the relaunch script, really run
 
-  @Test func theRelaunchScriptOpensAPathWithSpacesAndQuotesExactlyOnce() throws {
-    let w = try World()
-    defer { w.cleanUp() }
+  @Test(arguments: ["immediate", "stopped", "missing", "held"])
+  func theRelaunchScriptWaitsForTheCopy(_ mode: String) throws {
+    let w = try World(); defer { w.cleanUp() }
     let tricky = w.root + "/It's a \"Talos\" folder; echo hacked/Talos $(touch pwned).app"
     try FileManager.default.createDirectory(atPath: tricky, withIntermediateDirectories: true)
-    let log = w.root + "/opened.txt"
-    let opener = w.root + "/fake-open.sh"
-    try "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$1\" >> \"\(log)\"\n".write(toFile: opener, atomically: true, encoding: .utf8)
-    chmod(opener, 0o755)
-    let gone = Process()  // a process that has already ended: the script must not wait for it
+    let support = try TestTemp.real(w.root) + "/Application Support", log = w.root + "/events"
+    let marker = try #require(AppRelaunch.prepare(app: tricky, support: support))
+    var st = stat(); #expect(lstat(marker, &st) == 0 && st.st_mode & 0o777 == 0o600)
+    let gone = Process()
     gone.executableURL = URL(fileURLWithPath: "/usr/bin/true")
     try gone.run(); gone.waitUntilExit()
+    var args = AppRelaunch.arguments(pid: gone.processIdentifier, app: tricky, opener: "start", settle: "0", image: "/Volumes/Talos Installer",
+      ejector: "eject", marker: marker, ps: "list", dialog: "alert", poll: "0", grace: 2, limit: 8, retry: "0")
+    args[1] = """
+      sleep() { wait; }
+      start() {
+        printf '%s:%s:%s\\n' "$elapsed" "$#" "$1" >> "$log"
+        case "$mode:$attempts" in immediate:1|stopped:2) /bin/rm "$marker";; esac
+      }
+      list() {
+        echo "$app/Contents/MacOS/Talos-helper"
+        case "$mode:$attempts:$elapsed" in stopped:1:0|held:1:*) echo "$app/Contents/MacOS/Talos";; esac
+      }
+      alert() { echo alert >> "$log"; }
+      eject() { wait; if [ -f "$marker" ]; then echo "$elapsed" >> "$log"; fi; echo "$*" >> "$log"; }
+      """ + "\n" + args[1]
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/bin/sh")
-    p.arguments = AppRelaunch.arguments(pid: gone.processIdentifier, app: tricky, opener: opener, settle: "0")
+    p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = args
+    p.environment = ProcessInfo.processInfo.environment.merging(["mode": mode, "log": log]) { _, new in new }
     try p.run(); p.waitUntilExit()
     #expect(p.terminationStatus == 0)
-    #expect(try String(contentsOfFile: log, encoding: .utf8) == "1\n\(tricky)\n", "one argument, the whole path, unchanged")
+    let opened = ":1:\(tricky)\n"
+    let extra = ["stopped": "1" + opened, "missing": "2" + opened + "4" + opened + "alert\n6\n", "held": "8\n"]
+    let events = try String(contentsOfFile: log, encoding: .utf8)
+    #expect(events == "0" + opened + (extra[mode] ?? "") + "detach /Volumes/Talos Installer -quiet\n")
     #expect(!FileManager.default.fileExists(atPath: w.root + "/pwned") && !FileManager.default.fileExists(atPath: "pwned"), "the path is data, never shell code")
+    AppRelaunch.launched(app: tricky, support: support)
+    #expect(!FileManager.default.fileExists(atPath: marker))
+    try FileManager.default.createSymbolicLink(atPath: marker, withDestinationPath: log)
+    #expect(AppRelaunch.prepare(app: tricky, support: support) == nil)
+    AppRelaunch.launched(app: tricky, support: support)
+    #expect(try String(contentsOfFile: log, encoding: .utf8) == events)
   }
 
   @Test func theRelaunchScriptWaitsWhileThisAppIsStillRunning() throws {
-    let w = try World()
-    defer { w.cleanUp() }
-    let log = w.root + "/opened.txt"
-    let opener = w.root + "/fake-open.sh"
-    try "#!/bin/sh\necho \"$1\" >> \"\(log)\"\n".write(toFile: opener, atomically: true, encoding: .utf8)
-    chmod(opener, 0o755)
-    let alive = Process()
-    alive.executableURL = URL(fileURLWithPath: "/bin/sleep")
-    alive.arguments = ["3"]
+    let w = try World(); defer { w.cleanUp() }
+    let log = w.root + "/opened.txt", alive = Process(), p = Process()
+    alive.executableURL = URL(fileURLWithPath: "/bin/sleep"); alive.arguments = ["3"]
     try alive.run()
-    let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/sh")
-    p.arguments = AppRelaunch.arguments(pid: alive.processIdentifier, app: w.root + "/Talos.app", opener: opener, settle: "0")
-    try p.run()
-    Thread.sleep(forTimeInterval: 0.8)
+    var args = AppRelaunch.arguments(pid: alive.processIdentifier, app: log, opener: "/usr/bin/touch", settle: "0")
+    args[1] = "sleep() { /bin/sleep 0.005; }\n" + args[1]
+    p.arguments = args
+    try p.run(); Thread.sleep(forTimeInterval: 0.04)
     #expect(!FileManager.default.fileExists(atPath: log), "nothing is opened while the first Talos still runs")
     alive.terminate(); alive.waitUntilExit(); p.waitUntilExit()
     #expect(FileManager.default.fileExists(atPath: log))
@@ -434,7 +434,7 @@ struct AppMoveOfferTests {
   let id = "8A0F1C52-6D2B-4F0E-9B1E-3F5A7C9D2E10"
   final class Calls {
     var asked: [AppLocation.Reason] = []; var moves: [String] = []; var relaunched: [String] = []; var declines = 0
-    var reports: [(String, String)] = []; var activated = 0
+    var reports: [(String, String)] = []; var activated = 0; var moved = false
     /// report and relaunch in the order they happened (the real relaunch ends the process)
     var events: [String] = []
     var alerted: Set<AppMoveOffer.AlertKind> = []
@@ -447,7 +447,7 @@ struct AppMoveOfferTests {
   ) -> AppMoveOffer.Result {
     AppMoveOffer.run(
       bundlePath: path, home: "/home/alex", isRelease: release, declinedBefore: declined, otherInstanceRunning: other,
-      ask: { c.asked.append($0); return answer }, move: { c.moves.append($0); return outcome }, relaunch: { c.relaunched.append($0); c.events.append("relaunch") },
+      ask: { c.asked.append($0); return answer }, move: { c.moves.append($0); return outcome }, relaunch: { at, moved in c.relaunched.append(at); c.events.append("relaunch"); c.moved = moved },
       activateOther: { c.activated += 1 }, rememberDecline: { c.declines += 1 },
       report: { c.reports.append(($0, $1)); c.events.append("report") }, otherPath: otherPath, facts: facts,
       alertedBefore: { c.alerted.contains($0) }, rememberAlerted: { c.alerted.insert($0) }, forgetAlerted: { c.alerted = [] }, byItself: byItself,
@@ -476,7 +476,7 @@ struct AppMoveOfferTests {
     #expect(run("/Applications/Talos.app", c) == .moved("/home/alex/Applications/Talos.app"), "#1422")
     #expect(c.asked.isEmpty && c.declines == 0, "no question: the owner just dragged it there")
     #expect(c.moves == ["/Applications/Talos.app"] && c.relaunched == ["/home/alex/Applications/Talos.app"])
-    #expect(c.reports.isEmpty && c.events == ["relaunch"], "a move that worked says nothing")
+    #expect(c.moved && c.reports.isEmpty && c.events == ["relaunch"], "a move that worked says nothing")
   }
 
   @Test func aSilentMoveThatIsKeptOrFailedSaysSoOnceNotOnEveryLaunch() {
@@ -493,7 +493,7 @@ struct AppMoveOfferTests {
   @Test func yesMovesThenOpensTheNewCopy() {
     let c = Calls()
     #expect(run("/home/alex/Downloads/Talos.app", c) == .moved("/home/alex/Applications/Talos.app"))
-    #expect(c.asked == [.elsewhere] && c.moves == ["/home/alex/Downloads/Talos.app"] && c.relaunched == ["/home/alex/Applications/Talos.app"])
+    #expect(c.moved && c.asked == [.elsewhere] && c.moves == ["/home/alex/Downloads/Talos.app"] && c.relaunched == ["/home/alex/Applications/Talos.app"])
   }
 
   @Test func aFirstInstallFromTheDiskImageMovesWithoutAQuestion() {
@@ -509,7 +509,7 @@ struct AppMoveOfferTests {
       let byItself = AppMoveOffer.movesByItself(image: found, firstInstall: true, declinedBefore: false)
       let c = Calls()
       #expect(run(path, answer: false, byItself: byItself, c) == (path == mine ? .declined : .moved(dest)))
-      #expect(c.asked.isEmpty == byItself && c.reports.isEmpty)
+      #expect(c.asked.isEmpty == byItself && c.moved == byItself && c.reports.isEmpty)
     }
     let full = Calls()
     _ = run(image + "/Talos.app", outcome: .failed(AppMoveCopy.full), byItself: true, full)
@@ -529,7 +529,7 @@ struct AppMoveOfferTests {
     for at in [dest, "/Applications/Talos.app"] {
       let c = Calls()
       #expect(run(mine, facts: { [at, mine].contains($0) ? facts("0.1.8") : nil }, c) == .kept(at))
-      #expect(c.relaunched == [at] && c.asked.isEmpty && c.moves.isEmpty && c.reports.isEmpty)
+      #expect(!c.moved && c.relaunched == [at] && c.asked.isEmpty && c.moves.isEmpty && c.reports.isEmpty)
       let itself = Calls(), temporary = "/private/var/folders/x/T/AppTranslocation/\(id)/d/Talos.app"
       _ = run(temporary, answer: false, facts: { [at, temporary].contains($0) ? facts("0.1.8") : nil }, from: at, itself)
       #expect(itself.relaunched.isEmpty && itself.asked.count == 1, "never opens itself again and again")

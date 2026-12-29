@@ -5,10 +5,11 @@
 // fence the pane reads with. Split out of frames.ts, which re-exports the frames. Like the reads, it is never stored by the
 // relay: it goes to the Mac and the answer comes back to the asking socket only.
 import { z } from 'zod'
-import { FILES_NAME_MAX, FilesPath } from './files.ts'
+import { FILES_NAME_MAX, FilesPath, filesNameHidden } from './files.ts'
 import { frame, ownerFrame } from './frame-base.ts'
-import { ThreadId, Ulid } from './ids.ts'
+import { MemoryPath, MemoryRootId, ThreadId, Ulid } from './ids.ts'
 import { OwnerAttachmentRef } from './models.ts'
+import { THREAD_INSTRUCTION_FILES } from './thread-folder-settings.ts'
 
 /** The Mac takes uploads into a thread's folder (a live main bridge). */
 export const FILES_PUT_FEATURE = 'files-put/1'
@@ -22,10 +23,15 @@ export const FILES_PUT_ANSWER_MS = 120_000
 export const FILES_PUT_CLASH_MAX = 99
 
 /**
- * Names an upload never takes, in any letter case: the instruction files Claude Code reads (edited from thread settings,
- * not dropped in) and Claude's own folder.
+ * Names an upload and an edit never take, in any letter case: the files an agent starts with as its instructions (changed in thread
+ * settings) and Claude's own folder. Only those: a person's own memory.md or prompt.md is a file like any other.
  */
-export const FILES_PUT_REFUSED_NAMES: readonly string[] = ['agents.md', 'claude.md', 'claude.local.md', '.claude']
+export const FILES_PUT_REFUSED_NAMES: readonly string[] = [
+  ...THREAD_INSTRUCTION_FILES.filter(({ path }) => !path.includes('/')).map(({ path }) => path.toLowerCase()),
+  'agents.override.md',
+  'worker.md',
+  '.claude',
+]
 
 /** What the Mac says, in one place. */
 export const FILES_PUT_WORDING = {
@@ -41,7 +47,7 @@ export const FILES_PUT_WORDING = {
   failed: "Your Mac couldn't save that file.",
 } as const
 
-export const FilesPutFrame = ownerFrame('files.put', {
+const Upload = ownerFrame('files.put', {
   request_id: Ulid,
   thread_id: ThreadId,
   /** The folder inside the thread's folder ('' = the folder itself), as the pane lists it. */
@@ -53,10 +59,65 @@ export const FilesPutFrame = ownerFrame('files.put', {
 })
 
 /** The file as created: `name` is the one it got (another than asked when that was taken). */
-export const FilesPutResultFrame = frame('files.put_result', {
+const Created = frame('files.put_result', {
   request_id: Ulid,
   thread_id: ThreadId,
   dir: FilesPath,
   name: z.string().min(1).max(FILES_NAME_MAX),
   size: z.number().int().min(0),
 })
+
+/** An edit and an upload have disjoint signed shapes. No media reference can replace a file. */
+export const FILES_EDIT_FEATURE = 'files-edit/1'
+export const EDIT_REFUSED = "This file can't be changed here."
+
+/** A text area normalizes newlines. Only open text whose line endings can be restored exactly. */
+export function editableLineEndings(text: string): boolean {
+  if (!text.includes('\r') || !text.includes('\n')) return true
+  const rest = text.replaceAll('\r\n', '')
+  return !rest.includes('\r') && !rest.includes('\n')
+}
+
+export const EDIT_MAX = 1024 * 1024
+export const EDIT_CHUNK = 168 * 1024
+
+/** Documents only. Instruction files have their own editor and access rules. */
+export function editableDocument(path: string): boolean {
+  const parts = path.normalize('NFKC').toUpperCase().toLowerCase().split('/')
+  const name = parts.at(-1)
+  return (
+    !!name &&
+    !parts.some(filesNameHidden) &&
+    !/\.(state|compact)\.md$/.test(name) &&
+    /\.(txt|text|md|markdown|mdx)$/.test(name) &&
+    !FILES_PUT_REFUSED_NAMES.includes(name)
+  )
+}
+
+const target = z.union([
+  z.strictObject({ thread_id: ThreadId, path: FilesPath }),
+  z.strictObject({ root_id: MemoryRootId, path: MemoryPath }),
+])
+export type DocumentTarget = z.infer<typeof target>
+const digest = z.string().regex(/^[0-9a-f]{64}$/)
+const Edit = ownerFrame('files.put', {
+  request_id: Ulid,
+  edit_id: Ulid,
+  target,
+  base_sha: digest,
+  sha: digest,
+  offset: z.int().min(0).max(EDIT_MAX),
+  last: z.boolean(),
+  data: z
+    .string()
+    .max((EDIT_CHUNK * 4) / 3)
+    .regex(/^[A-Za-z0-9_-]*$/),
+})
+const Edited = frame('files.put_result', {
+  request_id: Ulid,
+  edit_id: Ulid,
+  received: z.int().min(0).max(EDIT_MAX),
+  saved_sha: digest.nullable(),
+})
+export const FilesPutFrame = z.union([Upload, Edit])
+export const FilesPutResultFrame = z.union([Created, Edited])

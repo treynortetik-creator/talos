@@ -39,7 +39,7 @@ export function permissionResultFromDecision(input: {
   return {
     behavior: 'deny',
     message: feedback
-      ? `The user declined this tool call and said:\n${feedback}`
+      ? `The user said no to this version and said:\n${feedback}`
       : input.decision === 'cancel'
         ? 'User cancelled tool execution.'
         : DECLINED_MESSAGE,
@@ -50,7 +50,8 @@ export function permissionResultFromDecision(input: {
 }
 
 /** A no with nothing said to it. */
-export const DECLINED_MESSAGE = 'User declined tool execution.'
+export const DECLINED_MESSAGE =
+  'The user said no to this action. Do not retry it or ask again, even on a card, unless they bring it up.'
 
 export function toSessionPermissionUpdates(
   toolName: string,

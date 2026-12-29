@@ -19,6 +19,7 @@ import {
   declaredFileType,
   decodeAppCspHeader,
   FILE_TYPE_HEADER,
+  FILES_EDIT_FEATURE,
   FOLLOW_FEATURE,
   type Frame,
   fileTypeAllowed,
@@ -125,6 +126,7 @@ export function register(services: RelayServices): void {
   registerProblems(services)
   registerBugReports(services) // the Mac's `consumed` for a report marks it filed
   registerShare(services) // share/1 is a relay feature (works with the Mac offline)
+  registerRelayFeature(FILES_EDIT_FEATURE)
   registerRelayFeature(READINESS_FEATURE)
   registerRelayFeature(FOLLOW_FEATURE) // takes the Mac's `follow.state` for the Lock Screen box (core/follow.ts)
   registerRelayFeature(MCP_SIGN_IN_FEATURE)

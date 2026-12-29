@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.79
+
+- If macOS stops Talos at its very first start, it opens again by itself.
+- When Talos follows your device's light and dark setting, pick one color theme for light and another for dark (**Settings**, **Appearance**). The theme you have now stays for both until you pick.
+- Pick cells in a table and copy them into a spreadsheet: drag with the mouse, or tap two opposite corners.
+- After an update, your agent and its open threads learn new rules with your next message; before, only new threads did.
+- An update that lacks room on the disk says how much it needs. A no is a no: after **Deny**, your agent doesn't ask for the same thing again.
+- **Tidy up notes overnight** now also works on a Mac that was updated, not only on one newly set up.
+
+## 0.1.78
+
+- Correct a text file or a note right in the app: open it, press **Edit**, change it, save. If your agent changed it meanwhile, you choose which version stays. Your Mac keeps the last 20 versions for up to 90 days.
+- **Keep my Mac awake** in **Settings** has a new choice, **Only while your agent works**: awake while your agent or one of its scripts works, and for one more hour. Nothing changes unless you pick it.
+
 ## 0.1.77
 
 - When your Mac moves to another server, the words you haven't sent come along: they stand in the message box of the same thread, and nothing is sent by itself. Photos and files stay behind; Talos says so before you switch.

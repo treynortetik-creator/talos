@@ -3,10 +3,13 @@
 import type { StepJobT } from '@talos-app/protocol'
 import { useId, useState } from 'react'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { Button, cn } from '../../ui/index.ts'
 import { ShowDetails } from '../../ui/ShowDetails.tsx'
+import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { useComposerStop } from '../composer/useComposerStop.ts'
 import { useWriteBlock } from '../settings/offline.ts'
+import { useWorkingThreads } from '../threads/workingThreads.tsx'
 import { useThreadSessionsController, useWorkersStatus } from './store.ts'
 
 export function JobLine({ threadId }: { threadId: string }) {
@@ -21,6 +24,9 @@ function OpenJob({ job, onStopped }: { job: StepJobT; onStopped: () => void }) {
   const host = useHost()
   const ctl = useThreadSessionsController()
   const turn = useComposerStop(job.thread_id)
+  const status = useThreadStatus(job.thread_id)
+  const working = useWorkingThreads().has(job.thread_id) || status?.state === 'working'
+  const needsPermission = useAwaitingOwner(job.thread_id).some((card) => card.kind === 'permission')
   const blocked = useWriteBlock()
   // after the ordinary Stop, until the agent works here again
   const still = job.stopped === true && !turn.can && !turn.busy
@@ -50,7 +56,7 @@ function OpenJob({ job, onStopped }: { job: StepJobT; onStopped: () => void }) {
       >
         <span className="min-w-0 flex-1 truncate font-semibold">{job.name}</span>
         <span className="shrink-0 text-text-2">
-          {job.waiting
+          {needsPermission || (job.waiting && !working)
             ? 'Waiting for you'
             : still
               ? 'Stopped'

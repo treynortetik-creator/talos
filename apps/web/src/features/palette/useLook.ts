@@ -3,18 +3,21 @@ import { offeredStockThemes, THEMES_V2_FEATURE, THEMES_V3_FEATURE } from '@talos
 import { useMemo } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import {
+  currentThemeMode,
   getStockTheme,
+  isStockThemeApplied,
   pickStockTheme,
+  restoreStockThemeReset,
   setCodeFont,
   setCodeSize,
   setStockTheme,
   setTextSize,
   setTheme,
-  themeKey,
   useCodeType,
   useStockTheme,
   useTextSize,
   useTheme,
+  withStockTheme,
 } from '../../lib/theme.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from '../settings/offline.ts'
@@ -52,12 +55,15 @@ export function useLook(setNote: (text: string) => void): {
     if (set.what === 'codeFont') return setCodeFont(set.value)
     if (set.what === 'codeSize') return setCodeSize(set.value)
     if (notConnected) return setNote(NOT_CONNECTED_LINE)
-    const id = set.value
     const before = getStockTheme()
-    pickStockTheme(id)
-    client.patchConfig({ theme: id === 'talos' ? null : id }).catch((e: unknown) => {
+    const next = withStockTheme(before, currentThemeMode(), set.value)
+    const wasReset = pickStockTheme(next)
+    client.patchConfig({ theme: next === 'talos' ? null : next }).catch((e: unknown) => {
       if (e instanceof TalosClientError && e.code === 'mac_offline') return setNote(SAVED_OFFLINE) // the relay keeps it for the Mac
-      if (themeKey(getStockTheme()) === id) setStockTheme(before)
+      if (isStockThemeApplied(next)) {
+        setStockTheme(before)
+        restoreStockThemeReset(wasReset)
+      }
       setNote('Could not save that theme.')
     })
   }

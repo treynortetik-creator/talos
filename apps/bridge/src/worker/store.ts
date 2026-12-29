@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS worker_routes (
   thread_id TEXT NOT NULL,
   notification_json TEXT NOT NULL,
   woke_at INTEGER NOT NULL,
+  first_woke_at INTEGER,
   deadline_at INTEGER NOT NULL,
   cold INTEGER NOT NULL DEFAULT 0,
   held_files INTEGER NOT NULL DEFAULT 0,
@@ -117,6 +118,9 @@ const ROUTE_RETENTION_MS = 7 * 24 * 3600_000
 /** The owner's tap on a card is not given to a thread session once it is this old: what was approved may no longer be what he wants. */
 export const CARD_TAP_LIMIT_MS = 24 * 60 * 60 * 1000
 
+const WAITING_ROUTES = `FROM worker_routes r LEFT JOIN inbound_claims c ON c.message_id = r.message_id
+  WHERE c.message_id IS NULL AND r.message_id NOT IN (SELECT message_id FROM route_offers)`
+
 /** Each route (`r`) with its claim (`c`) and its settled mark (`s`), for the two conditions below. */
 const ROUTES_WITH_STATE = `worker_routes r LEFT JOIN inbound_claims c ON c.message_id = r.message_id
   LEFT JOIN claim_settled s ON s.message_id = r.message_id`
@@ -159,7 +163,9 @@ export class WorkerStore {
     )
     // A routing table made before `held_files` has no row waiting for its files.
     addColumnIfMissing(db, 'worker_routes', 'held_files', 'INTEGER NOT NULL DEFAULT 0')
-    // Nor one that waited for a switch hold.
+    // A change of lead resets the deadline and woke_at, but keeps the original arrival for the sleep setting.
+    addColumnIfMissing(db, 'worker_routes', 'first_woke_at', 'INTEGER')
+    // Older routes had no switch hold.
     addColumnIfMissing(db, 'worker_routes', 'switch_held', 'INTEGER NOT NULL DEFAULT 0')
     // A settled mark from before `retired` does not say why: it reads as the session's own claim, as it did then.
     addColumnIfMissing(db, 'claim_settled', 'retired', 'TEXT')
@@ -309,13 +315,21 @@ export class WorkerStore {
     return this.unclaimed(threadId).filter((r) => this.offer(r.message_id) === undefined)
   }
 
+  hasWaiting(since: number, now: number): boolean {
+    const handover = `SELECT 1 FROM main_handover h JOIN worker_routes r ON r.message_id = h.message_id
+      WHERE h.told_at IS NULL AND COALESCE(r.first_woke_at, r.woke_at) BETWEEN ? AND ? LIMIT 1`
+    return !!(
+      this.db.query(handover).get(since, now) ||
+      this.db
+        .query(`SELECT 1 ${WAITING_ROUTES} AND COALESCE(r.first_woke_at, r.woke_at) BETWEEN ? AND ? LIMIT 1`)
+        .get(since, now)
+    )
+  }
+
   allWaiting(): RouteRow[] {
-    const rows = this.db
-      .query(
-        `SELECT r.* FROM worker_routes r LEFT JOIN inbound_claims c ON c.message_id = r.message_id
-         WHERE c.message_id IS NULL AND r.message_id NOT IN (SELECT message_id FROM route_offers) ORDER BY r.woke_at, r.rowid`,
-      )
-      .all() as Array<Record<string, unknown>>
+    const rows = this.db.query(`SELECT r.* ${WAITING_ROUTES} ORDER BY r.woke_at, r.rowid`).all() as Array<
+      Record<string, unknown>
+    >
     return rows.map(toRoute)
   }
 
@@ -417,7 +431,8 @@ export class WorkerStore {
       if (this.claimedBy(messageId) !== undefined) return false
       this.db
         .query(
-          'UPDATE worker_routes SET thread_id = ?, woke_at = ?, deadline_at = ?, cold = ?, switch_held = 0 WHERE message_id = ?',
+          `UPDATE worker_routes SET thread_id = ?, first_woke_at = COALESCE(first_woke_at, woke_at),
+           woke_at = ?, deadline_at = ?, cold = ?, switch_held = 0 WHERE message_id = ?`,
         )
         .run(thread, now, deadline, cold ? 1 : 0, messageId)
       this.db.query('DELETE FROM route_offers WHERE message_id = ?').run(messageId)

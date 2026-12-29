@@ -118,9 +118,13 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
   public var talosAppCommand: [String]
   /// Thread for the crash-loop post. nil = `default_thread` from `$TALOS_APP_HOME/config.json`.
   public var notifyThread: String?
-  /// Hold an idle-sleep assertion while the Mac is on AC power (audit D63). Off by default: a Mac that never sleeps is the
-  /// owner's choice. It never keeps a closed lid awake.
-  public var keepAwakeOnAC: Bool
+  public enum AwakeMode: CaseIterable, Hashable, Sendable { case pluggedIn, working, never }
+  public var awakeMode: AwakeMode
+  /// Setup and signed changes still use the original switch.
+  public var keepAwakeOnAC: Bool {
+    get { awakeMode == .pluggedIn }
+    set { awakeMode = newValue ? .pluggedIn : .never }
+  }
   /// Open the main Talos window once each time the app starts (a start at login included) when a relay is set up. On by
   /// default: the owner launched Talos, saw nothing, and could not find it (2026-11-02).
   public var openWindowAtLaunch: Bool
@@ -179,7 +183,7 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     case relayUrl = "relay_url"
     case talosAppCommand = "talos_app_command"
     case notifyThread = "notify_thread"
-    case keepAwakeOnAC = "keep_awake_on_ac"
+    case keepAwakeOnAC = "keep_awake_on_ac", awakeWhileWorking = "awake_while_working"
     case openWindowAtLaunch = "open_window_at_launch"
     case unstickMain = "unstick_main"
     case screenAnyApp = "screen_any_app"
@@ -215,7 +219,7 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     self.relayUrl = relayUrl
     self.talosAppCommand = talosAppCommand
     self.notifyThread = notifyThread
-    self.keepAwakeOnAC = keepAwakeOnAC
+    self.awakeMode = keepAwakeOnAC ? .pluggedIn : .never
     self.openWindowAtLaunch = openWindowAtLaunch
     self.unstickMain = unstickMain
     self.autoUpdate = autoUpdate
@@ -240,7 +244,8 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     relayUrl = try c.decodeIfPresent(String.self, forKey: .relayUrl) ?? d.relayUrl
     talosAppCommand = try c.decodeIfPresent([String].self, forKey: .talosAppCommand) ?? d.talosAppCommand
     notifyThread = try? c.decodeIfPresent(String.self, forKey: .notifyThread)
-    keepAwakeOnAC = try c.decodeIfPresent(Bool.self, forKey: .keepAwakeOnAC) ?? d.keepAwakeOnAC
+    let pluggedIn = try c.decodeIfPresent(Bool.self, forKey: .keepAwakeOnAC) ?? d.keepAwakeOnAC
+    awakeMode = pluggedIn ? .pluggedIn : ((try? c.decode(Bool.self, forKey: .awakeWhileWorking)) == true ? .working : .never)
     // A value of the wrong type costs this one setting, not the file.
     openWindowAtLaunch = ((try? c.decodeIfPresent(Bool.self, forKey: .openWindowAtLaunch)) ?? nil) ?? d.openWindowAtLaunch
     unstickMain = ((try? c.decodeIfPresent(Bool.self, forKey: .unstickMain)) ?? nil) ?? d.unstickMain
@@ -274,6 +279,7 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     try c.encode(talosAppCommand, forKey: .talosAppCommand)
     try c.encode(notifyThread, forKey: .notifyThread)
     try c.encode(keepAwakeOnAC, forKey: .keepAwakeOnAC)
+    if awakeMode == .working { try c.encode(true, forKey: .awakeWhileWorking) }
     try c.encode(openWindowAtLaunch, forKey: .openWindowAtLaunch)
     try c.encode(unstickMain, forKey: .unstickMain)
     try c.encode(screenAnyApp, forKey: .screenAnyApp)

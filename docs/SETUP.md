@@ -546,9 +546,12 @@ What the app tells you, and what to do:
 | Your Mac can't connect: your Talos server doesn't recognize it | The relay refused the bridge's key                       | Run `talos-app doctor --key-details` on the Mac. Copy its `BRIDGE_PUBKEY=` line into Railway and deploy. After a `talos-app rotate`, also set `BRIDGE_PUBKEY_FORCE=1` for that deploy, then remove it. |
 | Your agent may have stopped                                    | The Mac is on but the Talos mod stopped sending          | Check that Claude is running with the mod loaded.                                                                                                                                                      |
 
-The Mac app keeps the Mac awake for you: say yes when your agent asks after your first reminder, or turn on
-**Keep my Mac awake while plugged in** in Settings, This Mac, General. It works only while Talos is open. Closing the lid can still put the Mac to sleep, and on battery it
-sleeps as usual. Without the Mac app, keep the Mac plugged in and stop it sleeping in System Settings (Battery, or Lock
+Say yes when your agent asks after your first reminder, or choose **Always while plugged in** under
+**Keep my Mac awake** in Settings, This Mac, General. **Only while your agent works** keeps your Mac awake while your agent or one
+of its scripts works and for one more hour. On battery, this applies only above 20%. Each background task counts for up to
+12 hours from its start. Waiting messages count for 15 minutes. **Never** lets your Mac sleep as usual. These choices apply while Talos
+is open. Closing the lid can still put your Mac to sleep. A missed schedule runs after your Mac wakes if there’s still time to catch up.
+Without the Mac app, keep the Mac plugged in and stop it sleeping in System Settings (Battery, or Lock
 Screen). A message you send while the Mac sleeps waits; the relay pushes
 "Mac session stopped" after 5 minutes outside your quiet window. If the session died while a message was being handled, the
 next session posts a line saying it may not have been answered; send it again if it still matters.

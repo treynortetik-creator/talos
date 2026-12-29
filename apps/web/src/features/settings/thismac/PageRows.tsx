@@ -93,7 +93,42 @@ function Choice<T extends string>({
   )
 }
 
+const awakeChoices = [
+  {
+    value: true,
+    label: 'Always while plugged in',
+    detail: 'Your Mac can get messages with the screen off. Closing the lid can still put it to sleep.',
+  },
+  {
+    value: 'working',
+    label: 'Only while your agent works',
+    detail:
+      'Your Mac stays awake while your agent or one of its scripts works, and for 1 more hour. On battery only above 20%. Closing the lid can still put it to sleep. While it sleeps, messages from your phone wait.',
+  },
+  { value: false, label: 'Never', detail: 'When your Mac sleeps, messages wait and scheduled work may be skipped.' },
+] as const
+
 function Control({ row, value, disabled }: { row: PageRow; value: unknown; disabled: boolean }) {
+  if (row.id === 'keep_awake_on_ac')
+    return (
+      <select
+        aria-label={row.title}
+        disabled={disabled}
+        value={String(value)}
+        onChange={(e) => {
+          const choice = awakeChoices.find((o) => String(o.value) === e.target.value)
+          if (choice) setMacSetting(row.id, choice.value)
+        }}
+        className="h-11 max-w-full min-w-0 rounded-button border border-line bg-surface px-2 text-sm text-text disabled:opacity-50"
+      >
+        {value === undefined && <option value="undefined" />}
+        {awakeChoices.map((o) => (
+          <option key={o.label} value={String(o.value)}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    )
   if (row.id === 'notify_thread') return <ThreadPick row={row} value={value} disabled={disabled} />
   if (row.id === 'character_size')
     return <Choice row={row} value={value} disabled={disabled} options={MAC_CHARACTER_SIZES} label={SIZE_LABEL} />
@@ -117,17 +152,24 @@ function Row({ row, state }: { row: PageRow; state: MacState }) {
   const locked = known?.locked ?? null
   const error = state.errors[row.id]
   const note = known?.note ?? null
-  const line = row.id === 'quit_shortcut' ? QUIT_WORDS[value as keyof typeof QUIT_WORDS] : row.explanation
+  const awake = row.id === 'keep_awake_on_ac'
+  const line =
+    row.id === 'quit_shortcut'
+      ? QUIT_WORDS[value as keyof typeof QUIT_WORDS]
+      : awake
+        ? awakeChoices.find((o) => o.value === value)?.detail
+        : row.explanation
   return (
     <div id={macAnchor(row.id)} data-mac-row={row.id} className="border-b border-line py-3">
       {/* a control that leaves the words too little room stands under them */}
       <div className="flex min-h-11 flex-wrap items-center justify-end gap-3">
         <div className="min-w-0 flex-1 basis-40">
           <div className="text-base">{row.title}</div>
-          {line && <p className="m-0 text-xs text-text-2">{line}</p>}
+          {!awake && line && <p className="m-0 text-xs text-text-2">{line}</p>}
         </div>
         <Control row={row} value={value} disabled={!known || locked !== null} />
       </div>
+      {awake && line && <p className="m-0 mt-1 text-xs text-text-2">{line}</p>}
       {error ? (
         <p role="alert" className="m-0 text-sm text-danger">
           {MAC_REASON_WORDS[error]}

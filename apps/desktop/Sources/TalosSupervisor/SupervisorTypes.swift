@@ -313,6 +313,8 @@ extension Supervisor {
     public var mainWaitsOnSdkHost = false
     /// Main runs on the SDK and the SDK host reports it up (the bridge's live file, `MainSdkLive`), read by the tick. False on a pane runtime.
     public var sdkMainUp = false
+    public var sdkMainBusy = false
+    public var sdkBackgroundStartedAt: Date?
     /// The SDK gave up and Main went back to its pane while the config still says sdk (#1814): Main runs as a pane, whatever the config reads.
     public var mainFellBack = false
     /// The agent folder this Main was actually launched in (captured at the spawn), nil while none runs. Not the saved setting, which may

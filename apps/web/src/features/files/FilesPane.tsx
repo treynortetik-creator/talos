@@ -1,4 +1,4 @@
-// The Files pane: a look at the thread's folder on the Mac, which can add a file (FilesUpload.tsx) but never change one. A tree (folders open in place; a filter keeps the matches,
+// The Files pane: a look at the thread's folder on the Mac, with uploads and document editing. A tree (folders open in place; a filter keeps the matches,
 // also from folders not opened yet) and a viewer: Markdown rendered, any other text with line numbers, an image previewed, a PDF opened in the page viewer, a ZIP's files listed, a Word, Excel or PowerPoint file read as text and tables, and
 // anything else named for what it is. In the pane column the two sit side by side; in the phone's sheet one shows at a time.
 import { type AttachmentRefT, FILES_TEXT_CHUNK, FILES_TEXT_MAX, FILES_WORDING } from '@talos-app/protocol'
@@ -29,6 +29,7 @@ import { PdfPreview } from '../threads/PdfPreview.tsx'
 import { useLinkableThreads } from '../threads/ThreadMentionText.tsx'
 import { parseDelimited } from '../threads/textFile.ts'
 import { CodeView } from './CodeView.tsx'
+import { EditDocument } from './DocumentEditor.tsx'
 import { type FilesUploader, UploadBar, useFilesUpload } from './FilesUpload.tsx'
 import { MENTION_TEXT, mentionText } from './mention.ts'
 import { OfficePreview } from './OfficePreview.tsx'
@@ -363,6 +364,14 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
           <div className="mb-2 flex flex-wrap items-center gap-x-2 text-xs text-text-3">
             <Breadcrumbs b={b} path={v.path} />
             <span>· {sizeText(v.file.size)}</span>
+            {v.file.kind === 'text' && !v.file.truncated && (
+              <EditDocument
+                key={v.path}
+                target={{ thread_id: b.threadId, path: v.path }}
+                part={{ ...v.file, text: v.text }}
+                onSaved={() => void b.view(v.path)}
+              />
+            )}
           </div>
           {v.file.kind === 'text' &&
             line &&

@@ -108,7 +108,11 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
   appearance: [
     'look design style font color colour',
     ['theme', 'Theme', 'dark light mode colour color night black white system'],
-    ['colour-theme', 'Color theme', `color colour palette default ${STOCK_THEME_IDS.join(' ')}`],
+    [
+      'colour-theme',
+      'Color theme',
+      `light theme dark theme day night color colour palette default ${STOCK_THEME_IDS.join(' ')}`,
+    ],
     ['seasonal-looks', 'Seasonal looks', 'holiday mascot art', { needs: 'computer', offered: hasSeasonalArt }],
     ['text-size', 'Text size', 'font bigger smaller larger zoom words letters read'],
     ['chat-width-group', 'Chat width', 'wide narrow full width comfortable', { needs: 'computer' }],

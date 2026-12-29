@@ -297,6 +297,7 @@ public struct RestoredAgent: Codable, Equatable, Sendable {
     public var open_terminal_on_dialog: Bool?
     public var notify_thread: String?
     public var keep_awake_on_ac: Bool?
+    public var awake_while_working: Bool?
     public var open_window_at_launch: Bool?
     public var auto_update: Bool?
     public var unstick_main: Bool?
@@ -351,6 +352,7 @@ public struct RestoredAgent: Codable, Equatable, Sendable {
     if let v = settings.open_terminal_on_dialog { c.openTerminalOnDialog = v }
     if let v = settings.notify_thread { c.notifyThread = v }
     if let v = settings.keep_awake_on_ac { c.keepAwakeOnAC = v }
+    if settings.awake_while_working == true { c.awakeMode = .working }
     if let v = settings.open_window_at_launch { c.openWindowAtLaunch = v }
     if let v = settings.auto_update { c.autoUpdate = v }
     if let v = settings.unstick_main { c.unstickMain = v }

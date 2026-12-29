@@ -128,6 +128,7 @@ final class TalosAppDelegate: NSObject, NSApplicationDelegate {
   /// The main Talos window opens once per launch (a start at login too) when a relay is set up and the owner has not turned
   /// it off. It waits one turn of the run loop so the app's scenes exist first.
   func applicationDidFinishLaunching(_ notification: Notification) {
+    AppRelaunch.launched(app: Bundle.main.bundlePath, support: SupervisorController.supportDir)
     PlainFailure.use(logPath: SupervisorController.auditPath)
     MainActor.assumeIsolated { SyntheticInputGuard.installMonitor() }
     MainActor.assumeIsolated { LoginItemController.shared.follow() }

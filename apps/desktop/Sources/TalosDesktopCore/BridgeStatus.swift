@@ -52,6 +52,7 @@ public struct BridgeStatus: Equatable, Sendable {
   public var lastConnectAt: String?
   public var lastCloseCode: Int?
   public var queueDepth: Int
+  public var workPending = false
   public var permissionRelay: Bool
   public var updatedAt: Date
   /// `unseen_oldest_at`: when the session was first told about an owner message with no tool call from it since; nil for none,
@@ -96,6 +97,7 @@ public struct BridgeStatus: Equatable, Sendable {
         c.count <= 64 && c.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) && $0.isASCII }) ? c : nil },
       lastOwnerAt: (o["last_owner_at"] as? String).flatMap { isoDate($0) == nil || $0.count > 64 ? nil : $0 },
       startedAt: (o["started_at"] as? String).flatMap(isoDate))
+    status.workPending = JSONValue.bool(o["work_pending"]) == true
     status.mainResend = JSONValue.bool(o["main_resend"]) == true
     status.lastStopAt = (o["last_stop_at"] as? String).flatMap(isoDate)
     status.relayTrouble = RelayTrouble.decode(relay["trouble"])

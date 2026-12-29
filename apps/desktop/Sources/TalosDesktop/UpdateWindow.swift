@@ -37,6 +37,7 @@ final class UpdateController: ObservableObject {
   }
 
   func apply(_ s: UpdateStatus) {
+    KeepAwake.shared.work(.update, running: s.isBusy && s != .checking)
     status = s
     notes.windowNames(s)
     noteUnseen(s)

@@ -161,7 +161,7 @@ function Memory() {
   let body: ReactNode
   if (feature === 'off' && known) body = <Say>{MEMORY_TEXT.update}</Say>
   else if (data === 'old') body = <Say>{MEMORY_TEXT.update}</Say>
-  else if (offline) body = <Say>{words.offline}</Say>
+  else if (offline && !(notes && root && path && !graph && !q.trim())) body = <Say>{words.offline}</Say>
   else if (data === null) body = <Say>{MEMORY_TEXT.loading}</Say>
   else if ('error' in data)
     body = (

@@ -121,6 +121,8 @@ export type StoredSdk = {
   rerunNext?: boolean
   /** The names of the background work the child runs, or ran when the last bridge ended and the thread was not told yet (lost-work.ts). The Mac's updater reads it. */
   background?: string[]
+  /** Start of the newest live background task (wall-clock ms). */
+  backgroundStartedAt?: number
   /** When the thread was last woken for lost work (ms): at most once an hour. */
   workWokeAt?: number
   /** A failed start whose cause can clear by itself: a restart tries it again (start-retry.ts). */

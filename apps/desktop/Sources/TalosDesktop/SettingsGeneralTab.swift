@@ -24,12 +24,37 @@ extension SettingsView {
             }))
         SettingsDivider()
         quitShortcutRow
-        let awakeNote = KeepAwake.stateNote(awake.status)
-        SettingsKeyRow(key: .keepAwakeOnAC, isOn: flips(.keepAwakeOnAC, \.keepAwakeOnAC), note: awakeNote ?? "", warns: awakeNote != nil)
+        awakeRow
         SettingsDivider()
         SettingsKeyRow(key: .autoUpdate, isOn: flips(.autoUpdate, \.autoUpdate))
       }
       CompanionCard()
+    }
+  }
+
+  private var awakeRow: some View {
+    let title = MacSettingKey.keepAwakeOnAC.title
+    let selection = Binding(
+      get: { cfg.awakeMode },
+      set: { mode in
+        guard loaded else { return }
+        model.setAwakeMode(mode)
+        cfg = model.configNow
+      })
+    return VStack(alignment: .leading, spacing: 0) {
+      SettingsRow(title: title) {
+        Picker(title, selection: selection) {
+          ForEach(DesktopConfig.AwakeMode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("keep-awake")
+      }
+      SettingsCaption(cfg.awakeMode.detail, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
+      if let note = KeepAwake.stateNote(awake.status) {
+        SettingsCaption(note, color: SP.orange, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
+      }
     }
   }
 
@@ -78,6 +103,24 @@ struct SettingsKeyRow: View {
         SettingsCaption(line, color: warns ? SP.orange : SP.muted, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
           .accessibilityIdentifier("setting-note-\(key.rawValue)")
       }
+    }
+  }
+}
+
+private extension DesktopConfig.AwakeMode {
+  var title: String {
+    switch self {
+    case .pluggedIn: return "Always while plugged in"
+    case .working: return "Only while your agent works"
+    case .never: return "Never"
+    }
+  }
+
+  var detail: String {
+    switch self {
+    case .pluggedIn: return "Your Mac can get messages with the screen off. Closing the lid can still put it to sleep."
+    case .working: return "Your Mac stays awake while your agent or one of its scripts works, and for 1 more hour. On battery only above 20%. Closing the lid can still put it to sleep. While it sleeps, messages from your phone wait."
+    case .never: return "When your Mac sleeps, messages wait and scheduled work may be skipped."
     }
   }
 }

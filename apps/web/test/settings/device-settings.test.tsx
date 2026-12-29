@@ -286,30 +286,25 @@ describe('switch mac', () => {
   })
 })
 
-// Settings > Appearance > Theme: the owner picks one of the five stock themes. The pick is written to the owner's config
-// (so every device follows) and applied at once; Default goes back to talos. Light/dark/system stays a per-device choice.
 describe('theme picker', () => {
-  const root = () => document.documentElement
-  const accent = () => root().style.getPropertyValue('--accent')
+  const accent = () => document.documentElement.style.getPropertyValue('--accent')
   const paper = STOCK_THEMES.find((t) => t.name === 'paper') as (typeof STOCK_THEMES)[number]
   const hearth = STOCK_THEMES.find((t) => t.name === 'hearth') as (typeof STOCK_THEMES)[number]
 
   beforeEach(() => {
     localStorage.clear()
-    root().removeAttribute('style')
-    root().removeAttribute('data-theme')
-    setStockTheme('talos')
+    document.documentElement.removeAttribute('style')
+    document.documentElement.removeAttribute('data-theme')
+    pickStockTheme('talos')
+    history.replaceState(null, '', '/')
   })
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
   })
 
-  function mount(initial?: string, features?: (all: string[]) => string[]) {
+  function mount() {
     const client = createFakeClient()
-    if (features)
-      client.store.setState((s) => ({ presence: { ...s.presence, features: features(s.presence.features ?? []) } }))
-    if (initial) client.store.setState((s) => ({ config: s.config && { ...s.config, theme: initial as never } }))
     render(
       <ClientProvider client={client}>
         <ThemeSync />
@@ -319,55 +314,45 @@ describe('theme picker', () => {
     return client
   }
 
-  describe('theme picker', () => {
-    it('choosing Paper changes the computed --accent at once and writes it to the config', async () => {
-      const client = mount()
-      expect(accent()).toBe('')
-      await userEvent.click(screen.getByRole('radio', { name: 'Paper' }))
-      expect(accent()).toBe(paper.light['--accent'])
-      await waitFor(() => expect(client.store.getState().config?.theme).toBe('paper'))
-      expect(screen.getByRole('radio', { name: 'Paper' }).getAttribute('aria-checked')).toBe('true')
-      await userEvent.click(screen.getByRole('radio', { name: 'Hearth' }))
-      expect(accent()).toBe(hearth.light['--accent'])
-      await waitFor(() => expect(client.store.getState().config?.theme).toBe('hearth'))
-    })
-
-    it('a theme that arrives in the config (another device chose it) is applied here', async () => {
-      const client = mount()
-      act(() => client.store.setState((s) => ({ config: s.config && { ...s.config, theme: 'hearth' as never } })))
-      await waitFor(() => expect(accent()).toBe(hearth.light['--accent']))
-      act(() => client.store.setState((s) => ({ config: s.config && { ...s.config, theme: undefined } })))
-      await waitFor(() => expect(accent()).toBe(''))
-    })
+  it('saves each color choice and applies the visible one immediately', async () => {
+    const client = mount()
+    const open = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+    const pick = (name: string) => fireEvent.click(screen.getByRole('radio', { name }))
+    const saved = () => client.store.getState().config?.theme
+    expect(accent()).toBe('')
+    open(/Light theme/)
+    pick('Paper')
+    expect(accent()).toBe(paper.light['--accent'])
+    await waitFor(() => expect(saved()).toMatchObject({ light: paper.light }))
+    open(/Dark theme/)
+    pick('Paper')
+    await waitFor(() => expect(saved()).toBe('paper'))
+    open(/Light theme/)
+    expect(screen.getByRole('radio', { name: 'Paper' }).getAttribute('aria-checked')).toBe('true')
+    pick('Hearth')
+    expect(accent()).toBe(hearth.light['--accent'])
+    await waitFor(() => expect(saved()).toMatchObject({ light: hearth.light, dark: paper.dark }))
+    open(/Dark theme/)
+    pick('Hearth')
+    await waitFor(() => expect(saved()).toBe('hearth'))
+    pick('Light')
+    expect(screen.queryByRole('button', { name: /Dark theme/ })).toBeNull()
   })
-})
-
-// The way back from a theme the owner cannot read: `?theme=default`. It
-// repaints THIS device only. It never writes the config, and it leaves nothing behind that could write it later.
-describe('theme reset', () => {
-  const root = () => document.documentElement
-  const accent = () => root().style.getPropertyValue('--accent')
-  const byName = (n: string) => STOCK_THEMES.find((t) => t.name === n) as (typeof STOCK_THEMES)[number]
-  const hearth = byName('hearth')
-
-  beforeEach(() => {
-    localStorage.clear()
-    root().removeAttribute('style')
-    pickStockTheme('talos')
-    history.replaceState(null, '', '/')
+  it('a theme that arrives in the config (another device chose it) is applied here', async () => {
+    const client = mount()
+    act(() => client.store.setState((s) => ({ config: s.config && { ...s.config, theme: 'hearth' as never } })))
+    await waitFor(() => expect(accent()).toBe(hearth.light['--accent']))
+    act(() => client.store.setState((s) => ({ config: s.config && { ...s.config, theme: undefined } })))
+    await waitFor(() => expect(accent()).toBe(''))
   })
-  afterEach(cleanup)
-
-  describe('?theme=default', () => {
-    it('shows talos at once and takes the parameter out of the address', () => {
-      setStockTheme('hearth')
-      expect(accent()).toBe(hearth.light['--accent'])
-      history.replaceState(null, '', '/settings?theme=default&x=1#a')
-      resetThemeFromUrl()
-      expect(getStockTheme()).toBe('talos')
-      expect(accent()).toBe('')
-      expect(location.pathname + location.search + location.hash).toBe('/settings?x=1#a')
-    })
+  it('resets the colors on this device and clears the address', () => {
+    setStockTheme('hearth')
+    expect(accent()).toBe(hearth.light['--accent'])
+    history.replaceState(null, '', '/settings?theme=default&x=1#a')
+    resetThemeFromUrl()
+    expect(getStockTheme()).toBe('talos')
+    expect(accent()).toBe('')
+    expect(location.pathname + location.search + location.hash).toBe('/settings?x=1#a')
   })
 })
 

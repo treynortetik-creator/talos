@@ -1,8 +1,4 @@
-// Settings > Appearance > Colour theme: the stock themes (the newer ones once the Mac says it knows them), each
-// with a swatch, and a Default theme button. The pick is saved to the owner's config (so every device follows) and
-// applied at once. A real refusal puts the old theme back;
-// "Mac offline" does not, because the relay keeps the patch and the Mac applies it when it is back.
-// Default theme is an ordinary pick of talos: the same code path and the same patch as tapping Talos.
+// A pick follows the owner's settings across devices. The choice of light, dark or system stays on this device.
 import {
   offeredStockThemes,
   STOCK_THEMES,
@@ -10,21 +6,26 @@ import {
   stockThemeLabel,
   THEMES_V2_FEATURE,
   THEMES_V3_FEATURE,
+  type ThemeMode,
 } from '@talos-app/protocol'
 import { useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import type { Failure } from '../../lib/failure.ts'
 import {
   getStockTheme,
+  isStockThemeApplied,
   pickStockTheme,
   restoreStockThemeReset,
   setStockTheme,
-  themeKey,
   useStockTheme,
+  useTheme,
+  withStockTheme,
 } from '../../lib/theme.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
+import { IconChevron } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
+import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
 import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 
@@ -43,9 +44,72 @@ function Swatch({ id }: { id: StockThemeId }) {
     >
       {chips.map((c, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: four fixed chips
-        <span key={i} className="h-5 w-5" style={{ backgroundColor: c }} />
+        <span key={i} className="h-5 w-3 sm:w-5" style={{ backgroundColor: c }} />
       ))}
     </span>
+  )
+}
+
+function ThemeRow({
+  mode,
+  disabled,
+  choose,
+}: {
+  mode: ThemeMode
+  disabled: boolean
+  choose: (mode: ThemeMode, id: StockThemeId) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const label = mode === 'light' ? 'Light theme' : 'Dark theme'
+  const current = useStockTheme(mode)
+  const v2 = useFeature(THEMES_V2_FEATURE)
+  const v3 = useFeature(THEMES_V3_FEATURE)
+  const ids = offeredStockThemes((f) => (f === THEMES_V3_FEATURE ? v3 : v2) === 'off', current)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" className="justify-between px-3" disabled={disabled}>
+          {label}
+          <span className="flex items-center gap-2">
+            {current === 'custom' ? (
+              'Custom'
+            ) : (
+              <>
+                <Swatch id={current} />
+                {stockThemeLabel(current)}
+              </>
+            )}
+            <IconChevron className="size-4 rotate-90" />
+          </span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        aria-label={label}
+        className="max-h-[var(--radix-popover-content-available-height)] w-auto overflow-y-auto p-1"
+      >
+        <div role="radiogroup" aria-label="Color theme" className="flex flex-col gap-1">
+          {ids.map((id) => (
+            <Button
+              key={id}
+              role="radio"
+              aria-checked={current === id}
+              variant={current === id ? 'primary' : 'ghost'}
+              className="justify-start"
+              disabled={disabled}
+              onClick={() => {
+                setOpen(false)
+                choose(mode, id)
+              }}
+            >
+              <Swatch id={id} />
+              {stockThemeLabel(id)}
+              {id === 'talos' && <span className="font-normal">(default)</span>}
+            </Button>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -54,24 +118,22 @@ export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
   // not connected, a pick cannot be sent; the Mac offline it still can (the relay keeps it), so only the link greys it
   const notConnected = useWriteBlock() === 'link'
   const readOnly = readOnlyProp || notConnected
-  const current = useStockTheme()
-  const v2 = useFeature(THEMES_V2_FEATURE)
-  const v3 = useFeature(THEMES_V3_FEATURE)
-  const ids = offeredStockThemes((f) => (f === THEMES_V3_FEATURE ? v3 : v2) === 'off', current)
+  const choice = useTheme()
   const [note, setNote] = useState<({ kind: 'saved' | 'error' } & Failure) | null>(null)
-  const choose = async (id: StockThemeId) => {
+  const choose = async (mode: ThemeMode, value: StockThemeId) => {
     const before = getStockTheme()
+    const next = withStockTheme(before, mode, value)
     setNote(null)
-    const wasReset = pickStockTheme(id)
+    const wasReset = pickStockTheme(next)
     try {
-      await client.patchConfig({ theme: id === 'talos' ? null : id })
+      await client.patchConfig({ theme: next === 'talos' ? null : next })
     } catch (e) {
       if (e instanceof TalosClientError && e.code === 'mac_offline') {
         setNote({ kind: 'saved', text: SAVED_OFFLINE })
         return
       }
       // Roll back only our own pick: a theme synced in from another device meanwhile is newer, so it stays.
-      if (themeKey(getStockTheme()) === id) {
+      if (isStockThemeApplied(next)) {
         setStockTheme(before)
         restoreStockThemeReset(wasReset)
       }
@@ -79,37 +141,13 @@ export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
     }
   }
   return (
-    <div className="flex flex-col gap-2">
-      <h3 className="m-0 mt-2 text-base font-medium">Color theme</h3>
+    <div id="colour-theme" className="flex max-w-md flex-col gap-2">
       {notConnected && <p className="m-0 text-sm text-text-2">{NOT_CONNECTED_LINE}</p>}
-      <div id="colour-theme" role="radiogroup" aria-label="Color theme" className="flex flex-wrap gap-2">
-        {ids.map((id) => (
-          <Button
-            key={id}
-            role="radio"
-            aria-checked={current === id}
-            variant={current === id ? 'primary' : 'outline'}
-            disabled={readOnly}
-            onClick={() => void choose(id)}
-          >
-            <span className="flex items-center gap-2">
-              <Swatch id={id} />
-              {stockThemeLabel(id)}
-            </span>
-          </Button>
-        ))}
-      </div>
-      <div>
-        <Button variant="outline" disabled={readOnly || current === 'talos'} onClick={() => void choose('talos')}>
-          Default theme
-        </Button>
-      </div>
-      {current === 'custom' && (
-        <p className="m-0 text-sm text-text-2">
-          A custom theme your agent drafted is applied. Default theme goes back to Talos.
-        </p>
-      )}
-      <p className="m-0 text-sm text-text-2">On all your devices. Light, dark and text size stay per device.</p>
+      {choice !== 'dark' && <ThemeRow mode="light" disabled={readOnly} choose={choose} />}
+      {choice !== 'light' && <ThemeRow mode="dark" disabled={readOnly} choose={choose} />}
+      <p className="m-0 text-sm text-text-2">
+        Themes apply to all your devices. Light, dark and text size stay on this device.
+      </p>
       {note?.kind === 'error' && <FailureNote said={note} className="m-0 text-sm text-danger" />}
       {note?.kind === 'saved' && (
         <p role="status" className="m-0 text-sm text-text-2">

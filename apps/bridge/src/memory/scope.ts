@@ -36,6 +36,7 @@ export type Opened = {
   /** realpath of the file. */
   abs: string
   fd: number
+  mode: number
   size: number
   mtimeMs: number
   dev: number
@@ -187,6 +188,7 @@ export class MemoryScope {
         path: rel,
         abs: real,
         fd: opened,
+        mode: st.mode,
         size: st.size,
         mtimeMs: st.mtimeMs,
         dev: st.dev,

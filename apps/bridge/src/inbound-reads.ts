@@ -22,6 +22,7 @@ import {
   WAITING_WORDING,
   WIDGET_WORDING,
 } from '@talos-app/protocol'
+import { editDocument } from './files/edit.ts'
 import { appResponseFrame, errorFrame, historyPageFrame, readAnswerFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
 import { type Item, type Of, READ_MAX_AGE_MS } from './inbound-shared.ts'
@@ -338,6 +339,10 @@ export const readsFrames = {
           break
         }
         case 'files.put': {
+          if ('edit_id' in f) {
+            out = readAnswerFrame(now(), 'files.put_result', f.request_id, await editDocument(ctx, f))
+            break
+          }
           // an upload into the thread's folder (src/files/put.ts): created, never over a file that is there
           const fp = ctx.filesPut
           if (!fp?.available) return fail('internal', FILES_PUT_WORDING.notReady)

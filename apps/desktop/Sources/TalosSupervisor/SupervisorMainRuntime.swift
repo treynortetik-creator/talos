@@ -38,6 +38,8 @@ struct MainRuntimeState {
   var lastLook: Double = -.infinity
   /// Main runs on the SDK and the live file says its child is up (published as `Status.sdkMainUp`).
   var sdkUp = false
+  var sdkBusy = false
+  var sdkBackgroundStartedAt: Date?
   /// SDK Main's bridge off the relay (`SupervisorSdkRelay.swift`): the wait, and whether this outage was told.
   var relayWatch = MainWatch()
   var relayTold = false
@@ -352,12 +354,16 @@ extension Supervisor {
   /// Main is up on the SDK when it runs there and the SDK host's live file says its child passed init and the account check (`MainSdkLive.Look.up`). Looked at every tick, and only
   /// then: a pane runtime never reads the file for this. A change is published at once, so setup and the hello see it without a start.
   private func sdkUpLook() {
-    setSdkUp(mainRuntime.active == .sdk && !mainRuntime.switching && sdkLook().up)
+    guard mainRuntime.active == .sdk, !mainRuntime.switching else { setSdkUp(false); return }
+    let look = sdkLook()
+    setSdkUp(look.up, busy: look.busy, backgroundStartedAt: look.backgroundStartedAt)
   }
 
-  private func setSdkUp(_ up: Bool) {
-    guard up != mainRuntime.sdkUp else { return }
+  private func setSdkUp(_ up: Bool, busy: Bool = false, backgroundStartedAt: Date? = nil) {
+    guard up != mainRuntime.sdkUp || busy != mainRuntime.sdkBusy || backgroundStartedAt != mainRuntime.sdkBackgroundStartedAt else { return }
+    mainRuntime.sdkBackgroundStartedAt = backgroundStartedAt
     mainRuntime.sdkUp = up
+    mainRuntime.sdkBusy = busy
     publish()
   }
 

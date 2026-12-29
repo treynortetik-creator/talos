@@ -29,6 +29,8 @@ public enum MainSdkLive {
     /// string `epoch`. The bridge (apps/bridge/src/supervisor/main-sdk.ts) writes `{pid, at}` with its own pid while it claims the launch, then
     /// `{pid, at, session}` at the spawn, and adds `epoch` and `busy` only once its state is running.
     public var up: Bool = false
+    public var busy = false
+    public var backgroundStartedAt: Date?
     public init(running: Bool, staleSince: Double?, staleAt: Double?, future: Bool, up: Bool = false) {
       self.running = running
       self.staleSince = staleSince
@@ -48,6 +50,10 @@ public enum MainSdkLive {
     var l = rule(data, nowMs: nowMs, staleSince: staleSince, staleAt: staleAt, monoNow: monoNow, alive: alive)
     if l.running, let root = (try? JSONSerialization.jsonObject(with: data ?? Data())) as? [String: Any], let epoch = root["epoch"] as? String, !epoch.isEmpty {
       l.up = true
+      l.busy = root["busy"] as? Bool == true
+      if !l.future, (number(root["tasks"]) ?? 0) > 0, let start = number(root["taskStartedAt"]) {
+        l.backgroundStartedAt = Date(timeIntervalSince1970: start / 1000)
+      }
     }
     return l
   }

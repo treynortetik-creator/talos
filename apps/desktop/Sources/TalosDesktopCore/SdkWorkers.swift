@@ -16,6 +16,8 @@ public enum SdkWorkers {
     public var switchingUntil: Double?
     /// Its session is up and runs background work (`sdk_background` names it): a restart of the helper ends that work, in a turn or not.
     public var background: Bool
+    /// Start of the newest task still running. Later turns leave this time alone.
+    public var backgroundStartedAt: Date?
     public init(
       id: String, state: String, errorCode: String? = nil, lastActiveAt: String? = nil, switchingUntil: Double? = nil, background: Bool = false
     ) {
@@ -66,6 +68,9 @@ public enum SdkWorkers {
         id: id, state: state, errorCode: err, lastActiveAt: e["last_active_at"] as? String,
         switchingUntil: (e["sdk_switching_until"] as? NSNumber)?.doubleValue,
         background: !work.isEmpty && (state == "live" || state == "busy"))
+      if out[id]?.background == true, let start = e["sdk_background_started_at"] as? Double {
+        out[id]?.backgroundStartedAt = Date(timeIntervalSince1970: start / 1000)
+      }
     }
     return .ok(out)
   }

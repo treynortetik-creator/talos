@@ -10,19 +10,18 @@ import {
   PERMISSION_CAPABILITY,
   PERMISSION_REQUEST_METHOD,
   PERMISSION_VERDICT_METHOD,
-  projectOf,
   ThreadId,
-  trustOn,
 } from '@talos-app/protocol'
 import { z } from 'zod'
 import { recordLiveVersion } from './apps/live-version.ts'
-import { agentInstructions, Bridge } from './bridge.ts'
+import { Bridge } from './bridge.ts'
 import { reportOldBun } from './bun-floor.ts'
 import { FIRST_REQUEST_META, MAIN_SESSION_META, progressNotify, runCall } from './call-note.ts'
 import { resolveClaude } from './claude-path.ts'
 import { loadEnv, paths } from './config.ts'
 import { readJsonFile } from './fsutil.ts'
 import { recordHealthyStart } from './good-starts.ts'
+import { serverRules } from './instructions.ts'
 import { agentDirFromEnv, saveLastGood } from './last-good.ts'
 import {
   installLifecycle,
@@ -35,7 +34,6 @@ import {
 } from './lifecycle.ts'
 import { createLogger } from './log.ts'
 import { movedAwayHere } from './moved-away.ts'
-import { onOwnServer } from './own-server-files.ts'
 import { ancestorCommandLines, ancestorPids, otherChannelsFromLines } from './permission/doctor.ts'
 import { createExplainerFromEnv } from './permission/explainer.ts'
 import { startDeclaration } from './permission/start-declaration.ts'
@@ -184,16 +182,7 @@ async function main() {
     { name: MCP_SERVER_NAME, version: BRIDGE_VERSION },
     {
       capabilities: { tools: {}, experimental },
-      instructions: agentInstructions({
-        worker: Boolean(worker),
-        memory: bridge.ctx.config.config.threads.find((t) => t.id === env.workerThread)?.session_opts?.memory !== false,
-        project: projectOf(bridge.ctx.config.thread(env.workerThread ?? '')) !== undefined,
-        apps: Boolean(env.apps),
-        nyxUrl: bridge.ctx.config.config.memory.nyx_url,
-        trust: trustOn(bridge.ctx.config.config),
-        thisMacOnly: onOwnServer(env),
-        env: process.env,
-      }),
+      instructions: serverRules(bridge.ctx.config.config, env, process.env).text,
     },
   )
   if (declaration.declare) {

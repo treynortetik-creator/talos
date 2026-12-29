@@ -125,33 +125,12 @@ describe('refusals: one sentence, whatever the reason', () => {
     put('a/b.txt')
     put('.git/config', 'SECRET\n')
     put('node_modules/x.js', 'SECRET\n')
-    for (const p of [
-      '..',
-      'a/..',
-      'a/../..',
-      '/etc',
-      '/',
-      './a',
-      'a//b.txt',
-      'a/',
-      '.git',
-      '.git/config',
-      'node_modules',
-      'a/\u0000',
-      'missing',
-      'a/b.txt', // a file, not a folder
-    ])
+    const malformed = ['..', 'a/..', 'a/../..', '/etc', '/', './a', 'a//b.txt', 'a/']
+    const hidden = ['.git', '.git/config', 'node_modules', 'a/\u0000']
+    for (const p of [...malformed, ...hidden, 'missing', 'a/b.txt'])
       expect(await refusal(svc.list({ thread_id: T, path: p })), p).toBe(FILES_WORDING.refused)
-    for (const p of [
-      '..',
-      '../outside/secret.txt',
-      '/etc/passwd',
-      '.env',
-      '.git/config',
-      'node_modules/x.js',
-      'a',
-      'missing',
-    ])
+    const outside = ['..', '../outside/secret.txt', '/etc/passwd']
+    for (const p of [...outside, '.env', '.git/config', 'node_modules/x.js', 'a', 'missing'])
       expect(await refusal(svc.read({ thread_id: T, path: p, offset: 0 })), p).toBe(FILES_WORDING.refused)
   })
 
@@ -329,38 +308,29 @@ describe('reading', () => {
     expect(`${a.text}${b.text}${c.text}`).toBe(Buffer.from('aaaaaaaaa✓bbbbbbbbbbcccccccccc').subarray(0, 25).toString())
   })
 
-  test('an image is uploaded as an attachment; one over the cap is not, and says why', async () => {
-    const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
-    put('shot.png', png)
-    const f = await svc.read({ thread_id: T, path: 'shot.png', offset: 0 })
-    expect(f.kind).toBe('image')
-    expect(f.media?.media_id).toBe('md_test')
-    expect(uploads).toHaveLength(1)
-    expect(Buffer.from(uploads[0]?.bytes ?? []).equals(png)).toBe(true)
-    expect(uploads[0]?.mime).toBe('image/png')
-    svc = make({ imageMax: 4 })
-    const big = await svc.read({ thread_id: T, path: 'shot.png', offset: 0 })
-    expect(big).toMatchObject({ kind: 'image', message: FILES_WORDING.tooBig })
-    expect(big.media).toBeUndefined()
-    expect(uploads).toHaveLength(1)
-  })
-
-  test('a PDF is uploaded as an attachment; one over the cap is not, and says why', async () => {
-    const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n')
-    put('report.pdf', pdf)
-    const f = await svc.read({ thread_id: T, path: 'report.pdf', offset: 0 })
-    expect(f.kind).toBe('pdf')
-    // an app from before PDFs maps the unknown kind to binary and drops the media: it needs words to show, not "pick a file"
-    expect(f.message).toBe(FILES_WORDING.binary)
-    expect(f.media?.media_id).toBe('md_test')
-    expect(uploads[0]?.mime).toBe('application/pdf')
-    expect(Buffer.from(uploads[0]?.bytes ?? []).equals(pdf)).toBe(true)
-    svc = make({ pdfMax: 4 })
-    const big = await svc.read({ thread_id: T, path: 'report.pdf', offset: 0 })
-    expect(big).toMatchObject({ kind: 'pdf', message: FILES_WORDING.pdfTooBig })
-    expect(big.media).toBeUndefined()
-    expect(uploads).toHaveLength(1)
-  })
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n')
+  for (const [kind, path, bytes, mime, limit, message] of [
+    ['image', 'shot.png', png, 'image/png', { imageMax: 4 }, FILES_WORDING.tooBig],
+    ['pdf', 'report.pdf', pdf, 'application/pdf', { pdfMax: 4 }, FILES_WORDING.pdfTooBig],
+  ] as const) {
+    test(`a ${kind} is uploaded for preview unless over the cap`, async () => {
+      put(path, bytes)
+      const read = () => svc.read({ thread_id: T, path, offset: 0 })
+      const f = await read()
+      expect(f.kind).toBe(kind)
+      if (kind === 'pdf') expect(f.message).toBe(FILES_WORDING.binary)
+      expect(f.media?.media_id).toBe('md_test')
+      expect(uploads).toHaveLength(1)
+      expect(Buffer.from(uploads[0]?.bytes ?? []).equals(bytes)).toBe(true)
+      expect(uploads[0]?.mime).toBe(mime)
+      svc = make(limit)
+      const big = await read()
+      expect(big).toMatchObject({ kind, message })
+      expect(big.media).toBeUndefined()
+      expect(uploads).toHaveLength(1)
+    })
+  }
 
   test('a Word, Excel or PowerPoint file is uploaded for its preview; one over the cap is not, and says why', async () => {
     const bytes = Buffer.from([0x50, 0x4b, 3, 4, 0x7a, 0, 0])
@@ -372,11 +342,8 @@ describe('reading', () => {
       expect(f.media?.media_id).toBe('md_test')
       expect(Buffer.from(uploads.at(-1)?.bytes ?? []).equals(bytes)).toBe(true)
     }
-    expect(uploads.map((u) => u.mime.split('.').at(-2))).toEqual([
-      'presentationml',
-      'spreadsheetml',
-      'wordprocessingml',
-    ])
+    const types = uploads.map((u) => u.mime.split('.').at(-2))
+    expect(types).toEqual(['presentationml', 'spreadsheetml', 'wordprocessingml'])
     svc = make({ officeMax: 4 })
     const big = await svc.read({ thread_id: T, path: 'book.xlsx', offset: 0 })
     expect(big).toMatchObject({ kind: 'office', message: FILES_WORDING.officeTooBig })
@@ -390,19 +357,12 @@ describe('reading', () => {
 // try shows the preview without a second upload.
 describe('an image upload slower than the answer limit', () => {
   const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
-  const slowUploads = (ms: number, fail = false) => ({
+  const slowUploads = (wait: () => Promise<unknown>) => ({
     uploadBytes: async (bytes: Uint8Array, name: string, mime: string) => {
       uploads.push({ bytes, name, mime })
-      await new Promise((r) => setTimeout(r, ms))
-      if (fail) throw new Error('relay said no')
-      return {
-        media_id: `md_up${uploads.length}`,
-        name,
-        mime,
-        size: bytes.length,
-        sha256: '0'.repeat(64),
-        kind: 'image',
-      } as never
+      await wait()
+      const media_id = `md_up${uploads.length}`
+      return { media_id, name, mime, size: bytes.length, sha256: '0'.repeat(64), kind: 'image' } as never
     },
   })
   const read = () => svc.read({ thread_id: T, path: 'shot.png', offset: 0 })
@@ -412,20 +372,7 @@ describe('an image upload slower than the answer limit', () => {
     const gate = new Promise<void>((r) => {
       release = r
     })
-    const media = {
-      uploadBytes: async (bytes: Uint8Array, name: string, mime: string) => {
-        uploads.push({ bytes, name, mime })
-        await gate
-        return {
-          media_id: `md_up${uploads.length}`,
-          name,
-          mime,
-          size: bytes.length,
-          sha256: '0'.repeat(64),
-          kind: 'image',
-        } as never
-      },
-    }
+    const media = slowUploads(() => gate)
     return { media, release, settled: () => gate.then(() => new Promise((r) => setTimeout(r, 0))) }
   }
 
@@ -444,7 +391,7 @@ describe('an image upload slower than the answer limit', () => {
 
   test('the file changed: its new bytes are uploaded, not the old upload shown', async () => {
     put('shot.png', PNG)
-    svc = make({ timeMs: 500, media: slowUploads(1) })
+    svc = make({ timeMs: 500, media: slowUploads(() => new Promise((r) => setTimeout(r, 1))) })
     expect(await read()).toMatchObject({ media: { media_id: 'md_up1' } })
     put('shot.png', Buffer.concat([PNG, Buffer.from('00', 'hex')]))
     expect(await read()).toMatchObject({ media: { media_id: 'md_up2' } })

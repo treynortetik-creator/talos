@@ -228,13 +228,15 @@ function writeAll(fd: number, data: Buffer): void {
 }
 
 /** Writes `data` as `dir/base` through a temp file under the verified open directory, renamed over inside it (never through a path). */
-function replaceInDir(
+export function replaceInDir(
   dir: string,
   base: string,
   data: Buffer,
   mode: number,
   roots: readonly string[],
   seen?: Seen,
+  beforeRename?: () => void,
+  prepare?: (fd: number) => void,
 ): void {
   const dfd = openVerifiedDir(dir, roots)
   try {
@@ -242,6 +244,7 @@ function replaceInDir(
     const tfd = createUnder(dir, tmpName, mode)
     try {
       writeAll(tfd, data)
+      prepare?.(tfd)
       fsyncSync(tfd)
     } catch (e) {
       closeSync(tfd)
@@ -268,6 +271,7 @@ function replaceInDir(
             `${join(dir, base)} was changed by another program while this was running, so it was not replaced; nothing was changed. Run it again.`,
           )
       }
+      beforeRename?.()
       renameInDir(dfd, tmpName, base)
     } catch (e) {
       try {

@@ -25,6 +25,7 @@ const PAGES = [
 
 /** Controls that are found by another entry: part of that setting. */
 const PART_OF: Record<string, string> = {
+  'ThemePicker.tsx Color theme': 'colour-theme',
   'AgentSettingsSection.tsx {id}': 'timezone', // drawn by a Field, which has the id
   'MediaRetentionSection.tsx {id}': 'media-keep', // drawn by a KeepRow, which has the id
   'DeveloperSection.tsx {id}': 'dev-thread_fence', // one per DEV_ROWS row, each with its own entry

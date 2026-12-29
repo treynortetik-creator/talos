@@ -249,8 +249,28 @@ export function stockThemeFromConfig(v: unknown): AppliedTheme {
   return r.ok ? r.theme : 'talos'
 }
 
-/** a stock id | 'custom': the part of an applied theme that is a stable string. */
-export const themeKey = (t: AppliedTheme): StockThemeId | 'custom' => (typeof t === 'string' ? t : 'custom')
+const stock = (id: StockThemeId) => STOCK_THEMES.find((t) => t.name === id) ?? DEFAULT_THEME
+
+/** A pair uses the existing validated theme format, so older devices also paint both choices.
+ * Only identify a built-in palette by its actual colors. An ordinary custom theme keeps its own identity. */
+function themeKey(t: AppliedTheme, mode: ThemeMode): StockThemeId | 'custom' {
+  if (typeof t === 'string') return t
+  if (t.name !== 'paired') return 'custom'
+  return (
+    STOCK_THEME_IDS.find((id) => {
+      const colors = stock(id)[mode]
+      return THEME_COLOR_TOKENS.every((k) => colors[k] === t[mode][k])
+    }) ?? 'custom'
+  )
+}
+
+export function withStockTheme(before: AppliedTheme, mode: ThemeMode, id: StockThemeId): AppliedTheme {
+  const other = mode === 'light' ? 'dark' : 'light'
+  if (themeKey(before, other) === id) return id
+  const theme = typeof before === 'string' ? stock(before) : before
+  return { ...theme, name: 'paired', [mode]: stock(id)[mode] }
+}
+
 const same = (a: AppliedTheme, b: AppliedTheme) => JSON.stringify(a) === JSON.stringify(b)
 
 export function getStockTheme(): AppliedTheme {
@@ -278,13 +298,13 @@ let painted: AppliedTheme | undefined
 function paintStockTheme(choice: ThemeChoice) {
   const applied = getStockTheme()
   painted = applied
-  const theme = typeof applied === 'string' ? STOCK_THEMES.find((t) => t.name === applied) : applied
-  if (applied === 'talos' || !theme) {
+  const mode = currentThemeMode(choice)
+  if (themeKey(applied, mode) === 'talos') {
     for (const name of [...THEME_TOKEN_NAMES, ...LEGACY_SHAPE_TOKENS])
       document.documentElement.style.removeProperty(name)
     return
   }
-  applyThemeTokens(theme, currentThemeMode(choice))
+  applyThemeTokens(typeof applied === 'string' ? stock(applied) : applied, mode)
 }
 
 /** The owner's pick (or the config's, from another device): applied now and kept for the next launch. */
@@ -301,13 +321,13 @@ export function setStockTheme(t: AppliedTheme) {
   for (const s of subs) s()
 }
 
-export function useStockTheme(): StockThemeId | 'custom' {
+export function useStockTheme(mode?: ThemeMode): StockThemeId | 'custom' {
   return useSyncExternalStore(
     (cb) => {
       subs.add(cb)
       return () => void subs.delete(cb)
     },
-    () => themeKey(getStockTheme()),
+    () => themeKey(getStockTheme(), mode ?? currentThemeMode()),
     () => 'talos',
   )
 }

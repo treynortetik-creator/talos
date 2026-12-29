@@ -158,15 +158,17 @@ extension SupervisorController {
           then?(result == .written)
         }
       }
-    case .autoUpdate, .unstickMain, .keepAwakeOnAC:
-      if key == .keepAwakeOnAC { KeepAwake.shared.setEnabled(on) }
-      let answer = then.map { then -> (@MainActor @Sendable (Bool) -> Void) in
-        { [weak self] kept in
-          if !kept, key == .keepAwakeOnAC, let self { KeepAwake.shared.setEnabled(self.configNow.keepAwakeOnAC) }
-          then(kept)
-        }
-      }
-      saveSetting({ key.apply(on, to: &$0) }, then: answer)
+    case .keepAwakeOnAC: setAwakeMode(on ? .pluggedIn : .never, then: then)
+    case .autoUpdate, .unstickMain:
+      saveSetting({ key.apply(on, to: &$0) }, then: then)
+    }
+  }
+
+  func setAwakeMode(_ mode: DesktopConfig.AwakeMode, then: (@MainActor @Sendable (Bool) -> Void)? = nil) {
+    KeepAwake.shared.setMode(mode)
+    saveSetting({ $0.awakeMode = mode }) { [weak self] kept in
+      if !kept, let self { KeepAwake.shared.setMode(self.configNow.awakeMode) }
+      then?(kept)
     }
   }
 

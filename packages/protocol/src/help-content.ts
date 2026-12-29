@@ -338,7 +338,7 @@ export const HELP_SECTIONS: Section[] = [
             q: 'The app says my Mac is offline',
             steps: [
               'Look at the Talos icon in the Mac menu bar. A head with a slash through it means your agent, Talos on your Mac or the Talos server is down. Choose [[Start Talos]] there if your agent is off.',
-              'A Mac that has gone to sleep cannot answer. While it is plugged in, [[Keep my Mac awake while plugged in]] in ((Settings → This Mac → General)) stops it sleeping on its own. A closed lid or Sleep from the Apple menu still puts it to sleep.',
+              'Phone messages wait until your Mac wakes. In ((Settings → This Mac → General)), set [[Keep my Mac awake]] to [[Always while plugged in]] to keep it ready. Closing the lid can still put it to sleep.',
               'In ((Settings → This Mac → Setup)), press Show next to [[Problem report]]: it opens the log file in Finder.',
               '((Settings → Help & updates → Connection details)) on your phone shows what the server can see, even while the Mac is off.',
             ],

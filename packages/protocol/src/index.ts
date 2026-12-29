@@ -59,6 +59,13 @@ export {
   FILES_FOLDER_WORDING,
 } from './frames-files-folder.ts'
 export {
+  type DocumentTarget,
+  EDIT_CHUNK,
+  EDIT_MAX,
+  EDIT_REFUSED,
+  editableDocument,
+  editableLineEndings,
+  FILES_EDIT_FEATURE,
   FILES_PUT_ANSWER_MS,
   FILES_PUT_CLASH_MAX,
   FILES_PUT_DAY_BYTES,

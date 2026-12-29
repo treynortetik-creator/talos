@@ -87,6 +87,11 @@ enum MacSettingsBridge {
       then(true)
     case (.quitShortcut, .quit(let choice)): keep(choice.rawValue, QuitShortcut.defaultsKey)
     case (.keepAwakeOnAC, .on(let on)): flip(.keepAwakeOnAC, on)
+    case (.keepAwakeOnAC, .whileWorking):
+      model.setAwakeMode(.working) { [weak model] kept in
+        if kept { model?.configRevision += 1 }
+        then(kept)
+      }
     case (.autoUpdate, .on(let on)):
       let was = model.configNow.autoUpdate
       model.setSwitch(.autoUpdate, on) { [weak model] kept in

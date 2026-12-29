@@ -64,6 +64,7 @@ export interface MemoryService {
   /** `memory.json.enabled && config.memory_browser`. */
   enabled(): boolean
   tree(f: FrameOf<'memory.tree'>): Promise<Body<'memory.listing'>>
+  editPath?(rootId: string, path: string, size: number): string
   read(f: FrameOf<'memory.read'>): Promise<Body<'memory.file'>>
   search(f: FrameOf<'memory.search'>): Promise<Body<'memory.results'>>
   /** Every visible note and the links between them, for the 3D graph (memory/graph.ts). */
@@ -103,7 +104,8 @@ export interface FilesServiceSeam {
   read(
     f: Pick<FrameOf<'files.read'>, 'thread_id' | 'path' | 'offset'>,
   ): Promise<Omit<FrameOf<'files.file'>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>>
-  /** The real path of one file the pane would open, to copy it from. */
+  refusesDropped(path: string): boolean
+  /** The real path of one file the pane would open. */
   fencedFile(threadId: string, path: string): Promise<string>
 }
 

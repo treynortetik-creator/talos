@@ -2,7 +2,7 @@
 import type { WorkerEntryT } from '@talos-app/protocol'
 import { BRIDGE_VERSION } from '../version.ts'
 import { type Handoff, ranIn, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
-import { holdsBackground, runningWork, workOf } from './background-tasks.ts'
+import { backgroundStartedAt, holdsBackground, runningWork, workOf } from './background-tasks.ts'
 import type { Clock, SdkThreadPort, StoredSdk } from './port.ts'
 import type { Rec } from './rec.ts'
 import { publishedEntry } from './warm.ts'
@@ -112,6 +112,7 @@ export function storedOf(rec: Rec): StoredSdk {
     ...(rec.rewindResult ? { rewindResult: rec.rewindResult } : {}),
     ...(rec.child && rec.reportedMode ? { reportedMode: rec.reportedMode } : {}),
     ...(background.length > 0 ? { background } : {}),
+    ...(rec.lostWork.length === 0 && background.length ? { backgroundStartedAt: backgroundStartedAt(rec) } : {}),
     ...(rec.workWokeAt !== null ? { workWokeAt: rec.workWokeAt } : {}),
     owed: rec.owed,
     start: rec.child?.start ?? null,

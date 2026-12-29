@@ -7,6 +7,7 @@ import { useHostWords } from '../../lib/hostWords.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { IconChevron } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
+import { EditDocument } from '../files/DocumentEditor.tsx'
 import { AskAboutNote, DocumentSelection } from './AskAboutNote.tsx'
 import { errorWords, MEMORY_TEXT } from './memoryText.ts'
 import { changedLine, type Note, type Notes } from './notes.ts'
@@ -90,7 +91,10 @@ export function NoteView({
   const known = notes.all.find((n) => n.root === rootId && n.path === path)
   // a note written since the list was asked for still opens from a search: its own first heading names it
   const heading = /^\s*#[ \t]+(.+?)[ \t]*(?:\r?\n|$)/.exec(note ? splitNote(note.text).body : '')
-  const name = known?.name ?? heading?.[1] ?? (path.split('/').pop() as string).replace(/\.[^.]+$/, '')
+  const name =
+    (known?.group === 'days' ? known.name : heading?.[1]) ??
+    known?.name ??
+    (path.split('/').pop() as string).replace(/\.[^.]+$/, '')
   const html = useMemo(() => {
     if (note?.mime !== 'text/markdown') return null
     const plan = linkPlan(note.text, note.links, path, note.nextOffset === null)
@@ -135,7 +139,12 @@ export function NoteView({
         </p>
       ) : (
         <>
-          <p className="m-0 mt-1 text-sm text-text-2">{changedLine(Date.parse(note.mtime))}</p>
+          <div className="mt-1 flex items-center gap-2 text-sm text-text-2">
+            {changedLine(Date.parse(note.mtime))}
+            {(note.nextOffset !== null || note.size === new TextEncoder().encode(note.text).length) && (
+              <EditDocument target={{ root_id: rootId, path }} part={note} onSaved={() => void load()} />
+            )}
+          </div>
           <DocumentSelection listRef={article} />
           <AskAboutNote name={name} memory={{ kind: 'memory', root_id: rootId, path, sha256: note.sha256 }} />
           {html !== null ? (

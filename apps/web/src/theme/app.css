@@ -268,7 +268,16 @@ a {
   display: block;
   overflow-x: auto;
 }
-/* A Mac's Copy table button (none on a touch screen: features/threads/TableCopy). It takes no room in the answer: it lies over
+/* The picked cells show where you are: no second frame around the whole table. */
+table:has([data-picked]) {
+  outline: none;
+}
+td[data-picked],
+th[data-picked] {
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* The Copy table button (features/threads/TableCopy). It takes no room in the answer: it lies over
    the table's top right corner while the pointer or the focus is on the table. */
 .prose-talos:has(.table-copy) {
   position: relative;
@@ -278,6 +287,10 @@ a {
   right: 0;
   z-index: 1;
   margin-top: 0.6em;
+}
+.table-copy:has(+ table:active) button,
+.copy-cells:has(+ table:active) button {
+  pointer-events: none;
 }
 .prose-talos .table-copy:not([data-over], :focus-within, [data-said]) button {
   opacity: 0;

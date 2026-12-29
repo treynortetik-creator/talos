@@ -1,69 +1,20 @@
 // The bridge builds the name index itself from the memory roots set in Talos (issue 2057): no kit hook, no kit folder layout.
 // Invented people only. The kit's own builder runs over the same notes to prove the bridge never lists a note the kit hides.
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { noteHidden } from '../src/memory/index-build.ts'
-import { forgetIndexState, gazetteerPath, lookupNotes } from '../src/memory/reflex.ts'
+import { lookupNotes } from '../src/memory/reflex.ts'
+import { memoryIndexFixture } from './memory-index-fixture.ts'
 
 const KIT = join(import.meta.dir, '..', '..', '..', 'kit')
-const KEYS = ['XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'HOME', 'TALOS_MEMORY_REFLEX_OFF']
-const saved: Record<string, string | undefined> = {}
-let tmp = ''
-let seq = 0
+const setup = memoryIndexFixture()
 let ALL: Array<[string, string]> = [] // every hidden and shown case, for the parity corpus
-
-beforeAll(() => {
-  for (const k of KEYS) saved[k] = process.env[k]
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'index-build-')))
-  process.env.HOME = join(tmp, 'home')
-  process.env.XDG_STATE_HOME = join(tmp, 'state')
-  process.env.XDG_CONFIG_HOME = join(tmp, 'cfg')
-  mkdirSync(process.env.HOME)
-})
-beforeEach(() => forgetIndexState())
-afterAll(() => {
-  for (const k of KEYS)
-    if (saved[k] === undefined) delete process.env[k]
-    else process.env[k] = saved[k]
-  rmSync(tmp, { recursive: true, force: true })
-})
 
 const note = (title: string, extra = '', body = 'Some text about them.') =>
   `---\ntitle: ${title}\ntype: person\ndescription: ${title} works on the launch\n${extra}---\n\n# ${title}\n\n${body}\n`
 
-/** An agent folder with the given files (path -> text) and a memory.json naming `roots`. Returns what a test needs. */
-function setup(files: Record<string, string>, roots: Array<{ id: string; path: string }>) {
-  const dir = join(tmp, `case-${++seq}`)
-  const agent = join(dir, 'agent')
-  const home = join(dir, 'apphome')
-  mkdirSync(home, { recursive: true })
-  for (const [p, text] of Object.entries(files)) {
-    mkdirSync(join(agent, p, '..'), { recursive: true })
-    writeFileSync(join(agent, p), text)
-  }
-  writeFileSync(
-    join(home, 'memory.json'),
-    JSON.stringify({
-      version: 1,
-      enabled: true,
-      agent_dir: agent,
-      roots: roots.map((r) => ({ ...r, label: r.id })),
-      max_file_kb: 512,
-    }),
-    { mode: 0o600 },
-  )
-  let t = 1_700_000_000_000
-  const ctx = {
-    config: { config: { memory_browser: true, threads: [], dev: { note_lookup: true } } },
-    env: { home },
-    clock: { now: () => t },
-    log: { warn: () => {} },
-  } as never
-  return { agent, home, ctx, advance: (ms: number) => (t += ms), file: gazetteerPath(realpathSync(agent), process.env) }
-}
 const paths = (ctx: never, text: string, thread = 'main') => lookupNotes(ctx, text, thread).map((n) => n.path)
 
 describe('the bridge builds the index itself', () => {
@@ -146,7 +97,7 @@ describe('parity with the kit builder (wiki-gazetteer.py) over one corpus', () =
     cpSync(join(KIT, 'hooks'), join(s.agent, 'hooks'), { recursive: true })
     for (const f of ['wiki-gazetteer.py', '_agent_root.py', '_talos_layout.py'])
       cpSync(join(KIT, 'scripts', f), join(s.agent, 'scripts', f))
-    const outFile = join(tmp, `kit-${seq}.json`)
+    const outFile = join(s.home, 'kit.json')
     const run = spawnSync('python3', [join(s.agent, 'scripts', 'wiki-gazetteer.py'), '--out', outFile], {
       cwd: s.agent,
       env: { ...process.env, CLAUDE_PROJECT_DIR: s.agent, PYTHONDONTWRITEBYTECODE: '1' },

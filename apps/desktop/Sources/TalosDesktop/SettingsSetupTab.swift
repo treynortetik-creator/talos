@@ -366,7 +366,8 @@ extension SettingsView {
   /// (`SettingsView.body`), so it does not depend on which tab shows.
   var joinSheet: some View {
     let up = model.sessionIsUp || model.status.sdkMainUp
-    let automatic = join.bridgeWillConnect && model.status.sdkMainUp
+    let reconnected = status.connectedBridgeStart.map { $0 >= (join.moveStarted ?? .distantFuture) } ?? false
+    let automatic = (join.bridgeWillConnect && model.status.sdkMainUp) || (up && reconnected)
     return JoinServerSheet(
       model: join,
       joined: JoinServerButtons(

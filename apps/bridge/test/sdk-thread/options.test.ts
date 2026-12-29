@@ -2,14 +2,14 @@
 // real one: buildWorkerSpec's argv, env, cwd and settings for a thread, so a flag the launch gains later shows up as a stray
 // argument or an extraArgs entry, never as a silent difference.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MCP_CONNECTOR_DENY, workerMcpConfigPath } from '@talos-app/protocol'
 import { buildSdkThreadOptions, type LaunchPlan, SdkOptionsRefused } from '../../src/sdk-thread/options.ts'
 import { CHANNEL_TOOLS } from '../../src/supervisor/worker-allow.ts'
 import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, type WorkerInputs } from '../../src/supervisor/worker-spec.ts'
+import { testTempDir } from '../temp-dirs.ts'
 
 // a Mac's temp folder folds case, which a pane's plan refuses: here the probe says it does not
 const realStat = fsProbe.stat
@@ -20,22 +20,12 @@ afterEach(() => {
   fsProbe.stat = realStat
 })
 
-const dirs: string[] = []
-const tmp = () => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), 'talos-sdkopt-')))
-  dirs.push(d)
-  return d
-}
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-
 const SERVERS = {
   'talos-app': { command: '/usr/bin/talos-app', args: ['mcp'], env: { TALOS_APP_HOME: '/nohome/alex/.talos' } },
 }
 
 function world(overArg: Partial<WorkerInputs> | ((d: { talosHome: string }) => Partial<WorkerInputs>) = {}) {
-  const root = tmp()
+  const root = realpathSync(testTempDir('talos-sdkopt-'))
   const agentDir = join(root, 'agent')
   const talosHome = join(root, 'talos')
   mkdirSync(agentDir)
@@ -82,17 +72,7 @@ afterEach(() => {
   audits.length = 0
 })
 
-// the two options T3's builder sets besides the plan's own. The fence's case probe is stubbed, as always-allow-settings.test.ts does, so
-// these run on a Mac's case-folding temp folder too.
 describe('buildSdkThreadOptions: tools preset and partial messages', () => {
-  const realProbe = fsProbe.stat
-  beforeEach(() => {
-    fsProbe.stat = () => null
-  })
-  afterEach(() => {
-    fsProbe.stat = realProbe
-  })
-
   it('pins the tools to the full Claude Code preset and asks for partial messages', () => {
     const w = world()
     const o = buildSdkThreadOptions(w.plan, deps())
@@ -104,8 +84,7 @@ describe('buildSdkThreadOptions: tools preset and partial messages', () => {
   })
 
   it('no caller can widen the tools: a `tools` dep is not read', () => {
-    const w = world()
-    const o = buildSdkThreadOptions(w.plan, deps({ tools: ['Bash'] }))
+    const o = buildSdkThreadOptions(world().plan, deps({ tools: ['Bash'] }))
     expect(o.tools).toEqual({ type: 'preset', preset: 'claude_code' })
   })
 })

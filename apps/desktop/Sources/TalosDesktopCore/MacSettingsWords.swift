@@ -15,7 +15,7 @@ extension MacSettingKey {
     case .openWindowAtLaunch: return ("Open the Talos window when Talos starts", "")
     case .showInDock: return ("Show Talos in the Dock", "")
     case .quitShortcut: return ("Quit with \u{2318}Q", "")
-    case .keepAwakeOnAC: return ("Keep my Mac awake while plugged in", "So your phone can reach Talos. The screen may still turn off.")
+    case .keepAwakeOnAC: return ("Keep my Mac awake", "")
     case .autoUpdate: return ("Automatic updates", "Installs new versions while your agent is not working.")
     case .characterShow: return ("Show the Talos character", "")
     case .characterWander: return ("Let it wander", "")

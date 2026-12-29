@@ -28,7 +28,7 @@ import { AttachmentView } from './Attachments.tsx'
 import { ChoiceButtons } from './ChoiceButtons.tsx'
 import { Markdown } from './Markdown.tsx'
 import { relayHolds } from './media.ts'
-import { REVEAL } from './messageRow.ts'
+import { PRESS_MS, REVEAL } from './messageRow.ts'
 import { NearView } from './NearView.tsx'
 import { QuietLines } from './QuietLines.tsx'
 import { quotesAtSelection } from './QuoteSelection.tsx'
@@ -333,8 +333,6 @@ function CopyButton({ m }: { m: MessageT }) {
 
 /** A finger that moves more than this many pixels is a scroll or a swipe, not a long-press. */
 const PRESS_SLOP_PX = 10
-/** How long a finger can rest on a message before the menu opens. */
-const PRESS_MS = 500
 /** After the finger lifts from a long-press, the taps the browser fakes (mouse, focus, click) are not a dismissal. */
 const LIFT_GRACE_MS = 600
 

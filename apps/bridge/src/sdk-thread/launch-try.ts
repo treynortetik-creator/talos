@@ -169,10 +169,11 @@ export async function launchTry(
     return { result: 'failed' }
   }
   // a company rule that turns off Talos's protection or keeps its server out: nothing starts, and the thread says which rule
+  const server = talosServerOf(options, p.options?.readFile)
   const rule = await (p.companyRule ?? companyRule)({
     env: options.env ?? {},
     cwd: plan.cwd,
-    how: { via: 'flag', server: talosServerOf(options, p.options?.readFile) },
+    how: { via: 'flag', server },
   })
   if (rec.gen !== gen || rec.state !== 'starting' || h.detached()) return { result: 'unavailable' }
   if (rule !== null) {
@@ -186,7 +187,7 @@ export async function launchTry(
     await boundary
     if (rec.gen !== gen || rec.state !== 'starting' || h.detached()) return { result: 'unavailable' }
   }
-  const input = claudeInput(p.homePaths.home, options, () => rec.q, rec.id)
+  const input = claudeInput(p.homePaths.home, options, () => rec.q, rec.id, server?.env?.TALOS_AGENT_DIR)
   rec.input = input
   rec.steer = noSteer()
   rec.exitedTold = false

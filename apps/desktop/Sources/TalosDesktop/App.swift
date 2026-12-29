@@ -71,7 +71,7 @@ struct TalosApp: App {
       python.start()
     }
     WebController.shared.configure(relayUrl: cfg.relayUrl, configEnv: cfg.env)
-    KeepAwake.shared.start(enabled: cfg.keepAwakeOnAC)
+    KeepAwake.shared.start(mode: cfg.awakeMode)
     WebController.shared.prepare()
     HotkeyController.shared.bootstrap(configured: cfg.hotkeys.compose)
     HotkeyController.capture.bootstrap(configured: cfg.hotkeys.capture)

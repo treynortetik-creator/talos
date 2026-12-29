@@ -95,10 +95,25 @@ extension AutoUpdater {
     }
   }
 
+  func diskFree() -> Int? {
+    (try? FileManager.default.attributesOfFileSystem(forPath: options.talosHome))?[.systemFreeSize] as? Int
+  }
+
+  /// Before the download, the next check can try again. After it, the caller records the failure.
+  func needsRoom(_ version: String, bytes: Int? = nil, detail: String? = nil) {
+    let need = ToolsSpace.gb(Int64(bytes ?? options.minFreeForSource) + 99_999_999)
+    let free = diskFree().map { " Your Mac has \(ToolsSpace.gb(Int64($0))) GB free." } ?? ""
+    let amount = detail ?? "it needs about \(need) GB"
+    let line = "Talos couldn't update because \(amount) of free space.\(free)"
+    fail(line, why: .noSpace)
+    sayOnce(version + "|no_space", line)
+  }
+
   /// A failed release: said once per version and reason, and not tried again for a day.
   func refuse(_ m: ReleaseManifest, _ why: AutoUpdate.Failure, space: String? = nil) {
     audit("refused", ["version": m.version, "why": why.rawValue])
     noteFailed(m.version)
+    if why == .noSpace { return needsRoom(m.version, detail: space) }
     let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version", detail: space)
     fail(line, why: why, detail: why == .dirty ? dirtyDetail : nil)
     sayOnce(m.version + "|" + why.rawValue, line)
@@ -133,6 +148,7 @@ extension AutoUpdater {
   func refuseApply(_ m: ReleaseManifest, _ why: AutoUpdate.Failure) {
     audit("apply_refused", ["version": m.version, "why": why.rawValue])
     noteFailed(m.version)
+    if why == .noSpace { return needsRoom(m.version) }
     let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version")
     fail(line, why: why, detail: why == .dirty ? dirtyDetail : nil)
     sayOnce(m.version + "|" + why.rawValue, line)

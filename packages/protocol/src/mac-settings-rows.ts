@@ -33,7 +33,6 @@ export const MAC_SETTING_SWITCH_KEYS = [
   'open_at_login',
   'open_window_at_launch',
   'show_in_dock',
-  'keep_awake_on_ac',
   'auto_update',
   'character_show',
   'character_wander',
@@ -51,9 +50,10 @@ export const MAC_SETTING_SWITCH_KEYS = [
 export const MAC_CHARACTER_SIZES = ['standard', 'mini'] as const
 /** `value` of `quit_shortcut`: hold ⌘Q (or press it twice), only press it twice, or one press as in any other app. */
 export const MAC_QUIT_SHORTCUTS = ['hold', 'twice', 'once'] as const
-/** Every `key` of `mac_settings_set`: the switches, what ⌘Q asks for, the character's size, and the thread for problem notices. */
+/** Every `key` of `mac_settings_set`: the switches, sleep, what ⌘Q asks for, the character's size, and the thread for problem notices. */
 export const MAC_SETTING_KEYS = [
   ...MAC_SETTING_SWITCH_KEYS,
+  'keep_awake_on_ac',
   'quit_shortcut',
   'character_size',
   'notify_thread',
@@ -97,13 +97,13 @@ export const MAC_SETTINGS_ROWS: readonly MacSettingsRow[] = [
   page('show_in_dock', 'general', 'Show Talos in the Dock', '', ['icon', 'menu bar']),
   // the line under it says what the choice does, in the page's words (apps/web thismac/words.ts)
   page('quit_shortcut', 'general', 'Quit with ⌘Q', '', ['close', 'command q', 'hold', 'press twice', 'at once']),
-  page(
-    'keep_awake_on_ac',
-    'general',
-    'Keep my Mac awake while plugged in',
-    'So your phone can reach Talos. The screen may still turn off.',
-    ['sleep', 'power', 'battery'],
-  ),
+  page('keep_awake_on_ac', 'general', 'Keep my Mac awake', '', [
+    'sleep',
+    'power',
+    'battery',
+    'plugged in',
+    'only while your agent works',
+  ]),
   page(
     'auto_update',
     'general',

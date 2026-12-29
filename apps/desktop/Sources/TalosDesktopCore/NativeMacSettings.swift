@@ -125,6 +125,7 @@ extension MacSettingsNativeRow {
 /// One page row's value, of the kind its key takes.
 public enum MacSettingValue: Equatable, Sendable {
   case on(Bool)
+  case whileWorking
   /// `character_size`: "standard" or "mini".
   case size(String)
   /// `quit_shortcut`: what ⌘Q asks for.
@@ -137,6 +138,7 @@ public enum MacSettingValue: Equatable, Sendable {
   /// nil = not the kind `key` takes.
   static func decode(_ raw: Any?, for key: MacSettingKey) -> MacSettingValue? {
     switch key {
+    case .keepAwakeOnAC where raw as? String == "working": return .whileWorking
     case .characterSize:
       guard let s = raw as? String, sizes.contains(s) else { return nil }
       return .size(s)
@@ -156,6 +158,7 @@ public enum MacSettingValue: Equatable, Sendable {
   var object: Any {
     switch self {
     case .on(let b): return b
+    case .whileWorking: return "working"
     case .size(let s): return s
     case .quit(let q): return q.rawValue
     case .thread(let t): return t.map { $0 as Any } ?? NSNull()

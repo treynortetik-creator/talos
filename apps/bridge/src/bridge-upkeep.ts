@@ -1,12 +1,13 @@
 // Moved out of bridge.ts unchanged (size budget): the bridge's retention pass, the status fields the update queues read, and
 // the wrapper on every agent notification.
 import { join } from 'node:path'
-import { drivingActive } from '@talos-app/protocol'
+import { drivingActive, sanitizeExternal } from '@talos-app/protocol'
 import { pruneAttachmentRetries } from './attachment-retry.ts'
 import { chatPruneDays, copyKeepMs, takeEnvChatDays } from './chat-keep.ts'
 import type { BridgePaths } from './config.ts'
 import type { BridgeContext } from './context.ts'
 import { pruneDigestCopies } from './digest-copies.ts'
+import { editKey, pendingEdits, pruneDocumentHistory } from './files/edit.ts'
 import type { Logger } from './log.ts'
 import { type Notification, withDrivingMeta } from './notify.ts'
 import { onOwnServer, ownServerLeft } from './own-server-files.ts'
@@ -47,6 +48,7 @@ export function pruneAll(
     const n = ctx.store.pruneOld(now, { historyDays: chatPruneDays(ctx, now) })
     const files = pruneTtsFiles(paths.media, now, copyKeepMs(ctx, now))
     if (n.messages || n.cards || files) log.info('pruned', { ...n, tts_files: files })
+    pruneDocumentHistory(paths.home, now)
   } catch (e) {
     log.warn('prune failed', { error: (e as Error).message })
   }
@@ -64,16 +66,46 @@ export const toAgent =
   ) =>
   (n: Notification): Promise<void> => {
     noteOutsideText(d, n)
-    return send(withDrivingMeta(n, drivingActive(config.config, d.clock.now())))
+    const next = withDrivingMeta(n, drivingActive(config.config, d.clock.now()))
+    const key = n.meta.thread_id && editKey(n.meta.thread_id)
+    if (!key) return send(next)
+    const { raw, paths } = pendingEdits(d.store, key)
+    if (!raw) return send(next)
+    // Paths are quoted data. Only the notification changes, never the chat history.
+    const lines = paths.map(
+      (path) =>
+        'The owner edited this file: ' +
+        JSON.stringify(sanitizeExternal(path, 4096).replace(/[\p{Cc}\u2028\u2029]/gu, ' ')),
+    )
+    return send({ ...next, content: [next.content, ...lines].join('\n') }).then(() => {
+      try {
+        if (d.store.kvGet(key) === raw) d.store.kvDelete(key)
+      } catch {
+        // The turn was handed over. Never repeat it for a missed cleanup.
+      }
+    })
   }
 
 /**
  * The status.json fields the update queues read: the governor (the Linux restart-on-update queue holds unless it is ok, off or unknown) and
- * the owner's newest message time (the Mac app's updater postpones on a change). See status-file.ts.
+ * the owner's newest message time (the Mac app's updater postpones on a change). The Mac also reads whether work is pending.
  */
 export function queueSignals(ctx: BridgeContext): {
   governor: ReturnType<typeof governorState>
   last_owner_at: string | null
+  work_pending: boolean
 } {
-  return { governor: governorState(ctx), last_owner_at: ctx.store.kvGet('last_owner_ts') ?? null }
+  const jobs = ctx.schedules
+  const snap = jobs?.lastGood
+  // A failed refresh leaves the last good snapshot in place. A running job normally refreshes every 30 seconds.
+  const running =
+    jobs &&
+    (jobs.hbRunning.size > 0 ||
+      Object.values(jobs.sidecar.all.inflight ?? {}).some((r) => r && !r.closed && r.instance === jobs.deps.instance) ||
+      (snap && ctx.clock.now() - Date.parse(snap.as_of) < 120_000 && snap.schedules.some((s) => s.today === 'running')))
+  return {
+    governor: governorState(ctx),
+    last_owner_at: ctx.store.kvGet('last_owner_ts') ?? null,
+    work_pending: !!running || !!ctx.waiting?.hasDelivery(),
+  }
 }

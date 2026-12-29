@@ -91,7 +91,7 @@ CUT = "The copy of your agent was made while this ran, so it was interrupted. It
 CLAUDE_LOCK = "/.claude/scheduled_tasks.lock"  # Claude's own: it names the process that had it
 # Plain switches of the app. Never a command, a program, start options or an address.
 SWITCHES = {"host": str, "auto_restart": bool, "start_session_on_launch": bool, "open_terminal_on_dialog": bool, "notify_thread": str,
-            "keep_awake_on_ac": bool, "open_window_at_launch": bool, "auto_update": bool, "unstick_main": bool}
+            "keep_awake_on_ac": bool, "awake_while_working": bool, "open_window_at_launch": bool, "auto_update": bool, "unstick_main": bool}
 
 
 def say(**what):

@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, readSync, rmSync, watch } from 'node:fs'
 import {
   buildFtsQuery,
+  editableDocument,
   type FrameOf,
   MAX_FRAME_BYTES,
   MEMORY_FRAME_SLACK,
@@ -732,21 +733,35 @@ export class MemoryBrowser implements MemoryService {
     rootId: string,
     rel: string,
     cap = (this.cfg?.max_file_kb ?? 512) * 1024,
-  ): { buf: Buffer; sha: string; abs: string; mtimeMs: number; fullSize: number } | null {
+  ): { buf: Buffer; sha: string; abs: string; mode: number; mtimeMs: number; fullSize: number } | null {
     const o = scope.open(rootId, rel)
     if (!o) return null
     try {
       const key = `${o.dev}\0${o.ino}\0${o.size}\0${o.mtimeMs}\0${cap}`
-      if (this.cache?.key === key) return { ...this.cache, abs: o.abs, mtimeMs: o.mtimeMs }
+      if (this.cache?.key === key) return { ...this.cache, abs: o.abs, mode: o.mode, mtimeMs: o.mtimeMs }
       const raw = readCapped(o, cap)
       const buf = asText(raw, o.size > cap)
       if (!buf) return null
       this.cache = { key, buf, sha: o.size > cap ? wholeFileSha(o) : sha256(buf), fullSize: o.size }
-      return { ...this.cache, abs: o.abs, mtimeMs: o.mtimeMs }
+      return { ...this.cache, abs: o.abs, mode: o.mode, mtimeMs: o.mtimeMs }
     } catch {
       return null
     } finally {
       o.close()
+    }
+  }
+
+  /** A partial preview never grants permission to replace the unseen end of a note. */
+  editPath(rootId: string, path: string, size: number): string {
+    const opened = this.need().open(rootId, path)
+    if (!opened) return this.notFound()
+    try {
+      const cap = (this.cfg?.max_file_kb ?? 512) * 1024
+      if (opened.size > cap || size > cap) throw new ReadError('too_large', 'This note is too long to edit here.')
+      this.cache = null
+      return opened.abs
+    } finally {
+      opened.close()
     }
   }
 
@@ -760,6 +775,9 @@ export class MemoryBrowser implements MemoryService {
     const head = {
       root_id: f.root_id,
       path: f.path,
+      ...(editableDocument(f.path) && (hit.mode & 0o111 || !(hit.mode & 0o200) || !editableDocument(hit.abs))
+        ? { read_only: true }
+        : {}),
       mime: mimeOf(f.path),
       text: '',
       offset: start,
@@ -819,15 +837,10 @@ export class MemoryBrowser implements MemoryService {
       if (end === start) throw new ReadError('too_large', 'That note is too large to send.')
     }
     return {
-      root_id: f.root_id,
-      path: f.path,
-      mime: head.mime,
+      ...head,
       text: buf.subarray(start, end).toString('utf8'),
       offset: start,
       next_offset: end < buf.length ? end : null,
-      size: hit.fullSize,
-      mtime: head.mtime,
-      sha256: sha,
       ...(links ? { links } : {}),
     }
   }

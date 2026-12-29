@@ -11,7 +11,7 @@ export const CHUNK_BYTES = 64 * 1024
 export const isMarkdownAtt = (a: AttachmentRefT): boolean =>
   a.kind === 'file' && (/^text\/(x-)?markdown\b/i.test(a.mime) || /\.(md|markdown)$/i.test(a.name))
 
-const TEXT_EXT = /\.(txt|log|csv|json|ya?ml|toml|sh|py|ts|js|swift|diff|eml)$/i
+const TEXT_EXT = /\.(txt|log|csv|tsv|json|ya?ml|toml|sh|py|ts|js|swift|diff|eml)$/i
 
 const isHtmlFile = (a: AttachmentRefT): boolean => /^text\/html\b/i.test(a.mime) || /\.html?$/i.test(a.name)
 

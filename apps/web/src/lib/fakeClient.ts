@@ -27,6 +27,7 @@ import {
   createDeviceKey,
   dedicatedPatchIssue,
   type ErrorCodeT,
+  FILES_EDIT_FEATURE,
   type FrameOf,
   type FrameType,
   folderSame,
@@ -202,6 +203,7 @@ export function seedState(): ClientState {
         'files/1',
         'agents-md/1',
         'files-put/1',
+        FILES_EDIT_FEATURE,
         'files-sent/1',
         'memory-roots/1',
         READINESS_FEATURE,
@@ -220,6 +222,7 @@ export function seedState(): ClientState {
       features_at: '2026-10-28T15:00:00.000Z',
     },
     relayFeatures: [
+      FILES_EDIT_FEATURE,
       READINESS_FEATURE,
       SECRET_NEW_FEATURE,
       SECRET_CARD_FEATURE, // the relay carries the private card's sealed value; the fake Mac keeps it (lib/fakeSecret.ts)
@@ -352,8 +355,9 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     { macOnline: () => store.getState().presence.bridge_online },
     opts.folders ?? DEMO_FOLDERS,
   )
+  const memory = createFakeMemory({ macOnline: () => store.getState().presence.bridge_online })
   const fakeFiles = createFakeFiles(
-    { macOnline: () => store.getState().presence.bridge_online },
+    { macOnline: () => store.getState().presence.bridge_online, editNote: memory.editNote },
     opts.files ?? DEMO_FILES,
   )
   // the Files sheet's list of files sent in Talos (fakeFilesSent.ts), beside the folder reads
@@ -640,7 +644,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       messages: () => store.getState().messages,
       macOnline: () => store.getState().presence.bridge_online,
     }),
-    memory: createFakeMemory({ macOnline: () => store.getState().presence.bridge_online }),
+    memory,
     folders: fakeFolders,
     files: fakeFiles,
     fakeFiles,

@@ -562,8 +562,9 @@ def refresh_instructions(j, agent, kit, jd, config):
     approved = os.path.join(cfg["approved_dir"], jid + ".json")
     writer = None
     if os.path.lexists(approved):
-        lib = os.path.expanduser("~/.local/share/chronos/lib")
-        if not os.path.isfile(os.path.join(lib, "chronos_write.py")) or os.path.realpath(kit) != kit_dir_default():
+        script = tick_runtime()[0]          # the app keeps its scheduler elsewhere than ~/.local/share/chronos
+        lib = os.path.join(os.path.dirname(os.path.dirname(script or "")), "lib")
+        if not script or not os.path.isfile(os.path.join(lib, "chronos_write.py")) or os.path.realpath(kit) != kit_dir_default():
             return False
         sys.path.insert(0, lib)
         try:

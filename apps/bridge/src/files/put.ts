@@ -27,7 +27,7 @@ import { openResolvedNoFollow } from '../safe-open.ts'
 import { ReadError } from '../v2-seams.ts'
 
 type Envelope = 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'
-export type FilesPutResultBody = Omit<FrameOf<'files.put_result'>, Envelope>
+export type FilesPutResultBody = Omit<Extract<FrameOf<'files.put_result'>, { name: string }>, Envelope>
 
 export type FilesPutDeps = {
   /** The Files pane's fence for a folder to put a file in (FilesService.fencedDir). */
@@ -108,7 +108,9 @@ export class FilesPutService {
   }
 
   async put(
-    f: Pick<FrameOf<'files.put'>, 'thread_id' | 'dir' | 'name' | 'media'> & { device_id: string },
+    f: Pick<Extract<FrameOf<'files.put'>, { name: string }>, 'thread_id' | 'dir' | 'name' | 'media'> & {
+      device_id: string
+    },
   ): Promise<FilesPutResultBody> {
     const name = plainUploadName(f.name)
     if (!name) throw new ReadError('bad_frame', FILES_PUT_WORDING.badName)

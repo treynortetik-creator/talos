@@ -80,7 +80,10 @@ enum AppMovePrompt {
             runTool: { ProcessRunner.run($0, timeout: 120).ok }, team: { team(of: $0) }, isRunning: { isRunning(path: $0) },
             terminate: terminate ?? { quit(path: $0) }, confirmReplace: confirmReplace ?? { askReplace() }))
       },
-      relaunch: relaunch ?? { openAndQuit($0, eject: image) },
+      relaunch: { path, moved in
+        if let relaunch { relaunch(path) }
+        else { openAndQuit(path, moved: moved, eject: image) }
+      },
       activateOther: { _ = other?.activate(options: [.activateAllWindows]); if otherRunning == nil { quitNow() } },
       rememberDecline: { defaults.set(true, forKey: declinedKey) },
       report: report ?? { showAlert(title: $0, message: $1) },
@@ -169,10 +172,12 @@ enum AppMovePrompt {
   private static func quitNow() { exit(0) }
 
   /// The moved copy opens after this app has quit (a second copy never runs beside the first).
-  private static func openAndQuit(_ dest: String, eject image: String?) {
+  private static func openAndQuit(_ dest: String, moved: Bool, eject image: String?) {
+    let app = moved ? URL(fileURLWithPath: dest).resolvingSymlinksInPath().path : dest
+    let marker = moved ? AppRelaunch.prepare(app: app, support: SupervisorController.supportDir) : nil
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/sh")
-    p.arguments = AppRelaunch.arguments(pid: ProcessInfo.processInfo.processIdentifier, app: dest, image: image)
+    p.arguments = AppRelaunch.arguments(pid: ProcessInfo.processInfo.processIdentifier, app: app, image: image, marker: marker)
     p.currentDirectoryURL = URL(fileURLWithPath: "/")  // never a folder in the image, which is about to be ejected
     p.standardInput = FileHandle.nullDevice
     p.standardOutput = FileHandle.nullDevice
@@ -181,6 +186,7 @@ enum AppMovePrompt {
       try p.run()
       quitNow()
     } catch {
+      if marker != nil { AppRelaunch.launched(app: app, support: SupervisorController.supportDir) }
       showAlert(title: AppMoveCopy.failedTitle, message: AppMoveCopy.copiedNotOpened)
       if image != nil { quitNow() }
     }

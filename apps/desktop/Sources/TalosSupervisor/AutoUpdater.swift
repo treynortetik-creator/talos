@@ -667,6 +667,9 @@ public final class AutoUpdater: @unchecked Sendable {
     // the zip, into a folder of the updater's own, from the same feed as the manifest
     let folder = dir + "/" + m.version
     try? FileManager.default.removeItem(atPath: folder)
+    // The archive needs room for the source while the app download is still on disk.
+    let need = m.size + (download ? options.minFreeForSource : 0)
+    if let free = diskFree(), free < need { return needsRoom(m.version, bytes: need) }
     do {
       try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       chmod(dir, 0o700)
@@ -840,7 +843,8 @@ public final class AutoUpdater: @unchecked Sendable {
       return false
     case .updated:
       audit("updated", ["version": p.version, "from": p.old_version])
-      if p.archive == true { cleanupArchive(p.checkout) }  // healthy: only now may the folder before go
+      // The swap publishes success before it removes the old folder under its lock. Take over only if it has gone.
+      if p.archive == true, !alive { cleanupArchive(p.checkout) }
       noteKitWarning(result, version: p.version)  // before the line: the warning row first (AutoUpdaterRecords.swift)
       (hooks.postKept ?? hooks.post)(AutoUpdate.updatedLine(p.version, restarted: p.restartedMain, stoppedWork: stoppedWork(p)))
       sayKitWarning(result, version: p.version)
@@ -859,6 +863,8 @@ public final class AutoUpdater: @unchecked Sendable {
       noteFailed(p.version)
       let old = p.old_version.isEmpty ? (options.appVersion ?? "the previous version") : p.old_version
       switch why {
+      case .noSpace:
+        if back { needsRoom(p.version) }
       case .unhealthy:
         // the previous app is back; Main may still run the release's bridge (the new app restarted it onto it): back onto the
         // checkout's code too, before the line, or the line says how to finish

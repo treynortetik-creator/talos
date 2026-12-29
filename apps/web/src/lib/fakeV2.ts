@@ -1,6 +1,8 @@
 // In-memory SearchClient + MemoryClient for fakeClient (VITE_FAKE=1 and the web tests). Generic content only.
 import {
   type AttachmentRefT,
+  EDIT_MAX,
+  editableDocument,
   FILES_PUT_REFUSED_NAMES,
   FILES_PUT_WORDING,
   FILES_WORDING,
@@ -12,6 +14,8 @@ import {
   newId,
   ownValue,
   type SearchHitT,
+  sha256Hex,
+  utf8,
 } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import { FAKE_GROUPS, fakeChanged, fakeLinks, fakeNotes } from './fakeNotes.ts'
@@ -179,13 +183,28 @@ function bigFakeGraph(n: number): MemoryGraph {
   return { roots, nodes, edges, total: n, truncated: false, groups, changed: nodes.map((_, i) => 1_760_000_000 + i) }
 }
 
-export function createFakeMemory(deps: { macOnline: () => boolean }): MemoryClient {
-  const TREE = fakeNotes() ?? SMALL_TREE
+type EditNote = (root: string, path: string, base: string, text: string) => void
+function change(tree: FakeFilesTree['files'], path: string, base: string, text: string) {
+  const before = tree[path]
+  if (!editableDocument(path) || typeof before !== 'string' || utf8(text).length > EDIT_MAX)
+    throw new TalosClientError('bad_frame')
+  if (before === text) return
+  if (sha256Hex(before) !== base) throw new TalosClientError('stale')
+  tree[path] = text
+}
+
+export function createFakeMemory(deps: { macOnline: () => boolean }): MemoryClient & { editNote: EditNote } {
+  const TREE = { ...(fakeNotes() ?? SMALL_TREE) }
   const gate = () => {
     if (!deps.macOnline()) throw new TalosClientError('mac_offline')
   }
   const titleOf = (body: string) => /^#\s+(.+)$/m.exec(body)?.[1] ?? ''
   return {
+    editNote(root, path, base, text) {
+      gate()
+      if (root !== 'notes') throw new TalosClientError('memory_not_found')
+      change(TREE, path, base, text)
+    },
     async graph() {
       gate()
       const big = fakeGraphSize()
@@ -258,9 +277,9 @@ export function createFakeMemory(deps: { macOnline: () => boolean }): MemoryClie
       return {
         text,
         mime: 'text/markdown',
-        size: body.length,
+        size: utf8(body).length,
         mtime: fakeChanged(path),
-        sha256: '0'.repeat(64),
+        sha256: sha256Hex(body),
         nextOffset: null,
         ...(offset === 0 ? { links: fakeLinks(body, Object.keys(TREE)) } : {}),
       }
@@ -441,7 +460,10 @@ export type FakeFiles = FilesClient & {
  * The Files pane's Mac as a fake: lists and reads what `seed.files` holds, never a hidden name (the real Mac's rule), refuses
  * anything else with the Mac's sentence, cuts text in chunks of `chunk` characters, and rejects with the Mac away.
  */
-export function createFakeFiles(deps: { macOnline: () => boolean; chunk?: number }, seed: FakeFilesTree): FakeFiles {
+export function createFakeFiles(
+  deps: { macOnline: () => boolean; chunk?: number; editNote?: EditNote },
+  seed: FakeFilesTree,
+): FakeFiles {
   const files: FakeFilesTree['files'] = { ...seed.files }
   const calls: FakeFiles['calls'] = []
   let failNext: string | null = null
@@ -461,6 +483,15 @@ export function createFakeFiles(deps: { macOnline: () => boolean; chunk?: number
     calls,
     failNextWith(message) {
       failNext = message
+    },
+    async edit(target, base, text) {
+      gate()
+      if ('root_id' in target) {
+        if (!deps.editNote) return refuse()
+        return deps.editNote(target.root_id, target.path, base, text)
+      }
+      if (!shown(target.path)) return refuse()
+      change(files, target.path, base, text)
     },
     setFile(path, body) {
       files[path] = body

@@ -13,6 +13,7 @@
 //    memory.listing, memory.file, memory.results to the asking request_id, or error{ref, code}. No ack, nothing stored.
 import {
   type BridgeKeyPair,
+  b64urlDecode,
   bindingFrom,
   type CardT,
   CONSUMABLE_FRAME_TYPES,
@@ -176,12 +177,19 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
   // a thread with no AGENTS.md yet; a save answers the text it was given
   'agents_md.read': (f) => ({ thread_id: f.thread_id, exists: false, sha: null }),
   // the file goes in under the name asked
-  'files.put': (f) => ({
-    thread_id: f.thread_id,
-    dir: f.dir,
-    name: f.name,
-    size: (f.media as { size?: number }).size ?? 0,
-  }),
+  'files.put': (f) =>
+    f.edit_id
+      ? {
+          edit_id: f.edit_id,
+          received: Number(f.offset) + b64urlDecode(String(f.data)).length,
+          saved_sha: f.last ? f.sha : null,
+        }
+      : {
+          thread_id: f.thread_id,
+          dir: f.dir,
+          name: f.name,
+          size: (f.media as { size?: number }).size ?? 0,
+        },
   // a dropped folder: counted and copied as if it held 38 files
   'files.folder': (f) => ({
     thread_id: f.thread_id,

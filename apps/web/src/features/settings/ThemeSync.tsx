@@ -3,7 +3,6 @@
 import { useEffect } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import {
-  applyTheme,
   isAppearanceKey,
   isStockThemeApplied,
   repaintFromStorage,
@@ -18,7 +17,7 @@ export function ThemeSync() {
   useEffect(() => {
     if (typeof matchMedia !== 'function') return
     const mq = matchMedia('(prefers-color-scheme: dark)')
-    const on = () => applyTheme()
+    const on = repaintFromStorage
     mq.addEventListener?.('change', on)
     return () => mq.removeEventListener?.('change', on)
   }, [])

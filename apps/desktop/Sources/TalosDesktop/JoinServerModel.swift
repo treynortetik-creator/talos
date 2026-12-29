@@ -45,6 +45,8 @@ final class JoinServerModel: ObservableObject {
   /// The server this Mac is on now, for the question before going back.
   @Published private(set) var currentHost: String?
   private(set) var bridgeWillConnect = false
+  private(set) var moveStarted: Date?
+  private(set) var changedServer = false
   @Published private(set) var checkingDrafts = false
   @Published private(set) var draftNote: String?
   private var draftCheck: Task<Void, Never>?
@@ -111,6 +113,8 @@ final class JoinServerModel: ObservableObject {
     checkingDrafts = false
     screen = JoinScreen()
     bridgeWillConnect = false
+    moveStarted = nil
+    changedServer = false
     copied = false
     details = ""
     refreshUndo()
@@ -134,6 +138,15 @@ final class JoinServerModel: ObservableObject {
     copied = true
   }
 
+  private func serverMove(_ run: @escaping @MainActor () async -> Void) {
+    let move = KeepAwake.Work.serverMove(UUID())
+    KeepAwake.shared.work(move, running: true)
+    Task {
+      defer { KeepAwake.shared.work(move, running: false) }
+      await run()
+    }
+  }
+
   private func perform(_ effects: [JoinScreen.Effect]) {
     for e in effects {
       #if DEBUG
@@ -141,31 +154,34 @@ final class JoinServerModel: ObservableObject {
       #endif
       switch e {
       case .runJoin(let plan, let replace):
+        moveStarted = Date()
         bridgeWillConnect = !replace && deps.hostedMainRunning() && JoinUndo.currentHost(bridgeEnv: deps.bridgeEnv()) == nil
         secrets = plan.secrets
         deps.log("join: started \(plan.host)\(replace ? " (switching)" : "")")
         let run = deps.join
-        Task { [weak self] in
+        serverMove { [weak self] in
           let r = await run(plan, replace)
           await self?.finishSwitch(r, kind: .join, host: plan.host, target: RelayOrigin(plan.input))
         }
       case .runUndo(let host):
+        moveStarted = Date()
         bridgeWillConnect = false  // only a first join connects by itself
         deps.log("join: going back started")
         let run = deps.undo
         let earlier = deps.bridgeEnv().flatMap { RelayConfig.envValue("TALOS_APP_RELAY_URL_PREV", in: $0) }
-        Task { [weak self] in
+        serverMove { [weak self] in
           let r = await run()
           await self?.finishSwitch(r, kind: .undo, host: host, target: earlier.flatMap { RelayOrigin($0) })
         }
       case .runDiscard:
         deps.log("join: clearing an unfinished change started")
         let run = deps.discard
-        Task { [weak self] in
+        serverMove { [weak self] in
           let r = await run()
           self?.finished(r, kind: .discard)
         }
       case .relayChanged:
+        changedServer = true
         deps.addressChanged()
         refreshUndo()
       }

@@ -127,7 +127,7 @@ export function checkedSessionOptions(plan: LaunchPlan, thread: WorkerThread, re
 export function talosServerOf(
   options: { extraArgs?: Record<string, string | null> },
   readFile: (p: string) => string | null = (p) => smallText(p, SDK_SETTINGS_MAX_BYTES),
-): { command?: unknown; args?: unknown } | undefined {
+): { command?: unknown; args?: unknown; env?: { TALOS_AGENT_DIR?: unknown } } | undefined {
   try {
     const file = options.extraArgs?.['mcp-config']
     return file ? JSON.parse(readFile(file) ?? '{}').mcpServers?.['talos-app'] : undefined

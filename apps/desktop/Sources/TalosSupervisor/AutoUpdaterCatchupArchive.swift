@@ -60,10 +60,11 @@ extension AutoUpdater {
         r.tree = t
         catchup = r
         if !run.byOwner { setStatus(.finishUpdate(version: version)) }
-      case .failure(let e) where e.why == .fetch && hooks.offline():  // not held against the pair: tried again within the hour, or on a press
-        audit("catchup_offered", ["why": "offline"])
+      case .failure(let e) where e.why == .noSpace || (e.why == .fetch && hooks.offline()):
+        audit("catchup_offered", ["why": e.why == .noSpace ? "no_space" : "offline"])
         catchup = nil
         if hooks.settings().on { catchupBackoff = r; catchupRetryAt = now + Self.catchupRetryEvery } else { catchupOffer = r }
+        if e.why == .noSpace { return needsRoom(version) }
         setStatus(.finishUpdate(version: version))
       case .failure(let e): catchupTransient(run.key, e.why, beforeMove: true)
       }

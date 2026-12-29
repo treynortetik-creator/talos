@@ -135,7 +135,7 @@ def make_kit(a):
 def yours(agent, listing=False):
     """Everything of the owner's: all files except the Talos zone, the copied Talos files, the shared settings and .git."""
     skip_top = {"hooks", "scripts", ".talos-pre-plugin", ".talos-version", ".git"}
-    skip = {".claude/rules/talos-defaults.md", "wiki/README.md", "wiki/_privacy-and-sharing.md"}
+    skip = {"VERSION", ".claude/rules/talos-defaults.md", "wiki/README.md", "wiki/_privacy-and-sharing.md"}
     h = hashlib.sha256()
     for dp, dn, fn in os.walk(agent):
         rel_root = os.path.relpath(dp, agent)

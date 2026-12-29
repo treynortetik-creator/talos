@@ -115,6 +115,9 @@ function storedFrom(raw: Record<string, unknown>): StoredSdk | null {
     ...(Array.isArray(raw.sdk_background)
       ? { background: raw.sdk_background.filter((n): n is string => typeof n === 'string') }
       : {}),
+    ...(typeof raw.sdk_background_started_at === 'number'
+      ? { backgroundStartedAt: raw.sdk_background_started_at }
+      : {}),
     ...(typeof raw.sdk_work_woke_at === 'number' ? { workWokeAt: raw.sdk_work_woke_at } : {}),
     ...(raw.sdk_retryable === true ? { retryable: true as const } : {}),
     ...(typeof raw.sdk_failed_in === 'string' ? { failedIn: raw.sdk_failed_in } : {}),
@@ -172,6 +175,7 @@ export function fileSdkStore(home: string): SdkStore {
           ...(s.startCancelled ? { sdk_start_cancelled: true } : {}),
           ...(s.rerunNext ? { sdk_rerun_next: true } : {}),
           ...(s.background?.length ? { sdk_background: s.background } : {}),
+          ...(s.backgroundStartedAt !== undefined ? { sdk_background_started_at: s.backgroundStartedAt } : {}),
           ...(s.workWokeAt !== undefined ? { sdk_work_woke_at: s.workWokeAt } : {}),
           ...(s.retryable ? { sdk_retryable: true } : {}),
           ...(s.failedIn ? { sdk_failed_in: s.failedIn } : {}),

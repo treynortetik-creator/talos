@@ -1,7 +1,9 @@
 # Changelog
 
-## 1.2.1-cli to 1.2.37-cli
+## 1.2.1-cli to 1.2.38-cli
 
+- 1.2.38-cli: an update also refreshes the `VERSION` file in the agent folder; before, it kept naming the old kit there.
+- 1.2.38-cli: an update brings the new texts of the night check and the morning brief also to an agent set up by the Mac app, whose scheduler is not in `~/.local/share/chronos`; before, they silently stayed old.
 - 1.2.37-cli: `talos-dream-cycle` also looks at your corrections, dated lessons, flagged notes and searches that came up short, and can fix up to three outdated sentences a night. That is off until the owner turns on "Tidy up notes overnight"; the original sentence always stays in the note, and `scripts/dream/revert.py` takes a day back.
 - 1.2.37-cli: `talos-morning-brief` starts with one line on what the night changed and how to undo it, also after a weekend. `scripts/talos-jobs.py` and `talos-update.py` know the two jobs' new texts.
 - 1.2.36-cli: a new agent no longer waits for semantic search (about 230 MB) and the reranker model (571 MB) when the scheduler could not be added during setup, or is not Talos's own. `install.sh --memory-search-later` now leaves both for later there too; before, it downloaded both on the spot.

@@ -223,6 +223,7 @@ PY
 [ -f "$SET0.bak-update-$V1-to-$V2" ] && cmp -s "$SET0.bak-update-$V1-to-$V2" "$SB/settings.before" && ok "settings.json, which an update does touch (Shared), kept a .bak with the original bytes" || no "no .bak of settings.json" "$(ls "$A/.claude")"
 HYAFTER="$(python3 "$FX/update-fixture.py" yours "$A")"; python3 "$FX/update-fixture.py" yours "$A" --list > "$SB/yours.after"
 { [ "$HYMID" = "$HYAFTER" ] && [ "$(sha "$A/CLAUDE.md")" = "$CLA0" ] && [ "$(cat "$A/.env")" = "secret=1" ]; } && ok "the owner's files (CLAUDE.md, .env, memory/, wiki/, custom/, .learnings/: bytes, size and mtime hashed) are exactly what they were before the update" || no "a Yours file changed during the update" "$(diff "$SB/yours.mid" "$SB/yours.after")"
+[ "$(cat "$A/VERSION")" = "$V2" ] && ok "VERSION in the agent folder names the new release" || no "VERSION in the agent folder is not $V2" "$(cat "$A/VERSION")"
 [ "$(sha "$A/.claude/rules/talos-defaults.md")" = "$(sha "$V/current/talos-kit/agent-files/.claude/rules/talos-defaults.md")" ] \
   && ok "the in-folder Talos files are the new release's copies (talos-defaults.md replaced atomically)" || no "talos-defaults.md not refreshed"
 [ -f "$A/wiki/README.md.bak-update-$V2" ] && grep -q '# owner edit' "$A/wiki/README.md.bak-update-$V2" && ok "a Talos file the owner had edited (wiki/README.md) is replaced only with the edited bytes kept next to it" || no "no .bak for the edited wiki/README.md" "$(ls "$A/wiki")"
@@ -246,13 +247,13 @@ reset_world; SRC3="$SB/src3"
 publish "1.4.0-bad" key1 "$SRC3" --migration "${D}0010:bad-one:plain" --migration "${D}0011:bad-two:plain" --hook "UserPromptSubmit||bad-guard.py" --rewrite session-start.py --check-fail \
   || { echo "cannot publish the bad release"; exit 2; }
 cp -p "$SET0" "$SB/settings.before3"
-S3="$(hash_any "$A/.claude/settings.json")"; H3="$(hash_any "$A/hooks" "$A/scripts" "$A/.talos-version" "$A/.claude/rules" "$A/wiki")"; CUR3="$(cur)"; HY3="$(python3 "$FX/update-fixture.py" yours "$A")"
+S3="$(hash_any "$A/.claude/settings.json")"; H3="$(hash_any "$A/hooks" "$A/scripts" "$A/.talos-version" "$A/VERSION" "$A/.claude/rules" "$A/wiki")"; CUR3="$(cur)"; HY3="$(python3 "$FX/update-fixture.py" yours "$A")"
 out="$(runtty -- "$(BIN)" update --agent "$A" --source "$SRC3" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && ok "a release whose start check fails: the update exits 1" || no "bad release: exit $rc, expected 1" "$out"
 <<<"$out" grep -qi 'start check' && <<<"$out" grep -qi 'rolled back to' && ok "and says which check failed and that it rolled back to $V1" || no "no clear message" "$out"
 { [ "$(hash_any "$A/.claude/settings.json")" = "$S3" ] && cmp -s "$SET0" "$SB/settings.before3"; } && ok "settings.json is byte-identical to before (4-space formatting and all), though the update had rewritten its hooks" || no "settings.json bytes changed by a failed update" "$(diff "$SB/settings.before3" "$SET0" | head -5)"
-{ [ "$(cur)" = "$CUR3" ] && [ "$(hash_any "$A/hooks" "$A/scripts" "$A/.talos-version" "$A/.claude/rules" "$A/wiki")" = "$H3" ] && [ "$(python3 "$FX/update-fixture.py" yours "$A")" = "$HY3" ]; } \
-  && ok "current, the links, .talos-version, the four Talos files and every owner file are as before" || no "state after rollback differs" "$(cur) / $(hash_any "$A/hooks" "$A/scripts") $(hash_any "$A/.talos-version") $(hash_any "$A/.claude/rules") $(hash_any "$A/wiki") vs $H3 / $(python3 "$FX/update-fixture.py" yours "$A") $HY3"
+{ [ "$(cur)" = "$CUR3" ] && [ "$(hash_any "$A/hooks" "$A/scripts" "$A/.talos-version" "$A/VERSION" "$A/.claude/rules" "$A/wiki")" = "$H3" ] && [ "$(python3 "$FX/update-fixture.py" yours "$A")" = "$HY3" ]; } \
+  && ok "current, the links, .talos-version, VERSION, the four Talos files and every owner file are as before" || no "state after rollback differs" "$(cur) / $(hash_any "$A/hooks" "$A/scripts") $(hash_any "$A/.talos-version") $(hash_any "$A/.claude/rules") $(hash_any "$A/wiki") vs $H3 / $(python3 "$FX/update-fixture.py" yours "$A") $HY3"
 [ "$(cat "$TALOS_TEST_LOG" | tr '\n' ',')" = "up ${D}0010,up ${D}0011,down ${D}0011,down ${D}0010," ] \
   && ok "migration down ran for both migrations, newest first" || no "migration order in the log" "$(cat "$TALOS_TEST_LOG")"
 [ ! -e "$TALOS_APP_HOME/agent-request.json" ] && [ ! -e "$V/update-journal.json" ] && ok "no restart was requested for a release that never started, and the journal is cleared" || no "restart request or journal left after a failed update"

@@ -1,88 +1,17 @@
 // Issue 2057 review: when the bridge looks at the notes again, and what it does with the index it has made. A lookup builds an index only when
 // there is none at all; the refresh (bridge start and its timer) follows the SET of files the memory scope shows (a copy with an old mtime, a rename,
 // a delete, a folder that became private), removes its own index when Memory is off, and does not fight a newer kit. Invented names only.
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { forgetIndexState, gazetteerPath, lookupNotes, refreshIndex } from '../src/memory/reflex.ts'
+import { lookupNotes, refreshIndex } from '../src/memory/reflex.ts'
 import { memoryRootsFor } from '../src/memory/roots.ts'
+import { memoryIndexFixture } from './memory-index-fixture.ts'
 
-const KEYS = ['XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'HOME']
-const saved: Record<string, string | undefined> = {}
-let tmp = ''
+const setup = memoryIndexFixture()
 let seq = 0
-beforeAll(() => {
-  for (const k of KEYS) saved[k] = process.env[k]
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'index-refresh-')))
-  process.env.HOME = join(tmp, 'home')
-  process.env.XDG_STATE_HOME = join(tmp, 'state')
-  process.env.XDG_CONFIG_HOME = join(tmp, 'cfg')
-  mkdirSync(process.env.HOME)
-})
-afterAll(() => {
-  for (const k of KEYS)
-    if (saved[k] === undefined) delete process.env[k]
-    else process.env[k] = saved[k]
-  rmSync(tmp, { recursive: true, force: true })
-})
-beforeEach(() => forgetIndexState())
-
 const note = (title: string) =>
   `---\ntitle: ${title}\ntype: person\ndescription: ${title} works on the launch\n---\n\n# ${title}\n\nText.\n`
-function setup(files: Record<string, string>, roots = [{ id: 'n', path: 'notes' }]) {
-  const dir = join(tmp, `c${++seq}`)
-  const agent = join(dir, 'agent')
-  const home = join(dir, 'apphome')
-  mkdirSync(home, { recursive: true })
-  mkdirSync(agent, { recursive: true })
-  for (const [p, t] of Object.entries(files)) {
-    mkdirSync(join(agent, p, '..'), { recursive: true })
-    writeFileSync(join(agent, p), t)
-  }
-  const writeCfg = (enabled = true) =>
-    writeFileSync(
-      join(home, 'memory.json'),
-      JSON.stringify({
-        version: 1,
-        enabled,
-        agent_dir: agent,
-        roots: roots.map((r) => ({ ...r, label: r.id })),
-        max_file_kb: 512,
-      }),
-      { mode: 0o600 },
-    )
-  writeCfg()
-  let t = 1_700_000_000_000
-  const cfg = { config: { memory_browser: true, threads: [] as never[], dev: { note_lookup: true } } }
-  const ctx = {
-    config: { config: cfg.config },
-    env: { home },
-    clock: { now: () => t },
-    log: { warn: () => {} },
-  } as never
-  const real = realpathSync(agent)
-  return {
-    agent,
-    real,
-    home,
-    ctx,
-    cfg: cfg.config,
-    writeCfg,
-    file: gazetteerPath(real, process.env),
-    advance: (ms: number) => (t += ms),
-  }
-}
 const found = (s: ReturnType<typeof setup>, name: string) =>
   lookupNotes(s.ctx, `Ask ${name} about it`, `t${++seq}`).map((n) => n.path)
 const listed = (s: ReturnType<typeof setup>) =>

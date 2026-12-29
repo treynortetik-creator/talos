@@ -16,7 +16,7 @@ import { HttpError } from '../../src/lib/http.ts'
 import { createSocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
-import type { FilesClient, FilesFile, FilesListing } from '../../src/lib/v2Client.ts'
+import type { FilesClient, FilesFile } from '../../src/lib/v2Client.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
 type B = ReturnType<typeof useFilesBrowser>
@@ -35,23 +35,11 @@ function Host({ first, seen }: { first: string; seen: Seen }) {
   return <Probe t={t} seen={seen} />
 }
 
-function Folder() {
-  return <FilesPane b={useFilesBrowser('general')} layout="pane" />
-}
-
-function FolderFilesTree() {
-  return <FilesPane b={useFilesBrowser('general')} layout="pane" />
-}
-
 function Pane() {
   return <FilesPane b={useFilesBrowser('general')} layout="pane" />
 }
 
 const Sheet = () => <FilesPane b={useFilesBrowser('t1')} layout="sheet" />
-
-function PaneFilesGrowing() {
-  return <FilesPane b={useFilesBrowser('general')} layout="pane" />
-}
 
 function Pane2() {
   const b = useFilesBrowser('general')
@@ -101,15 +89,12 @@ describe('files per thread', () => {
   })
 
   /** A Mac whose every thread has a README.md in two chunks, each chunk saying which thread and offset it came from. */
-  function fakeFiles(hold?: { gate: Promise<void> }) {
-    const files: FilesClient = {
-      list: async (threadId, path) =>
-        ({
-          threadId,
-          path,
-          entries: [{ name: 'README.md', kind: 'file', size: 20 }],
-          truncated: false,
-        }) as unknown as FilesListing,
+  function fakeFiles(hold?: { gate: Promise<void> }): FilesClient {
+    return {
+      list: async (threadId, path) => {
+        const entries = [{ name: 'README.md', kind: 'file' as const, size: 20 }]
+        return { threadId, path, entries, root: '/project', more: 0 }
+      },
       read: async (threadId, path, offset) => {
         if (hold && threadId === 'a') await hold.gate
         return {
@@ -125,15 +110,13 @@ describe('files per thread', () => {
         } satisfies FilesFile
       },
     }
-    return files
   }
   function mount(files: FilesClient, threadId: string) {
     const c = setup()
     Object.defineProperty(c, 'files', { value: files, configurable: true })
     const seen: Seen = { b: null, go: () => {} }
     renderWith(<Host first={threadId} seen={seen} />, c)
-    const switchTo = (t: string) => seen.go(t)
-    return { seen, switchTo }
+    return { seen, switchTo: (t: string) => seen.go(t) }
   }
   const text = (b: B | null) => (b?.viewing?.state === 'ok' ? b.viewing.text : null)
 
@@ -216,7 +199,7 @@ describe('files refresh on return', () => {
           { kind: 'file', name: 'نسخة-🌙.txt' },
         ],
       })
-    renderWith(<Folder />, client)
+    renderWith(<Pane />, client)
     await screen.findByRole('treeitem', { name: 'ملاحظات-🌙.txt' })
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '🌙' } })
     await act(async () => {
@@ -254,7 +237,7 @@ describe('files tree', () => {
         nextOffset: first.length,
       } as never)
       .mockResolvedValueOnce({ kind: 'text', size: 99, text: second, truncated: false, nextOffset: null } as never)
-    renderWith(<FolderFilesTree />, client)
+    renderWith(<Pane />, client)
     fireEvent.click(await screen.findByRole('treeitem', { name: 'notes.md' }))
     const viewer = await screen.findByTestId('files-viewer')
     await screen.findByRole('button', { name: 'Source' })
@@ -287,7 +270,7 @@ describe('files tree', () => {
       .mockResolvedValueOnce({ ...base, path: 'blank', entries: [] })
       .mockRejectedValueOnce(new Error('Listing failed'))
       .mockResolvedValueOnce({ ...base, path: 'broken', entries: [{ kind: 'file', name: 'a.txt' }] })
-    renderWith(<FolderFilesTree />, client)
+    renderWith(<Pane />, client)
     fireEvent.click(await screen.findByRole('treeitem', { name: 'blank' }))
     expect((await screen.findByRole('status')).textContent).toBe('This folder is empty.')
     const broken = screen.getByRole('treeitem', { name: 'broken' })
@@ -542,7 +525,7 @@ describe('files growing log', () => {
     }
     const c = setup()
     Object.defineProperty(c, 'files', { value: files, configurable: true })
-    renderWith(<PaneFilesGrowing />, c)
+    renderWith(<Pane />, c)
   }
 
   const openLog = async () => {

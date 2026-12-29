@@ -398,19 +398,89 @@ public enum TalosDiskImage {
 /// Opens the moved app once this one has quit. A plain open (no rescue flag): the new copy starts as a normal launch. The disk image it came
 /// from is ejected after that, never by force: one that is still in use (a second copy runs from it) stays.
 public enum AppRelaunch {
+  /// The copied bundle keeps its file number when opened. A different copy can't acknowledge this launch.
+  private static func markerName(_ app: String) -> String? {
+    var st = stat()
+    guard lstat(app, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { return nil }
+    return ".first-start-\(st.st_dev)-\(st.st_ino)"
+  }
+
+  public static func prepare(app: String, support: String) -> String? {
+    guard let name = markerName(app) else { return nil }
+    let parent = open((support as NSString).deletingLastPathComponent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+    guard parent >= 0 else { return nil }
+    defer { close(parent) }
+    let folder = (support as NSString).lastPathComponent
+    guard mkdirat(parent, folder, 0o700) == 0 || errno == EEXIST else { return nil }
+    let dir = openat(parent, folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard dir >= 0 else { return nil }
+    defer { close(dir) }
+    var st = stat()
+    guard fstat(dir, &st) == 0, st.st_uid == getuid(), st.st_mode & 0o022 == 0 else { return nil }
+    let fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { return nil }
+    close(fd)
+    return support + "/" + name
+  }
+
+  public static func launched(app: String, support: String) {
+    guard let name = markerName(app) else { return }
+    let dir = open(support, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+    guard dir >= 0 else { return }
+    defer { close(dir) }
+    unlinkat(dir, name, 0)
+  }
+
   public static let script = """
-    pid="$1"; app="$2"; opener="$3"; settle="$4"; image="$5"; ejector="$6"; tries=0
+    pid="$1"; app="$2"; opener="$3"; settle="$4"; image="$5"; ejector="$6"; tries=0; SECONDS=0
+    marker="$7"; ps="$8"; dialog="$9"; poll="${10}"; grace="${11}"; limit="${12}"; retry="${13}"
     while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 300 ]; do sleep 0.2; tries=$((tries+1)); done
     sleep "$settle"
-    [ -n "$image" ] || exec "$opener" "$app"
-    "$opener" "$app" || exit 1
+    if [ -z "$marker" ]; then
+      [ -n "$image" ] || exec "$opener" "$app"
+      "$opener" "$app" || exit 1
+    else
+      pending() { [ ! -L "${marker%/*}" ] && [ ! -L "$marker" ] && [ -f "$marker" ]; }
+      running() {
+        paths=$(LC_ALL=en_US.UTF-8 "$ps" -axww -o comm=) || return 0
+        printf '%s\\n' "$paths" | /usr/bin/grep -Fxq -- "$app/Contents/MacOS/Talos"
+      }
+      # A process held for inspection can outlast the wait for a process to appear.
+      attempts=0; elapsed=0
+      waiting() { pending && [ "$elapsed" -lt "$limit" ] && [ "$SECONDS" -lt "$limit" ]; }
+      while waiting; do
+        seen=0; waited=0
+        if ! running && pending; then
+          attempts=$((attempts+1))
+          "$opener" "$app" & opening=$!
+        else
+          seen=1
+        fi
+        while waiting; do
+          if running; then seen=1
+          elif [ "$seen" = 1 ] || { [ "$waited" -ge "$grace" ] && ! kill -0 "$opening" 2>/dev/null; }; then break
+          fi
+          sleep "$poll"; waited=$((waited+1)); elapsed=$((elapsed+1))
+        done
+        waiting || break
+        if [ "$attempts" -eq 3 ]; then
+          "$dialog" -e "display alert \\"Talos is in your Applications folder. macOS didn't let it start. Open it there once more.\\"" &
+          break
+        fi
+        sleep "$retry"
+      done
+    fi
+    [ -n "$image" ] || exit 0
     cd /; tries=0
     until "$ejector" detach "$image" -quiet >/dev/null 2>&1 || [ "$tries" -ge 10 ]; do sleep "$settle"; tries=$((tries+1)); done
     """
   public static func arguments(
-    pid: Int32, app: String, opener: String = "/usr/bin/open", settle: String = "1", image: String? = nil, ejector: String = "/usr/bin/hdiutil"
+    pid: Int32, app: String, opener: String = "/usr/bin/open", settle: String = "1", image: String? = nil, ejector: String = "/usr/bin/hdiutil",
+    marker: String? = nil, ps: String = "/bin/ps", dialog: String = "/usr/bin/osascript",
+    poll: String = "1", grace: Int = 15, limit: Int = 180, retry: String = "2"
   ) -> [String] {
-    ["-c", script, "talos-move-relaunch", String(pid), app, opener, settle, image ?? "", ejector]
+    ["-c", script, "talos-move-relaunch", String(pid), app, opener, settle, image ?? "", ejector,
+      marker ?? "", ps, dialog, poll, String(grace), String(limit), retry]
   }
 }
 
@@ -461,7 +531,7 @@ public enum AppMoveOffer {
 
   public static func run(
     bundlePath: String, home: String, isRelease: Bool, declinedBefore: Bool, otherInstanceRunning: Bool,
-    ask: (_ reason: AppLocation.Reason) -> Bool, move: (String) -> AppMover.Outcome, relaunch: (String) -> Void, activateOther: () -> Void,
+    ask: (_ reason: AppLocation.Reason) -> Bool, move: (String) -> AppMover.Outcome, relaunch: (_ path: String, _ moved: Bool) -> Void, activateOther: () -> Void,
     rememberDecline: () -> Void, report: (_ title: String, _ message: String) -> Void, otherPath: String? = nil,
     facts: (String) -> BundleFacts? = { _ in nil }, alertedBefore: (AlertKind) -> Bool = { _ in false },
     rememberAlerted: (AlertKind) -> Void = { _ in }, forgetAlerted: () -> Void = {}, byItself: Bool = false,
@@ -488,7 +558,7 @@ public enum AppMoveOffer {
         !sameApp(at, from) && facts(at).map { $0.bundleID == AppMover.bundleID && AppVersion.isSame($0, mine) } ?? false
       })
     {
-      relaunch(same)
+      relaunch(same, false)
       return .kept(same)
     }
     // a copy that is not temporary, already declined: not asked again. A temporary copy is asked every time: it cannot update.
@@ -518,14 +588,14 @@ public enum AppMoveOffer {
     case .moved(let to, _):
       // a move that worked starts the once-alerts afresh: a later, different failure is said again
       forgetAlerted()
-      relaunch(to)
+      relaunch(to, true)
       return .moved(to)
     case .kept(let at, let isTalos):
       // this very app, reached through a link: nothing to say and nothing to open
       if sameApp(at, bundlePath) { return result(.kept(at)) }
       // the copy left in /Applications that is opened again: the one in ~/Applications is the one that runs, with no word about it
       if !((silent || byItself) && isTalos) { say(.keptOther, AppMoveCopy.keptTitle, isTalos ? AppMoveCopy.keptTalos : AppMoveCopy.keptOther) }
-      if isTalos, !replacing, !sameApp(at, bundlePath) { relaunch(at) }
+      if isTalos, !replacing, !sameApp(at, bundlePath) { relaunch(at, false) }
       return result(.kept(at))
     case .keptOlder(let at):
       say(.keptOlder, AppMoveCopy.keptTitle, AppMoveCopy.keptOlder)

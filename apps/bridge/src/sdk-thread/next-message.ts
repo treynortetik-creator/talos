@@ -6,6 +6,7 @@ import { CONFIRMED_NOTE, firstRequestResult } from '../main-wake.ts'
 import { type SdkInput, sdkInput } from './input.ts'
 import { REPLY_TOOL } from './live-reply.ts'
 import type { SdkMessage, SdkQuery } from './port.ts'
+import { watchRules } from './rule-update.ts'
 import { echoedUuids } from './steer.ts'
 import { terminalStatusFromResult } from './stop-reason.ts'
 
@@ -14,7 +15,9 @@ export function claudeInput(
   options: Options,
   query: () => SdkQuery | null | undefined,
   thread?: string,
+  agentDir?: unknown,
 ): SdkInput {
+  watchRules(home, options, thread, agentDir)
   const enabled = () =>
     readJsonFile<{ prompt_suggestions?: boolean }>(join(home, 'config.json'))?.prompt_suggestions === true
   options.promptSuggestions = enabled()

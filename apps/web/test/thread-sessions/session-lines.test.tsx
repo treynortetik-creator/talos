@@ -23,22 +23,31 @@ import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
+const trip: ThreadT = {
+  id: 'trip',
+  name: 'Trip',
+  kind: 'fixed',
+  order: 2,
+  notify: 'all',
+  archived: false,
+  created_at: '2026-10-28T00:00:00.000Z',
+  session: 'dedicated',
+}
+
+const status = (item: Partial<WorkerStatusItemT> = {}, over: Partial<WorkersStatusT> = {}): WorkersStatusT => ({
+  supported: true,
+  supervisor_online: true,
+  threads: [{ thread_id: 'trip', state: 'live', ...item }],
+  governor: { state: 'ok' },
+  at: new Date().toISOString(),
+  ...over,
+})
+
 // The session status line (the mock the owner approved, 2026-11-13): the thread row shows it instead of the last message
 // only when there is something to say; the phone header shows a pill that opens the whole sentence, with "Open the request"
 // when a permission card waits.
 describe('session status ui', () => {
   afterEach(cleanup)
-
-  const trip: ThreadT = {
-    id: 'trip',
-    name: 'Trip',
-    kind: 'fixed',
-    order: 2,
-    notify: 'all',
-    archived: false,
-    created_at: '2026-10-28T00:00:00.000Z',
-    session: 'dedicated',
-  }
 
   function dedicated(client: FakeClient) {
     const cur = client.store.getState().config as AgentConfigT
@@ -52,15 +61,6 @@ describe('session status ui', () => {
   }
 
   const since = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
-  const status = (item: Partial<WorkerStatusItemT>, over: Partial<WorkersStatusT> = {}): WorkersStatusT => ({
-    supported: true,
-    supervisor_online: true,
-    threads: [{ thread_id: 'trip', state: 'live', ...item }],
-    governor: { state: 'ok' },
-    at: new Date().toISOString(),
-    ...over,
-  })
-
   function mount(client: FakeClient, node: React.ReactNode) {
     return render(
       <StorageProvider storage={createMemoryStorage()}>
@@ -217,17 +217,6 @@ describe('session words', () => {
 describe('usage limit line', () => {
   afterEach(cleanup)
 
-  const trip: ThreadT = {
-    id: 'trip',
-    name: 'Trip',
-    kind: 'fixed',
-    order: 2,
-    notify: 'all',
-    archived: false,
-    created_at: '2026-10-28T00:00:00.000Z',
-    session: 'dedicated',
-  }
-
   function open(autoContinue = true): FakeClient {
     const client = setup()
     const cur = client.store.getState().config as AgentConfigT
@@ -246,16 +235,8 @@ describe('usage limit line', () => {
     renderWith(<ThreadScreen />, client, '/t/trip', '/t/:thread')
     return client
   }
-  const emit = (client: FakeClient, item: Partial<WorkerStatusItemT>) => {
-    const status: WorkersStatusT = {
-      supported: true,
-      supervisor_online: true,
-      threads: [{ thread_id: 'trip', state: 'live', ...item }],
-      governor: { state: 'ok' },
-      at: new Date().toISOString(),
-    }
-    return act(async () => client.emit('workers.status', { status }))
-  }
+  const emit = (client: FakeClient, item: Partial<WorkerStatusItemT>) =>
+    act(async () => client.emit('workers.status', { status: status(item) }))
   const atLimit = (): Partial<WorkerStatusItemT> => ({
     needs_you: {
       kind: 'usage limit',
@@ -297,14 +278,6 @@ describe('waiting line', () => {
   afterEach(cleanup)
 
   const waiting = { count: 2, ids_hash: 'abc123def456abcd', oldest_at: '2026-12-15T10:00:00.000Z' }
-  const status = (item: Partial<WorkerStatusItemT> = {}): WorkersStatusT => ({
-    supported: true,
-    supervisor_online: true,
-    threads: [{ thread_id: 'trip', state: 'live', ...item }],
-    governor: { state: 'ok' },
-    at: new Date().toISOString(),
-  })
-
   function mount(client: FakeClient, o: { feature?: boolean } = {}) {
     const feature = o.feature ?? true
     client.store.setState({ relayFeatures: feature ? [MAIN_TAKE_FEATURE] : [] })

@@ -29,6 +29,7 @@ export function createSocketMemory(d: SocketMemoryDeps): MemoryClient {
       )
       return {
         text: f.text,
+        ...(f.read_only === true ? { readOnly: true } : {}),
         mime: f.mime,
         size: f.size,
         mtime: f.mtime,

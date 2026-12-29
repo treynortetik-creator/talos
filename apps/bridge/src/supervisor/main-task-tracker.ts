@@ -381,6 +381,14 @@ export class MainTaskTracker {
     return [...this.tasks.values()].filter((t) => this.stoppableRow(t)).map((t) => t.id)
   }
 
+  /** The most recent start among tasks still running determines when the last one reaches the sleep limit. */
+  liveTasks(): { tasks: number; taskStartedAt: number } {
+    const ids = this.stoppableIds()
+    let taskStartedAt = 0
+    for (const id of ids) taskStartedAt = Math.max(taskStartedAt, this.tasks.get(id)?.startedAt ?? 0)
+    return { tasks: ids.length, taskStartedAt }
+  }
+
   /** The live tasks started by one of these tool calls (the commands the host moved to the background). */
   idsOfTools(tools: ReadonlySet<string>): string[] {
     if (tools.size === 0) return []

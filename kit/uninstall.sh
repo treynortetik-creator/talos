@@ -6,7 +6,8 @@
 #   (default)          unregister the talos-* jobs from Chronos (their prompts and entries), remove the
 #                      Chronos SessionStart hook from the agent's settings, delete the files the kit itself wrote in
 #                      ~/.config/talos (agent-dir, chronos-dir, chronos-not-added.json and .log, vault-dir, notify/, talos-app-bin, notify-errors.log, and the notify.env,
-#                      notify.env.example, telegram.json, telegram-mirror.on files older kit versions wrote). Anything else there is kept and listed, never deleted.
+#                      notify.env.example, telegram.json, telegram-mirror.on files older kit versions wrote).
+#                      Removes old document versions in app/document-history. Anything else there is kept and listed.
 #                      chronos-dir (where Chronos is) stays while the Chronos it names is still installed: --remove-chronos needs it
 #                      later, also when that folder was moved or deleted.
 #   --agent-dir DIR    the agent folder whose settings.json carries the Chronos hook (default: the folder
@@ -338,7 +339,12 @@ elif [ -d "$TCFG" ]; then
                echo "  kept $_n (the app's data): a login job that uses it could not be removed"
              elif [ "$PURGE_APP" = 1 ]; then
                if rm -rf "$_e"; then echo "  removed $_n (the app's data)"; else failed "deleting $_e"; fi
-             else KEPT_APP+=("$_n"); fi ;;
+             else
+               if [ "$_n" = app ] && [ -d "$_e" ] && [ ! -L "$_e" ]; then
+                 rm -rf "$_e/document-history" || failed "deleting old document versions"
+               fi
+               KEPT_APP+=("$_n")
+             fi ;;
            *) KEPT_OTHER+=("$_n") ;;
          esac ;;
     esac

@@ -5,6 +5,9 @@
 // for the thread and path asked, an entry must be one plain name that is not hidden (the Mac never sends one; a forged one is
 // dropped, not shown), and a kind the app does not know shows as a file it cannot display.
 import {
+  b64urlEncode,
+  EDIT_CHUNK,
+  EDIT_MAX,
   FILES_FOLDER_ANSWER_MS,
   FILES_FOLDER_COUNT_MS,
   FILES_PUT_ANSWER_MS,
@@ -19,6 +22,8 @@ import {
   PageCursor,
   SentFile,
   type SentFileT,
+  sha256Hex,
+  utf8,
 } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import type { FilesClient, FilesFile, FilesListing, FilesSentPage } from './v2Client.ts'
@@ -89,6 +94,7 @@ export function toFilesFile(f: Record<string, unknown>, threadId: string, path: 
     threadId,
     path,
     kind,
+    ...(f.read_only === true ? { readOnly: true } : {}),
     size: count(f.size),
     mtime: typeof f.mtime === 'string' ? f.mtime : '',
     ...(kind === 'text' && typeof f.text === 'string' ? { text: f.text } : {}),
@@ -130,6 +136,34 @@ export function createSocketFiles(d: SocketFilesDeps): FilesClient {
         'files.file',
       )
       return toFilesFile(f, threadId, path)
+    },
+    async edit(target, baseSha, text) {
+      const bytes = utf8(text)
+      if (bytes.length > EDIT_MAX || bytes.includes(0)) return refuse()
+      const edit_id = newUlid()
+      const sha = sha256Hex(bytes)
+      // Even an empty document has one signed final part.
+      for (let offset = 0; ; offset += EDIT_CHUNK) {
+        const chunk = bytes.subarray(offset, offset + EDIT_CHUNK)
+        const received = offset + chunk.length
+        const last = received === bytes.length
+        const f = await d.ask(
+          {
+            type: 'files.put',
+            request_id: newUlid(),
+            edit_id,
+            target,
+            base_sha: baseSha,
+            sha,
+            offset,
+            last,
+            data: b64urlEncode(chunk),
+          },
+          'files.put_result',
+        )
+        if (f.edit_id !== edit_id || f.received !== received || f.saved_sha !== (last ? sha : null)) return refuse()
+        if (last) return
+      }
     },
     async put(threadId, dir, name, media) {
       const f = await d.ask(

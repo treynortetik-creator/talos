@@ -79,7 +79,7 @@ struct SettingsView: View {
     _model = ObservedObject(wrappedValue: model)
     _typed = ObservedObject(wrappedValue: model.typed)
     self.part = part
-    _join = StateObject(wrappedValue: JoinServerModel(deps: JoinLive.deps(model: model)))
+    _join = StateObject(wrappedValue: JoinServerModel(deps: JoinLive.deps(model: model, connectAfterDismissal: true)))
     self.typedLaunchLine = typedLaunchLine
   }
 
@@ -93,6 +93,7 @@ struct SettingsView: View {
         // joining set the address behind this window's back: the box follows it
         cfg = model.configNow
         typed.drafts.follow(model.configNow)
+        if join.changedServer { OwnServerHost.shared.connect(model: model) }
       }
     ) { joinSheet }
     .onAppear {

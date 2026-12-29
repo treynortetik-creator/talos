@@ -29,6 +29,7 @@ public struct PreSetup: Equatable, Sendable {
   public var notifyThread: String?
   public var notifyThreadSet: Bool
   public var keepAwakeOnAC: Bool?
+  private var awakeWhileWorking = false
   public var openWindowAtLaunch: Bool?
   public var hotkey: String?
   public var captureHotkey: String?
@@ -61,11 +62,13 @@ public struct PreSetup: Equatable, Sendable {
   /// Every value the Settings window can change before setup, as the config holds it now. The launch command is not among
   /// them: before setup it can only be set by Import, which is the setup.
   public static func snapshot(of c: DesktopConfig) -> PreSetup {
-    PreSetup(
+    var held = PreSetup(
       host: c.host, agentDir: c.agentDir, autoRestart: c.autoRestart, autoConfirmRestart: c.autoConfirmRestart,
       startSessionOnLaunch: c.startSessionOnLaunch, openTerminalOnDialog: c.openTerminalOnDialog, relayUrl: c.relayUrl,
       talosAppCommand: c.talosAppCommand, notifyThread: c.notifyThread, notifyThreadSet: true, keepAwakeOnAC: c.keepAwakeOnAC,
       openWindowAtLaunch: c.openWindowAtLaunch, autoUpdate: c.autoUpdate, unstickMain: c.unstickMain)
+    held.awakeWhileWorking = c.awakeMode == .working
+    return held
   }
 
   /// `c` with the held values laid over it. Anything not held is left as it is. The launch command, environment and
@@ -82,6 +85,7 @@ public struct PreSetup: Equatable, Sendable {
     if let v = talosAppCommand { o.talosAppCommand = v }
     if notifyThreadSet { o.notifyThread = notifyThread }
     if let v = keepAwakeOnAC { o.keepAwakeOnAC = v }
+    if awakeWhileWorking { o.awakeMode = .working }
     if let v = openWindowAtLaunch { o.openWindowAtLaunch = v }
     if let v = autoUpdate { o.autoUpdate = v }
     if let v = unstickMain { o.unstickMain = v }
@@ -104,6 +108,7 @@ public struct PreSetup: Equatable, Sendable {
     var notify_thread: String?
     var notify_thread_set: Bool?
     var keep_awake_on_ac: Bool?
+    var awake_while_working: Bool?
     var open_window_at_launch: Bool?
     var auto_update: Bool?
     var unstick_main: Bool?
@@ -126,6 +131,7 @@ public struct PreSetup: Equatable, Sendable {
       p.notifyThread = w.notify_thread
       p.notifyThreadSet = w.notify_thread_set ?? false
       p.keepAwakeOnAC = w.keep_awake_on_ac
+      p.awakeWhileWorking = w.awake_while_working == true
       p.openWindowAtLaunch = w.open_window_at_launch
       p.autoUpdate = w.auto_update
       p.unstickMain = w.unstick_main
@@ -147,6 +153,7 @@ public struct PreSetup: Equatable, Sendable {
       host: host?.rawValue, agent_dir: agentDir, auto_restart: autoRestart, auto_confirm_restart: autoConfirmRestart,
       start_session_on_launch: startSessionOnLaunch, open_terminal_on_dialog: openTerminalOnDialog, relay_url: relayUrl,
       talos_app_command: talosAppCommand, notify_thread: notifyThread, notify_thread_set: notifyThreadSet, keep_awake_on_ac: keepAwakeOnAC,
+      awake_while_working: awakeWhileWorking,
       open_window_at_launch: openWindowAtLaunch, auto_update: autoUpdate, unstick_main: unstickMain)
     store.set(try? JSONEncoder().encode(w), forKey: Self.key)
   }

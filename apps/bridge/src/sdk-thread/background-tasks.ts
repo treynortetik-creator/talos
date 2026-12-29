@@ -29,11 +29,12 @@ export const REPORT_GRACE_MS = 60_000
 type Seen = {
   gen: number
   level: boolean
-  /** The live tasks: id, and the words they were started with. */
-  ids: Map<string, string>
+  /** A repeated list or description change keeps each live task's original start. */
+  ids: Map<string, { name: string; startedAt: number }>
   since: number | null
   ended: { at: number; turn: number } | null
-  /** The names the file has (`workChanged`). */
+  /** Only task frames can change the names and start times in the file. */
+  dirty?: boolean
   filed: string
   /** What the newest task is, for the card about a cut turn (rerun.ts). */
   kind: 'command' | 'helper'
@@ -69,7 +70,12 @@ function noteTaskFrame(rec: Rec, m: SdkMessage, now: number): boolean {
   if (sub !== 'background_tasks_changed' && !(typeof sub === 'string' && sub.startsWith('task_'))) return false
   const o = m as Record<string, unknown>
   const s = seenOf(rec)
-  const had = s.ids.size
+  s.dirty = true
+  const previous = s.ids
+  const had = previous.size
+  const record = (id: string, name: string) => {
+    s.ids.set(id, { name, startedAt: previous.get(id)?.startedAt ?? now })
+  }
   const noted = (type: unknown) => {
     s.kind = /agent|teammate|workflow/.test(String(type)) ? 'helper' : 'command'
   }
@@ -80,7 +86,7 @@ function noteTaskFrame(rec: Rec, m: SdkMessage, now: number): boolean {
     for (const t of o.tasks as Array<Record<string, unknown> | null>) {
       const id = text(t?.task_id)
       if (!id || t?.ambient === true) continue
-      s.ids.set(id, text(t?.description) ?? UNNAMED)
+      record(id, text(t?.description) ?? UNNAMED)
       noted(t?.task_type)
     }
   } else if (!s.level) {
@@ -93,10 +99,10 @@ function noteTaskFrame(rec: Rec, m: SdkMessage, now: number): boolean {
       o.ambient !== true &&
       o.skip_transcript !== true
     ) {
-      s.ids.set(id, text(o.description) ?? UNNAMED)
+      record(id, text(o.description) ?? UNNAMED)
       noted(o.task_type)
     } else if (id && sub === 'task_updated' && patch.is_backgrounded === true)
-      s.ids.set(id, text(patch.description) ?? s.ids.get(id) ?? UNNAMED)
+      record(id, text(patch.description) ?? s.ids.get(id)?.name ?? UNNAMED)
     else if (id && sub === 'task_notification') s.ids.delete(id)
     else if (id && sub === 'task_updated' && /^(completed|failed|killed)$/.test(String(patch.status))) s.ids.delete(id)
   }
@@ -127,13 +133,24 @@ export function workOf(rec: Rec): string | undefined {
 export function runningWork(rec: Rec): string[] {
   const s = seen.get(rec)
   if (!rec.q || s?.gen !== rec.gen || rec.parkAfterTurn === 'owner') return []
-  return [...s.ids.values()].slice(0, 100).map((n) => oneLine(n, 80) || UNNAMED)
+  return [...s.ids.values()].slice(0, 100).map(({ name }) => oneLine(name, 80) || UNNAMED)
 }
 
-/** Did the names change since this was last asked? Then the file is behind. */
+/** Only running tasks count. When a newer one ends, the older one retains its original start. */
+export function backgroundStartedAt(rec: Rec): number | undefined {
+  const s = seen.get(rec)
+  if (!s || s.gen !== rec.gen || !s.ids.size) return undefined
+  let latest = 0
+  for (const task of s.ids.values()) latest = Math.max(latest, task.startedAt)
+  return latest
+}
+
+/** Did the names or start times change since this was last asked? */
 export function workChanged(rec: Rec): boolean {
   const s = seenOf(rec)
-  const now = [...s.ids.values()].join('\n')
+  if (!s.dirty) return false
+  s.dirty = false
+  const now = s.ids.size ? JSON.stringify([...s.ids.values()]) : ''
   if (now === s.filed) return false
   s.filed = now
   return true

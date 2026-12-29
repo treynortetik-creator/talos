@@ -11,6 +11,7 @@ import {
   BROWSER_VIEW_FEATURE,
   CARD_CODE_FEATURE,
   DRIVING_FEATURE,
+  FILES_EDIT_FEATURE,
   FILES_FEATURE,
   FILES_PUT_FEATURE,
   FILES_SENT_FEATURE,
@@ -220,6 +221,7 @@ export function bridgeFeatures(svc: {
     LINKED_THREADS_FEATURE,
     // sends SDK Main's tool servers (`session.mcp_servers`); asks the relay whether it passes the frame, and reads its answer past 20. Before attest/1, which a test pins last
     MCP_SERVERS_FEATURE,
+    ...(svc.files?.available ? [FILES_EDIT_FEATURE] : []),
     // edits and withdraws messages nobody has read; before attest/1, which a test pins last
     ...(svc.waiting ? [WAITING_EDIT_FEATURE] : []),
     // answers a phone's attest.request (BYOR phase 4): last, where an older page goes without it

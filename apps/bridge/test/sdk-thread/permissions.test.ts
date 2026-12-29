@@ -35,12 +35,8 @@ describe('permissionResultFromDecision', () => {
   })
 
   it('cancel denies and interrupts the turn', () => {
-    const result = permissionResultFromDecision({
-      toolName: 'Bash',
-      decision: 'cancel',
-      toolInput: {},
-      toolUseID: 'tool-c',
-    })
+    const tool = { toolName: 'Bash', toolInput: {}, toolUseID: 'tool-c' }
+    const result = permissionResultFromDecision({ ...tool, decision: 'cancel' })
     expect(result).toEqual({
       behavior: 'deny',
       message: 'User cancelled tool execution.',
@@ -52,30 +48,26 @@ describe('permissionResultFromDecision', () => {
 
   // an explicit user refusal must stay user_reject, not a tool failure
   it('keeps explicit user refusals classified as user_reject', () => {
-    const result = permissionResultFromDecision({
+    const denied = {
       toolName: 'Bash',
-      decision: 'decline',
+      decision: 'decline' as const,
       toolInput: { command: 'make' },
       toolUseID: 'denied-build',
-    })
+    }
+    const result = permissionResultFromDecision(denied)
     expect(result.behavior).toBe('deny')
     if (result.behavior !== 'deny') return
     expect(result.decisionClassification).toBe('user_reject')
-    expect(result.message).toBe('User declined tool execution.')
+    const refusal =
+      'The user said no to this action. Do not retry it or ask again, even on a card, unless they bring it up.'
+    expect(result.message).toBe(refusal)
     expect(result.interrupt).toBeUndefined()
 
-    // bare feedback read to Claude as a tool error, not the user's words
-    const withFeedback = permissionResultFromDecision({
-      toolName: 'Bash',
-      decision: 'decline',
-      toolInput: { command: 'make' },
-      toolUseID: 'denied-build',
-      feedback: '  Use the dry-run flag first. ',
-    })
+    const withFeedback = permissionResultFromDecision({ ...denied, feedback: '  Change step 2. ' })
     expect(withFeedback.behavior).toBe('deny')
     if (withFeedback.behavior !== 'deny') return
     expect(withFeedback.decisionClassification).toBe('user_reject')
-    expect(withFeedback.message).toBe('The user declined this tool call and said:\nUse the dry-run flag first.')
+    expect(withFeedback.message).toBe('The user said no to this version and said:\nChange step 2.')
   })
 
   it('forces suggested permission updates to session scope', () => {

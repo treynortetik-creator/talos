@@ -47,7 +47,6 @@
                   "open_at_login",
                   "open_window_at_launch",
                   "show_in_dock",
-                  "keep_awake_on_ac",
                   "auto_update",
                   "character_show",
                   "character_wander",
@@ -64,6 +63,41 @@
               },
               "value": {
                 "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "req",
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "mac_settings_set"
+              },
+              "req": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,32}$"
+              },
+              "key": {
+                "type": "string",
+                "const": "keep_awake_on_ac"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "string",
+                    "const": "working"
+                  }
+                ]
               }
             },
             "required": [
@@ -2170,8 +2204,8 @@
         "id": "keep_awake_on_ac",
         "tab": "general",
         "draw": "page",
-        "title": "Keep my Mac awake while plugged in",
-        "line": "So your phone can reach Talos. The screen may still turn off.",
+        "title": "Keep my Mac awake",
+        "line": "",
         "press": false
       },
       {
@@ -2851,15 +2885,6 @@
         "message": {
           "type": "mac_settings_set",
           "req": "r12",
-          "key": "keep_awake_on_ac",
-          "value": false
-        }
-      },
-      {
-        "direction": "web_to_native",
-        "message": {
-          "type": "mac_settings_set",
-          "req": "r12",
           "key": "auto_update",
           "value": false
         }
@@ -2961,6 +2986,24 @@
           "req": "r12",
           "key": "sdk_default",
           "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "keep_awake_on_ac",
+          "value": false
+        }
+      },
+      {
+        "direction": "web_to_native",
+        "message": {
+          "type": "mac_settings_set",
+          "req": "r12",
+          "key": "keep_awake_on_ac",
+          "value": "working"
         }
       },
       {

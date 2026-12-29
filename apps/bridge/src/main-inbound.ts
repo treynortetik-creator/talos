@@ -35,6 +35,8 @@ function prepare(db: Database, now = Date.now()) {
         "UPDATE main_inbound SET owner_at=? WHERE CASE WHEN json_valid(notification) THEN json_extract(notification,'$.meta.trust') END='owner'",
       ).run(now)
     }
+    // Unlike owner_at, arrival covers every message. Redelivery keeps the original time.
+    if (!fields.some((f) => f.name === 'arrived_at')) db.run('ALTER TABLE main_inbound ADD COLUMN arrived_at INTEGER')
     if (!fields.some((f) => f.name === 'batch_id')) db.run('ALTER TABLE main_inbound ADD COLUMN batch_id TEXT')
     if (!fields.some((f) => f.name === 'was_claimed')) db.run('ALTER TABLE main_inbound ADD COLUMN was_claimed INTEGER')
     // which SDK session a row was handed to; null when it was none, or unknown
@@ -119,8 +121,8 @@ export function queueMainInbound(db: Database, home: string, n: Notification, no
   db.transaction(() => {
     const key = n.meta.message_id ? JSON.stringify([n.meta.thread_id, n.meta.kind, n.meta.message_id]) : null
     db.query(
-      'INSERT INTO main_inbound(message_key,notification,owner_at) VALUES (?,?,?) ON CONFLICT(message_key) DO UPDATE SET notification=excluded.notification WHERE batch_id IS NULL',
-    ).run(key, JSON.stringify(n), n.meta.trust === 'owner' ? now : null)
+      'INSERT INTO main_inbound(message_key,notification,owner_at,arrived_at) VALUES (?,?,?,?) ON CONFLICT(message_key) DO UPDATE SET notification=excluded.notification WHERE batch_id IS NULL',
+    ).run(key, JSON.stringify(n), n.meta.trust === 'owner' ? now : null, now)
     raiseMainWake(home)
   }).immediate()
 }

@@ -56,14 +56,15 @@ export class MainAgentsHost {
    */
   message(msg: SdkMessage, child: SdkQuery): boolean {
     if (msg.type !== 'system') return false
-    const was = this.tracker.stoppableIds().length
+    const was = this.tracker.liveTasks()
     if (msg.subtype === 'init') this.canStop = typeof child.stopTask === 'function'
     const held = this.tracker.completionIds()
     if (this.tracker.onMessage(msg)) this.write(true)
     if (msg.subtype === 'init') this.report.turnOpened()
     if (msg.subtype === 'session_state_changed') this.report.sessionState((msg as { state?: unknown }).state)
     if (held.some((id) => !this.tracker.isStoppable(id))) this.report.agentEnded()
-    return this.tracker.stoppableIds().length !== was
+    const next = this.tracker.liveTasks()
+    return next.tasks !== was.tasks || next.taskStartedAt !== was.taskStartedAt
   }
 
   /** An idle Stop: stop every live task, however many the sheet lists. Each call is its own try: one that fails does not spare the rest. */
@@ -107,14 +108,14 @@ export class MainAgentsHost {
    * The host's part of `run/main-sdk-live`: how many background tasks run, and how many of them are commands we moved, with the thread
    * of the oldest one still running (the bridge then says Main is still working there). Remembers what it said, for `tick`.
    */
-  liveFields(): { tasks?: number; moved?: number; movedThread?: string } {
-    const tasks = this.taskCount()
+  liveFields(): { tasks?: number; taskStartedAt?: number; moved?: number; movedThread?: string } {
+    const live = this.tracker.liveTasks()
     this.noteMoved()
     const moved = this.movedIds().length
     const movedThread = this.movedBy.values().next().value
     this.movedSaid = moved
     return {
-      ...(tasks ? { tasks } : {}),
+      ...(live.tasks ? live : {}),
       ...(moved ? { moved, ...(movedThread ? { movedThread } : {}) } : {}),
     }
   }

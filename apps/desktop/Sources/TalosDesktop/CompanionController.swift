@@ -47,6 +47,8 @@ final class CompanionController: NSObject, ObservableObject {
   private var started = false
   private var builtMini = false
   private var observer: NSObjectProtocol?
+  private var sheetObservers: [NSObjectProtocol] = []
+  private var pageArea: (box: CGRect?, composer: Bool, controls: [CGRect]) = (nil, false, [])
   private var dayObserver: NSObjectProtocol?
 
   var spritePanel: CompanionPanel?
@@ -231,6 +233,20 @@ final class CompanionController: NSObject, ObservableObject {
     }
     QuickCompose.shared.anchorProvider = { [weak self] in self?.anchorForCompose() }
     QuickCompose.shared.onShown = { [weak self] in self?.noteActivity() }
+    let changes = [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification, NSWindow.didMoveNotification,
+      NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification,
+      NSApplication.didHideNotification, NSApplication.didUnhideNotification]
+    sheetObservers = changes.map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+        let window = note.object as? NSWindow
+        MainActor.assumeIsolated {
+          if let w = window, name != NSWindow.didEndSheetNotification,
+            name != NSWindow.willBeginSheetNotification, !w.isSheet, w.attachedSheet == nil { return }
+          Task { @MainActor in self?.placeAroundSheets() }
+        }
+      }
+    }
+    placeAroundSheets()
     reconcile(hello: false)
   }
 
@@ -238,6 +254,8 @@ final class CompanionController: NSObject, ObservableObject {
   func shutdown() {
     if let o = observer { NotificationCenter.default.removeObserver(o) }
     observer = nil
+    for o in sheetObservers { NotificationCenter.default.removeObserver(o) }
+    sheetObservers = []
     if let o = dayObserver { NotificationCenter.default.removeObserver(o) }
     dayObserver = nil
     teardown()
@@ -786,6 +804,19 @@ final class CompanionController: NSObject, ObservableObject {
   /// `controls`: the page's buttons, switches, links and fields. He steps off those too, but not from under the pointer or his open menu
   /// (`settle`), and a walk that stays clear goes on.
   func setKeepOut(_ r: CGRect?, composer: Bool = false, controls c: [CGRect] = []) {
+    pageArea = (r, composer, c)
+    placeAroundSheets()
+  }
+
+  private func placeAroundSheets() {
+    var (r, composer, c) = pageArea
+    if let app = NSApp, !app.isHidden {
+      for sheet in app.windows where sheet.isSheet && sheet.isVisible && sheet.occlusionState.contains(.visible) {
+        if let box = r { c.append(box) }
+        r = sheet.frame
+        composer = false
+      }
+    }
     let sameBox = r == keepOut && (r != nil && composer) == keepOutIsComposer
     guard !sameBox || c != pageControls else { return }
     let boxGone = keepOut != nil && r == nil

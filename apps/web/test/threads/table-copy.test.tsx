@@ -1,0 +1,23 @@
+import { fireEvent, render } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { DelimitedTable } from '../../src/features/threads/DelimitedTable.tsx'
+import { cellClipboard } from '../../src/lib/tableClipboard.ts'
+
+it('keeps words selectable until a drag crosses cells, then copies the picked range', () => {
+  const row = ['two words', '-', '-5%', '-1,200.50', '+49 170', '-€12', '+1+2']
+  const { container, unmount } = render(<DelimitedTable rows={[row]} />)
+  const cells = Array.from(container.querySelectorAll('th'))
+  const picked = () => Array.from(container.querySelectorAll<HTMLTableCellElement>('[data-picked]'))
+  const mouse = { pointerType: 'mouse', isPrimary: true, buttons: 1 }
+  expect(fireEvent.pointerDown(cells[0], mouse)).toBe(true)
+  window.getSelection()?.selectAllChildren(cells[0])
+  fireEvent.pointerMove(cells[0], mouse)
+  fireEvent.pointerOver(cells[0], mouse)
+  expect(picked()).toHaveLength(0)
+  expect(window.getSelection()?.toString()).toBe('two words')
+  fireEvent.pointerOver(cells[6], mouse)
+  fireEvent.pointerUp(cells[6], { ...mouse, buttons: 0 })
+  expect(window.getSelection()?.isCollapsed).toBe(true)
+  expect(cellClipboard([picked()]).plain).toBe("two words\t-\t-5%\t-1,200.50\t+49 170\t-€12\t'+1+2")
+  unmount()
+})

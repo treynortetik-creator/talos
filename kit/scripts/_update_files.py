@@ -63,7 +63,8 @@ def memory_rules_left(agent, from_rel, to_rel):
 
 
 def agent_files(release):
-    out = []
+    # VERSION lives at the top of a release and follows the same copy and undo as the files inside agent-files/.
+    out = ["VERSION"] if os.path.isfile(os.path.join(release, "VERSION")) else []
     for folder in ("agent-files", MEMORY_DIR):
         base = os.path.join(release, folder)
         for dp, dn, fn in os.walk(base):
@@ -74,6 +75,8 @@ def agent_files(release):
 
 
 def stock(release, rel):
+    if rel == "VERSION":
+        return os.path.join(release, rel)
     return os.path.join(release, MEMORY_DIR if rel == MEMORY_RULES else "agent-files", *rel.split("/"))
 
 
@@ -151,6 +154,8 @@ def sync_agent_files(agent, new_rel, old_rel, tag, record=None, save=None):
     todo = []
     for rel in agent_files(new_rel):
         src, dst = stock(new_rel, rel), os.path.join(agent, rel)
+        if rel == "VERSION" and not os.path.isfile(dst):
+            continue                # only refresh the copy left by a kit install
         if rel == MEMORY_RULES and has_own_memory_rules(agent):
             continue                # not placed, or left as it is; never recorded, so no undo touches it
         why = why_not_ours(agent, rel)

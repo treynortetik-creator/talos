@@ -290,6 +290,8 @@ export const WEB_FEATURE_ANOTHER_SERVER = 'another-server/1'
 export const MAC_SETTINGS_TEXT_SIZES = ['default', 'large', 'larger', 'largest'] as const
 
 const MacSwitchKey = z.enum(MAC_SETTING_SWITCH_KEYS)
+// The original choices keep their boolean values for older pages and Macs.
+const MacAwake = z.union([z.boolean(), z.literal('working')])
 const MacCharacterSize = z.enum(MAC_CHARACTER_SIZES)
 const MacQuitShortcut = z.enum(MAC_QUIT_SHORTCUTS)
 /** null = the default thread. Whether the thread exists is the Mac app's to check (`unknown_thread`). */
@@ -312,6 +314,7 @@ export const NativeMacSettingsGet = msg('mac_settings_get', {})
  */
 export const NativeMacSettingsSet = z.discriminatedUnion('key', [
   msg('mac_settings_set', { req: CompanionReq, key: MacSwitchKey, value: z.boolean() }),
+  msg('mac_settings_set', { req: CompanionReq, key: z.literal('keep_awake_on_ac'), value: MacAwake }),
   msg('mac_settings_set', { req: CompanionReq, key: z.literal('character_size'), value: MacCharacterSize }),
   msg('mac_settings_set', { req: CompanionReq, key: z.literal('quit_shortcut'), value: MacQuitShortcut }),
   msg('mac_settings_set', { req: CompanionReq, key: z.literal('notify_thread'), value: MacNotifyThread }),
@@ -662,6 +665,7 @@ const MacNote = z.string().nullable()
 export const MacSettingsRowValue = z
   .discriminatedUnion('key', [
     z.object({ key: MacSwitchKey, value: z.boolean(), locked: MacLocked, note: MacNote }),
+    z.object({ key: z.literal('keep_awake_on_ac'), value: MacAwake, locked: MacLocked, note: MacNote }),
     z.object({ key: z.literal('character_size'), value: MacCharacterSize, locked: MacLocked, note: MacNote }),
     z.object({ key: z.literal('quit_shortcut'), value: MacQuitShortcut, locked: MacLocked, note: MacNote }),
     z.object({ key: z.literal('notify_thread'), value: MacNotifyThread, locked: MacLocked, note: MacNote }),

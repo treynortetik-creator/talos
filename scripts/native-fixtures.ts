@@ -65,6 +65,8 @@ type Direction = 'web_to_native' | 'native_to_web'
 const MAC_VALID: Array<[Direction, unknown]> = [
   ['web_to_native', { type: 'mac_settings_get' }],
   ...MAC_SETTING_SWITCH_KEYS.map((k): [Direction, unknown] => ['web_to_native', macSet(k, false)]),
+  ['web_to_native', macSet('keep_awake_on_ac', false)],
+  ['web_to_native', macSet('keep_awake_on_ac', 'working')],
   ['web_to_native', macSet('character_size', 'standard')],
   ['web_to_native', macSet('character_size', 'mini')],
   ...MAC_QUIT_SHORTCUTS.map((v): [Direction, unknown] => ['web_to_native', macSet('quit_shortcut', v)]),

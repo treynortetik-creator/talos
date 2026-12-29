@@ -71,6 +71,25 @@ export class WaitingMessages {
     private readonly store: WorkerStore,
   ) {}
 
+  /** A recent delivery is still pending. An offer waiting for the owner is no longer being delivered. */
+  hasDelivery(): boolean {
+    try {
+      const now = this.ctx.clock.now()
+      const since = now - 15 * 60_000
+      return (
+        this.store.hasWaiting(since, now) ||
+        !!this.ctx.store.db
+          .query(
+            `SELECT 1 FROM main_inbound WHERE batch_id IS NULL AND was_claimed IS NULL
+             AND COALESCE(arrived_at, owner_at) BETWEEN ? AND ? LIMIT 1`,
+          )
+          .get(since, now)
+      )
+    } catch {
+      return false
+    }
+  }
+
   private waiting(thread: string): Waiting[] {
     const { ctx, store } = this
     const found = new Map<string, Copy[]>()

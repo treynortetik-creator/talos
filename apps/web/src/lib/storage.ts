@@ -10,10 +10,10 @@ export interface Storage {
   put(store: StoreName, key: string, value: unknown): Promise<void>
   del(store: StoreName, key: string): Promise<void>
   /**
-   * Like `put`, but the value is durable the moment this returns. For a page that is going away (pagehide): an IndexedDB
-   * request issued then is not reliably delivered before the renderer is torn down. Optional; callers fall back to `put`.
+   * Like `put`, with an immediate local copy when available. Resolves false if neither store took it.
+   * A page closing during an IndexedDB write can recover the local copy on its next visit.
    */
-  putSync?(store: StoreName, key: string, value: unknown): void
+  putSync?(store: StoreName, key: string, value: unknown): undefined | Promise<boolean>
   /** Every value in the store, in key order. */
   all<T>(store: StoreName): Promise<T[]>
   /** Includes drafts saved just as the last page closed, without reading any file contents. */
@@ -345,8 +345,12 @@ export function createIdbStorage(): Storage {
         if (raw) {
           // A write made as the last page went away: newer than anything in IndexedDB. Promote it, then drop the mirror.
           const value = JSON.parse(raw) as T
-          await run(store, (d) => d.put(store, value, key), key)
-          dropPending(store, key, raw)
+          try {
+            await run(store, (d) => d.put(store, value, key), key)
+            dropPending(store, key, raw)
+          } catch {
+            // The local copy is still the newest even if the database is full.
+          }
           return value
         }
       } catch {}
@@ -357,20 +361,26 @@ export function createIdbStorage(): Storage {
       dropPending(store, key)
       await run(store, (d) => d.put(store, value, key), key)
     },
-    putSync(store, key, value) {
-      if (refused(store, key)) return
+    async putSync(store, key, value) {
+      if (refused(store, key)) return false
       let raw: string | undefined
+      const local = ls()
       try {
-        raw = JSON.stringify(value)
-        ls()?.setItem(pendingKey(store, key), raw)
+        if (local) {
+          raw = JSON.stringify(value)
+          local.setItem(pendingKey(store, key), raw)
+        }
       } catch {
-        raw = undefined // over quota or no localStorage: the IndexedDB put below is all there is
+        raw = undefined
+        dropPending(store, key)
       }
-      void run(store, (d) => d.put(store, value, key), key)
-        .then(() => {
-          if (raw !== undefined) dropPending(store, key, raw)
-        })
-        .catch(() => {})
+      try {
+        await run(store, (d) => d.put(store, value, key), key)
+        if (raw !== undefined) dropPending(store, key, raw)
+        return true
+      } catch {
+        return raw !== undefined
+      }
     },
     async del(store, key) {
       dropPending(store, key)

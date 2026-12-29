@@ -29,6 +29,7 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import {
   type AttachmentRefT,
+  editableDocument,
   FILES_FOLDER_WORDING,
   FILES_IMAGE_MAX,
   FILES_LIST_MAX,
@@ -633,6 +634,9 @@ export class FilesService {
         return {
           ...base,
           kind: 'text',
+          ...(editableDocument(f.path) && (st.mode & 0o111 || !(st.mode & 0o200) || !editableDocument(real))
+            ? { read_only: true }
+            : {}),
           text,
           offset,
           next_offset: next,

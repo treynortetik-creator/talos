@@ -31,6 +31,8 @@ export type BridgeStatusFile = {
     trouble?: RelayTrouble | null
   }
   queue_depth: number
+  /** A schedule is running or a message awaits delivery to an agent. */
+  work_pending?: boolean
   /** The oldest owner message this session was told about and has not touched yet (ISO), null for none (packages/protocol supervisor.ts, MAIN_START). */
   unseen_oldest_at: string | null
   /** What the owner saved. */
@@ -108,6 +110,7 @@ export const STATUS_KEYS = [
   'mode',
   'relay',
   'queue_depth',
+  'work_pending',
   'unseen_oldest_at',
   'permission_relay',
   'permission_relay_declared',
@@ -128,7 +131,13 @@ export const STATUS_FRESH_MS = 45_000
 
 export type StatusSnapshot = Pick<
   BridgeStatusFile,
-  'mode' | 'relay' | 'queue_depth' | 'unseen_oldest_at' | 'permission_relay' | 'permission_relay_declared'
+  | 'mode'
+  | 'relay'
+  | 'queue_depth'
+  | 'work_pending'
+  | 'unseen_oldest_at'
+  | 'permission_relay'
+  | 'permission_relay_declared'
 > & { governor?: GovernorStateT | null; last_owner_at?: string | null; last_stop_at?: string | null }
 
 const defaultAlive = (pid: number) => {
@@ -169,6 +178,7 @@ export function parseStatusFile(raw: unknown): BridgeStatusFile | undefined {
       last_close_code: typeof relay.last_close_code === 'number' ? relay.last_close_code : null,
       trouble: parseTrouble(relay.trouble),
     },
+    work_pending: o.work_pending === true,
     queue_depth: typeof o.queue_depth === 'number' ? o.queue_depth : 0,
     // an older bridge never wrote it: null, which a reader takes as "nothing known", never as a stalled session
     unseen_oldest_at:
@@ -370,6 +380,7 @@ export class StatusWriter {
         mode,
         relay: body.relay,
         queue_depth: body.queue_depth,
+        work_pending: body.work_pending ?? false,
         unseen_oldest_at: body.unseen_oldest_at,
         permission_relay: body.permission_relay,
         ...(body.permission_relay_declared === undefined

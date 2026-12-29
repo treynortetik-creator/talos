@@ -182,14 +182,34 @@ export function serializeTableElementToHtml(table: HTMLTableElement): string {
 
 // ---- the clipboard -------------------------------------------------------------------------------------------------
 
+/** A rectangular selection. Keep spacing in files and treat formula-like text as text in a spreadsheet. */
+export function cellClipboard(rows: HTMLTableCellElement[][]) {
+  const values = rows.map((row) =>
+    row.map((cell) => {
+      const text = cell.classList.contains('whitespace-pre') ? cell.textContent : cellText(cell)
+      if (/^\s*[+-][\p{Nd}.,\s%\p{Sc}]*$/u.test(text)) return text
+      return /^\s*[=+@-]/.test(text) ? `'${text}` : text
+    }),
+  )
+  const quote = (v: string) => (/[\t\r\n"]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v)
+  const plain = values.map((r) => r.map(quote).join('\t')).join('\n')
+  const row = (r: string[]) => `<tr>${r.map((v) => `<td>${escapeHtml(v)}</td>`).join('')}</tr>`
+  return { plain, html: `<table style="white-space:pre-wrap">${values.map(row).join('')}</table>` }
+}
+
 /** Call it straight from the tap: Safari refuses a clipboard write that starts later. False when the copy was refused. */
-export async function copyTable(table: HTMLTableElement): Promise<boolean> {
+export async function copyTable(table: HTMLTableElement, rows?: HTMLTableCellElement[][]): Promise<boolean> {
   try {
-    const html = `<meta charset="utf-8">${serializeTableElementToHtml(table)}`
+    const selected = rows && cellClipboard(rows)
+    const html = `<meta charset="utf-8">${selected?.html ?? serializeTableElementToHtml(table)}`
+    const plain = selected?.plain ?? serializeTableElementToMarkdown(table)
     await navigator.clipboard.write([
       new ClipboardItem({
         'text/html': new Blob([html], { type: 'text/html' }),
-        'text/plain': new Blob([serializeTableElementToMarkdown(table)], { type: 'text/plain' }),
+        'text/plain': new Blob([plain], { type: 'text/plain' }),
+        ...(selected && ClipboardItem.supports?.('text/tab-separated-values')
+          ? { 'text/tab-separated-values': new Blob([plain], { type: 'text/tab-separated-values' }) }
+          : {}),
       }),
     ])
     return true

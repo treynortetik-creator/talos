@@ -56,7 +56,7 @@ public enum MacSettingsGate {
     case .openWindowAtLaunch: return .on(f.config.openWindowAtLaunch)
     case .showInDock: return .on(f.dockIcon)
     case .quitShortcut: return .quit(f.quitShortcut)
-    case .keepAwakeOnAC: return .on(f.config.keepAwakeOnAC)
+    case .keepAwakeOnAC: return f.config.awakeMode == .working ? .whileWorking : .on(f.config.keepAwakeOnAC)
     case .autoUpdate: return .on(f.config.autoUpdate)
     case .characterShow: return .on(f.character)
     case .characterWander: return .on(f.wander)

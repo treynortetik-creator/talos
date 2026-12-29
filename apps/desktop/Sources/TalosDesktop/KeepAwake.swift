@@ -2,15 +2,16 @@ import AppKit
 import Foundation
 import IOKit.ps
 import IOKit.pwr_mgt
+import TalosDesktopCore
 
-/// "Keep this Mac awake while plugged in" (audit D63). While the switch is on AND the Mac runs on AC power, Talos holds one
-/// `PreventUserIdleSystemSleep` assertion, so an idle Mac (the usual cause of "Mac offline") stays awake. It lets go the
-/// moment the Mac runs on battery or UPS, when the switch goes off, and when Talos quits. It stops idle sleep only: a
-/// closed lid, Sleep from the Apple menu and low battery still sleep the Mac. The display may still turn off.
-/// The seams are protocols so the rules are tested without touching the real power system.
+/// Only idle sleep is prevented. The screen can turn off and a closed lid can still put the Mac to sleep.
 protocol PowerSource {
-  /// True only for mains power. Battery and UPS are false.
   var onAC: Bool { get }
+  var batteryPercent: Int? { get }
+}
+
+extension PowerSource {
+  var batteryPercent: Int? { nil }
 }
 
 protocol SleepAssertions {
@@ -25,17 +26,17 @@ final class KeepAwake: ObservableObject {
     case off
     /// On, holding the assertion now.
     case holding
-    /// On, but the Mac is on battery: nothing is held.
     case waitingForPower
-    /// On and plugged in, but macOS refused the assertion.
     case failed
   }
 
   static let shared = KeepAwake(power: SystemPower(), assertions: SystemAssertions())
-  static let reason = "Talos keeps this Mac awake while it is plugged in"
+  enum Work: Hashable { case sessions, update, serverMove(UUID) }
+  private var active = Set<Work>()
+  private var grace: Task<Void, Never>?
+  private var mode = DesktopConfig.AwakeMode.never
 
   @Published private(set) var status: Status = .off
-  private(set) var enabled = false
   private var held: UInt32?
   private let power: PowerSource
   private let assertions: SleepAssertions
@@ -52,8 +53,8 @@ final class KeepAwake: ObservableObject {
   var holdsAssertion: Bool { held != nil }
 
   /// Called once at launch with the saved setting: also starts listening for power changes and for quit.
-  func start(enabled: Bool) {
-    self.enabled = enabled
+  func start(mode: DesktopConfig.AwakeMode) {
+    self.mode = mode
     if !started {
       started = true
       terminateObserver = NotificationCenter.default.addObserver(
@@ -66,9 +67,29 @@ final class KeepAwake: ObservableObject {
     reconcile()
   }
 
-  func setEnabled(_ on: Bool) {
-    enabled = on
+  func setEnabled(_ on: Bool) { setMode(on ? .pluggedIn : .never) }
+
+  func setMode(_ mode: DesktopConfig.AwakeMode) {
+    self.mode = mode
     reconcile()
+  }
+
+  /// Only the last finish starts the countdown. Another start during it keeps the same assertion.
+  func work(_ kind: Work, running: Bool) {
+    if running {
+      guard active.insert(kind).inserted else { return }
+      grace?.cancel()
+      grace = nil
+    } else {
+      guard active.remove(kind) != nil, active.isEmpty else { return }
+      grace = Task { [weak self] in
+        do { try await Task.sleep(for: .seconds(3_600)) } catch { return }
+        guard !Task.isCancelled else { return }
+        self?.grace = nil
+        if self?.mode == .working { self?.reconcile() }
+      }
+    }
+    if mode == .working { reconcile() }
   }
 
   /// The power source changed (plugged in, unplugged).
@@ -76,7 +97,9 @@ final class KeepAwake: ObservableObject {
 
   /// Quit: let go for good.
   func shutdown() {
-    enabled = false
+    grace?.cancel()
+    grace = nil
+    mode = .never
     reconcile()
     if let s = powerLoopSource {
       CFRunLoopRemoveSource(CFRunLoopGetMain(), s, .defaultMode)
@@ -85,39 +108,24 @@ final class KeepAwake: ObservableObject {
   }
 
   private func reconcile() {
-    let wantHeld = enabled && power.onAC
-    if wantHeld {
-      if held == nil { held = assertions.take(reason: Self.reason) }
+    let wanted = mode == .pluggedIn || (mode == .working && (!active.isEmpty || grace != nil))
+    if wanted && (power.onAC || (mode == .working && (power.batteryPercent ?? 0) >= 20)) {
+      if held == nil { held = assertions.take(reason: "Keep my Mac awake for my agent") }
       status = held == nil ? .failed : .holding
     } else {
       if let id = held {
         assertions.release(id)
         held = nil
       }
-      status = enabled ? .waitingForPower : .off
+      status = wanted ? .waitingForPower : .off
     }
   }
 
-  /// The line under the switch in Settings.
-  /// General's one conditional line: nothing while it works or is off, a sentence when it can't hold the Mac awake right now.
   static func stateNote(_ s: Status) -> String? {
     switch s {
     case .off, .holding: return nil
-    case .waitingForPower: return "On battery now, so Talos is not holding your Mac awake."
-    case .failed: return "macOS refused just now. Talos will try again when the power changes."
-    }
-  }
-
-  /// The switch's own words: a Mac without a battery has no lid and is always plugged in.
-  static func title(battery: Bool) -> String { battery ? "Keep my Mac awake while it's plugged in" : "Keep my Mac awake" }
-  static func scope(battery: Bool) -> String { "Only while Talos is open." + (battery ? " Closing the lid can still put it to sleep." : "") }
-
-  static func caption(_ s: Status) -> String {
-    let base = "Stops the Mac from sleeping on its own while it is plugged in. A closed lid, Sleep from the Apple menu and low battery can still put it to sleep."
-    switch s {
-    case .off, .holding: return base
-    case .waitingForPower: return base + " On battery now, so Talos is not holding it awake."
-    case .failed: return base + " macOS refused the request just now. Talos will try again when the power changes."
+    case .waitingForPower: return "Plug in your Mac to keep it awake now."
+    case .failed: return "Your Mac couldn’t stay awake this time."
     }
   }
 }
@@ -138,6 +146,22 @@ struct SystemPower: PowerSource {
       let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?
     else { return false }  // can't tell: don't hold the Mac awake
     return type == kIOPSACPowerValue
+  }
+
+  var batteryPercent: Int? {
+    guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+      let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?, type == kIOPSBatteryPowerValue,
+      let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
+    else { return nil }
+    for source in list {
+      guard let battery = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+        battery[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+        let current = battery[kIOPSCurrentCapacityKey] as? Int,
+        let full = battery[kIOPSMaxCapacityKey] as? Int, full > 0, (0...full).contains(current)
+      else { continue }
+      return current * 100 / full
+    }
+    return nil
   }
 
   /// Calls `changed` on the main run loop whenever the power source changes.

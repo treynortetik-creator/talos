@@ -1,8 +1,13 @@
+import { useRef } from 'react'
+import { TableCopyButtons } from './TableCopy.tsx'
+
 /** The table a .csv or .tsv reads as, in a reply card and under Files. */
 export function DelimitedTable({ rows }: { rows: string[][] }) {
+  const box = useRef<HTMLDivElement>(null)
   const [head = [], ...body] = rows
   return (
-    <div className="max-h-80 overflow-auto bg-surface">
+    <div ref={box} className="max-h-80 overflow-auto bg-surface">
+      <TableCopyButtons box={box} />
       <table className="w-max min-w-full border-collapse text-left text-sm text-text" data-testid="text-table">
         <thead>
           <tr>

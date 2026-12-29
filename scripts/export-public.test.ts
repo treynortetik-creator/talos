@@ -30,8 +30,8 @@ const tmp = (p: string) => {
   temps.push(d)
   return d
 }
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+const git = (cwd: string, ...a: string[]) =>
+  execFileSync('git', ['-c', 'maintenance.auto=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], {
     cwd,
     env: cleanEnv,
     encoding: 'utf8',

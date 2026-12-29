@@ -995,6 +995,7 @@ export const MemoryReadFrame = ownerFrame('memory.read', {
 })
 /** Byte-fit; `text` cut on a UTF-8 code-point boundary; `links` on the first chunk only (<= 128 KiB, dropped first). */
 export const MemoryFileFrame = frame('memory.file', {
+  read_only: z.boolean().optional(),
   request_id: Ulid,
   root_id: MemoryRootId,
   path: MemoryPath,
@@ -1114,6 +1115,7 @@ export const FilesReadFrame = ownerFrame('files.read', {
  * string: a kind the app does not know shows as binary.
  */
 export const FilesFileFrame = frame('files.file', {
+  read_only: z.boolean().optional(),
   request_id: Ulid,
   thread_id: ThreadId,
   path: FilesPath,

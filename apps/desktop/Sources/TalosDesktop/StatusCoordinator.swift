@@ -27,6 +27,7 @@ final class StatusCoordinator: ObservableObject {
   private var bag = Set<AnyCancellable>()
   /// The menu's status line reads these two, and `helperStuck`, beside the summary.
   private(set) var bridge: BridgeStatus.Health?
+  @Published private(set) var connectedBridgeStart: Date?
   /// The company's network keeps the live bridge off the server: for the page's banner (`tellAgentNow`).
   private(set) var network: NetworkAsk?
   private(set) var relayOK: Bool?
@@ -39,6 +40,8 @@ final class StatusCoordinator: ObservableObject {
   private(set) var companionInputs = CompanionInputs()
   /// nil until the first `readBridge` has returned: the companion decides nothing about quiet before that.
   private var bridgeRead = false
+  private var bridgeWorking = false
+  private var threadBackgroundStartedAt: Date?
   /// The helper's published phase (`supervisor-status.json`) is stopped; read with the bridge's status.
   private var helperStopped = false
   /// The helper's published `needsYou` is a current stuck (SDK Main only; the app's own supervisor never sees it).
@@ -179,20 +182,28 @@ final class StatusCoordinator: ObservableObject {
       let cfgData = FileManager.default.contents(atPath: home + "/config.json")
       let name = CrashPost.readAppConfig(cfgData).agentName
       let qw = QuietWindow.read(cfgData)
-      let h = BridgeStatus.readHealth(data, now: Date())
-      let down = h == .relayDown ? data.flatMap(BridgeStatus.decode) : nil
+      let status = data.flatMap(BridgeStatus.decode)
+      let h = status?.health(now: Date(), pidAlive: BridgeStatus.processAlive)
+      let down = h == .relayDown ? status : nil
       let trouble = down?.relayTrouble
       let network = trouble?.networkAsk(host: nil) == nil
         ? nil : trouble?.networkAsk(host: JoinUndo.currentHost(bridgeEnv: try? String(contentsOfFile: home + "/bridge.env", encoding: .utf8)))
       let supStatus = FileManager.default.contents(atPath: home + "/" + SdkMainStop.statusFile)
       let stopped = SdkMainStop.helperStopped(supStatus)
       let stuck = SdkMainStop.helperStuck(supStatus)
-      let sdk = SdkMenu.snapshot(threads: SdkMenu.configThreads(cfgData), workers: SdkWorkers.read(talosHome: home), bridge: h)
+      let workers = SdkWorkers.read(talosHome: home)
+      let sdk = SdkMenu.snapshot(threads: SdkMenu.configThreads(cfgData), workers: workers, bridge: h)
+      let threadBusy = if case .ok(let threads) = workers { threads.values.contains { $0.state == "busy" } } else { false }
+      let backgroundStart: Date? = if case .ok(let threads) = workers { threads.values.compactMap(\.backgroundStartedAt).max() } else { nil }
       await MainActor.run {
         self.setIfChanged(\.sdk, to: sdk)
         // The agent just lost the Talos server: ask the server now, so the menu does not say "connected" for up to a minute (#1899).
         let justCut = h == .relayDown && self.bridge == .healthy
         self.bridge = h
+        self.setIfChanged(\.connectedBridgeStart, to: h == .healthy ? status?.startedAt : nil)
+        let recent = status?.unseenOldestAt.map { (0...900).contains(self.now().timeIntervalSince($0)) } == true
+        self.bridgeWorking = !sdk.stale && (threadBusy || status?.workPending == true || recent)
+        self.threadBackgroundStartedAt = sdk.stale ? nil : backgroundStart
         self.network = network
         // A working link, a blocked network or a refusal has its own explanation.
         switch down?.relayCause {
@@ -301,6 +312,17 @@ final class StatusCoordinator: ObservableObject {
       feed: WebController.shared.companionFeed, pageStatus: WebController.shared.companionPageStatus,
       threads: WebController.shared.threads.map { CompanionThreadRef(id: $0.id, name: $0.name) },
       windowIsKey: WebController.shared.windowIsKey, onSdk: st.mainRuntime == .sdk)
+    let paneBusy = model.workers?.snapshot().threads.values.contains { $0.state == "busy" } == true
+    let mainBusy = st.sdkMainBusy || st.agentActivity == "busy"
+    let feed = companionInputs.feed
+    // The page also shows a command moved to the background as busy. The host distinguishes it from a turn.
+    let liveTurn = st.sdkBackgroundStartedAt == nil && feed?.link == .online && feed?.macOnline == true && feed?.busy == true
+    let at = now()
+    let background = [threadBackgroundStartedAt, st.sdkBackgroundStartedAt].contains { start in
+      guard let start else { return false }
+      return (0..<(12.0 * 3600)).contains(at.timeIntervalSince(start))
+    }
+    KeepAwake.shared.work(.sessions, running: bridgeWorking || mainBusy || paneBusy || liveTurn || background)
     onCompanionChange?()
   }
 
