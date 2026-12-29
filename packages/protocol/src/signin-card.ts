@@ -81,7 +81,6 @@ export const SignInAnswerFile = z.strictObject({
   at: IsoTs,
   proof: DialogProof.extend({ signed: z.string().min(1).max(8192) }),
 })
-export type SignInAnswerFileT = z.infer<typeof SignInAnswerFile>
 
 /**
  * signin-app.json. `owner_at` is when the bridge last received a signed message from the owner. `posted` is the id of the link

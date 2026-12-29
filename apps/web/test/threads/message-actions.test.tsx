@@ -52,38 +52,36 @@ describe('message actions failed rows', () => {
     return { client, meta, ...view }
   }
 
-  describe('D5 failed rows', () => {
-    const failedClient = () => {
-      const client = setup({}) as unknown as TalosClient & {
-        discardMessage: ReturnType<typeof vi.fn>
-        retryMessage: ReturnType<typeof vi.fn>
-      }
-      client.discardMessage = vi.fn(async () => {})
-      client.retryMessage = vi.fn()
-      return client
+  const failedClient = () => {
+    const client = setup({}) as unknown as TalosClient & {
+      discardMessage: ReturnType<typeof vi.fn>
+      retryMessage: ReturnType<typeof vi.fn>
     }
-    const owner = (over: Partial<MessageT> = {}) => msg({ author: 'owner', text: 'my long words', ...over })
+    client.discardMessage = vi.fn(async () => {})
+    client.retryMessage = vi.fn()
+    return client
+  }
+  const owner = (over: Partial<MessageT> = {}) => msg({ author: 'owner', text: 'my long words', ...over })
 
-    it('Edit discards it and puts the text and files back in the box', async () => {
-      const meta = createMetaStore()
-      const att = {
-        media_id: 'md_a',
-        kind: 'file',
-        role: 'attachment',
-        mime: 'text/plain',
-        name: 'a.txt',
-        size: 1,
-        sha256: '0'.repeat(64),
-      }
-      const m = owner({ attachments: [att as never] })
-      meta.setState({ failed: { [m.id]: 'retry' } })
-      const client = failedClient()
-      mount(m, client, meta)
-      fireEvent.click(screen.getByTestId('send-failed-edit'))
-      await waitFor(() => expect(client.discardMessage).toHaveBeenCalledWith(m.id))
-      expect(useComposerStore.getState().prefill.general).toEqual({ text: 'my long words', mode: 'append' })
-      expect(useComposerStore.getState().chips.general?.[0]).toMatchObject({ name: 'a.txt', state: 'ready' })
-    })
+  it('Edit discards it and puts the text and files back in the box', async () => {
+    const meta = createMetaStore()
+    const att = {
+      media_id: 'md_a',
+      kind: 'file',
+      role: 'attachment',
+      mime: 'text/plain',
+      name: 'a.txt',
+      size: 1,
+      sha256: '0'.repeat(64),
+    }
+    const m = owner({ attachments: [att as never] })
+    meta.setState({ failed: { [m.id]: 'retry' } })
+    const client = failedClient()
+    mount(m, client, meta)
+    fireEvent.click(screen.getByTestId('send-failed-edit'))
+    await waitFor(() => expect(client.discardMessage).toHaveBeenCalledWith(m.id))
+    expect(useComposerStore.getState().prefill.general).toEqual({ text: 'my long words', mode: 'append' })
+    expect(useComposerStore.getState().chips.general?.[0]).toMatchObject({ name: 'a.txt', state: 'ready' })
   })
 })
 
@@ -130,21 +128,19 @@ describe('quote selection', () => {
     vi.stubGlobal('getSelection', () => ({ isCollapsed: false, anchorNode: node, toString: () => str }))
   }
 
-  describe('quote selection (#544)', () => {
-    it('on a phone quotes the selected passage from the menu, not the start of the message, and keeps the reply target', async () => {
-      vi.stubGlobal('matchMedia', (q: string) => ({ matches: /coarse|hover: none/.test(q), media: q }))
-      mount()
-      select('Epsilon zeta eta theta.')
-      fireEvent.pointerDown(screen.getByTestId('msg-actions'), { pointerType: 'mouse' })
-      fireEvent.click(screen.getByTestId('msg-actions'))
-      fireEvent.click(await screen.findByTestId('msg-quote-selection'))
-      expect(useComposerStore.getState().replyTo.general).toEqual({
-        id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U3',
-        author: 'agent',
-        excerpt: 'Epsilon zeta eta theta.',
-      })
-      expect(screen.getByTestId('reply-bar').textContent).toContain('Epsilon zeta')
+  it('on a phone quotes the selected passage from the menu, not the start of the message, and keeps the reply target', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: /coarse|hover: none/.test(q), media: q }))
+    mount()
+    select('Epsilon zeta eta theta.')
+    fireEvent.pointerDown(screen.getByTestId('msg-actions'), { pointerType: 'mouse' })
+    fireEvent.click(screen.getByTestId('msg-actions'))
+    fireEvent.click(await screen.findByTestId('msg-quote-selection'))
+    expect(useComposerStore.getState().replyTo.general).toEqual({
+      id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U3',
+      author: 'agent',
+      excerpt: 'Epsilon zeta eta theta.',
     })
+    expect(screen.getByTestId('reply-bar').textContent).toContain('Epsilon zeta')
   })
 })
 
@@ -177,28 +173,24 @@ describe('review pkg c', () => {
     )
   }
 
-  describe('Edit on a failed message', () => {
-    it('adds the words after a draft that is already in the box instead of replacing it', async () => {
-      mount(msg(), failedClient(), true)
-      const box = screen.getByLabelText('Message') as HTMLTextAreaElement
-      fireEvent.change(box, { target: { value: 'my new draft' } })
-      fireEvent.click(screen.getByTestId('send-failed-edit'))
-      await waitFor(() => expect(box.value).toContain('doomed words'))
-      expect(box.value).toContain('my new draft')
-    })
+  it('adds the words after a draft that is already in the box instead of replacing it', async () => {
+    mount(msg(), failedClient(), true)
+    const box = screen.getByLabelText('Message') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'my new draft' } })
+    fireEvent.click(screen.getByTestId('send-failed-edit'))
+    await waitFor(() => expect(box.value).toContain('doomed words'))
+    expect(box.value).toContain('my new draft')
   })
 
-  describe('the inbox box', () => {
-    it('keeps the words and says why when the app refuses the message (over 32,000 characters)', async () => {
-      const client = setup({ inbox: [makeItem()] })
-      vi.spyOn(client, 'sendMessage').mockRejectedValue(new TalosClientError('too_large', 'That message is too long.'))
-      renderWith(<InboxScreen />, client)
-      const box = screen.getByRole('textbox', { name: 'Ask Talos about your inbox' }) as HTMLInputElement
-      await userEvent.type(box, 'a long question')
-      await userEvent.click(screen.getByRole('button', { name: 'Send' }))
-      expect((await screen.findByTestId('inbox-ask-error')).textContent).toContain('too long')
-      expect(box.value).toBe('a long question')
-    })
+  it('keeps the words and says why when the app refuses the message (over 32,000 characters)', async () => {
+    const client = setup({ inbox: [makeItem()] })
+    vi.spyOn(client, 'sendMessage').mockRejectedValue(new TalosClientError('too_large', 'That message is too long.'))
+    renderWith(<InboxScreen />, client)
+    const box = screen.getByRole('textbox', { name: 'Ask Talos about your inbox' }) as HTMLInputElement
+    await userEvent.type(box, 'a long question')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect((await screen.findByTestId('inbox-ask-error')).textContent).toContain('too long')
+    expect(box.value).toBe('a long question')
   })
 })
 
@@ -218,20 +210,18 @@ describe('v6fu review', () => {
     ...over,
   })
 
-  describe('a search hit for a card that is not in the store (finding 12)', () => {
-    const cardRow = (over: Partial<MessageT> = {}) =>
-      row({ kind: 'card', card_id: `c_${'0'.repeat(26)}`, text: 'Send the invoice\nTo the venue, $240', ...over })
+  const cardRow = (over: Partial<MessageT> = {}) =>
+    row({ kind: 'card', card_id: `c_${'0'.repeat(26)}`, text: 'Send the invoice\nTo the venue, $240', ...over })
 
-    it('renders the card heading from the history row, with no action buttons', () => {
-      const client = setup()
-      renderWith(
-        <MessageView message={cardRow()} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />,
-        client,
-      )
-      const el = screen.getByTestId('msg-card-past')
-      expect(el.textContent).toContain('Send the invoice')
-      expect(el.textContent).toContain('To the venue, $240')
-      expect(el.querySelectorAll('button')).toHaveLength(0)
-    })
+  it('renders the card heading from the history row, with no action buttons', () => {
+    const client = setup()
+    renderWith(
+      <MessageView message={cardRow()} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />,
+      client,
+    )
+    const el = screen.getByTestId('msg-card-past')
+    expect(el.textContent).toContain('Send the invoice')
+    expect(el.textContent).toContain('To the venue, $240')
+    expect(el.querySelectorAll('button')).toHaveLength(0)
   })
 })

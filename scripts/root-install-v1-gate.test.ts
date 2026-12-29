@@ -1,9 +1,6 @@
-// The installer's real gate, run on a carried kit 1.x agent folder. The other root-install tests replace the gate with
-// TALOS_INSTALL_GATE_CMD=true (it takes minutes), so none of them ever runs the kit's self-test where the owner's install
-// runs it: in an upgraded folder, with the owner's own notes, memory and settings beside the kit's code. A kit test that
-// assumes it runs in the kit repo (the weekly wiki check read $KIT/wiki, which in an agent folder is the owner's notes) passes
-// there and fails here, and the gate failed for every kit 1.x carry without CI seeing it. This runs the whole gate once: self-test.sh's own
-// checks, then every suite it names, side by side (the owner's run takes them one after the other, which costs eight minutes).
+// The installer's real gate, run on a carried kit 1.x agent folder, where the owner's notes and settings sit beside the kit's code.
+// The other root-install tests stub the gate (it takes minutes), so a kit test that assumes the kit repo (the weekly wiki check read
+// $KIT/wiki) passed in CI and failed there. This runs self-test.sh's checks and every suite it names, side by side.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'

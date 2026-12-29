@@ -238,10 +238,6 @@ export type CompanionFeedHandle = {
   stop(): void
   /** Sends now if the frame changed (or always, with `force`). Tests use it; the page never needs to. */
   flush(force?: boolean): void
-  /** Frames the bridge refused to send (an invalid frame returns false and logs nothing). */
-  readonly dropped: number
-  /** Frames the bridge took. */
-  readonly sent: number
 }
 
 export function startCompanionFeed(
@@ -273,8 +269,6 @@ export function startCompanionFeed(
   let lastKey = ''
   let timer: ReturnType<typeof setTimeout> | null = null
   let stopped = false
-  let dropped = 0
-  let sent = 0
 
   const modBusy = (): boolean => {
     const cs = ctl.store.getState()
@@ -335,11 +329,9 @@ export function startCompanionFeed(
     if (!force && key === lastKey) return
     if (bridge.send(frame)) {
       lastKey = key
-      sent++
     } else {
       // Not remembered: the next change or tick tries again instead of believing it was sent.
       lastKey = ''
-      dropped++
     }
   }
   const schedule = () => {
@@ -382,14 +374,6 @@ export function startCompanionFeed(
         schedule()
       }
     }),
-    sessions.store.subscribe((s, prev) => {
-      if (
-        s.status?.main_needs_you?.since !== prev.status?.main_needs_you?.since ||
-        s.status?.main_needs_you?.kind !== prev.status?.main_needs_you?.kind ||
-        s.status?.supervisor_online !== prev.status?.supervisor_online
-      )
-        schedule()
-    }),
     ...(meta ? [meta.subscribe(schedule)] : []),
     subscribeCompanionReplies(schedule), // what the page holds or shows changes the frame
     subscribeSnoozed(schedule), // a snooze changes the page's count
@@ -428,11 +412,5 @@ export function startCompanionFeed(
       stopSessions()
     },
     flush,
-    get dropped() {
-      return dropped
-    },
-    get sent() {
-      return sent
-    },
   }
 }

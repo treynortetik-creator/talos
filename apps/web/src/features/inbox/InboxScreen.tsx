@@ -22,7 +22,7 @@ import { awaitsOwner } from '../cards/logic.ts'
 import { NavScope } from '../cards/nav.tsx'
 import { useRelayNow } from '../cards/util.ts'
 import { prefillComposer } from '../composer/composerStore.ts'
-import type { InboxScreenProps } from '../contracts.ts'
+import type { NoProps } from '../contracts.ts'
 import { showThread } from '../threads/showThread.ts'
 import { DoneList } from './DoneList.tsx'
 import { EventRow, sourceLabel } from './EventRow.tsx'
@@ -41,7 +41,7 @@ import { SnoozeUntil } from './SnoozeUntil.tsx'
 import { untilWords } from './snoozeTimes.ts'
 import { offerUndo } from './undo.tsx'
 
-export function InboxScreen(_props: InboxScreenProps) {
+export function InboxScreen(_props: NoProps) {
   return <NavScope>{(navigate) => <InboxScreenInner navigate={navigate} />}</NavScope>
 }
 

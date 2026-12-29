@@ -34,7 +34,6 @@ const PATCH_Z = (PATCH_Z0 + PATCH_Z1) / 2
 const PATCH_R = radiusAt(PATCH_Z)
 /** The patch as a panel for the camera maths in framing.ts: centred on the 90 degree gift panel. */
 export const IDLE_SPEC: SlotSpec = {
-  id: 'idle',
   angleDeg: ((PATCH_U0 + PATCH_U1) / 2) * 360,
   z: PATCH_Z,
   panelW: (PATCH_U1 - PATCH_U0) * 2 * Math.PI * PATCH_R,

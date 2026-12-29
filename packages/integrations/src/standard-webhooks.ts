@@ -6,12 +6,6 @@ import type { VerifyConnection, VerifyRequest, VerifyResult } from './types.ts'
 /** Replay window for timestamped schemes (spec 7.2): 5 minutes either side. */
 export const REPLAY_WINDOW_MS = 5 * 60_000
 
-const te = new TextEncoder()
-
-export function toBytes(v: string | Uint8Array): Uint8Array {
-  return typeof v === 'string' ? te.encode(v) : v
-}
-
 export function hmacSha256(key: string | Uint8Array, ...parts: Array<string | Uint8Array>): Buffer {
   const h = createHmac('sha256', key)
   for (const p of parts) h.update(p)
@@ -52,7 +46,7 @@ export function signStandard(args: {
 }): Record<string, string> {
   const key = decodeSecretKey(args.secret)
   if (!key) throw new Error('invalid webhook secret')
-  const mac = hmacSha256(key, `${args.id}.${args.timestampS}.`, toBytes(args.body))
+  const mac = hmacSha256(key, `${args.id}.${args.timestampS}.`, args.body)
   return {
     'webhook-id': args.id,
     'webhook-timestamp': String(args.timestampS),
@@ -92,4 +86,9 @@ export function verifyStandard(req: VerifyRequest, conn: Pick<VerifyConnection, 
     for (const s of sigs) if (safeEqual(expected, s)) return { ok: true, deliveryKey: `wh:${id}` }
   }
   return { ok: false, reason: usable ? 'signature_mismatch' : 'no_valid_secret' }
+}
+
+/** Polled integrations (GitHub notifications, RSS) never go through `verify`: anything POSTed to them is not ours. */
+export function verifyPollOnly(): VerifyResult {
+  return { ok: false, reason: 'poll_only' }
 }

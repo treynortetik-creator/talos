@@ -1,5 +1,4 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { PHONE_QUERY } from '../features/settings/useMedia.ts'
 import { idleVariety, type MascotState, type Pose, statePose } from './mascotClips.ts'
 
 const setting = 'talos-seasonal-looks'
@@ -22,26 +21,6 @@ function seasonalLooks() {
   }
 }
 export const useSeasonalLooks = () => useSyncExternalStore(subscribeLook, seasonalLooks, () => true)
-/** Seasonal looks are for wide screens: on a phone layout the plain poses play, whatever the setting says. */
-export function useSeasonalActive() {
-  const on = useSeasonalLooks()
-  const phone = usePhoneLayout()
-  return on && !phone
-}
-function onPhoneChange(update: () => void) {
-  const query = typeof matchMedia === 'function' && matchMedia(PHONE_QUERY)
-  if (!query) return () => {}
-  query.addEventListener?.('change', update)
-  return () => query.removeEventListener?.('change', update)
-}
-function phoneNow() {
-  try {
-    return typeof matchMedia === 'function' && matchMedia(PHONE_QUERY).matches
-  } catch {
-    return false
-  }
-}
-export const usePhoneLayout = () => useSyncExternalStore(onPhoneChange, phoneNow, () => false)
 export function setSeasonalLooks(on: boolean) {
   try {
     if (on) localStorage.removeItem(setting)

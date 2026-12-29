@@ -19,26 +19,12 @@ export type FakeModMode = 'live' | 'offline' | 'absent'
 export type FakeAgentsMode = 'demo' | 'empty' | 'none'
 
 export interface FakeSession {
-  mode(): FakeModMode
-  /** live: state with capabilities + heartbeat. offline: the bridge's "mod lapsed" state (no capabilities). absent: nothing. */
-  setMod(mode: FakeModMode): void
   /** Merge into the state and push it (e.g. `{busy:true, turn_id:'turn_1'}`). */
   patch(p: Partial<SessionStateT>): void
-  /** Push a state whose `at` is old, as a mod that stopped heartbeating would leave it. */
-  pushStale(ageMs: number): void
-  setInventory(inv: SessionInventoryT): void
-  /** The next control is answered with this failure. */
-  failNext(code: ErrorCodeT, text: string): void
   /** Stop answering controls (the "no answer" path). */
   mute(on: boolean): void
-  /** The agents snapshot (bridge-held, unstripped); undefined = the mod has no `agents`. */
-  agents(): AgentsSnapshotT | undefined
   /** Replace the rows (partial rows get defaults) and push a `session.agents`; `null` drops the snapshot. */
   setAgents(rows: Array<Partial<AgentRowT> & { id: string }> | null, over?: Partial<AgentsSnapshotT>): void
-  /** Every session.control frame received, in order. */
-  readonly controls: Array<Record<string, unknown>>
-  state(): SessionStateT | undefined
-  inventory(): SessionInventoryT | undefined
   /** Used by fakeClient. */
   readyFields(): {
     session_state?: SessionStateT
@@ -262,13 +248,11 @@ export function createFakeSession(deps: {
   say: (threadId: string, text: string) => void
 }): FakeSession {
   const iso = (ms = deps.now()) => new Date(ms).toISOString()
-  let mode: FakeModMode = deps.initial ?? 'live'
+  const mode: FakeModMode = deps.initial ?? 'live'
   let state: SessionStateT | undefined
   let inventory: SessionInventoryT | undefined
-  let fail: { code: ErrorCodeT; text: string } | null = null
   let muted = false
   let beat: ReturnType<typeof setInterval> | undefined
-  const controls: Array<Record<string, unknown>> = []
   const agentsMode: FakeAgentsMode = deps.agents ?? 'none'
   let agents: AgentsSnapshotT | undefined =
     agentsMode === 'none' || mode === 'absent'
@@ -331,12 +315,7 @@ export function createFakeSession(deps: {
     )
   }
 
-  const self: FakeSession = {
-    mode: () => mode,
-    controls,
-    state: () => state,
-    inventory: () => inventory,
-    agents: () => agents,
+  return {
     setAgents(rows, over = {}) {
       if (rows === null) {
         agents = undefined
@@ -354,42 +333,7 @@ export function createFakeSession(deps: {
       })
       pushAgents()
     },
-    setMod(m) {
-      mode = m
-      if (m === 'live') {
-        state = { ...(state ?? liveState()), capabilities: [...CAPS], source: 'mod', at: iso() }
-        inventory ??= fakeInventory(iso())
-        push()
-        if (inventory) deps.emit('session.inventory', { inventory })
-        self.startHeartbeat()
-      } else if (m === 'offline') {
-        if (beat) clearInterval(beat)
-        beat = undefined
-        state = { ...(state ?? liveState()), capabilities: [], at: iso() }
-        push()
-        if (agents) {
-          agents = markAgentsUnknown(agents, iso())
-          pushAgents()
-        }
-      } else if (beat) {
-        clearInterval(beat)
-        beat = undefined
-      }
-    },
     patch: setState,
-    pushStale(ageMs) {
-      if (beat) clearInterval(beat)
-      beat = undefined
-      state = { ...(state ?? liveState()), at: iso(deps.now() - ageMs) }
-      push()
-    },
-    setInventory(inv) {
-      inventory = inv
-      deps.emit('session.inventory', { inventory: inv })
-    },
-    failNext(code, text) {
-      fail = { code, text }
-    },
     mute(on) {
       muted = on
     },
@@ -412,14 +356,7 @@ export function createFakeSession(deps: {
       beat = undefined
     },
     handle(frame) {
-      controls.push(frame)
       const id = String(frame.control_id)
-      if (fail) {
-        const f = fail
-        fail = null
-        result(id, false, f.text, f.code)
-        return
-      }
       // The bridge checks against its own, unstripped copy of the mod's state (agents, agent_stop) and its last snapshot.
       const bridgeState =
         state && agents
@@ -524,5 +461,4 @@ export function createFakeSession(deps: {
       }
     },
   }
-  return self
 }

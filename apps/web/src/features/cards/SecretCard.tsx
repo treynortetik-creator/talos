@@ -34,15 +34,7 @@ export function secretEnded(card: CardT, expired: boolean): Ended | null {
   return null
 }
 
-export function SecretCard({
-  card,
-  threadName: _threadName,
-  highlighted,
-}: {
-  card: CardT
-  threadName: string
-  highlighted?: boolean
-}) {
+export function SecretCard({ card, highlighted }: { card: CardT; highlighted?: boolean }) {
   const client = useTalosClient()
   const rootRef = useRef<HTMLElement>(null)
   const titleId = useId()

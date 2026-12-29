@@ -2,7 +2,7 @@
 import { macWords } from '../../lib/hostWords.ts'
 
 export const TEXT_PREVIEW_LINES = 200
-/** A one-line 5 MB file is cut too. */
+/** A one-line 5 MB file is cut too. The inline preview asks for this many leading bytes only. */
 export const TEXT_PREVIEW_BYTES = 64 * 1024
 /** Expand draws at most this much (a 50 MB file in one element would stall the page); Copy all and Download keep the whole file. */
 export const TEXT_EXPAND_BYTES = 2 * 1024 * 1024
@@ -10,8 +10,6 @@ export const TEXT_EXPAND_BYTES = 2 * 1024 * 1024
 export const TEXT_SNIFF_BYTES = 8 * 1024
 
 export const looksBinary = (bytes: Uint8Array): boolean => bytes.subarray(0, TEXT_SNIFF_BYTES).includes(0)
-/** The inline preview asks for this many leading bytes only. */
-export const TEXT_FETCH_BYTES = TEXT_PREVIEW_BYTES
 /** A relay that sends the whole file anyway is cut off unread above this size: the card says Expand loads it. */
 export const TEXT_LARGE_BYTES = 1024 * 1024
 

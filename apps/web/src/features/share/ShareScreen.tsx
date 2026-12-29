@@ -19,7 +19,7 @@ import { uploadFailureNote } from '../composer/uploadError.ts'
 import { useAgentName, useVisibleThreads } from '../threads/useThreads.ts'
 import { buildShareFrame, materialFromParams, normalizeMaterial, type SharedMaterial } from './material.ts'
 import { SharedContentBox } from './SharedContentBox.tsx'
-import { idbPendingStore, type PendingStore, startPendingSweep } from './shareTarget.ts'
+import { idbPendingStore, type PendingStore } from './shareTarget.ts'
 
 type Loaded = { state: 'loading' } | { state: 'ready'; material: SharedMaterial; expired: boolean }
 
@@ -76,8 +76,6 @@ export function ShareScreen({ store }: { store?: PendingStore } = {}) {
   const [thread, setThread] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => startPendingSweep(pendingStore), [pendingStore])
 
   useEffect(() => {
     if (!pendingId) {

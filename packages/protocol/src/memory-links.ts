@@ -110,15 +110,6 @@ function inlineCode(v: string): { spans: Array<[number, number]>; escapes: numbe
   }
   const spans: Array<[number, number]> = []
   const escapes: number[] = []
-  if (!runs.length) {
-    for (let i = 0; i < v.length; i++) {
-      if (v.charCodeAt(i) === 92 && i + 1 < v.length && isPunct(v.charCodeAt(i + 1))) {
-        if (v.charCodeAt(i + 1) !== 124) escapes.push(i)
-        i++
-      }
-    }
-    return { spans, escapes }
-  }
   const byLen = new Map<number, { at: number[]; cur: number }>()
   runs.forEach((r, idx) => {
     const len = r[1] - r[0]

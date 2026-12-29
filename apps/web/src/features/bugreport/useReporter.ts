@@ -33,13 +33,6 @@ const ALL_ON: Record<AttachKey, boolean> = { versions: true, thread: true, error
 
 /** How long Send waits for the Mac's details before it goes without them. */
 export const MAC_WAIT_MS = 10_000
-export type Timers = { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(handle: unknown): void }
-export const realTimers: Timers = {
-  setTimeout: (fn, ms) => setTimeout(fn, ms),
-  clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
-}
-/** The timer the wait uses; a test puts a fake clock here. */
-export const bugTimers: { current: Timers } = { current: realTimers }
 
 function useBugContext(
   client: TalosClient,
@@ -60,8 +53,7 @@ function useBugContext(
     )
     const ask = client.bugs ? client.bugs.context(BUG_REPORT_LIMITS.logLines) : Promise.reject(new Error('none'))
     // a Mac that has not answered in time is treated as away; a late answer still replaces that with the details
-    const timers = bugTimers.current
-    const wait = timers.setTimeout(
+    const wait = setTimeout(
       () => alive && setCtx((c) => (c.state === 'loading' ? { state: 'unavailable' } : c)),
       MAC_WAIT_MS,
     )
@@ -69,14 +61,14 @@ function useBugContext(
       (c) => alive && setCtx({ state: 'ready', ctx: c }),
       () => alive && setCtx({ state: 'unavailable' }),
     )
-    ask.finally(() => timers.clearTimeout(wait)).catch(() => undefined)
+    ask.finally(() => clearTimeout(wait)).catch(() => undefined)
     fetchStatus().then(
       (s) => alive && setRelay(s.relay.version),
       () => undefined,
     )
     return () => {
       alive = false
-      timers.clearTimeout(wait)
+      clearTimeout(wait)
       // a form opened again must not start from the last one's answer
       setCtx({ state: 'loading' })
       setDestination(null)
@@ -86,11 +78,16 @@ function useBugContext(
 }
 
 export function useReporter() {
-  const { open, capture, capturing, takenAt, returnTo, close, setPicture } = useBugReport()
+  const { open, capture, takenAt, returnTo, close, setPicture } = useBugReport()
+  const capturing = open && capture === null
   const client = useTalosClient()
   const loc = useLocation()
   const onThread = useMatch('/t/:thread')
-  const threadId = onThread?.params.thread ?? null
+  const onCard = useMatch('/card/:id')
+  const cardThread = useTalos((s) =>
+    onCard ? (s.cards.find((c) => c.id === onCard.params.id)?.thread_id ?? null) : null,
+  )
+  const threadId = onThread?.params.thread ?? cardThread
   const threadMessages = useTalos((s) => (threadId ? s.messages[threadId] : undefined))
   const { ctx, relay, destination } = useBugContext(client, open)
 

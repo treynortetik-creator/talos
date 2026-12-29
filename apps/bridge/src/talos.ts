@@ -656,7 +656,7 @@ async function cmdCommands(args: string[], io: CliIO): Promise<number> {
   if (values.json) {
     // loaded here, not at the top: `talos` answers rollback and restore even when the packages are broken
     const { BRIDGE_VERSION } = await import('./version.ts')
-    // the rule of `commandWho` (packages/protocol), inlined so this works with the packages broken; a test keeps the two equal
+    // inlined so this works with the packages broken
     const who = (c: CommandInfo) => (c.needs_terminal ? 'owner_terminal' : c.who === 'internal' ? 'internal' : 'agent')
     // agent_may_run where it always stood (after the summary), for readers of schema 1
     const commands = COMMANDS.map(({ name, summary, ...rest }) => {

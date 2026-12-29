@@ -1,7 +1,5 @@
 // The Gmail Apps Script (spec 7.6), shipped as a template. The rendered text holds a one-time claim code, never a
-// live signing secret. Differences from the spec text, all behaviour-neutral: the `whsec_` prefix is stripped by
-// position instead of by a regex naming it (so the rendered script contains no `whsec_` at all), and the template is
-// rendered by `renderGmailScript`, which escapes every value into a JS string literal.
+// live signing secret.
 
 const TEMPLATE = `/** Talos Inbox: Gmail → your Talos relay. Paste into a new Apps Script project, then Run ▸ install. */
 const TALOS = {

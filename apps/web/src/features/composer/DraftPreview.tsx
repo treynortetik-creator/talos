@@ -14,7 +14,7 @@ import { ZoomImage } from '../threads/ImageViewer.tsx'
 import { MarkdownDoc } from '../threads/MarkdownFileCard.tsx'
 import { isMarkdownAtt, isTextAtt } from '../threads/markdownDoc.ts'
 import { PdfPreview } from '../threads/PdfPreview.tsx'
-import { looksBinary, parseDelimited, TEXT_EXPAND_BYTES, TEXT_FETCH_BYTES } from '../threads/textFile.ts'
+import { looksBinary, parseDelimited, TEXT_EXPAND_BYTES, TEXT_PREVIEW_BYTES } from '../threads/textFile.ts'
 import { VideoPlayer } from '../threads/VideoAttachment.tsx'
 import type { Chip } from './composerStore.ts'
 
@@ -80,7 +80,7 @@ function DraftText({ file, markdown }: { file: File; markdown: boolean }) {
   if (text === undefined) return null
   if (text === null) return unavailable
   const rows =
-    file.size <= TEXT_FETCH_BYTES && /\.[ct]sv$/i.test(file.name)
+    file.size <= TEXT_PREVIEW_BYTES && /\.[ct]sv$/i.test(file.name)
       ? parseDelimited(text, /\.tsv$/i.test(file.name) ? '\t' : ',')
       : null
   return (

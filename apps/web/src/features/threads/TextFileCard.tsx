@@ -18,8 +18,8 @@ import {
   parseDelimited,
   TEXT,
   TEXT_EXPAND_BYTES,
-  TEXT_FETCH_BYTES,
   TEXT_LARGE_BYTES,
+  TEXT_PREVIEW_BYTES,
 } from './textFile.ts'
 
 const BUTTON =
@@ -32,7 +32,7 @@ type Preview = { phase: 'loading' | 'failed' | 'binary' | 'large' } | { phase: '
 const fetchInit = (signal?: AbortSignal): RequestInit => ({ credentials: 'same-origin', ...(signal ? { signal } : {}) })
 
 /**
- * The start of the file, never the whole of it: a Range request for the first TEXT_FETCH_BYTES (the relay answers 206 with
+ * The start of the file, never the whole of it: a Range request for the first TEXT_PREVIEW_BYTES (the relay answers 206 with
  * Content-Range). A relay that sends everything anyway is read only when the file is small (att.size); above TEXT_LARGE_BYTES
  * the body is dropped unread. The NUL check runs on these first bytes.
  */
@@ -45,7 +45,7 @@ function usePreview(url: string, enabled: boolean, size: number) {
     const ac = new AbortController()
     setP({ phase: 'loading' })
     void (async () => {
-      const r = await fetch(url, { ...fetchInit(ac.signal), headers: { Range: `bytes=0-${TEXT_FETCH_BYTES - 1}` } })
+      const r = await fetch(url, { ...fetchInit(ac.signal), headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` } })
       // an empty file has no byte 0 to start a range at: the relay answers 416, and there is simply nothing to show
       if (r.status === 416 && size === 0) return setP({ phase: 'text', text: '', partial: false })
       if (!r.ok) throw new Error(String(r.status))
@@ -58,7 +58,7 @@ function usePreview(url: string, enabled: boolean, size: number) {
       if (looksBinary(bytes)) return setP({ phase: 'binary' })
       const total = Number(/\/(\d+)$/.exec(r.headers.get('content-range') ?? '')?.[1])
       const partial =
-        r.status === 206 && (Number.isFinite(total) ? total > bytes.length : bytes.length >= TEXT_FETCH_BYTES)
+        r.status === 206 && (Number.isFinite(total) ? total > bytes.length : bytes.length >= TEXT_PREVIEW_BYTES)
       // `stream` keeps a multi-byte character the cut fell inside from showing as a broken one
       setP({ phase: 'text', text: new TextDecoder().decode(bytes, { stream: partial }), partial })
     })().catch(() => {

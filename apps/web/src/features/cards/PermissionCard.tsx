@@ -93,8 +93,6 @@ type Props = {
   titleId: string
   rootRef: Ref<HTMLElement>
   pulse: boolean
-  /** Opened from a push or /card/:id: the card is scrolled to and armed (CardView), Details stay shut. */
-  highlighted?: boolean | undefined
   hash: string
   now: number
   busy: boolean

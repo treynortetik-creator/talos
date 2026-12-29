@@ -1,11 +1,7 @@
 // gate-reads: *.ts *.tsx *.mts *.js *.mjs *.cjs *.sh *.yml *.yaml *.pl *.json
-// The owner's rule: nothing is run twice to make it green. A test that fails fails, whichever job runs it (check, fast, the hostile
-// nightly's loud suites, browser, desktop) and in the gate, so a flake is seen and fixed at its cause. On 2026-11-21 the hostile run's
-// Vitest step retried scripts/root-install-v1-gate.test.ts after 862 s and spent another 862 s on it, holding a CI slot for two hours.
-// This reads every place that can set a retry, so none comes back: Vitest, Vite and Playwright configs (every one, by name), shell
-// and workflow commands, per-test options and calls in the test files, and xcodebuild. `retryFindings` is the reader; the last test
-// shows it fails on each pattern (also bun --rerun-each, Playwright --repeat-each above 1 and swift test's --maximum-repetitions above 1 and --repeat-until, and xcodebuild's repeat flags). (A download's own curl --retry is not a test retry.) The tests of each command line are in
-// ci-local-jobs.*.test.ts.
+// The owner's rule: nothing is run twice to make it green; a test that fails fails, in every job and in the gate (a retry on
+// 2026-11-21 held a CI slot for two hours). This reads every place that can set a retry (Vitest, Vite and Playwright configs, shell and
+// workflow commands, per-test options, xcodebuild); the last test shows it fails on each pattern. A curl --retry is not a test retry.
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

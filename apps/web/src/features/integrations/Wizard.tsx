@@ -10,12 +10,13 @@ import { Button, Input } from '../../ui/index.ts'
 import { ThreadOption } from '../../ui/ThreadOption.tsx'
 import { copyText, useNow } from '../cards/util.ts'
 import type { IntegrationWizardProps } from '../contracts.ts'
+import { safeHref } from '../inbox/logic.ts'
 import { useWriteBlock } from '../settings/offline.ts'
 import { scriptText, templateContext } from './adapters.ts'
 import { ConnectionPanel } from './ConnectionPanel.tsx'
 import { type Conn, type Spec, useCatalog } from './data.ts'
 import { connName, filterLabel, type SlackIdentity, slackBot } from './slackBot.ts'
-import { fillTemplate, MiniMd, safeUrl, withAgent } from './template.tsx'
+import { fillTemplate, MiniMd, withAgent } from './template.tsx'
 import { useWorkGate, WorkEnableDialog } from './WorkEnable.tsx'
 
 type Created = RouteRes<'connectionCreate'>
@@ -33,7 +34,11 @@ const STEP_TITLES: Record<Step, string> = {
 /** How long the test screen waits before it shows what to check. */
 export const TEST_WAIT_MS = 2 * 60 * 1000
 
-export function IntegrationWizard({ integrationId, onDone }: IntegrationWizardProps) {
+export function IntegrationWizard({
+  integrationId,
+  onDone,
+  onOpen,
+}: IntegrationWizardProps & { onOpen?: (connectionId: string) => void }) {
   const catalog = useCatalog()
   const specs = catalog.data ?? []
   const [picked, setPicked] = useState<string | undefined>(integrationId)
@@ -41,6 +46,8 @@ export function IntegrationWizard({ integrationId, onDone }: IntegrationWizardPr
   const [step, setStep] = useState<Step>(integrationId ? 2 : 1)
   // Slack only: the owner's messages or an agent's bot (chosen at the top of screen 2)
   const [identity, setIdentity] = useState<SlackIdentity>('owner')
+  // The connection that reached Test: picking the same app again opens its own page, not a second connection.
+  const [kept, setKept] = useState<Created | null>(null)
   const bot = spec?.id === 'slack' && identity === 'bot'
 
   if (catalog.loading) return <p className="text-text-2">Loading…</p>
@@ -92,6 +99,7 @@ export function IntegrationWizard({ integrationId, onDone }: IntegrationWizardPr
         <PickScreen
           specs={specs}
           onPick={(id) => {
+            if (kept && kept.integration === id && onOpen) return onOpen(kept.id)
             setPicked(id)
             setIdentity('owner')
             setStep(2)
@@ -107,6 +115,7 @@ export function IntegrationWizard({ integrationId, onDone }: IntegrationWizardPr
           onDone={onDone}
           identity={spec.id === 'slack' ? identity : 'owner'}
           setIdentity={setIdentity}
+          onKept={setKept}
         />
       ) : null}
     </section>
@@ -239,6 +248,7 @@ function WizardBody({
   onDone,
   identity,
   setIdentity,
+  onKept,
 }: {
   spec: Spec
   step: Step
@@ -246,6 +256,7 @@ function WizardBody({
   onDone: () => void
   identity: SlackIdentity
   setIdentity: (i: SlackIdentity) => void
+  onKept: (c: Created) => void
 }) {
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
@@ -280,6 +291,13 @@ function WizardBody({
 
   // Backing out before the test screen must not leave a half-set-up connection behind (FOLLOWUPS PR4 F16). Once the
   // test screen has been reached the connection may already be receiving events, so it is kept.
+  // Going Back from the test screen, or from "Adjust what reaches me", puts the step below 4 again: it is still kept.
+  const reachedTest = useRef(false)
+  if (step >= 4) reachedTest.current = true
+  // biome-ignore lint/correctness/useExhaustiveDependencies: onKept only stores it
+  useEffect(() => {
+    if (step >= 4 && created) onKept(created)
+  }, [step, created])
   const latest = useRef({ id: null as string | null, step })
   latest.current = { id: created?.id ?? null, step }
   useEffect(() => {
@@ -287,7 +305,8 @@ function WizardBody({
     return () => {
       alive.current = false
       const { id, step: at } = latest.current
-      if (id && at <= 3 && !savedRef.current) void client.api.connections.delete(id).catch(() => {})
+      if (id && at <= 3 && !reachedTest.current && !savedRef.current)
+        void client.api.connections.delete(id).catch(() => {})
     }
   }, [client])
 
@@ -533,7 +552,7 @@ function ConnectScreen({
         try {
           ok = new RegExp(f.pattern).test(v)
         } catch {
-          ok = true
+          // a pattern that cannot be read accepts the value
         }
         if (!ok) next[f.key] = problems[f.key] ?? "That doesn't look right. Check it and paste again."
       }
@@ -569,7 +588,7 @@ function ConnectScreen({
     <li key={key} className="space-y-2">
       {step.type === 'text' ? <MiniMd md={withAgent(step.md, agent)} /> : null}
       {step.type === 'link' ? (
-        <LinkStep label={step.label} href={safeUrl(fillTemplate(step.href_template, ctx))} />
+        <LinkStep label={step.label} href={safeHref(fillTemplate(step.href_template, ctx))} />
       ) : null}
       {step.type === 'copy' ? (
         <CopyStep label={step.label} value={fillTemplate(step.value_template, ctx)} secret={step.secret} />

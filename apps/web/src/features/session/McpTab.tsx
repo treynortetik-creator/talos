@@ -7,6 +7,7 @@ import {
   CLAUDE_ACCOUNT_CONNECTORS_URL,
   leadThreadFor,
   type McpServerEntryT,
+  mcpStatusWords,
   type SessionInventoryT,
 } from '@talos-app/protocol'
 import { useState } from 'react'
@@ -16,13 +17,7 @@ import { getPlatform } from '../../lib/platform.ts'
 import { Badge, Button, buttonVariants } from '../../ui/index.ts'
 import { Switch } from '../../ui/switch.tsx'
 import { startMcpSignIn } from '../mcp-signin'
-import {
-  groupMcpServers,
-  isOwnTalosServer,
-  mcpStatusWords,
-  toolCountWords,
-  MCP_TOOLS_TEXT as W,
-} from './mcpTools.logic.ts'
+import { groupMcpServers, isOwnTalosServer, toolCountWords, MCP_TOOLS_TEXT as W } from './mcpTools.logic.ts'
 import { useSessionController } from './store.ts'
 
 const tone = (s: McpServerEntryT) =>

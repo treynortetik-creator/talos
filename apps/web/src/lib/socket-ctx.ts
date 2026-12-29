@@ -43,6 +43,35 @@ import type { Storage } from './storage.ts'
 import type { createUnknownNotes } from './unknownFrames.ts'
 import { withoutDeletedThreads } from './unreadUpdate.ts'
 
+/** The frame types an `askRead` waits for as its answer. */
+export type ReadAnswer =
+  | 'memory.listing'
+  | 'memory.file'
+  | 'memory.results'
+  | 'memory.graph_result'
+  | 'speak.result'
+  | 'fs.listing'
+  | 'files.listing'
+  | 'files.file'
+  | 'bug.context_result'
+  | 'agents_md.file'
+  | 'files.put_result'
+  | 'files.folder_result'
+  | 'files.sent_list'
+  | 'memory.folders_result'
+  | 'nyx.read_result'
+  | 'agent.signin_result'
+  | 'voice.local_result'
+  | 'mcp_added.result'
+  | 'waiting.result'
+  | 'widget.result'
+  | 'readiness.response'
+  | 'mcp_sign_in_started'
+  | 'mcp_sign_in_completed'
+  | 'thread.trace.response'
+  | 'secret.result'
+  | 'secret.keys_result'
+
 export type SocketCtx = {
   opts: SocketClientOptions
   storage: Storage
@@ -327,17 +356,8 @@ export type SocketCtx = {
   flushNewSend: (send: NewSend) => Promise<void>
   flushOutbox: () => Promise<void>
   // socket-outbox-enqueue.ts
-  signAndStore: (
-    kind: OutboxKind,
-    threadId: string,
-    clientMsgId: string,
-    fields: Record<string, unknown>,
-    order: number,
-    send: NewSend,
-  ) => Promise<OutboxEntry>
   ensureKey: () => Promise<DeviceKey>
   ownerAttachment: (a: AttachmentRefT) => ReturnType<typeof OwnerAttachmentRef.parse>
-  sendState: () => SendResult['state']
   enqueue: (
     kind: OutboxKind,
     threadId: string,
@@ -366,37 +386,7 @@ export type SocketCtx = {
   fetchMediaSigned: (mediaId: string) => Promise<void>
   sendAndWait: (frame: Record<string, unknown>, timeoutMs?: number) => Promise<number | undefined>
   tellMac: (frame: Record<string, unknown>) => Promise<void>
-  askRead: (
-    frame: Record<string, unknown>,
-    answer:
-      | 'memory.listing'
-      | 'memory.file'
-      | 'memory.results'
-      | 'memory.graph_result'
-      | 'speak.result'
-      | 'fs.listing'
-      | 'files.listing'
-      | 'files.file'
-      | 'bug.context_result'
-      | 'agents_md.file'
-      | 'files.put_result'
-      | 'files.folder_result'
-      | 'files.sent_list'
-      | 'memory.folders_result'
-      | 'nyx.read_result'
-      | 'agent.signin_result'
-      | 'voice.local_result'
-      | 'mcp_added.result'
-      | 'waiting.result'
-      | 'widget.result'
-      | 'readiness.response'
-      | 'mcp_sign_in_started'
-      | 'mcp_sign_in_completed'
-      | 'thread.trace.response'
-      | 'secret.result'
-      | 'secret.keys_result',
-    timeoutMs?: number,
-  ) => Promise<Record<string, unknown>>
+  askRead: (frame: Record<string, unknown>, answer: ReadAnswer, timeoutMs?: number) => Promise<Record<string, unknown>>
   // socket-upload.ts
   uploadMediaNow: (blob: Blob, m: UploadMeta, confirmed?: AttachmentRefT) => Promise<AttachmentRefT>
   // socket-lifecycle.ts

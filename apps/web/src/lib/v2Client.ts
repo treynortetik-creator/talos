@@ -84,7 +84,7 @@ export interface MemoryClient {
     limit: number,
   ): Promise<{ hits: MemoryHitT[]; nextCursor: string | null; index: SearchIndexStateT }>
   /** `memory.graph`: every visible note and the links between them, for Memory's list and graph. Checked against the frame schema. */
-  graph?(): Promise<MemoryGraph>
+  graph?(since?: string): Promise<MemoryGraph>
 }
 
 /** Every note Memory shows: notes by index, links as index pairs; `total` counts every visible note. */
@@ -97,6 +97,9 @@ export type MemoryGraph = {
   /** One for each note: its place in MEMORY_NOTE_GROUPS, and when it changed (seconds). Absent from an older Mac. */
   groups?: number[]
   changed?: number[]
+  /** Names this state of the notes (absent from an older Mac); `same`: it still matches the `since` asked with, and no notes came. */
+  stamp?: string
+  same?: boolean
 }
 
 /** What the Mac answered to one `speak.request`. `working` means ask again; an unknown state from a newer Mac reads as `working`. */

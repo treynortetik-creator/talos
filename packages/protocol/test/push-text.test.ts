@@ -10,10 +10,12 @@ import {
   Card,
   isQuiet,
   localMinutes,
+  markdownToPlain,
   PUSH_TEMPLATES,
   type PushConfig,
   payloadHash,
   REPLY_OUTCOMES,
+  sentFileType,
   WorkersStatus,
   withoutKeys,
   withPushWords,
@@ -82,31 +84,29 @@ describe('push badge', () => {
   const signed = { ...card, payload_hash: payloadHash(bindingFrom(card)) }
   const now = Date.parse('2026-10-28T16:00:00.000Z')
 
-  describe('badgeCount and threads that wait on the owner with no card', () => {
-    const SINCE = '2026-10-28T15:30:00.000Z'
-    const threads = [
-      { id: 'general' },
-      { id: 'trip' },
-      { id: 'off', notify: 'off' },
-      { id: 'old', archived: true },
-      { id: 'inbox', kind: 'system' },
-    ]
-    const workers = (ids: string[], supervisor_online = true) =>
-      WorkersStatus.parse({
-        ...{ supported: true, supervisor_online, governor: { state: 'ok' }, at: SINCE },
-        threads: ids.map((thread_id) => ({ thread_id, state: 'live', needs_you: { kind: 'sign in', since: SINCE } })),
-      })
-    const count = (o: Partial<Parameters<typeof badgeCount>[0]>) =>
-      badgeCount({ cards: [], unread: {}, threads, mac_online: true, ...o }, now)
-
-    it('never on top of a card in the same thread, a card that was altered included; an expired card covers nothing', () => {
-      const wait = { workers: workers(['general']) }
-      expect(count({ ...wait, cards: [signed] })).toBe(1)
-      expect(count({ ...wait, cards: [signed], unread: { general: 2 } })).toBe(3) // as before: the card and the unread
-      expect(count({ ...wait, cards: [{ ...signed, title: 'Something else' } as typeof signed] })).toBe(0) // under "Can't verify"
-      expect(count({ ...wait, cards: [{ ...signed, expires_at: '2026-10-28T15:59:00.000Z' } as never] })).toBe(1)
-      expect(count({ workers: workers(['trip']), cards: [signed] })).toBe(2) // another thread's card
+  const SINCE = '2026-10-28T15:30:00.000Z'
+  const threads = [
+    { id: 'general' },
+    { id: 'trip' },
+    { id: 'off', notify: 'off' },
+    { id: 'old', archived: true },
+    { id: 'inbox', kind: 'system' },
+  ]
+  const workers = (ids: string[], supervisor_online = true) =>
+    WorkersStatus.parse({
+      ...{ supported: true, supervisor_online, governor: { state: 'ok' }, at: SINCE },
+      threads: ids.map((thread_id) => ({ thread_id, state: 'live', needs_you: { kind: 'sign in', since: SINCE } })),
     })
+  const count = (o: Partial<Parameters<typeof badgeCount>[0]>) =>
+    badgeCount({ cards: [], unread: {}, threads, mac_online: true, ...o }, now)
+
+  it('never on top of a card in the same thread, a card that was altered included; an expired card covers nothing', () => {
+    const wait = { workers: workers(['general']) }
+    expect(count({ ...wait, cards: [signed] })).toBe(1)
+    expect(count({ ...wait, cards: [signed], unread: { general: 2 } })).toBe(3) // as before: the card and the unread
+    expect(count({ ...wait, cards: [{ ...signed, title: 'Something else' } as typeof signed] })).toBe(0) // under "Can't verify"
+    expect(count({ ...wait, cards: [{ ...signed, expires_at: '2026-10-28T15:59:00.000Z' } as never] })).toBe(1)
+    expect(count({ workers: workers(['trip']), cards: [signed] })).toBe(2) // another thread's card
   })
 })
 
@@ -119,40 +119,44 @@ describe('push words', () => {
   }
   const reply = () => buildPushPayload({ template: 'reply', thread_id: 'general', app_badge: 2 }, cfg)
 
-  describe('withPushWords', () => {
-    it('hides passwords, bearer tokens and keys, as the full redactor does', () => {
-      const p = withPushWords(reply(), {
-        text:
-          'Login is password: hunter2 and the header is Authorization: Bearer abcDEF123456789 and API_KEY=sk_' +
-          'live_abcdef123456',
-      })
-      for (const secret of ['hunter2', 'abcDEF123456789', 'sk_' + 'live_abcdef123456'])
-        expect(p.notification.body, secret).not.toContain(secret)
+  it('hides passwords, bearer tokens and keys, as the full redactor does', () => {
+    const p = withPushWords(reply(), {
+      text:
+        'Login is password: hunter2 and the header is Authorization: Bearer abcDEF123456789 and API_KEY=sk_' +
+        'live_abcdef123456',
     })
+    for (const secret of ['hunter2', 'abcDEF123456789', 'sk_' + 'live_abcdef123456'])
+      expect(p.notification.body, secret).not.toContain(secret)
+  })
 
-    it('hides a link code that a line break splits from its colon, because it flattens before it redacts', () => {
-      const p = withPushWords(reply(), { text: 'here: talos-link:\nhost.example.com/conn/SECRETTOKEN ok' })
-      expect(p.notification.body).not.toContain('SECRETTOKEN')
-      const joined = withPushWords(reply(), { text: 'talos-link:host.example.com/conn/\u200DSECRETTOKEN' })
-      expect(joined.notification.body).not.toContain('SECRETTOKEN')
-    })
+  it('hides a link code that a line break splits from its colon, because it flattens before it redacts', () => {
+    const p = withPushWords(reply(), { text: 'here: talos-link:\nhost.example.com/conn/SECRETTOKEN ok' })
+    expect(p.notification.body).not.toContain('SECRETTOKEN')
+    const joined = withPushWords(reply(), { text: 'talos-link:host.example.com/conn/\u200DSECRETTOKEN' })
+    expect(joined.notification.body).not.toContain('SECRETTOKEN')
   })
 })
 
 describe('quiet window', () => {
   const D = (s: string) => new Date(s)
 
-  describe('isQuiet', () => {
-    it('is DST-safe across the autumn fall-back (Europe/Berlin, 2026-10-25)', () => {
-      const qw = { start: '22:00', end: '06:00' }
-      // 04:59Z on 10-25 is 06:59 CET... check both sides of the 03:00 -> 02:00 repeat
-      expect(localMinutes(D('2026-10-25T00:30:00Z'), 'Europe/Berlin')).toBe(2 * 60 + 30) // CEST
-      expect(localMinutes(D('2026-10-25T01:30:00Z'), 'Europe/Berlin')).toBe(2 * 60 + 30) // CET, the repeated hour
-      expect(isQuiet(D('2026-10-25T01:30:00Z'), qw, 'Europe/Berlin')).toBe(true)
-      expect(isQuiet(D('2026-10-25T04:59:00Z'), qw, 'Europe/Berlin')).toBe(true) // 05:59 CET
-      expect(isQuiet(D('2026-10-25T05:00:00Z'), qw, 'Europe/Berlin')).toBe(false) // 06:00 CET
-    })
+  it('is DST-safe across the autumn fall-back (Europe/Berlin, 2026-10-25)', () => {
+    const qw = { start: '22:00', end: '06:00' }
+    // 04:59Z on 10-25 is 06:59 CET... check both sides of the 03:00 -> 02:00 repeat
+    expect(localMinutes(D('2026-10-25T00:30:00Z'), 'Europe/Berlin')).toBe(2 * 60 + 30) // CEST
+    expect(localMinutes(D('2026-10-25T01:30:00Z'), 'Europe/Berlin')).toBe(2 * 60 + 30) // CET, the repeated hour
+    expect(isQuiet(D('2026-10-25T01:30:00Z'), qw, 'Europe/Berlin')).toBe(true)
+    expect(isQuiet(D('2026-10-25T04:59:00Z'), qw, 'Europe/Berlin')).toBe(true) // 05:59 CET
+    expect(isQuiet(D('2026-10-25T05:00:00Z'), qw, 'Europe/Berlin')).toBe(false) // 06:00 CET
   })
+})
+
+it('a link keeps its words when they are code', () => {
+  expect(markdownToPlain('See [`foo.ts`](https://x.y)')).toBe('See foo.ts (https://x.y)')
+})
+
+it.each(['a.docx', 'a.xls', 'a.pptx', 'a.csv'])('%s is one of the Docs under Files', (name) => {
+  expect(sentFileType({ kind: 'file', mime: 'application/octet-stream', name })).toBe('docs')
 })
 
 const fake = 'q7Zk'.repeat(3)

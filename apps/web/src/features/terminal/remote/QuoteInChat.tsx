@@ -11,7 +11,6 @@ export function QuoteInChat({
   name,
   shell,
   text,
-  onQuoted,
 }: {
   /** A thread id, or 'main'. */
   target: string
@@ -19,7 +18,6 @@ export function QuoteInChat({
   name: string
   shell: boolean
   text: string
-  onQuoted?: () => void
 }) {
   const [said, setSaid] = useState<string | null>(null)
   if (shell) return null
@@ -31,9 +29,8 @@ export function QuoteInChat({
       setSaid('Open a chat first, then quote again.')
       return
     }
-    useComposerStore.getState().addQuote(home, q)
+    useComposerStore.getState().addQuotes(home, [q])
     setSaid('Added to the draft. Press Send in the chat when you want it to go.')
-    onQuoted?.()
   }
   return (
     <div className="flex shrink-0 items-center gap-3 border-t border-line bg-surface px-4 py-2">

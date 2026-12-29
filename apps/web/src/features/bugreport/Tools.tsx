@@ -6,6 +6,7 @@ import { cn } from '../../ui/cn.ts'
 import { IconArrowUpRight, IconBlur, IconBox, IconPencil, IconType, IconUndo } from '../../ui/icons.tsx'
 import { INK_TOKENS, TOOLS, type Tool } from './ink.ts'
 import { BUG_TEXT } from './text.ts'
+import type { Reporter } from './useReporter.ts'
 
 const TOOL_ICON: Record<Tool, ComponentType<SVGProps<SVGSVGElement>>> = {
   pen: IconPencil,
@@ -18,23 +19,9 @@ const TOOL_ICON: Record<Tool, ComponentType<SVGProps<SVGSVGElement>>> = {
 const BUTTON =
   'inline-flex items-center justify-center rounded-button border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:pointer-events-none disabled:opacity-40'
 
-export function Tools({
-  layout,
-  tool,
-  setTool,
-  ink,
-  setInk,
-  canUndo,
-  undo,
-}: {
-  layout: 'column' | 'row'
-  tool: Tool
-  setTool: (t: Tool) => void
-  ink: number
-  setInk: (i: number) => void
-  canUndo: boolean
-  undo: () => void
-}) {
+export function Tools({ layout, r }: { layout: 'column' | 'row'; r: Reporter }) {
+  const { tool, setTool, ink, setInk, undo } = r
+  const canUndo = r.marks.length > 0
   const column = layout === 'column'
   const size = column ? 'size-12' : 'h-11 min-w-11 flex-1'
   const glyph = column ? 20 : 18

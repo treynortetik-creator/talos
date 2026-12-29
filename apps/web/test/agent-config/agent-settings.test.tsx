@@ -108,7 +108,6 @@ describe('draft persist', () => {
       const storage = createMemoryStorage()
       await clearLocalData(storage) // the one function sign-out, revoke and a 401 all run
       expect(getAgentDraftState().draft).toBeNull()
-      expect(getAgentDraftState().baseRev).toBeNull()
       renderWith(<AgentSettingsSection readOnly={false} />, client)
       expect(nameBox().value).not.toMatch(/SECRET-EDIT/)
       expect(screen.queryByTestId('agent-unsaved')).toBeNull()

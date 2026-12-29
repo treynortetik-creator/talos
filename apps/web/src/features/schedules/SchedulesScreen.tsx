@@ -127,12 +127,11 @@ export function SchedulesScreen() {
     setPauseBusy(true)
     try {
       await client.schedules.controlSchedule('pause_all', null)
-      setPauseAskOpen(false)
       void refreshSchedules(client)
     } catch (e) {
-      setPauseAskOpen(false)
       setNotice(refusal(e))
     } finally {
+      setPauseAskOpen(false)
       setPauseBusy(false)
     }
   }

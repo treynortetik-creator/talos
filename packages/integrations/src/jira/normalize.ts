@@ -3,7 +3,7 @@
 import type { NormalizedEventT } from '@talos-app/protocol'
 import { clean, isRecord, makeEvent, parseJson, toIso } from '../generic/common.ts'
 import type { NormalizeConnection, RawDelivery } from '../types.ts'
-import { validSite } from './poll.ts'
+import { cleanSite, validSite } from './poll.ts'
 
 type Kind = 'jira.assigned' | 'jira.comment' | 'jira.status'
 const PRIORITY: Record<Kind, 'high' | 'normal'> = {
@@ -11,6 +11,16 @@ const PRIORITY: Record<Kind, 'high' | 'normal'> = {
   'jira.comment': 'normal',
   'jira.status': 'normal',
 }
+
+/** The blocks whose parts are one run of text; the parts of any other block stand on lines of their own. */
+const TEXT_BLOCKS: ReadonlySet<unknown> = new Set([
+  'paragraph',
+  'heading',
+  'codeBlock',
+  'taskItem',
+  'decisionItem',
+  'caption',
+])
 
 /** Atlassian Document Format -> plain text for comment summaries. */
 export function adfText(node: unknown, depth = 0): string {
@@ -20,18 +30,14 @@ export function adfText(node: unknown, depth = 0): string {
   if (node.type === 'mention') return isRecord(node.attrs) && typeof node.attrs.text === 'string' ? node.attrs.text : ''
   if (typeof node.text === 'string') return node.text
   const kids = Array.isArray(node.content)
-    ? node.content.map((c) => adfText(c, depth + 1)).join(node.type === 'doc' ? ' ' : '')
+    ? node.content.map((c) => adfText(c, depth + 1)).join(TEXT_BLOCKS.has(node.type) ? '' : '\n')
     : ''
   return kids
 }
 
 /** The configured Jira site, validated. Empty when it is missing or not a *.atlassian.net host. */
 function siteOf(conn: NormalizeConnection): string {
-  const s = (conn.extra.site ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/^https:\/\//, '')
-    .replace(/\/+$/, '')
+  const s = cleanSite(conn.extra.site)
   return validSite(s) ? s : ''
 }
 

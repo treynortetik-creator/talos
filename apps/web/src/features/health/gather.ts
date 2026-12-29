@@ -13,15 +13,14 @@ export type GatherInput = {
   notes: string[]
 }
 
-const WHERE = { mac_app: 'Mac app', iphone_app: 'iPhone app', browser: 'Browser' } as const
+export const WHERE = { mac_app: 'Mac app', iphone_app: 'iPhone app', browser: 'Browser' } as const
 
 /** The structured input `diagnosticsText` renders. Reads the page's own version, shell and notification state. */
 export function gatherDiagnostics(g: GatherInput): DiagnosticsInput {
-  const kind = deviceKind()
   return {
     app: appVersion(),
     protocol: PROTOCOL_VERSION,
-    where: WHERE[kind === 'mac_app' ? 'mac_app' : kind === 'iphone_app' ? 'iphone_app' : 'browser'],
+    where: WHERE[deviceKind()],
     rows: g.rows,
     at: g.at,
     macApp: macAppVersion(globalThis.navigator?.userAgent),

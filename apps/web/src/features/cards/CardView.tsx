@@ -28,6 +28,7 @@ import { useInRouterContext, useLocation } from 'react-router'
 import { announce } from '../../lib/announce.ts'
 import { ANNOUNCE, SOURCE } from '../../lib/announceText.ts'
 import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { formatBytes } from '../../lib/format.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
 import { startTyping } from '../../lib/keyboardViewport.ts'
@@ -159,12 +160,6 @@ const EDIT_BODY_MAX = 20_000
 
 /** How long the card is on screen before an Approve tap starts its flow. */
 const ARM_DELAY_MS = 350
-
-function sizeLabel(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
 
 /** The words of the primary button the owner pressed, for the spoken "Answered: ..." note. */
 function pressedWords(
@@ -515,15 +510,6 @@ function CardView({
   // the words on the button the person pressed: on a phone a permission card and a plain yes/no card say "Deny", whatever the card calls it (not a schedule)
   const killShown =
     phone && (card.kind === 'permission' || plainYes) && !namesItsButtons(card.kind) ? 'Deny' : killLabel
-  const kill = () =>
-    run(
-      answeredSaid(killLabel),
-      async () => {
-        await client.resolveCard(card.id, { action: 'kill', payloadHash: hash })
-        sent('kill')
-      },
-      killShown,
-    )
   // "Deny with a note" on a permission card: the same kill, with the owner's words signed in `note` (none: a plain kill)
   const killWithNote = (note: string | undefined) =>
     run(
@@ -534,6 +520,7 @@ function CardView({
       },
       killShown,
     )
+  const kill = () => killWithNote(undefined)
   // a button of a needs-you dialog card; the login card's one button carries no index
   const choose = (choice: number | null, text?: string, files?: AttachmentRefT[]) =>
     run(
@@ -793,7 +780,6 @@ function CardView({
     return (
       <PermissionCardLive
         {...shared}
-        highlighted={highlighted}
         onAllow={() => primary()}
         onAllowSession={() => primary({ session: true })}
         onAlwaysAllow={() => primary({ tool: true })}
@@ -919,7 +905,7 @@ function CardView({
               <span className="min-w-0 [overflow-wrap:anywhere]" title={revealHidden(a.name)}>
                 {revealHidden(a.name)}
               </span>
-              <span className="shrink-0 font-mono">{sizeLabel(a.size)}</span>
+              <span className="shrink-0 font-mono">{formatBytes(a.size)}</span>
             </li>
           ))}
         </ul>

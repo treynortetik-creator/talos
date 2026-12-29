@@ -130,7 +130,7 @@ describe('deleted thread unread', () => {
   it('a deleted thread`s messages, cards, Inbox items and drafts leave this device, live or after it was off during the delete', async () => {
     const found = () => {
       const all = filtersFor({ threadId: '', from: 'any', hasFile: false, range: 'any' }, 0)
-      return searchCached(st().messages, 'words', all, 'newest').map((h) => h.thread_id)
+      return searchCached(st().messages, 'words', all).map((h) => h.thread_id)
     }
     const archived = { ...old, id: 'archived', name: 'Archived' }
     ws.deliver('config.sync', configFrame([...cfg.threads, old, archived], []))

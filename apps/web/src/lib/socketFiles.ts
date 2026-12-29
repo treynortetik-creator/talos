@@ -30,6 +30,7 @@ import {
   VersionPart,
 } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
+import { isFolderName } from './socketFolders.ts'
 import type { FilesClient, FilesFile, FilesListing, FilesSentPage } from './v2Client.ts'
 
 export type SocketFilesDeps = {
@@ -43,16 +44,7 @@ export type SocketFilesDeps = {
   knownThread?(id: string): boolean
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
-const isName = (n: unknown): n is string =>
-  typeof n === 'string' &&
-  n !== '' &&
-  n !== '.' &&
-  n !== '..' &&
-  !n.includes('/') &&
-  !CONTROL.test(n) &&
-  !filesNameHidden(n)
+const isName = (n: unknown): n is string => isFolderName(n) && !filesNameHidden(n)
 const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0)
 const refuse = (): never => {
   throw new TalosClientError('bad_frame', FILES_WORDING.refused)

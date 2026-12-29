@@ -8,17 +8,11 @@ export const SLOT_COUNT = BAND_COUNT * ANGLES_PER_BAND
 /** The panel angles of one band, in degrees around the axis: the middle of each quarter, away from the handles. */
 export const SLOT_ANGLES_DEG: readonly number[] = [45, 135, 225, 315]
 
-export const BAND_NAMES = ['lower', 'main', 'upper'] as const
-
 export interface Slot {
   /** 0..11 */
   index: number
-  /** the jar's own name for it: lower-1 ... upper-4 */
-  id: string
   /** 0 is the lowest band */
   band: number
-  /** which of the four angles in the band */
-  angleIndex: number
   angleDeg: number
 }
 
@@ -38,9 +32,7 @@ export function slotAt(index: number): Slot {
   const band = Math.floor(i / ANGLES_PER_BAND)
   return {
     index: i,
-    id: `${BAND_NAMES[band]}-${angleIndex + 1}`,
     band,
-    angleIndex,
     angleDeg: SLOT_ANGLES_DEG[angleIndex] as number,
   }
 }

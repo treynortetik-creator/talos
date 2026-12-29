@@ -16,18 +16,25 @@ export function StartAgentButton() {
   const waiting = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null)
   const settle = (text: string, ok: boolean) => {
     if (waiting.current) clearTimeout(waiting.current.timer)
+    if (ok && waiting.current) {
+      // an ok is not the end: a refusal can still follow, and the button comes back if nothing else does
+      waiting.current.timer = setTimeout(() => settleRef.current('', false), WAIT_MS)
+      return
+    }
     waiting.current = null
     if (!ok) {
       setRefusal(text)
       setSent(false)
     }
   }
+  const lastId = useRef('')
   const settleRef = useRef(settle)
   settleRef.current = settle
 
   useEffect(() => {
     const off = client.onFrame('agent.recover.result', (f: FrameOf<'agent.recover.result'>) => {
       if (waiting.current?.id === f.control_id) settleRef.current(f.text, f.ok)
+      else if (!f.ok && lastId.current === f.control_id) setRefusal(f.text)
     })
     return () => {
       off()
@@ -40,6 +47,7 @@ export function StartAgentButton() {
     setSent(true)
     setRefusal('')
     const control_id = newUlid()
+    lastId.current = control_id
     waiting.current = {
       id: control_id,
       timer: setTimeout(

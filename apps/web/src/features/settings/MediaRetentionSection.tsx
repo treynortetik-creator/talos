@@ -8,9 +8,9 @@ import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/index.ts'
+import type { SettingsSectionProps } from '../contracts.ts'
 import { useHealthStatus } from '../health/useHealthStatus.ts'
 import { patchFailure } from '../threads/manage/useThreadPatch.ts'
-import type { SectionProps } from './sections.tsx'
 
 const label = (d: number | null) => (d === null ? 'Keep forever' : d === 365 ? '1 year' : `${d} days`)
 const size = (bytes: number) =>
@@ -43,7 +43,7 @@ const KEEPS_CHATS = { min_app: '0.1.53' }
 /** Whether the Mac says it is that new. Not known yet is no: the row must not promise what the Mac doesn't do. */
 const keepsChats = (version = '') => appMeetsMin(/\d+\.\d+\.\d+/.exec(version)?.[0] ?? '', KEEPS_CHATS)
 
-type RowProps = SectionProps & {
+type RowProps = SettingsSectionProps & {
   id: string
   field: 'chat_keep_days' | 'media_keep_days'
   title: string
@@ -146,7 +146,7 @@ function KeepRow({ readOnly, id, field, title, hint, ask, warning, confirm }: Ro
   )
 }
 
-export function MediaRetentionSection({ readOnly }: SectionProps) {
+export function MediaRetentionSection({ readOnly }: SettingsSectionProps) {
   const { state } = useHealthStatus()
   const byAge = state.status?.beat?.media_by_age
   return (

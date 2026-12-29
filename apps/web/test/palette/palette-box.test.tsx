@@ -30,7 +30,7 @@ describe('palette', () => {
 
   function mount() {
     const client = setup()
-    renderWith(<Palette mac phone={false} macApp={false} />, client, '/')
+    renderWith(<Palette phone={false} macApp={false} />, client, '/')
     return { client }
   }
   it('forgets the last thread and query on sign-out', async () => {
@@ -40,16 +40,14 @@ describe('palette', () => {
     expect(readOpens().size).toBe(0)
   })
 
-  describe('doing things', () => {
-    it('a thread name then Enter opens that thread', () => {
-      const { client } = mount()
-      open()
-      const t = client.store.getState().threads.find((x) => !x.archived)
-      fireEvent.change(input(), { target: { value: (t?.name ?? '').slice(0, 4) } })
-      fireEvent.keyDown(input(), { key: 'Enter' })
-      expect(loc()).toBe(`/t/${t?.id}`)
-      expect(screen.queryByRole('combobox')).toBeNull()
-    })
+  it('a thread name then Enter opens that thread', () => {
+    const { client } = mount()
+    open()
+    const t = client.store.getState().threads.find((x) => !x.archived)
+    fireEvent.change(input(), { target: { value: (t?.name ?? '').slice(0, 4) } })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(loc()).toBe(`/t/${t?.id}`)
+    expect(screen.queryByRole('combobox')).toBeNull()
   })
 })
 
@@ -84,7 +82,6 @@ describe('review', () => {
               element={
                 <>
                   <Palette
-                    mac
                     phone={over.phone ?? false}
                     hasSession={over.hasSession ?? false}
                     ctx={over.toggleSession ? { toggleSession: over.toggleSession } : {}}
@@ -127,64 +124,60 @@ describe('review', () => {
     })
   })
 
-  describe('Enter in the palette', () => {
-    it('a held Enter after running "Agent panel" never reaches the message box (no send)', async () => {
-      const toggle = vi.fn(() => true)
-      const sent = vi.fn()
-      await mount({
-        hasSession: true,
-        toggleSession: toggle,
-        extra: <textarea aria-label="Message" onKeyDown={(e) => e.key === 'Enter' && sent()} />,
-      })
-      open()
-      type('Agent panel')
-      fireEvent.keyDown(input(), { key: 'Enter' })
-      const box = screen.getByLabelText('Message')
-      const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
-      fireEvent(box, held)
-      expect(held.defaultPrevented).toBe(true)
-      expect(sent).not.toHaveBeenCalled()
-      // once the key is up, Enter is the page's again
-      fireEvent.keyUp(box, { key: 'Enter' })
-      fireEvent.keyDown(box, { key: 'Enter' })
-      expect(sent).toHaveBeenCalledTimes(1)
+  it('a held Enter after running "Agent panel" never reaches the message box (no send)', async () => {
+    const toggle = vi.fn(() => true)
+    const sent = vi.fn()
+    await mount({
+      hasSession: true,
+      toggleSession: toggle,
+      extra: <textarea aria-label="Message" onKeyDown={(e) => e.key === 'Enter' && sent()} />,
     })
+    open()
+    type('Agent panel')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    const box = screen.getByLabelText('Message')
+    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+    fireEvent(box, held)
+    expect(held.defaultPrevented).toBe(true)
+    expect(sent).not.toHaveBeenCalled()
+    // once the key is up, Enter is the page's again
+    fireEvent.keyUp(box, { key: 'Enter' })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(sent).toHaveBeenCalledTimes(1)
   })
 
-  describe('dialogs and the approval sheet own the keyboard', () => {
-    function shell(extra?: React.ReactNode) {
-      const client = setup({ cards: [] })
-      render(
-        <ClientProvider client={client}>
-          <MemoryRouter initialEntries={['/']}>
-            <Routes>
-              <Route element={<Shell />}>
-                <Route
-                  path="*"
-                  element={
-                    <>
-                      <Where />
-                      {extra}
-                    </>
-                  }
-                />
-              </Route>
-            </Routes>
-          </MemoryRouter>
-        </ClientProvider>,
-      )
-    }
-    const ctrl = (code: string, key: string) =>
-      act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { code, key, ctrlKey: true, cancelable: true })))
+  function shell(extra?: React.ReactNode) {
+    const client = setup({ cards: [] })
+    render(
+      <ClientProvider client={client}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route element={<Shell />}>
+              <Route
+                path="*"
+                element={
+                  <>
+                    <Where />
+                    {extra}
+                  </>
+                }
+              />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ClientProvider>,
+    )
+  }
+  const ctrl = (code: string, key: string) =>
+    act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { code, key, ctrlKey: true, cancelable: true })))
 
-    it('Ctrl+K and Ctrl+J inside the New thread sheet do not wipe it', async () => {
-      shell(<NewThread sheet={{ name: 'Draft name', onCreated: () => {} }} />)
-      fireEvent.click(screen.getByTestId('new-thread-bottom'))
-      await screen.findByRole('dialog')
-      ctrl('KeyK', 'k')
-      ctrl('KeyJ', 'j')
-      expect(usePalette.getState().mode).toBeNull()
-      expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('Draft name')
-    })
+  it('Ctrl+K and Ctrl+J inside the New thread sheet do not wipe it', async () => {
+    shell(<NewThread sheet={{ name: 'Draft name', onCreated: () => {} }} />)
+    fireEvent.click(screen.getByTestId('new-thread-bottom'))
+    await screen.findByRole('dialog')
+    ctrl('KeyK', 'k')
+    ctrl('KeyJ', 'j')
+    expect(usePalette.getState().mode).toBeNull()
+    expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('Draft name')
   })
 })

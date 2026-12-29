@@ -5,6 +5,7 @@
 import {
   backgroundStopCount,
   isLiveAgentStatus,
+  isSdkMainState,
   leadThreadFor,
   type SessionInventoryT,
   type SessionStateT,
@@ -19,7 +20,7 @@ import { Badge, Button, Tabs, TabsContent, TabsList, TabsTrigger } from '../../u
 import { Link } from '../../ui/link.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { AgentStatusMark, AgentsList, OfflineBadge, useAgentsView } from '../agents/AgentsList.tsx'
-import { chipLabel, EMPTY_TEXT, STATUS_WORD } from '../agents/logic.ts'
+import { activeAgentCount, EMPTY_TEXT, STATUS_WORD } from '../agents/logic.ts'
 import { useNow } from '../cards/util.ts'
 import { AddToolButton } from '../mcp-add/AddToolButton.tsx'
 import { useWriteBlock } from '../settings/offline.ts'
@@ -32,14 +33,12 @@ import { useAgentName } from '../threads/useThreads.ts'
 import { AddPlugin } from './AddPlugin.tsx'
 import {
   CTX_LAST_KNOWN_TEXT,
+  commandRun,
   groupCommands,
   NO_CONTROLS_TEXT,
   RESTART_THREAD_AGENT,
   resetsAt,
   resetWords,
-  routeBadge,
-  sdkMainControls,
-  usageAge,
   usedPct,
   WARN_USED_PCT,
 } from './logic.ts'
@@ -49,6 +48,7 @@ import { PLUGIN_WEB_WORDS } from './pluginWords.ts'
 import { spendAsOf, spendOf, spendWords } from './spend.ts'
 import { type Outcome, useSession, useSessionController, useStopInFlight, visibleAgents } from './store.ts'
 import { useThreadContext } from './threadContext.ts'
+import { usageAge } from './usageAge.ts'
 
 // ---- meters -------------------------------------------------------------------------------------------------------
 
@@ -167,9 +167,9 @@ function Usage({ state, now }: { state: SessionStateT | undefined; now: number }
   const spend = spendOf(state)
   const asOf = spend ? spendAsOf(state, now + offset) : undefined
   const weekText = week === undefined ? 'no reading yet' : [`${week}% used`, age.words].filter(Boolean).join(', ')
-  const weekReset = week === undefined ? '' : resetWords(resetsAt(state, 'seven_day'), now, 'long')
+  const weekReset = week === undefined ? '' : resetWords(resetsAt(state, 'seven_day'), now)
   const spendText = spend ? [spendWords(spend), asOf].filter(Boolean).join(', ') : ''
-  const spendReset = spend?.resetsAt ? resetWords(spend.resetsAt, now, 'long') : ''
+  const spendReset = spend?.resetsAt ? resetWords(spend.resetsAt, now) : ''
   return (
     <section aria-label="Limits" className="flex flex-col gap-3" data-testid="session-usage">
       {spend ? (
@@ -382,7 +382,7 @@ function SdkMainRow() {
 function AgentsSection({ threadId }: { threadId: string }) {
   const view = useAgentsView()
   const ctl = useSessionController()
-  const sdkMain = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !ctl.ownSession(threadId)
+  const sdkMain = useStore(ctl.store, (s) => isSdkMainState(s.state)) && !ctl.ownSession(threadId)
   // Always shown: "No agents running." is the answer when nothing is. Without a snapshot at all (an old relay or bridge, a mod
   // without `agents`) the app cannot say more, so it says only that, and never blames the mod (the hint above covers that).
   return (
@@ -391,7 +391,7 @@ function AgentsSection({ threadId }: { threadId: string }) {
         <SectionTitle id="session-agents-h">Agents</SectionTitle>
         {view.snap ? (
           <span aria-live="polite" data-testid="agents-count" className="font-mono text-xs text-text-2">
-            {chipLabel(view.snap).agents} active
+            {activeAgentCount(view.snap)} active
           </span>
         ) : null}
         <span className="ml-auto">
@@ -453,7 +453,7 @@ function CommandsTab({ inventory }: { inventory: SessionInventoryT | undefined }
           </h4>
           <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {g.items.map((c) => {
-              const b = routeBadge(c, modOnline, inventory.commands)
+              const b = commandRun(c, modOnline, inventory.commands)
               return (
                 <li key={`${c.source}:${c.name}`} className="flex min-h-11 items-start justify-between gap-3 py-2">
                   <span className="min-w-0">

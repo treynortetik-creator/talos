@@ -1,6 +1,6 @@
 // Session visibility and control (docs/CLAUDE-CODE.md C2, C4, C7, C8.1). Owned by WP-C0.5: every schema, enum and
 // rule the bridge (WP-C1/C2/C3/C7), the mod and the app share. Outbound models are strict; engine data (what the mod
-// reads from Claude Code) is parsed leniently by sessionStateFromEngine/inventoryCommandsFromEngine. Every rule fails
+// reads from Claude Code) is parsed leniently by inventoryCommandsFromEngine. Every rule fails
 // closed: unknown means refused (bridge) or greyed (app).
 import { z } from 'zod'
 import { ModelValue } from './config.ts'
@@ -16,7 +16,6 @@ export * from './session-model.ts'
 export const CLAUDE_CODE_MIN_VERSION = '2.1.304'
 /** Bridge `hello.client.features` entries (echoed in `presence.features`); the app shows nothing without them. */
 export const SESSION_FEATURE = 'session/1'
-export const PERMISSION_FEATURE = 'permission/1'
 /** The bridge reads `session.control {action:'type_command'}`. An older bridge reads it as a forged frame, so the app sends it only when listed. */
 export const SESSION_TYPE_COMMAND_FEATURE = 'session-type-command/1'
 /** The bridge reads a `type_command` whose `source` is the listed row's own (a skill or plugin command), not only `builtin`. An older bridge refuses that frame, so the app sends it only when listed. */
@@ -32,23 +31,6 @@ export const MAX_CONTROL_ARGS = 500
 
 // ---- state and inventory (C2.2) ----------------------------------------------------------------------------------
 
-export const SESSION_CAPABILITIES = [
-  'stop',
-  'compact',
-  'command',
-  'clear',
-  'model',
-  'effort',
-  'inventory',
-  'permission_close',
-  'sessions',
-  // docs/SUBAGENTS.md: the agents panel (`$.agent.list()` plus the mod's hooks) and its Stop (`TaskStop` via $.tool.call).
-  // Mod -> bridge only: the bridge publishes session.state through wireSessionState(), which drops these two.
-  'agents',
-  'agent_stop',
-] as const
-export const SessionCapability = z.enum(SESSION_CAPABILITIES)
-export type SessionCapabilityT = z.infer<typeof SessionCapability>
 /**
  * The capabilities every published app and relay since C2 knows. Their parser is a strict enum, so a `session.state`
  * listing anything else is refused whole, and so is the `ready` that carries it (an old cached app would never go
@@ -65,7 +47,16 @@ export const SESSION_CAPABILITIES_V1 = [
   'inventory',
   'permission_close',
   'sessions',
-] as const satisfies readonly SessionCapabilityT[]
+] as const
+export const SESSION_CAPABILITIES = [
+  ...SESSION_CAPABILITIES_V1,
+  // docs/SUBAGENTS.md: the agents panel (`$.agent.list()` plus the mod's hooks) and its Stop (`TaskStop` via $.tool.call).
+  // Mod -> bridge only: the bridge publishes session.state through wireSessionState(), which drops these two.
+  'agents',
+  'agent_stop',
+] as const
+export const SessionCapability = z.enum(SESSION_CAPABILITIES)
+export type SessionCapabilityT = z.infer<typeof SessionCapability>
 const isKnownCapability = (c: string): c is SessionCapabilityT =>
   (SESSION_CAPABILITIES as readonly string[]).includes(c)
 /**
@@ -81,7 +72,6 @@ export const SessionSource = z.enum(['mod', 'hooks', 'statusline', 'agents_json'
 
 /** Which session a `session.state` describes (docs/OPTION-C.md 9.1). Absent = `main`. */
 export const SessionScope = z.union([z.literal('main'), z.strictObject({ thread_id: ThreadId })])
-export type SessionScopeT = z.infer<typeof SessionScope>
 
 export const SessionState = z.strictObject({
   session_id: z.string().min(1).max(64),
@@ -252,80 +242,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const str = (v: unknown, max: number): string | undefined =>
   typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
-const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined)
 const pickDefined = <T extends Record<string, unknown>>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
-
-/**
- * Builds a SessionState from what the mod read off the engine (`$.session.*`, `$.session.usage()`), tolerating missing
- * and unknown fields and dropping any field of the wrong type or size. Only a missing session id fails.
- */
-export function sessionStateFromEngine(
-  raw: unknown,
-  meta: { source: z.infer<typeof SessionSource>; capabilities: readonly SessionCapabilityT[]; at: string },
-): { ok: true; state: SessionStateT } | { ok: false; reason: string } {
-  if (!isObj(raw)) return { ok: false, reason: 'engine state is not an object' }
-  const id = str(raw.id ?? raw.session_id ?? raw.sessionId, 64)
-  if (!id) return { ok: false, reason: 'no session id' }
-  const m = raw.model
-  const modelId = typeof m === 'string' ? str(m, 80) : isObj(m) ? str(m.id, 80) : undefined
-  const usage = isObj(raw.usage) ? raw.usage : {}
-  const c = isObj(usage.context) ? usage.context : undefined
-  const pct = (v: unknown) => {
-    const n = num(v)
-    return n !== undefined && n >= 0 && n <= 100 ? n : undefined
-  }
-  const ctx = c
-    ? pickDefined({
-        tokens: Number.isInteger(c.tokens) && (c.tokens as number) >= 0 ? (c.tokens as number) : undefined,
-        window: Number.isInteger(c.window) && (c.window as number) >= 0 ? (c.window as number) : undefined,
-        percent: pct(c.percent),
-      })
-    : undefined
-  // mods reference, `$.session` row: rateLimits is a list of `{ kind, percentUsed, resetsAt }`
-  const limits = Array.isArray(usage.rateLimits)
-    ? (usage.rateLimits as unknown[])
-        .filter(isObj)
-        .map((l) =>
-          pickDefined({
-            kind: str(l.kind, 24),
-            percent: limitPercent(l.kind, l.percentUsed),
-            resets_at: toIsoTs(l.resetsAt),
-          }),
-        )
-        .filter((l) => typeof l.kind === 'string')
-        .slice(0, 6)
-    : []
-  // The docs name `cost` but not its shape: a number is read as US dollars, anything else is dropped (SMOKE S4).
-  const cost = num(usage.cost)
-  const surfaces = Array.isArray(raw.surfaces)
-    ? (raw.surfaces as unknown[])
-        .map((s) => str(s, 24))
-        .filter((s): s is string => !!s)
-        .slice(0, 8)
-    : []
-  const display = isObj(m) ? str(m.display ?? m.displayName, 40) : undefined
-  const state = pickDefined({
-    session_id: id,
-    source: meta.source,
-    capabilities: [...meta.capabilities],
-    version: str(raw.version, 40),
-    model: modelId ? pickDefined({ id: modelId, display }) : undefined,
-    effort: str(raw.effort, 16),
-    permission_mode: str(raw.permissionMode ?? raw.permission_mode, 24),
-    busy: bool(raw.busy),
-    turn_id: str(raw.turnId ?? raw.turn_id, 64),
-    compacting: bool(raw.compacting),
-    stopped_at_mac: bool(raw.stoppedAtMac ?? raw.stopped_at_mac),
-    context: ctx && Object.keys(ctx).length > 0 ? ctx : undefined,
-    cost_usd: cost !== undefined && cost >= 0 ? cost : undefined,
-    rate_limits: limits,
-    surfaces,
-    at: meta.at,
-  })
-  const parsed = SessionState.safeParse(state)
-  return parsed.success ? { ok: true, state: parsed.data } : { ok: false, reason: 'engine state did not fit' }
-}
 
 /**
  * A reset time as the engine or the status line gives it: an ISO string, epoch milliseconds, or epoch seconds (the
@@ -839,7 +757,6 @@ export function typedCommandLine(name: string, args: string | undefined): string
 
 // ---- the mod link (C2.3) ------------------------------------------------------------------------------------------
 
-export const MOD_TOOLS = ['talos_mod_hello', 'talos_mod_sync'] as const
 export const MOD_TOOL_DESCRIPTION = 'Internal to the Talos mod. Never call.'
 /**
  * The mod's guard matches every caller's call to a bridge mod tool, whatever the server is named. Throws on a
@@ -933,8 +850,6 @@ export const ModSyncRequest = z.strictObject({
   agents: AgentsSnapshot.optional(),
 })
 export type ModSyncRequestT = z.infer<typeof ModSyncRequest>
-export const ModSyncResponse = z.strictObject({ controls: z.array(ModControl).max(20) })
-export type ModSyncResponseT = z.infer<typeof ModSyncResponse>
 
 /** The engine's refusal after the user interrupted at the Mac (mods api); the app shows STOPPED_AT_MAC_TEXT. */
 export const STOPPED_AT_MAC_REASON = 'the session was stopped and nobody has sent input since'
@@ -942,5 +857,3 @@ export const STOPPED_AT_MAC_TEXT = 'Stopped at the Mac. Send a message to contin
 export function isStoppedAtMacReason(text: string): boolean {
   return typeof text === 'string' && text.includes(STOPPED_AT_MAC_REASON)
 }
-
-// ---- threads (C7.2, C7.3, C8.1) -----------------------------------------------------------------------------------

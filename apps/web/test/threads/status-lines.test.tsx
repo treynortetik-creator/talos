@@ -67,86 +67,82 @@ describe('status awareness', () => {
     renderWith(<ThreadScreen />, client, `/t/${id}`, '/t/:thread')
   }
 
-  describe('D15 working row: Stop honesty', () => {
-    const working = (client: FakeClient, id = 'general', ageMs = 0) =>
-      client.store.setState((s) => ({
-        ...s,
-        statuses: { [id]: { thread_id: id, state: 'working', since: new Date(Date.now() - ageMs).toISOString() } },
-      }))
+  const working = (client: FakeClient, id = 'general', ageMs = 0) =>
+    client.store.setState((s) => ({
+      ...s,
+      statuses: { [id]: { thread_id: id, state: 'working', since: new Date(Date.now() - ageMs).toISOString() } },
+    }))
 
-    it('a thread with its own session shows Working from its own status but offers no Stop (Stop would hit main)', async () => {
-      const client = setup()
-      thread(client, 'build', 'Build')
-      client.store.setState(
-        (s) =>
-          ({
-            ...s,
-            config: s.config
-              ? {
-                  ...s.config,
-                  dedicated: { enabled: true },
-                  threads: [
-                    ...s.config.threads,
-                    { ...(s.threads.find((t) => t.id === 'build') as object), session: 'dedicated' },
-                  ],
-                }
-              : s.config,
-          }) as typeof s,
-      )
-      working(client, 'build')
-      openThread(client, 'build')
-      act(() => client.session.patch({ busy: true, turn_id: 'turn_main' }))
-      await screen.findByTestId('working-row')
-      expect(screen.queryByRole('button', { name: 'Stop your agent' })).toBeNull()
-    })
+  it('a thread with its own session shows Working from its own status but offers no Stop (Stop would hit main)', async () => {
+    const client = setup()
+    thread(client, 'build', 'Build')
+    client.store.setState(
+      (s) =>
+        ({
+          ...s,
+          config: s.config
+            ? {
+                ...s.config,
+                dedicated: { enabled: true },
+                threads: [
+                  ...s.config.threads,
+                  { ...(s.threads.find((t) => t.id === 'build') as object), session: 'dedicated' },
+                ],
+              }
+            : s.config,
+        }) as typeof s,
+    )
+    working(client, 'build')
+    openThread(client, 'build')
+    act(() => client.session.patch({ busy: true, turn_id: 'turn_main' }))
+    await screen.findByTestId('working-row')
+    expect(screen.queryByRole('button', { name: 'Stop your agent' })).toBeNull()
   })
 
-  describe('D18 jump banner', () => {
-    function shell(client: FakeClient, route: string) {
-      return render(
-        <ClientProvider client={client}>
-          <MemoryRouter initialEntries={[route]}>
-            <ToastProvider swipeDirection="up">
-              <Routes>
-                <Route path="*" element={<ThreadBanner />} />
-              </Routes>
-              <ToastViewport data-testid="toast-viewport" />
-            </ToastProvider>
-            <LocationProbe />
-            <GoResearch />
-          </MemoryRouter>
-        </ClientProvider>,
-      )
-    }
-    const land = (client: FakeClient, m: MessageT) =>
-      act(() =>
-        client.store.setState((s) => ({
-          ...s,
-          messages: { ...s.messages, [m.thread_id]: [...(s.messages[m.thread_id] ?? []), m] },
-          unread: { ...s.unread, [m.thread_id]: (s.unread[m.thread_id] ?? 0) + 1 },
-        })),
-      )
-
-    it('no banner for a thread set to Off or Needs you only', async () => {
-      const client = setup()
-      thread(client, 'quiet', 'Quiet')
-      thread(client, 'strict', 'Strict')
+  function shell(client: FakeClient, route: string) {
+    return render(
+      <ClientProvider client={client}>
+        <MemoryRouter initialEntries={[route]}>
+          <ToastProvider swipeDirection="up">
+            <Routes>
+              <Route path="*" element={<ThreadBanner />} />
+            </Routes>
+            <ToastViewport data-testid="toast-viewport" />
+          </ToastProvider>
+          <LocationProbe />
+          <GoResearch />
+        </MemoryRouter>
+      </ClientProvider>,
+    )
+  }
+  const land = (client: FakeClient, m: MessageT) =>
+    act(() =>
       client.store.setState((s) => ({
         ...s,
-        threads: s.threads.map((t) =>
-          t.id === 'quiet'
-            ? { ...t, notify: 'off' as const }
-            : t.id === 'strict'
-              ? { ...t, notify: 'needs_you' as const }
-              : t,
-        ),
-      }))
-      shell(client, '/t/general')
-      land(client, msg('quiet', 'agent', 'shh'))
-      land(client, msg('strict', 'agent', 'not a card'))
-      await act(async () => {})
-      expect(screen.queryByTestId('thread-banner')).toBeNull()
-    })
+        messages: { ...s.messages, [m.thread_id]: [...(s.messages[m.thread_id] ?? []), m] },
+        unread: { ...s.unread, [m.thread_id]: (s.unread[m.thread_id] ?? 0) + 1 },
+      })),
+    )
+
+  it('no banner for a thread set to Off or Needs you only', async () => {
+    const client = setup()
+    thread(client, 'quiet', 'Quiet')
+    thread(client, 'strict', 'Strict')
+    client.store.setState((s) => ({
+      ...s,
+      threads: s.threads.map((t) =>
+        t.id === 'quiet'
+          ? { ...t, notify: 'off' as const }
+          : t.id === 'strict'
+            ? { ...t, notify: 'needs_you' as const }
+            : t,
+      ),
+    }))
+    shell(client, '/t/general')
+    land(client, msg('quiet', 'agent', 'shh'))
+    land(client, msg('strict', 'agent', 'not a card'))
+    await act(async () => {})
+    expect(screen.queryByTestId('thread-banner')).toBeNull()
   })
 })
 
@@ -186,46 +182,44 @@ describe('stop line', () => {
     c.store.setState((s) => ({ ...s, messages: { ...s.messages, general: list } }))
   const sentMessages = (c: FakeClient) => c.sent.filter((f) => f.type === 'message')
 
-  describe('the Stopped strip', () => {
-    const strip = (c: FakeClient) =>
-      render(
-        <ClientProvider client={c}>
-          <MemoryRouter>
-            <Routes>
-              <Route
-                path="*"
-                element={
-                  <>
-                    <StoppedStrip threadId="general" />
-                    <textarea aria-label="Message" className="composer-box" />
-                  </>
-                }
-              />
-            </Routes>
-          </MemoryRouter>
-        </ClientProvider>,
-      )
-    const mine = () => [msg('agent', 'on it'), msg('owner', 'the last one', { attachments: [att], reply_to: 'm_prev' })]
+  const strip = (c: FakeClient) =>
+    render(
+      <ClientProvider client={c}>
+        <MemoryRouter>
+          <Routes>
+            <Route
+              path="*"
+              element={
+                <>
+                  <StoppedStrip threadId="general" />
+                  <textarea aria-label="Message" className="composer-box" />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </ClientProvider>,
+    )
+  const mine = () => [msg('agent', 'on it'), msg('owner', 'the last one', { attachments: [att], reply_to: 'm_prev' })]
 
-    it('Undo sends the last owner message again with its attachments and reply_to, once', async () => {
-      const c = setup()
-      setMessages(c, mine())
-      strip(c)
-      act(() => offerStopped(c, 'general'))
-      const undo = screen.getByRole('button', { name: 'Undo' })
-      act(() => {
-        fireEvent.click(undo)
-        fireEvent.click(undo)
-      })
-      await waitFor(() => expect(sentMessages(c)).toHaveLength(1))
-      expect(sentMessages(c)[0]).toMatchObject({
-        thread_id: 'general',
-        text: 'the last one',
-        attachments: [att],
-        reply_to: 'm_prev',
-      })
-      expect(screen.queryByTestId('stopped-strip')).toBeNull()
+  it('Undo sends the last owner message again with its attachments and reply_to, once', async () => {
+    const c = setup()
+    setMessages(c, mine())
+    strip(c)
+    act(() => offerStopped(c, 'general'))
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    act(() => {
+      fireEvent.click(undo)
+      fireEvent.click(undo)
     })
+    await waitFor(() => expect(sentMessages(c)).toHaveLength(1))
+    expect(sentMessages(c)[0]).toMatchObject({
+      thread_id: 'general',
+      text: 'the last one',
+      attachments: [att],
+      reply_to: 'm_prev',
+    })
+    expect(screen.queryByTestId('stopped-strip')).toBeNull()
   })
 })
 // The reply as it is being written, in the timeline's footer (#1720): drawn like a finished agent message with none of its buttons, grown in
@@ -253,16 +247,14 @@ describe('live reply row', () => {
   const put = (text: string, key = 'toolu_1') =>
     act(() => useLiveReply.getState().set('general', key, text, Date.now()))
 
-  describe('the live reply row', () => {
-    it('text is data: markup in it is not drawn, and a link in it is not opened', () => {
-      mount()
-      put('<img src=x onerror=alert(1)> and [a link](https://example.com/)')
-      const text = screen.getByTestId('live-reply-text')
-      expect(text.querySelector('img')).toBeNull()
-      const link = text.querySelector('a')
-      const click = new MouseEvent('click', { bubbles: true, cancelable: true })
-      link?.dispatchEvent(click)
-      expect(click.defaultPrevented).toBe(true)
-    })
+  it('text is data: markup in it is not drawn, and a link in it is not opened', () => {
+    mount()
+    put('<img src=x onerror=alert(1)> and [a link](https://example.com/)')
+    const text = screen.getByTestId('live-reply-text')
+    expect(text.querySelector('img')).toBeNull()
+    const link = text.querySelector('a')
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    link?.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
   })
 })

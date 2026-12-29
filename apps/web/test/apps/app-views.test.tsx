@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppViewCard } from '../../src/features/apps/AppViewCard.tsx'
 import { CHIP_ARM_MS, HostChip } from '../../src/features/apps/HostChip.tsx'
@@ -70,6 +70,9 @@ describe('card', () => {
       expect(el.hasAttribute('allow')).toBe(false)
       expect(el.getAttribute('src')).toBe(`/media/${views[0]?.page.media_id}/app`)
       expect(el.getAttribute('src')).not.toContain('/page')
+      fireEvent.click(screen.getByRole('button', { name: /to full screen/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'More' }))
+      expect(within(screen.getByRole('dialog')).getByRole('menu')).toBeTruthy()
     })
   })
 
@@ -194,23 +197,17 @@ describe('host chip', () => {
   }
 
   describe('HostChip arming', () => {
-    it('a tap before the wait is over sends nothing; after it, one answer', () => {
+    it('a tap, or a press, before the wait is over sends nothing; after it, one answer', () => {
       const { answers, send } = mount()
       wait(CHIP_ARM_MS - 50)
       tap(send)
-      expect(answers).toEqual([])
+      fireEvent.pointerDown(send)
       wait(60)
+      fireEvent.click(send, { detail: 1 })
+      expect(answers).toEqual([])
       expect(send.getAttribute('data-armed')).toBe('true')
       tap(send)
       expect(answers).toEqual(['allow'])
-    })
-
-    it('a press while it was not armed does not send when the release comes after the wait', () => {
-      const { answers, send } = mount()
-      fireEvent.pointerDown(send)
-      wait(CHIP_ARM_MS + 10)
-      fireEvent.click(send, { detail: 1 })
-      expect(answers).toEqual([])
     })
   })
 })

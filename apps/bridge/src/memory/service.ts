@@ -617,7 +617,7 @@ export class MemoryBrowser implements MemoryService {
   private titleGen = 0
 
   /** One page of the graph. A cursor from before the notes changed gets the first page again. */
-  async graph(cursor?: string): Promise<GraphBody> {
+  async graph(cursor?: string, since?: string): Promise<GraphBody> {
     const [was, at] = cursor?.split('.') ?? []
     const offset = Number(at ?? 0)
     for (;;) {
@@ -632,6 +632,13 @@ export class MemoryBrowser implements MemoryService {
         if (!graph || graph.scope !== this.need()) continue
       }
       const { body, stamp } = graph
+      const dirs = new Set(body.nodes.map((n) => `${n.r}\0${n.p.slice(0, Math.max(0, n.p.lastIndexOf('/')))}`))
+      const shown = () =>
+        [...dirs].every((d) =>
+          graph.scope.dirVisible(body.roots[Number(d.split('\0')[0])]?.id ?? '', d.split('\0')[1]!),
+        )
+      if (since === stamp && !cursor && shown())
+        return { roots: [], nodes: [], edges: [], total_nodes: 0, truncated: false, stamp, same: true }
       const from = was === stamp && offset < body.nodes.length ? offset : 0
       const page = graphPage(body, stamp, from)
       // After the last pause, check both the page and any earlier notes its links name.

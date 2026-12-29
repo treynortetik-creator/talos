@@ -310,12 +310,9 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
         ])
         // Only the files put back are checked against the window; a chip already in memory keeps its state.
         const backIds = new Set(back.map((e) => e.ref.media_id))
-        const known = getKnownLimits().bufferDays ?? fallbackDays
-        if (known !== undefined) expire(known, backIds)
-        else
-          void mediaWindowDays().then((days) => {
-            if (composerResets() === reset && days !== undefined) expire(days, backIds)
-          })
+        void mediaWindowDays().then((days) => {
+          if (composerResets() === reset && days !== undefined) expire(days, backIds)
+        })
       }
       // A list stored before the time was kept is rewritten with its stamps by the next write. When the store could not be
       // read, what it lists is not known: nothing is written over it until the files change.

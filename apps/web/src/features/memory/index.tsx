@@ -23,7 +23,7 @@ import { Link } from '../../ui/link.tsx'
 import { PotteryFrieze } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { useStartSetup } from '../agent-config/SetupAgent.tsx'
-import type { MemoryScreenProps } from '../contracts.ts'
+import type { NoProps } from '../contracts.ts'
 import { useFeaturesKnown } from '../files/threadFilesLink.ts'
 import { usePhonePanel } from '../phone/phoneStore.ts'
 import { HitRow } from '../search/HitRow.tsx'
@@ -42,41 +42,78 @@ const WIDE_QUERY = '(min-width: 860px)'
 
 type Loaded = { notes: Notes } | { error: string } | 'old' | null
 
-/** Every note's name, group and links, asked once each time the screen opens (or the Mac comes back). */
-function useNotes(): [Loaded, () => void] {
+/** How often a visible page asks the Mac whether the notes changed; the answer is a few lines while they did not. */
+const CHECK_MS = 15_000
+
+type Seen = { data: Loaded; rev: number }
+/** A Mac that sends no stamp can only be asked for everything, so it is asked this rarely. */
+const FULL_CHECK_MS = 60_000
+
+/** Every note's name, group and links: asked when the screen opens (or the Mac comes back), and again when the page comes to the front and every 15 seconds while it shows. */
+export function useNotes(): [Loaded, () => void, number] {
   const mem = useTalosClient().memory
   const on = useFeature(MEMORY_FEATURE) === 'on'
-  const [data, setData] = useState<Loaded>(null)
+  const [seen, setSeen] = useState<Seen>({ data: null, rev: 0 })
   const [turn, setTurn] = useState(0)
+  const stamp = useRef<string | null>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: `turn` asks again
   useEffect(() => {
     if (!on || !mem?.graph) return
+    const graph = mem.graph.bind(mem)
     let live = true
-    mem.graph().then(
-      (g) => {
-        const notes = notesOf(g)
-        if (live) setData(notes ? { notes } : 'old')
-      },
-      (e) => live && setData({ error: e instanceof TalosClientError ? e.code : '' }),
-    )
+    let busy = false
+    stamp.current = null
+    let at = Date.now()
+    const ask = (quiet: boolean) => {
+      if (busy) return
+      busy = true
+      at = Date.now()
+      graph(quiet ? (stamp.current ?? undefined) : undefined).then(
+        (g) => {
+          busy = false
+          if (!live || g.same) return
+          const notes = notesOf(g)
+          stamp.current = g.stamp ?? null
+          setSeen((x) => ({ data: notes ? { notes } : 'old', rev: x.rev + 1 }))
+        },
+        (e) => {
+          busy = false
+          const code = e instanceof TalosClientError ? e.code : ''
+          if (code === 'bad_frame' || code === 'memory_off') stamp.current = null
+          // a refresh that fails keeps the page, unless the Mac says the notes are off
+          if (live && (!quiet || code === 'memory_off')) setSeen((x) => ({ data: { error: code }, rev: x.rev + 1 }))
+        },
+      )
+    }
+    ask(false)
+    const recheck = () =>
+      document.visibilityState === 'visible' && (stamp.current || Date.now() - at >= FULL_CHECK_MS) && ask(true)
+    const timer = setInterval(recheck, CHECK_MS)
+    document.addEventListener('visibilitychange', recheck)
     return () => {
       live = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', recheck)
     }
   }, [mem, on, turn])
   const again = useCallback(() => {
-    setData(null)
+    setSeen((x) => ({ data: null, rev: x.rev + 1 }))
     setTurn((n) => n + 1)
   }, [])
-  return [data, again]
+  return [seen.data, again, seen.rev]
 }
 
-function useNoteSearch(q: string) {
+function useNoteSearch(q: string, rev: number) {
   const mem = useTalosClient().memory
   const { offline } = useHostWords()
   const [found, setFound] = useState<{ hits: MemoryHitT[]; reading: boolean } | { error: string } | null>(null)
   const term = q.trim()
+  const last = useRef(term)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `rev` asks again
   useEffect(() => {
-    setFound(null)
+    // fresh notes ask again without clearing what is shown; a new term clears it
+    if (last.current !== term) setFound(null)
+    last.current = term
     if (!mem || term === '') return
     let live = true
     const t = setTimeout(() => {
@@ -95,11 +132,11 @@ function useNoteSearch(q: string) {
       live = false
       clearTimeout(t)
     }
-  }, [mem, term, offline])
+  }, [mem, term, offline, rev])
   return found
 }
 
-export function MemoryScreen(_props: MemoryScreenProps) {
+export function MemoryScreen(_props: NoProps) {
   // `?af=<thread>` was a thread's folder when it sat under Memory: it is Thread files now (features/files/ThreadFiles.tsx)
   const [sp] = useSearchParams()
   const af = sp.get('af')
@@ -116,9 +153,9 @@ function Memory() {
   const navigate = useNavigate()
   const inside = (useLocation().state as { inMemory?: boolean } | null)?.inMemory === true
   const [sp] = useSearchParams()
-  const [data, again] = useNotes()
+  const [data, again, rev] = useNotes()
   const [q, setQ] = useState('')
-  const found = useNoteSearch(q)
+  const found = useNoteSearch(q, rev)
 
   const root = sp.get('r')
   const path = sp.get('n')
@@ -126,6 +163,11 @@ function Memory() {
   const group = MEMORY_NOTE_GROUPS.find((g) => g === sp.get('g')) ?? null
   const notes = data !== null && typeof data === 'object' && 'notes' in data ? data.notes : null
   const chosen = useMemo(() => notes?.all.find((n) => n.root === root && n.path === path) ?? null, [notes, root, path])
+  // the open note, once the list has had it: when it leaves the list (made private, deleted) it is loaded again
+  const listed = useRef<string | null>(null)
+  useEffect(() => {
+    if (chosen) listed.current = `${chosen.root}/${chosen.path}`
+  }, [chosen])
 
   const go = useCallback(
     (
@@ -199,7 +241,13 @@ function Memory() {
     )
   else {
     const note = root && path && (
-      <NoteView key={`${root}/${path}`} rootId={root} path={path} notes={data.notes} onOpen={openNote} />
+      <NoteView
+        key={`${root}/${path}${!chosen && listed.current === `${root}/${path}` ? '!' : ''}`}
+        rootId={root}
+        path={path}
+        notes={data.notes}
+        onOpen={openNote}
+      />
     )
     const list = (
       <Groups

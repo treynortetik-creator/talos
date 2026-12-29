@@ -49,7 +49,6 @@ import {
   type Phase,
   phaseOf,
   SLOW_CONTROL_TIMEOUT_MS,
-  sdkMainControls,
   skillSourceOf,
   THREAD_LIST_FRESH_MS,
   threadListOf,
@@ -68,8 +67,6 @@ export type Outcome = {
   giveBack?: boolean
 }
 export type Pending = {
-  controlId: string
-  label: string
   /** agent_stop: the row being stopped. */
   agentId?: string
   /** stop: the session being stopped, as `stopKey` names it. */
@@ -177,7 +174,7 @@ export type SessionController = {
   allowedModels(): string[]
   /** `background`: idle SDK Main with live background tasks (`bg_tasks`): the signed stop the host turns into stopping all of them. */
   stopTurn(threadId: string, background?: boolean): Promise<Outcome>
-  compact(threadId: string, args?: string): Promise<Outcome>
+  compact(threadId: string): Promise<Outcome>
   clear(threadId: string): Promise<Outcome>
   /** `/model x`, `/effort x`, ...: any built-in through planPaletteRun. */
   command(threadId: string, name: string, args: string): Promise<Outcome>
@@ -365,7 +362,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     return effectiveModelList(configured, inv?.models.length ? inv.models.map((m) => m.value) : undefined)
   }
 
-  async function send(label: string, threadId: string, f: ControlFields): Promise<Outcome> {
+  async function send(threadId: string, f: ControlFields): Promise<Outcome> {
     const s = store.getState()
     // agent_stop: the published session.state never lists `agent_stop` (wireSessionState strips it for old peers), so
     // the phone's check is canStopAgent on the snapshot it drew (stopAgent); the bridge runs checkSessionControl.
@@ -374,7 +371,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
         ? ({ ok: true } as const)
         : f.action === 'stop' && ownSession(threadId)
           ? checkWorkerStop(client.store.getState().config, threadId, f.turn_id, s.threadStates)
-          : (f.action === 'stop' || f.action === 'compact') && sdkMainControls(s.state) && !ownSession(threadId)
+          : (f.action === 'stop' || f.action === 'compact') && isSdkMainState(s.state) && !ownSession(threadId)
             ? checkSdkMainTurnControl(
                 { ...f, ts: new Date(now()).toISOString() },
                 now(),
@@ -398,8 +395,6 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       setTimeout(() => settle(controlId, { kind: 'error', text: NO_ANSWER_TEXT }), timeoutFor(f.action)),
     )
     const pend: Pending = {
-      controlId,
-      label,
       ...(f.action === 'agent_stop' ? { agentId: f.agent_id } : {}),
       ...(f.action === 'stop' ? { stopOf: stopKey(client.store.getState().config, threadId) } : {}),
     }
@@ -437,7 +432,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
   }
 
   // SDK Main (or a thread it answers): its `session.state` is the hooks-sourced one with the stop or compact control
-  const onSdkMain = (threadId: string): boolean => sdkMainControls(store.getState().state) && !ownSession(threadId)
+  const onSdkMain = (threadId: string): boolean => isSdkMainState(store.getState().state) && !ownSession(threadId)
 
   // The mod's inventory is Main's; a thread with its own session has its own SDK list when its bridge sent one, else the fixed built-ins
   const threadInventory = (t: string) =>
@@ -461,7 +456,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     let plan = planPaletteRun(pick, {
       inventory: inventoryFor(threadId),
       allowedModels: allowedModels(),
-      modOnline: (s.modOnline || (pick.name === 'compact' && sdkMainControls(s.state))) && !ownSession(threadId),
+      modOnline: (s.modOnline || (pick.name === 'compact' && isSdkMainState(s.state))) && !ownSession(threadId),
     })
     if (!plan.ok) return local(plan.message, plan.code)
     const listed = (f: string) => client.store.getState().presence.features?.includes(f) === true
@@ -478,14 +473,12 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
         return local("Couldn't send.")
       }
     }
-    const label = `/${pick.name}`
     if (plan.action === 'compact')
-      return send(label, threadId, plan.args ? { action: 'compact', args: plan.args } : { action: 'compact' })
-    if (plan.action === 'clear') return send(label, threadId, { action: 'clear' })
+      return send(threadId, plan.args ? { action: 'compact', args: plan.args } : { action: 'compact' })
+    if (plan.action === 'clear') return send(threadId, { action: 'clear' })
     const withSource =
       plan.action === 'type_command' && listed(SESSION_TYPE_SKILL_FEATURE) ? { source: skillSource } : {}
     return send(
-      label,
       threadId,
       plan.args
         ? { action: plan.action, command: plan.command, args: plan.args, ...withSource }
@@ -570,7 +563,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     stopTurn(threadId, background = false) {
       const turn = stopTarget(client.store.getState().config, store.getState(), threadId, background)
       if (!turn) return Promise.resolve(local(background ? BG_GONE_TEXT : TURN_GONE_TEXT, 'turn_mismatch'))
-      return send(background ? 'Stop background tasks' : 'Stop', threadId, { action: 'stop', turn_id: turn })
+      return send(threadId, { action: 'stop', turn_id: turn })
     },
     stopAgent(threadId, agentId) {
       const s = store.getState()
@@ -580,14 +573,14 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
         patch({ agentOutcomes: { ...s.agentOutcomes, [agentId]: { ...o, at: now() } } })
         return Promise.resolve(o)
       }
-      return send('Stop agent', threadId, { action: 'agent_stop', agent_id: agentId })
+      return send(threadId, { action: 'agent_stop', agent_id: agentId })
     },
     dismissAgentOutcome(agentId) {
       agentOwner.delete(agentId)
       const { [agentId]: _gone, ...rest } = store.getState().agentOutcomes
       patch({ agentOutcomes: rest })
     },
-    compact: (threadId, args) => runPalette(threadId, { source: 'builtin', name: 'compact', args: args ?? '' }),
+    compact: (threadId) => runPalette(threadId, { source: 'builtin', name: 'compact', args: '' }),
     clear: (threadId) => runPalette(threadId, { source: 'builtin', name: 'clear', args: '' }),
     command: (threadId, name, args) => runPalette(threadId, { source: 'builtin', name, args }),
     runPalette,

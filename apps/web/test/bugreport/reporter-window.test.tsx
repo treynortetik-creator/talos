@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useBugReport } from '../../src/features/bugreport/store.ts'
-import { bugTimers, realTimers } from '../../src/features/bugreport/useReporter.ts'
 import { dialog, mount } from './mount.tsx'
 
 vi.mock('../../src/features/bugreport/capture.ts', async (orig) => ({
@@ -19,7 +18,6 @@ describe('reporter', () => {
   afterEach(() => {
     act(() => useBugReport.getState().close())
     cleanup()
-    bugTimers.current = realTimers
   })
 
   describe('BugReporter', () => {
@@ -43,10 +41,11 @@ describe('reporter', () => {
       expect(sent?.versions.bridge).toBe('0.4.2')
     })
 
-    it('a refused send says so and keeps the form', async () => {
-      const client = mount()
+    it('on a card, a refused send says so and keeps the form', async () => {
+      const client = mount({ onCard: true })
       vi.spyOn(client.bugs, 'send').mockRejectedValue(new Error('no'))
       const d = within(dialog())
+      expect(d.getByRole('checkbox', { name: 'Last 5 messages in this thread' }).hasAttribute('disabled')).toBe(false)
       fireEvent.change(d.getByLabelText('What went wrong?'), { target: { value: 'x' } })
       fireEvent.click(await d.findByRole('button', { name: 'Send report' }))
       expect((await screen.findByText(/Could not send the report/)).textContent).toBeTruthy()

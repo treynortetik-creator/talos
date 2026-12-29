@@ -19,8 +19,6 @@ import { quoteKey, type TerminalQuote } from './terminalQuote.ts'
 import { tooBigNote, uploadFailureNote } from './uploadError.ts'
 import type { AsideDraft } from './useAsideDrafts.ts'
 
-export { answerWaitMs, UPLOAD_STALL_MS } from '../../lib/uploadStall.ts'
-
 // Until a dropped picture reaches its chip, keep the page details with that File only.
 export const browserPictures = new WeakMap<File, ShareContentT>()
 
@@ -130,7 +128,6 @@ type State = {
   setReplyTo(threadId: string, target: ReplyTarget | undefined, opts?: { focus?: boolean }): void
   /** Passages the owner chose to quote, waiting in a thread's draft. In memory only; goes out inside the message on Send. */
   quotes: Record<string, TerminalQuote[]>
-  addQuote(threadId: string, quote: TerminalQuote): void
   addQuotes(threadId: string, quotes: TerminalQuote[]): void
   removeQuote(threadId: string, id: string): void
   clearQuotes(threadId: string): void
@@ -240,9 +237,6 @@ export const useComposerStore = create<State>((set, get) => ({
     }))
   },
   quotes: {},
-  addQuote(threadId, quote) {
-    get().addQuotes(threadId, [quote])
-  },
   addQuotes(threadId, quotes) {
     set((s) => {
       const cur = ownValue(s.quotes, threadId) ?? []

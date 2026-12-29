@@ -1,7 +1,6 @@
-// Job memory for background (headless) jobs (docs/SCHEDULES.md "Job memory"). The live bridge keeps a small pack file per job that
-// Chronos appends to the run's prompt; a run leaves a receipt and, when allowed, a new notepad in an out file; the bridge ingests
-// them. Here: the pack (built, kept in step, deleted), and the ingest with its checks (epoch, text hash, caps, links, restarts,
-// and one job never reaching another).
+// Job memory for background jobs (docs/SCHEDULES.md "Job memory"). The bridge keeps a small pack file per job that Chronos appends to
+// the run's prompt; a run leaves a receipt and, when allowed, a new notepad in an out file. Here: the pack (built, kept in step, deleted),
+// and the ingest with its checks (epoch, text hash, caps, links, restarts, one job never reaching another).
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

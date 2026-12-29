@@ -27,7 +27,7 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
 import { isAltered, killedWord, resultOverdue } from '../cards/logic.ts'
 import { NavScope } from '../cards/nav.tsx'
-import type { HomeScreenProps } from '../contracts.ts'
+import type { NoProps } from '../contracts.ts'
 import { HealthBanner } from '../health/HealthBanner.tsx'
 import { useMacMascotState } from '../health/useMacMascotState.ts'
 import { SnoozeUntil } from '../inbox/SnoozeUntil.tsx'
@@ -137,7 +137,7 @@ function FirstChatTip({ chatButton }: { chatButton: string }) {
   )
 }
 
-export function HomeScreen(_props: HomeScreenProps) {
+export function HomeScreen(_props: NoProps) {
   return <NavScope>{(navigate) => <HomeScreenInner navigate={navigate} />}</NavScope>
 }
 

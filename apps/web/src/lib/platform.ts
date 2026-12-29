@@ -1,5 +1,5 @@
 // The ONLY place that touches push, share, external links, haptics or install state (spec builder rule 9). A native
-// iPhone wrapper (Phase 2) swaps this adapter and nothing else. Seam: ownership passes to WP6.
+// iPhone wrapper swaps this adapter and nothing else.
 import { HttpsUrl } from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 

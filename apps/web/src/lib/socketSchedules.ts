@@ -20,11 +20,10 @@ import {
 import { NotSentError, TalosClientError } from './client.ts'
 import type { SchedulesClient, SchedulesSlice } from './schedulesClient.ts'
 
-export const NO_ANSWER_MS = SCHEDULES_ANSWER_MS
 type AnswerType = 'schedules.snapshot' | 'schedule.detail' | 'heartbeat.test_result'
 type ListenType = AnswerType | 'ack'
 
-/** A patch the Mac has not acked within NO_ANSWER_MS (20 s); its card may still arrive (`clientRef`). */
+/** A patch the Mac has not acked within SCHEDULES_ANSWER_MS (20 s); its card may still arrive (`clientRef`). */
 export class SlowPatch extends TalosClientError {
   readonly clientRef: string
   constructor(clientRef: string) {
@@ -100,7 +99,7 @@ export function createSocketSchedules(d: SocketSchedulesDeps): SchedulesClient {
     type: AnswerType,
     frame: Record<string, unknown>,
     pick: (f: Record<string, unknown>) => T,
-    answerMs = NO_ANSWER_MS,
+    answerMs = SCHEDULES_ANSWER_MS,
     /** false: a failure is this call's alone and must not turn the whole list into an error page (a Heartbeat test). */
     listWide = true,
     /** true: when the socket reconnects while this is still waiting, ask again with the SAME request_id (see testHeartbeat). */
@@ -166,7 +165,7 @@ export function createSocketSchedules(d: SocketSchedulesDeps): SchedulesClient {
               : fail(r.reason === 'update_app' ? 'update_app' : 'invalid', 'internal', r.message)
           return r.snapshot
         },
-        NO_ANSWER_MS,
+        SCHEDULES_ANSWER_MS,
         true,
         false,
         signal,

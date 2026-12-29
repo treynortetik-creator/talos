@@ -12,10 +12,6 @@ export type DiagnosticsInput = {
   at: string | null
   /** The Mac app's own version (from the shell's user agent), when this page runs inside it. */
   macApp?: string | null
-  /** The iPhone app's `1.0 (build 12)`. Left out, it is read from the page's own user agent when `where` is 'iPhone app'. */
-  iosApp?: string | null
-  /** The user agent to read it from; the page's own by default. Tests pass one. */
-  userAgent?: string
   /** The relay's version, when Health loaded. */
   relay?: string | null
   /** What macOS said about notifications; 'unknown' inside the Mac app means the shell never said (an older app). */
@@ -45,7 +41,7 @@ export function diagnosticsText(d: DiagnosticsInput): string {
   const lines = ['Talos diagnostics', `App: ${d.app}`, `Protocol: v${d.protocol}`, `Running in: ${d.where}`]
   if (d.macApp) lines.push(`Mac app: ${d.macApp}`)
   if (d.where === 'iPhone app') {
-    const ios = d.iosApp !== undefined ? d.iosApp : iosAppVersion(d.userAgent ?? globalThis.navigator?.userAgent)
+    const ios = iosAppVersion(globalThis.navigator?.userAgent)
     lines.push(`iPhone app: ${ios ?? 'no version reported (an older build?)'}`)
   }
   if (d.relay) lines.push(`Relay version: ${d.relay}`)

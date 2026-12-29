@@ -9,14 +9,12 @@ const emit = () => {
   for (const s of subs) s()
 }
 
-/** Takes a slot (or refreshes it). Returns the id that lost its slot, if any. */
-export function acquireSlot(id: string): string | undefined {
+/** Takes a slot (or refreshes it); the oldest live id loses its slot when there are too many. */
+export function acquireSlot(id: string) {
   live = live.filter((x) => x !== id)
   live.push(id)
-  let evicted: string | undefined
-  if (live.length > MAX_LIVE_FRAMES) evicted = live.shift()
+  if (live.length > MAX_LIVE_FRAMES) live.shift()
   emit()
-  return evicted
 }
 
 export function releaseSlot(id: string) {

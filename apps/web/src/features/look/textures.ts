@@ -10,9 +10,6 @@ export interface TextureFile {
   /** file name inside assets/ */
   hi: string
   lo: string
-  /** width in pixels of each, to compare with what the GPU can take */
-  hiWidth: number
-  loWidth: number
 }
 export interface TextureManifest {
   albedo: TextureFile
@@ -23,9 +20,9 @@ export interface TextureManifest {
 export type SetSize = 'hi' | 'lo'
 
 export const MANIFEST: TextureManifest = {
-  albedo: { hi: 'albedo_2048.webp', lo: 'albedo_1024.webp', hiWidth: 2048, loWidth: 1024 },
-  orm: { hi: 'orm_1024.webp', lo: 'orm_1024.webp', hiWidth: 1024, loWidth: 1024 },
-  normal: { hi: 'normal_2048.webp', lo: 'normal_1024.webp', hiWidth: 2048, loWidth: 1024 },
+  albedo: { hi: 'albedo_2048.webp', lo: 'albedo_1024.webp' },
+  orm: { hi: 'orm_1024.webp', lo: 'orm_1024.webp' },
+  normal: { hi: 'normal_2048.webp', lo: 'normal_1024.webp' },
 }
 
 export const IDLE_ART = { atlas: 'idle_atlas.webp', patch: 'idle_patch.webp' } as const
@@ -41,22 +38,21 @@ export interface Device {
 const PHONE_WIDTH = 768
 
 /** The smaller set on a device with little memory, a small GPU limit, or (memory unknown) a phone-sized screen. */
-export function pickSet(d: Device, m: TextureManifest = MANIFEST): SetSize {
+export function pickSet(d: Device): SetSize {
   if (d.deviceMemory !== undefined && d.deviceMemory <= 4) return 'lo'
   if (d.maxTextureSize < 2048) return 'lo'
-  if (d.maxTextureSize < m.albedo.hiWidth) return 'lo'
   if (d.deviceMemory === undefined && d.screenWidth < PHONE_WIDTH) return 'lo'
   return 'hi'
 }
 
 /** The file names one device loads, for the budget. */
-export function filesOf(m: TextureManifest, size: SetSize): string[] {
-  return [m.albedo, m.orm, m.normal].flatMap((f) => (f ? [f[size]] : []))
+export function filesOf(size: SetSize): string[] {
+  return [MANIFEST.albedo, MANIFEST.orm, MANIFEST.normal].flatMap((f) => (f ? [f[size]] : []))
 }
 
 /** The urls (from the build's name-to-url table) of the set a device will load, for fetching ahead. A file the build lacks is left out. */
-export function textureUrlsFor(d: Device, urls: Record<string, string>, m: TextureManifest = MANIFEST): string[] {
-  return filesOf(m, pickSet(d, m)).flatMap((f) => {
+export function textureUrlsFor(d: Device, urls: Record<string, string>): string[] {
+  return filesOf(pickSet(d)).flatMap((f) => {
     const u = urls[`./assets/${f}`]
     return u ? [u] : []
   })

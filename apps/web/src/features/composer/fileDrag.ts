@@ -6,7 +6,8 @@ export const hasFiles = (e: Pick<DragEvent, 'dataTransfer'>) =>
 
 export const touchOnly = () => {
   try {
-    // A computer whose primary pointer reads coarse (a VM, a remote desktop) still has a mouse: any fine pointer keeps drops on (#1690).
+    // A computer whose primary pointer reads coarse (a VM, a remote desktop) still has a mouse: any fine pointer keeps drops on (#1690)
+    // and means a hardware keyboard is at hand, so Enter can send (#1319).
     return (
       window.matchMedia?.('(pointer: coarse)').matches === true &&
       window.matchMedia?.('(any-pointer: fine)').matches !== true

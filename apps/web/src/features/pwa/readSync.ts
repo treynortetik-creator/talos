@@ -38,19 +38,13 @@ type Scope = {
 export async function closeWebWhere(
   stale: (tag: string, kind: string | undefined) => boolean,
   scope: unknown = globalThis,
-): Promise<number> {
+): Promise<void> {
   try {
     const reg = await (scope as Scope).navigator?.serviceWorker?.getRegistration?.()
     const shown = (await reg?.getNotifications?.()) ?? []
-    let closed = 0
-    for (const n of shown)
-      if (n.tag && stale(n.tag, n.data?.kind)) {
-        n.close()
-        closed++
-      }
-    return closed
+    for (const n of shown) if (n.tag && stale(n.tag, n.data?.kind)) n.close()
   } catch {
-    return 0
+    // never throws
   }
 }
 

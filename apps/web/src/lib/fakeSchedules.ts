@@ -40,25 +40,11 @@ export function seedSchedules(): { snapshot: ScheduleSnapshotT; details: Record<
   return { snapshot, details: { [detail.schedule.id]: detail } }
 }
 
-/** What the fake "Mac" answers to a Heartbeat test: the raw `result`, or a rejection. It may take as long as it likes. */
-export type FakeHeartbeatTest = (
-  config: HeartbeatConfigT,
-  opts: { windowH: number; withAgent: boolean },
-) => unknown | Promise<unknown>
-
 /** The fake's test hooks: replace what the "Mac" holds (health variants, extra jobs), then the next list returns it. */
 export type FakeSchedulesClient = SchedulesClient & {
-  /** `reports` are the run reports `schedule.get` returns for a run id. */
-  setData(
-    snapshot: ScheduleSnapshotT,
-    details?: Record<string, ScheduleDetailT>,
-    reports?: Record<string, string>,
-  ): void
-  /** Replace how the Mac answers `heartbeat.test`. The default passes every enabled source with nothing found. */
-  setHeartbeatTest(fn: FakeHeartbeatTest | null): void
+  setData(snapshot: ScheduleSnapshotT, details?: Record<string, ScheduleDetailT>): void
   /** Whether the fake Mac applies a Save from the schedule form at once (a current Mac) or draws a card to approve (an older one, the default). */
   setSavesInForm(on: boolean): void
-  readonly sentCount: { list: number; heartbeatTest: number }
 }
 
 /** A passing test for exactly this config: every enabled source ok, nothing found. */
@@ -83,10 +69,7 @@ export function createFakeSchedules(d: FakeSchedulesDeps): FakeSchedulesClient {
   const seed = seedSchedules()
   let snapshot = seed.snapshot
   let details = seed.details
-  let reports: Record<string, string> = {}
-  let hbTest: FakeHeartbeatTest | null = null
   let savesInForm = false
-  const sentCount = { list: 0, heartbeatTest: 0 }
   const offline = () => {
     if (!d.macOnline()) throw new TalosClientError('mac_offline', 'Your Mac is offline.')
   }
@@ -105,20 +88,14 @@ export function createFakeSchedules(d: FakeSchedulesDeps): FakeSchedulesClient {
     })
   }
   return {
-    setData(next, nextDetails, nextReports) {
+    setData(next, nextDetails) {
       snapshot = next
       if (nextDetails) details = nextDetails
-      if (nextReports) reports = nextReports
     },
     setSavesInForm(on) {
       savesInForm = on
     },
-    setHeartbeatTest(fn) {
-      hbTest = fn
-    },
-    sentCount,
     async listSchedules() {
-      sentCount.list++
       await d.sign({ type: 'schedules.list', request_id: newUlid(), app_features: [SCHEDULES_FEATURE_V2] })
       offline()
       publish()
@@ -145,7 +122,7 @@ export function createFakeSchedules(d: FakeSchedulesDeps): FakeSchedulesClient {
       d.setSlice({ details: { ...d.getSlice().details, [id]: detail } })
       return {
         detail,
-        report: runId ? (reports[runId] ?? 'Fake report: the job ran and posted its result.') : null,
+        report: runId ? 'Fake report: the job ran and posted its result.' : null,
       }
     },
     async proposeScheduleChange(change: ScheduleChangeT, threadId, opts) {
@@ -209,7 +186,6 @@ export function createFakeSchedules(d: FakeSchedulesDeps): FakeSchedulesClient {
       if (s.today === 'running') throw new TalosClientError('already_running', 'Already running')
     },
     async testHeartbeat(config, opts) {
-      sentCount.heartbeatTest++
       await d.sign({
         type: 'heartbeat.test',
         request_id: newUlid(),
@@ -218,7 +194,7 @@ export function createFakeSchedules(d: FakeSchedulesDeps): FakeSchedulesClient {
         with_agent: opts.withAgent,
       })
       offline()
-      return hbTest ? await hbTest(config, opts) : passingTestResult(config, opts.windowH, d.now())
+      return passingTestResult(config, opts.windowH, d.now())
     },
     async controlSchedule(action, id) {
       await d.sign({ type: 'schedule.control', action, schedule_id: id })

@@ -130,7 +130,9 @@ function ConnectionBlock({ agentAway }: { agentAway: boolean }) {
       </div>
       <div className={line}>
         <span>Waiting to deliver</span>
-        <span>{presence.queue_depth} messages queued</span>
+        <span>
+          {presence.queue_depth} {presence.queue_depth === 1 ? 'message' : 'messages'} queued
+        </span>
       </div>
     </div>
   )

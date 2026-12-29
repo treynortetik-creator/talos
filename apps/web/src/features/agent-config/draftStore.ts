@@ -14,11 +14,10 @@ import { type AgentDraft, buildAgentPatch, rebaseDraft } from './patch.ts'
 type State = {
   draft: AgentDraft | null
   base: AgentConfigT | null
-  baseRev: number | null
   /** Fields that changed on both sides at the last merge. */
   conflicts: string[]
 }
-const EMPTY: State = { draft: null, base: null, baseRev: null, conflicts: [] }
+const EMPTY: State = { draft: null, base: null, conflicts: [] }
 let state: State = EMPTY
 const subs = new Set<() => void>()
 const emit = () => {
@@ -28,7 +27,7 @@ const emit = () => {
 export const getAgentDraftState = (): State => state
 
 export function setAgentDraft(draft: AgentDraft | null, base: AgentConfigT | null, conflicts: string[] = []) {
-  state = { draft, base, baseRev: base?.rev ?? null, conflicts }
+  state = { draft, base, conflicts }
   emit()
 }
 

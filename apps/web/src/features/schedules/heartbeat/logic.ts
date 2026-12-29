@@ -122,18 +122,14 @@ export function outcomeOfRun(run: Pick<ScheduleLastRunT, 'status' | 'summary'> |
   if (fyi) return { key: 'fyi', word: `${plural(Number(fyi[1]), 'update', 'updates')} posted`, tone: 'ok' }
   const woke = WOKE.exec(sum)
   if (woke) return { key: 'woke', word: `Checked in, ${plural(Number(woke[1]), 'item', 'items')}`, tone: 'accent' }
-  // the last wake is still open, so this slot could not start another (the bridge's `busy` outcome)
+  // an agent's own words about a finished run can start with it too
   if (/^busy\b/i.test(sum)) return BUSY
   // not a word this app knows (a newer Mac): a neutral "Unknown", never good news and never a dropped row
   return { key: 'unknown', word: 'Unknown', tone: 'muted' }
 }
 
 /** The one status line for the row: the job's state first, then how the last check went. `held`: see `onHold`. */
-export function rowOutcome(
-  s: ScheduleT,
-  pausedAll: boolean,
-  held = s.today === 'held' || s.changed_outside,
-): OutcomeView {
+export function rowOutcome(s: ScheduleT, pausedAll: boolean, held: boolean): OutcomeView {
   if (!s.enabled)
     return held
       ? { key: 'stopped', word: 'Off. On hold: review the change', tone: 'warn' }
@@ -177,18 +173,15 @@ export function classWords(s: SourceConfig): string {
   return s.class === 'work' ? 'work content' : s.class === 'own' ? 'your own content' : 'class set per item'
 }
 
-/** One word of an argv, cwd or env value: the card's own form (protocol `quoteVisible`), so hidden and bidi characters show as markers. */
-export const quoteWord = quoteVisible
-
 /** One quoted word per argv item, so two words never blur into one and a space, quote or hidden character is visible. */
 export function argvWords(argv: readonly string[]): string[] {
-  return argv.map(quoteWord)
+  return argv.map(quoteVisible)
 }
 
 /** `NAME="value" NAME2="value"`, each value in the same visible form. */
 export function envWords(env: Readonly<Record<string, string>>): string {
   return Object.entries(env)
-    .map(([k, v]) => `${k}=${quoteWord(v)}`)
+    .map(([k, v]) => `${k}=${quoteVisible(v)}`)
     .join(' ')
 }
 

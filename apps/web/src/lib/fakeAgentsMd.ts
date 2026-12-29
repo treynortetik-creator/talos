@@ -13,11 +13,8 @@ export type FakeAgentsMdSeed = {
 export type FakeAgentsMd = AgentsMdClient & {
   /** The file changes on the Mac, as when the agent edits its own instructions. */
   changeOnMac(threadId: string, text: string | null): void
-  /** The next call rejects with this sentence, then behaves again. */
-  failNextWith(message: string): void
   /** What the fake Mac holds now, for tests. */
   onMac(threadId: string): string | null | undefined
-  readonly calls: Array<{ op: 'read' | 'write'; threadId: string; text?: string; baseSha?: string | null }>
 }
 
 async function sha256(text: string): Promise<string> {
@@ -35,15 +32,8 @@ export function createFakeAgentsMd(
 ): FakeAgentsMd {
   const files = new Map<string, string | null>(Object.entries(seed.files ?? {}))
   const saved = new Map<string, string>()
-  const calls: FakeAgentsMd['calls'] = []
-  let failNext: string | null = null
   const gate = (threadId: string) => {
     if (!deps.macOnline()) throw new TalosClientError('mac_offline')
-    if (failNext !== null) {
-      const message = failNext
-      failNext = null
-      throw new TalosClientError('bad_frame', message)
-    }
     if (!deps.ownFolder(threadId)) throw new TalosClientError('bad_frame', AGENTS_MD_WORDING.shared)
   }
   const answer = async (threadId: string, isSave: boolean): Promise<AgentsMdFile> => {
@@ -61,21 +51,15 @@ export function createFakeAgentsMd(
     }
   }
   return {
-    calls,
     changeOnMac(threadId, text) {
       files.set(threadId, text)
     },
-    failNextWith(message) {
-      failNext = message
-    },
     onMac: (threadId) => files.get(threadId),
     async read(threadId) {
-      calls.push({ op: 'read', threadId })
       gate(threadId)
       return answer(threadId, false)
     },
     async write(threadId, text, baseSha) {
-      calls.push({ op: 'write', threadId, text, baseSha })
       gate(threadId)
       if (new TextEncoder().encode(text).length > AGENTS_MD_MAX_BYTES)
         throw new TalosClientError('too_large', AGENTS_MD_WORDING.tooLarge)

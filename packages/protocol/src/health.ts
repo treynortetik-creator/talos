@@ -49,9 +49,6 @@ export const HealthBeat = z.object({
   tts: z.boolean(),
   /** What read aloud uses now: 'command' (the owner's own), 'local' (Voice on this Mac) or 'say' (the built-in macOS voice). Absent from an older bridge and where there is none. */
   tts_engine: z.string().max(20).optional().catch(undefined),
-  /** False from this bridge: voice input is archived (docs/archived/voice.md). Still sent, since a relay from before the archive requires it;
-   * an older bridge may still say true. Nothing reads it. */
-  stt: z.boolean().optional(),
   sqlite: z.object({ fts5: z.boolean() }), // probe result; false = search/memory not advertised
   /** Free bytes on the volume the bridge keeps its data on: a number only, never a path. Absent from an older bridge. */
   disk_free_bytes: z.number().int().nonnegative().optional(),
@@ -158,14 +155,8 @@ export const HealthStatus = z.object({
   beat: HealthBeat.omit({ bridge: true }).partial().optional(),
 })
 
-/** `relay_ok` is exactly "no relay-side problem"; Mac states are the watchdog's (rev 2 finding 1). */
-export function relayOk(status: Pick<z.infer<typeof HealthStatus>, 'relay_problems'>): boolean {
-  return status.relay_problems.length === 0
-}
-
 export type RelayProblemT = z.infer<typeof RelayProblem>
 export type MacProblemT = z.infer<typeof MacProblem>
-export type ModHealthT = z.infer<typeof ModHealth>
 export type RelayLimitsT = z.infer<typeof RelayLimits>
 export type HealthBeatT = z.infer<typeof HealthBeat>
 export type HealthStatusT = z.infer<typeof HealthStatus>

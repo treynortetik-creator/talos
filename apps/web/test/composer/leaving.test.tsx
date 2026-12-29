@@ -8,7 +8,6 @@ import {
   type Chip,
   prefillComposer,
   resetComposer,
-  UPLOAD_STALL_MS,
   uploadChip,
   useComposerStore,
 } from '../../src/features/composer/composerStore.ts'
@@ -19,6 +18,7 @@ import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { createSocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
+import { UPLOAD_STALL_MS } from '../../src/lib/uploadStall.ts'
 import { setup } from '../cards/helpers.tsx'
 
 // A draft can be set aside while another message is written, then put back or deleted. Nothing typed is lost on the way.
@@ -156,7 +156,7 @@ describe('set aside draft', () => {
       await attach()
       act(() => {
         const s = useComposerStore.getState()
-        s.addQuote('general', { id: 'q1', label: 'Garden · 1 line', text: 'ls', truncated: false })
+        s.addQuotes('general', [{ id: 'q1', label: 'Garden · 1 line', text: 'ls', truncated: false }])
         s.setReplyTo('general', { id: 'm1', author: 'agent', excerpt: 'Which beds?' })
       })
       await setAside()

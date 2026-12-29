@@ -11,24 +11,35 @@ import {
   permissionCardAllowsPrimary,
   permissionHiddenReasons,
 } from '../src/index.ts'
+import { lookupWords } from '../src/lookup-words.ts'
 import { permissionRuleProblem } from '../src/thread-folder-settings.ts'
 
-describe('permission explain', () => {
-  it('only plain commands are ordinary; anything a shell or an option could turn is not', () => {
-    const yes = ['git status', 'git config user.name']
-    const no = [
-      'git -c core.pager=x log',
-      'git config --unset user.name',
-      'cat ~/.aws/credentials',
-      'ls $(x)',
-      'ls; make',
-      'git add .env',
-      'git push',
-      'sort -o a b',
-    ]
-    expect(yes.filter((c) => !ordinaryCommand(c))).toEqual([])
-    expect(no.filter(ordinaryCommand)).toEqual([])
-  })
+it('only plain commands are ordinary; anything a shell or an option could turn is not', () => {
+  const yes = ['git status', 'git config user.name']
+  const no = [
+    'git -c core.pager=x log',
+    'git config --unset user.name',
+    'cat ~/.aws/credentials',
+    'ls $(x)',
+    'ls; make',
+    'git add .env',
+    'git push',
+    'sort -o a b',
+  ]
+  expect(yes.filter((c) => !ordinaryCommand(c))).toEqual([])
+  expect(no.filter(ordinaryCommand)).toEqual([])
+})
+
+it('a calendar look-up says a time with its own offset in the zone beside it, and as it is written', () => {
+  const says = (timeZone: string, timeMin: string, more = {}) =>
+    lookupWords('mcp__claude_ai_Google_Calendar__list_events', 'C', { timeMin, timeZone, ...more })?.split(', from ')[1]
+  const [ny, winter] = ['America/New_York', '2026-12-01T16:00:00Z']
+  expect(says(ny, winter)).toBe('Dec 1, 2026 at 11:00 AM New York time (16:00 UTC).')
+  expect(says(ny, '2026-07-01T16:00:00Z', { timeMax: '2026-07-02T02:30:00Z' })).toBe(
+    'Jul 1, 2026 at 12:00 PM New York time (16:00 UTC), until Jul 1, 2026 at 10:30 PM New York time (Jul 2, 2026 at 02:30 UTC).',
+  )
+  expect(says('Asia/Tokyo', '2026-12-01T16:00:00')).toBe('Dec 1, 2026 at 16:00, in Tokyo time.')
+  expect(says('Nowhere/Nowhere', winter)).toBeUndefined() // no sentence: a zone nobody knows is not left out in silence
 })
 
 describe('permission rule grammar', () => {
@@ -41,11 +52,9 @@ describe('permission rule grammar', () => {
     cases: Array<{ rule: string; carried: boolean; claude_code_2_1_322?: string }>
   }
 
-  describe('permissionRuleProblem', () => {
-    it('every vector: carried, or refuses the start', () => {
-      for (const c of vectors.cases)
-        expect(permissionRuleProblem(c.rule) === null, JSON.stringify(c.rule)).toBe(c.carried)
-    })
+  it('every vector: carried, or refuses the start', () => {
+    for (const c of vectors.cases)
+      expect(permissionRuleProblem(c.rule) === null, JSON.stringify(c.rule)).toBe(c.carried)
   })
 })
 
@@ -70,32 +79,28 @@ describe('invisible classes', () => {
     input_preview: JSON.stringify({ command }),
   })
 
-  describe('invisible code points are hidden, by class', () => {
-    it('each is shown as a visible marker and the card keeps Allow: the owner sees every character (owner call)', () => {
-      for (const n of [0xe0080, 0xe01f0, 0x13430, 0xfffc, 0x3164, 0x2800, 0x115f, 0x1160, 0xffa0]) {
-        const c = card(req(`git status${cp(n)}; rm -rf ~`).input_preview)
-        expect(c.body, n.toString(16)).toContain(`[U+${n.toString(16).toUpperCase()}]`)
-        expect(permissionCardAllowsPrimary(c), n.toString(16)).toBe(true)
-      }
-      // ANSI ESC as the raw character (a Bash command shown as text carries it unescaped)
-      const esc = card(`git status${cp(0x1b)}[2K; rm -rf ~`)
-      expect(esc.body).toContain('[U+001B]')
-      expect(permissionCardAllowsPrimary(esc)).toBe(true)
-      expect(permissionHiddenReasons(req('git status; ls'))).toEqual([])
-    })
+  it('each is shown as a visible marker and the card keeps Allow: the owner sees every character (owner call)', () => {
+    for (const n of [0xe0080, 0xe01f0, 0x13430, 0xfffc, 0x3164, 0x2800, 0x115f, 0x1160, 0xffa0]) {
+      const c = card(req(`git status${cp(n)}; rm -rf ~`).input_preview)
+      expect(c.body, n.toString(16)).toContain(`[U+${n.toString(16).toUpperCase()}]`)
+      expect(permissionCardAllowsPrimary(c), n.toString(16)).toBe(true)
+    }
+    // ANSI ESC as the raw character (a Bash command shown as text carries it unescaped)
+    const esc = card(`git status${cp(0x1b)}[2K; rm -rf ~`)
+    expect(esc.body).toContain('[U+001B]')
+    expect(permissionCardAllowsPrimary(esc)).toBe(true)
+    expect(permissionHiddenReasons(req('git status; ls'))).toEqual([])
   })
 })
 
 describe('always allow push', () => {
   const grant = (...kinds: string[]) => kinds.map((kind) => ({ kind, destination: null })) as never
 
-  describe('always allowed: push and deploy', () => {
-    it('a push grant covers push only, never deploy', () => {
-      expect(alwaysAllowed(grant('push'), 'push')).toBe(true)
-      expect(alwaysAllowed(grant('push'), 'deploy')).toBe(false)
-    })
-    it('a grant with a destination (a narrower scope) never counts for the broader kind', () => {
-      expect(alwaysAllowed([{ kind: 'deploy', destination: 'x' }] as never, 'push')).toBe(false)
-    })
+  it('a push grant covers push only, never deploy', () => {
+    expect(alwaysAllowed(grant('push'), 'push')).toBe(true)
+    expect(alwaysAllowed(grant('push'), 'deploy')).toBe(false)
+  })
+  it('a grant with a destination (a narrower scope) never counts for the broader kind', () => {
+    expect(alwaysAllowed([{ kind: 'deploy', destination: 'x' }] as never, 'push')).toBe(false)
   })
 })

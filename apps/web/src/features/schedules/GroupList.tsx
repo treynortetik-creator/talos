@@ -343,7 +343,7 @@ export function GroupSection({
             data-testid="group-name"
             data-mask={g.runner !== null && g.key !== MAIN_GROUP}
           >
-            {upkeep ? `${g.name} (${g.count})` : g.name}
+            {upkeep ? `${g.name} (${g.rows.length})` : g.name}
           </span>
           {g.failed ? (
             <span data-testid="group-failed" className="inline-flex items-center text-danger">
@@ -356,7 +356,7 @@ export function GroupSection({
           ) : null}
           {upkeep ? null : (
             <span className="text-sm text-text-2" data-testid="group-count">
-              {g.count === 1 ? COPY.jobOne : fill(COPY.jobMany, { n: String(g.count) })}
+              {g.rows.length === 1 ? COPY.jobOne : fill(COPY.jobMany, { n: String(g.rows.length) })}
             </span>
           )}
           {g.next ? (

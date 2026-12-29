@@ -1,6 +1,5 @@
 // Setup-step helpers: `{{VAR}}` substitution and a tiny markdown subset that builds React nodes (never HTML), so a
 // catalog entry can't inject markup into the wizard.
-import { HttpsUrl } from '@talos-app/protocol'
 import type { ReactNode } from 'react'
 
 export type TemplateContext = Record<string, string | undefined>
@@ -17,13 +16,6 @@ export function fillTemplate(template: string, ctx: TemplateContext): string | n
     return v
   })
   return missing ? null : out
-}
-
-/** The value if it is a plain http(s) URL (no javascript:, no data:, no whitespace); otherwise null. */
-export function safeUrl(value: string | null): string | null {
-  if (!value) return null
-  const r = HttpsUrl.safeParse(value)
-  return r.success ? r.data : null
 }
 
 /** Catalog text names the agent as `{agent}`: the configured name goes in (a function replacer: no `$` patterns). */

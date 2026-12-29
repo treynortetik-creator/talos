@@ -50,16 +50,14 @@ export function previewLines(p: ProblemT, shot: Shot | null): string[] {
 
 export function ReportProblem({
   error,
-  startOpen = false,
   compact = false,
 }: {
   /** The crash, when this sits on the crash screen. Only its type, scrubbed message and code positions are used. */
   error?: unknown
-  startOpen?: boolean
   compact?: boolean
 }) {
   const ctl = useController()
-  const [open, setOpen] = useState(startOpen)
+  const [open, setOpen] = useState(false)
   const [steps, setSteps] = useState('')
   const [shot, setShot] = useState<Shot | null>(null)
   const [shotError, setShotError] = useState<string | null>(null)
@@ -180,6 +178,12 @@ export function ReportProblem({
     </div>
   )
 
+  const sent = outcome.kind === 'sent' && (
+    <p ref={done} tabIndex={-1} role="status" className="m-0 text-sm text-text-2" data-testid="report-sent">
+      {sentText(outcome)}
+    </p>
+  )
+
   if (!open)
     return (
       <div className="flex flex-col gap-2">
@@ -188,11 +192,7 @@ export function ReportProblem({
             Report a problem
           </Button>
         </div>
-        {outcome.kind === 'sent' && (
-          <p ref={done} tabIndex={-1} role="status" className="m-0 text-sm text-text-2" data-testid="report-sent">
-            {sentText(outcome)}
-          </p>
-        )}
+        {sent}
         {note}
       </div>
     )
@@ -279,11 +279,7 @@ export function ReportProblem({
           {outcome.text}
         </p>
       )}
-      {outcome.kind === 'sent' && (
-        <p ref={done} tabIndex={-1} role="status" className="m-0 text-sm text-text-2" data-testid="report-sent">
-          {sentText(outcome)}
-        </p>
-      )}
+      {sent}
       {note}
       <div className="flex flex-wrap gap-3">
         <Button type="submit" disabled={outcome.kind === 'sending' || shotError !== null}>

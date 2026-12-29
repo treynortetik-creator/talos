@@ -1,4 +1,3 @@
-import type { PresenceT } from '@talos-app/protocol'
 import { useEffect, useRef } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
@@ -13,22 +12,12 @@ import { macMessage } from './rows.ts'
 import { MOVE_ON_MAC, SERVER_DOWN, useServerHint } from './serverHint.ts'
 import { useHealthStatus } from './useHealthStatus.ts'
 
-/**
- * The server answered (`connection` is online, so the presence is the server's, not the empty one a screen starts with) and it
- * has not heard the Mac: no one online, and no last-seen time.
- */
-export function isNeverConnected(
-  connection: string,
-  presence: Pick<PresenceT, 'bridge_online' | 'last_seen'>,
-): boolean {
-  return connection === 'online' && !presence.bridge_online && presence.last_seen === null
-}
-
 export function useNeverConnected(): boolean {
   const show = useTalos((s) => {
     if (s.presence.bridge_online || s.presence.last_seen !== null) return false
     if (s.connection === 'connecting') return null
-    return isNeverConnected(s.connection, s.presence) || (!s.readySeq && !s.config && !s.threads.length && !s.lastSeq)
+    // the server answered (the presence is its, not the empty one a screen starts with) and has not heard the Mac
+    return s.connection === 'online' || (!s.readySeq && !s.config && !s.threads.length && !s.lastSeq)
   })
   // A first dial has no diagnosis yet. Keep an existing diagnosis on screen through a retry.
   const previous = useRef(false)

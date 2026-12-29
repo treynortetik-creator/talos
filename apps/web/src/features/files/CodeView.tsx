@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { getWrapDefault } from '../../lib/wrapPref.ts'
 
 // A text file with line numbers: the numbers are not part of the text (a copy takes the code only). Long lines scroll
-// sideways in the box, or wrap when the device default or the Wrap button says so; either way a line keeps its one number.
+// sideways in the box, or wrap when the Wrap button says so; either way a line keeps its one number.
 // A cited line (a file link in a reply) is marked and scrolled into view.
 //
 // A file of WINDOW_FROM lines or more is shown through a window: only the lines in (and just around) the visible part are
@@ -121,7 +120,7 @@ function WindowedCode({ lines, cited, anchor }: { lines: string[]; cited?: numbe
 }
 
 function PlainCode({ lines, cited }: { lines: string[]; cited?: number }) {
-  const [wrap, setWrap] = useState(getWrapDefault)
+  const [wrap, setWrap] = useState(false)
   const mark = useRef<HTMLTableRowElement>(null)
   // scroll when the cited line changes, and when its row first exists (a later chunk can bring it in)
   const shown = cited !== undefined && cited >= 1 && cited <= lines.length

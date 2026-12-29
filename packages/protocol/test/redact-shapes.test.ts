@@ -42,23 +42,19 @@ describe('redact escaped', () => {
   // made-up, 26 characters
   const BODY = 'Ab3dEf6hIj9kLm2nOp5q'
 
-  describe('redact: a short prefixed token right after an escape or a letter', () => {
-    it('cuts github_pat_ and gh*_ tokens after an escape', () => {
-      expect(redact(`a\\tgithub_pat_${BODY}`)).not.toContain(BODY)
-      expect(redact(`a\\nghp_${BODY}`)).not.toContain(BODY)
-      expect(redact(`a%20xoxb-${BODY}`)).not.toContain(BODY)
-    })
+  it('redact: a short prefixed token right after an escape or a letter: cuts github_pat_ and gh*_ tokens after an escape', () => {
+    expect(redact(`a\\tgithub_pat_${BODY}`)).not.toContain(BODY)
+    expect(redact(`a\\nghp_${BODY}`)).not.toContain(BODY)
+    expect(redact(`a%20xoxb-${BODY}`)).not.toContain(BODY)
   })
 
-  describe('redact: ssh-keygen passphrase rule follow-ups (#2019)', () => {
-    it('cuts a third value, also past a quoted comment that holds a flag-looking word (R3-2)', () => {
-      const out = redact('ssh-keygen -p -f k -C "ci -Prod" -P OldZq8rT2 -N NewZq8rT2')
-      expect(out).not.toContain('OldZq8rT2')
-      expect(out).not.toContain('NewZq8rT2')
-      expect(out).toContain('-p -f k -C "ci -P') // the word in the comment may be cut too: that is an over-cut taken over a leak
-      const three = redact('ssh-keygen -N Aa1Bb2Cc -P Dd3Ee4Ff -N Gg5Hh6Ii')
-      expect(three).not.toMatch(/Aa1Bb2|Dd3Ee4|Gg5Hh6/)
-    })
+  it('redact: ssh-keygen passphrase rule follow-ups (#2019): cuts a third value, also past a quoted comment that holds a flag-looking word (R3-2)', () => {
+    const out = redact('ssh-keygen -p -f k -C "ci -Prod" -P OldZq8rT2 -N NewZq8rT2')
+    expect(out).not.toContain('OldZq8rT2')
+    expect(out).not.toContain('NewZq8rT2')
+    expect(out).toContain('-p -f k -C "ci -P') // the word in the comment may be cut too: that is an over-cut taken over a leak
+    const three = redact('ssh-keygen -N Aa1Bb2Cc -P Dd3Ee4Ff -N Gg5Hh6Ii')
+    expect(three).not.toMatch(/Aa1Bb2|Dd3Ee4|Gg5Hh6/)
   })
 })
 
@@ -171,11 +167,9 @@ describe('redact ssh keygen', () => {
     return out
   }
 
-  describe('ssh-keygen: an empty JSON-escaped value', () => {
-    it('a non-empty JSON-escaped value, spaces and an escaped quote inside', () => {
-      gone('{"cmd":"ssh-keygen -N \\"my pass AAA1\\" -f k"}', 'my pass', 'AAA1')
-      gone('{"cmd":"ssh-keygen -N \\"aa\\"b cAAA1\\" -P oldBBB2"}', 'cAAA1', 'oldBBB2')
-    })
+  it('ssh-keygen: an empty JSON-escaped value: a non-empty JSON-escaped value, spaces and an escaped quote inside', () => {
+    gone('{"cmd":"ssh-keygen -N \\"my pass AAA1\\" -f k"}', 'my pass', 'AAA1')
+    gone('{"cmd":"ssh-keygen -N \\"aa\\"b cAAA1\\" -P oldBBB2"}', 'cAAA1', 'oldBBB2')
   })
 })
 
@@ -206,12 +200,10 @@ describe('bug webhook', () => {
     })
   })
 
-  describe('checkConfigPatch: bug_webhook_url', () => {
-    it('the derived host is never settable', () => {
-      expect(checkConfigPatch({ bug_webhook_host: 'evil.example.com' })).toEqual({
-        ok: false,
-        path: 'bug_webhook_host',
-      })
+  it('checkConfigPatch: bug_webhook_url: the derived host is never settable', () => {
+    expect(checkConfigPatch({ bug_webhook_host: 'evil.example.com' })).toEqual({
+      ok: false,
+      path: 'bug_webhook_host',
     })
   })
 

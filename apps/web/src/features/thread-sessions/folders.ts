@@ -1,6 +1,6 @@
 // The logic behind the Folder field of a thread's own session: which words it says, the last five folders used on this device,
 // and what the Mac says about its home and the agent folder. No screens here (FolderField.tsx and FolderBrowser.tsx draw them).
-import { FOLDER_RECENT_MAX, FOLDERS_FEATURE, tildePath } from '@talos-app/protocol'
+import { FOLDER_RECENT_MAX, FOLDERS_FEATURE } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -66,8 +66,6 @@ export function expandTilde(value: string, home: string | undefined): string | n
   if (!home) return null
   return value === '~' ? home : `${home.replace(/\/+$/, '')}${value.slice(1)}`
 }
-
-export { tildePath }
 
 export type FolderInfo = { home?: string; agentDir?: string; bringsFiles?: boolean }
 

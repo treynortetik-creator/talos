@@ -1,5 +1,5 @@
 // Draft ⇄ config.patch for the Agent settings section. Pure: builds an RFC 7386 merge patch that touches only
-// allowlisted fields (CONFIG_PATCH_ALLOWLIST) and only what the owner actually changed.
+// allowlisted fields (PHONE_PATCH_ENTRIES) and only what the owner actually changed.
 import { type AgentConfigT, applyMergePatch, isIanaZone, isInheritedName, type ThreadT } from '@talos-app/protocol'
 
 export type AgentDraft = {
@@ -42,10 +42,6 @@ export function validateDraft(d: AgentDraft): DraftIssues {
   if (on.length < 1 || on.length > 40) issues.ownerName = 'Use 1 to 40 characters.'
   if (!isIanaZone(d.timezone)) issues.timezone = 'Pick a timezone from the list, like UTC or Europe/Paris.'
   return issues
-}
-
-export function previewConfig(base: AgentConfigT, patch: Record<string, unknown>): unknown {
-  return applyMergePatch(base, patch)
 }
 
 /** A thread id from a name: `^[a-z][a-z0-9_]{0,31}$`, unique among `taken`, never `all`. */
@@ -105,11 +101,10 @@ export function rebaseDraft(base: AgentConfigT, draft: AgentDraft, current: Agen
   const out: AgentDraft = { ...c }
   const o = out as Record<string, unknown>
   for (const [k, label] of SCALAR_LABELS) {
-    if (same(draft[k], b[k])) o[k] = c[k]
-    else {
+    if (!same(draft[k], b[k])) {
       o[k] = draft[k]
       if (!same(c[k], b[k]) && !same(c[k], draft[k])) conflicts.push(label)
     }
   }
-  return { draft: out, conflicts: [...new Set(conflicts)] }
+  return { draft: out, conflicts }
 }

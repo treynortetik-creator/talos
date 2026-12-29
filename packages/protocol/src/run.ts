@@ -58,24 +58,17 @@ export function runBlockMadeAt(b: RunBlockRefT): number | null {
   }
 }
 
-/** The seen-store key that marks a block as run. One definition, for the Mac. */
-export const runBlockKey = (b: RunBlockRefT): string => `run:${b.message_id}:${b.index}`
-
 /** What the agent's channel note carries when the Mac has accepted a Run (`run="tap"`). The agent trusts this and nothing else. */
 export const RUN_META_VALUE = 'tap'
 
 /**
- * Printable ASCII, plus line feeds and tabs. A script made only of these has no character that looks like another; anything
- * else (a look-alike letter, a non-breaking or full-width space, an accent) needs a second confirm in the app.
+ * One tap is for any plain script: printable ASCII plus line feeds and tabs, whatever its length up to the cap (owner,
+ * 2026-11-15: a second tap only where a character could hide or pass for another). A script made only of these has no
+ * character that looks like another; anything else (a look-alike letter, a non-breaking or full-width space, an accent)
+ * needs a second confirm in the app. The app decides one tap or two from this (phone and web alike), on the bytes alone: no
+ * part of it looks at the screen. The Mac does not use it.
  */
-export const isPlainRunScript = (script: string): boolean => /^[\x20-\x7e\n\t]*$/.test(script)
-
-/**
- * One tap is for any plain script (above), whatever its length up to the cap (owner, 2026-11-15: a second tap only where a
- * character could hide or pass for another). The app decides one tap or two from this (phone and web alike), on the bytes
- * alone: no part of it looks at the screen. The Mac does not use it.
- */
-export const isOneTapRunScript = (script: string): boolean => isPlainRunScript(script)
+export const isOneTapRunScript = (script: string): boolean => /^[\x20-\x7e\n\t]*$/.test(script)
 
 /** Controls other than line feed and tab, and every invisible or direction-changing character. */
 const hasHiddenChars = (script: string): boolean => INVISIBLE_OR_BIDI.test(script.replace(/[\n\t]/g, ''))

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { agentSignInProven, bridgeKeyFingerprintFromB64, generateBridgeKey, newUlid } from '@talos-app/protocol'
-import { fakeProgram, mkFrame, ownProgram, t } from '@talos-app/testkit'
+import { fakeProgram, mkFrame, t } from '@talos-app/testkit'
 import { signedIn } from '../../src/chatgpt/account.ts'
 import { check } from '../../src/chatgpt/driver.ts'
 import { keysArgs } from '../../src/chatgpt/fence.ts'
@@ -32,11 +32,11 @@ afterEach(async () => {
   h = server = undefined
 })
 
-/** The stand-in for the Codex program, at `path`. */
-function fakeCodex(path: string, more: Partial<Play> = {}, program = fakeProgram): void {
+/** The stand-in for the Codex program, at `path`; `plain`: a file only to pack, never started here. */
+function fakeCodex(path: string, more: Partial<Play> = {}, plain = false): void {
   writeFileSync(join(bin, 'play.json'), JSON.stringify({ version: '0.179.0', signedIn: false, turn: 'words', ...more }))
-  const fake = join(import.meta.dir, 'fake-app-server.ts')
-  program(path, `#!/bin/bash\nexec -a "$0" '${process.execPath}' '${fake}' '${bin}' "$@"\n`)
+  const write = plain ? (f: string, text: string) => writeFileSync(f, text, { mode: 0o755 }) : fakeProgram
+  write(path, `#!/bin/bash\nexec -a "$0" '${process.execPath}' '${import.meta.dir}/fake-app-server.ts' '${bin}' "$@"\n`)
 }
 let key: KeyMaterial | undefined
 const make = (release?: CodexRelease) =>
@@ -61,7 +61,7 @@ function packed(): CodexRelease {
   const target = 'aarch64-apple-darwin'
   const at = join(home, 'package', 'vendor', target)
   for (const d of ['bin', 'codex-path']) mkdirSync(join(at, d), { recursive: true })
-  for (const p of ['bin/codex', 'bin/codex-code-mode-host', 'codex-path/rg']) fakeCodex(join(at, p), {}, ownProgram)
+  for (const p of ['bin/codex', 'bin/codex-code-mode-host', 'codex-path/rg']) fakeCodex(join(at, p), {}, true)
   writeFileSync(join(at, 'codex-package.json'), JSON.stringify({ version: '0.179.0', target, entrypoint: 'bin/codex' }))
   const tar = Bun.spawnSync(['/usr/bin/tar', '-czf', '-', '-C', home, 'package']).stdout
   server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response(new Uint8Array(tar)) })

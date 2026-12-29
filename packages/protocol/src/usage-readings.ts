@@ -117,6 +117,23 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 
 export type UsageFileResult = { ok: true; readings: RateLimitT[] } | { ok: false; reason: string }
 
+/** What both files share: an object, for the launched session, with a time (the earlier of its `at` and its mtime) not ahead of the clock. */
+function fileHead(
+  raw: unknown,
+  o: { sessionId: string; nowMs: number; mtimeMs?: number },
+): { ok: true; raw: Record<string, unknown>; sid: string; at: number } | { ok: false; reason: string } {
+  if (!isObj(raw)) return { ok: false, reason: 'not an object' }
+  const sid = typeof raw.session_id === 'string' ? raw.session_id.toLowerCase() : ''
+  if (!sid || sid !== o.sessionId.toLowerCase()) return { ok: false, reason: 'another session' }
+  const atIso = toIsoTs(raw.at)
+  if (!atIso) return { ok: false, reason: 'no time' }
+  let at = Date.parse(atIso)
+  if (o.mtimeMs !== undefined && Number.isFinite(o.mtimeMs)) at = Math.min(at, o.mtimeMs)
+  if (!Number.isFinite(at) || at > o.nowMs + USAGE_FUTURE_SKEW_MS)
+    return { ok: false, reason: 'time ahead of the clock' }
+  return { ok: true, raw, sid, at }
+}
+
 /**
  * The readings in a worker's usage file. They count only for the session the bridge launched in that thread (`sessionId`, from
  * workers.json): a file left by an earlier session, or naming another, gives none. The time is the earlier of the file's own
@@ -128,21 +145,15 @@ export function readingsFromUsageFile(
   raw: unknown,
   o: { sessionId: string; nowMs: number; mtimeMs?: number },
 ): UsageFileResult {
-  if (!isObj(raw)) return { ok: false, reason: 'not an object' }
-  const sid = typeof raw.session_id === 'string' ? raw.session_id.toLowerCase() : ''
-  if (!sid || sid !== o.sessionId.toLowerCase()) return { ok: false, reason: 'another session' }
-  const atIso = toIsoTs(raw.at)
-  if (!atIso) return { ok: false, reason: 'no time' }
-  let at = Date.parse(atIso)
-  if (o.mtimeMs !== undefined && Number.isFinite(o.mtimeMs)) at = Math.min(at, o.mtimeMs)
-  if (!Number.isFinite(at) || at > o.nowMs + USAGE_FUTURE_SKEW_MS)
-    return { ok: false, reason: 'time ahead of the clock' }
+  const head = fileHead(raw, o)
+  if (!head.ok) return head
+  const { sid, at, raw: file } = head
   const asOf = new Date(at).toISOString()
-  const parsed = sessionStateFromStatusline({ session_id: sid, rate_limits: raw.rate_limits }, { at: asOf })
+  const parsed = sessionStateFromStatusline({ session_id: sid, rate_limits: file.rate_limits }, { at: asOf })
   if (!parsed.ok) return { ok: false, reason: parsed.reason }
   // a file the SDK runner wrote says so (the pane's recorder never writes `source`)
-  const source = raw.source === 'sdk' ? ({ source: 'sdk' } as const) : {}
-  const windows = isObj(raw.rate_limits) ? raw.rate_limits : {}
+  const source = file.source === 'sdk' ? ({ source: 'sdk' } as const) : {}
+  const windows = isObj(file.rate_limits) ? file.rate_limits : {}
   const readings: RateLimitT[] = []
   for (const r of parsed.state.rate_limits) {
     // a window may carry the time it was last reported (`at`, epoch seconds: the SDK runner writes it); it counts when earlier
@@ -167,16 +178,10 @@ export function windowFromContextFile(
   raw: unknown,
   o: { sessionId: string; nowMs: number; mtimeMs?: number },
 ): ContextFileResult {
-  if (!isObj(raw)) return { ok: false, reason: 'not an object' }
-  const sid = typeof raw.session_id === 'string' ? raw.session_id.toLowerCase() : ''
-  if (!sid || sid !== o.sessionId.toLowerCase()) return { ok: false, reason: 'another session' }
-  const atIso = toIsoTs(raw.at)
-  if (!atIso) return { ok: false, reason: 'no time' }
-  let at = Date.parse(atIso)
-  if (o.mtimeMs !== undefined && Number.isFinite(o.mtimeMs)) at = Math.min(at, o.mtimeMs)
-  if (!Number.isFinite(at) || at > o.nowMs + USAGE_FUTURE_SKEW_MS)
-    return { ok: false, reason: 'time ahead of the clock' }
-  const w = raw.window
+  const head = fileHead(raw, o)
+  if (!head.ok) return head
+  const { sid, at, raw: file } = head
+  const w = file.window
   if (typeof w !== 'number' || !Number.isInteger(w) || w < CONTEXT_WINDOW_MIN || w > CONTEXT_WINDOW_MAX)
     return { ok: false, reason: 'bad window' }
   return { ok: true, window: w }

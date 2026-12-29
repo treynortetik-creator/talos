@@ -7,8 +7,7 @@ import { Button, Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } fro
 import { CURTAIN_LINE, CURTAIN_TITLE, CurtainSheet } from '../../curtain/CurtainSheet.tsx'
 import { useTraceId } from '../../curtain/entry.tsx'
 import { useCurtainListed } from '../../curtain/useCurtain.ts'
-import { PHONE_QUERY } from '../../phone/PhoneChrome.tsx'
-import { useMediaQuery } from '../../settings/useMedia.ts'
+import { PHONE_QUERY, useMediaQuery } from '../../settings/useMedia.ts'
 import { useAgentName } from '../useThreads.ts'
 
 function EventRow({ event }: { event: TraceEventT }) {

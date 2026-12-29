@@ -1,8 +1,6 @@
 // The second delivery of an owner message to Main, asked for by the Mac's stall watchdog (src/main-resend.ts). Real Bridge + FakeRelay +
-// FakeApp: a real owner message reaches the agent's channel, the request file is written as the Mac writes it, and the bridge's own
-// poll acts on it. Pinned: the same notice goes out again by the same path (once), a request for a message already read, for a
-// different time, from a damaged file or for a second time does nothing, and a refusal is never silent.
-
+// FakeApp. Pinned: the same notice goes out again by the same path (once); a request for a message already read, for a different time,
+// from a damaged file or for a second time does nothing; a refusal is never silent.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -100,7 +100,7 @@ export function register(services: RelayServices): void {
     lastInventory = ctx.raw
     return bus.toApps(ctx.raw)
   })
-  // the Mac's list of its sessions (SESSION_BRIDGE_FRAME_TYPES): kept for `ready` like the inventory, and passed to the apps.
+  // the Mac's list of its sessions (`session.list`): kept for `ready` like the inventory, and passed to the apps.
   // It had no handler, so the bus dropped it and `ready` never carried the `session_list` the protocol promises.
   bus.onBridgeFrame('session.list', (frame, ctx) => {
     // the envelope and the (capped) list only, like session.agents

@@ -112,11 +112,10 @@ function ThemeRow({
   )
 }
 
-export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
+export function ThemePicker() {
   const client = useTalosClient()
   // not connected, a pick cannot be sent; the Mac offline it still can (the relay keeps it), so only the link greys it
   const notConnected = useWriteBlock() === 'link'
-  const readOnly = readOnlyProp || notConnected
   const choice = useTheme()
   const [note, setNote] = useState<({ kind: 'saved' | 'error' } & Failure) | null>(null)
   const choose = async (mode: ThemeMode, value: StockThemeId) => {
@@ -142,8 +141,8 @@ export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
   return (
     <div id="colour-theme" className="flex max-w-md flex-col gap-2">
       {notConnected && <p className="m-0 text-sm text-text-2">{NOT_CONNECTED_LINE}</p>}
-      {choice !== 'dark' && <ThemeRow mode="light" disabled={readOnly} choose={choose} />}
-      {choice !== 'light' && <ThemeRow mode="dark" disabled={readOnly} choose={choose} />}
+      {choice !== 'dark' && <ThemeRow mode="light" disabled={notConnected} choose={choose} />}
+      {choice !== 'light' && <ThemeRow mode="dark" disabled={notConnected} choose={choose} />}
       <p className="m-0 text-sm text-text-2">
         Themes apply to all your devices. Light, dark and text size stay on this device.
       </p>

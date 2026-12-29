@@ -46,13 +46,17 @@ export function createSocketMemory(d: SocketMemoryDeps): MemoryClient {
       )
       return { hits: f.hits ?? [], nextCursor: f.next_cursor ?? null, index: f.index }
     },
-    async graph() {
+    async graph(since) {
       const all: MemoryGraph = { roots: [], nodes: [], edges: [], total: 0, truncated: false }
       let cursor: string | null = null
       // many notes come in several answers; one that begins at 0 again says the notes changed meanwhile
       for (let turn = 0; turn < 60; turn++) {
         const f = await d.ask(
-          { type: 'memory.graph', request_id: newUlid(), ...(cursor ? { cursor } : {}) },
+          {
+            type: 'memory.graph',
+            request_id: newUlid(),
+            ...(cursor ? { cursor } : since ? { since } : {}),
+          },
           'memory.graph_result',
         )
         // the relay carries it: a garbled answer (a link to no note, a note in no folder) is refused, never drawn
@@ -61,12 +65,14 @@ export function createSocketMemory(d: SocketMemoryDeps): MemoryClient {
         if (!ok.success || (from !== 0 && from !== all.nodes.length))
           throw new TalosClientError('bad_frame', "The notes your Mac sent couldn't be read.")
         const g = ok.data
+        if (g.same && !cursor && since && g.stamp === since) return { ...all, same: true, stamp: since }
         if (from === 0) Object.assign(all, { nodes: [], edges: [], groups: g.groups && [], changed: g.changed && [] })
         Object.assign(all, { roots: g.roots, total: g.total_nodes, truncated: g.truncated })
         for (const n of g.nodes) all.nodes.push({ root: n.r, path: n.p, title: n.t })
         for (const [a, b] of g.edges) all.edges.push([a, b])
         all.groups?.push(...(g.groups ?? []))
         all.changed?.push(...(g.changed ?? []))
+        if (g.stamp) all.stamp = g.stamp
         cursor = g.next_cursor ?? null
         if (!cursor) return all
       }

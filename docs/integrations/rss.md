@@ -4,7 +4,7 @@ The relay checks the feed every 30 minutes with a conditional request (`If-None-
 unchanged feed costs almost nothing.
 
 - **First check:** everything already in the feed is marked as seen. Only posts that appear afterward reach the Inbox.
-- **Identity:** a post is its `guid`; without one, the SHA-256 of its link and title.
+- **Identity:** a post is its `guid` (in an Atom feed its `id`); without one, the SHA-256 of its link and title.
 - **Priority:** low. Posts show under **Other** and never trigger a push.
 - **Limits:** feeds over 2 MB are refused. Up to 3 redirects are followed.
 - **Busy feeds:** one check sends at most 200 new posts, oldest first by date (a feed without dates is read as newest

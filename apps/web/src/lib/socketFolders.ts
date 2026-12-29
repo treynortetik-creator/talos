@@ -16,7 +16,7 @@ export type SocketFoldersDeps = {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
 /** One folder name: not empty, not `.` or `..`, no slash, no control character. */
-const isFolderName = (n: unknown): n is string =>
+export const isFolderName = (n: unknown): n is string =>
   typeof n === 'string' && n !== '' && n !== '.' && n !== '..' && !n.includes('/') && !CONTROL.test(n)
 
 const parentOf = (p: string) => {

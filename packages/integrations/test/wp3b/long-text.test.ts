@@ -3,7 +3,8 @@
 // summary stays the short line the apps list. An event with a short text carries no body at all.
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { getIntegration } from '../../src/index.ts'
+import { catalog } from '../../src/index.ts'
+import { adfText } from '../../src/jira/normalize.ts'
 import { conn, raw } from '../wp3/helpers.ts'
 
 const words = (n: number) => {
@@ -13,7 +14,7 @@ const words = (n: number) => {
 }
 const MARK = /\(message cut at (\d+) characters; the full text is in ([^)]+)\)$/
 
-const slack = getIntegration('slack')
+const slack = catalog.slack
 const sc = conn({ integration: 'slack', thread: 'work', work: true, extra: { owner_slack_id: 'U0OWNER001' } })
 const slackBody = (over: Record<string, unknown>, bot = false) =>
   JSON.stringify({
@@ -30,22 +31,20 @@ const KINDS = [
   ['a mention', { channel: 'C0EXAMPLE01', channel_type: 'channel' }, 'slack.mention', '<@U0OWNER001> '],
 ] as const
 
-describe('slack text longer than the summary', () => {
-  for (const [name, ch, _kind, lead] of KINDS) {
-    it(`${name} of 6,000 characters is cut at 4,000 and says so, with the channel and ts`, async () => {
-      const [e] = await slack.normalize(raw(slackBody({ ...ch, text: `${lead}${words(6000)}` })), sc)
-      const m = e?.body?.match(MARK)
-      expect(m?.[1]).toBe('4000')
-      expect(m?.[2]).toBe(`Slack, channel ${ch.channel}, ts 1792940399.000200`)
-      expect(e?.body?.length).toBeLessThanOrEqual(4300)
-      expect(e && NormalizedEvent.safeParse(e).success).toBe(true)
-    })
-  }
-})
+for (const [name, ch, _kind, lead] of KINDS) {
+  it(`slack: ${name} of 6,000 characters is cut at 4,000 and says so, with the channel and ts`, async () => {
+    const [e] = await slack.normalize(raw(slackBody({ ...ch, text: `${lead}${words(6000)}` })), sc)
+    const m = e?.body?.match(MARK)
+    expect(m?.[1]).toBe('4000')
+    expect(m?.[2]).toBe(`Slack, channel ${ch.channel}, ts 1792940399.000200`)
+    expect(e?.body?.length).toBeLessThanOrEqual(4300)
+    expect(e && NormalizedEvent.safeParse(e).success).toBe(true)
+  })
+}
 
 describe('the other integrations that carry message text', () => {
   it('gmail: forwarded mail of 4,000 characters is cut at the script limit and says so', async () => {
-    const gmail = getIntegration('gmail')
+    const gmail = catalog.gmail
     const item = (text: string, forwarded: boolean) => ({
       message_id: `m${text.length}${forwarded}`,
       from: 'Alex Example <alex@example.com>',
@@ -68,8 +67,14 @@ describe('the other integrations that carry message text', () => {
     for (const e of [mid, full, preview]) expect(e && NormalizedEvent.safeParse(e).success).toBe(true)
   })
 
+  it('jira: the items of a list in a comment stand on lines of their own', () => {
+    const item = (text: string) => ({ type: 'listItem', content: [{ type: 'paragraph', content: [{ text }] }] })
+    const list = { type: 'bulletList', content: [item('Buy eggs'), item('Call Sam')] }
+    expect(adfText({ type: 'doc', content: [list] })).toBe('Buy eggs\nCall Sam')
+  })
+
   it('jira: an automation comment and an admin-webhook comment are whole; a 6,000-character one is cut', async () => {
-    const jira = getIntegration('jira')
+    const jira = catalog.jira
     const jc = conn({ integration: 'jira', extra: { site: 'example.atlassian.net' } })
     const auto = (comment: string) =>
       jira.normalize(

@@ -14,7 +14,6 @@ export type SdkApprovalDecisionT = z.infer<typeof SdkApprovalDecision>
 
 /** What stopped the tool: a permission (`approval`), the agent's own question (`user_input`), an MCP server's form (`elicitation`), a screen dialog (`dialog`). */
 export const SdkPermissionKind = z.enum(['approval', 'user_input', 'elicitation', 'dialog'])
-export type SdkPermissionKindT = z.infer<typeof SdkPermissionKind>
 
 /** The most questions one ask carries, and the most options of one question. */
 export const SDK_ASK_QUESTIONS_MAX = 8
@@ -66,67 +65,42 @@ export type SdkElicitationT = z.infer<typeof SdkElicitation>
  * (canUseTool's options), passed through when present: a card must honour `suppressAlwaysAllowRule` and `defaultToNo`, and show
  * `mcpServer` and `matchedAskRule` as what they are (untrusted names, a rule the owner wrote).
  */
-export const SdkPermissionAsk = z
-  .object({
-    requestId,
-    thread: ThreadId,
-    toolUseId: toolUseId.optional(),
-    /** The tool's name; absent for an elicitation or a dialog that belongs to no tool. */
-    tool: z.string().min(1).max(200).optional(),
-    input: z.unknown(),
-    kind: SdkPermissionKind,
-    /** The sub-agent that asked, when one did. */
-    agentId: z.string().max(200).optional(),
-    // canUseTool's safety and display fields
-    suppressAlwaysAllowRule: z.boolean().optional(),
-    defaultToNo: z.boolean().optional(),
-    matchedAskRule: z
-      .object({
-        source: z.string().max(200),
-        toolName: z.string().max(200),
-        ruleContent: z.string().max(2000).optional(),
-      })
-      .optional(),
-    mcpServer: z.object({ name: z.string().max(200), source: z.string().max(200) }).optional(),
-    title: z.string().max(2000).optional(),
-    displayName: z.string().max(200).optional(),
-    description: z.string().max(4000).optional(),
-    decisionReason: z.string().max(4000).optional(),
-    blockedPath: z.string().max(4096).optional(),
-    questions: z.array(SdkQuestion).max(SDK_ASK_QUESTIONS_MAX).optional(),
-    /** The SDK's permission-update suggestions (the "always allow this" shapes), passed through as the SDK gave them. */
-    suggestions: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
-    /** With `kind: 'elicitation'`. */
-    elicitation: SdkElicitation.optional(),
-    /** With `kind: 'dialog'`: which dialog (an open string: an unknown kind is answered cancelled), and its data as the SDK gave it. */
-    dialogKind: z.string().min(1).max(64).optional(),
-    payload: z.record(z.string(), z.unknown()).optional(),
-  })
-  .superRefine((a, ctx) => {
-    const need = (ok: boolean, path: string, message: string) => {
-      if (!ok) ctx.addIssue({ code: 'custom', path: [path], message })
-    }
-    if (a.kind === 'approval' || a.kind === 'user_input')
-      need(a.tool !== undefined, 'tool', 'an ask for a tool names it')
-    if (a.kind === 'elicitation')
-      need(a.elicitation !== undefined, 'elicitation', 'an elicitation ask carries its payload')
-    if (a.kind === 'dialog') {
-      need(a.dialogKind !== undefined, 'dialogKind', 'a dialog ask names its kind')
-      need(a.payload !== undefined, 'payload', 'a dialog ask carries its payload')
-    }
-  })
-export type SdkPermissionAskT = z.infer<typeof SdkPermissionAsk>
-
-export const SdkPermissionAnswer = z.object({
-  /** The `requestId` of the ask this answers. */
+export const SdkPermissionAsk = z.object({
   requestId,
-  decision: SdkApprovalDecision,
-  /** For a user-input or elicitation ask: question id to the answer (a text, a list of texts, or a form's values). */
-  answers: z.record(z.string().max(200), z.unknown()).optional(),
-  /** Words the owner gives the agent with a decline. */
-  feedback: z.string().max(4000).optional(),
+  thread: ThreadId,
+  toolUseId: toolUseId.optional(),
+  /** The tool's name; absent for an elicitation or a dialog that belongs to no tool. */
+  tool: z.string().min(1).max(200).optional(),
+  input: z.unknown(),
+  kind: SdkPermissionKind,
+  /** The sub-agent that asked, when one did. */
+  agentId: z.string().max(200).optional(),
+  // canUseTool's safety and display fields
+  suppressAlwaysAllowRule: z.boolean().optional(),
+  defaultToNo: z.boolean().optional(),
+  matchedAskRule: z
+    .object({
+      source: z.string().max(200),
+      toolName: z.string().max(200),
+      ruleContent: z.string().max(2000).optional(),
+    })
+    .optional(),
+  mcpServer: z.object({ name: z.string().max(200), source: z.string().max(200) }).optional(),
+  title: z.string().max(2000).optional(),
+  displayName: z.string().max(200).optional(),
+  description: z.string().max(4000).optional(),
+  decisionReason: z.string().max(4000).optional(),
+  blockedPath: z.string().max(4096).optional(),
+  questions: z.array(SdkQuestion).max(SDK_ASK_QUESTIONS_MAX).optional(),
+  /** The SDK's permission-update suggestions (the "always allow this" shapes), passed through as the SDK gave them. */
+  suggestions: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
+  /** With `kind: 'elicitation'`. */
+  elicitation: SdkElicitation.optional(),
+  /** With `kind: 'dialog'`: which dialog (an open string: an unknown kind is answered cancelled), and its data as the SDK gave it. */
+  dialogKind: z.string().min(1).max(64).optional(),
+  payload: z.record(z.string(), z.unknown()).optional(),
 })
-export type SdkPermissionAnswerT = z.infer<typeof SdkPermissionAnswer>
+export type SdkPermissionAskT = z.infer<typeof SdkPermissionAsk>
 
 // ---- Usage (W2) ----
 
@@ -153,7 +127,6 @@ export const SdkSpend = z.object({
   limitUsd: z.number().min(0).max(1e9),
   period: z.enum(['daily', 'weekly', 'monthly']),
 })
-export type SdkSpendT = z.infer<typeof SdkSpend>
 
 /** The most windows one event carries (packages/protocol/src/usage-readings.ts keeps six). */
 export const SDK_LIMIT_WINDOWS_MAX = 6
@@ -192,7 +165,6 @@ export const SdkItemStatus = z.enum([
   'cancelled',
   'interrupted',
 ])
-export type SdkItemStatusT = z.infer<typeof SdkItemStatus>
 
 const body = z.string().max(65_536)
 const itemBase = {
@@ -320,20 +292,6 @@ export const SdkTraceItem = z.discriminatedUnion('type', [
   z.object({ ...itemBase, type: z.literal('error'), text: z.string().max(4096) }),
 ])
 export type SdkTraceItemT = z.infer<typeof SdkTraceItem>
-
-// ---- The SDK driver ----
-
-/** What the SDK driver can do, as flags the app and the router read. `liveTerminal: 'switch'` is a flip to the pane engine; `steer: 'steer'` sends a message that arrives mid-turn into the running turn (it is the next turn's pointer if the turn ends before it is taken). */
-export const SdkDriverCapabilities = z.object({
-  ownerApprovals: z.boolean(),
-  usage: z.boolean(),
-  trace: z.boolean(),
-  liveTerminal: z.literal('switch'),
-  resume: z.boolean(),
-  interrupt: z.boolean(),
-  steer: z.literal('steer'),
-})
-export type SdkDriverCapabilitiesT = z.infer<typeof SdkDriverCapabilities>
 
 // ---- The host ----
 

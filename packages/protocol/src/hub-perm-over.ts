@@ -13,7 +13,6 @@ export const HubPermOver = z.looseObject({
   id: z.string().min(1).max(64),
   why: z.string().max(20).optional(),
 })
-export type HubPermOverT = z.infer<typeof HubPermOver>
 
 /**
  * What a `perm` line may say about the call it is for, when the hook could tie it to exactly one PreToolUse record of its own session:

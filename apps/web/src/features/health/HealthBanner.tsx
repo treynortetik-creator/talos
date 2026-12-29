@@ -1,8 +1,7 @@
 // Home banner: `mod_quiet`, a refused key, and `bridge_offline` outside the quiet window, each with
-// its cause and next step (rows.ts macMessage). It polls on its own (60 s) so the shell can drop it anywhere. It reports what
-// it shows to its parent so the presence banner next to it does not say the same thing twice (D40).
+// its cause and next step (rows.ts macMessage). It polls on its own (60 s) so the shell can drop it anywhere.
 import { isQuiet } from '@talos-app/protocol'
-import { type ReactNode, useEffect, useLayoutEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { useHost } from '../../lib/hostWords.ts'
 import { useMacNewsWaits } from '../../lib/linkShown.ts'
@@ -24,20 +23,8 @@ import {
 import { bannerFor, type HealthBannerInfo } from './rows.ts'
 import { fetchStatus } from './useHealthStatus.ts'
 
-/** Cause on the first line, the next step under it. Shared by this banner and the presence banner. */
-export function MacMessageText({ cause, next }: { cause: string; next: ReactNode }) {
-  return (
-    <div className="flex flex-1 flex-col gap-1">
-      <span>{cause}</span>
-      <span className="text-text-2">{next}</span>
-    </div>
-  )
-}
-
-/** The health notice, or null: polls /status every 60 s behind the feature flag. `onShowing` hears its kind before paint. */
-export function useHealthBannerInfo(
-  onShowing?: (kind: HealthBannerInfo['kind'] | null) => void,
-): HealthBannerInfo | null {
+/** The health notice, or null: polls /status every 60 s behind the feature flag. */
+export function useHealthBannerInfo(): HealthBannerInfo | null {
   const on = useFeature('health/1') === 'on'
   const config = useTalos((s) => s.config)
   const host = useHost()
@@ -76,12 +63,6 @@ export function useHealthBannerInfo(
     }
   }, [on, config, host])
 
-  const kind = info?.kind ?? null
-  // layout effect: the presence banner steps aside before the screen paints, so there is never a frame with both
-  useLayoutEffect(() => {
-    onShowing?.(kind)
-    return () => onShowing?.(null)
-  }, [kind, onShowing])
   return info
 }
 
@@ -95,8 +76,8 @@ export function HealthLink({ className }: { className?: string }) {
 }
 
 /** The health notice on its own (Home). Thread-style screens fold it into the compact line (threads/Banners.tsx). */
-export function HealthBanner({ onShowing }: { onShowing?: (kind: HealthBannerInfo['kind'] | null) => void }) {
-  const info = useHealthBannerInfo(onShowing)
+export function HealthBanner() {
+  const info = useHealthBannerInfo()
   // the same as the thread banner (threads/Banners.tsx): the computer is on, so the restart and never "wake your Mac"
   const agentAway = useAgentAway({
     keyRefused: info?.kind === 'key_refused',
@@ -126,7 +107,10 @@ function Notice({ kind, cause, next, action }: { kind: string; cause: string; ne
     >
       {/* with big text on a phone the link goes under the words instead of squeezing them into a thin column */}
       <div className="flex min-w-[min(100%,14rem)] flex-1">
-        <MacMessageText cause={cause} next={next} />
+        <div className="flex flex-1 flex-col gap-1">
+          <span>{cause}</span>
+          <span className="text-text-2">{next}</span>
+        </div>
       </div>
       {action}
     </div>

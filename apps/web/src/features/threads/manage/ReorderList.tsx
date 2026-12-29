@@ -231,7 +231,6 @@ export function ReorderList<T extends Item>({
                 grabbed?.id === item.id && 'outline-2 outline-focus',
                 drag?.onto === item.id && 'outline-2 outline-accent',
               )}
-              data-nest-target={drag?.onto === item.id ? '' : undefined}
             >
               <button
                 type="button"

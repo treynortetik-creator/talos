@@ -148,49 +148,9 @@ export function ago(iso: string, nowMs: number): string {
 
 const ACTIVE = (r: AgentRowT) => r.status === 'running' || r.status === 'waiting' || r.status === 'idle'
 
-/**
- * The chip: `agentCounts().active` tasks, named like the CLI's pill (2.1.312): the kind when they are all one kind
- * ("3 agents", "2 shells"), "tasks" when mixed. A shell or a monitor is never called an agent. `agents` is the Agents
- * group alone (subagents, teammates, workflows, remote), for the "N active" beside the Agents heading.
- */
-export function chipLabel(snap: AgentsSnapshotT | undefined): {
-  count: number
-  unit: string
-  agents: number
-  busy: boolean
-  full: string
-} {
-  const c = agentCounts(snap)
-  const active = (snap?.rows ?? []).filter(ACTIVE)
-  const shells = active.filter((r) => r.kind === 'shell').length
-  const monitors = active.filter((r) => r.kind === 'monitor').length
-  const agents = active.length - shells - monitors
-  const kinds = [agents, shells, monitors].filter((n) => n > 0).length
-  const one = c.active === 1
-  const unit =
-    kinds > 1
-      ? one
-        ? 'task'
-        : 'tasks'
-      : shells > 0
-        ? one
-          ? 'shell'
-          : 'shells'
-        : monitors > 0
-          ? one
-            ? 'monitor'
-            : 'monitors'
-          : one
-            ? 'agent'
-            : 'agents'
-  const parts = [plural(agents, 'agent'), plural(shells, 'shell'), plural(monitors, 'monitor')].filter(Boolean)
-  return {
-    count: c.active,
-    unit,
-    agents,
-    busy: c.busy,
-    full: `${parts.length ? parts.join(', ') : 'none active'}${c.busy ? ', running' : ''}`,
-  }
+/** Active tasks in the Agents group alone (subagents, teammates, workflows, remote), for the "N active" beside its heading. */
+export function activeAgentCount(snap: AgentsSnapshotT | undefined): number {
+  return (snap?.rows ?? []).filter((r) => ACTIVE(r) && r.kind !== 'shell' && r.kind !== 'monitor').length
 }
 
 export function shortModel(id: string | undefined): string | undefined {

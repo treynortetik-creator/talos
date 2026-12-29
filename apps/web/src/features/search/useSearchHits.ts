@@ -64,7 +64,7 @@ export function useSearchHits(
     const filters = filtersFor({ threadId, from: 'any', hasFile: false, range: 'any' }, Date.now())
     const local = (reason?: SearchFallbackError['reason']) => {
       // count every cached match, then show one page of them
-      const all = searchCached(cachedRef.current, q, filters, sort, Number.POSITIVE_INFINITY)
+      const all = searchCached(cachedRef.current, q, filters)
       let shown = limit
       const view = (): SearchHitsState => ({
         kind: 'done',

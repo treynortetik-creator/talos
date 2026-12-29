@@ -15,7 +15,6 @@ import {
   playerTrace,
   recordAudioTrace,
 } from '../problems/audioTrace.ts'
-import { claimDecodeRetry, resetDecodeRetry } from './audioDecodeRetry.ts'
 import { fallbackSrc, pageVisible, reloadElement, setRate } from './audioElement.ts'
 import { createInterruptionTracker, interruptionHandler, SUSPENDED_MS, watchAudioSession } from './audioInterruption.ts'
 import { LockScreen, mediaControlsAvailable } from './audioLockScreen.ts'
@@ -49,6 +48,12 @@ type RowHandle = { src: string; onError: () => void }
 
 export { mediaControlsAvailable } from './audioLockScreen.ts'
 export { isTransientPath, screenOf } from './audioPaths.ts'
+
+// One reload for a decode error: MediaError code 3 can hit a clip whose bytes are fine, and the same file plays when it is loaded
+// again. The first decode error of a loaded clip (its row key and source) is answered by loading it once more; the second is a
+// real failure. Cleared only when a different clip is loaded or the player is emptied, so a run of errors can never loop.
+const MEDIA_ERR_DECODE = 3
+let decodeReloaded: string | null = null
 
 export const SAVE_EVERY_MS = 5000
 export const SEEK_STEP_S = 10
@@ -177,7 +182,6 @@ function loadSource(a: HTMLAudioElement, src: string, at: number, patch: Partial
   fixResume = false
   set({ src, failed: false, playing: false, ...patch })
   a.src = src
-  a.dataset.piece = pieces.currentId() ?? '' // which piece, for the specs: the src may be a blob URL
   applySpeed()
   reloadElement(a)
 }
@@ -282,11 +286,6 @@ function audio(): HTMLAudioElement {
   return a
 }
 
-/** The element itself, for the Playwright specs and unit tests. */
-export const audioElement = (): HTMLAudioElement => audio()
-/** Row mount: makes sure the element (and its speed) exists, without loading anything. */
-export const ensureAudio = (): void => void audio()
-
 const applySpeed = (): void => void (el && setRate(el, getAudioState().speed))
 
 /** The element knows its length: the clip's length (in pieces: this piece's, and the sum of all known). */
@@ -321,14 +320,7 @@ function onMetadata(): void {
     fixing = true
     fixResume = state.playing || pendingWait(startGen) !== null // a start waiting for the route plays after the fix
     cancelRouteWait()
-    if (fixResume) {
-      try {
-        askedPause = true
-        a.pause()
-      } catch {
-        /* ignore */
-      }
-    }
+    if (fixResume) pauseElement(a)
     a.currentTime = 1e101
   }
   applySpeed()
@@ -373,7 +365,9 @@ function onError(): void {
   if (!it || state.failed) return // a stop() cleared the source, or this failure was told already (a rejected play(), then the element's own event)
   const code = el?.error?.code ?? 0
   trace('media-error', { mediaError: code })
-  if (el && claimDecodeRetry(`${it.key} ${state.src}`, code)) {
+  const clip = `${it.key} ${state.src}`
+  if (el && code === MEDIA_ERR_DECODE && decodeReloaded !== clip) {
+    decodeReloaded = clip
     // A decode error on bytes that are fine: the same source once more at this spot, and on if he was listening. Once per clip.
     const listening = wanted // what he wants now: a Pause still in flight (its event not here yet) is not undone
     reloadSource(el, 'decode', listening)
@@ -760,7 +754,7 @@ export function open(
   }
   if (cur) savePosition() // flush the clip he is leaving
   calls.forget()
-  resetDecodeRetry()
+  decodeReloaded = null
   disarmStallWatch()
   endedBySleep = false
   startGen++
@@ -782,7 +776,6 @@ export function open(
   const load = pieces.parts?.[spot.idx]?.src ?? src
   if (pieces.parts) set({ src: load, cur: pieces.offset(spot.idx) + spot.local, duration: pieces.total() })
   a.src = load
-  a.dataset.piece = pieces.currentId() ?? ''
   applySpeed()
   reloadElement(a)
   if (opts.play) startPlayback()
@@ -832,11 +825,6 @@ export function pause(opts: { handOver?: boolean } = {}): void {
   pushPosition(false)
   // The element's own 'pause' event comes later; Drive starting right now must not wait for it.
   releaseRoute(opts.handOver === true)
-}
-
-export function toggle(): void {
-  if (state.playing) pause()
-  else resume()
 }
 
 export function seek(t: number): void {
@@ -893,7 +881,7 @@ export function stop(): void {
     pauseElement(a)
   }
   disarmStallWatch()
-  resetDecodeRetry()
+  decodeReloaded = null
   nudges = 0
   nudgePausePending = false
   finished = false
@@ -956,7 +944,6 @@ export const audioPlayer = {
   resume,
   pause,
   pauseRequestCount,
-  toggle,
   seek,
   seekSaved,
   seekBy,
@@ -972,8 +959,10 @@ export const audioPlayer = {
   partSrcChanged,
   currentPartId,
   place: () => pieces.place(state.cur, state.duration),
-  ensure: ensureAudio,
-  element: audioElement,
+  /** Row mount: makes sure the element (and its speed) exists, without loading anything. */
+  ensure: (): void => void audio(),
+  /** The element itself, for the Playwright specs and unit tests. */
+  element: audio,
   state: getAudioState,
 }
 

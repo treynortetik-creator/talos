@@ -49,8 +49,6 @@ export const SearchSort = z.enum(['relevance', 'newest'])
 export const SearchIndexState = z.enum(['ready', 'indexing', 'dirty'])
 
 export const SEARCH_LIMITS = {
-  /** Per socket (typing makes 5 or 6 queries per search). */
-  queriesPerMin: 120,
   /** Per query on the Mac, then `search_unavailable`. */
   budgetMs: 1500,
   /** The app gives up and says "Your Mac didn't answer." */

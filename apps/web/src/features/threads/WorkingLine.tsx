@@ -3,12 +3,9 @@
 // message box, which the owner read as "stop recording". It scrolls with the thread and Timeline keeps the view at the end when it comes and goes (footer slot).
 // This is the live status for screen readers (role="status" on the text only, so "Stopping…" is not read again); the thin bar
 // above the message box (WorkingRow) is silent.
-// Two quiet lines share the footer slot and look alike (grey dot, role="status", not width-bound, #1784/#1898/#2072): the relay's
-// "Can't reach Claude" row (QueuedLine), and, for the gap before that or any status exists, "Waiting for <agent> to pick this up…"
-// (PickupLine) from the message's own receipt. The header folds the status words into a tooltip below 56rem, so these lines carry them.
 
 import { API_UNREACHABLE_LABEL, isSpokenFollowUp, type MessageT, ownValue } from '@talos-app/protocol'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { usePlaceWords } from '../../lib/hostWords.ts'
 import { WORKING } from '../../lib/plainWords.ts'
@@ -73,15 +70,17 @@ export function WorkingLineView(p: {
 }
 
 /**
- * The reason a message is queued when Claude cannot be reached (the relay's API_UNREACHABLE_LABEL), as plain text under the newest message. The header folds the same
- * words into an hourglass tooltip below 56rem (#1784), so at a narrow width nobody read them (#1898); this line is not width-bound. The plain "Busy with another task" row stays in the header only.
+ * A quiet line under the newest message (grey dot, role="status", not width-bound: #1784/#1898/#2072). The header folds the
+ * status words into a tooltip below 56rem, so these lines carry them. Two share the footer slot: the reason a message is queued
+ * when Claude cannot be reached (the relay's API_UNREACHABLE_LABEL; the plain "Busy with another task" row stays in the header
+ * only), and, for the gap before that or any status exists, "Waiting for <agent> to pick this up…" from the message's own receipt.
  */
-function QueuedLine({ label }: { label: string }) {
+function QuietLine({ testId, children }: { testId: string; children: ReactNode }) {
   return (
-    <div data-testid="queued-line" className={`flex ${LINE_ROOM} items-center gap-3 px-4 py-1 [overflow-anchor:none]`}>
+    <div data-testid={testId} className={`flex ${LINE_ROOM} items-center gap-3 px-4 py-1 [overflow-anchor:none]`}>
       <span aria-hidden="true" className="size-2 shrink-0 rounded-pill bg-text-2" />
       <span role="status" className="min-w-0 flex-1 text-sm text-text-2">
-        {label}
+        {children}
       </span>
     </div>
   )
@@ -134,17 +133,6 @@ function usePickupGap(threadId: string): boolean {
   return id !== undefined && shownFor === id && quiet && state !== 'working' && !dedicated
 }
 
-function PickupLine({ agent }: { agent: string }) {
-  return (
-    <div data-testid="pickup-line" className={`flex ${LINE_ROOM} items-center gap-3 px-4 py-1 [overflow-anchor:none]`}>
-      <span aria-hidden="true" className="size-2 shrink-0 rounded-pill bg-text-2" />
-      <span role="status" className="min-w-0 flex-1 text-sm text-text-2">
-        Waiting for {agent} to pick this up…
-      </span>
-    </div>
-  )
-}
-
 /** The empty room the working line leaves. It goes once it is wholly out of view: any sooner would move the text. */
 function LeftRoom({ onUnseen }: { onUnseen: () => void }) {
   const box = useRef<HTMLDivElement>(null)
@@ -182,9 +170,18 @@ export function WorkingLine({ threadId }: { threadId: string }) {
     setWas({ working, asked, readySeq, room: left && !working && was.asked === asked })
   }
   if (state === 'queued' && status?.state === 'queued' && status.label === API_UNREACHABLE_LABEL)
-    return <QueuedLine label={status.label} />
+    return (
+      <QuietLine key="queued" testId="queued-line">
+        {status.label}
+      </QuietLine>
+    )
   if (!working) {
-    if (gap) return <PickupLine agent={agent} />
+    if (gap)
+      return (
+        <QuietLine key="pickup" testId="pickup-line">
+          Waiting for {agent} to pick this up…
+        </QuietLine>
+      )
     return was.room && !strip ? <LeftRoom onUnseen={() => setWas((w) => ({ ...w, room: false }))} /> : null
   }
   return <WorkingLineLive threadId={threadId} agent={agent} w={w} client={client} />

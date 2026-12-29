@@ -1,5 +1,5 @@
 // When the page is quiet enough to build the 3D stage: nobody has scrolled, touched, clicked or typed, and no reply has grown in a
-// thread's timeline, for `quietMs`; and then in an idle slot. The stage's build is split into slices (stage.ts), and each slice
+// thread's timeline, for QUIET_MS; and then in an idle slot. The stage's build is split into slices (stage.ts), and each slice
 // waits for this, so a build that has begun stops between slices while the owner reads or a reply streams, and goes on after.
 //
 // The listeners are on only while someone is waiting. Passive, capture phase, so no page handler can hide an event from them.
@@ -16,13 +16,6 @@ export interface QuietDeps {
   /** runs `fn` in an idle slot; returns a cancel */
   idle: (fn: () => void) => () => void
   doc: Document | null
-}
-
-/** Browser specs set this before the page loads (addInitScript), to prove the order of events independently of machine speed. */
-const quietMsNow = (): number => {
-  if (import.meta.env.VITE_FAKE !== '1') return QUIET_MS
-  const v = (globalThis as Record<string, unknown>).__talosLookQuietMs
-  return typeof v === 'number' && v > 0 ? v : QUIET_MS
 }
 
 export class QuietWatch {
@@ -53,10 +46,10 @@ export class QuietWatch {
   }
 
   /**
-   * Resolves in an idle slot once nothing has happened for `quietMs`. Rejects with `signal.reason` when aborted.
+   * Resolves in an idle slot once nothing has happened for QUIET_MS. Rejects with `signal.reason` when aborted.
    * Activity during the idle wait starts the count again.
    */
-  wait(signal?: AbortSignal, quietMs = quietMsNow()): Promise<void> {
+  wait(signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(signal.reason ?? new Error('aborted'))
       this.listen()
@@ -75,8 +68,8 @@ export class QuietWatch {
       const check = () => {
         timer = null
         const since = this.d.now() - this.last
-        if (since < quietMs) {
-          timer = this.d.setTimeout(check, quietMs - since)
+        if (since < QUIET_MS) {
+          timer = this.d.setTimeout(check, QUIET_MS - since)
           return
         }
         const seen = this.last

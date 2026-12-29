@@ -17,6 +17,16 @@ export const DEBOUNCE_MS = 300
 export const RECENT_KEY = 'talos.search.recent'
 export const RECENT_MAX = 10
 
+export function hitAuthor(hit: Pick<SearchHitT, 'heartbeat' | 'via' | 'author'>, agent: string): string {
+  if (hit.heartbeat) return 'Heartbeat'
+  if (hit.via === 'share') return 'Shared'
+  if (hit.author === 'owner') return 'You'
+  if (hit.author === 'agent') return agent
+  if (hit.author === 'hook') return 'Integration'
+  if (hit.author === 'app') return 'App'
+  return 'System'
+}
+
 export type Seg = { text: string; mark: boolean }
 
 /**
@@ -111,13 +121,7 @@ const has = (w: Wanted, folded: string, raw: string): boolean =>
  * the newest match first. Marks are computed on the folded text, which has the same length for the Latin text this
  * handles, and are dropped when folding changed the length.
  */
-export function searchCached(
-  messages: Record<string, MessageT[]>,
-  q: string,
-  filters: SearchFiltersT,
-  sort: 'relevance' | 'newest',
-  limit = 50,
-): SearchHitT[] {
+export function searchCached(messages: Record<string, MessageT[]>, q: string, filters: SearchFiltersT): SearchHitT[] {
   const parsed = parseQueryTerms(q)
     .map((t) => ({ ...wantedOf(t), neg: t.neg }))
     .filter((t) => t.word || t.emoji.length)
@@ -173,8 +177,8 @@ export function searchCached(
     }
   }
   rows.sort((a, b) => Date.parse(b.m.created_at) - Date.parse(a.m.created_at))
-  void sort // offline there is no relevance score: newest first either way
-  return rows.slice(0, limit).map(({ m, text, where }) => {
+  // offline there is no relevance score: newest first either way
+  return rows.map(({ m, text, where }) => {
     // Fold per code point, remembering where each folded char came from, so a position found in the (shorter, accent-
     // stripped) folded text maps back to a UTF-16 offset in the original message.
     let folded = ''

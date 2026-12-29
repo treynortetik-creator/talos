@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.91
+
+- **Terminal:** "Switch to typing" opens the terminal you were watching, not the main agent's.
+- **Approval cards** show every word of a command. A calendar card says the time in its own time zone, with the original beside it.
+- Going back a step while you connect an app no longer deletes a connection that works.
+- An open **Memory** page follows your Mac: a note you make private or delete is gone within about 15 seconds.
+- The Mac window takes much less memory, most of all after a while.
+- Web links open from the Mac app, also those without the s in https.
+- **Search** finds the right agent's name for each hit and remembers only what you really searched for.
+- Under Docs you also find Word, Excel, PowerPoint and CSV files.
+- One new Stripe subscription is told once, and a feed's corrected title doesn't come again.
+- About a dozen smaller fixes in schedules, menus and bug reports.
+- About 2,600 more leftover lines of code are gone. Nothing works differently.
+
 ## 0.1.90
 
 - A message with a photo or file that you send again now reaches your agent with the file.

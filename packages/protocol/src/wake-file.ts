@@ -1,5 +1,3 @@
-// The wake file (hub writes `workers/<thread>/wake` and `control`, the supervisor consumes them). Moved out of thread-sessions.ts,
-// which re-exports it, so that file stays under 1,000 lines. No change: the same schema.
 import { z } from 'zod'
 import { IsoTs, ThreadId, Ulid } from './ids.ts'
 
@@ -39,11 +37,6 @@ export const WakeFile = z
      * Decodable reads named keys only), and a value this build does not know reads as none, never a dropped wake.
      */
     by: z.enum(['owner', 'main']).optional().catch(undefined),
-    /**
-     * Ignored. An early build of the reader-side checks numbered wakes; nothing writes or reads it now (wake-decision.ts says why).
-     * Still tolerated so a file written then parses: a value that is not a positive safe integer reads as none, never a failed wake.
-     */
-    counter: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional().catch(undefined),
   })
   .refine((w) => w.action !== 'command' || (w.text !== undefined && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(w.text)), {
     path: ['text'],

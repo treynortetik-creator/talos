@@ -31,8 +31,6 @@ type State = {
   status: WorkersStatusT | undefined
   /** `presence.features_at` when `status` came: which bridge hello it belongs to. */
   statusHello?: string | undefined
-  pending: Record<string, ThreadSessionActionT>
-  last?: ControlOutcome
 }
 
 export type ThreadSessionsController = {
@@ -50,7 +48,7 @@ export type ThreadSessionsController = {
 const RESULT_WAIT_MS = 30_000
 
 export function createThreadSessionsController(client: TalosClient): ThreadSessionsController {
-  const store = createStore<State>(() => ({ status: undefined, pending: {} }))
+  const store = createStore<State>(() => ({ status: undefined }))
   const waiters = new Map<string, (o: ControlOutcome) => void>()
   let refs = 0
   let off: Array<() => void> = []
@@ -58,8 +56,6 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
     const w = waiters.get(id)
     if (!w) return
     waiters.delete(id)
-    const { [id]: _gone, ...rest } = store.getState().pending
-    store.setState({ pending: rest, last: o })
     w(o)
   }
   const take = (status: WorkersStatusT | undefined) => {
@@ -94,7 +90,6 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
       if (!send) return { ok: false, text: 'This build cannot send that.' }
       const id = newUlid()
       const answered = new Promise<ControlOutcome>((res) => waiters.set(id, res))
-      store.setState((s) => ({ pending: { ...s.pending, [id]: action }, last: undefined }))
       const t = setTimeout(() => settle(id, { ok: false, text: 'The Mac did not answer' }), RESULT_WAIT_MS)
       try {
         await send.call(client, {

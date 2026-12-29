@@ -10,16 +10,6 @@
 // callback outlives `finish()`; the stage's `dispose()` ends that switch's part of the 3D (the kept stage itself, with its
 // renderer and textures, is loadStage.ts's, built in idle time and released when the page hides).
 import { CROSSFADE_MS } from './crossfade.ts'
-
-/**
- * Browser specs set these before the page loads (addInitScript), so a loaded CI machine can't make a switch "slow" or "late" by
- * speed alone; nothing in the app sets them. The slow and late rules themselves are unit-tested on a fake clock.
- */
-const testOverride = (key: '__talosLookSlowFrameMs' | '__talosLookStageWaitMs'): number | undefined => {
-  const v = (globalThis as Record<string, unknown>)[key]
-  return typeof v === 'number' && v > 0 ? v : undefined
-}
-
 import { LIFT_SHARE, restRect } from './framing.ts'
 import { SLOT_SPECS, type SlotSpec } from './jarSpec.ts'
 import { type LookMemory, lookMemory } from './memory.ts'
@@ -68,7 +58,7 @@ export interface Plan {
   /** The name of the thread on each other panel (by slot index), for the panels that show only a name. */
   names?: Record<number, string>
 }
-export type State = 'idle' | 'leave' | 'turn' | 'arrive' | 'crossfade'
+export type State = 'idle' | 'crossfade'
 
 export interface Deps {
   clock: Clock
@@ -82,16 +72,9 @@ export interface Deps {
   warm?(): void
   /** Called once as each switch ends, with what it did. Must not throw into the switch (it is guarded anyway). */
   report?(r: SwitchReport): void
-  memory?: LookMemory
-  /** Whether the page is in the background (default: document.hidden). Nothing learned while it is says anything about the device. */
-  hidden?(): boolean
-  /** Calls `cb` whenever the page's visibility changes; returns the unsubscribe (default: document's visibilitychange). Frames stop
-   *  while the page is hidden, so a short trip to the app switcher would otherwise go unseen and its long frame gap read as slow. */
-  onVisibility?(cb: () => void): () => void
 }
 
 interface Run {
-  id: number
   plan: Plan
   t0: number
   stage: Stage | null
@@ -125,7 +108,6 @@ interface Run {
 export class TransitionController {
   state: State = 'idle'
   private run: Run | null = null
-  private seq = 0
   constructor(private readonly d: Deps) {}
 
   get busy(): boolean {
@@ -136,7 +118,6 @@ export class TransitionController {
     if (this.run) this.finishNow() // a second switch jumps to the end of the first
     const { clock, dom } = this.d
     const run: Run = {
-      id: ++this.seq,
       plan,
       t0: clock.now(),
       stage: null,
@@ -160,7 +141,6 @@ export class TransitionController {
     })
     this.run = run
     dom.begin('amphora')
-    this.state = 'leave'
     if (this.d.stageReady && !this.d.stageReady()) {
       run.timers.push(clock.setTimeout(() => this.finish(run), CROSSFADE_MS + 300))
       try {
@@ -176,12 +156,9 @@ export class TransitionController {
       (e) => this.fallback(run, (e as { code?: string } | null)?.code === 'not-ready' ? 'not-ready' : 'no-webgl'),
     )
     run.timers.push(
-      clock.setTimeout(
-        () => {
-          if (!run.ready) this.fallback(run, 'late')
-        },
-        TIMING.leaveMs + (testOverride('__talosLookStageWaitMs') ?? TIMING.stageWaitMs),
-      ),
+      clock.setTimeout(() => {
+        if (!run.ready) this.fallback(run, 'late')
+      }, TIMING.leaveMs + TIMING.stageWaitMs),
       // a hidden tab stops animation frames: the switch still ends
       clock.setTimeout(() => this.finish(run), TOTAL_MS + 300),
     )
@@ -241,21 +218,18 @@ export class TransitionController {
     run.last = now
     if (e >= TOTAL_MS) return this.finish(run)
     if (e < TIMING.leaveMs) {
-      this.state = 'leave'
       run.stage.frame('leave', e / TIMING.leaveMs)
     } else if (e < TIMING.leaveMs + TIMING.turnMs) {
       if (!run.hidden) {
         run.hidden = true
         dom.hideOutgoing()
       }
-      this.state = 'turn'
       run.stage.frame('turn', (e - TIMING.leaveMs) / TIMING.turnMs)
     } else {
       if (!run.hidden) {
         run.hidden = true
         dom.hideOutgoing()
       }
-      this.state = 'arrive'
       if (!run.lifted) {
         run.lifted = true
         dom.lift(TIMING.arriveMs)
@@ -301,26 +275,25 @@ export class TransitionController {
   }
 
   private strike(run: Run, ms: number) {
-    const m = this.d.memory ?? lookMemory
     run.medianMs = ms
-    if (ms > (testOverride('__talosLookSlowFrameMs') ?? TIMING.slowFrameMs)) {
-      m.slowStrikes++
+    if (ms > TIMING.slowFrameMs) {
+      lookMemory.slowStrikes++
       run.verdict = 'slow-strike'
-      if (m.slowStrikes >= TIMING.slowStrikes) {
+      if (lookMemory.slowStrikes >= TIMING.slowStrikes) {
         this.remember('slow')
         run.verdict = 'slow'
       }
-    } else m.slowStrikes = 0
+    } else lookMemory.slowStrikes = 0
   }
 
   private remember(why: NonNullable<LookMemory['why']>) {
-    const m = this.d.memory ?? lookMemory
-    m.broken = true
-    m.why = why
+    lookMemory.broken = true
+    lookMemory.why = why
   }
 
+  /** Nothing learned while the page is in the background says anything about the device. */
   private isHidden(): boolean {
-    return this.d.hidden ? this.d.hidden() : typeof document !== 'undefined' && document.hidden
+    return typeof document !== 'undefined' && document.hidden
   }
 
   /**
@@ -355,8 +328,8 @@ export class TransitionController {
     } catch {}
   }
 
+  /** Frames stop while the page is hidden, so a short trip to the app switcher would otherwise go unseen and its long frame gap read as slow. */
   private watchVisibility(cb: () => void): () => void {
-    if (this.d.onVisibility) return this.d.onVisibility(cb)
     if (typeof document === 'undefined') return () => {}
     document.addEventListener('visibilitychange', cb)
     return () => document.removeEventListener('visibilitychange', cb)

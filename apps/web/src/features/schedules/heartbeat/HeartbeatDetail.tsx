@@ -1,7 +1,13 @@
 // What a heartbeat job's detail page adds above the ordinary body (docs/HEARTBEAT.md "In the app"): today's checks, the
 // sources exactly as configured with their last result, the mute list, and the Test run / Turn on pair. Every change leaves
 // the app as a `schedule.patch` and is shown as the bridge's approval card in a ProposalSheet; nothing here writes directly.
-import { dateOfRunKey, type HeartbeatMuteT, type ScheduleDetailT, type ScheduleT } from '@talos-app/protocol'
+import {
+  dateOfRunKey,
+  type HeartbeatMuteT,
+  quoteVisible,
+  type ScheduleDetailT,
+  type ScheduleT,
+} from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { placeWords, useHost } from '../../../lib/hostWords.ts'
@@ -10,7 +16,7 @@ import { Button, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle }
 import { ShowDetails } from '../../../ui/ShowDetails.tsx'
 import { dayKey, onHold, runTimeToday } from '../logic.ts'
 import { ProposalSheet } from '../Proposal.tsx'
-import { CAPS, FIELD, Field, TONE, useSchedTime } from '../shared.tsx'
+import { FIELD, Field, Section, TONE, useSchedTime } from '../shared.tsx'
 import {
   argvWords,
   classWords,
@@ -24,7 +30,6 @@ import {
   newMute,
   outcomeOfRun,
   parseReportSources,
-  quoteWord,
   type ReportSource,
   rowOutcome,
   type SourceConfig,
@@ -44,15 +49,6 @@ export function HeartbeatStatus({ s, pausedAll }: { s: ScheduleT; pausedAll: boo
     >
       {o.word}
     </span>
-  )
-}
-
-function Block({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="space-y-1.5 border-t border-line px-4 py-3" aria-label={title}>
-      <h2 className={cn(CAPS, 'm-0 text-text-2')}>{title}</h2>
-      {children}
-    </section>
   )
 }
 
@@ -83,7 +79,7 @@ export function SourceBlock({
             <div className="space-y-0.5 text-text-2" data-testid={`hb-argv-${src.id}`}>
               <p className="m-0 break-all font-mono text-xs">Runs: {argvWords(src.args.argv).join(' ')}</p>
               {src.args.cwd !== undefined ? (
-                <p className="m-0 break-all font-mono text-xs">In: {quoteWord(src.args.cwd)}</p>
+                <p className="m-0 break-all font-mono text-xs">In: {quoteVisible(src.args.cwd)}</p>
               ) : null}
               {src.args.env && Object.keys(src.args.env).length > 0 ? (
                 <p className="m-0 break-all font-mono text-xs">With: {envWords(src.args.env)}</p>
@@ -166,11 +162,11 @@ export function HeartbeatDetailBody({
   if (!view) return null
   if (view.kind === 'problem')
     return (
-      <Block title="Heartbeat">
+      <Section title="Heartbeat">
         <p role="alert" className="m-0 text-sm text-danger" data-testid="hb-problem">
           This heartbeat can't be read: {view.problem} Edit it at the Mac.
         </p>
-      </Block>
+      </Section>
     )
 
   const { config } = view
@@ -183,6 +179,11 @@ export function HeartbeatDetailBody({
   const canEdit = canWrite && view.exact
   const gateOpen = Boolean(hash) && test.passed(config, t.now)
   const mayTurnOn = Boolean(hash) && heartbeatTurnOnAllowed(s, canWrite && !held)
+  const turnOn = () =>
+    setPropose({
+      title: `Turn on ${s.name}`,
+      change: { op: 'update', id: s.id, base_etag: s.etag, set: { enabled: true } },
+    })
   const mutes = config.mutes
 
   const removeMute = (m: HeartbeatMuteT) => {
@@ -204,7 +205,7 @@ export function HeartbeatDetailBody({
         </p>
       ) : null}
 
-      <Block title="Today">
+      <Section title="Today">
         {todays.length === 0 ? (
           <p className="m-0 text-sm text-text-2">No checks yet today.</p>
         ) : (
@@ -223,9 +224,9 @@ export function HeartbeatDetailBody({
         {!held && detail.next_runs[0] ? (
           <p className="m-0 text-sm text-text-2">Next: {t.whenBoth(detail.next_runs[0])}</p>
         ) : null}
-      </Block>
+      </Section>
 
-      <Block title="Sources">
+      <Section title="Sources">
         <ul className="m-0 list-none divide-y divide-line p-0" aria-label="Sources">
           {config.sources.map((src) => (
             <SourceBlock
@@ -243,9 +244,9 @@ export function HeartbeatDetailBody({
             : 'live (may wake the agent)'}{' '}
           · At most {config.wake_cap_per_day} wakes a day
         </p>
-      </Block>
+      </Section>
 
-      <Block title="Muted">
+      <Section title="Muted">
         {mutes.length === 0 ? (
           <p className="m-0 text-sm text-text-2" data-testid="hb-no-mutes">
             Nothing is muted.
@@ -276,9 +277,9 @@ export function HeartbeatDetailBody({
         {!view.exact ? (
           <p className="m-0 text-sm text-text-2">Mutes can't be changed here until this heartbeat is fully readable.</p>
         ) : null}
-      </Block>
+      </Section>
 
-      <Block title="Test and turn on">
+      <Section title="Test and turn on">
         <p className="m-0 text-sm text-text-2" data-testid="hb-gate-note">
           {held
             ? s.enabled
@@ -296,16 +297,7 @@ export function HeartbeatDetailBody({
           </Button>
           {heartbeatTurnOnOffered(s) ? (
             // Warn, don't refuse, as in the test sheet
-            <Button
-              variant={gateOpen ? 'primary' : 'outline'}
-              disabled={!mayTurnOn}
-              onClick={() =>
-                setPropose({
-                  title: `Turn on ${s.name}`,
-                  change: { op: 'update', id: s.id, base_etag: s.etag, set: { enabled: true } },
-                })
-              }
-            >
+            <Button variant={gateOpen ? 'primary' : 'outline'} disabled={!mayTurnOn} onClick={turnOn}>
               {gateOpen || !mayTurnOn ? 'Turn on' : 'Turn on anyway'}
             </Button>
           ) : null}
@@ -315,7 +307,7 @@ export function HeartbeatDetailBody({
             {notice}
           </p>
         ) : null}
-      </Block>
+      </Section>
 
       {testOpen && hash ? (
         <TestSheet
@@ -326,11 +318,7 @@ export function HeartbeatDetailBody({
           turnOnAllowed={s.enabled || heartbeatTurnOnAllowed(s, canWrite && !held)}
           onTurnOn={() => {
             setTestOpen(false)
-            if (!s.enabled)
-              setPropose({
-                title: `Turn on ${s.name}`,
-                change: { op: 'update', id: s.id, base_etag: s.etag, set: { enabled: true } },
-              })
+            if (!s.enabled) turnOn()
           }}
         />
       ) : null}

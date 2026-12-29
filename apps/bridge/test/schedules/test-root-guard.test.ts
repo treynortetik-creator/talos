@@ -1,7 +1,6 @@
-// A test bridge must never reach the owner's real Chronos. With TALOS_TEST_ROOT set (only a test harness does), a Chronos is used
-// only if its program, the HOME it is started with and its config all resolve, symlinks followed, to a place under that folder; every
-// verb passes the one check, `due` (which writes Chronos's own beat) and `session-beat` included. A root that is set but empty, blank,
-// relative or `/` refuses everything. With no TALOS_TEST_ROOT at all nothing changes: that is production.
+// A test bridge must never reach the owner's real Chronos. With TALOS_TEST_ROOT set, a Chronos is used only if its program, its HOME and
+// its config all resolve, symlinks followed, under that folder; every verb passes the one check (`due` and `session-beat` included).
+// A root that is set but empty, blank, relative or `/` refuses everything. With none set nothing changes: that is production.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

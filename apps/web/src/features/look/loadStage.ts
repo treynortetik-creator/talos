@@ -17,10 +17,6 @@ let ready: Engine | null = null
 export function loadEngine(): Promise<Engine> {
   chunk ??= import('./engine.ts').then((e) => {
     ready = e
-    // the page's own proof that a switch can use the chunk now (arrived over the network is not enough: it must also be run)
-    try {
-      performance.mark('look:engine-ready')
-    } catch {}
     return e
   })
   // a failed fetch is not remembered: the next switch tries again (that one is plain)
@@ -106,9 +102,6 @@ export function warmStage(): Promise<void> {
       }
       warm = w
       warmMs = performance.now() - start
-      try {
-        performance.measure('look:warm-stage', { start, end: performance.now() })
-      } catch {}
     } catch (e) {
       if (lostEarly) {
         if (mine === epoch) afterLoss() // the context went while it was built: a loss (counted, rebuilt), not a device without 3D
@@ -137,11 +130,7 @@ function afterLoss(): void {
     lookMemory.why = 'gl-lost'
     return
   }
-  rebuildSoon()
-}
-
-/** After a lost context: the next idle slot builds the stage again (a page that is hidden builds it when it is shown). */
-function rebuildSoon(): void {
+  // the next idle slot builds the stage again (a page that is hidden builds it when it is shown)
   if (typeof document !== 'undefined' && document.hidden) return
   whenIdle(() => void warmStage(), 500)
 }
@@ -167,27 +156,17 @@ export function releaseStage(): void {
 
 /** The switch's own stage, on the kept one. A switch that starts before the kept stage is built is a plain one: it starts the build and says so. */
 export async function loadStage(plan: Plan, vp: Viewport): Promise<Stage> {
-  const start = performance.now()
   if (!warm) {
     void warmStage()
     throw notReady()
   }
-  const stage = warm.begin({
+  return warm.begin({
     from: plan.from,
     to: plan.to,
     names: plan.names ?? {},
     viewport: vp,
     pixelRatio: typeof devicePixelRatio === 'number' ? devicePixelRatio : 1,
   })
-  stage.ready?.then(
-    () => {
-      try {
-        performance.measure('look:stage-ready', { start, end: performance.now() })
-      } catch {}
-    },
-    () => {},
-  )
-  return stage
 }
 
 /** Runs `run` when the page is idle: requestIdleCallback where there is one (Safari has none), else a timer. Returns the cancel. */

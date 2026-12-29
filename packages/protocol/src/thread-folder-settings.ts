@@ -4,7 +4,6 @@
 // cannot drift. Allow-lists, never deny-lists: what can run code before a hook's clean environment has no short list.
 import table from '../tables/thread-folder-settings.json' with { type: 'json' }
 
-export const THREAD_FOLDER_SETTINGS_VERSION: number = table.version
 /**
  * The env keys a project's settings may set, in every folder: Claude Code's own limits and switches, and one switch of the kit's.
  * TALOS_RECALL_RERANK, written by a session: at most its memory search sorts its hits another way or takes longer (it names no program, file or address).

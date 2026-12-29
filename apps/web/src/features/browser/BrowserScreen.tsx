@@ -175,7 +175,6 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
     >
       {live ? (
         <BrowserBar
-          title={picker.frozen?.title ?? title}
           status={view.phase === 'opening' ? BROWSER_WORDS.opening : (picker.frozen?.title ?? title)}
           url={picker.frozen?.url ?? url}
           pointing={picker.active}

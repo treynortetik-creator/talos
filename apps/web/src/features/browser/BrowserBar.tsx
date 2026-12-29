@@ -11,7 +11,6 @@ import { BROWSER_WORDS } from './words.ts'
 const ICON = 'min-w-11 px-0'
 
 export function BrowserBar({
-  title,
   status,
   url,
   tabs,
@@ -22,7 +21,6 @@ export function BrowserBar({
   onPoint,
   onClose,
 }: {
-  title: string
   status: string
   url: string
   tabs: BrowserTab[]
@@ -50,7 +48,7 @@ export function BrowserBar({
         <div className="min-w-0 flex-1">
           {!embedded && <h1 className="truncate text-md font-semibold text-text">{BROWSER_WORDS.title}</h1>}
           <p data-testid="browser-status" className="truncate text-xs text-text-2">
-            {status || title}
+            {status}
           </p>
         </div>
         {onPoint && (

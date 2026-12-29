@@ -20,12 +20,15 @@ export const MEMORY_GRAPH_TITLE_MAX = 120
 export const MEMORY_NOTE_GROUPS = ['people', 'projects', 'decisions', 'days', 'other'] as const
 export type MemoryNoteGroup = (typeof MEMORY_NOTE_GROUPS)[number]
 
+const MemoryGraphStamp = z.string().regex(/^[0-9a-f]{16}$/)
 const MemoryGraphCursor = z.string().regex(/^[0-9a-f]{16}\.\d{1,6}$/)
 
 export const MemoryGraphFrame = ownerFrame('memory.graph', {
   request_id: Ulid,
   /** The `next_cursor` of the answer before; absent for the first. */
   cursor: MemoryGraphCursor.optional(),
+  /** The `stamp` of the answer the asker holds. Sent only after a Mac has sent a stamp: an older one refuses an unknown field. */
+  since: MemoryGraphStamp.optional(),
 })
 
 export const MemoryGraphRoot = z.object({ id: MemoryRootId, label: z.string().max(40) }).strict()
@@ -59,6 +62,10 @@ export const MemoryGraphResultFrame = frame('memory.graph_result', {
   truncated: z.boolean(),
   /** One for each of `nodes`: an index into MEMORY_NOTE_GROUPS (one this app does not know reads as "other"). Absent: an older Mac. */
   groups: z.array(z.number().int().min(0).max(99)).max(MEMORY_GRAPH_NODES_MAX).optional(),
+  /** Names this state of the notes; the same while nothing changed. Absent: an older Mac. */
+  stamp: MemoryGraphStamp.optional(),
+  /** The notes still match `since`: this answer carries none of them. */
+  same: z.boolean().optional(),
   /** One for each of `nodes`: when it last changed, in seconds since 1970. */
   changed: z.array(z.number().int().min(0)).max(MEMORY_GRAPH_NODES_MAX).optional(),
 }).superRefine((f, ctx) => {

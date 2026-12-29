@@ -32,7 +32,6 @@ export const FsListPath = z.string().max(FOLDER_PATH_MAX).nullable()
 
 /** One folder inside the listed one. Just the name. */
 export const FsEntry = z.strictObject({ name: z.string().min(1).max(FOLDER_NAME_MAX) })
-export type FsEntryT = z.infer<typeof FsEntry>
 
 /** `~/x` for a path under home, else the path unchanged. Display only: the app always sends and saves the full path. */
 export function tildePath(path: string, home: string): string {

@@ -22,7 +22,8 @@ export type PaletteItem = {
   label: string
   hint?: string
   shortcut: string
-  group: string
+  /** On a recent-threads row: the list draws its heading above it. */
+  recent?: boolean
   run: PaletteRun
   /** A command the composer's picker would block: shown, with why, and never run. */
   disabled?: boolean
@@ -115,7 +116,6 @@ export function buildItems(i: ItemInput): PaletteItem[] {
     label: c.label,
     ...(c.current ? { hint: PALETTE_TEXT.current } : {}),
     shortcut: '',
-    group: PALETTE_TEXT.appearanceGroup,
     run: { type: 'look', set: c.set },
   })
   // inside a page: just its choices, narrowed by what is typed
@@ -138,7 +138,6 @@ export function buildItems(i: ItemInput): PaletteItem[] {
       id: entry.id,
       label: entry.label,
       shortcut: keys(entry),
-      group: entry.group,
       run: id === 'searchMessages' && q ? { type: 'search', q: i.query.trim() } : { type: 'act', act: entry.act },
       ...(id === 'searchMessages' && q ? { hint: PALETTE_TEXT.searchHint } : {}),
     })
@@ -149,7 +148,6 @@ export function buildItems(i: ItemInput): PaletteItem[] {
       id: `thread-${t.id}`,
       label: t.name,
       shortcut: n < 9 ? keys(byId.get(`thread${n + 1}`)) : '',
-      group: 'Threads',
       run: { type: 'act', act: { kind: 'nav', to: `/t/${t.id}` } },
       thread: t,
     }
@@ -163,7 +161,6 @@ export function buildItems(i: ItemInput): PaletteItem[] {
           hint: disabled ? reason : warning || badge,
           ...(disabled ? { disabled: true } : {}),
           shortcut: '',
-          group: PALETTE_TEXT.commands,
           run: { type: 'slash', cmd },
         }))
       : []
@@ -177,7 +174,6 @@ export function buildItems(i: ItemInput): PaletteItem[] {
         shown: e.where,
         terms: [e.terms],
         shortcut: '',
-        group: PALETTE_TEXT.settingsGroup,
         run:
           e.anchor === 'hide-private-details'
             ? { type: 'privacy' }
@@ -191,7 +187,6 @@ export function buildItems(i: ItemInput): PaletteItem[] {
         id: `page-${p.page}`,
         label: p.label,
         shortcut: '',
-        group: PALETTE_TEXT.appearanceGroup,
         run: { type: 'page', page: p.page },
       }))
     : []
@@ -205,7 +200,7 @@ export function buildItems(i: ItemInput): PaletteItem[] {
       .filter((it) => !it.thread?.onScreen && openedAt(it) > 0)
       .sort((a, b) => openedAt(b) - openedAt(a))
       .slice(0, RECENT_THREAD_LIMIT)
-      .map((it) => ({ ...it, group: PALETTE_TEXT.recentGroup }))
+      .map((it) => ({ ...it, recent: true }))
     const shown = new Set(recent.map((it) => it.id))
     return [...recent, ...actions, ...threads.filter((it) => !shown.has(it.id)), ...search]
   }

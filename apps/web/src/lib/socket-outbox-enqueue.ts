@@ -171,6 +171,4 @@ export function createOutboxEnqueue(c: SocketCtx) {
   c.enqueue = enqueue
   c.ensureKey = ensureKey
   c.ownerAttachment = ownerAttachment
-  c.sendState = sendState
-  c.signAndStore = signAndStore
 }

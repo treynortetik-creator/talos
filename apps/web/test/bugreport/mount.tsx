@@ -9,10 +9,14 @@ import { renderWith, setup } from '../cards/helpers.tsx'
 
 export type Client = ReturnType<typeof setup>
 
-export function mount(opts: { macOffline?: boolean } = {}, beforeOpen?: (client: Client) => void): Client {
+export function mount(
+  opts: { macOffline?: boolean; onCard?: boolean } = {},
+  beforeOpen?: (client: Client) => void,
+): Client {
   const client = setup(opts)
   client.store.setState((s) => ({
     ...s,
+    ...(opts.onCard ? { cards: [{ id: 'c1', thread_id: 'general' } as never] } : {}),
     messages: {
       ...s.messages,
       general: Array.from({ length: 7 }, (_, i) => ({
@@ -28,7 +32,8 @@ export function mount(opts: { macOffline?: boolean } = {}, beforeOpen?: (client:
       })) as never,
     },
   }))
-  renderWith(<BugReporter />, client, '/t/general', '/t/:thread')
+  if (opts.onCard) renderWith(<BugReporter />, client, '/card/c1', '/card/:id')
+  else renderWith(<BugReporter />, client, '/t/general', '/t/:thread')
   beforeOpen?.(client)
   act(() => {
     const canvas = document.createElement('canvas')

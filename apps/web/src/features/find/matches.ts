@@ -151,11 +151,8 @@ export function collectMatches(container: HTMLElement, query: string): FindMatch
 /** Paints the matches. An engine without the Highlight API (before iOS 17.2) still scrolls to each one and counts them. */
 export function paintMatches(matches: readonly FindMatch[], active: FindMatch | undefined): void {
   if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return
-  if (matches.length === 0) {
-    clearPaint()
-    return
-  }
   clearPaint()
+  if (matches.length === 0) return
   const rest = new Highlight()
   for (const m of matches) if (m !== active) rest.add(m.range)
   CSS.highlights.set(ALL, rest)

@@ -2,7 +2,7 @@
 // the bridge's card in place through CardView (no second component), matched by `payload.client_ref`. The card binds the
 // revision; approving sends card.resolve with the hash of what is on screen.
 import { type CardT, ScheduleCardPayload, type ScheduleChangeT, type ScheduleT } from '@talos-app/protocol'
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { NotSentError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { failure, type Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
@@ -66,27 +66,17 @@ export function ProposalCard({
   clientRef,
   threadId,
   onReviewAgain,
-  onDecided,
   slow = false,
 }: {
   clientRef: string
   threadId: string
   onReviewAgain: () => void
-  onDecided?: () => void
   /** The Mac has not acked yet; keep waiting for the card instead of reporting a failure. */
   slow?: boolean
 }) {
   const host = useHost()
   const card = useCardFor(clientRef)
   const threadName = useTalos((s) => s.threads.find((t) => t.id === threadId)?.name ?? threadId)
-  const decided = card !== undefined && card.state !== 'pending'
-  const told = useRef(false)
-  useEffect(() => {
-    if (decided && !told.current) {
-      told.current = true
-      onDecided?.()
-    }
-  }, [decided, onDecided])
   if (!card)
     return (
       <p role="status" className="py-4 text-sm text-text-2">

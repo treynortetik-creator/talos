@@ -67,7 +67,8 @@ export class BrowserInput {
     this.notSent = startNotSent
   }
 
-  private idle(): boolean {
+  /** Whether nothing is waiting, in flight or paused: everything pushed has gone out (or this input is over). */
+  idle(): boolean {
     return !this.open || (!this.busy && this.queue.length === 0 && this.timer === null)
   }
   private waiters: Array<() => void> = []
@@ -82,11 +83,6 @@ export class BrowserInput {
   private state() {
     if (this.idle()) for (const w of this.waiters.splice(0)) w()
     this.d.onState({ waiting: this.queue.length + (this.busy ? 1 : 0), notSent: this.notSent })
-  }
-
-  /** Whether nothing is waiting, in flight or paused: everything pushed has gone out (or this input is over). */
-  isIdle(): boolean {
-    return this.idle()
   }
 
   /** Drops the waiting events `keep` does not name (they are Not sent) and returns them: what was queued before a close is never replayed. */

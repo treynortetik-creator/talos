@@ -88,7 +88,7 @@ describe('memory folder picker', () => {
     const list = vi.spyOn(client.memoryFolders!, 'list')
     list.mockResolvedValueOnce({ chosen: [], folders } as never)
     const set = vi.spyOn(client.memoryFolders!, 'set').mockResolvedValue({ chosen: ['journal'], folders } as never)
-    renderWith(<MemoryFoldersSection readOnly={false} />, client)
+    renderWith(<MemoryFoldersSection />, client)
     fireEvent.click(await screen.findByRole('checkbox', { name: /^journal/ }))
     // another tab saved notes meanwhile
     list.mockResolvedValue({ chosen: ['notes'], folders } as never)
@@ -102,7 +102,7 @@ describe('memory folder picker', () => {
   it('keeps an unsaved folder choice when the Mac reconnects with the same listing', async () => {
     const client = setup()
     const list = vi.spyOn(client.memoryFolders!, 'list')
-    renderWith(<MemoryFoldersSection readOnly={false} />, client)
+    renderWith(<MemoryFoldersSection />, client)
     const notes = (await screen.findByText('notes')).closest('label')!.querySelector('input')!
     fireEvent.click(notes)
     expect(notes.checked).toBe(true)

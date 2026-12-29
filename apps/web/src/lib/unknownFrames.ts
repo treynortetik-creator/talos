@@ -29,7 +29,8 @@ export type UnknownKind = {
   threadId: string | undefined
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
 
 /** A card whose only fault is a kind this build does not list. Same card with a known kind must parse, else it is malformed. */

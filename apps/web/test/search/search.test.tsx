@@ -81,10 +81,10 @@ describe('logic', () => {
       ],
     }
     const f = { thread_ids: [], from: 'any' as const, has_file: null, after: null, before: null }
-    const hits = searchCached(msgs, 'CAFE', f, 'relevance')
+    const hits = searchCached(msgs, 'CAFE', f)
     expect(hits.map((h) => h.message_id)).toEqual(['m2', 'm1'])
     expect(hits[0]?.snippet.slice(...(hits[0].marks[0] as [number, number]))).toBe('cafe')
-    expect(searchCached(msgs, 'cafe closed', f, 'relevance')).toHaveLength(1)
+    expect(searchCached(msgs, 'cafe closed', f)).toHaveLength(1)
   })
 })
 

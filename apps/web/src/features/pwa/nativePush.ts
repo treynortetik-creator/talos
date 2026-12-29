@@ -7,6 +7,7 @@
 import {
   type ApnsEnvT,
   type ApnsStatusT,
+  b64urlEncode,
   GRANT_MAX_LIFETIME_MS,
   GRANT_RENEW_BEFORE_MS,
   GRANT_SCOPES,
@@ -59,7 +60,6 @@ export type NativePushView =
   | { kind: 'on' }
   | { kind: 'error'; message: string }
 
-/** Whether this phone can show message text and quick actions: the relay holds a current grant for it. Null = not known. */
 type State = {
   view: NativePushView
   busy: boolean
@@ -94,15 +94,6 @@ let epoch = 0
 let capabilityMissing = false
 const defaultHttp = createHttp()
 
-function nonce(): string {
-  const b = new Uint8Array(18)
-  crypto.getRandomValues(b)
-  return btoa(String.fromCharCode(...b))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '')
-}
-
 type Deps = { client: TalosClient; http?: Http; scope?: unknown; now?: () => Date }
 
 // Only relay writes queue behind each other. Turn off can proceed while a refresh is still signing.
@@ -118,7 +109,7 @@ async function postSigned(
     type: 'push.apns',
     ...body,
     ts: (d.now?.() ?? new Date()).toISOString(),
-    nonce: nonce(),
+    nonce: b64urlEncode(crypto.getRandomValues(new Uint8Array(18))),
   })
   const post = async () => {
     if (current()) await (d.http ?? defaultHttp).json('POST', '/api/push/apns', frame)
@@ -158,7 +149,7 @@ export async function registerNativeGrant(d: Deps, stillOnIn: () => boolean = ()
       scopes: [...GRANT_SCOPES],
       ts: new Date(now).toISOString(),
       exp: new Date(now + GRANT_MAX_LIFETIME_MS).toISOString(),
-      nonce: nonce(),
+      nonce: b64urlEncode(crypto.getRandomValues(new Uint8Array(18))),
     })
     if (!stillOn()) return false
     await (d.http ?? defaultHttp).json('POST', '/api/push/grant', frame)
@@ -203,7 +194,7 @@ async function revokeNativeGrant(d: Deps): Promise<boolean> {
       v: 1,
       type: 'native.grant.revoke',
       ts: (d.now?.() ?? new Date()).toISOString(),
-      nonce: nonce(),
+      nonce: b64urlEncode(crypto.getRandomValues(new Uint8Array(18))),
     })
     await (d.http ?? defaultHttp).json('POST', '/api/push/grant', frame)
     return true
@@ -531,9 +522,8 @@ export async function refreshNativeOnOpen(d: Deps): Promise<void> {
         set({ pendingRevoke: held && textChoice() !== 'on' })
       }
     }
-    // Only a phone the owner turned on (or the relay still holds, after cleared page storage), and not off since. The relay forgetting the token (Apple's 410 after a rotation)
-    // is not a reason to stay silent (M1).
-    // Cleared page storage (no recorded choice) must not silence a phone the relay still holds; an explicit 'off' always wins.
+    // Only a phone the owner turned on (or the relay still holds, after cleared page storage) registers again; an explicit 'off' always wins.
+    // The relay forgetting the token (Apple's 410 after a rotation) is not a reason to stay silent (M1).
     const chosen = choice()
     if (perm !== 'granted' || chosen === 'off' || (chosen === null && !st.registered)) return
     const { token, env } = await registerNative({ prompt: false }, scope)
@@ -559,10 +549,7 @@ export function resetNativePushForTests(opts: { keepStorage?: boolean } = {}): v
  * allows 60 registrations an hour per IP; this spends at most 12 an hour, and the open-time refresh runs once per page load
  * (not per route change or `me` re-read).
  */
-export function startNativeResume(
-  d: Deps,
-  opts: { now?: () => number; every?: number; onChange?: () => void } = {},
-): () => void {
+export function startNativeResume(d: Deps, opts: { now?: () => number; every?: number } = {}): () => void {
   if (typeof document === 'undefined') return () => {}
   const now = opts.now ?? Date.now
   const every = opts.every ?? 5 * 60_000
@@ -570,7 +557,7 @@ export function startNativeResume(
   const on = () => {
     if (document.visibilityState !== 'visible' || now() - last < every) return
     last = now()
-    void refreshNativeOnOpen(d).then(() => opts.onChange?.())
+    void refreshNativeOnOpen(d)
   }
   document.addEventListener('visibilitychange', on)
   return () => document.removeEventListener('visibilitychange', on)

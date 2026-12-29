@@ -32,7 +32,7 @@ export function useThreadState(threadId: string): ThreadStatusT['state'] | undef
 /**
  * What the working line needs to offer Stop: the same rule as SessionPanel (the mod is online and can stop, a turn is
  * running, and we know which one). A dedicated thread's worker is a different session, so Stop there would hit main's turn
- * and is not offered. The panel is closed when Stop is tapped here, so a refusal or a timeout is returned for the line to show.
+ * and is not offered. The panel is closed when Stop is tapped here, so a refusal or a timeout is returned for the line to show:
  * stop() resolves to the outcome, so the caller can tell a stop that went through from one that did not.
  */
 export function useWorkingStop(threadId: string) {
@@ -51,9 +51,8 @@ export function useWorkingStop(threadId: string) {
   )
   const working = state === 'working'
   const showStop = canStop && !dedicated && working
-  // The outcome goes to the caller: WorkingLine shows an error above the message box, where it outlives the turn.
   const stop = () => ctl.stopTurn(threadId)
-  return { working, showStop, busy, stop }
+  return { showStop, busy, stop }
 }
 
 /**

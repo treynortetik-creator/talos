@@ -10,6 +10,7 @@ import { clockTime } from '../../lib/format.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconClose, IconExpand, IconMore } from '../../ui/icons.tsx'
+import { Popover, PopoverBox, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
 import { OVERLAY_BOX_CLASS, SandboxedFrame, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { mediaAppUrl } from '../threads/media.ts'
 import { useAgentName } from '../threads/useThreads.ts'
@@ -366,22 +367,19 @@ export function AppViewCard({ view }: { view: AppViewT }) {
                 )}
               </button>
             )}
-            <div className="relative">
-              <button
-                type="button"
-                aria-label="More"
-                aria-haspopup="menu"
-                aria-expanded={menu}
-                onClick={() => setMenu((o) => !o)}
-                className="grid min-h-11 min-w-11 place-items-center rounded-pill text-text-2 hover:text-text"
-              >
-                <IconMore width={18} height={18} />
-              </button>
-              {menu && (
-                <div
-                  role="menu"
-                  className="absolute right-0 top-full z-10 flex w-40 flex-col rounded-card border border-line bg-surface p-1 shadow-lg"
-                >
+            <PopoverBox.Provider value={fullscreen ? box : null}>
+              <Popover open={menu} onOpenChange={setMenu}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="More"
+                    aria-haspopup="menu"
+                    className="grid min-h-11 min-w-11 place-items-center rounded-pill text-text-2 hover:text-text"
+                  >
+                    <IconMore width={18} height={18} />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="end" role="menu" className="flex w-40 flex-col p-1 shadow-lg">
                   {(['log', 'details'] as const).map((k) => (
                     <button
                       key={k}
@@ -396,9 +394,9 @@ export function AppViewCard({ view }: { view: AppViewT }) {
                       {k === 'log' ? 'App log' : 'Details'}
                     </button>
                   ))}
-                </div>
-              )}
-            </div>
+                </PopoverContent>
+              </Popover>
+            </PopoverBox.Provider>
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pb-1 pr-2 text-xs text-text-2">
             <span className="min-w-0 font-mono [overflow-wrap:anywhere]" data-testid="app-source">

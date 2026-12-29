@@ -1,7 +1,6 @@
-// Installing the browser (src/browser/install.ts): the download, the unpacker and the clock are dependencies, so nothing here
-// fetches or runs a program. Proved: the archive's hash is checked by us, from the file on disk, before anything is unpacked (a
-// cached or planted archive included); what each failure says, with the library's own wrapped error text; the progress throttle;
-// one install at a time, with an abandoned download joined, not repeated; a stall limit instead of a total cap; stale folders.
+// Installing the browser (src/browser/install.ts): download, unpacker and clock are dependencies, so nothing fetches or runs a program.
+// Proved: the archive's hash is checked from the file on disk before unpacking (a cached or planted archive included); what each failure
+// says; the progress throttle; one install at a time; a stall limit, not a total cap; stale folders.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'

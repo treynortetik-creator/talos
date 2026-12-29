@@ -2,12 +2,7 @@ import { type AttachmentRefT, newId } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AudioPlayer } from '../../src/features/threads/Attachments.tsx'
-import {
-  __resetAudioForTests,
-  audioElement,
-  audioPlayer,
-  getAudioState,
-} from '../../src/features/threads/audioPlayer.ts'
+import { __resetAudioForTests, audioPlayer, getAudioState } from '../../src/features/threads/audioPlayer.ts'
 import { createCapacitorPlatform } from '../../src/lib/capacitorPlatform.ts'
 import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
@@ -78,7 +73,7 @@ describe('audio after interruptions', () => {
   }
 
   function element() {
-    const a = audioElement()
+    const a = audioPlayer.element()
     const s = { paused: true, moving: false, t: 0, plays: 0 }
     const later = (fn: () => void) => void setTimeout(fn, 1)
     const fire = (name: string) => later(() => void a.dispatchEvent(new Event(name)))

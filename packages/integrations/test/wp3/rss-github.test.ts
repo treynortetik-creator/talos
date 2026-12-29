@@ -1,6 +1,6 @@
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { assertPublicFeedUrl, getIntegration } from '../../src/index.ts'
+import { assertPublicFeedUrl, catalog } from '../../src/index.ts'
 import type { PollContext } from '../../src/types.ts'
 import { conn, fixture, NOW, raw } from './helpers.ts'
 
@@ -24,7 +24,7 @@ const ctx = (over: Partial<PollContext>): PollContext => ({
 })
 
 describe('rss poller', () => {
-  const rss = getIntegration('rss')
+  const rss = catalog.rss
   const extra = { feed_url: 'https://example.com/feed.xml' }
 
   it('will not fetch private or loopback addresses, directly or through a redirect', async () => {
@@ -48,7 +48,7 @@ describe('rss poller', () => {
 })
 
 describe('github notifications poller', () => {
-  const gh = getIntegration('github')
+  const gh = catalog.github
   const list = fixture('github/fixtures/notifications.json')
   const secrets = { token: 'ghp_exampletoken0000000000000000000000' }
 

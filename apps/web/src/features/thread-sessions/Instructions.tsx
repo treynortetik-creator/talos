@@ -74,15 +74,14 @@ export function useInstructionsDraft() {
 }
 export type InstructionsDraft = ReturnType<typeof useInstructionsDraft>
 
-/** `kept`: the draft of a page that can unmount this editor and show it again; without one the words go with the editor. */
-export function Instructions({ thread, kept }: { thread: ThreadT; kept?: InstructionsDraft }) {
+/** `kept`: the draft of a page that can unmount this editor and show it again. */
+export function Instructions({ thread, kept }: { thread: ThreadT; kept: InstructionsDraft }) {
   const am = useTalosClient().agentsMd
   const on = useFeature(AGENTS_MD_FEATURE) !== 'off'
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const id = useId()
-  const own = useInstructionsDraft()
   const { loaded, setLoaded, draft, setDraft, busy, setBusy, note, setNote, tooLarge, setTooLarge, onScreen, unsaved } =
-    kept ?? own
+    kept
   // Leaving with nothing unsaved closes the editor, so the next Edit loads the file as it is then (in the folder it is then).
   const leave = useRef(() => {})
   leave.current = () => {

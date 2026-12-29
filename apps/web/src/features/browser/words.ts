@@ -61,8 +61,6 @@ export function closedWords(why: BrowserClosedWhy | string, reason?: string, ins
       return BROWSER_WORDS.macAway
     case 'refused':
       return 'Your Mac refused this view.'
-    case 'ended':
-      return 'The browser view ended.'
     case 'socket_closed':
       return 'The connection dropped, so the view closed.'
     default:

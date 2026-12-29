@@ -45,6 +45,18 @@ export function startNativeNotify(
     const n = nativeNotification(intent, client.store.getState().config, now())
     if (n) bridge.send({ type: 'notify', ...n })
   }
+  // a notice that shows with the window in front too and goes through the quiet window and the master switch, like the relay's push
+  const sendForced = (template: 'sent_always_allowed' | 'shell_opened', threadId: string) => {
+    const cfg = client.store.getState().config
+    if (!cfg) return
+    const { notification } = buildPushPayload({ template, thread_id: threadId }, cfg)
+    bridge.send({
+      type: 'notify',
+      title: notification.title,
+      body: notification.body,
+      navigate: notification.navigate,
+    })
+  }
   const offs = [
     client.onFrame('reply', (f, meta) => {
       // A replay after a reconnect is old news: the relay already pushed it, or the owner read it on another device.
@@ -54,18 +66,7 @@ export function startNativeNotify(
       if (f.sent_always_allowed === true && !f.silent) {
         // shown with the window in front too, like the relay's push (which goes to a visible app as well): the owner may be
         // reading another thread
-        const cfg = client.store.getState().config
-        if (!cfg) return
-        const { notification } = buildPushPayload(
-          { template: 'sent_always_allowed', thread_id: f.message.thread_id },
-          cfg,
-        )
-        bridge.send({
-          type: 'notify',
-          title: notification.title,
-          body: notification.body,
-          navigate: notification.navigate,
-        })
+        sendForced('sent_always_allowed', f.message.thread_id)
         return
       }
       // The notice that a shell was opened on the Mac: like the relay's push, through quiet hours and the master switch, in fixed words,
@@ -78,15 +79,7 @@ export function startNativeNotify(
         isShellOpenedText(f.message.text ?? '')
       ) {
         if (f.shell_opened.device_id === client.store.getState().deviceId) return
-        const cfg = client.store.getState().config
-        if (!cfg) return
-        const { notification } = buildPushPayload({ template: 'shell_opened', thread_id: f.message.thread_id }, cfg)
-        bridge.send({
-          type: 'notify',
-          title: notification.title,
-          body: notification.body,
-          navigate: notification.navigate,
-        })
+        sendForced('shell_opened', f.message.thread_id)
         return
       }
       // A reply marked silent never makes a banner.

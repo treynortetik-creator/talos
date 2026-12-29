@@ -1,16 +1,12 @@
 // The Run button under a shell code block in an agent message. A tap sends the owner's own signed message (`intent: 'run'`
 // and the script in one fence) and the Mac decides whether it counts (docs/internal/SECURITY-DETAILS.md, "Run button"). Here:
-//   - no button on a Mac that does not list `run/1`, on a block with hidden characters, one that never closes, one that is
-//     not drawn as its source, or one over the length limit;
 //   - one tap for a script of printable ASCII, any length up to the cap; a script with look-alike or other non-ASCII
 //     characters asks a second time. That rule is on the bytes alone (protocol `isOneTapRunScript`): nothing here looks at
 //     the screen;
 //   - one tap, one message, and after a tap this screen shows what that tap did (sending, queued, sent, failed) from its own
 //     state alone. Once that tap is no longer waiting to send, Run again offers a fresh tap (a new signed message, so a new
 //     Run: owner, 2026-11-15). The Mac runs each tap once (a replay is consumed by its message id) and refuses a block over a
-//     week old with a plain line;
-//   - in a thread with its own agent, on a phone or in a browser, no message is sent at all: the tap opens the shell of "Open a
-//     shell on your Mac" and the command runs there (features/terminal/remote/runOnMac.ts).
+//     week old with a plain line.
 import {
   RUN_BLOCK_MAX_AGE_MS,
   RUN_FEATURE,

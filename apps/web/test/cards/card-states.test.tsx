@@ -3,7 +3,7 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useSession } from '../../src/features/auth/session.ts'
-import { IntegrationWizard } from '../../src/features/integrations/index.tsx'
+import { IntegrationWizard } from '../../src/features/integrations/Wizard.tsx'
 import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, renderWith, setup } from './helpers.tsx'
 

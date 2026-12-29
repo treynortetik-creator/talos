@@ -11,8 +11,6 @@ export const DRIVING_FEATURE = 'driving/1'
 export const DRIVING_DEFAULT_MS = 2 * 3600_000
 /** The bridge clamps `driving_until` to now + this (config-file.ts). */
 export const DRIVING_MAX_MS = 12 * 3600_000
-/** /drive re-extends when less than this is left. */
-export const DRIVING_REEXTEND_MS = 30 * 60_000
 export const SPOKEN_MAX_CHARS = 1500
 /** More than this share of the reply inside code fences: the bridge speaks DETAILS_IN_THREAD instead (the Codex rule). */
 export const SPOKEN_CODE_SHARE = 0.4

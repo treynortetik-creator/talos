@@ -98,7 +98,6 @@ export const ActivityRegistration = z
         (r.start_token !== undefined || r.activity_token !== undefined || r.ended_token !== undefined)),
     { message: 'register needs an env and a token' },
   )
-export type ActivityRegistrationT = z.infer<typeof ActivityRegistration>
 
 // ---- wire --------------------------------------------------------------------------------------------------------------
 
@@ -118,7 +117,6 @@ export const FollowWireRow = z.object({
   s: z.enum(['working', 'waits', 'done', 'stopped', 'nonews']),
   n: z.object({ v: z.literal(1), id: z.string(), epk: z.string(), iv: z.string(), ct: z.string() }).optional(),
 })
-export type FollowWireRowT = z.infer<typeof FollowWireRow>
 
 export const FollowContentState = z.object({
   v: z.literal(1),
@@ -158,20 +156,16 @@ export type FollowBoxPostT = z.infer<typeof FollowBoxPost>
 /** The two routes, taken into the table in http.ts. */
 export const followRouteDefs = {
   pushActivityRegister: {
-    id: 'pushActivityRegister',
     method: 'POST',
     path: '/api/push/activity',
     auth: 'session',
-    owner: 'WP1',
     req: ActivityRegistration,
     note: "204; the phone's Lock Screen box tokens, signed by the session's pinned device; 409 not_configured, 401 bad_signature, 409 replay (#1713). An older relay answers 404",
   },
   pushActivityBox: {
-    id: 'pushActivityBox',
     method: 'POST',
     path: '/api/push/activity/box',
     auth: 'box-ticket',
-    owner: 'WP1',
     req: FollowBoxPost,
     note: "204; the app hands over the Lock Screen box's own token (or says it ended) with the ticket its start push carried; no cookie. 401 for anything else, the same for a wrong, expired and used-up ticket",
   },

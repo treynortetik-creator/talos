@@ -20,7 +20,7 @@ import type { WakeFileT, WorkerFailureT, WorkerStateT } from './thread-sessions.
 /** The tmux server every Talos session lives on: `tmux -L talos -f <bundled tmux.conf>`. Needs tmux 3.2 or newer. */
 export const TMUX_SOCKET = 'talos'
 export const TMUX_MIN_VERSION = '3.2'
-/** Main's tmux session. Worker sessions are `workerTmuxName(threadId)` (`t-<id>`). Always targeted exactly: `=agent`. */
+/** Main's tmux session. Worker sessions are `t-<thread id>`. Always targeted exactly: `=agent`. */
 export const MAIN_TMUX_SESSION = 'agent'
 /** A new session's size; attached clients resize it, and there is no resize call. */
 export const PTY_COLS = 120
@@ -105,11 +105,6 @@ export interface PtyHost {
   /** Raw bytes, typed as the owner would. */
   send(keys: Uint8Array): Promise<PtySendResult>
   sendDialogKey(key: PtyDialogKey, kind?: DialogKeyKind): Promise<PtySendResult>
-  /**
-   * tmux only: text typed literally (`send-keys -l`), then Enter as its own key. The worker pointer uses it; a direct host has
-   * no workers and leaves it out.
-   */
-  sendLine?(text: string): Promise<PtySendResult>
   /**
    * The visible screen, bottom-anchored, one string per row; `scrollback` adds that many rows above it. Null when the screen
    * could not be read (a failed or timed-out capture): that says nothing about the screen and is never an empty one.
@@ -248,12 +243,6 @@ export const MAIN_RESTART = {
   /** A run this long resets the backoff. */
   healthy_after_s: 10 * 60,
   crash_loop: { count: 5, window_s: 15 * 60 },
-  /** Auto-confirmed warnings on RESTARTS after a crash, per hour. Past it the next restart still happens and its warning waits
-   * for the owner (the guard refuses: needs_you `restart_not_confirmed`). It is not a crash loop: only crash_loop.count is. */
-  auto_confirms_per_hour: 3,
-  /** Auto-confirmed warnings on COLD starts (owner reset, phone restart, launch change), per hour. They do not spend the crash
-   * loop's three: three resets in an hour must not make the fourth wait for a human. Ten still stops a runaway self-restart. */
-  cold_auto_confirms_per_hour: 10,
   /** After an exit: SIGTERM the old group, then wait this long or until the holders are gone, then SIGKILL. The holders are the
    * processes named in bot.pid and bridge.pid that are in Main's process group, matched by pid AND start time (a reused pid
    * is not a holder). */
@@ -324,7 +313,7 @@ export interface MainLaunchConfig {
   session: { id: string | null; previousIds: string[]; conversationSeen?: boolean }
 }
 
-/** Main's environment always carries these; a worker's never does (WORKER_STRIPPED_ENV). */
+/** Main's environment always carries these; a worker's never does (STRIPPED_ENV in the bridge's worker-spec.ts). */
 export const MAIN_ENV = { TALOS_APP_BRIDGE: '1', MCP_PROTOCOL_NEGOTIATION: 'legacy' } as const
 
 // ---- 3. Thread sessions (workers) ---------------------------------------------------------------------------------------------
@@ -391,27 +380,6 @@ export const WORKER_TRANSITIONS: Readonly<Record<WorkerStateT, readonly WorkerSt
   failed: ['starting', 'off', 'parked'],
 }
 
-/**
- * What a supervisor says it can do, in workers.json `supervisor`: `workers_supported` (thread sessions at all) and
- * `subthreads_supported` (sub-threads, a thread with a `parent_id`). Missing or not a boolean reads as false; the bridge
- * refuses a new parent_id until `subthreads_supported` is true. The schema field itself lands in WorkersFile with that work.
- */
-export interface SupervisorCapabilities {
-  workers_supported: boolean
-  subthreads_supported: boolean
-  /** A dedicated sub-thread may keep its own existing folder outside its parent's. Absent reads as false. */
-  subthreads_own_folder: boolean
-  /** A dedicated sub-thread may run in its parent's folder (no folder, or the same one). Absent reads as false. */
-  subthreads_shared_folder: boolean
-  /** A dedicated sub-thread under a parent with no folder may have one of its own, judged against the agent folder. */
-  subthreads_folderless_parent: boolean
-  /** It starts a project as one. */
-  projects: boolean
-}
-/** Reads one capability the way the bridge must: only a literal `true` counts. */
-export const capabilityOn = (supervisor: unknown, name: keyof SupervisorCapabilities): boolean =>
-  typeof supervisor === 'object' && supervisor !== null && (supervisor as Record<string, unknown>)[name] === true
-
 // `pointer_owed_until` and `enter_owed` (the pointer guard's debt) are each supervisor's own state, so they are not in WorkerEntry
 // (which strips them); each supervisor keeps them in its own copy of workers.json. Outside a supervisor only the hub reads them, at the
 // end of a terminal thread's turn (apps/bridge/src/worker/files.ts pointerOwedUntil).
@@ -456,8 +424,7 @@ export interface DevChannelScreen {
 
 /**
  * Everything the auto-confirm decision reads. Enter (0x0d, once per start) only when every field allows it: the decision is
- * made twice, THEN the screen is read again and must still be the same warning, then Enter is sent. `rateLimitOk` uses the cap of the start's kind: MAIN_RESTART.auto_confirms_per_hour for a
- * restart after a crash, MAIN_RESTART.cold_auto_confirms_per_hour for a cold start; the two never share a count.
+ * made twice, THEN the screen is read again and must still be the same warning, then Enter is sent.
  */
 export interface AutoConfirmInputs {
   enabled: boolean // MainLaunchConfig.autoConfirmRestart
@@ -543,37 +510,7 @@ export const SUPERVISOR_NOTICES = {
 } as const
 export type SupervisorNoticeT = keyof typeof SUPERVISOR_NOTICES
 
-/**
- * Desktop notifications (UNUserNotificationCenter on the Mac). Rate-limited and silent in the owner's quiet window. A notification
- * is a nudge only: an answer to a dialog never comes from a notification action, only from a verified card or popup click.
- */
-export interface Notifier {
-  notify(kind: SupervisorNoticeT, title: string, body: string): Promise<void>
-}
-
 // ---- 7. The rest of the platform ---------------------------------------------------------------------------------------------
-
-/**
- * Platform facts an implementation must not hard-code from the Mac: signal numbers (SIGUSR1 is 30 on macOS, 10 on Linux), the
- * awake clock, the login shell (`$SHELL -lic 'env -0'`, not /bin/zsh), and folder comparison (fold case only where the disk is
- * case-insensitive).
- */
-export interface PlatformFacts {
-  os: 'darwin' | 'linux'
-  wsl: boolean
-  /** WSL: the distro name (for wsl.exe -d) and powershell.exe's path, or null when Windows interop is off. */
-  wslDistro: string | null
-  windowsInterop: { powershell: string } | null
-  caseInsensitivePaths: boolean
-  loginShell: string
-  signal(name: 'TERM' | 'KILL' | 'USR1' | 'USR2' | 'HUP'): number
-  /**
-   * Why a folder cannot hold the agent, the Talos config or a secret file, or null. On WSL a path on a Windows drive (its mount
-   * is one of WSL_WINDOWS_FS_TYPES, wherever automount.root puts it) is a Windows disk: modes are not enforced (a 0600 file is
-   * readable) and names fold case, so it is refused.
-   */
-  pathIssue(path: string): 'windows_drive' | null
-}
 
 /**
  * How a Windows drive shows up in WSL: the filesystem type of its mount in /proc/self/mountinfo, wherever

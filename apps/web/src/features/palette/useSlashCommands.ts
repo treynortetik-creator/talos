@@ -1,5 +1,4 @@
-// The slash commands the palette lists for a query that starts with `/`. Moved out of Palette.tsx so that component stays
-// under its size limit.
+// The slash commands the palette lists for a query that starts with `/`.
 import { type CommandHost, fixedBuiltinCommands, type SessionInventoryT } from '@talos-app/protocol'
 import { useMemo } from 'react'
 import { commandBlock, filterCommands } from '../session/logic.ts'

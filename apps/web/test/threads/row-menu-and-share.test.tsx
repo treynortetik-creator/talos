@@ -72,25 +72,23 @@ function listClient(over: { online?: boolean; unread?: Record<string, number> } 
   return client
 }
 
-describe('thread row menu', () => {
-  it('a swipe left archives a plain thread, and on the default thread opens the menu with the reason instead', async () => {
-    const client = listClient()
-    mountList(client)
-    const swipeLeft = (id: string) => {
-      const el = screen.getByTestId(`thread-row-${id}`)
-      fireEvent.pointerDown(el, { pointerType: 'touch', clientX: 260, clientY: 40 })
-      fireEvent.pointerMove(el, { pointerType: 'touch', clientX: 200, clientY: 41 })
-      fireEvent.pointerMove(el, { pointerType: 'touch', clientX: 120, clientY: 42 })
-      fireEvent.pointerUp(el, { pointerType: 'touch', clientX: 120, clientY: 42 })
-    }
-    swipeLeft('general')
-    expect((await screen.findByTestId('row-menu-note')).textContent).toMatch(/default/)
-    expect(client.patchConfig).not.toHaveBeenCalled()
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByTestId('row-menu')).toBeNull())
-    swipeLeft('plans')
-    await waitFor(() => expect(client.patchConfig).toHaveBeenCalledTimes(1))
-  })
+it('a swipe left archives a plain thread, and on the default thread opens the menu with the reason instead', async () => {
+  const client = listClient()
+  mountList(client)
+  const swipeLeft = (id: string) => {
+    const el = screen.getByTestId(`thread-row-${id}`)
+    fireEvent.pointerDown(el, { pointerType: 'touch', clientX: 260, clientY: 40 })
+    fireEvent.pointerMove(el, { pointerType: 'touch', clientX: 200, clientY: 41 })
+    fireEvent.pointerMove(el, { pointerType: 'touch', clientX: 120, clientY: 42 })
+    fireEvent.pointerUp(el, { pointerType: 'touch', clientX: 120, clientY: 42 })
+  }
+  swipeLeft('general')
+  expect((await screen.findByTestId('row-menu-note')).textContent).toMatch(/default/)
+  expect(client.patchConfig).not.toHaveBeenCalled()
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByTestId('row-menu')).toBeNull())
+  swipeLeft('plans')
+  await waitFor(() => expect(client.patchConfig).toHaveBeenCalledTimes(1))
 })
 
 const msg = (over: Partial<MessageT> = {}): MessageT =>
@@ -118,35 +116,33 @@ function mountMsg(m: MessageT, client: TalosClient = setup({})) {
   )
 }
 
-describe('review findings', () => {
-  it('Unmute gives a needs_you thread back needs_you, not all', async () => {
-    const client = listClient()
-    const plans = T('plans', { order: 2, notify: 'needs_you' })
-    client.store.setState((s) => ({ ...s, threads: s.threads.map((t) => (t.id === 'plans' ? plans : t)) }))
-    mountList(client)
-    fireEvent.contextMenu(screen.getByTestId('thread-row-plans'))
-    fireEvent.click(await screen.findByTestId('row-mute'))
-    await waitFor(() => expect(client.patchConfig).toHaveBeenCalledTimes(1))
-    const first = (client.patchConfig as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as {
-      threads: Array<{ id: string; notify: string }>
-    }
-    expect(first.threads.find((t) => t.id === 'plans')?.notify).toBe('off')
-    // the Mac applied it
-    client.store.setState((s) => ({
-      ...s,
-      threads: s.threads.map((t) => (t.id === 'plans' ? { ...t, notify: 'off' as const } : t)),
-    }))
-    await waitFor(() => expect(screen.queryByTestId('row-menu')).toBeNull())
-    fireEvent.contextMenu(screen.getByTestId('thread-row-plans'))
-    const mute = await screen.findByTestId('row-mute')
-    expect(mute.textContent).toBe('Unmute')
-    fireEvent.click(mute)
-    await waitFor(() => expect(client.patchConfig).toHaveBeenCalledTimes(2))
-    const second = (client.patchConfig as ReturnType<typeof vi.fn>).mock.calls[1]?.[0] as {
-      threads: Array<{ id: string; notify: string }>
-    }
-    expect(second.threads.find((t) => t.id === 'plans')?.notify).toBe('needs_you')
-  })
+it('Unmute gives a needs_you thread back needs_you, not all', async () => {
+  const client = listClient()
+  const plans = T('plans', { order: 2, notify: 'needs_you' })
+  client.store.setState((s) => ({ ...s, threads: s.threads.map((t) => (t.id === 'plans' ? plans : t)) }))
+  mountList(client)
+  fireEvent.contextMenu(screen.getByTestId('thread-row-plans'))
+  fireEvent.click(await screen.findByTestId('row-mute'))
+  await waitFor(() => expect(client.patchConfig).toHaveBeenCalledTimes(1))
+  const first = (client.patchConfig as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as {
+    threads: Array<{ id: string; notify: string }>
+  }
+  expect(first.threads.find((t) => t.id === 'plans')?.notify).toBe('off')
+  // the Mac applied it
+  client.store.setState((s) => ({
+    ...s,
+    threads: s.threads.map((t) => (t.id === 'plans' ? { ...t, notify: 'off' as const } : t)),
+  }))
+  await waitFor(() => expect(screen.queryByTestId('row-menu')).toBeNull())
+  fireEvent.contextMenu(screen.getByTestId('thread-row-plans'))
+  const mute = await screen.findByTestId('row-mute')
+  expect(mute.textContent).toBe('Unmute')
+  fireEvent.click(mute)
+  await waitFor(() => expect(client.patchConfig).toHaveBeenCalledTimes(2))
+  const second = (client.patchConfig as ReturnType<typeof vi.fn>).mock.calls[1]?.[0] as {
+    threads: Array<{ id: string; notify: string }>
+  }
+  expect(second.threads.find((t) => t.id === 'plans')?.notify).toBe('needs_you')
 })
 
 describe('D38 Edit on a lost message with a file', () => {

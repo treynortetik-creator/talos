@@ -17,12 +17,10 @@ export function SubThreadToggle({
   parent,
   subs,
   open,
-  tone = 'chrome',
 }: {
   parent: Pick<ThreadT, 'id' | 'name'>
   subs: readonly unknown[]
   open: boolean
-  tone?: 'chrome' | 'surface'
 }) {
   const hidden = usePrivateDetailsHidden()
   const label = `${open ? 'Hide' : 'Show'} ${subs.length} sub-thread${subs.length === 1 ? '' : 's'} of ${parent.name}`
@@ -38,9 +36,7 @@ export function SubThreadToggle({
       className={cn(
         // on touch it is left of the "...", which is 44 px wide from 4 px off the right edge
         'absolute top-1/2 right-1 grid size-11 -translate-y-1/2 place-items-center rounded-button pointer-coarse:right-12',
-        tone === 'chrome'
-          ? 'text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome'
-          : 'text-text-2 hover:bg-surface-2 hover:text-text',
+        'text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome',
       )}
     >
       <IconChevron

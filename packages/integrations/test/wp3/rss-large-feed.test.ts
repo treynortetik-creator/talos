@@ -1,11 +1,12 @@
 // Feeds bigger than one poll delivers (200) or than the saved list holds (1,000).
 import { describe, expect, it } from 'vitest'
-import { getIntegration } from '../../src/index.ts'
+import { catalog } from '../../src/index.ts'
+import { sha256Hex } from '../../src/standard-webhooks.ts'
 import type { PollResult } from '../../src/types.ts'
 import { NOW } from './helpers.ts'
 
 type Post = { id: string; at?: number }
-const rss = getIntegration('rss')
+const rss = catalog.rss
 
 /** `n` posts, newest first, numbered down from `top`; one minute apart when dated. */
 const posts = (top: number, n: number, dated = true): Post[] =>
@@ -19,13 +20,14 @@ const xml = (list: Post[]) =>
     )
     .join('')}</channel></rss>`
 
-async function poll(list: Post[], cursor: string | null): Promise<PollResult> {
+async function poll(list: Post[] | string, cursor: string | null): Promise<PollResult> {
   const res = await rss.poll?.({
     cursor,
     secrets: {},
     extra: { feed_url: 'https://example.com/feed.xml' },
     now: NOW,
-    fetch: (async () => new Response(xml(list), { headers: { etag: '"v"' } })) as typeof fetch,
+    fetch: (async () =>
+      new Response(typeof list === 'string' ? list : xml(list), { headers: { etag: '"v"' } })) as typeof fetch,
   })
   if (!res) throw new Error('rss has no poller')
   return res
@@ -34,24 +36,34 @@ const ids = (r: PollResult) => r.deliveries.map((d) => (d.json as { guid: string
 const saved = (r: PollResult) => JSON.parse(r.cursor ?? '{}') as { seen: string[]; older?: string; etag?: string }
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_v, i) => `p${from + i}`)
 
-describe('more than 200 new posts at once', () => {
-  it('says that some are held back, sends the oldest first, and stops saying so once all are sent', async () => {
-    const base = await poll(posts(10, 10), null)
-    expect(base.truncated ?? false).toBe(false)
-    const feed = posts(460, 460)
-    const a = await poll(feed, base.cursor)
-    expect(a.truncated).toBe(true)
-    expect(ids(a)).toEqual(range(11, 210))
-    expect(saved(a).etag).toBeUndefined() // the next poll must read the whole feed again
-    const b = await poll(feed, a.cursor)
-    expect(b.truncated).toBe(true)
-    expect(ids(b)).toEqual(range(211, 410))
-    const c = await poll(feed, b.cursor)
-    expect(c.truncated ?? false).toBe(false)
-    expect(ids(c)).toEqual(range(411, 460))
-    expect(saved(c).etag).toBe('"v"')
-    expect(ids(await poll(feed, c.cursor))).toEqual([])
-  })
+it('more than 200 new posts at once: says that some are held back, sends the oldest first, and stops saying so once all are sent', async () => {
+  const base = await poll(posts(10, 10), null)
+  expect(base.truncated ?? false).toBe(false)
+  const feed = posts(460, 460)
+  const a = await poll(feed, base.cursor)
+  expect(a.truncated).toBe(true)
+  expect(ids(a)).toEqual(range(11, 210))
+  expect(saved(a).etag).toBeUndefined() // the next poll must read the whole feed again
+  const b = await poll(feed, a.cursor)
+  expect(b.truncated).toBe(true)
+  expect(ids(b)).toEqual(range(211, 410))
+  const c = await poll(feed, b.cursor)
+  expect(c.truncated ?? false).toBe(false)
+  expect(ids(c)).toEqual(range(411, 460))
+  expect(saved(c).etag).toBe('"v"')
+  expect(ids(await poll(feed, c.cursor))).toEqual([])
+})
+
+it('an Atom post whose title is corrected does not come again, nor does one known from before by its title', async () => {
+  const atom = (title: string, id = 'tag:a') =>
+    `<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>${id}</id><title>${title}</title></entry></feed>`
+  const old = JSON.stringify({ version: 2, seen: [`rss:${sha256Hex('Teh news')}`] })
+  for (const first of ['<feed xmlns="http://www.w3.org/2005/Atom"></feed>', atom('Other', 'tag:b')])
+    expect(ids(await poll(atom('Teh news'), (await poll(first, old)).cursor))).toEqual([])
+  const a = await poll(atom('Teh news'), old)
+  expect(ids(a)).toEqual([])
+  expect(ids(await poll(atom('The news'), a.cursor))).toEqual([])
+  expect(ids(await poll(atom('The news', 'tag:b'), a.cursor))).toEqual(['tag:b'])
 })
 
 describe('a feed with more than 1,000 posts', () => {

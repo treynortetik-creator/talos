@@ -7,16 +7,13 @@ import { byPlace, placeOnly, placeSeqOf } from './historyPlace.ts'
 import { SNAPSHOT, UNREAD_SEQ_THREADS, UNREAD_SEQS_PER_THREAD } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { OutboxEntry } from './socket-types.ts'
-import { isUpdateNote } from './unknownFrames.ts'
+import { isRecord, isUpdateNote } from './unknownFrames.ts'
 import { deletedIds, isDeletedThread, quietUnread } from './unreadUpdate.ts'
 
 /** The first change after a quiet spell is saved after this long. */
 const SAVE_DEBOUNCE_MS = 250
 /** While changes keep coming, the cache is written at most this often (T3 Code keeps an open thread's cache to one write per interval). */
 const SAVE_STEADY_MS = 5000
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /**
  * The parts of a saved render cache this build takes back, each only when it has the shape the screens read it with: a
@@ -25,31 +22,31 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
  */
 export function pickSnapshot(snap: Partial<ClientState>): Partial<ClientState> {
   const out: Partial<ClientState> = {}
-  if (!isPlainObject(snap)) return out
+  if (!isRecord(snap)) return out
   // fromEntries defines own keys, so a thread id such as `__proto__` in the cache cannot reach the prototype.
-  if (isPlainObject(snap.messages))
+  if (isRecord(snap.messages))
     out.messages = Object.fromEntries(
       Object.entries(snap.messages)
         .filter(([, rows]) => Array.isArray(rows))
         // an update note is about the build that wrote it, not this one (unknownFrames.ts)
-        .map(([t, rows]) => [t, (rows as MessageT[]).filter((m) => !isPlainObject(m) || !isUpdateNote(m))]),
+        .map(([t, rows]) => [t, (rows as MessageT[]).filter((m) => !isRecord(m) || !isUpdateNote(m))]),
     ) as ClientState['messages']
   if (Array.isArray(snap.threads)) out.threads = snap.threads
-  if (isPlainObject(snap.config)) out.config = snap.config as AgentConfigT
+  if (isRecord(snap.config)) out.config = snap.config as AgentConfigT
   if (Array.isArray(snap.cards)) out.cards = snap.cards
   if (Array.isArray(snap.inbox)) out.inbox = snap.inbox
-  if (isPlainObject(snap.unread))
+  if (isRecord(snap.unread))
     out.unread = quietUnread(
       Object.fromEntries(
         Object.entries(snap.unread).filter(([, n]) => Number.isInteger(n) && (n as number) >= 0),
       ) as ClientState['unread'],
     )
   // A read made before this page's first `ready` is checked against these (socket-inbox.ts `readsOnReady`).
-  if (isPlainObject(snap.readUpto))
+  if (isRecord(snap.readUpto))
     out.readUpto = Object.fromEntries(
       Object.entries(snap.readUpto).filter(([, n]) => Number.isInteger(n) && (n as number) >= 0),
     ) as Record<string, number>
-  if (isPlainObject(snap.lastUsed))
+  if (isRecord(snap.lastUsed))
     out.lastUsed = Object.fromEntries(Object.entries(snap.lastUsed).filter(([, at]) => Number.isFinite(at))) as Record<
       string,
       number
@@ -58,8 +55,8 @@ export function pickSnapshot(snap: Partial<ClientState>): Partial<ClientState> {
   if (use.success) out.threadUse = use.data
   if (snap.missedBefore === null || Number.isFinite(snap.missedBefore))
     out.missedBefore = snap.missedBefore as number | null
-  if (isPlainObject(snap.statuses)) out.statuses = snap.statuses
-  if (isPlainObject(snap.appStates)) out.appStates = snap.appStates
+  if (isRecord(snap.statuses)) out.statuses = snap.statuses
+  if (isRecord(snap.appStates)) out.appStates = snap.appStates
   if (typeof snap.lastSeq === 'number') out.lastSeq = snap.lastSeq
   if (snap.catchingUp === true) out.catchingUp = true // the saved counts include rows the saved messages do not
   return out

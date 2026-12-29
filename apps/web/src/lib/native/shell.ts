@@ -3,7 +3,7 @@
 // question both answer, and the one the sign-in path asks.
 
 import { isNativeShell } from '../native.ts'
-import { type Platform, setPlatform } from '../platform.ts'
+import { setPlatform } from '../platform.ts'
 import { createDesktopPlatform } from './adapters.ts'
 import { createShellBridge, type ShellBridge } from './bridge.ts'
 import { detectShell } from './detect.ts'
@@ -22,7 +22,6 @@ export function shellFeatures(scope: unknown = globalThis): string[] {
 export type Shell = {
   kind: 'desktop'
   bridge: ShellBridge
-  platform: Platform
   features?: readonly string[]
   drafts?: {
     read(id: string): Promise<string>
@@ -52,7 +51,7 @@ export function installShell(scope: unknown = globalThis): Shell | null {
   })
   const platform = createDesktopPlatform(bridge)
   setPlatform(platform)
-  const shell: Shell = { kind: 'desktop', bridge, platform, features: shellFeatures(scope) }
+  const shell: Shell = { kind: 'desktop', bridge, features: shellFeatures(scope) }
   // The shell calls window.talosNative.receive(json) or receiveAck(json). They exist in the top frame of a detected shell
   // only, so an agent-written page in an iframe never sees it.
   //  - `receive` is always a plain boolean ("the page accepted it"). An older Mac app reads it with evaluateJavaScript, which

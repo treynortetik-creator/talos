@@ -1,4 +1,4 @@
-import { HEARTBEAT_META_KEY, SCHEDULES_FEATURE } from '@talos-app/protocol'
+import { HEARTBEAT_META_KEY, quoteVisible, SCHEDULES_FEATURE } from '@talos-app/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import {
   argvWords,
@@ -7,7 +7,6 @@ import {
   draftFromSetup,
   envWords,
   metaWithMutes,
-  quoteWord,
 } from '../../src/features/schedules/heartbeat/logic.ts'
 import {
   formFromSchedule,
@@ -48,7 +47,7 @@ describe('heartbeat review', () => {
   describe('R1-1: text from a config is shown escaped on the detail page', () => {
     it('an argv item, a cwd and an env value with a bidi or zero-width character show the visible marker', () => {
       expect(argvWords(['/bin/x', 'a‮b', 'c​d'])).toEqual(['"/bin/x"', '"a⟦U+202E⟧b"', '"c⟦U+200B⟧d"'])
-      expect(quoteWord('/home/alex/⁦x')).toBe('"/home/alex/⟦U+2066⟧x"')
+      expect(quoteVisible('/home/alex/⁦x')).toBe('"/home/alex/⟦U+2066⟧x"')
       expect(envWords({ MODE: 'br‮ief', B: 'ok' })).toBe('MODE="br⟦U+202E⟧ief" B="ok"')
     })
   })

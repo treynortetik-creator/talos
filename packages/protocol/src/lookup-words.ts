@@ -17,13 +17,32 @@ const LOOKUPS: Readonly<Record<string, Kind>> = {
 export const isPlainLookup = (tool: string): boolean => Object.hasOwn(LOOKUPS, tool)
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-/** "Dec 1, 2026" or "Dec 1, 2026 at 09:30", as written in the call. */
-function dayWords(v: unknown): string | null {
+/**
+ * "Dec 1, 2026" or "Dec 1, 2026 at 09:30", as written in the call. A time with an offset of its own says it ("16:00 UTC"), and where the
+ * call names a zone it is that zone's time first: "Dec 1, 2026 at 9:00 AM Chicago time (15:00 UTC)".
+ */
+function dayWords(v: unknown, zone?: unknown): string | null {
   const m =
     typeof v === 'string' &&
-    /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d:\d\d)(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)?)?$/.exec(v)
+    /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d:\d\d)(?::\d\d(?:\.\d{1,3})?)?(Z|[+-]\d\d:\d\d)?)?$/.exec(v)
   if (!m || Number.isNaN(Date.parse(v as string))) return null
-  return `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}${m[4] ? ` at ${m[4]}` : ''}`
+  const day = `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`
+  if (!m[4]) return day
+  const own = `${m[4]}${m[5] ? ` UTC${m[5].replace('Z', '')}` : ''}`
+  const place = m[5] ? zoneWords(zone) : null
+  if (!place) return `${day} at ${own}`
+  const there = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone as string,
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+    .format(new Date(v as string))
+    .replace(/\s/g, ' ')
+    .replace(/, (?=\d+:)/, ' at ')
+  return `${there} ${place} time (${there.startsWith(`${day} at`) ? '' : `${day} at `}${own})`
 }
 /** "Paris" for a time zone this device knows by that very name. */
 function zoneWords(v: unknown): string | null {
@@ -47,7 +66,7 @@ const calendarWords = (v: unknown): string | null =>
   v === 'primary' ? 'your main calendar' : (searchWords(v)?.replace(/^/, 'the calendar ') ?? null)
 
 type Part = 'where' | 'text' | 'from' | 'until' | 'zone' | 'count'
-const FIELDS: ReadonlyArray<[RegExp, Part, (v: unknown) => string | null, readonly Kind[]]> = [
+const FIELDS: ReadonlyArray<[RegExp, Part, (v: unknown, zone?: unknown) => string | null, readonly Kind[]]> = [
   [/^calendar_?id$/i, 'where', calendarWords, ['events']],
   [/^(?:q|query|full_?text)$/i, 'text', searchWords, ['events', 'mail']],
   [/^(?:time_?min|start_?time)$/i, 'from', dayWords, ['events']],
@@ -60,9 +79,10 @@ export function lookupWords(tool: string, connector: string, input: Record<strin
   const kind = isPlainLookup(tool) ? LOOKUPS[tool] : undefined
   if (!kind) return null
   const got: Partial<Record<Part, string>> = {}
+  const zone = Object.entries(input).find(([k]) => /^time_?zone$/i.test(k))?.[1]
   for (const [key, v] of Object.entries(input)) {
     const field = FIELDS.find(([name, , , kinds]) => name.test(key) && kinds.includes(kind))
-    const words = field?.[2](v) ?? null
+    const words = field?.[2](v, zone) ?? null
     // two fields for one thing read two ways
     if (!field || words === null || got[field[1]] !== undefined) return null
     got[field[1]] = words
@@ -80,7 +100,10 @@ export function lookupWords(tool: string, connector: string, input: Record<strin
     got.text ? ` for ${got.text}` : '',
     got.from ? `, from ${got.from}` : '',
     got.until ? `, until ${got.until}` : '',
-    got.zone ? `, in ${got.zone} time` : '',
+    // left out where every time says its place already
+    got.zone && ![got.from ?? got.until, got.until ?? got.from].every((t) => t?.endsWith(')'))
+      ? `, in ${got.zone} time`
+      : '',
     got.count ? `, at most ${got.count}` : '',
     '.',
   ].join('')

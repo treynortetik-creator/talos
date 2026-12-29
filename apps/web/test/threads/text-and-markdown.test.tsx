@@ -154,65 +154,59 @@ describe('markdown viewer', () => {
     return r
   }
 
-  describe('which attachments open in the viewer', () => {
-    it('a .md or .markdown file or a text/markdown mime, never an html page or a plain file', () => {
-      expect(isMarkdownAtt(doc)).toBe(true)
-      expect(isMarkdownAtt(mk('README.MD', 'file', 'application/octet-stream'))).toBe(true)
-      expect(isMarkdownAtt(mk('x', 'file', 'text/markdown; charset=utf-8'))).toBe(true)
-      expect(isMarkdownAtt(mk('a.markdown', 'file', 'text/plain'))).toBe(true)
-      expect(isMarkdownAtt(mk('a.txt', 'file', 'text/plain'))).toBe(false)
-      expect(isMarkdownAtt(mk('a.md', 'html', 'text/html'))).toBe(false)
-    })
+  it('a .md or .markdown file or a text/markdown mime, never an html page or a plain file', () => {
+    expect(isMarkdownAtt(doc)).toBe(true)
+    expect(isMarkdownAtt(mk('README.MD', 'file', 'application/octet-stream'))).toBe(true)
+    expect(isMarkdownAtt(mk('x', 'file', 'text/markdown; charset=utf-8'))).toBe(true)
+    expect(isMarkdownAtt(mk('a.markdown', 'file', 'text/plain'))).toBe(true)
+    expect(isMarkdownAtt(mk('a.txt', 'file', 'text/plain'))).toBe(false)
+    expect(isMarkdownAtt(mk('a.md', 'html', 'text/html'))).toBe(false)
   })
 
-  describe('relative images resolve only from the same attachment set', () => {
-    it('everything else stays a link chip with no img: other names, paths, parents, schemes, remote and absolute', async () => {
-      await show(
-        [
-          '![1](other.png)',
-          '![2](../chart.png)',
-          '![3](sub/chart.png)',
-          '![4](/etc/passwd)',
-          '![5](file:///etc/passwd)',
-          '![6](https://evil.example/x.png)',
-          '![7](data:image/png;base64,AAAA)',
-          '![8](chart.png?x=1)',
-          '![9](%2e%2e%2fchart.png)',
-        ].join('\n\n'),
-        [doc, pic],
-      )
-      expect(document.querySelectorAll('img').length).toBe(0)
-      expect(document.querySelectorAll('.md-image-chip').length).toBeGreaterThan(0)
-    })
+  it('everything else stays a link chip with no img: other names, paths, parents, schemes, remote and absolute', async () => {
+    await show(
+      [
+        '![1](other.png)',
+        '![2](../chart.png)',
+        '![3](sub/chart.png)',
+        '![4](/etc/passwd)',
+        '![5](file:///etc/passwd)',
+        '![6](https://evil.example/x.png)',
+        '![7](data:image/png;base64,AAAA)',
+        '![8](chart.png?x=1)',
+        '![9](%2e%2e%2fchart.png)',
+      ].join('\n\n'),
+      [doc, pic],
+    )
+    expect(document.querySelectorAll('img').length).toBe(0)
+    expect(document.querySelectorAll('.md-image-chip').length).toBeGreaterThan(0)
   })
 
-  describe('sanitization: nothing in a .md executes', () => {
-    it('a <script>, an onerror and a javascript: link do nothing', async () => {
-      const g = globalThis as unknown as { __pwned?: number }
-      g.__pwned = 0
-      await show(
-        [
-          '<script>globalThis.__pwned = 1</script>',
-          '<img src=x onerror="globalThis.__pwned = 2">',
-          '<a href="javascript:globalThis.__pwned=3">raw</a>',
-          '[click](javascript:globalThis.__pwned=4)',
-          '![x](javascript:globalThis.__pwned=5)',
-          '<iframe src="https://evil.example"></iframe>',
-          '<svg onload="globalThis.__pwned=6"></svg>',
-        ].join('\n\n'),
-        [doc, pic],
-      )
-      const region = screen.getByTestId('md-region')
-      expect(region.querySelector('script, iframe, svg, img, [onerror], [onload]')).toBeNull()
-      expect(region.querySelector('a[href^="javascript:" i]')).toBeNull()
-      // the markdown link with a javascript: target is not a link at all: it stays as the text it was
-      expect(screen.queryByRole('link', { name: 'click' })).toBeNull()
-      for (const a of Array.from(region.querySelectorAll('a'))) fireEvent.click(a)
-      fireEvent.click(region)
-      expect(g.__pwned).toBe(0)
-      // the raw text stays readable as text, not as markup
-      expect(region.textContent).toContain('globalThis.__pwned = 1')
-    })
+  it('a <script>, an onerror and a javascript: link do nothing', async () => {
+    const g = globalThis as unknown as { __pwned?: number }
+    g.__pwned = 0
+    await show(
+      [
+        '<script>globalThis.__pwned = 1</script>',
+        '<img src=x onerror="globalThis.__pwned = 2">',
+        '<a href="javascript:globalThis.__pwned=3">raw</a>',
+        '[click](javascript:globalThis.__pwned=4)',
+        '![x](javascript:globalThis.__pwned=5)',
+        '<iframe src="https://evil.example"></iframe>',
+        '<svg onload="globalThis.__pwned=6"></svg>',
+      ].join('\n\n'),
+      [doc, pic],
+    )
+    const region = screen.getByTestId('md-region')
+    expect(region.querySelector('script, iframe, svg, img, [onerror], [onload]')).toBeNull()
+    expect(region.querySelector('a[href^="javascript:" i]')).toBeNull()
+    // the markdown link with a javascript: target is not a link at all: it stays as the text it was
+    expect(screen.queryByRole('link', { name: 'click' })).toBeNull()
+    for (const a of Array.from(region.querySelectorAll('a'))) fireEvent.click(a)
+    fireEvent.click(region)
+    expect(g.__pwned).toBe(0)
+    // the raw text stays readable as text, not as markup
+    expect(region.textContent).toContain('globalThis.__pwned = 1')
   })
 })
 
@@ -309,32 +303,28 @@ describe('text file card', () => {
     return att
   }
 
-  describe('Expand is capped', () => {
-    it('draws at most 2 MB, says so, and Copy all still writes the whole text', async () => {
-      const writeText = vi.fn(async () => {})
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-      const huge = `${'q'.repeat(1000)}\n`.repeat(2600) // about 2.6 MB
-      await show(huge)
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Expand run.log to full screen' }))
-      })
-      const dialog = screen.getByRole('dialog', { name: 'run.log' })
-      expect(dialog.querySelector('pre')?.textContent?.length).toBe(TEXT_EXPAND_BYTES)
-      expect(screen.getByText('Showing the first 2 MB. Download for the whole file.')).toBeTruthy()
-      fireEvent.keyDown(dialog, { key: 'Escape' })
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Copy all of run.log' }))
-      })
-      expect(writeText).toHaveBeenCalledWith(huge)
+  it('draws at most 2 MB, says so, and Copy all still writes the whole text', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const huge = `${'q'.repeat(1000)}\n`.repeat(2600) // about 2.6 MB
+    await show(huge)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Expand run.log to full screen' }))
     })
+    const dialog = screen.getByRole('dialog', { name: 'run.log' })
+    expect(dialog.querySelector('pre')?.textContent?.length).toBe(TEXT_EXPAND_BYTES)
+    expect(screen.getByText('Showing the first 2 MB. Download for the whole file.')).toBeTruthy()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy all of run.log' }))
+    })
+    expect(writeText).toHaveBeenCalledWith(huge)
   })
 
-  describe('the card', () => {
-    it('markup in the text shows literally', async () => {
-      await show('<script>alert(1)</script> <b>bold</b>')
-      expect(screen.getByTestId('text-preview').textContent).toBe('<script>alert(1)</script> <b>bold</b>')
-      expect(document.querySelector('script')).toBeNull()
-      expect(document.querySelector('b')).toBeNull()
-    })
+  it('markup in the text shows literally', async () => {
+    await show('<script>alert(1)</script> <b>bold</b>')
+    expect(screen.getByTestId('text-preview').textContent).toBe('<script>alert(1)</script> <b>bold</b>')
+    expect(document.querySelector('script')).toBeNull()
+    expect(document.querySelector('b')).toBeNull()
   })
 })

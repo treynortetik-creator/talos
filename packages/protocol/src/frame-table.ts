@@ -309,11 +309,6 @@ const entries = Object.entries(FRAME_TABLE) as unknown as ReadonlyArray<readonly
 const where = (f: (r: FrameRow) => boolean): FrameType[] => entries.filter(([, r]) => f(r)).map(([t]) => t)
 const dir = (d: Direction) => where((r) => r.dirs.includes(d))
 
-/** The row of a frame type, or undefined for a type this build does not list. */
-export function frameRow(type: string): FrameRow | undefined {
-  return Object.hasOwn(FRAME_TABLE, type) ? (FRAME_TABLE as Record<string, FrameRow>)[type] : undefined
-}
-
 /** Which frame types may travel each hop. */
 export const DIRECTION_TYPES: Record<Direction, readonly FrameType[]> = {
   app_to_relay: dir(A2R),
@@ -326,8 +321,6 @@ export const DIRECTION_TYPES: Record<Direction, readonly FrameType[]> = {
 export const OWNER_FRAME_TYPES = where((r) => r.signed === 'owner') as readonly KeysWith<{ signed: 'owner' }>[]
 /** Every frame type that carries a signature of any kind. A refused one is a security matter, never "update the app". */
 export const SIGNED_FRAME_TYPES: ReadonlySet<string> = new Set(where((r) => r.signed !== null))
-/** Frames that are stored by the relay and acked (3.4 "durable" column). */
-export const DURABLE_FRAME_TYPES: readonly FrameType[] = where((r) => r.durable && r.live)
 /**
  * Relay->bridge frames the bridge turns into a Claude channel notification. These get the second ack stage
  * (`consumed`) and stay in the relay's replay buffer until it arrives.
@@ -361,7 +354,6 @@ export const HEARTBEAT_OWNER_FRAME_TYPES = family('heartbeat', true) as readonly
   family: 'heartbeat'
   signed: 'owner'
 }>[]
-export const SESSION_BRIDGE_FRAME_TYPES = family('session', false)
 export const V2_READ_OWNER_FRAME_TYPES = family('v2_read', true) as readonly KeysWith<{
   family: 'v2_read'
   signed: 'owner'
@@ -370,10 +362,6 @@ export const V2_READ_RESPONSE_FRAME_TYPES = family('v2_read', false) as readonly
   family: 'v2_read'
   signed: null | 'other'
 }>[]
-export const TERM_OWNER_FRAME_TYPES = family('term', true)
-export const BROWSER_OWNER_FRAME_TYPES = family('browser', true)
-export const BROWSER_FRAME_TYPES = where((r) => r.family === 'browser') as readonly KeysWith<{ family: 'browser' }>[]
-export const TERM_FRAME_TYPES = where((r) => r.family === 'term') as readonly KeysWith<{ family: 'term' }>[]
 
 // ---- the sets the relay, the bridge and the test relay route by ----------------------------------------------------
 const set = (f: (r: FrameRow) => boolean): ReadonlySet<string> => new Set(where(f))

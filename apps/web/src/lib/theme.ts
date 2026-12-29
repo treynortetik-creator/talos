@@ -200,19 +200,14 @@ const LEGACY_SHAPE_TOKENS = [
 ]
 
 /**
- * Sets a theme's tokens on the root element, for one mode (see `themeDeclarations`). The result says whether the theme
- * applied or was replaced by the default, so the caller can show the reason.
+ * Sets a theme's tokens on the root element, for one mode (see `themeDeclarations`).
  * Mode changes need another call: the inline values beat the stylesheet's light and dark blocks.
  */
-export function applyThemeTokens(
-  theme: unknown,
-  mode: ThemeMode,
-): { applied: 'theme' | 'default'; problems: string[] } {
-  const { vars, problems } = themeDeclarations(theme, mode)
+export function applyThemeTokens(theme: unknown, mode: ThemeMode) {
+  const { vars } = themeDeclarations(theme, mode)
   const style = document.documentElement.style
   for (const name of LEGACY_SHAPE_TOKENS) style.removeProperty(name)
   for (const [name, value] of Object.entries(vars)) style.setProperty(name, value)
-  return { applied: problems.length === 0 ? 'theme' : 'default', problems }
 }
 
 // ---- Applied theme (a stock id | a custom theme) -------------------------------------------------------------

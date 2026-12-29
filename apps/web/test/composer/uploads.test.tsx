@@ -2,15 +2,11 @@ import type { AttachmentRefT } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
-import {
-  removeChip,
-  resetComposer,
-  UPLOAD_STALL_MS,
-  useComposerStore,
-} from '../../src/features/composer/composerStore.ts'
+import { removeChip, resetComposer, useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
+import { UPLOAD_STALL_MS } from '../../src/lib/uploadStall.ts'
 import { setup } from '../cards/helpers.tsx'
 
 // Photos from the camera or the photo library are made smaller on the device before they are uploaded; files, small

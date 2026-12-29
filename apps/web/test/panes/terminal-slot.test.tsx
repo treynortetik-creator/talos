@@ -58,7 +58,7 @@ describe('TerminalSlot covered()', () => {
   })
 
   it('hides the native terminal while a dialog is open', async () => {
-    render(<TerminalSlot threadId="general" showing />)
+    render(<TerminalSlot threadId="general" />)
     await frame()
     expect(lastRect()).not.toBeNull()
     const el = overlay({ role: 'dialog' })

@@ -1,10 +1,10 @@
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { safeUrl, toIso } from '../../src/generic/common.ts'
-import { getIntegration } from '../../src/index.ts'
+import { catalog } from '../../src/index.ts'
 import { conn, enc, fixture, NOW, OTHER_SECRET, raw, SECRET } from './helpers.ts'
 
-const generic = getIntegration('generic')
+const generic = catalog.generic
 const BODY = '{"title":"hello"}'
 const req = (headers: Record<string, string>, body = BODY) => ({
   headers,

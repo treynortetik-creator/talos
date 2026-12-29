@@ -46,6 +46,7 @@ final class TmuxWorld {
   nonisolated static let base: String = {
     let base = (TestTemp.base as NSString).appendingPathComponent("talos-rv-world-\(UUID().uuidString.prefix(8))")
     try? FileManager.default.createDirectory(atPath: base + "/bin", withIntermediateDirectories: true)
+    try? guiTestSocket.write(toFile: base + "/socket", atomically: true, encoding: .utf8)  // the app asks a tmux once per launch whether it works
     writeScript(base + "/bin/tmux", """
       #!/bin/bash
       # Review shim: every call goes to a private socket. "-L talos" can never reach tmux.
@@ -94,7 +95,6 @@ final class TmuxWorld {
   init() throws {
     cannotTakeTheKeyboard()
     TmuxReaper.watchThisRun()  // a run killed before `close()` still ends this server
-    _ = Self.root
     Self.hookBundle()
     dir = Self.root + "/\(UUID().uuidString.prefix(8))"
     try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)

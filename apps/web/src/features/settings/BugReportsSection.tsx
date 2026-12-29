@@ -12,8 +12,8 @@ import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button } from '../../ui/index.ts'
 import { reportFromChat } from '../bugreport/fromChat.ts'
 import { openBugReport } from '../bugreport/store.ts'
+import type { SettingsSectionProps } from '../contracts.ts'
 import { patchFailure } from '../threads/manage/useThreadPatch.ts'
-import type { SectionProps } from './sections.tsx'
 import { useMediaQuery } from './useMedia.ts'
 
 export const BUG_SETTINGS_TEXT = {
@@ -75,7 +75,7 @@ export function ReportProblem() {
   )
 }
 
-export function BugReportsSection({ readOnly }: SectionProps) {
+export function BugReportsSection({ readOnly }: SettingsSectionProps) {
   const client = useTalosClient()
   const host = useTalos((s) => s.config?.bug_webhook_host)
   // What the relay really does (its environment decides too: the signing secret, a team inbox); asked again when the address changes

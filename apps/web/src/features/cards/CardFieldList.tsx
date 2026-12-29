@@ -42,33 +42,27 @@ export function CardFieldList({
   if (fields.length === 0) return null
   return (
     <dl className="mt-2 space-y-1 text-sm">
-      {fields.map((f, i) => (
-        // by position: an older card may repeat a key, and two rows sharing a React key can swap what they show
-        // biome-ignore lint/suspicious/noArrayIndexKey: the field list of a card never reorders
-        <FactRow key={`${i}:${f.key}`} card={card} label={f.label} stacked={stacked}>
-          <dd className="min-w-0 flex-1 whitespace-pre-wrap break-words text-text">
-            {editing && f.editable ? (
-              f.multiline ? (
-                <Textarea
+      {fields.map((f, i) => {
+        const Control = f.multiline ? Textarea : Input
+        return (
+          // by position: an older card may repeat a key, and two rows sharing a React key can swap what they show
+          // biome-ignore lint/suspicious/noArrayIndexKey: the field list of a card never reorders
+          <FactRow key={`${i}:${f.key}`} card={card} label={f.label} stacked={stacked}>
+            <dd className="min-w-0 flex-1 whitespace-pre-wrap break-words text-text">
+              {editing && f.editable ? (
+                <Control
                   spellCheck={macSpellCheck()}
                   aria-label={revealHidden(f.label)}
                   value={draft.fields[f.key] ?? f.value}
                   onChange={(e) => setDraft((d) => ({ ...d, fields: { ...d.fields, [f.key]: e.target.value } }))}
                 />
               ) : (
-                <Input
-                  spellCheck={macSpellCheck()}
-                  aria-label={revealHidden(f.label)}
-                  value={draft.fields[f.key] ?? f.value}
-                  onChange={(e) => setDraft((d) => ({ ...d, fields: { ...d.fields, [f.key]: e.target.value } }))}
-                />
-              )
-            ) : (
-              <bdi>{revealHidden(f.value)}</bdi>
-            )}
-          </dd>
-        </FactRow>
-      ))}
+                <bdi>{revealHidden(f.value)}</bdi>
+              )}
+            </dd>
+          </FactRow>
+        )
+      })}
     </dl>
   )
 }

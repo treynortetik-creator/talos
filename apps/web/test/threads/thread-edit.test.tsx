@@ -41,50 +41,44 @@ function OpenThread() {
   ) : null
 }
 
-describe('name typed fast', () => {
-  it('Create sends the name as the field holds it, even when the last keys have not reached the form state (#1625)', async () => {
-    const client = setup()
-    const created = vi.fn()
-    renderWith(<ThreadEditor open onOpenChange={() => {}} onCreated={created} />, client)
-    const field = screen.getByLabelText('Name') as HTMLInputElement
-    fireEvent.change(field, { target: { value: 'egret' } })
-    // the rest of the name is in the field, but its change has not been handled yet
-    field.value = 'egretta'
-    fireEvent.click(screen.getByRole('button', { name: 'Create thread' }))
-    await waitFor(() => expect(created).toHaveBeenCalled())
-    expect(client.store.getState().threads.find((t) => t.id === created.mock.calls[0]?.[0])?.name).toBe('egretta')
-  })
+it('Create sends the name as the field holds it, even when the last keys have not reached the form state (#1625)', async () => {
+  const client = setup()
+  const created = vi.fn()
+  renderWith(<ThreadEditor open onOpenChange={() => {}} onCreated={created} />, client)
+  const field = screen.getByLabelText('Name') as HTMLInputElement
+  fireEvent.change(field, { target: { value: 'egret' } })
+  // the rest of the name is in the field, but its change has not been handled yet
+  field.value = 'egretta'
+  fireEvent.click(screen.getByRole('button', { name: 'Create thread' }))
+  await waitFor(() => expect(created).toHaveBeenCalled())
+  expect(client.store.getState().threads.find((t) => t.id === created.mock.calls[0]?.[0])?.name).toBe('egretta')
 })
 
-describe('thread editor', () => {
-  it.each(['applied', 'refused'])('keeps the next draft when the earlier write is %s', async (outcome) => {
-    const client = setup()
-    const gate = Promise.withResolvers<void>()
-    const apply = client.patchConfig.bind(client)
-    const patch = vi.spyOn(client, 'patchConfig').mockImplementationOnce(async (...args) => {
-      await gate.promise
-      if (outcome === 'refused') throw new Error('Write failed')
-      return apply(...args)
-    })
-    const created = vi.fn()
-    renderWith(<Host created={created} />, client)
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'First project' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create thread' }))
-    expect(patch).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    fireEvent.click(screen.getByText('Add'))
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Second project' } })
-    await act(async () => {
-      gate.resolve()
-      await patch.mock.results[0]?.value?.catch(() => {})
-    })
-    expect(client.store.getState().threads.some((thread) => thread.name === 'First project')).toBe(
-      outcome === 'applied',
-    )
-    expect(created).not.toHaveBeenCalled()
-    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Second project')
-    expect(screen.queryByRole('alert')).toBeNull()
+it.each(['applied', 'refused'])('keeps the next draft when the earlier write is %s', async (outcome) => {
+  const client = setup()
+  const gate = Promise.withResolvers<void>()
+  const apply = client.patchConfig.bind(client)
+  const patch = vi.spyOn(client, 'patchConfig').mockImplementationOnce(async (...args) => {
+    await gate.promise
+    if (outcome === 'refused') throw new Error('Write failed')
+    return apply(...args)
   })
+  const created = vi.fn()
+  renderWith(<Host created={created} />, client)
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'First project' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create thread' }))
+  expect(patch).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  fireEvent.click(screen.getByText('Add'))
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Second project' } })
+  await act(async () => {
+    gate.resolve()
+    await patch.mock.results[0]?.value?.catch(() => {})
+  })
+  expect(client.store.getState().threads.some((thread) => thread.name === 'First project')).toBe(outcome === 'applied')
+  expect(created).not.toHaveBeenCalled()
+  expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Second project')
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 // The thread limit counts live threads only, the limit message sits beside the disabled Create button (also on a phone), and an
@@ -185,21 +179,19 @@ describe('thread limit delete', () => {
     })
   })
 
-  describe('a deleted thread’s id', () => {
-    it('a new thread with the same name gets another id', async () => {
-      const c = seed(0, 1)
-      page(c, 'old_0')
-      await userEvent.click(screen.getByTestId('delete-thread'))
-      await userEvent.click(screen.getByRole('button', { name: /for good/ }))
-      await waitFor(() => expect(c.store.getState().threads.some((t) => t.id === 'old_0')).toBe(false))
-      expect(c.store.getState().config?.deleted_threads).toEqual(['old_0'])
-      cleanup()
-      renderWith(<ThreadEditor open onOpenChange={() => {}} />, c)
-      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'old_0' } })
-      fireEvent.click(screen.getByRole('button', { name: 'Create thread' }))
-      await waitFor(() => expect(c.store.getState().threads.some((t) => t.name === 'old_0')).toBe(true))
-      expect(c.store.getState().threads.find((t) => t.name === 'old_0')?.id).toBe('old_0_2')
-    })
+  it('a new thread with the same name gets another id', async () => {
+    const c = seed(0, 1)
+    page(c, 'old_0')
+    await userEvent.click(screen.getByTestId('delete-thread'))
+    await userEvent.click(screen.getByRole('button', { name: /for good/ }))
+    await waitFor(() => expect(c.store.getState().threads.some((t) => t.id === 'old_0')).toBe(false))
+    expect(c.store.getState().config?.deleted_threads).toEqual(['old_0'])
+    cleanup()
+    renderWith(<ThreadEditor open onOpenChange={() => {}} />, c)
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'old_0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create thread' }))
+    await waitFor(() => expect(c.store.getState().threads.some((t) => t.name === 'old_0')).toBe(true))
+    expect(c.store.getState().threads.find((t) => t.name === 'old_0')?.id).toBe('old_0_2')
   })
 })
 
@@ -216,27 +208,25 @@ describe('drop file on thread row', () => {
   const dt = (files: File[], types = ['Files']) => ({ types, files, items: [], dropEffect: 'none' })
   const general = () => screen.findByRole('link', { name: /General/ })
 
-  describe('a file dropped on a thread row', () => {
-    it('opens the thread with every file attached and the message box ready', async () => {
-      renderWith(
-        <>
-          <Sidebar />
-          <OpenThread />
-        </>,
-        setup(),
-      )
-      const row = await general()
-      fireEvent.dragEnter(row, { dataTransfer: dt([]) })
-      expect(screen.getByTestId('row-drop-general')).toBeTruthy()
-      const drop = createEvent.drop(row, { dataTransfer: dt([file('notes.txt'), file('cat.png', 'image/png')]) })
-      fireEvent(row, drop)
-      expect(drop.defaultPrevented).toBe(true) // else the window opens the file itself
-      expect(screen.queryByTestId('row-drop-general')).toBeNull()
-      expect(screen.getByTestId('location').textContent).toBe('/t/general')
-      await waitFor(() => expect(screen.getAllByTestId('chip')).toHaveLength(2))
-      expect(screen.getByText('notes.txt')).toBeTruthy()
-      expect(screen.getByText('cat.png')).toBeTruthy()
-      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Message')))
-    })
+  it('opens the thread with every file attached and the message box ready', async () => {
+    renderWith(
+      <>
+        <Sidebar />
+        <OpenThread />
+      </>,
+      setup(),
+    )
+    const row = await general()
+    fireEvent.dragEnter(row, { dataTransfer: dt([]) })
+    expect(screen.getByTestId('row-drop-general')).toBeTruthy()
+    const drop = createEvent.drop(row, { dataTransfer: dt([file('notes.txt'), file('cat.png', 'image/png')]) })
+    fireEvent(row, drop)
+    expect(drop.defaultPrevented).toBe(true) // else the window opens the file itself
+    expect(screen.queryByTestId('row-drop-general')).toBeNull()
+    expect(screen.getByTestId('location').textContent).toBe('/t/general')
+    await waitFor(() => expect(screen.getAllByTestId('chip')).toHaveLength(2))
+    expect(screen.getByText('notes.txt')).toBeTruthy()
+    expect(screen.getByText('cat.png')).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Message')))
   })
 })

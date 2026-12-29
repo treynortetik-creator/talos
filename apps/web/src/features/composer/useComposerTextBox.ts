@@ -8,7 +8,7 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react'
-import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
+import { PHONE_QUERY } from '../settings/useMedia.ts'
 import { FOLLOW_NEW_TEXT } from '../threads/jumpToLatest.ts'
 import { followsInsert } from './followInsert.ts'
 
@@ -123,22 +123,20 @@ export function useComposerTextBox(o: {
   // Dictation tools only paste into a focused editable element, so the box keeps focus through a send. Not on phones:
   // refocusing there would pop the keyboard back up. On a phone the keyboard goes down after a send instead, so the whole
   // thread shows while the reply comes in (owner, 2026-11-15; the same switch as following new text, FOLLOW_NEW_TEXT).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: taRef is stable; the list is kept as it was
-  const keepFocus = useCallback((blurOnPhone = true) => {
+  const keepFocus = (blurOnPhone = true) => {
     if (window.matchMedia?.('(pointer: coarse)').matches) {
       if (blurOnPhone && FOLLOW_NEW_TEXT && window.matchMedia(PHONE_QUERY).matches) taRef.current?.blur()
       return
     }
     taRef.current?.focus({ preventScroll: true })
-  }, [])
+  }
 
   // The words were taken off the element: empty it now, so a refocus or a poll before the cleared text is drawn cannot
   // read them back (an event-less write is not in React's state, so the cleared state alone may not redraw the box).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: taRef is stable; the list is kept as it was
-  const emptyBox = useCallback(() => {
+  const emptyBox = () => {
     if (taRef.current) taRef.current.value = ''
     drawnValue.current = ''
-  }, [])
+  }
 
   return { syncFromDom, keepFocus, emptyBox }
 }

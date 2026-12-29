@@ -26,9 +26,7 @@ import type { SocketCtx } from './socket-ctx.ts'
 /** The probe was answered, or the old socket is gone anyway: the candidate is no longer wanted. It never carried anything. */
 export function discardCandidate(c: SocketCtx) {
   const sock = c.cand
-  if (c.candTimer) clearTimeout(c.candTimer)
-  c.candTimer = null
-  c.cand = null
+  forgetCandidate(c)
   if (!sock) return
   try {
     sock.close()
@@ -42,9 +40,7 @@ export function discardCandidate(c: SocketCtx) {
  */
 export function promoteCandidate(c: SocketCtx, sock: WebSocket) {
   if (c.cand !== sock) return
-  if (c.candTimer) clearTimeout(c.candTimer)
-  c.candTimer = null
-  c.cand = null
+  forgetCandidate(c)
   const old = c.ws
   if (old) {
     c.ws = null
@@ -122,9 +118,7 @@ export function detachCandidate(c: SocketCtx): WebSocket | null {
     discardCandidate(c)
     return null
   }
-  if (c.candTimer) clearTimeout(c.candTimer)
-  c.candTimer = null
-  c.cand = null
+  forgetCandidate(c)
   return sock
 }
 

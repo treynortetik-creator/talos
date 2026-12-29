@@ -195,18 +195,17 @@ export function readLayout(root: HTMLElement | null, vp: { w: number; h: number 
     if (cs.display === 'none' || cs.visibility === 'hidden') return
     const a = alpha * (Number.parseFloat(cs.opacity) || 0)
     if (a <= 0) return
+    const radius = radiusPx(cs.borderTopLeftRadius, box.w, box.h)
     if (seen) {
       if (alphaOf(cs.backgroundColor) > 0) {
-        const radius = radiusPx(cs.borderTopLeftRadius, box.w, box.h)
         ops.push({ k: 'fill', x: box.x, y: box.y, w: box.w, h: box.h, r: radius, color: cs.backgroundColor, a })
       }
-      ops.push(...shadowRings(cs.boxShadow, box, radiusPx(cs.borderTopLeftRadius, box.w, box.h), a))
+      ops.push(...shadowRings(cs.boxShadow, box, radius, a))
       const bw = [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth].map(
         Number.parseFloat,
       )
       const bc = [cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor]
       if (cs.borderStyle !== 'none' && bw.some((w) => w > 0)) {
-        const radius = radiusPx(cs.borderTopLeftRadius, box.w, box.h)
         if (bw.every((w) => w === bw[0]) && bc.every((c) => c === bc[0]) && alphaOf(bc[0] as string) > 0)
           ops.push({
             k: 'stroke',
@@ -239,12 +238,10 @@ export function readLayout(root: HTMLElement | null, vp: { w: number; h: number 
     else if (own) inner = null
     if (!inner) return
     // a clipped box with rounded corners (an avatar's disc) rounds what is drawn inside it, as far as it fills the box
-    const radiusHere = radiusPx(cs.borderTopLeftRadius, box.w, box.h)
-    const innerRound: Round | null = own && seen && radiusHere > 0 ? { ...box, r: radiusHere } : round
+    const innerRound: Round | null = own && seen && radius > 0 ? { ...box, r: radius } : round
     const tag = el.tagName
     if (tag === 'IMG' || tag === 'VIDEO') {
       if (seen) {
-        const radius = radiusPx(cs.borderTopLeftRadius, box.w, box.h)
         const extra = round ? { clip: round } : {}
         const media = el as HTMLImageElement & HTMLVideoElement
         if (tag === 'IMG') {

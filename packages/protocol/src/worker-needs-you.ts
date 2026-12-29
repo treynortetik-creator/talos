@@ -104,4 +104,3 @@ export const WorkerPointerHold = z.object({
   reason: z.string().min(1).max(40),
   since: IsoTs,
 })
-export type WorkerPointerHoldT = z.infer<typeof WorkerPointerHold>

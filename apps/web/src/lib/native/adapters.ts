@@ -18,8 +18,8 @@ export function createDesktopPlatform(bridge: ShellBridge): Platform {
     ...webPlatform,
     push: noPush,
     isIos: () => false,
-    // https and mailto only, like the browser adapter (the protocol also allows http).
-    openExternal: (url) => /^(https:\/\/|mailto:)/i.test(url) && bridge.send({ type: 'open_external', url }),
+    // http, https and mailto only, like the browser adapter.
+    openExternal: (url) => /^(https?:\/\/|mailto:)/i.test(url) && bridge.send({ type: 'open_external', url }),
     haptic: () => {}, // the Mac has none
     installState: () => 'installed',
   }

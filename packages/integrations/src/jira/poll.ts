@@ -34,6 +34,15 @@ const FIELDS = [
 // the whole drain (the payload's `since`, which normalize.ts filters by, stays back there until a poll ends the drain).
 type Cursor = { since: number; cloudId: string; me: string; drain?: true; drainFrom?: number }
 
+/** A typed site as the lower-case host: no spaces, no `https://`, no trailing slash. */
+export function cleanSite(raw: string | undefined): string {
+  return (raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https:\/\//, '')
+    .replace(/\/+$/, '')
+}
+
 export function validSite(site: string): boolean {
   return /^[a-z0-9][a-z0-9-]{0,60}\.atlassian\.net$/.test(site)
 }
@@ -56,11 +65,7 @@ export function jqlFor(sinceMs: number, nowMs: number, overlapMs = OVERLAP_MS): 
 }
 
 export async function pollJira(ctx: PollContext): Promise<PollResult> {
-  const site = (ctx.extra.site ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/^https:\/\//, '')
-    .replace(/\/+$/, '')
+  const site = cleanSite(ctx.extra.site)
   const email = (ctx.extra.email ?? '').trim()
   const token = ctx.secrets.token
   if (!validSite(site)) throw new PollNeedsOwner('site must look like yourteam.atlassian.net')

@@ -79,21 +79,12 @@ export function abandonRefresh(client: TalosClient): void {
  * holding an upgrade), and an endless "Loading…" is worse than an "offline" that the saved list then replaces. */
 export const CACHE_LOOK_MS = 2000
 
-const lookLimit = (f: () => void): (() => void) => {
-  const t = setTimeout(f, CACHE_LOOK_MS)
-  return () => clearTimeout(t)
-}
-
-export async function loadCached(
-  client: TalosClient,
-  storage: Storage,
-  limit: (giveUp: () => void) => (() => void) | undefined = lookLimit,
-): Promise<void> {
+export async function loadCached(client: TalosClient, storage: Storage): Promise<void> {
   if (client.store.getState().schedules.snapshot) return
   const lookOver = () => {
     if (!client.store.getState().schedules.cacheChecked) setSlice(client, { cacheChecked: true })
   }
-  const stop = limit(lookOver) // past the limit the page may say the Mac is offline; a late answer below still draws the list
+  const stop = setTimeout(lookOver, CACHE_LOOK_MS) // past the limit the page may say the Mac is offline; a late answer below still draws the list
   try {
     const c = await storage.get<{ snapshot: ScheduleSnapshotT }>('schedules', CACHE_KEY)
     if (c?.snapshot && !client.store.getState().schedules.snapshot)
@@ -105,7 +96,7 @@ export async function loadCached(
         cacheChecked: true,
       })
   } catch {}
-  stop?.()
+  clearTimeout(stop)
   // found or not, the look is over: only now may the screen say there is nothing to show
   lookOver()
 }

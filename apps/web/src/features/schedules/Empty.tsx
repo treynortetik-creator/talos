@@ -147,15 +147,6 @@ export function EmptyState({
       )
       break
     }
-    case 'no_answer':
-      mascot = 'worried'
-      title = COPY.noAnswer
-      action = (
-        <Button variant="outline" disabled={busy} onClick={retry}>
-          Try again
-        </Button>
-      )
-      break
     case 'mac_offline':
       mascot = 'worried'
       title = placeWords('Your Mac is offline.', host)
@@ -163,7 +154,7 @@ export function EmptyState({
       break
     default:
       mascot = 'worried'
-      title = "Couldn't load your schedules."
+      title = kind === 'no_answer' ? COPY.noAnswer : "Couldn't load your schedules."
       action = (
         <Button variant="outline" disabled={busy} onClick={retry}>
           Try again

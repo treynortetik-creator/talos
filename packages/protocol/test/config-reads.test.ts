@@ -8,7 +8,6 @@ import {
   AgentConfig,
   type AgentConfigPath,
   applyMergePatch,
-  CONFIG_PATCH_ALLOWLIST,
   ConfigCardPayload,
   cardOffersAlways,
   checkConfigPatch,
@@ -19,6 +18,7 @@ import {
   nyxOpenUrl,
   nyxSignInUrl,
   PageRef,
+  PHONE_PATCH_ENTRIES,
   resolveConfigChanges,
   sentConfigWithDefaults,
   verifyConfigPayload,
@@ -65,12 +65,10 @@ describe('config unset old', () => {
 })
 
 describe('dev', () => {
-  describe('the Developer rows', () => {
-    it('a garbled dev section reads as the guard on, never off', () => {
-      for (const dev of [null, 'off', { thread_fence: 'false' }, { thread_fence: 0 }, []])
-        expect(AgentConfig.parse({ ...defaultConfig, dev }).dev.thread_fence).toBe(true)
-      expect(AgentConfig.parse({ ...defaultConfig, dev: { thread_fence: false } }).dev.thread_fence).toBe(false)
-    })
+  it('the Developer rows: a garbled dev section reads as the guard on, never off', () => {
+    for (const dev of [null, 'off', { thread_fence: 'false' }, { thread_fence: 0 }, []])
+      expect(AgentConfig.parse({ ...defaultConfig, dev }).dev.thread_fence).toBe(true)
+    expect(AgentConfig.parse({ ...defaultConfig, dev: { thread_fence: false } }).dev.thread_fence).toBe(false)
   })
 })
 
@@ -91,16 +89,14 @@ describe('org pages', () => {
     version: 'a'.repeat(64),
   }
 
-  describe('Message.page', () => {
-    it('one that cannot be read reads as absent: the message stays, as its text', () => {
-      for (const bad of [{ ...ref, version: 'x' }, { ...ref, extra: 1 }, 'pg_x', { ...ref, title: 'a\nb' }]) {
-        const m = Message.parse(row(bad))
-        expect(m.page).toBeUndefined()
-        expect(m.text).toBe('Published a page: “Rota”.')
-      }
-      // no link rides on the message: the app builds /p/<page_id> itself
-      expect(PageRef.safeParse({ ...ref, owner_url: 'https://evil.example.com/' }).success).toBe(false)
-    })
+  it('Message.page: one that cannot be read reads as absent: the message stays, as its text', () => {
+    for (const bad of [{ ...ref, version: 'x' }, { ...ref, extra: 1 }, 'pg_x', { ...ref, title: 'a\nb' }]) {
+      const m = Message.parse(row(bad))
+      expect(m.page).toBeUndefined()
+      expect(m.text).toBe('Published a page: “Rota”.')
+    }
+    // no link rides on the message: the app builds /p/<page_id> itself
+    expect(PageRef.safeParse({ ...ref, owner_url: 'https://evil.example.com/' }).success).toBe(false)
   })
 })
 
@@ -128,21 +124,17 @@ describe('nyx url', () => {
     'https://nyx.example.com/nyx/Sign-In/',
   ]
 
-  describe('the links Talos builds from the address', () => {
-    it('a stored value that is not an https address gives no link at all', () => {
-      for (const bad of BAD) {
-        expect(nyxSignInUrl(bad)).toBeNull()
-        expect(nyxOpenUrl(bad)).toBeNull()
-        expect(nyxHost(bad)).toBeNull()
-      }
-    })
+  it('the links Talos builds from the address: a stored value that is not an https address gives no link at all', () => {
+    for (const bad of BAD) {
+      expect(nyxSignInUrl(bad)).toBeNull()
+      expect(nyxOpenUrl(bad)).toBeNull()
+      expect(nyxHost(bad)).toBeNull()
+    }
   })
 
-  describe('the setting', () => {
-    it('is the owner only: the agent is refused it by its full name', () => {
-      expect(AGENT_CONFIG_ALLOWLIST as readonly string[]).not.toContain('memory.nyx_url')
-      expect(AGENT_CONFIG_REFUSED as readonly string[]).toContain('memory.nyx_url')
-    })
+  it('the setting: is the owner only: the agent is refused it by its full name', () => {
+    expect(AGENT_CONFIG_ALLOWLIST as readonly string[]).not.toContain('memory.nyx_url')
+    expect(AGENT_CONFIG_REFUSED as readonly string[]).toContain('memory.nyx_url')
   })
 })
 
@@ -198,22 +190,18 @@ describe('sent config', () => {
 })
 
 describe('patches', () => {
-  describe('applyMergePatch (RFC 7386 appendix A vectors)', () => {
-    it('a __proto__ key in a patch is dropped and pollutes nothing', () => {
-      const out = applyMergePatch({}, JSON.parse('{"__proto__":{"polluted":true}}')) as Record<string, unknown>
-      expect(({} as Record<string, unknown>).polluted).toBeUndefined()
-      expect(Object.hasOwn(out, '__proto__')).toBe(false)
-    })
+  it('applyMergePatch (RFC 7386 appendix A vectors): a __proto__ key in a patch is dropped and pollutes nothing', () => {
+    const out = applyMergePatch({}, JSON.parse('{"__proto__":{"polluted":true}}')) as Record<string, unknown>
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+    expect(Object.hasOwn(out, '__proto__')).toBe(false)
   })
 })
 
 describe('trust mode', () => {
-  describe('who writes trust_mode', () => {
-    it('the owner may patch it from the app, the agent may not propose it', () => {
-      expect(CONFIG_PATCH_ALLOWLIST as readonly string[]).toContain('trust_mode')
-      expect(AGENT_CONFIG_ALLOWLIST as readonly string[]).not.toContain('trust_mode')
-      expect(AGENT_CONFIG_REFUSED as readonly string[]).toContain('trust_mode')
-    })
+  it('who writes trust_mode: the owner may patch it from the app, the agent may not propose it', () => {
+    expect(PHONE_PATCH_ENTRIES as readonly string[]).toContain('trust_mode')
+    expect(AGENT_CONFIG_ALLOWLIST as readonly string[]).not.toContain('trust_mode')
+    expect(AGENT_CONFIG_REFUSED as readonly string[]).toContain('trust_mode')
   })
 })
 
@@ -252,14 +240,12 @@ describe('slack auto reply', () => {
     payload,
   })
 
-  describe('the slack_send card key', () => {
-    it('the generic message Always allow never covers a Slack send card (even a low one an old bundle may offer)', () => {
-      const slack = { v: 1, slack_send: { connection: CONN, channel: 'D0123ABCD', event_id: 'ev_1' } }
-      expect(cardOffersAlways(sendCard(slack))).toBe(false)
-      expect(cardOffersAlways({ ...sendCard(slack), risk: 'low' })).toBe(false)
-      // the control: the same kind without the key is offered, so the refusal above is the key's doing
-      expect(cardOffersAlways({ ...sendCard({ v: 1 }), risk: 'low' })).toBe(true)
-    })
+  it('the slack_send card key: the generic message Always allow never covers a Slack send card (even a low one an old bundle may offer)', () => {
+    const slack = { v: 1, slack_send: { connection: CONN, channel: 'D0123ABCD', event_id: 'ev_1' } }
+    expect(cardOffersAlways(sendCard(slack))).toBe(false)
+    expect(cardOffersAlways({ ...sendCard(slack), risk: 'low' })).toBe(false)
+    // the control: the same kind without the key is offered, so the refusal above is the key's doing
+    expect(cardOffersAlways({ ...sendCard({ v: 1 }), risk: 'low' })).toBe(true)
   })
 })
 
@@ -268,15 +254,13 @@ describe('slack reply status', () => {
   // old bundle that does not know it strips it (AgentConfig is a plain object).
   const CONN = 'cn_0123456789abcdefghijAB'
 
-  describe('the slack_reply config key', () => {
-    it('is refused in every config.patch, whoever sends it', () => {
-      for (const v of [{}, { [CONN]: { name: 'Support', status: 'set' } }, null]) {
-        expect(checkConfigPatch({ slack_reply: v })).toEqual({ ok: false, path: 'slack_reply' })
-      }
-      expect(checkConfigPatch({ slack_reply: { [CONN]: { status: 'set' } }, agent: { name: 'A' } })).toEqual({
-        ok: false,
-        path: 'slack_reply',
-      })
+  it('the slack_reply config key: is refused in every config.patch, whoever sends it', () => {
+    for (const v of [{}, { [CONN]: { name: 'Support', status: 'set' } }, null]) {
+      expect(checkConfigPatch({ slack_reply: v })).toEqual({ ok: false, path: 'slack_reply' })
+    }
+    expect(checkConfigPatch({ slack_reply: { [CONN]: { status: 'set' } }, agent: { name: 'A' } })).toEqual({
+      ok: false,
+      path: 'slack_reply',
     })
   })
 

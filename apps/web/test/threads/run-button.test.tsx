@@ -203,40 +203,34 @@ describe('what is shown and what is sent', () => {
   })
 })
 
-describe('hidden characters', () => {
-  it.each([
-    ['a right-to-left override', '‮'],
-    ['a zero-width space', '​'],
-    ['a braille blank', '\u2800'],
-  ])('%s is shown as a token and the block gets no Run', (_n, ch) => {
-    const { container } = mount(msg(fence(`echo a${ch}b`)))
-    expect(container.textContent).not.toContain(ch)
-    expect(container.querySelector('pre code')?.textContent).toContain('⟦U+')
-    expect(runButton()).toBeNull()
-    expect(screen.getByTestId('run-blocked').textContent).toMatch(/Hidden characters/)
-  })
+it.each([
+  ['a right-to-left override', '‮'],
+  ['a zero-width space', '​'],
+  ['a braille blank', '\u2800'],
+])('%s is shown as a token and the block gets no Run', (_n, ch) => {
+  const { container } = mount(msg(fence(`echo a${ch}b`)))
+  expect(container.textContent).not.toContain(ch)
+  expect(container.querySelector('pre code')?.textContent).toContain('⟦U+')
+  expect(runButton()).toBeNull()
+  expect(screen.getByTestId('run-blocked').textContent).toMatch(/Hidden characters/)
 })
 
-describe('blocks that never close', () => {
-  it('an unterminated fence has no button and says so', () => {
-    mount(msg('```sh\nrm -rf ~\nand then some more words'))
-    expect(runButton()).toBeNull()
-    expect(screen.getByTestId('run-blocked').textContent).toMatch(/never closes/)
-  })
+it('an unterminated fence has no button and says so', () => {
+  mount(msg('```sh\nrm -rf ~\nand then some more words'))
+  expect(runButton()).toBeNull()
+  expect(screen.getByTestId('run-blocked').textContent).toMatch(/never closes/)
 })
 
-describe('the rule on the bytes: one tap or two', () => {
-  it('the confirm sends once, even tapped twice', async () => {
-    const { client } = mount(msg(fence('echo caf\u00e9')))
-    const spy = sends(client)
-    fireEvent.click(runButton() as HTMLElement)
-    const yes = screen.getByTestId('run-confirm')
-    act(() => {
-      fireEvent.click(yes)
-      fireEvent.click(yes)
-    })
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
+it('the confirm sends once, even tapped twice', async () => {
+  const { client } = mount(msg(fence('echo caf\u00e9')))
+  const spy = sends(client)
+  fireEvent.click(runButton() as HTMLElement)
+  const yes = screen.getByTestId('run-confirm')
+  act(() => {
+    fireEvent.click(yes)
+    fireEvent.click(yes)
   })
+  await waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
 })
 
 describe('one message per tap, and the sent state', () => {

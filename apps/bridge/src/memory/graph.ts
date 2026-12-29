@@ -161,6 +161,7 @@ export function graphPage(g: WholeGraph, stamp: string, from: number): GraphBody
     groups: g.groups.slice(from, to),
     changed: g.changed.slice(from, to),
     from,
+    stamp,
     next_cursor: to < g.nodes.length ? `${stamp}.${to}` : null,
   }
 }

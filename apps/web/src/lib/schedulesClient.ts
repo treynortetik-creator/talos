@@ -1,6 +1,5 @@
-// Schedules seam for the UI (docs/SCHEDULES.md S5, WP-S0). FROZEN after WP-S0 (WP-S3 may extend, not change).
-//   `lib/fakeSchedules.ts` implements it in memory from the protocol fixtures (generated from real Chronos goldens) and
-//   is wired into fakeClient. WP-S3 implements the socket version and makes `TalosClient.schedules` required.
+// Schedules seam for the UI (docs/SCHEDULES.md S5). `lib/fakeSchedules.ts` implements it in memory from the protocol fixtures
+// (generated from real Chronos goldens) and is wired into fakeClient; the socket version is the real one.
 // Every method sends one signed owner frame (S2.2) and rejects with `TalosClientError` on `error{code}`
 // (`mac_offline`, `schedule_not_found`, `schedule_invalid` with `fields`, `stale`, `held`, ...).
 import type {

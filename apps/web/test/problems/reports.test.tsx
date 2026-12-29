@@ -275,7 +275,8 @@ describe('report', () => {
       relay.state.up = true
       let t = Date.parse('2026-11-02T09:00:00Z')
       const { ui, ctl } = world(relay.post, () => t)
-      render(ui(<ReportProblem startOpen />))
+      render(ui(<ReportProblem />))
+      await userEvent.click(screen.getByTestId('report-problem-open'))
       const note = screen.getByLabelText(/What were you doing/) as HTMLTextAreaElement
       await userEvent.type(note, 'kept')
       const real = ctl.submit.bind(ctl)

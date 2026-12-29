@@ -11,10 +11,10 @@ import { type Banner, watchForBanner } from '../../src/features/threads/bannerWa
 import { type ClientState, initialClientState, type TalosClient } from '../../src/lib/client.ts'
 import { createShellBridge } from '../../src/lib/native/bridge.ts'
 import {
-  companionRepliesOn,
   heldReplies,
   holdReply,
   onHeldToast,
+  repliesEpoch,
   resetCompanionRepliesForTest,
   setCompanionReplies,
 } from '../../src/lib/native/companionReplies.ts'
@@ -105,7 +105,7 @@ describe('the companion_replies message', () => {
     s.bridge.receive({ type: 'companion_replies', on: true })
     holdReply(b('ops', 9))
     s.detach()
-    expect(companionRepliesOn()).toBe(false)
+    expect(repliesEpoch()).toBeNull()
     expect(toasts.map((t) => t.snippet)).toEqual(['news 9'])
   })
 })

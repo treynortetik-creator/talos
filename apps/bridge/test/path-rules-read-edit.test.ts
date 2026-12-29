@@ -1,8 +1,6 @@
-// Claude Code matches a file path in a permission rule with Read( ) for every file-reading tool and Edit( ) for every
-// file-writing one, and nothing else: in 2.1.39 the file tools ask only for "Read" and "Edit" rules (its "read" and "edit"
-// kinds), and 2.1.322 says so at every start: Write( ) and NotebookEdit( ) "never matches, use Edit( )", Glob( ) "use Read( )",
-// Grep( ) never matches, MultiEdit "matches no known tool". The thread-session and lead settings carried those dead rows, ~820
-// warning lines a start on one Mac (2026-11-19). They now carry Read( ) and Edit( ) path rules only, on the same paths.
+// Claude Code matches file paths with Read( ) for every file-reading tool and Edit( ) for every file-writing one, nothing else (2.1.322:
+// Write( ), NotebookEdit( ), Glob( ), Grep( ) and MultiEdit rules never match). The thread-session and lead settings carried those dead
+// rows (~820 warning lines a start, 2026-11-19); they now carry Read( ) and Edit( ) path rules only, on the same paths.
 
 import { describe, expect, test } from 'bun:test'
 import { allPathRules } from './path-rules-inputs.ts'

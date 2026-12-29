@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { getIntegration } from '../../src/index.ts'
+import { catalog } from '../../src/index.ts'
 import { parseSigHeader } from '../../src/stripe/index.ts'
 import { conn, fixture, NOW, raw } from '../wp3/helpers.ts'
 
@@ -14,7 +14,7 @@ const vr = (headers: Record<string, string>, body: string, now = NOW) => ({
 })
 
 describe('linear', () => {
-  const linear = getIntegration('linear')
+  const linear = catalog.linear
   const S = 'lin_wh_secret_example'
   const body = fixture('linear/fixtures/issue.json')
   const h = (b: string, secret = S) => ({
@@ -36,7 +36,7 @@ describe('linear', () => {
 })
 
 describe('stripe', () => {
-  const stripe = getIntegration('stripe')
+  const stripe = catalog.stripe
   const S = 'whsec_test_example_secret_value'
   const body = fixture('stripe/fixtures/dispute.json')
   const sh = (b: string, t = nowS, secret = S) =>
@@ -77,15 +77,23 @@ describe('stripe', () => {
   it.each([
     ['eur', '15.00 EUR'],
     ['xof', '1500 XOF'],
+    ['kwd', '1.500 KWD'],
   ])('uses the correct minor units for %s', async (currency, amount) => {
     const invoice = { type: 'invoice.paid', id: 'evt_invoice', data: { object: { amount_paid: 1500, currency } } }
     const [event] = await stripe.normalize(raw(JSON.stringify(invoice)), conn({ integration: 'stripe' }))
     expect(event?.title).toContain(amount)
   })
+  it('a new subscription is told as a payment once, and a free trial never', async () => {
+    const title = async (type: string, object: object) =>
+      (await stripe.normalize(raw(JSON.stringify({ type, id: 'e', data: { object } })), conn()))[0]?.title
+    const session = { mode: 'subscription', payment_status: 'paid', amount_total: 2000, currency: 'usd' }
+    expect(await title('checkout.session.completed', session)).toBe('New subscription: 20.00 USD')
+    expect(await title('invoice.paid', { amount_paid: 0, currency: 'usd' })).toBe('Invoice closed, nothing paid')
+  })
 })
 
 describe('calendly', () => {
-  const calendly = getIntegration('calendly')
+  const calendly = catalog.calendly
   const S = 'calendly-signing-key-example'
   const body = fixture('calendly/fixtures/booked.json')
   const sh = (b: string, t = nowS, secret = S) =>

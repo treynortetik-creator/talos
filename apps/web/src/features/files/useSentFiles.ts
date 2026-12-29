@@ -2,13 +2,13 @@
 // and the two merged (libraryLogic.ts). Asked again each time the Library opens and each time a filter changes; never kept,
 // so a file from a thread deleted since does not linger on the device. Pages come from the relay, so they list with the Mac
 // offline.
-import { FILES_SENT_FEATURE, type PageInfoT, type SentFileT, sentFileType } from '@talos-app/protocol'
+import { FILES_SENT_DAYS, FILES_SENT_FEATURE, type PageInfoT, type SentFileT, sentFileType } from '@talos-app/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { fetchAllPages } from '../pages/pagesData.ts'
 import { fileNameMatches, mergeLibrary } from './libraryLogic.ts'
-import { DEFAULT_DAYS, filtersFor, NO_FILTERS, rowKey, SENT_TEXT, type SentFilterState } from './sentLogic.ts'
+import { filtersFor, NO_FILTERS, rowKey, SENT_TEXT, type SentFilterState } from './sentLogic.ts'
 
 const PAGE = 50
 /** Empty pages (the Mac's scan cap) read through on their own before Show more is offered. */
@@ -39,7 +39,7 @@ export function useSentFiles(start: Partial<SentFilterState> = {}, kept: Partial
   const [files, setFiles] = useState<SentFileT[]>([])
   const filesRef = useRef<SentFileT[]>([])
   const [next, setNext] = useState<string | null>(null)
-  const [days, setDays] = useState(DEFAULT_DAYS)
+  const [days, setDays] = useState(FILES_SENT_DAYS)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const gen = useRef(0)

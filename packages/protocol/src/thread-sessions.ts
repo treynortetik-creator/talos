@@ -65,7 +65,6 @@ export const McpAllowList = z
   // twice by canonical equivalence (NFC), as the Mac's Set compares names: `café` written precomposed and with a combining
   // accent is one name named twice, and the list fails closed there. Only the check normalizes: names stay as written
   .refine((l) => new Set(l.map((n) => n.normalize('NFC'))).size === l.length, { message: 'a server is named twice' })
-export type McpAllowListT = z.infer<typeof McpAllowList>
 /**
  * As read: a list this build cannot read is the EMPTY list (talos-app only), never "no list". Reading junk as "allow
  * everything" would open a fence a hand edit or a newer build meant to close.
@@ -386,15 +385,6 @@ export const WORKER_CRASH_LOOP = { count: 5, window_s: 15 * 60 } as const
 
 /** Words a worker's command line must never contain (OPTION-C 4.3). The supervisor's WorkerSpec test checks the same. */
 export const WORKER_FORBIDDEN_ARGS = ['--channels', '--dangerously-load-development-channels', '-p', '--print', '--bg']
-/** Environment a worker never inherits. Plus every `TELEGRAM_*` (kept as a defence for Macs that still have a Telegram token in their environment) and `IMESSAGE_*` key. */
-export const WORKER_STRIPPED_ENV = ['TALOS_APP_BRIDGE', 'MCP_PROTOCOL_NEGOTIATION', 'TELEGRAM_BOT_TOKEN']
-export const WORKER_STRIPPED_ENV_PREFIXES = ['TELEGRAM_', 'IMESSAGE_']
-/** Set in a worker's environment: the bridge's worker mode and the hooks' role gate key off these. */
-export const WORKER_ENV = {
-  thread: 'TALOS_APP_WORKER_THREAD',
-  role: 'TALOS_SESSION_ROLE',
-  roleValue: 'worker',
-} as const
 
 // ---- workers.json (supervisor writes, hub reads; OPTION-C 2.2) --------------------------------------------------------
 
@@ -624,7 +614,6 @@ export function supervisorFresh(file: WorkersFileT | null, now: number): boolean
 export { WORKER_FILES } from './guard-files.ts'
 // The wake file's schema lives in wake-file.ts (moved out to keep this file under 1,000 lines); re-exported for its readers.
 export { WAKE_COMMAND_MAX, WakeFile, type WakeFileT } from './wake-file.ts'
-export const WORKER_NONCE_ENV = 'TALOS_APP_WORKER_NONCE'
 
 export const WorkerReady = z.object({
   v: z.literal(1),
@@ -667,28 +656,8 @@ export const HubMod = z.strictObject({
   inventory: z.looseObject({}).optional(),
   results: z.array(z.looseObject({})).max(20).optional(),
 })
-/**
- * The tools a thread session cannot run in its own process because they need main's live bridge (the Schedules service and
- * its Chronos, and the settings cards `config_propose` draws): it asks the hub, and the hub answers as the thread the connection proved, never one the request names.
- */
-export const HUB_RPC_TOOLS = [
-  'schedules_list',
-  'schedule_propose',
-  'schedule_run_start',
-  'schedule_run_done',
-  'config_propose',
-  'request_secret',
-  'wake_me',
-  'job_steps',
-  // files and pages a key-less thread session has the main bridge send (R0754 step 1b; hub/worker-files.ts)
-  'media_put',
-  'voice_put',
-  'page_begin',
-  'page_chunk',
-  'page_end',
-] as const
 export const HUB_RPC_MAX_TEXT = 100_000
-/** worker → hub: run one of HUB_RPC_TOOLS. `tool` is a plain string so a newer worker's tool is refused as one answer, not dropped. */
+/** worker → hub: run one of the tools that need main's live bridge (the Schedules service and its Chronos, the settings cards, files and pages). `tool` is a plain string so a newer worker's tool is refused as one answer, not dropped. */
 export const HubRpc = z.strictObject({
   t: z.literal('rpc'),
   id: z.string().min(1).max(64),
@@ -784,7 +753,6 @@ export const HubWorkerLine = z.discriminatedUnion('t', [
   HubRuleTake,
   HubRuleNotice,
 ])
-export type HubWorkerLineT = z.infer<typeof HubWorkerLine>
 
 /** hub → worker. */
 export const HubWelcome = z.strictObject({ t: z.literal('welcome'), thread_id: ThreadId })
@@ -854,7 +822,6 @@ export type HubHubLineT = z.infer<typeof HubHubLine>
 // field this build can't read is dropped, and `ready.workers_status` as a whole falls back to absent (frames.ts).
 export const GovernorState = z.enum(['ok', 'paused', 'park_all', 'off', 'unknown']).catch('unknown')
 export const WorkerStatusState = z.enum([...WorkerState.options, 'unknown']).catch('unknown')
-export type WorkerStatusStateT = z.infer<typeof WorkerStatusState>
 export const WorkerStatusFailure = z.enum([...WorkerFailure.options, 'unknown']).catch('unknown')
 
 /** What a session waits on the owner for, as `workers.status` carries it: a known prompt name or "a prompt", since when. */

@@ -2,13 +2,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   AppCsp,
-  AppToRelay,
-  BridgeToRelay,
   buildAppCsp,
   cspRelayHostProblem,
   McpCallToolResult,
   parseFrame,
-  RelayToApp,
   routes,
   verifyOwnerFrame,
 } from '../src/index.ts'
@@ -147,14 +144,13 @@ describe('app frames', () => {
   })
 
   it('AppToRelay rejects author app: an app cannot send a reply, and an owner frame cannot carry one', () => {
-    expect(AppToRelay.safeParse(fixtures['reply.app_view']).success).toBe(false)
-    expect(AppToRelay.safeParse(fixtures['reply.app_echo']).success).toBe(false)
-    expect(parseFrame(fixtures['reply.app_view'], { direction: 'app_to_relay' }).ok).toBe(false)
-    const f = { ...(fixtures.message as object), author: 'app', kind: 'app' }
-    expect(AppToRelay.safeParse(f).success).toBe(false)
+    const fromApp = (f: unknown) => parseFrame(f, { direction: 'app_to_relay' }).ok
+    expect(fromApp(fixtures['reply.app_view'])).toBe(false)
+    expect(fromApp(fixtures['reply.app_echo'])).toBe(false)
+    expect(fromApp({ ...(fixtures.message as object), author: 'app', kind: 'app' })).toBe(false)
     // the bridge can send them
-    expect(BridgeToRelay.safeParse(fixtures['reply.app_view']).success).toBe(true)
-    expect(RelayToApp.safeParse(fixtures['reply.app_echo']).success).toBe(true)
+    expect(parseFrame(fixtures['reply.app_view'], { direction: 'bridge_to_relay' }).ok).toBe(true)
+    expect(parseFrame(fixtures['reply.app_echo'], { direction: 'relay_to_app' }).ok).toBe(true)
   })
 })
 

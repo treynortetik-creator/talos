@@ -103,6 +103,10 @@ export function handleCaptureDrop(
   const thread = captureThread(o.client, m.thread_id)
   if (!thread) return Promise.resolve(ack(false, 'no_thread'))
   const store = useComposerStore
+  const path = `/t/${encodeURIComponent(thread)}`
+  const show = () => {
+    if (typeof location === 'undefined' || location.pathname !== path) o.nav(path) // already there: no extra history entry
+  }
   // A thread that already holds what one message carries would take the image out of the queue and leave it out. The Mac app
   // has no reason for that, so it is answered ok (the image was received) and the thread's composer says why it is not there.
   const waiting =
@@ -111,14 +115,12 @@ export function handleCaptureDrop(
   const limit = messageFileLimit(o.client.store.getState())
   if (waiting >= limit) {
     store.getState().setNotice(thread, notAddedWords(1, limit))
-    const path = `/t/${encodeURIComponent(thread)}`
-    if (typeof location === 'undefined' || location.pathname !== path) o.nav(path)
+    show()
     return Promise.resolve(ack(true))
   }
   const resetsAtStart = composerResets()
   store.getState().dropFiles(thread, [file], { focus: true })
-  const path = `/t/${encodeURIComponent(thread)}`
-  if (typeof location === 'undefined' || location.pathname !== path) o.nav(path) // already there: no extra history entry
+  show()
   return new Promise((resolve) => {
     let done = false
     const finish = (ok: boolean, reason?: Ack['reason']) => {

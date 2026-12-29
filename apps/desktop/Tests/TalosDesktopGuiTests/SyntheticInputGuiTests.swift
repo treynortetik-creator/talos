@@ -93,17 +93,6 @@ func guiKey(
 
 let ownPid = Int64(getpid())
 
-@Suite("Synthetic input: the Talos window", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
-@MainActor
-struct SyntheticInputGuiTests {
-  func window() -> WebNSWindow {
-    _ = NSApplication.shared
-    let w = WebNSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-    w.isReleasedWhenClosed = false
-    return w
-  }
-}
-
 /// R1-1, R1-2, R1-3: every terminal view in Talos drops what an agent sends. The terminal runs `cat` into a file, so what the
 /// owner's shell, the agent's pane or the sign-in prompt would have read is exactly what is in the file.
 @Suite("Synthetic input: terminals", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))

@@ -9,12 +9,10 @@ import {
 const att = { media_id: 'md_01HZX', name: 'notes.pdf', mime: 'application/pdf' }
 const bytes = new TextEncoder().encode('%PDF-1.4 hello')
 
-describe('safeFileName text extensions', () => {
-  it('still forces the type extension where the own one could run or render', () => {
-    expect(safeFileName('run.sh', 'text/plain')).toBe('run.txt')
-    expect(safeFileName('x.log', 'text/html')).toBe('x.html')
-    expect(safeFileName('photo.log', 'image/png')).toBe('photo.png')
-  })
+it('still forces the type extension where the own one could run or render', () => {
+  expect(safeFileName('run.sh', 'text/plain')).toBe('run.txt')
+  expect(safeFileName('x.log', 'text/html')).toBe('x.html')
+  expect(safeFileName('photo.log', 'image/png')).toBe('photo.png')
 })
 
 describe('safeFileName', () => {
@@ -76,10 +74,8 @@ describe('deliveryMode and the native share message', () => {
   })
 })
 
-describe('downloading an attached Office document (relay stores it as application/zip)', () => {
-  it('still turns a runnable or unknown archive extension into .zip', () => {
-    expect(safeFileName('tool.jar', 'application/zip')).toBe('tool.zip')
+it('still turns a runnable or unknown archive extension into .zip', () => {
+  expect(safeFileName('tool.jar', 'application/zip')).toBe('tool.zip')
 
-    expect(safeFileName('notes', 'application/zip')).toBe('notes.zip')
-  })
+  expect(safeFileName('notes', 'application/zip')).toBe('notes.zip')
 })

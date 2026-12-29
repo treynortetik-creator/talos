@@ -274,8 +274,7 @@ export function PhoneHeader({
           )}
         </button>
       )}
-      {/* Search in THIS thread (owner, 2026-11-22: it used to open the command palette). The palette is the keyboard's Cmd/Ctrl+K
-          on a computer only; the phone has none. */}
+      {/* Search in THIS thread. The palette is the keyboard's Cmd/Ctrl+K on a computer only; the phone has none. */}
       <button
         ref={searchRef}
         type="button"

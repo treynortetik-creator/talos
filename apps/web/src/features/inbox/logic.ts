@@ -25,7 +25,7 @@ export function tabCounts(items: InboxItemT[], offsets?: Record<InboxTab, number
 }
 
 /** `href` only for http(s) URLs that pass the protocol's `HttpsUrl`; anything else (javascript:, data:) is dropped. */
-export function safeHref(url: string | undefined): string | null {
+export function safeHref(url: string | null | undefined): string | null {
   if (!url) return null
   const r = HttpsUrl.safeParse(url)
   return r.success ? r.data : null

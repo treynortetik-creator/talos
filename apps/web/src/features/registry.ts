@@ -1,19 +1,14 @@
-// Lazy entry points for features owned by other work packages. Seam: frozen after WP0 (WP8 may edit).
-// WP6 imports from here only, so WP4 and WP7 can replace their placeholder components without touching the shell.
+// Lazy entry points: the shell imports the feature screens from here only.
 import { type ComponentType, lazy } from 'react'
 import type {
   AppEchoRowProps,
   AppViewCardProps,
   CardViewProps,
   ContextViewProps,
-  DriveScreenProps,
   EventRowProps,
-  InboxScreenProps,
-  MemoryScreenProps,
-  SearchScreenProps,
+  NoProps,
   SettingsSectionDef,
   SettingsSectionProps,
-  ShareScreenProps,
 } from './contracts.ts'
 
 function lazyNamed<P extends object, M extends Record<string, unknown>>(
@@ -23,12 +18,11 @@ function lazyNamed<P extends object, M extends Record<string, unknown>>(
   return lazy(async () => ({ default: (await load())[name] as ComponentType<P> }))
 }
 
-// WP7
 export const CardView = lazyNamed<CardViewProps, typeof import('./cards/index.tsx')>(
   () => import('./cards/index.tsx'),
   'CardView',
 )
-export const InboxScreen = lazyNamed<InboxScreenProps, typeof import('./inbox/index.tsx')>(
+export const InboxScreen = lazyNamed<NoProps, typeof import('./inbox/index.tsx')>(
   () => import('./inbox/index.tsx'),
   'InboxScreen',
 )
@@ -37,8 +31,7 @@ export const EventRow = lazyNamed<EventRowProps, typeof import('./inbox/index.ts
   'EventRow',
 )
 
-// v2 features (WP-V0 placeholders; WP-V3/V4/V5/V6 replace the screens)
-export const SearchScreen = lazyNamed<SearchScreenProps, typeof import('./search/index.tsx')>(
+export const SearchScreen = lazyNamed<NoProps, typeof import('./search/index.tsx')>(
   () => import('./search/index.tsx'),
   'SearchScreen',
 )
@@ -46,19 +39,19 @@ export const ContextView = lazyNamed<ContextViewProps, typeof import('./search/i
   () => import('./search/index.tsx'),
   'ContextView',
 )
-export const MemoryScreen = lazyNamed<MemoryScreenProps, typeof import('./memory/index.tsx')>(
+export const MemoryScreen = lazyNamed<NoProps, typeof import('./memory/index.tsx')>(
   () => import('./memory/index.tsx'),
   'MemoryScreen',
 )
-export const NyxScreen = lazyNamed<MemoryScreenProps, typeof import('./memory/NyxScreen.tsx')>(
+export const NyxScreen = lazyNamed<NoProps, typeof import('./memory/NyxScreen.tsx')>(
   () => import('./memory/NyxScreen.tsx'),
   'NyxScreen',
 )
-export const DriveScreen = lazyNamed<DriveScreenProps, typeof import('./drive/index.tsx')>(
+export const DriveScreen = lazyNamed<NoProps, typeof import('./drive/index.tsx')>(
   () => import('./drive/index.tsx'),
   'DriveScreen',
 )
-export const ShareScreen = lazyNamed<ShareScreenProps, typeof import('./share/index.tsx')>(
+export const ShareScreen = lazyNamed<NoProps, typeof import('./share/index.tsx')>(
   () => import('./share/index.tsx'),
   'ShareScreen',
 )

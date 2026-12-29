@@ -9,11 +9,11 @@ import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Badge, Button } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { ThreadOption } from '../../ui/ThreadOption.tsx'
-import { relativeTime, useNow } from '../cards/util.ts'
+import { useNow } from '../cards/util.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from '../settings/offline.ts'
 import { AGENT_TOOLS_LINK } from '../settings/settingsIndex.ts'
 import { patchFailure } from '../threads/manage/useThreadPatch.ts'
-import { ConnectionPanel } from './ConnectionPanel.tsx'
+import { ConnectionPanel, lastEventLine } from './ConnectionPanel.tsx'
 import { type Conn, statusWord, useCatalog, useConnection, useConnections } from './data.ts'
 import { IDENTITY_LINE, identityOf } from './slackBot.ts'
 import { IntegrationWizard, PickScreen } from './Wizard.tsx'
@@ -34,6 +34,7 @@ export function IntegrationsHub({ readOnly: readOnlyProp }: { readOnly?: boolean
     return (
       <IntegrationWizard
         {...(view.id ? { integrationId: view.id } : {})}
+        onOpen={(id) => setView({ kind: 'conn', id })}
         onDone={() => {
           conns.reload()
           setView({ kind: 'list' })
@@ -43,7 +44,13 @@ export function IntegrationsHub({ readOnly: readOnlyProp }: { readOnly?: boolean
   if (view.kind === 'conn')
     return (
       <div className="space-y-3">
-        <Button variant="ghost" onClick={() => setView({ kind: 'list' })}>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            conns.reload()
+            setView({ kind: 'list' })
+          }}
+        >
           ← Integrations
         </Button>
         <ConnectionDetail
@@ -100,7 +107,7 @@ export function IntegrationsHub({ readOnly: readOnlyProp }: { readOnly?: boolean
                     </span>
                   ) : null}
                   <span className="block text-sm text-text-2">
-                    {c.last_event_at ? `Last event ${relativeTime(c.last_event_at, now)} ago` : 'No events yet'}
+                    {c.last_event_at ? lastEventLine(c.last_event_at, now) : 'No events yet'}
                   </span>
                 </span>
                 <Badge tone={c.status === 'active' ? 'ok' : 'warn'}>{statusWord(c.status)}</Badge>

@@ -7,7 +7,15 @@
 // them and replays them once the bot is known, so nothing is lost; see `HELD_MAX_*` in the relay's ingest.ts).
 import { isRecord, parseJson, type SiblingConnection } from '../generic/common.ts'
 import type { NormalizeConnection, RawDelivery } from '../types.ts'
-import { botAppId, botAuthorization, botTeamId, botTeamOf, botUserId, identityOf, parseSlackMessage } from './events.ts'
+import {
+  botAppId,
+  botAuthorizationOf,
+  botTeamId,
+  botTeamOf,
+  botUserId,
+  identityOf,
+  parseSlackMessage,
+} from './events.ts'
 
 const BOT_USER_ID = /^[UW][A-Z0-9]{2,20}$/
 const APP_ID = /^A[A-Z0-9]{2,20}$/
@@ -32,7 +40,7 @@ export function slackLearn(
     const m = parseSlackMessage(raw, conn)
     return m && (m.botId || m.subtype === 'bot_message') ? { hold: 'held_bot_unknown' } : null
   }
-  const seen = botAuthorization(raw)
+  const seen = botAuthorizationOf(raw).user
   if (!BOT_USER_ID.test(seen)) return { refuse: 'not_bot' }
   const app = typeof j.api_app_id === 'string' && APP_ID.test(j.api_app_id) ? j.api_app_id : ''
   const knownBot = botUserId(conn)

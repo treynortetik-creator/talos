@@ -4,8 +4,9 @@
 // WebKit or browser version from the user agent, native or web, the restart count and (for a pause nobody asked for, a restart and
 // a give-up) the order of the audio-route call and play() as three ages in ms. Never a file name, URL, message text,
 // thread name or id: the caller does not pass one in, and `scrubProblem` is run over the result as for every report.
-import { newUlid, PROBLEM_LIMITS, type ProblemT, problemFingerprint, scrubProblem } from '@talos-app/protocol'
+import { newUlid, PROBLEM_LIMITS, type ProblemT } from '@talos-app/protocol'
 import { isNativeShell } from '../../lib/native.ts'
+import { finishProblem } from './capture.ts'
 import { problems } from './controller.ts'
 
 export type AudioTraceCode =
@@ -160,36 +161,25 @@ export type TraceEnv = Pick<ProblemT, 'versions' | 'device' | 'routes'> & { now:
 
 /** The Problem for one trace: named by its event, `frames` empty (there is no stack), the routes Problems already keeps. */
 export function buildAudioTrace(i: AudioTraceInput, env: TraceEnv, ua: string | undefined, native: boolean): ProblemT {
-  const draft: ProblemT = {
+  return finishProblem(env, {
     id: newUlid(),
-    source: 'web',
     kind: 'auto',
-    fingerprint: '0'.repeat(32),
-    at: new Date(env.now()).toISOString(),
     name: `Audio trace: ${i.code}`.slice(0, PROBLEM_LIMITS.nameChars),
     message: traceMessage(i, ua, native),
     frames: [],
-    versions: env.versions,
-    device: env.device,
-    routes: env.routes.slice(-PROBLEM_LIMITS.routes),
-    truncated: false,
-  }
-  const clean = scrubProblem(draft)
-  return { ...clean, fingerprint: problemFingerprint(clean) }
+  })
 }
 
 /** At most one entry per code per minute and TRACE_PER_MINUTE a minute in all (the session cap is the controller's, shared). */
 export class AudioTraceLimiter {
   private lastByCode = new Map<string, number>()
   private recent: number[] = []
-  held = 0
   constructor(private now: () => number) {}
   allow(code: string): boolean {
     const t = this.now()
     this.recent = this.recent.filter((x) => t - x < 60_000 && x <= t)
     const prev = this.lastByCode.get(code)
     if ((prev !== undefined && t - prev < TRACE_PER_CODE_MS && prev <= t) || this.recent.length >= TRACE_PER_MINUTE) {
-      this.held++
       return false
     }
     this.lastByCode.set(code, t)

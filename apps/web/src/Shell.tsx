@@ -20,6 +20,7 @@ import { useAnnounceNeedsYou } from './features/cards/useAnnounceNeedsYou.ts'
 import { useAwaitingOwner } from './features/cards/useAwaitingOwner.ts'
 import { DriveOffNotice } from './features/drive/DriveOffNotice.tsx'
 import { NotConnectedYet, useNeverConnected } from './features/health/NotConnectedYet.tsx'
+import { useNeedsYouCount } from './features/home/useHomeModel.ts'
 import { BootScreen } from './features/launch/BootScreen.tsx'
 import { FirstScreenDrawn, useLaunchCover } from './features/launch/useLaunchCover.ts'
 import { IdleAmphora } from './features/look/idle/IdleAmphora.tsx'
@@ -32,21 +33,20 @@ import { PaletteHost } from './features/palette/PaletteHost.tsx'
 import { usePalette } from './features/palette/store.ts'
 import { PaneColumn, TerminalOver } from './features/panes/Panes.tsx'
 import { useTerminalOver } from './features/panes/panesStore.ts'
-import { PHONE_QUERY, PhoneChrome } from './features/phone/PhoneChrome.tsx'
+import { PhoneChrome } from './features/phone/PhoneChrome.tsx'
 import { usePhonePanel } from './features/phone/phoneStore.ts'
 import { UpdateReady } from './features/pwa/UpdateReady.tsx'
 import { toggleSessionDock, useSessionDockOpen } from './features/session/dockPref.ts'
 import { SessionDock } from './features/session/SessionDock.tsx'
 import { SessionTrigger, useAgentPanel } from './features/session/SessionTrigger.tsx'
-import { useMediaQuery } from './features/settings/useMedia.ts'
+import { PHONE_QUERY, useMediaQuery } from './features/settings/useMedia.ts'
 import { BellArrival } from './features/start/BellArrival.tsx'
 import { DetailPanelContext } from './features/threads/DetailPanel.tsx'
-import { BottomBar, Sidebar, useNeedsYouCount } from './features/threads/Nav.tsx'
+import { BottomBar, Sidebar } from './features/threads/Nav.tsx'
 import { NEW_PROJECT_PATH, NEW_THREAD_PATH } from './features/threads/newThread.ts'
 import { toggleSidebar, useSidebarCollapsed } from './features/threads/sidebarPref.ts'
 import { ThreadBanner } from './features/threads/ThreadBanner.tsx'
 import { useAgentName, useVisibleThreads } from './features/threads/useThreads.ts'
-import { useApprovalOpen } from './lib/approvalOpen.ts'
 import { useTalos } from './lib/client.ts'
 import { useKeyboardLayout } from './lib/keyboardViewport.ts'
 import type { KeyEntry } from './lib/keymap.ts'
@@ -74,7 +74,6 @@ export function Shell() {
   const sessionSupported = useAgentPanel(sessionThread ?? undefined)
   const dockOpen = useSessionDockOpen()
   const terminalOver = useTerminalOver() !== null && !desktop
-  const approving = useApprovalOpen() // the approval sheet owns the screen: no toast viewport over it
   const folded = useSidebarCollapsed()
   const hidden = usePrivateDetailsHidden()
   useLayoutEffect(() => {
@@ -187,11 +186,11 @@ export function Shell() {
     }),
     [nav, threads, viewing, awaiting, desktop, hasSession],
   )
-  // The boxes this opens stay out of an open dialog and the approval sheet (a New thread editor must not be wiped by Cmd+K).
+  // The boxes this opens stay out of an open dialog (a New thread editor must not be wiped by Cmd+K).
   const handlers = useMemo(
     () => ({
       onAction: (entry: KeyEntry) => {
-        if (DIALOG_GUARDED.has(entry.id) && dialogOpen(approving)) return true
+        if (DIALOG_GUARDED.has(entry.id) && dialogOpen()) return true
         // The drawing editor over a picture holds navigation back until it is closed. The other boxes keep nothing the owner typed.
         // `topCard` is a `ui` entry that navigates too (to the top card).
         const navigates =
@@ -203,7 +202,7 @@ export function Shell() {
         return runAction(entry.act, ctx)
       },
     }),
-    [ctx, approving],
+    [ctx],
   )
   // Losing the fine pointer (a mouse unplugged) takes an open palette away; a narrow window alone does not.
   const finePointer = useMediaQuery('(any-pointer: fine)')
@@ -328,7 +327,7 @@ export function Shell() {
           viewing={viewing}
           ctx={ctx}
         />
-        {approving ? null : <ToastViewport />}
+        <ToastViewport />
       </DetailPanelContext.Provider>
     </ToastProvider>
   )

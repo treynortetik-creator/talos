@@ -1,4 +1,4 @@
-// The Sessions view's list item, its kinds and the `session_report` input (docs/CLAUDE-CODE.md C4.6). session.ts re-exports all of it.
+// The Sessions view's list item and its kinds (docs/CLAUDE-CODE.md C4.6). session.ts re-exports all of it.
 import { z } from 'zod'
 import { IsoTs, ThreadId } from './ids.ts'
 
@@ -38,17 +38,3 @@ export const SessionListItem = z
     path: ['output'],
     message: 'only background sessions have output',
   })
-export type SessionListItemT = z.infer<typeof SessionListItem>
-
-/** `session_report` tool input (C4.6). A url that is not https://claude.ai/… is dropped, never shown. */
-export const SessionReportInput = z.object({
-  kind: z.enum(['cloud', 'scheduled', 'headless', 'background', 'subagent']),
-  title: z.string().min(1).max(120),
-  url: z
-    .string()
-    .optional()
-    .transform((u) => (u !== undefined && isClaudeAiUrl(u) ? new URL(u).href : undefined)),
-  status: z.string().max(40).optional(),
-  thread_id: ThreadId,
-})
-export type SessionReportInputT = z.infer<typeof SessionReportInput>

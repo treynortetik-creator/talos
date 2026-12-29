@@ -3,13 +3,7 @@
 import { useState } from 'react'
 import type { TraceRaw } from '../../lib/traceClient.ts'
 import { cn } from '../../ui/cn.ts'
-
-const clock = (at: string): string => {
-  const d = new Date(at)
-  return Number.isNaN(d.getTime())
-    ? ''
-    : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-}
+import { time } from './logic.ts'
 
 function RawRow({ item, live }: { item: TraceRaw; live: boolean }) {
   const [open, setOpen] = useState(false)
@@ -31,7 +25,7 @@ function RawRow({ item, live }: { item: TraceRaw; live: boolean }) {
         <span className="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">
           {live ? `${type} (streaming)` : type}
         </span>
-        <span className="text-text-2">{live ? '' : clock(item.at)}</span>
+        <span className="text-text-2">{live ? '' : time(item.at)}</span>
       </button>
       {open && (
         <pre

@@ -8,7 +8,7 @@ import {
   alwaysToolRuleString,
   alwaysToolRuleStrings,
   alwaysToolRuleWarning,
-  CONFIG_PATCH_ALLOWLIST,
+  PHONE_PATCH_ENTRIES,
   projectRelativeRule,
   sessionRulesHash,
 } from '../src/index.ts'
@@ -80,7 +80,7 @@ describe('alwaysToolHash', () => {
 
 describe('the agent can never write the list', () => {
   it("is open to the owner's phone patch and closed to the agent", () => {
-    expect(CONFIG_PATCH_ALLOWLIST).toContain('always_allow_tools')
+    expect(PHONE_PATCH_ENTRIES).toContain('always_allow_tools')
     expect(AGENT_CONFIG_ALLOWLIST).not.toContain('always_allow_tools')
   })
 })

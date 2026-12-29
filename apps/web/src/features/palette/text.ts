@@ -6,11 +6,8 @@ export const PALETTE_TEXT = {
   searchHint: 'in all messages',
   close: 'Close',
   back: 'Back',
-  commands: 'Commands',
   recentGroup: 'Recent threads',
   restGroup: 'Everything else',
-  settingsGroup: 'Settings',
-  appearanceGroup: 'Appearance',
   current: 'current',
   runFailed: 'That did not go through.',
 } as const

@@ -345,17 +345,7 @@ export function dialogFallbackLine(kind: DialogKindT, where: DialogWhere): strin
       : `${what} Talos started the sign-in on ${where.machine}; its link is in this thread.`
   // the converted questions (a card with buttons): nothing here sends the owner to a terminal. The card is the way to answer; once it has
   // expired nothing is pressed, and the line says so
-  if (
-    kind === 'mcp_consent' ||
-    kind === 'dev_channels' ||
-    kind === 'bypass' ||
-    kind === 'tool_permission' ||
-    kind === 'agent_question' ||
-    kind === 'usage_limit' ||
-    kind === 'generic_select' ||
-    kind === 'account_switch'
-  )
-    return `${what} Its card expired without an answer, so nothing was pressed.`
+  if (kind !== 'trust') return `${what} Its card expired without an answer, so nothing was pressed.`
   // the folder question, the one that has to be answered on the agent's own screen
   return where.kind === 'mac'
     ? "This thread is waiting for you: should it trust this folder? Answer on your Mac: Settings → This Mac → Setup → Show my agent's screen, then pick this thread."

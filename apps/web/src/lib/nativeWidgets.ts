@@ -2,20 +2,13 @@
 // Screen web app or an older shell answers "no plugin", and then nothing on the page offers a Home Screen list. The plugin keeps the phone's
 // narrow key (protocol widgets.ts) in the Keychain and tells iOS to draw again; the page never gets the key back.
 import { WidgetKeyId } from '@talos-app/protocol'
-import { isNativeShell } from './native.ts'
+import { isNativeShell, nativePlugin } from './native.ts'
 
 type Method = (options?: Record<string, unknown>) => Promise<unknown>
 type Plugin = Partial<Record<'getStatus' | 'setKey' | 'choose' | 'refresh' | 'clear', Method>>
 
-function plugin(scope: unknown): Plugin | null {
-  try {
-    const p = (scope as { Capacitor?: { Plugins?: { TalosWidgets?: unknown } } } | null | undefined)?.Capacitor?.Plugins
-      ?.TalosWidgets
-    return isNativeShell(scope) && typeof p === 'object' && p !== null ? (p as Plugin) : null
-  } catch {
-    return null
-  }
-}
+const plugin = (scope: unknown): Plugin | null =>
+  isNativeShell(scope) ? nativePlugin<Plugin>(scope, 'TalosWidgets') : null
 
 /** Null when this app cannot put a list on the Home Screen. `have`: the name of the key it holds for this server. */
 export async function widgetsStatus(scope: unknown = globalThis): Promise<{ have?: string } | null> {

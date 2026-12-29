@@ -32,15 +32,16 @@ function stripEmphasis(s: string): string {
 function inline(line: string): string {
   const stash: string[] = []
   const hold = (v: string): string => `\u0000${stash.push(v) - 1}\u0000`
+  const fill = (v: string): string =>
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: placeholder delimiters
+    v.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => stash[Number(i)] ?? '')
   let s = line.replace(/`+([^`\n]+?)`+/g, (_m, code: string) => hold(code))
-  s = s.replace(/!\[([^\]\n]*)\]\(([^)\s]*)[^)]*\)/g, (_m, alt: string) => hold(`[image: ${alt}]`))
+  s = s.replace(/!\[([^\]\n]*)\]\(([^)\s]*)[^)]*\)/g, (_m, alt: string) => hold(`[image: ${fill(alt)}]`))
   s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)[^)]*\)/g, (_m, text: string, url: string) => {
-    const t = stripEmphasis(text)
+    const t = fill(stripEmphasis(text))
     return hold(t === url ? url : `${t} (${url})`)
   })
-  s = stripEmphasis(s)
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: placeholder delimiters
-  return s.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => stash[Number(i)] ?? '')
+  return fill(stripEmphasis(s))
 }
 
 function cells(row: string): string[] {

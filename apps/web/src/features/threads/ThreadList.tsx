@@ -1,6 +1,6 @@
 import type { ThreadT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { shortAge } from '../../lib/format.ts'
@@ -41,15 +41,9 @@ import { hasRow, useAgentName } from './useThreads.ts'
  * A thread with its own session: the session's line when it has something to say (waiting on the owner, working, stopped...),
  * else the last message (the owner's call on the mock, 2026-11-13). Only such threads run the session hooks.
  */
-function SessionOrPreview({ threadId, preview }: { threadId: string; preview: string }) {
+function SessionOrPreview({ threadId, preview }: { threadId: string; preview: ReactNode }) {
   const session = useSessionWords(threadId)
-  return rowShowsSession(session) ? (
-    <SessionLine words={session} />
-  ) : (
-    <span data-mask className="block truncate text-sm text-text-2">
-      {preview}
-    </span>
-  )
+  return rowShowsSession(session) ? <SessionLine words={session} /> : preview
 }
 
 function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?: boolean }) {
@@ -60,6 +54,11 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
   const attention = useNeedsYouCards(t.id).length > 0
   // at a larger text size the status drops below the name when both don't fit; else the name shrinks to a letter
   const bigText = TEXT_SIZE_PERCENT[useTextSize()] > 100
+  const preview = (
+    <span data-mask className="block truncate text-sm text-text-2">
+      {lastLine(last)}
+    </span>
+  )
   return (
     <li>
       <ThreadRowWithSettings
@@ -98,13 +97,7 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
               {status && status.state !== 'idle' ? <StatusWord state={status.state} /> : null}
             </span>
             <AgentMark thread={t} />
-            {t.session === 'dedicated' ? (
-              <SessionOrPreview threadId={t.id} preview={lastLine(last)} />
-            ) : (
-              <span data-mask className="block truncate text-sm text-text-2">
-                {lastLine(last)}
-              </span>
-            )}
+            {t.session === 'dedicated' ? <SessionOrPreview threadId={t.id} preview={preview} /> : preview}
           </span>
           <span className="flex shrink-0 flex-col items-end gap-1">
             <span className="font-mono text-xs tabular-nums text-text-2">{shortAge(last?.created_at)}</span>

@@ -549,14 +549,6 @@ function changeLines(
   return lines
 }
 
-/** The create card's lines about memory: what it keeps and what it widens. */
-function memoryLines(
-  d: { runner?: string | undefined; permissions?: string | undefined },
-  chronosMemory: ComposeScheduleCardOpts['chronosMemory'],
-): string[] {
-  return memoryBody(d, chronosMemory, null)
-}
-
 function settingsLines(
   d: {
     description: string
@@ -575,7 +567,8 @@ function settingsLines(
     `Model: ${d.model ?? 'default'}`,
     `Notify: ${d.notify}`,
     `Catch-up: ${d.catchup_min} min`,
-    ...(d.memory ? memoryLines(d, chronosMemory) : []),
+    // the create card's lines about memory: what it keeps and what it widens
+    ...(d.memory ? memoryBody(d, chronosMemory, null) : []),
     `Description: ${d.description || '(none)'}`,
   ]
 }

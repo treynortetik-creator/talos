@@ -64,6 +64,10 @@ export const FilesSentListFrame = frame('files.sent_list', {
   days: z.number().int().min(0).max(36500),
 })
 
+const DOC_MIME =
+  /^(?:application\/(?:pdf|msword|vnd\.ms-(?:excel|powerpoint)|vnd\.openxmlformats-officedocument\..+)|text\/(?:markdown|plain|csv))$/
+const DOC_EXT = /^(?:pdf|md|markdown|txt|csv|docx?|xlsx?|pptx?)$/
+
 /** The type group a file is in, from its kind, MIME type and name (an agent's file may carry a generic MIME type). */
 export function sentFileType(f: { kind: string; mime: string; name: string }): Exclude<FilesSentTypeT, 'all'> | null {
   const mime = f.mime.toLowerCase().split(';')[0]?.trim() ?? ''
@@ -71,15 +75,6 @@ export function sentFileType(f: { kind: string; mime: string; name: string }): E
   if (f.kind === 'html' || mime === 'text/html' || ext === 'html' || ext === 'htm') return 'pages'
   if (f.kind === 'image' || mime.startsWith('image/')) return 'images'
   if (f.kind === 'audio' || f.kind === 'voice_note' || mime.startsWith('audio/')) return 'audio'
-  if (
-    mime === 'application/pdf' ||
-    mime === 'text/markdown' ||
-    mime === 'text/plain' ||
-    ext === 'pdf' ||
-    ext === 'md' ||
-    ext === 'markdown' ||
-    ext === 'txt'
-  )
-    return 'docs'
+  if (DOC_MIME.test(mime) || DOC_EXT.test(ext)) return 'docs'
   return null
 }

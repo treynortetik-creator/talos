@@ -15,15 +15,8 @@ export function effectiveModelList(configured: readonly string[], rowOptions: re
 }
 
 const CREDIT_MODELS = /^(best|fable)(\[|$)|^claude-fable-/
-export function modelSwitchNotes(value: string): { reread: string; default_note: string; credits?: string } {
-  return {
-    reread: 'Switching re-reads the whole conversation: the next turn is slower and uses more of your limits.',
-    default_note: 'Also becomes the default for new sessions.',
-    ...(CREDIT_MODELS.test(value)
-      ? { credits: 'May use usage credits. The consent prompt appears only at the Mac.' }
-      : {}),
-  }
-}
+/** Whether switching to this model may use usage credits (the consent prompt appears only at the Mac). */
+export const modelUsesCredits = (value: string): boolean => CREDIT_MODELS.test(value)
 
 /** Effort changes keep the cache without asking only on these models (prompt-caching docs); anything else may ask. */
 export function effortKeepsCache(modelId: string | undefined): boolean {

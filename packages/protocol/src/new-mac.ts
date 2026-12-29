@@ -107,11 +107,9 @@ const Named = z.object({ id: Id, pubkey: PubKey })
 
 export const newMacRouteDefs = {
   newMacAsk: {
-    id: 'newMacAsk',
     method: 'POST',
     path: '/bridge/new-mac',
     auth: 'new-mac',
-    owner: 'WP2',
     req: z.object({
       v: z.literal(1),
       host: z.string().min(1).max(260),
@@ -138,49 +136,39 @@ export const newMacRouteDefs = {
     note: 'unsigned by any trusted key, rate limited; sig = Ed25519 by pubkey (newMacSigString). An empty id starts a request nobody sees until the owner signs in on that Mac; with an id it only says how that request stands. After the yes the answer names the paired devices, so that the new Mac trusts them too.',
   },
   newMacSignInOptions: {
-    id: 'newMacSignInOptions',
     method: 'POST',
     path: '/api/auth/new-mac/options',
     auth: 'none',
-    owner: 'WP2',
     req: Named,
     res: z.object({ options: Opaque, name: z.string() }),
     note: 'the passkey challenge for the owner signing in on the new Mac; it fits this one request. The page shows no words: only Talos on the new Mac does',
   },
   newMacSignIn: {
-    id: 'newMacSignIn',
     method: 'POST',
     path: '/api/auth/new-mac/verify',
     auth: 'none',
-    owner: 'WP2',
     req: Named.extend({ response: Opaque }),
     res: z.object({ ok: z.literal(true) }),
     note: 'makes the request visible to the connected devices; signs nobody in and sets no cookie',
   },
   newMacStatus: {
-    id: 'newMacStatus',
     method: 'GET',
     path: '/api/new-mac',
     auth: 'session',
-    owner: 'WP2',
     res: NewMacStatus,
   },
   newMacAnswerOptions: {
-    id: 'newMacAnswerOptions',
     method: 'POST',
     path: '/api/new-mac/options',
     auth: 'session',
-    owner: 'WP2',
     req: z.object({ id: Id }),
     res: Opaque,
     note: 'the passkey challenge for a yes; it fits this request and this session',
   },
   newMacAnswer: {
-    id: 'newMacAnswer',
     method: 'POST',
     path: '/api/new-mac/answer',
     auth: 'session',
-    owner: 'WP2',
     req: z.discriminatedUnion('yes', [
       z.object({ id: Id, yes: z.literal(false) }),
       z.object({ id: Id, yes: z.literal(true), response: Opaque, sig: z.string().length(86) }),

@@ -79,7 +79,6 @@ export function ThreadSettings({
   const [menu, setMenu] = useState(false)
   const [curtain, setCurtain] = useState(false)
   const traceId = useTraceId(thread.id)
-  const curtainOn = traceId !== undefined
   const btn = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
   useLegacySettingsLink(thread.id)
@@ -228,7 +227,7 @@ export function ThreadSettings({
               </button>
             )}
             {/* an SDK thread keeps a trace of what its session did, and Main one for all the threads it answers */}
-            {curtainOn && (
+            {traceId !== undefined && (
               <button
                 type="button"
                 role="menuitem"

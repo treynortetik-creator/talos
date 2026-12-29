@@ -2,7 +2,7 @@
 // of tools, the words, and one row for what is attached. Preview opens the tick box for each automatic part and the exact
 // text that will be sent. The phone draws in the first ink; it has no ink picker.
 import { Button, DialogDescription, DialogTitle } from '../../ui/index.ts'
-import { CheckRow, PicturePane, PreviewBox, SendStatus, WentWrong } from './Parts.tsx'
+import { AttachedRows, PicturePane, PreviewBox, SendStatus, WentWrong } from './Parts.tsx'
 import { Tools } from './Tools.tsx'
 import { BUG_TEXT } from './text.ts'
 import type { Reporter } from './useReporter.ts'
@@ -33,15 +33,7 @@ export function PhoneLayout({ r }: { r: Reporter }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3.5 px-4 pt-3.5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           <PicturePane r={r} fit />
-          <Tools
-            layout="row"
-            tool={r.tool}
-            setTool={r.setTool}
-            ink={r.ink}
-            setInk={r.setInk}
-            canUndo={r.marks.length > 0}
-            undo={r.undo}
-          />
+          <Tools layout="row" r={r} />
           <WentWrong r={r} rows={3} />
           <div className="flex min-h-11 items-center justify-between gap-3 rounded-button bg-surface-2 px-3 text-sm text-text-2">
             <span id={`${r.ids.m}-row`}>{BUG_TEXT.phone.previewRow}</span>
@@ -56,18 +48,7 @@ export function PhoneLayout({ r }: { r: Reporter }) {
             </button>
           </div>
           {unavailable ? <p className="-mt-2 text-xs text-text-2">{BUG_TEXT.unavailable}</p> : null}
-          {r.showPreview ? (
-            <section aria-labelledby={`${r.ids.m}-h`} className="flex flex-col">
-              <h3 id={`${r.ids.m}-h`} className="mb-1 text-sm font-semibold">
-                {BUG_TEXT.attached}
-              </h3>
-              <CheckRow r={r} k="versions" label={BUG_TEXT.versions} touch />
-              <CheckRow r={r} k="thread" label={BUG_TEXT.threadScreen} touch />
-              <CheckRow r={r} k="errors" label={BUG_TEXT.recentErrors(r.errorCount)} touch />
-              <CheckRow r={r} k="logs" label={BUG_TEXT.logs} touch />
-              <CheckRow r={r} k="messages" label={BUG_TEXT.messages} disabled={!r.hasThread} touch />
-            </section>
-          ) : null}
+          {r.showPreview ? <AttachedRows r={r} touch /> : null}
           <PreviewBox r={r} />
           <SendStatus r={r} />
           <p className="text-xs leading-normal text-text-2">{BUG_TEXT.phone.privacy}</p>

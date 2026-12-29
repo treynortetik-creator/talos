@@ -15,7 +15,7 @@ import {
 } from '@talos-app/protocol'
 import { reportCaught } from '../features/problems/controller.ts'
 import { createHttp } from './http.ts'
-import { isNativeShell } from './native.ts'
+import { isNativeShell, listenToPlugin, nativePlugin } from './native.ts'
 
 type Method = (options?: Record<string, unknown>) => Promise<unknown>
 type Listener = (event: unknown) => void
@@ -23,15 +23,7 @@ type Plugin = Partial<Record<'getStatus' | 'register' | 'unregister', Method>> &
   addListener?: (event: string, cb: Listener) => Promise<{ remove?: () => unknown }> | { remove?: () => unknown }
 }
 
-function plugin(scope: unknown): Plugin | null {
-  try {
-    const p = (scope as { Capacitor?: { Plugins?: { TalosPush?: unknown } } } | null | undefined)?.Capacitor?.Plugins
-      ?.TalosPush
-    return typeof p === 'object' && p !== null ? (p as Plugin) : null
-  } catch {
-    return null
-  }
-}
+const plugin = (scope: unknown) => nativePlugin<Plugin>(scope, 'TalosPush')
 
 /** True inside the iPhone shell, when this build of the shell has the push plugin. */
 export function nativePushAvailable(scope: unknown = globalThis): boolean {
@@ -125,42 +117,21 @@ export function onNativePushAction(
   nav: (path: string, opts?: { arm?: string; approve?: string }) => void,
   scope: unknown = globalThis,
 ): () => void {
-  try {
-    const p = plugin(scope)
-    if (!nativePushAvailable(scope) || typeof p?.addListener !== 'function') return () => {}
-    let removed = false
-    let handle: { remove?: () => unknown } | null = null
-    const attach = p.addListener('action', (event) => {
-      const e = event as { navigate?: unknown; action?: unknown; approve?: unknown } | null
-      const path = NativeNavigate.shape.path.safeParse(e?.navigate)
-      if (!path.success) return
-      // Approve on a card opens that card armed: it is shown with its button focused, waiting for a tap in the app.
-      // Nothing approves by itself.
-      // Only a bare /card/<id> path can be armed. Open, and every other path, never is.
-      // The arm travels in memory (the second argument), never in the URL: a link in agent text cannot carry it.
-      if (e?.action === 'approve' && CARD_PATH.test(path.data)) {
-        const arm = path.data.slice('/card/'.length)
-        const approve = typeof e.approve === 'string' && APPROVE_TOKEN.test(e.approve) ? e.approve : undefined
-        nav(path.data, approve ? { arm, approve } : { arm })
-      } else nav(path.data)
-    })
-    void Promise.resolve(attach)
-      .then((h) => {
-        handle = h ?? null
-        if (removed) void handle?.remove?.()
-      })
-      .catch(() => {})
-    return () => {
-      removed = true
-      try {
-        void handle?.remove?.()
-      } catch {
-        /* nothing to remove */
-      }
-    }
-  } catch {
-    return () => {}
-  }
+  if (!nativePushAvailable(scope)) return () => {}
+  return listenToPlugin(plugin(scope), 'action', (event) => {
+    const e = event as { navigate?: unknown; action?: unknown; approve?: unknown } | null
+    const path = NativeNavigate.shape.path.safeParse(e?.navigate)
+    if (!path.success) return
+    // Approve on a card opens that card armed: it is shown with its button focused, waiting for a tap in the app.
+    // Nothing approves by itself.
+    // Only a bare /card/<id> path can be armed. Open, and every other path, never is.
+    // The arm travels in memory (the second argument), never in the URL: a link in agent text cannot carry it.
+    if (e?.action === 'approve' && CARD_PATH.test(path.data)) {
+      const arm = path.data.slice('/card/'.length)
+      const approve = typeof e.approve === 'string' && APPROVE_TOKEN.test(e.approve) ? e.approve : undefined
+      nav(path.data, approve ? { arm, approve } : { arm })
+    } else nav(path.data)
+  })
 }
 
 /**

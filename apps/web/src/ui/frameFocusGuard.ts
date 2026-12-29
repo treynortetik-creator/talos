@@ -197,7 +197,6 @@ export function createFrameFocusGuard(env: FocusGuardEnv) {
   win.addEventListener('blur', onWindowBlur)
   win.addEventListener('focus', onWindowFocus)
   return {
-    check: () => check(),
     /** `onHold` runs when this frame keeps taking focus back; the caller hides it. Returns the undo. */
     watch(frame: Element, onHold: () => void) {
       watchers.set(frame, onHold)

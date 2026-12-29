@@ -34,10 +34,8 @@ export interface PanelDraw {
 /** The app's black and cream, from tokens.css (dark values): the panels that are not a real screen use them. */
 export const INK = {
   bg: '#141110',
-  surface: '#1c1815',
   line: '#3a3128',
   text: '#f3e6cf',
-  text2: '#b8a68e',
   accent: '#d9692b',
 } as const
 export const MONO = "'JetBrains Mono Variable', ui-monospace, monospace"

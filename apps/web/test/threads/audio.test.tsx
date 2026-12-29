@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
 import {
   __resetAudioForTests,
-  audioElement,
   audioPlayer,
   getAudioState,
   POSITIONS_KEY,
@@ -85,7 +84,7 @@ describe('audio player', () => {
 
   /** The element reports a clip of `duration` seconds, `at` seconds in. */
   function media(duration: number, at = 0) {
-    const a = audioElement()
+    const a = audioPlayer.element()
     const clock = { t: at }
     Object.defineProperty(a, 'duration', { configurable: true, get: () => duration })
     Object.defineProperty(a, 'readyState', { configurable: true, get: () => 4 })
@@ -108,58 +107,52 @@ describe('audio player', () => {
     }
   }
 
-  describe('saved position', () => {
-    it('a reload resumes from the saved spot once the metadata is in', () => {
-      const a = att()
-      localStorage.setItem(POSITIONS_KEY, JSON.stringify([[a.media_id, 30, Date.now()]]))
-      // "reload": the module state is rebuilt from storage
-      __resetAudioForTests()
-      audioPlayer.open(item(a), src(a))
-      const m = media(120)
-      m.meta()
-      expect(m.pos()).toBe(30)
-      expect(getAudioState().cur).toBe(30)
-    })
+  it('a reload resumes from the saved spot once the metadata is in', () => {
+    const a = att()
+    localStorage.setItem(POSITIONS_KEY, JSON.stringify([[a.media_id, 30, Date.now()]]))
+    // "reload": the module state is rebuilt from storage
+    __resetAudioForTests()
+    audioPlayer.open(item(a), src(a))
+    const m = media(120)
+    m.meta()
+    expect(m.pos()).toBe(30)
+    expect(getAudioState().cur).toBe(30)
   })
 
-  describe('the queue follows him out of the thread', () => {
-    it('the next notes play after the row is gone, and the last one ends the dock', () => {
-      const rec = recordPlatform()
-      const [x, y, z] = [att(), att(), att()] as [AttachmentRefT, AttachmentRefT, AttachmentRefT]
-      audioPlayer.open(item(x, 'm_x'), src(x), [item(y, 'm_y'), item(z, 'm_z')])
-      const m = media(120)
-      m.meta()
-      // nothing is mounted: no row, no Timeline
-      m.end()
-      expect(getAudioState().item?.key).toBe('m_y')
-      expect(audioElement().getAttribute('src')).toBe(src(y))
-      expect(rec()).toBe(true)
-      m.end()
-      expect(getAudioState().item?.key).toBe('m_z')
-      m.end()
-      expect(getAudioState().item).toBeNull()
-    })
+  it('the next notes play after the row is gone, and the last one ends the dock', () => {
+    const rec = recordPlatform()
+    const [x, y, z] = [att(), att(), att()] as [AttachmentRefT, AttachmentRefT, AttachmentRefT]
+    audioPlayer.open(item(x, 'm_x'), src(x), [item(y, 'm_y'), item(z, 'm_z')])
+    const m = media(120)
+    m.meta()
+    // nothing is mounted: no row, no Timeline
+    m.end()
+    expect(getAudioState().item?.key).toBe('m_y')
+    expect(audioPlayer.element().getAttribute('src')).toBe(src(y))
+    expect(rec()).toBe(true)
+    m.end()
+    expect(getAudioState().item?.key).toBe('m_z')
+    m.end()
+    expect(getAudioState().item).toBeNull()
   })
 
-  describe('sign-out and unread', () => {
-    it('clearLocalData stops playback, clears the session and drops the saved positions', async () => {
-      const rec = recordPlatform()
-      const a = att()
-      audioPlayer.open(item(a), src(a))
-      const m = media(120)
-      m.meta()
-      m.at(33)
-      audioPlayer.pause()
-      audioPlayer.resume()
-      expect(localStorage.getItem(POSITIONS_KEY)).not.toBeNull()
-      await clearLocalData({ clear: async () => {} } as never)
-      expect(getAudioState().item).toBeNull()
-      expect(getAudioState().playing).toBe(false)
-      expect(localStorage.getItem(POSITIONS_KEY)).toBeNull()
-      expect(savedPosition(a.media_id)).toBe(0)
-      expect(rec()).toBe(false)
-      expect(audioElement().hasAttribute('src')).toBe(false)
-    })
+  it('clearLocalData stops playback, clears the session and drops the saved positions', async () => {
+    const rec = recordPlatform()
+    const a = att()
+    audioPlayer.open(item(a), src(a))
+    const m = media(120)
+    m.meta()
+    m.at(33)
+    audioPlayer.pause()
+    audioPlayer.resume()
+    expect(localStorage.getItem(POSITIONS_KEY)).not.toBeNull()
+    await clearLocalData({ clear: async () => {} } as never)
+    expect(getAudioState().item).toBeNull()
+    expect(getAudioState().playing).toBe(false)
+    expect(localStorage.getItem(POSITIONS_KEY)).toBeNull()
+    expect(savedPosition(a.media_id)).toBe(0)
+    expect(rec()).toBe(false)
+    expect(audioPlayer.element().hasAttribute('src')).toBe(false)
   })
 })
 
@@ -197,7 +190,7 @@ describe('now playing native', () => {
   })
 
   function media(duration: number, at = 0) {
-    const a = audioElement()
+    const a = audioPlayer.element()
     const clock = { t: at }
     Object.defineProperty(a, 'duration', { configurable: true, get: () => duration })
     Object.defineProperty(a, 'readyState', { configurable: true, get: () => 4 })
@@ -257,21 +250,19 @@ describe('now playing native', () => {
     return { s, m, it }
   }
 
-  describe('D37: lock-screen commands reach the dock', () => {
-    it('pause, play, skip and scrub from the lock screen drive the dock', async () => {
-      const { s, m } = await playClip()
-      m.at(30)
-      s.press({ action: 'pause' })
-      expect(audioPlayer.state().playing).toBe(false)
-      s.press({ action: 'play' })
-      await settled()
-      expect(audioPlayer.state().playing).toBe(true)
-      s.press({ action: 'seekforward' })
-      expect(audioPlayer.state().cur).toBe(40)
-      s.press({ action: 'seekbackward' })
-      expect(audioPlayer.state().cur).toBe(30)
-      s.press({ action: 'seekto', position: 75 })
-      expect(audioPlayer.state().cur).toBe(75)
-    })
+  it('pause, play, skip and scrub from the lock screen drive the dock', async () => {
+    const { s, m } = await playClip()
+    m.at(30)
+    s.press({ action: 'pause' })
+    expect(audioPlayer.state().playing).toBe(false)
+    s.press({ action: 'play' })
+    await settled()
+    expect(audioPlayer.state().playing).toBe(true)
+    s.press({ action: 'seekforward' })
+    expect(audioPlayer.state().cur).toBe(40)
+    s.press({ action: 'seekbackward' })
+    expect(audioPlayer.state().cur).toBe(30)
+    s.press({ action: 'seekto', position: 75 })
+    expect(audioPlayer.state().cur).toBe(75)
   })
 })

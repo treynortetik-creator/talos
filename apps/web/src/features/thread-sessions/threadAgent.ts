@@ -10,7 +10,7 @@ import {
   UNREADABLE_AGENT,
   type WorkersStatusT,
 } from '@talos-app/protocol'
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { useThreadSessionsSupported, useWorkersStatus } from './store.ts'
 
@@ -46,6 +46,21 @@ export function useThreadAgent(threadId: string | undefined): OfferedAgentT | un
 export function useAnswererName(threadId: string): string {
   const own = useTalos((s) => s.config?.agent.name ?? 'Talos')
   return useThreadAgent(threadId)?.name ?? own
+}
+
+/** The same name for any thread, to be asked per row. */
+export function useAnswererNames(): (threadId: string) => string {
+  const own = useTalos((s) => s.config?.agent.name ?? 'Talos')
+  const threads = useTalos((s) => s.threads)
+  const status = useWorkersStatus()
+  return useCallback(
+    (threadId) =>
+      threadAgentOf(
+        threads.find((t) => t.id === threadId),
+        status,
+      )?.name ?? own,
+    [own, threads, status],
+  )
 }
 
 /** The agents a new thread can have now; empty while there is nothing to choose. */

@@ -1,7 +1,6 @@
-// WP-A1 bridge half (docs/SUBAGENTS.md 5.2, 5.3) through the REAL bridge: the MAC covers `agents`, hello advertises it,
-// session.agents reaches only a relay with `agents/1`, nothing lands in history.sqlite or the outbox, session.state stays
-// main's nine capabilities, and `agent_stop` passes the policy only for a live stoppable row of this session. Plus the
-// tee and its installer. The behavioural contract (throttle, beat, lapse, trim) is test-contract/agents.contract.vitest.ts.
+// WP-A1 bridge half (docs/SUBAGENTS.md 5.2, 5.3) through the REAL bridge: the MAC covers `agents`, hello advertises it, session.agents
+// reaches only a relay with `agents/1`, nothing lands in history.sqlite or the outbox, session.state stays main's nine capabilities,
+// and `agent_stop` passes only for a live stoppable row of this session. Plus the tee and its installer (contract: test-contract/agents.contract.vitest.ts).
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

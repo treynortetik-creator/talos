@@ -8,12 +8,10 @@ import { showFolded } from './cardsFold.tsx'
 import { markOwnerScroll } from './ownerScroll.ts'
 
 /**
- * Brings a card of the thread timeline into view, its top just under the top of the conversation (its scroll margin). Not the middle: until its code has
- * loaded a card is a short placeholder, and a tap then (a slow phone, the first card of a session) centred the placeholder;
- * the card then grew downward out of view. From the top it grows into the space below it.
- * Instant, not smooth (like the timeline's own jumps): the timeline follows the bottom until a scroll event says the view
- * has left the end, and the first steps of a smooth scroll are still near the end. Content that grew then (the cards' code
- * arriving) was followed, and the view went back to the bottom with the card out of sight.
+ * Brings a card of the thread timeline into view, its top just under the top of the conversation (its scroll margin).
+ * Top, not middle: until its code has loaded a card is a short placeholder that then grows downward; from the top it grows
+ * into the space below it. Instant, not smooth: the timeline follows the bottom until a scroll event says the view has left
+ * the end, and a smooth scroll starts near the end, so growing content would pull the view back down.
  */
 export function scrollToCard(cardId: string | undefined) {
   if (!cardId) return
@@ -35,10 +33,7 @@ export function NeedsYouChip({ threadId }: { threadId: string }) {
       onClick={() => scrollToCard(pending[0]?.id)}
       className="-my-2 grid min-h-11 min-w-11 shrink-0 place-items-center rounded-pill"
     >
-      <span
-        data-chip-face
-        className="inline-flex items-center gap-1 rounded-pill border border-line bg-surface px-2 py-0.5 text-xs font-medium leading-tight text-text"
-      >
+      <span className="inline-flex items-center gap-1 rounded-pill border border-line bg-surface px-2 py-0.5 text-xs font-medium leading-tight text-text">
         <StatusDot shape="solid" size={8} className="text-warn" />
         {n}
       </span>

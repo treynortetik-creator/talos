@@ -1,5 +1,5 @@
 // The plain names of a model and an effort level. The value sent to the Mac is never changed here, only what is shown.
-import { modelSwitchNotes, type SessionInventoryT, type SessionStateT } from '@talos-app/protocol'
+import { modelUsesCredits, type SessionInventoryT, type SessionStateT } from '@talos-app/protocol'
 import { titleCase } from './logic.ts'
 
 /** `opus` is "Opus", `opus[1m]` "Opus (1M)", `claude-sonnet-5-5-20260901` "Sonnet 5.5"; a name of another shape stays as it is. */
@@ -33,4 +33,4 @@ export const thinkingName = (level: string): string => THINKING_NAMES[level] ?? 
 export const REREAD_NOTE =
   'Switching re-reads the whole conversation: the next answer is slower and uses more of your limits.'
 export const costNote = (value: string): string | undefined =>
-  modelSwitchNotes(value).credits && 'May cost extra. You are asked to agree at the Mac.'
+  modelUsesCredits(value) ? 'May cost extra. You are asked to agree at the Mac.' : undefined

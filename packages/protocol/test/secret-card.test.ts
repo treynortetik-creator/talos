@@ -1,7 +1,7 @@
 // The private card for a password or key (#2464): the seal, the frames and the kind. Values here are made up and obviously fake.
 import { describe, expect, it } from 'vitest'
 import { cardOffersAlways } from '../src/config-propose.ts'
-import { FRAME_TABLE, frameRow, V2_READ_OWNER_FRAME_TYPES } from '../src/frame-table.ts'
+import { FRAME_TABLE, V2_READ_OWNER_FRAME_TYPES } from '../src/frame-table.ts'
 import { parseFrame } from '../src/frames.ts'
 import { CARD_KIND_TABLE, isAgentCardKind } from '../src/models.ts'
 import { newSecretKeyPair, openSecret, sealSecret, trimPastedLineEnd } from '../src/secret-card.ts'
@@ -66,13 +66,13 @@ describe('the frames', () => {
   }
 
   it('is signed, never durable, never queued: an ephemeral request answered to the asking socket', () => {
-    expect(frameRow('secret.give')).toMatchObject({
+    expect(FRAME_TABLE['secret.give']).toMatchObject({
       signed: 'owner',
       durable: false,
       consume: 'none',
       ephemeral: 'read',
     })
-    expect(frameRow('secret.result')).toMatchObject({ signed: null, durable: false, toApps: false })
+    expect(FRAME_TABLE['secret.result']).toMatchObject({ signed: null, durable: false, toApps: false })
     expect(V2_READ_OWNER_FRAME_TYPES).toContain('secret.give')
     expect(FRAME_TABLE['secret.give'].live).toBe(true)
   })

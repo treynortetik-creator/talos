@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { createRef } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { resetEditDraftsForTests, saveEditDraft } from '../../src/features/cards/editDrafts.ts'
+import { resetEditDrafts, saveEditDraft } from '../../src/features/cards/editDrafts.ts'
 import { resetComposer, useComposerStore } from '../../src/features/composer/composerStore.ts'
 import type { FindRequest } from '../../src/features/find/ThreadFind.tsx'
 import { resetFailedTaps } from '../../src/features/threads/ChoiceButtons.tsx'
@@ -22,7 +22,7 @@ import { armed } from '../helpers/arm.ts'
 // jsdom has no layout: what is drawn is read from the row's class, and where things land is proved in a real engine.
 describe('cards fold', () => {
   afterEach(() => {
-    resetEditDraftsForTests()
+    resetEditDrafts()
     localStorage.clear()
     vi.restoreAllMocks()
   })

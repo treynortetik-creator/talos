@@ -69,9 +69,6 @@ export async function inSlices(
     if (signal?.aborted) await stop
     if (pace) await race(pace())
     if (signal?.aborted) await stop
-    try {
-      performance.mark('look:warm-slice')
-    } catch {}
     await race(Promise.resolve(step()))
   }
 }
@@ -111,17 +108,6 @@ function measureText(font: string, s: string): number {
   return measureCtx.measureText(s).width
 }
 
-const mark = (name: string, start: number) => {
-  try {
-    performance.measure(name, { start, end: performance.now() })
-  } catch {}
-}
-
-/**
- * Draws the panels now: the screen being left and the one being arrived at as the page really laid them out (the fallback lays
- * recent messages out itself when the real screen could not be read), every other panel with a thread on it as its name only.
- * Times go to the performance timeline as look:layout-read-incoming and look:panels-drawn.
- */
 /** A drawn panel's texture is the size it has on screen at rest, in device pixels: about one texel to one pixel. */
 function restTexture(o: StageOptions, slot: number) {
   const r = restRect(SLOT_SPECS[slot] as SlotSpec, o.viewport)
@@ -137,6 +123,10 @@ function restTexture(o: StageOptions, slot: number) {
  */
 export const SETTLE_MS = 150
 
+/**
+ * Draws the panels now: the screen being left and the one being arrived at as the page really laid them out (the fallback lays
+ * recent messages out itself when the real screen could not be read), every other panel with a thread on it as its name only.
+ */
 async function drawPanels(
   jar: Jar,
   o: StageOptions,
@@ -148,10 +138,7 @@ async function drawPanels(
   await new Promise((r) => setTimeout(r, SETTLE_MS))
   check() // another switch (or the end of the stage) may have come meanwhile: then nothing is drawn on the jar
   const fallback = (e: Endpoint): PanelDraw => rowsDraw(e.title, e.rows ?? [], measureText)
-  const readStart = performance.now()
   const incoming = o.to.read?.() ?? null
-  mark('look:layout-read-incoming', readStart)
-  if (!incoming) performance.mark('look:panel-fallback-layout')
   // icons turned into pictures finish decoding a moment after they are read; wait for them, but not for long
   let giveUp: ReturnType<typeof setTimeout> | undefined
   await Promise.race([
@@ -166,13 +153,9 @@ async function drawPanels(
   const outgoing = o.from.draw ?? fallback(o.from)
   // Each step is its own task, with the event loop given back between them: no single draw holds the page for long, and none runs
   // inside an animation frame (the stage is built while the old screen shrinks into its panel, which the compositor animates).
-  let total = 0
   const step = async (work: () => void) => {
     check()
-    const t = performance.now()
     work()
-    total += performance.now() - t
-    mark('look:panel-step', t)
     await yieldToMain()
   }
   await step(() => jar.setPanel(from, outgoing, restTexture(o, from), true))
@@ -184,9 +167,6 @@ async function drawPanels(
     const i = Number(k)
     if (i !== from && i !== to) await step(() => jar.setPanel(i, nameOnlyDraw(name), SMALL_TEXTURE))
   }
-  try {
-    performance.measure('look:panels-drawn', { start: performance.now() - total, end: performance.now() })
-  } catch {}
   return arriving
 }
 
@@ -292,10 +272,17 @@ export async function createWarmStage(w: WarmOptions): Promise<WarmStage> {
   let disposed = false
   let decal: Decal | null = null
   let preparing: Promise<void> | null = null
+  /** Nobody sees the canvas: it is a dot meanwhile. At the window's size its buffers hold well over a hundred megabytes. */
+  let parked = false
+  const park = () => {
+    parked = true
+    r.setSize(1, 1, false)
+  }
   /** Sizes the renderer and camera to a screen (only when it differs from what they have). */
   const fit = (viewport: Viewport, pixelRatioNow: number) => {
     const pr = Math.min(pixelRatioNow, 2)
-    if (viewport.w === vp.w && viewport.h === vp.h && pr === pixelRatio) return
+    if (!parked && viewport.w === vp.w && viewport.h === vp.h && pr === pixelRatio) return
+    parked = false
     vp = viewport
     pixelRatio = pr
     r.setPixelRatio(pr)
@@ -303,6 +290,7 @@ export async function createWarmStage(w: WarmOptions): Promise<WarmStage> {
     camera.aspect = vp.w / vp.h
     camera.updateProjectionMatrix()
   }
+  park()
 
   return {
     canvas: c,
@@ -314,7 +302,6 @@ export async function createWarmStage(w: WarmOptions): Promise<WarmStage> {
         if (disposed || lost) throw notReady()
       }
       j.resetPanels() // a switch that was cut short may have left its panels
-      delete c.dataset.lookReady
       if (decal) decal.mesh.visible = false // the idle scene's patch is for the idle scene
       fit(o.viewport, o.pixelRatio)
       const a = o.from.slot
@@ -391,7 +378,6 @@ export async function createWarmStage(w: WarmOptions): Promise<WarmStage> {
           }
           panelsDrawn = true
           frame('leave', 0)
-          c.dataset.lookReady = '1'
         } catch (e) {
           if (mine === holder) j.resetPanels()
           throw e
@@ -406,10 +392,10 @@ export async function createWarmStage(w: WarmOptions): Promise<WarmStage> {
           if (mine !== holder || disposed) return
           holder++ // nothing of this switch may draw any more
           c.remove()
-          delete c.dataset.lookReady
           if (quad) scene.remove(quad.mesh)
           quad = null
           j.resetPanels()
+          park()
         },
       }
     },
@@ -460,7 +446,6 @@ export async function createWarmStage(w: WarmOptions): Promise<WarmStage> {
       const d = decal
       const mine = ++holder
       j.resetPanels()
-      delete c.dataset.lookReady
       fit(o.viewport, o.pixelRatio)
       const full = pixelRatio
       d.mesh.visible = true
@@ -490,7 +475,7 @@ export async function createWarmStage(w: WarmOptions): Promise<WarmStage> {
           c.remove()
           d.mesh.visible = false
           pixelRatio = full
-          r.setPixelRatio(full)
+          park()
         },
       }
     },

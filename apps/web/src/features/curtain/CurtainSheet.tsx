@@ -28,11 +28,10 @@ import {
 } from '../../ui/index.ts'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { ShowDetails } from '../../ui/ShowDetails.tsx'
-import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
-import { useMediaQuery } from '../settings/useMedia.ts'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { CurtainNow } from './CurtainNow.tsx'
-import { type Chip, type Row, type RowKind, toRows } from './logic.ts'
+import { type Chip, type Row, type RowKind, time, toRows } from './logic.ts'
 import { RawFeed } from './RawFeed.tsx'
 import { useCurtain } from './useCurtain.ts'
 
@@ -58,13 +57,6 @@ const EDGE: Partial<Record<RowKind, string>> = {
   interrupted: 'border-l-danger',
   ask: 'border-l-warn',
   question: 'border-l-warn',
-}
-
-function time(at: string): string {
-  const d = new Date(at)
-  return Number.isNaN(d.getTime())
-    ? ''
-    : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
 export function CurtainRow({ row }: { row: Row }) {

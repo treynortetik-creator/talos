@@ -87,14 +87,12 @@ describe('notice order collapse', () => {
     created_at: iso(h, min),
   })
 
-  describe('a burst of identical notices is one row', () => {
-    const collapsed = (m: MessageT[]) => collapseNoticeBursts(orderTimelineRows(m, []))
+  const collapsed = (m: MessageT[]) => collapseNoticeBursts(orderTimelineRows(m, []))
 
-    it('two identical agent messages do not collapse: only system notices do', () => {
-      const a = { ...real(1, 7, 0), text: 'ok' }
-      const b = { ...real(2, 7, 1), text: 'ok' }
-      expect(collapsed([a, b])).toHaveLength(2)
-    })
+  it('two identical agent messages do not collapse: only system notices do', () => {
+    const a = { ...real(1, 7, 0), text: 'ok' }
+    const b = { ...real(2, 7, 1), text: 'ok' }
+    expect(collapsed([a, b])).toHaveLength(2)
   })
 })
 
@@ -115,11 +113,9 @@ describe('timeline card placement', () => {
   })
   const keys = (m: MessageT[], c: CardT[]) => orderTimelineRows(m, c).map((r) => r.key)
 
-  describe('timeline card placement', () => {
-    it('messages keep seq order even when their clocks disagree', () => {
-      const skew = [msg(1, 50), msg(2, 10)]
-      expect(keys(skew, [])).toEqual(['m_1', 'm_2'])
-    })
+  it('messages keep seq order even when their clocks disagree', () => {
+    const skew = [msg(1, 50), msg(2, 10)]
+    expect(keys(skew, [])).toEqual(['m_1', 'm_2'])
   })
 })
 
@@ -153,26 +149,24 @@ describe('sub threads', () => {
     }))
   }
 
-  describe('the sidebar accordion', () => {
-    it('shows sub-threads under their parent when opened, remembers it, and rolls unread up while closed', async () => {
-      const client = setup()
-      withThreads(client, [t('trip', 1), t('packing', 2, 'trip'), t('notes', 3)], { packing: 4, trip: 1 })
-      renderWith(<Sidebar />, client)
-      const toggle = await screen.findByTestId('subthreads-toggle-trip')
-      // a 44 x 44 px touch (web-ux audit 2026-11-10 #9), at the right of the row (its place is not measured here)
-      expect(toggle.getAttribute('aria-expanded')).toBe('false')
-      expect(screen.queryByRole('link', { name: /Packing/ })).toBeNull()
-      expect(screen.getByRole('link', { name: /Trip/ }).textContent).toContain('5')
-      await userEvent.click(toggle)
-      expect(toggle.getAttribute('aria-expanded')).toBe('true')
-      // the button controls the list it opens (aria-controls)
-      const group = document.getElementById(toggle.getAttribute('aria-controls') ?? '') as HTMLElement
-      expect(group).toBeTruthy()
-      expect(within(group).getByRole('link', { name: /Packing/ }).textContent).toContain('4')
-      expect(screen.getByRole('link', { name: /Trip/ }).textContent).not.toContain('5')
-      expect(JSON.parse(localStorage.getItem(SUBTHREADS_OPEN_KEY) ?? '[]')).toEqual(['trip'])
-      // only parents get a chevron
-      expect(screen.queryByTestId('subthreads-toggle-notes')).toBeNull()
-    })
+  it('shows sub-threads under their parent when opened, remembers it, and rolls unread up while closed', async () => {
+    const client = setup()
+    withThreads(client, [t('trip', 1), t('packing', 2, 'trip'), t('notes', 3)], { packing: 4, trip: 1 })
+    renderWith(<Sidebar />, client)
+    const toggle = await screen.findByTestId('subthreads-toggle-trip')
+    // a 44 x 44 px touch (web-ux audit 2026-11-10 #9), at the right of the row (its place is not measured here)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('link', { name: /Packing/ })).toBeNull()
+    expect(screen.getByRole('link', { name: /Trip/ }).textContent).toContain('5')
+    await userEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    // the button controls the list it opens (aria-controls)
+    const group = document.getElementById(toggle.getAttribute('aria-controls') ?? '') as HTMLElement
+    expect(group).toBeTruthy()
+    expect(within(group).getByRole('link', { name: /Packing/ }).textContent).toContain('4')
+    expect(screen.getByRole('link', { name: /Trip/ }).textContent).not.toContain('5')
+    expect(JSON.parse(localStorage.getItem(SUBTHREADS_OPEN_KEY) ?? '[]')).toEqual(['trip'])
+    // only parents get a chevron
+    expect(screen.queryByTestId('subthreads-toggle-notes')).toBeNull()
   })
 })

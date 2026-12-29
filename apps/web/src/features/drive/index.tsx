@@ -10,7 +10,7 @@ import { useStore } from 'zustand'
 import { announce } from '../../lib/announce.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
-import type { DriveScreenProps } from '../contracts.ts'
+import type { NoProps } from '../contracts.ts'
 import { audioPlayer } from '../threads/audioPlayer.ts'
 import { loadSpeed, nextSpeed, type Speed } from '../threads/speed.ts'
 import { IDLE_END_MS } from './controller.ts'
@@ -33,7 +33,7 @@ const PILL = `${PILL_BASE} min-h-14 px-6 text-[1.375rem]`
 
 const icon = { width: 40, height: 40, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true } as const
 
-export function DriveScreen(_props: DriveScreenProps) {
+export function DriveScreen(_props: NoProps) {
   const client = useTalosClient()
   const nav = useNavigate()
   const { controller, queue } = getDrive(client)
@@ -198,16 +198,9 @@ export function DriveScreen(_props: DriveScreenProps) {
       ) : (
         <>
           <div className="contents landscape:min-[560px]:flex landscape:min-[560px]:min-h-0 landscape:min-[560px]:flex-col landscape:min-[560px]:gap-2">
-            <button
-              type="button"
-              onClick={() => controller.cycleThread()}
-              aria-label={`Driving · ${threadName}. Tap to switch thread`}
-              className={`${PILL} self-start`}
-            >
-              <span aria-hidden="true">
-                ● Driving · <span data-mask>{threadName}</span> ▾
-              </span>
-            </button>
+            <div className={`${PILL} self-start`}>
+              ● Driving · <span data-mask>{threadName}</span>
+            </div>
             <p data-testid="drive-status" role="status" className="m-0 text-center">
               {statusText}
             </p>
@@ -258,9 +251,9 @@ export function DriveScreen(_props: DriveScreenProps) {
             </button>
           </div>
           <div className="contents landscape:min-[560px]:flex landscape:min-[560px]:min-h-0 landscape:min-[560px]:flex-col landscape:min-[560px]:gap-2">
-            {(d.error || error) && (
+            {error && (
               <p role="alert" data-testid="drive-error" className="m-0 text-center">
-                {d.error ?? error}
+                {error}
               </p>
             )}
             <div className="mt-auto flex flex-col gap-2">

@@ -2,7 +2,7 @@
 // owner once pasted sends ONLY labelled mail, with the full body (up to 4,000 characters), as `email.forwarded` at high priority.
 // The transport, signing and claim flow are the ones the Gmail module owns.
 import type { ModuleExtras } from '../generic/common.ts'
-import { normalizeGmail } from '../gmail/normalize.ts'
+import { gmailSample, normalizeGmail } from '../gmail/normalize.ts'
 import { verifyStandard } from '../standard-webhooks.ts'
 import type { IntegrationModule } from '../types.ts'
 import { forwardSetup } from './setup.ts'
@@ -13,36 +13,19 @@ export const integration: IntegrationModule & ModuleExtras = {
   verify: verifyStandard,
   claim: true,
   normalize: (raw, conn) =>
-    normalizeGmail('forward', raw, conn).map((e) =>
-      e.kind === 'gmail.message'
-        ? {
-            ...e,
-            kind: 'email.forwarded',
-            priority: 'high' as const,
-            dedup_key: e.dedup_key.replace(/^gmail:(fwd:)?/, 'forward:'),
-          }
-        : { ...e, dedup_key: e.dedup_key.replace(/^gmail:(fwd:)?/, 'forward:') },
-    ),
+    normalizeGmail('forward', raw, conn).map((e) => {
+      const dedup_key = e.dedup_key.replace(/^gmail:(fwd:)?/, 'forward:')
+      return e.kind === 'gmail.message'
+        ? { ...e, kind: 'email.forwarded', priority: 'high' as const, dedup_key }
+        : { ...e, dedup_key }
+    }),
   toggle: (key, enabled, event) => (key === 'forwarded' && event.kind === 'email.forwarded' ? enabled : true),
-  sample: () => ({
-    v: 1,
-    account: 'owner@example.com',
-    truncated: false,
-    items: [
-      {
-        message_id: `test_${Date.now()}`,
-        thread_id: 'test_thread',
-        from: 'Talos Test <test@example.com>',
-        to: 'owner+talos@example.com',
-        subject: 'Test forward from Talos',
-        date: new Date().toISOString(),
-        unread: true,
-        starred: false,
-        labels: ['Talos/Inbound'],
-        forwarded: true,
-        text: 'If you can read this, forwarding works.',
-        link: 'https://mail.google.com/mail/u/0/#all/test_thread',
-      },
-    ],
-  }),
+  sample: () =>
+    gmailSample(
+      'owner+talos@example.com',
+      'Test forward from Talos',
+      ['Talos/Inbound'],
+      true,
+      'If you can read this, forwarding works.',
+    ),
 }

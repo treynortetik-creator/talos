@@ -115,7 +115,7 @@ describe('skill picked with file', () => {
   // ---- the whole class: each thing the box can hold, picked with Enter and with a click --------------------------------
 
   const quote = () => makeQuote('Build agent', 'error: boom') as NonNullable<ReturnType<typeof makeQuote>>
-  const addQuote = () => act(() => useComposerStore.getState().addQuote('general', quote()))
+  const addQuote = () => act(() => useComposerStore.getState().addQuotes('general', [quote()]))
   const failed = async (client: Awaited<ReturnType<typeof open>>['client']) => {
     vi.spyOn(client, 'uploadMedia').mockRejectedValue(new Error('no'))
     attach()
@@ -176,7 +176,7 @@ describe('terminal quote composer', () => {
   describe('pending terminal quotes', () => {
     it('sends quoted terminal output without copying it to the stored draft', async () => {
       const { writes, send } = setup()
-      act(() => useComposerStore.getState().addQuote('general', quote('private output')))
+      act(() => useComposerStore.getState().addQuotes('general', [quote('private output')]))
       await userEvent.click(await screen.findByRole('button', { name: /send/i }))
       await waitFor(() =>
         expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('private output') })),
@@ -186,7 +186,7 @@ describe('terminal quote composer', () => {
     it('comes back when the send fails', async () => {
       const { send } = setup()
       send.mockRejectedValueOnce(new Error('down'))
-      useComposerStore.getState().addQuote('general', quote())
+      useComposerStore.getState().addQuotes('general', [quote()])
       await userEvent.click(await screen.findByRole('button', { name: /send/i }))
       await waitFor(() => expect(useComposerStore.getState().quotes.general).toHaveLength(1))
       expect(await screen.findByText('Build agent · 1 line')).toBeTruthy()

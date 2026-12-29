@@ -22,12 +22,10 @@ import {
 import { AROUND, JAR_HEIGHT, radiusAt, SMOOTH } from './jarProfile.ts'
 import { SLOT_SPECS, type SlotSpec } from './jarSpec.ts'
 import { nameOnlyDraw, type PanelDraw, paintDraw, SMALL_TEXTURE } from './panelDraw.ts'
-import { IDLE_ART, MANIFEST, pickSet, type TextureFile, textureUrlsFor } from './textures.ts'
+import { type Device, IDLE_ART, MANIFEST, pickSet, type TextureFile, textureUrlsFor } from './textures.ts'
 
 export interface Jar {
   group: Group
-  /** The 12 panels, in slot order; each is a curved patch lying on the surface. */
-  panels: Mesh[]
   /** Draws one panel (a canvas texture made now, not part of the atlas). */
   setPanel(slotIndex: number, draw: PanelDraw, size: { w: number; h: number }, crisp?: boolean): void
   /** The textures of the drawn panels, to upload ahead of the first frame. */
@@ -167,16 +165,16 @@ async function load(url: string): Promise<Texture> {
   return tex
 }
 
+const deviceWith = (maxTextureSize: number): Device => ({
+  deviceMemory: (navigator as { deviceMemory?: number }).deviceMemory,
+  maxTextureSize,
+  screenWidth: Math.min(window.screen?.width || window.innerWidth, window.innerWidth),
+})
+
 /** Warms the browser cache at low priority for the first jar switch and the idle scene. */
 export function prefetchTextures(): void {
-  const urls = textureUrlsFor(
-    {
-      deviceMemory: (navigator as { deviceMemory?: number }).deviceMemory,
-      maxTextureSize: 16384, // the GPU's own limit is only known once there is a renderer; this guesses the usual
-      screenWidth: Math.min(window.screen?.width || window.innerWidth, window.innerWidth),
-    },
-    urls_,
-  )
+  // the GPU's own limit is only known once there is a renderer; this guesses the usual
+  const urls = textureUrlsFor(deviceWith(16384), urls_)
   const idleUrls = Object.values(IDLE_ART).map((name) => urls_[`./assets/${name}`])
   for (const url of [...urls, ...idleUrls]) {
     if (!url) continue
@@ -201,11 +199,7 @@ export const BASE_TEXTURES = 4
  */
 export async function buildJar(gpu: GpuLimits, pace?: () => Promise<void>): Promise<Jar> {
   const { maxAnisotropy } = gpu
-  const size = pickSet({
-    deviceMemory: (navigator as { deviceMemory?: number }).deviceMemory,
-    maxTextureSize: gpu.maxTextureSize,
-    screenWidth: Math.min(window.screen?.width || window.innerWidth, window.innerWidth),
-  })
+  const size = pickSet(deviceWith(gpu.maxTextureSize))
   const file = (f: TextureFile | undefined) => {
     const url = f ? urls_[`./assets/${f[size]}`] : undefined
     return url ? load(url) : Promise.resolve(null)
@@ -254,7 +248,6 @@ export async function buildJar(gpu: GpuLimits, pace?: () => Promise<void>): Prom
   const panels = SLOT_SPECS.map((s) => add(panelGeometry(s), blankMat))
   return {
     group,
-    panels,
     baseTextures: [atlas, orm, normalMap, blank].filter((t): t is Texture => t !== null), // BASE_TEXTURES at most
     maps: { normal: normalMap, orm },
     maxAnisotropy,

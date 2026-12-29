@@ -15,7 +15,6 @@ import {
   HubHubLine,
   HubWorkerLine,
   readWorkersFile,
-  SdkPermissionAnswer,
   specHash,
   WakeFile,
   WORKERS_UNREADABLE_KEY,
@@ -77,13 +76,11 @@ describe('wake command', () => {
   // The `command` wake (wake-file.ts): one bounded line of slash command text for an SDK thread's session; nothing else carries text.
   const base = { v: 1, thread_id: 'work', message_ids: [], at: '2026-12-04T12:00:00.000Z', reason: 'control' }
 
-  describe('WakeFile command', () => {
-    it('refuses an oversized, empty, multi-line or missing text', () => {
-      for (const text of [`/${'x'.repeat(WAKE_COMMAND_MAX)}`, '', '/a\n/b', '/a\u0000b', '/a b', undefined])
-        expect(
-          WakeFile.safeParse({ ...base, action: 'command', ...(text === undefined ? {} : { text }) }).success,
-        ).toBe(false)
-    })
+  it('WakeFile command: refuses an oversized, empty, multi-line or missing text', () => {
+    for (const text of [`/${'x'.repeat(WAKE_COMMAND_MAX)}`, '', '/a\n/b', '/a\u0000b', '/a b', undefined])
+      expect(WakeFile.safeParse({ ...base, action: 'command', ...(text === undefined ? {} : { text }) }).success).toBe(
+        false,
+      )
   })
 })
 
@@ -162,23 +159,10 @@ describe('hub perm', () => {
 describe('hub rpc', () => {
   // The hub socket's schedule request (docs/OPTION-C.md "Thread schedules"): one unknown tool is one refused answer, not a
   // line the hub cannot read.
-  describe('hub rpc lines', () => {
-    it('a request carries no thread: a worker cannot name one', () => {
-      expect(
-        HubWorkerLine.safeParse({ t: 'rpc', id: 'x', tool: 'schedules_list', args: {}, thread_id: 'garden' }).success,
-      ).toBe(false)
-    })
-  })
-})
-
-describe('sdk host', () => {
-  describe('SdkPermissionAnswer', () => {
-    it('refuses a decision it does not know (acceptAlways is not offered) and non-text feedback', () => {
-      expect(SdkPermissionAnswer.safeParse({ requestId: 'r', decision: 'acceptAlways' }).success).toBe(false)
-      expect(SdkPermissionAnswer.safeParse({ requestId: 'r', decision: 'yes' }).success).toBe(false)
-      expect(SdkPermissionAnswer.safeParse({ requestId: 'r' }).success).toBe(false)
-      expect(SdkPermissionAnswer.safeParse({ requestId: 'r', decision: 'accept', feedback: 5 }).success).toBe(false)
-    })
+  it('hub rpc lines: a request carries no thread: a worker cannot name one', () => {
+    expect(
+      HubWorkerLine.safeParse({ t: 'rpc', id: 'x', tool: 'schedules_list', args: {}, thread_id: 'garden' }).success,
+    ).toBe(false)
   })
 })
 

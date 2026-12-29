@@ -1,13 +1,9 @@
 // The idea (a terminal selection becomes removable context in the composer) is t3code's; this code is written here and copies none of theirs.
-// Ours: (1) the excerpt is labelled "<session> · <n> lines" (a remote xterm view has no stable line numbers); colour codes and
-// control characters are stripped; (2) the cap is 16,000 characters, so a full excerpt still fits in a 32,000-character message;
-// (3) the excerpts are appended to the message text in a fenced block on Send (the fence is longer than any run of backticks in
-// the text, so the text cannot close it); (4) a quote is kept in memory only, per thread.
 //
 // "Quote in chat": the owner's selection in a terminal becomes a pending quote in a thread's draft. Nothing here sends anything.
 import { MAX_MESSAGE_CHARS } from '../../lib/socketClient.ts'
 
-/** Most characters of a selection that are kept; the rest is cut, with a visible mark. */
+/** Most characters of a selection that are kept; the rest is cut, with a visible mark. Half a message's limit, so a full excerpt still fits in one. */
 export const TERMINAL_QUOTE_MAX_CHARS = 16_000
 
 /** What ends a quote that was cut at the cap. */

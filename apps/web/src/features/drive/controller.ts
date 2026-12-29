@@ -41,7 +41,6 @@ export type DriveState = {
   line: string
   thread: string
   cardsWaiting: number
-  error: string | null
   /** Exit could not turn driving off: 'retrying' while tries are left (or the link is down), 'stuck' once they are used up. */
   offNotice: 'retrying' | 'stuck' | null
 }
@@ -116,7 +115,6 @@ export class DriveController {
       line: '',
       thread: d.loadThread() ?? 'general',
       cardsWaiting: 0,
-      error: null,
       offNotice: null,
     }))
   }
@@ -338,7 +336,7 @@ export class DriveController {
     if (this.d.persist && this.lastTouch() === 0) this.touch()
     const savedLocal = this.d.persist?.loadLocal?.() ?? null
     this.local = this.claimed || this.screenOpen || (savedLocal !== null && savedLocal === untilMs)
-    this.set({ active: true, error: null })
+    this.set({ active: true })
     this.saveHeard(untilMs)
     if (this.local) this.saveLocal()
     else this.d.persist?.saveLocal?.(null)
@@ -521,15 +519,5 @@ export class DriveController {
   // ---- threads -------------------------------------------------------------------------------------------------------
   fixedThreads(s: ClientState = this.d.client.store.getState()) {
     return (s.config?.threads ?? []).filter((t) => t.kind === 'fixed' && !t.archived).sort((a, b) => a.order - b.order)
-  }
-
-  cycleThread(): void {
-    const list = this.fixedThreads()
-    if (list.length === 0) return
-    const i = list.findIndex((t) => t.id === this.store.getState().thread)
-    const next = list[(i + 1) % list.length]
-    if (!next) return
-    this.set({ thread: next.id })
-    this.d.saveThread(next.id)
   }
 }

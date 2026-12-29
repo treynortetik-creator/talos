@@ -10,7 +10,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
-import { loadEditDraft, resetEditDraftsForTests } from '../../src/features/cards/editDrafts.ts'
+import { loadEditDraft, resetEditDrafts } from '../../src/features/cards/editDrafts.ts'
 import { ARM_MS, armClock } from '../../src/lib/pressArm.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { armed } from '../helpers/arm.ts'
@@ -259,7 +259,7 @@ describe('card put back same page', () => {
 })
 
 describe('unsent body edits', () => {
-  afterEach(resetEditDraftsForTests)
+  afterEach(resetEditDrafts)
 
   it('restores the body across navigation and forgets it when the session ends', async () => {
     const card = makeCard()

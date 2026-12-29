@@ -151,9 +151,7 @@ export function useOpenSent(files: SentFileT[]) {
   /** Audio plays in the message player (a file the relay lost is asked back first). */
   const play = useCallback(
     async (f: SentFileT) => {
-      if (f.removed) return
       const st = states[rowKey(f)]
-      if (st === 'removed') return
       if ((st === 'gone' || st === 'failed' || st === 'full') && !(await getBack(f))) return
       openInPlayer(
         {

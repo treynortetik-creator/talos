@@ -10,7 +10,6 @@ import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Switch } from '../../ui/index.ts'
 import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { useWriteBlock } from './offline.ts'
-import type { SectionProps } from './sections.tsx'
 
 export const DEVELOPER_TEXT = {
   intro: "These switches loosen Talos's guards. Leave them as they are unless you are working on Talos.",
@@ -35,7 +34,7 @@ function devValue(config: { dev?: Partial<Record<DevRow['key'], unknown>> } | nu
 const allAt = (pick: (r: DevRow) => boolean): Values =>
   Object.fromEntries(MODE_ROWS.map((r) => [r.key, pick(r)])) as Values
 
-export function DeveloperSection({ readOnly }: SectionProps) {
+export function DeveloperSection() {
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
   const block = useWriteBlock()
@@ -102,10 +101,6 @@ export function DeveloperSection({ readOnly }: SectionProps) {
           onSet={(v) => void write({ [row.key]: v })}
         />
       ))}
-      {block === 'mac' &&
-        !readOnly && ( // read-only: the settings screen gives the reason once, above the section
-          <p className="m-0 text-text-2">{placeWords('Your Mac has to be online to change this.', host)}</p>
-        )}
       {err && <FailureNote said={err} className="m-0 text-danger" />}
     </section>
   )

@@ -9,4 +9,3 @@ import { IsoTs } from './ids.ts'
  * reads as none.
  */
 export const WorkerLimitWait = z.object({ since: IsoTs, reset: IsoTs.optional().catch(undefined) })
-export type WorkerLimitWaitT = z.infer<typeof WorkerLimitWait>

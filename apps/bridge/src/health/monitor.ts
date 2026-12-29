@@ -205,8 +205,6 @@ export class HealthMonitor implements HealthService {
       },
       tts: ttsEngine !== null,
       ...(ttsEngine ? { tts_engine: ttsEngine } : {}),
-      // Voice input is archived, so never on. Still sent: a relay from before the archive requires the field and would drop the beat.
-      stt: false,
       sqlite: { fts5: this.fts5 },
       ...(free !== null ? { disk_free_bytes: free } : {}),
       ...(byAge ? { media_by_age: byAge } : {}),

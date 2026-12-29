@@ -90,7 +90,7 @@ import {
   TalosClientError,
 } from './client.ts'
 import { endNeedsYou } from './endNeedsYou.ts'
-import { createFakeAgentSignIn, type FakeAgentSignIn } from './fakeAgentSignIn.ts'
+import { createFakeAgentSignIn } from './fakeAgentSignIn.ts'
 import { createFakeAgentsMd, type FakeAgentsMd, type FakeAgentsMdSeed } from './fakeAgentsMd.ts'
 import { createFakeAlwaysTools } from './fakeAlwaysTools.ts'
 import { createFakeBrowser, type FakeBrowser } from './fakeBrowser.ts'
@@ -101,7 +101,7 @@ import { createFakeMcpAdded } from './fakeMcpAdded.ts'
 import { createFakeMemoryFolders } from './fakeMemoryFolders.ts'
 import { createFakeNyxRead } from './fakeNyxRead.ts'
 import { createFakeSchedules, type FakeSchedulesClient } from './fakeSchedules.ts'
-import { createFakeSecretFor, type FakeSecret } from './fakeSecret.ts'
+import { createFakeSecret, type FakeSecret } from './fakeSecret.ts'
 import { createFakeSession, type FakeAgentsMode, type FakeModMode, type FakeSession } from './fakeSession.ts'
 import { createFakeTerm, type FakeTerm } from './fakeTerm.ts'
 import { createFakeTrace, type FakeTrace } from './fakeTrace.ts'
@@ -111,9 +111,7 @@ import {
   createFakeMemory,
   createFakeSearch,
   createFakeSpeak,
-  type FakeFiles,
   type FakeFilesTree,
-  type FakeFolders,
   type FakeFolderTree,
 } from './fakeV2.ts'
 import { createFakeVoiceLocal, type FakeVoiceLocal } from './fakeVoiceLocal.ts'
@@ -141,8 +139,6 @@ export type FakeClientOptions = {
   ready?: boolean
   /** Which computer the fake agent runs on (lib/hostWords.ts): a Mac by default; 'none' plays an older bridge. */
   host?: 'mac' | 'none'
-  /** An older Mac that does not list voice-local/1 (Settings > Voice hides the local-voice controls). */
-  noVoiceLocal?: boolean
   now?: () => number
   /** CC-C3: the scripted Claude Code session. 'live' (default), 'offline' (mod lapsed) or 'absent' (no mod ever). */
   mod?: FakeModMode
@@ -285,12 +281,8 @@ export type FakeClient = TalosClient & {
   failNextPatchWith(code: ErrorCodeT, message?: string, how?: 'not_sent' | 'no_answer'): void
   /** This device's link to the relay, as the real client reports it (the Mac's presence is setMacOnline). */
   setConnection(state: ClientState['connection']): void
-  /** The next `sendAppRequest` rejects with this code (a relay `error{ref}`), then behaves again. */
-  failNextAppRequestWith(code: ErrorCodeT): void
   /** The Mac's answer to the next `agent.recover` is a failure with this text. */
   failNextRecoverWith(text: string): void
-  /** The next agent.recover gets no answer at all (the Mac is slow or gone). */
-  silenceNextRecover(): void
   /** Pushes a frame to `onFrame` listeners as if the relay sent it (does not touch the store). */
   emit<T extends FrameType>(type: T, fields: Omit<FrameOf<T>, 'v' | 'type' | 'id' | 'ts'>): void
   setMacOnline(online: boolean): void
@@ -303,15 +295,10 @@ export type FakeClient = TalosClient & {
   readonly agentsMd: AgentsMdClient
   /** The fake Mac's AGENTS.md files, for tests. */
   readonly fakeAgentsMd: FakeAgentsMd
-  /** The fake Mac's thread folders for the Files pane: fail the next call, add a file, see the calls. */
-  readonly fakeFiles: FakeFiles
   /** The bug reporter: answers `context` from a made-up Mac and keeps what `send` was given, for tests to read. */
   readonly bugs: BugReportClient
   readonly bugReports: Array<{ report: BugReportBodyT; picture: { type: string; bytes: Uint8Array } }>
-  /** The fake Mac's folders: fail the next listing, change a folder's contents. */
-  readonly fakeFolders: FakeFolders
   readonly fakeVoiceLocal: FakeVoiceLocal
-  readonly agentSignIn: FakeAgentSignIn
   /** CC-C3: scripted Claude Code session (state, inventory, control answers). */
   readonly session: FakeSession
   /** The made-up tmux pane behind the terminal view: print into it, make the relay drop output, end the view. */
@@ -332,11 +319,6 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
   const previews = new Map<string, string>()
   const state = seedState()
   if (opts.ready) state.readySeq = 1
-  if (opts.noVoiceLocal)
-    state.presence = {
-      ...state.presence,
-      features: (state.presence.features ?? []).filter((f) => f !== 'voice-local/1'),
-    }
   if (opts.macOffline) state.presence = { ...state.presence, bridge_online: false }
   if (opts.host === 'none')
     state.presence = {
@@ -344,7 +326,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       features: (state.presence.features ?? []).filter((f) => f !== HOST_MAC_FEATURE),
     }
   const store = createStore<ClientState>(() => state)
-  const fakeVoiceLocal = createFakeVoiceLocal({ macOnline: () => store.getState().presence.bridge_online })
+  const macOnline = () => store.getState().presence.bridge_online
+  const fakeVoiceLocal = createFakeVoiceLocal({ macOnline })
   // Like the real client: a send is 'sent' while the socket to the relay is up, whether or not the Mac is online, and
   // 'queued' only when the socket is down.
   const sendState = (): SendResult['state'] => {
@@ -353,23 +336,17 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
   }
   const sent: Array<Record<string, unknown>> = []
   const keyPromise = createDeviceKey()
-  const fakeFolders = createFakeFolders(
-    { macOnline: () => store.getState().presence.bridge_online },
-    opts.folders ?? DEMO_FOLDERS,
-  )
-  const memory = createFakeMemory({ macOnline: () => store.getState().presence.bridge_online })
-  const fakeFiles = createFakeFiles(
-    { macOnline: () => store.getState().presence.bridge_online, editNote: memory.editNote },
-    opts.files ?? DEMO_FILES,
-  )
+  const fakeFolders = createFakeFolders({ macOnline }, opts.folders ?? DEMO_FOLDERS)
+  const memory = createFakeMemory({ macOnline })
+  const fakeFiles = createFakeFiles({ macOnline, editNote: memory.editNote }, opts.files ?? DEMO_FILES)
   // the Files sheet's list of files sent in Talos (fakeFilesSent.ts), beside the folder reads
   fakeFiles.sent = createFakeFilesSent({
-    macOnline: () => store.getState().presence.bridge_online,
+    macOnline,
     knownThread: (id) => store.getState().threads.some((t) => t.id === id),
   }).sent
   const fakeAgentsMd = createFakeAgentsMd(
     {
-      macOnline: () => store.getState().presence.bridge_online,
+      macOnline,
       ownFolder: (id) => {
         const t = store.getState().config?.threads.find((x) => x.id === id)
         const cwd = t?.session_opts?.cwd
@@ -408,9 +385,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
   let failNext: { code: ErrorCodeT; message?: string; how?: 'not_sent' | 'no_answer' } | null = null
   /** The bug webhook address as the fake Mac keeps it; the app is only shown its host (stripDeviceHidden). */
   let fakeWebhookUrl: string | undefined
-  let failNextApp: ErrorCodeT | null = null
   let failNextRecover: string | null = null
-  let silenceRecover = false
 
   const iso = () => new Date(now()).toISOString()
   const set = (fn: (s: ClientState) => Partial<ClientState>) => store.setState((s) => ({ ...s, ...fn(s) }))
@@ -423,9 +398,9 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     const frame = { v: 1, type, id: newUlid(), ts: iso(), ...fields }
     for (const l of listeners.get(type) ?? []) l(frame as never)
   }
-  const fakeTrace = createFakeTrace({ macOnline: () => store.getState().presence.bridge_online })
-  const fakeTerm = createFakeTerm({ emit, macOnline: () => store.getState().presence.bridge_online })
-  const fakeBrowser = createFakeBrowser({ emit, macOnline: () => store.getState().presence.bridge_online })
+  const fakeTrace = createFakeTrace({ macOnline })
+  const fakeTerm = createFakeTerm({ emit, macOnline })
+  const fakeBrowser = createFakeBrowser({ emit, macOnline })
   const alwaysTools = createFakeAlwaysTools({
     getConfig: () => store.getState().config,
     setConfig: (config) => set(() => ({ config })),
@@ -436,7 +411,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     iso,
   })
 
-  const fakeSecret = createFakeSecretFor({ store, set, emit, iso, now })
+  const fakeSecret = createFakeSecret({ store, set, emit, iso, now })
 
   const owner = async (frame: Record<string, unknown>) => {
     const key = await keyPromise
@@ -548,7 +523,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     sign: owner,
     getSlice: () => store.getState().schedules,
     setSlice: (next) => set((s) => ({ schedules: { ...s.schedules, ...next } })),
-    macOnline: () => store.getState().presence.bridge_online,
+    macOnline,
     addCard: (card) => {
       set((s) => ({ cards: [...s.cards, card] }))
       emit('card.create', { card })
@@ -606,8 +581,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
             at: iso(),
           }),
         )
-      if (frame.type === 'agent.recover' && silenceRecover) silenceRecover = false
-      else if (frame.type === 'agent.recover') {
+      if (frame.type === 'agent.recover') {
         const failed = failNextRecover
         failNextRecover = null
         const text =
@@ -623,18 +597,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       }
     },
     async sendAppRequest(frame) {
-      const code = failNextApp
-      if (code) {
-        failNextApp = null
-        throw new TalosClientError(code, 'The relay refused the request.')
-      }
       await owner(frame)
-    },
-    failNextAppRequestWith(code) {
-      failNextApp = code
-    },
-    silenceNextRecover() {
-      silenceRecover = true
     },
     failNextRecoverWith(text) {
       failNextRecover = text
@@ -644,21 +607,20 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     schedules,
     search: createFakeSearch({
       messages: () => store.getState().messages,
-      macOnline: () => store.getState().presence.bridge_online,
+      macOnline,
     }),
     memory,
     folders: fakeFolders,
     files: fakeFiles,
-    fakeFiles,
     agentsMd: fakeAgentsMd,
     fakeAgentsMd,
-    mcpAdded: createFakeMcpAdded({ macOnline: () => store.getState().presence.bridge_online }),
-    memoryFolders: createFakeMemoryFolders({ macOnline: () => store.getState().presence.bridge_online }),
+    mcpAdded: createFakeMcpAdded({ macOnline }),
+    memoryFolders: createFakeMemoryFolders({ macOnline }),
     nyxRead: createFakeNyxRead({
-      macOnline: () => store.getState().presence.bridge_online,
+      macOnline,
       nyxUrl: () => store.getState().config?.memory?.nyx_url,
     }),
-    agentSignIn: createFakeAgentSignIn({ macOnline: () => store.getState().presence.bridge_online }),
+    agentSignIn: createFakeAgentSignIn({ macOnline }),
     voiceLocal: fakeVoiceLocal,
     fakeVoiceLocal,
     bugs,
@@ -671,10 +633,9 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     secret: fakeSecret,
     browser: fakeBrowser,
     fakeBrowser,
-    fakeFolders,
     speak: createFakeSpeak({
       messages: () => store.getState().messages,
-      macOnline: () => store.getState().presence.bridge_online,
+      macOnline,
       ...(opts.voice ? { voice: opts.voice } : {}),
     }),
     async publicJwk() {

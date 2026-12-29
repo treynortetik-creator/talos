@@ -24,8 +24,6 @@ export type VarDraft = {
   id: number
   name: string
   value: string
-  /** Claude's own setup had a value here that was left behind: the owner types it again before this can be added. */
-  mustEnter: boolean
 }
 
 export type Draft = {
@@ -40,7 +38,7 @@ export type Draft = {
 }
 
 let nextId = 0
-export const newVar = (): VarDraft => ({ id: nextId++, name: '', value: '', mustEnter: false })
+export const newVar = (): VarDraft => ({ id: nextId++, name: '', value: '' })
 export const emptyDraft = (): Draft => ({
   name: '',
   nameEdited: false,
@@ -102,7 +100,7 @@ export type Problem =
   | { field: 'target'; reason: 'missing' | 'both' }
   | { field: 'address'; reason: 'invalid' }
   | { field: 'command'; reason: 'invalid' | 'long' }
-  | { field: 'variable'; id: number; reason: 'name' | 'duplicate' | 'value' | 'many' | 'chars' }
+  | { field: 'variable'; id: number; reason: 'name' | 'duplicate' | 'many' | 'chars' }
   | { field: 'clientId'; reason: 'missing' }
   | { field: 'clientSecret'; reason: 'unusable'; text: string }
 
@@ -132,7 +130,6 @@ export function draftProblem(d: Draft, taken: ReadonlySet<string>): Problem | un
     if (seen.has(key)) return { field: 'variable', id: v.id, reason: 'duplicate' }
     seen.add(key)
     if (hasControlChar(v.value)) return { field: 'variable', id: v.id, reason: 'chars' }
-    if (v.mustEnter && v.value.length === 0) return { field: 'variable', id: v.id, reason: 'value' }
   }
   if (address && d.clientSecret && !d.clientId.trim()) return { field: 'clientId', reason: 'missing' }
   if (address && d.clientSecret) {
@@ -167,9 +164,7 @@ export function problemText(p: Problem): string {
           ? 'A value here has a line break or another character that cannot be sent.'
           : p.reason === 'duplicate'
             ? 'Two rows have the same name.'
-            : p.reason === 'many'
-              ? 'That is too many rows.'
-              : 'Type this value again. It was not copied from Claude.'
+            : 'That is too many rows.'
     case 'clientId':
       return 'A sign-in secret needs its client id.'
     case 'clientSecret':

@@ -8,6 +8,7 @@
 // sent. x and y are in FRAME pixels (the Mac scales them to the page's CSS pixels).
 import { z } from 'zod'
 import { ownerFrame, strictFrame } from './frame-base.ts'
+import { bytesB64 } from './frames-term.ts'
 
 /** The bridge's hello lists this when it can show and drive a browser; the relay lists it in `ready` only to a bridge or an app. */
 export const BROWSER_VIEW_FEATURE = 'browser-view/1'
@@ -66,9 +67,6 @@ const INPUT_N = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER)
 /** What a page shows: any text up to the bound (a page's own URL may be chrome-error:// or data:). Never followed. */
 const SHOWN_URL = z.string().max(BROWSER_SHOWN_URL_MAX)
 const TITLE = z.string().max(BROWSER_TITLE_MAX)
-
-/** Characters a base64url string (no padding) of `rawBytes` bytes takes. */
-const b64Chars = (rawBytes: number): number => Math.floor(rawBytes / 3) * 4 + (rawBytes % 3 ? (rawBytes % 3) + 1 : 0)
 
 /** An address the owner may send the browser to: http, https or about:blank, no whitespace or control characters, 8 KiB at most. */
 export const isBrowserNavUrl = (s: string): boolean => {
@@ -176,12 +174,7 @@ export const BrowserFrameFrame = strictFrame('browser.frame', {
   tab_id: BrowserTabId,
   w: SIZE,
   h: SIZE,
-  jpeg: z
-    .string()
-    .min(1)
-    .max(b64Chars(BROWSER_JPEG_MAX_BYTES))
-    .regex(/^[A-Za-z0-9_-]+$/)
-    .refine((s) => s.length % 4 !== 1),
+  jpeg: bytesB64(BROWSER_JPEG_MAX_BYTES),
   url: SHOWN_URL,
   title: TITLE,
 })

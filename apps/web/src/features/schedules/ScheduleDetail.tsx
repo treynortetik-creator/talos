@@ -43,7 +43,7 @@ import { failedRun, onHold, permissionWords, runKeyLabel, runNowAsk, runnerWords
 import { ProposalSheet } from './Proposal.tsx'
 import { ScheduleForm } from './ScheduleForm.tsx'
 import { SchedulesScreen, useTellAgent } from './SchedulesScreen.tsx'
-import { CAPS, Notice, refusal, StatusText, useSchedTime } from './shared.tsx'
+import { Notice, refusal, Section, StatusText, useSchedTime } from './shared.tsx'
 
 const RUN_WORD: Record<string, string> = {
   running: 'Running',
@@ -59,15 +59,6 @@ const RUN_WORD: Record<string, string> = {
 const modelLabel = (id: string) => {
   const short = shortModel(id) ?? id
   return short.charAt(0).toUpperCase() + short.slice(1)
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="space-y-1.5 border-t border-line px-4 py-3" aria-label={title}>
-      <h2 className={cn(CAPS, 'm-0 text-text-2')}>{title}</h2>
-      {children}
-    </section>
-  )
 }
 
 function RunRow({

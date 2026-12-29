@@ -25,10 +25,7 @@ export const QuietLinesFrame = frame('quiet.lines', {
   lines: z.array(z.string().max(400)).max(PANE_LINES_MAX),
 })
 
-const INVISIBLE = new RegExp(
-  `${INVISIBLE_OR_BIDI.source}|[\\u00ad\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]`,
-  'gu',
-)
+const INVISIBLE = new RegExp(INVISIBLE_OR_BIDI.source, 'gu')
 /** White-space controls are word breaks (a space); every other control and invisible character is DELETED, so one inside a token cannot split it. */
 const BREAKS = [9, 10, 13, 0x0b, 0x0c, 0x85, 0x2028, 0x2029] // tab, line feed, carriage return, vertical tab, form feed, next line, line and paragraph separators
 /** redact() masks tokens, keys, passwords and links; it has no rule for a mail address, so this one does. */

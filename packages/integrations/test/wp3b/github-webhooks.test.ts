@@ -1,9 +1,9 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { getIntegration } from '../../src/index.ts'
+import { catalog } from '../../src/index.ts'
 import { conn, NOW, raw } from '../wp3/helpers.ts'
 
-const gh = getIntegration('github')
+const gh = catalog.github
 const enc = (s: string) => new TextEncoder().encode(s)
 const sign = (secret: string, body: string) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`
 const req = (body: string, secret = 's3cret', over: Record<string, string> = {}) => ({

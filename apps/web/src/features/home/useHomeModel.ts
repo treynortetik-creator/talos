@@ -49,6 +49,7 @@ export function useHomeModel(): {
   return { model, now, relayNow, localSnoozed }
 }
 
+/** How many things wait on the owner (cards and waiting threads, local snoozes left out): the number in the tab's title. */
 export function useNeedsYouCount(): number {
   return useHomeModel().model.needsYouCount
 }

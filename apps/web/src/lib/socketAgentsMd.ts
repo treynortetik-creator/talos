@@ -8,6 +8,7 @@
 import { AGENTS_MD_DIFF_MAX, AGENTS_MD_MAX_BYTES, AGENTS_MD_WORDING, newUlid } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import type { AgentsMdClient, AgentsMdFile } from './v2Client.ts'
+import { digestOf } from './waitingFiles.ts'
 
 export type SocketAgentsMdDeps = {
   /** Signs and sends `frame`, resolves with the `agents_md.file` that carries its `request_id`. */
@@ -17,11 +18,6 @@ export type SocketAgentsMdDeps = {
 const SHA = /^[0-9a-f]{64}$/
 const refuse = (): never => {
   throw new TalosClientError('bad_frame', AGENTS_MD_WORDING.refused)
-}
-
-async function sha256(text: string): Promise<string> {
-  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 export async function toAgentsMdFile(
@@ -35,7 +31,7 @@ export async function toAgentsMdFile(
   const tooLarge = f.too_large === true
   // an editor needs a sha to save over a file that is there, and text to show
   if (f.exists === true && !tooLarge && (f.sha === null || typeof f.text !== 'string')) refuse()
-  if (f.exists === true && !tooLarge && (await sha256(f.text as string)) !== f.sha) refuse()
+  if (f.exists === true && !tooLarge && (await digestOf(new TextEncoder().encode(f.text as string))) !== f.sha) refuse()
   if (sent && (f.saved !== true || f.exists !== true || tooLarge || f.text !== sent.text)) refuse()
   return {
     threadId,

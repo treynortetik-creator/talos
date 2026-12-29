@@ -1,12 +1,12 @@
 // The composer `/` picker (docs/CLAUDE-CODE.md C4.3). Typing "/" at the start of the box lists the short list
 // (shortList.ts); choosing one goes through planPaletteRun (via the controller): a skill becomes
 // the ordinary text message "/name", a built-in control becomes a signed session.control.
-import { fixedBuiltinCommands, type InventoryCommandT } from '@talos-app/protocol'
+import { fixedBuiltinCommands, type InventoryCommandT, isSdkMainState } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import { cn } from '../../ui/cn.ts'
 import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
-import { commandBlock, GROUPS, sdkMainControls } from './logic.ts'
+import { commandBlock, GROUPS } from './logic.ts'
 import { BUILTIN_LINES, searchShort, shortList } from './shortList.ts'
 import { type Outcome, useSessionController } from './store.ts'
 
@@ -36,7 +36,7 @@ export function useSlashPicker(text: string, threadId: string) {
   const own = ctl.ownSession(threadId)
   // an SDK thread's own session sends its own list (skills and custom commands in it); the rest of the own sessions keep the fixed one
   const threadInv = useStore(ctl.store, () => ctl.threadInventory(threadId))
-  const mainControls = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !own
+  const mainControls = useStore(ctl.store, (s) => isSdkMainState(s.state)) && !own
   const host = useStore(ctl.store, () => ctl.sdkHost(threadId)) ? 'sdk' : 'terminal'
   const commands = useMemo(
     () => (own ? threadInv?.commands : inventory?.commands) ?? fixedBuiltinCommands(host),

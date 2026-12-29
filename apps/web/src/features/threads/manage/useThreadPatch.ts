@@ -1,6 +1,6 @@
 import type { ThreadT } from '@talos-app/protocol'
 import { jcs, THREADS_FEATURE } from '@talos-app/protocol'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient } from '../../../lib/client.ts'
 import { type Failure, failure, type Said } from '../../../lib/failure.ts'
 import { macWords } from '../../../lib/hostWords.ts'
@@ -81,11 +81,6 @@ export function wireThreads(
   })
 }
 
-/**
- * A saved-patch error as a sentence (shared with every setting that saves at once). The Mac's own refusal text (a folder
- * that is not there, a limit out of range, a thread that may not have its own session) is passed on in words, never
- * swallowed into "couldn't save".
- */
 /** A change refused before it left this device (offline): nothing was sent, so nothing changed. */
 export const OFFLINE_NOT_CHANGED = 'Not changed: you’re offline. Try again once you’re connected.'
 
@@ -172,6 +167,7 @@ function plainSaid(said: string): string | null {
   return first && isPlainReason(first) ? first : null
 }
 
+/** A saved-patch error as a sentence, shared with every setting that saves at once. The Mac's own refusal text is passed on in words, never swallowed into "couldn't save". */
 export function friendlyPatchError(e: unknown, what: 'settings' | 'threads' = 'settings'): string {
   if (!(e instanceof TalosClientError)) return e instanceof Error && e.message ? e.message : 'Could not change that.'
   const conn = connectionRefusal(e)
@@ -222,6 +218,7 @@ export function useThreadPatch() {
   const rich = useFeature(THREADS_FEATURE) === 'on'
   const [err, setErr] = useState<Said | null>(null)
   const [busy, setBusy] = useState(false)
+  const failed = useRef('')
   const apply = async (
     next: (latest: ThreadT[]) => ThreadT[],
     extra: Record<string, unknown> | (() => Record<string, unknown>) = {},
@@ -239,11 +236,13 @@ export function useThreadPatch() {
       await client.patchConfig({ threads, ...(typeof extra === 'function' ? extra() : extra) })
       return true
     } catch (e) {
-      setErr(patchFailure(e, 'threads'))
+      const f = patchFailure(e, 'threads')
+      failed.current = f.text
+      setErr(f)
       return false
     } finally {
       setBusy(false)
     }
   }
-  return { threads, defaultThread, macOnline, rich, err, busy, apply, setErr }
+  return { threads, defaultThread, macOnline, rich, err, busy, apply, setErr, failed }
 }

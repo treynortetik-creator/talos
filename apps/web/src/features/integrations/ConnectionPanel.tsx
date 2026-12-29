@@ -85,7 +85,7 @@ export function ConnectionPanel({
         ) : null}
         <Badge tone={conn.status === 'active' ? 'ok' : 'warn'}>{statusWord(conn.status)}</Badge>
         {' · '}
-        {conn.last_event_at ? `Last event ${relativeTime(conn.last_event_at, now)} ago` : 'No events yet'}
+        {conn.last_event_at ? lastEventLine(conn.last_event_at, now) : 'No events yet'}
         {' · '}
         {conn.kept_24h} kept / {conn.received_24h} received today
       </p>
@@ -255,6 +255,11 @@ export function ConnectionPanel({
       </Dialog>
     </section>
   )
+}
+
+export function lastEventLine(iso: string, now: number): string {
+  const r = relativeTime(iso, now)
+  return r === 'now' || r === '' ? 'Last event just now' : `Last event ${r} ago`
 }
 
 export function ConnectionKeys() {

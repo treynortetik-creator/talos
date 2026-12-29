@@ -19,7 +19,6 @@ export const SCHEDULES_FEATURE_V2 = 'schedules/2'
 export const RESTART_SCHEDULER_FEATURE = 'schedule-restart/1'
 /** Listed by a relay that passes `schedule.control{take_over}` (#1629). Not by the bridge, for the same reason. */
 export const TAKE_OVER_FEATURE = 'schedule-take-over/1'
-export const SCHEDULES_FEATURES = [SCHEDULES_FEATURE, SCHEDULES_FEATURE_V2] as const
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
 /** C0 controls (and DEL) except \n and \t. */
@@ -110,18 +109,13 @@ function runsOnConsecutiveDays(days: unknown): boolean {
  * `daily`: 23:55 and 00:05 are 10 apart). Null when fine, else words.
  */
 export function timesGapProblem(times: readonly string[], days: unknown = 'daily'): string | null {
+  const gaps: Array<[string, string, number]> = []
   for (let i = 1; i < times.length; i++) {
     const a = times[i - 1] as string
     const b = times[i] as string
     if (minutesOf(b) <= minutesOf(a)) return `times must be in order, earliest first (${a} then ${b})`
+    gaps.push([a, b, minutesOf(b) - minutesOf(a)])
   }
-  const gaps: Array<[string, string, number]> = []
-  for (let i = 1; i < times.length; i++)
-    gaps.push([
-      times[i - 1] as string,
-      times[i] as string,
-      minutesOf(times[i] as string) - minutesOf(times[i - 1] as string),
-    ])
   if (times.length > 1 && runsOnConsecutiveDays(days)) {
     const first = times[0] as string
     const last = times[times.length - 1] as string
@@ -615,7 +609,6 @@ export function changeNeedsSchedulesV2(c: ScheduleChangeT): boolean {
 export type ScheduleWhenT = z.infer<typeof ScheduleWhen>
 export type ScheduleRunT = z.infer<typeof ScheduleRun>
 export type ScheduleLastRunT = z.infer<typeof ScheduleLastRun>
-export type ScheduleUnreadableT = z.infer<typeof ScheduleUnreadable>
 export type ScheduleT = z.infer<typeof Schedule>
 export type HealthIssueT = z.infer<typeof HealthIssue>
 export type SchedulerHealthT = z.infer<typeof SchedulerHealth>
@@ -626,8 +619,6 @@ export type ScheduleChangeT = z.infer<typeof ScheduleChange>
 export type SchedulePreviewT = z.infer<typeof SchedulePreview>
 export type ScheduleCardPayloadT = z.infer<typeof ScheduleCardPayload>
 export type DayStateT = z.infer<typeof DayState>
-export type WaitReasonT = z.infer<typeof WaitReason>
-export type RunStatusT = z.infer<typeof RunStatus>
 export type ScheduleControlActionT = z.infer<typeof ScheduleControlAction>
 
 /** The strict snapshot with the rows left unread, so one row the app can't read costs one row (review F10, HB1). */

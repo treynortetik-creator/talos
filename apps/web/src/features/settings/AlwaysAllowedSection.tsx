@@ -74,8 +74,8 @@ export function AlwaysAllowedSection() {
   // a config without the key (an older one) reads as empty, like the schema's default
   const list: AlwaysAllowEntryT[] = config.always_allow ?? []
   const tools: AlwaysToolEntryT[] = toolsOffered ? (config.always_allow_tools ?? []) : []
-  // `drop`: the kind to remove, or null for all. The list is read from the store when the patch is built, so it always goes
-  // with the same config the patch's base_rev is read from (a sync landing after this render can never pair with an old list)
+  // The list is read from the store when the patch is built, so it always goes with the same config the patch's base_rev is
+  // read from (a sync landing after this render can never pair with an old list)
   // `drop`: a kind, a tool rule, or null for everything (the tool rules too)
   const save = async (drop: string | AlwaysToolEntryT | null) => {
     const saved = client.store.getState().config?.always_allow ?? []

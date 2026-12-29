@@ -7,6 +7,7 @@ import {
   type Dispatch,
   Fragment,
   type KeyboardEvent,
+  type ReactNode,
   type SetStateAction,
   useEffect,
   useMemo,
@@ -398,20 +399,16 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
                 {FILES_TEXT.lineOutOfRange(line, countLines(v.text))}
               </p>
             )}
-          {gaveUp && (
+          {(gaveUp ||
+            (v.file.kind === 'text' &&
+              line &&
+              v.file.nextOffset === null &&
+              v.file.truncated &&
+              line > countLines(v.text))) && (
             <p role="status" className="m-0 mb-2 text-xs text-text-2">
               {FILES_TEXT.lineNotShown(line ?? 0)}
             </p>
           )}
-          {v.file.kind === 'text' &&
-            line &&
-            v.file.nextOffset === null &&
-            v.file.truncated &&
-            line > countLines(v.text) && (
-              <p role="status" className="m-0 mb-2 text-xs text-text-2">
-                {FILES_TEXT.lineNotShown(line)}
-              </p>
-            )}
           {v.file.kind === 'text' ? (
             isMarkdown(v.path) && !line ? (
               <>
@@ -444,11 +441,19 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
           ) : v.file.kind === 'image' && v.file.media ? (
             <ImagePreview key={v.file.media.media_id} att={v.file.media} />
           ) : v.file.kind === 'pdf' && v.file.media ? (
-            <PdfFile key={v.file.media.media_id} att={v.file.media} />
+            <GatedFile
+              key={v.file.media.media_id}
+              att={v.file.media}
+              ready={(url, a) => <PdfPreview url={url} id={a.media_id} name={a.name} size={a.size} fill />}
+            />
           ) : v.file.kind === 'zip' && v.file.entries ? (
             <ZipView key={`${v.path} ${v.file.mtime}`} entries={v.file.entries} more={v.file.more ?? 0} />
           ) : v.file.kind === 'office' && v.file.media ? (
-            <OfficeFile key={v.file.media.media_id} att={v.file.media} />
+            <GatedFile
+              key={v.file.media.media_id}
+              att={v.file.media}
+              ready={(url, a) => <OfficePreview url={url} name={a.name} size={a.size} />}
+            />
           ) : (
             <p className="m-0 text-text-2">{v.file.message ?? FILES_TEXT.pick}</p>
           )}
@@ -604,27 +609,10 @@ function Breadcrumbs({ b, path }: { b: FilesBrowser; path: string }) {
   )
 }
 
-/** A PDF from the folder: probed like any attachment (a file the relay dropped comes back from the Mac, or says so with Retry), then opened in the page viewer. */
-function PdfFile({ att }: { att: AttachmentRefT }) {
+/** A PDF, Word, Excel or PowerPoint file from the folder: probed like any attachment (a file the relay dropped comes back from the Mac, or says so with Retry), then `ready` draws it. */
+function GatedFile({ att, ready }: { att: AttachmentRefT; ready: (url: string, att: AttachmentRefT) => ReactNode }) {
   const { state, relayFull, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
-  if (state === 'ready') return <PdfPreview url={url} id={att.media_id} name={att.name} size={att.size} fill />
-  if (state === 'checking') return <span role="status">Loading {att.name}…</span>
-  return (
-    <MediaStatus
-      relayFull={relayFull}
-      what={att.name}
-      state={state}
-      removedDays={removedAfterDays(att.media_id)}
-      onRetry={retry}
-      onLoad={load}
-    />
-  )
-}
-
-/** A Word, Excel or PowerPoint file, probed the same way, then read and drawn by the app itself. */
-function OfficeFile({ att }: { att: AttachmentRefT }) {
-  const { state, relayFull, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
-  if (state === 'ready') return <OfficePreview url={url} name={att.name} size={att.size} />
+  if (state === 'ready') return ready(url, att)
   if (state === 'checking') return <span role="status">Loading {att.name}…</span>
   return (
     <MediaStatus

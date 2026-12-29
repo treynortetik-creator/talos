@@ -47,13 +47,8 @@ export class IdleDirector {
     return this.s
   }
 
-  /** The owner did something (a key, the pointer, a touch, a scroll by hand). Cheap while waiting. */
-  input(): void {
-    this.wake()
-  }
-
   /**
-   * Something that must show at once: the owner's input, a navigation, a dialog, news. Takes the scene down, abandons a
+   * Something that must show at once: the owner's input (a key, the pointer, a touch, a scroll by hand), a navigation, a dialog, news. Takes the scene down, abandons a
    * preparation, and starts a fresh countdown.
    */
   wake(): void {

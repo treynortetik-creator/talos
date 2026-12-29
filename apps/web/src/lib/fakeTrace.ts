@@ -1,20 +1,14 @@
 // "Behind the curtain" in fake mode (VITE_FAKE=1): a made-up trace of an SDK thread, so the sheet and its browser tests run with no relay.
 // It pages like the bridge: forward from `afterSeq`, or the newest `limit` items below `beforeSeq`. A test drives it through
-// `client.fakeTrace`: `add` keeps a new item (the next seq), `stream` sets the text that is still streaming, `fail` makes the next read fail.
+// `client.fakeTrace`: `add` keeps a new item (the next seq), `dropFirstOnce` leaves one out of a read.
 import { TalosClientError } from './client.ts'
 import type { TraceClient, TracePage, TraceRaw } from './traceClient.ts'
 
 export type FakeTrace = TraceClient & {
   /** Keeps one more item (type and fields as the bridge keeps them); returns its seq. */
   add(item: Record<string, unknown> & { type: string }): number
-  /** Sets the text still streaming (null: none). */
-  stream(text: string | null): void
-  /** The next read is refused with `mac_offline`. */
-  fail(): void
   /** The next forward read of two or more items leaves out the first (the bridge read while the file rolled). */
   dropFirstOnce(): void
-  /** Every item kept, oldest first. */
-  readonly items: readonly TraceRaw[]
   /** How many reads were made (a test checks that polling stops when the sheet closes). */
   readonly reads: number
 }
@@ -62,15 +56,12 @@ export function demoTrace(n = 60): TraceRaw[] {
 
 export function createFakeTrace(deps: { macOnline: () => boolean }): FakeTrace {
   const items: TraceRaw[] = demoTrace()
-  let streaming: string | null = null
-  let failNext = false
   let dropNext = false
   let reads = 0
   return {
     async page(a): Promise<TracePage> {
       reads++
-      if (!deps.macOnline() || failNext) {
-        failNext = false
+      if (!deps.macOnline()) {
         throw new TalosClientError('mac_offline', 'Your computer is offline.')
       }
       const after = a.afterSeq ?? 0
@@ -91,20 +82,7 @@ export function createFakeTrace(deps: { macOnline: () => boolean }): FakeTrace {
         hasMore: a.beforeSeq === undefined ? take.length < pool.length : lastSeq > (last?.seq ?? after),
         prevSeq: first?.seq ?? a.beforeSeq ?? 0,
         hasOlder: first ? items.some((e) => e.seq > after && e.seq < first.seq) : false,
-        live:
-          a.live && streaming
-            ? [
-                {
-                  seq: lastSeq + 1,
-                  at: new Date(BASE).toISOString(),
-                  kind: 'assistant_message',
-                  type: 'assistant_message',
-                  status: 'running',
-                  streaming: true,
-                  text: streaming,
-                },
-              ]
-            : [],
+        live: [],
       }
     },
     add(item) {
@@ -112,17 +90,8 @@ export function createFakeTrace(deps: { macOnline: () => boolean }): FakeTrace {
       items.push({ ...item, seq, at: new Date(BASE + seq * 4000).toISOString(), kind: item.type })
       return seq
     },
-    stream(text) {
-      streaming = text
-    },
-    fail() {
-      failNext = true
-    },
     dropFirstOnce() {
       dropNext = true
-    },
-    get items() {
-      return items
     },
     get reads() {
       return reads

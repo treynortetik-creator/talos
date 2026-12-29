@@ -111,15 +111,10 @@ export const DEMO_SENT: Seed[] = [
   },
 ]
 
-export function createFakeFilesSent(deps: {
-  macOnline: () => boolean
-  knownThread: (id: string) => boolean
-  seed?: Seed[]
-  now?: () => number
-}) {
-  const now = deps.now ?? Date.now
+export function createFakeFilesSent(deps: { macOnline: () => boolean; knownThread: (id: string) => boolean }) {
+  const now = Date.now
   const rows = (): SentFileT[] =>
-    (deps.seed ?? DEMO_SENT).map((s, i) => ({
+    DEMO_SENT.map((s, i) => ({
       message_id: msgId(i + 1),
       thread_id: s.thread,
       author: s.author,

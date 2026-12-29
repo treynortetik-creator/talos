@@ -94,6 +94,8 @@ export default function RemoteTerminalScreen() {
   const [asked, setAsked] = useState<'view' | 'type' | 'shell'>('view')
   const touch = useMemo(isTouch, [])
   const typeButton = useRef<HTMLButtonElement>(null)
+  // the terminal last opened here, so the cards come back on it
+  const lastTarget = useRef<string | undefined>(undefined)
   // the phone's keyboard is up exactly while the hidden input has focus
   const phoneInput = useRef<HTMLInputElement>(null)
   const [keyboard, setKeyboard] = useState(false)
@@ -145,7 +147,6 @@ export default function RemoteTerminalScreen() {
   const boxRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const mounted = useRef<MountedTerminal | null>(null)
-  const [loadError, setLoadError] = useState(false)
 
   // Leaving the screen ends the view; the control client on the Mac goes with its last viewer.
   useEffect(() => () => session.dispose(), [session])
@@ -165,7 +166,6 @@ export default function RemoteTerminalScreen() {
     if (!watching || !host) return
     let gone = false
     let m: MountedTerminal | null = null
-    setLoadError(false)
     mountTerminal(
       host,
       sizeRef.current,
@@ -189,7 +189,6 @@ export default function RemoteTerminalScreen() {
       })
       .catch(() => {
         if (gone) return
-        setLoadError(true)
         session.abort(TERM_WORDS.loadFailed)
       })
     return () => {
@@ -278,6 +277,7 @@ export default function RemoteTerminalScreen() {
   const onStart = useCallback(
     (target: string, tier: 'view' | 'type' | 'shell') => {
       if (tier === 'shell' ? shellUnavailable : tier === 'type' ? typeUnavailable : unavailable) return
+      if (tier !== 'shell') lastTarget.current = target
       setNow(Date.now())
       setAsked(tier)
       setInput({ waiting: 0, notSent: 0, maybe: 0, rateLimited: false })
@@ -345,6 +345,7 @@ export default function RemoteTerminalScreen() {
         shellUnavailable={shellUnavailable}
         onStart={onStart}
         again={view.phase === 'ended'}
+        last={lastTarget.current}
       />
     )
   }
@@ -397,11 +398,6 @@ export default function RemoteTerminalScreen() {
           )}
         >
           {runPhase === 'busy' ? RUN_WORDS.busy : RUN_WORDS.waiting}
-        </p>
-      )}
-      {loadError && (
-        <p role="alert" className="px-4 py-3 text-sm text-danger">
-          {TERM_WORDS.loadFailed}
         </p>
       )}
       <section

@@ -6,6 +6,7 @@ import {
   EFFORT_MAY_ASK_NOTE,
   effectiveSessionOpts,
   effortKeepsCache,
+  isSdkMainState,
   leadThreadFor,
   parentThread,
   SESSION_TYPE_COMMAND_FEATURE,
@@ -22,7 +23,6 @@ import { useThreadSessionView } from '../thread-sessions/store.ts'
 import { agentModel, useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { useThreadPatch } from '../threads/manage/useThreadPatch.ts'
 import { useAgentName } from '../threads/useThreads.ts'
-import { sdkMainControls } from './logic.ts'
 import { costNote, modelName, REREAD_NOTE, runningModelName, thinkingName } from './modelWords.ts'
 import { useSessionController } from './store.ts'
 import { effortBlock, modelBlock, supportedList } from './supported.ts'
@@ -115,7 +115,7 @@ function useMainModelEffort(threadId: string): ModelEffort {
   if (!efforts.includes('auto')) efforts.push('auto')
   const models = ctl.allowedModels()
   // with the mod, what it says it can do; Main on the SDK takes both as typed commands
-  const typed = !modOnline && state !== undefined && sdkMainControls(state) && types
+  const typed = !modOnline && state !== undefined && isSdkMainState(state) && types
   const can = (c: 'model' | 'effort') =>
     phase === 'live' &&
     state !== undefined &&

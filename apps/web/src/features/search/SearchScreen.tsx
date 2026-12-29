@@ -13,12 +13,14 @@ import { IconChevron, IconClose, IconSearch } from '../../ui/icons.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { searchBoxKeys } from '../../ui/keys.ts'
 import { ThreadOption } from '../../ui/ThreadOption.tsx'
+import { useAnswererNames } from '../thread-sessions/threadAgent.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { HitRow } from './HitRow.tsx'
 import {
   clearRecent,
   DEBOUNCE_MS,
   filtersFor,
+  hitAuthor,
   loadRecent,
   MIN_CHARS,
   plainHit,
@@ -99,6 +101,7 @@ function SearchEntry() {
   const client = useTalosClient()
   const nav = useNavigate()
   const agent = useAgentName()
+  const answerer = useAnswererNames()
   const feature = useFeature('search/1')
   const socketOnline = useTalos((s) => s.connection === 'online')
   const macOnline = useTalos((s) => s.presence.bridge_online)
@@ -139,10 +142,9 @@ function SearchEntry() {
         setTotal(rows.length)
         setTotalIsEstimate(false)
         setStatus({ kind: 'done', cached: reason })
-        if (shown === PAGE_SIZE) setRecent(pushRecent(q))
       }
       const searchDevice = (reason: CacheReason) =>
-        showCached(searchCached(client.store.getState().messages, q, filters, sort, Infinity), reason)
+        showCached(searchCached(client.store.getState().messages, q, filters), reason)
       try {
         if (more && nextPage?.kind === 'cached')
           return showCached(nextPage.rows, nextPage.reason, nextPage.shown + PAGE_SIZE)
@@ -157,7 +159,6 @@ function SearchEntry() {
         setTotalIsEstimate(true)
         setIndex(r.index)
         setStatus({ kind: 'done', cached: null })
-        if (!more) setRecent(pushRecent(q))
       } catch (e) {
         if (mine !== gen.current) return
         if (e instanceof SearchFallbackError) return searchDevice(e.reason)
@@ -218,7 +219,11 @@ function SearchEntry() {
               spellCheck={false}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              onKeyDown={searchBoxKeys({ value: text, onClear: () => setText('') })}
+              onKeyDown={searchBoxKeys({
+                value: text,
+                onClear: () => setText(''),
+                onEnter: () => setRecent(pushRecent(q)),
+              })}
               maxLength={200}
               className="pr-11 pl-9 [&::-webkit-search-cancel-button]:hidden"
             />
@@ -379,13 +384,16 @@ function SearchEntry() {
                 <li key={`${h.message_id}`}>
                   <HitRow
                     threadTitle
-                    title={`# ${threadName.get(h.thread_id) ?? h.thread_id} · ${hitAuthor(h, agent)} · ${dayLabel(h.created_at)} ${clockTime(h.created_at)}`}
+                    title={`# ${threadName.get(h.thread_id) ?? h.thread_id} · ${hitAuthor(h, answerer(h.thread_id))} · ${dayLabel(h.created_at)} ${clockTime(h.created_at)}`}
                     {...plainHit(h)}
                     badge={
                       h.via === 'share' && h.match_in === 'text' ? 'in shared content' : MATCH_IN_LABEL[h.match_in]
                     }
                     {...(h.attachment?.name ? { file: h.attachment.name } : {})}
-                    onOpen={() => nav(`/t/${h.thread_id}?m=${h.message_id}`)}
+                    onOpen={() => {
+                      pushRecent(q)
+                      nav(`/t/${h.thread_id}?m=${h.message_id}`)
+                    }}
                   />
                 </li>
               ))}
@@ -402,16 +410,6 @@ function SearchEntry() {
       </div>
     </section>
   )
-}
-
-function hitAuthor(hit: SearchHitT, agent: string): string {
-  if (hit.heartbeat) return 'Heartbeat'
-  if (hit.via === 'share') return 'Shared'
-  if (hit.author === 'owner') return 'You'
-  if (hit.author === 'agent') return agent
-  if (hit.author === 'hook') return 'Integration'
-  if (hit.author === 'app') return 'App'
-  return 'System'
 }
 
 function SearchNotice({

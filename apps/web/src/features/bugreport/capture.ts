@@ -176,23 +176,17 @@ async function copyNode(src: Node, ctx: CopyCtx): Promise<Node | null> {
   if (tag === 'video' || tag === 'iframe' || tag === 'object' || tag === 'embed' || tag === 'audio') {
     return placeholder(src, ctx.token)
   }
-  if (tag === 'img') {
-    const img = src as HTMLImageElement
-    const data = img.currentSrc || img.src ? await toDataUrl(img.currentSrc || img.src) : null
-    if (!data) {
-      return placeholder(src, ctx.token)
-    }
-    const out = document.createElement('img')
-    out.setAttribute('src', data)
-    copyStyle(src, out)
-    return out
-  }
-  if (tag === 'canvas') {
+  if (tag === 'img' || tag === 'canvas') {
     let data: string | null = null
-    try {
-      data = (src as HTMLCanvasElement).toDataURL('image/png')
-    } catch {
-      data = null
+    if (tag === 'img') {
+      const img = src as HTMLImageElement
+      data = img.currentSrc || img.src ? await toDataUrl(img.currentSrc || img.src) : null
+    } else {
+      try {
+        data = (src as HTMLCanvasElement).toDataURL('image/png')
+      } catch {
+        data = null
+      }
     }
     if (!data) {
       return placeholder(src, ctx.token)
@@ -313,19 +307,17 @@ export function canReadBackPage(): Promise<boolean> {
       c.width = 2
       c.height = 2
       const c2d = c.getContext('2d')
-      if (!c2d) {
-        readBackAnswer = false
-        return false
-      }
+      if (!c2d) return false
       c2d.drawImage(img, 0, 0)
       c2d.getImageData(0, 0, 1, 1)
-      readBackAnswer = true
       return true
     } catch {
-      readBackAnswer = false
       return false
     }
-  })()
+  })().then((ok) => {
+    readBackAnswer = ok
+    return ok
+  })
   return readBack
 }
 
@@ -412,9 +404,9 @@ function toBlob(canvas: HTMLCanvasElement, type: 'image/png' | 'image/jpeg', q?:
 
 /**
  * The picture that will be sent: the capture with every mark burned in (blur pixelated), as a PNG, or a JPEG when the PNG is over
- * 5 MB, scaled down if it still is. `marks` are in the capture's own pixel scale (`scale` converts from screen to picture).
+ * 5 MB, scaled down if it still is. `marks` are in the capture's own pixel scale.
  */
-export async function exportPicture(base: HTMLCanvasElement, marks: readonly Mark[], scale = 1): Promise<PictureBlob> {
+export async function exportPicture(base: HTMLCanvasElement, marks: readonly Mark[]): Promise<PictureBlob> {
   let factor = 1
   for (let tries = 0; tries < 6; tries++) {
     const out = document.createElement('canvas')
@@ -422,7 +414,7 @@ export async function exportPicture(base: HTMLCanvasElement, marks: readonly Mar
     out.height = Math.max(1, Math.round(base.height * factor))
     const ctx = out.getContext('2d')
     if (!ctx) throw new Error('no canvas')
-    render(ctx, base, marks, scale * factor)
+    render(ctx, base, marks, factor)
     const png = await toBlob(out, 'image/png')
     if (png && png.size <= IMAGE_MAX_BYTES) return { blob: png, type: 'image/png' }
     const jpg = await toBlob(out, 'image/jpeg', 0.85)

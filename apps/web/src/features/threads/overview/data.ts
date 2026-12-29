@@ -77,12 +77,11 @@ export function recentActivity(
   messages: readonly MessageT[],
   jobs: readonly ScheduleT[],
   limit: number,
-  messageLimit = limit,
 ): ActivityItem[] {
   const items: ActivityItem[] = []
   // walk back past system and empty rows until enough owner and agent lines are found
   let taken = 0
-  for (let i = messages.length - 1; i >= 0 && taken < messageLimit; i--) {
+  for (let i = messages.length - 1; i >= 0 && taken < limit; i--) {
     const m = messages[i] as MessageT
     if ((m.author !== 'owner' && m.author !== 'agent') || isSpokenFollowUp(m)) continue
     const text = messageLine(m)
@@ -104,8 +103,6 @@ export function recentActivity(
   return items.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, limit)
 }
 
-const BAD_RUN = new Set(['failed', 'timed_out', 'launch_stalled'])
-
 /** "2 scheduled jobs, last run ok": null when the thread has no job. */
 export function runsLine(jobs: readonly ScheduleT[]): string | null {
   if (jobs.length === 0) return null
@@ -113,5 +110,5 @@ export function runsLine(jobs: readonly ScheduleT[]): string | null {
   const head = plural(jobs.length, 'scheduled job', 'scheduled jobs')
   if (ran.length === 0) return `${head}, not run yet`
   const newest = ran.reduce((a, b) => (Date.parse(b.started_at ?? '') > Date.parse(a.started_at ?? '') ? b : a))
-  return `${head}, last run ${BAD_RUN.has(newest.status) ? 'failed' : 'ok'}`
+  return `${head}, last run ${newest.status === 'ok' ? 'ok' : (RUN_WORDS[newest.status] ?? newest.status)}`
 }

@@ -6,6 +6,7 @@ import { HealthBanner } from '../../src/features/health/HealthBanner.tsx'
 import { HealthScreen } from '../../src/features/health/HealthScreen.tsx'
 import { NotConnectedYet, useNeverConnected } from '../../src/features/health/NotConnectedYet.tsx'
 import { Banners } from '../../src/features/threads/Banners.tsx'
+import { StartAgentButton } from '../../src/features/threads/StartAgentButton.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
@@ -179,5 +180,18 @@ describe('restart in place', () => {
       fireEvent.click(await shown())
       await waitFor(() => expect(frames(c)).toHaveLength(2))
     })
+  })
+
+  it('Start: a refusal after an ok still shows and frees the button', async () => {
+    const c = setup()
+    renderWith(<StartAgentButton />, c)
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(frames(c)).toHaveLength(1))
+    const control_id = (frames(c)[0] as { control_id: string }).control_id
+    const at = new Date().toISOString()
+    act(() => c.emit('agent.recover.result', { control_id, ok: true, text: 'Starting', at }))
+    act(() => c.emit('agent.recover.result', { control_id, ok: false, text: 'It did not start.', at }))
+    expect(await screen.findByText('It did not start.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeTruthy()
   })
 })

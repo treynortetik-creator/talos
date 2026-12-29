@@ -4,8 +4,7 @@
 import { Button } from '../../ui/index.ts'
 import { Sheet, SheetTrigger } from '../../ui/sheet.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
-import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
-import { useMediaQuery } from '../settings/useMedia.ts'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { SessionSheet } from './SessionStatus.tsx'
 import { useSessionWords } from './useSessionWords.ts'
 

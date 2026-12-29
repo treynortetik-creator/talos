@@ -52,6 +52,14 @@ export type Row = {
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
 
+/** A row's time of day, with seconds; empty for an unreadable time. */
+export function time(at: string): string {
+  const d = new Date(at)
+  return Number.isNaN(d.getTime())
+    ? ''
+    : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
+
 export function cap(text: string, max: number): { text: string; cut: boolean } {
   const chars = [...text]
   return chars.length <= max ? { text, cut: false } : { text: `${chars.slice(0, max).join('')}…`, cut: true }
@@ -229,10 +237,6 @@ export function toRow(e: TraceRaw, asks: Map<string, Ask>, names: Map<string, st
     case 'error': {
       const c = cap(str(e.text) ?? '', MESSAGE_SHOW_CHARS)
       return { ...base, kind: 'error', label: 'Error', text: c.text, chip: { text: 'Failed', tone: 'bad' } }
-    }
-    case 'dynamic_tool': {
-      const name = str(e.toolName)
-      return { ...base, kind: 'tool', label: name ? `Tool: ${name}` : 'Tool' }
     }
     default:
       // a kind from a newer bridge: one plain row, never the item's fields

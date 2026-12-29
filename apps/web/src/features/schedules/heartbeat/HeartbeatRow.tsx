@@ -36,7 +36,6 @@ function HeartbeatRow({ s, onNotice }: { s: ScheduleT; onNotice: (t: Said) => vo
   ]
     .filter(Boolean)
     .join(' · ')
-  const canPause = t.macOnline
   const toggle = async () => {
     setBusy(true)
     try {
@@ -73,7 +72,7 @@ function HeartbeatRow({ s, onNotice }: { s: ScheduleT; onNotice: (t: Said) => vo
         <Switch
           aria-label={`${s.name} runs on schedule`}
           checked={!s.paused}
-          disabled={busy || !canPause}
+          disabled={busy || !t.macOnline}
           onCheckedChange={() => void toggle()}
         />
       ) : null}

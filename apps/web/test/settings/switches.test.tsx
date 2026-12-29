@@ -40,7 +40,7 @@ describe('developer', () => {
     const patch = vi.spyOn(client, 'patchConfig')
     render(
       <ClientProvider client={client}>
-        <DeveloperSection readOnly={false} />
+        <DeveloperSection />
       </ClientProvider>,
     )
     return { patch }

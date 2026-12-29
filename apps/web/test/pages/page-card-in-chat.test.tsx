@@ -41,7 +41,7 @@ describe('page card', () => {
     })
   }
   const show = (ref: PageRefT = REF, threadId = 'trip') =>
-    renderWith(<PageCard pageRef={ref} threadId={threadId} nowMs={NOW} />, setup())
+    renderWith(<PageCard pageRef={ref} threadId={threadId} />, setup())
 
   afterEach(() => {
     cleanup()

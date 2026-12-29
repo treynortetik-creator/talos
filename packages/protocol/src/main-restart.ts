@@ -111,4 +111,3 @@ export const MainRestartCheckFile = z.object({
    */
   needs_you: WorkerNeedsYou.optional().catch(undefined),
 })
-export type MainRestartCheckFileT = z.infer<typeof MainRestartCheckFile>

@@ -2,14 +2,41 @@
 // threads and threads set to off left out of the unread); it clears on sign-out. The relay sets the same number in each push;
 // this keeps it right between pushes (a card resolved on the Mac, a thread read, a sign-in done). Owner call O21; the one
 // function is `badgeCount` in the protocol package.
+import { badgeCount, type WorkersStatusT } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { shownLinkAt } from '../../lib/linkShown.ts'
 import { nativePushAvailable, setNativeBadge } from '../../lib/nativePush.ts'
 import { useSession } from '../auth/session.ts'
 import { getThreadSessionsController } from '../thread-sessions/store.ts'
-import { appBadgeCount } from './appBadgeCount.ts'
 
-export { appBadgeCount }
+type State = ReturnType<TalosClient['store']['getState']>
+
+/**
+ * What is waiting on the owner: the one number every badge uses (iPhone icon, web app badge), computed by the same
+ * `badgeCount` the relay puts in each push, so the icon does not jump when a push lands. `workers` is the last
+ * `workers.status`; `macOnline` is what the screen shows, the raw presence when it is not given.
+ */
+export function appBadgeCount(
+  s: Pick<State, 'cards' | 'unread' | 'threads'> &
+    Partial<Pick<State, 'statuses' | 'presence' | 'config'>> & {
+      workers?: WorkersStatusT | undefined
+      macOnline?: boolean
+    },
+  nowMs: number,
+): number {
+  return badgeCount(
+    {
+      cards: s.cards,
+      unread: s.unread,
+      threads: s.threads,
+      statuses: s.statuses ?? {},
+      workers: s.workers,
+      default_thread: s.config?.default_thread,
+      mac_online: s.macOnline ?? s.presence?.bridge_online === true,
+    },
+    nowMs,
+  )
+}
 
 export type BadgeSource = {
   /**

@@ -1,10 +1,3 @@
-// Search. The registry lazy-loads these three by name.
-import type { SearchScreenProps } from '../contracts.ts'
-import { SearchScreen as Screen } from './SearchScreen.tsx'
-
-export function SearchScreen(_props: SearchScreenProps) {
-  return <Screen />
-}
-
+// Search. The registry lazy-loads these by name.
 export { ContextView } from './ContextView.tsx'
-export { HitRow } from './HitRow.tsx'
+export { SearchScreen } from './SearchScreen.tsx'

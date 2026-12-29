@@ -675,7 +675,7 @@ export class FakeScheduler implements SchedulerAdapter {
   /** Mirrors Chronos `finish_run`: a closed run is `late` (its words kept as a note), else the owner check, then status. */
   async finish(
     id: string,
-    a: { runId: string; status: 'ok' | 'failed' | 'timed_out' | 'session_ended'; report: string; ok?: boolean },
+    a: { runId: string; status: 'ok' | 'failed' | 'timed_out' | 'session_ended'; report: string },
   ): Promise<{ ok: true } | { ok: false; reason: 'not_owner' | 'late' }> {
     this.calls.push('finish')
     const closed = (this.runs.get(id) ?? []).find((r) => r.run.run_id === a.runId && r.closed)

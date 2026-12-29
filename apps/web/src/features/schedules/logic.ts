@@ -395,9 +395,6 @@ export function isFailedJob(s: ScheduleT, o: { nowMs: number; health: SchedulerH
   return rowStatus(s, { nowMs: o.nowMs, tz: o.health.tz, macOnline: true, agent: '' }).tone === 'danger'
 }
 
-/** A job on hold, due today or not, waits for the owner to review it. */
-export const needsOwner = onHold
-
 /** The one job that runs next: the earliest run still to come among the jobs that are on. */
 export function nextJob(rows: readonly ScheduleT[], health: SchedulerHealthT, nowMs: number): ScheduleT | null {
   let best: ScheduleT | null = null
@@ -433,7 +430,6 @@ export type OrgGroup = {
   rows: ScheduleT[]
   /** The groups with no runner: the thread group each job came from (who runs it, and its name), by job id. */
   from?: Record<string, { runner: Runner; name: string }>
-  count: number
   /** The earliest run still to come in the group (ISO), or null when nothing in it is on. */
   next: string | null
   /** A job in the group failed: the red dot. */
@@ -491,12 +487,10 @@ export function organize(
     out.push({
       ...p,
       rows,
-      count: rows.length,
       next: upcoming[0] ?? null,
       failed,
       // all jobs come back paused on a new Mac, Talos's own too: closed, nobody would find those to turn them on
-      autoOpen:
-        failed || rows.some((s) => needsOwner(s, o.health) || (p.key === UPKEEP_GROUP && s.enabled && s.paused)),
+      autoOpen: failed || rows.some((s) => onHold(s, o.health) || (p.key === UPKEEP_GROUP && s.enabled && s.paused)),
     })
   }
   return out
@@ -540,7 +534,6 @@ export type Banner = {
 /** Worst first. */
 const ORDER: Array<HealthIssueT['code'] | 'no_session' | 'scheduler_behind'> = [
   'session_runner_conflict',
-  'registry_unreadable',
   'paused_all',
   'tick_missing',
   'no_session',
@@ -747,8 +740,7 @@ function healthProblems(snap: ScheduleSnapshotT, agent: string): Banner[] {
   }
   // not_installed / unsupported / off / truncated have their own screens or no banner
   const shown = cand.filter(
-    (b) =>
-      !['not_installed', 'version_unsupported', 'truncated'].includes(b.code) && !(b.code === 'registry_unreadable'),
+    (b) => !['not_installed', 'version_unsupported', 'truncated', 'registry_unreadable'].includes(b.code),
   )
   shown.sort((a, b) => rank(a) - rank(b))
   return shown

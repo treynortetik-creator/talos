@@ -1,7 +1,6 @@
-// The browser panel through the REAL Bridge, over the (fake) relay: a signed open and every signed input are checked like any
-// owner frame (signature over the raw JSON, a pinned device, a two-minute age, an id never seen) and only then reach the browser.
-// The browser is a stand-in (fake-cdp.ts); everything else is the real wiring. Frames are pushed straight to the Mac, as a relay
-// that does as it likes could. "Nothing happened" is proved by a good frame sent LAST: once it lands, those before it were handled.
+// The browser panel through the REAL Bridge over the (fake) relay: a signed open and every signed input are checked like any owner frame
+// (signature, pinned device, two-minute age, an id never seen) and only then reach the browser (a stand-in, fake-cdp.ts). Frames go
+// straight to the Mac, as a relay that does as it likes could. "Nothing happened" is proved by a good frame sent LAST.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { type BrowserEventT, createDeviceKey, signOwnerFrame, WIDE_FEATURES_FEATURE } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'

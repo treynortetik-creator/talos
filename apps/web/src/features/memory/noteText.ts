@@ -192,45 +192,40 @@ md.inline.ruler.before('link', 'memory_wiki', wikiRule)
 
 let hookLinks: readonly MemoryLinkT[] = []
 let hookName: NameOf = () => undefined
-let hooked = false
-function hookOnce() {
-  if (hooked) return
-  hooked = true
-  purify.addHook('afterSanitizeAttributes', (node) => {
-    if (node.tagName !== 'A') return
-    const raw = node.getAttribute(SLOT_ATTR)
-    node.removeAttribute(SLOT_ATTR)
-    if (raw !== null) {
-      const idx = /^\d{1,5}$/.test(raw) ? Number(raw) : -1
-      const l = hookLinks[idx]
-      node.removeAttribute('href')
-      node.removeAttribute('target')
-      node.removeAttribute('rel')
-      node.removeAttribute('title')
-      if (l?.path && l.root_id) {
-        node.setAttribute('href', '#')
-        node.setAttribute('data-mem-link', String(idx))
-        // `[[lake-trip]]` with no words of its own shows the note's title, not its file name
-        const bare = (p: string) => p.toLowerCase().replace(/\.(md|markdown|txt)$/, '')
-        const said = bare(node.textContent ?? '')
-        const name = `/${bare(l.path)}`.endsWith(`/${said}`) ? hookName(l.root_id, l.path) : undefined
-        if (said && name) node.textContent = name
-      } else {
-        // missing or hidden: grey text, not a link
-        node.setAttribute('class', 'text-text-2')
-        node.setAttribute('data-testid', 'memory-link-null')
-      }
-      return
+purify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName !== 'A') return
+  const raw = node.getAttribute(SLOT_ATTR)
+  node.removeAttribute(SLOT_ATTR)
+  if (raw !== null) {
+    const idx = /^\d{1,5}$/.test(raw) ? Number(raw) : -1
+    const l = hookLinks[idx]
+    node.removeAttribute('href')
+    node.removeAttribute('target')
+    node.removeAttribute('rel')
+    node.removeAttribute('title')
+    if (l?.path && l.root_id) {
+      node.setAttribute('href', '#')
+      node.setAttribute('data-mem-link', String(idx))
+      // `[[lake-trip]]` with no words of its own shows the note's title, not its file name
+      const bare = (p: string) => p.toLowerCase().replace(/\.(md|markdown|txt)$/, '')
+      const said = bare(node.textContent ?? '')
+      const name = `/${bare(l.path)}`.endsWith(`/${said}`) ? hookName(l.root_id, l.path) : undefined
+      if (said && name) node.textContent = name
+    } else {
+      // missing or hidden: grey text, not a link
+      node.setAttribute('class', 'text-text-2')
+      node.setAttribute('data-testid', 'memory-link-null')
     }
-    const href = node.getAttribute('href') ?? ''
-    if (!WEB.test(href)) {
-      node.removeAttribute('href')
-      return
-    }
-    node.setAttribute('target', '_blank')
-    node.setAttribute('rel', 'noopener noreferrer')
-  })
-}
+    return
+  }
+  const href = node.getAttribute('href') ?? ''
+  if (!WEB.test(href)) {
+    node.removeAttribute('href')
+    return
+  }
+  node.setAttribute('target', '_blank')
+  node.setAttribute('rel', 'noopener noreferrer')
+})
 
 const TAGS = [
   'p',
@@ -273,7 +268,6 @@ export function renderNote(
   plan: LinkPlan = planLinks(body, links, ''),
   nameOf: NameOf = () => undefined,
 ): string {
-  hookOnce()
   hookLinks = links
   hookName = nameOf
   try {

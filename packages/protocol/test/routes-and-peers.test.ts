@@ -101,13 +101,11 @@ describe('mcp signin', () => {
   const env = (type: string) => ({ v: 1, id: '01JBF3V7Q8K2M4N6P8R0S1T2V3', ts: '2026-11-26T15:00:00.000Z', type })
   const ULID = '01JBF3V7Q8K2M4N6P8R0S1T2V4'
 
-  describe('mcp sign-in frames', () => {
-    it('a request without an owner signature does not parse, and an extra key is refused', () => {
-      const bare = { ...env('mcp_sign_in_start'), request_id: ULID, server: 'docs' }
-      expect(parseFrame(bare).ok).toBe(false)
-      const signed = { ...bare, device_id: 'd_'.padEnd(10, 'a'), osig: 'A'.repeat(86) }
-      expect(parseFrame({ ...signed, extra: 1 }).ok).toBe(false)
-    })
+  it('mcp sign-in frames: a request without an owner signature does not parse, and an extra key is refused', () => {
+    const bare = { ...env('mcp_sign_in_start'), request_id: ULID, server: 'docs' }
+    expect(parseFrame(bare).ok).toBe(false)
+    const signed = { ...bare, device_id: 'd_'.padEnd(10, 'a'), osig: 'A'.repeat(86) }
+    expect(parseFrame({ ...signed, extra: 1 }).ok).toBe(false)
   })
 
   describe('the mcp_signin message action', () => {
@@ -247,10 +245,8 @@ describe('slack reply to', () => {
     dedup_key: 'slack:Ev0A',
   }
 
-  describe('reply_to on a hook.event', () => {
-    it('never reaches the browser: an inbox item has no reply_to', () => {
-      const item = InboxItem.parse({ ...EVENT, reply_to: REPLY, state: 'new' })
-      expect(item).not.toHaveProperty('reply_to')
-    })
+  it('reply_to on a hook.event: never reaches the browser: an inbox item has no reply_to', () => {
+    const item = InboxItem.parse({ ...EVENT, reply_to: REPLY, state: 'new' })
+    expect(item).not.toHaveProperty('reply_to')
   })
 })

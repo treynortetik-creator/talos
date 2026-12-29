@@ -30,16 +30,6 @@ export function makeBaselines(): { read(width: number, clientHeight: number): nu
   }
 }
 
-/** True when the root has lost more than a keyboard's worth of height against the baseline. */
-export function keyboardOpenFromLayout(baseline: number, clientHeight: number): boolean {
-  return baseline - clientHeight > MIN_KEYBOARD_PX
-}
-
-/** The root height to lift to, from the baseline (never from the current height: a repeat event must not lift twice). */
-export function liftHeight(baseline: number, keyboardHeight: number): number {
-  return Math.max(0, baseline - keyboardHeight)
-}
-
 /** The nearest ancestor that really scrolls (an app scroller with something to scroll), or null. */
 function scrollerOf(el: HTMLElement): HTMLElement | null {
   for (let p = el.parentElement; p && p !== el.ownerDocument.body; p = p.parentElement) {
@@ -119,7 +109,8 @@ export function installKeyboardLayout(
   const onShow = (e: Event) => {
     const kb = (e as Event & { keyboardHeight?: number }).keyboardHeight
     if (!(typeof kb === 'number' && kb > 0) || root.dataset.kb) return
-    root.style.setProperty('--kb-lift-h', `${liftHeight(baseline(), kb)}px`)
+    // lifted from the baseline, never from the current height: a repeat event must not lift twice
+    root.style.setProperty('--kb-lift-h', `${Math.max(0, baseline() - kb)}px`)
     root.classList.add('kb-lift')
   }
   const onHide = () => {
@@ -152,7 +143,8 @@ export function installKeyboardLayout(
           }
         } else {
           fullHeight = baseline()
-          open = touch() && keyboardOpenFromLayout(fullHeight, height)
+          // the root has lost more than a keyboard's worth of height against the baseline
+          open = touch() && fullHeight - height > MIN_KEYBOARD_PX
         }
         wasOpen = open
         // The height before the keyboard came up tells us the orientation even when a short portrait view is wider than tall.

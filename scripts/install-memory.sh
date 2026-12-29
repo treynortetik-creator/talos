@@ -101,7 +101,6 @@ carry_memsearch_step() {
     fi
     return 0
   fi
-  local mk=1
   if [ "$do_search" = 1 ]; then
     if [ ! -f "$setup" ] && [ -z "${TALOS_INSTALL_MEMSEARCH_CMD:-}" ]; then
       rc=1; say "   semantic memory search: not set up, this folder has no scripts/memory/setup.sh (the kit code could not put it there). Add it later by running upgrade.sh again, then: $add"

@@ -13,8 +13,8 @@ import {
 } from '../../lib/keymap.ts'
 import { isImeKey } from '../../ui/keys.ts'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
+import type { SettingsSectionProps } from '../contracts.ts'
 import { SendShortcutRow } from './SendShortcutRow.tsx'
-import type { SectionProps } from './sections.tsx'
 
 const GROUPS: KeyEntry['group'][] = ['Go to', 'Threads', 'Panels', 'App']
 const pill = 'min-h-8 rounded-button border border-line bg-surface-2 px-2 font-mono text-xs hover:border-accent'
@@ -160,7 +160,7 @@ function ShortcutRow({ entry, overrides, mac }: { entry: KeyEntry; overrides: Ov
   )
 }
 
-export function ShortcutsSection({ mac = isMacPlatform() }: SectionProps & { mac?: boolean }) {
+export function ShortcutsSection({ mac = isMacPlatform() }: SettingsSectionProps & { mac?: boolean }) {
   const { keymap, overrides } = useDeviceKeymap()
   return (
     <section aria-labelledby="shortcuts-h" data-testid="shortcuts-section">

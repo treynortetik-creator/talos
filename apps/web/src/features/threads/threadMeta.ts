@@ -32,8 +32,6 @@ function write(key: string, value: string): void {
   emit()
 }
 
-export const MAX_DESCRIPTION = 200
-
 export function parseDescriptions(raw: string): Record<string, string> {
   try {
     const v: unknown = JSON.parse(raw || '{}')
@@ -46,11 +44,9 @@ export function parseDescriptions(raw: string): Record<string, string> {
   }
 }
 
-export function setDescription(id: string, text: string): void {
+export function removeDescription(id: string): void {
   const all = parseDescriptions(read(DESC_KEY))
-  const t = text.trim().slice(0, MAX_DESCRIPTION)
-  if (t) all[id] = t
-  else delete all[id]
+  delete all[id]
   write(DESC_KEY, JSON.stringify(all))
 }
 

@@ -14,7 +14,6 @@ import {
   permissionRequestOf,
   permissionVisibleText,
   STEP_JOB_MAX_STEPS,
-  TALOS_TOOL_NAMES,
   TALOS_TOOL_PREFIX,
 } from './index.ts'
 
@@ -23,7 +22,7 @@ const LINE_MAX = 200
 const HANDOFF_LINE_MAX = 1300 // a hand-off's text may have 1200 characters (bridge worker/handoff.ts)
 const FIELDS_MAX = 8
 
-/** A short plain title for each tool the bridge registers (TALOS_TOOL_NAMES; a bridge test keeps the two lists equal). */
+/** A short plain title for each tool the bridge registers (a tool not listed here keeps its raw card). */
 const TITLES: Record<string, string> = {
   app_result: 'Report what an app did',
   app_show: 'Show an app',
@@ -222,7 +221,7 @@ function jobWords(input: Record<string, unknown>): TalosToolWords | undefined {
 export function talosToolWords(request: PermissionRequestT): TalosToolWords | undefined {
   if (!request.tool_name.startsWith(TALOS_TOOL_PREFIX)) return undefined
   const tool = request.tool_name.slice(TALOS_TOOL_PREFIX.length)
-  if (!TALOS_TOOL_NAMES.includes(tool) || !Object.hasOwn(TITLES, tool)) return undefined
+  if (!Object.hasOwn(TITLES, tool)) return undefined
   if (permissionHiddenReasons(request).length > 0) return undefined
   const input = parse(request.input_preview)
   if (!input) return undefined
@@ -335,8 +334,12 @@ export function faceWords(
   let unsure = false
   const wake = title === TITLES.wake_me
   const cancels = wake && lines.some((l) => l.startsWith('cancel: '))
-  for (const line of lines) {
-    const setting = /^(.*?) \u2192 (.*)$/s.exec(line)
+  // only a settings call has setting lines, and they come first; an arrow anywhere else is a word of the text
+  const settings = title.startsWith('Change a Talos setting: ')
+    ? 1
+    : Number(/^Change (\d+) Talos settings$/.exec(title)?.[1] ?? 0)
+  for (const [i, line] of lines.entries()) {
+    const setting = i < settings ? /^(.*?) \u2192 (.*)$/s.exec(line) : null
     const [, key = '', json = ''] = /^([\w $-]+): (.*)$/s.exec(line) ?? []
     if (line === 'No details.') continue
     if (JOB_TITLES.includes(title) && key !== 'In thread') out.push(`${key}: ${text(json)}`)

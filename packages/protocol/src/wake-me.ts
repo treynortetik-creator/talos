@@ -34,7 +34,6 @@ export const WAKE_STATUS_MAX = 20
 /** A wake's id: also its scheduler job id, so it fits the scheduler's id rule (`ScheduleId`). */
 export const WAKE_ID_PREFIX = 'talos-wake-'
 export const WakeId = z.string().regex(/^talos-wake-[a-z0-9]{12}$/)
-export type WakeIdT = z.infer<typeof WakeId>
 /** True for an id in the range kept for wakes: the card path refuses a job of its own there. */
 export const isWakeJobId = (id: string): boolean => id.startsWith(WAKE_ID_PREFIX)
 

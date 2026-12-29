@@ -175,23 +175,3 @@ export function parseViewMessage(data: unknown): ViewMessageResult {
     ? { ok: true, kind: 'request', id: id as string | number, method, params: parsed.data }
     : { ok: true, kind: 'notification', method, params: parsed.data }
 }
-
-// ---- ui/initialize result -----------------------------------------------------------------------------------------
-
-/** The host's answer (M2.4). Loose: the web app adds style variables; the test parses it with the SDK's own schema. */
-export const UiInitializeResult = z
-  .object({
-    protocolVersion: z.literal(UI_PROTOCOL_VERSION),
-    hostInfo: z.object({ name: z.literal('talos-app'), version: z.string().max(60) }),
-    hostCapabilities: z
-      .object({
-        openLinks: Obj,
-        serverTools: Obj,
-        logging: Obj,
-        message: Obj.optional(),
-        sandbox: z.object({ permissions: Obj, csp: Obj }).loose(),
-      })
-      .loose(),
-    hostContext: Obj,
-  })
-  .loose()

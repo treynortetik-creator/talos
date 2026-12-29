@@ -80,10 +80,13 @@ const ZERO_DECIMAL_CURRENCIES = new Set([
   'xpf',
 ])
 
+const THREE_DECIMAL_CURRENCIES = new Set(['bhd', 'jod', 'kwd', 'omr', 'tnd'])
+
 function money(minor: unknown, currency: unknown): string {
   if (typeof minor !== 'number' || typeof currency !== 'string' || !/^[A-Za-z]{3}$/.test(currency)) return ''
   const c = currency.toLowerCase()
-  const amount = ZERO_DECIMAL_CURRENCIES.has(c) ? minor.toFixed(0) : (minor / 100).toFixed(2)
+  const digits = ZERO_DECIMAL_CURRENCIES.has(c) ? 0 : THREE_DECIMAL_CURRENCIES.has(c) ? 3 : 2
+  const amount = (minor / 10 ** digits).toFixed(digits)
   return `${amount} ${c.toUpperCase()}`
 }
 
@@ -102,6 +105,8 @@ function normalize(raw: RawDelivery, conn: NormalizeConnection): NormalizedEvent
         ? obj.customer_details.email
         : undefined
   const actor = email ? { email } : {}
+  // the payment of a subscription is told by its invoice.paid
+  const received = obj.mode === 'subscription' ? 'New subscription' : 'Payment received'
   if (j.type === 'checkout.session.completed') {
     // A completed checkout is not always a paid one: bank debits and other async methods report 'unpaid' and settle later.
     const amt = money(obj.amount_total, obj.currency)
@@ -109,7 +114,7 @@ function normalize(raw: RawDelivery, conn: NormalizeConnection): NormalizedEvent
     const status = obj.payment_status
     const [title, summary] =
       status === 'paid'
-        ? [`Payment received${tail}`, `Checkout completed${tail}`]
+        ? [`${received}${tail}`, `Checkout completed${tail}`]
         : status === 'no_payment_required'
           ? ['Checkout completed, no payment required', 'Checkout completed. No payment was due.']
           : status === 'unpaid'
@@ -127,7 +132,7 @@ function normalize(raw: RawDelivery, conn: NormalizeConnection): NormalizedEvent
     return [
       makeEvent(conn, 'stripe', {
         kind: 'stripe.payment',
-        title: ok ? `Payment received${tail}` : `Payment failed${tail}`,
+        title: ok ? `${received}${tail}` : `Payment failed${tail}`,
         summary: ok
           ? `A checkout that was waiting for its payment has been paid${tail}`
           : `A checkout that was waiting for its payment did not go through${tail}. The customer was not charged.`,
@@ -139,11 +144,14 @@ function normalize(raw: RawDelivery, conn: NormalizeConnection): NormalizedEvent
   }
   if (j.type === 'invoice.paid') {
     const amt = money(obj.amount_paid, obj.currency)
+    const nothing = obj.amount_paid === 0
     return [
       makeEvent(conn, 'stripe', {
         kind: 'stripe.payment',
-        title: amt ? `Payment received: ${amt}` : 'Payment received',
-        summary: `Invoice paid${amt ? `: ${amt}` : ''}`,
+        title: nothing ? 'Invoice closed, nothing paid' : amt ? `Payment received: ${amt}` : 'Payment received',
+        summary: nothing
+          ? 'Stripe closed an invoice without a payment, as it does when a free trial starts.'
+          : `Invoice paid${amt ? `: ${amt}` : ''}`,
         url: obj.hosted_invoice_url,
         actor,
         priority: 'normal',

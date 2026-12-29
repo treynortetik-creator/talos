@@ -11,14 +11,11 @@ import { droppedFiles } from './uploadError.ts'
 
 export function DropZone({
   threadId,
-  enabled = true,
   className,
   children,
   ...rest
 }: {
   threadId: string
-  /** Off while a call replaces the composer. */
-  enabled?: boolean
   className?: string
   children: ReactNode
   'data-testid'?: string
@@ -27,7 +24,7 @@ export function DropZone({
   const { uploadMaxMb } = useRelayLimits(false) // read only: the number is there once Health or an error has fetched it
   const [over, setOver] = useState(false)
   const depth = useRef(0) // dragenter/leave fire for every child; count them
-  const active = enabled && !touchOnly()
+  const active = !touchOnly()
   useNoStrayFileDrop(active)
   if (!active)
     return (

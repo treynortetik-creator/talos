@@ -2,7 +2,8 @@
 // BELOW dialogs and sheets (their layer is z-40, ui/layers.ts), holding the jar's canvas and, at first, the old view's picture,
 // which shrinks onto the patch and fades. The switch layer (look/layer.ts) takes taps and sits above sheets; this one is its own.
 import type { Rect, Viewport } from '../framing.ts'
-import { captureSnapshot, type Snapshot } from '../snapshot.ts'
+import { mountPicture } from '../layer.ts'
+import { captureSnapshot } from '../snapshot.ts'
 import { FADE_S, SHRINK_S } from './timeline.ts'
 
 export const IDLE_LAYER_TEST_ID = 'idle-layer'
@@ -14,8 +15,8 @@ export interface IdleLayer {
   layer: HTMLElement
   /** The jar goes under the picture. */
   attach(canvas: HTMLCanvasElement): void
-  /** The picture shrinks onto `rect` and then fades (a compositor animation: no frames are drawn for it). Frozen: already done. */
-  play(rect: Rect, vp: Viewport, frozen: boolean): void
+  /** The picture shrinks onto `rect` and then fades (a compositor animation: no frames are drawn for it). */
+  play(rect: Rect, vp: Viewport): void
   remove(): void
 }
 
@@ -25,48 +26,35 @@ export function createIdleLayer(doc: Document, root: HTMLElement | null, vp: Vie
   layer.dataset.testid = IDLE_LAYER_TEST_ID
   layer.setAttribute('aria-hidden', 'true')
   layer.style.cssText = `position:fixed;inset:0;z-index:${IDLE_LAYER_Z};pointer-events:none;overflow:hidden;background:${backdrop};`
-  const snap: Snapshot | null = root ? captureSnapshot(root) : null
-  const picture = snap?.node ?? null
-  if (picture) {
-    picture.style.cssText = `${picture.style.cssText};position:absolute;left:0;top:0;margin:0;width:${vp.w}px;height:${vp.h}px;transform-origin:0 0;pointer-events:none;will-change:transform`
-    layer.append(picture)
-  }
-  doc.body.append(layer)
-  if (picture && snap) {
-    const all = picture.querySelectorAll<HTMLElement>('*')
-    for (const s of snap.scrolls) {
-      const el = all[s.index]
-      if (el) {
-        el.scrollTop = s.top
-        el.scrollLeft = s.left
-      }
-    }
-  }
+  const picture = mountPicture(doc, layer, root ? captureSnapshot(root) : null, vp)
   const animations: Animation[] = []
   return {
     layer,
     attach(canvas) {
       layer.insertBefore(canvas, layer.firstChild)
     },
-    play(rect, v, frozen) {
+    play(rect, v) {
       if (!picture) return
       const to = `translate(${rect.x}px, ${rect.y}px) scale(${rect.w / v.w}, ${rect.h / v.h})`
-      if (frozen || typeof picture.animate !== 'function') {
+      if (typeof picture.animate !== 'function') {
         picture.style.transform = to
-        picture.style.opacity = frozen ? '0' : '1'
+        picture.style.opacity = '1'
         return
       }
+      const fade = picture.animate([{ opacity: 1 }, { opacity: 0 }], {
+        delay: SHRINK_S * 1000,
+        duration: FADE_S * 1000,
+        easing: 'ease-out',
+        fill: 'both',
+      })
+      // gone from sight, the copy of a long thread would go on holding hundreds of megabytes of drawn layers
+      fade.onfinish = () => picture.remove()
       animations.push(
+        fade,
         picture.animate([{ transform: 'none' }, { transform: to }], {
           duration: SHRINK_S * 1000,
           easing: EASE,
           fill: 'forwards',
-        }),
-        picture.animate([{ opacity: 1 }, { opacity: 0 }], {
-          delay: SHRINK_S * 1000,
-          duration: FADE_S * 1000,
-          easing: 'ease-out',
-          fill: 'both',
         }),
       )
     },

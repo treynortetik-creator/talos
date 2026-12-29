@@ -12,7 +12,7 @@ import {
   sessionRulesHash,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
-import { talosToolWords } from '@talos-app/protocol/talos-tool-words'
+import { faceWords, type TalosToolWords, talosToolWords } from '@talos-app/protocol/talos-tool-words'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -44,83 +44,81 @@ describe('always allow', () => {
   const cardOf = (kind: keyof typeof KIND_CARDS, over: Record<string, unknown>) =>
     makeCard({ kind, ...KIND_CARDS[kind], ...over })
 
-  describe('Always allow on a card', () => {
-    it('a schedule card minted low by trust mode but high by its own measure never offers it', () => {
-      const client = setup({ cards: [cardOf('schedule', { risk: 'low', payload: { own_risk: 'high' } })] })
-      withFeature(client)
-      renderWith(<LiveCard id={client.store.getState().cards[0]?.id as string} />, client)
-      expect(screen.getByRole('button', { name: 'Save schedule' })).toBeTruthy()
-      expect(screen.queryByRole('button', { name: /Always allow/ })).toBeNull()
-    })
+  it('a schedule card minted low by trust mode but high by its own measure never offers it', () => {
+    const client = setup({ cards: [cardOf('schedule', { risk: 'low', payload: { own_risk: 'high' } })] })
+    withFeature(client)
+    renderWith(<LiveCard id={client.store.getState().cards[0]?.id as string} />, client)
+    expect(screen.getByRole('button', { name: 'Save schedule' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Always allow/ })).toBeNull()
+  })
 
-    const absent = (card: ReturnType<typeof makeCard>, verb: string) => {
-      const client = setup({ cards: [card] })
-      withFeature(client)
-      renderWith(<LiveCard id={card.id} />, client)
-      expect(screen.getByRole('button', { name: verb })).toBeTruthy() // still one tap to approve
-      expect(screen.queryByRole('button', { name: /Always allow/ })).toBeNull()
-    }
+  const absent = (card: ReturnType<typeof makeCard>, verb: string) => {
+    const client = setup({ cards: [card] })
+    withFeature(client)
+    renderWith(<LiveCard id={card.id} />, client)
+    expect(screen.getByRole('button', { name: verb })).toBeTruthy() // still one tap to approve
+    expect(screen.queryByRole('button', { name: /Always allow/ })).toBeNull()
+  }
 
-    it('a card that carries talos-app commands never offers it (the bridge refuses it from a notification)', () => {
-      absent(
-        cardOf('generic', {
-          fields: [{ key: CLI_FIELD_KEY, label: 'Commands', value: 'talos-app trust off', editable: false }],
-          allow_edit: false,
-        }),
-        'Approve',
-      )
-    })
+  it('a card that carries talos-app commands never offers it (the bridge refuses it from a notification)', () => {
+    absent(
+      cardOf('generic', {
+        fields: [{ key: CLI_FIELD_KEY, label: 'Commands', value: 'talos-app trust off', editable: false }],
+        allow_edit: false,
+      }),
+      'Approve',
+    )
+  })
 
-    it.each([
-      ['memory enabled', 'memory_browser', false, true],
-      ['shorter attachment retention', 'media_keep_days', 60, 30],
-      ['always_allow itself', 'always_allow', [], ['email']],
-      ['a thread field (its own session)', 'threads.trip.session', 'shared', 'dedicated'],
-      ['a path nothing knows', 'permission_relay', false, true],
-    ])('a settings card for %s never offers it', (_n, path, o, n) => {
-      absent(cardOf('config', { payload: configPayload(path, o, n) }), 'Apply')
-    })
+  it.each([
+    ['memory enabled', 'memory_browser', false, true],
+    ['shorter attachment retention', 'media_keep_days', 60, 30],
+    ['always_allow itself', 'always_allow', [], ['email']],
+    ['a thread field (its own session)', 'threads.trip.session', 'shared', 'dedicated'],
+    ['a path nothing knows', 'permission_relay', false, true],
+  ])('a settings card for %s never offers it', (_n, path, o, n) => {
+    absent(cardOf('config', { payload: configPayload(path, o, n) }), 'Apply')
+  })
 
-    it('a settings card whose changes cannot be read never offers it', () => {
-      absent(cardOf('config', { payload: { v: 1, changes: 'not a list' } }), 'Apply')
-    })
+  it('a settings card whose changes cannot be read never offers it', () => {
+    absent(cardOf('config', { payload: { v: 1, changes: 'not a list' } }), 'Apply')
+  })
 
-    it('a settings card with one ordinary and one trust change never offers it', () => {
-      const p = configPayload('agent.name', 'Talos', 'Hal')
-      p.changes.push({ path: 'settings_lock', old: false, new: true })
-      absent(cardOf('config', { payload: p }), 'Apply')
-    })
+  it('a settings card with one ordinary and one trust change never offers it', () => {
+    const p = configPayload('agent.name', 'Talos', 'Hal')
+    p.changes.push({ path: 'settings_lock', old: false, new: true })
+    absent(cardOf('config', { payload: p }), 'Apply')
+  })
 
-    it('the tap sends one signed card.resolve: primary, always: true, the rendered hash', async () => {
-      const card = makeCard({ risk: 'high', kind: 'purchase', ...KIND_CARDS.purchase })
-      const client = setup({ cards: [card] })
-      withFeature(client)
-      renderWith(<LiveCard id={card.id} />, client)
-      await userEvent.click(armed(screen.getByRole('button', { name: 'Always allow purchases' })))
-      await waitFor(() => expect(resolves(client)).toHaveLength(1))
-      const frame = resolves(client)[0] as Record<string, unknown>
-      expect(frame).toMatchObject({
-        type: 'card.resolve',
-        card_id: card.id,
-        action: 'primary',
-        always: true,
-        payload_hash: payloadHash(bindingFrom(card)),
-      })
-      expect(frame).not.toHaveProperty('stepup_token')
-      expect(await verifyOwnerFrame(frame, await client.publicJwk())).toBe(true)
-      await waitFor(() => expect(screen.getByTestId('collapse-line').textContent).toMatch(/^✓/))
+  it('the tap sends one signed card.resolve: primary, always: true, the rendered hash', async () => {
+    const card = makeCard({ risk: 'high', kind: 'purchase', ...KIND_CARDS.purchase })
+    const client = setup({ cards: [card] })
+    withFeature(client)
+    renderWith(<LiveCard id={card.id} />, client)
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Always allow purchases' })))
+    await waitFor(() => expect(resolves(client)).toHaveLength(1))
+    const frame = resolves(client)[0] as Record<string, unknown>
+    expect(frame).toMatchObject({
+      type: 'card.resolve',
+      card_id: card.id,
+      action: 'primary',
+      always: true,
+      payload_hash: payloadHash(bindingFrom(card)),
     })
+    expect(frame).not.toHaveProperty('stepup_token')
+    expect(await verifyOwnerFrame(frame, await client.publicJwk())).toBe(true)
+    await waitFor(() => expect(screen.getByTestId('collapse-line').textContent).toMatch(/^✓/))
+  })
 
-    it('the plain verb still sends primary without always', async () => {
-      const card = makeCard()
-      const client = setup({ cards: [card] })
-      withFeature(client)
-      renderWith(<LiveCard id={card.id} />, client)
-      await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
-      await waitFor(() => expect(resolves(client)).toHaveLength(1))
-      expect(resolves(client)[0]).toMatchObject({ action: 'primary' })
-      expect(resolves(client)[0]).not.toHaveProperty('always')
-    })
+  it('the plain verb still sends primary without always', async () => {
+    const card = makeCard()
+    const client = setup({ cards: [card] })
+    withFeature(client)
+    renderWith(<LiveCard id={card.id} />, client)
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
+    await waitFor(() => expect(resolves(client)).toHaveLength(1))
+    expect(resolves(client)[0]).toMatchObject({ action: 'primary' })
+    expect(resolves(client)[0]).not.toHaveProperty('always')
   })
 })
 
@@ -172,65 +170,63 @@ describe('permission always tools', () => {
   const always = () => screen.queryByRole('button', { name: 'Always Allow' })
   const resolves = (client: ReturnType<typeof setup>) => client.sent.filter((f) => f.type === 'card.resolve')
 
-  describe('the Always allow button on a permission card', () => {
-    it('requires a bridge that can keep the rule', () => {
-      const card = make('general')
-      renderWith(<LiveCard id={card.id} />, withFeature(card, false))
-      expect(always()).toBeNull()
-    })
-    it('is not there when the rule is for another tool than the call', () => {
-      const c = make('main', [{ tool: 'Write', content: '/a/b.txt' }])
-      renderWith(<LiveCard id={c.id} />, withFeature(c))
-      expect(always()).toBeNull()
-    })
+  it('requires a bridge that can keep the rule', () => {
+    const card = make('general')
+    renderWith(<LiveCard id={card.id} />, withFeature(card, false))
+    expect(always()).toBeNull()
+  })
+  it('is not there when the rule is for another tool than the call', () => {
+    const c = make('main', [{ tool: 'Write', content: '/a/b.txt' }])
+    renderWith(<LiveCard id={c.id} />, withFeature(c))
+    expect(always()).toBeNull()
+  })
 
-    it.each([
-      ['no scope on the card (the bridge could not keep it)', undefined],
-      ['a scope that is not a thread id or main', 'All Threads'],
-      ['a scope that is not text', 7],
-    ])('is not there with %s', (_why, scope) => {
-      const c = make(scope)
-      renderWith(<LiveCard id={c.id} />, withFeature(c))
-      expect(always()).toBeNull()
-    })
+  it.each([
+    ['no scope on the card (the bridge could not keep it)', undefined],
+    ['a scope that is not a thread id or main', 'All Threads'],
+    ['a scope that is not text', 7],
+  ])('is not there with %s', (_why, scope) => {
+    const c = make(scope)
+    renderWith(<LiveCard id={c.id} />, withFeature(c))
+    expect(always()).toBeNull()
+  })
 
-    it('tapping it signs the session allow, always, and the hash of the rules AND the scope', async () => {
-      const c = make('general')
-      const client = withFeature(c)
-      renderWith(<LiveCard id={c.id} />, client)
-      await userEvent.click(armed(always() as HTMLElement))
-      await waitFor(() => expect(resolves(client)).toHaveLength(1))
-      expect(resolves(client)[0]).toMatchObject({
-        type: 'card.resolve',
-        card_id: c.id,
-        action: 'primary',
-        payload_hash: c.payload_hash,
-        session: true,
-        session_hash: sessionRulesHash(RULES),
-        always: true,
-        always_hash: alwaysToolHash(RULES, 'general'),
-      })
+  it('tapping it signs the session allow, always, and the hash of the rules AND the scope', async () => {
+    const c = make('general')
+    const client = withFeature(c)
+    renderWith(<LiveCard id={c.id} />, client)
+    await userEvent.click(armed(always() as HTMLElement))
+    await waitFor(() => expect(resolves(client)).toHaveLength(1))
+    expect(resolves(client)[0]).toMatchObject({
+      type: 'card.resolve',
+      card_id: c.id,
+      action: 'primary',
+      payload_hash: c.payload_hash,
+      session: true,
+      session_hash: sessionRulesHash(RULES),
+      always: true,
+      always_hash: alwaysToolHash(RULES, 'general'),
     })
+  })
 
-    it('the hash names the scope the button showed: a relay that moved the scope is caught by the bridge, not hidden', async () => {
-      const c = make('main')
-      const client = withFeature(c)
-      renderWith(<LiveCard id={c.id} />, client)
-      await userEvent.click(armed(always() as HTMLElement))
-      await waitFor(() => expect(resolves(client)).toHaveLength(1))
-      const sent = resolves(client)[0] as { always_hash: string }
-      expect(sent.always_hash).toBe(alwaysToolHash(RULES, 'main'))
-      expect(sent.always_hash).not.toBe(alwaysToolHash(RULES, 'general'))
-    })
+  it('the hash names the scope the button showed: a relay that moved the scope is caught by the bridge, not hidden', async () => {
+    const c = make('main')
+    const client = withFeature(c)
+    renderWith(<LiveCard id={c.id} />, client)
+    await userEvent.click(armed(always() as HTMLElement))
+    await waitFor(() => expect(resolves(client)).toHaveLength(1))
+    const sent = resolves(client)[0] as { always_hash: string }
+    expect(sent.always_hash).toBe(alwaysToolHash(RULES, 'main'))
+    expect(sent.always_hash).not.toBe(alwaysToolHash(RULES, 'general'))
+  })
 
-    it('a card the explainer calls a mismatch has no Always allow', () => {
-      const c = {
-        ...make('general'),
-        explain: { status: 'ready', tag: 'Deletes', sentence: 'It deletes more.', mismatch: true },
-      } as CardT
-      renderWith(<LiveCard id={c.id} />, withFeature(c))
-      expect(always()).toBeNull()
-    })
+  it('a card the explainer calls a mismatch has no Always allow', () => {
+    const c = {
+      ...make('general'),
+      explain: { status: 'ready', tag: 'Deletes', sentence: 'It deletes more.', mismatch: true },
+    } as CardT
+    renderWith(<LiveCard id={c.id} />, withFeature(c))
+    expect(always()).toBeNull()
   })
 })
 
@@ -251,51 +247,61 @@ describe('talos tool permission', () => {
   const words = (tool: string, input: unknown) => talosToolWords(req(`mcp__talos-app__${tool}`, JSON.stringify(input)))
   const propose = { thread_id: 'general', reason: 'You asked', changes: [{ path: 'theme', value: 'dark' }] }
 
-  describe('a permission card for a Talos tool', () => {
-    it.each([
-      ['an unknown tool', 'mcp__talos-app__brand_new_tool'],
-      ['a spoofed name with a double underscore', 'mcp__talos-app__x__y'],
-      ['a name that starts with an underscore', 'mcp__talos-app___config_propose'],
-      ['a look-alike of a real tool', 'mcp__talos-app__config_propose_x'],
-      ['another server', 'mcp__other__config_propose'],
-    ])('%s falls back to the raw card', (_n, tool) => {
-      expect(talosToolWords(req(tool, '{}'))).toBeUndefined()
-    })
+  it.each([
+    ['an unknown tool', 'mcp__talos-app__brand_new_tool'],
+    ['a spoofed name with a double underscore', 'mcp__talos-app__x__y'],
+    ['a name that starts with an underscore', 'mcp__talos-app___config_propose'],
+    ['a look-alike of a real tool', 'mcp__talos-app__config_propose_x'],
+    ['another server', 'mcp__other__config_propose'],
+  ])('%s falls back to the raw card', (_n, tool) => {
+    expect(talosToolWords(req(tool, '{}'))).toBeUndefined()
+  })
 
-    it('fails closed: anything not shown whole falls back to the raw card', () => {
-      const cp = 'mcp__talos-app__config_propose'
-      const one = (value: unknown, extra: object = {}) =>
-        req(cp, JSON.stringify({ ...propose, changes: [{ path: 'theme', value }], ...extra }))
-      expect(talosToolWords(req(cp, 'nope'))).toBeUndefined() // bad JSON
-      expect(talosToolWords(req(cp, '[1]'))).toBeUndefined() // not an object
-      expect(talosToolWords(req(cp, '{"changes":[]}'))).toBeUndefined() // no rows
-      expect(talosToolWords(req(cp, '{"changes":[{"path":3,"value":1}]}'))).toBeUndefined() // an invalid row
-      expect(talosToolWords(one('x'.repeat(61)))).toBeUndefined() // overlong value (would be clipped)
-      expect(talosToolWords(one('dark', { surprise: 1 }))).toBeUndefined() // a field the words do not show
-      const nine = Object.fromEntries([...Array(9).keys()].map((n) => [`k${n}`, n]))
-      expect(talosToolWords(req('mcp__talos-app__wake_me', JSON.stringify(nine)))).toBeUndefined() // 9 fields
-      expect(talosToolWords(req('mcp__talos-app__wake_me', 'nope'))).toBeUndefined()
-      // hidden reasons (a redacted part): raw
-      expect(talosToolWords(req(cp, JSON.stringify({ ...propose, reason: '[REDACTED]' })))).toBeUndefined()
-    })
+  it('fails closed: anything not shown whole falls back to the raw card', () => {
+    const cp = 'mcp__talos-app__config_propose'
+    const one = (value: unknown, extra: object = {}) =>
+      req(cp, JSON.stringify({ ...propose, changes: [{ path: 'theme', value }], ...extra }))
+    expect(talosToolWords(req(cp, 'nope'))).toBeUndefined() // bad JSON
+    expect(talosToolWords(req(cp, '[1]'))).toBeUndefined() // not an object
+    expect(talosToolWords(req(cp, '{"changes":[]}'))).toBeUndefined() // no rows
+    expect(talosToolWords(req(cp, '{"changes":[{"path":3,"value":1}]}'))).toBeUndefined() // an invalid row
+    expect(talosToolWords(one('x'.repeat(61)))).toBeUndefined() // overlong value (would be clipped)
+    expect(talosToolWords(one('dark', { surprise: 1 }))).toBeUndefined() // a field the words do not show
+    const nine = Object.fromEntries([...Array(9).keys()].map((n) => [`k${n}`, n]))
+    expect(talosToolWords(req('mcp__talos-app__wake_me', JSON.stringify(nine)))).toBeUndefined() // 9 fields
+    expect(talosToolWords(req('mcp__talos-app__wake_me', 'nope'))).toBeUndefined()
+    // hidden reasons (a redacted part): raw
+    expect(talosToolWords(req(cp, JSON.stringify({ ...propose, reason: '[REDACTED]' })))).toBeUndefined()
+  })
 
-    it('marks a newline and U+2028 in a value, in the title and the lines', () => {
-      const w = words('config_propose', { ...propose, changes: [{ path: 'topic', value: 'a\nb\u2028c' }] })
-      expect(w?.title).not.toMatch(/[\n\u2028]/)
-      expect(w?.title).toContain('⏎')
-      expect(w?.lines.join('')).not.toMatch(/[\n\u2028]/)
-      expect(w?.lines[0]).toContain('⏎')
-    })
+  it('marks a newline and U+2028 in a value, in the title and the lines', () => {
+    const w = words('config_propose', { ...propose, changes: [{ path: 'topic', value: 'a\nb\u2028c' }] })
+    expect(w?.title).not.toMatch(/[\n\u2028]/)
+    expect(w?.title).toContain('⏎')
+    expect(w?.lines.join('')).not.toMatch(/[\n\u2028]/)
+    expect(w?.lines[0]).toContain('⏎')
+  })
 
-    // R1-2: a repeated key hides the first value from JSON.parse
-    it('a repeated key at any depth falls back to the raw card', () => {
-      const w = (preview: string) => talosToolWords(req('mcp__talos-app__wake_me', preview))
-      expect(w('{"text":"rm -rf ~","text":"ls"}')).toBeUndefined()
-      expect(w('{"a":{"b":1,"b":2}}')).toBeUndefined()
-      expect(w('{"a":[{"b":1,"b":2}]}')).toBeUndefined()
-      expect(w('{"text": "ls", "other": {"text": "x"}}')?.lines).toEqual(['text: "ls"', 'other: {"text":"x"}'])
-      const cp = '{"thread_id":"g","reason":"r","reason":"r2","changes":[{"path":"theme","value":"dark"}]}'
-      expect(talosToolWords(req('mcp__talos-app__config_propose', cp))).toBeUndefined()
-    })
+  it('an arrow in a text is a word of it; only a change of a setting reads as one', () => {
+    const face = (tool: string, input: unknown) => faceWords(words(tool, input) as TalosToolWords)
+    const sent = face('reply', { text: 'Rename A \u2192 B' })
+    expect(sent).toMatchObject({ lines: ['Message: \u201cRename A \u2192 B\u201d'], unsure: false })
+    const changes = ['A \u2192 B', 'C'].map((value) => ({ path: 'agent.name', value }))
+    expect(face('config_propose', { changes, reason: 'D \u2192 E' }).lines).toEqual([
+      expect.stringMatching(/: \u201cA \u2192 B\u201d$/),
+      expect.stringMatching(/: \u201cC\u201d$/),
+      "Why, in your agent's words: \u201cD \u2192 E\u201d",
+    ])
+  })
+
+  // R1-2: a repeated key hides the first value from JSON.parse
+  it('a repeated key at any depth falls back to the raw card', () => {
+    const w = (preview: string) => talosToolWords(req('mcp__talos-app__wake_me', preview))
+    expect(w('{"text":"rm -rf ~","text":"ls"}')).toBeUndefined()
+    expect(w('{"a":{"b":1,"b":2}}')).toBeUndefined()
+    expect(w('{"a":[{"b":1,"b":2}]}')).toBeUndefined()
+    expect(w('{"text": "ls", "other": {"text": "x"}}')?.lines).toEqual(['text: "ls"', 'other: {"text":"x"}'])
+    const cp = '{"thread_id":"g","reason":"r","reason":"r2","changes":[{"path":"theme","value":"dark"}]}'
+    expect(talosToolWords(req('mcp__talos-app__config_propose', cp))).toBeUndefined()
   })
 })

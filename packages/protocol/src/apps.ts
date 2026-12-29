@@ -181,14 +181,6 @@ export function cspRelayHostProblem(csp: AppCspT, publicOrigin: string): string 
   return undefined
 }
 
-/** `AppCsp` plus the relay-host rule, for the relay's PUT /bridge/media check. Build it once per process. */
-export function appCspFor(publicOrigin: string) {
-  return AppCsp.superRefine((csp, ctx) => {
-    const bad = cspRelayHostProblem(csp, publicOrigin)
-    if (bad !== undefined) ctx.addIssue({ code: 'custom', message: `relay host not allowed: ${bad}` })
-  })
-}
-
 // ---- header builders ------------------------------------------------------------------------------------------------
 
 const q = (s: string) => `'${s}'`

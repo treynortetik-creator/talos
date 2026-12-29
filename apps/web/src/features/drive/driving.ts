@@ -9,16 +9,14 @@ import { getDrive } from './instance.ts'
 
 export const DRIVING_FAILED = "Couldn't change driving mode. Try again."
 
-/** `superseded`: another device turned driving off while we were retrying an auto-extend; we did not undo it. */
-export type SetDrivingResult = { ok: true } | { ok: false; message: string; superseded?: true }
+export type SetDrivingResult = { ok: true } | { ok: false; message: string }
 
 export async function setDriving(
   client: Pick<TalosClient, 'patchConfig' | 'store'>,
   on: boolean,
-  opts: { now?: number; retryDelayMs?: number; onlyIfActive?: boolean } = {},
+  opts: { onlyIfActive?: boolean } = {},
 ): Promise<SetDrivingResult> {
-  const now = opts.now ?? Date.now()
-  const patch = { voice_notes: { driving_until: on ? new Date(now + DRIVING_DEFAULT_MS).toISOString() : null } }
+  const patch = { voice_notes: { driving_until: on ? new Date(Date.now() + DRIVING_DEFAULT_MS).toISOString() : null } }
   try {
     await client.patchConfig(patch)
     return { ok: true }
@@ -26,11 +24,11 @@ export async function setDriving(
     if (!(e instanceof TalosClientError) || e.code !== 'config_conflict')
       return { ok: false, message: connectionRefusal(e) ?? DRIVING_FAILED }
   }
-  await waitForNewRev(client, opts.retryDelayMs ?? 600)
+  await waitForNewRev(client, 600)
   // An auto-extend must never bring back driving that another device just turned off.
   if (opts.onlyIfActive) {
     const cfg = client.store.getState().config
-    if (!cfg || !drivingActive(cfg, Date.now())) return { ok: false, message: DRIVING_FAILED, superseded: true }
+    if (!cfg || !drivingActive(cfg, Date.now())) return { ok: false, message: DRIVING_FAILED }
   }
   try {
     await client.patchConfig(patch)
@@ -42,7 +40,6 @@ export async function setDriving(
 
 /** The `config.sync` that caused the conflict usually lands within a moment; do not wait longer than `ms`. */
 export function waitForNewRev(client: Pick<TalosClient, 'store'>, ms: number): Promise<void> {
-  if (ms <= 0) return Promise.resolve()
   const rev = client.store.getState().config?.rev
   return new Promise((resolve) => {
     const done = () => {
@@ -80,7 +77,6 @@ export function useDrivingState(): { active: boolean; until: number | null } {
  */
 export function useDrivingToggle() {
   const client = useTalosClient()
-  const { active } = useDrivingState()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const set = useCallback(
@@ -100,9 +96,8 @@ export function useDrivingToggle() {
         d?.controller.unclaim()
         setError(r.message)
       }
-      return r.ok
     },
     [client],
   )
-  return { active, busy, error, set }
+  return { busy, error, set }
 }

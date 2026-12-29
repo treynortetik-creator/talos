@@ -26,6 +26,7 @@ import { useWorkersStatus } from '../thread-sessions/store.ts'
 import { threadAgentOf } from '../thread-sessions/threadAgent.ts'
 import { bothTimes, nextFire } from './clocks.ts'
 import { PROMPT_CAP_BYTES } from './constants.ts'
+import { toolsOf } from './formLogic.ts'
 import {
   blankForm,
   draftFromForm,
@@ -219,10 +220,7 @@ export function ScheduleForm(p: Props) {
       errs.catchup = 'Between 15 and 1440 minutes.'
     // only a list the owner touched is checked: a job already on the Mac keeps its tools through a rename
     if (f.permissions === 'restricted' && (p.mode === 'create' || f.allowedTools !== original.allowedTools)) {
-      const lines = f.allowedTools
-        .split('\n')
-        .map((x) => x.trim())
-        .filter(Boolean)
+      const lines = toolsOf(f.allowedTools)
       if (lines.length === 0) errs.tools = 'List at least one tool, or choose Full permissions.'
       else if (lines.some((l) => !TOOL_ENTRY_RE.test(l)))
         errs.tools =
@@ -341,7 +339,6 @@ export function ScheduleForm(p: Props) {
                   threadId={review.thread}
                   slow={slow}
                   onReviewAgain={() => setReview(null)}
-                  onDecided={() => {}}
                 />
               </>
             )}
@@ -450,14 +447,7 @@ export function ScheduleForm(p: Props) {
                 ) : null}
                 {f.kind === 'monthdays' ? (
                   <Field label="Days of the month" hint="Like 1, 15" error={errors.when}>
-                    {(a) => (
-                      <Input
-                        {...a}
-                        value={f.monthdays}
-                        onChange={(e) => up('monthdays', e.target.value)}
-                        inputMode="numeric"
-                      />
-                    )}
+                    {(a) => <Input {...a} value={f.monthdays} onChange={(e) => up('monthdays', e.target.value)} />}
                   </Field>
                 ) : null}
                 {f.kind === 'once' ? (

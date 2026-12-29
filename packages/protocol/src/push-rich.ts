@@ -40,17 +40,6 @@ const subtle = () => globalThis.crypto.subtle
 /** `hello.client.features` entry: this Mac understands `native.act`. A relay refuses a tap for a Mac that lacks it. */
 export const NATIVE_ACT_FEATURE = 'native_act/1'
 
-/**
- * The notification categories only the phone's notification extension can choose, after it has opened the seal: the
- * relay never sends them. They carry the buttons that act without opening the app. The app registers both
- * (TalosPushCore.categories); the extension picks one with RichPush.category.
- */
-export const RICH_CATEGORIES = {
-  reply: 'TALOS_REPLY',
-  cardLow: 'TALOS_CARD_LOW',
-  cardAct: 'TALOS_CARD_ACT',
-} as const
-
 // ---- limits ----------------------------------------------------------------------------------------------------------
 
 /** Longest a grant may live. A phone that stops renewing goes quiet by itself when this runs out. */

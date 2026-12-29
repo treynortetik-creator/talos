@@ -1,9 +1,7 @@
 // The Developer page (owner ruling 2026-11-15: "a full dev settings panel where you can toggle on and off all the specific settings
 // you may or may not want"). One row per guard, each its own switch with one line on what it does; the page is drawn from this
 // table, and each row's value lives in config.json `dev.<key>` (config.ts, settings-table.ts). A fresh install has every row at its
-// default: the guards on. First slices: the thread fence, and the notes lookup for thread sessions (turning it off opens nothing). Later rows (thread command allow-list, privilege ceiling, hook-source seal,
-// launch seal, key guard, restart limits, live-session cap, guards, screen tools' system areas, the personal-vault fence) are added
-// here as they are built, each with its own row in the settings table.
+// default: the guards on.
 
 export type DevRow = {
   /** The key under `dev` in config.json, and the settings path `dev.<key>`. */

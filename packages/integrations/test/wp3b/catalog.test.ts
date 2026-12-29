@@ -1,6 +1,6 @@
-import { NormalizedEvent } from '@talos-app/protocol'
+import { type IntegrationIdT, NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { getIntegration } from '../../src/index.ts'
+import { catalog } from '../../src/index.ts'
 import { conn, raw } from '../wp3/helpers.ts'
 import { hasControl } from './plain.ts'
 
@@ -12,7 +12,7 @@ const EVIL =
 const EVIL_XML = EVIL.split(String.fromCharCode(7)).join('')
 const BAD_URL = 'javascript:alert(1)'
 
-function hostileBodies(): Array<[Parameters<typeof getIntegration>[0], string, Record<string, string>]> {
+function hostileBodies(): Array<[IntegrationIdT, string, Record<string, string>]> {
   return [
     [
       'slack',
@@ -105,7 +105,7 @@ function hostileBodies(): Array<[Parameters<typeof getIntegration>[0], string, R
 describe('hostile text in every field stays plain text', () => {
   it.each(hostileBodies().map((b, i) => [`${b[0]} #${i}`, b] as const))('%s', async (_n, [id, body, headers]) => {
     const c = conn({ integration: id, work: (WORK as readonly string[]).includes(id), extra: { owner_slack_id: 'U1' } })
-    const events = await getIntegration(id).normalize(raw(body, headers), c)
+    const events = await catalog[id].normalize(raw(body, headers), c)
     expect(events.length).toBeGreaterThan(0)
     for (const e of events) {
       expect(NormalizedEvent.safeParse(e).success).toBe(true)

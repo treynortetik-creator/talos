@@ -1,8 +1,6 @@
-// "Always allow" on a Claude Code tool rule (packages/protocol/src/always-allow-tools.ts, permission/always-tools.ts). The owner's signed
-// tap on a hook card that carries Claude Code's own offer stores the rules in config.json, in the scope the bridge PROVED (the
-// thread, or `main` when the socket's own peer is below Main's Claude Code), and answers the current call as "for this session". A stored
-// rule NEVER answers a later call here: Claude Code's own engine does that from the settings file (always-allow-settings.test.ts), and a
-// call it does not allow still raises its card. Real live bridge, the hub socket, FakeRelay and a FakeApp.
+// "Always allow" on a Claude Code tool rule (packages/protocol/src/always-allow-tools.ts, permission/always-tools.ts): the owner's signed tap
+// stores the rules in config.json, in the scope the bridge PROVED (the thread, or `main`), and answers the current call as "for this
+// session". A stored rule NEVER answers a later call here (always-allow-settings.test.ts); a call not allowed still raises its card.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'

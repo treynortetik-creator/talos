@@ -7,7 +7,6 @@ import {
   type MutableRefObject,
   type RefObject,
   type SetStateAction,
-  useCallback,
   useLayoutEffect,
   useRef,
 } from 'react'
@@ -145,8 +144,7 @@ export function useComposerSend(o: {
   }
 
   /** Resolves true when a message was accepted (sent or queued); not when it was refused, had to wait, or ran as a command. */
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refs and state setters are stable; the list is kept as it was
-  const send = useCallback(async () => {
+  const send = async () => {
     if (!canStart || full) return
     const startedIn = generation.current
     const sentText = taRef.current?.value ?? text
@@ -341,26 +339,7 @@ export function useComposerSend(o: {
     }
     if (generation.current === startedIn) keepFocus(false) // after the send settles: focus back on a computer, but never a second keyboard drop on a phone
     return accepted
-  }, [
-    ready,
-    full,
-    uploading,
-    picking,
-    text,
-    chips,
-    quotes,
-    storage,
-    threadId,
-    client,
-    starter,
-    canStart,
-    keepFocus,
-    emptyBox,
-    session,
-    setChips,
-    replyTarget,
-    setReplyTo,
-  ])
+  }
 
   return { send, carries, noteNotUploaded, uploading, tooLong, canSend }
 }

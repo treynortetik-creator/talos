@@ -72,13 +72,11 @@ const useDownloadable = (id: string): boolean | null => useAnswer(id, fetchPageD
 export function PageCard({
   pageRef,
   threadId,
-  nowMs = Date.now(),
   className,
 }: {
   pageRef: PageRefT
   /** The thread of the message that carries the card: a page from any other thread draws no card. */
   threadId: string
-  nowMs?: number
   className?: string | undefined
 }) {
   const info = usePageInfo(pageRef.page_id)
@@ -90,20 +88,10 @@ export function PageCard({
     )
   // not yet known, not reachable, or not this thread's: the message's own text is all there is
   if (!info || info.thread_id !== threadId) return null
-  return <Card page={info} version={pageRef.version} nowMs={nowMs} className={className} />
+  return <Card page={info} version={pageRef.version} className={className} />
 }
 
-function Card({
-  page,
-  version,
-  nowMs,
-  className,
-}: {
-  page: PageInfoT
-  version: string
-  nowMs: number
-  className?: string | undefined
-}) {
+function Card({ page, version, className }: { page: PageInfoT; version: string; className?: string | undefined }) {
   const downloadable = useDownloadable(page.id)
   const links = usePageLinks()
   const older = version !== page.current
@@ -123,7 +111,7 @@ function Card({
         </div>
         {(!links.enabled || page.share || (links.links && !links.find(page.id))) && (
           <span data-chip="share" className="shrink-0 rounded-pill border border-line px-2 py-0.5 text-xs text-text-2">
-            {pageShareLabel(page.share, nowMs)}
+            {pageShareLabel(page.share)}
           </span>
         )}
       </div>

@@ -130,7 +130,6 @@ import {
   SpawnKind,
 } from './session.ts'
 import { CappedAgentsSnapshot } from './session-agents.ts'
-import { PHONE_PATCH_ENTRIES } from './settings-table.ts'
 import { ShareContent } from './share.ts'
 import { SPEAK_MAX_MARKS, SPEAK_MAX_PARTS } from './speak.ts'
 import { WAITING_HASH_MAX } from './status-waiting.ts'
@@ -510,12 +509,6 @@ export const ConfigPatchFrame = ownerFrame('config.patch', {
   stepup_token: z.string().max(200).optional(), // old apps only (the passkey step-up, removed 2026-11-14): stripped, never read
 })
 
-/**
- * Fields the bridge accepts in a `config.patch` (3.4 allowlist). Anything else -> `config_field_forbidden`. Read from the
- * settings table (`settings-table.ts`), where each setting says whether the phone may change it.
- */
-export const CONFIG_PATCH_ALLOWLIST: readonly string[] = PHONE_PATCH_ENTRIES
-
 // ---- catch-up and history ---------------------------------------------------------------------------------------
 
 export const CatchupBatchFrame = frame('catchup.batch', {
@@ -587,8 +580,6 @@ export const HistoryRequestFrame = frame('history.request', {
 })
 /** What the Mac answers (`error{code:'sig_invalid'}`) to an unsigned `history.request`, so an old app can say why. */
 export const HISTORY_UPDATE_APP_MESSAGE = 'Update the Talos app to page through history.'
-/** history.request keys that only the Mac can answer (the relay forwards them). */
-export const HISTORY_ID_KEYS = ['before_id', 'after_id', 'around_id'] as const
 export const HistoryPageFrame = frame('history.page', {
   request_id: z.string().min(1).max(64),
   thread_id: ThreadId,
@@ -1468,19 +1459,6 @@ export function seqSeenIn(frame: Frame): number {
 export function isFrameFor(direction: Direction, frame: { type: string }): boolean {
   return (DIRECTION_TYPES[direction] as readonly string[]).includes(frame.type)
 }
-
-/** Direction unions (schema-level). `hello` resolves to the right role for the hop. */
-function unionFor(direction: Direction) {
-  const schemas = DIRECTION_TYPES[direction].map((t) => {
-    if (t !== 'hello') return frameSchemas[t]
-    return direction === 'app_to_relay' ? HelloAppFrame : HelloBridgeFrame
-  })
-  return z.union(schemas as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]])
-}
-export const AppToRelay = unionFor('app_to_relay')
-export const RelayToApp = unionFor('relay_to_app')
-export const BridgeToRelay = unionFor('bridge_to_relay')
-export const RelayToBridge = unionFor('relay_to_bridge')
 
 export type ParseResult = { ok: true; frame: Frame } | { ok: false; code: 'bad_frame' | 'too_large'; message: string }
 

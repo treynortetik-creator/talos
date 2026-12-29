@@ -40,8 +40,6 @@ export type FlushResult = {
   stopped?: 'offline' | 'rate' | 'auth' | 'server'
 }
 
-export const KEY = (p: ProblemT) => p.id
-
 const merge = (a: FlushResult, b: FlushResult): FlushResult => ({
   sent: a.sent + b.sent,
   kept: b.kept,
@@ -80,26 +78,26 @@ export class ProblemQueue {
   }
 
   async add(problem: ProblemT, now: number, shot?: QueuedProblem['shot']): Promise<void> {
-    await this.storage.put('problems', KEY(problem), { problem, queued_at: now, ...(shot ? { shot } : {}) })
+    await this.storage.put('problems', problem.id, { problem, queued_at: now, ...(shot ? { shot } : {}) })
     const rows = await this.rows()
     const owner = rows.filter((r) => r.problem.kind === 'owner')
     // Owner reports can carry a 5 MB picture: keep only the newest few.
     for (const r of owner.slice(0, Math.max(0, owner.length - OWNER_QUEUE_MAX))) {
-      await this.storage.del('problems', KEY(r.problem))
+      await this.storage.del('problems', r.problem.id)
       this.dropped++
     }
     const traces = rows.filter((r) => isAudioTrace(r.problem))
     for (const r of traces.slice(0, Math.max(0, traces.length - AUDIO_TRACE_QUEUE_MAX))) {
-      await this.storage.del('problems', KEY(r.problem))
+      await this.storage.del('problems', r.problem.id)
       this.dropped++
     }
-    const kept = new Set(traces.slice(-AUDIO_TRACE_QUEUE_MAX).map((r) => KEY(r.problem)))
+    const kept = new Set(traces.slice(-AUDIO_TRACE_QUEUE_MAX).map((r) => r.problem.id))
     // A full queue loses traces before it loses an error.
     const autos = rows
-      .filter((r) => r.problem.kind === 'auto' && (!isAudioTrace(r.problem) || kept.has(KEY(r.problem))))
+      .filter((r) => r.problem.kind === 'auto' && (!isAudioTrace(r.problem) || kept.has(r.problem.id)))
       .sort((a, b) => Number(isAudioTrace(b.problem)) - Number(isAudioTrace(a.problem)) || a.queued_at - b.queued_at)
     for (const r of autos.slice(0, Math.max(0, autos.length - QUEUE_MAX))) {
-      await this.storage.del('problems', KEY(r.problem))
+      await this.storage.del('problems', r.problem.id)
       this.dropped++
     }
   }
@@ -128,6 +126,11 @@ export class ProblemQueue {
   private async run(deps: FlushDeps): Promise<FlushResult> {
     const out: FlushResult = { sent: 0, kept: 0, rejected: 0, rejectedIds: [], pictureLeftOffIds: [] }
     const rows = await this.rows()
+    const stop = (reason: NonNullable<FlushResult['stopped']>, i: number) => {
+      out.kept = rows.length - i
+      out.stopped = reason
+      return out
+    }
     for (const [i, row] of rows.entries()) {
       let problem = row.problem
       if (row.shot) {
@@ -141,43 +144,33 @@ export class ProblemQueue {
           if (verdict === 'never') problem = { ...problem, truncated: true }
           else {
             // The picture could not go yet: try the whole row again next time rather than send a report that lost its picture.
-            out.kept = rows.length - i
-            out.stopped = verdict
-            return out
+            return stop(verdict, i)
           }
         }
       }
       const r = await deps.post(problem)
       if (r.ok) {
-        await this.storage.del('problems', KEY(row.problem))
+        await this.storage.del('problems', row.problem.id)
         out.sent++
         if (row.shot && !problem.screenshot) out.pictureLeftOffIds.push(row.problem.id)
         continue
       }
       if ('network' in r) {
-        out.kept = rows.length - i
-        out.stopped = 'offline'
-        return out
+        return stop('offline', i)
       }
       if (r.status === 429) {
-        out.kept = rows.length - i
-        out.stopped = 'rate'
-        return out
+        return stop('rate', i)
       }
       if (r.status === 401 || r.status === 403) {
-        out.kept = rows.length - i
-        out.stopped = 'auth'
-        return out
+        return stop('auth', i)
       }
       if (r.status === 400) {
-        await this.storage.del('problems', KEY(row.problem))
+        await this.storage.del('problems', row.problem.id)
         out.rejected++
         out.rejectedIds.push(row.problem.id)
         continue
       }
-      out.kept = rows.length - i
-      out.stopped = 'server'
-      return out
+      return stop('server', i)
     }
     return out
   }

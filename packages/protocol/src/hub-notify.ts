@@ -18,7 +18,6 @@ export const HubNotify = z.looseObject({
   cwd: z.string().max(1000).optional(),
   session_id: z.string().max(100).optional(),
 })
-export type HubNotifyT = z.infer<typeof HubNotify>
 
 /**
  * hook → hub: a thread's terminal session is at the end of its turn and asks whether a message waits for it (kit/hooks/permission-relay.py on

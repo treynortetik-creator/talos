@@ -1,6 +1,6 @@
 // Pieces of the bug reporter that the desktop and phone layouts share.
 import { BUG_REPORT_LIMITS } from '@talos-app/protocol'
-import { useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { cn } from '../../ui/cn.ts'
@@ -115,6 +115,33 @@ export function CheckRow({
       />
       {label}
     </label>
+  )
+}
+
+/** The heading and the five tick boxes of what is attached; `after` follows the last row. `touch` makes the rows finger-sized (phone). */
+export function AttachedRows({
+  r,
+  touch,
+  errorsNote = '',
+  after,
+}: {
+  r: Reporter
+  touch?: boolean
+  errorsNote?: string
+  after?: ReactNode
+}) {
+  return (
+    <section aria-labelledby={`${r.ids.m}-h`} className="flex flex-col">
+      <h3 id={`${r.ids.m}-h`} className="mb-1 text-sm font-semibold">
+        {BUG_TEXT.attached}
+      </h3>
+      <CheckRow r={r} k="versions" label={BUG_TEXT.versions} touch={touch} />
+      <CheckRow r={r} k="thread" label={BUG_TEXT.threadScreen} touch={touch} />
+      <CheckRow r={r} k="errors" label={`${BUG_TEXT.recentErrors(r.errorCount)}${errorsNote}`} touch={touch} />
+      <CheckRow r={r} k="logs" label={BUG_TEXT.logs} touch={touch} />
+      <CheckRow r={r} k="messages" label={BUG_TEXT.messages} disabled={!r.hasThread} touch={touch} />
+      {after}
+    </section>
   )
 }
 

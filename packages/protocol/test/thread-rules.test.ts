@@ -42,12 +42,10 @@ describe('thread limit delete', () => {
     })
   })
 
-  describe('a deleted thread id is never made again', () => {
-    it('a thread made under a deleted id is refused; an id that was never used is fine', () => {
-      const had = { threads: [{ id: 'general' }], deleted_threads: ['old'] }
-      expect(reusedThreadIssue(had, { threads: [{ id: 'general' }, { id: 'old' }] })).toMatch(/was deleted/)
-      expect(reusedThreadIssue(had, { threads: [{ id: 'general' }, { id: 'old_2' }] })).toBeNull()
-    })
+  it('a deleted thread id is never made again: a thread made under a deleted id is refused; an id that was never used is fine', () => {
+    const had = { threads: [{ id: 'general' }], deleted_threads: ['old'] }
+    expect(reusedThreadIssue(had, { threads: [{ id: 'general' }, { id: 'old' }] })).toMatch(/was deleted/)
+    expect(reusedThreadIssue(had, { threads: [{ id: 'general' }, { id: 'old_2' }] })).toBeNull()
   })
 })
 

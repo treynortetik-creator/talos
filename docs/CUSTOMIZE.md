@@ -39,7 +39,7 @@ an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT
   need: who mints it (`'agent'` or `'bridge'`), its label and glyph, its icon key, whether the body is editable, whether it
   may have no destination, whether a notification may approve it, whether trust mode keeps it high risk, and whether
   the bridge handles the decision itself. Leave a field out and `pnpm typecheck` fails. `AGENT_CARD_KINDS`,
-  `BRIDGE_ONLY_CARD_KINDS`, the `Card.kind` enum, the agent tool's schema (`apps/bridge/src/tools/card.ts`),
+  the `Card.kind` enum, the agent tool's schema (`apps/bridge/src/tools/card.ts`),
   `isBodyEditable`, `validateCard`, `riskForTrust`, `NATIVE_APPROVABLE_KINDS` and the ledger's handled set all read it.
 - Rendering: `KIND_LABEL` (`apps/web/src/features/cards/logic.ts`) and `KIND_ICON` (`KindIcon.tsx`) are read from the table.
   A new icon key needs a drawing in `ICON_BY_KEY` in `KindIcon.tsx`, or `pnpm typecheck` fails (`pnpm build` does not check this).

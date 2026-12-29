@@ -2,7 +2,7 @@
 // Home Screen app, or an older shell build answers "no plugin" and nothing is called. The plugin only watches for the tokens iOS hands out
 // and ends the box when the owner turns it off; the page signs the tokens and sends them. Everything it hands back is validated here.
 import { APNS_ENVS, type ApnsEnvT, ApnsToken, FollowMark } from '@talos-app/protocol'
-import { isNativeShell } from './native.ts'
+import { isNativeShell, listenToPlugin, nativePlugin } from './native.ts'
 
 type Method = (options?: Record<string, unknown>) => Promise<unknown>
 type Plugin = Partial<Record<'getStatus' | 'setEnabled' | 'clear', Method>> & {
@@ -12,15 +12,7 @@ type Plugin = Partial<Record<'getStatus' | 'setEnabled' | 'clear', Method>> & {
   ) => Promise<{ remove?: () => unknown }> | { remove?: () => unknown }
 }
 
-function plugin(scope: unknown): Plugin | null {
-  try {
-    const p = (scope as { Capacitor?: { Plugins?: { TalosFollow?: unknown } } } | null | undefined)?.Capacitor?.Plugins
-      ?.TalosFollow
-    return typeof p === 'object' && p !== null ? (p as Plugin) : null
-  } catch {
-    return null
-  }
-}
+const plugin = (scope: unknown) => nativePlugin<Plugin>(scope, 'TalosFollow')
 
 /** True inside the iPhone shell, when this build of the shell has the Lock Screen plugin. */
 export function followAvailable(scope: unknown = globalThis): boolean {
@@ -57,39 +49,18 @@ export type FollowToken = { kind: 'start' | 'activity' | 'ended'; token: string;
 
 /** Tokens as iOS hands them over (the shell keeps one until a page takes it). A malformed event is dropped. Returns the way to stop listening. */
 export function onFollowToken(cb: (t: FollowToken) => void, scope: unknown = globalThis): () => void {
-  try {
-    const p = plugin(scope)
-    if (!followAvailable(scope) || typeof p?.addListener !== 'function') return () => {}
-    let removed = false
-    let handle: { remove?: () => unknown } | null = null
-    const attach = p.addListener('token', (event) => {
-      const e = event as { kind?: unknown; token?: unknown; env?: unknown; mark?: unknown } | null
-      const env = APNS_ENVS.find((x) => x === e?.env)
-      const mark = FollowMark.safeParse(e?.mark)
-      // an event with no usable mark is not one of this phone's boxes
-      if (!env || !mark.success) return
-      const token = ApnsToken.safeParse(e?.token)
-      // `ended` names the box that ended, by its token: a note without one says nothing the relay could act on
-      if ((e?.kind === 'start' || e?.kind === 'activity' || e?.kind === 'ended') && token.success)
-        cb({ kind: e.kind, token: token.data, env, mark: mark.data })
-    })
-    void Promise.resolve(attach)
-      .then((h) => {
-        handle = h ?? null
-        if (removed) void handle?.remove?.()
-      })
-      .catch(() => {})
-    return () => {
-      removed = true
-      try {
-        void handle?.remove?.()
-      } catch {
-        /* nothing to remove */
-      }
-    }
-  } catch {
-    return () => {}
-  }
+  if (!followAvailable(scope)) return () => {}
+  return listenToPlugin(plugin(scope), 'token', (event) => {
+    const e = event as { kind?: unknown; token?: unknown; env?: unknown; mark?: unknown } | null
+    const env = APNS_ENVS.find((x) => x === e?.env)
+    const mark = FollowMark.safeParse(e?.mark)
+    // an event with no usable mark is not one of this phone's boxes
+    if (!env || !mark.success) return
+    const token = ApnsToken.safeParse(e?.token)
+    // `ended` names the box that ended, by its token: a note without one says nothing the relay could act on
+    if ((e?.kind === 'start' || e?.kind === 'activity' || e?.kind === 'ended') && token.success)
+      cb({ kind: e.kind, token: token.data, env, mark: mark.data })
+  })
 }
 
 /** Sign-out: this pairing's box ends at once on the phone and its mark is deleted. Quiet: a failure here must not hold up the sign-out. */

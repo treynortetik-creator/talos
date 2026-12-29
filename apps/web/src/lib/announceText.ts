@@ -50,7 +50,6 @@ export const SOURCE = {
   sent: 'sent',
   aside: 'aside',
   stop: 'stop',
-  undo: 'undo',
   inboxUndo: 'inbox-undo',
   needsYou: 'needs-you',
   cardGone: 'card-gone',

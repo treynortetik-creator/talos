@@ -62,10 +62,6 @@ export type BrowserSessionDeps = {
   onInput?(s: BrowserInputState): void
   /** The box to ask again for a browser that was not running with, or null while the page may not (hidden, offline). Absent: never. */
   againBox?(): { maxW: number; maxH: number } | null
-  now?: () => number
-  /** The timers (injected so a test can move them); default setTimeout and clearTimeout. */
-  setTimer?: (fn: () => void, ms: number) => unknown
-  clearTimer?: (t: unknown) => void
 }
 
 export class BrowserSession {
@@ -87,7 +83,7 @@ export class BrowserSession {
   private held = new HeldKeys()
   /** The newest frame that could not be decoded, tried again every REDRAW_MS until it is drawn, replaced or the view ends. */
   private failed: FrameIn | null = null
-  private redraw: unknown = null
+  private redraw: ReturnType<typeof setTimeout> | undefined
   /** The closes of views the owner ended that are still letting go of their keys: an open waits for every one of them. */
   private leaving = new Set<Promise<void>>()
   /** Whether this window contains a frame that was empty or too big to retry. */
@@ -98,7 +94,7 @@ export class BrowserSession {
   private strip: BrowserTab[] = []
   /** An open the page sent by itself is unanswered: the screen still shows why the last view ended. */
   private quiet = false
-  private again: unknown = null
+  private again: ReturnType<typeof setTimeout> | undefined
   private asked = 0
 
   constructor(private d: BrowserSessionDeps) {}
@@ -138,9 +134,9 @@ export class BrowserSession {
   /** The Mac's browser was not running: asks again in a while. */
   private askLater(ms = this.asked < AGAIN_SOON ? AGAIN_MS : AGAIN_SLOW_MS): void {
     if (!this.d.againBox) return
-    this.clear(this.again)
-    this.again = this.timer(() => {
-      this.again = null
+    clearTimeout(this.again)
+    this.again = setTimeout(() => {
+      this.again = undefined
       const box = this.d.againBox?.()
       if (!box) return this.askLater(AGAIN_MS)
       this.asked++
@@ -245,29 +241,22 @@ export class BrowserSession {
       this.leaving.delete(leaving)
       leaveDone()
     }
-    if (!input || input.isIdle()) return bye(tell)
+    if (!input || input.idle()) return bye(tell)
     let done = false
     const once = (sendClose: boolean) => {
       if (done) return
       done = true
-      this.clear(limit)
+      clearTimeout(limit)
       off()
       bye(sendClose)
     }
     // a link that never answers must not keep the view open for good
-    const limit = this.timer(() => once(tell), KEYS_WAIT_MS)
+    const limit = setTimeout(() => once(tell), KEYS_WAIT_MS)
     // Keep hearing about this view while its keyups drain, even after the screen has stopped watching it.
     const off = this.d.client.onFrame('browser.closed', (frame) => {
       if (frame.view_id === id) once(false)
     })
     void input.settled().then(() => once(tell))
-  }
-
-  private timer(fn: () => void, ms: number): unknown {
-    return (this.d.setTimer ?? setTimeout)(fn, ms)
-  }
-  private clear(t: unknown) {
-    if (t !== null) (this.d.clearTimer ?? ((x) => clearTimeout(x as ReturnType<typeof setTimeout>)))(t)
   }
 
   /** The page lost the keyboard (the stage blurred, the window did): every key still down comes up, once. */
@@ -415,8 +404,8 @@ export class BrowserSession {
         // a decoder that failed (twice): the newest such frame is tried again until it draws, a newer frame replaces it, or the view ends
         if (this.waiting === null) {
           this.failed = f
-          this.redraw = this.timer(() => {
-            this.redraw = null
+          this.redraw = setTimeout(() => {
+            this.redraw = undefined
             const again = this.failed
             this.failed = null
             if (!again || this.waiting || this.view.phase !== 'watching') return
@@ -433,8 +422,8 @@ export class BrowserSession {
   }
 
   private dropRedraw() {
-    this.clear(this.redraw)
-    this.redraw = null
+    clearTimeout(this.redraw)
+    this.redraw = undefined
     this.failed = null
   }
 
@@ -493,7 +482,7 @@ export class BrowserSession {
               else this.held.press(ev)
             }
         },
-        now: () => (this.d.now ?? Date.now)(),
+        now: () => Date.now(),
         setTimer: (f, ms) => setTimeout(f, ms),
         clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       },
@@ -524,8 +513,8 @@ export class BrowserSession {
     for (const o of this.offs) o()
     this.offs = []
     this.quiet = false
-    this.clear(this.again)
-    this.again = null
+    clearTimeout(this.again)
+    this.again = undefined
     this.waiting = null
     this.dropRedraw()
     this.lastDrawnSeq = 0

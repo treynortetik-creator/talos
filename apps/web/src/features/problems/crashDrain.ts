@@ -82,25 +82,22 @@ function plugin(scope: unknown): DrainPlugin | null {
   }
 }
 
-/** Takes what the shell holds and queues it. Returns how many reports were queued. Never throws. */
-export async function drainCrashes(ctl: ProblemController, scope: unknown = globalThis): Promise<number> {
+/** Takes what the shell holds and queues it. Never throws. */
+export async function drainCrashes(ctl: ProblemController, scope: unknown = globalThis): Promise<void> {
   try {
-    if (!isNativeShell(scope)) return 0
+    if (!isNativeShell(scope)) return
     const p = plugin(scope)
-    if (typeof p?.drain !== 'function') return 0
+    if (typeof p?.drain !== 'function') return
     const got = await p.drain()
     const list = Array.isArray(got?.summaries) ? got.summaries : []
-    let queued = 0
     for (const raw of list) {
       const summary = readSummary(raw)
       if (!summary) continue // one summary this build cannot read costs only itself
       const report = problemFromCrash(summary, ctl.env())
       if (!ctl.throttle.allow(report.fingerprint)) continue
       await ctl.submit(report)
-      queued++
     }
-    return queued
   } catch {
-    return 0
+    // never throws
   }
 }

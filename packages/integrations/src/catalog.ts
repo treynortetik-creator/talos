@@ -42,7 +42,3 @@ export const catalog: Record<IntegrationIdT, IntegrationModule> = {
   heartbeat,
   peer,
 }
-
-export function getIntegration(id: IntegrationIdT): IntegrationModule {
-  return catalog[id]
-}

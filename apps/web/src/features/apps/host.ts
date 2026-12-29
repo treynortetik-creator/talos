@@ -88,16 +88,6 @@ type Pending = {
   beat?: ReturnType<typeof setInterval>
 }
 
-const TALOS_ERRORS: ReadonlySet<string> = new Set([
-  'mac_offline',
-  'rate_limited',
-  'sig_invalid',
-  'view_closed',
-  'timeout',
-  'tool_failed',
-  'needs_confirm',
-])
-
 export class AppHost {
   phase: HostPhase = 'loading'
   closedReason: ClosedReason | undefined
@@ -107,8 +97,6 @@ export class AppHost {
   /** Per-view ring buffer shown under App log; never leaves the device. */
   readonly log: LogEntry[] = []
   logDropped = 0
-  /** Set when `tool_result_media` could not be loaded. */
-  resultFailed = false
 
   private loads = 0
   private ready = false
@@ -356,7 +344,6 @@ export class AppHost {
           if (this.phase !== 'closed') this.notify('ui/notifications/tool-result', result)
         })
         .catch(() => {
-          this.resultFailed = true
           if (this.phase === 'closed') return
           this.addLog('host', 'host', 'The result could not be loaded.')
           this.notify('ui/notifications/tool-cancelled', { reason: 'The result could not be loaded.' })
@@ -485,7 +472,7 @@ export class AppHost {
         if (!this.pending.has(request_id) || this.phase === 'closed') return
         this.settle(request_id)
         const code = (e as { code?: string } | null)?.code
-        const talos: AppErrorCodeT = code && TALOS_ERRORS.has(code) ? (code as AppErrorCodeT) : 'tool_failed'
+        const talos: AppErrorCodeT = code && Object.hasOwn(REFUSALS, code) ? (code as AppErrorCodeT) : 'tool_failed'
         if (method === 'ui/message') this.reply(rpcId, { isError: true })
         else this.fail(rpcId, REFUSALS[talos] ?? 'The request could not be sent.', talos)
       })

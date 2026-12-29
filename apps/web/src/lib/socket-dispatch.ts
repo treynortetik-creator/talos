@@ -27,7 +27,7 @@ import {
   onThreadUpsert,
 } from './socket-frames-threads.ts'
 import type { LostMessageRow, OutboxEntry } from './socket-types.ts'
-import { createUnknownNotes } from './unknownFrames.ts'
+import { createUnknownNotes, isRecord } from './unknownFrames.ts'
 
 export function createSocketDispatch(c: SocketCtx) {
   const {
@@ -208,9 +208,6 @@ export function createSocketDispatch(c: SocketCtx) {
     c.upsertMessage(known ? { ...row, receipt: known } : row)
     if (seq !== undefined) set((s) => ({ lastSeq: Math.max(s.lastSeq, seq) }))
   }
-
-  const isRecord = (v: unknown): v is Record<string, unknown> =>
-    typeof v === 'object' && v !== null && !Array.isArray(v)
 
   /** What the frame handlers (socket-frames-*.ts) reach here. Built once. A `let` that is reassigned below is read through a function. */
   const frameCtx: FrameContext = {

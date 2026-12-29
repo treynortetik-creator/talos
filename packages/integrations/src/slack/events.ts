@@ -65,11 +65,6 @@ export function botAuthorizationOf(raw: RawDelivery): { user: string; team: stri
   return { user: a.user_id, team: typeof a.team_id === 'string' ? a.team_id : '' }
 }
 
-/** The bot authorization an event was delivered for (`authorizations[]` with `is_bot: true`), or ''. */
-export function botAuthorization(raw: RawDelivery): string {
-  return botAuthorizationOf(raw).user
-}
-
 /**
  * The team a bot event belongs to: the bot authorization's own team, because the envelope's `team_id` can be another
  * organisation's workspace in a Slack Connect shared channel. The envelope's is the fallback when the authorization has none.
@@ -116,7 +111,7 @@ export function parseSlackMessage(raw: RawDelivery, conn: NormalizeConnection): 
     subtype: str(e.subtype),
     botId: str(e.bot_id),
     appId: str(e.app_id),
-    botAuth: botAuthorization(raw),
+    botAuth: botAuthorizationOf(raw).user,
     botAuthTeam: botAuthorizationOf(raw).team,
   }
 }

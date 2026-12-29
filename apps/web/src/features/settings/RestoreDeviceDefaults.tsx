@@ -64,19 +64,15 @@ export function RestoreDeviceDefaults() {
             These go back to how they were at the start. Settings kept on your Mac, like the color theme, stay as they
             are.
           </DialogDescription>
-          {listed.length === 0 ? (
-            <p className="m-0 mt-3 text-sm">Nothing has changed.</p>
-          ) : (
-            <p className="m-0 mt-3 text-sm">
-              This will change:{' '}
-              {listed.map((p, i) => (
-                <Fragment key={p.key}>
-                  {i > 0 && ', '}
-                  <span>{p.label}</span>
-                </Fragment>
-              ))}
-            </p>
-          )}
+          <p className="m-0 mt-3 text-sm">
+            This will change:{' '}
+            {listed.map((p, i) => (
+              <Fragment key={p.key}>
+                {i > 0 && ', '}
+                <span>{p.label}</span>
+              </Fragment>
+            ))}
+          </p>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel

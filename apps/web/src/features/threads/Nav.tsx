@@ -25,11 +25,11 @@ import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { touchOnly, useNoStrayFileDrop } from '../composer/fileDrag.ts'
 import { useMacMascotState } from '../health/useMacMascotState.ts'
-import { useNeedsYouCount as useHomeNeedsYouCount } from '../home/useHomeModel.ts'
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
 import { useListSearchReturn } from '../search/listSearch.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { AgentMark } from '../thread-sessions/AgentMark.tsx'
+import { listedUnread } from './MarkAllRead.tsx'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { ThreadKinds } from './projectGroups.tsx'
 import { QuietGroup } from './QuietGroup.tsx'
@@ -43,16 +43,13 @@ import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
 import { ThreadName } from './ThreadName.tsx'
 import { ThreadSearchResults, ThreadTools, useThreadSearch } from './ThreadSearch.tsx'
 import { UtilityMenu } from './UtilityMenu.tsx'
-import { hasRow, useAgentName, useVisibleThreads } from './useThreads.ts'
+import { useAgentName, useVisibleThreads } from './useThreads.ts'
 import { atWork, useWorkingThreads, WorkingIcon } from './workingThreads.tsx'
 
 // A row's right padding. The "..." only shows while the pointer or focus is on the row, so until then the name and the numbers
 // have its place; on touch it always shows, so the place stays its own (the same conditions as ThreadMoreButton's).
 const ROW_PAD = 'pr-2.5 group-focus-within:pr-14 group-hover:pr-14 pointer-coarse:pr-14 [@media(hover:none)]:pr-14'
 const SUB_ROW_PAD = 'pr-2.5 group-focus-within:pr-11 group-hover:pr-11 pointer-coarse:pr-11 [@media(hover:none)]:pr-11'
-
-/** How many things wait on the owner (cards and waiting threads, local snoozes left out): the number in the tab's title. */
-export const useNeedsYouCount = useHomeNeedsYouCount
 
 /** The `--danger` dot on the Schedules tab: scheduler stuck, a job failed in the last 24 h, or a job waiting with no session. */
 function SchedulesDot() {
@@ -69,10 +66,7 @@ function SchedulesDot() {
 
 /** Unread replies across every thread you can see: the badge on the Threads tab. An archived or deleted thread is not on any list, so it adds nothing. */
 export function useUnreadTotal(): number {
-  return useTalos((s) => {
-    const listed = new Set(s.threads.filter((t) => hasRow(t, s.config?.default_thread)).map((t) => t.id))
-    return Object.entries(s.unread).reduce((a, [id, n]) => a + (n > 0 && listed.has(id) ? n : 0), 0)
-  })
+  return useTalos((s) => listedUnread(s).reduce((a, id) => a + (s.unread[id] ?? 0), 0))
 }
 
 /** The bar's words grow with the text size up to 14 px, and never past what a fifth of the screen holds for the longest one
@@ -121,7 +115,7 @@ export function BottomBar() {
       </NavLink>
       <NavLink to="/schedules" className={item}>
         <span className="relative">
-          <TileGlyph glyph="hourglass" size={22} />
+          <TileGlyph size={22} />
           <SchedulesDot />
         </span>
         <TabLabel>Schedules</TabLabel>
@@ -180,11 +174,9 @@ export function Sidebar() {
   const editing = editingRaw && !collapsed
   const openSubs = useOpenSubThreads()
   const quietIds = useQuietThreadIds()
-  const pathname = useLocation().pathname
   // the thread on screen: /t/:thread, or the thread of the card on /card/:id (it shows that thread's view)
-  const cardId = /^\/card\/([^/]+)/.exec(pathname)?.[1]
-  const cardThread = useTalos((s) => (cardId ? s.cards.find((c) => c.id === cardId)?.thread_id : undefined))
-  const current = /^\/t\/([^/]+)/.exec(pathname)?.[1] ?? cardThread
+  const cardThread = useTalos((s) => (shownId ? s.cards.find((c) => c.id === shownId)?.thread_id : undefined))
+  const current = /^\/t\/([^/]+)/.exec(cardRoute)?.[1] ?? cardThread
   const link = ({ isActive }: { isActive: boolean }) =>
     cn(
       'flex min-h-11 items-center rounded-button text-sm transition-colors duration-[var(--dur-1)] ease-talos',

@@ -1,7 +1,5 @@
-// The idle screen of the Terminal route in a browser and in the iPhone app: the picker, then the two FIXED cards, "Watch your agent's
-// terminal" (read-only), "Type into your agent's terminal" and, when the Mac lists term-shell/1, "Open a shell on your Mac". They are app UI. Nothing an agent writes can make, fill in or point at
-// one: there is no agent card, no deep link and no notification button that opens either, and one tap is one session. Typing is never
-// an upgrade of a view in place: it is its own card and its own tap (a new `term.open`).
+// The idle screen of the Terminal route in a browser and in the iPhone app: the picker, then the fixed cards (Watch, Type, and
+// Open a shell when the Mac lists term-shell/1). One tap on a card is one new `term.open`; the rule is stated in RemoteTerminalScreen.tsx.
 
 import { forwardRef, useState } from 'react'
 import { Button } from '../../../ui/button.tsx'
@@ -56,13 +54,17 @@ export const TermCards = forwardRef<
     shellUnavailable: string | null
     onStart: (target: string, tier: 'view' | 'type' | 'shell') => void
     again: boolean
+    /** The terminal the owner was just watching: the picker starts on it. */
+    last?: string
   }
 >(function TermCards(
-  { targets, words, unavailable, typeUnavailable, shellListed, shellUnavailable, onStart, again },
+  { targets, words, unavailable, typeUnavailable, shellListed, shellUnavailable, onStart, again, last },
   typeButton,
 ) {
-  const [target, setTarget] = useState('main')
+  const [target, setTarget] = useState(last ?? 'main')
   const chosen = targets.some((t) => t.id === target) ? target : 'main'
+  // the terminal just watched is gone: the picker says which one Open would use now
+  const gone = last !== undefined && !targets.some((t) => t.id === last)
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-4 p-6">
       {words && (
@@ -70,7 +72,7 @@ export const TermCards = forwardRef<
           {words}
         </p>
       )}
-      {targets.length > 1 && (
+      {(targets.length > 1 || gone) && (
         <label className="flex flex-col gap-1 text-sm text-text-2">
           {TERM_WORDS.pickerLabel}
           <select

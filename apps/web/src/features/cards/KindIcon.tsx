@@ -1,5 +1,5 @@
 // The drawing at the top of a card, one per card kind.
-import { CARD_KIND_TABLE, CARD_KINDS, type CardIconKey, type CardKind, type CardT } from '@talos-app/protocol'
+import { CARD_KIND_TABLE, type CardIconKey, type CardT } from '@talos-app/protocol'
 import type { ComponentType, SVGProps } from 'react'
 import {
   IconAlert,
@@ -39,12 +39,6 @@ const ICON_BY_KEY = {
   lock: IconLock,
 } satisfies Record<CardIconKey, CardIcon>
 
-/** One icon per card kind, read from the kind table (CARD_KIND_TABLE), so a kind cannot lack one. */
-const KIND_ICON = Object.fromEntries(CARD_KINDS.map((k) => [k, ICON_BY_KEY[CARD_KIND_TABLE[k].icon]])) as Record<
-  CardKind,
-  CardIcon
->
-
 export function KindIcon({ card }: { card: Pick<CardT, 'kind' | 'payload'> }) {
   const { kind } = card
   // A kind this build does not know falls back rather than crashing. Strict parsing drops a newer peer's card; the
@@ -52,8 +46,8 @@ export function KindIcon({ card }: { card: Pick<CardT, 'kind' | 'payload'> }) {
   // kind named like an Object.prototype member ("constructor") is unknown too.
   const I: ComponentType<SVGProps<SVGSVGElement>> = aboutThread(card)
     ? IconChat
-    : Object.hasOwn(KIND_ICON, kind)
-      ? KIND_ICON[kind]
+    : Object.hasOwn(CARD_KIND_TABLE, kind)
+      ? ICON_BY_KEY[CARD_KIND_TABLE[kind].icon]
       : IconDiamond
   return <I width={18} height={18} className="shrink-0 text-text" />
 }

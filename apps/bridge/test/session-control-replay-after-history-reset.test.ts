@@ -1,8 +1,6 @@
-// A reset history forgets which owner controls it already handed over, so the relay's replay of one (the frame was dispatched,
-// the bridge crashed, the frame was never consumed) used to run it again: `clear` reached the mod twice, `fresh` woke the
-// thread's session twice. The reset time is kept in the new history and a control the owner signed before it (plus the
-// 2 minutes of phone clock the bridge accepts) is refused with a recorded result and run by nothing. Real inbound, real mod
-// link, real damaged file. A plain restart (no reset) is the control group and behaves as before.
+// A reset history forgot which owner controls it had handed over, so the relay's replay of one ran it again (`clear` twice, `fresh`
+// woke the session twice). The reset time is kept in the new history; a control signed before it (plus 2 minutes of phone clock) is
+// refused with a recorded result. Real inbound, real mod link, real damaged file; a plain restart is the control group.
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'

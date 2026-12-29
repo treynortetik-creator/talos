@@ -1,7 +1,6 @@
-// m5/app-control: the owner's agent runs the app through approval cards. Thread operations (create, rename, retopic, archive, the
-// own-session switch) and the newly listed settings go through config_propose with old and new on the card; trust mode applies a
-// LOW change directly and never a HIGH one; a mac row is refused either way; a thread session may propose for its own thread
-// only; every applied change names how to revert it and emits a named event. Real bridge + FakeRelay + a signing FakeApp.
+// m5/app-control: the owner's agent runs the app through approval cards. Thread operations and the newly listed settings go through
+// config_propose with old and new on the card; trust mode applies a LOW change directly and never a HIGH one; a mac row is refused;
+// a thread session may propose for its own thread only; every applied change names how to revert it. Real bridge + FakeRelay + FakeApp.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

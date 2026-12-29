@@ -110,3 +110,47 @@ export function isIosWeb(scope: unknown = globalThis): boolean {
     return false
   }
 }
+
+/** A Capacitor plugin the shell injects by name, or null when this page has none (a browser, an older shell). Never throws. */
+export function nativePlugin<T>(scope: unknown, name: string): T | null {
+  try {
+    const p = (scope as { Capacitor?: { Plugins?: Record<string, unknown> } } | null | undefined)?.Capacitor?.Plugins?.[
+      name
+    ]
+    return typeof p === 'object' && p !== null ? (p as T) : null
+  } catch {
+    return null
+  }
+}
+
+type Handle = { remove?: () => unknown }
+
+/** Listens to one event of a plugin; returns the way to stop (also when it is called before the plugin answered). Never throws. */
+export function listenToPlugin(
+  p: { addListener?: (event: string, cb: (event: unknown) => void) => Promise<Handle> | Handle } | null,
+  event: string,
+  cb: (event: unknown) => void,
+): () => void {
+  try {
+    if (typeof p?.addListener !== 'function') return () => {}
+    let removed = false
+    let handle: Handle | null = null
+    const attach = p.addListener(event, cb)
+    void Promise.resolve(attach)
+      .then((h) => {
+        handle = h ?? null
+        if (removed) void handle?.remove?.()
+      })
+      .catch(() => {})
+    return () => {
+      removed = true
+      try {
+        void handle?.remove?.()
+      } catch {
+        /* nothing to remove */
+      }
+    }
+  } catch {
+    return () => {}
+  }
+}

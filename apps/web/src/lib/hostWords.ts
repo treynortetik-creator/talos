@@ -198,36 +198,24 @@ export const macPhoneLink = () =>
 export function hostSteps(host: Host | null): HostSteps {
   if (host === 'mac') return MAC_STEPS
   // A computer not known yet (also every first pairing: a device not pinned gets no features, and an older bridge may
-  // still say 'windows' or 'linux'): the same talos-app commands, run on the computer itself.
-  const unknownSteps: HostSteps = {
+  // still say 'windows' or 'linux').
+  return {
     keyFix: 'Tell the person who helps you with Talos.',
-    keyDetail: `On your computer, ${SEND_KEY_LINE}`,
-    superseded:
-      'Talos on the older computer reconnects on its own within a minute or two. If it does not, restart Talos on your computer. If you did not start Talos on a second computer, run talos-app rotate on your computer.',
+    // a computer not known yet may be a Mac: no command, the app's own way, or one marked as an Advanced step
+    keyDetail: `${OWNER_ADVANCED_STEP} on your computer, ${SEND_KEY_LINE}`,
+    superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, that computer’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on that computer, run talos-app rotate.`,
     asleep: (days) =>
       `Wake your computer and check that Talos is still running on it. Your messages wait on the server for up to ${days}.`,
     modQuiet:
       "If it doesn't answer you, restart Talos on your computer. That stops what it is doing and starts it again.",
-    loginProof: "This device couldn't prove its key. Run talos-app enroll on your computer to set it up again.",
-    answerThere:
-      'It stopped at a question only your computer can show. On your computer, run talos-app supervise attach for this thread and answer it there. Then press Restart here to start it again',
-    lookThere:
-      "It stopped for a reason this version doesn't know. On your computer, run talos-app supervise attach for this thread to see what happened",
-    rotate: 'If you did not start Talos on a second computer on purpose, run talos-app rotate on your computer.',
-    dialogHere: "This prompt can't be shown here. Answer it at your computer.",
-    dialogExpired: 'Expired. Nobody answered in time; your agent is still waiting at your computer.',
-  }
-  return {
-    ...unknownSteps,
-    // a computer not known yet may be a Mac: no command, the app's own way, or one marked as an Advanced step
-    keyDetail: `${OWNER_ADVANCED_STEP} on your computer, ${SEND_KEY_LINE}`,
-    superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, that computer’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on that computer, run talos-app rotate.`,
     loginProof: `This device couldn't prove its key. Set it up again: ${PAIR_WAYS}.`,
     answerThere:
       'It stopped at a question only your computer can show. Open Talos on your computer, show the agent’s screen and answer it there. Then press Restart here to start it again',
     lookThere:
       "It stopped for a reason this version doesn't know. Open Talos on your computer and show the agent’s screen to see what happened",
     rotate: `If you did not start Talos on a second computer on purpose, that computer needs a new key. ${ADVANCED_STEP} on that computer, run talos-app rotate.`,
+    dialogHere: "This prompt can't be shown here. Answer it at your computer.",
+    dialogExpired: 'Expired. Nobody answered in time; your agent is still waiting at your computer.',
   }
 }
 

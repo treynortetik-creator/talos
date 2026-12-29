@@ -4,7 +4,7 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { EXTERNAL_END, EXTERNAL_START, type NormalizedEventT, newId } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { getIntegration } from '../../../packages/integrations/src/index.ts'
+import { catalog } from '../../../packages/integrations/src/index.ts'
 import { hookEventNotification } from '../src/notify.ts'
 import { startHarness } from './helpers.ts'
 
@@ -31,7 +31,7 @@ async function slackDm(text: string): Promise<NormalizedEventT> {
       text,
     },
   })
-  const [e] = await getIntegration('slack').normalize(
+  const [e] = await catalog.slack.normalize(
     { headers: {}, rawBody: new TextEncoder().encode(body), json: JSON.parse(body), receivedAt: Date.now() },
     {
       id: 'cn_8fK2aBcDeFgHiJkLmNoPqR',
@@ -61,7 +61,7 @@ describe('the live note', () => {
   })
 
   test("the marker's own words are cleaned: a mail subject in it cannot close the wrapper, forge a tag or start a line", async () => {
-    const [e] = await getIntegration('gmail').normalize(
+    const [e] = await catalog.gmail.normalize(
       {
         headers: {},
         rawBody: new Uint8Array(),

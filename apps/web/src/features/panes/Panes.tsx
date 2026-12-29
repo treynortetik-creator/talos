@@ -206,7 +206,7 @@ export function TerminalOver({ threadId }: { threadId: string }) {
         <span className="flex-1" />
         <h2 className="m-0 pr-3 text-sm font-semibold">{TITLES.terminal}</h2>
       </div>
-      <TerminalSlot threadId={threadId} showing />
+      <TerminalSlot threadId={threadId} />
     </section>
   )
 }
@@ -252,7 +252,7 @@ function Pane({
             canFold={canFold}
             onClose={() => closeShellPane(threadId)}
           />
-          {!collapsed && <TerminalSlot threadId={threadId} showing />}
+          {!collapsed && <TerminalSlot threadId={threadId} />}
         </>
       )}
     </section>

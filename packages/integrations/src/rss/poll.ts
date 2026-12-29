@@ -18,8 +18,9 @@ const MARK_CHARS = 12
 /**
  * `seen`: the keys of known items, at most MAX_SEEN. `older`: the feed's other known items, as one string of fixed-width marks.
  * Nothing known may be dropped while the feed still lists it: it would come back as a new post.
+ * Before `version` 3 an Atom post was known by its link and title, not by its `id`.
  */
-type Cursor = { version?: 2; etag?: string; lastModified?: string; seen: string[]; older?: string }
+type Cursor = { version?: 2 | 3; etag?: string; lastModified?: string; seen: string[]; older?: string }
 type Entry = { key: string; item: RssItem }
 
 const mark = (key: string) => sha256Hex(key).slice(0, MARK_CHARS)
@@ -118,10 +119,12 @@ function unseen(entries: Entry[], prev: Cursor): Entry[] {
   const seen = new Set(prev.seen)
   const older = new Set<string>()
   for (let i = 0; i < (prev.older?.length ?? 0); i += MARK_CHARS) older.add(prev.older?.slice(i, i + MARK_CHARS) ?? '')
+  const known = (key: string) => seen.has(key) || (older.size > 0 && older.has(mark(key)))
   return entries.filter(({ key, item }) => {
-    if (seen.has(key) || (older.size > 0 && older.has(mark(key)))) return false
+    if (known(key)) return false
+    if (known(itemKey({ ...item, guid: '' }))) return false
     // Old cursors stored only the first 250 characters. Recognize that baseline once.
-    return prev.version === 2 || !item.guid || !seen.has(`rss:${item.guid.slice(0, 250)}`)
+    return prev.version !== undefined || !item.guid || !seen.has(`rss:${item.guid.slice(0, 250)}`)
   })
 }
 
@@ -137,7 +140,7 @@ export async function pollRss(ctx: PollContext): Promise<PollResult> {
   const xml = await readCapped(res)
   const feed = await new Parser().parseString(xml)
   const items: RssItem[] = (feed.items ?? []).map((i) => ({
-    ...(i.guid ? { guid: i.guid } : {}),
+    ...(i.guid ? { guid: i.guid } : typeof i.id === 'string' && i.id ? { guid: i.id } : {}),
     ...(i.title ? { title: i.title } : {}),
     ...(i.link ? { link: i.link } : {}),
     ...((i.contentSnippet ?? i.content) ? { summary: i.contentSnippet ?? i.content } : {}),
@@ -160,7 +163,7 @@ export async function pollRss(ctx: PollContext): Promise<PollResult> {
   }
   const older = known.slice(MAX_SEEN).map(mark).join('')
   const cursor: Cursor = {
-    version: 2,
+    version: 3,
     seen: [...seen],
     ...(older ? { older } : {}),
     // Fetch the full feed again if the delivery limit left unseen items behind.

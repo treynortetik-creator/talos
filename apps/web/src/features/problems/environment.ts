@@ -6,9 +6,7 @@ import { detectShell } from '../../lib/native/detect.ts'
 import { isNativeShell } from '../../lib/native.ts'
 import { iosAppVersion, macAppVersion } from '../health/diagnostics.ts'
 
-export type DeviceKind = ProblemT['device']
-
-export function deviceKind(): DeviceKind {
+export function deviceKind(): 'mac_app' | 'iphone_app' | 'browser' {
   if (detectShell() === 'desktop') return 'mac_app'
   if (isNativeShell()) return 'iphone_app'
   return 'browser'
@@ -17,13 +15,12 @@ export function deviceKind(): DeviceKind {
 export const appVersion = (): string => RUNNING_VERSION
 
 /** `{ app, protocol, shell? }`: the shell version is the Mac app's or the iPhone app's own, when this page runs in one. */
-export function versionsNow(relay?: string | null): ProblemT['versions'] {
+export function versionsNow(): ProblemT['versions'] {
   const ua = globalThis.navigator?.userAgent
   const shell = macAppVersion(ua) ?? iosAppVersion(ua)
   return {
     app: appVersion().slice(0, 40),
     protocol: String(PROTOCOL_VERSION),
     ...(shell ? { shell: shell.slice(0, 40) } : {}),
-    ...(relay ? { relay: relay.slice(0, 40) } : {}),
   }
 }

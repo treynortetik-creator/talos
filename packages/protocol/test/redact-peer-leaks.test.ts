@@ -118,11 +118,9 @@ describe('R1-5: a default value passed to a lookup goes with it', () => {
   ])('%s', (t, probe) => mustCut(t, probe))
 })
 
-describe('R1-6: PASSWORD=$ECRET in an env file is a literal password', () => {
-  it('is cut with no shell around it', () => {
-    mustCut('PASSWORD=$ECRET', 'ECRET')
-    mustCut('DB_PASSWORD=$UPPER\nOTHER=1', 'UPPER')
-  })
+it('R1-6: PASSWORD=$ECRET in an env file is a literal password: is cut with no shell around it', () => {
+  mustCut('PASSWORD=$ECRET', 'ECRET')
+  mustCut('DB_PASSWORD=$UPPER\nOTHER=1', 'UPPER')
 })
 
 describe('R2-2: when the cuts cannot be laid against the text one way only, nothing comes back', () => {

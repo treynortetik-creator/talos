@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { getIntegration, renderGmailScript } from '../../src/index.ts'
+import { catalog, renderGmailScript } from '../../src/index.ts'
 import { newWebhookSecret, verifyStandard } from '../../src/standard-webhooks.ts'
 import { makeGas, thread } from './gas-fake.ts'
 import { conn, raw } from './helpers.ts'
 
-const gmail = getIntegration('gmail')
+const gmail = catalog.gmail
 const VARS = {
   hookUrl: 'https://relay.example.com/hook/gmail/cn_aaaaaaaaaaaaaaaaaaaaaa',
   claimCode: 'cc_abcdefghijklmnopqrstuv',

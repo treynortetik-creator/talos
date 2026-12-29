@@ -14,6 +14,7 @@ import {
   McpSignInStartedFrame,
   newUlid,
   routes,
+  SCHEDULES_ANSWER_MS,
   ThreadTraceResponseFrame,
 } from '@talos-app/protocol'
 import { isPriority, tabCounts } from '../features/inbox/logic.ts'
@@ -45,7 +46,7 @@ import { createSocketMcpAdded } from './socketMcpAdded.ts'
 import { createSocketMemory } from './socketMemory.ts'
 import { createSocketMemoryFolders } from './socketMemoryFolders.ts'
 import { createSocketNyxRead } from './socketNyxRead.ts'
-import { createSocketSchedules, NO_ANSWER_MS } from './socketSchedules.ts'
+import { createSocketSchedules } from './socketSchedules.ts'
 import { createSocketSearch } from './socketSearch.ts'
 import { createSocketSecret } from './socketSecret.ts'
 import { createSocketSpeak } from './socketSpeak.ts'
@@ -155,7 +156,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
   // ---- the client ------------------------------------------------------------------------------------------------
   const schedules = createSocketSchedules({
     // schedule frames get the Mac's 20 s (S2.2), not card.resolve's 12 s: the bridge acks a patch or a get after its adapter calls
-    sendAndWait: (frame, ms) => c.sendAndWait(frame, ms ?? NO_ANSWER_MS),
+    sendAndWait: (frame, ms) => c.sendAndWait(frame, ms ?? SCHEDULES_ANSWER_MS),
     on: (type, cb) => client.onFrame(type, cb as never),
     getSlice: () => store.getState().schedules,
     setSlice: (next) => set((s) => ({ schedules: { ...s.schedules, ...next } })),

@@ -37,46 +37,49 @@ export const PushPayload = z.object({
 })
 export type PushPayloadT = z.infer<typeof PushPayload>
 
-export type PushTemplate =
-  | 'reply' // New reply in {thread}; with an outcome, Done / Needs you / Failed in {thread}
-  | 'needs_you' // Needs you in {thread}
-  | 'overnight' // Overnight: {n} items
-  | 'session_stopped' // {agent}'s Mac session stopped
-  | 'device_pinned' // New device pinned
-  | 'bridge_key' // Your bridge key may be in use somewhere else
-  | 'bridge_takeover' // Another Mac took over your Talos bridge at {HH:MM}
-  | 'new_mac' // A new Mac wants to take over {agent}: answered in the app, within ten minutes
-  | 'agent_moved' // {agent} moved to a new Mac
-  | 'sign_in' // New sign-in to Talos
-  | 'sign_in_unproven' // A sign-in named a device without proving it holds the key
-  | 'storage_full' // The relay's storage is nearly full
-  | 'schedule_failed' // A scheduled job failed (never names the job; docs/SCHEDULES.md S2.2)
-  | 'scheduler_stuck' // Your scheduler needs you
+/** Every push template, in one list; `PushTemplate` is read from it. */
+export const PUSH_TEMPLATES = [
+  'reply', // New reply in {thread}; with an outcome, Done / Needs you / Failed in {thread}
+  'needs_you', // Needs you in {thread}
+  'overnight', // Overnight: {n} items
+  'session_stopped', // {agent}'s Mac session stopped
+  'device_pinned', // New device pinned
+  'bridge_key', // Your bridge key may be in use somewhere else
+  'bridge_takeover', // Another Mac took over your Talos bridge at {HH:MM}
+  'new_mac', // A new Mac wants to take over {agent}: answered in the app, within ten minutes
+  'agent_moved', // {agent} moved to a new Mac
+  'sign_in', // New sign-in to Talos
+  'sign_in_unproven', // A sign-in named a device without proving it holds the key
+  'storage_full', // The relay's storage is nearly full
+  'schedule_failed', // A scheduled job failed (never names the job; docs/SCHEDULES.md S2.2)
+  'scheduler_stuck', // Your scheduler needs you
   // Health alarms; all navigate to /settings/health
-  | 'mod_quiet' // {agent}'s mod stopped reporting
-  | 'mac_back' // {agent}'s Mac is back
-  | 'disk_low' // {agent}'s Mac disk is nearly full (docs/HEALTH.md)
+  'mod_quiet', // {agent}'s mod stopped reporting
+  'mac_back', // {agent}'s Mac is back
+  'disk_low', // {agent}'s Mac disk is nearly full (docs/HEALTH.md)
   // Relay-sent: the relay drops what the Mac has not passed to the agent at 7 days; this is the day-6 warning. Not a Mac phrase.
   // Relay-sent: the relay told the phone a notification button worked, then the Mac refused it.
-  | 'action_failed' // A tap on a notification did not go through
-  | 'messages_waiting' // Messages for {agent}'s Mac will be dropped soon
-  | 'pairing_waiting' // The same warning for messages the Mac cannot take until their device is paired with it (receipt `waiting`)
+  'action_failed', // A tap on a notification did not go through
+  'messages_waiting', // Messages for {agent}'s Mac will be dropped soon
+  'pairing_waiting', // The same warning for messages the Mac cannot take until their device is paired with it (receipt `waiting`)
   // Never-miss (owner calls O2, O7): both are fixed text. Neither can carry a title, a name or a message.
-  | 'card_expiring' // A card in {thread} is about to expire (sent once, about an hour before). A needs-you push for per-thread rules.
-  | 'quiet_summary' // What the quiet window held back: "3 replies, 1 card waiting". Counts only.
+  'card_expiring', // A card in {thread} is about to expire (sent once, about an hour before). A needs-you push for per-thread rules.
+  'quiet_summary', // What the quiet window held back: "3 replies, 1 card waiting". Counts only.
   // A thread's session has waited on the owner (a dialog at the Mac, a usage limit, sign-in) longer than SESSION_WAIT_PUSH_MS:
   // once per wait. With `count` over 1 it is one push for several sessions that came due together. Fixed text only.
-  | 'session_waiting' // A session in {thread} is waiting on you / {n} sessions are waiting on you
+  'session_waiting', // A session in {thread} is waiting on you / {n} sessions are waiting on you
   // The agent changed, because the owner asked, a setting that decides which alerts reach him (notifications, the quiet window,
   // a thread's alerts, the default thread). Fixed text; it ignores the quiet window, the master switch and thread alerts, so a
   // change that silences him is never itself silenced.
-  | 'settings_changed' // {agent} changed a setting that affects your alerts
+  'settings_changed', // {agent} changed a setting that affects your alerts
   // A send the owner always allows went ahead without a card (always-allow.ts). Fixed text; it ignores the quiet window, the
   // master switch and thread alerts like settings_changed, so nothing is ever sent unseen.
-  | 'sent_always_allowed' // {agent} sent something you always allow
+  'sent_always_allowed', // {agent} sent something you always allow
   // A shell was opened on the Mac from one device (the bridge's own fixed notice, `ReplyFrame.shell_opened`). Fixed text; it ignores the quiet
   // window, the master switch and thread alerts like sent_always_allowed, and goes to every device but the one that opened the shell.
-  | 'shell_opened' // A shell on your Mac was opened
+  'shell_opened', // A shell on your Mac was opened
+] as const
+export type PushTemplate = (typeof PUSH_TEMPLATES)[number]
 
 /**
  * The bridge's fixed notice that a shell was opened (apps/bridge/src/term/wiring.ts): one line, in Main, written by the bridge itself.
@@ -88,37 +91,6 @@ export const isShellOpenedText = (text: string): boolean =>
   text.endsWith('.') &&
   !/[\r\n]/.test(text) &&
   text.length <= SHELL_OPENED_PREFIX.length + 81
-
-const PUSH_TEMPLATE_FLAGS: Record<PushTemplate, true> = {
-  reply: true,
-  needs_you: true,
-  overnight: true,
-  session_stopped: true,
-  device_pinned: true,
-  bridge_key: true,
-  bridge_takeover: true,
-  new_mac: true,
-  agent_moved: true,
-  sign_in: true,
-  sign_in_unproven: true,
-  storage_full: true,
-  schedule_failed: true,
-  scheduler_stuck: true,
-  mod_quiet: true,
-  mac_back: true,
-  disk_low: true,
-  action_failed: true,
-  messages_waiting: true,
-  pairing_waiting: true,
-  card_expiring: true,
-  quiet_summary: true,
-  session_waiting: true,
-  settings_changed: true,
-  sent_always_allowed: true,
-  shell_opened: true,
-}
-/** Every push template, in one list. The record above fails to compile when a template is added to the type and not here. */
-export const PUSH_TEMPLATES = Object.keys(PUSH_TEMPLATE_FLAGS) as PushTemplate[]
 
 /** Templates that open Settings -> Health. `session_stopped` gets the same deep link. */
 export const HEALTH_TEMPLATES = ['session_stopped', 'mod_quiet', 'mac_back', 'disk_low'] as const
@@ -462,7 +434,6 @@ export const ApnsRegistration = z
   .refine((r) => r.op === 'unregister' || (r.token !== undefined && r.env !== undefined), {
     message: 'register needs a token and an env',
   })
-export type ApnsRegistrationT = z.infer<typeof ApnsRegistration>
 
 /**
  * Why a push that should have carried the message text went as the fixed phrase. The first six are decided on the relay;
@@ -498,7 +469,6 @@ export const PushLast = z.object({
     .optional(),
   at: IsoTs,
 })
-export type PushLastT = z.infer<typeof PushLast>
 
 /** `GET /api/push/apns`: the truth about native push, for Settings. Never a token, key or id of the key. */
 export const ApnsStatus = z.object({

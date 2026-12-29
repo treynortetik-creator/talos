@@ -16,15 +16,6 @@ const read = (): Record<string, Level> => {
   }
 }
 
-const stored = (threadId: string): Level | undefined => {
-  try {
-    const v = ownValue(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, Level>, threadId)
-    return v === 'all' || v === 'needs_you' ? v : undefined
-  } catch {
-    return undefined
-  }
-}
-
 /** Remember what a thread was set to as it is muted. */
 export function rememberNotify(threadId: string, level: 'all' | 'needs_you' | 'off'): void {
   if (level === 'off') return
@@ -39,6 +30,7 @@ export function rememberNotify(threadId: string, level: 'all' | 'needs_you' | 'o
 /** What Unmute restores. */
 export function notifyAfterUnmute(threadId: string): Level {
   // Storage is shared with other tabs, so it wins; the in-memory copy covers unavailable storage.
-  const v = stored(threadId) ?? mem.get(threadId)
+  const saved = ownValue(read(), threadId)
+  const v = (saved === 'all' || saved === 'needs_you' ? saved : undefined) ?? mem.get(threadId)
   return v === 'needs_you' ? 'needs_you' : 'all'
 }

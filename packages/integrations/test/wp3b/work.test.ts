@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { getIntegration } from '../../src/index.ts'
+import { catalog } from '../../src/index.ts'
 import { validSite } from '../../src/jira/poll.ts'
 import { conn, fixture, NOW, raw } from '../wp3/helpers.ts'
 
@@ -9,7 +9,7 @@ const enc = (s: string) => new TextEncoder().encode(s)
 const nowS = Math.floor(NOW / 1000)
 
 describe('zoom', () => {
-  const zoom = getIntegration('zoom')
+  const zoom = catalog.zoom
   const TOKEN = 'zoom-secret-token-example'
   const sign = (body: string, ts = nowS, secret = TOKEN) => ({
     'x-zm-signature': `v0=${createHmac('sha256', secret).update(`v0:${ts}:${body}`).digest('hex')}`,
@@ -79,7 +79,7 @@ describe('zoom', () => {
 })
 
 describe('salesforce', () => {
-  const sf = getIntegration('salesforce')
+  const sf = catalog.salesforce
   const xml = fixture('salesforce/fixtures/outbound.xml')
   const c = { secrets: [], extra: { org_id: '00D000000000062' } }
   const vr = (b: string) => ({ headers: {}, rawBody: enc(b), url: 'u', now: NOW })
@@ -101,7 +101,7 @@ describe('salesforce', () => {
 })
 
 describe('jira verify (Automation Bearer and admin webhook)', () => {
-  const jira = getIntegration('jira')
+  const jira = catalog.jira
   const c = { secrets: ['jira-secret-1234567890'], extra: {} }
   const post = (headers: Record<string, string>, body = '{"key":"PROJ-1"}') => ({
     headers,
@@ -126,7 +126,7 @@ describe('jira verify (Automation Bearer and admin webhook)', () => {
 })
 
 describe('jira poller (fake fetch)', () => {
-  const jira = getIntegration('jira')
+  const jira = catalog.jira
   const extra = { site: 'example.atlassian.net', email: 'alex@example.com' }
   const search = fixture('jira/fixtures/search.json')
   type Call = { url: string; init: RequestInit }

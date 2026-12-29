@@ -113,9 +113,9 @@ describe('search filters', () => {
 
     it('a signed share: its note is the owner\'s words, but its attached file names are page material, not "From: You"', () => {
       const msgs = { inbox: [msg({ share_content: { title: 'Lessons' } })] }
-      expect(searchCached(msgs, 'oboe', owner, 'newest')).toEqual([])
-      expect(searchCached(msgs, 'oboe', any, 'newest')).toHaveLength(1)
-      expect(searchCached(msgs, 'lessons', owner, 'newest')).toHaveLength(1) // the note still counts (#1519)
+      expect(searchCached(msgs, 'oboe', owner)).toEqual([])
+      expect(searchCached(msgs, 'oboe', any)).toHaveLength(1)
+      expect(searchCached(msgs, 'lessons', owner)).toHaveLength(1) // the note still counts (#1519)
     })
   })
 })
@@ -183,6 +183,41 @@ describe('search history', () => {
       expect(window.history.state.key).toBe(second)
       expect(box().value).toBe('')
     })
+  })
+})
+
+describe('search recents and names', () => {
+  afterEach(() => {
+    cleanup()
+    localStorage.clear()
+  })
+  it('a half-typed word is not kept as Recent; Enter keeps it', async () => {
+    const search = vi.fn().mockResolvedValue({ hits: [], nextCursor: null, totalEstimate: 0, index: 'ready' })
+    renderWith(<SearchScreen />, Object.assign(setup(), { search: { search } }), '/search')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'invo' } })
+    await vi.waitFor(() => expect(search).toHaveBeenCalled())
+    expect(localStorage.getItem('talos.search.recent')).toBeNull()
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' })
+    expect(localStorage.getItem('talos.search.recent')).toBe('["invo"]')
+  })
+  it('both searches name a hit by its own thread, and an app the same way', async () => {
+    const c = setup()
+    c.store.setState((s) => ({
+      ...s,
+      threads: [{ ...s.threads[0], id: 'gem', name: 'Gem', agent: 'gemini' } as never],
+    }))
+    const base = resultsOf('01-relevance', 0).hits[0]
+    const hits = [
+      { ...base, message_id: 'a', thread_id: 'gem', author: 'agent' },
+      { ...base, message_id: 'b', author: 'app' },
+    ]
+    const search = vi.fn().mockResolvedValue({ hits, nextCursor: null, totalEstimate: 2, index: 'ready' })
+    Object.assign(c, { search: { search } })
+    renderWith(<ThreadSearchPanel threadId="general" onClose={() => {}} />, c)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'release' } })
+    const rows = (await screen.findAllByTestId('hit-row')).map((r) => r.textContent)
+    expect(rows[0]).toContain('Gemini')
+    expect(rows[1]).toContain('App')
   })
 })
 

@@ -19,9 +19,9 @@ import { BUG_LABEL } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import type { useSlashPicker } from '../session/SlashPicker.tsx'
 import { AsideDrafts } from './AsideDrafts.tsx'
+import { touchOnly } from './fileDrag.ts'
 import { MENTION_LIST, mentionOptionId, type ThreadMentionPickerState } from './ThreadMentionPicker.tsx'
 import type { AsideDraft } from './useAsideDrafts.ts'
-import { touchKeyboardOnly } from './useComposerKeyboard.ts'
 import type { ComposerStop } from './useComposerStop.ts'
 import type { useNextMessage } from './useNextMessage.ts'
 
@@ -69,7 +69,7 @@ export function ComposerToolbar(p: {
   const mentioned = mentions.items[mentions.active]
   // Said on Send only when Enter alone does not send
   const sendKey =
-    composerRequiresModifier(useSendShortcut(), text) && !touchKeyboardOnly()
+    composerRequiresModifier(useSendShortcut(), text) && !touchOnly()
       ? `${chordLabel({ code: 'Enter' }, isMacPlatform())} to send`
       : undefined
   const attach = useRef<HTMLButtonElement>(null)

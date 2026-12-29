@@ -14,11 +14,7 @@ export function describePanels(
   st: Pick<ClientState, 'threads' | 'messages' | 'readUpto'>,
   agent: string,
 ) {
-  const start = performance.now()
   plan.from.draw = readLayout(root, vp)
-  try {
-    performance.measure('look:layout-read-outgoing', { start, end: performance.now() })
-  } catch {}
   const rowsOf = (key: string) =>
     st.threads.some((t) => t.id === key) ? recentRows(st.messages[key], st.readUpto?.[key], agent) : []
   plan.from.rows = rowsOf(plan.from.key)

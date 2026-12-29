@@ -1,5 +1,4 @@
-// The small platform facts the secret store needs (PlatformFacts in @talos-app/protocol): is this WSL, and can a path hold a
-// secret. The supervisor's full PlatformFacts builds on these.
+// The small platform facts the secret store needs: is this WSL, and can a path hold a secret.
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { WSL_WINDOWS_FS_TYPES, WSL_WINDOWS_MOUNTS } from '@talos-app/protocol'

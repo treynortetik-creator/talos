@@ -1,6 +1,5 @@
-// Props contracts between feature areas. Seam: frozen after WP0 (WP8 may edit). WP6 renders these components through
-// `registry.ts`; WP4 and WP7 implement them. Components read state with `useTalos` and act through `useTalosClient`;
-// they never receive a client as a prop.
+// Props contracts between feature areas. Components are rendered through `registry.ts`. They read state with `useTalos`
+// and act through `useTalosClient`; they never receive a client as a prop.
 import type { AppViewT, CardT, InboxItemT, MessageT } from '@talos-app/protocol'
 import type { ComponentType } from 'react'
 
@@ -26,7 +25,7 @@ export type CardViewProps = {
 
 export type EventRowProps = {
   item: InboxItemT
-  /** Row tapped: WP6 opens the item sheet. */
+  /** Row tapped: opens the item sheet. */
   onOpen?: (item: InboxItemT) => void
 }
 
@@ -48,24 +47,16 @@ export type SettingsSectionDef = {
   href?: string
 }
 
-export type HomeScreenProps = Record<string, never>
-export type InboxScreenProps = Record<string, never>
-export type IntegrationsScreenProps = { readOnly?: boolean }
+/** A screen that takes no props. */
+export type NoProps = Record<string, never>
 export type IntegrationWizardProps = {
   /** Preselected integration id, if the route carries one. */
   integrationId?: string
   onDone: () => void
 }
-export type ConnectionDetailProps = { connectionId: string }
 
-// v2 features (WP-V0 placeholders; each builder keeps these props)
-export type SearchScreenProps = Record<string, never>
 export type ContextViewProps = { threadId: string; messageId: string }
 export type HitRowProps = { title: string; snippet: string; onOpen?: () => void }
-export type MemoryScreenProps = Record<string, never>
-export type DriveScreenProps = Record<string, never>
-export type ShareScreenProps = Record<string, never>
-export type HealthScreenProps = Record<string, never>
 
 /** MCP Apps (AP3): one app view in the timeline, and the quiet row for what a view said to the agent. */
 export type AppViewCardProps = { view: AppViewT }

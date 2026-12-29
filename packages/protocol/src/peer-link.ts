@@ -113,7 +113,6 @@ export const PeerLinkRedeem = z.strictObject({
   token: PeerLinkToken,
   back: z.strictObject({ url: PeerInboxUrl, secret: PeerSecretString }),
 })
-export type PeerLinkRedeemT = z.infer<typeof PeerLinkRedeem>
 /** A's inbox secret, once. */
 export const PeerLinkRedeemed = z.strictObject({ secret: PeerSecretString })
 /** The one answer for every failure of a redeem. */

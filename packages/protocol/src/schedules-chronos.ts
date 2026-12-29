@@ -496,7 +496,6 @@ export type ChronosSnapshotT = z.infer<typeof ChronosSnapshot>
 export type ChronosDetailT = z.infer<typeof ChronosDetail>
 export type ChronosDraftT = z.infer<typeof ChronosDraft>
 export type ChronosChangeT = z.infer<typeof ChronosChange>
-export type ChronosErrorT = z.infer<typeof ChronosError>
 export type ChronosDueItemT = z.infer<typeof ChronosDueItem>
 export type ChronosOrphanT = z.infer<typeof ChronosOrphan>
 export type ChronosHealthT = z.infer<typeof ChronosHealth>

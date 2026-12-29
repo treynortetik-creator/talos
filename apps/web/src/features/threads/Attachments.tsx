@@ -36,13 +36,12 @@ import { useDelivery } from './useDelivery.ts'
 import { releaseMedia, VideoAttachment } from './VideoAttachment.tsx'
 
 // ---- voice-note playback order (consecutive notes auto-play) ---------------------------------------------------
-type Player = { play(): void }
 /**
  * `ids` are the voice-note messages in order; `items` is what the player needs to play each one while its row is scrolled out
  * (its media id and title). The player captures the notes after the one he taps when playback starts.
  */
-export type VoiceOrder = { ids: string[]; players: Map<string, Player>; items?: Map<string, AudioItem> }
-export const VoiceOrderContext = createContext<VoiceOrder>({ ids: [], players: new Map(), items: new Map() })
+export type VoiceOrder = { ids: string[]; items?: Map<string, AudioItem> }
+export const VoiceOrderContext = createContext<VoiceOrder>({ ids: [], items: new Map() })
 
 const SNIPPET = 60
 type AudioFile = Pick<AttachmentRefT, 'name' | 'media_id' | 'mime' | 'size' | 'duration_ms' | 'waveform'>
@@ -77,8 +76,7 @@ export function useVoiceOrder(messages: MessageT[]): VoiceOrder {
     }
     return out
   }, [voice])
-  const players = useRef(new Map<string, Player>()).current
-  return useMemo(() => ({ ids, players, items }), [ids, players, items])
+  return useMemo(() => ({ ids, items }), [ids, items])
 }
 
 // ---- image ---------------------------------------------------------------------------------------------------------
@@ -119,8 +117,6 @@ export function ImageAttachment({ att, onOpen }: { att: AttachmentRefT; onOpen: 
   )
 }
 
-export { ImageViewer } from './ImageViewer.tsx'
-
 // ---- audio -----------------------------------------------------------------------------------------------------------
 const MAX_BARS = 40
 const SEEK_STEP_S = 5
@@ -156,10 +152,9 @@ export function useAudioPlayer(att: AudioFile, key: string, probeS = 0) {
   const playing = useAudio((s) => s.item?.key === key && s.playing)
   const cur = useAudio((s) => (s.item?.key === key ? s.cur : savedPosition(att.media_id)))
   const real = useAudio((s) => (s.item?.key === key ? s.duration : 0))
-  const refused = useAudio((s) => s.item?.key === key && s.refused)
   const fallback = att.duration_ms ? att.duration_ms / 1000 : probeS
   const duration = real > 0 ? real : fallback
-  return { mine, playing, cur, duration, refused }
+  return { mine, playing, cur, duration }
 }
 
 function Waveform({
@@ -332,10 +327,6 @@ function AudioRow({
     () => audioPlayer.open(item, live.current.src, following(), { play: true }),
     [item, following],
   )
-  useEffect(() => {
-    order.players.set(messageId, { play })
-    return () => void order.players.delete(messageId)
-  }, [order, messageId, play])
   const seek = useCallback(
     (t: number) => {
       if (mine) audioPlayer.seek(t)

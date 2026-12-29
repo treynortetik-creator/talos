@@ -22,14 +22,12 @@ describe('quote in chat', () => {
 
   describe('QuoteInChat', () => {
     it('puts the selection in the target thread draft, labelled with the session, and says so', async () => {
-      const onQuoted = vi.fn()
-      render(<QuoteInChat target="t-1" name="Build" shell={false} text={'a\nb'} onQuoted={onQuoted} />)
+      render(<QuoteInChat target="t-1" name="Build" shell={false} text={'a\nb'} />)
       await userEvent.click(add())
       const q = useComposerStore.getState().quotes['t-1']
       expect(q).toHaveLength(1)
       expect(q?.[0]).toMatchObject({ label: 'Build · 2 lines', text: 'a\nb' })
       expect(screen.getByRole('status').textContent).toMatch(/draft/i)
-      expect(onQuoted).toHaveBeenCalled()
     })
   })
 })

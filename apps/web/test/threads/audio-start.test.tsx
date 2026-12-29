@@ -5,7 +5,6 @@ import { AudioPlayer } from '../../src/features/threads/Attachments.tsx'
 import {
   __resetAudioForTests,
   AUDIO_ELEMENT_ID,
-  audioElement,
   audioPlayer,
   getAudioState,
   STALL_MS,
@@ -44,7 +43,7 @@ describe('audio replay', () => {
   const src = (a: AttachmentRefT) => `/media/${a.media_id}?c=2`
 
   function browser() {
-    const a = audioElement()
+    const a = audioPlayer.element()
     const s = {
       silent: false,
       paused: true,
@@ -173,7 +172,7 @@ describe('audio replay', () => {
       expect(b.s.moving).toBe(true)
       expect(b.s.t).toBeGreaterThan(49)
       expect(b.s.t).toBeLessThan(49 + 20)
-      expect(audioElement().playbackRate).toBe(1.25)
+      expect(audioPlayer.element().playbackRate).toBe(1.25)
       expect(document.querySelectorAll(`audio#${AUDIO_ELEMENT_ID}`)).toHaveLength(1)
       expect(b.s.playsWhileMoving).toBe(0)
     })
@@ -228,7 +227,7 @@ describe('audio decode retry', () => {
 
   /** The element reports a 200 s clip, `at` seconds in; `fail(code)` raises the element's own error event with that MediaError code. */
   function fakeMedia(at: number) {
-    const a = audioElement()
+    const a = audioPlayer.element()
     const clock = { t: at, code: 0 }
     Object.defineProperty(a, 'duration', { configurable: true, get: () => 200 })
     Object.defineProperty(a, 'readyState', { configurable: true, get: () => 4 })

@@ -30,13 +30,11 @@ export type ProblemStatus = {
   held: number
   /** Dropped from the waiting list to keep it short. */
   dropped: number
-  lastFlush: FlushResult | null
 }
 
 export class ProblemController {
   readonly queue: ProblemQueue
   readonly throttle: CaptureThrottle
-  private lastFlush: FlushResult | null = null
   private listeners = new Set<() => void>()
   private off: Array<() => void> = []
   private reporting = false
@@ -98,7 +96,6 @@ export class ProblemController {
         upload: (blob, name) =>
           uploadWithStallLimit(this.o.client, blob, { name }) as Promise<NonNullable<ProblemT['screenshot']>>,
       })
-      this.lastFlush = r
       this.emit()
       return r
     } catch {
@@ -111,7 +108,6 @@ export class ProblemController {
       waiting: await this.queue.size().catch(() => 0),
       held: this.throttle.held,
       dropped: this.queue.dropped,
-      lastFlush: this.lastFlush,
     }
   }
 

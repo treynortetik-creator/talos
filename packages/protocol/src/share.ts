@@ -76,8 +76,6 @@ export const ShareContent = z
 
 export const SHARE_LIMITS = {
   activeTokens: 10,
-  perIpPerMin: 10,
-  perTokenPerHour: 30,
   files: 4,
   fileBytes: 20 * 1024 * 1024,
   pendingFilesMs: 24 * 3600_000,
@@ -85,5 +83,4 @@ export const SHARE_LIMITS = {
 
 export type ShareScopeT = z.infer<typeof ShareScope>
 export type ShareTokenT = z.infer<typeof ShareToken>
-export type SharePostBodyT = z.infer<typeof SharePostBody>
 export type ShareContentT = z.infer<typeof ShareContent>

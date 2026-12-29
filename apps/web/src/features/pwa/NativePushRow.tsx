@@ -44,15 +44,7 @@ export function statusText(v: NativePushView): string {
   }
 }
 
-export function NativePushRow({
-  http,
-  scope,
-  onTest,
-}: {
-  http?: Http
-  scope?: unknown
-  onTest?: () => Promise<boolean>
-}) {
+export function NativePushRow({ http, scope }: { http?: Http; scope?: unknown }) {
   const client = useTalosClient()
   const { view, busy, note, rich, pendingRevoke, textFailed, wordsOffer, lastPush } = useNativePush()
   // An older copy of the iPhone app cannot make the keys, so it has no text choice to offer or to describe.
@@ -69,7 +61,7 @@ export function NativePushRow({
     return () => document.removeEventListener('visibilitychange', again)
   }, [client])
   if (view.kind === 'hidden') return null
-  const test = onTest ?? (() => sendNativeTest(http))
+  const test = () => sendNativeTest(http)
   return (
     <section className="flex flex-col gap-2" id="iphone-push" data-testid="native-push" aria-labelledby="native-push-h">
       <h3 id="native-push-h" className="m-0 text-base font-medium">

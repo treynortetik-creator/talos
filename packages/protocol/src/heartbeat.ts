@@ -2,7 +2,7 @@
 // them is HB2; nothing here runs anything.
 //
 // Strict where Talos writes (a config, an item, a result): an unknown key or level is refused. Tolerant where Talos reads
-// (`HeartbeatItemRead`, `parseHeartbeatItems`, `heartbeatConfigFromMeta`, `parseHeartbeatSourceResponse`): unknown keys
+// (`HeartbeatItemRead`, `heartbeatConfigFromMeta`, `parseHeartbeatSourceResponse`): unknown keys
 // are ignored at every depth, one unreadable row costs that row and is counted, a source kind from a newer Talos is
 // skipped, never an empty list.
 //
@@ -436,26 +436,12 @@ export const HeartbeatResult = z
       })
   })
 
-export type HeartbeatLevelT = z.infer<typeof HeartbeatLevel>
 export type HeartbeatItemT = z.infer<typeof HeartbeatItem>
 export type HeartbeatSourceConfigT = z.infer<typeof HeartbeatSourceConfig>
 export type HeartbeatMuteT = z.infer<typeof HeartbeatMute>
 export type HeartbeatConfigT = z.infer<typeof HeartbeatConfig>
 export type HeartbeatResultT = z.infer<typeof HeartbeatResult>
 export type HeartbeatSourceRequestT = z.infer<typeof HeartbeatSourceRequest>
-
-/** Reads stored or received items one at a time: a row that doesn't parse is counted in `unreadable`, never fatal. */
-export function parseHeartbeatItems(raw: unknown): { items: z.infer<typeof HeartbeatItemRead>[]; unreadable: number } {
-  if (!Array.isArray(raw)) return { items: [], unreadable: 1 }
-  const items: z.infer<typeof HeartbeatItemRead>[] = []
-  let unreadable = 0
-  for (const r of raw) {
-    const p = HeartbeatItemRead.safeParse(r)
-    if (p.success) items.push(p.data)
-    else unreadable++
-  }
-  return { items, unreadable }
-}
 
 /** `{'talos.heartbeat': config}` as a job `meta`, or a plain-words refusal when it would not fit (4 KiB for the whole meta). */
 export function heartbeatMetaOf(

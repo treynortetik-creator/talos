@@ -17,7 +17,6 @@ import type { MemoryFolders } from '../../lib/v2Client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Switch } from '../../ui/index.ts'
-import type { SectionProps } from './sections.tsx'
 
 /** The Mac's reason when it is written for a person; its broken-file sentence names a command, so it gets its own here. */
 const words = (why: string, fallback: string) => {
@@ -48,7 +47,7 @@ export const MEMORY_FOLDERS_TEXT = {
   notes: (n: number) => (n >= MEMORY_FOLDER_NOTES_MAX ? `${n}+ notes` : `${n} ${n === 1 ? 'note' : 'notes'}`),
 } as const
 
-export function MemoryFoldersSection({ readOnly }: SectionProps) {
+export function MemoryFoldersSection() {
   const client = useTalosClient()
   const feature = useFeature(MEMORY_ROOTS_FEATURE)
   const [data, setData] = useState<MemoryFolders | null>(null)
@@ -183,7 +182,7 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
   }
 
   const linksOnly = data?.overnight?.job_enabled && !data.overnight.enabled
-  const tidyDisabled = readOnly || busy || feature !== 'on'
+  const tidyDisabled = busy || feature !== 'on'
   return (
     <section aria-labelledby="memory-folders" className="flex flex-col gap-3" data-testid="memory-folders">
       <h2 id="memory-folders" className="m-0 text-base font-semibold">
@@ -207,7 +206,7 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
         <p className="m-0 text-sm text-text-2">{data.error ?? MEMORY_FOLDERS_TEXT.none}</p>
       ) : (
         <>
-          <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0" disabled={readOnly || busy}>
+          <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0" disabled={busy}>
             <legend className="sr-only">{MEMORY_FOLDERS_TEXT.title}</legend>
             {data.folders.map((f) => (
               <label key={f.name} className="flex min-h-11 items-center gap-3 rounded-button px-2 hover:bg-surface-2">
@@ -237,7 +236,7 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
             </p>
           )}
           <div>
-            <Button onClick={() => void save()} disabled={readOnly || busy || !changed} className="min-h-11">
+            <Button onClick={() => void save()} disabled={busy || !changed} className="min-h-11">
               {busy ? MEMORY_FOLDERS_TEXT.saving : MEMORY_FOLDERS_TEXT.save}
             </Button>
           </div>

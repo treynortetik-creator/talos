@@ -101,7 +101,7 @@ export const termB64Chars = (rawBytes: number): number =>
   Math.floor(rawBytes / 3) * 4 + (rawBytes % 3 ? (rawBytes % 3) + 1 : 0)
 
 /** Base64url, no padding, no standard-alphabet characters, no length no byte count makes, and at most `maxBytes` once decoded. */
-const bytesB64 = (maxBytes: number) =>
+export const bytesB64 = (maxBytes: number) =>
   z
     .string()
     .min(1)

@@ -27,13 +27,7 @@ export function useMainTurnThread(): string | undefined {
       if (s.config && leadThreadFor(s.config, id) !== undefined) continue // a thread with its own session is not Main's
       // the sound of an earlier reply comes after its words, and is no answer to what was written since
       const lastRow = rows.findLast((r) => !isSpokenFollowUp(r))
-      let own: (typeof rows)[number] | undefined
-      for (let i = rows.length - 1; i >= 0; i--) {
-        if (rows[i]?.author === 'owner') {
-          own = rows[i]
-          break
-        }
-      }
+      const own = rows.findLast((r) => r.author === 'owner')
       if (!own) continue
       if (!best || own.created_at > best.at) best = { thread: id, at: own.created_at, last: lastRow === own }
     }

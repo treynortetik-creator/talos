@@ -1,8 +1,4 @@
-// Composer (8.3): + attach, text field and Send. (The voice-note mic, Dictate and the live call were archived on 2026-11-19:
-// tag archive/voice-2026-11-19, docs/archived/voice.md.)
-// This file lays the pieces out; the state and effects live in the hooks beside it (useComposerDraft, useComposerTextBox,
-// useComposerSend, useComposerKeyboard, useComposerAttachments) and the parts in ComposerToolbar, ComposerChips and
-// ComposerNotices.
+// Composer (8.3): + attach, text field and Send. This file lays the pieces out; the state and effects live in the hooks beside it.
 import { findPastedKey, ownValue } from '@talos-app/protocol'
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'

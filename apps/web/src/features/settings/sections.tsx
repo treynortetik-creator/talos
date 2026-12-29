@@ -48,10 +48,10 @@ import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { setIconTile, useIconTile } from '../../ui/greekIcons.ts'
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Switch } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
-import { hasSeasonalArt } from '../../ui/mascotClips.ts'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
-import { setSeasonalLooks, usePhoneLayout, useSeasonalLooks } from '../../ui/useMascotLook.ts'
+import { setSeasonalLooks, useSeasonalLooks } from '../../ui/useMascotLook.ts'
 import { clearLocalData, useSession } from '../auth/session.ts'
+import type { SettingsSectionProps } from '../contracts.ts'
 import { FollowRow } from '../pwa/FollowRow.tsx'
 import { NativePushRow } from '../pwa/NativePushRow.tsx'
 import { disablePush, enablePush, resubscribeOnOpen, sendTestPush, usePushState } from '../pwa/push.ts'
@@ -69,6 +69,7 @@ import { SettingsLockSwitch } from './SettingsLockSwitch.tsx'
 import { SwitchMacRow } from './SwitchMacRow.tsx'
 import { ThemePicker } from './ThemePicker.tsx'
 import { TrustModeSwitch } from './TrustModeSwitch.tsx'
+import { PHONE_QUERY, useMediaQuery } from './useMedia.ts'
 
 // the Look row is its own small chunk: most people never open Appearance
 const LookRow = lazy(() => import('../look/LookRow.tsx').then((m) => ({ default: m.LookRow })))
@@ -76,8 +77,6 @@ const LookRow = lazy(() => import('../look/LookRow.tsx').then((m) => ({ default:
 const http = createHttp()
 const FAKE = import.meta.env.VITE_FAKE === '1'
 type Device = RouteRes<'devicesList'>[number]
-
-export type SectionProps = { readOnly: boolean; readOnlyWhy?: 'mac' | 'reconnecting' }
 
 const H = ({ children }: { children: React.ReactNode }) => (
   <h2 className="m-0 mb-3 font-display text-xl font-semibold">{children}</h2>
@@ -111,7 +110,7 @@ export function ApprovalsSection() {
   )
 }
 
-export function AccountSection(_props: SectionProps) {
+export function AccountSection(_props: SettingsSectionProps) {
   const client = useTalosClient()
   const nav = useNavigate()
   const agent = useAgentName()
@@ -456,7 +455,7 @@ function saveFailed(e: unknown): Failure {
 /** The Talos server took the change and keeps it for the Mac, which has not answered yet: nothing has failed. */
 const stillOnItsWay = (e: unknown) => e instanceof TalosClientError && e.code === 'mac_offline'
 
-export function NotificationsSection({ readOnly }: SectionProps) {
+export function NotificationsSection({ readOnly }: SettingsSectionProps) {
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
   const threads = useTalos((s) => s.threads)
@@ -915,7 +914,7 @@ function CodeTypeRow() {
     </div>
   )
 }
-function NextMessageRow({ readOnly }: SectionProps) {
+function NextMessageRow({ readOnly }: SettingsSectionProps) {
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
   const [saving, setSaving] = useState(false)
@@ -953,16 +952,16 @@ function NextMessageRow({ readOnly }: SectionProps) {
   )
 }
 
-export function AppearanceSection(p: SectionProps) {
+export function AppearanceSection(p: SettingsSectionProps) {
   const theme = useTheme()
   const size = useTextSize()
   const tile = useIconTile()
   const seasonal = useSeasonalLooks()
   const original = useOriginalPhotos()
   const hidden = usePrivateDetailsHidden()
-  // Offered only where a look can show: a season has real art, and not on a phone (no seasonal clip plays there).
-  const phone = usePhoneLayout()
-  const seasonalOffered = hasSeasonalArt() && !phone
+  // Offered only where a look can show: not on a phone (no seasonal clip plays there).
+  const phone = useMediaQuery(PHONE_QUERY)
+  const seasonalOffered = !phone
   return (
     <section aria-labelledby="appearance" className="flex flex-col gap-3">
       <H>
@@ -983,7 +982,7 @@ export function AppearanceSection(p: SectionProps) {
           </Button>
         ))}
       </div>
-      <ThemePicker readOnly={p.readOnly} />
+      <ThemePicker />
       {seasonalOffered && (
         <Row>
           <span>

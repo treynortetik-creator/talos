@@ -365,14 +365,18 @@ describe('shell', () => {
   })
 
   describe('adapters', () => {
-    it('desktop: external links go to the shell, only https and mailto', () => {
+    it('desktop: external links go to the shell, only http, https and mailto', () => {
       const post = vi.fn()
       const p = createDesktopPlatform(createShellBridge({ post }))
       expect(p.openExternal('https://example.com/a')).toBe(true)
       for (const url of ['javascript:alert(1)', 'file:///etc/passwd']) expect(p.openExternal(url)).toBe(false)
-      expect(p.openExternal('http://example.com')).toBe(false)
+      expect(p.openExternal('http://example.com')).toBe(true)
       expect(p.openExternal('mailto:a@example.com')).toBe(true)
-      expect(post.mock.calls.map(([m]) => m.url)).toEqual(['https://example.com/a', 'mailto:a@example.com'])
+      expect(post.mock.calls.map(([m]) => m.url)).toEqual([
+        'https://example.com/a',
+        'http://example.com',
+        'mailto:a@example.com',
+      ])
     })
   })
 })

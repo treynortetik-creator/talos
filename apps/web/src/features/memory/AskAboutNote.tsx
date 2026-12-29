@@ -66,7 +66,7 @@ function AskInThread({ listRef, threadId }: SelectionProps) {
   const [quote, setQuote] = useState<TerminalQuote | null>(null)
   const openThread = useOpenThread()
   const put = (id: string, q: TerminalQuote) => {
-    useComposerStore.getState().addQuote(id, q)
+    useComposerStore.getState().addQuotes(id, [q])
     setQuote(null)
     openThread(id)
   }

@@ -5,7 +5,7 @@
 //   Starts OFF in the trial build (2026-12-23): the shell listens only after the owner turns the switch on.
 //   Off ends the box that is showing and tells the relay to forget this phone's tokens.
 //   An older relay answers 404 for the route and the row says the server needs an update; an older app has no plugin and no row.
-import type { ApnsEnvT } from '@talos-app/protocol'
+import { type ApnsEnvT, b64urlEncode } from '@talos-app/protocol'
 import { create } from 'zustand'
 import type { TalosClient } from '../../lib/client.ts'
 import { createHttp, type Http, HttpError } from '../../lib/http.ts'
@@ -35,15 +35,6 @@ const setView = (view: FollowView) => useFollow.setState({ view })
 type Deps = { client: TalosClient; http?: Http; scope?: unknown; now?: () => Date }
 const defaultHttp = createHttp()
 
-function nonce(): string {
-  const b = new Uint8Array(18)
-  crypto.getRandomValues(b)
-  return btoa(String.fromCharCode(...b))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '')
-}
-
 type Body =
   | {
       op: 'register'
@@ -63,7 +54,7 @@ async function post(d: Deps, body: Body): Promise<'ok' | 'needs_server' | 'faile
       type: 'push.activity',
       ...body,
       ts: (d.now?.() ?? new Date()).toISOString(),
-      nonce: nonce(),
+      nonce: b64urlEncode(crypto.getRandomValues(new Uint8Array(18))),
     })
     await (d.http ?? defaultHttp).json('POST', '/api/push/activity', frame)
     return 'ok'
@@ -136,10 +127,7 @@ export async function startFollowOnOpen(d: Deps): Promise<void> {
     setView({ kind: 'off' })
     // Off is the whole phone's switch, but only the Mac that was open when it was flipped heard it: this one is told once as well.
     if (!toldOff()) {
-      queue = queue.then(async () => {
-        if ((await post(d, { op: 'unregister' })) === 'ok') toldOff(true)
-      })
-      await queue
+      await tellOff(d)
     }
     return
   }
@@ -147,6 +135,14 @@ export async function startFollowOnOpen(d: Deps): Promise<void> {
   if (!st.supported) return setView({ kind: 'unsupported' })
   setView({ kind: 'on' })
   listen(d)
+}
+
+/** Tells the relay to forget this phone's tokens, behind the writes already queued; the switch's word is kept once it is told. */
+async function tellOff(d: Deps): Promise<void> {
+  queue = queue.then(async () => {
+    if ((await post(d, { op: 'unregister' })) === 'ok') toldOff(true)
+  })
+  await queue
 }
 
 /** The owner's tap on the switch. */
@@ -165,10 +161,7 @@ export async function setFollow(d: Deps, on: boolean): Promise<void> {
       generation++
       posted = new Map()
       setView({ kind: 'off' })
-      queue = queue.then(async () => {
-        if ((await post(d, { op: 'unregister' })) === 'ok') toldOff(true)
-      })
-      await queue
+      await tellOff(d)
     }
   } finally {
     useFollow.setState({ busy: false })

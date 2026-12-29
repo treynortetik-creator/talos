@@ -1,11 +1,12 @@
 // The Cmd+K palette (and the Cmd+J Needs-you list, which is the same box with another list). One component for the desktop dialog and the
 // phone's full-screen sheet. It only ever OPENS things: a Needs-you card opens at /card/:id, and the answer is that card's own buttons.
 
+import { isSdkMainState } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation, useMatch, useNavigate } from 'react-router'
 import { useStore } from 'zustand'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
-import { isMacPlatform, type KeyEntry } from '../../lib/keymap.ts'
+import { isMacPlatform } from '../../lib/keymap.ts'
 import { setPrivateDetailsHidden, usePrivateDetailsHidden } from '../../lib/privateDetails.ts'
 import { cn } from '../../ui/cn.ts'
 import {
@@ -19,7 +20,7 @@ import {
 } from '../../ui/index.ts'
 import { openBugReport } from '../bugreport/store.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
-import { isSdkMain, sdkMainControls } from '../session/logic.ts'
+import { isSdkMain } from '../session/logic.ts'
 import { useSessionController } from '../session/store.ts'
 import { useSettingsHere } from '../settings/useSettingsHere.ts'
 import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
@@ -52,8 +53,6 @@ function BackButton({ onClick }: { onClick: () => void }) {
 export function Palette({
   phone = false,
   macApp = false,
-  mac = isMacPlatform(),
-  keymap: providedKeymap,
   hasSession = false,
   hasSidebar = true,
   viewing = null,
@@ -61,9 +60,6 @@ export function Palette({
 }: {
   phone?: boolean
   macApp?: boolean
-  /** Mac glyphs (⌘K) rather than Ctrl+K. */
-  mac?: boolean
-  keymap?: readonly KeyEntry[]
   hasSession?: boolean
   hasSidebar?: boolean
   /** The thread on screen, however it was opened, a card's included: noted for the recent list, and left out of it. */
@@ -72,7 +68,8 @@ export function Palette({
   ctx?: Partial<Pick<ActionCtx, 'toggleSession' | 'toggleSidebar'>>
 }) {
   const device = useDeviceKeymap()
-  const keymap = providedKeymap ?? device.keymap
+  const keymap = device.keymap
+  const mac = isMacPlatform()
   const mode = usePalette((s) => s.mode)
   const close = usePalette((s) => s.close)
   const nav = useNavigate()
@@ -89,7 +86,7 @@ export function Palette({
   const ownSession = onThread !== null && ctl.ownSession(onThread)
   // a thread with its own session lists that session's commands (the composer picker's rule), not Main's
   const threadInv = useStore(ctl.store, () => (onThread !== null ? ctl.threadInventory(onThread) : undefined))
-  const mainControls = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !ownSession
+  const mainControls = useStore(ctl.store, (s) => isSdkMainState(s.state)) && !ownSession
   const sdkHost = useStore(ctl.store, (s) => (onThread !== null ? ctl.sdkHost(onThread) : isSdkMain(s.state)))
   const { settings } = useSettingsHere()
   const privateHidden = usePrivateDetailsHidden()
@@ -228,7 +225,10 @@ export function Palette({
     // Something ran: focus is not sent back to the old button (the key that ran it must not land there), and a held Enter stops here.
     if (viaKey) swallowEnterUntilKeyUp()
     usePalette.setState({ returnTo: null })
-    if (r.type === 'search') return void nav(`/search?q=${encodeURIComponent(r.q)}`)
+    if (r.type === 'search') {
+      close()
+      return void nav(`/search?q=${encodeURIComponent(r.q)}`)
+    }
     // what was typed to find this thread puts it first the next time
     if (it.thread && query.trim()) recordOpen(it.thread.id, threads, query)
     close() // the box goes first, so a toggled panel or a sidebar fold does not happen under it

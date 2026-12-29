@@ -58,15 +58,13 @@ export function typingRows(
   )
 }
 
-export function healthRows(
-  s: HealthStatusT,
-  extra: {
-    scheduler: { state: string | null; behind?: string | undefined } | undefined
-    host?: Host | null
-    agentAway?: boolean
-    ownMac?: boolean
-  },
-): HealthRow[] {
+type MacRowsExtra = {
+  scheduler: { state: string | null; behind?: string | undefined } | undefined
+  agentAway?: boolean
+  ownMac?: boolean
+}
+
+export function healthRows(s: HealthStatusT, extra: MacRowsExtra & { host?: Host | null }): HealthRow[] {
   // the Mac's words (the default) or another host's (lib/hostWords.ts)
   const host = extra.host === undefined ? 'mac' : extra.host
   return host === 'mac'
@@ -103,15 +101,7 @@ const SCHEDULER_WORDS: Record<string, string> = {
 }
 
 /** `agentAway`: the Mac is on and only the agent is disconnected (agentAway.tsx), so no row calls the Mac offline. */
-function macHealthRows(
-  s: HealthStatusT,
-  extra: {
-    scheduler: { state: string | null; behind?: string | undefined } | undefined
-    agentAway?: boolean
-    ownMac?: boolean
-  },
-  host: Host | null,
-): HealthRow[] {
+function macHealthRows(s: HealthStatusT, extra: MacRowsExtra, host: Host | null): HealthRow[] {
   const now = Date.parse(s.at)
   const rows: HealthRow[] = []
 
@@ -147,38 +137,30 @@ function macHealthRows(
   }
 
   // The plugin's own reports. `absent` also means none is expected (SDK Main), so it never says one is missing.
+  let modTone: Tone
+  let modDetail: string
   switch (s.mod.state) {
     case 'alive':
-      rows.push({
-        id: 'mod',
-        label: 'Link to your agent',
-        tone: 'ok',
-        detail: `OK · heard ${agoAt(s.mod.last_seen, now)}`,
-      })
+      modTone = 'ok'
+      modDetail = `OK · heard ${agoAt(s.mod.last_seen, now)}`
       break
     case 'quiet':
-      rows.push({
-        id: 'mod',
-        label: 'Link to your agent',
-        tone: 'warn',
-        detail: `no answer lately${s.mod.last_seen ? ` · last heard ${agoAt(s.mod.last_seen, now)}` : ''} · ${hostSteps(host).modQuiet}`,
-      })
+      modTone = 'warn'
+      modDetail = `no answer lately${s.mod.last_seen ? ` · last heard ${agoAt(s.mod.last_seen, now)}` : ''} · ${hostSteps(host).modQuiet}`
       break
     case 'absent':
-      rows.push({ id: 'mod', label: 'Link to your agent', tone: 'idle', detail: 'Not in use' })
+      modTone = 'idle'
+      modDetail = 'Not in use'
       break
     default:
-      rows.push({
-        id: 'mod',
-        label: 'Link to your agent',
-        tone: 'idle',
-        detail: extra.agentAway
-          ? 'Unknown while the agent is disconnected'
-          : extra.ownMac
-            ? 'Unknown until Talos on this Mac reconnects'
-            : 'Unknown while your Mac is offline',
-      })
+      modTone = 'idle'
+      modDetail = extra.agentAway
+        ? 'Unknown while the agent is disconnected'
+        : extra.ownMac
+          ? 'Unknown until Talos on this Mac reconnects'
+          : 'Unknown while your Mac is offline'
   }
+  rows.push({ id: 'mod', label: 'Link to your agent', tone: modTone, detail: modDetail })
 
   // Mac disk: only from a live bridge that reports it (an older bridge sends nothing, and an offline Mac's last number is
   // history). Red below the line the push uses, amber until it is clearly back above it.

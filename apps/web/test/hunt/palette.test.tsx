@@ -44,7 +44,7 @@ describe('palette double run', () => {
       await pending.promise
       return real(m)
     })
-    renderWith(<Palette mac />, client, `/t/${thread.id}`, '/t/:thread')
+    renderWith(<Palette />, client, `/t/${thread.id}`, '/t/:thread')
     await act(async () => {})
     await act(async () => client.emit('session.inventory', { inventory: LIST }))
     await act(async () => usePalette.getState().open('palette'))

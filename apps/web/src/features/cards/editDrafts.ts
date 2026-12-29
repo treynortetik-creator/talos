@@ -17,11 +17,6 @@ export function saveEditDraft(id: string, draft: EditDraft | null): void {
   while (drafts.size > MAX_DRAFTS) drafts.delete(drafts.keys().next().value as string)
 }
 
-/** Tests only. */
-export function resetEditDraftsForTests(): void {
-  drafts.clear()
-}
-
 /** Forget every unsent card edit; the session-end wipe runs this so a later session in the same tab never sees them. */
 export function resetEditDrafts(): void {
   drafts.clear()

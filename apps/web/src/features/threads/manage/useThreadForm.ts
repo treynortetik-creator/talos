@@ -10,7 +10,7 @@ import {
 import { useRef, useState } from 'react'
 import { useTalosClient } from '../../../lib/client.ts'
 import { newThread } from '../../agent-config/patch.ts'
-import { setDescription, useDescription } from '../threadMeta.ts'
+import { removeDescription, useDescription } from '../threadMeta.ts'
 import { useThreadLimit } from './threadLimit.ts'
 import { useThreadPatch } from './useThreadPatch.ts'
 
@@ -133,7 +133,7 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
     // saved: what was sent is the new starting point, so a later Save on the same page does not send it again
     seed.current = { name: typed, icon, color, topic: topic.trim(), notify }
     redraw((n) => n + 1)
-    if (rich) setDescription(id, '') // the note now lives in config, where the agent can read it
+    if (rich) removeDescription(id) // the note now lives in config, where the agent can read it
     return id
   }
 
@@ -150,7 +150,7 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
     if (ok) seed.current.notify = n // saved: no longer a change for Save to send
     if (!ok) {
       setNotify(before)
-      setNotifyErr('Not changed. Your Mac did not take it.')
+      setNotifyErr(patch.failed.current || 'Not changed. Your Mac did not take it.')
     }
   }
 

@@ -1,9 +1,7 @@
-// Runs every kit/scripts/test-*.sh, and kit/scripts/self-test.sh (required: see kitLaneScripts), the way a new owner's machine would: a short TMPDIR, an empty temp HOME, no XDG_* variables,
-// no network opt-ins. Each script is its own test, so a failure names the script. A script that cannot run on this platform is
-// listed in PLATFORM_ONLY and skipped by name with its reason printed; nothing is skipped without appearing in that list.
-// Lines a script prints that start with "skip" (sub-checks it left out) are echoed too, so they are never silent: each one is
-// matched against KNOWN_SKIPS in kit-run.ts and printed with its reason, or marked UNLISTED when nobody wrote a reason down.
-// A script that hangs is killed together with everything it started (see kit-run.ts) and fails with the output it had printed.
+// Runs every kit/scripts/test-*.sh and self-test.sh (required: kitLaneScripts) as a new owner's machine would: short TMPDIR, empty
+// temp HOME, no XDG_* variables, no network opt-ins. Each script is its own test. A script that cannot run here is listed in
+// PLATFORM_ONLY and skipped by name with its reason; "skip" lines are echoed with their reason from KNOWN_SKIPS (else UNLISTED).
+// A script that hangs is killed with everything it started and fails with the output it had printed.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

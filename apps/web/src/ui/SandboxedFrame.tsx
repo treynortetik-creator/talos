@@ -30,9 +30,6 @@ import { installFrameFocusGuard } from './frameFocusGuard.ts'
 import { IconClose, IconLink } from './icons.tsx'
 import { ESCAPE_BOX } from './keys.ts'
 
-// the one value, shared with the relay's page policy (@talos-app/protocol csp.ts): script only, never allow-same-origin
-export const SANDBOX_ATTR = PAGE_SANDBOX_ATTR
-
 export type SandboxedFrameProps = {
   title: string
   src: string
@@ -104,7 +101,8 @@ export function SandboxedFrame({
         ref={setRef}
         title={title}
         src={src}
-        sandbox={SANDBOX_ATTR}
+        // the one value, shared with the relay's page policy (@talos-app/protocol csp.ts): script only, never allow-same-origin
+        sandbox={PAGE_SANDBOX_ATTR}
         referrerPolicy="no-referrer"
         loading={loading}
         tabIndex={tabIndex}

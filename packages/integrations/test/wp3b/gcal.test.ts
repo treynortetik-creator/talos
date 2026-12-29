@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { getIntegration } from '../../src/index.ts'
+import { catalog } from '../../src/index.ts'
 import { conn, fixture, raw } from '../wp3/helpers.ts'
 
-const gcal = getIntegration('gcal')
+const gcal = catalog.gcal
 
 describe('gcal module', () => {
   it('normalizes the fixture (invite, changed, starting, cancelled; a bad key is skipped)', async () => {

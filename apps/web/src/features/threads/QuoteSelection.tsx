@@ -212,7 +212,7 @@ export function QuoteSelection({ threadId, listRef, onDocument }: Props) {
           if (!threadId) return
           useComposerStore.getState().setReplyTo(threadId, target)
         } else if (onDocument) onDocument(target)
-        else useComposerStore.getState().addQuote(threadId, target)
+        else useComposerStore.getState().addQuotes(threadId, [target])
         window.getSelection()?.removeAllRanges()
         setShown(null)
         if (!threadId) return

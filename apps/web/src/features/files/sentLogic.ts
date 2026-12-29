@@ -2,7 +2,6 @@
 // pages the agent published (from the relay), one list newest first. The words, the chips and filters, the type tile and the
 // day groups. Kept apart from the components so they stay small and this stays testable.
 import {
-  FILES_SENT_DAYS,
   type FilesSentFiltersT,
   type FilesSentTypeT,
   RELAY_STORAGE_LOW,
@@ -131,7 +130,6 @@ export const countLabel = (n: number, more: boolean, kind: LibraryKind = 'files'
 /** The end of the list: how far back it can reach. */
 export const daysLabel = (days: number): string =>
   days > 0 ? `Files from the last ${days} days` : `Files from your Mac's whole history`
-export const DEFAULT_DAYS = FILES_SENT_DAYS
 
 /** The tile's short label: the file's extension (HTML, MD, MP3, PNG, PDF), else its kind. */
 export function tileLabel(f: SentFileT['file']): string {
@@ -156,10 +154,6 @@ export function groupByDay<T extends { at: string }>(rows: T[], nowMs: number): 
   }
   return out
 }
-
-/** A row's time under its day heading: the time alone (the heading says the day). */
-export const clockLabel = (iso: string): string =>
-  new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 /** A row's stable key: one message can carry several files. */
 export const rowKey = (f: SentFileT): string => `${f.message_id}:${f.index}`

@@ -38,13 +38,12 @@ export function HeartbeatSetupScreen() {
     () => ({ ...pick, threadId: threads.some((t) => t.id === pick.threadId) ? pick.threadId : null }),
     [pick, threads],
   )
-  const setF = setPick
   const formRef = useRef<HTMLFormElement>(null)
   const [submits, setSubmits] = useState(0)
   const [checked, setChecked] = useState(false)
   const [testOpen, setTestOpen] = useState(false)
   const [propose, setPropose] = useState<ReturnType<typeof ScheduleChange.parse> | null>(null)
-  const up = <K extends keyof SetupForm>(k: K, v: SetupForm[K]) => setF((x) => ({ ...x, [k]: v }))
+  const up = <K extends keyof SetupForm>(k: K, v: SetupForm[K]) => setPick((x) => ({ ...x, [k]: v }))
 
   const built = useMemo(() => configFromSetup(f), [f])
   const errors = built.ok ? {} : built.errors

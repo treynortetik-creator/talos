@@ -67,11 +67,7 @@ function framesOf(error: Error, origin: string): { frames: ProblemFrameT[]; fore
 export function skipReason(error: unknown, origin: string): string | null {
   const e = error instanceof Error ? error : null
   if (!e) return null
-  if (
-    e.name === 'AbortError' ||
-    (typeof DOMException !== 'undefined' && e instanceof DOMException && e.name === 'AbortError')
-  )
-    return 'abort'
+  if (e.name === 'AbortError') return 'abort'
   if (isChunkError(e)) return 'chunk'
   if (NOISE.test(e.message)) return 'noise'
   if (e.name === 'TypeError' && NETWORK.test(e.message)) return 'network'
@@ -79,6 +75,24 @@ export function skipReason(error: unknown, origin: string): string | null {
   // Every frame came from somewhere else (an extension, an injected script): not ours to fix.
   if (foreign > 0 && frames.length === 0) return 'foreign'
   return null
+}
+
+/** The one way every report is finished: dated, routes kept, scrubbed, then fingerprinted. */
+export function finishProblem(
+  env: Pick<CaptureEnv, 'versions' | 'device' | 'routes' | 'now'>,
+  f: Pick<ProblemT, 'id' | 'kind' | 'name' | 'message' | 'frames'> & { steps?: string },
+): ProblemT {
+  const clean = scrubProblem({
+    ...f,
+    source: 'web',
+    fingerprint: '0'.repeat(32),
+    at: new Date(env.now()).toISOString(),
+    versions: env.versions,
+    device: env.device,
+    routes: env.routes.slice(-PROBLEM_LIMITS.routes),
+    truncated: false,
+  })
+  return { ...clean, fingerprint: problemFingerprint(clean) }
 }
 
 /** The stack of what was thrown, or none for something that is not an Error (`throw "text"` carries no frames). */
@@ -93,44 +107,27 @@ export function problemFromError(
   const message = e ? e.message : ''
   const { frames } = e ? framesOf(e, env.origin) : { frames: [] as ProblemFrameT[] }
   const kind = opts.kind ?? 'auto'
-  const draft: ProblemT = {
+  return finishProblem(env, {
     id: opts.id ?? newUlid(),
-    source: 'web',
     kind,
-    fingerprint: '0'.repeat(32),
-    at: new Date(env.now()).toISOString(),
     name,
     message,
     frames: frames.slice(0, PROBLEM_LIMITS.stackFrames),
-    versions: env.versions,
-    device: env.device,
-    routes: env.routes.slice(-PROBLEM_LIMITS.routes),
-    truncated: false,
     ...(kind === 'owner' && opts.steps !== undefined ? { steps: opts.steps } : {}),
-  }
-  const clean = scrubProblem(draft)
-  return { ...clean, fingerprint: problemFingerprint(clean) }
+  })
 }
 
 /** An owner report with no error to attach (from Health): the name says so. */
 export function ownerReport(steps: string, env: CaptureEnv, error?: unknown, id?: string): ProblemT {
   if (error !== undefined) return problemFromError(error, env, { kind: 'owner', steps, ...(id ? { id } : {}) })
-  const clean = scrubProblem({
+  return finishProblem(env, {
     id: id ?? newUlid(),
-    source: 'web',
     kind: 'owner',
-    fingerprint: '0'.repeat(32),
-    at: new Date(env.now()).toISOString(),
     name: 'Report',
     message: 'Reported from the app',
     frames: [],
-    versions: env.versions,
-    device: env.device,
-    routes: env.routes.slice(-PROBLEM_LIMITS.routes),
     steps,
-    truncated: false,
   })
-  return { ...clean, fingerprint: problemFingerprint(clean) }
 }
 
 /**

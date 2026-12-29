@@ -18,12 +18,11 @@ import { DropZone } from '../composer/DropZone.tsx'
 import { FilesSheet } from '../files/FilesSheet.tsx'
 import { UndoStrip } from '../inbox/undo.tsx'
 import { PANES_QUERY, PaneToolbar, useAvailablePanes } from '../panes/Panes.tsx'
-import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
 import { PhoneHeader } from '../phone/PhoneHeader.tsx'
 import { usePhonePanel } from '../phone/phoneStore.ts'
 import { ContextView, InboxScreen } from '../registry.ts'
 import { ThreadSearchPanel } from '../search/ThreadSearchPanel.tsx'
-import { useMediaQuery } from '../settings/useMedia.ts'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { MainTop } from '../start/MainTop.tsx'
 import { AgentMark } from '../thread-sessions/AgentMark.tsx'
 import { JobLine } from '../thread-sessions/JobLine.tsx'
@@ -162,8 +161,8 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const browseTurns = <div ref={setTurnsHost} className="contents" />
   const turnList = <SearchTurns setHost={setTurnsHost} />
 
-  const chat = (
-    <DropZone threadId={threadId} enabled className="relative flex h-full min-h-0 flex-col" data-testid="thread-screen">
+  return (
+    <DropZone threadId={threadId} className="relative flex h-full min-h-0 flex-col" data-testid="thread-screen">
       {/* everything under the search panel in ONE container: while the panel is open it is inert and hidden from a screen reader, whatever mounts in it later (a stopped strip, a banner) */}
       <div
         data-testid="thread-under-search"
@@ -381,5 +380,4 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
       )}
     </DropZone>
   )
-  return chat
 }

@@ -40,6 +40,15 @@ export function restartOnce(): string {
 
 export const CAPS = 'text-xs font-semibold uppercase tracking-[var(--tracking-caps)]'
 
+export function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-1.5 border-t border-line px-4 py-3" aria-label={title}>
+      <h2 className={cn(CAPS, 'm-0 text-text-2')}>{title}</h2>
+      {children}
+    </section>
+  )
+}
+
 /** Times in the scheduler's zone, labelled with the zone when this device's clock shows another time. */
 export function useSchedTime(health: SchedulerHealthT | null) {
   const ownerTz = useTalos((s) => s.config?.timezone)

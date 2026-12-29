@@ -176,7 +176,7 @@ export const MessageAction = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('open_terminal'), thread: ThreadId }),
   // Sign in to an MCP server that asked for it (mcp-signin.ts). The row carries no page address: the button sends the signed
   // `mcp_sign_in_start`, and the address comes back only in the reply to that. `host` is the server's own configured host (never a login
-  // address), shown so the owner sees where they are signing in. Only the bridge mints this row (MESSAGE_ACTION_MINTERS).
+  // address), shown so the owner sees where they are signing in. Only the bridge mints this row.
   z.object({
     kind: z.literal('mcp_signin'),
     server: z.string().min(1).max(120),
@@ -187,16 +187,6 @@ export const MessageAction = z.discriminatedUnion('kind', [
   }),
 ])
 export type MessageActionT = z.infer<typeof MessageAction>
-/**
- * Who may put each action on a row. Both are the live bridge's own: a row's `actions` are set only by the bridge's system notices
- * (context.ts postSystemNotice), and no agent tool, headless post or card kind (CARD_KIND_TABLE) carries them. The sign-in row is not a
- * Card, so it is not in that table: adding a kind there would widen the wire enum of every card for a row that is not one.
- */
-export const MESSAGE_ACTION_MINTERS = { open_terminal: 'bridge', mcp_signin: 'bridge' } as const satisfies Record<
-  MessageActionT['kind'],
-  'bridge'
->
-
 export const Message = z
   .object({
     id: MsgId,
@@ -514,7 +504,6 @@ export type CardKind = keyof typeof CARD_KIND_TABLE
 export type AgentCardKind = {
   [K in CardKind]: (typeof CARD_KIND_TABLE)[K]['minter'] extends 'agent' ? K : never
 }[CardKind]
-export type BridgeOnlyCardKind = Exclude<CardKind, AgentCardKind>
 
 /** Every card kind, in wire order. */
 export const CARD_KINDS = Object.keys(CARD_KIND_TABLE) as [CardKind, ...CardKind[]]
@@ -523,10 +512,6 @@ export const CARD_KINDS = Object.keys(CARD_KIND_TABLE) as [CardKind, ...CardKind
 export const AGENT_CARD_KINDS = CARD_KINDS.filter(
   (k) => CARD_KIND_TABLE[k].minter === 'agent',
 ) as readonly AgentCardKind[]
-/** Card kinds only the live bridge mints, from its own data (a scheduler record, a Claude Code permission request). */
-export const BRIDGE_ONLY_CARD_KINDS = CARD_KINDS.filter(
-  (k) => CARD_KIND_TABLE[k].minter === 'bridge',
-) as readonly BridgeOnlyCardKind[]
 export function isAgentCardKind(kind: unknown): kind is AgentCardKind {
   return typeof kind === 'string' && (AGENT_CARD_KINDS as readonly string[]).includes(kind)
 }

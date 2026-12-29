@@ -15,7 +15,7 @@ import { useAgentName } from '../threads/useThreads.ts'
 
 const defaultHttp = createHttp()
 
-export function shortcutRecipe(origin: string, agent: string, files: boolean): string[] {
+function shortcutRecipe(origin: string, agent: string, files: boolean): string[] {
   return [
     `Receive Text, URLs, Safari web pages${files ? ', Images and Files' : ''} from Share Sheet.`,
     `(optional) Ask for Input: "Note for ${agent}".`,
@@ -24,7 +24,7 @@ export function shortcutRecipe(origin: string, agent: string, files: boolean): s
   ]
 }
 
-export function bookmarklet(origin: string): string {
+function bookmarklet(origin: string): string {
   return `javascript:location='${origin}/share?url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title)`
 }
 

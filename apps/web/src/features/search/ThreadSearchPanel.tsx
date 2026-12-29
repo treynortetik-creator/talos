@@ -14,9 +14,9 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { SentFiles, SentMatches } from '../files/SentFiles.tsx'
 import { DATE_LABEL, type KeptFilters, KIND_CHIPS, keptWords, NOTHING_KEPT, TYPE_CHIPS } from '../files/sentLogic.ts'
 import { threadFilesPath, useThreadFilesOn } from '../files/threadFilesLink.ts'
-import { useAnswererName } from '../thread-sessions/threadAgent.ts'
+import { useAnswererName, useAnswererNames } from '../thread-sessions/threadAgent.ts'
 import { HitRow } from './HitRow.tsx'
-import { MIN_CHARS, plainHit, SEARCH_WORDS, threadsNamed } from './logic.ts'
+import { hitAuthor, MIN_CHARS, plainHit, SEARCH_WORDS, threadsNamed } from './logic.ts'
 import { Marked } from './Marked.tsx'
 import { useSearchHits } from './useSearchHits.ts'
 
@@ -309,6 +309,7 @@ export function ThreadSearchPanel({
 }) {
   const nav = useNavigate()
   const agent = useAnswererName(threadId)
+  const answerer = useAnswererNames()
   const threads = useTalos((s) => s.threads)
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const location = useLocation()
@@ -367,18 +368,6 @@ export function ThreadSearchPanel({
     else rows[Math.max(0, Math.min(rows.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus()
   }
 
-  const who = (h: { heartbeat?: true | undefined; via: string; author: string }) =>
-    h.heartbeat
-      ? 'Heartbeat'
-      : h.via === 'share'
-        ? 'Shared'
-        : h.author === 'owner'
-          ? 'You'
-          : h.author === 'agent'
-            ? agent
-            : h.author === 'hook'
-              ? 'Integration'
-              : 'System'
   const nameOf = (id: string) => threads.find((t) => t.id === id)?.name ?? id
 
   // the panel is local state: park the query in this entry before leaving, so Back finds it again
@@ -492,7 +481,7 @@ export function ThreadSearchPanel({
                     <HitRow
                       threadTitle={all}
                       under
-                      title={`${all ? `# ${nameOf(h.thread_id)} · ` : ''}${who(h)} · ${dayLabel(h.created_at)} ${clockTime(h.created_at)}`}
+                      title={`${all ? `# ${nameOf(h.thread_id)} · ` : ''}${hitAuthor(h, answerer(h.thread_id))} · ${dayLabel(h.created_at)} ${clockTime(h.created_at)}`}
                       {...plainHit(h)}
                       badge={
                         h.via === 'share' && h.match_in === 'text' ? 'in shared content' : MATCH_IN_LABEL[h.match_in]

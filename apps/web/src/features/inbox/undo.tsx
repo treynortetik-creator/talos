@@ -5,7 +5,6 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { announce, cancelAnnouncement } from '../../lib/announce.ts'
 import { ANNOUNCE, SOURCE, snoozedUntil } from '../../lib/announceText.ts'
-import { useApprovalOpen } from '../../lib/approvalOpen.ts'
 import { type TalosClient, useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
@@ -51,11 +50,9 @@ export const clearUndoFor = (id: string) => {
   if (useUndoStore.getState().offer?.id === id) clearUndo()
 }
 
-/** Whether the strip is on screen: the approval sheet owns the screen while it is open. */
+/** Whether the strip is on screen. */
 export function useUndoShown(): boolean {
-  const offered = useUndoStore((s) => s.offer !== null)
-  const approving = useApprovalOpen()
-  return offered && !approving
+  return useUndoStore((s) => s.offer !== null)
 }
 
 /**

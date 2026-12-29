@@ -5,7 +5,7 @@
 import type { PageInfoT, SentFileT } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
-import { formatDuration, timeLabel } from '../../lib/format.ts'
+import { clockTime, formatDuration, timeLabel } from '../../lib/format.ts'
 import { Button, cn, Input } from '../../ui/index.ts'
 import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
@@ -21,7 +21,6 @@ import { fileNameMatches, type LibraryRow, pageMatches } from './libraryLogic.ts
 import { Opener } from './Opener.tsx'
 import { PinnedSection } from './pins.tsx'
 import {
-  clockLabel,
   countLabel,
   DATE_LABEL,
   type DateRange,
@@ -185,18 +184,24 @@ export function SentFiles({
           </div>
         )}
       </div>
-      {openPage && (
-        <FrameOverlay includePage title={openPage.title} onClose={() => setOpenPage(null)}>
-          <SandboxedFrame
-            title={`${openPage.title} (full screen)`}
-            src={pageFrameUrl(openPage.id)}
-            tabIndex={0}
-            openLinks
-            className="block min-h-0 w-full flex-1 bg-surface"
-          />
-        </FrameOverlay>
-      )}
+      <PageOverlay page={openPage} onClose={() => setOpenPage(null)} />
     </div>
+  )
+}
+
+/** A sent page opened full screen; nothing while none is open. */
+function PageOverlay({ page, onClose }: { page: PageInfoT | null; onClose: () => void }) {
+  if (!page) return null
+  return (
+    <FrameOverlay includePage title={page.title} onClose={onClose}>
+      <SandboxedFrame
+        title={`${page.title} (full screen)`}
+        src={pageFrameUrl(page.id)}
+        tabIndex={0}
+        openLinks
+        className="block min-h-0 w-full flex-1 bg-surface"
+      />
+    </FrameOverlay>
   )
 }
 
@@ -244,17 +249,7 @@ export function SentMatches({ word, kept }: { word: string; kept?: KeptFilters }
           {s.loading ? SENT_TEXT.loading : SENT_TEXT.more}
         </Button>
       )}
-      {openPage && (
-        <FrameOverlay includePage title={openPage.title} onClose={() => setOpenPage(null)}>
-          <SandboxedFrame
-            title={`${openPage.title} (full screen)`}
-            src={pageFrameUrl(openPage.id)}
-            tabIndex={0}
-            openLinks
-            className="block min-h-0 w-full flex-1 bg-surface"
-          />
-        </FrameOverlay>
-      )}
+      <PageOverlay page={openPage} onClose={() => setOpenPage(null)} />
     </section>
   )
 }
@@ -517,7 +512,7 @@ function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps)
                           {`${SENT_TEXT.page}${thread(r.page.thread_id)} · ${links.find(r.page.id) ? 'Shared by link' : pageShareLabel(r.page.share, now)}`}
                         </span>
                       </span>
-                      <span className="shrink-0 text-xs text-text-2">{clockLabel(r.at)}</span>
+                      <span className="shrink-0 text-xs text-text-2">{clockTime(r.at)}</span>
                     </button>
                   </li>
                 )
@@ -544,7 +539,7 @@ function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps)
                         />
                       )}
                     </span>
-                    <span className="shrink-0 text-xs text-text-2">{clockLabel(f.created_at)}</span>
+                    <span className="shrink-0 text-xs text-text-2">{clockTime(f.created_at)}</span>
                   </Opener>
                 </li>
               )

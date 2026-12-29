@@ -6,7 +6,6 @@ import { slopeAt } from './jarProfile.ts'
 import { type Slot, slotAt } from './slots.ts'
 
 export interface SlotSpec {
-  id: string
   /** degrees around the axis */
   angleDeg: number
   /** height of the panel centre */
@@ -31,7 +30,6 @@ const BANDS = [
 export function slotSpec(slot: Slot): SlotSpec {
   const b = BANDS[slot.band] as (typeof BANDS)[number]
   return {
-    id: slot.id,
     angleDeg: slot.angleDeg,
     z: b.z,
     panelW: b.w,

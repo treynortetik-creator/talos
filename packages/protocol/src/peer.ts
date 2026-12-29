@@ -84,7 +84,6 @@ export const FLEET_STATUS_JOBS_MAX = 20
  * entry (the reader skips it), never the whole frame.
  */
 export const FleetJobStatus = z.strictObject({ job: FleetJobId, state: z.string().min(1).max(32) })
-export type FleetJobStatusT = z.infer<typeof FleetJobStatus>
 /**
  * How far a chain of fleet TASKs may go: a TASK sent while working on a fleet message carries that message's chain plus one, and
  * one past this is refused (an A to B to A loop stops here). Shorter than PEER_CHAIN_MAX, which an answer may still reach.
@@ -208,7 +207,6 @@ export const PeerCreate = z.strictObject({
   name: PeerName,
   daily_cap: z.number().int().min(1).max(PEER_DAILY_CAP_MAX).optional(),
 })
-export type PeerCreateT = z.infer<typeof PeerCreate>
 
 /** The only time the secret is shown: the owner hands `inbox_url` and `secret` to the other install. The relay keeps an encrypted copy. */
 export const PeerCreated = z.strictObject({ conn_id: ConnId, inbox_url: HttpsUrl, secret: z.string().min(1).max(200) })

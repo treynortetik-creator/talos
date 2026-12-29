@@ -10,7 +10,6 @@ import {
   nativeShareMedia,
   prepareTimeoutFor,
   SHARE_MEDIA_DONE_EVENT,
-  ShareRefused,
   safeFileName,
   shareFileNow,
 } from './shareAttachment.ts'
@@ -150,11 +149,7 @@ export function useDelivery(att: AttachmentRefT, gateState: GateState, inView = 
       // Synchronous on purpose: nothing may be awaited between the tap and this call.
       shareFileNow(f).then(
         () => {},
-        (err: unknown) => {
-          if (err instanceof ShareRefused)
-            setNote({ kind: 'error', text: `Couldn't open the share sheet. ${MANUAL_SHARE_HELP}`, manual: true })
-          else setNote({ kind: 'error', text: `Couldn't share ${att.name}.` })
-        },
+        () => setNote({ kind: 'error', text: `Couldn't open the share sheet. ${MANUAL_SHARE_HELP}`, manual: true }),
       )
     },
     [ready, mode, att, prepare],
@@ -162,7 +157,6 @@ export function useDelivery(att: AttachmentRefT, gateState: GateState, inView = 
 
   const verb = mode === 'link' ? (isNativeShell() ? 'Open' : 'Download') : 'Share'
   return {
-    mode,
     verb,
     download: safeFileName(att.name, att.mime),
     preparing: preparing || nativeBusy,

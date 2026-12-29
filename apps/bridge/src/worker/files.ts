@@ -200,7 +200,7 @@ function writeWakeShape(file: string, home: string, wake: WakeFileT, warn: WakeW
   const dir = workerDir(home, wake.thread_id)
   ensureDir(join(home, 'workers'))
   ensureDir(dir)
-  const { counter: _ignored, ...parsed } = WakeFile.parse(wake)
+  const parsed = WakeFile.parse(wake)
   writeFileAtomic(join(dir, file), `${JSON.stringify(parsed)}\n`, 0o600)
   const entry = cappedEntry(parsed)
   if (!entry) return
@@ -214,8 +214,7 @@ function writeWakeShape(file: string, home: string, wake: WakeFileT, warn: WakeW
 
 /**
  * Writes (replaces) a thread's message wake file: a `pointer`, never a control (those go through writeControl, so a message can
- * never replace an owner's tap, BSUP-5). The supervisor takes it by renaming, so a rewrite never loses a wake. A `counter` the
- * caller passes is dropped: nothing uses it any more.
+ * never replace an owner's tap, BSUP-5). The supervisor takes it by renaming, so a rewrite never loses a wake.
  */
 export function writeWake(home: string, wake: WakeFileT, warn: WakeWarn = () => {}): void {
   if (wake.action !== 'pointer') throw new Error('writeWake carries pointers only; a control goes through writeControl')

@@ -1,4 +1,4 @@
-import { renderMarkdown } from './markdown.ts'
+import { renderMarkdown, writtenTex } from './markdown.ts'
 
 const KEPT = new Set(['href', 'start', 'align', 'colspan', 'rowspan', 'type', 'checked'])
 
@@ -11,7 +11,7 @@ export function replyHtmlForClipboard(text: string): string {
   for (const math of Array.from(doc.querySelectorAll('.md-math'))) {
     let tex = ''
     try {
-      tex = decodeURIComponent(math.getAttribute('data-tex') ?? '')
+      tex = writtenTex(math) ?? ''
     } catch {}
     math.replaceWith(doc.createTextNode(tex))
   }

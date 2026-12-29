@@ -26,8 +26,6 @@ import { SEMVER } from './semver.ts'
 export const RELAY_CONNECT_FILE = 'relay-connect.json'
 export const RELAY_REDEPLOY_REQUEST_FILE = 'relay-redeploy-request.json'
 export const RELAY_REDEPLOY_RESULT_FILE = 'relay-redeploy-result.json'
-/** A request older than this is not acted on, and one with no result after this is given up on (both sides). */
-export const RELAY_REDEPLOY_WINDOW_MS = 10 * 60_000
 
 /** Railway's ids are UUIDs; any plain id of this shape is taken (a header or a query value never carries more). */
 const RailwayId = z.string().regex(/^[A-Za-z0-9_-]{8,80}$/)
@@ -74,7 +72,6 @@ export const RelayRedeployRequest = z.object({
   release: Version,
   requested_at: Millis,
 })
-export type RelayRedeployRequestT = z.infer<typeof RelayRedeployRequest>
 
 /** Why a redeploy failed, as a short closed list; a code this build does not know reads as `other`. */
 export const RelayRedeployErrorCode = z.enum(['not_signed_in', 'no_card', 'railway_down', 'not_found', 'other'])
@@ -94,4 +91,3 @@ export const RelayRedeployResult = z.object({
     .optional(),
   done_at: Millis,
 })
-export type RelayRedeployResultT = z.infer<typeof RelayRedeployResult>

@@ -4,7 +4,7 @@ import { type FrameOf, newUlid, signOwnerFrame } from '@talos-app/protocol'
 import { NotSentError, RequestTimeoutError, TalosClientError } from './client.ts'
 import { holdReload } from './reloadHold.ts'
 import { REQUEST_TIMEOUT_MS } from './socket-constants.ts'
-import type { SocketCtx } from './socket-ctx.ts'
+import type { ReadAnswer, SocketCtx } from './socket-ctx.ts'
 
 export function createSocketRequests(c: SocketCtx) {
   const {
@@ -166,33 +166,7 @@ export function createSocketRequests(c: SocketCtx) {
    */
   async function askRead(
     frame: Record<string, unknown>,
-    answer:
-      | 'memory.listing'
-      | 'memory.file'
-      | 'memory.results'
-      | 'memory.graph_result'
-      | 'speak.result'
-      | 'fs.listing'
-      | 'files.listing'
-      | 'files.file'
-      | 'bug.context_result'
-      | 'agents_md.file'
-      | 'files.put_result'
-      | 'files.folder_result'
-      | 'files.sent_list'
-      | 'memory.folders_result'
-      | 'nyx.read_result'
-      | 'agent.signin_result'
-      | 'voice.local_result'
-      | 'mcp_added.result'
-      | 'waiting.result'
-      | 'widget.result'
-      | 'readiness.response'
-      | 'mcp_sign_in_started'
-      | 'mcp_sign_in_completed'
-      | 'thread.trace.response'
-      | 'secret.result'
-      | 'secret.keys_result',
+    answer: ReadAnswer,
     timeoutMs = 20_000,
   ): Promise<Record<string, unknown>> {
     if (!c.canSend()) throw new TalosClientError('mac_offline', "You're offline.")

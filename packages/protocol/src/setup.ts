@@ -40,4 +40,3 @@ export const SetupSpec = z.object({
 })
 
 export type SetupSpecT = z.infer<typeof SetupSpec>
-export type SetupStepT = z.infer<typeof SetupStep>

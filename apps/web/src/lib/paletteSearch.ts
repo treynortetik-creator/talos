@@ -270,8 +270,6 @@ const JOINED_WORDS = 0.6
 
 interface TokenMatch extends SearchRange {
   readonly score: number
-  /** Separate ranges, for words typed together. */
-  readonly letters?: ReadonlyArray<SearchRange>
 }
 
 /**
@@ -414,7 +412,7 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
       start === field.wordStarts.indexOf(1) ||
       runs.slice(0, -1).every((run) => plainWord(run.start, run.end).length >= 3)
     ) {
-      return { score: JOINED_WORDS, start, end: last.end, letters: runs }
+      return { score: JOINED_WORDS, start, end: last.end }
     }
   }
   return null
@@ -456,8 +454,8 @@ interface SearchFieldsMatch {
   readonly wholeWords: boolean
   /** Every token matched at a word start, without a typo. */
   readonly strong: boolean
-  /** Source ranges matched in the first field, for highlighting. */
-  readonly primaryRanges: ReadonlyArray<SearchRange>
+  /** Some token matched in the first field. */
+  readonly primary: boolean
 }
 
 function preparedField(weighted: WeightedSearchField): SearchField {
@@ -469,20 +467,6 @@ function preparedField(weighted: WeightedSearchField): SearchField {
 export const PICK_PREFIX_MIN_LENGTH = 3
 
 const FILLER_WORDS = new Set(['a', 'an', 'and', 'for', 'in', 'of', 'on', 'the', 'to', 'with'])
-
-// Sorted, with overlapping ranges joined.
-function mergeRanges(ranges: ReadonlyArray<SearchRange>): SearchRange[] {
-  const merged: SearchRange[] = []
-  for (const range of [...ranges].sort((left, right) => left.start - right.start)) {
-    const last = merged.at(-1)
-    if (last && range.start <= last.end) {
-      merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, range.end) }
-    } else {
-      merged.push({ start: range.start, end: range.end })
-    }
-  }
-  return merged
-}
 
 // A keystroke scores every thread for one query, so its tokens are split once.
 let lastQuery: { readonly query: string; readonly tokens: string[]; readonly fillerOptional: boolean } | undefined
@@ -569,7 +553,7 @@ function matchExactPhrase(phrase: string, fields: ReadonlyArray<WeightedSearchFi
     quality: best + bonus,
     wholeWords: best >= WHOLE_WORD,
     strong: true,
-    primaryRanges: primaryRange ? [primaryRange] : [],
+    primary: primaryRange !== undefined,
   }
 }
 
@@ -590,7 +574,7 @@ export function matchSearchFields(
   // An empty token would match everywhere, and loop forever in `matchToken`.
   const { tokens, fillerOptional } = queryTokens(normalizedQuery)
   if (tokens.length === 0) return null
-  const primaryRanges: SearchRange[] = []
+  let primaryMatched = false
   let total = 0
   let counted = 0
   let notWhole = false
@@ -617,7 +601,7 @@ export function matchSearchFields(
       return null
     }
     strong &&= atWordStart
-    if (bestPrimary) primaryRanges.push(...(bestPrimary.letters ?? [bestPrimary]))
+    if (bestPrimary) primaryMatched = true
     total += best
     counted += 1
     // Optional filler never decides the whole-word tier; a query of only filler never earns it.
@@ -639,17 +623,13 @@ export function matchSearchFields(
     quality,
     wholeWords: !notWhole,
     strong,
-    primaryRanges: mergeRanges(primaryRanges),
+    primary: primaryMatched,
   }
-}
-
-export function isWholeNameMatch(quality: number): boolean {
-  return quality >= WHOLE_NAME
 }
 
 // Whole words and prefixes share a class so "Compact" does not lift settings over "Compaction".
 function matchClass(quality: number): number {
-  return isWholeNameMatch(quality) ? 3 : quality >= 0.7 ? 2 : quality >= 0.4 ? 1 : 0
+  return quality >= WHOLE_NAME ? 3 : quality >= 0.7 ? 2 : quality >= 0.4 ? 1 : 0
 }
 
 export interface RankedSearchItem<T, M> {
@@ -725,7 +705,6 @@ export interface SearchTermsMatch {
   /** The quality its group ranks by, when lower; see `scoreSearchTerms`. */
   readonly groupQuality?: number
   readonly strong: boolean
-  readonly ranges: ReadonlyArray<SearchRange>
 }
 
 const KEYWORD_QUALITY = 0.65
@@ -765,9 +744,8 @@ export function scoreSearchTerms(
       // Below the word-start class: a match only outside the name must not put
       // its group above a result whose name matches. Inside the group an exact
       // alias still beats a name prefix ("pr" lists "Open pull requests" first).
-      ...(match.primaryRanges.length > 0 ? {} : { groupQuality: Math.min(match.quality, KEYWORD_QUALITY) }),
+      ...(match.primary ? {} : { groupQuality: Math.min(match.quality, KEYWORD_QUALITY) }),
       strong: match.strong,
-      ranges: match.primaryRanges,
     }
   )
 }

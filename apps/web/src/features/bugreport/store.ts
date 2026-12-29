@@ -9,8 +9,6 @@ import { blankCapture, type Capture, capturePage, pictureFromFile, readBackKnown
 type State = {
   open: boolean
   capture: Capture | null
-  /** The picture is still being taken. */
-  capturing: boolean
   takenAt: Date | null
   /** What had focus when it opened: Esc puts focus back there. */
   returnTo: HTMLElement | null
@@ -20,6 +18,9 @@ type State = {
   /** A picture the owner added: it replaces the capture, and a capture still running is dropped. */
   setPicture: (c: Capture) => void
 }
+
+/** The sheet is open and its picture is still being taken. */
+const stillCapturing = (s: Pick<State, 'open' | 'capture'>) => s.open && s.capture === null
 
 /** A capture still running after this is given up: the sheet says there is no picture and Send goes on without one. */
 export const CAPTURE_LIMIT_MS = 8000
@@ -83,7 +84,6 @@ async function fromNative(ms: number): Promise<Capture | null> {
 export const useBugReport = create<State>((set, get) => ({
   open: false,
   capture: null,
-  capturing: false,
   takenAt: null,
   returnTo: null,
   start: async (trigger, opts) => {
@@ -97,7 +97,7 @@ export const useBugReport = create<State>((set, get) => ({
     if (opts?.noChat) {
       starting = false
       const capture = { canvas: blankCapture(innerWidth, innerHeight), ok: false, noChat: true as const }
-      set({ open: true, capture, capturing: false, takenAt: new Date(), returnTo })
+      set({ open: true, capture, takenAt: new Date(), returnTo })
       return
     }
     let native: Capture | null = null
@@ -120,10 +120,10 @@ export const useBugReport = create<State>((set, get) => ({
         ? { canvas: blankCapture(innerWidth, innerHeight), ok: false, unsupported: true }
         : null
     const first = native ?? unsupported
-    set({ open: true, capture: first, capturing: first === null, takenAt: new Date(), returnTo })
+    set({ open: true, capture: first, takenAt: new Date(), returnTo })
     if (first) return
     await frames() // the sheet is up before any copying starts
-    if (round !== mine || !get().capturing) return // closed, or a picture added, in those frames
+    if (round !== mine || !stillCapturing(get())) return // closed, or a picture added, in those frames
     // the give-up stops the copy too (capturePage's signal), so a slow phone does not go on copying a picture nobody waits for
     stopRunning()
     const mineRun: NonNullable<typeof running> = { stop: new AbortController(), limit: undefined }
@@ -137,18 +137,18 @@ export const useBugReport = create<State>((set, get) => ({
     const capture = await Promise.race([capturePage(document.body, mineRun.stop.signal), giveUp])
     clearTimeout(mineRun.limit)
     if (running === mineRun) running = null
-    if (round !== mine || !get().capturing) return
-    set({ capture, capturing: false })
+    if (round !== mine || !stillCapturing(get())) return
+    set({ capture })
   },
   close: () => {
     round++
     stopRunning()
-    set({ open: false, capture: null, capturing: false, takenAt: null })
+    set({ open: false, capture: null, takenAt: null })
   },
   setPicture: (c) => {
     if (!get().open) return // a pick that lands after the sheet closed is dropped
     stopRunning()
-    set({ capture: c, capturing: false, takenAt: new Date() })
+    set({ capture: c, takenAt: new Date() })
   },
 }))
 

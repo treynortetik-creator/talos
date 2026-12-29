@@ -3,7 +3,7 @@ import { BUG_REPORT_LIMITS } from '@talos-app/protocol'
 import { macSpellCheck } from '../../lib/native/macSpellCheck.ts'
 import { IconBug, IconClose, IconShield } from '../../ui/icons.tsx'
 import { Button, DialogDescription, DialogTitle, Textarea } from '../../ui/index.ts'
-import { CheckRow, PicturePane, PreviewBox, SendStatus, WentWrong } from './Parts.tsx'
+import { AttachedRows, PicturePane, PreviewBox, SendStatus, WentWrong } from './Parts.tsx'
 import { Tools } from './Tools.tsx'
 import { BUG_TEXT } from './text.ts'
 import type { Reporter } from './useReporter.ts'
@@ -29,15 +29,7 @@ export function DesktopLayout({ r }: { r: Reporter }) {
 
       <div className="flex min-h-0 flex-1">
         <div className="w-[72px] shrink-0 overflow-y-auto border-r border-line py-4">
-          <Tools
-            layout="column"
-            tool={r.tool}
-            setTool={r.setTool}
-            ink={r.ink}
-            setInk={r.setInk}
-            canUndo={r.marks.length > 0}
-            undo={r.undo}
-          />
+          <Tools layout="column" r={r} />
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-auto bg-bg p-6">
@@ -65,24 +57,20 @@ export function DesktopLayout({ r }: { r: Reporter }) {
               />
             </div>
 
-            <section aria-labelledby={`${r.ids.m}-h`} className="flex flex-col">
-              <h3 id={`${r.ids.m}-h`} className="mb-1 text-sm font-semibold">
-                {BUG_TEXT.attached}
-              </h3>
-              <CheckRow r={r} k="versions" label={BUG_TEXT.versions} />
-              <CheckRow r={r} k="thread" label={BUG_TEXT.threadScreen} />
-              <CheckRow r={r} k="errors" label={`${BUG_TEXT.recentErrors(r.errorCount)}${unavailable}`} />
-              <CheckRow r={r} k="logs" label={BUG_TEXT.logs} />
-              <CheckRow r={r} k="messages" label={BUG_TEXT.messages} disabled={!r.hasThread} />
-              <button
-                type="button"
-                aria-expanded={r.showPreview}
-                onClick={r.togglePreview}
-                className="min-h-11 self-start rounded-button text-left text-sm text-accent-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-              >
-                {BUG_TEXT.preview}
-              </button>
-            </section>
+            <AttachedRows
+              r={r}
+              errorsNote={unavailable}
+              after={
+                <button
+                  type="button"
+                  aria-expanded={r.showPreview}
+                  onClick={r.togglePreview}
+                  className="min-h-11 self-start rounded-button text-left text-sm text-accent-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                >
+                  {BUG_TEXT.preview}
+                </button>
+              }
+            />
             <PreviewBox r={r} />
 
             <div className="flex items-start gap-2.5 rounded-button bg-surface-2 p-3 text-xs leading-normal text-text-2">

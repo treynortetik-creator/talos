@@ -1,6 +1,6 @@
 // A project's settings: who answers, its folder, notifications, and what it may look up. Each saves at once through the owner's signed
 // thread change. Everything else a thread has (name, icon, tools, schedules, archive) is on the thread's full page, under "More".
-import { projectOf, type ThreadT } from '@talos-app/protocol'
+import { projectOf, type ThreadT, tildePath } from '@talos-app/protocol'
 import { type ReactNode, useId, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { cn } from '../../ui/cn.ts'
@@ -9,7 +9,7 @@ import { IconChevron } from '../../ui/icons.tsx'
 import { Switch } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
-import { folderName, tildePath, useFolderInfo } from '../thread-sessions/folders.ts'
+import { folderName, useFolderInfo } from '../thread-sessions/folders.ts'
 import { saveSessionOpts } from '../thread-sessions/OwnSession.tsx'
 import { useThreadAgent } from '../thread-sessions/threadAgent.ts'
 import { NotifyField } from '../threads/manage/ThreadFields.tsx'

@@ -87,7 +87,7 @@ export const blankForm = (threadId: string | null): FormState => ({
 })
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-const toolsOf = (t: string) =>
+export const toolsOf = (t: string) =>
   t
     .split('\n')
     .map((x) => x.trim())

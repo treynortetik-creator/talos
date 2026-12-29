@@ -14,7 +14,6 @@ import {
 import { shareSheetAvailable } from '../../lib/nativeShare.ts'
 import { onOwnServer } from '../../lib/ownServer.ts'
 import { foldSearchQuery, rankSearchGroups, scoreSearchTerms } from '../../lib/paletteSearch.ts'
-import { hasSeasonalArt } from '../../ui/mascotClips.ts'
 import { HELP_PATH } from '../help/path.ts'
 import { hasJar } from '../look/lookPref.ts'
 import { groupTitle, SECTION_TITLES, SETTINGS_GROUPS, type SectionId, type SettingsGroup } from './groups.ts'
@@ -114,7 +113,7 @@ const PAGES: Record<SectionId, [terms: string, ...rows: Row[]]> = {
       'Color theme',
       `light theme dark theme day night color colour palette default ${STOCK_THEME_IDS.join(' ')}`,
     ],
-    ['seasonal-looks', 'Seasonal looks', 'holiday mascot art', { needs: 'computer', offered: hasSeasonalArt }],
+    ['seasonal-looks', 'Seasonal looks', 'holiday mascot art', { needs: 'computer' }],
     ['text-size', 'Text size', 'font bigger smaller larger zoom words letters read'],
     ['chat-width-group', 'Chat width', 'wide narrow full width comfortable', { needs: 'computer' }],
     ['code-font', 'Code font and size', 'monospace font code text size'],

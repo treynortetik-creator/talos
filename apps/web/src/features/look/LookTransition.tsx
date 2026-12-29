@@ -35,7 +35,7 @@ const realClock: Clock = {
 /** After a switch cut short, a thread chosen within this time is shown at once too: somebody is going through the list. */
 const QUICK_MS = 700
 // a crossfade needs no panel, so no slot: it is only ever read by the 3D scene
-const NO_SLOT = { index: 0, id: '', band: 0, angleIndex: 0, angleDeg: 0 }
+const NO_SLOT = { index: 0, band: 0, angleDeg: 0 }
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 const viewport = () => ({ w: window.innerWidth, h: window.innerHeight })
 const appRoot = () => document.querySelector<HTMLElement>('.app-root')

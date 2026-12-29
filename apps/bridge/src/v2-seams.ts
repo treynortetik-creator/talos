@@ -68,7 +68,7 @@ export interface MemoryService {
   read(f: FrameOf<'memory.read'>): Promise<Body<'memory.file'>>
   search(f: FrameOf<'memory.search'>): Promise<Body<'memory.results'>>
   /** Every visible note and the links between them, for the 3D graph (memory/graph.ts). */
-  graph?(cursor?: string): Promise<Body<'memory.graph_result'>>
+  graph?(cursor?: string, since?: string): Promise<Body<'memory.graph_result'>>
   /**
    * Re-checks the notes an owner message refers to: meta `memory_root`, `memory_path` (absolute), and
    * `memory_changed` when the sha differs; a ref no longer allowed is dropped with a note.

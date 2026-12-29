@@ -16,7 +16,7 @@ import { cn } from './cn.ts'
 import { useInUse } from './inUse.ts'
 import { gazeSheets, type MascotState, pickClip, statePose } from './mascotClips.ts'
 import { useMascotGaze } from './useMascotGaze.ts'
-import { useLocalDate, useMascotPose, useSeasonalActive } from './useMascotLook.ts'
+import { useLocalDate, useMascotPose, useSeasonalLooks } from './useMascotLook.ts'
 
 export type { MascotState } from './mascotClips.ts'
 
@@ -26,8 +26,6 @@ const LABEL: Record<MascotState, string> = {
   working: 'is working',
   beaming: 'is delighted',
   worried: 'is worried',
-  listening: 'is listening',
-  speaking: 'is speaking',
 }
 
 const ONCE = new Set(['beaming', 'worried', 'lie_down', 'get_up'])
@@ -123,7 +121,6 @@ export function Mascot({
   state = 'pleased',
   size = 32,
   name = 'Talos',
-  level,
   className,
   decorative,
   animate = true,
@@ -133,8 +130,6 @@ export function Mascot({
   size?: number
   /** Agent name for the accessible label. */
   name?: string
-  /** 0..1 output loudness for `speaking`. */
-  level?: number
   className?: string
   /** The state is already stated in words next to it. */
   decorative?: boolean
@@ -156,7 +151,7 @@ export function Mascot({
   const turn = useClipTurn(size, wants, root) && loaded
   const still = !useInUse()
   const { pose, ended } = useMascotPose(state, turn, still)
-  const seasonalOn = useSeasonalActive()
+  const seasonalOn = useSeasonalLooks()
   const clip = pickClip(pose, useLocalDate(), seasonal && seasonalOn)
   // The head follows the cursor only over a clip whose head a gaze sheet draws: the plain idle, and the Christmas idle with its hat.
   const sheet = gazeSheets.get(clip.name)
@@ -169,8 +164,7 @@ export function Mascot({
   }, [still, clip.name, turn, frame === null])
   if (hidden) return null
   const poster = `${BASE}-${clip.asset}.png`
-  const style: CSSProperties & Record<string, string | number> = { width: size, height: size }
-  if (state === 'speaking' && level !== undefined) style['--mascot-level'] = Math.max(0, Math.min(1, level))
+  const style: CSSProperties = { width: size, height: size }
   const a11y = decorative
     ? ({ 'aria-hidden': true } as const)
     : ({ role: 'img', 'aria-label': `${name} ${LABEL[state]}` } as const)

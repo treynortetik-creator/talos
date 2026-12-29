@@ -42,12 +42,9 @@ export function useRelayLimits(fetchNow = true): KnownLimits {
   useEffect(() => {
     if (!fetchNow || started) return
     started = true
-    fetchStatus().then(
-      (s) => noteLimits(s.limits),
-      () => {
-        started = false // try again the next time something asks
-      },
-    )
+    fetchStatus().catch(() => {
+      started = false // try again the next time something asks
+    })
   }, [fetchNow])
   return useSyncExternalStore(
     (cb) => {

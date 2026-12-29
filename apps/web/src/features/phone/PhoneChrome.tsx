@@ -84,8 +84,6 @@ export function keepOnOpenerTap(e: Event) {
   if ((e.target as Element | null)?.closest?.('[data-phone-opener]')) e.preventDefault()
 }
 
-export { PHONE_QUERY }
-
 export function PhoneChrome() {
   const phone = useMediaQuery(PHONE_QUERY)
   const { pathname } = useLocation()

@@ -16,7 +16,7 @@ export function PaletteRows({
   onHover: (n: number) => void
   onRun: (it: PaletteItem) => void
 }) {
-  const recent = items.filter((it) => it.group === PALETTE_TEXT.recentGroup).length
+  const recent = items.filter((it) => it.recent).length
   const heading = (n: number) =>
     recent === 0 ? null : n === 0 ? PALETTE_TEXT.recentGroup : n === recent ? PALETTE_TEXT.restGroup : null
   return (

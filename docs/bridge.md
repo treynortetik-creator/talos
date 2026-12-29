@@ -456,7 +456,7 @@ list `custom-themes/1`. Everything else is refused by name or by the closed list
 - **Undo.** Every applied change, from a card or directly, ends its result with `To undo: Thread trip name back to Trip;
   ...`: the old value of each change, or `archive thread <id>` for a created thread. The owner sees it in the card result
   and the agent in the note.
-- **A card, minted only by the bridge.** `kind:'config'` is in `BRIDGE_ONLY_CARD_KINDS`, not `AGENT_CARD_KINDS`, so the
+- **A card, minted only by the bridge.** `kind:'config'` is not in `AGENT_CARD_KINDS`, so the
   `card` tool and headless posts cannot mint it.
 - **What counts as asked.** The owner has spoken in that thread in the last two hours. A share, an integration
   event or any `trust=external` text is not the owner speaking, and a share that arrives in another thread after the owner's

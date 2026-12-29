@@ -1,8 +1,6 @@
-// The SDK worker's process identity (F1): the child is spawned detached through the SDK's own spawn hook, so it leads its own process
-// group, and its pid is stored as `pane_pid` (with the start time) before it can say hello. The REAL hub (HubServer.checkWorkerProof,
-// through hello and a command line’s proof) then admits it, and refuses a wrong pid, a wrong nonce, a
-// stale supervisor record and another thread's entry. A harmless stand-in (`sh` with a `sleep` under it) is spawned through the same
-// spawn function the SDK would call; no model, no sign-in.
+// The SDK worker's process identity (F1): spawned detached through the SDK's spawn hook, its pid stored as `pane_pid` (with start time)
+// before hello. The REAL hub (HubServer.checkWorkerProof) admits it and refuses a wrong pid, a wrong nonce, a stale supervisor record
+// and another thread's entry. A harmless `sh` with a `sleep` stands in; no model, no sign-in.
 import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

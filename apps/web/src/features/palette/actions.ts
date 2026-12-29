@@ -86,7 +86,7 @@ export function runAction(act: ActionSpec, ctx: ActionCtx): boolean {
   }
 }
 
-/** Entries that open a box of their own. They stay out of an open dialog and of the approval sheet: a dialog owns the keyboard. */
+/** Entries that open a box of their own. They stay out of an open dialog: a dialog owns the keyboard. */
 export const DIALOG_GUARDED: ReadonlySet<string> = new Set([
   'palette',
   'needsYou',
@@ -99,10 +99,9 @@ export const DIALOG_GUARDED: ReadonlySet<string> = new Set([
 /** An open box holds work that a route change would take off the screen (a drawing): it marks its dialog `data-holds-work`. */
 export const dialogHoldsWork = (): boolean => document.querySelector('[data-holds-work][data-state="open"]') !== null
 
-/** A dialog other than the palette's own is open, or the approval sheet owns the screen. */
-export function dialogOpen(approving: boolean): boolean {
+/** A dialog other than the palette's own is open. */
+export function dialogOpen(): boolean {
   return (
-    approving ||
     document.querySelector(
       '[role="dialog"][data-state="open"]:not([data-palette]), [role="alertdialog"][data-state="open"]',
     ) !== null

@@ -10,7 +10,9 @@ const MENU_MOVES = new Map<string, MenuMove>([
 
 export function focusMenuItem(menu: HTMLElement | null, move: MenuMove): void {
   if (!menu) return
-  const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')]
+  const items = [
+    ...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)'),
+  ]
   if (!items.length) return
 
   if (move === 'first') {

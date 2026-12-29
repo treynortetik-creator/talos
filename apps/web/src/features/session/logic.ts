@@ -6,6 +6,7 @@ import {
   fixedBuiltinCommands,
   type InventoryCommandT,
   isKnownBuiltin,
+  isSdkMainState,
   isShadowedBuiltin,
   leadThreadFor,
   type PalettePlan,
@@ -37,22 +38,15 @@ export function isModOnline(state: SessionStateT | undefined, nowMs: number): bo
 
 /** absent: nothing known · other: hooks/statusline data, read-only · offline: a mod that lapsed · live. */
 export type Phase = 'absent' | 'other' | 'offline' | 'live'
-export function sdkMainControls(state: SessionStateT | undefined) {
-  return (
-    state?.scope === 'main' &&
-    state.source === 'hooks' &&
-    (state.capabilities.includes('stop') || state.capabilities.includes('compact'))
-  )
-}
 /**
  * Whether Main is on the SDK, whatever it can do right now: between runs its state lists no control at all (`capabilities: []`), so
- * sdkMainControls is false then. Only the SDK host's state is Main's own and hooks-sourced.
+ * isSdkMainState is false then. Only the SDK host's state is Main's own and hooks-sourced.
  */
 export const isSdkMain = (state: SessionStateT | undefined): boolean =>
   state?.scope === 'main' && state.source === 'hooks'
 export function phaseOf(state: SessionStateT | undefined, modOnline: boolean, now: number): Phase {
   if (!state) return 'absent'
-  if (sdkMainControls(state)) return now - Date.parse(state.at) <= MOD_FRESH_MS ? 'live' : 'offline'
+  if (isSdkMainState(state)) return now - Date.parse(state.at) <= MOD_FRESH_MS ? 'live' : 'offline'
   if (state.source !== 'mod') return 'other'
   return modOnline ? 'live' : 'offline'
 }
@@ -60,20 +54,17 @@ export function phaseOf(state: SessionStateT | undefined, modOnline: boolean, no
 // ---- usage rows ---------------------------------------------------------------------------------------------------
 
 const clampPct = (n: number) => Math.min(100, Math.max(0, n))
-const round = (n: number) => Math.round(n)
 
 /** Percent USED of a rate-limit window, the same direction as the context meter. `undefined` = no reading yet. Only the weekly window is shown: the 5-hour limit is gone, and a peer that still sends it is read and ignored. */
 export function usedPct(state: SessionStateT | undefined, kind: 'seven_day'): number | undefined {
   const w = state?.rate_limits.find((r) => r.kind === kind)
-  return w?.percent === undefined ? undefined : round(clampPct(w.percent))
+  return w?.percent === undefined ? undefined : Math.round(clampPct(w.percent))
 }
 /** A meter is in the warning zone from this much used (15% left or less). */
 export const WARN_USED_PCT = 85
 export function resetsAt(state: SessionStateT | undefined, kind: 'seven_day'): string | undefined {
   return state?.rate_limits.find((r) => r.kind === kind)?.resets_at
 }
-
-export { USAGE_AGE_AFTER_MS, USAGE_DIM_AFTER_MS, usageAge } from './usageAge.ts'
 
 export function contextUsed(
   state: SessionStateT | undefined,
@@ -84,7 +75,7 @@ export function contextUsed(
     c.percent !== undefined ? c.percent : c.tokens !== undefined && c.window ? (c.tokens / c.window) * 100 : undefined
   if (pct === undefined) return undefined
   return {
-    used: round(clampPct(pct)),
+    used: Math.round(clampPct(pct)),
     ...(c.tokens !== undefined ? { tokens: c.tokens } : {}),
     ...(c.window ? { window: c.window } : {}),
   }
@@ -94,14 +85,14 @@ export function contextUsed(
  * "resets 4:10 PM" (today), "resets Mon" (within six calendar days), "resets Nov 3"; '' when there is no time. Calendar
  * days (lib/format.ts dayForm), not 7 × 24 h: a reset next Wednesday an hour earlier is "Nov 4", never "Wed" on a Wednesday.
  */
-export function resetWords(iso: string | undefined, nowMs: number, weekday: 'short' | 'long' = 'short'): string {
+export function resetWords(iso: string | undefined, nowMs: number): string {
   if (!iso) return ''
   const t = Date.parse(iso)
   if (!Number.isFinite(t)) return ''
   const d = new Date(t)
   const form = dayForm(t, nowMs)
   if (form === 'today') return `resets ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-  if (form === 'weekday' && t > nowMs) return `resets ${d.toLocaleDateString([], { weekday })}`
+  if (form === 'weekday' && t > nowMs) return `resets ${d.toLocaleDateString([], { weekday: 'long' })}`
   return `resets ${d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(form === 'year' ? { year: 'numeric' } : {}) })}`
 }
 
@@ -116,14 +107,14 @@ export const CTX_LAST_KNOWN_TEXT = 'last known'
  */
 export function chipParts(
   state: SessionStateT | undefined,
-  view?: ThreadContext,
+  view: ThreadContext,
 ): { week?: number; spend?: Spend; ctx?: number; kind?: ContextKind } | undefined {
-  const kind = view?.kind
-  if (!state && !view?.ctx && kind !== 'off') return undefined
+  const kind = view.kind
+  if (!state && !view.ctx && kind !== 'off') return undefined
   // a company spend limit, when there is a reading, is shown instead of the weekly figure (spend.ts)
   const spend = spendOf(state)
   const week = spend ? undefined : usedPct(state, 'seven_day')
-  const ctx = (view ? view.ctx : contextUsed(state))?.used
+  const ctx = view.ctx?.used
   if (week === undefined && spend === undefined && ctx === undefined && kind !== 'off') return undefined
   return {
     ...(week !== undefined ? { week } : {}),
@@ -309,14 +300,4 @@ export function filterCommands(cmds: readonly InventoryCommandT[], query: string
   return [...same, ...sameLetters, ...starts, ...has].slice(0, limit)
 }
 
-export function routeBadge(
-  c: InventoryCommandT,
-  modOnline = true,
-  all: readonly InventoryCommandT[] = [],
-): { text: string; tone: 'ok' | 'neutral' | 'warn' } {
-  const r = commandRun(c, modOnline, all)
-  return { text: r.text, tone: r.tone }
-}
-
-export const MODEL_LABELS: Record<string, string> = { default: 'Default', best: 'Best', fable: 'Fable' }
-export const titleCase = (s: string) => MODEL_LABELS[s] ?? s.charAt(0).toUpperCase() + s.slice(1)
+export const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

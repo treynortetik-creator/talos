@@ -1,8 +1,6 @@
 // gate-reads: apps/bridge/src/*
 // The product names its own syncing for the bridge's SQLite files (src/sqlite-sync.ts): synchronous = FULL, fullfsync and
-// checkpoint_fullfsync ON, the same literal value on every platform (Bun's bundled SQLite on Linux and the system SQLite Bun uses
-// on macOS have different defaults, so a default is never trusted). Only the bridge's test run then lowers synchronous to NORMAL
-// (src/sqlite-test-seam.ts), and only through the seam.
+// checkpoint_fullfsync ON, never a platform default. Only the bridge's test run lowers synchronous to NORMAL (src/sqlite-test-seam.ts), through the seam.
 import type { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { join } from 'node:path'

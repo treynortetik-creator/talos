@@ -112,6 +112,14 @@ export function buildHome(
   // thread has one row: this one stands for its `needs_you` status too. The id names the wait, so a snooze hides this one only.
   const mainId = `main:${o.mainWait?.since}`
   const mainThread = mainWaitThread(o.mainWait, s.threads, s.cards, o.cardNowMs ?? o.nowMs)
+  const threadRow = (t: ThreadT, at = statusOf(t.id)?.since ?? t.created_at): Extract<HomeRow, { kind: 'thread' }> => ({
+    kind: 'thread',
+    id: t.id,
+    thread: t,
+    status: statusOf(t.id),
+    unread: ownValue(s.unread, t.id) ?? 0,
+    at,
+  })
   const mainRow = (wait: MainWait, t: ThreadT): HomeRow => ({
     kind: 'thread',
     id: mainId,
@@ -145,12 +153,7 @@ export function buildHome(
       // working, queued or on a call: that status says nothing about this wait, so its label and time are not used
       const agentWaits = status?.state === 'needs_you'
       return {
-        kind: 'thread',
-        id: t.id,
-        thread: t,
-        status,
-        unread: ownValue(s.unread, t.id) ?? 0,
-        at: (agentWaits ? status?.since : wait?.since) ?? t.created_at,
+        ...threadRow(t, (agentWaits ? status?.since : wait?.since) ?? t.created_at),
         // the agent's own words first, then the session's cause, else a plain fallback
         reason: (agentWaits ? status?.label : undefined) ?? wait?.reason ?? 'Waiting for you',
         wait: waitOf(t.id),
@@ -167,26 +170,12 @@ export function buildHome(
       const st = stateOf(t.id)
       return (st === undefined || st === 'idle') && !threadSnoozed(t.id)
     })
-    .map((t) => ({
-      kind: 'thread',
-      id: t.id,
-      thread: t,
-      status: statusOf(t.id),
-      unread: ownValue(s.unread, t.id) ?? 0,
-      at: statusOf(t.id)?.since ?? t.created_at,
-    }))
+    .map((t) => threadRow(t))
 
   // an archived thread is in no list, so it is not working or up next on Home either
   const working: HomeRow[] = s.threads
     .filter((t) => !t.archived && stateOf(t.id) === 'working' && !threadSnoozed(t.id) && !listedAsNeeds.has(t.id))
-    .map((t) => ({
-      kind: 'thread',
-      id: t.id,
-      thread: t,
-      status: statusOf(t.id),
-      unread: ownValue(s.unread, t.id) ?? 0,
-      at: statusOf(t.id)?.since ?? t.created_at,
-    }))
+    .map((t) => threadRow(t))
 
   // A snoozed thread waits in Up next until its snooze runs out, whatever it does meanwhile: a reply that lands after a
   // Working row was snoozed must still be somewhere on Home. An open card already stands for its thread, as in Ready.
@@ -201,12 +190,7 @@ export function buildHome(
     .map((t) => {
       const wait = sessionWait(t.id)
       return {
-        kind: 'thread',
-        id: t.id,
-        thread: t,
-        status: statusOf(t.id),
-        unread: ownValue(s.unread, t.id) ?? 0,
-        at: statusOf(t.id)?.since ?? t.created_at,
+        ...threadRow(t),
         ...(wait ? { reason: wait.reason } : {}),
         wait: waitOf(t.id),
       }
@@ -222,16 +206,7 @@ export function buildHome(
   const upNext: HomeRow[] = [
     ...s.threads
       .filter((t) => !t.archived && stateOf(t.id) === 'queued' && !listedAsNeeds.has(t.id))
-      .map(
-        (t): HomeRow => ({
-          kind: 'thread',
-          id: t.id,
-          thread: t,
-          status: statusOf(t.id),
-          unread: ownValue(s.unread, t.id) ?? 0,
-          at: statusOf(t.id)?.since ?? t.created_at,
-        }),
-      ),
+      .map((t) => threadRow(t)),
     // Main's own wait, snoozed: its row says when it comes back, and can bring it back
     ...(o.mainWait && mainThread && !waitRow ? [mainRow(o.mainWait, mainThread)] : []),
     ...snoozedThreads,

@@ -26,7 +26,6 @@ const changed = () => {
   for (const s of subs) s()
 }
 
-export const companionRepliesOn = (): boolean => on
 /** The epoch of the "on" being applied, or null while off. Frames carry it so the shell can tell a stale frame from a fresh one. */
 export const repliesEpoch = (): number | null => (on ? epoch : null)
 export const viewingThread = (): string | null => viewing

@@ -1,8 +1,9 @@
 import { screen, waitFor } from '@testing-library/react'
 import { act } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createDom } from '../../src/features/look/domLayer.ts'
 import { setCovered } from '../../src/features/look/idle/cover.ts'
+import { createIdleLayer } from '../../src/features/look/idle/layer.ts'
 import { LAYER_TEST_ID } from '../../src/features/look/layer.ts'
 import { captureSnapshot } from '../../src/features/look/snapshot.ts'
 import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
@@ -96,22 +97,23 @@ describe('taps during a switch of threads', () => {
   })
 })
 
-// Read receipts while the idle scene covers a thread: none are sent behind it (through Timeline's mark(), the one place that
-// sends them), a reply that arrives meanwhile stays unread, and once the thread is uncovered and painted the normal check runs
-// again and reads it. A thread left behind drops its pending check.
+it('the idle scene lets go of its copy of the page once that has faded', () => {
+  const plays: Partial<Animation>[] = []
+  Element.prototype.animate = () => plays[plays.push({ cancel() {} }) - 1] as Animation
+  onTestFinished(() => void Reflect.deleteProperty(Element.prototype, 'animate'))
+  const scene = createIdleLayer(document, document.createElement('main'), { w: 9, h: 9 }, '#000')
+  scene.play({ x: 0, y: 0, w: 1, h: 1 }, { w: 9, h: 9 })
+  expect(scene.layer.childElementCount).toBe(1)
+  for (const p of plays) p.onfinish?.call(p as Animation, {} as AnimationPlaybackEvent)
+  expect(scene.layer.childElementCount).toBe(0)
+})
+
+// Read receipts while the idle scene covers a thread: none are sent behind it, a reply that arrives meanwhile stays unread, and once
+// the thread is uncovered and painted it is read (Timeline's mark()). A thread left behind drops its pending check.
 describe('idle receipts', () => {
-  const msg = (id: string, seq: number, thread = 'general') => ({
-    id,
-    thread_id: thread,
-    author: 'agent' as const,
-    kind: 'text' as const,
-    text: `text of ${id}`,
-    format: 'plain' as const,
-    attachments: [],
-    via: 'app' as const,
-    seq,
-    created_at: '2026-10-31T12:00:00.000Z',
-  })
+  const rest = { author: 'agent', kind: 'text', format: 'plain', via: 'app', thread_id: 'general' } as const
+  const created_at = '2026-10-31T12:00:00.000Z'
+  const msg = (id: string, seq: number) => ({ ...rest, id, seq, text: `text of ${id}`, attachments: [], created_at })
 
   afterEach(() => setCovered(null))
 
@@ -120,7 +122,9 @@ describe('idle receipts', () => {
 
   it('sends none while the thread is covered, and reads the whole thread once it is uncovered and painted', async () => {
     const client = setup()
-    client.store.setState((s) => ({ ...s, messages: { ...s.messages, general: [msg('m1', 10)] }, lastSeq: 10 }))
+    const hold = (...general: ReturnType<typeof msg>[]) =>
+      client.store.setState((s) => ({ messages: { ...s.messages, general }, lastSeq: general.at(-1)?.seq ?? 0 }))
+    hold(msg('m1', 10))
     const mark = vi.spyOn(client, 'markThreadRead')
     setCovered('general') // flagged before the layer shows, so before the thread even renders
     renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
@@ -128,13 +132,7 @@ describe('idle receipts', () => {
     await painted()
     expect(mark).not.toHaveBeenCalled()
     // a reply lands behind the scene: still not read
-    act(() => {
-      client.store.setState((s) => ({
-        ...s,
-        messages: { ...s.messages, general: [msg('m1', 10), msg('m2', 11)] },
-        lastSeq: 11,
-      }))
-    })
+    act(() => hold(msg('m1', 10), msg('m2', 11)))
     await screen.findByText('text of m2')
     await painted()
     expect(mark).not.toHaveBeenCalled()

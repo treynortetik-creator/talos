@@ -135,14 +135,16 @@ export async function mountTerminal(
   faint.replaceSync('.xterm .xterm-rows .xterm-dim { color: #9fb3bd !important; }')
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, faint]
   const area = host.querySelector('textarea')
+  if (area && (!typing || typing.coarse)) {
+    // a touch device types through the hidden input and the key strip: the terminal's own helper never raises a keyboard there.
+    // A view-only terminal never gets a keyboard on a phone, nor a way for the page's focus to land where a key could be taken
+    if (!typing) area.setAttribute('readonly', '')
+    area.setAttribute('inputmode', 'none')
+    area.setAttribute('aria-hidden', 'true')
+    area.tabIndex = -1
+    area.addEventListener('focus', () => area.blur())
+  }
   if (typing) {
-    // the hidden input and the key strip type on a touch device: the terminal's own helper never raises a keyboard there
-    if (area && typing.coarse) {
-      area.setAttribute('inputmode', 'none')
-      area.setAttribute('aria-hidden', 'true')
-      area.tabIndex = -1
-      area.addEventListener('focus', () => area.blur())
-    }
     // On a touch device nothing the terminal emits is sent at all (the hidden input and the key strip type, and the terminal's own
     // answers to the agent never leave this page): no listener is registered.
     if (!typing.coarse) {
@@ -175,13 +177,6 @@ export async function mountTerminal(
         true,
       )
     }
-  } else if (area) {
-    // never a keyboard on a phone, and never a way for the page's focus to land where a key could be taken
-    area.setAttribute('readonly', '')
-    area.setAttribute('inputmode', 'none')
-    area.setAttribute('aria-hidden', 'true')
-    area.tabIndex = -1
-    area.addEventListener('focus', () => area.blur())
   }
   let pane = { ...size }
   return {

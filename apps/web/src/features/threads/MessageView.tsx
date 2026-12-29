@@ -727,7 +727,7 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
       {m.kind === 'voice_note' && (m.attachments ?? []).length === 0 && (
         <p className="m-0 text-sm text-text-2">Voice note (uploading…)</p>
       )}
-      <PublishedPage m={m} />
+      {m.page && <PageCard pageRef={m.page} threadId={m.thread_id} className={cn(m.text && 'mt-2')} />}
       {m.widget && <WidgetCard widgetRef={m.widget} threadId={m.thread_id} className={cn(m.text && 'mt-2')} />}
     </>
   )
@@ -758,11 +758,6 @@ function KnownSummary({ lead, rows }: { lead: string; rows: Array<[string, strin
       </dl>
     </>
   )
-}
-
-/** A message that published an org page carries a card for it (an app without this shows the text alone). */
-function PublishedPage({ m }: { m: MessageT }) {
-  return m.page ? <PageCard pageRef={m.page} threadId={m.thread_id} className={cn(m.text && 'mt-2')} /> : null
 }
 
 /** The row under a message: time, Copy, Listen and the menu. LiveReplyRow holds its room with an unseen one. */

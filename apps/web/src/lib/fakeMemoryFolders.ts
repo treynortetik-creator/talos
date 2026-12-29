@@ -10,7 +10,7 @@ export const FAKE_MEMORY_FOLDERS = [
   { name: 'projects', notes: 7 },
 ]
 
-export function createFakeMemoryFolders(d: { macOnline: () => boolean }): MemoryFoldersClient & { chosen: string[] } {
+export function createFakeMemoryFolders(d: { macOnline: () => boolean }): MemoryFoldersClient {
   const state = { chosen: [] as string[] }
   let overnight = {
     enabled: false,
@@ -31,9 +31,6 @@ export function createFakeMemoryFolders(d: { macOnline: () => boolean }): Memory
     if (!d.macOnline()) throw new TalosClientError('mac_offline', 'Your Mac is away.')
   }
   return {
-    get chosen() {
-      return state.chosen
-    },
     async list() {
       online()
       return answer()

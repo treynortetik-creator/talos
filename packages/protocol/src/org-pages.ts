@@ -144,7 +144,6 @@ export const PageList = z.strictObject({
   max_bytes: z.number().int().positive(),
   max_pages: z.number().int().positive(),
 })
-export type PageListT = z.infer<typeof PageList>
 
 // ---- owner changes (device-signed) ---------------------------------------------------------------------------------------
 
@@ -193,14 +192,6 @@ export const PageOwnerAction = z.union([
   z.strictObject({ ...signed, type: z.literal('page.delete') }),
 ])
 export type PageOwnerActionT = z.infer<typeof PageOwnerAction>
-
-/** The route each action is posted to, under `/api/pages/:id` (DELETE for `page.delete`). */
-export const PAGE_ACTION_PATH = {
-  'page.share': 'share',
-  'page.unshare': 'unshare',
-  'page.current': 'current',
-  'page.delete': '',
-} as const
 
 /** 507 past the relay's page caps: its own code, never the Mac's `storage_full`. */
 export const PAGES_FULL = {

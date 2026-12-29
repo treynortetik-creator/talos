@@ -17,10 +17,10 @@ export function useGlobalKeys(
     /** Run the entry. Return false when it did nothing here, so the browser keeps the key. */
     onAction: (entry: KeyEntry) => unknown
   },
-  opts: { keymap?: readonly KeyEntry[]; macApp?: boolean; mac?: boolean } = {},
+  opts: { macApp?: boolean; mac?: boolean } = {},
 ) {
   const device = useDeviceKeymap()
-  const keymap = opts.keymap ?? device.keymap
+  const { keymap } = device
   const macApp = opts.macApp ?? detectShell() === 'desktop'
   // Cmd on a Mac (and in the Mac app), Ctrl elsewhere: on a Mac Ctrl+F, Ctrl+K and Ctrl+J are text-editing keys.
   const mac = opts.mac ?? (macApp || isMacPlatform())
@@ -30,7 +30,7 @@ export function useGlobalKeys(
       for (const entry of keymap) {
         if (!entry.chord || !isActive(entry, macApp) || !chordMatches(ev, entry.chord, mac)) continue
         if (!entry.inField && isField(ev.target)) return
-        const custom = !opts.keymap && Object.hasOwn(device.overrides, entry.id)
+        const custom = Object.hasOwn(device.overrides, entry.id)
         if (custom && isReservedShortcutKey(ev.key, ev.shiftKey, entry.scope)) return
         const movesCaret = custom && /^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(ev.key)
         if (movesCaret && isField(ev.target)) return
@@ -44,5 +44,5 @@ export function useGlobalKeys(
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [handlers, keymap, macApp, mac, opts.keymap, device.overrides])
+  }, [handlers, keymap, macApp, mac, device.overrides])
 }

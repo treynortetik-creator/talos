@@ -35,13 +35,12 @@ const clamp = (n: number) => Math.min(TERMINAL_RECT_MAX, Math.max(0, Math.round(
 
 /**
  * Tells the Mac app where the slot is for `threadId`: on mount, on every move or resize, after every `ready`, and `null`
- * while `showing` is false or something covers it. Switching threads is one message with the new id; leaving (the pane
+ * while something covers it. Switching threads is one message with the new id; leaving (the pane
  * closed by layout, the route left) is one `null` for the thread it was showing.
  */
-export function TerminalSlot({ threadId, showing }: { threadId: string; showing: boolean }) {
+export function TerminalSlot({ threadId }: { threadId: string }) {
   const box = useRef<HTMLDivElement>(null)
   const thread = useRef(threadId)
-  const live = useRef(showing)
   const sent = useRef<string | null>(null)
   const here = shellPaneHere()
 
@@ -51,7 +50,7 @@ export function TerminalSlot({ threadId, showing }: { threadId: string; showing:
     if (!shell || !el) return
     const r = el.getBoundingClientRect()
     const rect =
-      live.current && !covered() && r.width > 0 && r.height > 0
+      !covered() && r.width > 0 && r.height > 0
         ? { x: clamp(r.left), y: clamp(r.top), width: clamp(r.width), height: clamp(r.height) }
         : null
     const key = JSON.stringify([thread.current, rect])
@@ -60,12 +59,11 @@ export function TerminalSlot({ threadId, showing }: { threadId: string; showing:
     shell.bridge.send({ type: 'shell_pane', thread_id: thread.current, rect })
   })
 
-  // the thread or visibility changed: one message with what is true now
+  // the thread changed: one message with what is true now
   useEffect(() => {
     thread.current = threadId
-    live.current = showing
     if (here) send.current()
-  }, [threadId, showing, here])
+  }, [threadId, here])
 
   useEffect(() => {
     if (!here) return

@@ -21,7 +21,6 @@ export const ALWAYS_TOOLS_MAX = 50
 /** The scope of the main session (every thread that shares it). A worker thread that is itself called `main` has no scope: it asks every time. */
 export const MAIN_SCOPE = 'main'
 export const AlwaysToolScope = z.union([z.literal(MAIN_SCOPE), ThreadId])
-export type AlwaysToolScopeT = z.infer<typeof AlwaysToolScope>
 
 export const AlwaysToolEntry = z.strictObject({
   tool: z.string().min(1),

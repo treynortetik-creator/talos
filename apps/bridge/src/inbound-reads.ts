@@ -274,7 +274,7 @@ export const readsFrames = {
                   linux: 'The memory graph is not available on this computer.',
                 }),
               )
-            const page = await m.graph(f.cursor)
+            const page = await m.graph(f.cursor, f.since)
             if (!ctx.devices.pinnedKey(f.device_id)) return
             out = readAnswerFrame(now(), 'memory.graph_result', f.request_id, page)
           } else if (f.type === 'memory.tree')

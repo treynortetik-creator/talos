@@ -6,7 +6,7 @@
 // one is inbox items).
 // The strip goes on its own, when the owner sends anything else, when they leave the thread, and after one Undo.
 
-import { type AttachmentRefT, ownValue } from '@talos-app/protocol'
+import { ownValue } from '@talos-app/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { announce } from '../../lib/announce.ts'
@@ -173,11 +173,10 @@ export function StoppedStrip({ threadId }: { threadId: string }) {
     used.current = true
     const had = root.current?.contains(document.activeElement) === true
     try {
-      const attachments: AttachmentRefT[] = target.attachments
       const sent = await client.sendMessage({
         threadId,
         text: target.text,
-        attachments,
+        attachments: target.attachments,
         ...(target.replyTo ? { replyTo: target.replyTo } : {}),
       })
       announce(sendResultWords(sent.state, ANNOUNCE.messageSentAgain), SOURCE.stop)

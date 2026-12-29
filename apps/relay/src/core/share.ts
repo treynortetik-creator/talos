@@ -413,7 +413,7 @@ function cleanFields(raw: Record<string, unknown>): Record<string, unknown> {
 async function parseShare(c: Context<AppEnv>, bytes: Uint8Array): Promise<Parsed> {
   const type = (c.req.header('content-type') ?? '').toLowerCase()
   let fields: Record<string, unknown>
-  let files: File[] = []
+  const files: File[] = []
   if (type.startsWith('multipart/form-data')) {
     let form: FormData
     try {

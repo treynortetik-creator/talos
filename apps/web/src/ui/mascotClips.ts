@@ -40,9 +40,7 @@ const ordinary: Partial<Record<Pose, Pose>> = { idle_glance: 'idle', idle_nod: '
 export const idleVariety = ['idle_glance', 'idle_nod', 'idle_stretch'] as const
 export const statePose = {
   pleased: 'idle',
-  listening: 'idle',
   working: 'working',
-  speaking: 'talking',
   worried: 'worried',
   beaming: 'beaming',
   sleeping: 'sleep_breathe',
@@ -75,19 +73,12 @@ const seasons: Season[] = [
   // Talos and his first portrait arrived on October 28.
   { name: 'birthday', start: 1028, end: 1028, accessory: 'laurel', variants: {} },
   { name: 'halloween', accessory: 'pumpkin', start: 1001, end: 1031, variants: { idle: 'halloween_idle' } },
-  { name: 'st_patricks', start: 314, end: 317, variants: { idle: 'st_patricks_idle' } },
   { name: 'new_year', accessory: 'toga', start: 1231, end: 102, variants: { idle: 'new_year_idle' } },
 ]
 const seasonOf = (date: Date) => {
   const day = 100 * (date.getMonth() + 1) + date.getDate()
   return seasons.find(({ start, end }) => (start <= end ? day >= start && day <= end : day >= start || day <= end))
 }
-/** True once at least one season has real art for some pose. */
-export const hasSeasonalArt = (art: ReadonlySet<string> = mascotArt) =>
-  seasons.some(
-    (s) =>
-      (s.accessory && art.has('idle')) || Object.values(s.variants).some((stem) => stem !== undefined && art.has(stem)),
-  )
 export function pickClip(pose: Pose, date: Date, seasonal: boolean, art: ReadonlySet<string> = mascotArt) {
   const season = seasonal ? seasonOf(date) : undefined
   const variant = season?.variants[pose]

@@ -1,7 +1,6 @@
-// Thread-owned schedules (docs/OPTION-C.md "Thread schedules"): a job of a thread that has its own session fires in that
-// session; a parked one is woken; a failed one falls back to main with a plain note; a heartbeat stays main's; and a thread
-// session proposes, lists, changes and deletes only its own thread's jobs. Real bridges (main = the hub, workers in worker
-// mode) over real Chronos and the FakeRelay, on an injected clock; a workers.json written the way the supervisor writes it.
+// Thread-owned schedules (docs/OPTION-C.md "Thread schedules"): a job of a thread with its own session fires there; a parked one is woken;
+// a failed one falls back to main with a plain note; a heartbeat stays main's; a thread session proposes, lists, changes and deletes only
+// its own jobs. Real bridges over real Chronos and the FakeRelay, on an injected clock; workers.json as the supervisor writes it.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'

@@ -4,7 +4,7 @@
 // On a mouse it is there on hover and whenever focus is anywhere in the row (the group). On touch it is always there.
 // It sits NEXT to the row's link, never inside it, so pressing it cannot follow the link.
 import type { ThreadT } from '@talos-app/protocol'
-import { forwardRef, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { cn } from '../../ui/cn.ts'
 import { IconMore } from '../../ui/icons.tsx'
@@ -12,13 +12,19 @@ import { overviewPath } from './overview/paths.ts'
 
 export const moreLabel = (name: string) => `Thread settings for ${name}`
 
-export const ThreadMoreButton = forwardRef<
-  HTMLButtonElement,
-  { thread: ThreadT; onOpen: () => void; tone?: 'chrome' | 'surface'; className?: string }
->(function ThreadMoreButton({ thread, onOpen, tone = 'surface', className }, ref) {
+export function ThreadMoreButton({
+  thread,
+  onOpen,
+  tone = 'surface',
+  className,
+}: {
+  thread: ThreadT
+  onOpen: () => void
+  tone?: 'chrome' | 'surface'
+  className?: string
+}) {
   return (
     <button
-      ref={ref}
       type="button"
       aria-label={moreLabel(thread.name)}
       title="Thread settings"
@@ -37,12 +43,11 @@ export const ThreadMoreButton = forwardRef<
       <IconMore width={20} height={20} aria-hidden="true" />
     </button>
   )
-})
+}
 
 /**
  * One row with its "...": `children` is the row's link; the button opens `thread`'s Overview page (or whatever
- * `onOpenSettings` does instead: the phone menu closes itself first). `wrap` puts the row's own press and swipe handlers
- * around the link and the button.
+ * `onOpenSettings` does instead: the phone menu closes itself first).
  */
 export function ThreadRowWithSettings({
   thread,

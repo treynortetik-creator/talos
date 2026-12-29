@@ -108,12 +108,11 @@ function Now({ thread }: { thread: ThreadT }) {
   const { jobs } = useThreadJobs(thread.id)
   const runs = runsLine(jobs)
   const cost = view.dedicated ? own?.cost_usd : undefined
-  const row = 'contents'
   return (
     <Panel title="Now" testId="overview-now">
       <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-3 gap-y-2">
         {(ctx || kind === 'off') && (
-          <div className={row}>
+          <div className="contents">
             <dt className="text-text-2">Context used</dt>
             <dd className="m-0 font-semibold">
               {ctx ? (kind === 'last' ? `last seen ${ctx.used}%` : `${ctx.used}%`) : 'Not running'}
@@ -121,13 +120,13 @@ function Now({ thread }: { thread: ThreadT }) {
           </div>
         )}
         {cost !== undefined && (
-          <div className={row}>
+          <div className="contents">
             <dt className="text-text-2">Spend, this session</dt>
             <dd className="m-0 font-semibold">${cost.toFixed(2)}</dd>
           </div>
         )}
         {runs && (
-          <div className={row}>
+          <div className="contents">
             <dt className="text-text-2">Runs</dt>
             <dd className="m-0 text-right font-semibold">{runs}</dd>
           </div>

@@ -6,19 +6,19 @@ import { useNavigate } from 'react-router'
 import { RUNNING_VERSION } from '../../lib/appUpdate.ts'
 import { useTalos } from '../../lib/client.ts'
 import { macPlace } from '../../lib/macPlace.ts'
-import { detectShell } from '../../lib/native/detect.ts'
-import { isNativeShell } from '../../lib/native.ts'
 import { Button } from '../../ui/index.ts'
 import { useSession } from '../auth/session.ts'
 import { prefillComposer } from '../composer/composerStore.ts'
 import { iosAppVersion, macAppVersion } from '../health/diagnostics.ts'
+import { WHERE } from '../health/gather.ts'
 import { useHealthStatus } from '../health/useHealthStatus.ts'
+import { deviceKind } from '../problems/environment.ts'
 import { MacUpdate } from './MacUpdate.tsx'
 
 export type Running = 'Mac app' | 'iPhone app' | 'Browser'
 
 export function whereRunning(): Running {
-  return detectShell() === 'desktop' ? 'Mac app' : isNativeShell() ? 'iPhone app' : 'Browser'
+  return WHERE[deviceKind()]
 }
 
 /** The build identifiers this page can see. The Mac app's own build number is in its Setup; the page cannot read it. */

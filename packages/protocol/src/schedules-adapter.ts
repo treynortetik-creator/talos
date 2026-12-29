@@ -114,11 +114,11 @@ export interface SchedulerAdapter {
   ): Promise<ClaimResult>
   /**
    * `status` alone decides the outcome. Chronos stores no summary: S6.1's one-line `summary` stays with the bridge
-   * (sidecar, shown as ScheduleRun.summary). `ok` is accepted for compatibility and ignored.
+   * (sidecar, shown as ScheduleRun.summary).
    */
   finish(
     id: string,
-    a: { runId: string; status: 'ok' | 'failed' | 'timed_out' | 'session_ended'; report: string; ok?: boolean },
+    a: { runId: string; status: 'ok' | 'failed' | 'timed_out' | 'session_ended'; report: string },
   ): Promise<{ ok: true } | { ok: false; reason: 'not_owner' | 'late' }>
   /** Session claims whose owner file names a bridge_instance other than `current` (N11). `bridgeInstance` is that owner ('' when the owner file does not say). */
   orphanedSessionClaims(

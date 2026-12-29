@@ -1,9 +1,9 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { getIntegration, moduleExtras } from '../../src/index.ts'
+import { catalog, moduleExtras } from '../../src/index.ts'
 import { conn, fixture, NOW, raw } from '../wp3/helpers.ts'
 
-const slack = getIntegration('slack')
+const slack = catalog.slack
 const enc = (s: string) => new TextEncoder().encode(s)
 const SECRET = '8f742231b10e8888abcd99yyyzzz85a5'
 const sig = (secret: string, ts: number, body: string) =>

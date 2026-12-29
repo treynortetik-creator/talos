@@ -17,13 +17,14 @@ import { type ReadingPlace, useReadingPlace } from '../find/useReadingPlace.ts'
 import { isCovered, whenUncovered } from '../look/idle/cover.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
 import { useAnswererName } from '../thread-sessions/threadAgent.ts'
-import { ImageViewer, useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
+import { useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
 import { shownChoicesIds } from './ChoiceButtons.tsx'
 import { FoldedCards, freePlace, useCardsFold, useFoldOpener } from './cardsFold.tsx'
 import { DayLine, UnreadLine } from './DividerLines.tsx'
 import { EmptyThread } from './EmptyThread.tsx'
 import { typeLook, useFarRows } from './farRows.ts'
 import { type HeldPlace, heldPlace } from './holdPlace.ts'
+import { ImageViewer } from './ImageViewer.tsx'
 import { JumpCorner } from './JumpCorner.tsx'
 import {
   FOLLOW_NEW_TEXT,
@@ -922,159 +923,164 @@ export function Timeline({
   // useful: the server may still hold earlier messages of its own.
   const olderNeedsMac = older === 'mac_offline' && !macOnline
   let prevDay = ''
-  const thread = (
-    <VoiceOrderContext.Provider value={order}>
-      <div className={`relative flex min-h-0 flex-col ${bare ? 'max-h-[45%] flex-none' : 'flex-1'}`}>
-        <TurnOutline
-          key={threadId}
-          turns={turns}
-          scrollRef={scrollRef}
-          onSelect={(id) => {
-            onTurnPicked?.()
-            selectTurn(id)
-          }}
-          header={turnsHost}
-          onOpener={onTurnsOpener}
-        />
-        {find && (
-          <ThreadFind
-            threadId={threadId}
-            request={find}
+  return (
+    <ReadAlongProvider value={reading.messages}>
+      <VoiceOrderContext.Provider value={order}>
+        <div className={`relative flex min-h-0 flex-col ${bare ? 'max-h-[45%] flex-none' : 'flex-1'}`}>
+          <TurnOutline
+            key={threadId}
+            turns={turns}
             scrollRef={scrollRef}
-            hasMore={hasMore}
-            loadOlder={loadOlder}
-            onMoved={settleAt}
+            onSelect={(id) => {
+              onTurnPicked?.()
+              selectTurn(id)
+            }}
+            header={turnsHost}
+            onOpener={onTurnsOpener}
           />
-        )}
-        <ScrollRegion
-          label="Messages"
-          ref={scrollRef}
-          tabIndex={bare && !hasMore ? -1 : 0} // empty: no stop for the Tab key
-          onScroll={(e) => {
-            const el = e.currentTarget
-            const ours = lastTop.current === el.scrollTop
-            const byHand = !ours && (ownerMayScroll(el) || handMoves())
-            if (byHand) handAt.current = performance.now()
-            onScroll()
-            place.current?.scrolled(el, ours ? 'page' : byHand ? 'hand' : 'browser')
-          }}
-          onTouchStart={(e) => {
-            fingerDown()
-            liftOf(e.target)
-          }}
-          onTouchEnd={(e) => e.touches.length === 0 && fingerUp()}
-          onTouchCancel={fingerUp}
-          onPointerDown={(e) => e.pointerType !== 'touch' && e.button === 0 && fingerDown()}
-          onPointerUp={(e) => e.pointerType !== 'touch' && fingerUp()}
-          onPointerLeave={(e) => e.pointerType !== 'touch' && fingerUp()}
-          onClickCapture={(event) => {
-            movedOn.current = false
-            finger.current = false // a click: the press is over, also when its release was not reported here
-            if (event.target instanceof Element && event.target.closest('summary, [aria-expanded]')) {
-              expandedAt.current = Date.now()
-            }
-          }}
-          // A fixed 16 px under the last row. Jump-to-latest, the one corner button left, shows only away from the end, so no
-          // room is kept for it: room that grew when it appeared fed back into the follow logic and a streaming reply
-          // stopped being followed (red at e0b0d36 on WebKit).
-          // The browser's own scroll anchor is off: it moves the view a second time for what holdPlace.ts has put right already.
-          className={`relative flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] ${bare ? '' : 'pt-2 pb-4'} ${turns.length >= 2 ? 'md:pl-7' : ''}`}
-          data-testid="timeline"
-        >
-          <div ref={content} onLoadCapture={browserMoves.loaded}>
-            {hasMore && !olderNeedsMac && (
-              <div className="flex justify-center py-2">
-                <Button
-                  variant="ghost"
-                  onClick={() => void loadOlder()}
-                  disabled={older === 'loading'}
-                  data-testid="load-earlier"
-                >
-                  {older === 'loading'
-                    ? 'Loading…'
-                    : older === 'failed'
-                      ? 'Could not load. Try again'
-                      : messages.length === 0
-                        ? 'Load messages'
-                        : 'Load earlier messages'}
-                </Button>
-              </div>
-            )}
-            {olderError && (
-              <p role="alert" data-testid="older-error" className="px-4 py-2 text-center text-sm text-text-2">
-                {olderError}
-              </p>
-            )}
-            {older === 'mac_offline' && (
-              <p className="px-4 py-2 text-center text-sm text-text-2">
-                Older messages live on your Mac. They'll load when it's back online.
-              </p>
-            )}
-            {rows.length === 0 && messages.length === 0 && !hasMore && !bare && (
-              <EmptyThread agent={agent} macOnline={macOnline} />
-            )}
-            {inBoxes(rows, boxes, (r) => {
-              const message = r.message
-              const grey = dimmed.has(r.key)
-              const cardId = r.card?.id ?? message?.card_id
-              const folded = !fold.open && cardId !== undefined && fold.ids.includes(cardId)
-              const canRewind =
-                rewind.enabled &&
-                message?.author === 'owner' &&
-                message.seq !== undefined &&
-                message.seq < lastSeq &&
-                (rewind.through === undefined || (message.seq > 0 && message.seq < rewind.through)) &&
-                !grey
-              const day = dayLabel(r.at)
-              const sep = day !== prevDay
-              prevDay = day
-              return (
-                <Fragment key={r.key}>
-                  {fold.below !== undefined && fold.below === cardId && <FoldedCards fold={fold} onTap={tapFold} />}
-                  {sep && !folded && <DayLine day={day} />}
-                  {r.key === unreadKey && !folded && <UnreadLine />}
-                  <div
-                    className={folded ? 'hidden' : grey ? 'opacity-60' : 'contents'}
-                    data-rewound={grey || undefined}
-                    data-find-row={r.key}
+          {find && (
+            <ThreadFind
+              threadId={threadId}
+              request={find}
+              scrollRef={scrollRef}
+              hasMore={hasMore}
+              loadOlder={loadOlder}
+              onMoved={settleAt}
+            />
+          )}
+          <ScrollRegion
+            label="Messages"
+            ref={scrollRef}
+            tabIndex={bare && !hasMore ? -1 : 0} // empty: no stop for the Tab key
+            onScroll={(e) => {
+              const el = e.currentTarget
+              const ours = lastTop.current === el.scrollTop
+              const byHand = !ours && (ownerMayScroll(el) || handMoves())
+              if (byHand) handAt.current = performance.now()
+              onScroll()
+              place.current?.scrolled(el, ours ? 'page' : byHand ? 'hand' : 'browser')
+            }}
+            onTouchStart={(e) => {
+              fingerDown()
+              liftOf(e.target)
+            }}
+            onTouchEnd={(e) => e.touches.length === 0 && fingerUp()}
+            onTouchCancel={fingerUp}
+            onPointerDown={(e) => e.pointerType !== 'touch' && e.button === 0 && fingerDown()}
+            onPointerUp={(e) => e.pointerType !== 'touch' && fingerUp()}
+            onPointerLeave={(e) => e.pointerType !== 'touch' && fingerUp()}
+            onClickCapture={(event) => {
+              movedOn.current = false
+              finger.current = false // a click: the press is over, also when its release was not reported here
+              if (event.target instanceof Element && event.target.closest('summary, [aria-expanded]')) {
+                expandedAt.current = Date.now()
+              }
+            }}
+            // A fixed 16 px under the last row. Jump-to-latest, the one corner button left, shows only away from the end, so no
+            // room is kept for it: room that grew when it appeared fed back into the follow logic and a streaming reply
+            // stopped being followed.
+            // The browser's own scroll anchor is off: it moves the view a second time for what holdPlace.ts has put right already.
+            className={`relative flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] ${bare ? '' : 'pt-2 pb-4'} ${turns.length >= 2 ? 'md:pl-7' : ''}`}
+            data-testid="timeline"
+          >
+            <div ref={content} onLoadCapture={browserMoves.loaded}>
+              {hasMore && !olderNeedsMac && (
+                <div className="flex justify-center py-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => void loadOlder()}
+                    disabled={older === 'loading'}
+                    data-testid="load-earlier"
                   >
-                    <RowErrorBoundary resetKey={rowRevision(message ?? r.card ?? { id: r.key })}>
-                      {message ? (
-                        <MessageView
-                          message={message}
-                          cards={message.kind === 'card' ? cards : NO_CARDS}
-                          inbox={message.kind === 'event' || message.author === 'hook' ? inbox : NO_INBOX}
-                          onOpenImage={openImage}
-                          onOpenItem={openItem}
-                          choicesOpen={!grey && choicesIds.includes(message.id)}
-                          repeat={r.repeat}
-                          answerer={agent}
-                          onRewind={canRewind ? rewind.start : undefined}
-                        />
-                      ) : r.card ? (
-                        <TimelineCard card={r.card} threadName={threadName} highlighted={r.card.id === highlightCard} />
-                      ) : null}
-                    </RowErrorBoundary>
-                  </div>
-                </Fragment>
-              )
-            })}
-            {/* never the browser's scroll anchor: the finished reply would push a reader who scrolled up to the end */}
-            <div ref={footerBox} className="[overflow-anchor:none]">
-              {footer}
+                    {older === 'loading'
+                      ? 'Loading…'
+                      : older === 'failed'
+                        ? 'Could not load. Try again'
+                        : messages.length === 0
+                          ? 'Load messages'
+                          : 'Load earlier messages'}
+                  </Button>
+                </div>
+              )}
+              {olderError && (
+                <p role="alert" data-testid="older-error" className="px-4 py-2 text-center text-sm text-text-2">
+                  {olderError}
+                </p>
+              )}
+              {older === 'mac_offline' && (
+                <p className="px-4 py-2 text-center text-sm text-text-2">
+                  Older messages live on your Mac. They'll load when it's back online.
+                </p>
+              )}
+              {rows.length === 0 && messages.length === 0 && !hasMore && !bare && (
+                <EmptyThread agent={agent} macOnline={macOnline} />
+              )}
+              {inBoxes(rows, boxes, (r) => {
+                const message = r.message
+                const grey = dimmed.has(r.key)
+                const cardId = r.card?.id ?? message?.card_id
+                const folded = !fold.open && cardId !== undefined && fold.ids.includes(cardId)
+                const canRewind =
+                  rewind.enabled &&
+                  message?.author === 'owner' &&
+                  message.seq !== undefined &&
+                  message.seq < lastSeq &&
+                  (rewind.through === undefined || (message.seq > 0 && message.seq < rewind.through)) &&
+                  !grey
+                const day = dayLabel(r.at)
+                const sep = day !== prevDay
+                prevDay = day
+                return (
+                  <Fragment key={r.key}>
+                    {fold.below !== undefined && fold.below === cardId && <FoldedCards fold={fold} onTap={tapFold} />}
+                    {sep && !folded && <DayLine day={day} />}
+                    {r.key === unreadKey && !folded && <UnreadLine />}
+                    <div
+                      className={folded ? 'hidden' : grey ? 'opacity-60' : 'contents'}
+                      data-rewound={grey || undefined}
+                      data-find-row={r.key}
+                    >
+                      <RowErrorBoundary resetKey={rowRevision(message ?? r.card ?? { id: r.key })}>
+                        {message ? (
+                          <MessageView
+                            message={message}
+                            cards={message.kind === 'card' ? cards : NO_CARDS}
+                            inbox={message.kind === 'event' || message.author === 'hook' ? inbox : NO_INBOX}
+                            onOpenImage={openImage}
+                            onOpenItem={openItem}
+                            choicesOpen={!grey && choicesIds.includes(message.id)}
+                            repeat={r.repeat}
+                            answerer={agent}
+                            onRewind={canRewind ? rewind.start : undefined}
+                          />
+                        ) : r.card ? (
+                          <TimelineCard
+                            card={r.card}
+                            threadName={threadName}
+                            highlighted={r.card.id === highlightCard}
+                          />
+                        ) : null}
+                      </RowErrorBoundary>
+                    </div>
+                  </Fragment>
+                )
+              })}
+              {/* never the browser's scroll anchor: the finished reply would push a reader who scrolled up to the end */}
+              <div ref={footerBox} className="[overflow-anchor:none]">
+                {footer}
+              </div>
+              {fold.below === undefined && <FoldedCards fold={fold} onTap={tapFold} />}
             </div>
-            {fold.below === undefined && <FoldedCards fold={fold} onTap={tapFold} />}
-          </div>
-          {rewind.dialog}
-          <div className="sr-only [overflow-anchor:none]" aria-live="polite" role="log">
-            {lastAgent?.text ? `${agent}: ${lastAgent.text.slice(0, 200)}` : ''}
-          </div>
-        </ScrollRegion>
-        <QuoteSelection key={`quote-${threadId}`} threadId={threadId} listRef={scrollRef} />
-        <JumpCorner show={away && rows.length > 0} fresh={fresh} onJump={jump} />
-      </div>
-      <ImageViewer att={viewer} onClose={closeViewer} />
-    </VoiceOrderContext.Provider>
+            {rewind.dialog}
+            <div className="sr-only [overflow-anchor:none]" aria-live="polite" role="log">
+              {lastAgent?.text ? `${agent}: ${lastAgent.text.slice(0, 200)}` : ''}
+            </div>
+          </ScrollRegion>
+          <QuoteSelection key={`quote-${threadId}`} threadId={threadId} listRef={scrollRef} />
+          <JumpCorner show={away && rows.length > 0} fresh={fresh} onJump={jump} />
+        </div>
+        <ImageViewer att={viewer} onClose={closeViewer} />
+      </VoiceOrderContext.Provider>
+    </ReadAlongProvider>
   )
-  return <ReadAlongProvider value={reading.messages}>{thread}</ReadAlongProvider>
 }

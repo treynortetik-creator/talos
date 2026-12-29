@@ -1,14 +1,14 @@
 // The Folder field of a thread's own session: the real folder in words, a box to type one, Choose… (the Mac's own open panel
 // inside the Mac app, the in-app browser elsewhere) and the last five folders as chips. Every way of choosing ends in `save`,
 // the same owner-signed thread patch as typing, so the Mac still checks that the folder exists and may be used.
-import { AbsolutePath, dialogVisibleText, FOLDERS_FEATURE } from '@talos-app/protocol'
+import { AbsolutePath, dialogVisibleText, FOLDERS_FEATURE, tildePath } from '@talos-app/protocol'
 import { useState } from 'react'
 import { canPickNative, pickFolderNative } from '../../lib/native/folderPick.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button, Input } from '../../ui/index.ts'
 import { isImeKey } from '../../ui/keys.ts'
 import { FolderBrowser } from './FolderBrowser.tsx'
-import { expandTilde, FOLDER_TEXT, loadRecent, saveRecent, tildePath, useFolderInfo, withRecent } from './folders.ts'
+import { expandTilde, FOLDER_TEXT, loadRecent, saveRecent, useFolderInfo, withRecent } from './folders.ts'
 
 type Props = {
   /** The id the label points at. */

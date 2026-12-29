@@ -73,6 +73,27 @@ describe('in a browser or on a phone (no Mac app)', () => {
     expect(screen.getByTestId('terminal-card')).toBeTruthy()
     expect(opens()).toHaveLength(1)
   })
+
+  it('Switch to typing, then Open, types into the terminal that was being watched', async () => {
+    const client = setup()
+    client.store.setState((st) => ({
+      threads: [{ ...st.threads[0], id: 'bee', name: 'Bee', session: 'dedicated', runtime: 'sdk' } as never],
+    }))
+    const opens = () => client.fakeTerm.sent.filter((f) => f.type === 'term.open')
+    render(
+      <ClientProvider client={client}>
+        <MemoryRouter initialEntries={['/terminal']}>
+          <RemoteTerminalScreen />
+        </MemoryRouter>
+      </ClientProvider>,
+    )
+    fireEvent.change(await screen.findByTestId('terminal-target'), { target: { value: 'bee' } })
+    fireEvent.click(screen.getByTestId('terminal-watch'))
+    fireEvent.click(await screen.findByTestId('terminal-switch-typing'))
+    fireEvent.click(await screen.findByTestId('terminal-open-type'))
+    await waitFor(() => expect(opens()).toHaveLength(2))
+    expect(opens()[1]).toMatchObject({ target: 'bee', tier: 'type' })
+  })
 })
 
 describe('in the Mac app', () => {

@@ -9,12 +9,17 @@ const read = (k: string): string | null => {
     return null
   }
 }
-const write = (k: string, v: string) => {
+const write = (k: string, v: string | null) => {
   try {
-    localStorage.setItem(k, v)
+    if (v !== null) localStorage.setItem(k, v)
+    else localStorage.removeItem(k)
   } catch {
     /* ignore */
   }
+}
+const readPositive = (k: string): number | null => {
+  const n = Number(read(k))
+  return Number.isFinite(n) && n > 0 ? n : null
 }
 
 /** "Use the phone's voice as a fallback": on unless switched off. */
@@ -44,31 +49,11 @@ export function loadHeard(): Heard | null {
     return null
   }
 }
-export const saveHeard = (h: Heard | null): void => {
-  try {
-    if (h) localStorage.setItem(HEARD, JSON.stringify(h))
-    else localStorage.removeItem(HEARD)
-  } catch {
-    /* ignore */
-  }
-}
+export const saveHeard = (h: Heard | null): void => write(HEARD, h && JSON.stringify(h))
 /** The last time the owner tapped on /drive (ms). */
-export const loadTouch = (): number | null => {
-  const n = Number(read(TOUCH))
-  return Number.isFinite(n) && n > 0 ? n : null
-}
+export const loadTouch = (): number | null => readPositive(TOUCH)
 export const saveTouch = (t: number): void => write(TOUCH, String(t))
 /** The driving window (`driving_until`, ms) this device claimed as the one driving; it reads replies aloud. */
 const LOCAL = 'talos.drive.local'
-export const loadLocal = (): number | null => {
-  const n = Number(read(LOCAL))
-  return Number.isFinite(n) && n > 0 ? n : null
-}
-export const saveLocal = (until: number | null): void => {
-  try {
-    if (until) localStorage.setItem(LOCAL, String(until))
-    else localStorage.removeItem(LOCAL)
-  } catch {
-    /* ignore */
-  }
-}
+export const loadLocal = (): number | null => readPositive(LOCAL)
+export const saveLocal = (until: number | null): void => write(LOCAL, until ? String(until) : null)

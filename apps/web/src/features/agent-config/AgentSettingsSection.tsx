@@ -1,7 +1,7 @@
 // Settings → Agent (spec 8.5 #3). Edits are a draft; Save sends one signed `config.patch` that touches only the
 // allowlisted fields that changed. Read-only while the Mac is offline.
 
-import type { AgentConfigT } from '@talos-app/protocol'
+import { type AgentConfigT, applyMergePatch } from '@talos-app/protocol'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { type Failure, failure } from '../../lib/failure.ts'
@@ -16,7 +16,7 @@ import { ReadOnlyLine } from '../settings/ReadOnlyLine.tsx'
 import { connectionRefusal, patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { AgentRecover } from './AgentRecover.tsx'
 import { getAgentDraftState, setAgentDraft, useEffectiveAgentDraft } from './draftStore.ts'
-import { type AgentDraft, draftFromConfig, previewConfig, validateDraft } from './patch.ts'
+import { type AgentDraft, draftFromConfig, validateDraft } from './patch.ts'
 import { SetupAgent } from './SetupAgent.tsx'
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -87,7 +87,7 @@ export function AgentSettingsSection({
       const now = getAgentDraftState()
       const latest = client.store.getState().config
       if (now.draft && now.base && !same(now.draft, draft)) {
-        const saved = { ...(previewConfig(now.base, patch) as AgentConfigT), rev: latest?.rev ?? now.base.rev }
+        const saved = { ...(applyMergePatch(now.base, patch) as AgentConfigT), rev: latest?.rev ?? now.base.rev }
         setAgentDraft(now.draft, saved, now.conflicts)
       } else setAgentDraft(null, null)
     } catch (e) {
@@ -179,13 +179,21 @@ export function AgentSettingsSection({
           <Group title="Where things go">
             <Field id="default-thread" label="Default thread">
               {(id) => (
-                <Select
+                <select
                   id={id}
+                  className="min-h-11 w-full min-w-0 max-w-full truncate rounded-button border border-line bg-surface px-3 text-md text-text disabled:opacity-50"
                   disabled={locked}
                   value={draft.defaultThread}
-                  onChange={(v) => set({ defaultThread: v })}
-                  options={threads.filter((t) => !t.archived).map((t) => [t.id, t.name])}
-                />
+                  onChange={(e) => set({ defaultThread: e.target.value })}
+                >
+                  {threads
+                    .filter((t) => !t.archived)
+                    .map((t) => (
+                      <ThreadOption key={t.id} value={t.id}>
+                        {t.name}
+                      </ThreadOption>
+                    ))}
+                </select>
               )}
             </Field>
           </Group>
@@ -286,35 +294,5 @@ function Field({
         </span>
       ) : null}
     </div>
-  )
-}
-
-function Select({
-  id,
-  value,
-  onChange,
-  options,
-  disabled,
-}: {
-  id?: string
-  value: string
-  onChange: (v: string) => void
-  options: Array<[string, string]> | Array<readonly [string, string]>
-  disabled?: boolean
-}) {
-  return (
-    <select
-      id={id}
-      className="min-h-11 w-full min-w-0 max-w-full truncate rounded-button border border-line bg-surface px-3 text-md text-text disabled:opacity-50"
-      disabled={disabled}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      {options.map(([v, label]) => (
-        <ThreadOption key={v} value={v}>
-          {label}
-        </ThreadOption>
-      ))}
-    </select>
   )
 }

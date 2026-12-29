@@ -377,46 +377,16 @@ export function createFakeSpeak(deps: {
 /** What a fake Mac's folders look like: a home, an agent folder, and the folder names under each path (dot-folders included). */
 export type FakeFolderTree = { home: string; agentDir?: string; tree: Record<string, string[]> }
 
-export type FakeFolders = FolderClient & {
-  /** The next `list` rejects with the Mac's one refusal sentence (or this text), then behaves again. */
-  failNextWith(message: string): void
-  /** Replaces the folder names under `path`. */
-  setTree(path: string, names: string[]): void
-  /** Says `n` more folders under `path` were not sent. */
-  setMore(path: string, n: number): void
-  /** Every `list` call, in order, for tests. */
-  readonly calls: Array<{ path: string | null; hidden: boolean }>
-}
-
 /**
  * The folder picker's Mac as a fake: lists what `tree` holds, hides dot-folders unless asked, refuses a path that is not in
  * the tree with the Mac's sentence, and rejects like the socket client does with the Mac away. Generic made-up folders only.
  */
-export function createFakeFolders(deps: { macOnline: () => boolean }, seed: FakeFolderTree): FakeFolders {
+export function createFakeFolders(deps: { macOnline: () => boolean }, seed: FakeFolderTree): FolderClient {
   const tree: Record<string, string[]> = { ...seed.tree }
-  const more: Record<string, number> = {}
-  const calls: FakeFolders['calls'] = []
-  let failNext: string | null = null
   const base = { home: seed.home, ...(seed.agentDir ? { agentDir: seed.agentDir } : {}) }
   return {
-    calls,
-    failNextWith(message) {
-      failNext = message
-    },
-    setTree(path, names) {
-      tree[path] = names
-    },
-    setMore(path, n) {
-      more[path] = n
-    },
     async list(path, hidden) {
-      calls.push({ path, hidden })
       if (!deps.macOnline()) throw new TalosClientError('mac_offline')
-      if (failNext !== null) {
-        const message = failNext
-        failNext = null
-        throw new TalosClientError('bad_frame', message)
-      }
       if (path === null) return { ...base, bringsFiles: true, parent: null, entries: [], more: 0 }
       const names = tree[path.replace(/\/+$/, '') || '/']
       if (!names) throw new TalosClientError('bad_frame', "That folder can't be opened.")
@@ -429,7 +399,7 @@ export function createFakeFolders(deps: { macOnline: () => boolean }, seed: Fake
         path,
         parent: path === seed.home ? null : cut <= 0 ? '/' : path.slice(0, cut),
         entries: shown,
-        more: more[path] ?? 0,
+        more: 0,
       }
     },
   }
@@ -447,43 +417,23 @@ export type FakeFilesTree = {
   >
 }
 
-export type FakeFiles = FilesClient & {
-  /** The next call rejects with the Mac's refusal sentence (or this text), then behaves again. */
-  failNextWith(message: string): void
-  /** Adds or replaces one file. */
-  setFile(path: string, body: FakeFilesTree['files'][string]): void
-  /** Every call, in order, for tests. */
-  readonly calls: Array<{ op: 'list' | 'read' | 'put'; threadId: string; path: string; offset?: number }>
-}
-
 /**
  * The Files pane's Mac as a fake: lists and reads what `seed.files` holds, never a hidden name (the real Mac's rule), refuses
- * anything else with the Mac's sentence, cuts text in chunks of `chunk` characters, and rejects with the Mac away.
+ * anything else with the Mac's sentence, cuts text in chunks of 100,000 characters, and rejects with the Mac away.
  */
 export function createFakeFiles(
-  deps: { macOnline: () => boolean; chunk?: number; editNote?: EditNote },
+  deps: { macOnline: () => boolean; editNote?: EditNote },
   seed: FakeFilesTree,
-): FakeFiles {
+): FilesClient {
   const files: FakeFilesTree['files'] = { ...seed.files }
-  const calls: FakeFiles['calls'] = []
-  let failNext: string | null = null
   const shown = (path: string) => !path.split('/').some(filesNameHidden)
   const gate = () => {
     if (!deps.macOnline()) throw new TalosClientError('mac_offline')
-    if (failNext !== null) {
-      const message = failNext
-      failNext = null
-      throw new TalosClientError('bad_frame', message)
-    }
   }
   const refuse = (): never => {
     throw new TalosClientError('bad_frame', FILES_WORDING.refused)
   }
   return {
-    calls,
-    failNextWith(message) {
-      failNext = message
-    },
     async edit(target, base, text) {
       gate()
       if ('root_id' in target) {
@@ -493,11 +443,7 @@ export function createFakeFiles(
       if (!shown(target.path)) return refuse()
       change(files, target.path, base, text)
     },
-    setFile(path, body) {
-      files[path] = body
-    },
     async list(threadId, path) {
-      calls.push({ op: 'list', threadId, path })
       gate()
       if (!shown(path)) refuse()
       const prefix = path === '' ? '' : `${path}/`
@@ -521,7 +467,6 @@ export function createFakeFiles(
       return { threadId, root: seed.roots?.[threadId] ?? seed.root, path, entries, more: 0 }
     },
     async read(threadId, path, offset) {
-      calls.push({ op: 'read', threadId, path, offset })
       gate()
       const body = files[path]
       if (body === undefined || !shown(path)) return refuse()
@@ -560,14 +505,13 @@ export function createFakeFiles(
         }
         return { ...base, kind: 'image', size: 2048, nextOffset: null, media: media as never }
       }
-      const chunk = deps.chunk ?? 100_000
+      const chunk = 100_000
       const text = body.slice(offset, offset + chunk)
       const next = offset + chunk < body.length ? offset + chunk : null
       return { ...base, kind: 'text', size: new Blob([body]).size, text, offset, nextOffset: next }
     },
     // the Mac's rules in small: a folder it lists, one plain name that is not hidden or an instruction file, never over a file
-    async put(threadId, dir, name, media) {
-      calls.push({ op: 'put', threadId, path: dir === '' ? name : `${dir}/${name}` })
+    async put(_threadId, dir, name, media) {
       gate()
       if (!shown(dir) || (dir !== '' && !Object.keys(files).some((p) => p.startsWith(`${dir}/`))))
         throw new TalosClientError('bad_frame', FILES_PUT_WORDING.folder)

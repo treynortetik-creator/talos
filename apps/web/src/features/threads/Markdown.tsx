@@ -3,7 +3,6 @@ import { announceCopy } from '../../lib/announceCopy.ts'
 import { getMathVersion, type MdImages, renderMarkdown, subscribeMath } from '../../lib/markdown.ts'
 import { openPath } from '../../lib/openPath.ts'
 import { getPlatform } from '../../lib/platform.ts'
-import { getWrapDefault } from '../../lib/wrapPref.ts'
 import { codeLang, codeStrip } from './codeStrip.ts'
 import { MermaidBlocks } from './MermaidBlocks.tsx'
 import { markdownPieces, renderPieces } from './markdownPieces.ts'
@@ -57,7 +56,6 @@ export function Markdown({
   useEffect(() => {
     for (const pre of Array.from(box.current?.querySelectorAll('pre') ?? [])) {
       if (pre.querySelector('[data-code-strip]')) continue
-      if (getWrapDefault()) pre.setAttribute('data-wrap', '')
       const lang = codeLang(pre)
       // the diagram's own header above this block already says mermaid
       pre.append(codeStrip(diagrams && lang === 'mermaid' ? '' : lang, pre.hasAttribute('data-wrap')))

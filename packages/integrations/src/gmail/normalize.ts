@@ -95,6 +95,29 @@ export function normalizeGmail(
   return out
 }
 
+/** The test message `sample` sends; the Gmail and forward modules differ only in these fields. */
+export const gmailSample = (to: string, subject: string, labels: string[], forwarded: boolean, text: string) => ({
+  v: 1,
+  account: 'owner@example.com',
+  truncated: false,
+  items: [
+    {
+      message_id: `test_${Date.now()}`,
+      thread_id: 'test_thread',
+      from: 'Talos Test <test@example.com>',
+      to,
+      subject,
+      date: new Date().toISOString(),
+      unread: true,
+      starred: false,
+      labels,
+      forwarded,
+      text,
+      link: 'https://mail.google.com/mail/u/0/#all/test_thread',
+    },
+  ],
+})
+
 /**
  * Toggle semantics for the three Gmail filters (spec 7.3 defaults). The relay puts every toggle's state into
  * `conn.extra['filter:<key>']` ('1' or '0'), so one key can look at another.

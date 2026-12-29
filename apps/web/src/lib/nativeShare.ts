@@ -3,20 +3,12 @@
 // token and its scopes and NOTHING else: the shell posts to the relay compiled into the app, never to one named here
 // (IOS-SPEC E15). There is no read method: the page cannot ask the shell for the token back.
 import type { ShareScopeT } from '@talos-app/protocol'
-import { isNativeShell } from './native.ts'
+import { isNativeShell, nativePlugin } from './native.ts'
 
 type Method = (options?: Record<string, unknown>) => Promise<unknown>
 type Plugin = Partial<Record<'setToken' | 'clearToken', Method>>
 
-function plugin(scope: unknown): Plugin | null {
-  try {
-    const p = (scope as { Capacitor?: { Plugins?: { TalosShare?: unknown } } } | null | undefined)?.Capacitor?.Plugins
-      ?.TalosShare
-    return typeof p === 'object' && p !== null ? (p as Plugin) : null
-  } catch {
-    return null
-  }
-}
+const plugin = (scope: unknown) => nativePlugin<Plugin>(scope, 'TalosShare')
 
 /** True inside the shell, when this build of the shell has the share plugin. */
 export function shareSheetAvailable(scope: unknown = globalThis): boolean {

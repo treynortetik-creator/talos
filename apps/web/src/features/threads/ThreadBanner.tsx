@@ -4,7 +4,6 @@
 import { MsgId } from '@talos-app/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useMatch, useNavigate, useSearchParams } from 'react-router'
-import { useApprovalOpen } from '../../lib/approvalOpen.ts'
 import { type ClientState, useTalosClient } from '../../lib/client.ts'
 import { holdReply, onHeldToast, setViewingThread } from '../../lib/native/companionReplies.ts'
 import { IconClose } from '../../ui/icons.tsx'
@@ -54,10 +53,9 @@ export function ThreadBanner() {
     if (onScreenThread !== null) setBanner((b) => (b?.threadId === onScreenThread ? null : b))
   }, [onScreenThread])
 
-  const approving = useApprovalOpen() // the approval sheet owns the screen: the banner waits (it shows once the sheet closes)
-  const shown = banner !== null && !approving
+  const shown = banner !== null
   useLayoutEffect(() => (shown ? watchHeaderEnd() : undefined), [shown])
-  if (!banner || approving) return null
+  if (!banner) return null
   return (
     <Toast
       key={banner.key}

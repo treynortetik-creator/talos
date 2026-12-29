@@ -81,11 +81,6 @@ export class TermSession {
   get id(): string | null {
     return this.termId
   }
-  /** How far the stream has been drawn: where a resume asks from. */
-  get offset(): number {
-    return this.drawn
-  }
-
   private set(v: TermView) {
     this.view = v
     this.d.onView(v)
@@ -197,11 +192,6 @@ export class TermSession {
     }
     if (this.view.phase !== 'watching' || this.view.tier === 'view') return false
     return this.input?.type(bytes) ?? false
-  }
-
-  /** Keys Not sent so far in this view (a count, never what they were). */
-  get notSent(): number {
-    return this.inputState.notSent
   }
 
   private setInput(s: InputState) {

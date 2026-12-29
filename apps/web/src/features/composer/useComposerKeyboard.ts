@@ -10,20 +10,13 @@ import { reactEscapeIntent } from '../../ui/keys.ts'
 import type { PickerItem, useSlashPicker } from '../session/SlashPicker.tsx'
 import { scrollTimeline, timelinePageKey, useTimelineScroller } from '../threads/timelineScroll.tsx'
 import { loadDraft, saveDraft } from './composerStore.ts'
+import { touchOnly } from './fileDrag.ts'
 import { editList } from './listItem.ts'
 import type { ThreadMentionPickerState } from './ThreadMentionPicker.tsx'
 import type { Note } from './useComposerSend.ts'
 import type { ComposerStop } from './useComposerStop.ts'
 
 const MAX_RECALL_PAGES = 5
-
-/**
- * A touch keyboard only. A VM or remote desktop can report a coarse primary pointer on a computer with a mouse; a fine
- * pointer anywhere means a hardware keyboard is at hand, so Enter can send (#1319).
- */
-export const touchKeyboardOnly = () =>
-  window.matchMedia?.('(pointer: coarse)').matches === true &&
-  window.matchMedia?.('(any-pointer: fine)').matches !== true
 
 export function useComposerKeyboard(o: {
   picker: ReturnType<typeof useSlashPicker>
@@ -211,7 +204,7 @@ export function useComposerKeyboard(o: {
     }
     const before = (e: InputEvent) => {
       if (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph') return
-      if (e.isComposing || composing.current || !e.cancelable || e.defaultPrevented || !touchKeyboardOnly()) return
+      if (e.isComposing || composing.current || !e.cancelable || e.defaultPrevented || !touchOnly()) return
       if (editList(ta, 'continue')) {
         e.preventDefault()
         setText(ta.value)
@@ -241,7 +234,7 @@ export function useComposerKeyboard(o: {
     }
     // Tab completes the highlighted row into the box (Shift+Tab leaves the box, as it always did)
     const complete = e.shiftKey ? undefined : (it: PickerItem) => fill(`/${it.cmd.name} `)
-    const coarse = touchKeyboardOnly()
+    const coarse = touchOnly()
     // Shift+Enter, and Enter on a soft keyboard, is a newline even with the Commands list open: the list never takes it
     const newline = e.key === 'Enter' && (e.shiftKey || coarse)
     if (!newline && mentions.onKey(e)) {

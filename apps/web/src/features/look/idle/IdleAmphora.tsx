@@ -9,9 +9,7 @@ import { useLook } from '../lookPref.ts'
 import { lookMemory } from '../memory.ts'
 import { type View, viewOf } from '../plan.ts'
 import { IDLE_DELAY_MS } from './director.ts'
-import { type IdleRuntime, type Probe, startIdle } from './runtime.ts'
-
-type TestHooks = { __talosIdleMs?: number; __talosIdleFreezeAt?: number; __talosIdleProbe?: Probe }
+import { type IdleRuntime, startIdle } from './runtime.ts'
 
 export function IdleAmphora() {
   const loc = useLocation()
@@ -27,9 +25,6 @@ export function IdleAmphora() {
   const rt = useRef<IdleRuntime | null>(null)
 
   useEffect(() => {
-    // the test hooks exist on the fake-mode build only (the browser specs'); a real build never reads them
-    const w = (import.meta.env.VITE_FAKE === '1' ? window : {}) as TestHooks
-    const hook = w.__talosIdleMs
     const rtn = startIdle({
       win: window,
       doc: document,
@@ -50,9 +45,7 @@ export function IdleAmphora() {
       onGone: onStageGone,
       root: () => document.querySelector<HTMLElement>('.app-root'),
       backdrop: BACKDROP,
-      delayMs: typeof hook === 'number' && hook > 0 ? hook : IDLE_DELAY_MS,
-      ...(typeof w.__talosIdleFreezeAt === 'number' ? { frozenAt: w.__talosIdleFreezeAt } : {}),
-      probe: w.__talosIdleProbe,
+      delayMs: IDLE_DELAY_MS,
     })
     rt.current = rtn
     return () => {

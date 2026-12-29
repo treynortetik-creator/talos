@@ -8,21 +8,17 @@ const LinkId = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 
 export const linkRouteDefs = {
   appLinkOpen: {
-    id: 'appLinkOpen',
     method: 'POST',
     path: '/api/link',
     auth: 'session',
-    owner: 'WP1',
     req: z.object({}),
     res: z.object({ id: LinkId }),
     note: 'spends the /ws rate limit; the first frame sent must be the hello, as on /ws',
   },
   appLinkSend: {
-    id: 'appLinkSend',
     method: 'POST',
     path: '/api/link/send',
     auth: 'session',
-    owner: 'WP1',
     req: z.object({
       id: LinkId,
       n: z.number().int().positive(),
@@ -32,11 +28,9 @@ export const linkRouteDefs = {
     note: 'one batch of frames, in order; batch `n` is taken once, a repeat answers 204 and does nothing; 404 unknown or not this session',
   },
   appLinkPoll: {
-    id: 'appLinkPoll',
     method: 'POST',
     path: '/api/link/poll',
     auth: 'session',
-    owner: 'WP1',
     req: z.object({ id: LinkId, n: z.number().int().positive() }),
     res: z.object({
       frames: z.array(z.string()),
