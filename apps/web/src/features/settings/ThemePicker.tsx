@@ -31,11 +31,10 @@ import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 
 const SAVED_OFFLINE = 'Saved. It applies on your other devices when your Mac is back.'
 
-/** Four chips: the page, the card and the accent in light, and the page in dark. */
-function Swatch({ id }: { id: StockThemeId }) {
-  const t = STOCK_THEMES.find((x) => x.name === id)
+function Swatch({ id, mode }: { id: StockThemeId; mode: ThemeMode }) {
+  const t = STOCK_THEMES.find((x) => x.name === id)?.[mode]
   if (!t) return null
-  const chips = [t.light['--bg'], t.light['--surface'], t.light['--accent'], t.dark['--bg']]
+  const chips = [t['--bg'], t['--surface'], t['--accent'], t['--text']]
   return (
     <span
       data-testid="theme-swatch"
@@ -75,7 +74,7 @@ function ThemeRow({
               'Custom'
             ) : (
               <>
-                <Swatch id={current} />
+                <Swatch mode={mode} id={current} />
                 {stockThemeLabel(current)}
               </>
             )}
@@ -102,7 +101,7 @@ function ThemeRow({
                 choose(mode, id)
               }}
             >
-              <Swatch id={id} />
+              <Swatch mode={mode} id={id} />
               {stockThemeLabel(id)}
               {id === 'talos' && <span className="font-normal">(default)</span>}
             </Button>

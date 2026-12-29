@@ -32,7 +32,7 @@ import { PdfPreview } from '../threads/PdfPreview.tsx'
 import { useLinkableThreads } from '../threads/ThreadMentionText.tsx'
 import { parseDelimited } from '../threads/textFile.ts'
 import { CodeView } from './CodeView.tsx'
-import { EditDocument } from './DocumentEditor.tsx'
+import { EditDocument, useDocumentReload } from './DocumentEditor.tsx'
 import { type FilesUploader, UploadBar, useFilesUpload } from './FilesUpload.tsx'
 import { MENTION_TEXT, mentionText } from './mention.ts'
 import { OfficePreview } from './OfficePreview.tsx'
@@ -320,6 +320,7 @@ const AUTO_CHUNKS = Math.ceil(FILES_TEXT_MAX / FILES_TEXT_CHUNK) + 2
 function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
   const viewer = useRef<HTMLDivElement>(null)
   const v = b.viewing
+  const { notice, onReload } = useDocumentReload(v?.path, () => v && void b.view(v.path))
   const [source, setSource] = useState(false)
   // a cited line past what has been read: keep reading chunks until it is loaded. It stops when a read failed (Show more
   // retries) and after a fixed number of chunks, so a file that keeps changing cannot keep the pane reading. The count
@@ -346,6 +347,7 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
   }, [needMore, ok === null, ok?.text.length])
   return (
     <div ref={viewer} data-testid="files-viewer" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
+      {notice}
       {v === null ? (
         <p className="m-0 text-text-2">{FILES_TEXT.pick}</p>
       ) : v.state === 'loading' ? (
@@ -383,7 +385,7 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
                 key={v.path}
                 target={{ thread_id: b.threadId, path: v.path }}
                 part={{ ...v.file, text: v.text }}
-                onSaved={() => void b.view(v.path)}
+                onReload={onReload}
               />
             )}
           </div>

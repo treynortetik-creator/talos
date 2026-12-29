@@ -1,16 +1,14 @@
 // Which features a bridge lists in its hello, given what the relay it talks to said in its last `ready`.
 //   - At most FEATURES_MAX_V1 (20) unless that relay listed WIDE_FEATURES_FEATURE: an older relay refuses a longer hello.
-//   - Features every live relay has known for a while, and that only the relay reads (no app, no bridge), are retired:
-//     left out, and FEATURES_IMPLIED_FEATURE listed instead, but only to a relay that listed FEATURES_IMPLIED_FEATURE in its
-//     `ready` (it then reads the marker as all of IMPLIED_BRIDGE_FEATURES). An older relay still gets them by name.
-// Apps read every other bridge feature (presence.features), and the owner's phone build updates slowly, so none of those
-// is retired.
+//   - Only features the relay alone reads can share a marker, and only if the relay listed it in `ready`.
+//     Apps read presence.features by name, including older phone builds.
 import { NATIVE_ACT_DEVICE_FEATURE } from './act-device.ts'
 import { ATTEST_FEATURE } from './bridge-attest.ts'
 import { ACCOUNT_SWITCH_FEATURE, ASK_TABS_FEATURE, GENERIC_SELECT_FEATURE } from './dialog-card.ts'
 import { BROWSER_CLICK_MODS_FEATURE, BROWSER_POINT_FEATURE, BROWSER_VIEW_FEATURE } from './frames-browser.ts'
 import { CARD_CODE_FEATURE } from './frames-cards.ts'
 import { THREAD_TRACE_PAGE_FEATURE } from './frames-thread-trace.ts'
+import { MCP_SERVERS_FEATURE } from './mcp-servers.ts'
 import {
   FEATURES_MAX,
   FEATURES_MAX_V1,
@@ -18,9 +16,10 @@ import {
   READY_WIDE_FEATURE,
   WIDE_FEATURES_FEATURE,
 } from './models.ts'
+import { PEER_FEATURE } from './peer.ts'
 import { CARD_OPENS_FEATURE } from './permission-opens.ts'
 import { PLUGIN_ADD_TARGET_FEATURE } from './plugin-add.ts'
-import { PROBLEMS_FEATURE } from './problems.ts'
+import { PROBLEMS_FEATURE, PROBLEMS_INSTALL_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE } from './problems.ts'
 import { NATIVE_ACT_FEATURE } from './push-rich.ts'
 import { SESSION_THREAD_COMMANDS_FEATURE, SESSION_TURN_THREAD_FEATURE, USAGE_SPEND_FEATURE } from './session.ts'
 import { SIGNIN_CARD_FEATURE } from './signin-rules.ts'
@@ -53,6 +52,19 @@ export const IMPLIED_2_BRIDGE_FEATURES: readonly string[] = [
   ATTEST_FEATURE,
 ]
 
+/** Replaces both earlier markers when the bridge also has the optional report and peer services. */
+export const FEATURES_IMPLIED_3_FEATURE = 'features-implied/3'
+const IMPLIED_3_BRIDGE_FEATURES: readonly string[] = [
+  ...IMPLIED_BRIDGE_FEATURES,
+  ...IMPLIED_2_BRIDGE_FEATURES,
+  PROBLEMS_INSTALL_FEATURE,
+  PROBLEMS_OWN_ATTACHED_FEATURE,
+  PEER_FEATURE,
+  SESSION_THREAD_COMMANDS_FEATURE,
+  CARD_CODE_FEATURE,
+  MCP_SERVERS_FEATURE,
+]
+
 /**
  * What makes room, in this order, when a relay without FEATURES_IMPLIED_2_FEATURE would get too long a list: larger messages, the one nothing reads yet
  * (a plugin for one thread only), the themes such a relay's own app does not know, and then its offer of iris and harbor.
@@ -72,10 +84,14 @@ const SPARE_BRIDGE_FEATURES: readonly string[] = [
 export function helloFeatures(all: readonly string[], relay: readonly string[] | null): string[] {
   // Only a relay that routes point requests needs a slot for them in the hello.
   let list = all.filter((f) => f !== BROWSER_POINT_FEATURE || relay?.includes(f))
-  if (relay?.includes(FEATURES_IMPLIED_FEATURE))
-    list = [FEATURES_IMPLIED_FEATURE, ...list.filter((f) => !IMPLIED_BRIDGE_FEATURES.includes(f))]
-  if (relay?.includes(FEATURES_IMPLIED_2_FEATURE))
-    list = [...list.filter((f) => !IMPLIED_2_BRIDGE_FEATURES.includes(f)), FEATURES_IMPLIED_2_FEATURE]
+  if (relay?.includes(FEATURES_IMPLIED_3_FEATURE) && IMPLIED_3_BRIDGE_FEATURES.every((f) => list.includes(f))) {
+    list = [FEATURES_IMPLIED_3_FEATURE, ...list.filter((f) => !IMPLIED_3_BRIDGE_FEATURES.includes(f))]
+  } else {
+    if (relay?.includes(FEATURES_IMPLIED_FEATURE))
+      list = [FEATURES_IMPLIED_FEATURE, ...list.filter((f) => !IMPLIED_BRIDGE_FEATURES.includes(f))]
+    if (relay?.includes(FEATURES_IMPLIED_2_FEATURE))
+      list = [...list.filter((f) => !IMPLIED_2_BRIDGE_FEATURES.includes(f)), FEATURES_IMPLIED_2_FEATURE]
+  }
   if (!relay?.includes(WIDE_FEATURES_FEATURE)) return list.slice(0, FEATURES_MAX_V1)
   for (const spare of SPARE_BRIDGE_FEATURES) if (list.length > FEATURES_MAX) list = list.filter((f) => f !== spare)
   if (list.length > FEATURES_MAX && list.includes(READY_WIDE_FEATURE))
@@ -157,17 +173,18 @@ export function readyFeaturesFor(relay: readonly string[], reader: readonly stri
 /** True when `features` (a bridge hello's) has `feature`, by name or through a marker that stands for it. */
 export function bridgeHasFeature(features: readonly string[], feature: string): boolean {
   if (features.includes(feature)) return true
+  if (features.includes(FEATURES_IMPLIED_3_FEATURE) && IMPLIED_3_BRIDGE_FEATURES.includes(feature)) return true
   if (IMPLIED_BRIDGE_FEATURES.includes(feature)) return features.includes(FEATURES_IMPLIED_FEATURE)
   return IMPLIED_2_BRIDGE_FEATURES.includes(feature) && features.includes(FEATURES_IMPLIED_2_FEATURE)
 }
 
 /**
  * After `ready`: whether the hello that went out (`sent`) should be sent again as `helloFeatures(all, relay)`. Only when
- * it matters: the relay would have taken a feature `sent` left out, or `sent` leans on a marker (FEATURES_IMPLIED_FEATURE,
- * FEATURES_IMPLIED_2_FEATURE) and this relay does not read it (a relay rolled back since the last `ready`). A hello that merely names the retired ones is fine.
+ * it matters: the relay would have taken a feature `sent` left out, or the relay no longer reads a marker in `sent`
+ * after a rollback. A hello that merely names the retired ones is fine.
  */
 export function helloNeedsResend(all: readonly string[], sent: readonly string[], relay: readonly string[]): boolean {
-  for (const marker of [FEATURES_IMPLIED_FEATURE, FEATURES_IMPLIED_2_FEATURE])
+  for (const marker of [FEATURES_IMPLIED_FEATURE, FEATURES_IMPLIED_2_FEATURE, FEATURES_IMPLIED_3_FEATURE])
     if (sent.includes(marker) && !relay.includes(marker)) return true
   const want = helloFeatures(all, relay)
   return all.some((f) => bridgeHasFeature(want, f) && !bridgeHasFeature(sent, f))

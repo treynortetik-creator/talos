@@ -59,7 +59,10 @@ export {
   FILES_FOLDER_WORDING,
 } from './frames-files-folder.ts'
 export {
+  DocumentHistory,
+  type DocumentHistoryT,
   type DocumentTarget,
+  type DocumentVersion,
   EDIT_CHUNK,
   EDIT_MAX,
   EDIT_REFUSED,
@@ -73,6 +76,7 @@ export {
   FILES_PUT_MAX_BYTES,
   FILES_PUT_REFUSED_NAMES,
   FILES_PUT_WORDING,
+  VersionPart,
 } from './frames-files-put.ts'
 export {
   FILES_SENT_DAYS,

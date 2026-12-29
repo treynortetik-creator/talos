@@ -18,6 +18,7 @@ export function BrowserBar({
   act,
   embedded = false,
   pointing,
+  hint,
   onPoint,
   onClose,
 }: {
@@ -29,6 +30,7 @@ export function BrowserBar({
   /** In the pane column: the pane's title bar has the name and the Close. */
   embedded?: boolean
   pointing: boolean
+  hint?: string
   onPoint?(): void
   onClose(): void
 }) {
@@ -132,52 +134,63 @@ export function BrowserBar({
           {BROWSER_WORDS.refusedUrl}
         </p>
       )}
-      <nav
-        aria-label={BROWSER_WORDS.tabs}
-        data-testid="browser-tabs"
-        className="flex items-center gap-1 overflow-x-auto px-2 pb-1.5"
-      >
-        {tabs.map((t) => {
-          const name = t.title || BROWSER_WORDS.untitled
-          return (
-            <div
-              key={t.tab_id}
-              className={cn(
-                'flex min-h-11 shrink-0 items-center rounded-button border',
-                t.active ? 'border-accent bg-surface-2' : 'border-line',
-              )}
-            >
-              <button
-                type="button"
-                data-testid="browser-tab"
-                aria-current={t.active ? 'true' : undefined}
-                onClick={() => act({ type: 'tab', op: 'select', tab_id: t.tab_id })}
-                className="max-w-36 min-h-11 truncate rounded-button px-3 text-sm text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-              >
-                {name}
-              </button>
-              <button
-                type="button"
-                data-testid="browser-tab-close"
-                aria-label={BROWSER_WORDS.closeTab(name)}
-                onClick={() => act({ type: 'tab', op: 'close', tab_id: t.tab_id })}
-                className="grid min-h-11 min-w-11 place-items-center rounded-button text-text-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-              >
-                <IconClose width={16} height={16} />
-              </button>
-            </div>
-          )
-        })}
-        <Button
-          variant="ghost"
-          className={ICON}
-          aria-label={BROWSER_WORDS.newTab}
-          data-testid="browser-tab-new"
-          onClick={() => act({ type: 'tab', op: 'new' })}
+      <div className="relative">
+        {pointing && (
+          <p
+            role="status"
+            className="absolute inset-0 z-10 m-0 flex items-center bg-surface px-3 pb-1.5 text-sm text-text"
+          >
+            {hint}
+          </p>
+        )}
+        <nav
+          inert={pointing}
+          aria-label={BROWSER_WORDS.tabs}
+          data-testid="browser-tabs"
+          className="flex items-center gap-1 overflow-x-auto px-2 pb-1.5"
         >
-          <IconPlus />
-        </Button>
-      </nav>
+          {tabs.map((t) => {
+            const name = t.title || BROWSER_WORDS.untitled
+            return (
+              <div
+                key={t.tab_id}
+                className={cn(
+                  'flex min-h-11 shrink-0 items-center rounded-button border',
+                  t.active ? 'border-accent bg-surface-2' : 'border-line',
+                )}
+              >
+                <button
+                  type="button"
+                  data-testid="browser-tab"
+                  aria-current={t.active ? 'true' : undefined}
+                  onClick={() => act({ type: 'tab', op: 'select', tab_id: t.tab_id })}
+                  className="max-w-36 min-h-11 truncate rounded-button px-3 text-sm text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                >
+                  {name}
+                </button>
+                <button
+                  type="button"
+                  data-testid="browser-tab-close"
+                  aria-label={BROWSER_WORDS.closeTab(name)}
+                  onClick={() => act({ type: 'tab', op: 'close', tab_id: t.tab_id })}
+                  className="grid min-h-11 min-w-11 place-items-center rounded-button text-text-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                >
+                  <IconClose width={16} height={16} />
+                </button>
+              </div>
+            )
+          })}
+          <Button
+            variant="ghost"
+            className={ICON}
+            aria-label={BROWSER_WORDS.newTab}
+            data-testid="browser-tab-new"
+            onClick={() => act({ type: 'tab', op: 'new' })}
+          >
+            <IconPlus />
+          </Button>
+        </nav>
+      </div>
     </header>
   )
 }

@@ -120,20 +120,8 @@ describe('putting a file in the folder', () => {
 
 describe('the name', () => {
   test('hidden names, instruction files, separators and anything that is not a plain name are refused', async () => {
-    for (const n of [
-      '.env',
-      '.git',
-      'node_modules',
-      'NODE_MODULES',
-      '.claude',
-      'a/b',
-      '../x',
-      '..',
-      '.',
-      ' x',
-      'x ',
-      'a\nb',
-    ]) {
+    const hidden = ['.env', '.git', 'node_modules', 'NODE_MODULES', '.claude']
+    for (const n of [...hidden, 'a/b', '../x', '..', '.', ' x', 'x ', 'a\nb']) {
       const e = await fail(put(n))
       expect(e.message, n).toBe(FILES_PUT_WORDING.badName)
     }

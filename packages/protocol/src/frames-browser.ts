@@ -14,7 +14,7 @@ export const BROWSER_VIEW_FEATURE = 'browser-view/1'
 /** The bridge's hello lists this when it takes `mods` on a `click` (the schema is strict, so an older bridge refuses a click that has them). */
 export const BROWSER_CLICK_MODS_FEATURE = 'browser-click-mods/1'
 
-export const BROWSER_POINT_FEATURE = 'browser-point/1'
+export const BROWSER_POINT_FEATURE = 'browser-point/2'
 
 /** The largest side, in pixels, of a frame the Mac sends and of the area an open asks for. */
 export const BROWSER_SIZE_MAX = 4096
@@ -110,6 +110,7 @@ export const BrowserEvent = z.discriminatedUnion('type', [
     seq: INPUT_N,
     request: INPUT_N,
     take: z.literal(true).optional(),
+    prepare: z.literal(true).optional(),
   }),
   z.strictObject({ type: z.literal('move'), x: COORD, y: COORD }),
   z.strictObject({
@@ -196,7 +197,15 @@ export const BrowserPart = z.strictObject({
 export type BrowserPartT = z.infer<typeof BrowserPart>
 export const BrowserTabsFrame = strictFrame('browser.tabs', {
   view_id: BrowserViewId,
-  point: z.strictObject({ request: INPUT_N, part: BrowserPart.optional() }).optional(),
+  point: z
+    .strictObject({
+      request: INPUT_N,
+      part: BrowserPart.optional(),
+      jpeg: BrowserFrameFrame.shape.jpeg.optional(),
+      moved: z.literal(true).optional(),
+      ready: INPUT_N.optional(),
+    })
+    .optional(),
   tabs: z.array(BrowserTab).max(BROWSER_TABS_MAX),
 })
 /** The most megabytes the Mac may say a browser install takes. */

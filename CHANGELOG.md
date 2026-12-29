@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.85
+
+- **Hide private details** covers the terminal beside your chat too, until you press **Show the terminal**.
+- **Point at something** works on pages that keep moving, such as YouTube, and brings the words of drawn buttons along.
+- Talos's browser turns down requests for notifications, microphone, camera, location and nearby devices by itself, so that macOS doesn't ask you. It restarts once after this update.
+
+## 0.1.84
+
+- **Older versions** of a file or note you edited: look at one and bring it back. The text you have now is kept as a version too.
+- If your agent changed the file while you were editing, **Keep mine** saves right away, and **Take the new version** drops your changes after asking once.
+- The color samples for dark themes show the dark colors.
+
+## 0.1.83
+
+- Lists go on by themselves while you write: Return starts the next bullet, number or checkbox, and Return on an empty one ends the list. On a Mac, Tab indents.
+- Lists, headings and checkboxes you sent look like what they are. Your agent and **Copy** get exactly what you typed.
+
 ## 0.1.82
 
 - **Point at something** in Talos's browser: click or tap a part of a page, and a cut-out of it goes into your message, so you can ask about it. What you typed into the page's fields stays out.

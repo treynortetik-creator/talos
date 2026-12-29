@@ -2,7 +2,7 @@
 // The socket MemoryClient. Every call is one signed owner frame; the answer is a frame routed
 // back to this socket by `request_id`, and a refusal is an `error{ref}` that rejects with `TalosClientError`
 // (`memory_off`, `memory_not_found`, `mac_offline`, `rate_limited`). Reads are not queued: they need the Mac now.
-import { MemoryGraphResultFrame, newUlid } from '@talos-app/protocol'
+import { DocumentHistory, MemoryGraphResultFrame, newUlid } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import type { MemoryClient, MemoryGraph } from './v2Client.ts'
 
@@ -29,6 +29,7 @@ export function createSocketMemory(d: SocketMemoryDeps): MemoryClient {
       )
       return {
         text: f.text,
+        ...(f.history ? { history: DocumentHistory.safeParse(f.history).data } : {}),
         ...(f.read_only === true ? { readOnly: true } : {}),
         mime: f.mime,
         size: f.size,

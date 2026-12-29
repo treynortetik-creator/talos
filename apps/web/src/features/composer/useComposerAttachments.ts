@@ -30,6 +30,7 @@ import {
   uploadChips,
   useComposerStore,
 } from './composerStore.ts'
+import { replaceSelection } from './editText.ts'
 import { dropKept, keepWords } from './fileWords.ts'
 import { composeWithQuotes, type TerminalQuote } from './terminalQuote.ts'
 import {
@@ -272,15 +273,7 @@ export function useComposerAttachments(o: {
     insert(ta, pasted)
   }
   const insert = (ta: HTMLTextAreaElement, words: string) => {
-    // The editing command keeps the browser's undo stack, so one Undo restores what the paste replaced; a direct
-    // value write would wipe it. Where the command is unavailable, write the range ourselves.
-    let done = false
-    try {
-      done = document.execCommand('insertText', false, words)
-    } catch {
-      // fall through to the direct write
-    }
-    if (!done) ta.setRangeText(words, ta.selectionStart, ta.selectionEnd, 'end')
+    replaceSelection(ta, words)
     setText(ta.value) // the auto-grow effect runs off `text`
   }
   /** "Paste anyway" on a held paste: into the box where the caret was, as the paste would have gone. */

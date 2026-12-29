@@ -31,13 +31,13 @@ import { Markdown } from './Markdown.tsx'
 import { relayHolds } from './media.ts'
 import { PRESS_MS, REVEAL } from './messageRow.ts'
 import { NearView } from './NearView.tsx'
+import { OwnerText } from './OwnerText.tsx'
 import { QuietLines } from './QuietLines.tsx'
 import { quotesAtSelection } from './QuoteSelection.tsx'
 import { focusBox, quoteOf } from './quote.ts'
 import { runContextOf } from './runBlock.ts'
 import { SpeakButton } from './SpeakButton.tsx'
 import { SystemRowActions } from './SystemRowActions.tsx'
-import { ThreadMentionText } from './ThreadMentionText.tsx'
 import { useAgentName } from './useThreads.ts'
 
 function pageParts(m: MessageT) {
@@ -699,14 +699,10 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
             appLinks={m.author === 'agent'}
             readId={m.author === 'agent' ? m.id : undefined}
           />
+        ) : m.author === 'owner' ? (
+          <OwnerText text={m.text} threadId={m.thread_id} />
         ) : (
-          <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {m.author === 'owner' && m.text.includes('@') ? (
-              <ThreadMentionText text={m.text} threadId={m.thread_id} />
-            ) : (
-              m.text
-            )}
-          </p>
+          <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>
         )
       ) : null}
       {attachments.length > 0 && (

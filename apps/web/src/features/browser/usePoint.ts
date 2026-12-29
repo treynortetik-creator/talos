@@ -1,4 +1,4 @@
-import { type BrowserPartT, clipUnits } from '@talos-app/protocol'
+import { type BrowserPartT, b64urlDecode, clipUnits } from '@talos-app/protocol'
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalosClient } from '../../lib/client.ts'
@@ -11,26 +11,8 @@ type Position = { x: number; y: number }
 let nextRequest = 0
 const inside = (p: BrowserPartT, { x, y }: Position) => x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h
 
-// Compare only the part being sent. A video elsewhere on the page may change every picture.
-function matches(still: HTMLCanvasElement, live: HTMLCanvasElement, { x, y, w, h }: BrowserPartT) {
-  if (still.width !== live.width || still.height !== live.height) return false
-  const pixels = (el: HTMLCanvasElement) => el.getContext('2d')?.getImageData(x, y, w, h).data
-  const a = pixels(still)
-  const b = pixels(live)
-  if (!a || !b) return false
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
-  return true
-}
-
-function crop(canvas: HTMLCanvasElement, part: BrowserPartT, url: string, title: string): Promise<File | null> {
+function cutout(jpeg: string, part: BrowserPartT, url: string, title: string, width: number, height: number) {
   const { x, y, w, h, role, words } = part
-  const out = document.createElement('canvas')
-  out.width = w
-  out.height = h
-  const ctx = out.getContext('2d')
-  if (!ctx) return Promise.resolve(null)
-  ctx.drawImage(canvas, x, y, w, h, 0, 0, w, h)
-  const { width, height } = canvas
   const address = new URL(url)
   address.username = address.password = ''
   // Keep only a slash-led route for pages that put their path after a hash or question mark.
@@ -38,22 +20,17 @@ function crop(canvas: HTMLCanvasElement, part: BrowserPartT, url: string, title:
   const route = path.exec(address.hash) ?? path.exec(address.search)
   address.search = address.hash = ''
   const link = address.href + (route?.[0] ?? '')
-  const name = `Part of ${address.hostname.slice(0, 180)}.png`
-  return new Promise((resolve) =>
-    out.toBlob((blob) => {
-      if (!blob) return resolve(null)
-      const file = new File([blob], name, { type: blob.type })
-      browserPictures.set(file, {
-        title: clipUnits(
-          title.replaceAll(url, () => link),
-          300,
-        ),
-        ...(link.length <= 2000 ? { url: link } : {}),
-        text: `Selected ${role} at (${x}, ${y}), ${w} × ${h} in a ${width} × ${height} picture.\n${words}${link.length > 2000 ? `\n${link}` : ''}`,
-      })
-      resolve(file)
-    }, 'image/png'),
-  )
+  const name = `Part of ${address.hostname.slice(0, 180)}.jpg`
+  const file = new File([b64urlDecode(jpeg) as BlobPart], name, { type: 'image/jpeg' })
+  browserPictures.set(file, {
+    title: clipUnits(
+      title.replaceAll(url, () => link),
+      300,
+    ),
+    ...(link.length <= 2000 ? { url: link } : {}),
+    text: `Selected ${role} at (${x}, ${y}), ${w} × ${h} in a ${width} × ${height} picture.\n${words}${link.length > 2000 ? `\n${link}` : ''}`,
+  })
+  return file
 }
 
 export function usePoint(session: BrowserSession, canvas: RefObject<HTMLCanvasElement | null>, enabled: boolean) {
@@ -61,7 +38,8 @@ export function usePoint(session: BrowserSession, canvas: RefObject<HTMLCanvasEl
   const navigate = useNavigate()
   const still = useRef<HTMLCanvasElement>(null)
   const [frozen, setFrozen] = useState<BrowserSession['picture'] & { w: number; h: number }>()
-  const active = !!frozen
+  const [active, setActive] = useState(false)
+  const [retry, setRetry] = useState(false)
   const [part, setPart] = useState<BrowserPartT>()
   const [hint, setHint] = useState('')
   const pending = useRef<() => void>(() => {})
@@ -76,18 +54,46 @@ export function usePoint(session: BrowserSession, canvas: RefObject<HTMLCanvasEl
     clear()
     setHint('')
     setFrozen(undefined)
+    setActive(false)
+    setRetry(false)
   }, [clear])
-  // The stream keeps drawing and returning credit behind the still picture.
+  // Block input immediately, then freeze the first picture drawn after the pointer left.
   useLayoutEffect(() => {
-    if (!frozen) return
-    const frame = still.current
-    const live = canvas.current
-    const ctx = frame?.getContext('2d')
-    if (!frame || !live || !ctx || session.picture.seq !== frozen.seq) return stop()
-    frame.width = frozen.w
-    frame.height = frozen.h
-    ctx.drawImage(live, 0, 0)
-  }, [canvas, frozen, session, stop])
+    if (!active || frozen || retry || !enabled) return
+    const request = ++nextRequest
+    let raf = 0
+    // A late or failed reply must never turn a selection into a click on the page.
+    const failed = () => {
+      setHint(BROWSER_WORDS.retryPoint)
+      setRetry(true)
+    }
+    const timeout = setTimeout(failed, 4000)
+    const freeze = (ready: number) => {
+      const frame = still.current
+      const live = canvas.current
+      const ctx = frame?.getContext('2d')
+      if (!frame || !live || !ctx) return failed()
+      if (session.picture.seq < ready) {
+        raf = requestAnimationFrame(() => freeze(ready))
+        return
+      }
+      frame.width = live.width
+      frame.height = live.height
+      ctx.drawImage(live, 0, 0)
+      setFrozen({ ...session.picture, w: live.width, h: live.height })
+    }
+    const off = client.onFrame('browser.tabs', (f) => {
+      if (f.view_id !== session.id || f.point?.request !== request) return
+      if (f.point.ready) freeze(f.point.ready)
+      else failed()
+    })
+    if (!session.act({ type: 'point', prepare: true, request, seq: session.picture.seq, x: 0, y: 0 })) failed()
+    return () => {
+      clearTimeout(timeout)
+      cancelAnimationFrame(raf)
+      off()
+    }
+  }, [active, canvas, client, enabled, frozen, retry, session])
   useEffect(() => {
     if (!active) return
     if (!enabled) return stop()
@@ -105,6 +111,11 @@ export function usePoint(session: BrowserSession, canvas: RefObject<HTMLCanvasEl
     }
   }, [active, enabled, stop])
   const point = (pos: Position | null, take: boolean) => {
+    if (take && retry) {
+      setHint('')
+      setRetry(false)
+      return
+    }
     if (!frozen || busy.current) return
     if (!take && part && pos && inside(part, pos)) pending.current()
     else clear()
@@ -116,48 +127,36 @@ export function usePoint(session: BrowserSession, canvas: RefObject<HTMLCanvasEl
     busy.current = take
     const fail = (changed = false) => {
       clear()
-      if (take) setHint(changed ? BROWSER_WORDS.changedPart : BROWSER_WORDS.noPart)
+      if (take) {
+        setHint(changed ? BROWSER_WORDS.changedPart : BROWSER_WORDS.noPart)
+        if (changed) setFrozen(undefined)
+      }
     }
     const ask = () => {
-      const { seq, tab, url } = session.picture
+      const { tab, url } = session.picture
       if (tab !== frozen.tab || url !== frozen.url) return fail(true)
-      if (!session.act({ type: 'point', x, y, seq, request, ...(take ? { take: true as const } : {}) })) fail()
+      if (!session.act({ type: 'point', x, y, seq: frozen.seq, request, ...(take ? { take: true as const } : {}) }))
+        fail()
     }
     const timer = take ? undefined : setTimeout(ask, 45)
     const timeout = setTimeout(fail, 4000)
     let cancelled = false
-    const off = client.onFrame('browser.tabs', async (f) => {
+    const off = client.onFrame('browser.tabs', (f) => {
       if (cancelled || f.view_id !== session.id || f.point?.request !== request) return
       off()
       const p = f.point.part
-      const el = still.current
-      const live = canvas.current
-      const latest = session.receivedSeq
-      if (!el || !live || !p || !inside(p, pos) || p.x + p.w > el.width || p.y + p.h > el.height)
-        return fail(latest !== frozen.seq)
+      const now = session.picture
+      if (now.tab !== frozen.tab || now.url !== frozen.url) return fail(true)
+      if (!p || !inside(p, pos) || p.x + p.w > frozen.w || p.y + p.h > frozen.h) return fail(f.point.moved)
       try {
-        // A frame sent before the answer may still be decoding.
-        while (!cancelled && session.picture.seq < latest)
-          await new Promise<number>((resolve) => requestAnimationFrame(resolve))
-        if (cancelled) return
-        const now = session.picture
-        if (
-          take &&
-          part &&
-          inside(part, pos) &&
-          (part.role !== p.role || part.x !== p.x || part.y !== p.y || part.w !== p.w || part.h !== p.h)
-        )
-          return fail(true)
-        if (now.tab !== frozen.tab || now.url !== frozen.url || (now.seq !== frozen.seq && !matches(el, live, p)))
+        if (take && part && inside(part, pos) && (part.x !== p.x || part.y !== p.y || part.w !== p.w || part.h !== p.h))
           return fail(true)
         setPart(p)
         if (!take) return clearTimeout(timeout)
         const thread = captureThread(client, null)
-        if (!thread) return fail()
-        const file = await crop(el, p, frozen.url, frozen.title)
-        if (cancelled) return
+        if (!thread || !f.point.jpeg) return fail()
+        const file = cutout(f.point.jpeg, p, frozen.url, frozen.title, frozen.w, frozen.h)
         if (reset !== composerResets() || captureThread(client, null) !== thread) return stop()
-        if (!file) return fail()
         stop()
         useComposerStore.getState().dropFiles(thread, [file], { focus: true })
         const path = `/t/${encodeURIComponent(thread)}`
@@ -177,9 +176,7 @@ export function usePoint(session: BrowserSession, canvas: RefObject<HTMLCanvasEl
   return {
     toggle: () => {
       if (active) return stop()
-      const el = canvas.current
-      const picture = session.picture
-      if (el && enabled) setFrozen({ ...picture, w: el.width, h: el.height })
+      if (canvas.current && enabled) setActive(true)
     },
     frozen,
     still,

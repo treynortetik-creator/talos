@@ -14,10 +14,6 @@ function Pane() {
   return <FilesPane b={useFilesBrowser('general')} layout="pane" />
 }
 
-function PaneFilesZip() {
-  return <FilesPane b={useFilesBrowser('general')} layout="pane" />
-}
-
 // The Files pane's client side: an answer is checked against what was asked (the relay could write anything into it), a hidden
 // or malformed name is dropped rather than shown, and the pane layout is kept per thread on this device.
 describe('files client', () => {
@@ -56,14 +52,8 @@ describe('files client', () => {
     })
 
     it('a pdf keeps its media; a text kind never carries one', () => {
-      const media = {
-        media_id: 'md_x',
-        kind: 'file',
-        role: 'attachment',
-        mime: 'application/pdf',
-        name: 'a.pdf',
-        size: 9,
-      }
+      const pdf = { mime: 'application/pdf', name: 'a.pdf', size: 9 }
+      const media = { media_id: 'md_x', kind: 'file', role: 'attachment', ...pdf }
       const f = toFilesFile(
         { thread_id: 'general', path: 'a.pdf', kind: 'pdf', size: 9, mtime: 'x', truncated: false, media },
         'general',
@@ -406,7 +396,7 @@ describe('files zip', () => {
       read: async () => answer(over),
     }
     Object.defineProperty(c, 'files', { value: files, configurable: true })
-    renderWith(<PaneFilesZip />, c)
+    renderWith(<Pane />, c)
     fireEvent.click(await screen.findByRole('treeitem', { name: 'trip.zip' }))
   }
   const rows = () =>

@@ -1,8 +1,8 @@
-// Keys in the box: the `/` picker takes its keys first; Enter sends on a desktop keyboard, or Command+Enter where the
-// owner chose that (Shift+Enter is a newline, and on a phone Enter is always a newline).
+// The pickers take their keys first. Return continues a list. Elsewhere it sends on desktop unless the owner chose
+// Command+Return. Shift+Return and a phone's Return start a new line.
 
 import { ownValue } from '@talos-app/protocol'
-import { type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction, useRef } from 'react'
+import { type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction, useEffect, useRef } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { composerRequiresModifier, getSendShortcut } from '../../lib/sendShortcut.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
@@ -10,6 +10,7 @@ import { reactEscapeIntent } from '../../ui/keys.ts'
 import type { PickerItem, useSlashPicker } from '../session/SlashPicker.tsx'
 import { scrollTimeline, timelinePageKey, useTimelineScroller } from '../threads/timelineScroll.tsx'
 import { loadDraft, saveDraft } from './composerStore.ts'
+import { editList } from './listItem.ts'
 import type { ThreadMentionPickerState } from './ThreadMentionPicker.tsx'
 import type { Note } from './useComposerSend.ts'
 import type { ComposerStop } from './useComposerStop.ts'
@@ -195,8 +196,44 @@ export function useComposerKeyboard(o: {
   /** Enter or the Send button: a pick still waiting in the box runs as that pick, anything else goes as it reads. */
   const submit = () => void (picker.held ? choose(picker.held) : send())
 
+  // Some phone keyboards give only a native beforeinput for Return. Never infer a key from changed text
+  // (dictation, replacements and pastes), or edit a word the keyboard is still composing.
+  const composing = useRef(false)
+  const listReturn = useRef(false)
+  useEffect(() => {
+    const ta = taRef.current
+    if (!ta) return
+    const start = () => {
+      composing.current = true
+    }
+    const end = () => {
+      composing.current = false
+    }
+    const before = (e: InputEvent) => {
+      if (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph') return
+      if (e.isComposing || composing.current || !e.cancelable || e.defaultPrevented || !touchKeyboardOnly()) return
+      if (editList(ta, 'continue')) {
+        e.preventDefault()
+        setText(ta.value)
+      }
+    }
+    ta.addEventListener('compositionstart', start)
+    ta.addEventListener('compositionend', end)
+    ta.addEventListener('blur', end)
+    ta.addEventListener('beforeinput', before)
+    return () => {
+      ta.removeEventListener('compositionstart', start)
+      ta.removeEventListener('compositionend', end)
+      ta.removeEventListener('blur', end)
+      ta.removeEventListener('beforeinput', before)
+    }
+  }, [taRef, setText])
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+    if (composing.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+    // Holding Return through the end of a list must never send the draft.
+    if (e.key === 'Enter' && e.repeat && listReturn.current) return e.preventDefault()
+    listReturn.current = false
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
       e.preventDefault() // never the browser's "save page"
       if (!e.repeat) saveForLater()
@@ -219,6 +256,15 @@ export function useComposerKeyboard(o: {
     if (!newline && picker.onKey(e.key, picker.guessing ? fillGuess : (it) => void choose(it), complete)) {
       e.preventDefault()
       return
+    }
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'Enter' || e.key === 'Tab')) {
+      const action = e.key === 'Enter' ? 'continue' : e.shiftKey ? 'outdent' : 'indent'
+      if (editList(e.currentTarget, action)) {
+        listReturn.current = e.key === 'Enter'
+        e.preventDefault()
+        setText(e.currentTarget.value)
+        return
+      }
     }
     // a modified or held Esc never acts (ui/keys.ts)
     const esc = cancelEdit || stop.can ? reactEscapeIntent(e, '') : 'ignore'

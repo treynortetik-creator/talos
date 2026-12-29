@@ -5,9 +5,12 @@
 // for the thread and path asked, an entry must be one plain name that is not hidden (the Mac never sends one; a forged one is
 // dropped, not shown), and a kind the app does not know shows as a file it cannot display.
 import {
+  b64urlDecode,
   b64urlEncode,
+  DocumentHistory,
   EDIT_CHUNK,
   EDIT_MAX,
+  editableLineEndings,
   FILES_FOLDER_ANSWER_MS,
   FILES_FOLDER_COUNT_MS,
   FILES_PUT_ANSWER_MS,
@@ -24,6 +27,7 @@ import {
   type SentFileT,
   sha256Hex,
   utf8,
+  VersionPart,
 } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import type { FilesClient, FilesFile, FilesListing, FilesSentPage } from './v2Client.ts'
@@ -94,6 +98,7 @@ export function toFilesFile(f: Record<string, unknown>, threadId: string, path: 
     threadId,
     path,
     kind,
+    ...(f.history ? { history: DocumentHistory.safeParse(f.history).data } : {}),
     ...(f.read_only === true ? { readOnly: true } : {}),
     size: count(f.size),
     mtime: typeof f.mtime === 'string' ? f.mtime : '',
@@ -136,6 +141,31 @@ export function createSocketFiles(d: SocketFilesDeps): FilesClient {
         'files.file',
       )
       return toFilesFile(f, threadId, path)
+    },
+    async version(target, version) {
+      const bytes = new Uint8Array(version.size)
+      let sha: string | undefined
+      for (let offset = 0; ; offset += EDIT_CHUNK) {
+        const f = VersionPart.parse(
+          await d.ask({ type: 'files.put', request_id: newUlid(), target, version, offset }, 'files.put_result'),
+        )
+        if (
+          f.version.id !== version.id ||
+          f.version.time !== version.time ||
+          f.version.size !== version.size ||
+          f.offset !== offset ||
+          (sha && sha !== f.sha)
+        )
+          return refuse()
+        sha = f.sha
+        const chunk = b64urlDecode(f.data)
+        if (chunk.length !== Math.min(EDIT_CHUNK, bytes.length - offset)) return refuse()
+        bytes.set(chunk, offset)
+        if (offset + chunk.length === bytes.length) break
+      }
+      if (bytes.includes(0) || sha256Hex(bytes) !== sha) return refuse()
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+      return editableLineEndings(text) ? text : refuse()
     },
     async edit(target, baseSha, text) {
       const bytes = utf8(text)

@@ -10,11 +10,12 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { FilesPane } from './FilesPane.tsx'
 import { THREAD_FILES_TITLE, threadFilesPath, useFeaturesKnown, useThreadFilesOn } from './threadFilesLink.ts'
-import { dirAt, shortRoot, useFilesBrowser } from './useFilesBrowser.ts'
+import { dirAt, shortRoot, useFileEditing, useFilesBrowser } from './useFilesBrowser.ts'
 
 export const THREAD_FILES_TEXT = {
   title: THREAD_FILES_TITLE,
   hint: "Each thread's folder on your Mac: look through it and add files.",
+  editHint: 'View, change and add files in each thread’s folder on your Mac.',
   folder: (thread: string) => `${thread} folder`,
   off: 'Your Mac does not share thread folders. Update Talos on your Mac to look through them here.',
   none: 'No threads yet.',
@@ -81,11 +82,14 @@ export function ThreadFilesScreen() {
 
 /** The threads whose folder can be opened. */
 function ThreadFolderList() {
+  const editing = useFileEditing()
   const all = useTalos((s) => s.threads) // filtered here: a selector that builds a new array re-renders forever
   const threads = all.filter((x) => !x.archived)
   return (
     <section aria-label={THREAD_FILES_TEXT.title} className="pt-1">
-      <p className="m-0 px-4 pb-2 text-sm text-text-2">{THREAD_FILES_TEXT.hint}</p>
+      <p className="m-0 px-4 pb-2 text-sm text-text-2">
+        {editing ? THREAD_FILES_TEXT.editHint : THREAD_FILES_TEXT.hint}
+      </p>
       {threads.length === 0 ? (
         <p className="m-0 px-4 text-sm text-text-2">{THREAD_FILES_TEXT.none}</p>
       ) : (

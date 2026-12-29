@@ -28,7 +28,7 @@ import {
 } from './frames-browser.ts'
 import { CARD_CODE_FEATURE, CardCodeFrame, CardCreateFrame, CardResolveFrame, CardUpdateFrame } from './frames-cards.ts'
 import { FilesFolderFrame, FilesFolderResultFrame } from './frames-files-folder.ts'
-import { FilesPutFrame, FilesPutResultFrame } from './frames-files-put.ts'
+import { DocumentHistory, FilesPutFrame, FilesPutResultFrame } from './frames-files-put.ts'
 import { FilesSentFrame, FilesSentListFrame } from './frames-files-sent.ts'
 import { MemoryGraphFrame, MemoryGraphResultFrame } from './frames-memory-graph.ts'
 import { MemoryFoldersFrame, MemoryFoldersResultFrame, MemoryRootsSetFrame } from './frames-memory-roots.ts'
@@ -997,6 +997,7 @@ export const MemoryReadFrame = ownerFrame('memory.read', {
 /** Byte-fit; `text` cut on a UTF-8 code-point boundary; `links` on the first chunk only (<= 128 KiB, dropped first). */
 export const MemoryFileFrame = frame('memory.file', {
   read_only: z.boolean().optional(),
+  history: DocumentHistory.optional(),
   request_id: Ulid,
   root_id: MemoryRootId,
   path: MemoryPath,
@@ -1117,6 +1118,7 @@ export const FilesReadFrame = ownerFrame('files.read', {
  */
 export const FilesFileFrame = frame('files.file', {
   read_only: z.boolean().optional(),
+  history: DocumentHistory.optional(),
   request_id: Ulid,
   thread_id: ThreadId,
   path: FilesPath,

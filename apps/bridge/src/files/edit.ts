@@ -18,6 +18,9 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import {
+  type DocumentHistoryT,
+  type DocumentTarget,
+  type DocumentVersion,
   EDIT_CHUNK,
   EDIT_MAX,
   EDIT_REFUSED,
@@ -98,42 +101,72 @@ function keepDetails(source: number, dest: number, seen: BigIntStats) {
 
 const historyDir = (home: string) => join(realpathSync(home), 'document-history')
 
+const historyAge = 90 * 86_400_000
+type Entry = DocumentVersion & { name: string; key: string; single: boolean }
+const newest = (a: Entry, b: Entry) => b.time - a.time || b.name.localeCompare(a.name)
+
 /** Include the single hash-named copy made by earlier builds. Ignore unrelated names and links. */
-export function pruneDocumentHistory(home: string, now: number, only?: string) {
-  const dir = historyDir(home)
+function* historyEntries(dir: string, only?: string): Generator<Entry> {
   if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() || realpathSync(dir) !== dir) return
-  const versions = new Map<string, { name: string; time: number }[]>()
   for (const name of readdirSync(dir)) {
     if (only && !name.startsWith(only)) continue
-    const match = /^([a-f0-9]{64})(?:-(\d+)-[0-9A-HJKMNP-TV-Z]{26})?$/.exec(name)
+    const match = /^([a-f0-9]{64})(?:-(\d+)-([0-9A-HJKMNP-TV-Z]{26}))?$/.exec(name)
     if (!match?.[1]) continue
-    const path = join(dir, name)
-    const st = lstatSync(path, { throwIfNoEntry: false })
+    const st = lstatSync(join(dir, name), { throwIfNoEntry: false })
     if (!st?.isFile()) continue
-    const time = match[2] ? Number(match[2]) : st.mtimeMs
-    if (now - time >= 90 * 86_400_000) unlinkSync(path)
+    const time = match[2] ? Number(match[2]) : Math.floor(st.mtimeMs)
+    yield { name, key: match[1], time, size: st.size, id: match[3] ?? 'original', single: st.nlink === 1 }
+  }
+}
+
+export function pruneDocumentHistory(home: string, now: number, only?: string) {
+  const dir = historyDir(home)
+  const versions = new Map<string, Entry[]>()
+  for (const entry of historyEntries(dir, only)) {
+    if (now - entry.time >= historyAge) unlinkSync(join(dir, entry.name))
     else {
-      const list = versions.get(match[1]) ?? []
-      list.push({ name, time })
-      versions.set(match[1], list)
+      const list = versions.get(entry.key) ?? []
+      list.push(entry)
+      versions.set(entry.key, list)
     }
   }
   for (const list of versions.values()) {
-    list.sort((a, b) => b.time - a.time || b.name.localeCompare(a.name))
+    list.sort(newest)
     for (const v of list.slice(20)) unlinkSync(join(dir, v.name))
   }
 }
 
-/** No file creation at the destination. Check the open file again immediately before the atomic rename. */
-function replaceDocument(home: string, path: string, f: Edit, bytes: Buffer, now: number) {
-  if (!editableDocument(path) || bytes.length > EDIT_MAX || !isText(bytes) || !editableLineEndings(bytes.toString()))
-    return refuse()
+function readBytes(fd: number, seen: BigIntStats) {
+  if (seen.size > BigInt(EDIT_MAX)) return refuse()
+  const b = Buffer.alloc(Number(seen.size))
+  for (let off = 0; off < b.length; ) {
+    const n = readSync(fd, b, off, b.length - off, off)
+    if (!n) return conflict()
+    off += n
+  }
+  if (!isSameOneNameFile(seen, fstatSync(fd, { bigint: true }))) return conflict()
+  return b
+}
+
+async function editPath(ctx: BridgeContext, t: DocumentTarget, size: number) {
+  if (!ctx.files?.available || !editableDocument(t.path)) return refuse()
+  const path =
+    'root_id' in t ? ctx.memory?.editPath?.(t.root_id, t.path, size) : await ctx.files.fencedFile(t.thread_id, t.path)
+  if (!path || ctx.files.refusesDropped(path) || !editableDocument(path)) return refuse()
+  return path
+}
+
+/** History and saves require the same writable, single-name document. */
+function withDocument<T>(
+  path: string,
+  use: (old: Buffer, stillCurrent: () => void, fd: number, seen: BigIntStats) => T,
+) {
   const dir = dirname(path)
   const { fd, oneName, seen } = openLooked(path, () =>
     openResolvedNoFollow(path, constants.O_NONBLOCK | constants.O_RDWR),
   )
   try {
-    if (!oneName || seen.size > BigInt(EDIT_MAX) || (seen.mode & 0o111n) !== 0n) return refuse()
+    if (!oneName || !(seen.mode & 0o200n) || (seen.mode & 0o111n) !== 0n) return refuse()
     // Check disk aliases too, on volumes that ignore case or certain characters.
     for (const name of [...FILES_PUT_REFUSED_NAMES, 'settings.json', 'settings.local.json', '.mcp.json']) {
       for (const spelling of [name, name.replace(/^[^.]+/, (stem) => stem.toUpperCase())]) {
@@ -141,28 +174,81 @@ function replaceDocument(home: string, path: string, f: Edit, bytes: Buffer, now
         if (other?.ino === seen.ino && other.dev === seen.dev) return refuse()
       }
     }
-    const current = () => {
-      const b = Buffer.alloc(Number(seen.size))
-      for (let off = 0; off < b.length; ) {
-        const n = readSync(fd, b, off, b.length - off, off)
-        if (!n) return conflict()
-        off += n
-      }
-      if (!isSameOneNameFile(seen, fstatSync(fd, { bigint: true }))) return conflict()
-      return b
-    }
-    const old = current()
+    const old = readBytes(fd, seen)
+    if (!isText(old) || !editableLineEndings(old.toString())) return refuse()
     const stillCurrent = () => {
-      if (!current().equals(old)) conflict()
+      if (!readBytes(fd, seen).equals(old)) conflict()
       const atPath = lstatSync(path, { bigint: true, throwIfNoEntry: false })
       if (!atPath || !isSameOneNameFile(seen, atPath)) conflict()
     }
-    if (!isText(old)) return refuse()
+    return use(old, stillCurrent, fd, seen)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function retained(ctx: BridgeContext, path: string) {
+  const dir = historyDir(ctx.paths.home)
+  const now = ctx.clock.now()
+  return [...historyEntries(dir, hash(path))]
+    .filter(
+      (v) => v.single && v.size <= EDIT_MAX && v.time >= 0 && v.time <= 8640000000000000 && now - v.time < historyAge,
+    )
+    .sort(newest)
+    .slice(0, 20)
+}
+
+/** Optional on the first part. Missing history must never stop a file from opening. */
+export async function documentHistory(ctx: BridgeContext, t: DocumentTarget): Promise<DocumentHistoryT | undefined> {
+  try {
+    if (!editableDocument(t.path) || !lstatSync(historyDir(ctx.paths.home), { throwIfNoEntry: false })?.isDirectory())
+      return
+    const path = await editPath(ctx, t, 0)
+    const versions = retained(ctx, path).map(({ id, time, size }) => ({ id, time, size }))
+    if (versions.length) return withDocument(path, (old) => ({ base: hash(old), versions }))
+  } catch {
+    return undefined
+  }
+}
+
+type VersionRead = Extract<FrameOf<'files.put'>, { version: DocumentVersion }>
+
+export async function readDocumentVersion(ctx: BridgeContext, { target, version, offset }: VersionRead) {
+  const path = await editPath(ctx, target, version.size)
+  return withDocument(path, (_old, stillCurrent) => {
+    // Only a name found under this document's hash can be opened.
+    const entry = retained(ctx, path).find(
+      (v) => v.id === version.id && v.time === version.time && v.size === version.size,
+    )
+    if (!entry || offset > entry.size || offset % EDIT_CHUNK) return refuse()
+    const copy = join(historyDir(ctx.paths.home), entry.name)
+    const { fd, seen, oneName } = openLooked(copy, () => openResolvedNoFollow(copy, constants.O_NONBLOCK))
+    try {
+      if (!oneName || seen.size !== BigInt(entry.size)) return refuse()
+      const bytes = readBytes(fd, seen)
+      if (!isText(bytes) || !editableLineEndings(bytes.toString())) return refuse()
+      stillCurrent()
+      return {
+        version,
+        offset,
+        sha: hash(bytes),
+        data: bytes.subarray(offset, offset + EDIT_CHUNK).toString('base64url'),
+      }
+    } finally {
+      closeSync(fd)
+    }
+  })
+}
+
+/** No file creation at the destination. Check the open file again immediately before the atomic rename. */
+function replaceDocument(home: string, path: string, f: Edit, bytes: Buffer, now: number) {
+  if (bytes.length > EDIT_MAX || !isText(bytes) || !editableLineEndings(bytes.toString())) return refuse()
+  const dir = dirname(path)
+  return withDocument(path, (old, stillCurrent, fd, seen) => {
     if (old.equals(bytes)) {
       stillCurrent()
       return false
     }
-    if (!editableLineEndings(old.toString())) return refuse()
     if (hash(old) !== f.base_sha) return conflict()
     const history = historyDir(home)
     mkdirSync(history, { recursive: true, mode: 0o700 })
@@ -183,9 +269,7 @@ function replaceDocument(home: string, path: string, f: Edit, bytes: Buffer, now
       // The rename succeeded. Regular upkeep retries cleanup.
     }
     return true
-  } finally {
-    closeSync(fd)
-  }
+  })
 }
 
 export const editKey = (thread: string) => `document-edits:${thread}`
@@ -210,12 +294,8 @@ export async function editDocument(ctx: BridgeContext, f: Edit) {
   const receipt = { edit_id: f.edit_id, received: bytes.length }
   if (!f.last) return { ...receipt, saved_sha: null }
   try {
-    const note = 'root_id' in t
-    const thread = note ? ctx.config.config.default_thread : t.thread_id
-    const path = note
-      ? ctx.memory?.editPath?.(t.root_id, t.path, bytes.length)
-      : await ctx.files.fencedFile(thread, t.path)
-    if (!path || ctx.files.refusesDropped(path)) return refuse()
+    const thread = 'root_id' in t ? ctx.config.config.default_thread : t.thread_id
+    const path = await editPath(ctx, t, bytes.length)
     if (replaceDocument(ctx.paths.home, path, f, bytes, ctx.clock.now())) {
       try {
         const key = editKey(thread)

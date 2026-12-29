@@ -35,9 +35,11 @@ import {
 import type { Clock } from '../clock.ts'
 import type { Logger } from '../log.ts'
 import type { Cdp, CdpEvent } from './cdp.ts'
-import { applyInput, type Geometry, type Pointer, releaseButtons } from './input.ts'
+import { applyInput, BUTTON_BITS, type Geometry, type Pointer, releaseButtons } from './input.ts'
 import { InstallError, NOT_INSTALLED_ON_MAC } from './install.ts'
-import { pointAt } from './point.ts'
+import { jpegSize, pointAt } from './point.ts'
+
+export { jpegSize }
 
 export const QUALITY = 60
 const QUALITY_STEP = 15
@@ -97,6 +99,19 @@ export type BrowserDeps = {
 
 type Tab = { url: string; title: string }
 type DrawnGeometry = Geometry & { url: string; seq: number }
+function samePage(g: DrawnGeometry | null, other: DrawnGeometry | null) {
+  return (
+    g &&
+    other &&
+    other.tabId === g.tabId &&
+    other.url === g.url &&
+    other.w === g.w &&
+    other.h === g.h &&
+    other.deviceWidth === g.deviceWidth &&
+    other.deviceHeight === g.deviceHeight &&
+    other.offsetTop === g.offsetTop
+  )
+}
 /** The newest picture waiting, as Chrome sent it. `cast` is which start of the screencast it came from. */
 type Held = { picture: Picture; bytes: number; cast: number; tabId: string }
 type View = {
@@ -132,6 +147,11 @@ type View = {
   inputs: Promise<void>
   /** Tab choices among them that have not been carried out yet. */
   tabOps: number
+  /** Picks waiting for an answer, including those still in the input queue. */
+  pointOps: number
+  keys: Set<string>
+  /** First drawn frame since the tab, URL or picture geometry changed. */
+  sameSince: number
   /** The owner's close was received: no new input is taken, and the view ends when the inputs received before it are done. */
   closing: boolean
   closeWait: unknown
@@ -154,24 +174,6 @@ type View = {
 }
 
 const env = (clock: Clock) => ({ v: 1 as const, id: newUlid(), ts: new Date(clock.now()).toISOString() })
-
-/** The width and height in a JPEG's frame header, or null when there is none to read. */
-export function jpegSize(b: Uint8Array): { w: number; h: number } | null {
-  if (b[0] !== 0xff || b[1] !== 0xd8) return null
-  let i = 2
-  while (i + 8 < b.length) {
-    if (b[i] !== 0xff) return null
-    const m = b[i + 1] as number
-    if (m === 0xff) i += 1
-    else if (m === 0x01 || (m >= 0xd0 && m <= 0xd9)) i += 2
-    else if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
-      const h = ((b[i + 5] as number) << 8) | (b[i + 6] as number)
-      const w = ((b[i + 7] as number) << 8) | (b[i + 8] as number)
-      return w > 0 && h > 0 ? { w, h } : null
-    } else i += 2 + (((b[i + 2] as number) << 8) | (b[i + 3] as number))
-  }
-  return null
-}
 
 /** Text cut to at most `max` UTF-8 bytes (and so at most `max` characters), never in the middle of one. */
 function clip(s: string, max: number): string {
@@ -266,6 +268,9 @@ export class BrowserService {
       chain: Promise.resolve(),
       inputs: Promise.resolve(),
       tabOps: 0,
+      pointOps: 0,
+      keys: new Set(),
+      sameSince: 0,
       closing: false,
       closeWait: null,
       held: null,
@@ -340,6 +345,14 @@ export class BrowserService {
     // taken now, whatever happens to it: it is never carried out a second time
     v.lastN = frame.n
     this.sweepDevices()
+    // Consume page input received during a pick here so it cannot run after the answer.
+    const duringPick = v.pointOps > 0
+    if (frame.ev.type === 'point') v.pointOps++
+    else if (
+      duringPick &&
+      (['click', 'down', 'move', 'wheel', 'text'].includes(frame.ev.type) || (frame.ev.type === 'key' && frame.ev.down))
+    )
+      return
     // One at a time. What the owner saw (the picture an input is aimed at) is read now; which tab the view is on is read when the
     // input's turn comes, so two quick Backs go back twice. An input sent after a tab choice waits for the move and reads the view
     // as it is then, not the picture of the tab being left.
@@ -363,41 +376,47 @@ export class BrowserService {
           const { request, seq, x, y } = frame.ev
           const g = saw.geometry
           const url = g?.url
-          const samePage = (other: DrawnGeometry | null) =>
-            g &&
-            other &&
-            other.tabId === g.tabId &&
-            other.url === url &&
-            other.w === g.w &&
-            other.h === g.h &&
-            other.deviceWidth === g.deviceWidth &&
-            other.deviceHeight === g.deviceHeight &&
-            other.offsetTop === g.offsetTop
           const current = () =>
             !v.closed &&
             !v.closing &&
             !v.behind &&
             v.session === target.sessionId &&
             v.tabId === target.tabId &&
-            samePage(v.geometry) &&
-            v.inflight.every((f) => samePage(f.geometry)) &&
+            g?.tabId === target.tabId &&
+            seq >= v.sameSince &&
+            samePage(g, v.geometry) &&
+            v.inflight.every((f) => samePage(g, f.geometry)) &&
             this.tabs.get(target.tabId)?.url === url
-          const part =
-            g && g.seq === seq && g.tabId === target.tabId && !saw.behind && !afterTab && url && current()
-              ? await pointAt(cdp, target.sessionId, g, url, x, y, frame.ev.take === true).catch(() => undefined)
-              : undefined
-          // Send any picture already waiting before the answer. The app compares the selected pixels
-          // with its still picture, so changes elsewhere do not invalidate the pick.
-          const ready = part && current() && (!v.held || (await this.waitForPicture(v)))
+          // A newer frame may be acknowledged while the signed input is in transit.
+          let answer: { ready?: number } | Awaited<ReturnType<typeof pointAt>>
+          if (g && seq <= g.seq && !saw.behind && !afterTab && url && current()) {
+            if (frame.ev.prepare) {
+              answer = await this.preparePoint(cdp, v, target.sessionId).catch(() => undefined)
+            } else {
+              answer = await pointAt(cdp, target.sessionId, g, url, x, y, frame.ev.take === true).catch(() => undefined)
+            }
+          }
           if (!v.closed)
             this.d.send({
               ...env(this.d.clock),
               type: 'browser.tabs',
               view_id: v.viewId,
               tabs: [],
-              point: { request, ...(ready && current() ? { part } : {}) },
+              point: { request, ...(current() ? answer : {}) },
             })
           return
+        }
+        // Check after earlier queued presses have actually reached this tab.
+        const ev = frame.ev
+        if (ev.type === 'up' && !(v.pointer.buttons & BUTTON_BITS[ev.button])) return
+        if (ev.type === 'key') {
+          if (!ev.down && !v.keys.has(ev.code)) return
+          if (!target.behind && target.geometry?.tabId === target.tabId) {
+            if (ev.down) {
+              if (v.keys.size >= 256 && !v.keys.has(ev.code)) return
+              v.keys.add(ev.code)
+            } else v.keys.delete(ev.code)
+          }
         }
         const { show } = await applyInput(cdp, target, frame.ev)
         if (show) await this.follow(v, show)
@@ -405,6 +424,7 @@ export class BrowserService {
         this.d.log.warn('browser input failed', { view_id: v.viewId, type: frame.ev.type })
       } finally {
         if (chooses) v.tabOps--
+        if (frame.ev.type === 'point') v.pointOps--
       }
     })
   }
@@ -417,6 +437,7 @@ export class BrowserService {
     if (v.closed) return
     const drawn = v.inflight.filter((f) => f.seq <= upto).at(-1)
     if (drawn) {
+      if (!samePage(v.geometry, drawn.geometry)) v.sameSince = drawn.seq
       v.geometry = drawn.geometry
       v.inflight = v.inflight.filter((f) => f.seq > upto)
       this.watchStall(v, true)
@@ -811,6 +832,7 @@ export class BrowserService {
     v.held = null
     this.forget(v)
     v.pointer.buttons = 0
+    v.keys.clear()
   }
 
   private leave(v: View): void {
@@ -949,6 +971,18 @@ export class BrowserService {
       },
       Math.max(1, Math.min(...due) - now),
     )
+  }
+
+  // Park outside the viewport and request a frame even if the page has stopped painting.
+  private async preparePoint(cdp: Cdp, v: View, session: string) {
+    if (v.pointer.buttons) return
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: -1, y: -1, button: 'none' }, session, 1500)
+    if (v.closed || v.closing || v.session !== session) return
+    if (!v.restarting) {
+      v.held = null
+      this.restart(v)
+    }
+    return (await this.waitForPicture(v)) ? { ready: v.seq } : undefined
   }
 
   private async waitForPicture(v: View): Promise<boolean> {

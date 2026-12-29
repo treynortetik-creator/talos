@@ -41,7 +41,7 @@ export function BrowserStage({
   touch: boolean
   /** The bridge takes `mods` on a click (browser-click-mods/1): an older one's strict schema refuses a click that has them. */
   clickMods: boolean
-  picker?: Pick<ReturnType<typeof usePoint>, 'point' | 'still' | 'part'>
+  picker?: Pick<ReturnType<typeof usePoint>, 'point' | 'still' | 'part'> & { preparing?: boolean }
   act(ev: BrowserEv): void
   /** The stage lost the keyboard (Shift+Escape, a click elsewhere): the keys still down must come up. */
   onBlur(): void
@@ -66,13 +66,20 @@ export function BrowserStage({
   const pointing = !!picker
   useLayoutEffect(() => {
     if (!pointing) return
+    const drag = gesture.current
+    if (drag?.dragging) {
+      const box = canvasRef.current?.getBoundingClientRect()
+      const { w, h, act } = live.current
+      const pos = box && frameCoordsClamped(box, w, h, drag.lastX, drag.lastY)
+      if (pos) act({ type: 'up', ...pos, button: 'left' })
+    }
     gesture.current = null
     firstClick.current = true
     resumeAt.current = Infinity
     return () => {
       resumeAt.current = performance.now() + 500
     }
-  }, [pointing])
+  }, [pointing, canvasRef])
 
   const box = (): Box | null => {
     const r = canvasRef.current?.getBoundingClientRect()
@@ -172,6 +179,8 @@ export function BrowserStage({
       if (from) act({ type: 'down', x: from.x, y: from.y, button: 'left' })
     }
     const p = at(e.clientX, e.clientY, true)
+    g.lastX = e.clientX
+    g.lastY = e.clientY
     if (p) act({ type: 'move', x: p.x, y: p.y })
   }
   const onPointerUp = (e: React.PointerEvent) => {
@@ -270,6 +279,7 @@ export function BrowserStage({
       {picker && (
         <canvas
           ref={picker.still}
+          hidden={picker.preparing}
           className="pointer-events-none absolute inset-0 size-full bg-[#0a0a0a] object-contain"
         />
       )}

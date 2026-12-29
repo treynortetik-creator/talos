@@ -1,9 +1,9 @@
 // What the Files pane knows about a thread's folder: the folders it has listed (asked of the Mac one at a time, as they are
 // opened, or looked through for the filter), which are open, the filter, and the file on view (text comes in chunks; "Show
 // more" asks for the next one).
-import { FILES_PUT_FEATURE, FILES_WORDING } from '@talos-app/protocol'
+import { FILES_EDIT_FEATURE, FILES_PUT_FEATURE, FILES_WORDING } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { TalosClientError, useTalosClient } from '../../lib/client.ts'
+import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { macWords } from '../../lib/hostWords.ts'
 import { type FilesFile, type FilesListing, useFeature } from '../../lib/v2Client.ts'
 
@@ -20,8 +20,8 @@ export type Row = { path: string; name: string; kind: 'dir' | 'file'; depth: num
 export const FILES_TEXT = {
   title: 'Files',
   subtitle: 'read-only',
-  /** On a Mac that takes uploads (files-put/1): files can be added, never changed or deleted. */
   subtitleUploads: 'view and add files',
+  subtitleEdits: 'View, change and add files',
   filter: 'Filter files',
   loading: 'Loading…',
   retry: 'Try again',
@@ -110,9 +110,17 @@ export const allListed = (dirs: Record<string, DirState>): boolean =>
 export const anyCut = (dirs: Record<string, DirState>): boolean =>
   Object.values(dirs).some((d) => d.state === 'ok' && (d.listing.more > 0 || Boolean(d.listing.partial)))
 
+export function useFileEditing() {
+  const feature = useFeature(FILES_EDIT_FEATURE)
+  const server = useTalos((s) => s.relayFeatures.includes(FILES_EDIT_FEATURE))
+  const files = useTalosClient().files
+  return feature !== 'off' && server && Boolean(files?.edit)
+}
+
 export function useFilesBrowser(threadId: string) {
   const files = useTalosClient().files
   const uploads = useFeature(FILES_PUT_FEATURE) !== 'off' && Boolean(files?.put)
+  const editing = useFileEditing()
   const [dirs, setDirs] = useState<Record<string, DirState>>({})
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [filter, setFilter] = useState('')
@@ -305,7 +313,12 @@ export function useFilesBrowser(threadId: string) {
         }
         if (generation.current !== mine || want.current !== v.path || current.current !== threadId) return
       }
-      setViewing({ ...v, file: next, text: v.text + (next.text ?? ''), loadingMore: false })
+      setViewing({
+        ...v,
+        file: { ...next, history: v.file.history },
+        text: v.text + (next.text ?? ''),
+        loadingMore: false,
+      })
     } catch (e) {
       // what was read stays on screen; the failure is shown beside it and Show more asks for the same offset again
       if (generation.current === mine && want.current === v.path && current.current === threadId)
@@ -336,7 +349,7 @@ export function useFilesBrowser(threadId: string) {
     reload: (path: string) => void load(path),
     threadId,
     /** What the pane's title line says it does. */
-    subtitle: uploads ? FILES_TEXT.subtitleUploads : FILES_TEXT.subtitle,
+    subtitle: !uploads ? FILES_TEXT.subtitle : editing ? FILES_TEXT.subtitleEdits : FILES_TEXT.subtitleUploads,
     clearView,
   }
 }

@@ -7,7 +7,9 @@ import {
   type AttachmentRefT,
   type BugReportBodyT,
   type BugReportDestinationT,
+  type DocumentHistoryT,
   type DocumentTarget,
+  type DocumentVersion,
   type FilesSentFiltersT,
   type FilesZipEntryT,
   HEALTH_FEATURE,
@@ -72,6 +74,7 @@ export interface MemoryClient {
     mtime: string
     sha256: string
     readOnly?: boolean
+    history?: DocumentHistoryT
     nextOffset: number | null
     links?: MemoryLinkT[]
   }>
@@ -175,6 +178,7 @@ export type FilesListing = {
 /** One file of a thread's folder: text (a chunk of it), an image (an attachment to load), or something the pane cannot show. */
 export type FilesFile = {
   readOnly?: boolean
+  history?: DocumentHistoryT
   threadId: string
   path: string
   kind: 'text' | 'image' | 'pdf' | 'office' | 'zip' | 'binary'
@@ -195,6 +199,7 @@ export type FilesFile = {
 }
 
 export interface FilesClient {
+  version?(target: DocumentTarget, version: DocumentVersion): Promise<string>
   edit?(target: DocumentTarget, baseSha: string, text: string): Promise<void>
   /** `files.list` -> `files.listing`. Rejects with `TalosClientError` (`bad_frame` with the Mac's sentence, `mac_offline`, ...). */
   list(threadId: string, path: string): Promise<FilesListing>

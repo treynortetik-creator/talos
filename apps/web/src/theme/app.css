@@ -193,6 +193,16 @@ a {
 .prose-talos li {
   margin: 0.2em 0;
 }
+/* Sent messages already include the blank lines the writer typed. */
+.owner-text :is(ul, ol, li) {
+  margin-block: 0;
+}
+.owner-text > :is(h1, h2, h3, h4) {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 700;
+  line-height: inherit;
+}
 /* the paragraph being read aloud (features/threads/readMark.ts); the shadow gives it air without moving a line */
 .prose-talos [data-reading] {
   border-radius: 2px;

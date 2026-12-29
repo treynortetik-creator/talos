@@ -165,6 +165,7 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
           status={view.phase === 'opening' ? BROWSER_WORDS.opening : (picker.frozen?.title ?? title)}
           url={picker.frozen?.url ?? url}
           pointing={picker.active}
+          hint={picker.hint || (touch ? BROWSER_WORDS.tapPart : BROWSER_WORDS.clickPart)}
           onPoint={
             enabled
               ? () => {
@@ -201,11 +202,6 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
           onInstall={() => open(true)}
         />
       )}
-      {picker.active && (
-        <p role="status" className="bg-surface px-3 py-1.5 text-sm text-text">
-          {picker.hint || (touch ? BROWSER_WORDS.tapPart : BROWSER_WORDS.clickPart)}
-        </p>
-      )}
       <BrowserStage
         canvasRef={canvasRef}
         w={picker.frozen?.w ?? w}
@@ -213,7 +209,7 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
         shown={live}
         touch={touch}
         clickMods={clickMods}
-        picker={picker.active ? picker : undefined}
+        picker={picker.active ? { ...picker, preparing: !picker.frozen } : undefined}
         act={act}
         onBlur={() => session.releaseKeys()}
       />

@@ -100,6 +100,27 @@ const target = z.union([
 ])
 export type DocumentTarget = z.infer<typeof target>
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
+// The first signed read carries the list when available. Only a signed request can fetch a part.
+const version = z.strictObject({
+  id: z.union([Ulid, z.literal('original')]),
+  time: z.int().min(0).max(8640000000000000),
+  size: z.int().min(0).max(EDIT_MAX),
+})
+export const DocumentHistory = z.object({ base: digest, versions: z.array(version).min(1).max(20) })
+export type DocumentHistoryT = z.infer<typeof DocumentHistory>
+export type DocumentVersion = z.infer<typeof version>
+const part = {
+  request_id: Ulid,
+  version,
+  offset: z.int().min(0).max(EDIT_MAX),
+}
+const VersionRead = ownerFrame('files.put', { ...part, target })
+const data = z
+  .string()
+  .max((EDIT_CHUNK * 4) / 3)
+  .regex(/^[A-Za-z0-9_-]*$/)
+export const VersionPart = frame('files.put_result', { ...part, sha: digest, data })
+
 const Edit = ownerFrame('files.put', {
   request_id: Ulid,
   edit_id: Ulid,
@@ -108,10 +129,7 @@ const Edit = ownerFrame('files.put', {
   sha: digest,
   offset: z.int().min(0).max(EDIT_MAX),
   last: z.boolean(),
-  data: z
-    .string()
-    .max((EDIT_CHUNK * 4) / 3)
-    .regex(/^[A-Za-z0-9_-]*$/),
+  data,
 })
 const Edited = frame('files.put_result', {
   request_id: Ulid,
@@ -119,5 +137,5 @@ const Edited = frame('files.put_result', {
   received: z.int().min(0).max(EDIT_MAX),
   saved_sha: digest.nullable(),
 })
-export const FilesPutFrame = z.union([Upload, Edit])
-export const FilesPutResultFrame = z.union([Created, Edited])
+export const FilesPutFrame = z.union([Upload, Edit, VersionRead])
+export const FilesPutResultFrame = z.union([Created, Edited, VersionPart])

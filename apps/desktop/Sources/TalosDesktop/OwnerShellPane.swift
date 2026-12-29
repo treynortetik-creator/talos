@@ -3,6 +3,24 @@ import Foundation
 import SwiftTerm
 import TalosDesktopCore
 
+/// Receive both events here instead of letting the button cell track the release outside the window guard.
+@MainActor
+final class TerminalRevealButton: NSButton {
+  var reveal: (() -> Void)?
+  override func mouseDown(with event: NSEvent) {
+    _ = (window as? WebNSWindow)?.terminalPress(self, event: event)
+    highlight(true)
+  }
+  override func mouseUp(with event: NSEvent) {
+    highlight(false)
+    if (window as? WebNSWindow)?.terminalPress(self, event: event) == true { reveal?() }
+  }
+  override func keyDown(with event: NSEvent) {
+    if (window as? WebNSWindow)?.terminalPress(self, event: event) == true { reveal?() }
+    else { super.keyDown(with: event) }
+  }
+}
+
 /// The owner's own shell in the Talos window's Terminal pane (docs/TERMINAL-PANE.md). The page leaves a slot and says where it
 /// is and which thread it belongs to; this view is laid over it. Each tab is the owner's login shell on a pty this app owns,
 /// started in the thread's folder. It is not the agent's terminal: nothing here attaches to `tmux -L talos`, and there is no
@@ -61,6 +79,7 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
     fileprivate let pulse = OutputPulse()
     /// One `runScript` at a time in this shell.
     fileprivate let gate = AsyncGate()
+    fileprivate var ranWhileCovered = false
     fileprivate init(id: Int, view: SafeTerminalView, folder: String, title: String) {
       self.id = id
       self.view = view
@@ -98,6 +117,18 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
   let container = WindowBackgroundView(frame: .zero)
   private let strip = NSStackView()
   private let holder = NSView()
+  private let reveal = TerminalRevealButton(title: "Show the terminal", target: nil, action: nil)
+  private let cover = NSStackView()
+  private let runNotice = NSTextField(labelWithString: "Something ran here.")
+  private var revealed: Int?
+  var hidePrivateDetails = false {
+    didSet {
+      guard oldValue != hidePrivateDetails else { return }
+      revealed = nil
+      if hidePrivateDetails { releaseKeyboard() }
+      layoutTabs()
+    }
+  }
   private let note = NSTextField(wrappingLabelWithString: "")
   private var threads: [String: Shells] = [:]
   private var nextTab = 1
@@ -119,6 +150,22 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
       v.translatesAutoresizingMaskIntoConstraints = false
       container.addSubview(v)
     }
+    let label = NSTextField(wrappingLabelWithString: "The terminal is hidden while private details are hidden.")
+    label.alignment = .center
+    cover.orientation = .vertical
+    cover.alignment = .centerX
+    cover.translatesAutoresizingMaskIntoConstraints = false
+    cover.isHidden = true
+    cover.addArrangedSubview(label)
+    cover.addArrangedSubview(runNotice)
+    cover.addArrangedSubview(reveal)
+    holder.addSubview(cover)
+    reveal.reveal = { [weak self] in
+      guard let self, self.hidePrivateDetails, let thread = self.showing,
+        let tab = self.selectedTab(thread), tab.id == self.reveal.tag else { return }
+      revealed = tab.id
+      layoutTabs()
+    }
     note.textColor = .secondaryLabelColor
     note.translatesAutoresizingMaskIntoConstraints = false
     note.isHidden = true
@@ -132,6 +179,10 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
       holder.leadingAnchor.constraint(equalTo: container.leadingAnchor),
       holder.trailingAnchor.constraint(equalTo: container.trailingAnchor),
       holder.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+      cover.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+      cover.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 8),
+      cover.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -8),
+      label.widthAnchor.constraint(equalTo: cover.widthAnchor),
       note.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 12),
       note.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -12),
       note.topAnchor.constraint(equalTo: holder.topAnchor, constant: 12),
@@ -149,6 +200,7 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
     let switched = showing != thread
     if switched {
       releaseKeyboard()
+      revealed = nil
       showing = thread
       note.isHidden = true  // the note was the other thread's
     }
@@ -169,6 +221,7 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
   func hide() {
     guard showing != nil || container.superview != nil else { return }
     releaseKeyboard()
+    revealed = nil
     showing = nil
     container.removeFromSuperview()
   }
@@ -221,6 +274,10 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
     }
     guard now() < deadline else { return .refused(.busy) }
     put(PaneRun.bytes(script: ticket.script), in: v)
+    if !cover.isHidden {
+      tab.ranWhileCovered = true
+      runNotice.isHidden = false
+    }
     return .wrote
   }
 
@@ -251,7 +308,7 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
     guard let thread = showing, threads[thread]?.tabs.contains(where: { $0.id == sender.tag }) == true else { return }
     threads[thread]?.selected = sender.tag
     layoutTabs()
-    if let v = selectedTab(thread)?.view { v.window?.makeFirstResponder(v) }
+    if let v = selectedTab(thread)?.view, !v.isHidden { v.window?.makeFirstResponder(v) }
   }
 
   @objc private func closePressed(_ sender: NSButton) {
@@ -294,6 +351,7 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
     let shell = source.shell()
     let env = source.environment()
     let v = SafeTerminalView(frame: holder.bounds)
+    v.isHidden = hidePrivateDetails
     v.autoresizingMask = [.width, .height]
     v.processDelegate = self
     shells.started += 1
@@ -307,7 +365,7 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
     v.startProcess(
       executable: shell.executable, args: source.args, environment: env.keys.sorted().map { "\($0)=\(env[$0] ?? "")" },
       execName: shell.execName, currentDirectory: folder)
-    if takeKeyboard { v.window?.makeFirstResponder(v) }
+    if takeKeyboard && !hidePrivateDetails { v.window?.makeFirstResponder(v) }
     return true
   }
 
@@ -371,19 +429,30 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
       v.removeFromSuperview()
     }
     for (_, shells) in threads { for t in shells.tabs { t.view.isHidden = true } }
-    guard let thread = showing, let shells = threads[thread] else { return }
-    for t in shells.tabs {
-      let b = NSButton(title: t.title, target: self, action: #selector(tabPressed(_:)))
+    guard let thread = showing, let shells = threads[thread] else { cover.isHidden = true; return }
+    if revealed != shells.selected { revealed = nil }
+    let selected = selectedTab(thread)
+    let covered = hidePrivateDetails && revealed == nil && selected != nil
+    cover.isHidden = !covered
+    if covered, let selected {
+      releaseKeyboard()
+      note.isHidden = true
+      reveal.tag = selected.id
+      runNotice.isHidden = !selected.ranWhileCovered
+    }
+    for (i, t) in shells.tabs.enumerated() {
+      let title = hidePrivateDetails ? (i == 0 ? "Terminal" : "Terminal \(i + 1)") : t.title
+      let b = NSButton(title: title, target: self, action: #selector(tabPressed(_:)))
       b.tag = t.id
       b.bezelStyle = .recessed
       b.setButtonType(.pushOnPushOff)
       b.state = t.id == shells.selected ? .on : .off
-      b.toolTip = t.folder
-      b.setAccessibilityLabel("Shell in \(t.folder)")
+      b.toolTip = hidePrivateDetails ? nil : t.folder
+      b.setAccessibilityLabel(hidePrivateDetails ? title : "Shell in \(t.folder)")
       let x = NSButton(title: "×", target: self, action: #selector(closePressed(_:)))
       x.tag = t.id
       x.isBordered = false
-      x.setAccessibilityLabel("Close shell \(t.title)")
+      x.setAccessibilityLabel("Close shell \(title)")
       strip.addArrangedSubview(b)
       strip.addArrangedSubview(x)
     }
@@ -393,9 +462,10 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
     plus.setAccessibilityLabel("New shell")
     plus.isEnabled = shells.tabs.count < ShellPane.maxTabsPerThread && liveShells < ShellPane.maxShells
     strip.addArrangedSubview(plus)
-    if let tab = selectedTab(thread) {
+    if let tab = selected {
+      if !covered { tab.ranWhileCovered = false }
       tab.view.frame = holder.bounds
-      tab.view.isHidden = false
+      tab.view.isHidden = covered
       note.isHidden = true
     } else if note.isHidden {
       say(Self.endedNote)

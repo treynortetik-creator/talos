@@ -86,11 +86,11 @@ enum SyntheticInputGuard {
   static func isTerminalTarget(_ event: NSEvent, in window: NSWindow? = nil) -> Bool {
     guard let w = window ?? event.window else { return false }
     switch event.type {
-    case .keyDown, .keyUp: return w.firstResponder is TerminalView
+    case .keyDown, .keyUp: return w.firstResponder is TerminalView || w.firstResponder is TerminalRevealButton
     default:
       var v = w.contentView?.superview?.hitTest(event.locationInWindow)
       while let x = v {
-        if x is TerminalView { return true }
+        if x is TerminalView || x is TerminalRevealButton { return true }
         v = x.superview
       }
       return false
@@ -256,6 +256,28 @@ final class WebNSWindow: NSWindow {
   func takeSettingPress(_ key: MacSettingKey) -> Bool {
     let pressed = settingsPress.take(key, now: activationClock())
     return pressed && isKeyForActivation()
+  }
+
+  /// Only the native cover button calls this. A press cannot carry across tabs or be used for Run.
+  func terminalPress(_ button: TerminalRevealButton, event: NSEvent) -> Bool {
+    guard button.window === self, !button.isHiddenOrHasHiddenAncestor, isKeyForActivation(),
+      SyntheticInputGuard.origin(of: event) == .human else { settingsPress.began(); return false }
+    let now = activationClock()
+    switch event.type {
+    case .leftMouseDown:
+      guard lastBroughtForwardAt.map({ now - $0 > PaneRun.activationSettleSeconds }) ?? true else { return false }
+      settingAimedAt()
+      settingsPress.terminalDown(button.tag, at: now)
+      return false
+    case .leftMouseUp:
+      return settingsPress.takeTerminal(button.tag, now: now) && button.bounds.contains(button.convert(event.locationInWindow, from: nil))
+    case .keyDown:
+      guard firstResponder === button, !event.isARepeat, Self.activationKeys.contains(event.keyCode) else { return false }
+      settingAimedAt()
+      settingsPress.terminalDown(button.tag, at: now)
+      return settingsPress.takeTerminal(button.tag, now: now)
+    default: return false
+    }
   }
 
   /// The page's "Use another server…" (Banners.tsx): a press of its own too.

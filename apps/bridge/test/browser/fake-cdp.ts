@@ -1,6 +1,7 @@
 // A stand-in Chrome for the browser panel's tests: a WebSocket server speaking the few DevTools methods the bridge uses. It
 // behaves like the real headless Chrome where the bridge depends on it: one tab is visible at a time, a screencast reports a
 // visibility change, no picture goes out while three are unacked, and an unknown method or session is an error.
+import { HIT_TEST } from '../../src/browser/point.ts'
 
 export type Call = { method: string; params: Record<string, unknown>; sessionId?: string }
 type Tab = { targetId: string; url: string; title: string; type: string }
@@ -8,6 +9,89 @@ type Cast = { targetId: string; on: boolean; params: Record<string, unknown>; un
 type Socket = { send(s: string): unknown; close(): void }
 
 const IN_FLIGHT = 3
+
+/** A button with its last letter clipped. An unrelated field can cover its right edge. */
+function picker() {
+  const world = {}
+  let covered = false
+  let spill = ''
+  let shift = 0
+  const box = () => ({ left: 40 + shift, top: 20, right: 120 + shift, bottom: 52, width: 80, height: 32 })
+  const button = {
+    closest: (selector: string) => (selector.startsWith('button') ? button : null),
+    matches: (selector: string) => selector.startsWith('button'),
+    checkVisibility: () => true,
+    getBoundingClientRect: box,
+    getElementsByTagName: () => [],
+    contains: (node: unknown) => node === button,
+    localName: 'save-button',
+    hasAttribute: () => false,
+  }
+  const child = { ...button, localName: 'div', matches: () => false, contains: () => false }
+  const host = { ...child, getBoundingClientRect: () => (spill ? { ...box(), width: 0 } : box()) }
+  const nested = { host: { ...host }, querySelectorAll: () => (spill === 'root child' ? [child] : []) }
+  const root = { host, querySelectorAll: () => [nested.host] }
+  const field = {
+    matches: (selector: string) => selector.includes('input'),
+    contains: () => false,
+    getElementsByTagName: () => (spill === 'field child' ? [child] : []),
+    getBoundingClientRect: () => ({ ...box(), left: covered ? 110 : 120, right: covered ? 190 : 200 }),
+  }
+  let text: { parentElement: typeof button; data: string; length: number }[]
+  let index = 0
+  let contents: unknown
+  const page = {
+    elementFromPoint: (x: number, y: number) =>
+      x >= box().left && x < box().right && y >= 20 && y < 52 ? button : null,
+    querySelectorAll: () => [button, host, field],
+    createTreeWalker: () => ({ nextNode: () => text.shift() }),
+    createRange: () => ({
+      selectNodeContents: (node: unknown) => {
+        contents = node
+      },
+      getClientRects: () =>
+        (spill === 'field text' && contents === field) || (spill === 'root text' && contents === nested) ? [box()] : [],
+      setStart: (_node: unknown, i: number) => {
+        index = i
+      },
+      setEnd: () => {},
+      getBoundingClientRect: () => ({
+        ...box(),
+        left: 40 + shift + index * 20,
+        right: 60 + shift + index * 20,
+        width: 20,
+      }),
+    }),
+  }
+  const style = () => ({
+    fontSize: '16px',
+    webkitTextSecurity: 'none',
+    webkitTextFillColor: 'rgb(0, 0, 0)',
+    textTransform: 'none',
+    opacity: '1',
+    filter: 'none',
+    maskImage: 'none',
+  })
+  // Run only the fixed hit test, never code from the socket.
+  const hit = new Function(
+    'document',
+    'location',
+    'NodeFilter',
+    'getComputedStyle',
+    'globalThis',
+    'scrollX',
+    'scrollY',
+    `return (${HIT_TEST})`,
+  )
+  return (url: string, cdp: FakeCdp, args: { value?: unknown; objectId?: string }[]) => {
+    covered = cdp.fieldOverButton
+    spill = cdp.spill
+    shift = args[9]?.value ? cdp.shiftOnCapture : 0
+    text = [{ parentElement: button, data: 'SaveX', length: 5 }]
+    const values = args.map((a) => (a.objectId === 'root' ? root : a.objectId === 'nested' ? nested : a.value))
+    return hit(page, new URL(url), { SHOW_TEXT: 4 }, style, world, 0, 300)(...values)
+  }
+}
 
 /** A JPEG as far as the bridge reads one: the start marker, a frame header with the size, filler up to `bytes`, the end marker. */
 export function fakeJpeg(width: number, height: number, bytes = 64, fill = 0x11): Uint8Array {
@@ -20,6 +104,13 @@ export function fakeJpeg(width: number, height: number, bytes = 64, fill = 0x11)
 
 export class FakeCdp {
   calls: Call[] = []
+  fieldOverButton = false
+  coverOnCapture = false
+  shiftOnCapture = 0
+  closedRoot = false
+  spill = ''
+  closeOnCapture = false
+  private pick = picker()
   tabs: Tab[] = []
   active = ''
   /** The browser's history for Page.getNavigationHistory. */
@@ -279,6 +370,39 @@ export class FakeCdp {
         if (!known(params.targetId)) return fail('No target with given id found')
         this.closeTab(String(params.targetId))
         return reply({ success: true })
+      case 'Page.captureScreenshot':
+        if (this.coverOnCapture) this.fieldOverButton = true
+        if (this.closeOnCapture) this.closedRoot = true
+        return reply({ data: Buffer.from(fakeJpeg(80, 32)).toString('base64') })
+      case 'Page.createIsolatedWorld':
+        return params.frameId === target ? reply({ executionContextId: 1 }) : fail('Unknown frame')
+      case 'Runtime.evaluate':
+        return params.contextId === 1 && params.expression === 'document'
+          ? reply({ result: { objectId: 'doc' } })
+          : fail('Unknown document')
+      case 'DOM.describeNode': {
+        if (params.objectId !== 'doc' || params.depth !== -1 || !params.pierce) return fail('Incomplete tree')
+        const nested = { nodeValue: '', shadowRootType: 'closed', backendNodeId: 9 }
+        const inner = { nodeValue: '', backendNodeId: 8, shadowRoots: [nested] }
+        const shadowRoots = this.closedRoot ? [{ ...nested, backendNodeId: 6, children: [inner] }] : []
+        const host = { nodeValue: '', backendNodeId: 7, shadowRoots }
+        const body = { nodeValue: '', childNodeCount: 1, children: [host] }
+        return reply({ node: { nodeType: 9, nodeValue: '', children: [body] } })
+      }
+      case 'DOM.resolveNode':
+        if (params.executionContextId !== 1) return fail('Unknown context')
+        if (params.backendNodeId === 6) return reply({ object: { objectId: 'root' } })
+        if (params.backendNodeId === 9) return reply({ object: { objectId: 'nested' } })
+        return fail('Unknown root')
+      case 'Runtime.releaseObjectGroup':
+        return reply({})
+      case 'Runtime.callFunctionOn': {
+        const tab = this.tabs.find((t) => t.targetId === target)
+        if (!tab || params.executionContextId !== 1 || params.functionDeclaration !== HIT_TEST)
+          return fail('Unknown call')
+        const value = this.pick(tab.url, this, params.arguments as { value: unknown }[])
+        return reply({ result: { value } })
+      }
       case 'Page.enable':
       case 'Emulation.setFocusEmulationEnabled':
         return reply({})

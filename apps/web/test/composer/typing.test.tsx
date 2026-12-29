@@ -14,6 +14,20 @@ import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
+function stubMedia(matches: (query: string) => boolean) {
+  vi.stubGlobal('matchMedia', (q: string) => ({
+    matches: matches(q),
+    media: q,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    onchange: null,
+    dispatchEvent: () => false,
+  }))
+  if (typeof window !== 'undefined') window.matchMedia = globalThis.matchMedia
+}
+
 // Enter in the message box: a computer sends, a touch keyboard starts a new line, Shift+Enter always starts a new line, and
 // Enter that confirms an input-method choice never sends. Help promises the touch and Shift rules.
 describe('enter key', () => {
@@ -24,17 +38,9 @@ describe('enter key', () => {
   })
 
   function pointer(coarse: boolean, finePointerToo = false) {
-    vi.stubGlobal('matchMedia', (q: string) => ({
-      matches: q.includes('any-pointer: fine') ? finePointerToo : q.includes('pointer: coarse') ? coarse : false,
-      media: q,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      onchange: null,
-      dispatchEvent: () => false,
-    }))
-    if (typeof window !== 'undefined') window.matchMedia = globalThis.matchMedia
+    stubMedia((q) =>
+      q.includes('any-pointer: fine') ? finePointerToo : q.includes('pointer: coarse') ? coarse : false,
+    )
   }
 
   // The box keeps a draft per thread, so every test uses its own thread and none inherits another's words.
@@ -179,10 +185,7 @@ describe('history recall older', () => {
   // What the Mac holds, oldest first; the device starts with only `held` of it (the newest rows).
   const BACKLOG = [
     row(1, 'owner', 'my last question'),
-    row(2, 'agent', 'answer one'),
-    row(3, 'agent', 'answer two'),
-    row(4, 'agent', 'answer three'),
-    row(5, 'agent', 'answer four'),
+    ...['one', 'two', 'three', 'four'].map((n, i) => row(i + 2, 'agent', `answer ${n}`)),
   ]
 
   function setup(held: MessageT[], pageSize = 2) {
@@ -240,6 +243,17 @@ describe('history recall older', () => {
   })
 })
 
+const messageBox = () => {
+  render(
+    <StorageProvider storage={createMemoryStorage()}>
+      <ClientProvider client={setup({})}>
+        <Composer threadId="general" placeholder="Message" />
+      </ClientProvider>
+    </StorageProvider>,
+  )
+  return screen.getByLabelText('Message')
+}
+
 // #1624: macOS turned pasted quotes, dashes and dots curly in the Mac app's message box, which broke commands and tables.
 // WebKit makes those swaps itself, and skips a box whose spellcheck is off (Editor::markAllMisspellingsAndBadGrammarInRanges).
 // jsdom has no text checker, so this pins the switch WebKit reads; the swap itself only happens on a real Mac.
@@ -248,17 +262,6 @@ describe('mac no smart punctuation', () => {
     cleanup()
     vi.restoreAllMocks()
   })
-
-  const messageBox = () => {
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={setup({})}>
-          <Composer threadId="general" placeholder="Message" />
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    return screen.getByLabelText('Message')
-  }
 
   describe('#1624 the message box and macOS smart punctuation', () => {
     it('has the text checker off in the Mac app, so pasted quotes, dashes and dots stay as they were', () => {
@@ -275,17 +278,7 @@ describe('page scroll 1728', () => {
 
   let n = 0
   function setup(reduced = false) {
-    vi.stubGlobal('matchMedia', (q: string) => ({
-      matches: reduced && q.includes('prefers-reduced-motion'),
-      media: q,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      onchange: null,
-      dispatchEvent: () => false,
-    }))
-    window.matchMedia = globalThis.matchMedia
+    stubMedia((q) => reduced && q.includes('prefers-reduced-motion'))
     const scroller = document.createElement('div')
     Object.defineProperty(scroller, 'clientHeight', { value: 500 })
     Object.defineProperty(scroller, 'scrollHeight', { value: 3000 })
@@ -325,15 +318,6 @@ describe('paste undo', () => {
     vi.restoreAllMocks()
   })
 
-  const mount = () =>
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={setup({})}>
-          <Composer threadId="general" placeholder="Message" />
-        </ClientProvider>
-      </StorageProvider>,
-    )
-
   const pasteInto = (ta: HTMLTextAreaElement, text: string) =>
     fireEvent.paste(ta, { clipboardData: { files: [], getData: (t: string) => (t === 'text/plain' ? text : '') } })
 
@@ -346,8 +330,7 @@ describe('paste undo', () => {
         return true
       })
       Object.defineProperty(document, 'execCommand', { value: exec, configurable: true, writable: true })
-      mount()
-      const ta = screen.getByLabelText('Message') as HTMLTextAreaElement
+      const ta = messageBox() as HTMLTextAreaElement
       fireEvent.change(ta, { target: { value: 'Keep this draft' } })
       ta.focus()
       ta.select()
@@ -422,14 +405,7 @@ describe('thread mention', () => {
 
   describe('the sent message', () => {
     const show = (text: string, author: 'owner' | 'agent' = 'owner') => {
-      const m = Message.parse({
-        id: 'm_01JBF3V7Q8K2M4N6P8R0S2T001',
-        thread_id: 'here',
-        author,
-        kind: 'text',
-        text,
-        created_at: '2026-10-28T15:00:00.000Z',
-      })
+      const m = msg('here', 1, author, text)
       renderWith(
         <MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />,
         client(),

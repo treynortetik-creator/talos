@@ -19,6 +19,9 @@ struct SettingsPressTests {
     #expect(taken([(.openAtLogin, 10.1), (.autoUpdate, 10.1)]) == [false, false], "another row, and the press is spent")
     #expect(taken([(.autoUpdate, 10)], clicked: false) == [false], "the page's word without an event of a person")
     #expect(taken([(.autoUpdate, 10.1)], before: { _ = $0.take(.autoUpdate, now: 10); $0.pressed(.autoUpdate) }) == [false], "one event, one press")
+    var tab = SettingsPress(); tab.terminalDown(1, at: 10); var other = tab
+    #expect(!other.takeTerminal(2, now: 10.1) && !other.takeTerminal(1, now: 10.1))
+    #expect(tab.takeTerminal(1, now: 10.1) && !tab.takeTerminal(1, now: 10.1))
     var held = SettingsPress(), none = SettingsPress()
     held.reached(at: 7); held.released(at: 10); held.pressed(.autoUpdate)
     none.released(at: 10); none.pressed(.autoUpdate)

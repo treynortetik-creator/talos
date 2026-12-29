@@ -1,6 +1,4 @@
-// The keeper of the one browser (src/browser/chrome.ts): how Chrome is launched, how the bridge knows the browser answering is the
-// one it started, when it refuses because the profile is another Chrome's, and keeping it alive. The process, the lock and the
-// version answer are made up; the real Chrome is in chrome-real.test.ts.
+// The process, lock and version answer are made up. The real browser is in chrome-real.test.ts.
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,33 +9,21 @@ import { findChromeForTesting } from '../../src/browser/find-chrome.ts'
 import { createLogger } from '../../src/log.ts'
 
 setDefaultTimeout(t(60_000))
-
 const URL_A = 'ws://127.0.0.1:9333/devtools/browser/aaaa-1111'
-
 class FakeProc implements ChromeProcess {
   signals: string[] = []
   private exits: Array<() => void> = []
   private errs: Array<(s: string) => void> = []
   exited = false
-  constructor(
-    readonly pid: number,
-    private readonly dieOn: readonly string[],
-  ) {}
+  constructor(readonly pid: number) {}
   kill(signal: 'SIGTERM' | 'SIGKILL') {
     this.signals.push(signal)
-    if (this.dieOn.includes(signal)) this.exit()
+    this.exit()
   }
-  onExit(fn: () => void) {
-    this.exits.push(fn)
-  }
-  onStderr(fn: (s: string) => void) {
-    this.errs.push(fn)
-  }
-  say(s: string) {
-    for (const fn of this.errs) fn(s)
-  }
+  onExit = (fn: () => void) => this.exits.push(fn)
+  onStderr = (fn: (s: string) => void) => this.errs.push(fn)
   announce(url = URL_A) {
-    this.say(`\nDevTools listening on ${url}\n`)
+    for (const fn of this.errs) fn(`\nDevTools listening on ${url}\n`)
   }
   exit() {
     if (this.exited) return
@@ -45,8 +31,7 @@ class FakeProc implements ChromeProcess {
     for (const fn of this.exits) fn()
   }
 }
-
-function box(over: Partial<ChromeKeeperDeps> & { dieOn?: string[] } = {}) {
+function box(over: Partial<ChromeKeeperDeps> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'talos-chrome-'))
   const profileDir = join(dir, 'profile')
   mkdirSync(profileDir)
@@ -58,25 +43,34 @@ function box(over: Partial<ChromeKeeperDeps> & { dieOn?: string[] } = {}) {
     commands: new Map<number, string>(),
     listeners: [] as number[],
     closes: [] as string[],
+    permissions: [] as unknown[],
+    reject: new Set<string>(),
     onClose: null as (() => void) | null,
   }
-  const logs: string[] = []
   const changes: boolean[] = []
   const deps: ChromeKeeperDeps = {
     clock,
-    log: createLogger(null, 'debug', (l) => void logs.push(l)),
+    log: createLogger(null, 'debug', () => {}),
     profileDir,
     port: 9333,
     binary: () => '/opt/chrome/Chrome',
     env: { HOME: '/home/alex', PATH: '/usr/bin', TALOS_APP_RELAY_URL: 'https://relay.example.com', SECRET_TOKEN: 'x' },
     spawn: (bin, args, env) => {
-      const proc = new FakeProc(1000 + launches.length, over.dieOn ?? ['SIGTERM', 'SIGKILL'])
+      const proc = new FakeProc(1000 + launches.length)
       launches.push({ bin, args, env, proc })
       world.alive.add(proc.pid)
       proc.onExit(() => world.alive.delete(proc.pid))
       return proc
     },
     fetchVersion: async () => world.version,
+    connect: async () => ({
+      async send<T>(method: string, params?: Record<string, unknown>) {
+        world.permissions.push([method, params])
+        if (Array.isArray(params?.permissions) && params.permissions.some((p) => world.reject.has(p))) throw new Error()
+        return {} as T
+      },
+      close() {},
+    }),
     hostname: () => 'owner-mac',
     pidAlive: (pid) => world.alive.has(pid),
     pidCommand: async (pid) => world.commands.get(pid) ?? null,
@@ -88,7 +82,6 @@ function box(over: Partial<ChromeKeeperDeps> & { dieOn?: string[] } = {}) {
     ...over,
   }
   const keeper = new ChromeKeeper(deps)
-  /** A second keeper in the same made-up world: the next bridge. */
   const another = () => new ChromeKeeper(deps)
   keeper.onChange(() => changes.push(keeper.reachable))
   const lock = (host: string, pid: number) => {
@@ -101,20 +94,22 @@ function box(over: Partial<ChromeKeeperDeps> & { dieOn?: string[] } = {}) {
   const settle = async () => {
     for (let i = 0; i < 20; i++) await new Promise<void>((res) => setImmediate(res))
   }
-  const up = async () => {
+  const start = async (url = URL_A) => {
     keeper.start()
     await until(() => launches.length === 1, 'the launch')
-    launches[0]?.proc.announce()
-    await until(() => keeper.reachable, 'reachable')
+    launches[0]?.proc.announce(url)
   }
   const done = async () => {
     for (const l of launches) l.proc.exit()
     await keeper.stop()
     rmSync(dir, { recursive: true, force: true })
   }
-  return { keeper, another, clock, launches, world, logs, changes, profileDir, lock, unlock, until, settle, up, done }
+  const up = async () => {
+    await start()
+    await until(() => keeper.reachable, 'reachable')
+  }
+  return { keeper, another, clock, launches, world, changes, profileDir, lock, unlock, until, settle, start, up, done }
 }
-
 describe('launching', () => {
   test('headless, loopback only, on the given port and profile, with none of the bridge’s environment', async () => {
     const b = box()
@@ -122,46 +117,39 @@ describe('launching', () => {
     const l = b.launches[0] as (typeof b.launches)[number]
     expect(l.bin).toBe('/opt/chrome/Chrome')
     expect(l.args).toEqual([
-      '--headless=new',
-      '--remote-debugging-address=127.0.0.1',
-      '--remote-debugging-port=9333',
+      ...'--headless=new --remote-debugging-address=127.0.0.1 --remote-debugging-port=9333'.split(' '),
       `--user-data-dir=${b.profileDir}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--password-store=basic',
-      '--use-mock-keychain',
-      '--window-size=1280,900',
-      'about:blank',
+      ...'--no-first-run --no-default-browser-check --deny-permission-prompts'.split(' '),
+      ...'--disable-notifications --disable-media-stream --disable-geolocation'.split(' '),
+      '--disable-features=MediaRouter,CastMediaRouteProvider,DialMediaRouteProvider,CastStreaming',
+      '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+      '--disable-mdns',
+      ...'--password-store=basic --use-mock-keychain --window-size=1280,900 about:blank'.split(' '),
     ])
+    const permissions = ['clipboardSanitizedWrite', 'storageAccess']
+    expect(b.world.permissions).toEqual([['Browser.grantPermissions', { permissions }]])
     expect(l.env).toEqual({ HOME: '/home/alex', PATH: '/usr/bin' })
     expect(b.keeper.wsUrl).toBe(URL_A)
     expect(b.changes).toEqual([true])
     await b.done()
   })
-
   test('a different browser answering on the port is never taken for its own', async () => {
     const b = box()
     b.world.version = 'ws://127.0.0.1:9333/devtools/browser/someone-else'
-    b.keeper.start()
-    await b.until(() => b.launches.length === 1, 'the launch')
-    b.launches[0]?.proc.announce()
+    await b.start()
     await b.until(() => b.launches[0]?.proc.exited === true, 'it gives up on this one')
     expect(b.keeper.reachable).toBe(false)
     expect(b.keeper.wsUrl).toBeNull()
     await b.done()
   })
-
   test('refuses an address that is not on this computer', async () => {
     const b = box()
     b.world.version = 'ws://203.0.113.5:9333/devtools/browser/x'
-    b.keeper.start()
-    await b.until(() => b.launches.length === 1, 'the launch')
-    b.launches[0]?.proc.announce('ws://203.0.113.5:9333/devtools/browser/x')
+    await b.start(b.world.version)
     await b.settle()
     expect(b.keeper.reachable).toBe(false)
     await b.done()
   })
-
   test('says so when Chrome for Testing is not installed, and looks again', async () => {
     let bin: string | null = null
     const b = box({ binary: () => bin })
@@ -178,22 +166,21 @@ describe('launching', () => {
     await b.done()
   })
 })
-
 describe('the profile lock', () => {
-  const refused = async (b: ReturnType<typeof box>) => {
-    b.keeper.start()
-    await b.until(() => b.keeper.reason !== null, 'a reason')
-    await b.settle()
-    expect(b.launches).toEqual([])
-    expect(b.keeper.reachable).toBe(false)
-  }
-
-  test('another Chrome holding it: no launch, a plain reason, and a launch once it is free', async () => {
+  const held = (args: string) => {
     const b = box()
     b.lock('owner-mac', 4242)
     b.world.alive.add(4242)
-    b.world.commands.set(4242, '/Applications/Chrome --user-data-dir=/x --remote-debugging-pipe')
-    await refused(b)
+    b.world.commands.set(4242, `/x/Chrome ${args} --user-data-dir=${b.profileDir}`)
+    b.world.listeners = [4242]
+    b.keeper.start()
+    return b
+  }
+  test('another browser keeps the profile until it closes', async () => {
+    const b = held('--remote-debugging-pipe')
+    await b.until(() => b.keeper.reason !== null, 'a reason')
+    await b.settle()
+    expect([b.launches, b.keeper.reachable, b.world.closes]).toEqual([[], false, []])
     expect(b.keeper.reason).toBe(
       'Another Chrome (process 4242) is using the Talos browser profile. Quit it, or have it connect to this browser instead.',
     )
@@ -202,15 +189,23 @@ describe('the profile lock', () => {
     await b.until(() => b.launches.length === 1, 'the launch')
     await b.done()
   })
-
-  test('a browser an earlier bridge started on this port and profile is taken over, not launched twice', async () => {
-    const b = box()
-    b.lock('owner-mac', 4242)
-    b.world.alive.add(4242)
-    b.world.commands.set(4242, `/x/Chrome --headless=new --remote-debugging-port=9333 --user-data-dir=${b.profileDir}`)
-    b.world.listeners = [4242]
-    b.keeper.start()
+  const args = '--headless=new --remote-debugging-port=9333'
+  test('an older browser restarts with prompts off even if grants fail', async () => {
+    const b = held(args)
+    b.world.reject = new Set(['clipboardSanitizedWrite', 'storageAccess'])
+    await b.settle()
+    expect(b.world.closes).toEqual([URL_A])
+    b.unlock()
+    b.clock.advance(1000)
+    await b.up()
+    expect(b.launches[0]?.args).toEqual(expect.arrayContaining(['--deny-permission-prompts', '--restore-last-session']))
+    await b.done()
+  })
+  test('a browser with prompts off stays open and keeps the supported grant', async () => {
+    const b = held(`${args} --deny-permission-prompts`)
+    b.world.reject.add('clipboardSanitizedWrite')
     await b.until(() => b.keeper.reachable, 'reachable')
+    expect(b.world.permissions.at(-1)).toEqual(['Browser.grantPermissions', { permissions: ['storageAccess'] }])
     expect(b.launches).toEqual([])
     expect(b.keeper.wsUrl).toBe(URL_A)
     // it ends: noticed, and a new one is launched
@@ -221,11 +216,10 @@ describe('the profile lock', () => {
     await b.until(() => !b.keeper.reachable, 'down')
     await b.settle()
     b.clock.advance(1000)
-    await b.until(() => b.launches.length === 1, 'a launch')
+    await b.until(() => b.launches.length === 1, 'the launch')
     await b.done()
   })
 })
-
 describe('keeping it alive', () => {
   test('restarts after it ends, waiting longer each time, and from the start again after a good run', async () => {
     const b = box()
@@ -252,7 +246,6 @@ describe('keeping it alive', () => {
     await b.until(() => b.launches.length === delays.length + 2, 'soon again')
     await b.done()
   })
-
   test('stop leaves the browser on its port running, and the next bridge takes it over', async () => {
     const b = box()
     await b.up()
@@ -265,18 +258,18 @@ describe('keeping it alive', () => {
     expect(b.launches).toHaveLength(1)
     // the next bridge, with the same profile and port
     b.lock('owner-mac', 1000)
-    b.world.commands.set(1000, `/x/Chrome --headless=new --remote-debugging-port=9333 --user-data-dir=${b.profileDir}`)
+    b.world.commands.set(1000, `/x/Chrome ${b.launches[0]?.args.join(' ')}`)
     b.world.listeners = [1000]
     const next = b.another()
     next.start()
     await b.until(() => next.reachable, 'taken over')
     expect(next.wsUrl).toBe(URL_A)
+    expect(b.world.permissions).toHaveLength(2)
     expect(b.launches).toHaveLength(1)
     await next.stop()
     expect(b.world.closes).toEqual([])
     await b.done()
   })
-
   test('close ends the browser properly, so logins are saved, and nothing is launched again', async () => {
     const b = box()
     await b.up()
@@ -291,17 +284,11 @@ describe('keeping it alive', () => {
     await b.done()
   })
 })
-
 describe('finding Chrome for Testing', () => {
   test('takes the newest installed version, by number', () => {
     const home = mkdtempSync(join(tmpdir(), 'talos-chrome-home-'))
-    const at = (v: string) =>
-      join(
-        home,
-        'Library/Application Support/Talos/browsers/chrome',
-        v,
-        'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS',
-      )
+    const root = join(home, 'Library/Application Support/Talos/browsers/chrome')
+    const at = (v: string) => join(root, v, 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS')
     expect(findChromeForTesting(home)).toBeNull()
     for (const v of ['mac_arm-99.0.1.1', 'mac_arm-158.0.8127.88', 'mac_arm-158.0.900.1']) {
       mkdirSync(at(v), { recursive: true })

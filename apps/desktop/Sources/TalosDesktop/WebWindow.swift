@@ -51,7 +51,10 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   @Published private(set) var hidePrivateDetails = UserDefaults.standard.bool(forKey: "hidePrivateDetails") {
     didSet {
       UserDefaults.standard.set(hidePrivateDetails, forKey: "hidePrivateDetails")
-      if hidePrivateDetails != oldValue { TerminalWindowController.shared.privacyChanged() }
+      if hidePrivateDetails != oldValue {
+        shellPane.hidePrivateDetails = hidePrivateDetails
+        TerminalWindowController.shared.privacyChanged()
+      }
     }
   }
   @Published private(set) var threads: [WebToNative.Thread] = []
@@ -99,7 +102,11 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   var modalRect: TerminalViewRect?; var modalIsComposer = false; var controlRects: [TerminalViewRect] = []  // the page's sheet, or (composer) its message box; its buttons and links
   /// The owner's own shell laid over the page's Terminal pane slot (`shell_pane`, WebWindowShellPane.swift), and the slot the
   /// page last asked for. The page places it; it cannot type into it, read it, or choose what it runs.
-  let shellPane = OwnerShellPane()
+  private(set) lazy var shellPane: OwnerShellPane = {
+    let pane = OwnerShellPane()
+    pane.hidePrivateDetails = hidePrivateDetails
+    return pane
+  }()
   /// The one road for a pane Run into that shell (ShellRunChannel.swift, made in WebWindowShellPane.swift).
   private(set) lazy var runChannel = makeRunChannel()
   private(set) lazy var macSettings = makeMacSettingsDesk()  // one Settings: what the page asks of this Mac (MacSettingsBridge.swift)

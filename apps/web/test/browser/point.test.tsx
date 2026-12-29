@@ -10,8 +10,26 @@ it('a button inside a custom element can be picked unless the wrapper is a field
   page.elementFromPoint = () => button
   button.checkVisibility = () => true
   button.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10)
-  const pick = new Function('document', `return (${HIT_TEST})(5, 5, location.href, 10, 10, 10, 10, 0, false)`)
+  const pick = new Function('document', 'a', 'b', `return (${HIT_TEST})(5,5,location.href,10,10,10,10,0,a,b)`)
   expect(pick(page)?.role).toBe('button')
+  button.setAttribute('aria-label', 'Next')
+  pick(page, true)
+  expect(pick(page, true, true)?.part.words).toBe('Next')
+  pick(page, true)
+  button.getBoundingClientRect = () => new DOMRect(20, 0, 10, 10)
+  expect(pick(page, true, true)).toEqual({ moved: true })
+  const input = wrapper.appendChild(page.createElement('input'))
+  page.elementFromPoint = () => input
+  input.checkVisibility = button.checkVisibility
+  button.getBoundingClientRect = input.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10)
+  input.type = 'submit'
+  input.value = 'Next'
+  pick(page, true)
+  expect(pick(page, true, true)?.part.words).toBe('Next')
+  input.type = 'text'
+  expect(pick(page, true)).toBeUndefined()
+  input.remove()
+  page.elementFromPoint = () => button
   wrapper.setAttribute('role', 'textbox')
   expect(pick(page)).toBeUndefined()
   wrapper.removeAttribute('role')

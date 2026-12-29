@@ -7,7 +7,7 @@ import { useHostWords } from '../../lib/hostWords.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { IconChevron } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
-import { EditDocument } from '../files/DocumentEditor.tsx'
+import { EditDocument, useDocumentReload } from '../files/DocumentEditor.tsx'
 import { AskAboutNote, DocumentSelection } from './AskAboutNote.tsx'
 import { errorWords, MEMORY_TEXT } from './memoryText.ts'
 import { changedLine, type Note, type Notes } from './notes.ts'
@@ -63,6 +63,7 @@ export function NoteView({
     void load()
   }, [load])
 
+  const { notice, onReload } = useDocumentReload(path, load)
   const loadMore = useCallback(async () => {
     if (!mem || !note || note.nextOffset === null || more) return
     setMore(true)
@@ -133,16 +134,17 @@ export function NoteView({
   return (
     <article ref={article} className="min-w-0 max-w-[44rem] p-4 text-base md:p-5" data-testid="memory-note">
       <h2 className="m-0 font-display text-2xl font-semibold [overflow-wrap:anywhere]">{name}</h2>
+      {notice}
       {!note ? (
         <p role="status" className="m-0 mt-1 text-sm text-text-2">
           {MEMORY_TEXT.loading}
         </p>
       ) : (
         <>
-          <div className="mt-1 flex items-center gap-2 text-sm text-text-2">
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-text-2">
             {changedLine(Date.parse(note.mtime))}
             {(note.nextOffset !== null || note.size === new TextEncoder().encode(note.text).length) && (
-              <EditDocument target={{ root_id: rootId, path }} part={note} onSaved={() => void load()} />
+              <EditDocument target={{ root_id: rootId, path }} part={note} onReload={onReload} />
             )}
           </div>
           <DocumentSelection listRef={article} />

@@ -6,6 +6,7 @@ import {
   CONFIG_PROPOSE_FEATURE,
   CUSTOM_THEMES_FEATURE,
   FEATURES_IMPLIED_2_FEATURE,
+  FEATURES_IMPLIED_3_FEATURE,
   FEATURES_IMPLIED_FEATURE,
   HEARTBEAT_FEATURE,
   MAX_FRAME_BYTES,
@@ -70,6 +71,7 @@ export function uncappedReadyFeatures(): string[] {
       WIDE_FEATURES_FEATURE, // takes a bridge hello with up to FEATURES_MAX features
       FEATURES_IMPLIED_FEATURE, // reads a bridge's features-implied/1 as its retired features
       FEATURES_IMPLIED_2_FEATURE, // and features-implied/2 as the later ones: room in a bridge's full list
+      FEATURES_IMPLIED_3_FEATURE,
       MESSAGE_FILES_FEATURE,
       WAITING_FEATURE, // keeps the receipt `waiting` of a message whose device is not paired yet
       ...relayFeatureList(),

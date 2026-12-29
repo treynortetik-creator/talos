@@ -11,7 +11,7 @@ import Foundation
 /// The limit: the page chooses what it marks. A server that was taken over can put a mark under something else the person presses.
 public struct SettingsPress: Sendable {
   private var event: Double?
-  private enum Target: Equatable, Sendable { case row(String), copy(String, String) }
+  private enum Target: Equatable, Sendable { case row(String), copy(String, String), terminal(Int) }
   private var press: (target: Target, at: Double)?
 
   public init() {}
@@ -21,6 +21,13 @@ public struct SettingsPress: Sendable {
     event = nil
     press = nil
   }
+
+  /// The native button receives both ends of a press directly, without a page message.
+  public mutating func terminalDown(_ tab: Int, at now: Double) {
+    began()
+    press = (.terminal(tab), now)
+  }
+  public mutating func takeTerminal(_ tab: Int, now: Double) -> Bool { take(target: .terminal(tab), now: now) }
 
   /// A person's release or key was delivered to the page.
   public mutating func reached(at now: Double) { event = now }

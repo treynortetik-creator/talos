@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import type { Clock } from '../clock.ts'
 import type { Logger } from '../log.ts'
 import { runTool } from '../supervisor/proc.ts'
-import { connectCdp, LOOPBACK_BROWSER_URL } from './cdp.ts'
+import { type Cdp, connectCdp, LOOPBACK_BROWSER_URL } from './cdp.ts'
 
 export const BROWSER_PORT = 9333
 export const BACKOFF_MS = [1000, 2000, 4000, 8000, 16_000, 30_000] as const
@@ -62,6 +62,7 @@ export type ChromeKeeperDeps = {
   /** The processes listening on a TCP port. */
   listenerPids?(port: number): Promise<number[]>
   closeBrowser?(wsUrl: string): Promise<void>
+  connect?(wsUrl: string): Promise<Pick<Cdp, 'send' | 'close'>>
 }
 
 /**
@@ -76,7 +77,12 @@ export function chromeUserAgent(binary: string): string | null {
     : null
 }
 
-export function chromeArgs(profileDir: string, port: number, userAgent: string | null = null): string[] {
+export function chromeArgs(
+  profileDir: string,
+  port: number,
+  userAgent: string | null = null,
+  restore = false,
+): string[] {
   return [
     '--headless=new',
     ...(userAgent ? [`--user-agent=${userAgent}`] : []),
@@ -85,12 +91,20 @@ export function chromeArgs(profileDir: string, port: number, userAgent: string |
     `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--no-default-browser-check',
+    '--deny-permission-prompts',
+    '--disable-notifications',
+    '--disable-media-stream',
+    '--disable-geolocation',
+    // Skip local discovery and direct UDP candidates. Leave WebRTC's local address masking on.
+    '--disable-features=MediaRouter,CastMediaRouteProvider,DialMediaRouteProvider,CastStreaming',
+    '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--disable-mdns',
     // The agent's browser tools made this profile with these two: without them its saved logins cannot be read, and macOS asks
     // for the keychain on a screen nobody sees
     '--password-store=basic',
     '--use-mock-keychain',
     '--window-size=1280,900',
-    'about:blank',
+    restore ? '--restore-last-session' : 'about:blank',
   ]
 }
 
@@ -161,7 +175,13 @@ async function askToClose(wsUrl: string): Promise<void> {
   cdp.close()
 }
 
-type Running = { url: string; child: ChromeProcess | null; pid: number; since: number }
+type Running = {
+  permissions: Pick<Cdp, 'close'> | null
+  url: string
+  child: ChromeProcess | null
+  pid: number
+  since: number
+}
 
 export class ChromeKeeper {
   private running: Running | null = null
@@ -171,6 +191,8 @@ export class ChromeKeeper {
   private stopped = true
   private why: string | null = null
   private missing = false
+  private restore = false
+  private warnedPermissions = false
   private listeners: Array<() => void> = []
   private exited: Promise<void> = Promise.resolve()
 
@@ -284,6 +306,7 @@ export class ChromeKeeper {
 
   private set(running: Running | null): void {
     const was = this.running !== null
+    this.running?.permissions?.close()
     this.running = running
     if (running) {
       this.why = null
@@ -353,11 +376,44 @@ export class ChromeKeeper {
     return url && LOOPBACK_BROWSER_URL.exec(url)?.[1] === String(port) ? url : null
   }
 
+  // Each grant replaces the whole list. An unknown name rejects the whole call.
+  private async grantPermissions(url: string) {
+    const cdp = await (this.d.connect ?? connectCdp)(url, { timeoutMs: 3000 }).catch(() => null)
+    if (cdp) {
+      const copy = 'clipboardSanitizedWrite'
+      const signIn = 'storageAccess'
+      for (const permissions of [[copy, signIn], [copy], [signIn]]) {
+        try {
+          await cdp.send('Browser.grantPermissions', { permissions }, undefined, 3000)
+          return cdp
+        } catch {}
+      }
+      cdp.close()
+    }
+    // Both launch and takeover require --deny-permission-prompts.
+    if (!this.warnedPermissions) {
+      this.warnedPermissions = true
+      this.d.log.warn('The browser could not apply permissions. It will still turn down prompts.')
+    }
+    return null
+  }
+
   private async takeOver(pid: number, cmd: string): Promise<boolean> {
     const url = await this.ours(pid, cmd)
     if (this.stopped || !url) return false
+    if (!` ${cmd} `.includes(' --deny-permission-prompts ')) {
+      await (this.d.closeBrowser ?? askToClose)(url)
+      this.restore = true
+      this.retry() // Check the profile lock again before launching.
+      return true
+    }
+    const permissions = await this.grantPermissions(url)
+    if (this.stopped) {
+      permissions?.close()
+      return false
+    }
     this.d.log.info('took over the running browser', { pid })
-    this.set({ url, child: null, pid, since: this.d.clock.now() })
+    this.set({ permissions, url, child: null, pid, since: this.d.clock.now() })
     this.later(() => void this.check(), CHECK_MS)
     return true
   }
@@ -388,9 +444,10 @@ export class ChromeKeeper {
     mkdirSync(this.d.profileDir, { recursive: true, mode: 0o700 })
     const child = (this.d.spawn ?? spawnChrome)(
       binary,
-      chromeArgs(this.d.profileDir, this.d.port, chromeUserAgent(binary)),
+      chromeArgs(this.d.profileDir, this.d.port, chromeUserAgent(binary), this.restore),
       chromeEnv(this.d.env ?? process.env),
     )
+    this.restore = false // once: a tab that ends the browser must not end every start after it
     this.child = child
     let done: () => void = () => {}
     this.exited = new Promise<void>((r) => {
@@ -461,7 +518,9 @@ export class ChromeKeeper {
       return giveUp('Talos could not be sure this was the browser it started, so it closed it. Talos is trying again.')
     }
     this.clear()
+    const permissions = await this.grantPermissions(url)
+    if (over()) return permissions?.close()
     this.d.log.info('the browser is running', { pid: child.pid })
-    this.set({ url, child, pid: child.pid ?? 0, since: this.d.clock.now() })
+    this.set({ permissions, url, child, pid: child.pid ?? 0, since: this.d.clock.now() })
   }
 }

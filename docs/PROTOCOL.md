@@ -409,10 +409,11 @@ The envelope's own `id` and `ts` are the frame's id and time; the signed three a
   for select and close and absent for new). `x` and `y` are whole numbers in FRAME pixels, 0 to 4096; the Mac scales them to the page's
   CSS pixels. A `nav` address is at most 8 KiB, `http:` or `https:` with a host, or exactly `about:blank`, with no whitespace or control
   character. A `tab_id` is 1 to 64 letters, digits, `_` or `-`. The page sends `mods` only when both the relay and the Mac list `browser-click-mods/1`. A page keeps the keys it sent down until their keyup is sent, and lets go of all of them when it loses the keyboard.
-- **Pointing.** When both ends list `browser-point/1`, signed input `point{x,y,seq,request,take?}` asks about the drawn picture without dispatching a page event.
-  A separate `browser.tabs` with empty `tabs` and `point{request,part?}` answers only that view and leaves its tab strip alone.
-  A match gives frame pixels `x,y,w,h`, a role and up to 400 characters of visible words (empty unless `take:true`).
-  The app crops its own picture and sends the page details as `share_content` only with the owner's message.
+- **Pointing.** When both ends list `browser-point/2`, signed `point{x,y,seq,request,prepare?,take?}` asks about the drawn picture.
+  A separate `browser.tabs` with empty `tabs` and `point{request,ready?,part?,jpeg?,moved?}` answers only that view.
+  Preparation moves the pointer off the page and returns the new picture number in `ready`. Hover returns bounds in frame pixels.
+  A pick adds a clipped JPEG and up to 400 characters of visible words or a label. The bridge checks element identity,
+  bounds and fields around capture. The app previews the cut-out and sends it only with the owner's message.
 - **Pictures.** `jpeg` is the JPEG's own bytes, base64url without padding. At most **180 KiB** raw (`BROWSER_JPEG_MAX_BYTES`), so the biggest frame stays under the relay's cap. `url` (at
   most 2048 characters) and `title` (at most 512) are only shown, never followed, and may be any text (`chrome-error://...` is fine).
 - **Flow control.** Per view, at most 3 frames or 512 KiB of pictures not yet acked. The Mac sends only within the window (it drops, it

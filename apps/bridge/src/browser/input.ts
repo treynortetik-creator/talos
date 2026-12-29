@@ -20,7 +20,7 @@ export type Geometry = {
 /** The buttons a view holds down (a drag), as CDP's bit set, and where the pointer was last. */
 export type Pointer = { buttons: number; x: number; y: number }
 type Button = 'left' | 'middle' | 'right'
-const BUTTON_BITS: Record<Button, number> = { left: 1, right: 2, middle: 4 }
+export const BUTTON_BITS: Record<Button, number> = { left: 1, right: 2, middle: 4 }
 const BUTTONS = Object.keys(BUTTON_BITS) as Button[]
 
 /** Lets go of every button still held, on the page it was pressed on: a view that leaves must not leave a drag running. */

@@ -1,4 +1,5 @@
 import {
+  type DocumentHistoryT,
   type DocumentTarget,
   EDIT_MAX,
   EDIT_REFUSED,
@@ -15,10 +16,40 @@ import { useStorage } from '../../lib/storageContext.tsx'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button, Dialog, DialogContent, DialogTitle } from '../../ui/index.ts'
 import { Markdown } from '../threads/Markdown.tsx'
+import { DocumentVersions } from './DocumentVersions.tsx'
 
-type Part = { text: string; size: number; nextOffset: number | null; sha256?: string; readOnly?: boolean }
+type Part = {
+  history?: DocumentHistoryT
+  text: string
+  size: number
+  nextOffset: number | null
+  sha256?: string
+  readOnly?: boolean
+}
 type Draft = { text: string; base: string }
-type Props = { target: DocumentTarget; part: Part; onSaved: () => void }
+type Props = { target: DocumentTarget; part: Part; onReload: (saved: boolean) => void }
+
+/** Keep the receipt in the viewer while the document reloads. */
+export function useDocumentReload(path: string | undefined, reload: () => void) {
+  const [saved, setSaved] = useState<string>()
+  useEffect(() => {
+    if (!saved) return
+    const timer = setTimeout(() => setSaved(undefined), 4000)
+    return () => clearTimeout(timer)
+  }, [saved])
+  return {
+    notice:
+      saved && saved === path ? (
+        <p role="status" className="text-sm font-semibold">
+          Saved.
+        </p>
+      ) : null,
+    onReload(ok: boolean) {
+      setSaved(ok ? path : undefined)
+      reload()
+    },
+  }
+}
 
 async function whole(client: TalosClient, target: DocumentTarget, first?: Part): Promise<Draft> {
   async function read(offset: number): Promise<Part> {
@@ -60,12 +91,13 @@ async function whole(client: TalosClient, target: DocumentTarget, first?: Part):
   return { text, base }
 }
 
-export function EditDocument({ target, part, onSaved }: Props) {
+export function EditDocument({ target, part, onReload }: Props) {
   const [open, setOpen] = useState(false)
   const feature = useFeature(FILES_EDIT_FEATURE)
   const server = useTalos((s) => s.relayFeatures.includes(FILES_EDIT_FEATURE))
   const device = useTalos((s) => (s.devicePinned ? s.deviceId : null))
-  const edit = useTalosClient().files?.edit
+  const client = useTalosClient()
+  const edit = client.files?.edit
   if (
     !editableDocument(target.path) ||
     part.size > EDIT_MAX ||
@@ -78,16 +110,27 @@ export function EditDocument({ target, part, onSaved }: Props) {
   const draftKey = `document:${device}:${sha256Hex(JSON.stringify(target))}:${id}`
   return (
     <>
-      <Button variant="outline" className="ml-auto" onClick={() => setOpen(true)}>
-        Edit
-      </Button>
+      <div className="ml-auto flex flex-wrap justify-end gap-2">
+        {part.history && (
+          <DocumentVersions
+            key={draftKey}
+            target={target}
+            history={part.history}
+            readBase={async () => (await whole(client, target, part)).base}
+            onReload={onReload}
+          />
+        )}
+        <Button variant="outline" onClick={() => setOpen(true)}>
+          Edit
+        </Button>
+      </div>
       {open && (
         <Editor
           key={draftKey}
           draftKey={draftKey}
           target={target}
           part={part}
-          onSaved={onSaved}
+          onReload={onReload}
           close={() => setOpen(false)}
         />
       )}
@@ -95,7 +138,7 @@ export function EditDocument({ target, part, onSaved }: Props) {
   )
 }
 
-function Editor({ target, part, draftKey, onSaved, close }: Props & { draftKey: string; close: () => void }) {
+function Editor({ target, part, draftKey, onReload, close }: Props & { draftKey: string; close: () => void }) {
   const client = useTalosClient()
   const storage = useStorage()
   const connected = useTalos((s) => s.connection === 'online' && s.presence.bridge_online)
@@ -104,6 +147,7 @@ function Editor({ target, part, draftKey, onSaved, close }: Props & { draftKey: 
   const [preview, setPreview] = useState(false)
   const [conflict, setConflict] = useState(false)
   const [latest, setLatest] = useState<Draft>()
+  const [taking, setTaking] = useState(false)
   const [showNew, setShowNew] = useState(false)
   const [busy, setBusy] = useState(false)
   const [leaving, setLeaving] = useState(false)
@@ -160,22 +204,29 @@ function Editor({ target, part, draftKey, onSaved, close }: Props & { draftKey: 
   }
   function cancel() {
     if (busy) return
-    if (leaving) setLeaving(false)
+    if (taking) setTaking(false)
+    else if (leaving) setLeaving(false)
     else if (draft && (conflict || sha256Hex(utf8(draft.text)) !== draft.base)) setLeaving(true)
     else if (pending.current || restored) void leave(true)
     else close()
+  }
+  // Leave a newer draft written by another tab alone.
+  async function clearDraft() {
+    const kept = await storage.get<Draft>('drafts', draftKey)
+    if (draft && kept?.base === draft.base && kept.text === draft.text) await storage.del('drafts', draftKey)
   }
   async function leave(discard: boolean) {
     setBusy(true)
     try {
       const stored = await pending.current
-      if (discard) await storage.del('drafts', draftKey)
+      if (discard) await clearDraft()
       else if (stored === false && draft && !(await storeDraft(draft))) return
       close()
-      if (discard) onSaved()
+      if (discard) onReload(false)
     } catch {
       setError("Couldn't discard your changes. Your draft is still here.")
     } finally {
+      setTaking(false)
       setLeaving(false)
       setBusy(false)
     }
@@ -190,51 +241,42 @@ function Editor({ target, part, draftKey, onSaved, close }: Props & { draftKey: 
           : "Couldn't save. Your draft is still here. Try again.",
     )
   }
-  async function resolve(show: boolean) {
-    if (!draft) return
+  async function showLatest() {
     setBusy(true)
+    setError('')
     try {
-      const current = latest ?? (await whole(client, target))
-      setError('')
+      setLatest(latest ?? (await whole(client, target)))
       setPreview(false)
-      if (show) {
-        setLatest(current)
-        setShowNew(true)
-      } else {
-        keep({ ...draft, base: current.base })
-        setLatest(undefined)
-        setShowNew(false)
-        setConflict(false)
-      }
-    } catch (e) {
-      setError(
-        e instanceof TalosClientError && e.message === EDIT_REFUSED
-          ? EDIT_REFUSED
-          : "Couldn't open the new version. Your draft is still here.",
-      )
+      setShowNew(true)
+    } catch {
+      setError("Couldn't open the new version. Your draft is still here.")
     } finally {
       setBusy(false)
     }
   }
-  async function save() {
-    if (!draft || !client.files?.edit || busy || conflict || !connected) return
+  async function save(keepMine = false) {
+    if (!draft || !client.files?.edit || busy || (conflict && !keepMine) || !connected) return
     setBusy(true)
     setError('')
     try {
       if (utf8(draft.text).length > EDIT_MAX) throw new TalosClientError('too_large')
-      await client.files.edit(target, draft.base, draft.text)
-      // A newer draft in another tab must survive this reply.
+      const base = keepMine ? (latest ?? (await whole(client, target))).base : draft.base
+      await client.files.edit(target, base, draft.text)
+      await pending.current
       try {
-        const kept = await storage.get<Draft>('drafts', draftKey)
-        if (kept?.base === draft.base && kept.text === draft.text) await storage.del('drafts', draftKey)
+        await clearDraft()
       } catch {
         // The Mac saved it. A leftover draft still carries its original digest.
       }
       close()
-      onSaved()
+      onReload(true)
     } catch (e) {
-      if (e instanceof TalosClientError && e.code === 'stale') setConflict(true)
-      else failure(e)
+      if (e instanceof TalosClientError && e.code === 'stale') {
+        if (keepMine) setError('The file changed again. Check the new version and try again.')
+        setLatest(undefined)
+        setShowNew(false)
+        setConflict(true)
+      } else failure(e)
     } finally {
       setBusy(false)
     }
@@ -254,7 +296,17 @@ function Editor({ target, part, draftKey, onSaved, close }: Props & { draftKey: 
       >
         <DialogTitle className="truncate">{target.path}</DialogTitle>
         <div className="flex flex-wrap items-center gap-1">
-          {leaving ? (
+          {taking ? (
+            <>
+              <p className="w-full text-sm">Discard your draft and take the new version?</p>
+              <Button variant="outline" disabled={busy} onClick={cancel}>
+                Cancel
+              </Button>
+              <Button disabled={busy || !connected} onClick={() => void leave(true)}>
+                Discard my draft
+              </Button>
+            </>
+          ) : leaving ? (
             <>
               <Button disabled={busy} onClick={() => void leave(false)}>
                 Keep my changes for later
@@ -297,7 +349,7 @@ function Editor({ target, part, draftKey, onSaved, close }: Props & { draftKey: 
             Your draft is here.
           </p>
         ) : null}
-        {conflict && !leaving && (
+        {conflict && !leaving && !taking && (
           <div className="flex flex-wrap gap-2 rounded-card bg-surface-2 p-3 text-sm">
             <p role="alert" className="w-full">
               Your agent changed this file while you were editing.
@@ -305,12 +357,15 @@ function Editor({ target, part, draftKey, onSaved, close }: Props & { draftKey: 
             <Button
               variant="outline"
               disabled={busy || !connected}
-              onClick={() => (showNew ? setShowNew(false) : void resolve(true))}
+              onClick={() => (showNew ? setShowNew(false) : void showLatest())}
             >
               {showNew ? 'Back to my draft' : 'Show the new version'}
             </Button>
-            <Button variant="outline" disabled={busy || !connected} onClick={() => void resolve(false)}>
+            <Button variant="outline" disabled={busy || !connected} onClick={() => void save(true)}>
               Keep mine
+            </Button>
+            <Button variant="outline" disabled={busy || !connected} onClick={() => setTaking(true)}>
+              Take the new version
             </Button>
           </div>
         )}
@@ -334,7 +389,7 @@ function Editor({ target, part, draftKey, onSaved, close }: Props & { draftKey: 
               aria-label="Your draft"
               className="min-h-0 w-full flex-1 resize-none rounded-button border border-line bg-bg p-3 text-base leading-relaxed text-text focus-visible:outline-2 focus-visible:outline-focus"
               value={ending === '\n' ? draft.text : draft.text.replaceAll(ending, '\n')}
-              readOnly={busy || leaving}
+              readOnly={busy || leaving || taking}
               onChange={(e) => {
                 const text = e.currentTarget.value
                 keep({ ...draft, text: ending === '\n' ? text : text.replaceAll('\n', ending) })
@@ -344,7 +399,7 @@ function Editor({ target, part, draftKey, onSaved, close }: Props & { draftKey: 
         ) : (
           !error && <p role="status">Opening…</p>
         )}
-        <p className="text-xs text-text-2">Talos keeps the last 20 versions on your Mac.</p>
+        <p className="text-xs text-text-2">Your Mac keeps up to 20 versions for up to 90 days.</p>
       </DialogContent>
     </Dialog>
   )

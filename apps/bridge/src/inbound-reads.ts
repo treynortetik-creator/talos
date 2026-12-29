@@ -24,7 +24,7 @@ import {
   WAITING_WORDING,
   WIDGET_WORDING,
 } from '@talos-app/protocol'
-import { editDocument } from './files/edit.ts'
+import { documentHistory, editDocument, readDocumentVersion } from './files/edit.ts'
 import { appResponseFrame, errorFrame, historyPageFrame, readAnswerFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
 import { type Item, type Of, READ_MAX_AGE_MS } from './inbound-shared.ts'
@@ -341,6 +341,10 @@ export const readsFrames = {
           break
         }
         case 'files.put': {
+          if ('version' in f) {
+            out = readAnswerFrame(now(), 'files.put_result', f.request_id, await readDocumentVersion(ctx, f))
+            break
+          }
           if ('edit_id' in f) {
             out = readAnswerFrame(now(), 'files.put_result', f.request_id, await editDocument(ctx, f))
             break
@@ -463,6 +467,10 @@ export const readsFrames = {
         default:
           return
       }
+      if (out.type === 'files.file' && out.kind === 'text' && out.offset === 0 && !out.read_only && !out.truncated)
+        out.history = await documentHistory(ctx, { thread_id: out.thread_id, path: out.path })
+      if (out.type === 'memory.file' && out.offset === 0 && !out.read_only)
+        out.history = await documentHistory(ctx, { root_id: out.root_id, path: out.path })
       // The relay hangs up on any frame over MAX_FRAME_BYTES; the services fit by bytes, this is the backstop.
       if (frameBytes(out) > MAX_FRAME_BYTES) {
         ctx.log.error('read answer over the frame cap; refused', { type: out.type })
