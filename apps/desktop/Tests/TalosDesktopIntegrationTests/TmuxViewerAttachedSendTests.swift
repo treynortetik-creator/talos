@@ -4,12 +4,9 @@ import TalosDesktopCore
 import TalosSupervisor
 import TalosTestSupport
 
-/// The remote terminal view (docs/PROTOCOL.md, "The terminal stream") attaches one control-mode client to the agent's session:
-/// `TERM=talos-view tmux -C attach -f ignore-size -t =<session>`. While it is attached, the supervisor's own keys must still reach the pane: a
-/// read-only client (`attach -r`) became the session's client and made every plain `send-keys` fail with "client is read-only",
-/// silently, the whole time someone watched. And the view is never the owner at the keyboard: `listClientsActivity` marks it `V` (its TERM) and the parser skips it, while a
-/// control-mode client with any other TERM (an iTerm2 `-CC` one) is a person and counts.
-/// Real tmux, private socket only (never `-L talos`).
+/// While the remote terminal view (docs/PROTOCOL.md, "The terminal stream") is attached, the supervisor's own keys must still reach the pane:
+/// a read-only client (`attach -r`) once made every plain `send-keys` fail silently. And the view never counts as the owner at the keyboard
+/// (`V`, by its TERM), while a control-mode client with another TERM (iTerm2 `-CC`) does. Real tmux, private socket only (never `-L talos`).
 @Suite("Keys reach the pane while the remote view is attached", .serialized, .enabled(if: Rig.hasTmux))
 struct TmuxViewerAttachedSendTests {
   private final class Pane {

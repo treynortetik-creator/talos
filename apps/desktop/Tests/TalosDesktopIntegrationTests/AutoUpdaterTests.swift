@@ -49,38 +49,21 @@ struct AutoUpdaterTests {
 
   /// Everything one test needs, in a temp folder of its own.
   final class Rig: @unchecked Sendable {
-    let root: String
-    let feed: String
-    let home: String
-    let checkout: String
-    let dest: String
-    let stub: String
-    let stubLog: String
+    let root: String, feed: String, home: String, checkout: String, dest: String, stub: String, stubLog: String
     private var isTemplate = false
-    var a = ""
-    var b = ""
-    let posts = Box<[String]>([])
-    let fetches = Box(0)
-    let downloads = Box(0)
-    let spawns = Box<[[String]]>([])
-    let on = Box(true)
-    let busy = Box<[String]>([])
-    let clock = Box(1000.0)
-    let extraEnv = Box<[String: String]>([:])
+    var a = "", b = ""
+    let posts = Box<[String]>([]), busy = Box<[String]>([]), spawns = Box<[[String]]>([]), extraEnv = Box<[String: String]>([:])
+    let fetches = Box(0), downloads = Box(0), on = Box(true), clock = Box(1000.0)
     /// The owner's activity as status.json would say it; a change in the notice postpones.
     let owner = Box<String?>("2026-11-14T20:00:00Z")
     /// pid to kernel start time, for the swap's liveness (empty: every pid is gone).
-    let starts = Box<[Int32: Double]>([:])
-    let stopped = Box<[Int32]>([])
+    let starts = Box<[Int32: Double]>([:]), stopped = Box<[Int32]>([])
     /// Whether the app is healthy NOW (the check right before a swap).
     let healthyNow = Box(true)
     /// What the new app was asked about after the update (commit, since) and asked to restart Main onto.
-    let healthAsked = Box<[(String, Double)]>([])
-    let mainRestarts = Box<[String]>([])
+    let healthAsked = Box<[(String, Double)]>([]), mainRestarts = Box<[String]>([])
     /// The live bridge's commit as status.json would say it (nil: unknown), what a restart of Main answers, and its calls.
-    let bridgeCommit = Box<String?>(nil)
-    let restartsOnto = Box<[String]>([])
-    let mainCanRestart = Box(true)
+    let bridgeCommit = Box<String?>(nil), restartsOnto = Box<[String]>([]), mainCanRestart = Box(true)
     /// #1872: setup has finished (the default); false is a Mac whose Main has never come up. Whether Main is up right now.
     let setupDone = Box(true)
     /// Added to the wall clock (a long prepare, a day passing).
@@ -162,8 +145,7 @@ struct AutoUpdaterTests {
     /// CHECK_RC and "installs" with INSTALL_RC: the check runs the RELEASE commit's install.sh). A real install.sh copy can stand in
     /// for B's with `realInstallSh`.
     func makeRepo(realInstallSh: Bool = false) throws {
-      let src = root + "/src"
-      let origin = root + "/origin.git"
+      let src = root + "/src", origin = root + "/origin.git"
       try FileManager.default.createDirectory(atPath: root + "/tmp", withIntermediateDirectories: true)
       try FileManager.default.createDirectory(atPath: root + "/userhome", withIntermediateDirectories: true)
       git(["init", "-q", "--template=", "--bare", origin])
@@ -229,8 +211,7 @@ struct AutoUpdaterTests {
     /// stubs; the shell test does the same (auto-update-apply-test.sh `tool_dirs_copy`). A stand-in that is not the one the script
     /// resolves FAILS the test (`fakesAreTheOnesResolved`), so a test never runs on the real open or osascript.
     func toolDirsCopy() -> String {
-      let src = AutoUpdaterTests.repo() + "/apps/desktop/scripts/auto-update-apply.sh"
-      let dst = root + "/auto-update-apply.sh"
+      let src = AutoUpdaterTests.repo() + "/apps/desktop/scripts/auto-update-apply.sh", dst = root + "/auto-update-apply.sh"
       if FileManager.default.fileExists(atPath: dst) { return dst }  // one copy, checked once, for every updater of this rig
       guard let text = try? String(contentsOfFile: src, encoding: .utf8) else { return src }
       let line = #"TOOL_DIRS="/usr/bin /bin /usr/sbin /sbin""#
@@ -254,8 +235,7 @@ struct AutoUpdaterTests {
         return []
       }
       let r = ProcessRunner.run(["/bin/bash", "-c", dirs + "\n" + fn + "\ntool open; echo; tool osascript; echo", "x"], env: ["PATH": "/usr/bin:/bin"], timeout: 20)
-      let got = r.out.split(separator: "\n").map(String.init)
-      let want = spacelessStub() + "/"
+      let got = r.out.split(separator: "\n").map(String.init), want = spacelessStub() + "/"
       for (name, path) in zip(["open", "osascript"], got) where !path.hasPrefix(want) {
         Issue.record("the stand-in \(name) is not the one the apply script would run: it resolves \(name) to \(path), not a file in \(want) (a space in the stub folder's path splits TOOL_DIRS, and the real tool would run)")
       }
@@ -392,8 +372,7 @@ struct AutoUpdaterTests {
   }
 
   @Test func aTamperedManifestIsRefusedAndSaidOnce() throws {
-    let r = try Rig()
-    try r.publish(tamper: true)
+    let r = try Rig(); try r.publish(tamper: true)
     let u = r.updater()
     u.tick()
     #expect(r.downloads.get() == 0)
@@ -403,9 +382,7 @@ struct AutoUpdaterTests {
   }
 
   @Test func aTranslocatedAppRefusesToUpdateAndSaysSoOnce() throws {
-    let r = try Rig()
-    try r.publish()
-    let moved = r.root + "/var/folders/xy/abc123/T/AppTranslocation/6F1C2A9E-0B3D-4E5F-8A7B-9C0D1E2F3A4B/d/Talos.app"
+    let r = try Rig(); try r.publish(); let moved = r.root + "/var/folders/xy/abc123/T/AppTranslocation/6F1C2A9E-0B3D-4E5F-8A7B-9C0D1E2F3A4B/d/Talos.app"
     let u = r.updater(appPath: moved)
     u.tick()
     r.clock.edit { $0 += AutoUpdate.checkEvery + 1 }
@@ -425,9 +402,7 @@ struct AutoUpdaterTests {
   }
 
   @Test func aSignedRotationIsKeptAndTheRetiredKeyIsRefusedFromThenOn() throws {
-    let r = try Rig()
-    let test = try AutoUpdaterTests.kid("test")
-    let next = try AutoUpdaterTests.kid("next")
+    let r = try Rig(), test = try AutoUpdaterTests.kid("test"), next = try AutoUpdaterTests.kid("next")
     try r.publish(version: "1.4.0", keys: try nextKeyUpdate(retire: [test]))  // signed by the test key, trusted now
     let u = r.updater()
     u.tick()
@@ -450,32 +425,28 @@ struct AutoUpdaterTests {
   }
 
   @Test func aRotationThatWouldLeaveNoKeyIsRefusedAndNothingIsStored() throws {
-    let r = try Rig()
-    let test = try AutoUpdaterTests.kid("test")
+    let r = try Rig(), test = try AutoUpdaterTests.kid("test")
     try r.publish(version: "1.4.0", keys: ["add": [Any](), "retire": [test]])
     r.updater().tick()
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/keys.json"))
   }
 
   @Test func aRotationInAManifestThatDoesNotVerifyChangesNothing() throws {
-    let r = try Rig()
-    let test = try AutoUpdaterTests.kid("test")
+    let r = try Rig(), test = try AutoUpdaterTests.kid("test")
     try r.publish(version: "1.4.0", key: "other", keys: try nextKeyUpdate(retire: [test]))  // other: not trusted
     r.updater().tick()
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/keys.json"))
   }
 
   @Test func anOlderReleaseIsNeverInstalled() throws {
-    let r = try Rig()
-    try r.publish(version: "1.3.0")
+    let r = try Rig(); try r.publish(version: "1.3.0")
     let u = r.updater(version: "1.4.0")
     u.tick()
     #expect(r.downloads.get() == 0 && r.posts.get().isEmpty)
   }
 
   @Test func aDirtyCheckoutIsRefusedBeforeTheDownload() throws {
-    let r = try Rig()
-    try r.publish()
+    let r = try Rig(); try r.publish()
     try r.write(r.checkout + "/notes.txt", "mine")
     let u = r.updater()
     u.tick()
@@ -486,8 +457,7 @@ struct AutoUpdaterTests {
   // MARK: the checkout must be a repository of its own, and a recorded clone must have been accepted
 
   @Test func aFolderWithNoGitOfItsOwnInsideAnotherRepositoryIsNeverTakenForTheCheckout() throws {
-    let r = try Rig()
-    try r.publish()
+    let r = try Rig(); try r.publish()
     // the checkout loses its .git while the folder around it is a repository: `git -C` would climb to that one and call it the checkout
     try FileManager.default.removeItem(atPath: r.checkout + "/.git")
     r.git(["init", "-q"], in: r.root)
@@ -498,8 +468,7 @@ struct AutoUpdaterTests {
   // MARK: refused after the download
 
   @Test func aZipThatIsNotTheNamedOneIsRefused() throws {
-    let r = try Rig()
-    try r.publish(sha: String(repeating: "b", count: 64))
+    let r = try Rig(); try r.publish(sha: String(repeating: "b", count: 64))
     r.updater().tick()
     #expect(r.downloads.get() == 1)
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/1.5.0"), "the download is gone")
@@ -533,9 +502,7 @@ struct AutoUpdaterTests {
   }
 
   @Test func aNewAppThatNeverGetsReadyIsRolledBackAndNeverWritesTheReport() throws {
-    let r = try Rig()
-    try r.publish()
-    let u = r.updater(realSwap: true)
+    let r = try Rig(); try r.publish(); let u = r.updater(realSwap: true)
     r.driveToSwap(u)
     let said = #"{"commit":"\#(r.b.prefix(12))","at_ms":\#(Int(Date().timeIntervalSince1970 * 1000)),"reason":"no such column: cut"}"#
     try r.write(r.home + "/start-failed.json", said)  // what the new app's bridge leaves
@@ -548,8 +515,7 @@ struct AutoUpdaterTests {
   }
 
   @Test func aRollbackThatFailsSaysSoAndLeavesTheKeptCopy() throws {
-    let r = try Rig()
-    try r.publish()
+    let r = try Rig(); try r.publish()
     try FileManager.default.createDirectory(atPath: r.dest + "/.Talos.app.previous", withIntermediateDirectories: true)
     r.extraEnv.set(["ROLLBACK_RC": "3"])
     let u = r.updater(realSwap: true)
@@ -566,9 +532,7 @@ struct AutoUpdaterTests {
 
   /// The new app restarted Main onto the release (tmux); the health gate rolled the app back: Main goes back onto the old code too.
   @Test func aRollbackRestartsMainBackOntoThePreviousCode() throws {
-    let r = try Rig()
-    try r.publish()
-    let u = r.updater(realSwap: true)
+    let r = try Rig(); try r.publish(); let u = r.updater(realSwap: true)
     r.driveToSwap(u)
     #expect(waitUntil(timeout: 30) { !r.swapRunning })
     r.bridgeCommit.set(String(r.b.prefix(7)))  // Main still on the release's bridge
@@ -637,8 +601,7 @@ struct AutoUpdaterTests {
   }
 
   @Test func noPinnedKeyInstallsNothing() throws {
-    let r = try Rig()
-    try r.publish()
+    let r = try Rig(); try r.publish()
     var o = AutoUpdater.Options(talosHome: r.home, appPath: r.dest + "/Talos.app", appVersion: "1.4.0", keys: [])
     o.firstCheckAfter = 0
     o.auditLogPath = r.root + "/audit.log"

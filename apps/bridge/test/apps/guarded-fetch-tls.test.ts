@@ -10,9 +10,7 @@ import { join } from 'node:path'
 const CLIENT = join(import.meta.dir, 'fixtures', 'guarded-tls-client.ts')
 const dir = mkdtempSync(join(tmpdir(), 'guarded-tls-'))
 
-// The key is made here (a P-256 key, PKCS#8 with a named curve), never by `openssl -newkey`: macOS's /usr/bin/openssl is
-// LibreSSL, whose `req -newkey ec` key Bun cannot read ("elliptic curve routines: DECODE_ERROR"), so the suite failed on a
-// Mac where that one comes first on PATH. openssl only signs the certificate, which LibreSSL and OpenSSL both do the same.
+// The key is made here (P-256, PKCS#8), never by `openssl -newkey`: macOS's LibreSSL makes a key Bun cannot read. openssl only signs.
 function makeCert(name: string, file: string) {
   const key = join(dir, `${file}.key.pem`)
   const crt = join(dir, `${file}.crt.pem`)

@@ -18,7 +18,7 @@ export type TurnRecord = {
   last?: string
   /** Its background work ran at the last save, or ended in it: `command` or `helper` (background-tasks.ts `workOf`). */
   work?: string
-  /** At the last save a call waited for the owner's OK: `ok_command` or `ok_step`. In the file only. */
+  /** At the last save a call waited for the owner: `ok_command`, `ok_step` or `question`. In the file only. */
   waits?: string
 }
 

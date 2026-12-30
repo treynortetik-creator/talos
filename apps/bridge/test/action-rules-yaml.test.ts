@@ -1,6 +1,5 @@
-// The shipped action rules (kit/hooks/action-rules.yaml) must read the same through a strict YAML parser and through the
-// hook's own built-in reader. A machine with PyYAML uses the strict one, a stock Mac the built-in one; a quote only one of them
-// reads (a bare ' inside a single-quoted value) turned every rule off on Linux while the Mac passed (main red at 486299bf).
+// The shipped action rules (kit/hooks/action-rules.yaml) must read the same through a strict YAML parser and the hook's built-in
+// reader: a quote only one of them reads (a bare ' in a single-quoted value) once turned every rule off on Linux while the Mac passed.
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 

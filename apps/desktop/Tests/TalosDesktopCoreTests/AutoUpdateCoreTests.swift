@@ -92,16 +92,18 @@ struct AutoUpdateCoreTests {
     #expect(!AutoUpdate.skipped(["1.5.0": at], version: "1.5.0", now: at - 60), "a clock set back never holds it for ever")
   }
 
-  @Test func quietTwiceInARowGoes() {
+  @Test func onlyATooOldTalosIsOfferedTheInstaller() {
+    func offers(_ why: AutoUpdate.Failure) -> Bool { UpdateStatus.failed(line: "", logPath: "", cause: AutoUpdate.cause(why)).offersDownload }
+    #expect(offers(.tooOld) && !offers(.install))
+  }
+
+  @Test func quietTwiceInARowGoesAndNeverQuietGivesUpAtTheCap() {
     var w = QuietWait()
     #expect(w.look(quiet: true, now: 0) == .wait)
     #expect(w.look(quiet: false, now: 30) == .wait, "one busy look starts the count again")
     #expect(w.look(quiet: true, now: 60) == .wait)
     #expect(w.look(quiet: true, now: 90) == .go)
-  }
-
-  @Test func neverQuietGivesUpAtTheCap() {
-    var w = QuietWait()
+    w = QuietWait()
     #expect(w.look(quiet: false, now: 100) == .wait)
     #expect(w.look(quiet: false, now: 100 + AutoUpdate.quietCap - 1) == .wait)
     #expect(w.look(quiet: false, now: 100 + AutoUpdate.quietCap) == .gaveUp)

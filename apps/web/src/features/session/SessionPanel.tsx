@@ -115,7 +115,17 @@ function SectionTitle({ id, children }: { id: string; children: React.ReactNode 
 /** Fuller than this, the button also says what it does. */
 const ROOM_NOTE_PCT = 60
 
-function Context({ state, threadId, live }: { state: SessionStateT | undefined; threadId: string; live: boolean }) {
+function Context({
+  state,
+  threadId,
+  live,
+  onDone,
+}: {
+  state: SessionStateT | undefined
+  threadId: string
+  live: boolean
+  onDone?: (() => void) | undefined
+}) {
   const ctl = useSessionController()
   // a control can't be sent while this device is not connected or the Mac is offline: greyed (settings/offline.ts)
   const blocked = useWriteBlock() !== null
@@ -137,6 +147,23 @@ function Context({ state, threadId, live }: { state: SessionStateT | undefined; 
         tone={ctx !== undefined && ctx.used >= WARN_USED_PCT ? 'warn' : 'accent'}
         {...(kind === 'last' ? { stale: true } : {})}
       />
+      {kind !== 'off' && ctx !== undefined && (
+        <button
+          type="button"
+          className="self-start bg-transparent p-0 text-xs text-text-2 underline underline-offset-2 hover:text-text disabled:opacity-50"
+          disabled={busyCtl}
+          onClick={async () => {
+            // the answer comes into the thread; the panel stays open only when it could not be asked
+            const o = await ctl.runPalette(threadId, { source: 'builtin', name: 'context', args: '' })
+            if (o.kind !== 'error') {
+              ctl.dismiss()
+              onDone?.()
+            }
+          }}
+        >
+          See what's in it
+        </button>
+      )}
       {canCompact && (
         <div className="flex flex-col gap-1">
           <Button
@@ -518,7 +545,16 @@ function StaysWith({ threadId }: { threadId: string }) {
  * `inline` is Settings > Advanced > Models and tools: it also says which Claude Code runs, lists every agent with its state, and
  * the commands, MCP servers and plugins. The docked panel and the sheets leave all of that out.
  */
-export function SessionPanel({ threadId, inline }: { threadId: string; inline?: boolean }) {
+export function SessionPanel({
+  threadId,
+  inline,
+  onDone,
+}: {
+  threadId: string
+  inline?: boolean
+  /** Called after a button here has sent its command and the panel is no longer needed. */
+  onDone?: () => void
+}) {
   const host = useHost()
   const other = useThreadAgent(threadId)
   const { hash, key: visit } = useLocation()
@@ -586,7 +622,7 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
         </p>
       )}
 
-      <Context state={state} threadId={threadId} live={phase === 'live'} />
+      <Context state={state} threadId={threadId} live={phase === 'live'} onDone={onDone} />
 
       <Usage state={state} now={now} />
 

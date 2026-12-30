@@ -28,6 +28,10 @@ export const MacUpdateBeat = z.object({
   installed: MacVersion,
   state: MacUpdateState,
   version: MacVersion.optional(),
+  /** The Mac app is not open, so it does not update. `state` is then `none`. Left out while it is open, and by an older bridge. */
+  closed: z.literal(true).optional().catch(undefined),
+  /** For a week now a newer public release has been out and this Mac still runs `installed`, with automatic updates on. */
+  behind: z.literal(true).optional().catch(undefined),
 })
 export type MacUpdateBeatT = z.infer<typeof MacUpdateBeat>
 

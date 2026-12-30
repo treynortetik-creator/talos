@@ -88,13 +88,14 @@ struct PhoneUpdateTests {
     #expect(FileManager.default.fileExists(atPath: u.ownerAskedPath))
   }
 
-  @Test func aVersionThatWentBackIsNeverOfferedOnThePhone() {
+  @Test func aVersionThatWentBackIsNotOfferedOnThePhoneForAWeek() {
     func of(_ s: UpdateStatus, _ installed: String, ago: Double) -> String {
       let p = PhoneUpdateStatus.of(s, installed: installed, skipped: ["1.5.0": 1_000_000 - ago], now: 1_000_000, asked: nil)
       return "\(p.state.rawValue) \(p.version ?? "-")"
     }
     #expect(of(.idle, "1.4.0", ago: 60) == "went_back 1.5.0")
-    #expect(of(.ready(version: "1.5.0"), "1.4.0", ago: 8 * 24 * 3600) == "none -", "its second try is made at the Mac")
+    #expect(of(.ready(version: "1.5.0"), "1.4.0", ago: 6 * 24 * 3600) == "none -", "for as long as the Mac skips it")
+    #expect(of(.ready(version: "1.5.0"), "1.4.0", ago: 8 * 24 * 3600) == "ready 1.5.0")
     #expect(of(.ready(version: "1.6.0"), "1.4.0", ago: 60) == "ready 1.6.0")
     #expect(of(.idle, "1.5.0", ago: 60) == "none -", "it runs now")
     let failed = UpdateStatus.failed(line: "busy", logPath: "log")

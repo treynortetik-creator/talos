@@ -201,9 +201,8 @@ test('a long one comes in chunks cut on a character boundary, and stops at the c
   expect(`${a.text}${b.text}${c.text}`).toBe(Buffer.from('aaaaaaaaa✓bbbbbbbbbbcccccccccc').subarray(0, 25).toString())
 })
 
-// Bug hunt (Fable, 2026-11-11), MEDIUM-LOW: an image whose upload outlasted the 3 s answer limit never showed, and each try
-// uploaded it again. The upload goes on past a timed-out answer; the same bytes are now uploaded once and reused, so a later
-// try shows the preview without a second upload.
+// An image whose upload outlasted the 3 s answer limit never showed, and each try uploaded it again. The upload now goes on past
+// the timeout and is reused, so a later try shows the preview without a second upload.
 describe('an image upload slower than the answer limit', () => {
   const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
   const slowUploads = (wait: () => Promise<unknown>) => ({

@@ -2,7 +2,7 @@
 // to type into. A command the SDK lists is typed into the session's input stream as its own turn, and so is a name it does not list (the
 // CLI answers it in its own words). A sign-in or sign-out is refused. Nothing is dropped without an answer.
 // The command list is the SDK's own (`supportedCommands()`, else the names the init message gave), never a list kept here.
-import { typedCommandLine, WORKER_MCP_APP } from '@talos-app/protocol'
+import { contextText, typedCommandLine, WORKER_MCP_APP } from '@talos-app/protocol'
 import { validMcpOffName } from '../mcp-off.ts'
 import { launchOffOf, startingOf, withOffServers } from '../mcp-off-list.ts'
 import { writeThreadNeeds } from '../session/mcp-signin-needs.ts'
@@ -72,8 +72,6 @@ export const SLASH_WORDS = {
   stale: 'That command was too old to run. Send it again.',
   moved: 'This thread moved to the terminal before that command ran, so it was not run. Send it again.',
   sent: (name: string) => `Sent /${name} to the session.`,
-  context: (percent: number, used: string, window: string) =>
-    `This conversation is ${percent}% full (${used} of ${window} tokens).`,
   mcpNone: 'No services are connected (no MCP servers).',
   mcpLine: (name: string, status: string) =>
     needsSignIn({ status }) ? `${name}: ${status} (${MCP_SIGN_IN_WORDS.needsAuthMark})` : `${name}: ${status}`,
@@ -157,10 +155,6 @@ async function answerSignIn(seat: SlashSeat, verb: string, rest: string[], owner
   }
 }
 
-/** A token count in words: 89000 is 89k, 1000000 is 1M. */
-const tokenWords = (n: number) =>
-  n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n))
-
 /**
  * Bare `/context` for a session that has no terminal. Typed into the stream it is a turn of its own whose answer lands in the session's
  * transcript and never in the thread (#1531), so it is answered the way `/mcp` is: from the SDK's own call, which gives the figures the
@@ -171,10 +165,8 @@ async function answerContext(seat: SlashSeat, args: string): Promise<SlashAnswer
   if (seat.state !== 'idle' && seat.state !== 'running') return { ok: false, text: SLASH_WORDS.notRunning }
   try {
     const u = await seat.context.usage()
-    if (!Number.isFinite(u?.maxTokens) || !(u.maxTokens > 0) || !Number.isFinite(u.totalTokens) || u.totalTokens < 0)
-      return undefined // no usable figure: never a 0% or an error, the line is typed in as before
-    const percent = Math.min(100, Math.round((u.totalTokens / u.maxTokens) * 100))
-    return { ok: true, text: SLASH_WORDS.context(percent, tokenWords(u.totalTokens), tokenWords(u.maxTokens)) }
+    const text = contextText(u)
+    return text === undefined ? undefined : { ok: true, text } // no usable figure: never a 0% or an error, the line is typed in as before
   } catch {
     return undefined
   }

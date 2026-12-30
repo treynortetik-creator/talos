@@ -1,6 +1,5 @@
 // Values longer than one `security -i` line are stored as chunks behind a manifest. These tests drive the real runner
 // against a fake `security` that cuts a stdin line at 4 KB the way the real one does, so they run on any machine.
-// keychain-real.test.ts runs the same runner against a real throwaway keychain on a Mac.
 import { describe, expect, it } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { KeychainError, type KeychainSpawn, ServerSecrets, securityRunner } from '../../src/apps/keychain.ts'

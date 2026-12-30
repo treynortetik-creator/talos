@@ -181,9 +181,8 @@ describe('menu read mark', () => {
   })
 })
 
-// #1963: a thread that waits on the owner with no approval card is listed under Needs you, with its reason, and the one
-// count behind Home's tab is the count the nav badge shows. The waits of a thread's own session (sign-in, usage limit, a
-// start held at a prompt) travel in `workers.status`, not in the thread's status; the frames here are parsed by the protocol.
+// #1963: a thread waiting on the owner with no approval card is listed under Needs you, with its reason, and Home's count is the
+// nav badge's. A thread's own session waits (sign-in, usage limit, a held start) travel in `workers.status`.
 describe('needs you waits', () => {
   afterEach(cleanup)
   beforeEach(() => localStorage.clear())

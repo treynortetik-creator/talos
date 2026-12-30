@@ -89,14 +89,15 @@ export function turnNow(rec: Rec): Rec['turn'] {
   return rec.turn && work ? { ...rec.turn, work } : rec.turn
 }
 
-/** The turn as the file has it: with the approval it waits for now, its own and not a helper's. */
+/** The turn as the file has it: with the approval or the question that waits for the owner now, its own and not a helper's. */
 function turnStored(rec: Rec): Rec['turn'] {
   const turn = turnNow(rec)
   const waits = rec.asks
     .pending()
     .map((id) => rec.asks.get(id))
-    .find((a) => a && a.kind === undefined && a.agentId === undefined)
-  return turn && waits ? { ...turn, waits: waits.toolName === 'Bash' ? 'ok_command' : 'ok_step' } : turn
+    .find((a) => a && a.kind !== 'elicitation' && a.agentId === undefined)
+  if (!turn || !waits) return turn
+  return { ...turn, waits: waits.kind ? 'question' : waits.toolName === 'Bash' ? 'ok_command' : 'ok_step' }
 }
 
 /** What the store keeps of a session record. */

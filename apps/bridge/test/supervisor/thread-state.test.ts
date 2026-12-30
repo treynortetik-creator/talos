@@ -184,9 +184,8 @@ describe('the command, run for real', () => {
     const home = tmp()
     const state = join(home, 'state')
     mkdirSync(join(w.agentDir, '.learnings'), { recursive: true })
-    // the guard keeps corrections dated in the hook's own last 3 days (compaction-guard.py, time.localtime), and the hook runs
-    // under `env -i`: no TZ, so the machine's zone. Date the row the same way, not by this process's zone (CI's hostile run sets
-    // TZ to Kiritimati or Pago Pago for every process, which can be a day away from the machine's).
+    // the hook keeps corrections dated in its own last 3 days and runs under `env -i` (the machine's zone): date the row the same
+    // way, not by this process's zone (CI sets TZ to Kiritimati or Pago Pago, a day away).
     const day = spawnSync('/usr/bin/env', ['-i', '/bin/date', '+%Y-%m-%d'], { encoding: 'utf8' }).stdout.trim()
     writeFileSync(
       join(w.agentDir, '.learnings', 'LEARNINGS.md'),

@@ -3,11 +3,8 @@ import Testing
 import TalosDesktopCore
 import TalosSupervisor
 
-/// Main's development-channels warning on the Mac's own Needs-you popup. The bridge is Main's child, so while Main sits on the warning no
-/// bridge runs and no card is posted: the popup is the way. A real click on "I am using this for local development" seals the launch (the
-/// key is made if there is none); "Exit" stores nothing and leaves Main stopped; a pane Enter still seals nothing. The phone gets one plain
-/// line per start from the Mac itself (`talos-app post`), which needs no bridge. Auto-accept is off where the dialog must stay on screen
-/// (`launchConfirmed: false`).
+/// Main's development-channels warning on the Mac's own Needs-you popup: no bridge runs while Main sits on it, so no card is posted. A real click
+/// seals the launch; "Exit" stores nothing and leaves Main stopped; a pane Enter seals nothing. The phone gets one plain line per start.
 final class NoWorkers: NeedsYouPopupSource, @unchecked Sendable {
   func popupOffers() -> [NeedsYouPopupItem] { [] }
   func popupAnswer(thread: String, dialogId: String, action: NeedsYouPopupAction, completion: @escaping @Sendable (PopupAnswerResult) -> Void) {

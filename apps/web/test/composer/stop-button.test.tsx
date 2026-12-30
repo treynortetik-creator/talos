@@ -1,6 +1,4 @@
 // #1544: while the session answering a thread is working, the message box's Send turns into Stop, and Esc in the box stops.
-// SDK Main reports itself as source 'hooks' (the mod is not loaded), a tmux Main as source 'mod'; a thread with its own
-// session is stopped through ITS state, never Main's. Stop is offered only when the stop would be sent.
 import {
   AgentConfig,
   type AgentConfigT,

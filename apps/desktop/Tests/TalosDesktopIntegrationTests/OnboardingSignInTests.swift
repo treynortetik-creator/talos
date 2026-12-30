@@ -32,12 +32,9 @@ final class FakeTools {
   func read(_ name: String) -> String { (try? String(contentsOfFile: dir + "/" + name, encoding: .utf8)) ?? "" }
   func signIn() { FileManager.default.createFile(atPath: dir + "/auth-ok", contents: Data()) }
 
-  /// `--version`; `auth status [--json]` exits 0 with {"loggedIn":true} only when `auth-ok` exists;
-  /// `auth login` runs in a pty and, per FAKE_LOGIN: `ok` (browser redirect: signs in after FAKE_LOGIN_DELAY), `paste` (the URL and a "Paste code here" prompt, reads a line, writes it to `code-received`, signs
-  /// in only for GOODCODE), `fail`, `hang`, `swallow` (prints the URL and a "Paste code here" prompt, takes a code and never answers it). It prints a fake
-  /// secret and starts a background child, to show neither is read and the child dies with the group. `pasteburst` is `paste` as the real
-  /// Claude Code reads it (2.1.322, OBSERVED on Titan): one read of more than 64 bytes is a paste and its Enter is dropped, so a code and its
-  /// Return in one write never submit; it signs in only for FAKE_GOODCODE.
+  /// `auth status` says signed in only when `auth-ok` exists. `auth login` runs in a pty and, per FAKE_LOGIN: `ok`, `paste` (asks for a code, signs
+  /// in only for GOODCODE), `fail`, `hang`, `swallow` (takes a code, never answers). It prints a fake secret and starts a background child: neither
+  /// may be read or live on. `pasteburst`, as Claude Code 2.1.322: a read over 64 bytes is a paste and its Enter is dropped (FAKE_GOODCODE).
   static let defaultClaude = """
     case "$1 $2" in
       "--version "*) echo "2.1.312 (Claude Code)"; exit 0 ;;

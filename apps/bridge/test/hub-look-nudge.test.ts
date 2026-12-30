@@ -1,6 +1,5 @@
 // The hub's two halves of "a refused hello may heal": it asks the supervisor to look at the thread's pane (a `look` file, at most one
 // a minute, only for a hello with the right nonce), and the worker's client asks again, slower each time, until the record is true.
-// The proof (hub/server.ts checkWorkerProof) is untouched: a hello with no recorded pane is refused as before. Real hub bridge.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

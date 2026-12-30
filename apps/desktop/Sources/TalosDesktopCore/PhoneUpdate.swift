@@ -76,21 +76,23 @@ public struct PhoneUpdateStatus: Codable, Equatable, Sendable {
   /// How long "went back" is said: a day, so a phone opened later still learns it.
   static let wentBackFor: Double = 24 * 3600
 
-  /// `skipped`: the versions the health check put back, to when (wall seconds). One of those is never offered on the phone again: it
-  /// can only be tried at the Mac. `waiting`: the release that still waits here, whatever the last try came to: a try that failed with
-  /// nothing moved is not over. `pending`: the version of an update that is not settled yet (this app has only just started).
+  /// `skipped`: the versions the health check put back, to when (wall seconds). For as long as this Mac skips one (`AutoUpdate.skipped`)
+  /// the phone doesn't offer it either: it can only be tried at the Mac. `waiting`: the release that still waits here, whatever the last
+  /// try came to: a try that failed with nothing moved is not over. `pending`: the version of an update that is not settled yet (this app
+  /// has only just started).
   public static func of(
     _ s: UpdateStatus, installed: String, skipped: [String: Double], now: Double, asked: Asked?, waiting: String? = nil, pending: String? = nil
   ) -> PhoneUpdateStatus {
     var out = PhoneUpdateStatus(installed: installed, state: .none, asked: asked)
+    func offered(_ v: String) -> Bool { !AutoUpdate.skipped(skipped, version: v, now: now) }
     switch s {
-    case .ready(let v), .waitingForQuiet(let v, _), .relayBehind(let v, _, _, _):
-      if skipped[v] == nil { (out.state, out.version) = (.ready, v) }
+    case .ready(let v), .waitingForQuiet(let v, _):
+      if offered(v) { (out.state, out.version) = (.ready, v) }
     case .waitingForTurn(let v, _, _, _): (out.state, out.version) = (.waiting, v)
     case .postponed(let v, _): (out.state, out.version) = (.held, v)
     case .preparing(let v), .restarting(let v): (out.state, out.version) = (.updating, v)
     case .failed:
-      if let v = waiting, skipped[v] == nil { (out.state, out.version) = (.held, v) } else { out.state = .failed }
+      if let v = waiting, offered(v) { (out.state, out.version) = (.held, v) } else { out.state = .failed }
     case .idle:
       if let v = pending { (out.state, out.version) = (.updating, v) }
     default: break

@@ -28,9 +28,8 @@ afterEach(() => {
   sessionStorage.removeItem(TAB_KEY)
 })
 
-// The words of "Send as a text file", kept aside as a LIST of entries (one per file, each with the chip it belongs to and the tab
-// that made it) until the file's send is accepted or the owner removes the file. Review round: second file, send in flight,
-// remove then leave, a save that fails, text typed during the save, and a second tab.
+// The words of "Send as a text file", kept as a list of entries (one per file, with its chip and tab) until the send is accepted
+// or the file removed. Covers a second file, a send in flight, remove then leave, a failed save, typing during a save, a second tab.
 describe('text file words kept', () => {
   const L1 = 'a'.repeat(32_001)
   const L2 = 'b'.repeat(32_002)
@@ -170,9 +169,8 @@ describe('text file words kept', () => {
   })
 })
 
-// Kept-words entries of another tab: taken only when that tab is gone. Each tab holds a Web Lock named for its id for the life of
-// its page; `navigator.locks.query()` shows which tabs are still there. Where the API is missing an entry older than 24 hours may
-// be taken. Tests use a fake locks object (a test DOM has none).
+// Kept-words entries of another tab are taken only when that tab is gone (each tab holds a Web Lock named for its id; without the
+// API, an entry older than 24 hours may be taken). Tests use a fake locks object.
 describe('text file words tabs', () => {
   const WORDS = 'the words of a long message'
 

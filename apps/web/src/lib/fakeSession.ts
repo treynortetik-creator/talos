@@ -43,6 +43,13 @@ const MODELS: Record<string, { id: string; display: string }> = {
   haiku: { id: 'claude-haiku-5-5', display: 'Haiku 5.5' },
 }
 
+/** What the bridge says to a bare `/context` (made up; the words come from the bridge's own formatter). */
+const CONTEXT_ANSWER =
+  'This chat is 38% full: 153k of 400k tokens\n\nConversation: 97k (24%)\nTools: 26k (7%)\nMemory files: 14k (4%)\nInstructions: 8k (2%)\nSkills: 6k (1%)\nHelpers: 2k (under 1%)\nKept free for compacting: 47k (12%)\nFree: 200k (50%)\n\nBiggest memory files\nCLAUDE.md: 6k\nprojects.md: 4k\npeople.md: 2k\nrules.md: 1k\ntoday.md: 700'
+
+/** A spec or a screenshot may set `__fakeContextText` to play another answer. */
+const contextAnswer = () => (globalThis as { __fakeContextText?: string }).__fakeContextText ?? CONTEXT_ANSWER
+
 const CAPS = ['stop', 'compact', 'command', 'clear', 'model', 'effort', 'inventory'] as const
 
 export function fakeInventory(at: string): SessionInventoryT {
@@ -279,7 +286,7 @@ export function createFakeSession(deps: {
       model: MODELS.opus,
       effort: 'high',
       busy: false,
-      context: { tokens: 310_000, window: 1_000_000, percent: 31 },
+      context: { tokens: 153_200, window: 400_000, percent: 38.3 },
       cost_usd: 1.84,
       rate_limits: [
         { kind: 'five_hour', percent: 28, resets_at: iso(deps.now() + 2 * 3_600_000) },
@@ -433,10 +440,11 @@ export function createFakeSession(deps: {
           // the Mac typed the line into the session's pane, then posts what the pane printed as one row
           const line = args ? `/${String(frame.command)} ${args}` : `/${String(frame.command)}`
           result(id, true, `Typed ${line} into the session.`)
-          setTimeout(
-            () => deps.say(String(frame.thread_id), `/${String(frame.command)} ran in the session: ${TYPED_OUTPUT}`),
-            0,
-          )
+          const said =
+            frame.command === 'context'
+              ? contextAnswer()
+              : `/${String(frame.command)} ran in the session: ${TYPED_OUTPUT}`
+          setTimeout(() => deps.say(String(frame.thread_id), said), 0)
           return
         }
         case 'command': {
@@ -455,6 +463,7 @@ export function createFakeSession(deps: {
             result(id, true, `Effort is ${args}. Applies from the next message.`)
             return
           }
+          if (frame.command === 'context') setTimeout(() => deps.say(String(frame.thread_id), contextAnswer()), 0)
           result(id, true, `Ran /${String(frame.command)}.`)
           return
         }

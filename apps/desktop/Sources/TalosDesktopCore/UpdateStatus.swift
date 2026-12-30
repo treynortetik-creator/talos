@@ -20,9 +20,6 @@ public enum UpdateStatus: Equatable, Sendable {
   /// #1873: an attempt stopped before anything moved (the app's own state, or a turn that began) and Talos tries again later. `why` is one plain
   /// clause. It replaces the "Getting ready" of the attempt, so the window never shows a spinner for work that is not running.
   case postponed(version: String, why: String)
-  /// The relay (the server the phone talks to) is on an older build than the update.
-  /// `why`: the quiet rule's raw reasons when a session is busy as well (the window says both).
-  case relayBehind(version: String, relay: String, app: String, why: [String] = [])
   /// The owner pressed Update now, and the update goes in the moment the turn that is running ends (or typing stops).
   /// `why`: the quiet rule's raw reasons that still hold it (never Main's draft: the owner's ask overrides that). `draft`: what happens to
   /// the unsent text in Main's box (it is kept and put back after the restart, or Talos could not keep it).
@@ -104,7 +101,7 @@ public enum UpdateStatus: Equatable, Sendable {
   /// An update is downloaded and verified and not yet installed: the menu item turns into "Update to ...".
   public var pendingVersion: String? {
     switch self {
-    case .ready(let v), .waitingForQuiet(let v, _), .postponed(let v, _), .relayBehind(let v, _, _, _), .waitingForTurn(let v, _, _, _): return v
+    case .ready(let v), .waitingForQuiet(let v, _), .postponed(let v, _), .waitingForTurn(let v, _, _, _): return v
     default: return nil
     }
   }
@@ -120,6 +117,14 @@ public enum UpdateStatus: Equatable, Sendable {
   /// A newer release is known and automatic updates are off: the window offers installing just this one.
   public var offersInstallOnce: Bool {
     if case .available = self { return true }
+    return false
+  }
+
+  /// This Talos is below the release's minimum: no check can ever install it, so the window offers the installer beside Try again.
+  public static let downloadButton = "Download Talos for Mac"
+  public static let downloadPage = URL(string: "https://github.com/treynortetik-creator/talos/releases/latest/download/Talos-Intel.dmg")!
+  public var offersDownload: Bool {
+    if case .failed(_, _, let cause) = self { return cause == AutoUpdate.cause(.tooOld) }
     return false
   }
 
@@ -201,9 +206,6 @@ public enum UpdateStatus: Equatable, Sendable {
         detail: memory
           ? "\(why) Press \(AboutCopy.installButton) to install right away."
           : "\(UpdateStatus.one(why)) Talos tries again later, less often each time. Press \(AboutCopy.installButton) to try right away.")
-    case .relayBehind(let v, let relay, let app, let why):
-      let also = why.isEmpty ? "" : " Talos is also waiting for a quiet moment: \(UpdateStatus.quietReason(why))."
-      return Words(headline: "Waiting for the Talos server", detail: AutoUpdate.relayBehindLine + also, more: AutoUpdate.relayBehindDetails(version: v, relay: relay, app: app))
     case .waitingForTurn(let v, let why, let draft, let threads):
       let note: String
       switch draft {
@@ -372,10 +374,10 @@ public enum AboutCopy {
     default: return s.words.detail
     }
   }
-  /// Update now is offered while an update waits for the owner (ready, or waiting for a quiet moment or the relay); not once it is going in.
+  /// Update now is offered while an update waits for the owner (ready, or waiting for a quiet moment); not once it is going in.
   public static func offersUpdateNow(_ s: UpdateStatus) -> Bool {
     switch s {
-    case .ready, .waitingForQuiet, .postponed, .relayBehind: return true
+    case .ready, .waitingForQuiet, .postponed: return true
     default: return false
     }
   }

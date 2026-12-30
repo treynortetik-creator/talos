@@ -311,11 +311,8 @@ final class Rig: @unchecked Sendable {
   /// How many Enters the supervisor has typed on the dev-channel warning (one `auto_confirm` line each). Since 2026-11-07 a cold start
   /// is answered too, so a test that follows a start, a crash and a restart sees one for the first start and one for the restart.
   var autoConfirms: Int { audit.components(separatedBy: " auto_confirm ").count - 1 }
-  /// Every start that ended on its own, as audited. Three shapes: a child that ran and exited audits `exit pid=…` (an exit during
-  /// a Stop logs `exit` too, and the cap does not see it); a restart whose child died before its pid could be read audits
-  /// `restart_failed` and no `exit`; and the restore's cold start dying before its pid is a `start_failed` after `restore_start`.
-  /// The cap itself counts restarts, one fewer than the crashes that led to a stop. Counting `exit` lines alone falls short on a
-  /// loaded runner while the loop still stops.
+  /// Every start that ended on its own, as audited: `exit pid=…`; `restart_failed` with no `exit` (it died before its pid could be read); and
+  /// `start_failed` after `restore_start`. Counting `exit` lines alone falls short on a loaded runner while the loop still stops.
   var crashes: Int {
     let n = { (s: String, e: String) in s.components(separatedBy: e).count - 1 }
     return n(audit, " exit ") + n(audit, " restart_failed") + n(auditAfterRestore, " start_failed")

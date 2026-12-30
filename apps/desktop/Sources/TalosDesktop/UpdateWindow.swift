@@ -533,6 +533,7 @@ struct UpdateWindow: View {
       if case .done = s {
       } else {
         UpdateTextButton(title: AboutCopy.checkButtonTitle(s) == AboutCopy.checkButton ? "Check again" : AboutCopy.tryAgainButton) { controller.checkAgain() }
+        if s.offersDownload { UpdateTextButton(title: UpdateStatus.downloadButton) { NSWorkspace.shared.open(UpdateStatus.downloadPage) } }
       }
     }
   }

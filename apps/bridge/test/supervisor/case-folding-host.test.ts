@@ -147,9 +147,8 @@ describe('case variants of the denied paths stay denied on a real Mac disk', () 
       expect(guardDecision({ tool_name: 'Bash', tool_input: { command: c } }, cfg), c).toBeDefined()
   })
   const sandboxExec = '/usr/bin/sandbox-exec'
-  // The block the bridge's twin of the Swift builder makes for the Mac, written into a Seatbelt profile in the two rule forms Claude Code's
-  // sandbox runtime uses for a write deny: no write to the path or under it, no creating or removing at it. NOT the runtime's whole profile,
-  // which cannot be called from a test: its rules were checked by hand against SDK 0.3.299 (commit message of R1-2).
+  // The bridge's twin of the Swift builder's block, in the two Seatbelt rule forms Claude Code's sandbox runtime uses for a write deny.
+  // NOT the runtime's whole profile, which a test cannot call (checked by hand against SDK 0.3.299).
   // skip: Seatbelt (sandbox-exec) exists only on a Mac
   test.skipIf(!onMac || !existsSync(sandboxExec))(
     'Seatbelt, with a profile built from the bridge twin’s sandbox block: every case variant of a protected path is refused, a path that is not there yet included',

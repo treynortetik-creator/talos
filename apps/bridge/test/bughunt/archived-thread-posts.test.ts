@@ -1,6 +1,5 @@
-// Bug hunt 2026-11-10 #5: a post into an archived thread "succeeded" and vanished (the app leaves archived threads out of
-// the list and the badges). The agent's posting tools now refuse it and name the default thread; a background job whose
-// result thread is archived posts to the default thread, and the live bridge pauses that job once, with a notice.
+// Bug hunt 2026-11-10 #5: a post into an archived thread "succeeded" and vanished. The posting tools now refuse it and name the
+// default thread; a job whose result thread is archived posts to the default thread, and the bridge pauses it once, with a notice.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'

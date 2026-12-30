@@ -179,7 +179,7 @@ owner switches it on.
   (`keys`, above). That Mac also needs an Apple signing certificate of the same team and the notarization key. Only a Mac whose
   Talos is older than the second key, or the loss of both keys, needs one install by hand.
 - Only a newer version installs (`x.y.z`, compared as numbers). An app older than the release's `min_app_version` is told to
-  install by hand.
+  install by hand; the update window then has **Download Talos for Mac**.
 - The zip is downloaded into `$TALOS_APP_HOME/auto-update/`, its size and sha256 must be the manifest's, and then
   `install.sh --from-release <zip> --sha256 <sha> --team <team> --check-only` runs every check of an install and stops. The bridge checkout must have no changes of its own. Nothing moves yet.
 - Then it looks for a quiet moment. This look sees only sessions that run in a terminal: Main and every thread session quiet (no turn, nothing asking you, nothing typed in a box, no key

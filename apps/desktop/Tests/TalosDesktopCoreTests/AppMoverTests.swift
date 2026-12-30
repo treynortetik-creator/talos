@@ -7,19 +7,14 @@ import TalosTestSupport
 /// A real temp folder standing in for the owner's home: ~/Downloads, ~/Applications and a private Trash. The real disk does every
 /// copy, move and rename; only the Trash, the signing team and "is it running" are stood in for (the real Trash is the owner's).
 private final class World: @unchecked Sendable {
-  let root: String
-  let home: String
-  let trashDir: String
+  let root: String, home: String, trashDir: String
   var teams: [String: String] = [:]
   var running: Set<String> = []
-  var failRename = false
-  var trashCount = 0
+  var failRename = false, trashCount = 0
   /// What the stubbed quit did: the paths it was asked to quit, and whether the app goes away. Nothing real is quit.
-  var quitAsked: [String] = []
-  var quitWorks = true
+  var quitAsked: [String] = [], quitWorks = true
   /// What the stubbed question did: how often it was asked, and the answer. No window opens.
-  var replaceAsked = 0
-  var replaceAnswer = false
+  var replaceAsked = 0, replaceAnswer = false
 
   init() throws {
     root = ((TestTemp.base as NSString).appendingPathComponent("talos-mover-" + UUID().uuidString.prefix(8)) as NSString).standardizingPath
@@ -204,6 +199,14 @@ struct AppMoverTests {
       otherInstanceRunning: false, ask: { _ in true }, move: { _ in r },
       relaunch: { _, _ in Issue.record("Opened the refused copy") }, activateOther: {}, rememberDecline: {}, report: { _, _ in })
     #expect(offer == .kept(dest))
+  }
+
+  @Test func aCopyInApplicationsThatMayNotMoveSaysWhoCanHelp() {
+    var said = ""
+    _ = AppMoveOffer.run(
+      bundlePath: "/Applications/Talos.app", home: "/home/alex", isRelease: true, declinedBefore: false, otherInstanceRunning: false, ask: { _ in true },
+      move: { _ in .noWrite(dir: "/home/alex/Applications", other: "/Applications") }, relaunch: { _, _ in }, activateOther: {}, rememberDecline: {}, report: { said = $1 })
+    #expect(said.contains("administrator") && !said.contains("into /Applications instead"))
   }
 
   @Test func aFailedFinalRenameRestoresTheOldCopy() throws {

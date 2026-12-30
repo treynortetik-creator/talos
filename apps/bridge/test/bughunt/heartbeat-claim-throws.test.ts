@@ -1,6 +1,5 @@
-// Bug hunt 2026-11-10 #10: a heartbeat slot whose one claim call threw (the scheduler timed out) was dropped with a log
-// line and never tried again in its window; the app went on saying "Waiting for the agent". It is now tried again on the
-// next ticks, and when every try fails the owner is told. Real bridge, real Chronos, injected clock.
+// Bug hunt 2026-11-10 #10: a heartbeat slot whose claim call threw (the scheduler timed out) was dropped and never tried again in
+// its window. It is now tried on the next ticks, and when every try fails the owner is told. Real bridge, real Chronos, fake clock.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readdirSync } from 'node:fs'
 import { HEARTBEAT_META_KEY } from '@talos-app/protocol'

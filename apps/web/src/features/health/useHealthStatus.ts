@@ -4,6 +4,7 @@ import { HealthStatus, type HealthStatusT } from '@talos-app/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createHttp } from '../../lib/http.ts'
 import { noteLimits } from './limits.ts'
+import { noteMacBehind } from './MacBehind.tsx'
 
 const http = createHttp()
 export const POLL_MS = 30_000
@@ -16,6 +17,7 @@ export type HealthState =
 export async function fetchStatus(): Promise<HealthStatusT> {
   const status = HealthStatus.parse(await http.get('/api/status'))
   noteLimits(status.limits)
+  noteMacBehind(status)
   return status
 }
 

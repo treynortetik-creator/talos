@@ -5,9 +5,8 @@ import { VoiceOnThisMac } from '../../src/features/voice-local/VoiceOnThisMac.ts
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient, type FakeClient } from '../../src/lib/fakeClient.ts'
 
-// Settings > Voice > "Voice on your Mac (free, private)": hidden on a Mac that does not list voice-local/1 (nothing is sent),
-// otherwise status, a download with progress and a disk note, the picker, Play sample, the engine choice for an owner who has
-// a voice command of their own, and Remove.
+// Settings > Voice > "Voice on your Mac": hidden on a Mac without voice-local/1 (nothing is sent), otherwise status, a download with
+// progress, the picker, Play sample, the engine choice for an owner with their own voice command, and Remove.
 describe('voice local', () => {
   const played: string[] = []
   beforeEach(() => {

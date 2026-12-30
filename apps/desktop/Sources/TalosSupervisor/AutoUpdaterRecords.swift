@@ -102,7 +102,7 @@ extension AutoUpdater {
     let need = ToolsSpace.gb(Int64(bytes ?? options.minFreeForSource) + 99_999_999)
     let free = diskFree().map { " Your Mac has \(ToolsSpace.gb(Int64($0))) GB free." } ?? ""
     let amount = detail ?? "it needs about \(need) GB"
-    let line = "Talos couldn't update because \(amount) of free space.\(free)"
+    let line = "Talos couldn't update because \(amount) of free space.\(free) Free up some space, then try again."
     fail(line, why: .noSpace)
     sayOnce(version + "|no_space", line)
   }
@@ -117,10 +117,36 @@ extension AutoUpdater {
     sayOnce(m.version + "|" + why.rawValue, line)
   }
 
+  /// Talos runs from a system folder. Each launch moves it to the owner's Applications folder (`AppMover`); when that folder is closed to
+  /// Talos, the line says who can help. Not kept as a failed release: once Talos has moved, the next check goes on.
+  func refuseLocation(_ m: ReleaseManifest) {
+    let folder = AppLocation.destinationFolder(home: NSHomeDirectory())
+    let closed = FileManager.default.fileExists(atPath: folder) && !FileManager.default.isWritableFile(atPath: folder)
+    audit("refused", ["version": m.version, "why": AutoUpdate.Failure.location.rawValue])
+    let line = closed
+      ? AppMoveCopy.noWriteFromSystemFolder(folder)
+      : AutoUpdate.failedLine(m.version, why: .location, old: options.appVersion ?? "this version")
+    fail(line, why: .location)
+    sayOnce(m.version + "|" + AutoUpdate.Failure.location.rawValue, line)
+  }
+
+  /// The updater's own folder took no file (`writeError`): a full disk and a folder that is closed to Talos are said as what they are.
+  /// Nothing was downloaded or moved, so the next check tries again.
+  func refuseWrite(_ m: ReleaseManifest, _ co: String) {
+    guard let e = writeError else { return refuse(m, .install) }
+    audit("write_failed", ["version": m.version, "why": "\((e as NSError).domain) \((e as NSError).code)"])
+    if AppMover.isOutOfSpace(e) { return needsRoom(m.version, bytes: m.size + (Self.route(for: co) == .clone ? 0 : options.minFreeForSource)) }
+    guard AppMover.isNoPermission(e) else { return refuse(m, .install) }
+    let folder = FileManager.default.fileExists(atPath: dir) ? dir : options.talosHome
+    let line = AutoUpdate.noAccessLine((folder as NSString).abbreviatingWithTildeInPath)
+    fail(line, why: .install, detail: e.localizedDescription)
+    sayOnce(m.version + "|no_access", line)
+  }
+
   /// A line said once per key (a check runs about every hour); the log has every one.
   func sayOnce(_ key: String, _ line: String) {
     var said = (FileManager.default.contents(atPath: saidPath).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
-    if said[key] != nil { return }
+    if said[key] != nil || !saidHere.insert(key).inserted { return }
     said[key] = ISOTime.string(hooks.wall())
     if said.count > 50 { said = [key: said[key]!] }
     if let d = try? JSONSerialization.data(withJSONObject: said, options: [.sortedKeys]) {

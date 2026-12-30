@@ -1,6 +1,4 @@
 // The bridge refreshes tokens in one process while `apps logout` and `apps login` run in another, on a Keychain with no locks.
-// Every order in which their single Keychain steps can interleave is played: a refresh never undoes a sign-out (#2283) and never
-// replaces a newer sign-in.
 import { describe, expect, it } from 'bun:test'
 import { TalosOAuthProvider } from '../../src/apps/direct-oauth.ts'
 import { KeychainError, type KeychainRunner, ServerSecrets } from '../../src/apps/keychain.ts'

@@ -1,6 +1,5 @@
-// Bug hunt 2026-11-10 #12: removeGoneInboxes deleted, recursively, any folder under TALOS_INBOX_ROOT whose name looked
-// like a thread id and was not a live thread, whoever made it. It now removes only a folder Talos made (it leaves a
-// marker file in each one), deletes only the plain files in it, and never goes into a folder inside it.
+// Bug hunt 2026-11-10 #12: removeGoneInboxes deleted any folder under TALOS_INBOX_ROOT that looked like a gone thread id, whoever
+// made it. It now removes only a folder Talos made (marked), deletes only its plain files, and never goes into a folder inside it.
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   existsSync,

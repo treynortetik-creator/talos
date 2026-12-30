@@ -13,6 +13,7 @@ const SETTLE_MS = 20_000
 export type View =
   | 'plain'
   | 'offline'
+  | 'closed'
   | 'ready'
   | 'asking'
   | 'waiting'
@@ -39,6 +40,7 @@ export function macUpdateView(p: {
   // written before the Mac begins, so an update that runs is known by it alone; an away Mac that was only waiting is not updating
   if (mac.state === 'updating') return !online && downSince !== null && now - downSince >= AWAY_MS ? 'gone' : 'updating'
   if (!online) return mac.state === 'waiting' ? 'away' : 'offline'
+  if (mac.closed) return 'closed'
   if (mac.state === 'ready' && askedAt !== null && now - askedAt < SETTLE_MS) return 'asking'
   return mac.state === 'none' ? 'plain' : mac.state
 }
@@ -111,6 +113,7 @@ export function MacUpdate({
   const lines: Record<View, string | null> = {
     plain: null,
     offline: 'Your Mac isn’t connected right now.',
+    closed: 'Talos isn’t open on your Mac, so it can’t update. Open it there.',
     ready: `${version} is ready.`,
     asking: 'Asking your Mac…',
     waiting: 'Your Mac updates when your agent has finished.',

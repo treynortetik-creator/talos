@@ -1,6 +1,4 @@
 // Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts, commit 1235b0cb (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md); the .app case follows it, the rest is Talos's.
-// Which processes carry a session's marker (#1663), with a fake /proc and a fake ps: who is found, and who is spared. Nothing here
-// reads a real process or sends a signal.
 import { describe, expect, it } from 'bun:test'
 import type { ProcessRow } from '../../src/sdk-thread/descendants.ts'
 import { findMarked, groupSignalOk, selectMarkedMacOsDescendants } from '../../src/sdk-thread/marked.ts'

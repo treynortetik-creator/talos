@@ -1,6 +1,4 @@
 // Session runner: no relay frame, gating, hold, Run now and control, the guard hand-off (split from session-runner.test.ts so the two halves run in parallel; the setup below is the same).
-// WP-S1 acceptance: the session runner (S3.3), gating (S3.2), hold (S2.1/S6.3), orphans (N11), Run now (N12), the
-// guard hand-off (N8) and failures reaching the app (S3.6). Real bridge, real Chronos, injected clock.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { frameSchemas, newUlid, ScheduleSnapshot } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'

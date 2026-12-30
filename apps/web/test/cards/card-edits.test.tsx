@@ -236,9 +236,8 @@ describe('card answer drafts', () => {
   })
 })
 
-// #2232: the page that sent a decision hides the card's buttons ("Sending…") until the card leaves `pending`. The relay sends no
-// update when it takes the tap, so when it later puts the card back (the Mac never took the decision, or refused it) this page
-// sees pending to pending: it kept "Sending…" for good and the card could not be decided again here.
+// #2232: after a tap the card shows "Sending…" until it leaves `pending`. When the relay later puts the card back (the Mac refused
+// or never took it), this page sees pending to pending: it must not keep "Sending…" for good.
 describe('card put back same page', () => {
   describe('a card put back to pending on the page that decided it', () => {
     it('comes back with the edit, so the next tap does not send the unedited text', async () => {

@@ -5,11 +5,8 @@ import TalosDesktopCore
 import TalosSupervisor
 import TalosTestSupport
 
-/// Needs-you prompts, the Mac side: a known dialog on a worker's pane is offered in `workers.json`, a tap's answer (a file from the
-/// bridge) is turned into arrows and Enter, and the Mac says what it pressed. Real private tmux server; the screens are the REAL Claude
-/// Code 2.1.319 dialogs (Fixtures/real-2.1.319/needs-you-capture) drawn by `dialog-real.sh`, which moves its cursor on Up and Down,
-/// ignores digits, and confirms on Enter, as the captures show the real Select doing. The owner's tmux, Claude config and bridge are
-/// never touched.
+/// Needs-you prompts, the Mac side: a known dialog on a worker's pane is offered in `workers.json`, and a tap's answer becomes arrows and Enter.
+/// Real private tmux; the screens are REAL Claude Code 2.1.319 dialogs (Fixtures/real-2.1.319/needs-you-capture) drawn by `dialog-real.sh`.
 final class KeyLog: @unchecked Sendable {
   let path: String
   init() { path = TestTemp.base + "keys-\(UUID().uuidString.prefix(8)).log" }

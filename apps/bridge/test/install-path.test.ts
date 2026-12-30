@@ -1,6 +1,4 @@
 // D54: install.sh puts a REAL `talos-app` command on PATH (a wrapper script), one per user of the Mac, never in an app bundle.
-// Runs the real script with a throwaway HOME, so nothing on the developer's machine is touched. Where the script only decides about
-// folders and wrappers its `bun` is a stub that answers at once (stubBunDir); what Talos itself does with the install runs on the real one.
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

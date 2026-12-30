@@ -552,9 +552,8 @@ it('on a Mac-style home a saved /model never pins desktop.json’s permission mo
   await w.host.stop({ quiet: true })
 })
 
-// MCP sign-in through the real host path (review R1-5, R1-7, R1-1): the request goes through the real channel (a file under run/ that no
-// session can read), the host's tick() takes it, and the answer carries the page address and the status. The host lists the servers that
-// need a sign-in, by name and configured host, with no address.
+// MCP sign-in through the real host path: the request goes through a file no session can read, the host's tick() takes it, and the
+// answer carries the page address and status. The host lists servers needing sign-in by name and host, with no address.
 const SIGNIN_PAGE = `https://auth.example.com/authorize?client_id=x&redirect_uri=${encodeURIComponent('http://localhost:3118/callback')}&state=st4te`
 
 it('a paste that is not the redirect of the started sign-in never reaches the SDK (R1-6 at the host)', async () => {

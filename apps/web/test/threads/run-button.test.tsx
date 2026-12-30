@@ -111,10 +111,7 @@ function paneClient(macOffline = false): Fake {
   }))
   return client
 }
-/**
- * The id of the message this Run sent: the newest owner message, waited for (with the Mac offline the Run is the only owner
- * message these tests make). Never "the last message" of any author: under load an agent row can land after it.
- */
+// The newest OWNER message, waited for: under load an agent's row can land after the one this Run sent.
 async function sentRunId(client: Fake): Promise<string> {
   let id: string | undefined
   await waitFor(() => {

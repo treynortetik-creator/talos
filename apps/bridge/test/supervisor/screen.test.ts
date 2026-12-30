@@ -8,9 +8,8 @@ import { draftPresent } from '../../src/supervisor/screen.ts'
 const FIX = resolve(import.meta.dir, '../../../desktop/Tests/Fixtures')
 const rows = (path: string) => readFileSync(resolve(FIX, path), 'utf8').split('\n')
 
-// P3d3: the pointer is never typed onto the owner's draft. The plain text of the idle placeholder and of a draft can be the same,
-// so the colours decide (`capture-pane -e`): dim text and the one reverse-video cursor cell are the placeholder, anything at
-// normal intensity is the owner's. The same real captures the Mac's InputBoxAttributesTests read.
+// P3d3: the pointer is never typed onto the owner's draft. Placeholder and draft can read the same, so the colours decide
+// (`capture-pane -e`): dim text and the reverse-video cursor are the placeholder. The same captures the Mac's tests read.
 describe('a draft in the input box, by its colours', () => {
   const R = 'real-2.1.318'
   it('the real captures say whether there is a draft, the one that reads like the placeholder too', () => {

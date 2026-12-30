@@ -128,7 +128,8 @@ export function createSdkRunner(p: SdkWiringPieces) {
     ? createOwnerCardSink({
         sockPath: p.hubSock,
         nonce: (t) => readNonce(p.home, t) ?? null,
-        asks: (t) => runner.asksOf(t),
+        // the hub goes before this host does: a card it takes along is no answer, and the agent is told none. The turn is cut as it waits
+        asks: (t) => (stopping ? null : runner.asksOf(t)),
         trace,
         audit: p.audit,
         ...p.ownerCard,

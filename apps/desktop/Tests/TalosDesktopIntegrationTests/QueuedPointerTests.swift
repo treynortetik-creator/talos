@@ -3,10 +3,8 @@ import Testing
 import TalosDesktopCore
 @testable import TalosSupervisor
 
-/// A second and third message to a thread whose session is in a turn: each pointer is typed and entered, and Claude Code queues it
-/// (real-2.1.325-queued). The fake draws exactly what those captures show: the dim "Press up to edit queued messages" placeholder in the
-/// empty box once a line is queued, and "⏸ manual mode on · 1 shell · esc to interrupt · ↓ to manage" under it. Real private tmux;
-/// never `-L talos`.
+/// A second and third message while a turn runs: each pointer is typed and entered, and Claude Code queues it. The fake draws what the
+/// captures show (real-2.1.325-queued). Real private tmux; never `-L talos`.
 @Suite("Pointers into a busy turn are queued", .serialized, .enabled(if: Rig.hasTmux))
 struct QueuedPointerTests {
   @Test func threePointersIntoOneBusyTurnAreAllTypedAndEntered() throws {

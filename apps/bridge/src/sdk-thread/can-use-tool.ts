@@ -85,7 +85,7 @@ export type ToolAskContext = {
   noCard?: { main(): string | undefined; settings(): string[]; closed(): string[] | undefined; inbox?: string }
   /** Does the background helper with this `agentID` still run? Absent or unsure: false. */
   helperRuns?(agentId: string): boolean
-  /** An approval waits now, or was just answered (before its call runs): the file must know (rerun.ts `waits`). */
+  /** An approval or a question waits now, or was just answered (before its call runs): the file must know (rerun.ts `waits`). */
   askChanged?(): void
 }
 
@@ -306,6 +306,7 @@ export function createToolAsks(
       try {
         raised = true
         sink.ask(ask)
+        ctx.askChanged?.()
       } catch {
         if (waiting.delete(toolUseID)) {
           unlisten()
@@ -474,6 +475,7 @@ export function createToolAsks(
       waiting.delete(toolUseID)
       w.unlisten()
       if (w.custom) {
+        ctx.askChanged?.()
         w.custom({ decision, ...(feedback === undefined ? {} : { feedback }), ...(answers ? { answers } : {}) })
         return true
       }

@@ -1,6 +1,5 @@
 // A miss is told whatever the hour (docs/SCHEDULES.md S7.4: "every other miss is reported"). A job whose window closes at or
 // after midnight, or while the Mac sleeps past midnight, is read the next day, when Chronos's `today` is already the next run.
-// Real bridge, and the Chronos in THIS checkout (apps/chronos).
 import { afterEach, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'

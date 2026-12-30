@@ -172,7 +172,6 @@ describe('enroll reload pending', () => {
 
 // #2209: the Home Screen path. The setup link is PASTED (nothing in the address), then the page reloads while the Mac asks: the
 // four words come back and the pairing still ends on Home. The code stays a secret: a pasted one is never in the address or in storage.
-// The real EnrollPage; only the passkey call and the network are stubbed.
 describe('enroll paste reload', () => {
   type PinnedHandler = (f: { device_id: string; ok: boolean }) => void
   const WORDS = 'amber birch cedar dune'

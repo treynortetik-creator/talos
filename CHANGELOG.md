@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.96
+
+- **What fills a chat:** type `/context`, or tap "See what's in it" under the meter, and a card shows what takes up the room: the conversation, tools, memory files and more.
+- **A Mac that falls behind:** when your Mac has had an older version for a week, one line above the main chat on your phone and in the browser says so. "Not now" puts it away for a week.
+- **About** on your phone says when Talos isn't open on your Mac.
+- **The update window** says what's wrong when an update can't be installed: a full disk, a folder it can't write to, or a Talos that has to be moved first. A Talos too old to update itself offers the download.
+- **Update Mac** on your phone comes back when your Mac tries a version again.
+- **After a restart**, a chat that was waiting for your OK or your answer says so. The first try at this, in 0.1.95, gave the wrong reason when a card was open.
+
 ## 0.1.95
 
 - **Terminal:** a new tab takes the keyboard right away. When an agent clicks a tab, your keyboard stays where you're typing.

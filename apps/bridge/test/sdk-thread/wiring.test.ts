@@ -3,10 +3,12 @@
 import { Database } from 'bun:sqlite'
 import { describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { Socket } from 'node:net'
 import { join } from 'node:path'
 import { newUlid, WorkerEntry, type WorkerThread } from '@talos-app/protocol'
-import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
+import { FAKE_THREAD, fakeClock, fakeSdkQuery, startCanUseTool } from '@talos-app/testkit'
 import type { Notification } from '../../src/notify.ts'
+import { CANCELLED_MESSAGE } from '../../src/sdk-thread/can-use-tool.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { fileSdkStore, readRewindResult } from '../../src/sdk-thread/store.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
@@ -25,6 +27,7 @@ const SDK: WorkerThread = { ...FAKE_THREAD, id: 'trip', runtime: 'sdk' }
 function rig(
   threads: () => WorkerThread[],
   loginEnv: () => Record<string, string> | null = () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
+  connect?: () => Socket,
 ) {
   const home = realpathSync(testTempDir('sdk-wiring-'))
   const clock = fakeClock()
@@ -55,6 +58,7 @@ function rig(
     clock,
     queryFn: sdk.queryFn as unknown as SdkQueryFn,
     options: { realFile: (p) => p },
+    ...(connect ? { hubSock: '/nohome/hub.sock', ownerCard: { connect } } : {}),
   })
   const wake = (thread: string) =>
     writeWake(home, {
@@ -71,6 +75,28 @@ function rig(
 }
 
 describe('the runner beside the lifecycle', () => {
+  it('a planned stop while a card waits: the hub that goes first is no answer, nothing is waited for, and the file says what it waited for', async () => {
+    const hub = new Socket()
+    const x = rig(
+      () => [SDK],
+      undefined,
+      () => hub,
+    )
+    await x.w.runner.restore()
+    x.wake('trip')
+    await x.w.tick()
+    await flush()
+    const ask = x.sdk.last().canUseTool
+    if (!ask) throw new Error('no canUseTool')
+    const call = startCanUseTool(ask, 'Bash', { command: 'make' }, { toolUseID: 't1' })
+    const stop = x.w.stop()
+    hub.emit('close')
+    await flush()
+    await stop // no clock moves here: it doesn't wait for the turn
+    expect(await call.answer).toMatchObject({ message: CANCELLED_MESSAGE }) // the child going, not "no answer"
+    expect(fileSdkStore(x.home).load().trip?.turn?.waits).toBe('ok_command')
+  })
+
   it('a wake the watch refuses stays in its file and the next pass delivers it once', async () => {
     const x = rig(() => [SDK])
     await x.w.runner.restore()

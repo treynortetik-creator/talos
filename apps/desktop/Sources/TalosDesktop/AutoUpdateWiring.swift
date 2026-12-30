@@ -262,7 +262,7 @@ extension SupervisorController {
       Task { @MainActor in DraftNoticeCenter.shared.settled(version: version, outcome: outcome) }
     }
     hooks.offline = { AutoUpdateWiring.isOffline() }
-    // the build the relay serves now (its /healthz `version`), for "the relay is behind"; nothing is claimed when it cannot be read
+    // the build the relay serves now (its /healthz `version`): an answer at all says that the relay is there
     hooks.relayBuild = {
       let c = sup.currentConfig()
       guard

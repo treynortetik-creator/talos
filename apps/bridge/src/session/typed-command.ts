@@ -17,6 +17,7 @@ import { keyRefusal } from '../supervisor/key-guard.ts'
 import { draftPresent, inputBox, stripEscapes } from '../supervisor/screen.ts'
 import { sessionOfTarget } from '../term/wiring.ts'
 import { configSdkIds, readControl, readWake, writeCommand } from '../worker/files.ts'
+import { contextSince, transcriptMark } from './context-transcript.ts'
 import { askMainCommand } from './sdk-main-command.ts'
 
 /** The pane of a tmux session, as far as typing a command needs it (a real tmux in production, a fake in tests). */
@@ -195,6 +196,7 @@ export async function typeCommand(
   f: { thread_id: string; command: string; args?: string },
 ): Promise<TypedOutcome> {
   const io = ctx.panes
+  let mark: ReturnType<typeof transcriptMark>
   if (threadGone(ctx, f.thread_id)) return { result: { ok: false, text: TYPED_WORDS.threadGone } }
   // a sign-in carries a login code and needs its card: only the signed sign-in frames start one (mcp-signin-reads.ts), never a typed line
   if (f.command === 'mcp' && /^\s*(signin|signin-done)(\s|$)/.test(f.args ?? ''))
@@ -222,6 +224,10 @@ export async function typeCommand(
       if (keyRefusal(escaped, { type: 'box', holds: 'empty' }) !== null)
         return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.inputNotClear } }
       const before = await io.capture(session, paneId)
+      // a bare /context of a thread's own terminal session: where its transcript ends now, so the result written there can be read
+      const lead = leadThreadFor(ctx.config.config, f.thread_id)
+      if (f.command === 'context' && !(f.args ?? '').trim() && lead !== undefined && !plan.main)
+        mark = transcriptMark(ctx.paths.home, ctx.env, lead)
       const line = typedCommandLine(f.command, f.args)
       const enc = new TextEncoder()
       // the line, then Enter as its own write: a program reads one chunk as a paste
@@ -268,7 +274,13 @@ export async function typeCommand(
         if (!read) return void (await post(TYPED_WORDS.interactive, true))
         const out = await read
         if ('error' in out) throw out.error
-        await post(TYPED_WORDS.ran(f.command, printedText(out.rows ?? [], line)), false)
+        // the entry may be written a moment after the screen settled: one more look
+        let detail = mark && contextSince(mark)
+        if (mark && !detail) {
+          await new Promise<void>((r) => ctx.clock.setTimeout(r, SETTLE_POLL_MS))
+          detail = contextSince(mark)
+        }
+        await post(detail ?? TYPED_WORDS.ran(f.command, printedText(out.rows ?? [], line)), false)
       } catch (e) {
         ctx.log.warn('typed command row not posted', { error: (e as Error).message })
       }

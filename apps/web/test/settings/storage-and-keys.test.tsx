@@ -117,9 +117,8 @@ describe('memory folder picker', () => {
   })
 })
 
-// Settings -> Memory folders, the app's side of memory.folders / memory.roots_set: the relay carries the Mac's answer and could
-// write anything into it, so a name that is a path, a pick that is not what was sent, or a save that did not come back saved
-// is refused, never shown as saved. An offline Mac is an error, so nothing is ever shown as saved that the Mac did not save.
+// Settings -> Memory folders (memory.folders / memory.roots_set): the relay could write anything into the Mac's answer, so a name
+// that is a path, a pick that was not sent, or a save that did not come back saved is refused, never shown as saved.
 describe('memory folders', () => {
   const ok = { folders: [{ name: 'notes', notes: 2 }], chosen: ['notes'], enabled: true }
 
@@ -133,9 +132,8 @@ describe('memory folders', () => {
   })
 })
 
-// Settings -> Approvals -> Saved keys (SavedKeysSection.tsx, #2464): the plain name, the agent and the day; "Where exactly?"; Replace opens
-// the same hidden field; Delete removes the file and the row, with its note beside it. Never the value. Hidden where the relay does not
-// carry the private card's frames.
+// Settings -> Approvals -> Saved keys (#2464): the plain name, the agent and the day; "Where exactly?"; Replace opens the hidden
+// field; Delete removes the file and the row. Never the value. Hidden where the relay lacks the private card's frames.
 describe('saved keys', () => {
   afterEach(() => cleanup())
 

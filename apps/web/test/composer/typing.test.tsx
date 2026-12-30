@@ -88,9 +88,8 @@ function msg(thread: string, i: number, author: 'owner' | 'agent', text: string,
   })
 }
 
-// #1534: Up in the empty box recalls the last prompt the owner sent, also when that prompt is not among the rows this
-// device holds (a busy General thread keeps only its newest rows; a device that just opened has none): the older rows
-// are asked for first. Typed words and a caret that is not on the first line still keep their own Up.
+// #1534: Up in the empty box recalls the last prompt sent, even when this device does not hold it (older rows are asked for first).
+// Typed words and a caret off the first line keep their own Up.
 describe('history recall older', () => {
   afterEach(() => cleanup())
 

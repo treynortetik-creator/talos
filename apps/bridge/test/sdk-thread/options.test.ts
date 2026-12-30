@@ -95,9 +95,8 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
       expect(buildSdkThreadOptions(w.plan, other).allowedTools).toEqual([...CHANNEL_TOOLS])
   })
 
-  // A pane in an agent folder with no MCP list loads the folder's .mcp.json, and a fresh folder makes Claude Code stop on "approve a
-  // project MCP server" (a real SDK->CLI milestone run). With a list (even an empty one) both runtimes are strict: only the worker's
-  // own file, so the folder's .mcp.json is never read and nothing asks.
+  // With no MCP list a pane loads the folder's .mcp.json and Claude Code stops to ask. With a list (even empty) both runtimes are
+  // strict: only the worker's own file, so nothing asks.
   it('a thread with an MCP list is strict on the pane and the SDK alike: the worker’s own file only', () => {
     const w = world(({ talosHome }) => {
       const configPath = workerMcpConfigPath(talosHome, 'trip')

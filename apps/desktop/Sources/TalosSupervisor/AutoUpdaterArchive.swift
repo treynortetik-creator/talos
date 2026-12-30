@@ -141,7 +141,11 @@ extension AutoUpdater {
   /// The git route's `prepare`, for a download: the new tree is built beside the folder. Nothing of the folder moves.
   func prepareArchive(_ r: Ready, owner: String?) {
     let m = r.manifest
-    guard var plan = r.archive, stageScript(for: r.checkout) else { return refuseApply(m, .install) }
+    guard var plan = r.archive else { return refuseApply(m, .install) }
+    guard stageScript(for: r.checkout) else {
+      keepZipForRetry(m)
+      return refuseWrite(m, r.checkout)
+    }
     if let why = archivePreflight(r.checkout) { return refuseApply(m, why) }
     guard let head = AgentFolderSetup.downloadCommit(r.checkout) else { return refuseApply(m, .checkout) }
     for f in [resultPath, preparePath] { try? FileManager.default.removeItem(atPath: f) }

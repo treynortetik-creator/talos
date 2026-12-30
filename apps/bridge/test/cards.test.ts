@@ -304,9 +304,8 @@ describe('cards', () => {
   })
 })
 
-// L15: an in-app tap is timed like a notification's Approve. The 10-minute rule is judged at the relay's stamp (the moment the
-// relay took the tap), and the owner's device-signed `ts` may be at most twelve hours old on the Mac's clock. The card's own
-// deadline, the hash, the card state and replays are the ledger's and stay as they were.
+// L15: an in-app tap is timed like a notification's Approve: the 10-minute rule is judged at the relay's stamp, and the signed `ts`
+// may be at most twelve hours old. The card's deadline, hash, state and replays stay the ledger's.
 describe('an in-app tap made before the Mac slept', () => {
   const HOUR = 3_600_000
   /** The tap as the app signs it, delivered the way the relay does: stamped at `stampAgoMs` before now (a frame past the relay keeps it). */

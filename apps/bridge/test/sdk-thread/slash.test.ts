@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test'
+import { readContextText } from '@talos-app/protocol'
 import { readMcpOff, setMcpOff } from '../../src/mcp-off.ts'
 import { answerSlash, type SlashSeat, slashSeat } from '../../src/sdk-thread/slash.ts'
+import { parseContextEntry } from '../../src/session/context-transcript.ts'
 import { tempHome } from '../helpers.ts'
 
 describe('/model and /effort with a seat that keeps its settings', () => {
@@ -87,5 +89,65 @@ describe('/mcp disable keeps the choice or does not toggle (#1656)', () => {
     expect(a.ok).toBe(false)
     expect(servers[0]!.status).toBe('connected')
     expect(readMcpOff(home)).toEqual([])
+  })
+})
+
+describe('/context in words', () => {
+  const seat = (usage: object): SlashSeat => ({
+    state: 'idle',
+    commands: async () => [],
+    type: () => false,
+    context: { usage: async () => usage as never },
+  })
+  it('gives the total, a table by kind, and the biggest memory files by name', async () => {
+    const a = await answerSlash(
+      seat({
+        totalTokens: 153_000,
+        maxTokens: 400_000,
+        categories: [
+          { name: 'Messages', tokens: 90_000, kind: 'used' },
+          { name: 'System tools', tokens: 12_000, kind: 'used' },
+          { name: 'MCP tools', tokens: 8_000, kind: 'used' },
+          { name: 'MCP tools (deferred)', tokens: 40_000, kind: 'deferred' },
+          { name: 'Odd thing', tokens: 3_000, kind: 'used' },
+          { name: 'Free space', tokens: 200_000, kind: 'free' },
+          { name: 'Autocompact buffer', tokens: 47_000, kind: 'buffer' },
+        ],
+        memoryFiles: [{ path: '/home/alex/proj/CLAUDE.md', tokens: 5_000 }],
+      }),
+      '/context',
+    )
+    expect(a.text.split('\n')[0]).toBe('This chat is 38% full: 153k of 400k tokens')
+    expect(a.text).toContain('Conversation: 90k (23%)\nTools: 20k (5%)')
+    expect(a.text).toContain('Odd thing: 3k (under 1%)\nKept free for compacting: 47k (12%)\nFree: 200k (50%)')
+    expect(a.text).not.toMatch(/deferred|\/home/)
+    expect(a.text).toContain('CLAUDE.md: 5k')
+    const r = readContextText(a.text)
+    expect(r?.used.map((p) => [p.name, p.tokens, p.percent])).toEqual([
+      ['Conversation', 90_000, 23],
+      ['Tools', 20_000, 5],
+      ['Odd thing', 3_000, 0],
+    ])
+    expect([r?.percent, r?.kept?.tokens, r?.free?.tokens, r?.files[0]?.name]).toEqual([
+      38,
+      47_000,
+      200_000,
+      'CLAUDE.md',
+    ])
+    expect([readContextText(`${a.text}\nx`), readContextText('Free: 1k (1%)')]).toEqual([undefined, undefined])
+    expect((await answerSlash(seat({ totalTokens: 1000, maxTokens: 4000, categories: 'x' }), '/context')).text).toBe(
+      'This chat is 25% full: 1k of 4k tokens',
+    )
+  })
+  it('reads the table a terminal session writes, and nothing it does not hold', () => {
+    const t =
+      '## Context Usage\n\n**Tokens:** 703.6k / 850k (83%)\n\n| Category | Tokens | Percentage |\n|---|---|---|\n'
+    const u = parseContextEntry(
+      `${t}| Messages | 634.8k | 74% |\n| MCP tools (deferred) | 102.1k | 12% |\n| Free space | 113.4k | 13% |\n| Autocompact buffer | 33k | 3% |\n| Odd | many | 0% |\n\n| Type | Path | Tokens |\n|--|--|--|\n| Auto | /a/${'deep/'.repeat(20)}MEMORY.md | 2k |\n`,
+    )
+    expect(u?.totalTokens).toBe(703_600)
+    expect(u?.categories?.map((c) => c.kind)).toEqual(['used', 'deferred', 'free', 'buffer'])
+    expect(u?.memoryFiles).toEqual([{ path: 'deep/MEMORY.md', tokens: 2000 }])
+    expect(parseContextEntry('## Context Usage\n\n**Tokens:** 1k / 4k')).toBeUndefined()
   })
 })

@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
+import { desktopJsonPath } from '../src/app-managed.ts'
+import { writeJsonAtomic } from '../src/fsutil.ts'
+import { macStuckOn, macUpdateOnItsWay, noteMacAwake } from '../src/mac-update.ts'
 import { FEED_STALE_MAX_MS, loadReleases, parseReleaseFeed } from '../src/release-feed.ts'
 import { tempHome } from './helpers.ts'
 
@@ -72,6 +76,33 @@ test('a failed fetch keeps a cache up to 7 days old, then the answer is unknown'
   expect(await loadReleaseList({ home, now: clock.now, fetch: fakeFetch([boom()]).fn })).toEqual(VERSIONS)
   clock.set(clock.now() + FEED_STALE_MAX_MS) // now 10 days since the fetch
   expect(await loadReleaseList({ home, now: clock.now, fetch: fakeFetch([boom()]).fn })).toBeUndefined()
+})
+
+test('a Mac that stays on an older version for a week is told apart from one that slept, moved on, updates now or follows other releases', async () => {
+  const home = tempHome()
+  const kv = new Map<string, string>()
+  const store = { kvGet: (k: string) => kv.get(k), kvSet: kv.set.bind(kv), kvDelete: kv.delete.bind(kv) }
+  let at = 0
+  const look = (days: number, awake = 4, installed = '0.1.8', settings = {}) => {
+    at += days * 86_400_000
+    noteMacAwake(store, days * awake * 3600_000)
+    writeJsonAtomic(join(home, 'release-feed.json'), { fetched_at: at, versions: VERSIONS })
+    writeJsonAtomic(join(home, 'auto-update', 'phone-status.json'), { v: 1, at, installed, state: 'none' })
+    writeJsonAtomic(desktopJsonPath(home), { auto_update: true, ...settings })
+    return macStuckOn({ home, userHome: home, now: () => at, store })
+  }
+  expect([await look(1), await look(6), await look(1)]).toEqual([null, null, '0.1.8'])
+  const way = (state: 'ready' | 'updating', hours: number) =>
+    macUpdateOnItsWay({ installed: '0.1.8', state }, at + hours * 3600_000, store)
+  expect([way('ready', 0), way('ready', 23), way('ready', 25), way('updating', 99)]).toEqual([true, true, false, true])
+  expect([await look(1, 4, '0.1.10'), await look(1), await look(30, 0.4), await look(6)]).toEqual([
+    null,
+    null,
+    null,
+    '0.1.8',
+  ])
+  expect(await look(1, 4, '0.1.8', { auto_update: false })).toBeNull()
+  expect(await look(1, 4, '0.1.8', { update_feed_url: 'https://example.com/' })).toBeNull()
 })
 
 describe('loadReleaseList: the request', () => {

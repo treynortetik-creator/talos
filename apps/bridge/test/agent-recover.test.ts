@@ -153,7 +153,7 @@ describe('agent.recover at the bridge', () => {
     expect(no.text).toContain('can only be installed there')
     expect(macUpdateBeat(hh.home, Date.now())).toEqual(mac as never)
     // an app that stopped writing offers nothing
-    expect(macUpdateBeat(hh.home, Date.now() + 200_000)).toEqual({ installed: '1.4.0', state: 'none' })
+    expect(macUpdateBeat(hh.home, Date.now() + 200_000)).toEqual({ installed: '1.4.0', state: 'none', closed: true })
   })
 
   test('replaying a restart interrupted after publication reports uncertainty without writing it again', async () => {

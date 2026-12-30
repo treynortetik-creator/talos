@@ -156,8 +156,6 @@ describe('card phone rules', () => {
 })
 
 // Enter and Space on an answer button count only while the owner can read it; else the card comes into view (src/lib/inSight.ts).
-// jsdom has no layout: the thread's box, the card and its button are given their places by hand. Each kind of answer button is in card-arm,
-// secret-card, card-phone-rules and question-files.
 describe('card key in sight', () => {
   const VIEW = { top: 100, height: 500 }
   let t = 1000

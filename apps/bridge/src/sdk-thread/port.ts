@@ -90,7 +90,13 @@ export interface SdkQuery {
 }
 
 /** What the meter and `/context` read of `getContextUsage()`: the tokens in the window and the window the session really has (the real answer has more). */
-export type SdkContextUsage = { totalTokens: number; maxTokens: number }
+export type SdkContextUsage = {
+  totalTokens: number
+  maxTokens: number
+  /** The breakdown rows, when the answer has them (context-table.ts reads them, every field checked). */
+  categories?: { name: string; tokens: number; kind?: string; isDeferred?: boolean }[]
+  memoryFiles?: { path: string; tokens: number }[]
+}
 
 /** The SDK's `query`, as the runner calls it: always with a streaming input. Injectable. */
 export type SdkQueryFn = (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => SdkQuery

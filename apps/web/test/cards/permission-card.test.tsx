@@ -11,9 +11,8 @@ import { armed } from '../helpers/arm.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
-// WP-C1 (docs/CLAUDE-CODE.md C3.2): the permission card. Allow is one tap on the card's face (owner, 2026-11-21); the whole call is
-// behind Details, never cut by the app, with the agent's own words after it, in quotes; a card that does not show all of its
-// call keeps Allow with a note saying what is missing (only a repeated id has none).
+// WP-C1: the permission card. Allow is one tap on its face; the whole call is behind Details, never cut, with the agent's own
+// words after it; a card that cannot show all of the call keeps Allow with a note saying what is missing.
 describe('cc c1 permission', () => {
   const NOW = Date.parse('2026-10-28T15:00:00.000Z')
   const make = (
@@ -98,8 +97,7 @@ describe('cc c1 permission', () => {
 })
 
 // Deny with a note (Wave 0, 0.8). A card raised for a PermissionRequest hook (`deny_note`) keeps its one-tap Deny and adds
-// "Deny and tell your agent why" in Details; it opens a box, and Send deny signs the kill with the owner's words as `note`. A card without the flag
-// (a channel-relay card, an older bridge) offers no note, because its verdict has no room for words.
+// "Deny and tell your agent why" in Details; Send deny signs the kill with the words as `note`. A card without the flag offers no note.
 describe('permission deny note', () => {
   const make = (denyNote: boolean) =>
     composePermissionCard({

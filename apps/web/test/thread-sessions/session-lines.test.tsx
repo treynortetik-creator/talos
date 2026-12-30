@@ -40,9 +40,8 @@ const status = (item: Partial<WorkerStatusItemT> = {}, over: Partial<WorkersStat
   ...over,
 })
 
-// The session status line (the mock the owner approved, 2026-11-13): the thread row shows it instead of the last message
-// only when there is something to say; the phone header shows a pill that opens the whole sentence, with "Open the request"
-// when a permission card waits.
+// The session status line: the thread row shows it instead of the last message only when there is something to say; the phone
+// header shows a pill that opens the sentence, with "Open the request" when a permission card waits.
 describe('session status ui', () => {
   afterEach(cleanup)
 
@@ -102,8 +101,6 @@ describe('session status ui', () => {
 })
 
 // The thread's persistent line for parked messages (no automatic hand-over to Main, 12-15): "N messages waiting · Have Main take it".
-// It shows while the bridge reports `waiting` for the thread AND the relay lists MAIN_TAKE_FEATURE (an older relay refuses the action),
-// goes with the field, and its button sends `main_take` with the hash of the list the owner saw. jsdom only.
 describe('waiting line', () => {
   afterEach(cleanup)
 

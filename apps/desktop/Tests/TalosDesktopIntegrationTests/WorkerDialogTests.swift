@@ -4,10 +4,8 @@ import TalosDesktopCore
 import TalosSupervisor
 import TalosTestSupport
 
-/// Terminal prompts in a worker's pane reach the owner (Option C smoke O5): the worker is flagged needs-you, its thread gets
-/// one plain line, and a pointer held back by the owner's draft says so. Real private tmux server; a fake home folder; the owner's
-/// tmux, Claude config and bridge are never touched. The screens are REAL Claude Code 2.1.318 captures (Fixtures/real-2.1.318)
-/// printed by `worker-real.sh`.
+/// Terminal prompts in a worker's pane reach the owner: the worker is flagged needs-you, its thread gets one plain line, and a pointer held back
+/// by a draft says so. Real private tmux; REAL Claude Code 2.1.318 captures (Fixtures/real-2.1.318) printed by `worker-real.sh`.
 final class NoticeLog: @unchecked Sendable {
   private let lock = NSLock()
   private var items: [(thread: String, text: String)] = []

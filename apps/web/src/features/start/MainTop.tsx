@@ -1,7 +1,9 @@
-// What the main thread carries at its top now that the app opens there: the line about a card that is gone and, once
-// the owner has written something, the notification set-up card. Trouble notices are on every thread already (threads/Banners.tsx).
+// What the main thread carries at its top now that the app opens there: the lines about a card that is gone and a Mac that stays on an
+// older version and, once the owner has written something, the notification set-up card. Trouble notices are on every thread already
+// (threads/Banners.tsx).
 import { useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
+import { MacBehind } from '../health/MacBehind.tsx'
 import { CardGoneNotice } from '../home/CardGoneNotice.tsx'
 import { SetupCard } from '../home/SetupCard.tsx'
 import { FirstStart } from './FirstStart.tsx'
@@ -23,6 +25,7 @@ function Top() {
   return (
     <div className="kb-hide-banner kb-hide-short-landscape">
       <CardGoneNotice />
+      <MacBehind />
       <div className="flex flex-col gap-3 px-4 pt-2 empty:hidden">
         {wrote ? <SetupCard onSettings={() => navigate('/settings/notifications')} /> : null}
       </div>

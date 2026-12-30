@@ -1,13 +1,14 @@
 import Foundation
 import TalosDesktopCore
 
-/// What the phone's half needs to remember in this run (#1672). `write` may be called from any thread; the rest is the updater's queue only.
+/// What the phone's half needs to remember in this run (#1672). `write` and `repeatLast` may be called from any thread; the rest is the
+/// updater's queue only.
 final class PhoneUpdateBox: @unchecked Sendable {
-  /// The file is rewritten this often even when nothing changed: the bridge offers nothing from a file an app no longer writes.
+  /// The file is rewritten this often even when nothing changed: from a file no app writes, the phone says that Talos isn't open here.
   static let rewriteEvery: Double = 30
   static let lookEvery: Double = 2
 
-  var timer: DispatchSourceTimer?
+  var timer: DispatchSourceTimer?, openTimer: DispatchSourceTimer?
   /// When this run began to look (wall ms): a tap signed before is not taken, since what an earlier run did with it is not known.
   var since: Double = .infinity
   /// The taps already decided on (`RestartProofCheck.usedKey`). In memory is enough: none from before `since` is ever taken.
@@ -38,12 +39,24 @@ final class PhoneUpdateBox: @unchecked Sendable {
     lock.withLock {
       var s = make(asked)
       guard s != last || now - lastAt >= Self.rewriteEvery || now < lastAt else { return }
-      let plain = s
-      s.at = Int(now * 1000)
-      guard let d = try? JSONEncoder().encode(s), (try? AtomicFile.write(d, to: path, mode: 0o600)) != nil else { return }
-      last = plain
-      lastAt = now
+      put(&s, to: path, now: now)
     }
+  }
+
+  /// A check or a download holds the updater's queue for minutes, and the app is open all the same: what it said last is written again.
+  func repeatLast(to path: String, now: Double) {
+    lock.withLock {
+      guard isOn, var s = last, now - lastAt >= Self.rewriteEvery || now < lastAt else { return }
+      put(&s, to: path, now: now)
+    }
+  }
+
+  private func put(_ s: inout PhoneUpdateStatus, to path: String, now: Double) {
+    let plain = s
+    s.at = Int(now * 1000)
+    guard let d = try? JSONEncoder().encode(s), (try? AtomicFile.write(d, to: path, mode: 0o600)) != nil else { return }
+    last = plain
+    lastAt = now
   }
 }
 
@@ -63,13 +76,22 @@ extension AutoUpdater {
       t.setEventHandler { [weak self] in self?.phoneLook() }
       self.phone.timer = t
       t.resume()
+      let open = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+      open.schedule(deadline: .now() + PhoneUpdateBox.rewriteEvery, repeating: PhoneUpdateBox.rewriteEvery)
+      open.setEventHandler { [weak phone = self.phone, hooks = self.hooks, path = self.phoneStatusPath] in phone?.repeatLast(to: path, now: hooks.wall()) }
+      self.phone.openTimer = open
+      open.resume()
     }
   }
+
+  private var phoneStatusPath: String { dir + "/" + PhoneUpdateStatus.fileName }
 
   func stopPhoneLooks() {
     phone.on = false
     phone.timer?.cancel()
     phone.timer = nil
+    phone.openTimer?.cancel()
+    phone.openTimer = nil
   }
 
   /// Read back once, before the first look. No later than a time that could have been accepted by now, so a bad file or a clock set back
@@ -115,7 +137,7 @@ extension AutoUpdater {
     default: break
     }
     let pending = shown == .idle ? readPending()?.version : nil
-    phone.write(to: dir + "/" + PhoneUpdateStatus.fileName, now: now) {
+    phone.write(to: phoneStatusPath, now: now) {
       PhoneUpdateStatus.of(shown, installed: installed, skipped: skipped, now: now, asked: $0, waiting: waiting, pending: pending)
     }
   }
@@ -160,7 +182,7 @@ extension AutoUpdater {
   }
 
   private func updateFromPhone(_ version: String) -> PhoneUpdateStatus.Outcome {
-    guard skippedVersions()[version] == nil else { return .failedBefore }
+    guard !AutoUpdate.skipped(skippedVersions(), version: version, now: hooks.wall()) else { return .failedBefore }
     switch phase {
     case .waiting(let r, _, _), .notice(let r, _, _):
       guard r.manifest.version == version else { return .notReady }

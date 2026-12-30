@@ -12,21 +12,31 @@ extension AutoUpdater {
   var archiveScriptPath: String { dir + "/auto-update-apply-archive.sh" }
 
   /// The apply script's copy, made afresh from the app's own (`Options.applyScript`). False when there is none or it could not be
-  /// made: the checkout's own copy is never used, it is a file an agent can write.
+  /// made (`writeError` then has why): the checkout's own copy is never used, it is a file an agent can write.
   func stageScript(for co: String) -> Bool {
+    writeError = nil
     guard let source = options.applyScript, FileManager.default.fileExists(atPath: source) else { return false }
-    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    try? FileManager.default.removeItem(atPath: scriptPath)
-    guard (try? FileManager.default.copyItem(atPath: source, toPath: scriptPath)) != nil else { return false }
-    chmod(scriptPath, 0o700)
+    func copy(_ from: String, to path: String) -> Bool {
+      try? FileManager.default.removeItem(atPath: path)
+      do { try FileManager.default.copyItem(atPath: from, toPath: path) } catch {
+        writeError = error
+        return false
+      }
+      chmod(path, 0o700)
+      return true
+    }
+    do { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) } catch {
+      writeError = error
+      return false
+    }
+    guard copy(source, to: scriptPath) else { return false }
     // the half the archive modes read, from the same place (never the checkout's)
     let half = (source as NSString).deletingPathExtension + "-archive.sh"
-    try? FileManager.default.removeItem(atPath: archiveScriptPath)
-    if FileManager.default.fileExists(atPath: half) {
-      guard (try? FileManager.default.copyItem(atPath: half, toPath: archiveScriptPath)) != nil else { return false }
-      chmod(archiveScriptPath, 0o700)
+    guard FileManager.default.fileExists(atPath: half) else {
+      try? FileManager.default.removeItem(atPath: archiveScriptPath)
+      return true
     }
-    return true
+    return copy(half, to: archiveScriptPath)
   }
 
   /// The script to run now: the copy that ran, else the app's own. Never the checkout's.
@@ -171,16 +181,5 @@ extension AutoUpdater {
     let line = AutoUpdate.movedAndUntrustedLine(m.version, old: options.appVersion ?? "this version")
     fail(line)
     sayOnce(m.version + "|moved-checkout-config", line)
-  }
-
-  /// The relay's build when it is provably older than the release (its commit is in the clone and is an ancestor of the release's);
-  /// nil when it is the same or newer, cannot be read, or cannot be placed (no claim is made about a build this clone does not know).
-  func relayBehind(_ r: Ready) -> String? {
-    guard let build = hooks.relayBuild(), let hex = AutoUpdate.relayHex(build) else { return nil }
-    let sha = r.manifest.gitSha.lowercased()
-    if sha.hasPrefix(hex) || hex.hasPrefix(sha) { return nil }
-    guard r.archive == nil, preflight(r.checkout) == nil else { return nil }  // a folder that is not a plain clone is not asked anything
-    guard gitRun(r.checkout, ["cat-file", "-e", hex + "^{commit}"], timeout: 30)?.ok == true else { return nil }
-    return gitRun(r.checkout, ["merge-base", "--is-ancestor", hex, sha], timeout: 30)?.ok == true ? build : nil
   }
 }

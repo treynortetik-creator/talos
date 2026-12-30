@@ -38,6 +38,8 @@ export const GO_ON = {
         return `${name} was waiting for your OK for a command when Talos restarted.`
       case 'ok_step':
         return `${name} was waiting for your OK when Talos restarted.`
+      case 'question':
+        return `${name} was waiting for your answer when Talos restarted.`
       case 'twice':
         return `${name} was cut off twice, so its work is unfinished.`
       case 'old':

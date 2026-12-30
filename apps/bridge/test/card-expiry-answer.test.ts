@@ -1,6 +1,5 @@
-// An answer is judged on the bridge's own clock against the card's expiry (issue 1440): at or after the expiry it is refused
-// and nothing the card approved is written or run; just before it, it is accepted. A card whose expiry cannot be read never
-// counts as open.
+// An answer is judged on the bridge's own clock against the card's expiry (issue 1440): at or after it, it is refused and nothing
+// is written or run; just before, accepted. A card whose expiry cannot be read never counts as open.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'

@@ -148,7 +148,7 @@ public final class AutoUpdater: @unchecked Sendable {
     public var onStatus: @Sendable (UpdateStatus) -> Void = { _ in }
     /// A newer release whose signature passed: where its notes are, for the update window. Called before the status that names it.
     public var onRelease: @Sendable (ReleaseNotes) -> Void = { _ in }
-    /// The build the relay reports on its /healthz now (nil: no relay set, or it did not answer).
+    /// The build the relay reports on its /healthz now (nil: no relay set, or it did not answer): `ownerSkipsHealth` asks.
     public var relayBuild: @Sendable () -> String? = { nil }
     /// Tests only: what the stand-ins for open, osascript and install.sh need in the fixed environment (the app adds nothing).
     public var testScriptEnv: @Sendable () -> [String: String] = { [:] }
@@ -233,6 +233,8 @@ public final class AutoUpdater: @unchecked Sendable {
   /// Install this update with the setting off (#1323, `installOnce`): this release only; it ends when the updater is idle again.
   var once = false; var dirtyDetail: String?  // dirtyDetail: the first files the last --preflight named on a .dirty refusal
   private var saidNoKey = false
+  /// Why the last write into the updater's own folder failed, and what `sayOnce` has said in this run (that folder may refuse its record).
+  var writeError: Error?, saidHere: Set<String> = []
   /// When the swap of this process's own pending update was asked to stop (over `applyCap`).
   var stopAskedAt: Double?
   let repairLock = NSLock(); var mixStays = false  // mixStays: another app was installed and the mixed code could not be put back (AutoUpdaterRepair.swift)
@@ -283,9 +285,6 @@ public final class AutoUpdater: @unchecked Sendable {
   /// A check the owner asked for is queued or running: another ask while it runs is the same ask.
   let manualBusy = NSLock()  // behind it: `manualPending` (AutoUpdaterAsk.swift)
   var manualPending = false
-  /// When (awake) the relay's build was last looked at, and what it said.
-  private var lastRelayLook = -Double.infinity
-  private var relayBehindNow: String?
 
   public init(options: Options, hooks: Hooks) {
     self.options = options
@@ -624,6 +623,12 @@ public final class AutoUpdater: @unchecked Sendable {
       fallthrough
     case .downgrade, .unknownRunning: return setStatus(agentCodeBehind() ? .finishUpdate(version: running) : .upToDate(version: running))
     }
+    // where the swap would go: install.sh refuses system folders, so a copy there is said now, at every check and not after a wait
+    let dest = (options.appPath as NSString).deletingLastPathComponent
+    let canon = PathUtil.canonical(dest)
+    if ["/Applications", "/System", "/Library", "/usr"].contains(where: { canon == $0 || canon.hasPrefix($0 + "/") }) {
+      return refuseLocation(m)
+    }
     if !manual, AutoUpdate.skipped(skippedVersions(), version: m.version, now: hooks.wall()) {  // the owner's own press tries it once
       audit("skipped_version", ["version": m.version])
       return fail(AutoUpdate.pausedLine(m.version, old: running))
@@ -631,12 +636,6 @@ public final class AutoUpdater: @unchecked Sendable {
     if !manual, AutoUpdate.recentlyFailed(failedRecord(), version: m.version, now: hooks.wall()) {
       audit("recently_failed", ["version": m.version])
       return fail(AutoUpdate.triedLine(m.version, old: running))
-    }
-    // where the swap would go: install.sh refuses system folders, so a copy there is said now, not after a wait
-    let dest = (options.appPath as NSString).deletingLastPathComponent
-    let canon = PathUtil.canonical(dest)
-    if ["/Applications", "/System", "/Library", "/usr"].contains(where: { canon == $0 || canon.hasPrefix($0 + "/") }) {
-      return refuse(m, .location)
     }
     guard let co = hooks.checkout() else {
       // a recorded clone that was never accepted is a question for the owner, not a failure, and not held against this release
@@ -656,7 +655,7 @@ public final class AutoUpdater: @unchecked Sendable {
       return refuse(m, .checkout)
     }
     // the apply script's own look at the checkout comes before any git call of ours in it
-    guard stageScript(for: co) else { return refuse(m, .install) }
+    guard stageScript(for: co) else { return refuseWrite(m, co) }
     let download = Self.route(for: co) != .clone  // an unpacked download, no git: AutoUpdaterArchive.swift
     if let why = download ? archivePreflight(co) : preflight(co) { return refuse(m, why) }
     // the release's public commit, fetched now (nothing moves): the swap later needs no network for the code
@@ -671,7 +670,9 @@ public final class AutoUpdater: @unchecked Sendable {
       try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       chmod(dir, 0o700)
     } catch {
-      return audit("no_folder")
+      audit("no_folder")
+      writeError = error
+      return refuseWrite(m, co)
     }
     let zip = folder + "/" + m.zipName
     let version = m.version, size = m.size  // the size is the signed manifest's, so it is known before the first byte
@@ -711,23 +712,15 @@ public final class AutoUpdater: @unchecked Sendable {
     draftWatch = DraftWatch()  // a new release starts its own count
     memoryWait = nil
     phase = .waiting(ready, QuietWait(since: at), notBefore: at)
-    lastRelayLook = -.infinity
     publishWaiting(ready, why: hooks.look(), looked: 0)
   }
 
-  /// The window's words while a downloaded release waits: the relay first (the owner has a step to take), then the quiet rule.
+  /// The window's words while a downloaded release waits.
   /// A failure the owner has not seen yet stays until they act.
   private func publishWaiting(_ r: Ready, why: [String], looked: Int) {
     if case .failed = status { return }
-    let now = hooks.awake()
-    if now - lastRelayLook >= 300 {
-      lastRelayLook = now
-      relayBehindNow = relayBehind(r)
-    }
     let v = r.manifest.version
-    if let relay = relayBehindNow {
-      setStatus(.relayBehind(version: v, relay: relay, app: r.manifest.gitSha, why: why))
-    } else if !why.isEmpty {
+    if !why.isEmpty {
       setStatus(.waitingForQuiet(version: v, why: why))
     } else if let g = gateWhy {
       setStatus(.postponed(version: v, why: g))  // a look from the window must not say "ready" while the app's own gate holds it (#1872)
@@ -750,7 +743,10 @@ public final class AutoUpdater: @unchecked Sendable {
     setStatus(.preparing(version: m.version))
     if r.archive != nil { return prepareArchive(r, owner: owner) }
     // a copy of the script: the checkout it moves may hold the original. Its --preflight comes before any git call of ours in the checkout
-    guard stageScript(for: r.checkout) else { return refuseApply(m, .install) }
+    guard stageScript(for: r.checkout) else {
+      keepZipForRetry(m)
+      return refuseWrite(m, r.checkout)
+    }
     if let why = preflight(r.checkout) { return refuseApply(m, why) }
     guard let head = git(r.checkout, ["rev-parse", "HEAD"]) else { return refuseApply(m, .checkout) }
     let ref = git(r.checkout, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? head

@@ -519,11 +519,15 @@ export class SdkThreadRunner {
   private readonly takeHandoff = (rec: Rec): Handoff | null | 'unwritable' =>
     takeHandoffFor(rec, this.p.handoff, () => this.save(markSaved(rec, this.p)))
 
-  /** A planned stop: wait (at most `ms`) for the turns that are running to end, so none is cut. Nothing new is started meanwhile. */
+  /** A planned stop: wait (at most `ms`) for the turns that work to end, so none of them is cut. Nothing new is started meanwhile. */
   async drain(ms: number = DRAIN_MS): Promise<void> {
     this.draining = true
     const until = this.p.clock.now() + ms
-    const busy = () => [...this.recs.values()].some((r) => r.state === 'running' || (r.state === 'starting' && !r.warm))
+    // a turn that waits for the owner does not end by waiting: it is cut as it is, and the thread says so (rerun.ts `waits`)
+    const busy = () =>
+      [...this.recs.values()].some(
+        (r) => (r.state === 'running' && r.asks.ownPending() === 0) || (r.state === 'starting' && !r.warm),
+      )
     while (busy() && this.p.clock.now() < until) await new Promise<void>((r) => this.p.clock.setTimeout(r, 200))
   }
 

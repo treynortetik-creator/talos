@@ -32,7 +32,6 @@ test(
     await waitFor(() => name() === 'Watched', 8000, 'the edit, seen by the home watch (poll parked)')
     // a watch reported it: the file watch of config.json (the one that cannot lose an in-place edit), or the folder watch of home.
     // The folder watch of home alone is not asserted here: on macOS it misses an edit made in place and is late under load.
-    // Waited for: the look right after a folder watch opens (WatchQueue) can find the edit before any watch reports it.
     const hits = h.bridge.watchHits
     await waitFor(() => (hits[p] ?? 0) + (hits[join(p, '..')] ?? 0) > 0, 8000, 'a watch reporting the edit')
   },

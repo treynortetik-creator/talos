@@ -79,12 +79,8 @@ const dirs: string[] = []
 afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
-/**
- * A docker that answers from env and writes each call to a log. `buildx imagetools inspect` is the registry read: with a
- * Manifest.Digest format it prints MANIFEST_OUT and exits MANIFEST_CODE (or STABLE_DIGEST for a :stable ref); with a json format it
- * prints IMAGE_JSON (exit JSON_CODE). `buildx imagetools create` just succeeds. `image inspect` prints BUILT_FACTS (id, revision,
- * version) of the image built here. `pull` and `push` are logged so a test can assert they never happen: `push` prints a digest line.
- */
+// A docker that answers from env and logs each call. `imagetools inspect` (the registry read) prints MANIFEST_OUT, STABLE_DIGEST or
+// IMAGE_JSON; `image inspect` prints BUILT_FACTS. `pull` and `push` are logged so a test can assert they never happen.
 const DOCKER = `#!/bin/sh
 echo "$*" >> "$DOCKER_LOG"
 for a; do last="$a"; done

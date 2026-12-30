@@ -1,6 +1,5 @@
 // The missed-turn resend is only for a response that really went missing. When the owner pressed Stop in the app (a `session.control`
 // stop the mod answered "Stopped."), the turn ended because they ended it: no re-delivery, whatever the transcript's tail looks like.
-// Real bridge, owner-signed control, ModLink and FakeMod; the request file is written as the Mac writes it.
 
 import { afterEach, expect, test } from 'bun:test'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'

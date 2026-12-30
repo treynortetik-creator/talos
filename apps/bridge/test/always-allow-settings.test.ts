@@ -1,6 +1,5 @@
 // "Always allow" on a tool rule is enforced by Claude Code's own engine: the stored rules are written, as rule strings, into
 // `permissions.allow` of the settings file of the session of their scope (Main's `--settings`, a thread worker's file), and nowhere else.
-// The bridge never answers a call itself. These tests read the files the launch really writes.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

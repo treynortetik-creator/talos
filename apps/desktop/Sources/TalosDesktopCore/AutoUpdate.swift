@@ -97,31 +97,16 @@ public enum AutoUpdate {
       + "\(UpdateStatus.finishUpdateButton) to bring it up to date."
   }
 
-  /// A build for the owner's eyes: a commit's first 7 characters, or the text itself (one line, at most 24 characters).
-  public static func shortBuild(_ build: String) -> String {
-    let b = oneLine(build).trimmingCharacters(in: .whitespaces)
-    let hex = b.count >= 7 && b.allSatisfy { $0.isHexDigit && $0.isASCII }
-    return hex ? String(b.prefix(7)) : String(b.prefix(24))
-  }
-
-  /// The relay is on an older build than the update: said plainly, with who can do something about it. The relay does not follow releases by
-  /// itself, and nothing waits for it.
-  public static let relayBehindLine =
-    "Your Talos server is on an older version. Ask whoever runs your server to update it. Until then your phone may say that Talos is newer than the app. "
-      + "Talos on this Mac doesn\u{2019}t wait for it: it installs when nothing is going on, or when you press \(AboutCopy.installButton)."
-
-  /// Behind Details: both builds and the step for whoever runs the server. `relay`: the build the relay reports; `app`: the update's.
-  public static func relayBehindDetails(version: String, relay: String, app: String) -> String {
-    "The Talos server is on build \(shortBuild(relay)). Talos \(oneLine(version)) is build \(shortBuild(app)). "
-      + "To update a server in Railway, open its project, then Deployments, then Redeploy, and check again here."
-  }
-
   // The lines the update window shows for a check that could not finish. Plain words; the details are in the log.
   public static let draftLostLine = "Talos couldn\u{2019}t keep your unsent text in the main chat while it updated, so it is gone. Sorry."
   public static let noKeyLine = "This copy of Talos can\u{2019}t check for updates (it is a development build)."
   public static let badFeedLine = "Talos can\u{2019}t use the update address that is set. Clear it in the Talos settings file to use the default."
   public static let unreachableLine = "Talos couldn\u{2019}t reach the update server. Check your internet connection and try again."
   public static let downloadFailedLine = "The download didn\u{2019}t finish. Check your internet connection and try again."
+  /// `folder`: the updater's own, which this Mac does not let Talos write to.
+  public static func noAccessLine(_ folder: String) -> String {
+    "Talos couldn\u{2019}t update because it isn\u{2019}t allowed to change its own folder, \(oneLine(folder)). In Finder, choose Go > Go to Folder and enter that path, then File > Get Info, and give yourself Read & Write. Then try again."
+  }
   public static func cloneNeedsOKLine(_ clone: String) -> String {
     "Talos needs your OK before it can update: it has not used the Talos code folder \(oneLine(clone)) before. "
       + "\(AllowUpdatesCopy.whereToAnswer) Allow updates only if it is the folder you installed from."
@@ -154,18 +139,6 @@ public enum AutoUpdate {
   }
   public static func triedLine(_ version: String, old: String) -> String {
     "Talos couldn\u{2019}t update to \(oneLine(version)) a short while ago. It tries again within a day. Still on \(oneLine(old))."
-  }
-
-  /// The commit a relay build names: a bare sha (7 to 40 hex), or the hex of a `git describe` (`tag-N-g<hex>`, maybe `-dirty`), lowercase.
-  /// Anything else (a tag, a package version) names no commit, so nothing is claimed about it.
-  public static func relayHex(_ build: String) -> String? {
-    let b = oneLine(build).trimmingCharacters(in: .whitespaces).lowercased()
-    func hex(_ s: String) -> Bool { (7...40).contains(s.count) && s.allSatisfy { $0.isASCII && $0.isHexDigit } }
-    if hex(b) { return b }
-    let core = b.hasSuffix("-dirty") ? String(b.dropLast(6)) : b
-    guard let r = core.range(of: "-g", options: .backwards) else { return nil }
-    let tail = String(core[r.upperBound...])
-    return hex(tail) ? tail : nil
   }
 
   public static func postponedLine(_ version: String) -> String {

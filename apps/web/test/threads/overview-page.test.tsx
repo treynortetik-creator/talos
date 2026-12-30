@@ -109,9 +109,8 @@ describe('overview', () => {
   })
 })
 
-// "Rewind chat" needs both ends (#1427): the relay passes the action, and the Mac's bridge runs it. A bridge from before rewind
-// refuses the whole frame, so the menu must not offer it there, whatever the relay lists. The bridge says it in its own `workers.status`
-// (`rewind`), and only a status sent since its last hello counts: an older bridge may have taken a newer one's place.
+// "Rewind chat" needs both ends (#1427): an older bridge refuses the frame, so the menu must not offer it there, whatever the relay
+// lists. The bridge says it in `workers.status` (`rewind`), and only a status sent since its last hello counts.
 describe('rewind bridge feature', () => {
   afterEach(cleanup)
 

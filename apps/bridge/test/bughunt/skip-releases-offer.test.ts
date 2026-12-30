@@ -18,9 +18,8 @@ afterEach(async () => {
 const BEFORE_0730 = '2026-10-05T11:29:00Z' // 07:29 EDT, Monday
 const job = () => draft({ catchup_min: 30 })
 const pause = (paused: boolean) => h.box.api(['pause'], { scope: { id: 'daily-digest' }, paused })
-// One row per message id, as the app keeps them: the bridge's durable send waits for an ack on the injected clock, so an advance
-// that jumps past ACK_WAIT_MS while a notice is in flight sends the same frame again over HTTP (Titan: 4 of 12 under load). The
-// relay and the app key the row by its id, so the owner sees it once; counting frames here counted it twice.
+// One row per message id, as the app keeps them: a clock advance past ACK_WAIT_MS sends the same frame again over HTTP, and the
+// relay and app key the row by id, so the owner sees it once (counting frames counted it twice).
 const systemRows = () => [
   ...new Map(
     h.relay.rec

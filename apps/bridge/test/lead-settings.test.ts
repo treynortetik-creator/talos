@@ -1,6 +1,5 @@
 // The lead's settings.json: the OS sandbox switched on and locked, whole-root deny rules (the sandbox turns them into
 // kernel-enforced read and write limits), connectors off including the owner's own MCP servers, and the two hooks.
-// Fictional paths only.
 import { describe, expect, test } from 'bun:test'
 import { leadSettings, mergeLeadSettings } from '../src/lead/settings.ts'
 

@@ -173,9 +173,8 @@ describe('a thread that has just been opened on a waiting card', () => {
   })
 })
 
-// #1769, #2474. An answered card goes to its place in history, above the cards that wait: React takes those out and puts them back
-// below it, so the content is short for a moment and the browser clamps the view up by their height. A Mac's web engine has no
-// scroll anchoring to undo that, and with the press on "Apply" just made, the move counted as the owner's.
+// #1769, #2474. An answered card goes to its place in history above the cards that wait: the content is short for a moment and the
+// browser clamps the view up. A Mac's web engine has no scroll anchoring to undo that, and the move counted as the owner's.
 describe('after the owner answers one of several waiting cards', () => {
   const H = 350
   /** Four waiting cards of 350 px, their buttons 300 px down, at the end of the thread; the first starts at `y0`. */

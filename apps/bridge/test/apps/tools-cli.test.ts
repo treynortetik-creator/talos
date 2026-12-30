@@ -26,8 +26,6 @@ function cli(home: string, deps: AppsCliDeps = {}, answers: string[] = []) {
   const env = {
     TALOS_APP_HOME: home,
     // A closed port on this machine: `doctor` asks the relay's /healthz for real, and this one is refused at once, with no DNS.
-    // relay.example.com took Titan's WSL resolver about 10 s to fail; Bun 1.3 kept the failed lookup, Bun 1.4 asks again, so
-    // the four doctor runs of one test passed its 20 s only by luck of that cache.
     TALOS_APP_RELAY_URL: 'http://127.0.0.1:9',
     PATH: process.env.PATH,
     HOME: tmp('empty-home-'),

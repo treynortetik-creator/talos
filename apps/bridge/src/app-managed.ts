@@ -84,6 +84,7 @@ export function readDesktopSettings(path: string, warn?: (message: string, key?:
     ...(raw.keep_awake_on_ac === undefined ? {} : { keepAwake: raw.keep_awake_on_ac === true }),
     autoRestart: field('auto_restart', raw.auto_restart, bool, 'true or false'),
     autoUpdate: field('auto_update', raw.auto_update, bool, 'true or false'),
+    ...(typeof raw.update_feed_url === 'string' && raw.update_feed_url.trim() ? { ownUpdateFeed: true } : {}),
     session: id ? { id, previousIds: previousIds.slice(-5), conversationSeen: seen === id } : undefined,
   }
 }

@@ -244,8 +244,7 @@ describe('the hub admits a stored SDK entry', () => {
     const s = spawned.get('trip') as Spawned
     await waitFor(() => s.member > 0)
     // what the planner records at each start for the folder the session loads (plan() writes it; the runner starts after it)
-    // a start records real paths (workers-wiring.ts) and the hub compares against real paths: on a Mac the temp home is /var/... but
-    // its real path is /private/var/..., so record what a real start would
+    // a start records real paths and the hub compares real paths (on a Mac /var/... is /private/var/...): record what a real start would
     writeProjectCheck(hh.home, 'trip', {
       v: 1,
       folders: [{ folder: realpathSync(hh.home), agent_folder: false }],

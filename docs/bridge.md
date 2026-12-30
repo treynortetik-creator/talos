@@ -183,12 +183,16 @@ the bridge is not connected and somebody at the Mac acts on the request file (fo
 `cancel_mac_update` and `update_version`, the one version it showed. The bridge writes `phone-request.json`
 (`{"v":1,"control_id","action","ts","proof"}`, `src/mac-update.ts`) into the updater's folder, which sessions cannot write to, and
 decides nothing. The Mac app (`AutoUpdaterPhone.swift`) checks the owner's signature itself with the restart's own check, and reads
-the version out of the signed bytes, never out of the file. It acts only when that version is ready there now and has never been put
-back by the health check. Then it is Update now, except that running work is waited for (at most 2 hours) and never cut off. A tap signed before the app started, more than 5 minutes ago, or before the newest verified one is not taken. Cancel holds the update for 30 minutes.
+the version out of the signed bytes, never out of the file. It acts only when that version is ready there now and was not put
+back by the health check in the last 7 days. Then it is Update now, except that running work is waited for (at most 2 hours) and never cut off. A tap signed before the app started, more than 5 minutes ago, or before the newest verified one is not taken. Cancel holds the update for 30 minutes.
 
 `phone-status.json` is the app's answer: `installed`, `state`, `version` and what became of the newest request (`asked`). It is written
 at every change and at least every 30 seconds. The bridge copies the first three into the health beat (`mac_update`); a file older
-than 2 minutes (30 while an update runs) offers nothing.
+than 2 minutes (30 while an update runs) offers nothing. The beat then says `closed`, and the phone
+that Talos isn't open on the Mac. It says `behind` when the Mac has run the same older version for a week, awake for
+a day of it, while a newer public release was out (`macStuckOn`, looked at four times a day). Not with automatic updates off or an
+`update_feed_url` of its own, not while an update goes in, and not in the first day that a downloaded one waits. The phone and a browser
+then show one line above the main chat that can be put away for a week on each device. The Mac's own app shows none.
 
 ### `main-restart-check.json` (the Mac app's answer to "would Main come back?")
 

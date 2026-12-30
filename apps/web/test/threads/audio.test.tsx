@@ -156,7 +156,6 @@ describe('audio player', () => {
 
 // Audit D37: the lock screen and Control Center inside the iPhone app. The shell's TalosAudio plugin is a recorder here, the
 // dock and the Capacitor platform adapter are the real ones, and jsdom's missing media is driven by hand.
-// What this cannot show is what iOS draws: that is the phone check in the PR.
 describe('now playing native', () => {
   function shell() {
     let command: ((d: unknown) => void) | null = null

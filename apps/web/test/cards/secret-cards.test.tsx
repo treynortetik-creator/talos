@@ -134,7 +134,6 @@ describe('secret card', () => {
 
 // A key that is several lines (a PEM-like block) goes through the hidden field exactly as pasted (SecretField.tsx, #2464 review): the
 // line breaks inside stay, only the one final line end is dropped, and a value that is too long is refused in words, never cut.
-// Every value is made up.
 describe('secret multiline', () => {
   const BLOCK = [
     '-----BEGIN FAKE TEST KEY-----',

@@ -1,6 +1,5 @@
-// The thread's AGENTS.md in its settings (src/files/agents-md.ts): read and saved inside the Files pane's fence, a save only
-// over the file the editor loaded, the Mac's own records of each save, and a change made outside Settings shown, never
-// refused. Every case runs in a temp folder with made-up text.
+// The thread's AGENTS.md in its settings (src/files/agents-md.ts): read and saved inside the Files pane's fence, a save only over
+// the file the editor loaded, a record of each save, and a change made outside Settings shown, never refused. Temp folder, made-up text.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import {

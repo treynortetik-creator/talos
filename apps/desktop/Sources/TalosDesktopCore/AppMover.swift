@@ -25,6 +25,8 @@ public enum AppMoveCopy {
     let way = other.map { "Drag Talos into \($0) instead, then open it from there." }
     return "Talos may not write to \(dir). " + (way ?? "Ask someone who is an administrator of this Mac to put Talos there, then open it from there.")
   }
+  /// The same for a copy that runs from /Applications: that folder is no other way out for it.
+  public static func noWriteFromSystemFolder(_ dir: String) -> String { noWrite(dir, other: nil) + " Until then, Talos can't update itself." }
   public static let copiedNotOpened = "Talos is in your Applications folder now, but it didn't open by itself. Open it there."
   /// Talos moves itself out of its disk image on a first install: what stands on the screen meanwhile.
   public static let moving = "Talos is going into your Applications folder\u{2026}"
@@ -195,11 +197,14 @@ public enum AppMover {
     return name.dropFirst(tempPrefix.count).split(separator: "-").first.flatMap { Int32($0) }
   }
 
-  static func isOutOfSpace(_ e: Error) -> Bool {
+  public static func isOutOfSpace(_ e: Error) -> Bool { isFileError(e, cocoa: NSFileWriteOutOfSpaceError, posix: [ENOSPC, EDQUOT]) }
+  public static func isNoPermission(_ e: Error) -> Bool { isFileError(e, cocoa: NSFileWriteNoPermissionError, posix: [EACCES, EPERM]) }
+
+  private static func isFileError(_ e: Error, cocoa: Int, posix: [Int32]) -> Bool {
     let n = e as NSError
-    if n.domain == NSCocoaErrorDomain, n.code == NSFileWriteOutOfSpaceError { return true }
-    if n.domain == NSPOSIXErrorDomain, n.code == Int(ENOSPC) || n.code == Int(EDQUOT) { return true }
-    return (n.userInfo[NSUnderlyingErrorKey] as? Error).map(isOutOfSpace) ?? false
+    if n.domain == NSCocoaErrorDomain, n.code == cocoa { return true }
+    if n.domain == NSPOSIXErrorDomain, posix.contains(Int32(n.code)) { return true }
+    return (n.userInfo[NSUnderlyingErrorKey] as? Error).map { isFileError($0, cocoa: cocoa, posix: posix) } ?? false
   }
 
   public static func move(from source: String, home: String, seam: Seam, tag: String = freshTag()) -> Outcome {
@@ -590,7 +595,7 @@ public enum AppMoveOffer {
       return r
     case .noWrite(let dir, let other):
       let why = AppMoveCopy.noWrite(dir, other: other)
-      say(.failed, AppMoveCopy.failedTitle, silent ? AppMoveCopy.failedFromSystemFolder("Talos may not write to \(dir).") : why)
+      say(.failed, AppMoveCopy.failedTitle, silent ? AppMoveCopy.noWriteFromSystemFolder(dir) : why)
       let r = result(.failed(why))
       stop()
       return r

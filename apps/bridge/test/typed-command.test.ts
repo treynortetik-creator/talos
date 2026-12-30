@@ -1,6 +1,5 @@
 // gate-reads: apps/desktop/Tests/Fixtures/*
-// A built-in typed into the session's pane (session.control `type_command`): SessionControls with a fake pane and a stand-in
-// context. The mod is offline (only a stale inventory is held), so nothing here can reach command.run.
+// A built-in typed into the session's pane: SessionControls with a fake pane; the mod is offline, so nothing can reach command.run.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'

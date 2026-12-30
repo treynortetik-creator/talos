@@ -4,11 +4,8 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// A file keychain made for one test, with rules that keep it from putting a dialog on the owner's screen. A new keychain locks
-/// after five minutes idle and on sleep, and a locked read asks for a password in a window. So every throwaway keychain here:
-/// - never locks on its own, and is unlocked with its own password after it is made and before each outside read (`security`);
-/// - lives in a folder named `talos-test-keychain-<uuid>`, so a killed run leaves something a later run can sweep (`sweepLeftovers`);
-/// - is used only inside the `.keychainPromptsOff` scope, so anything that would still ask fails with `errSecInteractionNotAllowed`.
+/// A file keychain for one test that can't put a dialog on the owner's screen: it never locks on its own, is unlocked before each outside read,
+/// lives in `talos-test-keychain-<uuid>` (`sweepLeftovers`), and is used only inside `.keychainPromptsOff`.
 struct ThrowawayKeychain {
   /// The folder prefix this file makes. The older prefixes are what earlier versions of these tests made; the sweep knows them too.
   static let prefix = "talos-test-keychain-"

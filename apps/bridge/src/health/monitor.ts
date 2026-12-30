@@ -12,12 +12,20 @@
 // The config is read at each beat, so a flip back to the pane re-arms "quiet" at once.
 import { lstatSync, readFileSync, statfsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { DISK_LOW_BYTES, type Frame, type HealthBeatT, type MainStateT, mainBeatOf, newUlid } from '@talos-app/protocol'
+import {
+  DISK_LOW_BYTES,
+  type Frame,
+  type HealthBeatT,
+  type MacUpdateBeatT,
+  type MainStateT,
+  mainBeatOf,
+  newUlid,
+} from '@talos-app/protocol'
 import { readInstallStatus } from '../claude-install-status.ts'
 import { companyRule } from '../company-rules.ts'
 import type { BridgeContext } from '../context.ts'
 import { agentDirFromEnv } from '../last-good.ts'
-import { macUpdateBeat } from '../mac-update.ts'
+import { macFollowsPublic, macStuckOn, macUpdateBeat, macUpdateOnItsWay, noteMacAwake } from '../mac-update.ts'
 import { mediaByAge } from '../media-retention.ts'
 import { type AccountProblemCode, accountSentence } from '../sdk-thread/checks.ts'
 import { probeFts5 } from '../search/schema.ts'
@@ -31,6 +39,11 @@ export const POLL_MS = 1_000
 export const MOD_SEEN_KEY = 'mod_seen_at'
 const MOD_EXPECTED_MS = 7 * 24 * 3600_000
 const KV_WRITE_EVERY_MS = 60_000
+
+/** A newer public release of the Mac app is looked for this often: the phone only speaks up after a week. */
+const RELEASE_LOOK_EVERY_MS = 6 * 3600_000
+/** The time awake is written down this often. */
+const AWAKE_NOTE_MS = 10 * 60_000
 
 /** Free disk is read at most this often: it is a syscall, and the beat only needs it to the minute. */
 const DISK_READ_EVERY_MS = 30_000
@@ -68,6 +81,11 @@ export class HealthMonitor implements HealthService {
   /** The company rule found at the last look, and when that look was (none yet: due at once). */
   private rule: string | null = null
   private ruleAt = Number.NEGATIVE_INFINITY
+  /** The version this Mac has been stuck on for a week, and when that was looked at. */
+  private stuckOn: string | null = null
+  private releaseAt = Number.NEGATIVE_INFINITY
+  /** Counted in polls: they stop while the Mac sleeps. */
+  private awakeMs = 0
   private disk: { at: number; free: number | null } | null = null
 
   constructor(
@@ -114,6 +132,7 @@ export class HealthMonitor implements HealthService {
   private tick(): void {
     this.observeMod()
     this.lookAtRules()
+    this.lookForRelease()
     if (!this.dep.connected()) {
       this.lastKey = '' // a reconnect starts with a fresh beat (onReady), whatever changed meanwhile
       return
@@ -174,6 +193,32 @@ export class HealthMonitor implements HealthService {
       .catch(() => {})
   }
 
+  private lookForRelease(): void {
+    const { clock, env, store } = this.ctx
+    this.awakeMs += POLL_MS
+    if (this.awakeMs >= AWAKE_NOTE_MS) {
+      noteMacAwake(store, this.awakeMs)
+      this.awakeMs = 0
+    }
+    if (clock.now() - this.releaseAt < RELEASE_LOOK_EVERY_MS) return
+    this.releaseAt = clock.now()
+    void macStuckOn({ home: this.ctx.paths.home, userHome: env.userHome, now: clock.now, store })
+      .then((v) => {
+        this.stuckOn = v
+      })
+      .catch(() => {})
+  }
+
+  /** `behind` goes the moment the Mac says it runs another version or an update is on its way, or its owner switches automatic updates off. */
+  private macField(): { mac_update?: MacUpdateBeatT } {
+    const { clock, env, paths, store } = this.ctx
+    const mac = macUpdateBeat(paths.home, clock.now())
+    if (!mac) return {}
+    const stuck = mac.installed === this.stuckOn && macFollowsPublic(env.userHome)
+    const behind = stuck && !macUpdateOnItsWay(mac, clock.now(), store)
+    return { mac_update: behind ? { ...mac, behind } : mac }
+  }
+
   /** Free bytes, read at most every 30 s (null = unreadable: the field is then left out, never guessed). */
   private freeBytes(): number | null {
     const now = this.ctx.clock.now()
@@ -195,7 +240,6 @@ export class HealthMonitor implements HealthService {
     const ttsEngine = this.ctx.speak?.engine?.() ?? (this.ctx.env.ttsCmd?.length ? 'command' : null)
     const free = this.freeBytes()
     const byAge = mediaByAge(this.ctx)
-    const mac = macUpdateBeat(this.ctx.paths.home, now)
     return {
       bridge: { version: BRIDGE_VERSION.slice(0, 40), started_at: iso(this.startedAt) },
       mod: {
@@ -208,7 +252,7 @@ export class HealthMonitor implements HealthService {
       sqlite: { fts5: this.fts5 },
       ...(free !== null ? { disk_free_bytes: free } : {}),
       ...(byAge ? { media_by_age: byAge } : {}),
-      ...(mac ? { mac_update: mac } : {}),
+      ...this.macField(),
       ...this.relayDeclaredField(),
       ...this.mainField(),
       ...this.ruleOr(this.accountField()),

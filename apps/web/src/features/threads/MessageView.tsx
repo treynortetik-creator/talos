@@ -1,5 +1,5 @@
 import type { AttachmentRefT, CardT, InboxItemT, MessageRefT, MessageT } from '@talos-app/protocol'
-import { knownSummary, ownValue } from '@talos-app/protocol'
+import { knownSummary, ownValue, readContextText } from '@talos-app/protocol'
 import { createContext, memo, type RefObject, Suspense, useContext, useEffect, useId, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
 import { announceCopy } from '../../lib/announceCopy.ts'
@@ -26,6 +26,7 @@ import { SharedContentBox } from '../share/SharedContentBox.tsx'
 import { WidgetCard } from '../widgets/WidgetCard.tsx'
 import { AttachmentView } from './Attachments.tsx'
 import { ChoiceButtons } from './ChoiceButtons.tsx'
+import { ContextCard } from './ContextCard.tsx'
 import { CopyFile } from './CopyFile.tsx'
 import { Markdown } from './Markdown.tsx'
 import { relayHolds } from './media.ts'
@@ -929,6 +930,8 @@ export const MessageView = memo(function MessageView({
       </div>
     )
   }
+  const context = m.author === 'system' ? readContextText(m.text ?? '') : undefined
+  if (context) return <ContextCard r={context} id={m.id} />
   if (m.author === 'system') {
     const failed = /security check/i.test(m.text ?? '')
     // the way back from a changed setting is the notice's last line: behind a tap

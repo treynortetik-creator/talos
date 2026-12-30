@@ -53,7 +53,7 @@ export function SessionSheet({
           </SheetClose>
         </div>
         {status}
-        <SessionPanel threadId={threadId} />
+        <SessionPanel threadId={threadId} onDone={() => onOpenChange(false)} />
       </SheetContent>
     </Sheet>
   )

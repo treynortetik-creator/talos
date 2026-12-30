@@ -156,10 +156,7 @@ function garbleSearchIndex<O extends { rows?: string[]; code?: string }>(
   }
   throw new Error('no search block could be damaged in that way')
 }
-/**
- * quick_check's answer when only the search index is damaged: every line names msg_fts_v2. SQLite words it differently by version, so the
- * lines are matched by what they name. The bridge never reads them (history-recover.ts drops the search tables and checks again).
- */
+// quick_check's answer when only the search index is damaged: every line names msg_fts_v2, worded differently by SQLite's version.
 const ftsOnly = (rows: readonly string[] | undefined): boolean =>
   Array.isArray(rows) &&
   rows.length > 0 &&
