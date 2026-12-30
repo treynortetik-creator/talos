@@ -15,13 +15,6 @@ import type { Store, StoredFrame } from './store.ts'
 export const CATCHUP_MAX_REPLAY_EVENTS = 300
 export const CATCHUP_MAX_REPLAY_BYTES = 1_048_576
 
-/** Replays a short gap; replaces a long or heavy one with a single snapshot. */
-export function decideCatchup(input: { replayEvents: number; replayBytes: number }): 'replay' | 'snapshot' {
-  return input.replayEvents > CATCHUP_MAX_REPLAY_EVENTS || input.replayBytes > CATCHUP_MAX_REPLAY_BYTES
-    ? 'snapshot'
-    : 'replay'
-}
-
 /** One past both limits is enough to decide on a snapshot, a summary and whether another page follows. */
 export function replaySize(store: Store, since: number): { replayEvents: number; replayBytes: number } {
   const r = store.db

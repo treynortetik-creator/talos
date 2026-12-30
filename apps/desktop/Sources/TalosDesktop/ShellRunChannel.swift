@@ -37,22 +37,17 @@ final class ShellRunChannel: PaneRunService {
   /// The Talos window (the one whose events are classified), nil while there is none.
   private let window: @MainActor () -> WebNSWindow?
   /// Whether that window is key. A seam for tests, which show no window; the app reads the window.
-  private var isKey: @MainActor (NSWindow) -> Bool
-  private var now: () -> Double
+  private var isKey: @MainActor (NSWindow) -> Bool = { $0.isKeyWindow }
+  private var now: () -> Double = Monotonic.now
   /// The monotonic clock every wait and the Run's total budget are read on. Tests move it (`setBudgetClockForTest`).
   private var budgetNow: () -> Double = Monotonic.now
   private var book = RunWitnessBook()
   /// Set while the app is signing out or being forgotten: nothing runs.
   var barred: () -> Bool = { false }
 
-  init(
-    pane: OwnerShellPane, window: @escaping @MainActor () -> WebNSWindow?,
-    isKey: @escaping @MainActor (NSWindow) -> Bool = { $0.isKeyWindow }, now: @escaping () -> Double = Monotonic.now
-  ) {
+  init(pane: OwnerShellPane, window: @escaping @MainActor () -> WebNSWindow?) {
     self.pane = pane
     self.window = window
-    self.isKey = isKey
-    self.now = now
   }
 
   #if DEBUG

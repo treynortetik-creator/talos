@@ -195,7 +195,7 @@ ci_ios_run() { # ci_ios_run <log> <this run's own output file> <command...>: the
   echo "[step] $(($(date +%s) - t))s exit $rc: $*" >> "$log"
   return $rc
 }
-# The desktop tests find tmux where Rig.tmuxPath looks (Rig.swift: these three paths, version 3.2 or newer, as TmuxPtyHost.isUsable
+# The desktop tests find tmux where Rig.tmuxPath looks (Rig.swift: these three paths, version 3.2 or newer, as Rig.isUsable
 # asks). Without one they do not fail: every tmux suite is switched off (`.enabled(if: Rig.hasTmux)`), about 130 tests, and the job
 # still ends green. So the desktop job checks first and fails when none is usable. CI_TMUX_PATHS (colon-separated, so a path may hold a space) is for the tests.
 ci_tmux_ok() {
@@ -250,7 +250,7 @@ ci_where() {
 # logs/hostile/ for the hostile nightly, logs/nightly/ for the nightly. They share a commit with the push run's, and a rerun moves
 # the earlier logs of a name away, so the three must never write one folder. The same function is in ci-runner.sh (the alert, the
 # logs upload and the shadow compares read the right run's folder; keep the two the same). The
-# machine-wide files (green.tsv, lock-waits.tsv, quiet-group.tsv, the shadow tsv files) stay in logs/.
+# machine-wide files (green.tsv, lock-waits.tsv, the shadow tsv files) stay in logs/.
 ci_logs_dir() { # ci_logs_dir <cache>
   if [ "${CI_HOSTILE:-}" = 1 ]; then printf '%s/logs/hostile\n' "$1"; elif [ "${CI_NIGHTLY:-}" = 1 ]; then printf '%s/logs/nightly\n' "$1"; else printf '%s/logs\n' "$1"; fi
 }
@@ -268,18 +268,6 @@ ci_time_factor() {
   talos_time_factor "$cores"
   export TALOS_TEST_TIME_FACTOR
   echo "ci-local: time factor $TALOS_TEST_TIME_FACTOR: every test budget x$TALOS_TEST_TIME_FACTOR ($TIME_FACTOR_WHY)"
-}
-
-# ci_lane_log start|end <job> [<rc> <seconds>]: the nightly's lanes (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes
-# (2026-12-07)"): one start line and one end line per job in logs/nightly/lanes.log, so the first night gives each lane's runtime.
-# Only the nightly with the lanes armed (never the hostile one); anything else writes nothing.
-ci_lane_log() {
-  [ "${CI_NIGHTLY:-}" = 1 ] && [ "${CI_NIGHTLY_LANES:-}" = on ] && [ "${CI_HOSTILE:-}" != 1 ] || return 0
-  local f="$LOGS/lanes.log" t
-  t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  if [ "$1" = start ]; then printf '%s lane=%s start where=%s sha=%s\n' "$t" "$2" "$WHERE" "$SHORT" >> "$f"
-  else printf '%s lane=%s end rc=%s secs=%s where=%s sha=%s\n' "$t" "$2" "$3" "$4" "$WHERE" "$SHORT" >> "$f"; fi
-  return 0
 }
 
 # ci_quick_base: --quick's QUICK_BASE, the commit its unit tests compare with (--changed): the nearest earlier passed local-ci/quick or

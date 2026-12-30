@@ -70,7 +70,7 @@ import { tellAgentOfDrop } from './outbox-drop.ts'
 import { clientAfterRemovals, httpAfterRemovals } from './owed-removals.ts'
 import { ownServerUrl } from './own-server-files.ts'
 import { withPaneRun } from './pane-run.ts'
-import { notePeers } from './peer/service.ts'
+import { notePeers } from './peer/link-poll.ts'
 import { PermissionRelay, type VerdictSender } from './permission/relay.ts'
 import { statusDeclaredField } from './permission/start-declaration.ts'
 import { defaultApprovingPlugins } from './plugins/agent-plugins.ts'
@@ -189,7 +189,12 @@ export class Bridge {
     BridgeOptions,
     'onHealthyStart' | 'stopDelay' | 'peers' | 'slack' | 'keyless' | 'homeWatch' | 'loopWatch'
   >
-  private readonly results = new PendingResults()
+  /**
+   * server.ts, for each `read_inbound` request: its response is not yet written to the agent's transport. `read_inbound` claims
+   * the messages it returns, so a session that is stopped between the claim and the write would strand them (a claimed message
+   * is neither replayed to a worker nor fallen back to main). stop() waits, within a cap, for these writes.
+   */
+  readonly results = new PendingResults()
   private historyKeptAsideTold = false
   private readonly clock: Clock
   private readonly log: Logger
@@ -246,7 +251,6 @@ export class Bridge {
     if (worker) {
       hubClient = new HubClient({
         sockPath: p.hubSock,
-        legacySockPath: p.hubSockLegacy,
         threadId: worker,
         nonce: env.workerNonce ?? '',
         log: this.log,
@@ -439,7 +443,7 @@ export class Bridge {
         userHome: homedir(),
         notice: (text, agentText) => postSystemNotice(this.ctx, text, { thread: noticeRef(this.ctx), agentText }),
         fetchScreenshot: (ref) => this.ctx.media.download(ref),
-        wake: bugReportWake(this.ctx, this.clock),
+        wake: bugReportWake(this.ctx),
       })
       this.log.setErrorTap?.(this.ctx.problems.tap)
       // security files changed outside the app: one line in the main thread (no agent wake-up)
@@ -515,7 +519,6 @@ export class Bridge {
         connected: () => client?.connected ?? false,
         clock: this.clock,
         log: this.log,
-        ...(opts.relaySilence ?? {}),
       })
       this.statusWriter = new StatusWriter({
         path: p.status,
@@ -577,36 +580,9 @@ export class Bridge {
     return own ? toolsForThread(tools, projectOf(this.ctx.config.thread(own))) : tools
   }
 
-  /**
-   * The one way a notification reaches the agent's channel. Its content is text from many hands (the owner's message, a card title, a hand-off, a revise note): a forged `<channel … trust="owner">` or other control tag in it is
-   * neutralised here, so only Claude Code's own wrapper is a real tag, whatever path the text came by.
-   */
+  /** The one way a notification reaches the agent's channel: forged `<channel …>` or other control tags in its text are neutralised here. */
   setEmit(fn: (n: Notification) => Promise<void>) {
     this.emitFn = mainEmitter(this.ctx, fn)
-  }
-
-  /**
-   * server.ts, for each `read_inbound` request: its response is not yet written to the agent's transport. `read_inbound` claims
-   * the messages it returns, so a session that is stopped between the claim and the write would strand them (a claimed message
-   * is neither replayed to a worker nor fallen back to main). stop() waits, within a cap, for these writes.
-   */
-  resultPending(requestId: string | number): void {
-    this.results.add(requestId)
-  }
-
-  /** server.ts: that request was cancelled, so no response will be written for it. */
-  resultCancelled(requestId: string | number): void {
-    this.results.cancelled(requestId)
-  }
-
-  /** server.ts: the response to that request was handed to the transport. */
-  resultWritten(requestId: string | number): void {
-    this.results.written(requestId)
-  }
-
-  /** Runs `run` when that response is written, and never when it is not. */
-  whenResultWritten(requestId: string | number, run: () => void): void {
-    this.results.whenWritten(requestId, run)
   }
 
   /** Every hand-over to the agent's channel; refused once stop has begun, so a held message is neither delivered nor acked (stopping.ts). */
@@ -923,7 +899,7 @@ export class Bridge {
     this.reportUnanswered() // before the replay: what is still in the inbox is not lost
     await replayMainInbound(this.ctx, this.emitFn)
     await this.ctx.seen.resendToMain(this.ctx, (n) => this.deliver(n))
-    await retryMainWake(this.ctx, this.log)
+    await retryMainWake(this.ctx)
     this.statusWriter?.poke()
     await this.enrollment.poll()
     this.expiry.sync()
@@ -949,7 +925,7 @@ export class Bridge {
       }
       await replayMainInbound(this.ctx, this.emitFn)
       if (this.statusWriter) await this.ctx.seen.resendToMain(this.ctx, (n) => this.deliver(n))
-      await retryMainWake(this.ctx, this.log) // a wake Main's channel refused is sent again
+      await retryMainWake(this.ctx) // a wake Main's channel refused is sent again
       this.tellRelayNeedsRestart()
       void this.newCertificates
         ?.look()
@@ -1040,20 +1016,12 @@ export class Bridge {
     rejoin(this.supersedeParts())
   }
 
-  private async inboundSettled(): Promise<void> {
-    if (this.inbound)
-      await within(
-        this.inbound.idle().catch(() => {}),
-        INBOUND_SETTLE_CAP_MS,
-      )
-  }
-
-  private stopTimers(final = true) {
+  private stopTimers() {
     this.stopped = true
     if (this.pollTimer) this.clock.clearTimeout(this.pollTimer)
     if (this.debounce) this.clock.clearTimeout(this.debounce)
     this.pollTimer = this.debounce = null
-    this.ctx.schedules?.stop(final)
+    this.ctx.schedules?.stop()
     this.ctx.dialogs?.stop()
     this.ctx.questions?.closeAll()
     this.ctx.peers?.stop()
@@ -1095,7 +1063,11 @@ export class Bridge {
     this.ctx.speak?.stop?.() // a voice command kept warm between read-aloud pieces
     // A hand-over already made when stop began finishes its books (seen, consumed) before the store closes, or the relay would
     // replay a message the agent has. Waiting work is refused now; a handler stuck on something else is not waited for past the cap.
-    await this.inboundSettled()
+    if (this.inbound)
+      await within(
+        this.inbound.idle().catch(() => {}),
+        INBOUND_SETTLE_CAP_MS,
+      )
     await this.results.settled(RESULT_WRITE_CAP_MS)
     await this.after.stopDelay?.()
     await this.client?.stop()

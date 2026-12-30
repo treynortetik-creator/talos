@@ -23,12 +23,6 @@ export const PROBLEMS_DIR = 'problems'
 const IDS_KEPT = 50
 const VERSIONS_KEPT = 10
 
-/**
- * A test seam: called between the steps of reopening a closed problem, with the step's name, so a test can run `errors close`
- * at each point a second process could. Never set outside tests.
- */
-export const reopenSeam: { step?: (name: string) => void } = {}
-
 export function problemDirs(home: string) {
   const root = join(home, PROBLEMS_DIR)
   return { root, open: join(root, 'open'), closed: join(root, 'closed') }
@@ -147,9 +141,9 @@ function entries(home: string): Entry[] {
   return out
 }
 
-function removeAll(home: string, fingerprint: string, closedOnly: boolean): void {
+function removeClosed(home: string, fingerprint: string): void {
   for (const e of entries(home)) {
-    if (e.fingerprint !== fingerprint || (closedOnly && !e.closed)) continue
+    if (e.fingerprint !== fingerprint || !e.closed) continue
     try {
       unlinkSync(e.path)
     } catch {
@@ -175,7 +169,7 @@ function makeRoom(home: string, needBytes: number): boolean {
       .sort((a, b) => a.mtime - b.mtime)[0]
     if (!oldest) return false
     tried.add(oldest.fingerprint)
-    removeAll(home, oldest.fingerprint, true)
+    removeClosed(home, oldest.fingerprint)
   }
 }
 
@@ -332,13 +326,10 @@ export function fileProblem(
       next = { ...rest, screenshot_file: pic }
     }
     writeJsonAtomic(closedPath, next, 0o600, DURABLE)
-    reopenSeam.step?.('closed-written')
     if (pic && existsSync(join(d.closed, pic))) {
       renameDurable(join(d.closed, pic), join(d.open, pic))
-      reopenSeam.step?.('picture-moved')
     }
     renameDurable(closedPath, path)
-    reopenSeam.step?.('json-moved')
     // a close that ran between the two renames took the picture back to closed/ without its json: it follows the json
     if (pic && existsSync(path) && !existsSync(join(d.open, pic)) && existsSync(join(d.closed, pic)))
       renameDurable(join(d.closed, pic), join(d.open, pic))

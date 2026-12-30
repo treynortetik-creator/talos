@@ -283,12 +283,9 @@ export async function probeRelayAuth(
  * code without running `pnpm install` has no uqr in node_modules, and every other command (doctor, status, post, the Mac
  * app's sign-in, scheduled jobs) must keep working.
  */
-export async function renderQr(
-  link: string,
-  load: () => Promise<typeof import('uqr')> = () => import('uqr'),
-): Promise<string[] | undefined> {
+export async function renderQr(link: string): Promise<string[] | undefined> {
   try {
-    const { renderUnicodeCompact } = await load()
+    const { renderUnicodeCompact } = await import('uqr')
     return renderUnicodeCompact(link, { border: 1 }).split('\n')
   } catch {
     return undefined
@@ -1278,13 +1275,13 @@ function askAppForUpdate(stamp: SourceStamp, home: string, io: CliIO): void {
  * shared lock helper in the bridge for a git dir (the config lock in supervisor/folder-trust.ts is Claude Code's own), so this is a
  * small one: a dead holder's folder is taken over, a living holder's is refused, a folder with no readable pid is refused too.
  */
-export function takeUpdateLock(gitDir: string, write: typeof writeFileSync = writeFileSync): () => void {
+export function takeUpdateLock(gitDir: string): () => void {
   const dir = join(gitDir, 'talos-update.lock')
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       mkdirSync(dir)
       try {
-        write(join(dir, 'pid'), `${process.pid}\n`)
+        writeFileSync(join(dir, 'pid'), `${process.pid}\n`)
       } catch (w) {
         rmSync(dir, { recursive: true, force: true }) // a folder with no pid would block every later update
         throw w

@@ -117,19 +117,15 @@ export function planDigest(
   rows: EventRow[],
   window: { start: number; end: number },
   counts: 'all' | 'covered',
-  withBody = false,
 ): { body: DigestBody; covered: EventRow[] } {
   // A row that no longer opens is reported and left out; it must not stop the digest the other rows ride in. The digest
   // says how many were left out, in one more event (a slot is kept for it), so the Mac and the owner can tell.
-  const total = rows.length
-  let firstBad: EventRow | undefined
   const bad: EventRow[] = []
   rows = rows.filter((r) => {
     try {
       eventOf(rt, r)
       return true
     } catch (err) {
-      firstBad ??= r
       bad.push(r)
       rt.services.log.error(
         { event: r.event_id, err: err instanceof Error ? err.name : 'error' },
@@ -138,10 +134,14 @@ export function planDigest(
       return false
     }
   })
-  const unreadable = total - rows.length
-  const picked = pickDigestEvents(rt, rows, unreadable > 0 ? MAX_DIGEST_EVENTS - 1 : MAX_DIGEST_EVENTS, withBody)
+  const picked = pickDigestEvents(
+    rt,
+    rows,
+    bad.length > 0 ? MAX_DIGEST_EVENTS - 1 : MAX_DIGEST_EVENTS,
+    counts === 'covered',
+  )
   const events = picked.events
-  if (firstBad) events.push(unreadableNote(rt, firstBad, unreadable))
+  if (bad[0]) events.push(unreadableNote(rt, bad[0], bad.length))
   const byThread = new Map<string, Partial<Record<IntegrationIdT, number>>>()
   for (const r of counts === 'all' ? rows : picked.rows) {
     const c = byThread.get(r.thread) ?? {}
@@ -206,16 +206,10 @@ async function sendDigest(rt: HooksRuntime, batch: EventRow[], tag: string | nul
   // A tagged batch is a frame already planned and stamped, which carried all of its rows; it is sent again as it is.
   if (!rows.every((r) => r.delivered_at !== null)) {
     // (If the Mac already acked this frame and only the stamp below was lost, there is nothing to send again.)
-    const plan = planDigest(rt, rows, { start, end: now }, 'covered', true)
+    const plan = planDigest(rt, rows, { start, end: now }, 'covered')
     const f = frame(rt, 'hook.digest', plan.body)
     if (tag) {
       f.id = tag
-      // Only a batch stamped by an older build (before this rule) can leave rows out here: one-off, on an upgrade.
-      if (plan.covered.length !== rows.length)
-        rt.services.log.warn(
-          { frame: tag, rows: rows.length, covered: plan.covered.length },
-          'resent digest leaves out rows it was stamped with',
-        )
     } else {
       rows = plan.covered
       const set = db.prepare('update hooks_events set bridge_frame_id = ? where event_id = ?')

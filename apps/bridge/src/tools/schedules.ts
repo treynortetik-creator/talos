@@ -37,8 +37,6 @@ export const schedulesList: ToolRecord = {
   group: 'schedule',
   headless: true,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   // read when asked, so the computer in force says it (Fable)
   get description() {
     return `List the scheduled jobs on ${say({ mac: 'this Mac', linux: 'this computer' })} as a plain-text table (id, name, when, next run, today, last result, runner, permissions, state), then any scheduler health issues. Pass \`id\` for one job in full: its prompt, standing rules and last 10 runs. Main: \`schedule_run_now\` runs one. Read-only. In a thread session: only that thread's jobs.`
@@ -59,9 +57,7 @@ export const schedulePropose: ToolRecord = {
   group: 'schedule',
   headless: false,
   ...OWN_THREAD,
-  instructions: null,
   // only its own thread's jobs, each one an owner-approved card; a job of this thread fires in this session (it wakes it if parked)
-  told: [],
   liveOnly: true,
   description:
     "Propose creating, changing or deleting a scheduled job, instead of cron, launchd or a timer in your session. The owner gets a card, and Talos saves the job when they approve. Returns `card c_… pending, expires <ISO>` (after a line naming the scheduler's zone when you gave a `when`), or the scheduler's validation errors with field paths. In a thread's own session: only jobs of your own thread; the job runs in this session (it wakes it if parked), and the card goes to this thread.",
@@ -133,8 +129,6 @@ export const scheduleRunStart: ToolRecord = {
   group: 'schedule',
   headless: false,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description:
     "Claim a fired scheduled job for the run id in its `kind=schedule_run` note. Answers GO, or `SKIP: <reason>` (already done, running elsewhere, window passed, on hold, paused): then stop. On GO, do the job (Main: give a helper the standing rules and the job text as written), `reply` with the result in its thread, then call `schedule_run_done`. `kind=schedule_held`: the job's text changed outside the app and it did not run; tell the owner.",
@@ -152,8 +146,6 @@ export const scheduleRunDone: ToolRecord = {
   group: 'schedule',
   headless: false,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description:
     'Finish a scheduled run: `ok` and a one-line `summary` (up to 280 characters), plus an optional plain-text `report` and, for a job with memory on, an optional `notepad`. Answers `recorded`, `not yours: …` or `late: noted on the closed run`.',
@@ -197,8 +189,6 @@ export const scheduleRerun: ToolRecord = {
   group: 'schedule',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description:
     'Run a scheduled job again after you have fixed what made it fail (a `kind=job_failed` note). It comes back to this session as a new `kind=schedule_run`. One repair per job per day: if it fails again, or no good run follows within two hours, the owner is told.',
@@ -215,8 +205,6 @@ export const scheduleRunNow: ToolRecord = {
   headless: false,
   // as `schedule_rerun`: starting a job outside its times is Main's, and no scheduled headless job gets it
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description: "Runs a job now, after the owner's tap.",
   inputSchema: { type: 'object', properties: { job_id: { type: 'string' } }, required: ['job_id'] },

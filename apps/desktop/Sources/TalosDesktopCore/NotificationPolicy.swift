@@ -28,46 +28,27 @@ public enum NotificationPolicy {
 
   public static func notice(_ e: Supervisor, agent: String) -> NativeNotice {
     let name = cleanAgentName(agent)
+    let (body, tag, quiet, opensTerminal): (String, String, Bool, Bool)
     switch e {
-    case .needsYou:
-      return NativeNotice(
-        title: name, body: "\(name) needs you at the Mac", navigate: nil, tag: "sup:needs_you", quiet: false, opensTerminal: true)
-    case .restartedAfterCrash:
-      return NativeNotice(
-        title: name, body: "\(name) stopped and was restarted. It carried on.", navigate: nil, tag: "sup:restarted", quiet: true)
+    case .needsYou: (body, tag, quiet, opensTerminal) = ("\(name) needs you at the Mac", "sup:needs_you", false, true)
+    case .restartedAfterCrash: (body, tag, quiet, opensTerminal) = ("\(name) stopped and was restarted. It carried on.", "sup:restarted", true, false)
     case .stoppedRestarting:
-      return NativeNotice(
-        title: name, body: "\(name) keeps stopping, so Talos paused it. Open Talos to look.", navigate: nil, tag: "sup:crash_loop", quiet: false,
-        opensTerminal: true)
-    case .resumeFailed:
-      return NativeNotice(
-        title: name, body: "\(name) can't resume its conversation", navigate: nil, tag: "sup:resume_failed", quiet: false)
-    case .confirmFailed:
-      return NativeNotice(
-        title: name, body: "\(name)'s restart wasn't confirmed", navigate: nil, tag: "sup:confirm_failed", quiet: false,
-        opensTerminal: true)
+      (body, tag, quiet, opensTerminal) = ("\(name) keeps stopping, so Talos paused it. Open Talos to look.", "sup:crash_loop", false, true)
+    case .resumeFailed: (body, tag, quiet, opensTerminal) = ("\(name) can't resume its conversation", "sup:resume_failed", false, false)
+    case .confirmFailed: (body, tag, quiet, opensTerminal) = ("\(name)'s restart wasn't confirmed", "sup:confirm_failed", false, true)
     case .blocked:
-      return NativeNotice(
-        title: name, body: "Another agent is already using this account, so \(name) did not start", navigate: nil, tag: "sup:blocked", quiet: false)
-    case .couldNotStart:
-      return NativeNotice(
-        title: name, body: "\(name) couldn't start", navigate: nil, tag: "sup:start_failed", quiet: false, opensTerminal: true)
-    case .crashedNoRestart:
-      return NativeNotice(
-        title: name, body: "\(name) crashed and auto-restart is off", navigate: nil, tag: "sup:crashed", quiet: false,
-        opensTerminal: true)
+      (body, tag, quiet, opensTerminal) = ("Another agent is already using this account, so \(name) did not start", "sup:blocked", false, false)
+    case .couldNotStart: (body, tag, quiet, opensTerminal) = ("\(name) couldn't start", "sup:start_failed", false, true)
+    case .crashedNoRestart: (body, tag, quiet, opensTerminal) = ("\(name) crashed and auto-restart is off", "sup:crashed", false, true)
     case .autoRestored:
-      return NativeNotice(
-        title: name, body: "\(name) put back its last good setup and restarted", navigate: nil, tag: "sup:auto_restored", quiet: true)
-    case .restoreFailed:
-      return NativeNotice(
-        title: name, body: "\(name) couldn't put back its last good setup", navigate: nil, tag: "sup:restore_failed", quiet: false,
-        opensTerminal: true)
+      (body, tag, quiet, opensTerminal) = ("\(name) put back its last good setup and restarted", "sup:auto_restored", true, false)
+    case .restoreFailed: (body, tag, quiet, opensTerminal) = ("\(name) couldn't put back its last good setup", "sup:restore_failed", false, true)
     case .restoreSkipped:
-      return NativeNotice(
-        title: name, body: "\(name) couldn't put back its last good setup: Talos's command is missing", navigate: nil, tag: "sup:restore_skipped",
-        quiet: false, opensTerminal: true)
+      (body, tag, quiet, opensTerminal) = (
+        "\(name) couldn't put back its last good setup: Talos's command is missing", "sup:restore_skipped", false, true
+      )
     }
+    return NativeNotice(title: name, body: body, navigate: nil, tag: tag, quiet: quiet, opensTerminal: opensTerminal)
   }
 
   /// The page changed a setting of this Mac (`MacSettingsBridge.apply`). Only automatic updates that went off are told: a server that was taken

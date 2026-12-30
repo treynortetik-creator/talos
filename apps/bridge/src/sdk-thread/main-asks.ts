@@ -152,19 +152,6 @@ export class MainAsks {
     }
   }
 
-  /** Takes every card down as cancelled: a turn ended, a stop, a child that left. */
-  takeRaised(): boolean {
-    return this.asks.takeRaised()
-  }
-  withdrawAll(): void {
-    this.asks.withdrawAll()
-  }
-  withdrawTurn(stopped?: boolean): void {
-    this.asks.withdrawTurn(stopped)
-  }
-  noting<T>(note: () => T): T {
-    return this.asks.noting(note)
-  }
   /** The owner's Stop of what runs in the background: `stop` runs, then every card goes, a helper's too. */
   stop<T>(stop: () => T): T {
     const out = stop()

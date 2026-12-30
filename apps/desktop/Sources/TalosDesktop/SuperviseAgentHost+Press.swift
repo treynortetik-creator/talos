@@ -55,11 +55,10 @@ extension SuperviseAgentHost {
     return takeOwnerPress()
   }
 
-  /// #1393 R1-3: setup's start. The press is judged at once, before anything awaits (`maxProofAge` stays two seconds); a start that
-  /// proved fresh then is carried through the helper's install ask, which can take much longer. The ask runs first when
-  /// `SuperviseAgent.needsReinstall` says so. A start that finds no fresh proof runs as it always did, with no tty.
-  /// The press is handed to this start's own `begin` only (#1393 R2-1): `start` gets a `PressCarry` and runs its begin through
-  /// `carry.begin`. The host's flag is up only for that one synchronous call on the main actor, so no other caller can read it, and a
+  /// Setup's start. The press is judged at once, before anything awaits (`maxProofAge` stays two seconds); a start that proved fresh then
+  /// is carried through the helper's install ask, which can take much longer. The ask runs first when `SuperviseAgent.needsReinstall`
+  /// says so. A start that finds no fresh proof runs as it always did, with no tty.
+  /// The press is handed to this start's own `begin` only: `start` gets a `PressCarry` and runs its begin through `carry.begin`. The host's flag is up only for that one synchronous call on the main actor, so no other caller can read it, and a
   /// start that never begins (Main already up) leaves nothing behind.
   func startAfterHelper<T>(retry: () async -> Void, start: (PressCarry) async -> T) async -> T {
     let pressed = takeOwnerPress()

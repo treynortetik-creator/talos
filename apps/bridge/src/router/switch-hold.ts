@@ -13,24 +13,15 @@ export const SWITCH_POLL_MS = 2_000
 export type SwitchStep = { kind: 'wait'; ms: number } | { kind: 'grace'; ms: number } | { kind: 'fall' }
 
 /**
- * What a route does at its deadline. `seen` is the router's memory per message (held, then graced); `until` is the hold's end in ms
- * (null: none), `now` the clock. A message in `seen` that is decided as `fall` is forgotten.
+ * What a route does at its deadline. `held` is the router's memory of the messages that waited for a hold; `until` is the hold's end in ms
+ * (null: none), `now` the clock. A message that was held gets one grace for its new session, then it falls.
  */
-export function switchStep(
-  seen: Map<string, 'held' | 'graced'>,
-  messageId: string,
-  until: number | null,
-  now: number,
-): SwitchStep {
+export function switchStep(held: Set<string>, messageId: string, until: number | null, now: number): SwitchStep {
   if (until !== null && until > now) {
-    seen.set(messageId, 'held')
+    held.add(messageId)
     return { kind: 'wait', ms: Math.min(SWITCH_POLL_MS, until - now) }
   }
-  if (seen.get(messageId) === 'held') {
-    seen.set(messageId, 'graced')
-    return { kind: 'grace', ms: CLAIM_DEADLINE_COLD_MS }
-  }
-  seen.delete(messageId)
+  if (held.delete(messageId)) return { kind: 'grace', ms: CLAIM_DEADLINE_COLD_MS }
   return { kind: 'fall' }
 }
 

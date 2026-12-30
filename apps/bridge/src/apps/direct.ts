@@ -85,17 +85,6 @@ export function mapCallError(e: unknown): Error {
   return mapDirectError(e)
 }
 
-/**
- * The named exception for a local server the owner approved: loopback only (`localhost`, 127/8, `::1`), the same rule
- * `apps login` applies (`cli.ts`). A LAN address is not exempt: login refuses a non-loopback http server, so no real LAN
- * server can have a token here, and the exemption would only let a token carried over from an earlier URL go over plain
- * http to a new one. A name is never local by its looks, and a blocked literal such as the metadata address is never
- * local. The exempt origin may be reached over http and without the address check; every other origin is still checked.
- */
-export function isLocalServerHost(host: string): boolean {
-  return isLoopbackHost(normalizeHost(host))
-}
-
 /** The connector, with the host lookup of the sign-in address check replaceable (tests only; production uses the system one). */
 export function makeDirectConnector(opts: { resolve?: (host: string) => Promise<string[]> } = {}): DirectConnector {
   return {
@@ -111,7 +100,9 @@ export function makeDirectConnector(opts: { resolve?: (host: string) => Promise<
       // MCP endpoint itself) go through the guard; the MCP traffic keeps the plain fetch (it streams).
       const host = url.hostname.replace(/^\[|\]$/g, '')
       const guard = guardedFetch({
-        allowedLocalOrigin: isLocalServerHost(host) ? url.origin : undefined,
+        // loopback only (`localhost`, 127/8, `::1`), as `apps login` requires: a LAN address or a name is never exempt
+        // (an exemption there would only let a token carried over from an earlier URL go over plain http to a new one)
+        allowedLocalOrigin: isLoopbackHost(normalizeHost(host)) ? url.origin : undefined,
         ...(opts.resolve ? { resolve: opts.resolve } : {}),
       })
       const guarded: typeof fetch = ((u: string | URL, i?: RequestInit) => {
@@ -220,7 +211,6 @@ export function toCatalogTool(t: DirectTool): CatalogToolT {
 /** The runtime provider never opens a sign-in; a redirect URL only makes the SDK take its refresh path instead of the non-interactive one. */
 const RUNTIME_REDIRECT = 'http://127.0.0.1/callback'
 export const IDLE_CLOSE_MS = 5 * 60_000
-export const LIST_CACHE_MS = 60_000
 export const CALL_TIMEOUT_MS = 60_000
 export const LABEL_CHECK_TIMEOUT_MS = 10_000
 export const MAX_DIRECT_CONNECTIONS = 3
@@ -245,7 +235,6 @@ type Entry = {
   /** The settings or sign-in it was opened with may have changed (`refresh`): no new call uses it; it closes once idle. */
   stale?: boolean
   closed?: boolean
-  tools?: { at: number; list: CatalogToolT[] }
 }
 
 export type PoolDeps = {
@@ -282,20 +271,14 @@ export class DirectPool {
     return serverIdOf(s.server, s.source)
   }
 
-  /** Failures for a server inside the last 10 minutes (the caller raises a notice at 3). */
-  failuresInWindow(s: CatalogServerT): number {
-    const now = this.d.clock.now()
-    const l = (this.fails.get(this.keyOf(s)) ?? []).filter((t) => now - t < FAIL_WINDOW_MS)
-    this.fails.set(this.keyOf(s), l)
-    return l.length
-  }
-
+  /** Records a failure and returns how many the server had inside the last 10 minutes (the caller raises a notice at 3). */
   noteFailure(s: CatalogServerT): number {
     const k = this.keyOf(s)
-    const l = this.fails.get(k) ?? []
-    l.push(this.d.clock.now())
+    const now = this.d.clock.now()
+    const l = (this.fails.get(k) ?? []).filter((t) => now - t < FAIL_WINDOW_MS)
+    l.push(now)
     this.fails.set(k, l)
-    return this.failuresInWindow(s)
+    return l.length
   }
 
   /**
@@ -488,14 +471,8 @@ export class DirectPool {
   }
 
   /** Every direct connect lists tools and compares each app-only tool with the approved manifest (M5.6). */
-  async tools(s: CatalogServerT, opts: { fresh?: boolean } = {}): Promise<CatalogToolT[]> {
-    return this.use(s, async (e) => {
-      const now = this.d.clock.now()
-      if (!opts.fresh && e.tools && now - e.tools.at <= LIST_CACHE_MS) return e.tools.list
-      const list = (await e.session.listTools()).map(toCatalogTool)
-      e.tools = { at: now, list }
-      return list
-    })
+  async tools(s: CatalogServerT): Promise<CatalogToolT[]> {
+    return this.use(s, async (e) => (await e.session.listTools()).map(toCatalogTool))
   }
 
   /** The approved app-only tools against the live list; a difference is `DirectManifestChanged`. */
@@ -512,7 +489,7 @@ export class DirectPool {
     let timer: unknown
     try {
       return await Promise.race([
-        this.tools(s, { fresh: true }), // a relabel after the last check must be seen, so never the 60 s list
+        this.tools(s), // a relabel after the last check must be seen, so the list is never cached
         new Promise<never>((_, rej) => {
           timer = this.d.clock.setTimeout(
             () => rej(new DirectTimeoutError('label check timed out')),

@@ -25,14 +25,13 @@ export type RunOptions = {
   timeoutMs: number
   /** Builds the environment from the temp HOME and TMPDIR made for this one run. */
   env: (home: string, tmp: string) => Record<string, string>
-  /** Where the per-run temp folder is made. Short on purpose: unix socket paths have a length limit. */
-  tmpRoot?: string
 }
 
 export function runScript(script: string, opts: RunOptions): Promise<RunResult> {
   // Every path a script is handed (HOME, TMPDIR) goes through a symlink, as on macOS where /tmp and /var are links into /private:
   // a script that compares such a path with a resolved one (pwd -P, realpath) fails here the way it fails on a Mac.
-  const real = mkdtempSync(join(opts.tmpRoot ?? '/tmp', 'kt-'))
+  // /tmp, short on purpose: unix socket paths have a length limit
+  const real = mkdtempSync(join('/tmp', 'kt-'))
   const base = `${real}-via-link`
   symlinkSync(real, base)
   const finish = () => {
@@ -97,86 +96,12 @@ export function runScript(script: string, opts: RunOptions): Promise<RunResult> 
   })
 }
 
-/** Why a "skip ..." line a kit test prints is expected. A line that matches nothing here is reported as unlisted. */
-export const KNOWN_SKIPS: { script: string; line: RegExp; reason: string }[] = [
-  {
-    script: 'test-memory-reflex.sh',
-    line: /^skip ordinary word that is a project\b/i,
-    reason:
-      'telling an ordinary word from a one-word name needs the system dictionary (/usr/share/dict/words), which macOS ships and many Linux systems do not',
-  },
-  {
-    script: 'test-install.sh',
-    line: /^skip no-python fallback\b/i,
-    reason:
-      'the no-Python-3.10 path needs a system without one; a /usr/bin/python3 of 3.10 or newer (most Linux) cannot be hidden from the installer',
-  },
-  {
-    script: 'test-address.sh',
-    line: /^skip address parity\b/i,
-    reason:
-      'the shared corpus (packages/protocol/fixtures/address-corpus.json) is not next to this kit, so only a short built-in address list runs; the full parity against the TypeScript check needs the repo checkout',
-  },
-  {
-    script: 'test-jobs.sh',
-    line: /^skip harden test\b/i,
-    reason:
-      "the harden check replays the kit's own git history (commit 1f01d8b) and kit/ is imported here without that history, so this one check cannot run",
-  },
-  {
-    script: 'test-jobs.sh',
-    line: /^skip real-Chronos checks\b/i,
-    reason: 'opt-in: needs TALOS_TEST_CHRONOS=/path/to/chronos, a real Chronos checkout',
-  },
-  {
-    script: 'test-recall.sh',
-    line: /^skip real semantic checks\b/i,
-    reason: 'opt-in: needs TALOS_TEST_SEMANTIC=1, which installs a model into a virtualenv',
-  },
-  {
-    script: 'test-plugin.sh',
-    line: /^skip claude plugin validate and the real-session checks\b/i,
-    reason:
-      'no claude CLI here, or one older than 2.1.304 (the oldest Talos supports, SETUP.md; the line names which): these checks run the real Claude Code against the built plugin',
-  },
-  {
-    script: 'test-install.sh',
-    line: /^skip case-insensitive clone check\b/i,
-    reason: "needs a git clone on a case-insensitive volume (a Mac's default); Linux filesystems are case-sensitive",
-  },
-  {
-    script: 'test-plugin.sh',
-    line: /^skip restore-last-good compatibility\b/i,
-    reason:
-      "needs the repo's bridge (apps/bridge), bun and node_modules; plugin-move's saved version is read by the bridge's own list command",
-  },
-  {
-    script: 'test-install.sh',
-    line: /^skip \[network\]/i,
-    reason: 'opt-in: needs TALOS_TEST_NETWORK=1; the run is offline',
-  },
-  {
-    script: 'test-install.sh',
-    line: /^skip real-Chronos install\b/i,
-    reason: 'opt-in: needs TALOS_TEST_CHRONOS=/path/to/chronos',
-  },
-  {
-    script: 'test-install.sh',
-    line: /^skip setup\.sh python3\.14 discovery\b/i,
-    reason:
-      'needs a Python 3.10+ to wrap and none in /usr/bin or /bin (it proves python3.14 is found when it is the only 3.10+ on PATH; most Linux ship one)',
-  },
-]
-
-/** Splits a script's output into its skip lines, each with the reason it is expected, or undefined when nobody listed it. */
-export function classifySkips(script: string, out: string): { line: string; reason: string | undefined }[] {
-  const found: { line: string; reason: string | undefined }[] = []
-  for (const raw of out.split('\n')) {
-    const line = raw.trim()
-    if (!/^skip\b/i.test(line)) continue
-    found.push({ line, reason: KNOWN_SKIPS.find((k) => k.script === script && k.line.test(line))?.reason })
-  }
-  return found
+/** The "skip ..." lines a kit test prints (it skips what the machine cannot run), trimmed. */
+export function skipLines(out: string): string[] {
+  return out
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^skip\b/i.test(l))
 }
 
 /**

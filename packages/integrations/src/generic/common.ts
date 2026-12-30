@@ -73,7 +73,7 @@ export function decodeText(bytes: Uint8Array): string {
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes)
 }
 
-export function parseJson(raw: RawDelivery): unknown {
+export function parseJson(raw: Pick<RawDelivery, 'rawBody' | 'json'>): unknown {
   if (raw.json !== undefined) return raw.json
   try {
     return JSON.parse(decodeText(raw.rawBody))
@@ -172,13 +172,10 @@ export function parseAddress(from: string): { name?: string; email?: string } {
   return /^[^\s@]+@[^\s@]+$/.test(bare) ? { email: bare } : bare ? { name: bare } : {}
 }
 
-/**
- * Optional extras a module may carry beyond `IntegrationModule` (the interface is a frozen seam). The relay reads them
- * through `moduleExtras()` and works without them.
- */
 /** A sibling connection as `siblingExtra` sees it: when it was made (Unix ms). */
 export type SiblingConnection = NormalizeConnection & { createdAt: number }
 
+/** Optional extras beyond `IntegrationModule` (a frozen seam); the relay reads them through `moduleExtras()` and works without them. */
 export interface ModuleExtras {
   /** Per-connection toggle (a `setup.filters` key). Return false to drop `event` while that toggle is `enabled`/disabled. */
   toggle?(key: string, enabled: boolean, event: NormalizedEventT, conn: NormalizeConnection): boolean

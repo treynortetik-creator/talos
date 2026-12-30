@@ -36,11 +36,6 @@ export type StartKind = 'cold' | 'crash_restart' | 'attached'
 /** The bridge_not_live reason for a bridge that was live and is now off the relay. */
 export const RELAY_DOWN_REASON = 'not connected to the relay'
 
-/** The resume error counts only on an exit this soon after the spawn (the contract's one number for every platform). */
-export const RESUME_ERROR_WITHIN_S = MAIN_RESTART.resume_error_within_s
-
-export type { MainDeps }
-
 type Launch = {
   kind: StartKind
   pid: number
@@ -830,7 +825,7 @@ export class MainSupervisor {
     if (exit.hostLost) this.nextRestartIsCold = true
     const rows = exit.lastRows.length > 0 ? exit.lastRows : ((await this.d.host.visibleRows()) ?? [])
     // only right after the spawn: later, the error's words on screen are a conversation that quotes them
-    if (now - l.startedAt <= RESUME_ERROR_WITHIN_S) {
+    if (now - l.startedAt <= MAIN_RESTART.resume_error_within_s) {
       const mode: SessionMode = l.resumeId !== null ? { resume: l.resumeId } : { newSession: l.sessionId }
       const cfgNow = this.d.config()
       const restarts = 'error' in cfgNow || cfgNow.autoRestart

@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS wake_me_fires (lane TEXT NOT NULL, at INTEGER NOT NUL
 CREATE INDEX IF NOT EXISTS wake_me_fires_lane ON wake_me_fires(lane, at);`
 
 /** The states that count as "still to fire" for the per-lane limits and the lists. */
-const OPEN: readonly WakeState[] = ['creating', 'pending']
+export const OPEN_WAKE_STATES: readonly WakeState[] = ['creating', 'pending']
 
 export class WakeMeStore {
   constructor(private readonly db: Database) {
@@ -57,7 +57,11 @@ export class WakeMeStore {
           n: number
         }
         if (all.n >= cap) return null
-        const n = this.openCount(row.lane)
+        const n = (
+          this.db
+            .query(`SELECT COUNT(*) AS n FROM wake_me WHERE lane = ? AND state IN ('creating', 'pending')`)
+            .get(row.lane) as { n: number }
+        ).n
         this.db
           .query(
             `INSERT INTO wake_me (id, lane, thread_id, at, note, set_at, state, changed_at)
@@ -67,13 +71,6 @@ export class WakeMeStore {
         return n
       })
       .immediate()
-  }
-
-  openCount(lane: string): number {
-    const r = this.db
-      .query(`SELECT COUNT(*) AS n FROM wake_me WHERE lane = ? AND state IN ('creating', 'pending')`)
-      .get(lane) as { n: number }
-    return r.n
   }
 
   get(id: string): WakeRow | undefined {
@@ -134,5 +131,3 @@ export class WakeMeStore {
     return this.db.query('SELECT * FROM wake_me WHERE state = ? ORDER BY at, id').all(state) as WakeRow[]
   }
 }
-
-export const OPEN_WAKE_STATES = OPEN

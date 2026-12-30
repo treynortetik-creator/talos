@@ -3,7 +3,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { MemoryRootId } from '@talos-app/protocol'
-import { mtimeMs, readJsonFile, writeJsonAtomic } from '../fsutil.ts'
+import { mtimeMs, readJsonFile, realOrSame, writeJsonAtomic } from '../fsutil.ts'
 import { segmentDenied } from './deny.ts'
 
 export type MemoryRootCfg = {
@@ -77,9 +77,9 @@ export function parseMemoryConfig(raw: unknown, home: string, awayOk = false): P
   } catch {
     return bad(`memory.json: agent_dir ${o.agent_dir} does not exist`)
   }
-  const homeReal = safeReal(home) // a missing app home cannot be the agent dir
+  const homeReal = realOrSame(home) // a missing app home cannot be the agent dir
   // / , your home folder, anything that contains it (/Users), and the Talos app folder or anything that contains it
-  if (within(agentReal, safeReal(homedir())) || within(agentReal, homeReal))
+  if (within(agentReal, realOrSame(homedir())) || within(agentReal, homeReal))
     return bad(
       'memory.json: agent_dir may not be /, your home folder or a folder that contains it, or the Talos app folder',
     )
@@ -122,15 +122,6 @@ export function parseMemoryConfig(raw: unknown, home: string, awayOk = false): P
     return bad('memory.json: max_file_kb is 1-5120')
   const only = o.pointers === false ? { pointers: false } : {}
   return { ok: true, config: { version: 1, enabled: o.enabled, agent_dir: agentReal, roots, max_file_kb: kb, ...only } }
-}
-
-// for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
-function safeReal(p: string): string {
-  try {
-    return realpathSync(p)
-  } catch {
-    return p
-  }
 }
 
 export function loadMemoryConfig(

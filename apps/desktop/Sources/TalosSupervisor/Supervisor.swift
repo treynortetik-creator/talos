@@ -418,9 +418,6 @@ public final class Supervisor: @unchecked Sendable {
   /// Waits for queued work (tests).
   public func drain() { q.sync {} }
 
-  /// Groups this supervisor owns (current and just-exited child). Option C feeds these into the main TakeoverCheck.
-  /// Lock-only read (never the queue), so supervisors can ask each other without deadlocking.
-  public var ownedProcessGroups: Set<Int32> { status.ownedGroups }
 
   /// Our groups for the takeover whitelist, each matched by (pgid, leader start time): a group whose leader pid now
   /// belongs to a process with another start time is not ours (D1-REVIEW finding 3).
@@ -613,8 +610,8 @@ public final class Supervisor: @unchecked Sendable {
 
   /// A restart after a crash that cannot launch at all right now: another session holds the channels (the dead agent's own
   /// children can take a moment to go, or the owner opened a second session), claude is not where it was (an update in progress),
-  /// the folder is not there (a volume not mounted yet). Each used to end the restart for good, silently. It is a failed attempt
-  /// tried again after the backoff, but outside the crash loop (nothing crashed): it has the contract's own budget
+  /// the folder is not there (a volume not mounted yet). It is a failed attempt tried again after the backoff, but outside the crash
+  /// loop (nothing crashed): it has the contract's own budget
   /// (`MAIN_RESTART.cannot_launch_tries`, the same on Linux). True when another try is scheduled. False for a start the owner made
   /// (it ends at once, with its reason) and at the last try: the caller then ends as it always did (Blocked, or could not start),
   /// nothing is restored, and the owner's phone gets one line, since nobody may be at the Mac.

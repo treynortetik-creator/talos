@@ -60,11 +60,7 @@ export function parseName(stdout: string): string | undefined {
   }
 }
 
-export function createThreadNamer(o: {
-  claude: string
-  env?: Record<string, string | undefined>
-  timeoutMs?: number
-}): ThreadNamer {
+export function createThreadNamer(o: { claude: string }): ThreadNamer {
   const live = new Set<number>()
   let closed = false
   return {
@@ -83,7 +79,7 @@ export function createThreadNamer(o: {
         const body = JSON.stringify({ message: message.slice(0, MESSAGE_MAX) })
         const proc = Bun.spawn([o.claude, ...explainArgv(NAME_SYSTEM_PROMPT)], {
           cwd,
-          env: explainEnv(o.env ?? process.env),
+          env: explainEnv(process.env),
           stdin: Buffer.from(`BEGIN MESSAGE ${nonce}\n${body}\nEND MESSAGE ${nonce}`),
           stdout: 'pipe',
           stderr: 'ignore',
@@ -92,7 +88,7 @@ export function createThreadNamer(o: {
         const started = proc.pid
         pid = started
         live.add(started)
-        timer = setTimeout(() => killGroup(started), o.timeoutMs ?? NAME_TIMEOUT_MS)
+        timer = setTimeout(() => killGroup(started), NAME_TIMEOUT_MS)
         const out = await new Response(proc.stdout).text()
         return (await proc.exited) === 0 && !closed ? parseName(out) : undefined
       } catch {

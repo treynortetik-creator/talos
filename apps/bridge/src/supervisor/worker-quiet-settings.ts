@@ -1,5 +1,3 @@
-// Claude Code's own one-time prompts and notices, pre-set in every thread session's settings (issue 1439). Split out of worker-spec.ts to keep that file under the size limit. The Mac's twin is
-// WorkerSpec.quietNoticeSettings in apps/desktop (its comment names where each key comes from: the Claude Code settings reference).
 /**
  * How many days Claude Code keeps its own record of a conversation (`cleanupPeriodDays`; its default is 30). Every session sweeps the
  * records of ALL of them when it starts, so each `claude` Talos starts carries this, the short checks included. Zero is refused by

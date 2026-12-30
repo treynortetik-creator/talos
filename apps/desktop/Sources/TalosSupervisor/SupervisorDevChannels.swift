@@ -83,10 +83,9 @@ extension Supervisor {
   static func mayClearByItself(_ why: AutoConfirmGuard.Refusal) -> Bool { why == .clientsMayBeTyping || why == .screenChanged }
   static let devRefusalHold = 3
 
-  /// THE place where a refused warning is handled: the one named function a later card for the owner hooks into. `why` is the guard's
-  /// reason and `dialog` what was parsed off the screen (its channels, highlighted row and counts). Today: the reason goes to the log
-  /// once, nothing is pressed, and the owner is told once, in the same words as before the rule changed (a cold start: press Enter in the
-  /// pane, plus the phone post of a recovery's cold start; a restart: why it was not confirmed). A later reading may name another reason
+  /// THE place where a refused warning is handled. `why` is the guard's reason and `dialog` what was parsed off the screen (its channels,
+  /// highlighted row and counts). The reason goes to the log once, nothing is pressed, the card is offered, and the owner is told once
+  /// (a cold start: press Enter in the pane, plus the phone post of a recovery's cold start; a restart: why it was not confirmed). A later reading may name another reason
   /// (the first came from a screen still being drawn): the question's reason is replaced, nobody is told again.
   func devDialogRefused(_ why: AutoConfirmGuard.Refusal, dialog: DialogMatcher.DevChannels, launch l: inout Launch) {
     if l.devRefusal != why {

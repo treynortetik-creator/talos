@@ -212,10 +212,6 @@ export class BrowserService {
   viewCount(): number {
     return this.views.size
   }
-  /** Whether a picture is waiting for credit or its turn. */
-  holding(viewId: string): boolean {
-    return this.views.get(viewId)?.held != null
-  }
 
   // ---- frames from the page (verified by the caller) ---------------------------------------------------------------
 

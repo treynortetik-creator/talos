@@ -1,5 +1,5 @@
-// When an SDK thread that failed to start tries again by itself (runner.ts, `fail`). Only a cause that can clear on its own is retried;
-// a cause nobody listed is not. A retryable failure whose old group will not die IS retried (a restore included): each try ends that
+// When an SDK thread that failed to start tries again by itself (runner.ts, `fail`). Every cause below can clear on its own and is retried;
+// a start that names no cause is not. A retryable failure whose old group will not die IS retried (a restore included): each try ends that
 // group first, and holds while it lives, so there is never a second child.
 
 import { CAP_HOLD_MS } from '@talos-app/protocol'
@@ -16,18 +16,9 @@ export type StartFailCause =
   | 'init_error' // the session said it could not start (no login yet, a full disk)
   | 'ended_starting' // the child ended while it was starting
 
-const RETRYABLE: ReadonlySet<StartFailCause> = new Set([
-  'hook_missing',
-  'launch_threw',
-  'plan_threw',
-  'init_timeout',
-  'init_error',
-  'ended_starting',
-])
-
 /** Can this cause clear without the owner doing anything the runner would see as a message or a control? */
 export function startRetryable(cause: StartFailCause | undefined): boolean {
-  return cause !== undefined && RETRYABLE.has(cause)
+  return cause !== undefined
 }
 
 /** The wait before each retry, in seconds: 30 s, 2 min, 10 min, then every 30 min. Eight tries in all (about 2.5 hours). */
@@ -144,8 +135,10 @@ export function cancelStartRetry(rec: Rec, clock: Clock): boolean {
 export function endStartRetryWait(rec: Rec, clock: Clock, to: string): void {
   if (to === 'failed') return
   clearTimer(rec, clock, 'retryTimer')
-  if (to !== 'starting') rec.retryTries = 0
-  if (to !== 'starting') rec.startAsked = null // the session is up, or its end was asked for
+  if (to !== 'starting') {
+    rec.retryTries = 0
+    rec.startAsked = null // the session is up, or its end was asked for
+  }
   if (to !== 'off') rec.startCancelled = false // a start came after all; a Stop keeps the park's word
-  if (to !== 'failed') rec.retryable = false
+  rec.retryable = false
 }

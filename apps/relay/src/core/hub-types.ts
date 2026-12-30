@@ -35,12 +35,6 @@ export const PING_MS = 5_000
  */
 export const LEGACY_PING_MS = 25_000
 /**
- * A phone's keepalive. A ping every 5 s keeps the cellular radio awake for as long as Talos is open, so a phone pings this rarely
- * and checks the link at once instead when the app comes to the front, the network changes or the owner sends (the web client's
- * probeSocket).
- */
-export const PING_MS_PHONE = LEGACY_PING_MS
-/**
  * In an app's `hello.client.features`: this page forgives a keepalive timer that fires late (a hidden tab), so it can take the 5 s
  * beat. The web client sends the same string (apps/web/src/lib/socket-constants.ts); each side's test pins it.
  */
@@ -192,6 +186,4 @@ export type HubDeps = {
   env: RelayEnv
   push: CorePush
   media: FileMediaStore
-  /** How long after its last activity report a visible screen still counts as someone being there. Default 60 s. */
-  presenceWindowMs?: number
 }

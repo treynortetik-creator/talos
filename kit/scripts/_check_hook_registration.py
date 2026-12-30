@@ -9,16 +9,8 @@ words startup/resume/clear/compact. Words are not a schema. An invalid settings 
 merely contained those strings passed, and so did a hook that did nothing at all.
 """
 import json
-import os
 import re
 import sys
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-try:
-    from _hook_registry import merged_hooks  # noqa: E402
-except ImportError:             # a lone copy of this file: settings.json is all there is to read
-    def merged_hooks(cfg, agent="."):
-        return cfg.get("hooks") or {}
 
 PATH = ".claude/settings.json"
 REQUIRED = ("startup", "resume", "clear", "compact")
@@ -39,15 +31,11 @@ except Exception as e:
 if not isinstance(cfg, dict):
     fail("%s is not a JSON object" % PATH)
 
-entries = merged_hooks(cfg).get("SessionStart") or []  # settings.json: every hook is registered there
+entries = (cfg.get("hooks") or {}).get("SessionStart") or []  # settings.json: every hook is registered there
 if not isinstance(entries, list) or not entries:
     fail("no SessionStart hook is registered")
 
-# Correlate matchers with the commands they actually fire (review, 2026-08-27): a
-# matcher only counts if it fires OUR hook. The pooled version this replaces blended
-# matchers across ALL SessionStart entries, so an entry matching startup|resume|clear|
-# compact that ran some OTHER command, next to an entry matching only fork that ran
-# session-start.py, looked fully covered -- and the converse mis-reported too.
+# A matcher only counts on an entry that fires OUR hook.
 all_cmds, our_matchers, our_cmds = [], [], []
 for e in entries:
     if not isinstance(e, dict):
@@ -77,14 +65,7 @@ if missing:
 if not any("$CLAUDE_PROJECT_DIR" in c or "${CLAUDE_PLUGIN_ROOT}" in c for c in our_cmds):
     fail("hook command uses a hard-coded path; it will break if the folder moves")
 
-# "fork" was added to Claude Code's SessionStart sources (docs checked 2026-08-27):
-# it fires when a session is forked, and a fork inherits a transcript whose digest may
-# be hours stale, so registering it is strictly better. It is deliberately a NOTE, not
-# a failure -- the four in REQUIRED are the load-bearing promise, and failing an
-# install over a nice-to-have is exactly the cry-wolf failure this kit keeps warning
-# about. Same boundary-safe test as REQUIRED, same pool: a real alternative, on an
-# entry that fires our hook. No hard-coded counts here -- the old "OK 5 matchers" was
-# asserted, not counted.
+# A missing fork is a note, not a failure: the four in REQUIRED are the load-bearing promise.
 if re.search(r"(^|[|\s])fork([|\s]|$)", blob):
     print("OK required matchers + fork, runs session-start.py via $CLAUDE_PROJECT_DIR or the plugin root")
 else:

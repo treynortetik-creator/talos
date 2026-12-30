@@ -1,7 +1,7 @@
 // Zoom webhooks: `x-zm-signature: v0=` + hex HMAC-SHA256(secret token, `v0:{x-zm-request-timestamp}:{raw body}`), 5 minute
 // window. Dedup on `event + payload.object.uuid`. The URL validation reply is `{plainToken, encryptedToken}` with
 // `encryptedToken` = hex HMAC-SHA256(secret token, plainToken).
-import { decodeText, isRecord } from '../generic/common.ts'
+import { isRecord, parseJson } from '../generic/common.ts'
 import { hmacSha256, REPLAY_WINDOW_MS, safeEqual } from '../standard-webhooks.ts'
 import type { HandshakeResponse, RawDelivery, VerifyConnection, VerifyRequest, VerifyResult } from '../types.ts'
 
@@ -24,18 +24,10 @@ function checkSignature(
   return { ok: false, reason: 'signature_mismatch' }
 }
 
-function bodyJson(rawBody: Uint8Array): unknown {
-  try {
-    return JSON.parse(decodeText(rawBody))
-  } catch {
-    return undefined
-  }
-}
-
 export function verifyZoom(req: VerifyRequest, conn: VerifyConnection): VerifyResult {
   const r = checkSignature(req.headers, req.rawBody, req.now, conn.secrets)
   if (!r.ok) return r
-  const j = bodyJson(req.rawBody)
+  const j = parseJson(req)
   if (!isRecord(j) || typeof j.event !== 'string') return { ok: false, reason: 'bad_body' }
   const obj = isRecord(j.payload) && isRecord(j.payload.object) ? j.payload.object : {}
   const uuid = typeof obj.uuid === 'string' ? obj.uuid : ''
@@ -55,7 +47,7 @@ export function zoomHandshake(
   conn: VerifyConnection,
   now = raw.receivedAt,
 ): HandshakeResponse | null {
-  const j = raw.json ?? bodyJson(raw.rawBody)
+  const j = parseJson(raw)
   if (!isRecord(j) || j.event !== 'endpoint.url_validation') return null
   const plain = isRecord(j.payload) ? j.payload.plainToken : undefined
   const secret = conn.secrets[0]

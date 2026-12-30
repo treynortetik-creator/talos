@@ -275,13 +275,6 @@ final class TrustBlockView: UIView {
 final class RepinPrompt {
     private var answer: ((RepinChoice) -> Void)?
     private weak var alert: UIAlertController?
-    private(set) var isShowing = false
-    /// How long after presenting the alert must be on screen before the ask is called a decline (UIKit presents nothing, with only a
-    /// log line, when the presenter is not in a window or is busy).
-    private let presentCheckDelay: TimeInterval
-
-    init(presentCheckDelay: TimeInterval = 2) { self.presentCheckDelay = presentCheckDelay }
-
     func ask(host: String, from presenter: @MainActor () -> UIViewController) async -> RepinChoice {
         await withCheckedContinuation { (c: CheckedContinuation<RepinChoice, Never>) in
             ask(host: host, from: presenter) { c.resume(returning: $0) }
@@ -292,7 +285,6 @@ final class RepinPrompt {
     func ask(host: String, from presenter: @MainActor () -> UIViewController, answer: @escaping (RepinChoice) -> Void) {
         guard self.answer == nil else { return answer(.decline) }
         self.answer = answer
-        isShowing = true
         let alert = UIAlertController(
             title: "Your Mac's key changed: \(host)", message: TrustWords.repinMessage(host: host), preferredStyle: .alert)
         alert.view.accessibilityIdentifier = "trust.repin"
@@ -301,9 +293,10 @@ final class RepinPrompt {
         alert.addAction(UIAlertAction(title: "Remove this Talos server", style: .destructive) { [weak self] _ in self?.finish(.remove) })
         self.alert = alert
         presenter().present(alert, animated: true)
-        // An alert that never reached the screen is answered "no", so the question cannot hang for ever (or block the next one).
+        // After 2 seconds an alert that never reached the screen (UIKit presents nothing, with only a log line, when the presenter is not in a
+        // window or is busy) is answered "no", so the question cannot hang for ever (or block the next one).
         // The closure holds the alert, so a presenter that showed nothing cannot let it vanish before this look.
-        DispatchQueue.main.asyncAfter(deadline: .now() + presentCheckDelay) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, self.alert === alert, self.answer != nil, alert.viewIfLoaded?.window == nil else { return }
             self.finish(.decline)
         }
@@ -316,7 +309,6 @@ final class RepinPrompt {
     }
 
     private func finish(_ choice: RepinChoice) {
-        isShowing = false
         let a = answer
         answer = nil
         a?(choice)

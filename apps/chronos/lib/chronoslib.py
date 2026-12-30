@@ -202,9 +202,7 @@ def shell_env(cfg):
         "CH_LOGS=%s" % q(cfg["logs_dir"]),
         "CH_HOME=%s" % q(cfg["home_dir"]),
         "CH_JOBS_FILE=%s" % q(cfg["jobs_file"]),
-        "CH_JOBS_DIR=%s" % q(cfg["jobs_dir"]),
         "CH_CLAUDE=%s" % q(cfg["claude_bin"]),
-        "CH_MODEL=%s" % q(cfg["model"] or ""),
         "CH_NOTIFY=%s" % q(cfg["notify"] or ""),
         "CH_SETTINGS=%s" % q(settings),
         "CH_TIMEOUT_S=%s" % q(str(int(cfg["timeout_min"] * 60))),
@@ -372,9 +370,6 @@ def tz_name():
         return time.tzname[0]
 
 
-_LOCALTIME_DEFAULT = object()
-
-
 def _fix_invalid_tz():
     """libc reads an invalid $TZ (like "Not/AZone") as UTC while we would label times with /etc/localtime's zone: every printed
     instant would be off by the zone's offset. Say so, drop the bad value and let both agree on the system zone."""
@@ -393,11 +388,10 @@ def _fix_invalid_tz():
 _fix_invalid_tz()
 
 
-def zone_name(env=None, localtime=_LOCALTIME_DEFAULT):
+def zone_name():
     """The scheduler's IANA zone: $TZ if it names one, otherwise the part of realpath(/etc/localtime) after `zoneinfo/`,
     otherwise UTC. (An abbreviation like EST is not a zone, so tzname() is never used for this.)"""
-    env = os.environ if env is None else env
-    tz = str(env.get("TZ") or "").lstrip(":")
+    tz = str(os.environ.get("TZ") or "").lstrip(":")
     if tz:
         try:
             import zoneinfo
@@ -405,13 +399,10 @@ def zone_name(env=None, localtime=_LOCALTIME_DEFAULT):
             return tz
         except Exception:
             pass
-    if localtime is _LOCALTIME_DEFAULT:
-        localtime = "/etc/localtime"
-    if localtime:
-        real = os.path.realpath(localtime)
-        m = re.search(r"zoneinfo(?:\.default)?/(.+)$", real)       # macOS resolves to /usr/share/zoneinfo.default/<zone>
-        if m:
-            return m.group(1)
+    real = os.path.realpath("/etc/localtime")
+    m = re.search(r"zoneinfo(?:\.default)?/(.+)$", real)       # macOS resolves to /usr/share/zoneinfo.default/<zone>
+    if m:
+        return m.group(1)
     return "UTC"
 
 
@@ -907,12 +898,8 @@ def claim_pid_dead(cp):
     another one (its `pid_id` differs: a recycled pid, also one we may not signal). The run crashed holding the claim. Without a `pid_id`, or
     when the current one cannot be read, a process that exists (EPERM included) keeps the claim. A claim with no pid (a session claim) or an
     unreadable owner file is never dead here."""
-    try:
-        with open(cp + ".owner.json", encoding="utf-8") as fh:
-            own = json.load(fh)
-        pid, ident = own.get("pid"), own.get("pid_id")
-    except (OSError, ValueError, AttributeError):
-        return False
+    own = _read_obj(cp + ".owner.json")
+    pid, ident = own.get("pid"), own.get("pid_id")
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return False
     try:
@@ -1258,11 +1245,7 @@ def settle_run_now(cfg, job, ds, at=None, own=None):
     if not (is_times(job) and not job.get("once")) or not isinstance(ds, str) or not SLOT_RE.match(ds):
         return
     if own is None:
-        try:
-            with open(owner_path(cfg, job["id"], ds), encoding="utf-8") as fh:
-                own = json.load(fh)
-        except (OSError, ValueError, KeyError, TypeError):
-            return
+        own = _read_obj(owner_path(cfg, job["id"], ds))
     if not isinstance(own, dict) or own.get("trigger") != "run_now":
         return
     try:

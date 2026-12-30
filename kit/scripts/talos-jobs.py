@@ -1057,9 +1057,8 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd")
 
-    def common(p, chronos=True):
-        if chronos:
-            p.add_argument("--chronos-config", default=None)
+    def common(p):
+        p.add_argument("--chronos-config", default=None)
         return p
 
     p = common(sub.add_parser("register"))

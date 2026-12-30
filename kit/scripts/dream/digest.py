@@ -28,42 +28,38 @@ def gap_verdicts(run, jud):
     (checked here, whitespace and quote marks aside); otherwise it is downgraded to "unclear". A private or personal note is never
     opened. The judge's own words are never printed, only the search."""
     try:
-        return _gap_verdicts(run, jud)
-    except Exception:                  # the judge's file is model output: whatever is wrong with it, the digest still gets built
-        return [], [], []
-
-
-def _gap_verdicts(run, jud):
-    ex, miss, unc = [], [], []
-    gaps = C.jload(os.path.join(run, "gaps.json"), {}) or {}
-    searches = gaps.get("searches", []) if isinstance(gaps, dict) else []
-    asked = {g.get("id"): g for g in searches if isinstance(g, dict) and _id_ok(g.get("id"))}
-    items = jud.get("gaps") if isinstance(jud, dict) else None
-    if not isinstance(items, list):
-        return ex, miss, unc
-    for g in items:
-        try:                           # one bad item costs only itself
-            if not isinstance(g, dict) or not _id_ok(g.get("id")):
-                continue
-            src = asked.get(g.get("id"))
-            if not src:
-                continue
-            name = C.norm(str(src.get("query", "")))[:40]
-            verdict = g.get("verdict")
-            if verdict == "exists":
-                quote = C.norm(str(g.get("quote") or ""))
-                text = C.readable_text(str(g.get("note") or ""), wiki_only=True)
-                if len(quote) >= 15 and text is not None and quote in C.norm(text):
-                    ex.append(name)
+        ex, miss, unc = [], [], []
+        gaps = C.jload(os.path.join(run, "gaps.json"), {}) or {}
+        searches = gaps.get("searches", []) if isinstance(gaps, dict) else []
+        asked = {g.get("id"): g for g in searches if isinstance(g, dict) and _id_ok(g.get("id"))}
+        items = jud.get("gaps") if isinstance(jud, dict) else None
+        if not isinstance(items, list):
+            return ex, miss, unc
+        for g in items:
+            try:                           # one bad item costs only itself
+                if not isinstance(g, dict) or not _id_ok(g.get("id")):
+                    continue
+                src = asked.get(g.get("id"))
+                if not src:
+                    continue
+                name = C.norm(str(src.get("query", "")))[:40]
+                verdict = g.get("verdict")
+                if verdict == "exists":
+                    quote = C.norm(str(g.get("quote") or ""))
+                    text = C.readable_text(str(g.get("note") or ""), wiki_only=True)
+                    if len(quote) >= 15 and text is not None and quote in C.norm(text):
+                        ex.append(name)
+                    else:
+                        unc.append(name)
+                elif verdict == "missing":
+                    miss.append(name)
                 else:
                     unc.append(name)
-            elif verdict == "missing":
-                miss.append(name)
-            else:
-                unc.append(name)
-        except Exception:
-            continue
-    return ex, miss, unc
+            except Exception:
+                continue
+        return ex, miss, unc
+    except Exception:                  # the judge's file is model output: whatever is wrong with it, the digest still gets built
+        return [], [], []
 
 
 def _id_ok(v):

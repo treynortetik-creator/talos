@@ -82,12 +82,4 @@ public enum PastChatsCopy {
     if r.skipped > 0 { parts.append(r.skipped == 1 ? "1 had nothing Talos could bring in." : "\(r.skipped) had nothing Talos could bring in.") }
     return parts.isEmpty ? couldNotAdd : parts.joined(separator: " ")
   }
-
-  /// Everything above that a screen can show, for the words guard.
-  static var all: [String] {
-    [
-      row, rowDetail, choose, title, body, untitled, looking, none, couldNotLook, couldNotAdd, noRoom, adding, cancel, done, addButton(0), addButton(1), addButton(3),
-      result(.init(added: 1, already: 1, skipped: 1)), result(.init(added: 2, already: 2, skipped: 2)),
-    ]
-  }
 }

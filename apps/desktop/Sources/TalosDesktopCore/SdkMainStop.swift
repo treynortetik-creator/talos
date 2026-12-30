@@ -26,7 +26,7 @@ public struct SdkMainStop: Equatable, Sendable {
     guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], o["phase"] as? String == "stopped",
       let reason = o["stopReason"] as? String, reasons.contains(reason)
     else { return nil }
-    let updated = ((o["supervisor"] as? [String: Any])?["updated"] as? String).flatMap(BridgeStatus.isoDate)
+    let updated = ((o["supervisor"] as? [String: Any])?["updated"] as? String).flatMap(ISOTime.date)
     // a stop of the start attempt that was already on file when our wait began is an old one, however often it is republished
     let startId = line(o["startId"])
     if let ignoringStartId, startId == ignoringStartId { return nil }
@@ -67,7 +67,7 @@ public struct SdkMainStop: Equatable, Sendable {
   public static func helperStuck(_ data: Data?, now: Date = Date()) -> Bool {
     guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], o["phase"] as? String == "running",
       (o["needsYou"] as? [String: Any])?["kind"] as? String == "stuck",
-      let updated = ((o["supervisor"] as? [String: Any])?["updated"] as? String).flatMap(BridgeStatus.isoDate)
+      let updated = ((o["supervisor"] as? [String: Any])?["updated"] as? String).flatMap(ISOTime.date)
     else { return false }
     return abs(now.timeIntervalSince(updated)) <= stuckFreshS
   }
@@ -101,7 +101,7 @@ public struct SdkMainStop: Equatable, Sendable {
     else { return false }
     guard let startId = line(o["startId"]), startId != ignoringStartId else { return false }
     if let notBefore {
-      let updated = ((o["supervisor"] as? [String: Any])?["updated"] as? String).flatMap(BridgeStatus.isoDate)
+      let updated = ((o["supervisor"] as? [String: Any])?["updated"] as? String).flatMap(ISOTime.date)
       guard let updated, updated >= notBefore else { return false }
     }
     return true
@@ -146,7 +146,6 @@ public struct SdkMainStop: Equatable, Sendable {
 /// until the app is put back as it was shipped. Other holds (waiting for a folder, for the previous process) pass on their own and stay a wait.
 public struct SdkMainHold: Equatable, Sendable {
   public var note: String
-  public var startId: String?
 
   /// The first words of the bridge's seal hold (`SEAL_HELD`, apps/bridge/src/sdk-thread/host-gate.ts).
   static let sealPrefix = "the host seal is not intact"
@@ -177,7 +176,7 @@ public struct SdkMainHold: Equatable, Sendable {
       let note = SdkMainStop.line(o["note"]), note.lowercased().contains(sealPrefix)
     else { return nil }
     guard !facts.ok(now: now), let why = facts.why.flatMap({ SdkMainStop.line($0) }) else { return nil }
-    return SdkMainHold(note: why, startId: SdkMainStop.line(o["startId"]))
+    return SdkMainHold(note: why)
   }
 
   /// The sentence on screen, by the app's own reason (`note` holds it). A signature that does not check out, or a bundle that lost its hook:

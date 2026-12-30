@@ -210,10 +210,7 @@ class JobLock(object):
 
     def __exit__(self, *a):
         if self.fh:
-            try:
-                fcntl.flock(self.fh, fcntl.LOCK_UN)
-            finally:
-                self.fh.close()
+            self.fh.close()
 
 
 def forget_state(cfg, jid):
@@ -601,16 +598,10 @@ def eval_webhook(cfg, t, ts, now, jid=None):
             with open(p, encoding="utf-8") as fh:
                 rec = json.load(fh)
         except (OSError, ValueError):
-            try:
-                os.remove(p)
-            except OSError:
-                pass
+            C._unlink_quiet(p)
             continue
         if now - float(rec.get("received_ts") or 0) > QUEUE_MAX_AGE_S:
-            try:
-                os.remove(p)
-            except OSError:
-                pass
+            C._unlink_quiet(p)
             continue
         eid = n[:-5]
         events.append(_ev("webhook", eid, "webhook delivery %s" % rec.get("received", ""),

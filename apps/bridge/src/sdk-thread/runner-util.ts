@@ -1,7 +1,7 @@
 // Small pure helpers of the SDK thread runner (runner.ts), kept apart so that file stays within its size.
 import type { WorkerEntryT } from '@talos-app/protocol'
 import { BRIDGE_VERSION } from '../version.ts'
-import { type Handoff, ranIn, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
+import { type Handoff, ranIn } from '../worker-lifecycle/index.ts'
 import { backgroundStartedAt, holdsBackground, runningWork, workOf } from './background-tasks.ts'
 import type { Clock, SdkThreadPort, StoredSdk } from './port.ts'
 import type { Rec } from './rec.ts'
@@ -174,19 +174,4 @@ export type NotifyResult =
 export function keptFor(rec: Rec, why: string): NotifyResult {
   rec.holdWhy = why
   return 'kept'
-}
-
-/** The lifecycle event for a child that exited, from the stream's end `err`. */
-export function exitedEvent(rec: Rec, at: string, pid: number, err: unknown, asked: WorkerAsked | null): WorkerEvent {
-  return {
-    kind: 'exited',
-    at,
-    thread: rec.id,
-    sessionId: rec.entry.session_id,
-    pid,
-    ...exitOf(err),
-    hostLost: false,
-    asked,
-    transcriptPath: null,
-  }
 }

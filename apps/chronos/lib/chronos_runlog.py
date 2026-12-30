@@ -1204,10 +1204,6 @@ def tcc_suspected(cfg, block):
     return bool(good and now_path and os.path.realpath(good) != now_path)
 
 
-def _beat_age(path, at):
-    return C.beat_age_s(path, at)
-
-
 def health(cfg, at=None):
     """Raw signals for the adapter's health(); codes only, the adapter owns the wording. Every issue is {code, schedule_id}."""
     at = at or C.now()
@@ -1279,7 +1275,7 @@ def health(cfg, at=None):
     bg = [j for j in jobs if j.get("enabled") is True and j.get("headless") is not False]
     return {
         "as_of": C.aware_iso(at), "tz": C.zone_name(), "session_runner": cfg["session_runner"], "paused_all": paused_all,
-        "tick_age_s": _beat_age(cfg["beat_file"], at), "session_beat_age_s": C.session_beat_age_s(cfg, at),
+        "tick_age_s": C.beat_age_s(cfg["beat_file"], at), "session_beat_age_s": C.session_beat_age_s(cfg, at),
         "headless": "blocked" if block else ("ok" if bg else "unused"),
         "blocked": ({"since": block.get("since"), "id": block.get("id"), "ds": block.get("ds"), "run_id": block.get("run_id"),
                      "source": block.get("source")} if block else None),
@@ -1311,17 +1307,13 @@ def stalled_in_window(cfg, at):
                         if os.path.exists(C.stalled_path(cfg, j["id"], k)) and C.window_open(f, at, j):
                             out.append({"id": j["id"], "ds": k})
                 continue
-            ds_list = [day_str_of_once(j)] if j.get("once") else [C.day_str(at.date() - datetime.timedelta(days=1)), C.day_str(at.date())]
+            ds_list = [C.day_str(C.parse_once(j["once"]).date())] if j.get("once") else [C.day_str(at.date() - datetime.timedelta(days=1)), C.day_str(at.date())]
             for ds in ds_list:
                 if os.path.exists(C.stalled_path(cfg, j["id"], ds)) and C.window_open(C.fire_dt(j, datetime.date.fromisoformat(ds)), at, j):
                     out.append({"id": j["id"], "ds": ds})
         except Exception:
             continue
     return out
-
-
-def day_str_of_once(j):
-    return C.day_str(C.parse_once(j["once"]).date())
 
 
 def probe(cfg, at=None):
@@ -1524,7 +1516,3 @@ def main(argv, cfg=None):
         return 0
     ap.print_help()
     return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

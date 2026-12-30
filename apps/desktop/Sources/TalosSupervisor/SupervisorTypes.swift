@@ -104,10 +104,7 @@ extension Supervisor {
     /// Main's runtime is read from desktop.json (`MainRuntimeChoice`): on `sdk` no pane is launched or adopted. Off unless the app turns it on, like
     /// `checksBridge`: a supervisor with no bridge behind it (tests, a thread session) is always a pane.
     public var readsMainRuntime = false
-    /// Whether the SDK host's Main has stopped running (`MainSdkLive`), asked before a switch back to a pane (sdk to cli). nil: nothing hosts Main on the Mac yet
-    /// (the bridge's SDK host there is W8-Mac-1, #238), so there is nothing to wait for. #238 hands in the real answer.
-    public var sdkMainIdle: (@Sendable () -> Bool)?
-    /// Read the bridge's live file (`MainSdkLive`) under the supervisor's own talos home, on its own clocks, when `sdkMainIdle` is nil. Off for a
+    /// Read the bridge's live file (`MainSdkLive`) under the supervisor's own talos home, on its own clocks. Off for a
     /// supervisor with no bridge behind it. A pane never starts, and a switch back never happens, while it says the SDK Main runs.
     public var readsSdkLive = false
     /// Told `true` when the owner's reset of the background window begins and `false` when it ends: whatever else keeps a tmux server busy

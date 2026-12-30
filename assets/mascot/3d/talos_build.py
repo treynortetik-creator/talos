@@ -9,9 +9,7 @@ Method (a 3D-to-sprite pipeline: render a rigged model with a fixed camera, then
   * emission-only materials (flat black-figure body, no lighting), so the render reads as the 2D icon
   * cream CONTOURS at every part edge from a per-part ID pass (screen space, tools/finish.py), the way a sketch look takes
     inner contours from a normal pass: black-figure pottery draws each part as black with a cream incised edge, so the ID
-    boundaries give the part edges, the silhouette line and the rivet rings in one mechanism. (an inverted-hull outline was tried
-    first, round 1: a hull only shows against things BEHIND the part, so the eye rings, rivet rings and bead separations
-    never appeared.)
+    boundaries give the part edges, the silhouette line and the rivet rings in one mechanism.
   * incised panel lines are MATERIAL lines in each part's own object coordinates (plane-distance masks), so they ride
     the surface through every pose (pg-animation rule 2, "lines hold"); parts are rigid and bone-parented, so nothing swims
   * every clip is a script (talos_clips.py): a model change is one re-render
@@ -23,9 +21,7 @@ from mathutils import Vector, Matrix, Quaternion, Euler
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import importlib
 import talos_clips as TC
-importlib.reload(TC)
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 def arg(name, default=None):
@@ -586,7 +582,6 @@ gp = []
 for k in range(8 * 4):
     a = math.tau * k / 32; tooth = (k % 4) in (0, 1)
     rr = 0.20 if tooth else 0.155
-    a2 = a + (math.tau / 64 if tooth else 0)
     gp.append((rr * math.cos(a), rr * math.sin(a)))
 bm = bmesh.new(); vs = [bm.verts.new((x, y, 0.0)) for x, y in gp]; f = bm.faces.new(vs)
 ext = bmesh.ops.extrude_face_region(bm, geom=[f]); bmesh.ops.translate(bm, verts=[g for g in ext['geom'] if isinstance(g, bmesh.types.BMVert)], vec=(0, 0, 0.02))

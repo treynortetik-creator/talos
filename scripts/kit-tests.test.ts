@@ -1,13 +1,13 @@
 // Runs every kit/scripts/test-*.sh and self-test.sh (required: kitLaneScripts) as a new owner's machine would: short TMPDIR, empty
 // temp HOME, no XDG_* variables, no network opt-ins. Each script is its own test. A script that cannot run here is listed in
-// PLATFORM_ONLY and skipped by name with its reason; "skip" lines are echoed with their reason from KNOWN_SKIPS (else UNLISTED).
+// PLATFORM_ONLY and skipped by name with its reason; "skip" lines are echoed.
 // A script that hangs is killed with everything it started and fails with the output it had printed.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { classifySkips, failureReport, kitLaneScripts, runScript } from './kit-run.ts'
+import { failureReport, kitLaneScripts, runScript, skipLines } from './kit-run.ts'
 import { ROOT } from './size-report.ts'
 
 const KIT_SCRIPTS = join(ROOT, 'kit/scripts')
@@ -77,8 +77,7 @@ describe('kit test scripts', () => {
         timeoutMs: timeoutMs - 10_000,
         env: scriptEnv,
       })
-      for (const { line, reason } of classifySkips(name, out))
-        console.warn(`${name}: ${line} [${reason ?? 'UNLISTED skip: add it to KNOWN_SKIPS in kit-run.ts'}]`)
+      for (const line of skipLines(out)) console.warn(`${name}: ${line}`)
       expect(code, failureReport(out)).toBe(0)
     })
   }

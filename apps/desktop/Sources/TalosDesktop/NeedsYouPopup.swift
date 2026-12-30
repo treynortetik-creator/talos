@@ -231,14 +231,7 @@ final class NeedsYouPopupView: NSView {
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override var mouseDownCanMoveWindow: Bool { false }
-  override func draw(_ dirtyRect: NSRect) {
-    let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 12, yRadius: 12)
-    CompanionColors.ground.setFill()
-    path.fill()
-    CompanionColors.cream.withAlphaComponent(0.4).setStroke()
-    path.lineWidth = 1
-    path.stroke()
-  }
+  override func draw(_ dirtyRect: NSRect) { LocalCardView.paintGround(bounds) }
 }
 
 /// Keeps one panel per popup the coordinator says is on the screen. A popup is put on the screen once (when it first appears, or when what it
@@ -256,12 +249,12 @@ final class NeedsYouPopupController {
   }
   private var shown: [String: Shown] = [:]
   private var timer: Timer?
-  private var interval: TimeInterval = 0.5
+  private let interval: TimeInterval = 0.5
 
   init(coordinator: NeedsYouPopupCoordinator) { self.coordinator = coordinator }
 
   /// The live wiring: the manager's offers, the status coordinator's quiet hours, and the manager's answer to a click.
-  convenience init(source workers: NeedsYouPopupSource, quiet: @escaping () -> Bool?, interval: TimeInterval = 0.5, idle: TimeInterval = 5) {
+  convenience init(source workers: NeedsYouPopupSource, quiet: @escaping () -> Bool?) {
     let c = NeedsYouPopupCoordinator(
       offers: { workers.popupOffers() }, quiet: quiet, now: { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
       mainName: { MainActor.assumeIsolated { StatusCoordinator.shared.agentName } },
@@ -271,8 +264,7 @@ final class NeedsYouPopupController {
       })
     self.init(coordinator: c)
     // A new question comes as an event (`SupervisorController.somethingChanged`); the clock is for what runs out while a popup is up.
-    self.interval = interval
-    timer = Timer.paced(every: interval, idle: idle, mode: .default, quiet: { [weak self] in self?.panels.isEmpty != false }) { [weak self] in self?.tick() }
+    timer = Timer.paced(every: interval, idle: 5, mode: .default, quiet: { [weak self] in self?.panels.isEmpty != false }) { [weak self] in self?.tick() }
   }
 
   /// The event a button's action is judged by (a real click). Tests bring their own.
@@ -282,9 +274,6 @@ final class NeedsYouPopupController {
     timer?.invalidate()
     timer = nil
   }
-
-  /// The quiet decision the popup follows: the status coordinator's (nil until the bridge has been read).
-  static func statusQuiet() -> Bool? { StatusCoordinator.shared.quietNow }
 
   func tick() {
     let popups = coordinator.refresh()

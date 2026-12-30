@@ -153,7 +153,6 @@ export function sourceRequest(
   }
 }
 
-// ---- moved from runner.ts (its size limit)
 export const SUMMARY: Record<HeartbeatResultT['outcome'], (n: number, r: HeartbeatResultT) => string> = {
   silent: () => 'Nothing new',
   fyi: (n) => `${n} ${n === 1 ? 'update' : 'updates'} posted`,
@@ -178,8 +177,6 @@ export function plainError(s: string): string {
   )
   return r.ok ? 'the source failed' : r.error
 }
-
-// ---- moved from runner.ts (its size limit)
 
 export const SHADOW_LOG = 'heartbeat-shadow.jsonl'
 const SHADOW_LOG_MAX_BYTES = 512 * 1024

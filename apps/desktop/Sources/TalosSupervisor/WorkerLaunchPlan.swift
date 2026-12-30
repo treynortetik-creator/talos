@@ -100,7 +100,7 @@ extension WorkerManager {
     let own = WorkerSpec.folderKey(cwd) != WorkerSpec.folderKey(options.agentDir)
     return OsSandboxLaunch.prepare(
       talosHome: options.talosHome, home: options.home, folder: cwd, claudeDir: WorkerMcp.claudeDir(home: options.home, env: base), env: base,
-      loadsProject: !own, dry: dry, agentDir: options.agentDir, writableRoots: options.sandboxWritableRoots, tmpRoots: options.sandboxTmpRoots ?? GuardsRefresh.tmpRoots, audit: { audit("\($0) thread=\(id) why=\($1["why"] ?? "")") })
+      loadsProject: !own, dry: dry, writableRoots: options.sandboxWritableRoots, tmpRoots: options.sandboxTmpRoots ?? GuardsRefresh.tmpRoots, audit: { audit("\($0) thread=\(id) why=\($1["why"] ?? "")") })
   }
 
   /// The last step before a thread session's process starts: the sandbox's whole check again, nothing written (a second name made since the first
@@ -274,16 +274,10 @@ extension WorkerManager {
         return .refused("sub-thread folder: the parent's folder: \(why)")
       }
       if let why = SubThreadFolder.problem(cwd: wanted, parentCwd: p) { return .refused("sub-thread folder: \(why)") }
-      wanted = realpath(wanted, nil).map { r in
-        defer { free(r) }
-        return String(cString: r)
-      } ?? wanted
+      wanted = Supervisor.realPath(wanted) ?? wanted
       parent = p
     }
-    let cwd = realpath(wanted, nil).map { r in
-      defer { free(r) }
-      return String(cString: r)
-    } ?? wanted
+    let cwd = Supervisor.realPath(wanted) ?? wanted
     if wanted != options.agentDir {
       for path in [wanted, cwd] {
         if let why = WorkerSpec.folderProblem(path, home: options.home, talosHome: options.talosHome) { return .refused("thread folder: \(why)") }

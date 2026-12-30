@@ -84,9 +84,6 @@ export function readPaneSelect(all: readonly string[]): PaneScreen | null {
   return null
 }
 
-/** The buttons a card of the usage-limit menu has here: Escape alone, and only when the menu's footer says Esc cancels it. */
-const usageButtons = (): string[] => [USAGE_LIMIT_OPTIONS[0]]
-
 function usageScreen(m: UsageLimitMenu): PaneScreen | null {
   if (!m.escCancels) return null
   const rows = m.rows.flatMap((r) => {
@@ -289,7 +286,8 @@ function answerRows(s: PaneScreen): number[] {
  */
 export function offeredOptions(s: PaneScreen): string[] {
   if (s.kind === 'tool_permission') return [ALLOW_LABEL, DENY_LABEL]
-  if (s.kind === 'usage_limit') return usageButtons()
+  // A usage-limit card has Escape alone, and only when the menu's footer says Esc cancels it.
+  if (s.kind === 'usage_limit') return [USAGE_LIMIT_OPTIONS[0]]
   return answerRows(s).map((i) => (s.rows[i] as PaneRow).label)
 }
 

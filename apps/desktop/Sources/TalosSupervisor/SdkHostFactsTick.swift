@@ -100,7 +100,7 @@ extension Supervisor {
         // owner's settings only; Main's folder loads the project's too
         OsSandboxLaunch.prepare(
           talosHome: home, home: self.options.home, folder: f.path, claudeDir: claudeDir, env: input.env,
-          loadsProject: WorkerSpec.folderKey(f.path) == WorkerSpec.folderKey(agent), dry: true, agentDir: agent,
+          loadsProject: WorkerSpec.folderKey(f.path) == WorkerSpec.folderKey(agent), dry: true,
           writableRoots: self.options.sandboxWritableRoots, tmpRoots: self.options.sandboxTmpRoots ?? GuardsRefresh.tmpRoots, audit: { _, _ in })
       }, hookProblem: hookProblem, unresolved: unresolved, now: Date(timeIntervalSince1970: options.wallClock() / 1000),
       seal: .init(exclusive: { [flag = sdkFactsWithdrawn] body in flag.locked(body) }, beforeSeal: { [hook = options.sdkFactsBeforeSeal] in hook?() }))

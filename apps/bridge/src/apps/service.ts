@@ -855,7 +855,7 @@ export class AppService {
       if (failed) ctx.log.warn('app call failed', { code: 'tool_failed', server: view.server })
       await finish({ ok: true, result })
       // the view gets the tool's own error as its result; the owner's card must not read as done
-      if (result.isError === true) return { ok: false, text: 'tool_error', sent }
+      if (failed) return { ok: false, text: 'tool_error', sent }
       return { ok: true, text: 'Done', sent }
     } catch (e) {
       if (e instanceof DirectManifestChanged) {
@@ -1568,7 +1568,6 @@ export class AppService {
             !toolRunsWithoutTap(s, t) &&
             t.read_only === false &&
             t.destructive === false &&
-            t.visibility.includes('app') &&
             /poll|refresh|stats/i.test(t.name)
               ? " (polls but isn't marked read-only)"
               : ''

@@ -37,7 +37,7 @@ export const NEVER_SINGLE = new Set(
 thursday friday saturday sunday january february march april may june july august september october november december siri alexa
 cortana bard gemini grok sonnet opus haiku`.split(/\s+/),
 )
-const CONNECTORS = new Set(['of', 'the', 'and', 'vs', 'for', 'de', 'van', 'von', 'la', 'di', 'da', 'le', 'du'])
+export const CONNECTORS = new Set(['of', 'the', 'and', 'vs', 'for', 'de', 'van', 'von', 'la', 'di', 'da', 'le', 'du'])
 
 const asStr = (v: string | undefined): string | null => {
   if (v === undefined || /^[>|]/.test(v)) return null // a folded or literal block is not read as a value here

@@ -98,7 +98,7 @@ under `~/.cache/talos-ci/gate-results/<sha>/`. It then counts for:
 - **the gate of a push** (`gate.sh --push`, not `--full`), only with the same number, handed in as
   `CI_PASS_NUMBER=<number> scripts/gate.sh --push`; without it, or with another, every suite runs (and the gate says why, if the
   commit has records here). The check record
-  answers the contract, bridge and Vitest steps, the desktop record the `apps/desktop` Swift build. The tests a release run leaves out
+  answers the contract, bridge and Vitest steps, the desktop record the `apps/desktop` Swift build, the mobile record the iPhone packages it tests. The tests a release run leaves out
   still run, and so does every check. A rebase onto a new main is a new commit.
 
 `nyx` gets no record (the pass is not given its database), so a release run that includes `nyx` runs it.

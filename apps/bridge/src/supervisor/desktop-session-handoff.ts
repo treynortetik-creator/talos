@@ -4,7 +4,8 @@
 import { join } from 'node:path'
 import { DESKTOP_SESSION_HANDOFF_FILE, DesktopSessionHandoff } from '@talos-app/protocol'
 import { readJsonFile, writeFileAtomic } from '../fsutil.ts'
-import { isMacAppHome, readSupervisorConfig } from './main-config.ts'
+import { isMacAppHome } from './mac-main.ts'
+import { readSupervisorConfig } from './main-config.ts'
 
 const PREVIOUS_IDS_KEPT = 5
 

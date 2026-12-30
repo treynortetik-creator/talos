@@ -315,14 +315,14 @@ suite_seq() { # suite_seq <log> <why a suite before these was red, or ""> <step.
 }
 quiet_suites() {
   : > "$RESULTS/suites-quiet"
-  ci_quiet_begin "$LOCKS" # no new gate starts while this runs (ci_mutex); its end is a row in logs/quiet-group.tsv
+  ci_quiet_begin "$LOCKS" # no new gate starts while this runs (ci_mutex)
   suite_seq "$1" "" step_contract step_bun_schedules
   local rc=$?
   # Chronos's suite after them, whatever they said: a red contract suite must not hide a red Chronos test (or the other way round)
   run "$1" step_chronos || rc=1
   # and the sandbox workers test after that, for the same reason (Linux only: it says so and passes elsewhere)
   run "$1" step_sandbox_workers || rc=1
-  ci_quiet_end "$LOCKS" "$rc"
+  ci_quiet_end "$LOCKS"
   [ "$rc" != 0 ] || : > "$RESULTS/quiet-ok"
   : > "$RESULTS/quiet-done"
   return $rc
@@ -463,14 +463,9 @@ job_quick() {
 }
 
 job_check() {
-  local log="$1"
+  local log="$1" rc=0 bad="" s
   setup_ok "$log" $CHECK_PRE $QUIET_STEPS $LOUD_STEPS audit || return 1
   job_tmp check || return 1
-  check_today "$log"
-}
-# Today's check, step for step.
-check_today() {
-  local log="$1" rc=0 bad="" s
   for s in $CHECK_PRE; do
     if [ -n "$bad" ]; then not_run "$log" "pnpm $bad failed" "$s"; continue; fi
     run "$log" pnpm "$s" || { rc=1; bad="$s"; }

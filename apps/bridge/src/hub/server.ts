@@ -161,10 +161,8 @@ export class HubServer {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} is not a folder`)
     chmodSync(dir, 0o700)
-    // the live bridge took over bridge.pid before this runs, so a socket file left here, or where it used to be, is a dead
-    // bridge's (the old one in home would also keep home unwatchable on Linux)
-    for (const old of [p, this.ctx.paths.hubSockLegacy])
-      if (existsSync(old) && lstatSync(old).isSocket()) unlinkSync(old)
+    // the live bridge took over bridge.pid before this runs, so a socket file left here is a dead bridge's
+    if (existsSync(p) && lstatSync(p).isSocket()) unlinkSync(p)
     const server = createServer((sock) => this.onConn(sock))
     this.bound = await listenOwned(server, dir, p)
     server.on('error', (e) => this.ctx.log.warn('hub socket error', { error: e.message }))
@@ -299,8 +297,6 @@ export class HubServer {
       return
     }
     if (!c.thread) return this.refuse(c, 'unauthorized', 'say hello first')
-    // P1 (WP-OC5): the worker's mod state; forwarded per scope once OC5 lands, ignored until then
-    if (msg.t === 'mod') return
     if (msg.t === 'rpc') return this.onRpc(c, c.thread, msg)
     const frameId = typeof msg.frame.id === 'string' ? msg.frame.id.slice(0, 64) : ''
     const r = await this.onOut(c.thread, msg.frame)

@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
 # wiki-search.sh -- grep your wiki without fooling yourself.
 #
-# WHY THIS EXISTS: your CLAUDE.md already says "a zero result is a claim about your
-# search term, not about the world -- try two or three phrasings before you say there
-# is nothing on it." That is a rule a tired agent skips. This script DOES the phrasings,
-# so the discipline is the default instead of the intention.
-#
-# It also refuses to return a bare zero. Every empty answer says what was searched,
-# how much of it, and what to try next -- because "no results" and "your search is
-# broken" look identical otherwise, and only one of them means the fact doesn't exist.
+# Tries two or three phrasings of the term (a zero result is a claim about the search term, not about the world) and never returns
+# a bare zero: every empty answer says what was searched, how much of it, and what to try next.
 #
 # Usage:  scripts/wiki-search.sh "<term>" [wiki-dir]
 set -uo pipefail

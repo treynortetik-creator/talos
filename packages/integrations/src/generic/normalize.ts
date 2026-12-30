@@ -7,12 +7,7 @@ import { clean, decodeText, getPointer, isRecord, makeEvent, parseJson, toIso } 
 
 const PRIORITIES = new Set(['high', 'normal', 'low'])
 
-function text(v: unknown, max: number): string {
-  if (typeof v === 'string') return clean(v, max)
-  if (typeof v === 'number' || typeof v === 'boolean') return String(v)
-  if (isRecord(v) || Array.isArray(v)) return clean(JSON.stringify(v), max)
-  return ''
-}
+const text = (v: unknown, max: number): string => clean(fullText(v), max)
 
 /** The value as the text it carries, uncut: what `body` gets when the summary holds only its start. */
 function fullText(v: unknown): string {

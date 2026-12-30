@@ -197,10 +197,6 @@ export class TermService {
   typingInto(target: string): boolean {
     return [...this.views.values()].some((v) => v.tier === 'type' && v.target === target)
   }
-  /** The stream offset reached on a session's pane (how many output bytes were read), or null when it is not watched. */
-  head(session: string): number | null {
-    return this.watches.get(session)?.ring.head ?? null
-  }
   /** Where a view's next frame starts and where the page has acked to; null for an id that is not open. */
   position(termId: string): { next: number; acked: number; inflight: number } | null {
     const v = this.views.get(termId)

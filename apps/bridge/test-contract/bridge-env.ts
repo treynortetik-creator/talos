@@ -1,10 +1,10 @@
 // The environment every contract harness gives the real bridge process it spawns, and the one folder that holds what that
 // bridge may touch. Nothing a contract bridge reads or writes is under the owner's real home: its HOME, inbox, Claude folder and
 // Chronos are all under `root`, and the bridge refuses a Chronos outside it (TALOS_TEST_ROOT).
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assertNotRealHome, isolatedBridgeEnv } from '@talos-app/testkit'
+import { assertNotRealHome, isolatedBridgeEnv, loadExampleConfig } from '@talos-app/testkit'
 import { afterAll } from 'vitest'
 
 const roots = new Set<string>()
@@ -46,4 +46,20 @@ export function bridgeEnv(
   // the safety net: a contract bridge whose HOME is the owner's real home fails the run before it starts
   assertNotRealHome({ ...process.env, ...env }, 'contract harness')
   return env
+}
+
+/** The bridge's home folder: the example config, the relay's bridge key, and the owner devices it pins. */
+export function writeBridgeHome(
+  home: string,
+  key: { privateKeyPkcs8B64: string; publicKeyB64: string; keyId: string },
+  devices: { id: string; pubkey_jwk: unknown }[],
+): void {
+  mkdirSync(home, { recursive: true })
+  const write = (name: string, body: unknown) => writeFileSync(join(home, name), JSON.stringify(body), { mode: 0o600 })
+  write('config.json', loadExampleConfig('default'))
+  write('bridge.key', { v: 1, pkcs8: key.privateKeyPkcs8B64, public: key.publicKeyB64, key_id: key.keyId })
+  write('devices.json', {
+    version: 1,
+    devices: devices.map((d) => ({ id: d.id, name: 'Contract device', pubkey_jwk: d.pubkey_jwk })),
+  })
 }

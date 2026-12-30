@@ -59,6 +59,15 @@ export const fail = (io: Pick<CliIO, 'err'>, text: string): number => {
   return 1
 }
 
+/** Refuses a name no linked agent can have (1), or undefined when it is fine. */
+export const badPeerName = (io: Pick<CliIO, 'err'>, n: string): number | undefined =>
+  PeerName.safeParse(n).success
+    ? undefined
+    : fail(
+        io,
+        `"${n}" is not a name a linked agent can have: lower case letters, digits and hyphens, starting with a letter, and not a reserved word such as owner or agent.`,
+      )
+
 /** The line for a tailnet name that is not on the owner's own tailnet and resolved into a tailnet. */
 const NOT_OWN_TAILNET =
   "This link points at a Tailscale machine that isn't on your own tailnet, so Talos didn't contact it. Nothing was linked."
@@ -350,13 +359,7 @@ export async function runLink(
     e.io.err(usage)
     return 2
   }
-  const badName = (n: string): number | undefined => {
-    if (PeerName.safeParse(n).success) return undefined
-    return fail(
-      e.io,
-      `"${n}" is not a name a linked agent can have: lower case letters, digits and hyphens, starting with a letter, and not a reserved word such as owner or agent.`,
-    )
-  }
+  const badName = (n: string): number | undefined => badPeerName(e.io, n)
   if (sub === 'link') {
     if (values.name !== undefined) {
       e.io.err(usage)

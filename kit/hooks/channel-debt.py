@@ -44,7 +44,6 @@ MAX_BLOCKS = 2
 # a Mac that slept in the middle of the turn would write the message off unanswered (#2269). apps/bridge/src/reply-debt.ts: the same limit.
 MAX_AGE = 3 * 3600
 REPLY_TOOLS = ("plugin_imessage_imessage__reply", "mcp__talos-app__reply", "mcp__talos-app__no_answer")
-ROBOT_PREFIXES = ("<scheduled-task", "<cross-session-message", "<scheduled-cron", "<task-notification", "<system-reminder")
 
 
 HEADLESS = os.environ.get("CHRONOS_RUN") == "1"
@@ -128,9 +127,6 @@ def arm(data):
         same = (new["source"], new["chat_id"])
         rows = [r for r in owed(C.load_json(path)) if (r.get("source"), r.get("chat_id")) != same]
         save_owed(path, rows + [new], 0)
-        return
-    head = text.lstrip()
-    if head.startswith(ROBOT_PREFIXES) or head.startswith("/"):
         return
 
 

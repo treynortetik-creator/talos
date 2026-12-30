@@ -22,7 +22,6 @@ import { buildApp } from './routes.ts'
 import type { PushTransport, RelayServices } from './services.ts'
 
 export { loadEnv } from './env.ts'
-export { migrate } from './migrate.ts'
 
 export type RunningRelay = {
   services: RelayServices

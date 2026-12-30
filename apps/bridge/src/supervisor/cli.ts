@@ -24,6 +24,7 @@ import { MAIN_TMUX_SESSION, ThreadId, TMUX_SOCKET, type WorkerPort } from '@talo
 import { mainClaudeDir } from '../claude-dir.ts'
 import { resolveOnPath } from '../claude-path.ts'
 import type { CliIO } from '../cli-main.ts'
+import { realClock } from '../clock.ts'
 import type { BridgeEnv } from '../config.ts'
 import { DeviceStore } from '../devices.ts'
 import { isDirectory } from '../fsutil.ts'
@@ -48,7 +49,8 @@ import { takeLockRecorded } from './helper-record.ts'
 import { buildLaunchEnv, dropTokenEnv, processEnv } from './launch-env.ts'
 import { holdsLock, lockHeldAtStart, lockHolder, lockWatch, releaseLock, SUPERVISOR_FILES } from './lock.ts'
 import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
-import { isMacAppHome, readSupervisorConfig } from './main-config.ts'
+import { isMacAppHome } from './mac-main.ts'
+import { readSupervisorConfig } from './main-config.ts'
 import { macMainWiring } from './main-mac-wiring.ts'
 import { mainPaneHost } from './main-pane-host.ts'
 import type { MainRuntime } from './main-runtime.ts'
@@ -59,7 +61,7 @@ import { ownerTeller, viewCommand } from './notices.ts'
 import { systemIdentity } from './proc.ts'
 import { restartActorWiring, watchPhoneRestarts } from './restart-wiring.ts'
 import { startSupervisorSdk, superviseHost } from './sdk-mac-host.ts'
-import { closedForSignIn, makeSdkLink, openLedger, realClock, restartAfterSignIn } from './sdk-wiring.ts'
+import { closedForSignIn, makeSdkLink, openLedger, restartAfterSignIn } from './sdk-wiring.ts'
 import { auditInvoked, auditTo, refusedMoved, refusedSecond, refusedSettings } from './second-owner.ts'
 import type { SignInDriver } from './signin.ts'
 import { SignInDesk } from './signin-desk.ts'
@@ -89,18 +91,6 @@ set -g mouse on
 set -g prefix None
 set -g prefix2 None
 unbind-key -a -T prefix
-# -q: a tmux that does not know a key name (3.4, Ubuntu 24.04's and the Windows PC's, has no MouseDown3Empty or
-# MouseDown1Control9) skips it silently. Without it the error is kept and shown to the first client that attaches, in a view
-# that takes the keys, so the owner's answer would go into it (Titan, 2026-11-14).
-unbind-key -qn MouseDown3Pane
-unbind-key -qn M-MouseDown3Pane
-unbind-key -qn MouseDown3Status
-unbind-key -qn M-MouseDown3Status
-unbind-key -qn MouseDown3StatusLeft
-unbind-key -qn M-MouseDown3StatusLeft
-unbind-key -qn MouseDown3Empty
-unbind-key -qn M-MouseDown3Empty
-unbind-key -qn MouseDown1Control9
 # The root table (tmux 3.8 ships structural mouse bindings: Ctrl-drag adds a pane with a shell, middle click pastes a Return,
 # Alt-drag moves panes). Clear it, then give back only what a viewer needs: click to focus, wheel and drag to scroll and
 # select. A tmux upgrade can't add a root binding that way.
@@ -157,10 +147,9 @@ export function markConversationSeen(home: string, id: string, userHome?: string
   if (userHome !== undefined) handOff(home, () => handOffConversationSeen(home, userHome, id))
   const path = join(home, SUPERVISOR_FILES.config)
   const o = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
-  const s = (o.session ?? {}) as { id?: string; conversation_seen?: boolean; had_turn?: boolean }
+  const s = (o.session ?? {}) as { id?: string; conversation_seen?: boolean }
   if (s.id !== id || s.conversation_seen === true) return
-  const { had_turn: _old, ...rest } = s
-  o.session = { ...rest, conversation_seen: true }
+  o.session = { ...s, conversation_seen: true }
   writePrivate(path, `${JSON.stringify(o, null, 2)}\n`)
 }
 
@@ -840,7 +829,6 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   return exitCode
 }
 
-/** Takes the owner's request by renaming it first: a request written while this one is read is not lost. */
 /** How long `talos-app supervise start|stop` waits for the running supervisor to take its request (it looks every second). */
 const CONTROL_TAKE_WAIT_MS = 5_000
 /** The last rename error said for the control file: said once until it changes or a take works. */
@@ -940,7 +928,6 @@ export async function applyControl(
     await main.start({ anyway: ask.endsWith('-anyway') })
   }
 }
-export { stopMarkerKind }
 
 const CONTROL_MAX_BYTES = 64
 

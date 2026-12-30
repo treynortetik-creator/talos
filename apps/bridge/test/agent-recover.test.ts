@@ -18,6 +18,7 @@ import { mkFrame } from '@talos-app/testkit'
 import { buildGuardConfig, guardDecision } from '../src/guards/rules.ts'
 import { macUpdateBeat } from '../src/mac-update.ts'
 import * as supervisor from '../src/supervisor/cli.ts'
+import { stopMarkerKind } from '../src/supervisor/control-file.ts'
 import { type Harness, startHarness, tempHome } from './helpers.ts'
 
 let h: Harness | undefined
@@ -64,10 +65,10 @@ describe('agent.recover at the bridge', () => {
       expect(result.ok).toBe(true)
       expect(readFileSync(path, 'utf8')).toBe(`${action}\n`)
       await supervisor.applyControl(hh.home, supervisor.claimControl(path), main)
-      expect(supervisor.stopMarkerKind(hh.home)).toBe(action === 'stop' ? 'owner' : 'none')
+      expect(stopMarkerKind(hh.home)).toBe(action === 'stop' ? 'owner' : 'none')
       if (action === 'stop') {
         await supervisor.applyControl(hh.home, 'stop-session', main)
-        expect(supervisor.stopMarkerKind(hh.home)).toBe('owner')
+        expect(stopMarkerKind(hh.home)).toBe('owner')
       }
     }
     expect(existsSync(requestFile(hh))).toBe(false)
@@ -96,11 +97,11 @@ describe('agent.recover at the bridge', () => {
       },
     }
     await supervisor.applyControl(hh.home, 'stop', main)
-    expect(supervisor.stopMarkerKind(hh.home)).toBe('owner')
+    expect(stopMarkerKind(hh.home)).toBe('owner')
     const res = await deliver(hh, f)
     await supervisor.applyControl(hh.home, supervisor.claimControl(controlOf(hh)), main)
     expect(starts).toBe(0)
-    expect(supervisor.stopMarkerKind(hh.home)).toBe('owner')
+    expect(stopMarkerKind(hh.home)).toBe('owner')
     expect(res.ok).toBe(false)
     expect((await deliver(hh, await signedAt(hh, 'start', Date.now()))).ok).toBe(true)
   })

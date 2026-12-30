@@ -84,9 +84,6 @@ final class CompanionController: NSObject, ObservableObject {
   private var walkTimer: Timer?
   /// One-shot: fires at the end of each leg (the turn, then the finish) so the clip swap lands on the leg's own instant.
   private var legTimer: Timer?
-  /// True from the start of the legs to `stopWalk`: the panel spans the whole path and ignores the mouse, and the sprite slides
-  /// inside it. Nothing reads the panel frame as his place in that time (every reader stops the walk first).
-  var walkSpansPath: Bool { walk?.spanning == true }
   private var clickTimer: Timer?
   private var snoozeTimer: Timer?
 
@@ -156,7 +153,6 @@ final class CompanionController: NSObject, ObservableObject {
   }
   var isMini: Bool { defaults.string(forKey: Key.size) == "mini" }
   var momentsOn: Bool { defaults.object(forKey: Key.moments) == nil ? true : defaults.bool(forKey: Key.moments) }
-  var isOnScreen: Bool { spritePanel?.isVisible == true }
   var panels: [NSPanel] { [spritePanel, bubblePanel, controlsPanel, trayPanel, cardPanel, replies.panel].compactMap { $0 } }
   var trayPanelForTest: NSPanel? { trayPanel }
   var trayViewForTest: CompanionTrayView? { trayView }
@@ -164,31 +160,9 @@ final class CompanionController: NSObject, ObservableObject {
   var cardViewForTest: CompanionReplyCardView? { cardView }
   var trayIsShowing: Bool { trayPanel?.isVisible == true }
   var cardIsShowing: Bool { cardPanel?.isVisible == true }
-  var outsideMonitorCount: Int { outsideMonitors.count }
-  var currentBubbleForTest: CompanionBubble? { currentBubble }
   var seasonalOn: Bool { defaults.object(forKey: Key.seasonal) as? Bool ?? true }
   var replyBannersOn: Bool { defaults.bool(forKey: Key.replyBanners) }
   var replyBubblesOn: Bool { defaults.object(forKey: Key.replyBubbles) as? Bool ?? true }
-  var spritePanelForTest: NSPanel? { spritePanel }
-  var bubbleViewForTest: CompanionBubbleView? { bubbleView }
-  var controlsViewForTest: CompanionControlsView? { controlsView }
-  var lastOutput: CompanionOutput? { output }
-  var atlasIsLoaded: Bool { atlas != nil }
-  var systemForTest: CompanionSystem { system }
-  var isWalking: Bool { walk != nil }
-  var bubbleIsShowing: Bool { bubblePanel?.isVisible == true }
-  var controlsAreShowing: Bool { controlsPanel?.isVisible == true }
-
-  /// Live timers of this controller and its system watcher. Zero when he is off.
-  var activeTimerCount: Int {
-    [deadlineTimer, bubbleTimer, hoverShowTimer, hoverHideTimer, walkTimer, legTimer, clickTimer, cardTimer, homePollTimer].compactMap { $0 }.filter(\.isValid).count
-      + system.timerCount + (spriteView?.clipTimerCount ?? 0) + replies.timerCount
-  }
-  /// Observers and CoreAudio listeners alive.
-  var activeListenerCount: Int {
-    system.listenerCount + (occlusionObserver == nil ? 0 : 1) + (backingObserver == nil ? 0 : 1) + snoozeWakeObservers.count
-      + outsideMonitors.count
-  }
 
   // MARK: start
 
@@ -1331,20 +1305,13 @@ final class CompanionController: NSObject, ObservableObject {
 
   // MARK: rounds
 
-  func startRoundsForTest() { startRounds(.rounds) }
-  func hoverForTest(_ inside: Bool) { spriteHover(inside) }
-  func dragBeganForTest(right: Bool) { dragBegan(right: right) }
-  func dragMovedForTest(to o: CGPoint, right: Bool) { dragMoved(to: o, right: right) }
-  func dragEndedForTest() { dragEnded() }
-  func screensChangedForTest() { screensChanged() }
-
   /// Rounds and the short wander are the same walk: a wander goes out a shorter way, and the model keeps its own clock for it.
   private func startRounds(_ kind: CompanionWalkKind) {
     guard let p = spritePanel, walk == nil, !dragging else { return decline(kind) }
     // The window moving under a still pointer would eat his next click and fire no enter event: only start with nothing open
     // and the pointer well away from the whole path. A walk also waits until he can be seen: the next recompute would cut it.
     guard !host.composeIsVisible(), controlsPanel?.isVisible != true, !bubbleVisible, !trayIsShowing, !cardIsShowing, !replies.isBusy,
-      kind.mayStart(visible: animationsAllowed), let saved = savedOrigin()
+      animationsAllowed, let saved = savedOrigin()
     else { return decline(kind) }
     // With a sheet, the composer or a control under his saved spot he stands (display only) where `avoidKeepOut` put him: the walk
     // starts and ends there, and is declined if it would cross any of them. Otherwise from the saved spot, as ever.
@@ -1555,9 +1522,6 @@ final class CompanionController: NSObject, ObservableObject {
     m.addItem(settings)
     return m
   }
-
-  /// Tests: the menu a right-click would show.
-  func menuForTest() -> NSMenu { makeMenu() }
 
   @objc private func menuHide() { hide() }
   @objc private func menuSnooze() { snooze() }

@@ -8,12 +8,7 @@ import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk'
 import type { McpAddedServerT } from '@talos-app/protocol'
 import { fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import { addedMcpPath } from '../../src/mcp-added/store.ts'
-import {
-  ADDED_MCP_TIMEOUT_MS,
-  AddedMcpSync,
-  baseMcpServers,
-  withAddedMcp,
-} from '../../src/supervisor/main-added-mcp.ts'
+import { ADDED_MCP_TIMEOUT_MS, AddedMcpSync, withAddedMcp } from '../../src/supervisor/main-added-mcp.ts'
 
 const SECRET = 'sk' + '-example-not-a-real-token-12345'
 const notes: McpAddedServerT = {
@@ -57,7 +52,7 @@ function rig(
   const sync = new AddedMcpSync({ home, clock, audit: (e, f) => audits.push([e, f]), say: (t) => said.push(t) })
   const sdk = fakeSdkQuery(o.setMcpServers ? { setMcpServers: o.setMcpServers } : {})
   const child = sdk.queryFn({ prompt: (async function* () {})(), options: {} })
-  const base = baseMcpServers(home, { 'talos-app': TALOS })
+  const base = { 'talos-app': TALOS }
   return { clock, audits, said, sync, child, base, set: child.setMcpServers.bind(child) }
 }
 

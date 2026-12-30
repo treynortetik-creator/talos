@@ -1,13 +1,9 @@
 // When to ask Claude Code for the company spend figure, and what to keep of the answer (spend-runner.ts runs the process; the
 // protocol's `spendReadingFromUsage` reads the answer). Never a pane, never a typed `/usage`, never Talos calling an API.
 //
-// The hub's poll calls `tick` (there is no timer of its own), and a phone asking for a thread's history calls `onOpen`. A real
-// foreground signal does not exist yet, so in practice the 30-minute tick does the work. A seat with no company limit to show is
-// left alone for 6 hours; the next run notices a changed plan or a new login.
-//
-// A plain failure keeps the last good reading, which carries its true time. An answer that was understood but gives no reading (a
-// personal plan, extra usage off, another currency) clears it: the plan changed.
-// A failure logs one info line per distinct reason, a fixed code only: never an amount, a name or an id.
+// The hub's poll calls `tick` (there is no timer of its own), and a phone asking for a thread's history calls `onOpen`. A plain failure keeps the
+// last good reading; an understood answer with no reading (a personal plan, extra usage off, another currency) clears it. A log line
+// carries a fixed code only: never an amount, a name or an id.
 import { type RateLimitT, spendReadingFromUsage } from '@talos-app/protocol'
 import type { Logger } from '../log.ts'
 import type { UsageRun } from './spend-runner.ts'

@@ -3,7 +3,7 @@
 // knows (Trusted): the Talos home, Main's ceiling read now, the claude it resolved, and the folder it checked on its own. A thread
 // with an MCP allow list (session_opts.mcp_allow) gets its plan from worker-mcp.ts, written before the launch (P3d3, part 7).
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import {
   AUTO_CONTINUE_AT_LIMIT_DEFAULT,
@@ -44,7 +44,7 @@ import { bypassRuledOut, mainMode } from './main-mode.ts'
 import { lockProbe, type ProjectLock, projectLock, writeProjectLock } from './project-lock.ts'
 import { closedRules, closedToProject, projectFolderProblem } from './project-start.ts'
 import { settingsFilesProblem } from './settings-files.ts'
-import { strictlyInside } from './sub-thread-folder.ts'
+import { existingSubThreadFolder, prepareSubThreadFolder, strictlyInside } from './sub-thread-folder.ts'
 import { workerAllowRules } from './worker-allow.ts'
 import { prepareWorkerFolder, stateWhere } from './worker-folder-prep.ts'
 import { type HookPlace, hookSharedState, STATE_FILES, STATE_HOOK } from './worker-hook.ts'
@@ -65,7 +65,6 @@ import {
   absolutize,
   agentScriptDenyRules,
   type CeilingAxis,
-  existingSubThreadFolder,
   FOLDER_NOT_NAMEABLE,
   fenceSafe,
   lastFlagValue,
@@ -75,7 +74,7 @@ import {
   mainNarrowedMode,
   mainSettings,
   managedSettings,
-  prepareSubThreadFolder,
+  realOrNull,
   settingSources,
   settingsFileRules,
   workerFolderProblem,
@@ -440,7 +439,7 @@ function parentFolderRules(
  * it off; said in the audit log) and the opt-in OS sandbox (guards/os-sandbox.ts: off changes nothing; on, the start is refused unless
  * the protected files are fine, else the pieces the settings carry).
  */
-function startSwitches(i: PlannerInputs, thread: string, folder: string, dry: boolean, _loadsProject: boolean) {
+function startSwitches(i: PlannerInputs, thread: string, folder: string, dry: boolean) {
   const threadFence = i.threadFence?.() !== false
   if (!threadFence && !dry) i.audit?.('worker_thread_fence_off', { thread })
   const on = i.osSandbox?.() // 'kept_on': config.json could not be read and the lock was on at the last good reading (the owner is told)
@@ -642,7 +641,7 @@ export function workerPlanner(given: PlannerInputs) {
       : stateWhere(i, p.thread.id, hook.state, stateFolder, loaded, ownOutside && parentCwd, audit)
     if ('refused' in where) return refuse(where.refused)
     const { sharedOk, stateFence } = where
-    const sw = startSwitches(i, p.thread.id, folder, p.dry === true, isAgentFolder)
+    const sw = startSwitches(i, p.thread.id, folder, p.dry === true)
     if ('refusal' in sw) return refuse(sw.refusal)
     // the thread's own plugin list: the installed ones are switched on in this launch (and count as on for its MCP list, which then judges their
     // servers like any plugin's), the rest are skipped and said so
@@ -966,15 +965,6 @@ export function talosMcpText(agentDir: string): string | null {
   }
   if (!talos || typeof talos !== 'object' || Array.isArray(talos)) return null
   return sortedJSON({ mcpServers: { 'talos-app': cleanMcpEntry(talos as Record<string, unknown>) } })
-}
-
-// for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
-function realOrNull(p: string): string | null {
-  try {
-    return realpathSync(p)
-  } catch {
-    return null
-  }
 }
 
 /**

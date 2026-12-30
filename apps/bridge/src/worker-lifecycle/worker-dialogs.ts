@@ -4,17 +4,11 @@
 // read and which one key answers them is worker-pane-prompts.ts.
 //
 // The offer: a known dialog (folder trust, MCP consent, the bypass-permissions disclaimer, the development-channels question) that readDialog reads EXACTLY, on a screen that has held still for
-// dialog_settle_s, goes into the worker's workers.json entry as `dialog`, so the bridge makes a card. The thread's line waits
-// DIALOG_CARD_WAIT_MS for the bridge's dialog-card.json; a dialog the bridge has a card for never gets the line. Login is a line
-// only (no card here). Two looks in a row that cannot read the offered dialog end the offer.
+// dialog_settle_s, goes into the worker's workers.json entry as `dialog`, so the bridge makes a card (see `sync`). Login is a line only.
 //
-// The answer: the one narrow exception to "nothing is ever typed into a dialog". dialog-answer.json is taken by rename, then read
-// with the hardening of a small file the other side writes (no link, a regular file, capped); each control id is acted on once
-// and each signed tap (dialog id | the signed text's hash) once, across restarts too; it must be fresh, for the offered dialog,
-// before the card expires, and PROVE ITSELF (verifyDialogAnswer against devices.json and this supervisor's own record of the
-// dialog). Then, with no attached client typing in dialog_client_quiet_s (a client list that cannot be read fails closed), ONE
-// arrow at a time, each confirmed by a fresh read, and one Enter onto the signed choice's row. dialog-result.json (0600) says
-// what happened; a late answer for a dialog already pressed gets `already_answered`.
+// The answer: the one narrow exception to "nothing is ever typed into a dialog". A tap must be fresh, for the offered dialog, before
+// the card expires, used once, and PROVE ITSELF (verifyDialogAnswer against devices.json and this supervisor's own record of the
+// dialog). Then ONE arrow at a time, each confirmed by a fresh read, and one Enter onto the signed choice's row (see `answer`).
 import { randomBytes } from 'node:crypto'
 import { lstatSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -290,11 +284,9 @@ export class WorkerDialogs {
     const nowMs = this.d.wallMs()
     const lifetimeMs = WORKER_TIMING.card_lifetime_s * 1000
     // The same dialog, still there, not pressed and not seen to change: one THIS supervisor offered. A record read back from disk
-    // after a restart is never the same, however exactly it equals the screen: nobody was looking at the pane meanwhile (the
-    // dialog can have been answered there and another that reads alike be in its place), so what is there now is a new sighting
-    // with a new id, and a card or a tap for the old id applies to nothing (the Mac's WorkerDialogOffer.swift does the same).
-    // One whose time ran out with the same dialog still on this look's screen is offered again the same way: a new id, so a card for
-    // it can be made again, and a tap on the old card (which no longer answers anything) cannot answer the new one.
+    // after a restart, or one whose time ran out, is never the same however exactly it equals the screen (nobody was looking at the
+    // pane meanwhile: another dialog that reads alike can be in its place), so it gets a new id, and a tap for the old id applies to
+    // nothing (the Mac's WorkerDialogOffer.swift does the same).
     if (
       cur &&
       cur.kind === d.kind &&

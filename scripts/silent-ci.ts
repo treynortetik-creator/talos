@@ -39,16 +39,12 @@ export const CI_GRACE_MS = 2 * 3600_000
  * when it is on (ci-runner.yml, CI_TITAN_CHECK). Either name reporting is the job alive, so a pair goes stale
  * only when both are quiet, and a mode flipped back to shadow is not a new alert.
  */
-const PAIRS: [string, string][] = [
-  ['report-ci/check', 'ci-part/check'],
-  ['nightly-ci/report-check', 'nightly-ci/part-check'],
-]
-export const PAIRED: Record<string, string> = Object.fromEntries(
-  PAIRS.flatMap(([x, y]) => [
-    [x, y],
-    [y, x],
-  ]),
-)
+export const PAIRED: Record<string, string> = {
+  'report-ci/check': 'ci-part/check',
+  'ci-part/check': 'report-ci/check',
+  'nightly-ci/report-check': 'nightly-ci/part-check',
+  'nightly-ci/part-check': 'nightly-ci/report-check',
+}
 /** How far back main's commit statuses are read: a context newer than this and older than STALE_MS is the one gone quiet. */
 export const WINDOW_MS = 72 * 3600_000
 
@@ -94,9 +90,7 @@ export function analyze(input: Input, now: number): Finding[] {
         text: `Workflow "${name}": its last 2 completed runs on main failed (${a.conclusion} ${ago(now, a.created_at)}, ${b.conclusion} ${ago(now, b.created_at)}). Newest: ${a.url}`,
       })
   }
-  // a push-only context (report-ci, ci-part) has gone quiet when a commit landed after its last report, long enough ago for CI
-  // to have run on it, and it still said nothing: a weekend with no pushes is not stale, and an outage with pushes is. The
-  // nightly ones (nightly-ci, hostile-ci) run every day whatever is pushed: two missed nights is stale.
+  // push-only and nightly contexts go quiet by different rules (the header)
   const quietSince = (ctx: string, last: number) =>
     /^(?:nightly-ci|hostile-ci)\//.test(ctx)
       ? now - last > NIGHTLY_STALE_MS

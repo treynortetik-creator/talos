@@ -15,7 +15,7 @@ import { realFileSync } from '../real-file.ts'
 import { macGate } from '../sdk-thread/host-gate.ts'
 import { SLOT_STATES } from '../worker-lifecycle/index.ts'
 import { LOGIN_ENV_FILE, loginEnvIn, plainModeOf, sdkHostDir } from './login-env-file.ts'
-import { isMacAppHome } from './main-config.ts'
+import { isMacAppHome } from './mac-main.ts'
 import { startSdkRunner } from './sdk-wiring.ts'
 
 export { superviseHost } from './host-platform.ts'
@@ -35,11 +35,6 @@ export type MacHostDeps = {
   audit: SdkHostPort['audit']
   /** ms */
   now?: () => number
-  readFile?: (p: string) => string | null
-  /** Is this a plain file (not a link)? */
-  isFile?: (p: string) => boolean
-  /** A plain file's permission bits, or null (not a plain file, or not there). */
-  modeOf?: (p: string) => number | null
 }
 
 const plainIsFile = (p: string): boolean => {
@@ -51,17 +46,14 @@ const plainIsFile = (p: string): boolean => {
 }
 export function buildMacSdkHost(d: MacHostDeps): SdkHostPort {
   const dir = sdkHostDir(d.home)
-  const read = d.readFile ?? readTextOrNull
-  const isFile = d.isFile ?? plainIsFile
   const now = d.now ?? Date.now
-  const modeOf = d.modeOf ?? plainModeOf
   return {
     claudePath: d.claudePath,
     loginEnv: () => {
       const file = join(dir, LOGIN_ENV_FILE)
       const env = loginEnvIn(file, {
-        read,
-        modeOf,
+        read: readTextOrNull,
+        modeOf: plainModeOf,
         wrongMode: (mode) => d.audit('sdk_host_login_env_mode', { mode }),
       })
       // the app writes TALOS_PYTHON but not its home, and only a python inside this home runs a thread's hook (worker-hook.ts appPython)
@@ -71,8 +63,8 @@ export function buildMacSdkHost(d: MacHostDeps): SdkHostPort {
     homePaths: { home: d.home, threadsDir: join(d.home, 'threads'), workersFile: join(d.home, 'sdk-workers.json') },
     sealOk: () => {
       const f = join(dir, SEAL_FILE)
-      if (!isFile(f)) return false
-      const m = /^ok (\d{1,12})\n?$/.exec(read(f) ?? '')
+      if (!plainIsFile(f)) return false
+      const m = /^ok (\d{1,12})\n?$/.exec(readTextOrNull(f) ?? '')
       if (!m) return false
       const age = now() / 1000 - Number(m[1])
       return age <= SEAL_MAX_AGE_S && age >= -SEAL_MAX_AHEAD_S

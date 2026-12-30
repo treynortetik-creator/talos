@@ -69,8 +69,6 @@ export const settingsRead: ToolRecord = {
   group: 'config',
   headless: true,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   description:
     'Read-only. The current value of each Talos setting you can propose with config_propose, and the settings cards still waiting for the owner. Check it before telling the owner a change is pending or done. In a thread session: global settings and your own thread only.',
   inputSchema: { type: 'object', properties: {} },

@@ -185,7 +185,7 @@ class Normalizer {
   private ids = new Map<string, string>()
   private revs = new Map<string, string>()
   private n = 0
-  constructor(private readonly cardHash: Map<string, string>) {}
+  private cardHash = new Map<string, string>()
 
   private id(tok: string): string {
     let v = this.ids.get(tok)
@@ -198,8 +198,8 @@ class Normalizer {
   }
 
   /** Object-level rules, then token-level ids. */
-  value(x: unknown, key = ''): unknown {
-    if (Array.isArray(x)) return x.map((v) => this.value(v, key))
+  value(x: unknown): unknown {
+    if (Array.isArray(x)) return x.map((v) => this.value(v))
     if (x && typeof x === 'object') {
       const o = x as Json
       const out: Json = {}
@@ -210,11 +210,11 @@ class Normalizer {
         else if (k === 'state_rev' && typeof v === 'string') out[k] = this.rev(v)
         else if (k === 'relay')
           continue // the relay's own stamp (seq, received_at): not part of the bridge's traffic
-        else out[k] = this.value(v, k)
+        else out[k] = this.value(v)
       }
       return out
     }
-    if (typeof x === 'string') return this.str(x, key)
+    if (typeof x === 'string') return this.str(x)
     return x
   }
 
@@ -227,7 +227,7 @@ class Normalizer {
     return r
   }
 
-  private str(s: string, _key: string): string {
+  private str(s: string): string {
     return s
       .replace(ID_RE, (t) => this.id(t))
       .replace(/\bd_[a-z2-7]{20}\b/g, 'd_aaaaaaaaaaaaaaaaaaaa')
@@ -891,7 +891,7 @@ export type CaptureResult = {
 }
 
 /** The scenario names, in capture order. */
-export const FLOW_NAMES: readonly string[] = FLOWS.map((f) => f.name)
+const FLOW_NAMES: readonly string[] = FLOWS.map((f) => f.name)
 
 /** What index.json says about one scenario file. */
 function countsOf(out: Scenario): CaptureResult['counts'][string] {
@@ -921,16 +921,15 @@ export function indexOf(scenarioFiles: Record<string, string>, chronosVersion: s
 }
 
 /**
- * Runs the scenarios: all of them, those whose name starts with `only`, or the named ones. index.json is written only when
+ * Runs the scenarios: all of them, or those whose name starts with `only`. index.json is written only when
  * every scenario ran (it describes them all); a part of the capture is checked against its own files.
  */
-export async function capture(only?: string | readonly string[]): Promise<CaptureResult> {
+export async function capture(only?: string): Promise<CaptureResult> {
   const files: Record<string, string> = {}
   const counts: CaptureResult['counts'] = {}
   const problems: string[] = []
   let chronosVersion = ''
-  const wanted = (name: string) =>
-    only === undefined ? true : typeof only === 'string' ? name.startsWith(only) : only.includes(name)
+  const wanted = (name: string) => only === undefined || name.startsWith(only)
   for (const flow of FLOWS) {
     if (!wanted(flow.name)) continue
     let recorder: Recorder | undefined
@@ -947,7 +946,7 @@ export async function capture(only?: string | readonly string[]): Promise<Captur
       for (const p of recorder.problems) problems.push(`${flow.name}: ${p}`)
       const scenario = recorder.result()
       problems.push(...unrealStatuses(flow.name, scenario))
-      const norm = new Normalizer(new Map())
+      const norm = new Normalizer()
       const out = norm.value(scenario) as Scenario
       norm.fixCards(out as unknown as Json)
       restamp(out)

@@ -1,28 +1,21 @@
 // talos-app doctor's scheduler timer row (a Mac): scheduled jobs are on, but the launchd timer that starts them is not there or not
 // loaded. A Mac set up from a copy of the owner's folders has Chronos's config and jobs and no timer, and nothing else said so.
 // Reads files and asks launchd two read-only questions; changes nothing.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { BridgeEnv } from './config.ts'
 import type { Check } from './doctor-checks.ts'
+import { readTextOrNull } from './fsutil.ts'
 import { notOwnHome } from './own-home.ts'
 import { tickBeating } from './schedules/chronos-adapter.ts'
 import { launchdDoesNotKnow, runTool, TICK_LABEL, type ToolRun } from './schedules/restart-tick.ts'
 import { REPO_DIR } from './version.ts'
 
 const NAME = 'scheduler timer'
-const readText = (p: string): string | undefined => {
-  try {
-    return readFileSync(p, 'utf8')
-  } catch {
-    return undefined
-  }
-}
-
 /** Seconds since the tick's last beat (`2026-10-05T09:00:00-0400`), or null when there is none to read. */
 function beatAgeS(file: string, now: number): number | null {
-  const at = Date.parse((readText(file) ?? '').trim().replace(/([+-]\d\d)(\d\d)$/, '$1:$2'))
+  const at = Date.parse((readTextOrNull(file) ?? '').trim().replace(/([+-]\d\d)(\d\d)$/, '$1:$2'))
   return Number.isNaN(at) ? null : Math.max(0, (now - at) / 1000)
 }
 
@@ -50,15 +43,15 @@ export async function schedulerTimerCheck(
   const home = env.userHome || homedir()
   const full = (p: string) => (p === '~' || p.startsWith('~/') ? join(home, p.slice(1)) : p)
   const setting = (v: unknown, otherwise: string) => full(typeof v === 'string' && v !== '' ? v : otherwise)
-  const cfgText = readText(full(env.chronosConfig || o.raw.CHRONOS_CONFIG || '~/.config/chronos/config.json'))
-  if (cfgText === undefined) return undefined
+  const cfgText = readTextOrNull(full(env.chronosConfig || o.raw.CHRONOS_CONFIG || '~/.config/chronos/config.json'))
+  if (cfgText === null) return undefined
   let on: number
   let chronosHome: string
   try {
     const cfg = JSON.parse(cfgText) as Record<string, unknown>
     chronosHome = setting(cfg.home_dir, '~/.chronos')
-    const jobsText = readText(setting(cfg.jobs_file, '~/.config/chronos/jobs.json'))
-    if (jobsText === undefined) return undefined
+    const jobsText = readTextOrNull(setting(cfg.jobs_file, '~/.config/chronos/jobs.json'))
+    if (jobsText === null) return undefined
     // `headless: false`: a live session takes that job, never the timer
     on = (JSON.parse(jobsText) as Array<Record<string, unknown> | null>).filter(
       (j) => j?.enabled === true && j.headless !== false,
@@ -99,7 +92,7 @@ export async function schedulerTimerCheck(
 
   const xdg = o.raw.XDG_CONFIG_HOME
   const record = (
-    readText(join(xdg && isAbsolute(xdg) ? xdg : join(home, '.config'), 'talos', 'chronos-dir')) ?? ''
+    readTextOrNull(join(xdg && isAbsolute(xdg) ? xdg : join(home, '.config'), 'talos', 'chronos-dir')) ?? ''
   ).trim()
   // turned off (launchctl disable): launchd refuses to load it, and the installer leaves it out, until it is turned on again
   if (off) {

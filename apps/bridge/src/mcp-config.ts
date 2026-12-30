@@ -1,8 +1,9 @@
 // `.mcp.json` of the AGENT FOLDER (never ~/.claude user scope, which would spawn the bridge in every session).
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { defaultHome } from './config.ts'
+import { realOrSame } from './fsutil.ts'
 import { realFileSync } from './real-file.ts'
 import { closeChecked, isProblem, openChecked, type Seen, safeWriteFile } from './safe-settings.ts'
 
@@ -57,7 +58,7 @@ export function bunPath(): string {
  * `server.ts` is run directly (not through the `start` script, whose shell needs a bare `bun`), by absolute path, with `--no-env-file` and
  * `--config=<the bridge clone's bunfig.toml>`: the server's working folder stays the agent folder (the bridge and its CLI read it as that),
  * and bun loads neither that folder's `.env` nor its `bunfig.toml` (a `preload` there would run outside the sandbox; MCP servers are not
- * sandboxed). Before 2026-11-22 the entry was `run --cwd <bridge> --silent src/server.ts`: `mcpEntryState` calls that one `old`.
+ * sandboxed).
  */
 export function mcpEntry(bridgeDir: string, home: string, agentDir?: string, bun: string = bunPath()): McpEntry {
   return {
@@ -110,12 +111,6 @@ export function mergeMcpConfig(
   return { config: cfg, changed, droppedEnv }
 }
 
-/**
- * Where `.mcp.json` really is: itself, or the target of a symlink to it (a .mcp.json kept in a dotfiles folder). Resolved once,
- * so the file read and the file written are the same one. A link is followed only to a regular file named `.mcp.json` or
- * `mcp.json`: the agent can make links in its own folder, and a link to `~/.claude.json`, the Talos home's config.json or a
- * settings.json must never turn the owner's install-mcp into a write the agent is not allowed to make (bug hunt core #8).
- */
 /** Folders a link from the agent folder is never followed into: the Claude config folders and the Talos home. */
 export function mcpProtectedRoots(talosHome?: string): string[] {
   const roots = [join(homedir(), '.claude'), defaultHome()]
@@ -124,15 +119,12 @@ export function mcpProtectedRoots(talosHome?: string): string[] {
   return [...new Set(roots)]
 }
 
-// for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
-const realOr = (p: string): string => {
-  try {
-    return realpathSync(p)
-  } catch {
-    return p
-  }
-}
-
+/**
+ * Where `.mcp.json` really is: itself, or the target of a symlink to it (a .mcp.json kept in a dotfiles folder). Resolved once,
+ * so the file read and the file written are the same one. A link is followed only to a regular file named `.mcp.json` or
+ * `mcp.json`: the agent can make links in its own folder, and a link to `~/.claude.json`, the Talos home's config.json or a
+ * settings.json must never turn the owner's install-mcp into a write the agent is not allowed to make (bug hunt core #8).
+ */
 function mcpTarget(path: string, protectedRoots: readonly string[]): string {
   if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return path
   let target: string
@@ -149,7 +141,7 @@ function mcpTarget(path: string, protectedRoots: readonly string[]): string {
     )
   // the agent can make links in its own folder: never into the Claude config or the Talos home, whatever the file is called
   for (const root of protectedRoots) {
-    const r = realOr(root)
+    const r = realOrSame(root)
     if (target === r || target.startsWith(`${r}/`))
       throw new Error(
         `${path} is a link to ${target}, inside ${r}, which this command never writes; nothing was changed. Replace the link with the file itself.`,

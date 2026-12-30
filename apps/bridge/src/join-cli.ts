@@ -60,7 +60,6 @@ import { blockedWhy, networkFetch, timeLimit } from './mac-network.ts'
 import { forgetMovedAway } from './moved-away.ts'
 import { askToTakeOver, type NewMacAsk, trustConnected } from './new-mac-ask.ts'
 import { ownServerPaths } from './own-server-files.ts'
-import { preInviteRelease } from './relay/invite-cli.ts'
 import { RelayHttp } from './relay-http.ts'
 
 export type JoinCliDeps = {
@@ -99,8 +98,6 @@ export type JoinResult =
    */
   | {
       ok: false
-      code?: 'relay_too_old'
-      release?: string
       why: string
       need?: 'replace' | 'discard_unfinished' | 'undo' | 'rejoin'
       current_host?: string
@@ -662,10 +659,6 @@ async function redeemInvite(
   if (!(res.ok && r?.ok === true)) {
     const why =
       !res.ok && r?.ok === false && typeof r.reason === 'string' ? refusalWhy(r.reason, at.replace) : undefined
-    if (!why && (res.status === 404 || res.status === 405)) {
-      const release = await preInviteRelease(invite.origin, fetchFn)
-      if (release) return { ok: false, code: 'relay_too_old', release, why: JOIN_WHY.older(release) }
-    }
     // the candidate goes only when the relay says the code is spent, out of time or cancelled: then no retry can reach it
     if (fresh && typeof r?.reason === 'string' && ['used', 'expired', 'revoked'].includes(r.reason))
       removeFile(candidatePath(p, invite.host))

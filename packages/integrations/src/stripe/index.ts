@@ -51,13 +51,8 @@ export function verifyTimestampedHex(
 function verify(req: VerifyRequest, conn: VerifyConnection): VerifyResult {
   const r = verifyTimestampedHex(req.headers['stripe-signature'], req, conn.secrets, REPLAY_WINDOW_MS)
   if (!r.ok) return r
-  let id = ''
-  try {
-    const j: unknown = JSON.parse(new TextDecoder().decode(req.rawBody))
-    if (isRecord(j) && typeof j.id === 'string') id = j.id
-  } catch {
-    /* no key */
-  }
+  const j = parseJson(req)
+  const id = isRecord(j) && typeof j.id === 'string' ? j.id : ''
   return { ok: true, ...(id ? { deliveryKey: `stripe:${id.slice(0, 100)}` } : {}) }
 }
 

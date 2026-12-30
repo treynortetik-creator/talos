@@ -21,13 +21,9 @@ function verify(req: VerifyRequest, conn: VerifyConnection): VerifyResult {
   const r = verifyTimestampedHex(req.headers['calendly-webhook-signature'], req, conn.secrets, WINDOW_MS)
   if (!r.ok) return r
   let key = ''
-  try {
-    const j: unknown = JSON.parse(new TextDecoder().decode(req.rawBody))
-    if (isRecord(j) && isRecord(j.payload) && typeof j.payload.uri === 'string' && typeof j.event === 'string')
-      key = `calendly:${j.event}:${j.payload.uri}`.slice(0, 250)
-  } catch {
-    /* no key */
-  }
+  const j = parseJson(req)
+  if (isRecord(j) && isRecord(j.payload) && typeof j.payload.uri === 'string' && typeof j.event === 'string')
+    key = `calendly:${j.event}:${j.payload.uri}`.slice(0, 250)
   return { ok: true, ...(key ? { deliveryKey: key } : {}) }
 }
 

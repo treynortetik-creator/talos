@@ -1,7 +1,7 @@
 // The `talos-nyx` MCP entry a launch gets for an approved agent, the rules around it, and what a session's start shows of it.
 // The entry holds no token: Claude Code runs the headersHelper (header-helper.ts) at each connect, and the helper asks the live bridge.
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readJsonFile } from '../fsutil.ts'
 import { quoteWord, shellReadChar } from '../guards/command-line.ts'
 import { inWritable, type TrustedBridge, tempRoots, trustedBridge } from '../guards/os-sandbox-folder.ts'
 import { bridgeBunfig } from '../mcp-config.ts'
@@ -17,12 +17,8 @@ export const NYX_MAIN_FILE = 'nyx-main.json'
 
 /** The saved Nyx address (`memory.nyx_url`), read from the config file. */
 export function savedNyxUrl(home: string): string | undefined {
-  try {
-    const u = (JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')) as { memory?: { nyx_url?: unknown } }).memory
-    return typeof u?.nyx_url === 'string' ? u.nyx_url : undefined
-  } catch {
-    return undefined
-  }
+  const u = readJsonFile<{ memory?: { nyx_url?: unknown } } | null>(join(home, 'config.json'))?.memory
+  return typeof u?.nyx_url === 'string' ? u.nyx_url : undefined
 }
 
 /** The two read tools need no prompt for an approved agent (the whole point of approving it). */

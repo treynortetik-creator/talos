@@ -83,7 +83,6 @@ export function fixture(extraEnv: Record<string, string> = {}) {
     LAND_BROKER_PREPARE: 'true',
     LAND_BROKER_PATH: `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
     LAND_BROKER_KEEP_ENV: 'STUB_CTL',
-    LAND_BROKER_ARTIFACTS: p('artifacts'),
     STUB_CTL: ctl,
     TALOS_CI_CACHE: p('cache'),
     TALOS_HEAVY_GUARD: '/nonexistent',

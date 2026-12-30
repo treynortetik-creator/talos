@@ -6,12 +6,13 @@ import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { macAppHome } from '../app-managed.ts'
 import { bunTooOld } from '../bun-floor.ts'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
 import { MOVED_AWAY_LINE, movedAway } from '../moved-away.ts'
 import { notOwnHome, notOwnHomeLine, passwdHome } from '../own-home.ts'
-import { realFileSync } from '../real-file.ts'
+import { realFileOrNull } from '../real-file.ts'
 import { BOOTOUT_UNDER_WAY, type LaunchctlRunner, readOr, runCtl, writeAtomic } from '../relay-local-core.ts'
 import { abs, xml } from '../relay-local-launchd.ts'
 import { validAppPath } from '../status-file.ts'
@@ -20,7 +21,8 @@ import { lockHolder } from './cli.ts'
 import { bunCandidates, type HelperBunState, helperBunState, lastingBun, versionOf } from './helper-bun.ts'
 import { type OffAllDeps, offOthers } from './launchd-off-all.ts'
 import { SUPERVISOR_FILES } from './lock.ts'
-import { isMacAppHome, macAppHome, readSupervisorConfig } from './main-config.ts'
+import { isMacAppHome } from './mac-main.ts'
+import { readSupervisorConfig } from './main-config.ts'
 import { auditTo } from './second-owner.ts'
 
 export const SUPERVISE_LABEL = 'com.talos.supervise'
@@ -192,13 +194,7 @@ export function plistCli(text: string): string | undefined {
   return at > 0 ? args[at - 1] : undefined
 }
 
-const real = (p: string): string => {
-  try {
-    return realFileSync(p)
-  } catch {
-    return resolve(p)
-  }
-}
+const real = (p: string): string => realFileOrNull(p) ?? resolve(p)
 export const sameHome = (a: string, b: string) => real(a) === real(b)
 
 /** The privacy folder `path` is inside, or undefined. */

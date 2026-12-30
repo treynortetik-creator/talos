@@ -4,7 +4,6 @@ import {
   DIALOG_SUBJECT_MAX,
   SDK_ASK_OPTIONS_MAX,
   SDK_ASK_QUESTIONS_MAX,
-  type SdkPermissionAskT,
   SdkQuestion,
   type SdkQuestionT,
 } from '@talos-app/protocol'
@@ -32,8 +31,7 @@ function offeredOptions(input: unknown): Offered<'label'>[] {
 
 /** The questions of an AskUserQuestion input that can be asked, as the agent wrote them, each with its place in the input. */
 function offeredQuestions(input: unknown): { index: number; record: Offered<'question'> }[] {
-  const value = isRecord(input) && input.type === 'record' ? input.value : input
-  const questions = isRecord(value) ? value.questions : undefined
+  const questions = isRecord(input) ? input.questions : undefined
   if (!Array.isArray(questions)) return []
   return questions
     .map((record: unknown, index) => ({ index, record }))
@@ -100,23 +98,20 @@ const NO_ADDITIONAL_ANSWER = 'No additional answer'
  * The existing builder takes a question and button labels and adds Other. It has no separate header, option description,
  * preview, or initial selection. One single-choice card per option keeps multi-select answers possible.
  */
-export function questionCardFromAsk(ask: SdkPermissionAskT): AskedQuestion[] {
-  if (ask.kind !== 'user_input') return []
+export function questionCardFromAsk(questions: readonly SdkQuestionT[]): AskedQuestion[] {
   const cards: AskedQuestion[] = []
-  for (const question of ask.questions ?? userInputQuestions(ask.input)) {
+  for (const question of questions) {
     if (!question.multiSelect) {
       cards.push({
         question: question.question,
         options: question.options.map((option) => option.label),
-        ...(question.allowCustomAnswer === false ? { allowCustomAnswer: false } : {}),
       })
       continue
     }
     const labels = question.options.map((option) => option.label)
     for (const label of distinctLabels(labels, DIALOG_SUBJECT_MAX - `${INCLUDE} ? `.length))
       cards.push({ question: `${INCLUDE} ${label}? ${question.question}`, options: [INCLUDE, SKIP] })
-    if (question.allowCustomAnswer !== false)
-      cards.push({ question: question.question, options: [NO_ADDITIONAL_ANSWER] })
+    cards.push({ question: question.question, options: [NO_ADDITIONAL_ANSWER] })
   }
   return cards
 }
@@ -154,11 +149,8 @@ export function answersFromCard(
       continue
     }
     const options = labels.map((label) => [label, read()] as const)
-    const extra = question.allowCustomAnswer !== false ? read() : undefined
-    if (
-      options.some(([, answer]) => answer === undefined) ||
-      (question.allowCustomAnswer !== false && extra === undefined)
-    ) {
+    const extra = read()
+    if (options.some(([, answer]) => answer === undefined) || extra === undefined) {
       answers.push([key, NO_ANSWER_YET])
       continue
     }
@@ -167,7 +159,7 @@ export function answersFromCard(
       if (answer === INCLUDE) selected.push(label)
       else if (answer !== SKIP && answer !== undefined) selected.push(answer)
     }
-    if (extra !== undefined && extra !== NO_ADDITIONAL_ANSWER) selected.push(extra)
+    if (extra !== NO_ADDITIONAL_ANSWER) selected.push(extra)
     answers.push([key, selected])
   }
   return Object.fromEntries(answers)

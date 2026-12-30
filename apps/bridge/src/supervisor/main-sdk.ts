@@ -97,7 +97,7 @@ export class MainSdkHost {
   private readonly debt = new MainDebtGate({
     deps: () => this.d,
     home: () => this.env?.TALOS_APP_HOME ?? this.home,
-    asked: () => this.asked.takeRaised(),
+    asked: () => this.asked.asks.takeRaised(),
     held: () => this.agents?.holdsCompletion() ?? false,
     heldUntil: (at) => this.agents?.heldUntil(at) ?? null,
     superseded: () => this.halted || this.owed || !!this.queuedPointer, // the gate adds a fresh wake
@@ -782,7 +782,7 @@ export class MainSdkHost {
           void this.mcpList.publish(child)
         }
         this.mcp.onMessage(child, msg)
-        if (this.asked.noting(() => this.agents?.message(msg, child))) this.writeLive() // the live file says whether a background task runs
+        if (this.asked.asks.noting(() => this.agents?.message(msg, child))) this.writeLive() // the live file says whether a background task runs
         this.steerMove.message(msg, child)
         this.last.message(msg)
         this.limitHit = limitFromEvent(msg) ?? this.limitHit
@@ -813,7 +813,7 @@ export class MainSdkHost {
         }
         if (msg.type === 'result') {
           void turnUsage('main', msg, null) // the result carries its duration
-          if (!background) this.asked.withdrawTurn(this.debt.ownerStopped) // the turn's cards go; a living helper's stays, unless he stopped
+          if (!background) this.asked.asks.withdrawTurn(this.debt.ownerStopped) // the turn's cards go; a living helper's stays, unless he stopped
           if (!background) this.agents?.turnEnded(this.debt.ownerStopped) // and a foreground subagent cannot outlive it
           const home = this.env?.TALOS_APP_HOME ?? this.home
           const limit = resultLimit(msg, this.limitHit, this.lastLimit, this.d.wallMs(), home)
@@ -1110,7 +1110,7 @@ export class MainSdkHost {
     this.child = null
     this.inventory = undefined // the next child says its own: a plugin may be gone by then (#2030)
     this.mcp.end()
-    this.asked.withdrawAll()
+    this.asked.asks.withdrawAll()
     this.asked.clear()
     this.input?.end()
     this.input = null

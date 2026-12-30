@@ -57,8 +57,6 @@ class Dup(list):
 
 class _Unreadable:
     """A value the line reader cannot judge (folded, tagged, aliased, a list or mapping, a continuation, a bad quote): counts as yes."""
-    def __repr__(self):
-        return "<unreadable>"
 
 
 UNREADABLE = _Unreadable()
@@ -149,8 +147,6 @@ _STAMP = re.compile(r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}-[0-9]{1,2}-[0-9]{1
 
 class _Stamp:
     """A date or timestamp read from a line: of a type that is not text, so it counts as an odd type, as PyYAML's date does."""
-    def __repr__(self):
-        return "<date>"
 
 
 def _typed(t):

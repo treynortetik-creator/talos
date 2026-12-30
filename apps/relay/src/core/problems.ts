@@ -153,32 +153,15 @@ export function saveFatalProblem(dataDir: string, err: unknown, now = Date.now()
   }
 }
 
-type ProcLike = {
-  on(ev: 'uncaughtException' | 'unhandledRejection', fn: (err: unknown) => void): unknown
-  off(ev: 'uncaughtException' | 'unhandledRejection', fn: (err: unknown) => void): unknown
-}
-
-/** Saves the fatal problem, prints the error as node would have, and exits 1. Returns a disposer (tests). */
-export function installFatalHandlers(o: {
-  dataDir: string
-  proc?: ProcLike
-  exit?: (code: number) => void
-  print?: (err: unknown) => void
-}): () => void {
-  const proc = o.proc ?? (process as unknown as ProcLike)
-  const exit = o.exit ?? ((c) => process.exit(c))
-  const print = o.print ?? ((e) => console.error(scrubError(e)))
+/** Saves the fatal problem, prints the error as node would have, and exits 1. */
+export function installFatalHandlers(o: { dataDir: string }): void {
   const onFatal = (err: unknown) => {
     saveFatalProblem(o.dataDir, err)
-    print(err)
-    exit(1)
+    console.error(scrubError(err))
+    process.exit(1)
   }
-  proc.on('uncaughtException', onFatal)
-  proc.on('unhandledRejection', onFatal)
-  return () => {
-    proc.off('uncaughtException', onFatal)
-    proc.off('unhandledRejection', onFatal)
-  }
+  process.on('uncaughtException', onFatal)
+  process.on('unhandledRejection', onFatal)
 }
 
 /** On boot: the fatal problem the last run left, queued for the Mac and removed. A file that does not parse is dropped. */

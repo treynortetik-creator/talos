@@ -69,10 +69,9 @@ SKIP_DIRS = ("examples", ".git", "__pycache__")
 FENCE_RE = re.compile(r"```.*?```|~~~.*?~~~", re.S)
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 # Straight or smart double quotes. Non-greedy, must stay on one logical run.
-# 2026-09-02 (seed dry run, B3): the minimum length used to live INSIDE the match, so a quoted string
-# shorter than it, or an inch mark (55"), could not pair and the engine mis-paired every quote after
-# it in the file: 15 false MISSING on 27 ordinary notes. Match any pair on one line; the filters below
-# apply the minimums. A digit before the mark is an inch/second mark, not a quote.
+# The minimum length lives OUTSIDE the match: inside it, a short quoted string or an inch mark (55") could not pair and every
+# quote after it in the file was mis-paired. Match any pair on one line; the filters below apply the minimums. A digit before the
+# mark is an inch/second mark, not a quote.
 # A single newline inside a quote is a Markdown soft line break and stays in the quote (fold() later
 # collapses it to a space); a blank line ends the paragraph, so a quote never spans paragraphs.
 QUOTE_RE = re.compile(r'(?<!\d)["“]((?:[^"“”\n]|\n(?![ \t]*\n))*?)["”]')

@@ -14,12 +14,12 @@
 #              settle-chain in the cache: when its first run stood aside, and its last). Once the chain is TALOS_CI_SETTLE_MAX_S (900)
 #              old, by the clock, the run goes on at its own sha, even if main moved. Wall clock, not seconds spent polling: a run
 #              that finds main already moved stands aside at its first look and polls for nothing. A chain ends when a run tests,
-#              or when its last run stood aside TALOS_CI_SETTLE_STALE_S (6 h) ago.
+#              or when its last run stood aside TALOS_CI_SETTLE_STALE_S (30 min) ago.
 # Main is read every TALOS_CI_SETTLE_POLL_S (30) seconds (git ls-remote: one cheap call). A read that fails counts as "no change":
 # the quiet time and the cap still end the wait.
 # Each of the four numbers is set once, here, and read from the environment first (the tests give small ones, ci-runner.sh none).
 CI_SETTLE_S="${TALOS_CI_SETTLE_S:-300}" CI_SETTLE_MAX_S="${TALOS_CI_SETTLE_MAX_S:-900}" CI_SETTLE_POLL_S="${TALOS_CI_SETTLE_POLL_S:-30}"
-CI_SETTLE_STALE_S="${TALOS_CI_SETTLE_STALE_S:-21600}"
+CI_SETTLE_STALE_S="${TALOS_CI_SETTLE_STALE_S:-1800}"
 
 ci_settle_check() { # the numbers are whole seconds (the poll may have a fraction): a bad one stops the run before it does anything
   local n v

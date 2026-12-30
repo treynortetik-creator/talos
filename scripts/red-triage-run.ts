@@ -5,7 +5,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type Evidence, judge, type ReportItem, type RunResult } from './red-triage-label.ts'
-import { type Failure, parseFailures } from './red-triage-parse.ts'
+import { type Failure, parseFailures, plain } from './red-triage-parse.ts'
 
 export const HERE = dirname(fileURLToPath(import.meta.url))
 const GROUP_RUN = join(HERE, 'gate', 'group-run.pl')
@@ -74,7 +74,7 @@ export function runGroup(
 /**
  * The load for a loaded rerun: `bash <burn> --cores N --seconds S -- sleep S` as a process of its own, beside the rerun and never around
  * it (a wrapper would cut the rerun's own stop short). `stop()` ends it (TERM, which cpu-burn.sh answers by stopping its burners; KILL
- * after `killAfter` ms) and says `lost` when it had ended on its own before: it refused or failed, so the rerun ran with no load. A stop
+ * after 8 s) and says `lost` when it had ended on its own before: it refused or failed, so the rerun ran with no load. A stop
  * of the whole run ends it too.
  */
 export function startBurner(
@@ -82,7 +82,6 @@ export function startBurner(
   cores: number,
   seconds: number,
   env: NodeJS.ProcessEnv,
-  killAfter = 8000,
 ): { stop: () => Promise<{ lost?: string }> } {
   const child = spawn(
     'bash',
@@ -112,7 +111,7 @@ export function startBurner(
       const early = ended
       if (!ended) {
         child.kill('SIGTERM')
-        const k = setTimeout(() => child.kill('SIGKILL'), killAfter)
+        const k = setTimeout(() => child.kill('SIGKILL'), 8000)
         await done
         clearTimeout(k)
       }
@@ -136,7 +135,7 @@ export function judgeRun(f: Failure, out: string, exit: number, timedOut: boolea
     (p) => p.runner === f.runner && p.project === f.project && p.name === f.name && sameFile(p.path, f.path),
   )
   if (hit) return { outcome: 'fail', firstError: hit.firstError, error: hit.error }
-  const text = out.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g'), '')
+  const text = plain(out)
   if (timedOut) return { outcome: 'none', timedOut: true, error: text.trim().split('\n').slice(-1)[0] ?? '' }
   if (exit === 0 || RAN.test(text)) return { outcome: 'pass' }
   return {
@@ -253,9 +252,7 @@ export async function rerunAll(
   failures: Failure[],
   o: { runs: number; budget: number; since?: number },
   once: (g: FileGroup, phase: 'alone' | 'loaded') => Promise<GroupResult>,
-  now: () => number,
-  cannot: (g: FileGroup) => string | undefined = () => undefined,
-  stopped: () => boolean = stopRequested,
+  cannot: (g: FileGroup) => string | undefined,
 ): Promise<{ items: ReportItem[]; notes: string[] }> {
   const notes: string[] = []
   const lost = new Set<string>()
@@ -267,7 +264,7 @@ export async function rerunAll(
         : 'not rerun (the time budget ran out first)'
     evidence.set(f, { alone: [], loaded: [], skipped })
   }
-  const t0 = o.since ?? now()
+  const t0 = o.since ?? Date.now()
   for (const g of groupFiles(failures.filter((f) => f.runner !== 'swift'))) {
     const why = cannot(g)
     if (why) {
@@ -277,14 +274,14 @@ export async function rerunAll(
     let cut = false
     for (const phase of ['alone', 'loaded'] as const) {
       for (let i = 0; i < o.runs && !cut; i++) {
-        if (stopped()) return { items: [], notes }
-        if ((now() - t0) / 1000 > o.budget) {
+        if (stopRequested()) return { items: [], notes }
+        if ((Date.now() - t0) / 1000 > o.budget) {
           cut = true
           notes.push(`Stopped at the ${o.budget} s time budget: ${g.path} has fewer reruns than asked.`)
           break
         }
         const r = await once(g, phase)
-        if (stopped()) return { items: [], notes } // a rerun that was stopped says nothing about the test
+        if (stopRequested()) return { items: [], notes } // a rerun that was stopped says nothing about the test
         if (r.loadLost) {
           // it ran with no load: no result, never a loaded one
           const key = `${g.path}\u0000${r.loadLost}`

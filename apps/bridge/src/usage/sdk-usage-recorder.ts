@@ -1,10 +1,8 @@
-// The SDK runner's usage recorder. For each message of a thread's query it turns a `rate_limit_event` into a usage event, and at the
-// start of a session it asks the SDK's `get_usage` probe (the SDK offers one: `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`).
-// Each window of the file also carries its own `at`: when that window was last reported, moved only by an event or the probe that
-// carried it (readingsFromUsageFile takes the earliest of it, the file's `at` and the mtime). A new query of the thread starts a fresh
-// track (the file is read again, the probe asked again). Each event is merged into the thread's windows by id (a window that is not in the event is kept, applyUsageLimitsUpdate) and written
-// as the SAME file the pane's status-line recorder writes, `workers/<thread>/usage.json`, so the usage pool, the governor and the
-// Mac's WorkerUsage.swift read an SDK thread as they read a pane. The file also says `source: "sdk"` (the pane's recorder never does).
+// The SDK runner's usage recorder: turns each `rate_limit_event` of a thread's query, and at the start of a session the SDK's `get_usage`
+// probe (`usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`), into usage events. Each window of the file carries its own `at`: when
+// that window was last reported (readingsFromUsageFile takes the earliest of it, the file's `at` and the mtime). The events are written as the
+// SAME file the pane's status-line recorder writes, `workers/<thread>/usage.json`, so the usage pool, the governor and the Mac's
+// WorkerUsage.swift read an SDK thread as they read a pane. The file also says `source: "sdk"` (the pane's recorder never does).
 // A failed probe or write is told (audit), never read as "no limits"; neither stops the session.
 import { lstatSync, readFileSync } from 'node:fs'
 import {

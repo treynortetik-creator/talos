@@ -48,8 +48,6 @@ export type Download = (o: {
   cacheDir: string
   platform: string
   expectedHash?: string
-  /** Another download site (tests only). */
-  baseUrl?: string
   onProgress(downloadedBytes: number, totalBytes: number): void
 }) => Promise<{ archivePath: string }>
 
@@ -90,7 +88,6 @@ export const puppeteerDownload: Download = async (o) => {
     platform: o.platform as import('@puppeteer/browsers').BrowserPlatform,
     unpack: false,
     ...(o.expectedHash ? { expectedHash: o.expectedHash } : {}),
-    ...(o.baseUrl ? { baseUrl: o.baseUrl } : {}),
     downloadProgressCallback: o.onProgress,
     retry: 2,
   })

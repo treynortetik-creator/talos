@@ -51,7 +51,6 @@ struct PairingConfirmGuiTests {
     p.pinWait = PairingSession.defaultPinWait
     p.exitGrace = 15
     p.renewGrace = 0
-    p.writeOverride = nil
     p.now = Date.init
     p.front = { _ in }
   }

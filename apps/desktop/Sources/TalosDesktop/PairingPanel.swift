@@ -15,7 +15,6 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
   /// The event the app is handling when a button's action runs; tests bring their own.
   var handlingEvent: () -> NSEvent? = { NSApp.currentEvent }
   private(set) var approveButton: NSButton?
-  private(set) var declineButton: NSButton?
   /// "Expires in 9m 30s" under a phone's code.
   private(set) var expiryField: NSTextField?
 
@@ -112,7 +111,6 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     stack.spacing = 12
     stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
     approveButton = nil
-    declineButton = nil
     expiryField = nil
     func row(_ views: [NSView]) -> NSStackView {
       let r = NSStackView(views: views)
@@ -162,7 +160,6 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
       let no = button("They don't match", action: #selector(declineTapped))
       let yes = button("The words match", action: #selector(approveTapped), enabled: c.confirmEnabled)
       yes.setAccessibilityElement(false)  // an Accessibility press must not approve (the click check refuses it too)
-      declineButton = no
       approveButton = yes
       stack.addArrangedSubview(row([no, yes]))
     case .blocked(let decision):

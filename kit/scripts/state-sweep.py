@@ -85,25 +85,24 @@ def kind(title):
     return "OTHER"
 
 
-def newest_date(row):
+def row_dates(row):
     ds = []
     for y, m, d in DATE.findall(row):
         try:
             ds.append(datetime.date(int(y), int(m), int(d)))
         except ValueError:
             pass
+    return ds
+
+
+def newest_date(row):
+    ds = row_dates(row)
     return max(ds) if ds else None
 
 
 def nearest_upcoming(row, today):
     """The earliest date on the row that is today or later, or None. A row can carry several dates."""
-    ds = []
-    for y, m, d in DATE.findall(row):
-        try:
-            ds.append(datetime.date(int(y), int(m), int(d)))
-        except ValueError:
-            pass
-    up = [d for d in ds if d >= today]
+    up = [d for d in row_dates(row) if d >= today]
     return min(up) if up else None
 
 

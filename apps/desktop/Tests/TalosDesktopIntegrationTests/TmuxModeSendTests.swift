@@ -68,7 +68,7 @@ struct TmuxModeSendTests {
       #expect(r.ok && TmuxCommands.parseModeSend(r.out) == false, "\(r.out) \(r.err)")
       #expect(p.inMode, "the send left copy mode (a `q` typed into the mode does)")
     }
-    #expect(Pane.run(p.cmd.cancelMode()).ok)
+    #expect(Pane.run([Rig.tmuxPath!, "-L", p.socket, "-f", Rig.tmuxConf, "send-keys", "-t", p.cmd.paneTarget, "-X", "cancel"]).ok)
     #expect(p.wait(5) { !p.inMode })
     usleep(300_000)
     #expect(p.received.isEmpty, "something reached the pane:\n\(p.screen)")

@@ -112,9 +112,9 @@ public enum BoxFrame {
   /// this one. Only its form with the percentage, "<model> | 7d: N%" (the old recorder's model, up to 40, N 0 to 100), matched as
   /// `talosStatusLine` is; never starting with the word "Talos" (that row is `talosStatusLine`'s alone); the bare model-only form stays
   /// refused. It counts against the same one-row limit as `talosStatusLine` (`strangeRowUnder`).
-  /// Tightened after Fable R3: the old recorder printed Claude Code's display name for the model, so the old row's model starts with a
-  /// model family (Opus, Sonnet, Haiku, Fable, Claude, case-sensitive), then the end of the name or a space and at most 32 more of
-  /// [A-Za-z0-9 .()+-]. Without it any 40 characters before " | 7d: N%" passed ("Approve (y) or deny (n) | 7d: 0%"). box-frame.ts, the same.
+  /// The old row's model starts with a model family (Opus, Sonnet, Haiku, Fable, Claude, case-sensitive), then the end of the name or a
+  /// space and at most 32 more of [A-Za-z0-9 .()+-]. Without it any 40 characters before " | 7d: N%" passed ("Approve (y) or deny (n) | 7d: 0%").
+  /// box-frame.ts, the same.
   static let oldRecorderRow = try! NSRegularExpression(
     pattern: #"^(?:Opus|Sonnet|Haiku|Fable|Claude)(?: [A-Za-z0-9 .()+\-]{0,32})? \| 7d: (?:100|[1-9]?[0-9])%\z"#)
 

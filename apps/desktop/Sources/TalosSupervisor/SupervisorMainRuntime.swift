@@ -192,7 +192,6 @@ extension Supervisor {
   /// The same look with the host's word on whether its child passed init and the account check (`MainSdkLive.Look.up`). The test hook has no
   /// file, so its answer stands for both.
   func sdkLook() -> MainSdkLive.Look {
-    if let idle = options.sdkMainIdle { return MainSdkLive.Look(running: !idle(), staleSince: nil, staleAt: nil, future: false, up: !idle()) }
     guard options.readsSdkLive else { return MainSdkLive.Look(running: false, staleSince: nil, staleAt: nil, future: false) }
     let l = MainSdkLive.look(
       probe.readFile(talosAppHome + "/" + MainSdkLive.file), nowMs: options.wallClock(), staleSince: mainRuntime.sdkStaleSince,
@@ -403,7 +402,7 @@ extension Supervisor {
   }
 
   /// The pane is for Main again: the same session id, so `--resume` (`launchLocked` reads `session.id`). The SDK host is idle when nothing
-  /// of ours says otherwise: nothing hosts it on the Mac yet (`Options.sdkMainIdle`).
+  /// of ours says otherwise.
   private func sdkToCli() {
     guard !sdkMainRunning() else { return }
     // the owner's Stop goes along: the one pressed here, or the helper's marker unless Start was pressed since
@@ -427,7 +426,7 @@ extension Supervisor {
     func notYet() { mainRuntime.quietLooks = 0 }
     let look = quietLookLocked()
     guard look.notQuiet.isEmpty, status.agentActivity == "idle" else { notYet(); return false }
-    if let pane = look.pane, ProcTable.reason(panes: [pane], table: recovery.procTable()) != nil {
+    if let pane = look.pane, ProcTable.waitReason(panes: [pane], table: recovery.procTable()) != nil {
       notYet()
       return false
     }

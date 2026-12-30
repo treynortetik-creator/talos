@@ -70,8 +70,6 @@ export function parseDiff(diff: string): FileDiff[] {
       cur = undefined
       inHunk = false
       from = ''
-    } else if (!inHunk && l.startsWith('new file mode')) {
-      from = '/dev/null'
     } else if (!inHunk && l.startsWith('--- ')) {
       from = l.slice(4)
     } else if (!inHunk && l.startsWith('+++ ')) {

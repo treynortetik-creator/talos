@@ -9,12 +9,6 @@ public struct MovedAway: Equatable, Sendable {
   /// What the new Mac calls itself.
   public var name: String?
 
-  public init(key: String, at: Date?, name: String?) {
-    self.key = key
-    self.at = at
-    self.name = name
-  }
-
   /// `note` and `bridgeKey`: the two files' contents. Of the key file only the id is read.
   public static func read(note: Data?, bridgeKey: Data?) -> MovedAway? {
     func object(_ d: Data?) -> [String: Any]? { d.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } }

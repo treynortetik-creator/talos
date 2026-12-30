@@ -49,5 +49,3 @@ export function buildApp(services: RelayServices): Hono<AppEnv> {
   assertRouteTable(app)
   return app
 }
-
-export { authRoutes, coreRoutes, hookRoutes, v2Routes }

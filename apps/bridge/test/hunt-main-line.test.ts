@@ -24,7 +24,7 @@ it('the usage line names the reset clock time in the owner zone, for weekly and 
   ] as const) {
     const limit = { ...hitAt(type, hours), zone }
     const main = mainResultLine(limitResult, limit) as string
-    const thread = sdkStopLine(limitResult as never, 'Alpha', undefined, limit) as string
+    const thread = sdkStopLine(limitResult as never, 'Alpha', limit) as string
     for (const line of [main, thread]) {
       expect(line).toContain(`at ${clock}`)
       expect(line).not.toContain('in a minute')

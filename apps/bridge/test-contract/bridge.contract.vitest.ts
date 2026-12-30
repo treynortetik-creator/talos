@@ -1,14 +1,8 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import {
-  type BridgeHandle,
-  type BridgeHarness,
-  defineBridgeContract,
-  FakeClaude,
-  loadExampleConfig,
-} from '@talos-app/testkit'
-import { bridgeEnv, makeRoot, removeRoot } from './bridge-env.ts'
+import { type BridgeHandle, type BridgeHarness, defineBridgeContract, FakeClaude } from '@talos-app/testkit'
+import { bridgeEnv, makeRoot, removeRoot, writeBridgeHome } from './bridge-env.ts'
 
 const BRIDGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -46,25 +40,10 @@ const harness: BridgeHarness = {
   async launch(relay, pinned) {
     const root = makeRoot()
     const home = join(root, 'home')
-    mkdirSync(home, { recursive: true })
-    writeFileSync(join(home, 'config.json'), JSON.stringify(loadExampleConfig('default')), { mode: 0o600 })
-    writeFileSync(
-      join(home, 'bridge.key'),
-      JSON.stringify({
-        v: 1,
-        pkcs8: relay.bridgeKey.privateKeyPkcs8B64,
-        public: relay.bridgeKey.publicKeyB64,
-        key_id: relay.bridgeKey.keyId,
-      }),
-      { mode: 0o600 },
-    )
-    writeFileSync(
-      join(home, 'devices.json'),
-      JSON.stringify({
-        version: 1,
-        devices: Object.entries(pinned).map(([id, jwk]) => ({ id, name: 'Contract device', pubkey_jwk: jwk })),
-      }),
-      { mode: 0o600 },
+    writeBridgeHome(
+      home,
+      relay.bridgeKey,
+      Object.entries(pinned).map(([id, jwk]) => ({ id, pubkey_jwk: jwk })),
     )
     return spawn(root, home, relay.httpUrl)
   },

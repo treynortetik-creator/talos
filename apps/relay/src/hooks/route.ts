@@ -196,16 +196,11 @@ async function deliverPass(rt: HooksRuntime): Promise<{ pushThread: string | nul
 }
 
 /** Store, then send. The poller's system items use this; the worker uses the two halves around its own transaction. */
-export async function routeEvents(
-  rt: HooksRuntime,
-  inputs: RouteInput[],
-  opts: { deferPush?: boolean } = {},
-): Promise<{ pushThread: string | null }> {
-  if (inputs.length === 0) return { pushThread: null }
+export async function routeEvents(rt: HooksRuntime, inputs: RouteInput[]): Promise<void> {
+  if (inputs.length === 0) return
   rt.services.db.transaction(() => storeEvents(rt, inputs))()
   const { pushThread } = await deliverPending(rt)
-  if (pushThread && !opts.deferPush) await notifyNewItems(rt, pushThread)
-  return { pushThread }
+  if (pushThread) await notifyNewItems(rt, pushThread)
 }
 
 /** INFERENCE / protocol request: there is no inbox template yet; `reply` reads "New reply in <thread>". */

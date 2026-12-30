@@ -25,15 +25,6 @@ public struct MainAutoMemory: Equatable, Sendable {
     /// The folder Claude Code names Main's project after (`projectFolder`).
     public var projectFolder: @Sendable (String) -> String
 
-    public init(
-      read: @escaping @Sendable (String) -> String?, real: @escaping @Sendable (String) -> String?,
-      projectFolder: @escaping @Sendable (String) -> String
-    ) {
-      self.read = read
-      self.real = real
-      self.projectFolder = projectFolder
-    }
-
     public static let live = Disk(
       read: { MainOwnSettings.regularFile($0).map { String(decoding: $0, as: UTF8.self) } },
       real: { MainOwnSettings.real($0) },

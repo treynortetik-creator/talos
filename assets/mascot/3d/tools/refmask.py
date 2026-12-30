@@ -9,7 +9,7 @@ everything outside it are excluded; the figure = what the flood cannot reach ins
 import sys
 import numpy as np
 from PIL import Image
-from collections import deque
+from scipy import ndimage
 
 TERRA = np.array([217, 105, 43])
 
@@ -18,33 +18,18 @@ def figure_mask(path, seed=(200, 300), tol=70):
     a = np.asarray(Image.open(path).convert('RGB')).astype(int)
     h, w, _ = a.shape
     near = np.abs(a - TERRA).sum(-1) < tol
+    near_lab, _ = ndimage.label(near)
     bg = np.zeros((h, w), bool)
-    q = deque([seed]); bg[seed] = True
-    while q:
-        y, x = q.popleft()
-        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            yy, xx = y + dy, x + dx
-            if 0 <= yy < h and 0 <= xx < w and not bg[yy, xx] and near[yy, xx]:
-                bg[yy, xx] = True; q.append((yy, xx))
+    bg[seed] = True
+    if near_lab[seed]:
+        bg = near_lab == near_lab[seed]
     # field = bbox of the flooded background; figure = not background inside the field
     ys, xs = np.nonzero(bg)
     field = np.zeros_like(bg); field[ys.min():ys.max() + 1, xs.min():xs.max() + 1] = True
     fig = field & ~bg
     # drop the frame's inner edge: keep the largest connected component of fig
-    lab = np.zeros(fig.shape, np.int32); best = (0, 0); n = 0
-    for y0, x0 in zip(*np.nonzero(fig)):
-        if lab[y0, x0]:
-            continue
-        n += 1; cnt = 0; q = deque([(y0, x0)]); lab[y0, x0] = n
-        while q:
-            y, x = q.popleft(); cnt += 1
-            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                yy, xx = y + dy, x + dx
-                if 0 <= yy < h and 0 <= xx < w and fig[yy, xx] and not lab[yy, xx]:
-                    lab[yy, xx] = n; q.append((yy, xx))
-        if cnt > best[1]:
-            best = (n, cnt)
-    return lab == best[0]
+    lab, n = ndimage.label(fig)
+    return lab == (int(np.argmax(np.bincount(lab.ravel())[1:])) + 1 if n else 0)
 
 
 if __name__ == '__main__':

@@ -120,8 +120,6 @@ import { Sidecar } from './sidecar.ts'
 import { hasHeartbeatMeta } from './worker-scope.ts'
 
 export const RUNNER_EVERY_MS = 60_000
-/** The look whether the jobs are worth reading again (refresh-when.ts); run-sleep.ts counts on it too. */
-export const REFRESH_EVERY_MS = 30_000
 export const DISCOVER_EVERY_MS = 5 * 60_000
 export type ScheduleServiceDeps = {
   /** Is the relay socket authenticated right now? (S3.2) */
@@ -142,7 +140,7 @@ export type ScheduleServiceDeps = {
   heartbeat?: HeartbeatSeams
 }
 
-type Problem = { code: 'adapter_timeout' | 'registry_unreadable'; text: string; at: number }
+type Problem = { code: 'adapter_timeout' | 'registry_unreadable' }
 // Most methods are thin calls into the service-*.ts modules, which run with `this` set to the service. The members those modules
 // reach are therefore not `private`.
 export class ScheduleService {
@@ -429,7 +427,7 @@ export class ScheduleService {
       }
       tick()
     }
-    every('refresh', this.ctx.env.scheduleRefreshMs ?? REFRESH_EVERY_MS, () => lookAtJobs.call(this))
+    every('refresh', this.ctx.env.scheduleRefreshMs, () => lookAtJobs.call(this))
     every('runner', this.ctx.env.scheduleRunnerMs ?? RUNNER_EVERY_MS, () => this.runnerTick())
     every('discover', DISCOVER_EVERY_MS, () => this.rediscover())
   }
@@ -474,22 +472,14 @@ export class ScheduleService {
     this.armWatchers()
   }
 
-  /** One line for a failing test or a log: where discovery stands. */
-  discoveryNote(): string {
-    const d = this.disc
-    return d
-      ? `discovery=${d.state}${d.unanswered ? ' (unanswered)' : ''}${d.sessionRunner ? ` runner=${d.sessionRunner}` : ''}`
-      : 'discovery=none'
-  }
-
   get adapter(): SchedulerAdapter {
     if (!this.disc) throw new Error('scheduler not discovered')
     return this.disc.adapter
   }
 
   onProblem(e: AdapterError) {
-    if (e.kind === 'timeout') this.problem = { code: 'adapter_timeout', text: e.message, at: this.now() }
-    else if (e.kind === 'parse') this.problem = { code: 'registry_unreadable', text: e.message, at: this.now() }
+    if (e.kind === 'timeout') this.problem = { code: 'adapter_timeout' }
+    else if (e.kind === 'parse') this.problem = { code: 'registry_unreadable' }
   }
 
   /** Whether Talos manages this registry: Chronos 0.3 with session_runner talos AND approval_required (S3.7). */

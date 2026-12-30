@@ -166,9 +166,7 @@ if [ "$KOKORO" = 1 ]; then
       say "   no shared venv yet; creating one (needs Python 3.10+)"
       bash "$(cd "$(dirname "$0")" && pwd)/../memory/setup.sh" --venv-only || { echo "could not create the venv. Install Python 3.10+ with one command (brew install uv) and run this again." >&2; exit 3; }
     fi
-    UV="$(uvbin)"
-    if [ -n "$UV" ]; then bash "$UVSH" "$UV" pip install --quiet --python "$PYV" kokoro-onnx soundfile || exit 1
-    else "$PYV" -m pip install --quiet --disable-pip-version-check kokoro-onnx soundfile || exit 1; fi
+    pipin "$VENV" kokoro-onnx soundfile || exit 1
     fetch "$KOKORO_BASE/kokoro-v1.0.onnx" "$DATA/models/kokoro/kokoro-v1.0.onnx" || exit 1
     fetch "$KOKORO_BASE/voices-v1.0.bin" "$DATA/models/kokoro/voices-v1.0.bin" || exit 1
     "$PYV" -c 'import kokoro_onnx, soundfile' || { echo "installed, but kokoro_onnx does not import" >&2; exit 1; }

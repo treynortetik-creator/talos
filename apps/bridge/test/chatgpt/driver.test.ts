@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFi
 import { join } from 'node:path'
 import { bridgeChildEnv, fakeProgram, t } from '@talos-app/testkit'
 import { CHATGPT_LINES } from '../../src/chatgpt/driver.ts'
-import type { SaidAgent } from '../../src/other-agents/agents.ts'
+import type { SaidAgent } from '../../src/other-agents/whose.ts'
 import { notSignedInLine } from '../../src/other-agents/whose.ts'
 import type { ToolAsk } from '../../src/sdk-thread/can-use-tool.ts'
 import { stoppedLine } from '../../src/sdk-thread/owner-stop.ts'

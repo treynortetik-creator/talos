@@ -170,11 +170,6 @@ public enum ProcTable {
     if !threadPanes.isEmpty, let bg = waitReason(panes: threadPanes, table: table()) { why.append(bg.underThreads) }
     return why
   }
-
-  /// `waitReason` as its log token.
-  public static func reason(panes: [Int32], table: [BackgroundWork.Proc]? = live()) -> String? {
-    waitReason(panes: panes, table: table)?.logToken
-  }
 }
 
 /// The updater's file helpers: a file's size and sha256, and the detached swap.

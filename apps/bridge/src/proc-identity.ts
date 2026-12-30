@@ -10,9 +10,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
-export type ProcRead = (path: string) => string
-
-const readText: ProcRead = (p) => readFileSync(p, 'utf8')
+const readText = (p: string): string => readFileSync(p, 'utf8')
 
 /**
  * The two fields of /proc/<pid>/stat this module needs. Field 2 is the command in parentheses and may itself hold spaces or
@@ -33,9 +31,9 @@ export function parseProcStat(text: string): { pgid: number; startTicks: string 
 
 const validPid = (pid: number) => Number.isInteger(pid) && pid > 0
 
-function procStat(pid: number, read: ProcRead) {
+function procStat(pid: number) {
   try {
-    return parseProcStat(read(`/proc/${pid}/stat`))
+    return parseProcStat(readText(`/proc/${pid}/stat`))
   } catch {
     return null
   }
@@ -81,7 +79,7 @@ export function localLstartText(token: string): string | null {
   return `${DAYS[d.getDay()]} ${MONTHS[d.getMonth()]} ${String(d.getDate()).padStart(2, ' ')} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())} ${d.getFullYear()}`
 }
 
-export type IdentityDeps = { platform?: NodeJS.Platform; read?: ProcRead }
+export type IdentityDeps = { platform?: NodeJS.Platform }
 
 /** A /proc token, as opposed to ps's text. A record written before Linux read /proc holds ps's text. */
 export const isProcToken = (s: string) => typeof s === 'string' && s.startsWith('linux:')
@@ -100,12 +98,11 @@ export const comparableStarts = (a: string, b: string) => isProcToken(a) === isP
 export function processStartTime(pid: number, deps: IdentityDeps = {}): string | null {
   if (!validPid(pid)) return null
   if ((deps.platform ?? process.platform) !== 'linux') return utcStartToken(psField(pid, 'lstart', true))
-  const read = deps.read ?? readText
-  const stat = procStat(pid, read)
+  const stat = procStat(pid)
   if (!stat) return null
   let boot: string
   try {
-    boot = read('/proc/sys/kernel/random/boot_id')
+    boot = readText('/proc/sys/kernel/random/boot_id')
       .replace(/[^0-9a-f]/gi, '')
       .slice(0, 12)
   } catch {
@@ -137,7 +134,7 @@ export function sameStart(stored: string, current: string | null): boolean {
 /** The process group of a live pid (stat field 5 on Linux, `ps -o pgid=` elsewhere), or null when it cannot be read. */
 export function processGroup(pid: number, deps: IdentityDeps = {}): number | null {
   if (!validPid(pid)) return null
-  if ((deps.platform ?? process.platform) === 'linux') return procStat(pid, deps.read ?? readText)?.pgid ?? null
+  if ((deps.platform ?? process.platform) === 'linux') return procStat(pid)?.pgid ?? null
   const out = psField(pid, 'pgid')
   return out && /^\d+$/.test(out) ? Number(out) : null
 }

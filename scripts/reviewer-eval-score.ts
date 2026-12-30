@@ -34,14 +34,12 @@ export type Case = {
 export type Finding = {
   id?: string
   severity?: string
-  category?: string
   file?: string
   line?: number
   summary?: string
   failure_scenario?: string
-  verdict?: string
 }
-export type Review = { reviewed?: unknown; findings?: Finding[]; not_checked?: unknown }
+export type Review = { findings?: Finding[] }
 
 export const LINE_SLACK = 10
 

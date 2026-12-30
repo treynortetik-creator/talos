@@ -44,12 +44,26 @@ enum CompanionColors {
   static let cream = NSColor(srgbRed: 0xF3 / 255.0, green: 0xE6 / 255.0, blue: 0xCF / 255.0, alpha: 1)
 }
 
-/// The bubble: black ground, cream text, a 1.5 px cream inner line, system font, one line (spec 3.4).
-final class CompanionBubbleView: NSView {
-  private let label = NSTextField(labelWithString: "")
-  var onClick: (() -> Void)?
+/// A view that says when the pointer comes onto it or leaves it.
+class CompanionHoverView: NSView {
   var onHoverChanged: ((Bool) -> Void)?
   private var tracking: NSTrackingArea?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let t = tracking { removeTrackingArea(t) }
+    let t = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self, userInfo: nil)
+    addTrackingArea(t)
+    tracking = t
+  }
+  override func mouseEntered(with event: NSEvent) { onHoverChanged?(true) }
+  override func mouseExited(with event: NSEvent) { onHoverChanged?(false) }
+}
+
+/// The bubble: black ground, cream text, a 1.5 px cream inner line, system font, one line (spec 3.4).
+final class CompanionBubbleView: CompanionHoverView {
+  private let label = NSTextField(labelWithString: "")
+  var onClick: (() -> Void)?
 
   static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
 
@@ -99,20 +113,11 @@ final class CompanionBubbleView: NSView {
     inner.stroke()
   }
 
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let t = tracking { removeTrackingArea(t) }
-    let t = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self, userInfo: nil)
-    addTrackingArea(t)
-    tracking = t
-  }
-  override func mouseEntered(with event: NSEvent) { onHoverChanged?(true) }
-  override func mouseExited(with event: NSEvent) { onHoverChanged?(false) }
   override func mouseUp(with event: NSEvent) { onClick?() }
 }
 
 /// Hover controls: the word line above Compose, the status list (with a count) and Open Talos.
-final class CompanionControlsView: NSView {
+final class CompanionControlsView: CompanionHoverView {
   let wordLabel = NSTextField(labelWithString: "")
   let composeButton: FirstMouseButton
   let openButton: FirstMouseButton
@@ -121,8 +126,6 @@ final class CompanionControlsView: NSView {
   var onCompose: (() -> Void)?
   var onStatus: (() -> Void)?
   var onOpen: (() -> Void)?
-  var onHoverChanged: ((Bool) -> Void)?
-  private var tracking: NSTrackingArea?
 
   override init(frame: NSRect) {
     composeButton = FirstMouseButton(title: "", target: nil, action: nil)
@@ -192,23 +195,5 @@ final class CompanionControlsView: NSView {
     wordLabel.frame = NSRect(x: 8, y: b + 10, width: bounds.width - 16, height: 16)
   }
 
-  override func draw(_ dirtyRect: NSRect) {
-    let path = NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10)
-    CompanionColors.ground.setFill()
-    path.fill()
-    CompanionColors.cream.setStroke()
-    let inner = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
-    inner.lineWidth = 1.5
-    inner.stroke()
-  }
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let t = tracking { removeTrackingArea(t) }
-    let t = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self, userInfo: nil)
-    addTrackingArea(t)
-    tracking = t
-  }
-  override func mouseEntered(with event: NSEvent) { onHoverChanged?(true) }
-  override func mouseExited(with event: NSEvent) { onHoverChanged?(false) }
+  override func draw(_ dirtyRect: NSRect) { CompanionTrayView.paintGround(bounds) }
 }

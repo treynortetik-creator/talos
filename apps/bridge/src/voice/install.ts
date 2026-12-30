@@ -51,7 +51,7 @@ export function createVoice(ctx: BridgeContext, opts: VoiceOptions = {}) {
   const route: VoiceRoute = new VoiceRoute({
     env,
     local,
-    say: (t, o, ms, signal) => sayToWav(t, o, ms, undefined, signal),
+    say: (t, o, ms, signal) => sayToWav(t, o, ms, signal),
     mac,
     warmCommand,
     warmLocal,

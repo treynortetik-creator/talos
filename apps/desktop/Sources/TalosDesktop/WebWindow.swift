@@ -298,16 +298,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   @objc private func retryNowClicked() { retryNow() }
 
-  /// Tests: the overlay is in the view tree.
-  var failureOverlayShownForTest: Bool { failureOverlay?.superview != nil }
-  func setLoadFailedForTest(_ v: Bool) { loadFailed = v }
   /// Tests: what the watchdog does to a page that stopped answering.
   func replaceWebViewForTest() { replaceWebView() }
-  /// Tests: the words the failure overlay shows.
-  var failureOverlayTextForTest: [String] {
-    func texts(_ v: NSView) -> [String] { (v as? NSTextField).map { [$0.stringValue] } ?? v.subviews.flatMap(texts) }
-    return failureOverlay.map(texts) ?? []
-  }
 
   // MARK: window
 
@@ -508,9 +500,6 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     terminal.show(in: wv, frame: frame)
   }
 
-  // The Edit menu (Cut, Copy, Paste, Select All, Undo) comes from `AppMenu`, which installs it for the whole app; this window
-  // no longer adds its own.
-
   // MARK: native -> page
 
   /// Sends now when the page has said `ready`; otherwise holds the message and sends it once, when the page is ready.
@@ -661,7 +650,15 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     case .runWitness(let thread, let id, let sha):
       guard signedIn, !shellPaneBarred else { break }
       runChannel.witness(threadId: thread, clientMsgId: id, scriptSha256: sha)
-    case .terminalResume, .pickFolder, .droppedFolder, .captureAck, .newPairCode, .controlsView, .macSettingsGet, .macSettingsSet, .macSettingsOpen: routeShellMessage(m)
+    case .terminalResume(let id): terminalResume(id)
+    case .pickFolder(let req, let start): pickFolder(req: req, start: start)
+    case .droppedFolder(let req): droppedFolder(req: req)
+    case .captureAck(let req, let ok, let reason): onCaptureAck?(req, ok, reason)
+    case .newPairCode: newPairCodeAsked()
+    case .controlsView(let rects): controlRects = rects; applyModal()
+    case .macSettingsGet: macSettingsAsked()
+    case .macSettingsSet(let req, let key, let value): macSettings.set(req: req, key: key, value: value)
+    case .macSettingsOpen(let section, let rect, let look, let row, let enter): macSettings.open(section, rect: rect, look: look, row: row, enter: enter)
     }
   }
 
@@ -751,7 +748,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     guard let relay, let url = navigationAction.request.url else { return decisionHandler(.cancel) }
     let main = navigationAction.targetFrame?.isMainFrame ?? true
     // inside a frame another host is never opened by a navigation WebKit cannot show to be the owner's own click (no public flag says so)
-    let d = main ? WebPolicy.decide(url, relay: relay) : WebPolicy.decideLinkInFrame(url, relay: relay, userInitiated: false)
+    let d = main ? WebPolicy.decide(url, relay: relay) : WebPolicy.decideSubframe(url, relay: relay)
     switch d {
     case .allow: decisionHandler(.allow)
     case .openExternally(let u):
@@ -972,12 +969,8 @@ extension WebController {
   /// say which device it is, the owner is asked before every pinned "Mac app" is revoked. The wipe happens only after the
   /// revoke worked, and the result says what really happened.
   func forgetThisMac(config: DesktopConfig) {
-    let a = NSAlert()
-    a.messageText = MacWords.disconnectTitle
-    a.informativeText = MacWords.disconnectBody
-    a.addButton(withTitle: MacWords.disconnectButton)
-    a.addButton(withTitle: "Cancel")
-    guard a.runModal() == .alertFirstButtonReturn else { return }
+    guard RemoveTalos.alert(MacWords.disconnectTitle, MacWords.disconnectBody, [MacWords.disconnectButton, "Cancel"]).runModal() == .alertFirstButtonReturn
+    else { return }
     Task {
       let id = await self.thisDeviceId()
       let outcome = await Task.detached { Self.revoke(config: config, id: id) }.value
@@ -985,11 +978,7 @@ extension WebController {
       var failed = outcome.kind == .failed
       var wipe = outcome.ok
       if outcome.kind == .needsName {
-        let ask = NSAlert()
-        ask.messageText = MacWords.disconnectAllTitle
-        ask.informativeText = MacWords.disconnectAllBody
-        ask.addButton(withTitle: MacWords.disconnectAllButton)
-        ask.addButton(withTitle: "Cancel")
+        let ask = RemoveTalos.alert(MacWords.disconnectAllTitle, MacWords.disconnectAllBody, [MacWords.disconnectAllButton, "Cancel"])
         if ask.runModal() == .alertFirstButtonReturn {
           let byName = await Task.detached { Self.revokeByName(config: config) }.value
           note = byName.note

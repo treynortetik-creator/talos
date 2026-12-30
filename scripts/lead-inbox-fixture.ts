@@ -2,8 +2,6 @@
 // the caller's own --jq over them with the real jq, so the script's filters are the ones under test. Never the real GitHub.
 //   <state>/visibility   what `gh repo view --json visibility` says (default PRIVATE)
 //   <state>/issues.json  the issues; <state>/comments-<n>.json each issue's comments
-//   <state>/fail-read    every read fails; <state>/fail-post  posting a comment fails (exit 1, as gh does on an HTTP error)
-//   <state>/slow-read    reading the comments takes a second more (widens a race between two callers)
 //   <state>/calls        one line per call: the method and the path
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,7 +16,6 @@ S='${state}'
 q="" method=GET path="" fields=()
 if [ "$1" = repo ]; then
   echo "GET repo-view" >> "$S/calls"
-  [ ! -f "$S/fail-read" ] || exit 1
   while [ $# -gt 0 ]; do [ "$1" = --jq ] && q="$2"; shift; done
   v="$(cat "$S/visibility" 2>/dev/null || echo PRIVATE)"
   printf '{"visibility":"%s"}' "$v" | jq -r "\${q:-.}"
@@ -43,8 +40,7 @@ out() { jq -r "\${q:-.}"; }
 [ -f "$S/issues.json" ] || echo '[]' > "$S/issues.json"
 case "$method $path" in
   "GET "repos/*/issues\\?labels=*)
-    [ ! -f "$S/fail-read" ] || exit 1
-    l="\${path#*labels=}" l="\${l%%&*}"
+      l="\${path#*labels=}" l="\${l%%&*}"
     jq --arg l "$l" '[.[] | select(any(.labels[]; .name == $l))]' "$S/issues.json" | out ;;
   "POST "repos/*/labels) touch "$S/label-$(field name)"; echo '{}' | out ;;
   "POST "repos/*/issues)
@@ -54,13 +50,10 @@ case "$method $path" in
     echo '[]' > "$S/comments-$n.json"
     printf '{"number":%s}' "$n" | out ;;
   "GET "repos/*/issues/*/comments*)
-    [ ! -f "$S/fail-read" ] || exit 1
-    n="\${path#*/issues/}" n="\${n%%/*}"
+      n="\${path#*/issues/}" n="\${n%%/*}"
     [ -f "$S/comments-$n.json" ] || { echo "HTTP 404" >&2; exit 1; }
-    out < "$S/comments-$n.json"
-    [ ! -f "$S/slow-read" ] || sleep 1 ;; # a slow GitHub: two callers both read before either posts
+    out < "$S/comments-$n.json" ;;
   "POST "repos/*/issues/*/comments)
-    [ ! -f "$S/fail-post" ] || { echo "HTTP 502" >&2; exit 1; }
     n="\${path#*/issues/}" n="\${n%%/*}"
     [ -f "$S/comments-$n.json" ] || { echo "HTTP 404" >&2; exit 1; }
     id=$((1000 + 7 * $(jq length "$S/comments-$n.json")))

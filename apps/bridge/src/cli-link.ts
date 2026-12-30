@@ -29,8 +29,6 @@ export type CallOptions = {
   proof?: ThreadProof
   /** Run from a real terminal (the flag agent-cli.ts judges by); sent so the hub's outside-text rule treats it the same way. */
   terminal?: boolean
-  /** Where the bridge's notice goes when it let the command through with a warning (default: stderr). */
-  onWarning?: (line: string) => void
 }
 
 /** The proof a command run inside a thread session carries (the session's own env); none for Main or the owner's terminal. */
@@ -95,7 +93,7 @@ export async function callBridge(
     sock.on('close', () => finish(undefined))
   })
   if (!result) throw written ? new AnswerLostError() : new BridgeNotRunningError()
-  if (result.warning) (o.onWarning ?? ((l: string) => process.stderr.write(`${l}\n`)))(result.warning)
+  if (result.warning) process.stderr.write(`${result.warning}\n`)
   if (result.ok) {
     return result.data
   }

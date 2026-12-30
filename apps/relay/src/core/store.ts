@@ -29,11 +29,19 @@ import {
   outboxDueRows,
   unreadableOwner,
 } from './outbox-rows.ts'
-import { OWNER_FRAME_SQL, WORK_FRAME_SQL } from './outbox-sql.ts'
 import { dropPushLast } from './push-last.ts'
 import { WentBack } from './went-back.ts'
 
 export type { MediaRow } from './media-blobs.ts'
+
+/**
+ * Owner frames that wait for the Mac (D38): everything stored for both sides, and the owner's own content that is
+ * bridge-only: a share, a Reply or Approve tapped on a notification (`native.act`), and a settings change that carries
+ * the bug webhook address (`config.patch`, kept from devices by hub-config.ts).
+ */
+const OWNER_FRAME_SQL =
+  "(e.audience = 'both' or (e.audience = 'bridge' and o.type in ('share.item', 'native.act', 'config.patch')))"
+const WORK_FRAME_SQL = "'hook.event', 'hook.digest', 'peer.message'"
 
 export type Audience = 'app' | 'bridge' | 'both'
 export type StoredFrame = Record<string, unknown> & {
@@ -145,16 +153,6 @@ export class Store {
       )
       .all(since, limit) as Array<{ frame_id: string; body: Buffer }>
     return rows.map((r) => this.openEvent(r))
-  }
-
-  countAppEventsAfter(since: number): number {
-    return (
-      this.db
-        .prepare("select count(*) n from core_events where seq > ? and audience in ('app', 'both')")
-        .get(since) as {
-        n: number
-      }
-    ).n
   }
 
   maxSeq(): number {
@@ -479,11 +477,6 @@ export class Store {
       ...openJson<CardT>(this.crypto, r.card, `core_cards:${r.id}`),
       relay_expires_at: new Date(r.expires_at).toISOString(),
     }))
-  }
-  pendingCardsExpiringBy(ts: number): Array<{ id: string; expires_at: number }> {
-    return this.db
-      .prepare("select card_id id, expires_at from core_cards where state = 'pending' and expires_at <= ?")
-      .all(ts) as Array<{ id: string; expires_at: number }>
   }
   allPendingCards(): Array<{ id: string; expires_at: number }> {
     return this.db.prepare("select card_id id, expires_at from core_cards where state = 'pending'").all() as Array<{
@@ -916,12 +909,12 @@ export class Store {
     bufferMs: number
     dedupMs: number
     /** The card an owner frame decides, if it decides one. A decided card is kept while such a frame is still queued. */
-    decisionCard?: (type: string, body: StoredFrame) => string | undefined
-    keepFrames?: string[] // outbox frame ids whose report is not made yet: kept for a later sweep
-    /** The sweep's one "now"; defaults to the clock. */
-    now?: number
+    decisionCard: (type: string, body: StoredFrame) => string | undefined
+    keepFrames: string[] // outbox frame ids whose report is not made yet: kept for a later sweep
+    /** The sweep's one "now". */
+    now: number
   }): { mediaIds: string[]; events: number; problemsDropped: number } {
-    const now = args.now ?? this.clock.now()
+    const now = args.now
     const cutoff = now - args.bufferMs
     const tx = this.db.transaction(() => {
       // Bug reports the Mac has not taken stay past the buffer, and so does each one's screenshot (held-problems.ts).
@@ -931,7 +924,7 @@ export class Store {
         now,
         cutoff,
       )
-      keepSeqs.push(...seqsOfFrames(this.db, args.keepFrames ?? []))
+      keepSeqs.push(...seqsOfFrames(this.db, args.keepFrames))
       // A relay that swept before the app floor existed: today's floor is the mark to start from ('0': none pruned).
       if (this.getState('app_floor') === null) this.setState('app_floor', String(this.floor() ?? 0))
       // Look through expired rows only. Otherwise max(seq) can walk back through the whole live buffer.
@@ -973,19 +966,17 @@ export class Store {
       // The report of a lost card decision comes 7 days after the decision, which can be well after the card was made, and
       // it reads the card to see whether the Mac did decide it: so a card stays while a decision about it is still queued.
       const held = new Set<string>()
-      if (args.decisionCard) {
-        const queued = this.db
-          .prepare(
-            `select o.frame_id, o.type, e.body from core_outbox o join core_events e on e.seq = o.seq
-             where o.type in ('card.resolve', ?) and ${OWNER_FRAME_SQL}`,
-          )
-          .all(NATIVE_ACT_TYPE) as Array<{ frame_id: string; type: string; body: Buffer }>
-        for (const q of queued) {
-          try {
-            const id = args.decisionCard(q.type, this.openEvent({ frame_id: q.frame_id, body: q.body }))
-            if (id) held.add(id)
-          } catch {} // a row that no longer opens decides nothing here
-        }
+      const queued = this.db
+        .prepare(
+          `select o.frame_id, o.type, e.body from core_outbox o join core_events e on e.seq = o.seq
+           where o.type in ('card.resolve', ?) and ${OWNER_FRAME_SQL}`,
+        )
+        .all(NATIVE_ACT_TYPE) as Array<{ frame_id: string; type: string; body: Buffer }>
+      for (const q of queued) {
+        try {
+          const id = args.decisionCard(q.type, this.openEvent({ frame_id: q.frame_id, body: q.body }))
+          if (id) held.add(id)
+        } catch {} // a row that no longer opens decides nothing here
       }
       this.db
         .prepare(

@@ -24,7 +24,7 @@ type DbConn = {
   last_event_at: number | null
 }
 
-export function toConn(r: DbConn): ConnRow {
+function toConn(r: DbConn): ConnRow {
   return {
     id: r.id,
     integration: r.integration,
@@ -156,9 +156,15 @@ export function updateConn(
 export function deleteConn(rt: HooksRuntime, id: string): void {
   const db = rt.services.db
   db.transaction(() => {
-    for (const t of ['hooks_inbound', 'hooks_deliveries', 'hooks_claims', 'hooks_poll_state', 'hooks_peer_links'])
+    for (const t of [
+      'hooks_inbound',
+      'hooks_deliveries',
+      'hooks_claims',
+      'hooks_poll_state',
+      'hooks_peer_links',
+      'hooks_peer_frames',
+    ])
       db.prepare(`delete from ${t} where conn_id = ?`).run(id)
-    db.prepare('delete from hooks_peer_frames where conn_id = ?').run(id)
     db.prepare("delete from hooks_dedup where key like ? escape '\\'").run(`%:${id}:%`)
     db.prepare('delete from hooks_connections where id = ?').run(id)
   })()

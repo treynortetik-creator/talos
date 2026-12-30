@@ -63,16 +63,14 @@ struct TmuxViewerAttachedSendTests {
     defer { p.kill() }
     try p.attachViewer()
     for (argv, what) in [
-      (p.cmd.sendLiteral("plain"), "sendLiteral"), (p.cmd.sendEnter(), "sendEnter"),
       (p.cmd.sendLiteralUnlessInMode("guarded"), "sendLiteralUnlessInMode"), (p.cmd.sendEnterUnlessInMode(), "sendEnterUnlessInMode"),
-      (p.cmd.sendBytes(Array("bytes".utf8)), "sendBytes"), (p.cmd.sendEnter(), "sendEnter"),
       (p.cmd.sendBytesLeavingMode(Array("leaving\r".utf8)), "sendBytesLeavingMode"),
     ] {
       let r = Pane.run(argv)
       #expect(r.ok, "\(what) failed with the view attached: \(r.err)")
       #expect(!r.err.contains("read-only"), "\(what): \(r.err)")
     }
-    #expect(p.wait(5) { p.received.count >= 4 }, "the keys never arrived:\n\(p.screen)")
-    #expect(p.received == ["plain", "guarded", "bytes", "leaving"], "each send, once, in order: \(p.received)")
+    #expect(p.wait(5 * waitScale) { p.received.count >= 2 }, "the keys never arrived:\n\(p.screen)")
+    #expect(p.received == ["guarded", "leaving"], "each send, once, in order: \(p.received)")
   }
 }

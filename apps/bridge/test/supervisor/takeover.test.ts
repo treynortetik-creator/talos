@@ -30,7 +30,6 @@ describe('the takeover check', () => {
       kind: 'interactive',
       pid,
       sessionId: null,
-      status: null,
       cwd: null,
     }))
     const b = checkTakeover(base({ agents, proc: (p) => procs[p] ?? null }))

@@ -63,7 +63,7 @@ type Ctl = {
   /** `agent_stop`: the task id handed to `TaskStop`. */
   agentId?: string
 }
-type Ticket = { toModel: string; exp: number; controlId: string; inFlight: boolean }
+type Ticket = { toModel: string; exp: number }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 /** A `TaskStop` target: one printable line of at most 80 characters (the protocol's AgentId rule). */
@@ -163,7 +163,7 @@ export class ControlRunner {
    */
   async allowsSwitch(e: { to_model?: unknown; source?: unknown; requested_model?: unknown }): Promise<boolean> {
     const t = this.ticket
-    if (!t?.inFlight) return false
+    if (!t) return false
     const now = await this.engine.clock.now()
     if (this.ticket !== t) return false // spent or burned while we asked the clock
     if (now > t.exp) {
@@ -410,13 +410,13 @@ export class ControlRunner {
     const exp = Math.min(Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY, now + SWITCH_TIMEOUT_MS)
     if (exp <= now) return fail(c.id, 'args_invalid', 'That approval expired.')
     if (this.ticket) return fail(c.id, 'model_switch_pending', 'Another switch is still waiting.')
-    const ticket: Ticket = { toModel: tk.to_model, exp, controlId: c.id, inFlight: false }
+    const ticket: Ticket = { toModel: tk.to_model, exp }
     this.ticket = ticket
     const burn = () => {
       if (this.ticket === ticket) this.ticket = undefined
       void this.engine.fallback?.ticket.clear().catch(() => {})
     }
-    ticket.inFlight = true // from here a PreModelSwitch for this model may be allowed, once
+    // from here a PreModelSwitch for this model may be allowed, once,
     // and the kit's settings hook allows it the same way when this plugin's own PreModelSwitch hook is skipped
     try {
       // the session's own id: another session's `/model` (a thread session, the same Talos home) must not spend it

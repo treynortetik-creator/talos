@@ -31,7 +31,7 @@ import sys
 import tempfile
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 import label_font
 from scipy import ndimage
 
@@ -52,13 +52,12 @@ SCALES = {2: (192, 208), 1: (96, 104)}    # cell px per scale
 ANCHOR = {2: (96, 200), 1: (48, 100)}     # feet anchor (x centre, y of the sole line) per scale; companion.json carries the 2x one
 STROKE = {2: 1.5, 1: 1.0}                 # outer keyline px per scale (0.75 pt and 1 pt): half of the first version (3 and 2)
 OUTER_K = 0.5                             # the render's own outer line (part against background) is this fraction of its old width; inner part lines keep theirs
-STROKE_ROWS = 1                           # opaque (alpha >= 128) rows the stroke adds below the sole, at both scales
 COLS = 8
 MINI = {2: 88, 1: 44}
 MINI_RING = {2: 3, 1: 2}
 CELL2_RENDER = 232                        # px per 7.2 BU at 2x, from `measure`: the largest even cell every pose fits (width and height)
-BUST_CENTER_Z = 3.45                      # BU, the bust circle's centre: high enough that the whole crest clears the ring, low enough that the core stays in (was 3.30; core_reach guards that)
-BUST_RADIUS_BU = 2.25                     # was 1.86, which cut the crest: it reaches 2.0 BU from the old centre (see crest_reach)
+BUST_CENTER_Z = 3.45                      # BU, the bust circle's centre: high enough that the whole crest clears the ring, low enough that the core stays in (was 3.30; the core guard in part_reach checks that)
+BUST_RADIUS_BU = 2.25                     # was 1.86, which cut the crest: it reaches 2.0 BU from the old centre (see part_reach)
 BUST_LINE_K = 2.4                         # part lines of the bust are this many times heavier
 SUPER = {2: 3, 1: 4}                      # supersampling per scale (area average back down)
 
@@ -236,36 +235,6 @@ def walk_shift(frames, y0, sc):
     return max(sole_row(load(fp)) for fp in frames) - (y0 + ANCHOR[sc][1])
 
 
-def cells_for(names, work, cell2=CELL2_RENDER):
-    """a preview: render and finish just these atlas clips (by atlas name, e.g. 'running-right', 'sleep-loop') exactly as build_main would
-    (same window, anchoring, stroke) and return {scale: {name: [RGBA cell, ...]}}; nothing is written"""
-    rows = {r[0]: r for r in TC.ATLAS_ROWS}
-    dclips = ['d_idle'] + [rows[n][3] for n in names]
-    out = {}
-    for sc in (2, 1):
-        cell = cell2 if sc == 2 else cell2 // 2
-        rdir = os.path.join(work, 'r%dx' % sc)
-        fdir = os.path.join(work, 'f%dx' % sc)
-        meta = render_pass(dclips, rdir, cell, SUPER[sc])
-        compose(rdir, fdir, dclips, cell, outer_k=OUTER_K)
-        w, h = SCALES[sc]
-        x0, y0 = window_origin(meta, load(frames_of(fdir, 'd_idle')[0]), sc)
-        out[sc] = {}
-        fy0s = {}
-        for n in names:
-            cells = []
-            if n in WALKS:
-                fy0s[(n, 'shift')] = walk_shift(frames_of(fdir, rows[n][3]), y0, sc)
-            if n in HOLD_ANCHOR:
-                fy0s[(n, 'hold')] = hold_y0(frames_of(fdir, rows[n][3]), sc)
-            for c, fp in enumerate(frames_of(fdir, rows[n][3])):
-                full = load(fp)
-                fy0s[(n, c)] = frame_y0(n, c, full, y0, sc, fy0s)
-                cells.append(tidy(with_stroke(cut(full, x0, fy0s[(n, c)], w, h), STROKE[sc])))
-            out[sc][n] = cells
-    return out
-
-
 def build_main(work, out, cell2, only=None):
     """only='life' / 'loops': render just the antics sheet / the idle life loops (d_idle for the window, then those clips) and write only
     that sheet: a preview in a minute instead of the full build"""
@@ -385,14 +354,6 @@ def part_reach(rdir, clip, x0, y0, size, k, ppb, names, what):
     return reach
 
 
-def crest_reach(rdir, clip, x0, y0, size, k, ppb):
-    return part_reach(rdir, clip, x0, y0, size, k, ppb, CREST_PARTS, 'crest')
-
-
-def core_reach(rdir, clip, x0, y0, size, k, ppb):
-    return part_reach(rdir, clip, x0, y0, size, k, ppb, CORE_PARTS, 'core')
-
-
 def build_mini(work, out, cell2):
     for sc in (2, 1):
         size = MINI[sc]
@@ -409,16 +370,12 @@ def build_mini(work, out, cell2):
         ring = MINI_RING[sc]
         r_out = size / 2 - 1.0
         r_in = r_out - ring
-        reach = crest_reach(rdir, 'd_bust', x0, y0, size, SUPER[sc], real_ppb)
-        print('crest reach %dx (px from the centre, ring starts at %.1f): %s' % (sc, r_in, ' '.join('%.1f' % r for r in reach)))
-        if max(reach) > r_in:
-            raise SystemExit('crest clipped at %dx: bust %s reaches %.1f px from the centre, the inner ring starts at %.1f' % (
-                sc, [i for i, r in enumerate(reach) if r > r_in], max(reach), r_in))
-        creach = core_reach(rdir, 'd_bust', x0, y0, size, SUPER[sc], real_ppb)
-        print('core reach %dx (px from the centre, ring starts at %.1f): %s' % (sc, r_in, ' '.join('%.1f' % r for r in creach)))
-        if max(creach) > r_in:
-            raise SystemExit('core clipped at %dx: bust %s reaches %.1f px from the centre, the inner ring starts at %.1f' % (
-                sc, [i for i, r in enumerate(creach) if r > r_in], max(creach), r_in))
+        for what, parts in (('crest', CREST_PARTS), ('core', CORE_PARTS)):
+            reach = part_reach(rdir, 'd_bust', x0, y0, size, SUPER[sc], real_ppb, parts, what)
+            print('%s reach %dx (px from the centre, ring starts at %.1f): %s' % (what, sc, r_in, ' '.join('%.1f' % r for r in reach)))
+            if max(reach) > r_in:
+                raise SystemExit('%s clipped at %dx: bust %s reaches %.1f px from the centre, the inner ring starts at %.1f' % (
+                    what, sc, [i for i, r in enumerate(reach) if r > r_in], max(reach), r_in))
         outer, inner = circle_mask(size, r_out, r_in)
         sheet = np.zeros((size, 4 * size, 4), np.uint8)
         fl = frames_of(fdir, 'd_bust')
@@ -456,19 +413,14 @@ def manifest():
     for name, src, loop, still, seq in TC.ATLAS_ALIASES:
         row = next(r for r in TC.ATLAS_ROWS if r[0] == src)
         clips[name] = {'atlas': row[1], 'row': row[2], 'frames': [[c, ms] for c, ms in seq], 'loop': loop, 'still': still}
+    rows, cols = atlas_dims()
     return {
         'v': 1,
         'cell': {'2x': list(SCALES[2]), '1x': list(SCALES[1])},
         'anchor': list(ANCHOR[2]),
         'clips': clips,
         'atlases': {
-            'talos': {'grid': [COLS, 9], 'files': {'2x': 'talos-2x.png', '1x': 'talos-1x.png'}},
-            'talos-ext': {'grid': [COLS, 3], 'files': {'2x': 'talos-ext-2x.png', '1x': 'talos-ext-1x.png'}},
-            LIFE_ATLAS: {'grid': [COLS, ATLAS_ROWS_N[LIFE_ATLAS]], 'files': {'2x': 'talos-life-2x.png', '1x': 'talos-life-1x.png'}},
-            LOOPS_ATLAS: {'grid': [TC.LOOP_COLS, ATLAS_ROWS_N[LOOPS_ATLAS]], 'files': {'2x': 'talos-loops-2x.png', '1x': 'talos-loops-1x.png'}},
-            **{a: {'grid': [ATLAS_COLS[a], ATLAS_ROWS_N[a]], 'files': {'2x': '%s-2x.png' % a, '1x': '%s-1x.png' % a}} for a in ACTS_ATLASES},
-            **({TREE_ATLAS: {'grid': [SEASON_ATLAS_COLS[TREE_ATLAS], SEASON_ATLAS_ROWS_N[TREE_ATLAS]],
-                             'files': {'2x': 'talos-tree-2x.png', '1x': 'talos-tree-1x.png'}}} if SEASON == 'christmas' else {}),
+            **{a: {'grid': [cols[a], rows[a]], 'files': {'2x': '%s-2x.png' % a, '1x': '%s-1x.png' % a}} for a in rows},
             'ember': {'grid': [len(TC.EMBER_ROWS), 1], 'files': {'2x': 'ember-2x.png', '1x': 'ember-1x.png'}},
             'mini': {'grid': [4, 1], 'cell': {'2x': [MINI[2], MINI[2]], '1x': [MINI[1], MINI[1]]},
                      'states': list(TC.MINI_STATES), 'files': {'2x': 'mini-2x.png', '1x': 'mini-1x.png'}},

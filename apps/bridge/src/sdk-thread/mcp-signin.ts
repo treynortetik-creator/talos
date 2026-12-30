@@ -12,12 +12,10 @@
 import { MCP_PASTED_TOO_LONG, MCP_PASTED_WIRE_MAX } from '@talos-app/protocol'
 import type { SdkMcpInfo } from './slash.ts'
 
-/** The one place the two operations are named. `/mcp <verb> ...` and the wire names the Tools tab uses both read these. */
+/** The one place the two operations are named: the verbs of `/mcp <verb> ...`. */
 export const MCP_SIGN_IN = {
   startVerb: 'signin',
   completeVerb: 'signin-done',
-  startWire: 'mcp_sign_in_start',
-  completeWire: 'mcp_sign_in_complete',
 } as const
 
 /**
@@ -30,11 +28,10 @@ export const MCP_PASTE_MAX = MCP_PASTED_WIRE_MAX
 export const MCP_AUTH_URL_MAX = 2000
 const NAME_LOG_MAX = 80
 /**
- * How long the host spends on one SDK call of a sign-in, and how many a complete can make (status, hand over, reconnect, status).
+ * How long the host spends on one SDK call of a sign-in; a complete makes four (status, hand over, reconnect, status).
  * Four calls of 8 s are 32 s: inside the bridge's 40 s wait (session/sdk-main-command.ts) and the app's 45 s (protocol).
  */
 export const MCP_SIGN_IN_CALL_MS = 8_000
-export const MCP_SIGN_IN_CALLS = 4
 /** How long a started sign-in's redirect is remembered for the paste check: no longer than the CLI's own pending flow. */
 export const MCP_SIGN_IN_FLOW_MS = 10 * 60_000
 

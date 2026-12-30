@@ -20,7 +20,6 @@ export const appShow: ToolRecord = {
   headless: false,
   ...NOT_FOR_WORKERS,
   instructions: APP_INSTRUCTIONS,
-  told: [],
   liveOnly: true,
   description:
     'Show the app view of a connector result in a thread. Call it after a Talos note gives a capture id, when the result is worth seeing.',
@@ -48,8 +47,6 @@ export const appResult: ToolRecord = {
   group: 'apps',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description: 'Refuse an app request you were told about and cannot run: ok must be false.',
   inputSchema: {
@@ -77,8 +74,6 @@ export const listApps: ToolRecord = {
   group: 'apps',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description: 'The apps the owner approved: label, server, which tools show a view, and which tools an app may call.',
   inputSchema: { type: 'object', properties: {} },

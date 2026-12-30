@@ -31,6 +31,7 @@ import {
   onInterrupt,
   parseArgs,
   runGroup,
+  runMain,
   safePart,
   saveIndex,
   signalable,
@@ -96,9 +97,8 @@ async function waitRelay(url, port, ms, gone) {
 }
 
 const RELAY_TRIES = 3
-// the time a relay gets to answer /healthz; a test shortens it
-const relayWaitMs =
-  Number(process.env.TALOS_VERIFY_RELAY_WAIT_MS) > 0 ? Number(process.env.TALOS_VERIFY_RELAY_WAIT_MS) : 30_000
+// the time a relay gets to answer /healthz
+const relayWaitMs = 30_000
 
 async function main() {
   const args = parseArgs(process.argv.slice(2), { repeatable: ['cli', 'run', 'expect-text'] })
@@ -309,20 +309,4 @@ async function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  main().then(
-    (c) => process.exit(c),
-    (e) => {
-      if (e instanceof Usage) {
-        console.error(`verify: ${e.message}`)
-        process.exit(EXIT.usage)
-      }
-      if (e instanceof Unreachable) {
-        console.error(`verify: SURFACE NOT REACHED: ${e.message}`)
-        process.exit(EXIT.unreachable)
-      }
-      console.error(`verify: unexpected error: ${e?.stack ?? e}`)
-      process.exit(EXIT.failed)
-    },
-  )
-}
+if (import.meta.url === `file://${process.argv[1]}`) runMain(main)

@@ -7,9 +7,6 @@ public enum LocalChatBanner {
   public static let buttonTitle = "Add invite link"
   /// The one line on the "unavailable" screen, which keeps its own Start Talos button and leaves joining to the strip.
   public static let unavailable = "The chat can't open right now. Press Start Talos."
-
-  /// Only while there is no server. With one, the full app opens instead of this window.
-  public static func isShown(relayConfigured: Bool) -> Bool { !relayConfigured }
 }
 
 /// The strip above the same window while Claude is signed out: a message sent now gets no answer, and the button is the way out of that.

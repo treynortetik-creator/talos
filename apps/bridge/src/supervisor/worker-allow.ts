@@ -10,8 +10,6 @@ import type { WorkerInputs } from './worker-spec.ts'
 
 type Json = Record<string, unknown>
 
-export { lockedAlwaysRules }
-
 /**
  * The rules that let a thread session working in a folder of its own edit the shared memory in the agent folder without a card: the
  * wiki notes, the learnings and the daily logs (`memory/YYYY-MM-DD.md`). Built like the state file's rules (as given and as it really

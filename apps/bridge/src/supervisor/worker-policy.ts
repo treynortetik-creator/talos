@@ -450,7 +450,6 @@ export function withInstructionFiles(settings: Json): Json {
 
 // ---- the privilege ceiling ----------------------------------------------------------------------------------------------------
 
-export const CEILING_CODE = 'mode_escalation_denied'
 export type CeilingAxis = 'permission_mode' | 'mcp' | 'deny_rules'
 export type CeilingDenial = { axis: CeilingAxis; detail: string }
 
@@ -946,15 +945,6 @@ export function mainDefaultMode(
 }
 
 // ---- folders ------------------------------------------------------------------------------------------------------------------
-export {
-  existingSubThreadFolder,
-  ownSubThreadFolder,
-  prepareSubThreadFolder,
-  subThreadCheck,
-  subThreadFence,
-  subThreadProblem,
-  subThreadTarget,
-} from './sub-thread-folder.ts'
 
 /**
  * The folder re-check before every start: resolved, an existing folder under the owner's home (not the home itself), not inside

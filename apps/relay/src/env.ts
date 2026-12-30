@@ -94,11 +94,6 @@ const base = z.object({
   APNS_BUNDLE_ID: z.string().optional(),
   BUFFER_DAYS: int(7, 1, 90),
   MEDIA_MAX_MB: int(50, 1, 50),
-  /**
-   * How often a scheduler alert held by the quiet window is looked at again (seconds). The browser suite runs it faster;
-   * never slower than the default, never under 5 s.
-   */
-  SCHEDULE_ALERT_HOLD_POLL_S: int(60, 5, 60),
   /** Uploads one owner may make in an hour. */
   MEDIA_UPLOADS_PER_HOUR: int(300, 1, 100_000),
   /** Megabytes of owner uploads in any 24 hours before the relay answers 429. Share uploads have their own budget and also stop at this limit. */

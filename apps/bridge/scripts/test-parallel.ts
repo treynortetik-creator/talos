@@ -2,13 +2,8 @@
 // `bun test`, one process per test file, a few at a time:
 //   bun run apps/bridge/scripts/test-parallel.ts [--jobs N] [--file-timeout SECONDS] [--only PREFIX | --skip PREFIX]
 //     [--shard K/N [--pile-tools T1|T2|... [--macos-only LIST] [--needs]]] [--files LIST] [dir]
-// Bun 1.3 runs every file in one process, one after another. The bridge suite spends nearly all of its time waiting on
-// real child processes and timers, so files side by side finish in a fraction of the time (docs/CI-LOCAL.md has the numbers).
-//
-// This replaces nothing but the scheduling: same files, same `bun test`, same exit-code gate. A file in its own process is
-// stricter than a shared one, because it cannot lean on what an earlier file left behind. It fails closed: a run is green
-// only if every file it found exited 0 AND reported at least one test, so a crash at load, a file that lost its tests and
-// a killed process are all red. `dir` defaults to the bridge package; the tests point it at fixtures.
+// It fails closed: a run is green only if every file it found exited 0 AND reported at least one test. `dir` defaults to the
+// bridge package; the tests point it at fixtures.
 //
 // A file also gets a wall-clock limit, 5 minutes unless --file-timeout <seconds> or BUN_TEST_FILE_TIMEOUT says otherwise
 // (the flag wins). Bun's own test timeout is a timer inside the process, so a file stuck in one synchronous call (a filesystem call
@@ -38,14 +33,9 @@
 // path per line, from the folder under test) the files that mean something only on macOS (scripts/ci-local/macos-only.sh), and
 // each of those needs `macos`, so a pile without it (a Linux machine's) never gets one. Without --pile-tools the piles are exactly what they were.
 //
-// There is no retry: a file that fails fails (the owner's rule; scripts/ci-no-retries.test.ts). The old --retry-failed is read as the folder to test and refused.
-//
 // TALOS_TEST_JUNIT_DIR (CI's check, scripts/ci-test-results.ts): each file's per-test report, bun's junit, as <name>.xml there
 // (<name> is the file's path with / made _). a file that ended without a report (a crash, the file limit) leaves <name>.crashed holding its path.
 
-// A test's default timeout goes from 5 to 20 seconds here. That timeout only catches a hang: several real-process tests take
-// 2 to 4 seconds alone and more with files beside them, and it fired on tests that passed every assertion. A test that sets
-// its own timeout, every assertion and every wait inside a test stay exactly as written.
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -69,7 +59,7 @@ function removeTmp(dir: string): void {
   }
 }
 
-// Bun's own default: *.test.*, *_test.*, *.spec.*, *_spec.* with these extensions, anywhere but node_modules. A test in
+// Bun's own default: *.test.*, *_test.*, *.spec.*, *_spec.* with these extensions, anywhere but node_modules.
 // Keep this list in step with what `bun test` itself picks up (no test compares them now).
 const TEST_FILE = /(\.test|_test|\.spec|_spec)\.(js|jsx|ts|tsx|mjs|cjs|mts|cts)$/
 // scaled by TALOS_TEST_TIME_FACTOR (scripts/gate.sh: 3 on a machine with 4 cores or fewer), as the file's wall-clock limit is
@@ -77,6 +67,7 @@ const TIME_FACTOR = (() => {
   const n = Number(process.env.TALOS_TEST_TIME_FACTOR)
   return Number.isFinite(n) && n >= 1 ? n : 1
 })()
+// A test's default timeout goes from 5 to 20 seconds: it only catches a hang, and real-process tests take 2 to 4 seconds alone.
 const HANG_MS = 20_000 * TIME_FACTOR
 // About 1.9 times the slowest file that passes. Over 60 CI check logs (2026-11), the slowest passing files were
 // test/schedules/thread-schedules.test.ts (p50 99 s, p90 128 s, max 159 s) and test/schedules/job-memory.test.ts (max 140 s),
@@ -182,7 +173,6 @@ export function failedTests(output: string): string[] {
   return [...output.matchAll(/^\(fail\) (.*?)(?: \[[\d.]+m?s\])?$/gm)].map((m) => m[1] as string)
 }
 
-/** The number of tests a `bun test` run says it ran, or null when it never got as far as saying so. */
 /**
  * What the summary keeps of a failed file's output, so a flake seen once in a long log can still be read: the failing tests'
  * names; the error block of the first one, found backwards from its "(fail)" line to the error that precedes it (an error a
@@ -209,6 +199,7 @@ export function failureSummary(output: string, maxLines = 12): string[] {
   return [...failedTests(output).map((n) => `(fail) ${n}`), ...block, ...after]
 }
 
+/** The number of tests a `bun test` run says it ran, or null when it never got as far as saying so. */
 export function testsRan(output: string): number | null {
   const m = /^Ran (\d+) tests? across \d+ files?\./m.exec(output)
   return m ? Number(m[1]) : null
@@ -449,25 +440,17 @@ async function main(argv: string[]): Promise<number> {
   }
   // the measured seconds of the bridge's own files (see the header); another folder (a test's fixtures) is dealt by size
   const secondsTable = join(dirname(import.meta.path), 'file-seconds.tsv')
-  const weights = new Map<string, number>()
-  {
-    const sized = found.map((name) => ({ name, size: statSync(join(root, name)).size }))
-    const useTable = root === resolve(dirname(import.meta.path), '..') && existsSync(secondsTable)
-    for (const f of useTable
-      ? weigh(sized, readFileSync(secondsTable, 'utf8'))
-      : sized.map((x) => ({ ...x, weight: x.size })))
-      weights.set(f.name, f.weight)
-  }
+  const sized = found.map((name) => ({ name, size: statSync(join(root, name)).size }))
+  const useTable = root === resolve(dirname(import.meta.path), '..') && existsSync(secondsTable)
+  const weighed = useTable
+    ? weigh(sized, readFileSync(secondsTable, 'utf8'))
+    : sized.map((x) => ({ ...x, weight: x.size }))
+  const weights = new Map(weighed.map((f) => [f.name, f.weight]))
   const files =
     shardN === 1
       ? found
       : shard(
-          found.map((name) => ({
-            name,
-            size: statSync(join(root, name)).size,
-            weight: weights.get(name),
-            needs: needs.get(name),
-          })),
+          weighed.map((f) => ({ ...f, needs: needs.get(f.name) })),
           shardK,
           shardN,
           pileTools,
@@ -489,20 +472,16 @@ async function main(argv: string[]): Promise<number> {
   const weight = (f: string) => weights.get(f) ?? 0
   const queue = [...files].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : 1))
   const results: Result[] = []
-  const pool = async (list: string[], each: (file: string) => Promise<void>) => {
-    const q = [...list]
-    await Promise.all(
-      Array.from({ length: Math.min(jobs, q.length) }, async () => {
-        for (let file = q.shift(); file !== undefined; file = q.shift()) await each(file)
-      }),
-    )
-  }
-  await pool(queue, async (file) => {
-    const r = await runFile(root, file, tmp, limit)
-    results.push(r)
-    // A file's whole output at once, so two files never interleave in the log.
-    process.stdout.write(`\n${r.file}: exit ${r.code}\n${r.output}`)
-  })
+  await Promise.all(
+    Array.from({ length: Math.min(jobs, queue.length) }, async () => {
+      for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
+        const r = await runFile(root, file, tmp, limit)
+        results.push(r)
+        // A file's whole output at once, so two files never interleave in the log.
+        process.stdout.write(`\n${r.file}: exit ${r.code}\n${r.output}`)
+      }
+    }),
+  )
   const failed = (r: Result) => r.timedOut || r.code !== 0 || !r.ran
   removeTmp(tmp)
   const bad = results

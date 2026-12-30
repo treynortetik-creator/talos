@@ -16,8 +16,6 @@ final class NetworkPathGate: NetworkPathWaiting {
     private(set) var isSatisfied: Bool
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    var waiterCount: Int { waiters.count }
-
     init(satisfied: Bool = false) { isSatisfied = satisfied }
 
     /// The monitor's latest word.

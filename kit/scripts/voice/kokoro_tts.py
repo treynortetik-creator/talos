@@ -104,10 +104,7 @@ def main():
     args = sys.argv[1:]
     MODELS_OVERRIDE = take_flag(args, "--models")
     flag_voice = take_flag(args, "--voice")
-    if args and args[0] == "--serve":
-        serve(flag_voice or (args[1] if len(args) > 1 else "af_heart"))
-        return
-    if "--serve" in args:  # the app puts --serve last, after its own flags
+    if "--serve" in args:  # first, or last after the app's own flags
         args.remove("--serve")
         serve(flag_voice or (args[0] if args else "af_heart"))
         return

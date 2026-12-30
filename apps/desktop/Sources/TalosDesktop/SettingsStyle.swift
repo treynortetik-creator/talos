@@ -63,28 +63,21 @@ struct SettingsColour: ShapeStyle, View {
 
 /// The settings' text, as large as the page's when it is drawn inside the page.
 private struct SettingsFont: ViewModifier {
+  var alone: Font?
   let size: CGFloat
   let weight: NSFont.Weight
   @Environment(\.settingsLook) private var look
-  func body(content: Content) -> some View { content.font(OB.body(size * (look?.textSize.scale ?? 1), weight)) }
+  func body(content: Content) -> some View { content.font(look.map { OB.body(size * $0.textSize.scale, weight) } ?? alone ?? OB.body(size, weight)) }
 }
 
 extension View {
   func settingsFont(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> some View { modifier(SettingsFont(size: size, weight: weight)) }
   /// One of the Mac's own text styles in the Mac's window; in the page, the page's text at `size`.
   func settingsFont(alone: Font, page size: CGFloat, _ weight: NSFont.Weight = .regular) -> some View {
-    modifier(SettingsSystemFont(alone: alone, size: size, weight: weight))
+    modifier(SettingsFont(alone: alone, size: size, weight: weight))
   }
   /// The place of a row this app draws, for `settingsShownRow`.
   func settingsRow(_ row: MacSettingsNativeRow) -> some View { modifier(SettingsRowPlace(row: row)) }
-}
-
-private struct SettingsSystemFont: ViewModifier {
-  let alone: Font
-  let size: CGFloat
-  let weight: NSFont.Weight
-  @Environment(\.settingsLook) private var look
-  func body(content: Content) -> some View { content.font(look.map { OB.body(size * $0.textSize.scale, weight) } ?? alone) }
 }
 
 private struct SettingsRowPlace: ViewModifier {

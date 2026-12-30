@@ -21,7 +21,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkWorkerCwd } from '@talos-app/protocol'
+import { checkWorkerCwd, isMcpConnector } from '@talos-app/protocol'
 import { readJsonFile } from '../fsutil.ts'
 import { osSandboxPreflight, readOsSandboxSwitch } from '../guards/os-sandbox.ts'
 import { real } from '../guards/rules.ts'
@@ -29,7 +29,6 @@ import { say } from '../owner-words.ts'
 import { defaultLeadRoots, LEAD_SECRET_PATHS, readOwnerMcp } from './fence.ts'
 import {
   deniedToolsFor,
-  isClaudeAiConnector,
   LEAD_BOARD_MAX,
   LEAD_BRIEF_MAX,
   type LeadProfile,
@@ -448,7 +447,7 @@ export function checkLeadFolder(
   } else if (have.size === 0) out.push('the privacy fence is empty: no deny rules')
   // the allow list is applied by the Mac app, not by deny rules here; a connector on it cannot work for a lead
   for (const name of mcpAllow) {
-    if (isClaudeAiConnector(name))
+    if (isMcpConnector(name))
       out.push(
         `${name} is on the thread's allow list, but a lead's claude.ai connectors are off (disableClaudeAiConnectors holds from every settings scope): take it off the list`,
       )

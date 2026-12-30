@@ -98,10 +98,10 @@ export function keepDigestEvents(kv: Kv, now: number, events: NormalizedEventT[]
 }
 
 const ttlOf = (work: boolean) => (work ? WORK_TTL_MS : COPY_TTL_MS)
-// A clock stepped back a little (a time sync on wake) must not lose a copy that may be the only one left; a bigger jump back
-// expires it, so a copy never outlives a clock that moves.
 // inbox_raw's cap for a rendered copy: the text up to its own cap, plus the header lines (a 2,000-character link at most)
 export const COPY_RENDER_MAX_CHARS = BODY_MAX_CHARS + 3000
+// A clock stepped back a little (a time sync on wake) must not lose a copy that may be the only one left; a bigger jump back
+// expires it, so a copy never outlives a clock that moves.
 export const CLOCK_SKEW_MS = 10 * 60_000
 /** Past its life, or stamped more than CLOCK_SKEW_MS in the future (the clock was set back). */
 const expired = (now: number, r: { received_at: number; event: { work: boolean } }) =>

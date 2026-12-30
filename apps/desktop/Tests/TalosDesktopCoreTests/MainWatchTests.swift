@@ -6,8 +6,7 @@ import Testing
 @Suite struct MainWatchTests {
   private func status(connected: Bool = true, closeCode: Int? = nil, unseen: Date? = nil) -> BridgeStatus {
     var s = BridgeStatus(
-      pid: 42, mode: .live, relayConnected: connected, lastCloseCode: closeCode, queueDepth: 0,
-      permissionRelay: false, updatedAt: Date())
+      pid: 42, mode: .live, relayConnected: connected, lastCloseCode: closeCode, updatedAt: Date())
     s.unseenOldestAt = unseen
     return s
   }

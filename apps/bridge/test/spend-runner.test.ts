@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readPid, t, waitForPid } from '@talos-app/testkit'
-import { createUsageRunner, usageArgv, usageEnv } from '../src/usage/spend-runner.ts'
+import { explainEnv } from '../src/permission/explainer.ts'
+import { createUsageRunner, usageArgv } from '../src/usage/spend-runner.ts'
 import { fixture, waitFor } from './helpers.ts'
 import { testTempDir } from './temp-dirs.ts'
 
@@ -14,7 +15,7 @@ test('the usage probe runs without session credentials or tools', () => {
   expect(args).toContain('--no-session-persistence')
   expect(args).toContain('--tools')
   expect(args[args.indexOf('--tools') + 1]).toBe('')
-  const env = usageEnv(parentEnv())
+  const env = explainEnv(parentEnv())
   expect(env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false')
   for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION'])
     expect(env[name]).toBeUndefined()

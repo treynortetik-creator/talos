@@ -268,7 +268,7 @@ struct AgentFolderAdoptGuiTests {
       deps: .init(repoRoot: { w.clone }, environment: { var e = ProcessInfo.processInfo.environment; e["TALOS_APP_HOME"] = w.appHome; return e }))
     f.path = dir
     await f.adopt()
-    guard case .confirmAdopt(_, _, _) = f.step else { Issue.record("a card, got \(f.step)"); return }
+    guard case .confirmAdopt(_, _) = f.step else { Issue.record("a card, got \(f.step)"); return }
     await f.confirm()
     #expect(again.configured && w.started.count == 1 && tree(dir) == connected, "finishing changes no file")
   }

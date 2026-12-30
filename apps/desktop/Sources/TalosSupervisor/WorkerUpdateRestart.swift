@@ -11,8 +11,6 @@ public struct UpdateRestartWiring: Sendable {
   /// The release the app runs now (nil: cannot be told; the poll looks again). nil closure: the app's build (`TalosGitSha`, else its
   /// version), the bridge's commit from status.json and the hash of the guards' settings file (`WorkerManager.releaseId`).
   public var releaseId: (@Sendable () -> String?)?
-  /// The usage governor as a live bridge's fresh status.json says it (nil: not known). nil closure: `$TALOS_APP_HOME/status.json`.
-  public var governor: (@Sendable () -> String?)?
   /// `desktop.json` `env` as it is now: the launch spec's `launch-env`.
   public var launchEnv: (@Sendable () -> [String: String])?
   /// How often the release is compared with the last check's.
@@ -92,7 +90,7 @@ extension WorkerManager {
     if updateState.current != nil || updateState.queue.isEmpty { return sayUpdate(settings) }
     // the governor: only while a live bridge says ok, off or unknown (no usage reading yet: a start is allowed then, so a restart is too);
     // a paused governor must not have sessions started into it, and a status that is missing or stale ("missing") is no reading at all
-    let g = (updateRestart.governor ?? { [weak self] in self?.statusGovernor() })() ?? "missing"
+    let g = statusGovernor() ?? "missing"
     guard g == "ok" || g == "off" || g == "unknown" else {
       if updateState.heldSaid != g { audit("update_restart_held governor=\(g)") }
       updateState.heldSaid = g
@@ -328,8 +326,7 @@ extension WorkerManager {
 
   /// The governor in a live bridge's fresh status.json (its pid alive, written under 45 s ago, mode live); nil for anything else.
   func statusGovernor() -> String? {
-    guard let s = currentBridgeStatus() else { return nil }
-    return s.governor
+    currentBridgeStatus()?.governor
   }
 
   private func currentBridgeStatus() -> BridgeStatus? {

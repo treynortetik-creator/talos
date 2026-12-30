@@ -19,18 +19,7 @@ public enum ClaudeCodeUpgrade {
 
   /// `version` is lower than `minimum`, number by number (a missing part is 0). nil when either is not a version.
   public static func isOlder(_ version: String, than minimum: String) -> Bool? {
-    func parts(_ s: String) -> [Int]? {
-      let p = s.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
-      guard !p.isEmpty, p.allSatisfy({ $0 != nil }) else { return nil }
-      return p.map { $0! }
-    }
-    guard let a = parts(version), let b = parts(minimum) else { return nil }
-    for i in 0..<max(a.count, b.count) {
-      let x = i < a.count ? a[i] : 0
-      let y = i < b.count ? b[i] : 0
-      if x != y { return x < y }
-    }
-    return false
+    AppVersion.compare(version, minimum).map { $0 < 0 }
   }
 
   public enum Plan: Equatable, Sendable {

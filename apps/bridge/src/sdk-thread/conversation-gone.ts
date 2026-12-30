@@ -22,12 +22,11 @@ export function markSaved(rec: Rec, p: Pick<SdkThreadPort, 'loginEnv' | 'session
 }
 
 /** The session is up: a lost conversation is told now, once. A start that failed keeps the mark, so the one that comes up tells it. */
-export function tellGone(rec: Rec, gone: boolean, p: Pick<SdkThreadPort, 'audit' | 'notice' | 'post'>): void {
+export function tellGone(rec: Rec, gone: boolean, p: Pick<SdkThreadPort, 'audit' | 'notice'>): void {
   if (!gone) return
   rec.entry = { ...rec.entry, turn_session: '' } // the new conversation has the same id, and no turn yet
   p.audit('sdk_conversation_gone', { thread: rec.id })
-  if (p.notice) p.notice(rec.id, 'gone', CONVERSATION_GONE)
-  else void p.post(rec.id, CONVERSATION_GONE).catch(() => undefined)
+  p.notice?.(rec.id, 'gone', CONVERSATION_GONE)
 }
 
 /** The entry when a turn has ended. A turn that left no transcript (after /clear) marks nothing: '' keeps its time from counting. */

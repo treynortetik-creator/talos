@@ -1,11 +1,11 @@
 // Where the Talos server inside the Mac app keeps its things (`<home>/own-server`, closed to every session: guards/key-files.ts), and the
 // pin: this Mac's window and bridge accept the one certificate made here at the first start and no other, so another program that takes
 // the port while the server is down gets nothing. The window's half is OwnServerPin.swift.
-import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { JwkP256T } from '@talos-app/protocol'
 import { defaultHome, parseEnvFile, paths } from './config.ts'
 import { readJsonFile } from './fsutil.ts'
+import { readOr } from './relay-local-core.ts'
 
 export const OWN_SERVER_DIR = 'own-server'
 
@@ -41,17 +41,9 @@ export const ownServerPaths = (home: string) => {
 
 export const KEPT_DAYS = 30
 
-const read = (p: string): string => {
-  try {
-    return readFileSync(p, 'utf8')
-  } catch {
-    return ''
-  }
-}
-
 /** The emergency switch: `TALOS_APP_OWN_SERVER=0` in bridge.env or the environment. Then a Mac without a server has the chat window. */
 export const ownServerSwitchedOff = (home: string, raw: Record<string, string | undefined>): boolean =>
-  [parseEnvFile(read(paths(home).envFile)), raw].some((e) => e.TALOS_APP_OWN_SERVER === '0')
+  [parseEnvFile(readOr(paths(home).envFile)), raw].some((e) => e.TALOS_APP_OWN_SERVER === '0')
 
 export type MovedWindow = { id: string; pubkey_jwk: JwkP256T }
 export function movedWindow(home: string): MovedWindow | undefined {
@@ -65,7 +57,7 @@ export const certificateIn = (pem: string): string | undefined =>
 
 /** The address of this home's own server, or undefined when it has none. */
 export function ownServerUrl(home: string): string | undefined {
-  const port = Number(read(ownServerPaths(home).port).trim())
+  const port = Number(readOr(ownServerPaths(home).port).trim())
   return Number.isInteger(port) && port > 0 && port < 65536 ? `https://127.0.0.1:${port}` : undefined
 }
 
@@ -81,7 +73,7 @@ export function ownPhoneReady(home: string): boolean {
   return (
     state?.state === 'on' &&
     !!state.name &&
-    state.name === read(p.phone).trim() &&
+    state.name === readOr(p.phone).trim() &&
     ownServerUrl(home) === `https://127.0.0.1:${state.port}`
   )
 }
@@ -91,7 +83,7 @@ export const isOwnAddress = (url: string): boolean => /^https:\/\/127\.0\.0\.1:\
 
 /** When this home left its own server for another one, in ms; undefined when it did not. */
 export function ownServerLeft(home: string): number | undefined {
-  const at = Date.parse(read(ownServerPaths(home).left).trim())
+  const at = Date.parse(readOr(ownServerPaths(home).left).trim())
   return Number.isFinite(at) ? at : undefined
 }
 
@@ -102,5 +94,5 @@ export function ownServerPin(
 ): string | undefined {
   const own = ownServerUrl(home)
   if (!own || new URL(address).host !== new URL(own).host) return undefined
-  return certificateIn(read(ownServerPaths(home).tls))
+  return certificateIn(readOr(ownServerPaths(home).tls))
 }

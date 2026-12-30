@@ -32,11 +32,18 @@ export class CardExpiry {
     }
   }
 
-  /** For timers and sweeps, which nobody awaits: a failure (closed channel, busy database) is logged, never floated. */
+  /**
+   * pending -> expired exactly once, whoever gets there first (timer, late resolve, or startup sweep). For timers and sweeps,
+   * which nobody awaits: a failure (closed channel, busy database) is logged, never floated.
+   */
   private expireQuietly(id: string) {
-    this.expire(id, 'expired').catch((e) =>
-      this.ctx.log.warn('card expiry failed', { id, error: (e as Error).message }),
-    )
+    const run = async () => {
+      this.cancel(id)
+      // the late-resolve path already flipped the state itself and calls announce() directly
+      if (!this.ctx.ledger.expire(id)) return
+      await this.announce(id, 'expired')
+    }
+    run().catch((e) => this.ctx.log.warn('card expiry failed', { id, error: (e as Error).message }))
   }
 
   cancel(id: string) {
@@ -47,15 +54,6 @@ export class CardExpiry {
 
   cancelAll() {
     for (const id of [...this.timers.keys()]) this.cancel(id)
-  }
-
-  /** pending -> expired exactly once, whoever gets there first (timer, late resolve, or startup sweep). */
-  async expire(id: string, reason: string) {
-    this.cancel(id)
-    const { ctx } = this
-    // the late-resolve path already flipped the state itself and calls announce() directly
-    if (!ctx.ledger.expire(id)) return
-    await this.announce(id, reason)
   }
 
   /**

@@ -13,7 +13,12 @@ import {
   ownValue,
 } from '@talos-app/protocol'
 import type { RateLimiter } from '../auth/limits.ts'
-import { buildCatchupSnapshot, decideCatchup, replaySize } from './catchup-snapshot.ts'
+import {
+  buildCatchupSnapshot,
+  CATCHUP_MAX_REPLAY_BYTES,
+  CATCHUP_MAX_REPLAY_EVENTS,
+  replaySize,
+} from './catchup-snapshot.ts'
 import type { AppConn, HubDeps, Ref } from './hub.ts'
 import { CATCHUP_PAGE } from './hub-types.ts'
 import type { StoredFrame } from './store.ts'
@@ -63,9 +68,8 @@ export const historyFrames = {
     // Every signed read has a per-socket budget; history had only the 30 frames/s one, so a stolen session cookie could
     // keep the Mac's read queue busy with forged requests.
     if (!this.readBudget(a, 'history', frame.id)) return
-    // A request id is good once, whichever side answers. The Mac refuses a reused id for the pages it serves; the pages
-    // the relay serves from its own buffer (scroll-back by seq) had no such check, so captured bytes sent again on a new
-    // socket were answered. Same code and words as the Mac's refusal, to the asker only, nothing stored.
+    // A request id is good once, whichever side answers: same code and words as the Mac's refusal, to the asker only,
+    // nothing stored.
     // Kept in the store, not in memory: it survives a restart and the 5000-id cap, and the sweeper ages it out.
     if (store.seen(`hq:${frame.id}`) !== undefined) {
       this.appError(a, 'sig_invalid', 'That request was already used.', frame.id)
@@ -89,7 +93,6 @@ export const historyFrames = {
         return
       }
       this.pruneHistoryReqs()
-      this.historyFrameIds.set(frame.id, this.d.clock.now())
       this.historyReqs.set(frame.request_id, {
         socketId: a.id,
         threadId: frame.thread_id,
@@ -143,15 +146,12 @@ export const historyFrames = {
       respond({ has_more: true })
       return
     }
-    // The buffer cannot fill the page. A buffer the sweep never touched used to be taken as the whole history, but a relay may
-    // be younger than the conversation (a new, restored or replaced volume): a signed request is asked of the Mac while it is
-    // online, and it answers an empty page when it has nothing older (bug hunt R11). An unsigned one (an old app) is still
-    // answered from the buffer: the Mac would only tell it to update, with no rows.
+    // The buffer cannot fill the page. A relay may be younger than the conversation (a new, restored or replaced volume), so
+    // a signed request is asked of the Mac while it is online; an unsigned one (an old app) is answered from the buffer.
     // Offline, a signed one is told the Mac is away (it may hold more), never that the conversation starts here.
     // Stopped at the read cap with the page not full: the Mac may hold the rest, so it is asked when it is online; away,
     // the rows found go with has_more (their seqs move the app's cursor). With no row found, an empty page with has_more
-    // would be asked again unchanged (the app's cursor is the lowest seq it holds), so the Mac is said to be away: the
-    // button stays for its return and the scan stays bounded.
+    // would be asked again unchanged (the app's cursor is the lowest seq it holds), so the Mac is said to be away.
     if (capped && !this.bridgeOnline()) {
       if (messages.length === 0) {
         this.d.log.warn({ thread: frame.thread_id, read }, 'history page: no row within the read cap, Mac away')
@@ -216,7 +216,11 @@ export const historyFrames = {
     const size = store.steps.time('sizing missed messages', () => replaySize(store, since))
     const summary = () =>
       store.steps.time('summarizing chats', () => historyFrames.sendCatchupSummary.call(this, a, since))
-    if (a.catchupSnapshot && decideCatchup(size) === 'snapshot') {
+    // a gap that is long or heavy gets one snapshot instead of a replay
+    if (
+      a.catchupSnapshot &&
+      (size.replayEvents > CATCHUP_MAX_REPLAY_EVENTS || size.replayBytes > CATCHUP_MAX_REPLAY_BYTES)
+    ) {
       const now = buildCatchupSnapshot(store, since, (f) => this.eventMessage(f))
       if (now) {
         if (!a.messageFiles) now.messages = now.messages.map(legacyMessage)

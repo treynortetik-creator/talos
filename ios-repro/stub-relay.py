@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A stand-in relay for the black-screen repro: one bright page with a ticking counter, so a screenshot shows at a glance
-whether the page is alive, and a /hang page whose script never yields (a web process that is alive and does not answer)."""
+whether the page is alive."""
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -10,7 +10,6 @@ flex-direction:column;align-items:center;justify-content:center;height:100vh}sma
 <body><div>RELAY PAGE LIVE</div><small id=t>0</small><small id=l></small>
 <script>const born=Date.now();document.getElementById('l').textContent='loaded '+new Date().toISOString().slice(11,19);
 setInterval(()=>{document.getElementById('t').textContent='alive '+Math.round((Date.now()-born)/1000)+' s'},500);
-if(location.hash==='#hang'){setTimeout(()=>{for(;;){}},Number(new URLSearchParams(location.search).get('after')||3000))}
 </script></body></html>"""
 
 

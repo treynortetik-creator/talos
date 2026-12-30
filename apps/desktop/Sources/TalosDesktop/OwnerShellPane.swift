@@ -520,12 +520,10 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
 
   // MARK: tests. Not in the app that ships: a release build has no way from outside this file to a shell's view.
   #if DEBUG
-    var noteTextForTest: String? { note.isHidden ? nil : note.stringValue }
     func tabsForTest(_ thread: String) -> [Tab] { threads[thread]?.tabs ?? [] }
     /// The terminal views of a thread's tabs, in order: what a test types into, the way AppKit hands a typed line to the view.
     func viewsForTest(_ thread: String) -> [SafeTerminalView] { tabsForTest(thread).map(\.view) }
     var shellCountForTest: Int { threads.values.reduce(0) { $0 + $1.tabs.count } }
-    var openThreadsForTest: [String] { threads.keys.sorted() }
     func pressPlusForTest() { plusPressed(nil) }
   #endif
 }

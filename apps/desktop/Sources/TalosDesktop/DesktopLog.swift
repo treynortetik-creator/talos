@@ -5,8 +5,6 @@ import TalosDesktopCore
 /// why the tabs are not there. Booleans and counts only: never a thread name, a thread id or any screen text.
 enum DesktopLog {
   static let path = NSHomeDirectory() + "/Library/Logs/Talos/desktop.log"
-  /// Tests: write somewhere else.
-  nonisolated(unsafe) static var pathOverride: String?
   private static let lock = NSLock()
   nonisolated(unsafe) private static var lastTabs: String?
 
@@ -50,15 +48,8 @@ enum DesktopLog {
     lock.withLock { append("\(ISO8601DateFormatter().string(from: Date())) \(String(JoinRedact.text(oneLine).prefix(300)))\n") }
   }
 
-  static func resetForTest() {
-    lock.withLock {
-      lastTabs = nil
-      lastScreen = nil
-    }
-  }
-
   private static func append(_ line: String) {
-    let file = pathOverride ?? path
+    let file = path
     try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
     let fd = open(file, O_WRONLY | O_CREAT | O_APPEND, 0o600)
     guard fd >= 0 else { return }

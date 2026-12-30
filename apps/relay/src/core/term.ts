@@ -216,19 +216,15 @@ export class TermRouter {
     const h = this.h
     if (!h.bridgeOnline()) return h.appError(socketId, 'mac_offline', 'your Mac is offline', frame.id)
     if (this.subs.has(frame.term_id)) return h.appError(socketId, 'bad_frame', 'that terminal id is in use', frame.id)
-    if (!h.bridgeHas(TERM_VIEW_FEATURE)) {
-      h.sendToApp(socketId, mkFrame(h.clock, 'term.closed', { term_id: frame.term_id, why: 'unsupported' }))
-      return
-    }
-    if (frame.tier === 'type' && !h.bridgeHas(TERM_TYPE_FEATURE)) {
+    if (
+      !h.bridgeHas(TERM_VIEW_FEATURE) ||
+      (frame.tier === 'type' && !h.bridgeHas(TERM_TYPE_FEATURE)) ||
+      (frame.tier === 'shell' && !h.bridgeHas(TERM_SHELL_FEATURE))
+    ) {
       h.sendToApp(socketId, mkFrame(h.clock, 'term.closed', { term_id: frame.term_id, why: 'unsupported' }))
       return
     }
     if (frame.tier === 'shell') {
-      if (!h.bridgeHas(TERM_SHELL_FEATURE)) {
-        h.sendToApp(socketId, mkFrame(h.clock, 'term.closed', { term_id: frame.term_id, why: 'unsupported' }))
-        return
-      }
       // one shell at a time per account, answered like the view limit of the Mac (too_many), and it still counts among the views
       if (this.shellCount() >= TERM_SHELL_MAX) {
         h.sendToApp(socketId, mkFrame(h.clock, 'term.closed', { term_id: frame.term_id, why: 'too_many' }))

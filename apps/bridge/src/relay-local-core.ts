@@ -16,6 +16,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { CliIO } from './cli-main.ts'
+import { readTextOrNull } from './fsutil.ts'
 import type { TailscaleRunner } from './peer/tailscale-serve.ts'
 import { mayRun } from './test-run.ts'
 
@@ -98,13 +99,7 @@ export const noControl = (label: string, v: string): string => {
   return v
 }
 
-export const readOr = (p: string): string => {
-  try {
-    return readFileSync(p, 'utf8')
-  } catch {
-    return ''
-  }
-}
+export const readOr = (p: string): string => readTextOrNull(p) ?? ''
 
 export const defaultHealth = async (port: number): Promise<boolean> => {
   try {

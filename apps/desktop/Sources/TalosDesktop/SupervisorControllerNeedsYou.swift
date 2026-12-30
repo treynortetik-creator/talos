@@ -32,14 +32,8 @@ extension SupervisorController {
   /// thread), or, with the agent on the SDK, what the background helper publishes.
   var claudeSignInSeenGone: Bool {
     if case .dialog(let label)? = status.needsYou, Supervisor.isSignIn(label: label) { return true }
-    if threadFacts(self).waiting.values.contains(WorkerNotice.signInKind) { return true }
+    if threadFacts().waiting.values.contains(WorkerNotice.signInKind) { return true }
     guard mainOnSdk || mainOnSdkNow else { return false }
     return SdkMainStop.signInNeeded(FileManager.default.contents(atPath: workersHome + "/" + SdkMainStop.statusFile))
-  }
-
-  func showThreadTerminal(_ thread: String) {
-    TerminalWindowController.shared.attach(model: self)
-    TerminalWindowController.shared.show(takeFocus: false, raise: true)
-    TerminalWindowController.shared.select(thread, takeKeyboard: false)
   }
 }

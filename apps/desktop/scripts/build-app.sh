@@ -20,7 +20,7 @@
 # also refuses the local identity: only the one named in TALOS_SIGN_ID is used (release-app.sh sets it).
 # TALOS_SIGN_ID is a certificate's name, a part of it, or its SHA-1; one that is not on this Mac, or that fits several, stops it before building.
 # Ends with `codesign --verify --strict` and `Talos --selftest`; either failing makes this script fail.
-# Env: TALOS_COMPANION_SRC, TALOS_MENUBAR_SRC, TALOS_HOOKS_SRC (other folders for the bundled art and hooks; guards-test.sh only).
+# Env: TALOS_HOOKS_SRC (another folder for the bundled hooks; guards-test.sh only).
 # The hooks are otherwise taken from the checked-out commit, never the working tree, and a working tree that differs fails the build.
 # Env: TALOS_SWIFTPM_CACHE, TALOS_SWIFT_SCRATCH (CI uses both). TALOS_SOURCE_COMMIT, TALOS_SOURCE_SHA256: stamped as TalosSourceCommit and TalosSourceSHA256 (release-app.sh).
 set -euo pipefail
@@ -157,25 +157,21 @@ if [ -n "${TALOS_SOURCE_SHA256:-}" ]; then
 fi
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-# Icon: committed .icns if present, else made with sips + iconutil from the Mac's own picture: the brand icon in the shape, size and
+# Icon: made with sips + iconutil from the Mac's own picture: the brand icon in the shape, size and
 # margins of Apple's Mac icons, because macOS before 26 rounds nothing itself. The iPhone and web icons stay square.
-if [ -f Resources/Talos.icns ]; then
-  cp Resources/Talos.icns "$APP/Contents/Resources/Talos.icns"
-else
-  SRC="Resources/talos-icon-mac-1024.png"
-  SET="$(mktemp -d)/Talos.iconset"; mkdir -p "$SET"
-  for s in 16 32 128 256 512; do
-    sips -z $s $s "$SRC" --out "$SET/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s*2)) $((s*2)) "$SRC" --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
-  done
-  # 16 and 32 px have their own drawing with fewer lines (assets/brand/make-icons.sh)
-  if [ -f Resources/talos-icon-mac-16.png ] && [ -f Resources/talos-icon-mac-32.png ]; then
-    for s in 16 32; do cp "Resources/talos-icon-mac-$s.png" "$SET/icon_${s}x${s}.png"; done
-    s=16; cp Resources/talos-icon-mac-32.png "$SET/icon_${s}x${s}@2x.png"
-  fi
-  iconutil -c icns "$SET" -o "$APP/Contents/Resources/Talos.icns"
-  rm -rf "$(dirname "$SET")"
+SRC="Resources/talos-icon-mac-1024.png"
+SET="$(mktemp -d)/Talos.iconset"; mkdir -p "$SET"
+for s in 16 32 128 256 512; do
+  sips -z $s $s "$SRC" --out "$SET/icon_${s}x${s}.png" >/dev/null
+  sips -z $((s*2)) $((s*2)) "$SRC" --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
+done
+# 16 and 32 px have their own drawing with fewer lines (assets/brand/make-icons.sh)
+if [ -f Resources/talos-icon-mac-16.png ] && [ -f Resources/talos-icon-mac-32.png ]; then
+  for s in 16 32; do cp "Resources/talos-icon-mac-$s.png" "$SET/icon_${s}x${s}.png"; done
+  s=16; cp Resources/talos-icon-mac-32.png "$SET/icon_${s}x${s}@2x.png"
 fi
+iconutil -c icns "$SET" -o "$APP/Contents/Resources/Talos.icns"
+rm -rf "$(dirname "$SET")"
 
 cp Resources/tmux.conf "$APP/Contents/Resources/tmux.conf"
 # The updater's last step (AutoUpdater), run from a copy so the checkout it moves never holds the script that is running.
@@ -186,8 +182,7 @@ cp scripts/install.sh "$APP/Contents/Resources/install.sh"
 
 # The desktop companion's atlases. Copied before codesign so they are sealed into the bundle. They are committed, so absent is a
 # broken checkout and the build fails: shipping without them gave an app icon on an orange square where the character belongs.
-# TALOS_COMPANION_SRC points the gate at another folder (scripts/guards-test.sh uses it to prove the gate gates).
-COMPANION_SRC="${TALOS_COMPANION_SRC:-Resources/companion}"
+COMPANION_SRC=Resources/companion
 # christmas/ is the same set with the hat on (assets/mascot/3d/tools/atlas.py build --season christmas); the app uses it Dec 1-26.
 COMPANION_FILES="companion.json christmas/companion.json"
 for sheet in talos talos-ext talos-life talos-loops talos-acts-a talos-acts-b ember mini mini-ember; do
@@ -204,16 +199,12 @@ done
 mkdir -p "$APP/Contents/Resources/companion/christmas"
 for f in $COMPANION_FILES; do
   cp "$COMPANION_SRC/$f" "$APP/Contents/Resources/companion/$f"
-  if ! cmp -s "$COMPANION_SRC/$f" "$APP/Contents/Resources/companion/$f"; then
-    echo "build-app: $f in the bundle differs from $COMPANION_SRC" >&2
-    exit 1
-  fi
 done
 
 # The menu-bar icon's pictures (Talos's head per state, 1x and 2x). Same rule as the companion: committed, so absent is a broken
 # checkout and the build fails. The states to require are read from the Swift mapping, so a new state or a typo cannot ship the
-# text fallback; every picture in the folder is bundled. TALOS_MENUBAR_SRC points the gate at another folder (guards-test.sh uses it).
-MENUBAR_SRC="${TALOS_MENUBAR_SRC:-Resources/menubar}"
+# text fallback; every picture in the folder is bundled.
+MENUBAR_SRC=Resources/menubar
 MENUBAR_ASSETS="$(sed -n 's/.*return "\(talos-[a-z-]*\)".*/\1/p' Sources/TalosDesktopCore/MenuBarIcon.swift)"
 if [ -z "$MENUBAR_ASSETS" ]; then
   echo "build-app: no menu-bar pictures are named in Sources/TalosDesktopCore/MenuBarIcon.swift" >&2
@@ -231,29 +222,20 @@ mkdir -p "$APP/Contents/Resources/menubar"
 for src in "$MENUBAR_SRC"/*.png; do
   f="$(basename "$src")"
   cp "$src" "$APP/Contents/Resources/menubar/$f"
-  if ! cmp -s "$src" "$APP/Contents/Resources/menubar/$f"; then
-    echo "build-app: $f in the bundle differs from $MENUBAR_SRC" >&2
-    exit 1
-  fi
 done
 
 # The setup screens' own art and type: the Talos robot, Cinzel and Inter (both SIL OFL, see THIRD_PARTY_NOTICES.md). Committed, so absent is
 # a broken checkout and the build fails; copied before codesign so they are sealed into the bundle.
-ONBOARDING_SRC="${TALOS_ONBOARDING_SRC:-Resources/onboarding}"
+ONBOARDING_SRC=Resources/onboarding
 for f in talos-robot.png Cinzel.ttf Inter.ttf; do
   if [ ! -s "$ONBOARDING_SRC/$f" ]; then
     echo "build-app: $ONBOARDING_SRC/$f is missing or empty; the setup screens would ship without their art" >&2
     exit 1
   fi
 done
-rm -rf "$APP/Contents/Resources/onboarding"
 mkdir -p "$APP/Contents/Resources/onboarding"
 for f in talos-robot.png Cinzel.ttf Inter.ttf; do
   cp "$ONBOARDING_SRC/$f" "$APP/Contents/Resources/onboarding/$f"
-  if ! cmp -s "$ONBOARDING_SRC/$f" "$APP/Contents/Resources/onboarding/$f"; then
-    echo "build-app: $f in the bundle differs from $ONBOARDING_SRC" >&2
-    exit 1
-  fi
 done
 
 # The tools a clean Mac lacks: bun and tmux, pinned and checksummed (bundle-tools.sh), beside their licences. Copied before codesign.

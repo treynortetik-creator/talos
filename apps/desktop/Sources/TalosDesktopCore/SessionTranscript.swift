@@ -30,7 +30,7 @@ public enum SessionTranscript {
   public static func find(sessionId: String, folder: String, claudeDir: String) -> String? {
     guard ResumeRewrite.isUUID(sessionId) else { return nil }
     let fm = FileManager.default
-    for f in [physical(folder), folder] {
+    for f in [WorkerHook.resolved(folder) ?? folder, folder] {
       let p = path(sessionId: sessionId, folder: f, claudeDir: claudeDir)
       if fm.fileExists(atPath: p) { return p }
     }
@@ -98,12 +98,5 @@ public enum SessionTranscript {
   /// The CLI's refusal of `--session-id` on a line of its own.
   public static func sessionInUse(_ rows: [String]) -> Bool {
     rows.map(DialogMatcher.clean).contains { $0.wholeMatch(of: /Error: Session ID \S+ is already in use.*/) != nil }
-  }
-
-  /// `realpath`: every link resolved, the last component too (`PathUtil.canonical` leaves a link in the last place as it is).
-  private static func physical(_ path: String) -> String {
-    guard let r = realpath(path, nil) else { return path }
-    defer { free(r) }
-    return String(cString: r)
   }
 }

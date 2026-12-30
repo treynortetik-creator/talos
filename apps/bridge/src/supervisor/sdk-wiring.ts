@@ -6,6 +6,7 @@ import { totalmem } from 'node:os'
 import { join } from 'node:path'
 import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk'
 import type { SdkHostPort, WorkerPort, WorkerThread } from '@talos-app/protocol'
+import { realClock } from '../clock.ts'
 import type { ExpiryLine } from '../sdk-thread/auth-expiry.ts'
 import { keepLiveFor } from '../sdk-thread/cap-room.ts'
 import { sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
@@ -133,13 +134,6 @@ export function cachedThreads<T>(
     kept = value === null ? null : { value, stamp: k, at: now() }
     return value
   }
-}
-
-/** The wall clock, as the pane lifecycle and the SDK runner both take it. */
-export const realClock = {
-  now: () => Date.now(),
-  setTimeout: (f: () => void, ms: number) => setTimeout(f, ms),
-  clearTimeout: (h: unknown) => clearTimeout(h as never),
 }
 
 export function startSdkRunner(d: SdkRunnerPieces) {

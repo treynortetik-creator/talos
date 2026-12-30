@@ -72,9 +72,8 @@ final class LoginItemController: ObservableObject {
     let m = manager
     if on {
       switch m.turnOn() {
-      case .registered: message = "Talos will start when you log in."
+      case .registered, .fellBackToLaunchAgent: message = "Talos will start when you log in."
       case .needsApproval(let s): message = s
-      case .fellBackToLaunchAgent: message = "Talos will start when you log in."
       case .failed(let e):
         PlainFailure.log("login item on", "\(e)")
         message = "That didn\u{2019}t work. Try again, or add Talos in System Settings under Login Items. \(PlainFailure.whereLine)"

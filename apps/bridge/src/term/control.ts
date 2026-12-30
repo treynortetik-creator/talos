@@ -121,8 +121,6 @@ export interface PaneSource {
   readonly paneId: string
   /** The pane's size when the source opened, then whenever tmux said it changed (`onResize`). */
   size(): { cols: number; rows: number }
-  /** How many output bytes this source has delivered so far: the stream's absolute offset. */
-  offset(): number
   onOutput(cb: (data: Uint8Array) => void): void
   onResize(cb: (size: { cols: number; rows: number }) => void): void
   /** The pane ended or the control client went away (`pane_gone`), or the source failed (`error`). Said once. */
@@ -144,8 +142,6 @@ export type TmuxSourceOptions = {
   socket: string
   /** The environment tmux runs with (TMUX, TMUX_PANE and TMUX_TMPDIR removed, like the supervisor's own). */
   env?: Record<string, string | undefined>
-  /** Test seam: extra attach flags, for a flag tmux refuses (an old tmux). Production passes none. */
-  extraArgs?: string[]
   /** Where a fixed line goes when the view's own work fails (never pane content or an exception's text). */
   log?: (line: string) => void
 }
@@ -223,10 +219,7 @@ export function writeControl(stdin: { write(data: string): unknown }, cmd: strin
  * silently broke the agent's own automatic keys while someone watched. Read-only rests on writeControl below instead. An old tmux that
  * refuses `-f` fails the view (see `unavailable`); there is no fallback to an attach that could resize.
  */
-export const attachArgs = (
-  o: Pick<TmuxSourceOptions, 'configPath' | 'socket' | 'extraArgs'>,
-  session: string,
-): string[] => [
+export const attachArgs = (o: Pick<TmuxSourceOptions, 'configPath' | 'socket'>, session: string): string[] => [
   '-L',
   o.socket,
   '-f',
@@ -235,7 +228,6 @@ export const attachArgs = (
   'attach',
   '-f',
   'ignore-size',
-  ...(o.extraArgs ?? []),
   '-t',
   `=${session}`,
 ]
@@ -298,7 +290,6 @@ export function tmuxSourceOpener(o: TmuxSourceOptions): OpenSource {
           return paneId
         },
         size: () => ({ cols, rows }),
-        offset: () => outBytes,
         onOutput: (cb) => void outCbs.push(cb),
         onResize: (cb) => void resizeCbs.push(cb),
         onEnd: (cb) => void endCbs.push(cb),

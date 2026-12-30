@@ -24,8 +24,8 @@
 // value of an export or a variable (`export default () => {}`, `const A = memo((p) => ...)`): it is named after that export or
 // variable. Only TypeScript (.ts, .tsx, .mts) is measured for functions; the other languages get file sizes only.
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
@@ -60,30 +60,15 @@ export function groupOf(path: string): Group {
   return 'other'
 }
 
-function walk(dir: string, base: string, out: string[]): void {
-  for (const name of readdirSync(dir)) {
-    if (name === 'node_modules' || name === '.git') continue
-    const full = join(dir, name)
-    if (statSync(full).isDirectory()) walk(full, base, out)
-    else out.push(relative(base, full).split(sep).join('/'))
-  }
-}
-
 /** Repo-relative paths of the files that count, sorted. */
 export function listFiles(root: string = ROOT): string[] {
-  let all: string[]
-  if (existsSync(join(root, '.git'))) {
-    // -z: a name with a newline or a quote in it still comes back whole. A deleted-but-listed file is skipped below.
-    // Tracked files only: an untracked file is whatever a tool left in the tree (a build folder, a scratch copy), not the PR.
-    const out = execFileSync('git', ['ls-files', '-z'], {
-      cwd: root,
-      maxBuffer: 64 * 1024 * 1024,
-    }).toString()
-    all = [...new Set(out.split('\0').filter(Boolean))]
-  } else {
-    all = []
-    walk(root, root, all)
-  }
+  // -z: a name with a newline or a quote in it still comes back whole. A deleted-but-listed file is skipped below.
+  // Tracked files only: an untracked file is whatever a tool left in the tree (a build folder, a scratch copy), not the PR.
+  const out = execFileSync('git', ['ls-files', '-z'], {
+    cwd: root,
+    maxBuffer: 64 * 1024 * 1024,
+  }).toString()
+  const all = [...new Set(out.split('\0').filter(Boolean))]
   return all.filter((p) => !SKIP_PATH.test(p) && existsSync(join(root, p))).sort()
 }
 

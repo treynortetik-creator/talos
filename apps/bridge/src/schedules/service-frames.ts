@@ -110,8 +110,7 @@ export async function onGet(this: ScheduleService, f: Of<'schedule.get'>, d: Dis
     if (n?.report && n.id === f.schedule_id) report = { run_id: f.report_run_id, text: n.report }
     else if (!n && d.state === 'ready') {
       // a background run leaves no sidecar note; its text lives in Chronos, scoped to this job
-      const a = d.adapter as { runResult?: (id: string, runId: string) => Promise<{ report: string | null } | null> }
-      const r = await a.runResult?.(f.schedule_id, f.report_run_id)
+      const r = await d.chronos?.runResult(f.schedule_id, f.report_run_id)
       if (r?.report) report = { run_id: f.report_run_id, text: excerptOf(r.report) }
     }
   }
@@ -267,7 +266,7 @@ export function runNowRefusal(
   where: Of<'schedule.run_now'>['where'],
 ):
   | { ok: false; code: ErrorCodeT; message: string; fields?: Array<{ path: string; message: string }> }
-  | { ok: true; untested: boolean; sessionable: boolean; inSession: boolean; isHeartbeat: boolean } {
+  | { ok: true; untested: boolean; inSession: boolean } {
   // Chronos says `held` only on a day the job is due; on others (also a job that is off) only `changed_outside` tells, and it refuses
   // the run all the same while it requires approval (the app's rule: apps/web/src/features/schedules/logic.ts onHold)
   const has = (code: string) => this.lastGood?.health.issues.some((i) => i.code === code) ?? false
@@ -286,7 +285,7 @@ export function runNowRefusal(
     return refuse('schedule_read_only', "That job can't run in the live session (read-only or restricted).")
   const inSession = isHeartbeat || job.runner === 'session' || where === 'session'
   if (inSession && !sessionable) return refuse('schedule_read_only', "That job can't run in the live session.")
-  return { ok: true, untested, sessionable, inSession, isHeartbeat }
+  return { ok: true, untested, inSession }
 }
 
 /**

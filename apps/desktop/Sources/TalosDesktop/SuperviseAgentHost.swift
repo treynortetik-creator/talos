@@ -181,18 +181,18 @@ final class SuperviseAgentHost: ObservableObject {
     // without one it runs as it always did, with no tty. The proof is spent here, on the main actor, by this one start.
     let press = takeOwnerPress() || asOwner
     let run = press ? ownerRun : run, resolve = resolve
-    let gap = startRetryGap, attempts = startRetryAttempts
+    // a helper that holds no lock yet (the first run asks while the install is still going) is asked again every 2 seconds, up to 8 times
+    let gap = 2.0, attempts = 8
     Task.detached {
       var ok = false, note = "talos-app was not found"
       if let resolved = resolve(config) {
         let r = press ? TalosAppCLI.Resolved(command: resolved.command, env: OwnerPress.childEnv(resolved.env)) : resolved
-        // a helper that holds no lock yet (the first run asks while its install still goes) is asked again, quietly, a few times
-        for attempt in 1...max(1, attempts) {
+        for attempt in 1...attempts {
           let out = SuperviseAgentRunner.run(
             arguments: SuperviseAgent.startArguments, command: r.command, env: r.env, home: home, timeout: 30, via: run)
           ok = out.ok
           note = out.note
-          if ok || !SuperviseAgent.hasLine(note, startingWith: SuperviseAgent.noSupervisorLine) || attempt == max(1, attempts) { break }
+          if ok || !SuperviseAgent.hasLine(note, startingWith: SuperviseAgent.noSupervisorLine) || attempt == attempts { break }
           try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
         }
         if !ok { DesktopLog.setup("background helper: the start was not taken: \(note)") }
@@ -202,10 +202,6 @@ final class SuperviseAgentHost: ObservableObject {
       await MainActor.run { done(ok, note) }
     }
   }
-
-  /// How long a start waits for a helper that holds no lock yet (#1432 R1-2): the first run asks while the install is still going.
-  var startRetryGap: TimeInterval = 2
-  var startRetryAttempts = 8
 
   /// Test seam (#1277 R1-5): stops the poll and forgets the home, so nothing fires the real install after a scratch suite ends.
   func resetForTests() {
@@ -372,9 +368,7 @@ extension SupervisorController {
   }
 
   /// The stop sent to the helper is still being taken, or was taken and SDK Main's host still names a live process. The host's own file is read
-  /// now rather than the model's copy of the supervisor's status: that copy is fed by timers, and until #1865 they ran in the default run-loop
-  /// mode only, so a held quit (AppKit's modal loop) froze it and the quit waited out its whole limit. The timers are `.common` now; the file
-  /// is still the more direct signal.
+  /// now rather than the model's copy of the supervisor's status, which timers feed: the file is the more direct signal.
   var sdkStopStillHolds: Bool {
     let h = SuperviseAgentHost.shared
     return h.sdkStopOutstanding || (h.sdkStopAsked && MainSdkLive.running(FileManager.default.contents(atPath: workersHome + "/" + MainSdkLive.file), nowMs: Date().timeIntervalSince1970 * 1000))

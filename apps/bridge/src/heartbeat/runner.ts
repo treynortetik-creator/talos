@@ -307,10 +307,7 @@ export class HeartbeatRunner {
       store.wake = null
     }
 
-    // How long THIS HEARTBEAT has gone without a completed run (its own last_run, not a source's silence: a source that was down
-    // while the heartbeat kept running holds its cursor and delivers normally when it recovers), or a cold period no source has answered
-    // in yet (`cold_since`). Past the job's own limit (cold.ts) every source starts over with no cursor, and whatever it reports on that
-    // first look is the backlog, recorded and not shown.
+    // cold (cold.ts): past the job's own limit every source starts over with no cursor, and what it reports first is the backlog, recorded and not shown
     const { ms: coldMs, cold } = coldness(store, nowMs, input.coldAfterMs ?? COLD_UNKNOWN_MS)
 
     // ---- the sources

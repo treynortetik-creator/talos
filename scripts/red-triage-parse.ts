@@ -231,7 +231,7 @@ export function parseFailures(log: string): Failure[] {
   return [...playwright(lines), ...bun(lines), ...vitest(lines), ...swift(lines)]
 }
 
-const plain = (log: string) => log.replace(ANSI, '')
+export const plain = (log: string) => log.replace(ANSI, '')
 /** Whether this is a scripts/gate.sh log: its own "gate: ..." lines (a step, the factor, the verdict) at the start of a line. */
 export const looksLikeGate = (log: string): boolean =>
   /^gate: (?:time factor \d|typecheck \.\.\.|tests \(.*\) \.\.\.|passed$|REFUSED: )/m.test(plain(log))

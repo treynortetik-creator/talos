@@ -8,17 +8,7 @@ public struct AgentEntry: Equatable, Sendable {
   public var pid: Int32?
   public var sessionId: String?
   public var status: String?
-  public var state: String?
   public var cwd: String?
-
-  public init(kind: String, pid: Int32?, sessionId: String?, status: String?, state: String? = nil, cwd: String?) {
-    self.kind = kind
-    self.pid = pid
-    self.sessionId = sessionId
-    self.status = status
-    self.state = state
-    self.cwd = cwd
-  }
 
   public var isInteractive: Bool { kind == "interactive" }
 }
@@ -44,7 +34,7 @@ public enum AgentsList {
       if let n = o["pid"] as? NSNumber, n.int64Value > 0, n.int64Value < Int64(Int32.max) { pid = Int32(n.int64Value) }
       return AgentEntry(
         kind: kind, pid: pid, sessionId: (o["sessionId"] as? String)?.lowercased(), status: o["status"] as? String,
-        state: o["state"] as? String, cwd: o["cwd"] as? String)
+        cwd: o["cwd"] as? String)
     }
   }
 

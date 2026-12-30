@@ -242,9 +242,7 @@ function bytesAt(fd: number, position: number, length: number): Buffer {
 
 /**
  * This run's generation: above every generation in the log that can be read (with the reader's rule: never through a link, only a
- * regular file within WORKER_EVENTS_READ_CAP), and never below the wall clock in ms. A log that is skipped, unreadable or removed
- * cannot take it back below what an earlier run wrote or a reader holds as its cursor, as long as the clock does not go back: ms, not
- * seconds, so two runs a moment apart that cannot read each other's lines still differ.
+ * regular file within WORKER_EVENTS_READ_CAP), and never below the wall clock in ms, not seconds, so two runs a moment apart still differ (see WORKER_EVENTS_AHEAD_MS).
  */
 function nextGeneration(home: string, nowMs: number): number {
   const floor = Math.floor(nowMs)

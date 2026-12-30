@@ -16,11 +16,9 @@ if [ -f "$HEAVY_LOCK" ] && [ "${TALOS_CI_SLOT_RUN:-}" != 1 ] && ! bash "$HEAVY_L
 fi
 cd "$(dirname "$0")/.."
 OUT="${1:-.build/ci-app}"
-STAMP="$(bash scripts/tests-green-stamp.sh || true)"  # the tree the suite runs on, taken before it runs
 # This job stops at its first red step, but never quietly: every step after it is a line `NOT RUN: <step> (<red one> failed)` in the
 # log (scripts/ci-runner/alert.sh lists them), so a report never reads as if what did not run had passed. Running them anyway is
-# not safe: guards-test.sh's control reuses the green-tests stamp, and with no green run it would run the whole suite again, and
-# the install and release steps want the app that build-app.sh made. The names are the ones scripts/ci-local/jobs-swift.sh lists
+# not safe: the install and release steps want the app that build-app.sh made. The names are the ones scripts/ci-local/jobs-swift.sh lists
 # (DESKTOP_STEPS), for a run that never started this script.
 FIRST_RED=""
 # Only the steps of is_release_step below may be skipped, and only when release-dryrun-wanted.sh --steps exits 1 (any other answer, or a
@@ -66,12 +64,9 @@ if [ "${TALOS_GUI_TESTS:-0}" = 1 ]; then
   step test.sh env TALOS_GUI_TESTS=0 bash scripts/pty-watch.sh bash ../../scripts/ci-swift-retry.sh bash scripts/test.sh
   step gui-tests.sh bash scripts/gui-tests.sh
 else
-  # ci-swift-retry.sh runs test.sh once: no retries.
   step test.sh bash scripts/pty-watch.sh bash ../../scripts/ci-swift-retry.sh bash scripts/test.sh
 fi
 step pty-watch-test.sh bash scripts/pty-watch-test.sh
-# green on this tree: guards-test.sh's control reuses it instead of running the whole suite again
-export TALOS_DESKTOP_TESTS_GREEN="$STAMP"
 step gui-tests-test.sh bash scripts/gui-tests-test.sh
 step build-app.sh bash scripts/build-app.sh --release --out "$OUT"
 # The art inside the packed app must load too, not only the copy in the source tree.
@@ -97,5 +92,4 @@ step release-dryrun.sh release_dryrun
 step install-record-clone-test.sh bash scripts/install-record-clone-test.sh
 step relay-wait-test.sh bash scripts/relay-wait-test.sh
 [ ! -f scripts/review-d0-test.sh ] || step review-d0-test.sh bash scripts/review-d0-test.sh
-[ ! -f scripts/review-d0-recheck-test.sh ] || step review-d0-recheck-test.sh bash scripts/review-d0-recheck-test.sh
 [ -z "$FIRST_RED" ]

@@ -484,11 +484,7 @@ export class PeerLedger {
   /** Messages still waiting for `peer` that were queued for another address than `url`. */
   waitingElsewhere(peer: string, url: string): number {
     // job-status frames are the follower's own and invisible to the owner: they are not counted
-    return (
-      this.db
-        .query("SELECT body FROM peer_outbox WHERE state = 'pending' AND peer = ? AND url IS NOT NULL AND url != ?")
-        .all(peer, url) as Array<{ body: string }>
-    ).filter((r) => !isStatusBody(r.body)).length
+    return this.elsewhere(peer, url).mine.length
   }
 
   /** Pending rows for `peer` queued for another address than `url`, split into the owner's messages and job-status frames. */

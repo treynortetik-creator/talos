@@ -189,13 +189,9 @@ export function select(patch: string, catalog: string, standards: string): Selec
   return { rows: hit, classes, markdown: md.join('\n') }
 }
 
-export type Io = { stdin: () => string; out: (s: string) => void; err: (s: string) => void }
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-export function main(
-  argv: string[],
-  io: Io = { stdin: () => readFileSync(0, 'utf8'), out: console.log, err: console.error },
-): number {
+export function main(argv: string[]): number {
   let catalog = join(ROOT, 'docs', 'RELIABILITY.md')
   let standards = join(ROOT, 'CODING_STANDARDS.md')
   let repo = process.cwd()
@@ -207,19 +203,19 @@ export function main(
     else if (a === '--catalog' || a === '--standards' || a === '--repo') {
       const v = argv[++i]
       if (v === undefined) {
-        io.err(`reliability-select: ${a} needs a value`)
+        console.error(`reliability-select: ${a} needs a value`)
         return 2
       }
       if (a === '--catalog') catalog = resolve(v)
       else if (a === '--standards') standards = resolve(v)
       else repo = resolve(v)
     } else if (a.startsWith('--')) {
-      io.err(`reliability-select: unknown option ${a}`)
+      console.error(`reliability-select: unknown option ${a}`)
       return 2
     } else pos.push(a)
   }
   if (pos.length !== 0 && pos.length !== 2) {
-    io.err(
+    console.error(
       'usage: reliability-select.ts [<base> <head>]  (or a patch on stdin)  [--catalog f] [--standards f] [--repo dir]',
     )
     return 2
@@ -230,7 +226,7 @@ export function main(
     catalogText = readFileSync(catalog, 'utf8')
     standardsText = readFileSync(standards, 'utf8')
   } catch (e) {
-    io.err(`reliability-select: cannot read the catalog or the standards: ${(e as Error).message}`)
+    console.error(`reliability-select: cannot read the catalog or the standards: ${(e as Error).message}`)
     return 3
   }
   let patch: string
@@ -254,21 +250,23 @@ export function main(
         { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] },
       )
     } catch (e) {
-      io.err(`reliability-select: git diff failed: ${(e as Error).message.split('\n')[0]}`)
+      console.error(`reliability-select: git diff failed: ${(e as Error).message.split('\n')[0]}`)
       return 4
     }
   } else {
-    patch = io.stdin()
+    patch = readFileSync(0, 'utf8')
     if (patch.trim() === '' && !allowEmpty) {
-      io.err('reliability-select: empty input: no patch on stdin (pass --allow-empty if an empty change is meant)')
+      console.error(
+        'reliability-select: empty input: no patch on stdin (pass --allow-empty if an empty change is meant)',
+      )
       return 4
     }
   }
   try {
-    io.out(select(patch, catalogText, standardsText).markdown)
+    console.log(select(patch, catalogText, standardsText).markdown)
     return 0
   } catch (e) {
-    io.err(`reliability-select: ${(e as Error).message}`)
+    console.error(`reliability-select: ${(e as Error).message}`)
     return e instanceof PatchError ? 4 : 3
   }
 }

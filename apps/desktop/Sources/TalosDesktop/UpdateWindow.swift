@@ -14,8 +14,6 @@ final class UpdateController: ObservableObject {
   static let shared = UpdateController()
 
   @Published private(set) var status: UpdateStatus = .idle
-  /// Shown once per version, the first time it is ready; cleared by Update now or Later.
-  @Published private(set) var banner: String?
   /// Said under the status when a check was refused because the catch-up's Finish update is pending (automatic updates off).
   @Published private(set) var checkNote: String?
   /// What's new in the release that waits (`ReleaseNotesButton`).
@@ -24,7 +22,7 @@ final class UpdateController: ObservableObject {
   var openWindow: () -> Void = {}
   /// Tests replace this so no panel is shown.
   var orderFront: (NSPanel) -> Void = { $0.orderFrontRegardless() }
-  private(set) var bannerPanel: UpdateBannerPanel?
+  private(set) var bannerPanel: UpdateBannerPanelBase?
   /// How many times "Update now" was really pressed.
   private(set) var updateNowPresses = 0
   /// Whether the update window is on screen, and an update that failed while it was not (#2513): shown before the next check.
@@ -61,7 +59,6 @@ final class UpdateController: ObservableObject {
     }
     if let line = UpdateBanner.announce(s, announced: announced), let v = s.pendingVersion {
       announced.insert(v)
-      banner = line
       presentBanner(line, offersUpdate: true)
     }
   }
@@ -82,13 +79,12 @@ final class UpdateController: ObservableObject {
   /// The banner, on screen without activating the app or taking key.
   func presentBanner(_ text: String, offersUpdate: Bool) {
     bannerPanel?.orderOut(nil)
-    let p = UpdateBannerPanel(controller: self, text: text, offersUpdate: offersUpdate)
+    let p = UpdateBannerPanelBase(rootView: UpdateBannerView(controller: self, text: text, offersUpdate: offersUpdate))
     bannerPanel = p
     orderFront(p)
   }
 
   func dismissBanner() {
-    banner = nil
     bannerPanel?.orderOut(nil)
     bannerPanel = nil
   }
@@ -135,17 +131,11 @@ final class UpdateController: ObservableObject {
     u.retryRepair { passed in Task { @MainActor in if passed { proceed() } } }
   }
 
-  /// The updater's own full check, for after the owner has allowed the Talos code folder (the question is answered, the release waits).
-  func recheckAfterAllow() { updater?.checkNow() }
-
-  /// Tests replace the check itself (the real one reaches the network); nil means the updater's.
-  var checkOverride: (() -> Void)?
-
   /// The About window's Check for Updates: the same check as the menu item, once. Ignored while one is running or an update is waiting.
   func checkFromAbout() {
     if status.isBusy { ownerWaits = true }
     guard !status.isBusy, status.pendingVersion == nil, status.allowClone == nil else { return }
-    if let f = checkOverride { f() } else { ownerTry { self.startCheck() } }
+    ownerTry { self.startCheck() }
   }
 
   // MARK: a check that always answers
@@ -303,16 +293,19 @@ struct RealClickButton: NSViewRepresentable {
   }
 
   static func faceTitle(_ t: String, color: NSColor) -> NSAttributedString {
-    let para = NSMutableParagraphStyle()
-    para.alignment = .center
-    return NSAttributedString(string: t, attributes: [.foregroundColor: color, .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .paragraphStyle: para])
+    centered(t, color: color, font: NSFont.systemFont(ofSize: 13, weight: .semibold))
   }
 
   static func inkTitle(_ t: String) -> NSAttributedString {
+    centered(
+      t, color: NSColor(red: 0x14 / 255, green: 0x11 / 255, blue: 0x10 / 255, alpha: 1),
+      font: NSFont(name: "Inter", size: 14) ?? NSFont.systemFont(ofSize: 14, weight: .semibold))
+  }
+
+  private static func centered(_ t: String, color: NSColor, font: NSFont) -> NSAttributedString {
     let para = NSMutableParagraphStyle()
     para.alignment = .center
-    let font = NSFont(name: "Inter", size: 14) ?? NSFont.systemFont(ofSize: 14, weight: .semibold)
-    return NSAttributedString(string: t, attributes: [.foregroundColor: NSColor(red: 0x14 / 255, green: 0x11 / 255, blue: 0x10 / 255, alpha: 1), .font: font, .paragraphStyle: para])
+    return NSAttributedString(string: t, attributes: [.foregroundColor: color, .font: font, .paragraphStyle: para])
   }
 
   func updateNSView(_ b: NSButton, context: Context) {
@@ -413,33 +406,6 @@ enum UpdatePalette {
   static let accent = Color(red: 0xD9 / 255, green: 0x69 / 255, blue: 0x2B / 255)
   /// The fill of a primary button with white text: darker than `accent` (white on D9692B is only 3.5:1), 5.2:1 on white.
   static let accentFillNS = NSColor(red: 0xB8 / 255, green: 0x4A / 255, blue: 0x12 / 255, alpha: 1)
-}
-
-/// The banner: never key, never main, no default button, eats any key sent to it.
-final class UpdateBannerPanel: NSPanel {
-  @MainActor
-  init(controller: UpdateController, text: String, offersUpdate: Bool) {
-    super.init(
-      contentRect: NSRect(x: 0, y: 0, width: 360, height: 120), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    isFloatingPanel = true
-    becomesKeyOnlyIfNeeded = true
-    level = .floating
-    hidesOnDeactivate = false
-    hasShadow = true
-    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-    isReleasedWhenClosed = false
-    animationBehavior = .none
-    defaultButtonCell = nil
-    let host = NSHostingView(rootView: UpdateBannerView(controller: controller, text: text, offersUpdate: offersUpdate))
-    contentView = host
-    setContentSize(host.fittingSize)
-    if let f = NSScreen.main?.visibleFrame { setFrameOrigin(NSPoint(x: f.maxX - frame.width - 16, y: f.maxY - frame.height - 16)) }
-  }
-
-  override var canBecomeKey: Bool { false }
-  override var canBecomeMain: Bool { false }
-  override func keyDown(with event: NSEvent) {}
-  override func performKeyEquivalent(with event: NSEvent) -> Bool { false }
 }
 
 struct UpdateBannerView: View {

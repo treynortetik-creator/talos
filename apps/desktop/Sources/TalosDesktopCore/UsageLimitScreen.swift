@@ -9,14 +9,9 @@ import Foundation
 /// intent (`KeyGuard.Intent.usageLimit`). The card says which limit and when it resets, in Talos's own words.
 ///
 /// Recognised by its STRUCTURE, not its headline (which varies: a model's limit, the weekly or 5-hour limit, a team's shared budget, a trial
-/// that ended), the same rule as the Linux supervisor's reader (apps/bridge/src/supervisor/usage-limit.ts): in the bottom rows, the title row
-/// (or, when the menu is drawn without one, the last headline row: "hit your" or "reached your", and a limit or a budget), below it numbered
-/// options from 1 with the one `❯` cursor on one of them, at least one option of a known waiting or paying form (`optionForms`, wrapped rows
-/// joined), and the menu not sitting above Claude's own input-box frame (a conversation that quotes the menu ends in that box; the rows
-/// under the box never decide it, `inputBoxFrameBelow`). Rows under the options (a footer, a hint, a status row) do not matter. The headline above the title, when there is one, gives the model and the reset.
+/// that ended), the same rule as the Linux supervisor's reader (apps/bridge/src/supervisor/usage-limit.ts); the steps are in `readMenu`.
 ///
-/// No real capture of it is in the fixtures yet (Tests/Fixtures/synthetic/usage-limit*.txt are built from the CLI's own strings, read from
-/// the 2.1.323 binary, and say SYNTHETIC).
+/// No real capture of it is in the fixtures yet (Tests/Fixtures/synthetic/usage-limit*.txt are SYNTHETIC).
 public enum UsageLimitScreen {
   /// What the screen says, in Talos's own words: both are rebuilt from a fixed list (`models`) and from numbers, never copied from the
   /// screen, so a line built from them may be posted as the Mac's own row.

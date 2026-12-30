@@ -11,8 +11,6 @@ export function permissionResultFromDecision(input: {
   readonly feedback?: string
   /** Nobody answered: `feedback` goes to the agent as it is. */
   readonly unanswered?: boolean
-  /** Under an administrator's ceiling, T3 Code's mode is the only one; Claude cannot switch it. */
-  readonly managedCeiling?: boolean
 }): PermissionResult {
   if (input.decision === 'accept' || input.decision === 'acceptForSession') {
     const forSession = input.decision === 'acceptForSession' && input.suggestions?.length !== 0
@@ -23,12 +21,7 @@ export function permissionResultFromDecision(input: {
       decisionClassification: forSession ? 'user_permanent' : 'user_temporary',
       ...(forSession
         ? {
-            updatedPermissions: toSessionPermissionUpdates(
-              input.toolName,
-              input.managedCeiling === true
-                ? input.suggestions?.filter((suggestion) => suggestion.type !== 'setMode')
-                : input.suggestions,
-            ),
+            updatedPermissions: toSessionPermissionUpdates(input.toolName, input.suggestions),
           }
         : {}),
     }

@@ -64,7 +64,6 @@ export type BridgeFramesCtx = {
   scheduleCardExpiry(cardId: string, expiresAt: number): void
   addedInheritedThread(frame: Frame): string | undefined
   rollbackRejectedResolve(frame: FrameOf<'error'>): void
-  nativeApproveCard(body: unknown): string | undefined
   noteTwoStageBridge(): void
   startQueuedTimer(seq: number, type: string): void
   clearQueuedTimer(msgId: string): void
@@ -317,8 +316,7 @@ export const bridgeFrames = {
   /**
    * `delivered` / `seen` from the Mac. A receipt that moves a message this relay holds forward is stored for apps, in
    * the same transaction as the message's meta, so a device that was away (the phone that sent it, now in the
-   * background) gets it in its catch-up; before, it was only sent to the sockets open at that moment and the row stayed
-   * on "Sent". Anything else is passed on live as it always was and not stored: a repeat, a `delivered` after `seen`,
+   * background) gets it in its catch-up. Anything else is passed on live as it always was and not stored: a repeat, a `delivered` after `seen`,
    * or a message id this relay never took.
    */
   onReceipt(this: BridgeFramesCtx, frame: FrameOf<'receipt'>, raw: Record<string, unknown>): void {
@@ -387,9 +385,10 @@ export const bridgeFrames = {
     // so a device that reconnects gets the same in `ready`.
     const sentConfig = frame.type === 'config.sync' ? ((raw.config ?? frame.config) as Record<string, unknown>) : null
     if (sentConfig) stored = { ...stored, config: stripDeviceHidden(sentConfig) }
-    let reject: string | null = null
-    if (frame.type === 'card.create') reject = checkNewCard(frame.card)
-    if (reject) throw new FrameRejected('bad_frame', `card rejected: ${reject}`)
+    if (frame.type === 'card.create') {
+      const reject = checkNewCard(frame.card)
+      if (reject) throw new FrameRejected('bad_frame', `card rejected: ${reject}`)
+    }
     // The apps get the relay's own expiry beside the card (Mac clock offset applied), stored with it so a catch-up has it too.
     // A value the Mac put there is replaced: only the relay sets it.
     if (frame.type === 'card.create')
@@ -406,7 +405,6 @@ export const bridgeFrames = {
     // The event, the seen id and the frame's own row are one transaction. If any write fails nothing is kept, no
     // dedupe id included, so the bridge's resend of the same frame is a first attempt and not an ack for nothing.
     // The pushes and timers come after the commit.
-    let applyConfig = false
     const after: Array<() => void> = []
     const stamped = store.db.transaction((): StoredFrame => {
       const s = store.appendEvent({ frame: stored, audience: 'app', threadId, countsUnread: countsUnread(raw) })
@@ -448,7 +446,6 @@ export const bridgeFrames = {
           // The signed Mac is the config's only writer and its frames arrive in order, so its sync is taken whatever
           // its rev: a restored or re-initialised config.json legitimately goes back to a lower rev.
           store.setConfig(frame.config, sentConfig ?? frame.config)
-          applyConfig = true
           break
       }
       return s
@@ -516,10 +513,8 @@ export const bridgeFrames = {
         )
         break
       case 'config.sync':
-        if (applyConfig) {
-          this.setConfig(frame.config, sentConfig ?? frame.config)
-          this.ephemeral.threadLists.keepOnly(new Set(frame.config.threads.map((t) => t.id)))
-        }
+        this.setConfig(frame.config, sentConfig ?? frame.config)
+        this.ephemeral.threadLists.keepOnly(new Set(frame.config.threads.map((t) => t.id)))
         break
       case 'device.pinned':
         // a device the Mac already trusted is not a new one: the owner hears of it as any other sign-in
@@ -555,7 +550,7 @@ export const bridgeFrames = {
     const native = ev?.type === NATIVE_ACT_TYPE
     if (ev?.type !== 'message' && !(native && frame.waiting)) return false
     if (ev?.type === 'message' && typeof ev.client_msg_id !== 'string') return false
-    const msgId = ownerMessageId(this, String(ev?.type), ev as Record<string, unknown>)
+    const msgId = ownerMessageId(String(ev?.type), ev as Record<string, unknown>)
     if (!msgId) return false
     // A message that only waits for its device to be paired is not refused: one note, its own key, so a real refusal later still counts
     const waiting = frame.waiting === true && frame.code === 'device_not_pinned'
@@ -599,7 +594,7 @@ export const bridgeFrames = {
   failWaitingReply(this: BridgeFramesCtx, frame: FrameOf<'error'>): void {
     const store = this.d.store
     const ev = (frame.ref ? store.getEventByFrameId(frame.ref) : null) as Record<string, unknown> | null
-    const msgId = ev?.type === NATIVE_ACT_TYPE ? ownerMessageId(this, NATIVE_ACT_TYPE, ev) : undefined
+    const msgId = ev?.type === NATIVE_ACT_TYPE ? ownerMessageId(NATIVE_ACT_TYPE, ev) : undefined
     if (!msgId || store.getMeta(msgId).receipt !== 'waiting') return
     store.setReceipt(msgId, 'not_delivered')
     this.fanOut(mkFrame(this.d.clock, 'receipt', { message_id: msgId, state: 'not_delivered' }))
@@ -634,14 +629,13 @@ export const bridgeFrames = {
     }
     this.rollbackRejectedResolve(frame)
     bridgeFrames.failWaitingReply.call(this, frame)
-    const wasNativeTap =
-      (this.d.store.getEventByFrameId(frame.ref) as { type?: string } | null)?.type === NATIVE_ACT_TYPE
+    const ev = this.d.store.getEventByFrameId(frame.ref)
+    const wasNativeTap = (ev as { type?: string } | null)?.type === NATIVE_ACT_TYPE
     if (a?.authed) return void a.conn.send(JSON.stringify(raw))
     // A schedule error is never stored or turned into a thread message: nobody asked for it any more.
-    if (ref?.volatile || this.d.store.seen(`sf:${frame.ref}`) !== undefined) return
+    if (this.d.store.seen(`sf:${frame.ref}`) !== undefined) return
     // The Mac sends a refusal again when the link dropped before its consumed ack: one tap gets one notice and one push.
     if (this.d.store.seen(`ef:${frame.ref}`) !== undefined) return
-    const ev = this.d.store.getEventByFrameId(frame.ref)
     const { threadId, gone } = noteThread(ref?.threadId ?? ev?._thread, this.threads(), this.cfg().default_thread)
     const why = `Your Mac did not accept an action. ${refusalWhy(frame.code, frame.message, 'Open Talos to check.')}`
     const reply = gone && wasNativeTap ? nativeReplyText((ev as { body?: unknown } | null)?.body) : undefined

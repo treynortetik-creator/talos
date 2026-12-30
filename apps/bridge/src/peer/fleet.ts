@@ -33,8 +33,6 @@ import { PeerLedger } from './ledger.ts'
 import { relinkLine } from './relink.ts'
 import { peerCopyState } from './secret-store.ts'
 
-export { fleetLeadThread }
-
 const SENDER_NAME = 'linked'
 const DAY_MS = 24 * 3600_000
 

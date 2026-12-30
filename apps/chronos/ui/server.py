@@ -74,10 +74,7 @@ STRIP_DAYS = 14
 LOCK = threading.RLock()
 
 
-class ApiError(Exception):
-    def __init__(self, status, msg, **extra):
-        Exception.__init__(self, msg)
-        self.status, self.msg, self.extra = status, msg, extra
+ApiError = AF.AFError
 
 
 # --------------------------------------------------------------------------- small file helpers
@@ -91,14 +88,6 @@ def read_text(path, default=""):
 
 def sha(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def now():
-    return C.now()
-
-
-def iso(dt):
-    return C.iso(dt)
 
 
 def check_id(jid):
@@ -266,12 +255,12 @@ def describe_job_safe(job):
         return describe_job(job)
     except Exception as e:
         jid = job.get("id") if isinstance(job, dict) else None
-        return {"id": jid, "name": (job.get("name") if isinstance(job, dict) else None) or jid, "schedule_ok": False,
+        return {"id": jid, "name": (job.get("name") if isinstance(job, dict) else None) or jid,
                 "schedule_text": "Schedule unreadable", "error": str(e), "enabled": False, "running": False}
 
 
 def describe_job(job, detail=False):
-    n = now()
+    n = C.now()
     jid = job["id"]
     out = {k: job.get(k) for k in ("id", "name", "description", "time", "days", "catchup_min",
                                    "enabled", "in_session", "once", "created", "updated")}
@@ -285,17 +274,13 @@ def describe_job(job, detail=False):
     out["notify"] = C.job_notify_mode(job)
     try:
         out["schedule_text"] = C.english(job)
-        out["schedule_ok"] = True
     except Exception:
         out["schedule_text"] = "Schedule unreadable"
-        out["schedule_ok"] = False
     try:
         nf = C.next_fires(job, n, 3, cfg=CFG) if job.get("enabled") else []
     except Exception:
         nf = []
-    out["next_fire"] = iso(nf[0]) if nf else None
-    out["next_fires"] = [iso(x) for x in nf]
-    out["next_in_s"] = int((nf[0] - n).total_seconds()) if nf else None
+    out["next_fire"] = C.iso(nf[0]) if nf else None
     out["paused"] = is_paused(jid)
     today = n.date()
     tds = C.day_str(today)
@@ -304,12 +289,6 @@ def describe_job(job, detail=False):
     tkeys = (C.blocking_claims(CFG, jid, n) if C.is_times(job) else [tds])
     live = [k for k in tkeys if os.path.isdir(C.claim_path(CFG, jid, k)) and not os.path.exists(C.ran_path(CFG, jid, k))]
     out["running"] = bool(live) or bool(ev_claims)
-    try:
-        cps = [C.claim_path(CFG, jid, k) for k in (live if C.is_times(job) else [tds])] + [os.path.join(STATE_DIR, c) for c in ev_claims]
-        ages = [int(time.time() - os.path.getmtime(c)) for c in cps if os.path.isdir(c)]
-        out["claim_age_s"] = min(ages) if (out["running"] and ages) else None
-    except OSError:
-        out["claim_age_s"] = None
     # v0.2.0: triggers, trust, model, usage
     out["triggers"] = job.get("triggers") or []
     out["trust"] = {"schedule": C.clock_on(job), "event": bool(out["triggers"])}
@@ -328,12 +307,11 @@ def describe_job(job, detail=False):
             except ValueError:
                 ts = {}
             out["trigger_status"].append({"last_poll": ts.get("last_poll"), "last_ok": ts.get("last_ok"), "last_error": ts.get("last_error"),
-                                          "baselined": ("files" in ts or "seen" in ts or t.get("type") == "webhook"), "count": ts.get("last_count")})
+                                          "count": ts.get("last_count")})
     except Exception:
         out["fires_last_hour"] = 0
         out["trigger_status"] = []
     out["usage"] = usage_for_job(jid)
-    out["hook_secret_set"] = bool(TR.get_secret(CFG, jid))
     out["hook_queue"] = TR.queue_len(CFG, jid)
     strip = []
     for i in range(STRIP_DAYS - 1, -1, -1):
@@ -356,9 +334,7 @@ def describe_job(job, detail=False):
             out["meta_error"] = str(e)
     out["changed_outside"] = C.changed_outside(CFG, job)
     out["held"] = C.is_held(CFG, job)
-    out["approval_required"] = CFG["approval_required"]
     out["has_prompt"] = os.path.isfile(C.prompt_file(CFG, jid)) or C.is_command(job)
-    out["has_guard"] = os.path.isfile(C.guard_file(CFG, jid))
     if detail:
         out["runs"] = runs
     return out
@@ -370,7 +346,7 @@ def global_status():
         beat_age = int(time.time() - os.path.getmtime(BEAT_FILE))
     except OSError:
         pass
-    return {"now": iso(now()), "paused_all": os.path.exists(PAUSE_ALL), "beat_age_s": beat_age,
+    return {"now": C.iso(C.now()), "paused_all": os.path.exists(PAUSE_ALL), "beat_age_s": beat_age,
             "tz": C.tz_name(), "port": PORT, "version": C.VERSION, "notify_configured": bool(CFG["notify"])}
 
 
@@ -391,7 +367,7 @@ SCHEDULE_FIELDS = ("name", "description", "time", "times", "days", "once", "catc
 
 def ts_pretty(s):
     try:
-        return iso(datetime.datetime.strptime(s, "%Y%m%d-%H%M%S"))
+        return C.iso(datetime.datetime.strptime(s, "%Y%m%d-%H%M%S"))
     except ValueError:
         return s
 
@@ -431,7 +407,7 @@ def history_for(jid, current=None):
 # --------------------------------------------------------------------------- operations
 def guard_text(job):
     """What the locked Guardrails tab shows: the standard run preamble plus guard.md when present."""
-    ds = C.date_key(job, now())
+    ds = C.date_key(job, C.now())
     txt = C.preamble(CFG, job, ds, when="<date and time of the run>")
     g = read_text(C.guard_file(CFG, job["id"]), "").strip()
     if g:
@@ -563,7 +539,7 @@ def update_schedule(jid, body):
         changed = any(new.get(k) != job.get(k) for k in set(new) | set(job) if k != "updated")
         if not changed:
             return {"changed": False, "job": describe_job(job)}
-        new["updated"] = iso(now())
+        new["updated"] = C.iso(C.now())
         old_once = job.get("once")
         job.clear()
         job.update(new)
@@ -637,7 +613,7 @@ def update_triggers(jid, body):
             new.pop("allowed_tools", None)
         changed = any(new.get(k) != job.get(k) for k in set(new) | set(job) if k != "updated")
         if changed:
-            new["updated"] = iso(now())
+            new["updated"] = C.iso(C.now())
             job.clear()
             job.update(new)
             save_jobs(jobs)
@@ -695,7 +671,7 @@ def update_model(jid, body):
             job["model"] = m
         else:
             job.pop("model", None)
-        job["updated"] = iso(now())
+        job["updated"] = C.iso(C.now())
         save_jobs(jobs)
         approve_after_edit(job, was_clean)
     return {"changed": True, "job": describe_job(job)}
@@ -764,13 +740,13 @@ def create_job(body):
     clean, errors = C.validate_schedule(fields)
     if errors:
         raise ApiError(422, "; ".join(errors), errors=errors)
-    if mode == "once" and C.parse_once(clean["once"]) <= now() - datetime.timedelta(minutes=1):
+    if mode == "once" and C.parse_once(clean["once"]) <= C.now() - datetime.timedelta(minutes=1):
         raise ApiError(422, "that one-shot time is already in the past")
     with JobsLock():
         jobs = load_jobs()
         if any(j.get("id") == jid for j in jobs) or os.path.exists(os.path.join(JOBS_DIR, jid)):
             raise ApiError(409, "a job with that id already exists")
-        stamp_now = iso(now())
+        stamp_now = C.iso(C.now())
         job = {"id": jid, "name": name, "description": desc}
         mdl = check_model(body.get("model"))
         if mdl:
@@ -823,7 +799,7 @@ def view_file(kind, name):
     return txt
 
 
-def all_runs(job_filter=None, limit=80):
+def all_runs(limit=80):
     rows = []
     for n in list_files(LOGS_DIR):
         m = re.match(r"^(.+?)-(\d{4}-\d{2}-\d{2}(?:T\d{4})?)-(\d{4})(?:-([a-f0-9]{10}))?\.log$", n)
@@ -835,8 +811,6 @@ def all_runs(job_filter=None, limit=80):
         if m:
             rows.append({"kind": "report", "name": n, "job": m.group(1), "date": m.group(2), "time": "", "event": m.group(3),
                          "size": _size(os.path.join(REPORTS_DIR, n))})
-    if job_filter:
-        rows = [r for r in rows if r["job"] == job_filter]
     rows.sort(key=lambda r: (r["date"], r["time"], r["kind"]), reverse=True)
     extra = []
     if os.path.isfile(os.path.join(LOGS_DIR, "chronos.log")):
@@ -857,7 +831,7 @@ def preview(q):
     res = {"ok": not errors, "errors": errors, "text": "", "next": []}
     if not errors:
         res["text"] = C.english(clean)
-        res["next"] = [iso(x) for x in C.next_fires(clean, now(), 3)]
+        res["next"] = [C.iso(x) for x in C.next_fires(clean, C.now(), 3)]
         if clean.get("once") and not res["next"]:
             res["errors"] = ["that one-shot time has already passed"]
             res["ok"] = False
@@ -977,7 +951,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             fn()
-        except (ApiError, AF.AFError) as e:
+        except ApiError as e:
             payload = {"error": e.msg}
             payload.update(e.extra)
             self._json(e.status, payload)
@@ -997,9 +971,6 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if urlparse(self.path).path.startswith("/hook/"):
             return self._dispatch(self._hook, "hook")
-        self._dispatch(self._post, True)
-
-    def do_PUT(self):
         self._dispatch(self._post, True)
 
     def do_DELETE(self):
@@ -1062,10 +1033,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/preview":
             return self._json(200, preview(q))
         if path == "/api/runs":
-            jf = (q.get("job") or [""])[0]
-            if jf and not (ID_RE.match(jf) or jf == "(scheduler)"):
-                raise ApiError(400, "bad job filter")
-            return self._json(200, {"runs": all_runs(jf or None)})
+            return self._json(200, {"runs": all_runs()})
         if path == "/api/file":
             kind = (q.get("kind") or [""])[0]
             name = (q.get("name") or [""])[0]
@@ -1094,7 +1062,7 @@ class Handler(BaseHTTPRequestHandler):
                 recent = [slim_run(r) for r in sorted(RL.read_rows(CFG, since_ts=time.time() - 16 * 86400), key=lambda r: r.get("start_ts") or 0, reverse=True)
                           if r.get("job") == jf][:15]
             return self._json(200, {"days": u["days"], "order": u["order"], "jobs": {k: {"last": slim_run(v["last"]), "week": v["week"]} for k, v in u["jobs"].items()},
-                                    "names": names, "rate": rate, "recent": recent, "now": iso(now()),
+                                    "names": names, "rate": rate, "recent": recent, "now": C.iso(C.now()),
                                     "note": "Cost is the list-price equivalent reported by claude, not what a subscription plan bills."})
         if path == "/api/control":
             return self._json(200, CR.collect(CFG))
@@ -1108,8 +1076,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, AF.read_file(AF_CFG, fid))
             if sub == "history" and hist:
                 return self._send(200, AF.read_history(AF_CFG, fid, hist), "text/plain; charset=utf-8")
-            if sub == "history":
-                return self._json(200, {"history": AF.history_list(AF_CFG, AF.find(AF_CFG, fid)["id"])})
             raise ApiError(404, "not found")
         raise ApiError(404, "not found")
 

@@ -12,10 +12,6 @@ capacitor-cordova-ios-plugins
 App/App/capacitor.config.json
 App/App/config.xml
 
-# Build outputs
-App/DerivedData
-App/build
-
 .build/
 .swiftpm/
 Local.xcconfig

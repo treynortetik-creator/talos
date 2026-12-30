@@ -82,8 +82,6 @@ export class SessionWait {
   start(): void {
     this.stopped = false
     this.arm()
-    // one line at start, so a deploy can be checked from the relay's log
-    this.d.log.info({ after_ms: SESSION_WAIT_PUSH_MS, tick_ms: SESSION_WAIT_TICK_MS }, 'session wait watcher started')
   }
 
   /** For /healthz: whether it is watching, and its two times. No thread, wait or count. */

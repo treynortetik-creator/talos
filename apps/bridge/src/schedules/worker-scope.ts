@@ -6,15 +6,13 @@ import type { WorkerStore } from '../worker/store.ts'
 import { NOTEPAD_INPUT_MAX_CHARS } from './job-memory-run.ts'
 import { startedKey } from './kv-prune.ts'
 import type { ScheduleService } from './service.ts'
+import { fail, type ToolOut } from './service-shared.ts'
 
 /** The thread whose session is asking. */
 export type WorkerScope = { thread: string }
 
 /** Open schedule cards one thread session may have waiting: the owner reads them one by one, and the global limits are main's too. */
 export const MAX_PENDING_PER_SESSION = 3
-
-type Out = { ok: boolean; text: string }
-const fail = (text: string): Out => ({ ok: false, text })
 
 /** A heartbeat belongs to main: its settings key marks it, whatever else the meta says. */
 export function hasHeartbeatMeta(meta: unknown): boolean {
@@ -30,7 +28,7 @@ export function scopedSnapshot(snap: ScheduleSnapshotT, keep: (j: ScheduleT) => 
 }
 
 /** Why this thread session may not have another card waiting (it counts only the cards it proposed itself), or undefined. */
-export function pendingFor(own: number, _scope: WorkerScope): string | undefined {
+export function pendingFor(own: number): string | undefined {
   return own >= MAX_PENDING_PER_SESSION
     ? `This thread already has ${MAX_PENDING_PER_SESSION} schedule cards waiting for the owner. Wait for them.`
     : undefined
@@ -116,9 +114,9 @@ function runProblem(d: WorkerRpcDeps, runId: string): string | undefined {
 }
 
 /** Starts in progress, by run id (one process, one hub: the claim itself is the service's). */
-const startsInFlight = new Map<string, Promise<Out>>()
+const startsInFlight = new Map<string, Promise<ToolOut>>()
 
-async function startRun(d: WorkerRpcDeps, runId: string): Promise<Out> {
+async function startRun(d: WorkerRpcDeps, runId: string): Promise<ToolOut> {
   // Asking again for a run this same session already started (its answer was lost, or it asked twice) is GO, not "running
   // elsewhere": the claim is its own. Once the run is closed the service says so.
   const open = d.schedules.sidecar.inflightOf(runId)
@@ -129,7 +127,11 @@ async function startRun(d: WorkerRpcDeps, runId: string): Promise<Out> {
 }
 
 /** Runs one of the four Schedules tools for a thread session. Never throws: a failure is an answer the agent can read. */
-export async function workerScheduleTool(d: WorkerRpcDeps, tool: string, args: Record<string, unknown>): Promise<Out> {
+export async function workerScheduleTool(
+  d: WorkerRpcDeps,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<ToolOut> {
   const scope: WorkerScope = { thread: d.thread }
   switch (tool) {
     case 'schedules_list':

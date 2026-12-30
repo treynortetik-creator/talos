@@ -206,8 +206,7 @@ export class ModLink {
     const seq = isObj(raw) ? raw.seq : undefined
     if (
       !isObj(raw) ||
-      !this.established ||
-      !this.liveWindow() ||
+      !this.live ||
       typeof seq !== 'number' ||
       !Number.isSafeInteger(seq) ||
       seq <= this.lastSeq ||
@@ -290,10 +289,6 @@ export class ModLink {
   }
 
   // ---- internals -------------------------------------------------------------------------------------------------
-
-  private liveWindow(): boolean {
-    return this.clock.now() - this.lastSeen <= MOD_LIVE_WINDOW_MS
-  }
 
   /** `candidate` is HMAC-SHA256(key, message) as 43 base64url characters. Compared in constant time. */
   private macMatches(candidate: unknown, message: string): boolean {

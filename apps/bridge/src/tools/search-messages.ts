@@ -10,8 +10,6 @@ export const searchMessages: ToolRecord = {
   group: 'search',
   headless: true,
   ...WORKER_READS_OWN_THREAD,
-  instructions: null,
-  told: [],
   description: 'Search past chat messages. Around a hit: `read_thread`.',
   inputSchema: {
     type: 'object',

@@ -3,29 +3,29 @@ import type { IntegrationIdT } from '@talos-app/protocol'
 import { integration as calendly } from './calendly/index.ts'
 import { integration as forward } from './forward/index.ts'
 import { integration as gcal } from './gcal/index.ts'
-import { integration as generic } from './generic/index.ts'
+import { integration as generic, genericFamilyModule } from './generic/index.ts'
 import { integration as github } from './github/index.ts'
 import { integration as gmail } from './gmail/index.ts'
 import { integration as gmail_work } from './gmail_work/index.ts'
 import { integration as heartbeat } from './heartbeat/index.ts'
 import { integration as jira } from './jira/index.ts'
 import { integration as linear } from './linear/index.ts'
-import { integration as make } from './make/index.ts'
-import { integration as n8n } from './n8n/index.ts'
+import { makeSetup } from './make/setup.ts'
+import { n8nSetup } from './n8n/setup.ts'
 import { integration as peer } from './peer/index.ts'
 import { integration as rss } from './rss/index.ts'
 import { integration as salesforce } from './salesforce/index.ts'
 import { integration as slack } from './slack/index.ts'
 import { integration as stripe } from './stripe/index.ts'
 import type { IntegrationModule } from './types.ts'
-import { integration as zapier } from './zapier/index.ts'
+import { zapierSetup } from './zapier/setup.ts'
 import { integration as zoom } from './zoom/index.ts'
 
 export const catalog: Record<IntegrationIdT, IntegrationModule> = {
   generic,
-  zapier,
-  make,
-  n8n,
+  zapier: genericFamilyModule(zapierSetup),
+  make: genericFamilyModule(makeSetup),
+  n8n: genericFamilyModule(n8nSetup),
   gmail,
   forward,
   rss,

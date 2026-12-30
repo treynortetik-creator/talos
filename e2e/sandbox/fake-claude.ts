@@ -88,19 +88,23 @@ const log = (event: string, fields: Record<string, unknown> = {}) => {
   }
 }
 
+type McpEntry = { command: string; args: string[]; env?: Record<string, string> }
+const text = (r: { content: Array<{ type: string; text?: string }> }) => r.content.map((c) => c.text ?? '').join(' ')
+
+function readBridgeEntry(path: string): McpEntry {
+  const cfg = JSON.parse(readFileSync(path, 'utf8')) as { mcpServers?: Record<string, McpEntry> }
+  const e = cfg.mcpServers?.['talos-app']
+  if (!e || typeof e.command !== 'string' || !Array.isArray(e.args)) throw new Error('no talos-app server in it')
+  return e
+}
+
 const workerThread = process.env.TALOS_APP_WORKER_THREAD
 if (process.env.TALOS_SANDBOX_FAKE_MODE === 'worker-hello' && workerThread) await workerHello(workerThread)
 
 // The bridge, as the agent folder's .mcp.json names it (the file `talos-app install-mcp` wrote).
-type McpEntry = { command: string; args: string[]; env?: Record<string, string> }
 let entry: McpEntry
 try {
-  const cfg = JSON.parse(readFileSync(join(process.cwd(), '.mcp.json'), 'utf8')) as {
-    mcpServers?: Record<string, McpEntry>
-  }
-  const e = cfg.mcpServers?.['talos-app']
-  if (!e || typeof e.command !== 'string' || !Array.isArray(e.args)) throw new Error('no talos-app server in it')
-  entry = e
+  entry = readBridgeEntry(join(process.cwd(), '.mcp.json'))
 } catch (e) {
   console.error(`fake claude: cannot read .mcp.json in ${process.cwd()}: ${(e as Error).message}`)
   log('mcp_config_unreadable', { error: (e as Error).message })
@@ -115,8 +119,6 @@ log('start', { session: sessionId, resume: argv.includes('--resume'), argv })
 const claude = new FakeClaude({ command: entry.command, args: entry.args, env: entry.env ?? {}, autoReply: false })
 let hung = false
 let handled = 0
-
-const text = (r: { content: Array<{ type: string; text?: string }> }) => r.content.map((c) => c.text ?? '').join(' ')
 
 async function reply(thread: string, body: string): Promise<void> {
   const r = await claude.callTool('reply', { thread_id: thread, text: body })
@@ -245,13 +247,9 @@ setInterval(() => {
 async function workerHello(thread: string): Promise<never> {
   const given = argv.find((a) => a.startsWith('--mcp-config='))?.slice('--mcp-config='.length)
   const cfgPath = given ?? join(process.cwd(), '.mcp.json')
-  type Server = { command: string; args: string[]; env?: Record<string, string> }
-  let server: Server
+  let server: McpEntry
   try {
-    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) as { mcpServers?: Record<string, Server> }
-    const e = cfg.mcpServers?.['talos-app']
-    if (!e || typeof e.command !== 'string' || !Array.isArray(e.args)) throw new Error('no talos-app server in it')
-    server = e
+    server = readBridgeEntry(cfgPath)
   } catch (e) {
     console.error(`fake claude (thread session): cannot read ${cfgPath}: ${(e as Error).message}`)
     log('worker_mcp_config_unreadable', { thread, path: cfgPath, error: (e as Error).message })
@@ -303,12 +301,11 @@ async function workerHello(thread: string): Promise<never> {
   status = 'bridge connected'
   draw()
 
-  const said = (r: { content: Array<{ type: string; text?: string }> }) => r.content.map((x) => x.text ?? '').join(' ')
   async function pointer(): Promise<void> {
     const r = await c.callTool('read_inbound', {})
     let got: { messages?: Array<{ content: string; meta: Record<string, string> }>; already_handled_by_main?: string[] }
     try {
-      got = JSON.parse(said(r))
+      got = JSON.parse(text(r))
     } catch {
       got = {}
     }
@@ -318,7 +315,7 @@ async function workerHello(thread: string): Promise<never> {
       count: messages.length,
       ids: messages.map((m) => m.meta.message_id),
       already_handled_by_main: got.already_handled_by_main ?? [],
-      error: r.isError === true ? said(r).slice(0, 300) : undefined,
+      error: r.isError === true ? text(r).slice(0, 300) : undefined,
     })
     for (const m of messages) {
       const to = m.meta.thread_id ?? thread
@@ -329,7 +326,7 @@ async function workerHello(thread: string): Promise<never> {
         thread: to,
         message_id: m.meta.message_id,
         text: body,
-        error: res.isError === true ? said(res).slice(0, 300) : undefined,
+        error: res.isError === true ? text(res).slice(0, 300) : undefined,
       })
     }
   }

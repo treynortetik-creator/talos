@@ -11,8 +11,6 @@ export const wakeMe: ToolRecord = {
   group: 'schedule',
   headless: false,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description: `Set a one-shot timer that wakes THIS session later with a note to yourself. It survives a park and a restart; a sleep, a loop, ScheduleWakeup or CronCreate does not. Give exactly one of \`at\` (a time: local like 2026-12-24T09:00 in the scheduler's zone, or with an offset/Z) or \`in_minutes\` (a whole number), and \`note\` (what to do on waking, up to ${WAKE_NOTE_MAX} characters). It comes as a kind=wake item, up to about a minute late: "You asked to be woken: <note>". More than ${WAKE_WARN_DAYS} days ahead or more than ${WAKE_WARN_PENDING} pending adds a warning; over ${WAKE_MAX_DAYS} days is refused. \`cancel\` with a wake id cancels one of your own; \`schedules_list\` shows the ones pending.`,
   inputSchema: {

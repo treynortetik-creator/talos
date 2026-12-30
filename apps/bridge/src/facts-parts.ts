@@ -29,7 +29,7 @@ import { PEER_SECRET_SERVICE, peerSecretAccount, readInboundPeers } from './peer
 import { peerCopyState, peerScopedStore } from './peer/secret-store.ts'
 import { realFileSync } from './real-file.ts'
 import type { FetchFn } from './relay-http.ts'
-import { openSecretStore, SecretError, type SecretSpawn } from './secrets/store.ts'
+import { openSecretStore, SecretError } from './secrets/store.ts'
 /** Every outside source gets this long, all at the same time. */
 export const DEADLINE_MS = 5000
 export const LATE = 'no answer in 5 s'
@@ -50,10 +50,6 @@ export type FactsDeps = {
   ps?: (o: { signal: AbortSignal }) => Promise<string | undefined>
   /** Spotlight's answer for the app's bundle id, one path per line (default `mdfind`, a Mac's). */
   mdfind?: (o: { signal: AbortSignal }) => Promise<string | undefined>
-  /** The key store's own program runner, for the real store (tests: a fake, so a test never starts `security` or `gdbus`). */
-  secretSpawn?: SecretSpawn
-  /** The system-wide applications folder (default /Applications; tests: another), which Spotlight's answers rank second. */
-  systemApps?: string
   /** Where the copy of history.sqlite is made (default the system's temp folder): never inside the Talos home. */
   scratch?: string
   /** A binary Info.plist as JSON (default `plutil`, a Mac's); the signal kills it at the time limit. */
@@ -343,11 +339,7 @@ async function findApp(c: Ctx, signal: AbortSignal): Promise<{ app: string; via:
     .map((l) => l.trim())
     .filter(Boolean)
   const rank = (p: string) =>
-    p.startsWith(`${join(env.userHome, 'Applications')}/`)
-      ? 0
-      : p.startsWith(`${deps.systemApps ?? '/Applications'}/`)
-        ? 1
-        : 2
+    p.startsWith(`${join(env.userHome, 'Applications')}/`) ? 0 : p.startsWith('/Applications/') ? 1 : 2
   for (const p of [...paths].sort((x, y) => rank(x) - rank(y))) {
     const app = validApp(p)
     if (app) return { app, via: 'Spotlight' }
@@ -425,7 +417,6 @@ export function peersField(c: Ctx, config: ConfigRead, history: HistoryRead): Pr
             home: env.home,
             readOnly: true,
             ...(deps.platform ? { platform: deps.platform } : {}),
-            ...(deps.secretSpawn ? { spawn: deps.secretSpawn } : {}),
           })),
         env.home,
       ))())
@@ -502,34 +493,31 @@ export function peersField(c: Ctx, config: ConfigRead, history: HistoryRead): Pr
 
 export function cardsField(c: Ctx, history: HistoryRead): Field {
   const { nowMs, ok } = c
-  return !history.ok
-    ? no(history.reason)
-    : ((): Field => {
-        const kinds: Record<string, number> = {}
-        let oldest: number | undefined
-        let pending = 0
-        let expired = 0
-        for (const c of history.cards) {
-          // a card past its expiry that nothing has swept yet is not waiting for the owner: counted apart
-          const until = Date.parse(String(c.expires_at))
-          if (!(until > nowMs)) {
-            expired++
-            continue
-          }
-          pending++
-          const k = typeof c.kind === 'string' && (CARD_KINDS as readonly string[]).includes(c.kind) ? c.kind : 'other'
-          kinds[k] = (kinds[k] ?? 0) + 1
-          const t = Date.parse(String(c.created_at))
-          if (Number.isFinite(t) && (oldest === undefined || t < oldest)) oldest = t
-        }
-        return ok(
-          {
-            pending,
-            expired_pending: expired,
-            oldest_age_s: oldest === undefined ? null : Math.max(0, Math.floor((nowMs - oldest) / 1000)),
-            kinds,
-          },
-          history.absent ? 'history.sqlite (not created yet)' : 'history.sqlite',
-        )
-      })()
+  if (!history.ok) return no(history.reason)
+  const kinds: Record<string, number> = {}
+  let oldest: number | undefined
+  let pending = 0
+  let expired = 0
+  for (const c of history.cards) {
+    // a card past its expiry that nothing has swept yet is not waiting for the owner: counted apart
+    const until = Date.parse(String(c.expires_at))
+    if (!(until > nowMs)) {
+      expired++
+      continue
+    }
+    pending++
+    const k = typeof c.kind === 'string' && (CARD_KINDS as readonly string[]).includes(c.kind) ? c.kind : 'other'
+    kinds[k] = (kinds[k] ?? 0) + 1
+    const t = Date.parse(String(c.created_at))
+    if (Number.isFinite(t) && (oldest === undefined || t < oldest)) oldest = t
+  }
+  return ok(
+    {
+      pending,
+      expired_pending: expired,
+      oldest_age_s: oldest === undefined ? null : Math.max(0, Math.floor((nowMs - oldest) / 1000)),
+      kinds,
+    },
+    history.absent ? 'history.sqlite (not created yet)' : 'history.sqlite',
+  )
 }

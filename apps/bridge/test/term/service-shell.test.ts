@@ -28,9 +28,6 @@ class FakeShell implements ShellSource {
   size() {
     return { cols: this.cols, rows: this.rows }
   }
-  offset() {
-    return 0
-  }
   onOutput() {}
   onResize() {}
   onEnd() {}

@@ -133,9 +133,8 @@ final class WebViewRevival {
     /// How an `evaluateJavaScript` answer reads. The script (BridgeGuard.livenessScript) cannot throw and always returns a
     /// string, so a page that is there never produces an error: any error means there is no page to run it. That matters
     /// because WebKit does not use its "process terminated" code here: a web view whose process died answers with
-    /// `javaScriptResultTypeIsUnsupported` (seen on iOS 27.2, AppTests/WebViewLivenessTests), which the first version of this
-    /// check read as "the page is there". With no error, only the script's own "page" answer is a live page; anything else is an
-    /// empty document.
+    /// `javaScriptResultTypeIsUnsupported` (seen on iOS 27.2, AppTests/WebViewLivenessTests). With no error, only the script's
+    /// own "page" answer is a live page; anything else is an empty document.
     static func pulse(result: Any?, error: Error?) -> PagePulse {
         guard error == nil else { return .failed }
         return BridgeGuard.isLivePage(probeResult: result) ? .answered : .blank

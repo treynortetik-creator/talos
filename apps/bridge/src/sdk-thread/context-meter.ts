@@ -39,6 +39,10 @@ const idleUsage = (v: Record<string, unknown>): boolean => {
   return keys.some((k) => typeof v[k] === 'number') && keys.every((k) => count(v[k]) === 0)
 }
 
+/** A figure the SDK or the file can give that is a sane window size. */
+const isWindow = (w: unknown): w is number =>
+  typeof w === 'number' && Number.isInteger(w) && w >= CONTEXT_WINDOW_MIN && w <= CONTEXT_WINDOW_MAX
+
 /** The largest sane `contextWindow` in a result's `modelUsage`, or undefined. */
 export function resultWindow(m: SdkMessage): number | undefined {
   const mu = (m as { modelUsage?: unknown }).modelUsage
@@ -47,8 +51,7 @@ export function resultWindow(m: SdkMessage): number | undefined {
   for (const v of Object.values(mu)) {
     if (isObj(v) && idleUsage(v)) continue // a slash command's result names a default window, not the model's
     const w = isObj(v) ? v.contextWindow : undefined
-    if (typeof w === 'number' && Number.isInteger(w) && w >= CONTEXT_WINDOW_MIN && w <= CONTEXT_WINDOW_MAX)
-      best = Math.max(best ?? 0, w)
+    if (isWindow(w)) best = Math.max(best ?? 0, w)
   }
   return best
 }
@@ -76,15 +79,7 @@ export class SdkContextRecorder {
   setWindow(thread: string, sessionId: string, window: unknown): void {
     try {
       if (!ThreadId.safeParse(thread).success) return
-      if (
-        !(
-          typeof window === 'number' &&
-          Number.isInteger(window) &&
-          window >= CONTEXT_WINDOW_MIN &&
-          window <= CONTEXT_WINDOW_MAX
-        )
-      )
-        return
+      if (!isWindow(window)) return
       this.reported.set(thread, window)
       const prev = this.last.get(thread)
       if (!prev || prev.session_id !== sessionId || prev.window === window) return
@@ -134,8 +129,7 @@ export class SdkContextRecorder {
   private recall(thread: string): void {
     const kept = readJsonFile<Partial<SdkContextFile> | null>(this.pathOf(thread))
     const w = kept?.window
-    if (typeof w === 'number' && Number.isInteger(w) && w >= CONTEXT_WINDOW_MIN && w <= CONTEXT_WINDOW_MAX)
-      this.windows.set(thread, w)
+    if (isWindow(w)) this.windows.set(thread, w)
   }
 
   /** One message of `thread`'s query. `sessionId` is the one the entry holds (a message's own id wins). */

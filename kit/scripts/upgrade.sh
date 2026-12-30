@@ -10,38 +10,21 @@
 # not a style choice: an agent installed before this script existed has no
 # scripts/upgrade.sh to run, and that describes every install to date.
 #
-# WHAT IT DOES, and the two failures it exists to prevent:
+# WHAT IT DOES: a first install copies the kit in without overwriting anything of the user's (a tar pipe into an empty folder,
+# or `cp -n` by hand), which for an upgrade means keeping every old hook and script and receiving none of the fixes. Overwriting
+# blindly would destroy memory/ and wiki/. So: .upgradeignore names the user's data, everything else is code and is replaced
+# wholesale, and this script is the only thing that reads that file.
 #
-#   A first install copies the kit in without overwriting anything of the user's
-#   (install.sh uses a tar pipe into an empty folder; the by-hand fallback is `cp -n`,
-#   which "refuses to overwrite a file of theirs that has the same name as a kit file").
-#   Right for a first install.
-#   For an upgrade it means the user keeps every old hook and script, receives none
-#   of the fixes, and is told it worked. A silent no-op.
+# THREE GUARANTEES:
 #
-#   The opposite reflex -- point an agent at the new kit and say "figure it out" --
-#   overwrites memory/ and wiki/ and destroys months of accumulated context.
+#   1. IT NEVER DELETES ANYTHING. It adds files and it overwrites files, nothing else.
+#   2. NOTHING MATCHED BY .upgradeignore IS WRITTEN. Checked when the plan is built, and again against the real bytes on disk by
+#      code that shares no line with the first check. A protected file that moved is a failed upgrade, not a warning.
+#   3. THERE IS A FULL BACKUP BEFORE THE FIRST BYTE IS WRITTEN. No flag turns it off. It carries a receipt, and --rollback
+#      undoes the upgrade from it.
 #
-#   So neither: .upgradeignore names the user's data, everything else is code and
-#   is replaced wholesale, and this script is the only thing that reads that file.
-#
-# THREE GUARANTEES, in order of how much they matter:
-#
-#   1. IT NEVER DELETES ANYTHING. Not one path. It adds files and it overwrites
-#      files, and that is the complete list of what it does to a disk. That is why
-#      .upgradeignore only has to name paths where a kit file and a user file
-#      actually collide -- nothing this script does can reach anything else.
-#   2. NOTHING MATCHED BY .upgradeignore IS WRITTEN. Checked twice: once when the
-#      plan is built, and again against the real bytes on disk afterwards, by code
-#      that does not share a line with the first check. A protected file that moved
-#      is a failed upgrade, not a warning.
-#   3. THERE IS A FULL BACKUP BEFORE THE FIRST BYTE IS WRITTEN. No flag turns it
-#      off. It carries a receipt, and --rollback undoes the upgrade from it.
-#
-# THE GATE: scripts/self-test.sh, run in the upgraded folder, all checks green.
-# Anything less and the correct move is --rollback. verify-install.sh is run too,
-# but only as a report: it grades the USER'S setup, which can be legitimately
-# incomplete (an interrupted interview) without the new code being wrong.
+# THE GATE: scripts/self-test.sh, run in the upgraded folder, all checks green; otherwise --rollback. verify-install.sh runs too,
+# but only as a report: it grades the USER'S setup, which can be legitimately incomplete without the new code being wrong.
 
 set -u
 
@@ -240,7 +223,6 @@ if [ -z "$NEW_KIND" ]; then
   if [ -e "$SRC/.git" ]; then NEW_KIND="git-checkout"; else NEW_KIND="unstamped-source"; fi
 fi
 NEW_COMMIT="$(talos_source_short "$SRC")"; [ "$NEW_COMMIT" != none ] || NEW_COMMIT=""
-NEW_SHA="$(_field "$SRC/.talos-release" content_sha256)"
 OLD_VERSION="$(_field "$DST/.talos-version" version)"
 OLD_INSTALLED="$(_field "$DST/.talos-version" installed)"
 if [ -z "$OLD_VERSION" ]; then
@@ -513,13 +495,9 @@ fi
 # ---------------------------------------------------------------------------
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
-# The git snapshot goes FIRST, before the copy, and the ordering is load-bearing rather than
-# stylistic. Committing after the backup mutates .git/index and .git/logs/ in the target but
-# not in the backup, and .git/ is protected -- so the post-write check would compare the two,
-# find five modified files, and report the script's own snapshot as a boundary violation.
-# It did exactly that on 2026-09-04. Snapshot, then copy, and the two agree by construction.
-# No automatic gc with it: a commit can start `git gc --auto` in the background, which packs and deletes loose objects in
-# .git/objects after the backup copied them, and the check below then reports them as protected files DELETED (CI, 2026-11-11).
+# The git snapshot goes FIRST, before the copy: committing after the backup would mutate .git/index and .git/logs/ in the target but
+# not in the backup, and the post-write check would report the script's own snapshot as a protected-file violation.
+# No automatic gc with it: a background `git gc --auto` would pack and delete loose objects after the backup copied them.
 _nogc=(-c gc.auto=0 -c gc.autoDetach=false -c maintenance.auto=false)
 if git -C "$DST" rev-parse --git-dir >/dev/null 2>&1; then
   # a git status that fails (a damaged index) prints nothing too: that is not a clean tree. No lock: a git that crashes on it leaves one

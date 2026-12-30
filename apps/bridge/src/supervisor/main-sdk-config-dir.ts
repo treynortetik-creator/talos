@@ -12,15 +12,6 @@ import type { MainDeps } from './main-deps.ts'
 /** A path as a comparison key: no trailing slashes. */
 const key = (p: string | null | undefined): string | null => (p ? (p.length > 1 ? p.replace(/\/+$/, '') : p) : null)
 
-/** The folder the SDK child gets (null: none). Empty is none: Claude Code reads an empty value as unset. */
-export function sdkConfigDir(
-  appLogin: Record<string, string> | null | undefined,
-  settingsEnv: Record<string, string>,
-  onMac: boolean,
-): string | null {
-  return (onMac ? appLogin?.CLAUDE_CONFIG_DIR : settingsEnv.CLAUDE_CONFIG_DIR) || null
-}
-
 /**
  * Why a switch from the pane to the SDK must not go ahead (null: it may), decided before the pane is stopped. `pane` is the
  * environment the running pane has (launchEnv): unknown, or a different folder than the child would get, is a refusal.
@@ -38,7 +29,9 @@ export function configDirRefusal(
 }
 
 type Deps = Pick<MainDeps, 'config' | 'macSdk'>
-const wanted = (d: Deps, env: Record<string, string>) => sdkConfigDir(d.macSdk?.loginEnv(), env, !!d.macSdk)
+/** The folder the SDK child gets (null: none). Empty is none: Claude Code reads an empty value as unset. */
+const wanted = (d: Deps, env: Record<string, string>): string | null =>
+  (d.macSdk ? d.macSdk.loginEnv()?.CLAUDE_CONFIG_DIR : env.CLAUDE_CONFIG_DIR) || null
 
 /** Sets the child's folder in `env` (Main's environment, built from the login one): the pane's, or none. */
 export function launchConfigDir(d: Deps, cfg: MainLaunchConfig, env: Record<string, string>): void {

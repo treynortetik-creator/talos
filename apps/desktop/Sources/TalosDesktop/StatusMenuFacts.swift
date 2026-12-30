@@ -14,7 +14,7 @@ extension SupervisorController {
 
     // The Claude sign-in: only what was really seen. A pane: the app's own look at Claude's sign-in screen or its "Not logged in"
     // line. A thread: its own pane waiting on the same. The SDK: what the background helper publishes (below).
-    if threadFacts(self).waiting.values.contains(WorkerNotice.signInKind) { f.signedOut = true }
+    if threadFacts().waiting.values.contains(WorkerNotice.signInKind) { f.signedOut = true }
 
     f.agent = menuAgent(helper: helper, coordinator: coordinator, signedOut: &f.signedOut)
 

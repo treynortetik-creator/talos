@@ -100,11 +100,10 @@ def merge(template, live):
             if tm and not any((m or "") == tm for _, m, _ in l[(event, script)]):
                 notes.append("%s on %s: your matcher differs from the kit's ('%s'); left as it is" % (script, event, tm))
             continue
-        for idx, matcher, _cmd in items:
-            entry = json.loads(json.dumps(template["hooks"][event][idx]))
-            merged.setdefault("hooks", {}).setdefault(event, []).append(entry)
-            added.append((event, script, matcher))
-            break
+        idx, matcher, _cmd = items[0]
+        entry = json.loads(json.dumps(template["hooks"][event][idx]))
+        merged.setdefault("hooks", {}).setdefault(event, []).append(entry)
+        added.append((event, script, matcher))
     tsl, lsl = template.get("statusLine"), merged.get("statusLine")
     if isinstance(tsl, dict) and isinstance(lsl, dict) and lsl.get("command") in old_status and tsl.get("command") != lsl.get("command"):
         lsl["command"] = tsl["command"]

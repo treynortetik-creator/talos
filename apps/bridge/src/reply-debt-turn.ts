@@ -93,10 +93,6 @@ class StillLines {
   }
 }
 
-export function debtAtTurnEnd(i: TurnEndInput): Decision['kind'] {
-  return judgeTurnEnd(i).kind
-}
-
 /**
  * The same, and the messages that still wait for a task, which the host must look at again. A turn that failed or was superseded (`none`)
  * starts no wait, but does not end one that was there before it.

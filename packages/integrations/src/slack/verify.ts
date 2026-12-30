@@ -1,6 +1,6 @@
 // Slack Events API signing: `X-Slack-Signature: v0=` + hex HMAC-SHA256(signing secret, `v0:{ts}:{raw body}`) with
 // `X-Slack-Request-Timestamp`, rejected when more than 5 minutes off. Dedup on `event_id` (a retry carries the same one).
-import { decodeText, isRecord } from '../generic/common.ts'
+import { isRecord, parseJson } from '../generic/common.ts'
 import { hmacSha256, REPLAY_WINDOW_MS, safeEqual } from '../standard-webhooks.ts'
 import type { VerifyConnection, VerifyRequest, VerifyResult } from '../types.ts'
 
@@ -15,13 +15,9 @@ export function verifySlack(req: VerifyRequest, conn: VerifyConnection): VerifyR
   for (const secret of conn.secrets) {
     const expected = `v0=${hmacSha256(secret, `v0:${ts}:`, req.rawBody).toString('hex')}`
     if (safeEqual(expected, sig)) {
-      let key: string | undefined
-      try {
-        const j: unknown = JSON.parse(decodeText(req.rawBody))
-        if (isRecord(j) && typeof j.event_id === 'string' && j.event_id) key = `slack:${j.event_id.slice(0, 64)}`
-      } catch {
-        /* not JSON: no delivery key */
-      }
+      const j = parseJson(req)
+      const key =
+        isRecord(j) && typeof j.event_id === 'string' && j.event_id ? `slack:${j.event_id.slice(0, 64)}` : undefined
       return { ok: true, ...(key ? { deliveryKey: key } : {}) }
     }
   }

@@ -1,15 +1,8 @@
-// Restart on update (Linux), Delphi's behaviour list and Pantheon's trigger: right after the supervisor starts, and whenever the
-// release it runs (its own commit and the kit's: releaseId) differs from the one recorded at the last check, each running
-// thread session whose launch spec changed (launch-spec.ts; the hash a dry plan gives now against WorkerLaunched.spec_hash: a
-// release, or the thread's own instruction files) is restarted ONCE for that spec, resuming its conversation, one at a time,
-// and never by cutting into the owner: only while it is quiet as an idle park reads it (no turn, nothing owed or held for it,
-// nothing on the pane asking the owner, no draft in its box, no key in an attached client lately), so one that is always busy
-// simply waits. The spec it was tried for is written BEFORE the try (update_tried_hash, kept across the start it gives), so no
-// spec is tried twice. It holds while the usage governor is not ok, off or unknown (no usage reading yet) in a live bridge's fresh status.json, and does
-// nothing while dedicated.restart_on_update is off. A dry plan refused, a start that fails or a restart that never comes back
-// leaves the session alone (never retried; the last is said as not restarted, not as failed). The owner gets one line in the
-// default thread (updateRestartLine), and a line of its own for what happens after that one was said. None of these restarts
-// count as crashes or toward an hourly cap.
+// Restart on update (Linux): right after the supervisor starts, and whenever the release it runs (releaseId) differs from the one
+// recorded at the last check, each running thread session whose launch spec changed (launch-spec.ts; a dry plan's hash against
+// WorkerLaunched.spec_hash) is restarted ONCE for that spec, resuming its conversation, one at a time, and never by cutting into
+// the owner: only while it is quiet as an idle park reads it. The spec it was tried for is written BEFORE the try (update_tried_hash,
+// kept across the start it gives), so no spec is tried twice. None of these restarts count as crashes or toward an hourly cap.
 import { join } from 'node:path'
 import { updateRestartLine, WORKER_TIMING } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'

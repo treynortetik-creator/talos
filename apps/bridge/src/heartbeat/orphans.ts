@@ -4,6 +4,7 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PsInfo } from '../lifecycle.ts'
+import { pidAlive } from '../main-wake.ts'
 import { sameStart } from '../proc-identity.ts'
 import { isPlaceholder, killGroup, processInfo } from './spawn.ts'
 import { loadStore, type Running, saveStore } from './store.ts'
@@ -20,16 +21,6 @@ function groupState(pgid: number): 'alive' | 'gone' | 'foreign' {
     return 'alive'
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === 'EPERM' ? 'foreign' : 'gone'
-  }
-}
-
-/** Is this process running? EPERM means it is (another user's). */
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 

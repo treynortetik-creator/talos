@@ -65,11 +65,16 @@ final class Rig: @unchecked Sendable {
   }
   static let tmuxPath: String? = {
     for p in ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
-    where FileManager.default.isExecutableFile(atPath: p) && TmuxPtyHost.isUsable(p) {
+    where FileManager.default.isExecutableFile(atPath: p) && Rig.isUsable(p) {
       return p
     }
     return nil
   }()
+  /// tmux 3.2 or newer at `path`?
+  private static func isUsable(_ path: String) -> Bool {
+    let r = ProcessRunner.run([path] + TmuxCommands.version(), timeout: 5 * waitScale)
+    return r.ok && TmuxCommands.versionIsSupported(r.out)
+  }
   static var hasTmux: Bool { tmuxPath != nil }
   /// Where tmux puts a `-L name` socket: /tmp/tmux-<uid>/, since the host clears TMUX_TMPDIR. It stays off the rig's temp
   /// folder on purpose: unix socket paths are limited to 104 bytes on macOS, and TMPDIR (CI's is under ~/.cache) can be long.

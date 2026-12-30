@@ -66,7 +66,7 @@ export async function mkApps(
         mcp_server: { name: 'probe', source: 'local' },
         ...input,
       }),
-      { paths: fx.P, now: nowMs, live: true },
+      { paths: fx.P, now: nowMs },
     ) as { hookSpecificOutput: Record<string, unknown> } | undefined
 
   /** The agent called a UI tool for the owner; the post hook ran; then app_show. Returns the view id. */

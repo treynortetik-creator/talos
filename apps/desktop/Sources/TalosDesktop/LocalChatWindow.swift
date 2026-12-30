@@ -65,10 +65,6 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     return bar
   }
 
-  /// Tests: the strip's words and button.
-  var bannerViewForTest: NSStackView? { banner.view as? NSStackView }
-  var bannerHiddenForTest: Bool { banner.isHidden }
-
   private func recoveryView() -> NSView {
     let message = NSTextField(wrappingLabelWithString: LocalChatBanner.unavailable)
     let stack = NSStackView(views: [
@@ -81,7 +77,7 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     return stack
   }
 
-  func show(checkRelay: @escaping @MainActor () -> Void, hasRelay: @escaping @MainActor () -> Bool = { false },
+  func show(checkRelay: @escaping @MainActor () -> Void,
     signedOut: @escaping @MainActor () -> Bool = { false }) {
     if window == nil {
       let cfg = WKWebViewConfiguration()
@@ -102,7 +98,6 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
       w.addTitlebarAccessoryViewController(troubleStrip)
       trouble = OwnServerHost.shared.$trouble.combineLatest(OwnServerHost.shared.$trying).sink { [weak self] in self?.say($0, $1) }
       w.addTitlebarAccessoryViewController(banner)
-      banner.isHidden = !LocalChatBanner.isShown(relayConfigured: hasRelay())
       window = w
       page.loadHTMLString("<p style='font: 16px system-ui'>Waiting for Talos on this Mac…</p>", baseURL: nil)
       let home = self.home
@@ -111,7 +106,6 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         while !Task.isCancelled {
           checkRelay()
           if Task.isCancelled { return }
-          self?.banner.isHidden = !LocalChatBanner.isShown(relayConfigured: hasRelay())
           self?.signInStrip.isHidden = !signedOut()
           if let self, !self.loaded, let page {
             let html = try? await Self.request(home, .page)
@@ -257,6 +251,6 @@ extension WebController {
     localChat?.show(checkRelay: { [weak self] in
       guard let self, let r = self.refreshRelay?() else { return }
       self.configure(relay: r)
-    }, hasRelay: { [weak self] in self?.refreshRelay?() != nil }, signedOut: { [weak self] in self?.claudeSignedOut?() ?? false })
+    }, signedOut: { [weak self] in self?.claudeSignedOut?() ?? false })
   }
 }

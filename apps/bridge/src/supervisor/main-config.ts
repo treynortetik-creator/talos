@@ -8,7 +8,7 @@ import {
   type MainLaunchConfig,
   ModelValue,
 } from '@talos-app/protocol'
-import { desktopJsonPath, macAppHome, readDesktopSettings } from '../app-managed.ts'
+import { desktopJsonPath, readDesktopSettings } from '../app-managed.ts'
 import { readJsonFile } from '../fsutil.ts'
 import { fleetLeadIsMain } from '../peer/fleet-lead.ts'
 import { readSdkDefault } from '../sdk-thread/default-runtime.ts'
@@ -47,12 +47,6 @@ function phoneFlags(args: string[], phone: Record<string, unknown>, warn: (messa
 }
 
 type RuntimeRead = { runtime: 'cli' | 'sdk'; explicit: boolean } | { error: string }
-
-/**
- * The Talos home the Mac app runs (TalosHomeChange.home in the app): desktop.json's `env.TALOS_APP_HOME`, else ~/.config/talos/app. The
- * app's own process environment is not visible here; a home set only there reads as not the app's (the Linux rule then applies).
- */
-export { isMacAppHome, macAppHome }
 
 /**
  * Main's runtime. Linux: `main.runtime` of supervisor.json. A Mac: `main.runtime` of the app's desktop.json (the file the app's Supervisor
@@ -117,9 +111,8 @@ export function readSupervisorConfig(
     !(isStrs(session.previous_ids) && (session.previous_ids as string[]).every(isSessionId))
   )
     return bad('session.previous_ids', 'a list of session ids (lowercase UUIDs)')
-  // `conversation_seen` (the Mac's name, written here too); `had_turn` is what this supervisor wrote before, still read
-  for (const f of ['conversation_seen', 'had_turn'] as const)
-    if (session[f] !== undefined && typeof session[f] !== 'boolean') return bad(`session.${f}`, 'true or false')
+  if (session.conversation_seen !== undefined && typeof session.conversation_seen !== 'boolean')
+    return bad('session.conversation_seen', 'true or false')
   const agentDir = o.agent_dir as string | undefined
   if (!agentDir) return { error: `${path} has no "agent_dir"` }
   const tilde = (p: string) => (p === '~' ? userHome : p.startsWith('~/') ? join(userHome, p.slice(2)) : p)
@@ -174,7 +167,7 @@ export function readSupervisorConfig(
     session: (macDesktop && app?.session ? pendingSession(home, app.session) : app?.session) ?? {
       id: (session.id as string | null | undefined) ?? null,
       previousIds: (session.previous_ids as string[] | undefined) ?? [],
-      conversationSeen: session.conversation_seen === true || session.had_turn === true,
+      conversationSeen: session.conversation_seen === true,
     },
   }
 }

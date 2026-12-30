@@ -76,7 +76,6 @@
 #   LAND_BROKER_TEST_WRAP  with the seatbelt on, the command words that wrap the test steps (default: bash <pin>/scripts/gate/broker-test-wrap.sh);
 #                        only a test sets it (empty = none)
 #   LAND_BROKER_KEEP_ENV space-separated names that pass through the clean environment into the gate (tests; nothing else does)
-#   LAND_BROKER_ARTIFACTS where e2e/test-results is copied when an e2e or old-client run fails (default $STATE/artifacts)
 # Runs on macOS's bash 3.2 (no associative arrays, mapfile or ${x,,}); BSD and GNU tools both.
 # No `set -e`: every step that can fail is checked by name, as in the gate scripts, so a failure is a result and never a quiet exit.
 set -uo pipefail
@@ -105,7 +104,6 @@ OFF_FILE="${LAND_BROKER_OFF:-$HOME/.config/talos/land-broker.off}"
 STATE="${LAND_BROKER_STATE:-$HOME/.local/state/talos-land-broker}"
 LOG="${LAND_BROKER_LOG:-$HOME/Library/Logs/talos-land-broker.log}"
 WT_ROOT="${LAND_BROKER_WT_ROOT:-$HOME/Documents/talos-wt}"
-ARTIFACTS="${LAND_BROKER_ARTIFACTS:-$STATE/artifacts}"
 RESULTS="$STATE/results.tsv"
 MACHINE="${LAND_BROKER_MACHINE:-${TALOS_MACHINE:-}}"
 TAB="$(printf '\t')"
@@ -486,14 +484,6 @@ fail_name() {
   [ -n "$l" ] || l="$(grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -1)"
   clean "${l:-no output}" 120
 }
-keep_artifacts() { # keep_artifacts <name> <gate log>: e2e results of a failed e2e or old-client run, before the worktree goes
-  local dest
-  grep -qiE 'e2e|old-client' "$2" 2>/dev/null || return 0
-  [ -d "$WT/e2e/test-results" ] || return 0
-  dest="$ARTIFACTS/broker-$1-$(date +%Y%m%d-%H%M%S)"
-  mkdir -p "$ARTIFACTS" && cp -R "$WT/e2e/test-results" "$dest" 2>/dev/null &&
-    log "e2e results of $1 kept in $dest" || log "WARN: the e2e results of $1 could not be kept"
-}
 run_in_wt() { # run_in_wt <logfile> <cmd...>: the command in the worktree, in the clean environment, in the background, so a signal reaches it
   local lf="$1" rc
   shift
@@ -760,7 +750,6 @@ process_ref() {
       record "$id" "$tip" WAITING "the stop refs could not be read at the last look before the push: nothing was pushed; picked again next pass"
       ;;
     *)
-      keep_artifacts "$name" "$glog"
       record "$id" "$tip" REFUSED "gate: $(fail_name "$glog")"
       ;;
   esac

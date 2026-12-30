@@ -15,7 +15,7 @@ enum SessionList {
     case let n?: waiting = SupervisorController.describe(n, popup: model.status.askHasPopup)
     case nil: break
     }
-    return .init(state: state, hasScreen: screen(onSdk: onSdk, hasScreen: hasScreen), needsYou: waiting, onSdk: onSdk)
+    return .init(state: state, hasScreen: hasScreen, needsYou: waiting, onSdk: onSdk)
   }
 
   /// Main's state. The SDK check comes after "not set up" and before the pane supervisor's phase, which stays idle on the SDK.
@@ -31,9 +31,6 @@ enum SessionList {
     case .stopped(let r): return .stopped(failure: r.isFailure ? r.plainSentence : nil)
     }
   }
-
-  /// There is no tmux pane for an SDK Main, whatever the probe found (a stale `agent` session is not Main).
-  static func screen(onSdk: Bool, hasScreen: Bool) -> Bool { onSdk ? false : hasScreen }
 
   static func resumeOutcome(_ r: WorkerManager.ResumeRequest) -> TerminalSessions.ResumeOutcome {
     switch r {

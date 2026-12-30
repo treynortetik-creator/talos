@@ -16,19 +16,14 @@ import {
 import { firstRequestText, THREAD_FIRST_LINE } from '../main-wake.ts'
 import { setMcpOff } from '../mcp-off.ts'
 import { agentName, chooseAgent, inPaneLine } from '../other-agents/agents.ts'
+import { turnCutSentence } from '../owner-words.ts'
 import { onlyLooks } from '../permission/seen.ts'
 import { SdkDebtGate } from '../reply-debt-turn.ts'
 import { ownerZone } from '../router/owner-zone.ts'
 import { hitForResult, noteLimit } from '../router/stop-reason-words.ts'
 import { continuePrompt } from '../supervisor/main-continuation.ts'
 import { isSessionId } from '../supervisor/session-id.ts'
-import {
-  crashLooping,
-  type Handoff,
-  SDK_HOLD_S,
-  type WorkerAsked,
-  type WorkerEvent,
-} from '../worker-lifecycle/index.ts'
+import { crashLooping, type Handoff, SDK_HOLD_S, type WorkerAsked } from '../worker-lifecycle/index.ts'
 import type { ToolAsks } from './ask-wire.ts'
 import {
   armIdleTimer,
@@ -87,7 +82,6 @@ import { type RestoreHost, restoreFailed, restoreThread } from './restore.ts'
 import { type RewindRequest, rewindStoredThread } from './resume-at.ts'
 import {
   bounded,
-  exitedEvent,
   HOLD,
   isoOf,
   keptFor,
@@ -108,18 +102,9 @@ import * as retry from './start-retry.ts'
 import { moveTo, type SdkState } from './states.ts'
 import { holdAgain, jobResult, noteTaken, releaseSteer, steerEcho, steerResult } from './steer.ts'
 import { noteSteerMoves, steerIn } from './steer-move.ts'
-import {
-  emptyTaskNotification,
-  loopStoppedLine,
-  notedStop,
-  sdkStopLine,
-  steerSilenceLine,
-  turnCutLine,
-} from './stop-reason.ts'
+import { emptyTaskNotification, loopStoppedLine, notedStop, sdkStopLine, steerSilenceLine } from './stop-reason.ts'
 import { judgeTurn, noteRoot, reportUnclaimed, startsTurn } from './unclaimed.ts'
 import { forStop, markWarm, mayWarm, overLimit, useWarm, WARM_IDLE_MS } from './warm.ts'
-
-export type { NotifyResult } from './runner-util.ts'
 
 const HOLD_RETRY_MS = 30_000
 const SWITCH_RETRY_MS = 2_000 // a start that waits for the pane engine to end its session asks again this soon
@@ -786,11 +771,10 @@ export class SdkThreadRunner {
     // parked at once: a message, a Stop or a Restart then meets a sleeping thread, not one on its way out
     if (rec.warm && rec.state === 'idle') return this.dropWarm(rec, 'ended')
     const warm = rec.warm !== null
-    const pid = rec.child?.pid ?? 0
     const gone = rec.child ? await reapChild(rec, this.p, this.bounds) : true
     if (rec.gen !== gen) return
     if (warm && gone && !rec.ending && rec.state === 'starting') return this.dropWarm(rec, 'ended')
-    this.childEnded(rec, err, pid, gone)
+    this.childEnded(rec, err, gone)
   }
 
   private onMessage(rec: Rec, m: SdkMessage): void {
@@ -863,7 +847,6 @@ export class SdkThreadRunner {
       this.say(rec.id, notedStop(this.p.audit, rec.id, m, this.nameOf(rec.id), limit, agentName(rec.agent)))
     const at = isoOf(this.p.clock.now())
     rec.entry = turnEnded(rec, at, this.p)
-    this.event({ kind: 'turn_ended', at, thread: rec.id, sessionId: rec.entry.session_id, transcriptPath: null })
     if (rec.state !== 'running' || steer === 'hold') {
       this.save(rec)
       return
@@ -918,7 +901,7 @@ export class SdkThreadRunner {
   }
 
   private finishPark(rec: Rec, why: WorkerAsked, cut = false): void {
-    if (cut) this.say(rec.id, turnCutLine(why)) // the thread is told, as the pane engine does
+    if (cut) this.say(rec.id, turnCutSentence(why)) // the thread is told, as the pane engine does
     if (rec.parkAfterTurn === 'restart' && !this.draining && this.p.runtime(rec.id) === 'sdk')
       // the thread was told that it restarts after this turn: a start that does not come up is told too
       void this.restart(rec.id, false).then((r) => {
@@ -966,7 +949,7 @@ export class SdkThreadRunner {
   /** One user line that is not the pointer goes into an idle session as its own turn (no pointer, no re-run if cut). */
   private typeLine(rec: Rec, text: string): boolean {
     if (rec.state !== 'idle' || !rec.input || rec.input.ended || this.nap.active(rec)) return false
-    rec.steer.maintenance = isNativeMaintenanceCommand({ text: text.split(/\s/, 1)[0] ?? '', attachments: [] })
+    rec.steer.maintenance = isNativeMaintenanceCommand(text.split(/\s/, 1)[0] ?? '')
     useWarm(rec, this.p)
     this.intoTurn(rec, text, false)
     return true
@@ -1006,14 +989,13 @@ export class SdkThreadRunner {
     } catch {
       // already closed
     }
-    const pid = rec.child?.pid ?? 0
     const gone = await Promise.race([reapChild(rec, this.p, this.bounds, this.bounds.graceMs), done])
     if (gone === undefined) return // the pump settled the end, or detach took over cleanup
     // Even a query without a registered process may leave its iterator open after close.
     await bounded(this.p.clock, done, this.bounds.interruptMs).catch(() => undefined)
     if (rec.ending?.done === done && rec.gen === gen) {
       rec.gen++
-      this.childEnded(rec, null, pid, gone)
+      this.childEnded(rec, null, gone)
     }
     await done
   }
@@ -1028,7 +1010,7 @@ export class SdkThreadRunner {
     this.fail(rec, 'start_failed', detail, cause, keepOwed) // a start that threw keeps its message owed, as a restore that threw does
   }
 
-  private childEnded(rec: Rec, err: unknown, pid: number, gone: boolean): void {
+  private childEnded(rec: Rec, err: unknown, gone: boolean): void {
     const p = this.p
     this.debt.abandon(rec) // what the child read is the restart report's business now
     settleFirstTurn(rec, p.first, !!rec.ending && rec.sentUuid === null) // before the end is in the file: a cut turn's message waits again
@@ -1055,7 +1037,6 @@ export class SdkThreadRunner {
       rec.exitedTold = true
       const text = err instanceof Error ? err.message : ''
       if (!rec.ending) this.p.trace?.error(rec.id, text) // no text (a clean end): only the streamed text is kept
-      this.event(exitedEvent(rec, at, pid, err, asked))
     }
     if (!gone) {
       rec.ending?.finish()
@@ -1161,10 +1142,6 @@ export class SdkThreadRunner {
     if (this.p.store.save(rec.id, storedOf(rec))) return true
     this.p.audit('sdk_store_unwritable', { thread: rec.id })
     return false
-  }
-
-  private event(e: WorkerEvent): void {
-    this.p.onEvent?.(Object.assign({}, e, { runtime: 'sdk' }) as WorkerEvent)
   }
 
   private say(thread: string, text: string | null): void {

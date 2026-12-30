@@ -1,6 +1,6 @@
 // `retry_attachment`: brings back an owner attachment whose download failed (see ../attachment-retry.ts).
 import { retryAttachment } from '../attachment-retry.ts'
-import { fail, needStr, ok, ToolError } from './common.ts'
+import { needStr, ok } from './common.ts'
 import { NOT_FOR_WORKERS, type ToolRecord } from './define.ts'
 
 export const retryAttachmentTool: ToolRecord = {
@@ -8,8 +8,6 @@ export const retryAttachmentTool: ToolRecord = {
   group: 'attachment',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description:
     'Try again to download an attachment the owner sent that could not be downloaded (the note in the message names its media_id). Answers with the file path, or why it still failed: then tell the owner.',
@@ -20,10 +18,6 @@ export const retryAttachmentTool: ToolRecord = {
     additionalProperties: false,
   },
   async handler(ctx, args) {
-    try {
-      return ok(await retryAttachment(ctx, needStr(args, 'media_id', 64)))
-    } catch (e) {
-      return fail(e instanceof ToolError || e instanceof Error ? e.message : String(e))
-    }
+    return ok(await retryAttachment(ctx, needStr(args, 'media_id', 64)))
   },
 }

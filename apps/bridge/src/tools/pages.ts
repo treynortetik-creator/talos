@@ -138,8 +138,6 @@ export const publishPage: ToolRecord = {
   group: 'pages',
   headless: true,
   ...OWN_THREAD,
-  instructions: null,
-  told: [],
   description:
     'Publish an HTML page the owner can open from their devices (a report, a dashboard, a one-pager), kept longer than a thread attachment and versioned. Give the page as html, or as file_path for one already written to a file (exactly one of the two). Pass page_id to publish a new version of a page you published from this thread. The page runs sandboxed with no network: put every script, style, image (data: URL) and font inline, and fetch nothing. You cannot share a page; the owner shares it. Returns page_id, version and owner_url.',
   inputSchema: {
@@ -158,83 +156,77 @@ export const publishPage: ToolRecord = {
     required: ['title'],
   },
   async handler(ctx, args) {
+    const threadId = postThreadArg(ctx, args)
+    // before the first await: a message the owner sends while the page publishes is not answered by this post
+    const settles = snapshotUnanswered(ctx, threadId)
+    const title = needStr(args, 'title')
+    if (!PageTitle.safeParse(title).success)
+      throw new ToolError(`title must be one line of 1 to ${PAGE_LIMITS.titleChars} characters`)
+    const pageId = str(args.page_id)
+    if (pageId !== undefined && !PageId.safeParse(pageId).success)
+      throw new ToolError('page_id is not a page id (it looks like pg_ followed by 26 letters and digits)')
+    const html = pageBytes(ctx, args)
+    const args2 = { threadId, title, ...(pageId ? { pageId } : {}), html }
+    let res: PagePost
     try {
-      const threadId = postThreadArg(ctx, args)
-      // before the first await: a message the owner sends while the page publishes is not answered by this post
-      const settles = snapshotUnanswered(ctx, threadId)
-      const title = needStr(args, 'title')
-      if (!PageTitle.safeParse(title).success)
-        throw new ToolError(`title must be one line of 1 to ${PAGE_LIMITS.titleChars} characters`)
-      const pageId = str(args.page_id)
-      if (pageId !== undefined && !PageId.safeParse(pageId).success)
-        throw new ToolError('page_id is not a page id (it looks like pg_ followed by 26 letters and digits)')
-      const html = pageBytes(ctx, args)
-      const args2 = { threadId, title, ...(pageId ? { pageId } : {}), html }
-      let res: PagePost
-      try {
-        res = ctx.worker?.hub ? await hubPage(ctx.worker.hub, args2) : await postPage(ctx.http, args2)
-      } catch (e) {
-        // the page may be at the relay with no row in the thread: the retry must still post it
-        if (e instanceof AnswerLostError && pageId) {
-          const key = `${threadId}:${pageId}:${createHash('sha256').update(html).digest('hex')}`
-          if (!pendingRows.has(key)) pendingRows.set(key, { settles })
-        }
-        throw e
-      }
-      if (res.status === 404)
-        throw new ToolError(
-          `No page ${pageId} was published from this thread. Publish without page_id to make a new page.`,
-        )
-      if (res.status === 507) {
-        const low = (res.body as { error?: unknown } | null)?.error === RELAY_STORAGE_LOW.error
-        throw new ToolError(low ? RELAY_STORAGE_LOW.message : PAGES_FULL.message)
-      }
-      if (res.status === 413) throw new ToolError('html is over 10 MB')
-      if (res.status === 400)
-        throw new ToolError('The relay refused the page: the title or the HTML is not valid UTF-8 text.')
-      if (res.status !== 200 && res.status !== 201)
-        throw new ToolError(`The relay did not take the page (HTTP ${res.status}). Try again.`)
-      const out = PagePublished.safeParse(res.body)
-      if (!out.success) throw new ToolError('The relay answered with something that is not a published page.')
-      const key = `${threadId}:${out.data.page_id}:${out.data.version}`
-      const kvKey = pendingKey(threadId, out.data.page_id, out.data.version)
-      // The page just changed to this version, so a row built when it was current before (it may have been posted already) is not
-      // this change's row: a new one is built, with its own id (issue 2158).
-      if (!out.data.unchanged) {
-        if (pendingRows.get(key)?.frame) pendingRows.delete(key)
-        ctx.store.kvDelete(kvKey)
-      }
-      const pending = pendingRows.get(key) ?? (storedMessageId(ctx, kvKey) ? { settles } : undefined)
-      if (!out.data.unchanged || pending) {
-        const row: PendingRow = pending ?? { settles }
-        pendingRows.set(key, row)
-        try {
-          // the thread may have been archived while the page was sent (issue 1988): the page is published, the row is not posted
-          postThreadArg(ctx, args)
-          row.sending ??= announcePage(ctx, row, out.data, { threadId, title, pageId })
-          await row.sending
-          if (pendingRows.get(key) === row) pendingRows.delete(key)
-        } catch (e) {
-          delete row.sending
-          // the page is published either way: say so, so the agent does not publish it again
-          return ok(
-            JSON.stringify({ ...out.data, thread_message: `not posted: ${(e as Error).message}`.slice(0, 300) }),
-          )
-        }
-      }
-      const blank = webAddressesIn(html)
-      return ok(
-        JSON.stringify({
-          ...out.data,
-          ...(blank.length
-            ? {
-                note: `Published, but these can't load: ${blank.join(', ')}. Put them in the page and publish again with page_id.`,
-              }
-            : {}),
-        }),
-      )
+      res = ctx.worker?.hub ? await hubPage(ctx.worker.hub, args2) : await postPage(ctx.http, args2)
     } catch (e) {
-      return fail((e as Error).message)
+      // the page may be at the relay with no row in the thread: the retry must still post it
+      if (e instanceof AnswerLostError && pageId) {
+        const key = `${threadId}:${pageId}:${createHash('sha256').update(html).digest('hex')}`
+        if (!pendingRows.has(key)) pendingRows.set(key, { settles })
+      }
+      throw e
     }
+    if (res.status === 404)
+      throw new ToolError(
+        `No page ${pageId} was published from this thread. Publish without page_id to make a new page.`,
+      )
+    if (res.status === 507) {
+      const low = (res.body as { error?: unknown } | null)?.error === RELAY_STORAGE_LOW.error
+      throw new ToolError(low ? RELAY_STORAGE_LOW.message : PAGES_FULL.message)
+    }
+    if (res.status === 413) throw new ToolError('html is over 10 MB')
+    if (res.status === 400)
+      throw new ToolError('The relay refused the page: the title or the HTML is not valid UTF-8 text.')
+    if (res.status !== 200 && res.status !== 201)
+      throw new ToolError(`The relay did not take the page (HTTP ${res.status}). Try again.`)
+    const out = PagePublished.safeParse(res.body)
+    if (!out.success) throw new ToolError('The relay answered with something that is not a published page.')
+    const key = `${threadId}:${out.data.page_id}:${out.data.version}`
+    const kvKey = pendingKey(threadId, out.data.page_id, out.data.version)
+    // The page just changed to this version, so a row built when it was current before (it may have been posted already) is not
+    // this change's row: a new one is built, with its own id (issue 2158).
+    if (!out.data.unchanged) {
+      if (pendingRows.get(key)?.frame) pendingRows.delete(key)
+      ctx.store.kvDelete(kvKey)
+    }
+    const pending = pendingRows.get(key) ?? (storedMessageId(ctx, kvKey) ? { settles } : undefined)
+    if (!out.data.unchanged || pending) {
+      const row: PendingRow = pending ?? { settles }
+      pendingRows.set(key, row)
+      try {
+        // the thread may have been archived while the page was sent (issue 1988): the page is published, the row is not posted
+        postThreadArg(ctx, args)
+        row.sending ??= announcePage(ctx, row, out.data, { threadId, title, pageId })
+        await row.sending
+        if (pendingRows.get(key) === row) pendingRows.delete(key)
+      } catch (e) {
+        delete row.sending
+        // the page is published either way: say so, so the agent does not publish it again
+        return ok(JSON.stringify({ ...out.data, thread_message: `not posted: ${(e as Error).message}`.slice(0, 300) }))
+      }
+    }
+    const blank = webAddressesIn(html)
+    return ok(
+      JSON.stringify({
+        ...out.data,
+        ...(blank.length
+          ? {
+              note: `Published, but these can't load: ${blank.join(', ')}. Put them in the page and publish again with page_id.`,
+            }
+          : {}),
+      }),
+    )
   },
 }

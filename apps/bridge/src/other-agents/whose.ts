@@ -14,9 +14,6 @@ export const AGENT_UNREAD_LINE = 'Talos could not read which agent answers in th
 export const notSignedInLine = (name: string): string =>
   `You’re not signed in to ${name} on your Mac anymore, so nobody answered. Sign in in Settings, Other agents, then write here again.`
 
-/** Beside the threads, `thread_agents` once held a list of agents to offer. A sign-in decides that now, and the list says nothing. */
-const FORMER_LIST = 'offer'
-
 /** What the settings say for one thread: an agent's name, null for nothing, undefined when it cannot be read. */
 export type SaidAgent = string | null | undefined
 
@@ -39,7 +36,6 @@ function choices(desktop: string | undefined): (thread: string) => SaidAgent {
   return (thread) => {
     if (!map || !Object.hasOwn(map, thread)) return null
     const said = map[thread]
-    if (thread === FORMER_LIST && Array.isArray(said)) return null
     return typeof said === 'string' ? said : '' // there, but no name: no agent is called that, so nothing starts
   }
 }

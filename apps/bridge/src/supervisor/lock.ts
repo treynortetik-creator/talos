@@ -91,8 +91,7 @@ export function takeLock(home: string, startOf: (pid: number) => string | null =
 
 /** The lock still names this process (a supervisor that lost a takeover race finds out here and steps back). */
 export function holdsLock(home: string, startOf: (pid: number) => string | null = startTime): boolean {
-  const held = readLock(home)
-  return held !== null && held.pid === process.pid && sameStart(held.start, startOf(process.pid))
+  return lockState(home, startOf) === 'mine'
 }
 
 /**

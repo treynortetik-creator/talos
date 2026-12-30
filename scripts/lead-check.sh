@@ -160,11 +160,7 @@ ROWS
   [ -n "$shas" ] || break
 done
 
-# LEAD_CHECK_INBOX: a test's seam, a command line run by eval so a path in it can be quoted; the default is never eval'd
-read_inbox() {
-  if [ -n "${LEAD_CHECK_INBOX:-}" ]; then eval "$LEAD_CHECK_INBOX"; else bash "$HERE/lead-inbox.sh" unread; fi
-}
-if out="$(read_inbox 2>/dev/null)"; then
+if out="$(bash "$HERE/lead-inbox.sh" unread 2>/dev/null)"; then
   sum="$(printf '%s\n' "$out" | sed -n 's/^lead-inbox: \([0-9]*\) new (\([0-9]*\) red)$/\1 \2/p' | tail -1)"
   n="${sum% *}" r="${sum#* }"
   [ -n "$sum" ] || n=0 r=0

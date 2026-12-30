@@ -7,6 +7,7 @@ import {
   type CardKind,
   type CardT,
   type ChronosChangeT,
+  clipUnits,
   composeScheduleCard,
   type ErrorCodeT,
   fromChronosChange,
@@ -37,7 +38,6 @@ import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { TEST_REQUIRED_FIELD, testRequiredProblem, untestedWarning } from '../heartbeat/tested.ts'
 import { cardActionNotification, systemNotification } from '../notify.ts'
 import { say } from '../owner-words.ts'
-import { cutUtf16 } from '../sdk-thread/text-cut.ts'
 import { assertFrameFits, RelayRejectedError } from '../transport.ts'
 import { localZone } from './discovery.ts'
 import { shortWhen } from './format.ts'
@@ -48,6 +48,13 @@ import { lateStart, neverRuns, onceMoved, onceRunOf, onceTooLate } from './once-
 import type { ScheduleService } from './service.ts'
 import { isTalosOnly } from './service-shared.ts'
 import { hasHeartbeatMeta } from './worker-scope.ts'
+
+const invalid = (error: string, path: string, message = error) => ({
+  ok: false as const,
+  error,
+  code: 'schedule_invalid' as const,
+  fields: [{ path, message }],
+})
 
 /**
  * validate -> compose -> ledger. Returns the card (not yet sent) or why not. The ledger row is `actor='bridge'`: only
@@ -75,28 +82,16 @@ export async function prepareCard(
   // The wake range belongs to wake_me (the bridge writes those jobs itself, with no card): no card makes or edits one there.
   const wakeId = change.op === 'create' ? change.draft.id : change.op === 'update' ? change.id : null
   if (wakeId !== null && isWakeJobId(wakeId))
-    return {
-      ok: false,
-      error: `Job ids starting "${WAKE_ID_PREFIX}" are kept for wake_me timers. Pick another id; to change a wake, cancel it and set a new one.`,
-      code: 'schedule_invalid',
-      fields: [{ path: 'id', message: 'kept for wake_me timers' }],
-    }
+    return invalid(
+      `Job ids starting "${WAKE_ID_PREFIX}" are kept for wake_me timers. Pick another id; to change a wake, cancel it and set a new one.`,
+      'id',
+      'kept for wake_me timers',
+    )
   const old = this.tooOldFor(change)
-  if (old)
-    return {
-      ok: false,
-      error: old,
-      code: 'schedule_invalid',
-      fields: [{ path: old.includes('meta') ? 'meta' : 'when', message: old }],
-    }
+  if (old) return invalid(old, old.includes('meta') ? 'meta' : 'when')
   const split = toChronosChange(change)
   if (change.op === 'create' && change.draft.thread_id && !this.ctx.config.thread(change.draft.thread_id))
-    return {
-      ok: false,
-      error: 'unknown thread',
-      code: 'schedule_invalid',
-      fields: [{ path: 'draft.thread_id', message: `unknown thread ${change.draft.thread_id}` }],
-    }
+    return invalid('unknown thread', 'draft.thread_id', `unknown thread ${change.draft.thread_id}`)
   // a job's result is Claude's: it has no place in another agent's thread
   const into =
     change.op === 'create'
@@ -106,7 +101,7 @@ export async function prepareCard(
         : null
   if (into && otherAgent(this.ctx.config.thread(into)) !== undefined) {
     const error = 'Jobs can’t post in this thread yet. Choose another one.'
-    return { ok: false, error, code: 'schedule_invalid', fields: [{ path: 'draft.thread_id', message: error }] }
+    return invalid(error, 'draft.thread_id')
   }
   let base: ScheduleCardBase | null = null
   let nextRuns: string[] = []
@@ -150,36 +145,18 @@ export async function prepareCard(
   // one place the agent's propose tool, the owner's schedule.patch frame and an adopt all pass through, so no card ever
   // offers an unreadable or unknown-kind heartbeat for approval (HB1b).
   const hbProblem = heartbeatProblemOf(change, base, defaultThreadRef(this.ctx).id)
-  if (hbProblem)
-    return { ok: false, error: hbProblem, code: 'schedule_invalid', fields: [{ path: 'meta', message: hbProblem }] }
+  if (hbProblem) return invalid(hbProblem, 'meta')
   const memProblem = memoryProblem(change, base)
-  if (memProblem)
-    return {
-      ok: false,
-      error: memProblem,
-      code: 'schedule_invalid',
-      fields: [{ path: 'memory', message: memProblem }],
-    }
+  if (memProblem) return invalid(memProblem, 'memory')
   // test_required (docs/HEARTBEAT.md): a heartbeat that ends up ON with no passing test of these exact settings goes ahead with a
   // warning on its card, whichever door it came by. Only settings that cannot be judged at all are refused.
   const needTest = testRequiredProblem(this.ctx.paths.home, this.now(), change, base)
   const untested = untestedWarning(this.ctx.paths.home, this.now(), change, base)
-  if (needTest)
-    return {
-      ok: false,
-      error: needTest,
-      code: 'schedule_invalid',
-      fields: [{ path: TEST_REQUIRED_FIELD, message: needTest }],
-    }
+  if (needTest) return invalid(needTest, TEST_REQUIRED_FIELD)
   // Only the result thread changes (a Talos-only field): Chronos has nothing to validate or write, and refuses an empty change.
   const threadOnly = isTalosOnly(split)
   if (change.op === 'update' && change.set.thread_id && !this.ctx.config.thread(change.set.thread_id))
-    return {
-      ok: false,
-      error: 'unknown thread',
-      code: 'schedule_invalid',
-      fields: [{ path: 'set.thread_id', message: `unknown thread ${change.set.thread_id}` }],
-    }
+    return invalid('unknown thread', 'set.thread_id', `unknown thread ${change.set.thread_id}`)
   const v: ValidateResult =
     threadOnly && base
       ? {
@@ -207,7 +184,7 @@ export async function prepareCard(
     o.proposedBy === 'agent'
       ? neverRuns(onceRunOf(change, base?.schedule), v.preview.next_runs, this.now(), v.preview.tz)
       : undefined
-  if (never) return { ok: false, error: never, code: 'schedule_invalid', fields: [{ path: 'when', message: never }] }
+  if (never) return invalid(never, 'when')
   // deleting a wake_me timer: the card names the time the wake fires, as Schedules does (wake-me/shown.ts)
   const wake = change.op === 'delete' && base ? this.wakeMe.shown(base.schedule) : null
   const preview =
@@ -565,7 +542,7 @@ export function deleteFailedText(message: string): string {
   const text = `${said.charAt(0).toUpperCase()}${said.slice(1)}`
   return text.length < CARD_RESULT_MAX
     ? `${text.replace(/\.$/, '')}.`
-    : `${cutUtf16(text, CARD_RESULT_MAX - 1).trimEnd()}\u2026`
+    : `${clipUnits(text, CARD_RESULT_MAX - 1).trimEnd()}\u2026`
 }
 
 /** A restart can leave an approved card between "resolved" and "done"; it must not hang there. */

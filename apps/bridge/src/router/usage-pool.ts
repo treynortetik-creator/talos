@@ -49,11 +49,9 @@ export class UsagePool {
   private asOfOk = false
   private spendOk = false
 
-  /** `spend`: the company spend meter's schedule and reading (usage/spend-meter.ts); none, and the pool is what it always was. */
-  constructor(
-    private readonly log?: Logger,
-    private spend?: SpendMeter,
-  ) {}
+  private spend: SpendMeter | undefined
+
+  constructor(private readonly log?: Logger) {}
 
   /** The live server hands over the meter once it knows a `claude` it may run (server.ts). */
   attachSpend(spend: SpendMeter | undefined): void {

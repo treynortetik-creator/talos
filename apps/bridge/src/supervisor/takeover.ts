@@ -10,7 +10,6 @@ export type AgentEntry = {
   kind: string
   pid: number | null
   sessionId: string | null
-  status: string | null
   cwd: string | null
 }
 
@@ -38,7 +37,6 @@ export function parseAgents(text: string): AgentEntry[] | null {
         kind: o.kind,
         pid: typeof o.pid === 'number' && Number.isInteger(o.pid) ? o.pid : null,
         sessionId: str(o.sessionId)?.toLowerCase() ?? null,
-        status: str(o.status) ?? str(o.state),
         cwd: str(o.cwd),
       },
     ]

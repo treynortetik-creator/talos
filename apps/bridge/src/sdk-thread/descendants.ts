@@ -455,7 +455,6 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
       return done
     },
     poll,
-    tracking: (pid: number, start = '') => live.has(key(pid, start)),
   }
 }
 

@@ -124,11 +124,6 @@ public enum AgentFolderSetup {
   /// What the owner is told when the scheduler could not be added (the agent itself is fine).
   public static let chronosLater = "Talos couldn't add its scheduler this time. Your agent works without it."
 
-  /// The kit update path for a kit 1.x folder, as a preview: it changes nothing.
-  public static func upgradeArguments(repo: String, dir: String) -> [String] {
-    ["\(repo)/kit/scripts/upgrade.sh", "--into", dir, "--dry-run"]
-  }
-
   /// The version of a kit 1.x install, else nil. A stamped folder (`.talos-version`) is kit 1.x when it starts "1.". With no stamp at all it is
   /// the installer's own rule (scripts/install-old-kit.sh `is_v1_kit`): the full copy (CLAUDE.md, memory/, hooks/, scripts/) or a VERSION file
   /// and a hooks/ folder, either with one of SETUP-INTERVIEW.md, APPLE-NOTES.md or hooks/_talos_common.py (scripts/talos-jobs.py also marks a full
@@ -209,6 +204,8 @@ public enum AgentFolderSetup {
 
   // MARK: an old install's record, checked before it is used
 
+  private static func isSha(_ t: String) -> Bool { t.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil }
+
   /// The commit a clone is at, read without running anything: the archive route's `.talos-commit` marker or the stamp of an unpacked
   /// release (`.talos-source.json`), else git's own HEAD (a detached commit, or a branch read from its ref file or `packed-refs`). nil
   /// when none can be read.
@@ -216,7 +213,6 @@ public enum AgentFolderSetup {
     func read(_ p: String) -> String? {
       (try? String(contentsOfFile: p, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    func isSha(_ t: String) -> Bool { t.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil }
     if let m = downloadCommit(clone) { return m }
     guard let head = read(clone + "/.git/HEAD") else { return nil }
     if isSha(head) { return head }
@@ -239,7 +235,6 @@ public enum AgentFolderSetup {
       guard lstat(p, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= 4096 else { return nil }
       return (try? String(contentsOfFile: p, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    func isSha(_ t: String) -> Bool { t.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil }
     if let d = read(".talos-source.json")?.data(using: .utf8),
       let sha = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["gitSha"] as? String, isSha(sha)
     {
@@ -436,7 +431,6 @@ public enum AgentFolderSetup {
   /// The installer talks to someone in Terminal. These are its sentences with the flags and commands swapped for this app's buttons.
   static func appWording(_ text: String) -> String {
     let swaps: [(String, String)] = [
-      ("To point the agent at this clone, run ./install.sh --repoint; otherwise run the install.sh in the clone it points at.", "To point it at this clone, use Adopt, which asks first."),
       ("(the default ~/talos-agent), or pass --allow-synced-folder if you know why.", "(for example ~/talos-agent)."),
       ("To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir.", "Pick a new folder."),
       ("run ./install.sh again", "press Create again"),
@@ -528,12 +522,13 @@ public enum AllowUpdatesLook: Equatable, Sendable {
     record: (clone: String, file: String)?, read: KeychainCloneAcceptance.Read, unsafe: [String], uid: uid_t = getuid()
   ) -> AllowUpdatesLook {
     guard record != nil else { return .nothing }
+    func question(accepted: String?) -> AllowUpdatesLook {
+      AgentFolderSetup.unacceptedRecordedClone(record: record, accepted: accepted, unsafe: unsafe, uid: uid).map { .ask(clone: $0) } ?? .nothing
+    }
     switch read {
     case .unreadable(let s): return .keychainUnreadable(s)
-    case .accepted(let p):
-      return AgentFolderSetup.unacceptedRecordedClone(record: record, accepted: p, unsafe: unsafe, uid: uid).map { .ask(clone: $0) } ?? .nothing
-    case .notFound:
-      return AgentFolderSetup.unacceptedRecordedClone(record: record, accepted: nil, unsafe: unsafe, uid: uid).map { .ask(clone: $0) } ?? .nothing
+    case .accepted(let p): return question(accepted: p)
+    case .notFound: return question(accepted: nil)
     }
   }
 }

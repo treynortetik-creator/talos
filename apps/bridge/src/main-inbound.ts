@@ -11,13 +11,13 @@ import { writeFileAtomic } from './fsutil.ts'
 import { redelivered } from './main-resend.ts'
 import { MAIN_SWITCH_TOLD_FILE, mainSwitchState, raiseMainWake } from './main-wake.ts'
 import type { Notification } from './notify.ts'
-import { notePeerTaint } from './peer/service.ts'
+import { notePeerTaint } from './peer/taint.ts'
 import { owesAnswer } from './reply-debt.ts'
 import { askIfArrived, ownerDecides, settled } from './router/handover-retry.ts'
 import { readSmallFile } from './small-file.ts'
 import { applyDurableSync } from './sqlite-sync.ts'
 import { BridgeStopping } from './stopping.ts'
-import { isMacAppHome } from './supervisor/main-config.ts'
+import { isMacAppHome } from './supervisor/mac-main.ts'
 
 // The router has already decided these belong to Main, including handovers from a worker.
 const prepared = new WeakSet<Database>()
@@ -268,12 +268,13 @@ export function settleStopped(home: string, since: number, upTo: number): number
           .all(since, upTo)
           .map((r) => ({ ...r, meta: decodeNotification(r.notification)?.meta }))
           .filter((r) => r.read || (r.meta && owesAnswer(r.meta)))
+        const dropUnanswered = (messageId: string) =>
+          db
+            .query("UPDATE kv SET value=json_remove(value, ?) WHERE key='unanswered_v1' AND json_valid(value)")
+            .run(`$."${messageId}"`)
         for (const { id, meta } of rows) {
           removeHanded(db, id)
-          if (meta?.message_id)
-            db.query("UPDATE kv SET value=json_remove(value, ?) WHERE key='unanswered_v1' AND json_valid(value)").run(
-              `$."${meta.message_id}"`,
-            )
+          if (meta?.message_id) dropUnanswered(meta.message_id)
         }
         // what the turn had read and confirmed is no longer in the inbox, but still on record as unanswered
         if (db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reply_debt'").get())
@@ -282,9 +283,7 @@ export function settleStopped(home: string, since: number, upTo: number): number
               "SELECT message_id AS id FROM reply_debt WHERE session='main' AND state IN ('open','nudged') AND at>=?",
             )
             .all(since))
-            db.query("UPDATE kv SET value=json_remove(value, ?) WHERE key='unanswered_v1' AND json_valid(value)").run(
-              `$."${id}"`,
-            )
+            dropUnanswered(id)
         return rows.length
       })
       .immediate()

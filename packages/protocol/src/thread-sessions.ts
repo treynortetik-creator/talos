@@ -646,16 +646,6 @@ export const HubOut = z.strictObject({
   t: z.literal('out'),
   frame: z.looseObject({ type: z.string(), id: z.string() }),
 })
-/**
- * worker → hub (P1, WP-OC5): what the Talos mod in a worker reports, forwarded per scope. Loose on purpose: the hub
- * re-parses each part with the session schemas, so a newer mod's extra fields never break an older hub.
- */
-export const HubMod = z.strictObject({
-  t: z.literal('mod'),
-  state: z.looseObject({}).optional(),
-  inventory: z.looseObject({}).optional(),
-  results: z.array(z.looseObject({})).max(20).optional(),
-})
 export const HUB_RPC_MAX_TEXT = 100_000
 /** worker → hub: run one of the tools that need main's live bridge (the Schedules service and its Chronos, the settings cards, files and pages). `tool` is a plain string so a newer worker's tool is refused as one answer, not dropped. */
 export const HubRpc = z.strictObject({
@@ -744,7 +734,6 @@ export type HubRuleNoticeT = z.infer<typeof HubRuleNotice>
 export const HubWorkerLine = z.discriminatedUnion('t', [
   HubHello,
   HubOut,
-  HubMod,
   HubRpc,
   HubPerm,
   HubPermOver,

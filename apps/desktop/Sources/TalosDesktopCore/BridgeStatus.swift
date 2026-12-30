@@ -46,9 +46,7 @@ public struct BridgeStatus: Equatable, Sendable {
   public var mode: Mode
   public var relayConnected: Bool
   public var lastCloseCode: Int?
-  public var queueDepth: Int
   public var workPending = false
-  public var permissionRelay: Bool
   public var updatedAt: Date
   /// `unseen_oldest_at`: when the session was first told about an owner message with no tool call from it since; nil for none,
   /// and for an older bridge that never writes it (which says nothing).
@@ -80,27 +78,24 @@ public struct BridgeStatus: Equatable, Sendable {
       let pid = JSONValue.int(o["pid"]), pid > 0, pid < Int(Int32.max), let m = o["mode"] as? String,
       let mode = Mode(rawValue: m), let relay = o["relay"] as? [String: Any],
       let connected = JSONValue.bool(relay["connected"]), let ua = o["updated_at"] as? String,
-      let when = isoDate(ua)
+      let when = ISOTime.date(ua)
     else { return nil }
     var status = BridgeStatus(
       pid: Int32(pid), mode: mode, relayConnected: connected,
-      lastCloseCode: JSONValue.int(relay["last_close_code"]), queueDepth: JSONValue.int(o["queue_depth"]) ?? 0,
-      permissionRelay: JSONValue.bool(o["permission_relay"]) ?? false, updatedAt: when,
-      unseenOldestAt: (o["unseen_oldest_at"] as? String).flatMap(isoDate),
+      lastCloseCode: JSONValue.int(relay["last_close_code"]), updatedAt: when,
+      unseenOldestAt: (o["unseen_oldest_at"] as? String).flatMap(ISOTime.date),
       governor: (o["governor"] as? String).map { governorStates.contains($0) ? $0 : "unknown" },
       bridgeCommit: (o["bridge_commit"] as? String).flatMap { c in
         c.count <= 64 && c.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) && $0.isASCII }) ? c : nil },
-      lastOwnerAt: (o["last_owner_at"] as? String).flatMap { isoDate($0) == nil || $0.count > 64 ? nil : $0 },
-      startedAt: (o["started_at"] as? String).flatMap(isoDate))
+      lastOwnerAt: (o["last_owner_at"] as? String).flatMap { ISOTime.date($0) == nil || $0.count > 64 ? nil : $0 },
+      startedAt: (o["started_at"] as? String).flatMap(ISOTime.date))
     status.workPending = JSONValue.bool(o["work_pending"]) == true
     status.mainResend = JSONValue.bool(o["main_resend"]) == true
-    status.lastStopAt = (o["last_stop_at"] as? String).flatMap(isoDate)
+    status.lastStopAt = (o["last_stop_at"] as? String).flatMap(ISOTime.date)
     status.relayTrouble = RelayTrouble.decode(relay["trouble"])
     status.relayCause = (relay["trouble"] as? [String: Any])?["cause"] as? String
     return status
   }
-
-  static func isoDate(_ s: String) -> Date? { ISOTime.date(s) }
 
   public enum Health: Equatable, Sendable {
     case healthy

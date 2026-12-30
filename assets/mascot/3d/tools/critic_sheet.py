@@ -11,14 +11,10 @@ from PIL import Image, ImageDraw, ImageFont
 import label_font
 sys.path.insert(0, os.path.dirname(__file__))
 from refmask import figure_mask
+from score import bbox
 
 TERRA = (0xD9, 0x69, 0x2B, 255)
 PAIRS = {'ref-pleased': 'talos-pleased-source.png', 'ref-beaming': 'talos-beaming-source.png', 'ref-worried': 'talos-worried-source.png'}
-
-
-def bbox(m):
-    ys, xs = np.nonzero(m)
-    return xs.min(), xs.max(), ys.min(), ys.max()
 
 
 def aligned(render_p, ref_p):

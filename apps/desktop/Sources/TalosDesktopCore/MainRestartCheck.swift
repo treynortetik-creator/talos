@@ -141,10 +141,6 @@ public enum MainRestartCheck {
     public var willReturn: Bool
     /// Empty when `willReturn`; else at least one, each once, in `Reason.allCases` order.
     public var reasons: [Reason]
-    public init(willReturn: Bool, reasons: [Reason]) {
-      self.willReturn = willReturn
-      self.reasons = reasons
-    }
   }
 
   /// The best screen a cold start could show: the whole warning, Talos's one channel, the cursor on "I am using this for local development".

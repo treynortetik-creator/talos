@@ -38,8 +38,6 @@ const KEEP_RESULTS = 100
 const INDEX_KEY = 'arc:index'
 const key = (controlId: string) => `arc:${controlId}`
 
-export { AGENT_REQUEST_FILE }
-
 /**
  * Writes the request the Mac app acts on, in the one shape it reads (AgentRequest.swift): the phone's button and the
  * `restart_main` tool both come through here, so the two can never drift. Atomic, mode 0600. Throws when the write failed.

@@ -509,8 +509,6 @@ export const attach: ToolRecord = {
   group: 'core',
   headless: true,
   ...OWN_THREAD,
-  instructions: null,
-  told: [],
   description: 'Send one file into a thread. An .html file becomes a page card the owner can open in the app.',
   inputSchema: {
     type: 'object',

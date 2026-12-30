@@ -9,7 +9,6 @@ import {
   type CardT,
   ChronosDetail,
   ChronosValidateOk,
-  createExtractableDeviceKeyForTests,
   deviceIdFromJwk,
   FRAME_TYPES,
   importDevicePrivateKey,
@@ -22,7 +21,8 @@ import {
   withLegacyMirror,
 } from '../src/index.ts'
 import { browserFixtures } from './fixtures-browser.ts'
-import { mcpFixtures, mcpServersFixture } from './fixtures-mcp.ts'
+import { mcpServersFixture, mcpSignInFixtures } from './fixtures-mcp.ts'
+import { mcpAddedFixtures } from './fixtures-mcp-added.ts'
 import { nyxReadFixtures } from './fixtures-nyx.ts'
 import { folderDropFixtures, readFixtures, waitingFixtures } from './fixtures-reads.ts'
 import { catchupFixtures } from './gen-fixtures-catchup.ts'
@@ -32,13 +32,6 @@ const root = join(here, '..')
 const keyPath = join(root, 'fixtures', 'test-device-key.json')
 mkdirSync(join(root, 'fixtures', 'frames'), { recursive: true })
 
-if (!existsSync(keyPath)) {
-  const k = await createExtractableDeviceKeyForTests()
-  writeFileSync(
-    keyPath,
-    `${JSON.stringify({ _comment: 'TEST KEY ONLY. Signs the committed fixtures. Not a real device key.', deviceId: k.deviceId, publicJwk: k.publicJwk, privateJwk: k.privateJwk }, null, 2)}\n`,
-  )
-}
 const keyFile = JSON.parse(readFileSync(keyPath, 'utf8'))
 const privateKey = await importDevicePrivateKey(keyFile.privateJwk)
 const deviceId: string = keyFile.deviceId
@@ -944,7 +937,8 @@ for (const part of [
   waitingFixtures({ env, ulid, msgId, mdId, owner, SHA }),
   folderDropFixtures({ env, ulid, msgId, mdId, owner, SHA }),
   nyxReadFixtures({ env, ulid, owner }),
-  mcpFixtures({ env, ulid, owner }),
+  mcpSignInFixtures({ env, ulid, owner }),
+  mcpAddedFixtures({ env, ulid, owner }),
   browserFixtures({ env, ulid, owner }),
 ]) {
   Object.assign(unsigned, part.unsigned)

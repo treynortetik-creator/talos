@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.93
+
+- About 5,600 lines of leftover code are gone from the Mac app, the background program, the server and the agent's own tools. Nothing you see or use changes.
+- Our own release checks no longer test the same iPhone parts twice.
+
 ## 0.1.92
 
 - **Photos and files:** an agent looks at what you send to its own chat without asking first. It can't change those files, and other chats' files still need your OK.

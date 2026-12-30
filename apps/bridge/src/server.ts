@@ -216,8 +216,8 @@ async function main() {
     const args = (req.params.arguments ?? {}) as Record<string, unknown>
     // read_inbound claims what it returns: a stop that begins before the response is written waits for it (bridge.stop)
     if (req.params.name === 'read_inbound') {
-      bridge.resultPending(extra.requestId)
-      extra.signal.addEventListener('abort', () => bridge.resultCancelled(extra.requestId), { once: true })
+      bridge.results.add(extra.requestId)
+      extra.signal.addEventListener('abort', () => bridge.results.cancelled(extra.requestId), { once: true })
     }
     // the call's progress channel, cancel signal and wait budget (call-note.ts): a send waiting for Main stops when the call does
     return runCall(
@@ -226,7 +226,7 @@ async function main() {
         signal: extra.signal,
         mainSession: req.params._meta?.[MAIN_SESSION_META],
         firstRequest: req.params._meta?.[FIRST_REQUEST_META],
-        whenWritten: (run) => bridge.whenResultWritten(extra.requestId, run),
+        whenWritten: (run) => bridge.results.whenWritten(extra.requestId, run),
       },
       () => bridge.callTool(req.params.name, args),
     )
@@ -259,7 +259,7 @@ async function main() {
     log.info('mcp initialized', { mode: bridge.live ? 'live' : worker ? 'worker' : 'headless' })
   }
   const transport = new StdioServerTransport()
-  trackWrites(transport, (id) => bridge.resultWritten(id)) // a read_inbound response written: stop need not wait for it
+  trackWrites(transport, (id) => bridge.results.written(id)) // a read_inbound response written: stop need not wait for it
   await mcp.connect(transport)
   log.info('bridge up', { mode: bridge.live ? 'live' : worker ? 'worker' : 'headless', version: BRIDGE_VERSION })
 }

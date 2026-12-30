@@ -20,7 +20,7 @@ import {
 } from '@talos-app/protocol'
 import { registerRelayFeature } from '../core/features.ts'
 import { findRuntime } from '../core/runtime.ts'
-import type { RelayServices } from '../services.ts'
+import type { BridgeFrameContext, RelayServices } from '../services.ts'
 
 const SEEN_MAX = 500
 
@@ -126,30 +126,21 @@ export function register(services: RelayServices): void {
   // this relay's schema (and the app it serves) reads `rate_limits[].as_of`, so the bridge may send it
   registerRelayFeature(USAGE_AS_OF_FEATURE)
   // The bridge sends results durably and waits for an ack by ref.
-  bus.onBridgeFrame('session.control.result', async (frame, ctx) => {
+  const passResult = async (frame: { id: string }, ctx: BridgeFrameContext) => {
     ctx.reply({ v: 1, type: 'ack', id: newUlid(), ref: frame.id })
     if (seenResults.has(frame.id)) return
     remember(seenResults, frame.id)
     await bus.toApps(ctx.raw, { durable: true })
-  })
+  }
+  bus.onBridgeFrame('session.control.result', passResult)
 
   // Phone recovery: the Mac's answer to agent.recover (the request itself is taken in core/hub-config.ts, which gates it
   // on ownerDeviceOk; the owner's signature is checked at the bridge). Sent durably and acked by ref, like the session control result.
-  bus.onBridgeFrame('agent.recover.result', async (frame, ctx) => {
-    ctx.reply({ v: 1, type: 'ack', id: newUlid(), ref: frame.id })
-    if (seenResults.has(frame.id)) return
-    remember(seenResults, frame.id)
-    await bus.toApps(ctx.raw, { durable: true })
-  })
+  bus.onBridgeFrame('agent.recover.result', passResult)
 
   // "Add plugin to agent": the Mac's answer to plugin.add.request (the request is taken in core/hub-config.ts; the owner's signature is checked
   // at the bridge). The relay only passes both frames; plugin-add/1 is the BRIDGE's feature (handshake.ts): the app offers the form only with it.
-  bus.onBridgeFrame('plugin.add.result', async (frame, ctx) => {
-    ctx.reply({ v: 1, type: 'ack', id: newUlid(), ref: frame.id })
-    if (seenResults.has(frame.id)) return
-    remember(seenResults, frame.id)
-    await bus.toApps(ctx.raw, { durable: true })
-  })
+  bus.onBridgeFrame('plugin.add.result', passResult)
 
   bus.onAppFrame('session.control', async (frame, ctx) => {
     const err = (code: string, message: string) =>

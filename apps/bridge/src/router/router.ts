@@ -49,12 +49,12 @@ import { type Asked, fleetFallbackLine, postFallbackNotice } from './fallback-no
 import { FollowPublisher, tickFollow } from './follow-publisher.ts'
 import { type GovernorReading, governorNow } from './governor.ts'
 import { HandoverRetry } from './handover-retry.ts'
+import { heldDeadline, tryHold } from './hold.ts'
 import { type LinkedReturnDeps, leadGoneWhy, returnLinked } from './linked-return.ts'
-import { tellOldSupervisor } from './old-supervisor-notice.ts'
 import { syncWaiting } from './owner-waiting.ts'
 import { ParkAll } from './park-all.ts'
 import { wireQuiet } from './quiet-wiring.ts'
-import { type Decision, fallbackFor, HubLiveNotes, heldDeadline, reachThread, tryHold } from './reach.ts'
+import { type Decision, fallbackFor, HubLiveNotes, reachThread } from './reach.ts'
 import { failureReason, REASON_TEXT, wakeDropReason } from './reasons.ts'
 import { debtReportFor } from './reply-debt-report.ts'
 import { GoneWatch } from './rewake.ts'
@@ -70,15 +70,13 @@ import { workersStatus } from './workers-status.ts'
 export type Emit = (n: Notification) => Promise<void>
 
 export class ThreadRouter {
-  /** Threads already told their supervisor is older than their settings, this run (old-supervisor-notice.ts). */
-  private readonly oldSupervisorTold = new Set<string>()
   private readonly gone = new GoneWatch(this.reach.bind(this), this.wake.bind(this), (thread) => this.switching(thread))
   readonly store: WorkerStore
   readonly workers: WorkersReader
   /** Messages the thread's session did not take, parked for the owner (thread-offers.ts). */
   readonly offers: ThreadOffers
   /** Messages whose deadline waited for a switch hold (router/switch-hold.ts). The route row keeps it too, for a restart (`keepSwitchStep`). */
-  private readonly switchSeen = new Map<string, 'held' | 'graced'>()
+  private readonly switchSeen = new Set<string>()
   readonly handoffs: HandoffLedger
   /** The agents' wake_me timers, read for `workers.status` (the Schedules service writes them). */
   private readonly wakes: WakeMeStore
@@ -506,7 +504,7 @@ export class ThreadRouter {
   arm(row: RouteRow, afterMs?: number) {
     if (row.notification.meta.kind === 'handoff') return // main wrote it: no deadline, and main never answers it for the lead
     // held before a restart. Only a first arm asks the row: a later one (`afterMs`) goes by `switchSeen`, as a refused write leaves the row behind
-    if (afterMs === undefined && row.switch_held) this.switchSeen.set(row.message_id, 'held')
+    if (afterMs === undefined && row.switch_held) this.switchSeen.add(row.message_id)
     const wait = afterMs ?? Math.max(0, row.deadline_at - this.ctx.clock.now())
     const t = this.ctx.clock.setTimeout(() => {
       this.timers.delete(row.message_id)
@@ -883,7 +881,6 @@ export class ThreadRouter {
     ctx.usage?.readThreads(ctx.paths.home, file, now, mainSession)
     const g = governorNow(this.ctx)
     this.noteSessionStarts(file)
-    tellOldSupervisor(ctx, file, this.oldSupervisorTold)
     this.releaseSwitchedOff()
     this.releaseGone()
     this.offers.rewake(file)

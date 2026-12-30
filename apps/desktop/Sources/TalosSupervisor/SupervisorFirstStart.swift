@@ -169,8 +169,7 @@ extension Supervisor {
       guard case .key(let k) = ApiKeyCard.step(choice, rows: rows) else { return .nothing(.screenChanged) }
       let dk: DialogKey = k == .enter ? .enter : k == .up ? .up : .down
       let sent = sendKey(.dialog(.apiKey)) { $0.sendDialogKey(dk) }
-      if sent == .refused { return .nothing(.screenChanged) }
-      if sent == .failed { return .nothing(.screenChanged) }
+      if sent == .refused || sent == .failed { return .nothing(.screenChanged) }
       if k == .enter {
         l.apiKeyPressedFor = offer.id
         audit("api_key_answered", ["session": l.sessionId, "choice": choice == .use ? "use" : "dont_use"])

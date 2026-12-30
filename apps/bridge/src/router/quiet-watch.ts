@@ -51,11 +51,6 @@ export class QuietWatch {
 
   constructor(private readonly d: QuietDeps) {}
 
-  /** A restart loses exactly this much: the memory above. The kv keys stay. */
-  forget(): void {
-    this.done.clear()
-  }
-
   tick(file: WorkersFileT | null, dedicated: (thread: string) => boolean): void {
     const now = this.d.now()
     // an old or unreadable supervisor file proves nothing about a session

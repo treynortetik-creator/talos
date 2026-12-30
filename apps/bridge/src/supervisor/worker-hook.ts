@@ -106,9 +106,9 @@ const realOrNull = (p: string) => {
 /**
  * Which python3 is trusted: the system's own folder, tried before any PATH entry, and the user the session runs as (an
  * interpreter that user could change is passed over). This is the Linux supervisor's choice. On a Mac, /usr/bin/python3 is
- * Apple's xcrun launcher (a stub that runs the developer tools' python3 and exports SDKROOT, CPATH, LIBRARY_PATH and
- * MANPATH); the Mac app chooses its interpreter itself (WorkerHookPython.swift skips the stub), and only these tests run there. Tests that build a stand-in python3 in a temp folder set these for their
- * own run (no preferred folder, no user's files refused) and put them back; nothing else changes them.
+ * Apple's xcrun launcher, a stub; the Mac app chooses its interpreter itself (WorkerHookPython.swift skips the stub). Tests that
+ * build a stand-in python3 in a temp folder set these for their own run (no preferred folder, no user's files refused) and put
+ * them back; nothing else changes them.
  */
 export const PYTHON_RULES: { preferredDir: string | null; trustedOwner: number } = {
   preferredDir: '/usr/bin',

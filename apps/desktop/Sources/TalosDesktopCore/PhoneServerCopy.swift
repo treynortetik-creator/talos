@@ -7,9 +7,6 @@ public enum PhoneHost: String, CaseIterable, Sendable {
   /// The address of the Talos template at Railway, made in Railway's dashboard (docs/server-templates.md). Empty: at Railway only the agent sets it up.
   public static let railwayTemplate = ""
 
-  /// The hosts with a way to a server: a page, the agent, or the server in this app.
-  public static var offered: [PhoneHost] { allCases }
-
   /// What the button of step 2 opens.
   public var page: URL? {
     switch self {

@@ -30,7 +30,7 @@ public enum AppMenuPoll { public static let period: TimeInterval = 2 }
 /// A ceiling on how often the menu may be reinstalled, so two things that disagree about what the menu should look like can
 /// never turn into a loop that makes the menu bar flicker. Installs are counted in a sliding window. It is a loop breaker, not
 /// a quota: SwiftUI swaps the menu on every window it opens or closes, so a few minutes of the owner using Settings, About and
-/// Quick compose is well over three swaps, and a limit of three a minute left the stock menus up (#1745). The first burst of
+/// Quick compose is well over three swaps. The first burst of
 /// `limit` installs in `baseWindow` seconds is allowed. Every time a burst is refused the window doubles (up to `maxWindow`),
 /// so a real fight with another menu owner slows to a few flickers a minute instead of a burst every ten seconds; after one
 /// full window with no refusal and little activity the window is back to `baseWindow`.
@@ -49,8 +49,7 @@ public struct MenuRepairBudget: Sendable {
   /// A repair that was still standing this long before the next reset "held": that reset is a new, independent one, not
   /// another round of a fight, so it is always allowed and wipes the back-off. Only a tight fight (the menu swapped back
   /// within this time of every repair) is counted. It is longer than `AppMenuPoll.period` on purpose: a swap that only the poll
-  /// sees arrives one period after the repair, and that is a fight, not a held repair. Before this, a noisy start-up pushed the window up to five minutes and
-  /// the slow resets that followed used up the count and left the stock menus up for a minute at a time (#1745).
+  /// sees arrives one period after the repair, and that is a fight, not a held repair.
   public let heldGap: TimeInterval
   private var level = 0
   private var lastInstall: Date?

@@ -114,10 +114,7 @@ final class EmbeddedTerminal: NSObject, LocalProcessTerminalViewDelegate {
   }
 
   /// Tests: what the owner sees and what is running.
-  var noteTextForTest: String? { note.isHidden ? nil : note.stringValue }
   var hasViewerForTest: Bool { viewer != nil }
-  var viewerForTest: NSView? { viewer }
-  var viewerIsRunningForTest: Bool { viewer?.process.running == true }
 
   /// Re-points the view at another session. Ends our own `tmux attach` child and nothing else: no key is sent, and no session is
   /// detached or killed (the others keep running). The next look attaches to the new one.

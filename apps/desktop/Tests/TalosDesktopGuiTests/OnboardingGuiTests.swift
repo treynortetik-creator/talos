@@ -367,7 +367,6 @@ struct LivePhonePairingGuiTests {
     p.readDelay = 0.05
     p.pinWait = PairingSession.defaultPinWait
     p.exitGrace = 15
-    p.writeOverride = nil
     p.front = { _ in }
   }
 

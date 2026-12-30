@@ -71,11 +71,10 @@ const RECORDER_ROW = /^Talos(?:: [A-Za-z0-9][A-Za-z0-9 .()+-]{0,7}(?: \| 7d: (?:
 const OLD_RECORDER_ROW = /^(?:Opus|Sonnet|Haiku|Fable|Claude)(?: [A-Za-z0-9 .()+-]{0,32})? \| 7d: (?:100|[1-9]?[0-9])%$/
 /**
  * Main's own status line (kit/hooks/statusline.py main()): the model's display name, the ten-cell bar of the context used and ` N%`,
- * then `7d: N%` and `handoff: <age>` when there are any: `Sonnet 5.5 | ██████████ 100% | handoff: 2d`, real in real-2.1.346-suggestion
- * and real-2.1.346-login. It is the first part of its row, read like Talos's own row (`rowKind`) and counts as the one recorder row
- * under the box (`strangeRowUnder`). Cut at the pane's edge it ends in "…" (`mainRowCut`) and is then the whole row. The bar is required
- * with all ten cells, and a handoff part needs its number and unit (#2105 R2-1: every Main frame was refused as `row_under_box`).
- * BoxFrame.swift `mainStatusRow`, the same.
+ * then `7d: N%` and `handoff: <age>` when there are any: `Sonnet 5.5 | ██████████ 100% | handoff: 2d`. It is the first part of its
+ * row, read like Talos's own row (`rowKind`) and counts as the one recorder row under the box (`strangeRowUnder`). Cut at the pane's
+ * edge it ends in "…" (`mainRowCut`) and is then the whole row. The bar is required with all ten cells, and a handoff part needs its
+ * number and unit. BoxFrame.swift `mainStatusRow`, the same.
  */
 const MAIN_STATUS_ROW =
   /^[A-Za-z][A-Za-z0-9 .()+-]{0,31} \| (?=█*░* )[█░]{10} (?:100|[1-9]?[0-9])%(?: \| 7d: (?:100|[1-9]?[0-9])%)?(?: \| handoff: [0-9]{1,4}[smhd])?$/
@@ -148,16 +147,16 @@ const CUT_PARTS = [
   'ctrl+t to hide tasks',
   ...CONTEXT_CUT_PARTS,
 ]
-function cutPart(p: string): boolean {
+function cutPart(p: string, known: readonly string[] = CUT_PARTS): boolean {
   const t = p.trim().replace(/\d+/g, 'N')
   if (!t.endsWith('…')) return false
   const head = t.slice(0, -1)
-  return [...head].length >= 2 && CUT_PARTS.some((c) => c !== head && c.startsWith(head))
+  return [...head].length >= 2 && known.some((c) => c !== head && c.startsWith(head))
 }
 
 /**
- * The next part Claude Code adds should not hold every thread's messages until it is captured (Pantheon, 2026-11-14). After
- * Fable's round 3 a POSITIVE shape, the same on the Mac (Fixtures/key-guard-vectors.json status_row_vectors, status_row_probes):
+ * The next part Claude Code adds should not hold every thread's messages until it is captured: a POSITIVE shape, the same on the
+ * Mac (Fixtures/key-guard-vectors.json status_row_vectors, status_row_probes):
  * on a row whose first part is a known permission mode or Talos's own row (never the old recorder row), a part after the first
  * that is not known may be unknown only when it is plain ASCII of lowercase letters, digits, spaces and / + . : , - , at most 24
  * characters, and not one word of four letters or fewer (an answer: yes, no, ok, sure, skip). At most two such parts on a row,
@@ -242,8 +241,7 @@ const withoutRemoteMarker = (parts: string[]): string[] =>
   parts.length >= 2 && parts[parts.length - 1] === REMOTE_MARKER ? parts.slice(0, -1) : parts
 
 /**
- * The auto-updater's notice Claude Code draws on a status row (issue 1586's real capture: `✔ Update installed · Restart to update`, older
- * builds `… to apply`; 2.1.354 `/restart to apply`, issue 2429): a part `✔ Update installed` (or `✓`) with, straight after it, one of
+ * The auto-updater's notice Claude Code draws on a status row (`✔ Update installed · Restart to update`): a part `✔ Update installed` (or `✓`) with, straight after it, one of
  * RESTART_WORDS, or as the LAST part of the row one of them cut at the pane's edge (`Restart t…`: at least 9 characters, then `…`). Only
  * the pair is known, once on a row: either part alone or a second pair gives no known part. Returns the parts without the pair, and
  * whether there was one. Words not in the list are read only by `rowKind`'s open wording. BoxFrame.swift `withoutUpdateNotice`, the same.
@@ -500,14 +498,7 @@ export function freshUnderBox(rows: readonly string[], bottomRule: number): stri
     const parts = raw.split(/\s{2,}| · /).map((p) => p.trim())
     const ctx = parts.some((p, k) => {
       const n = p.replace(/\d+/g, 'N')
-      return (
-        CONTEXT_PARTS.some((c) => c.test(n)) ||
-        (k === parts.length - 1 &&
-          n.endsWith('…') &&
-          CONTEXT_CUT_PARTS.some(
-            (c) => c !== n.slice(0, -1) && [...n.slice(0, -1)].length >= 2 && c.startsWith(n.slice(0, -1)),
-          ))
-      )
+      return CONTEXT_PARTS.some((c) => c.test(n)) || (k === parts.length - 1 && cutPart(p, CONTEXT_CUT_PARTS))
     })
     if (ctx || (rowKind(r).kind !== null && rowKind(r, false).kind === null)) return raw
   }

@@ -31,8 +31,7 @@ enum OsSandboxLaunch {
   /// (`<home>/guards/settings.json`, protected from sessions: `<bun> <clone>/apps/bridge/src/cli.ts guard-hook ...`, kept current by the guards refresh) and the
   /// buns from the fixed list the refresh uses. By real path. nil when the guards are not installed, or when the CLONE sits in the Talos home or a
   /// temp folder (a place a session can write): a `talos-app` server entry is then refused, not trusted. The session's own folder never decides
-  /// this: a folder that holds or sits inside the clone must still get the record, or the clone fence (OsSandboxFolder.cloneFenceProblem) and the
-  /// write blocks would be dropped for exactly that folder. The first executable bun is the record's bun; the others (not in a temp folder) are
+  /// this: or the clone fence and the write blocks would be dropped for a folder that holds or sits inside the clone. The first executable bun is the record's bun; the others (not in a temp folder) are
   /// `extraBuns`; the record's bun in a temp folder or the Talos home sets `bunInTemp` (a `talos-app` entry that runs it is refused).
   static func recordedBridge(talosHome: String, home: String, tmpRoots: [String] = GuardsRefresh.tmpRoots) -> OsSandbox.TrustedBridge? {
     guard let data = FileManager.default.contents(atPath: GuardsSettings.path(talosHome: talosHome)), let pins = GuardsRefresh.pins(settings: data),
@@ -82,10 +81,10 @@ enum OsSandboxLaunch {
 
   /// The sandbox for one start: the preflight, the folder checks, the pieces and the excludes file (nothing written when `dry`). `env` is the
   /// environment the session starts in (the login environment): its own `GIT_CONFIG_COUNT` is kept, ours added after, and the kit release is
-  /// found from it, never from this app's own environment. `agentDir` is the agent folder Main runs in; it no longer decides the recorded bridge
-  /// (the folder checks and the clone fence use the record whatever folder holds the clone). `tmpRoots` is for tests.
+  /// found from it, never from this app's own environment. The folder checks and the clone fence use the recorded bridge whatever folder
+  /// holds the clone. `tmpRoots` is for tests.
   static func prepare(
-    talosHome: String, home: String, folder: String, claudeDir: String, env: [String: String], loadsProject: Bool, dry: Bool, launchArgs: [String] = [], agentDir: String? = nil,
+    talosHome: String, home: String, folder: String, claudeDir: String, env: [String: String], loadsProject: Bool, dry: Bool, launchArgs: [String] = [],
     writableRoots: [String]? = nil, tmpRoots: [String] = GuardsRefresh.tmpRoots, audit: (String, [String: String]) -> Void
   ) -> OsSandbox.Prepared {
     var input = OsSandbox.Input(
@@ -156,7 +155,7 @@ extension Supervisor {
         ? {
           OsSandboxLaunch.prepare(
             talosHome: self.talosAppHome, home: self.options.home, folder: cwd, claudeDir: WorkerMcp.claudeDir(home: self.options.home, env: env),
-            env: env, loadsProject: true, dry: false, launchArgs: given, agentDir: cwd, audit: { self.audit($0, $1) })
+            env: env, loadsProject: true, dry: false, launchArgs: given, audit: { self.audit($0, $1) })
         } : nil,
       mcp: on
         ? { owner in
@@ -243,7 +242,7 @@ extension Supervisor {
     if !OsSandbox.switchState(talosHome: talosAppHome).isOn { return nil }
     let r = OsSandboxLaunch.prepare(
       talosHome: talosAppHome, home: options.home, folder: cwd, claudeDir: WorkerMcp.claudeDir(home: options.home, env: env), env: env,
-      loadsProject: true, dry: true, launchArgs: args, agentDir: cwd, audit: { _, _ in })
+      loadsProject: true, dry: true, launchArgs: args, audit: { _, _ in })
     if case .refused(let why) = r {
       audit("os_sandbox_refused", ["why": why, "at": "spawn"])
       return why

@@ -11,8 +11,6 @@ export const talosModHello: ToolRecord = {
   group: 'mod',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   description: MOD_TOOL_DESCRIPTION,
   liveOnly: true,
   inputSchema: {
@@ -36,8 +34,6 @@ export const talosModSync: ToolRecord = {
   group: 'mod',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   description: MOD_TOOL_DESCRIPTION,
   liveOnly: true,
   inputSchema: {

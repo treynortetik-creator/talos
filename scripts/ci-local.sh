@@ -664,33 +664,6 @@ if [ -n "${CI_REMOTE_PARTS:-}" ] && wants check; then
     echo "ci-local: CI_REMOTE_PARTS given, but this run cannot read their statuses; check runs every part here"
   fi
 fi
-fold_poll() { # fold_poll <part context> <machine> <state file> <its "gone" counter>
-  local c="$1" m="$2" all rows jobs st n="${!4}"
-  if ! all="$(ci_statuses "$SLUG" "$SHA")"; then st=unread
-  else
-    rows="$(printf '%s\n' "$all" | ci_attempt_filter "$c" "$CI_ATTEMPT_URL")"
-    if [ -n "$(printf '%s\n' "$rows" | ci_attempt_red)" ]; then st=fail
-    # a success that says "skipped" (no inputs changed there) ran nothing: no answer for this run
-    elif printf '%s\n' "$rows" | awk -F'\t' '$1 == "success" && index($2, "skipped") != 1 { f = 1 } END { exit !f }'; then st=pass
-    # refused on its machine: an error ("not tested: ...") under the part's own link of this attempt
-    elif printf '%s\n' "$all" | awk -F'\t' -v c="$c" -v l="$CI_ATTEMPT_URL$m" \
-      '$1 == c && $2 == "error" && $3 == l { f = 1 } END { exit !f }'; then st=gone
-    elif ! jobs="$(gh api --paginate "repos/$SLUG/actions/runs/$CI_RUN_ID/jobs?per_page=100" --jq '.jobs[] | [.name, .status] | @tsv' 2>/dev/null)"; then st=unread
-    else
-      case "$(printf '%s\n' "$jobs" | awk -F'\t' -v m="$m" '$1 == m { print $2; exit }')" in
-        in_progress | queued | waiting | pending | requested) st=working ;;
-        *) st=gone ;;
-      esac
-      # gone from the job list (its job ended, or its name is not there) must be seen twice in a row: a list read a moment early
-      # must not take the packages back on one look
-      if [ "$st" = gone ]; then n=$((n + 1)); [ "$n" -ge 2 ] || st=working; else n=0; fi
-      [ "$st" != working ] || st="$(part_lockwait "$rows" "$RESULTS/$3.seen")" # working, or queued for a lock on its machine
-    fi
-  fi
-  [ "$st" != unread ] || n=0 # "twice in a row" means two readable looks with nothing between
-  printf -v "$4" '%s' "$n"
-  printf '%s\n' "$st" > "$RESULTS/$3.new" && mv -f "$RESULTS/$3.new" "$RESULTS/$3"
-}
 fp_plan # (record.sh) what an earlier full pass answers, decided before any job runs
 noted() { printf '%s' "$2" | cut -c1-140; } # noted <job> <text>: the status text cut to 140 characters
 run_job() { # run_job <job>: one job start to finish; leaves "<exit code> <seconds> <why it skipped>" in $RESULTS/<job>
@@ -721,11 +694,11 @@ run_job() { # run_job <job>: one job start to finish; leaves "<exit code> <secon
   else
     unset CI_TEST_RESULTS_DIR TALOS_TEST_JUNIT_DIR CI_TEST_RESULTS_ROOT
   fi
-  start=$(date +%s) JOB_WAITED=0; ci_lane_log start "$j" # the nightly's lanes log a start and an end line (machine.sh)
+  start=$(date +%s) JOB_WAITED=0
   if declare -F "job_$j" >/dev/null; then
     case "$j" in check | desktop) lane_wrap "$j" "$log" "job_$j" "$log"; rc=$? ;; *) "job_$j" "$log"; rc=$? ;; esac
   fi
-  [[ " ${SKIPPED[*]:-} " == *" $j "* ]] && why="$SKIP_WHY"; ci_lane_log end "$j" "$rc" "$(($(date +%s) - start))"
+  [[ " ${SKIPPED[*]:-} " == *" $j "* ]] && why="$SKIP_WHY"
   echo "$JOB_WAITED" > "$RESULTS/$j.waited" # before the result: report reads both once the result is there
   printf '%s %s %s\n' "$rc" "$(($(date +%s) - start))" "$why" > "$RESULTS/$j.part"
   mv -f "$RESULTS/$j.part" "$RESULTS/$j"
@@ -746,10 +719,9 @@ start_jobs() { # start_jobs <job...>: these jobs, one after another, as one back
         desktop | mobile) # a build wants every core: after this run's quiet suites. The jobs of a run overlap now (one slot of CI's each,
           # up to TALOS_CI_SLOTS), but two Swift jobs never do: each takes the desktop mutex, and no slot inside it, around its Swift
           # steps (job_desktop around ci.sh, job_mobile around its steps), never a slot while it waits
-          wait_for_job check quiet-done
-          run_job "$j" ;;
-        *) run_job "$j" ;;
+          wait_for_job check quiet-done ;;
       esac
+      run_job "$j"
     done
   ) </dev/null &
   set +m

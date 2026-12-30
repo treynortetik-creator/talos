@@ -3,17 +3,12 @@
 // sanitized (`<>"\r\n;` become `_`).
 import {
   BODY_MAX_CHARS,
-  EXTERNAL_END,
-  EXTERNAL_START,
-  EXTERNAL_WARNING,
   type Frame,
   MAX_MESSAGE_ATTACHMENTS_V2,
   RUN_META_VALUE,
-  randomBytes,
   type ShareContentT,
   sanitizeExternal,
   sanitizeMetaValue,
-  toHex,
   wrapExternal,
 } from '@talos-app/protocol'
 import { isSystemNote } from './digest-copies.ts'
@@ -318,6 +313,8 @@ export function withDrivingMeta(n: Notification, driving: boolean): Notification
 }
 
 const oneLine = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/"/g, "'")
+/** A job name with the line separators and direction marks blanked, for the line that names the job. */
+const plainJobName = (s: string) => s.replace(/[\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
 
 export function cardActionNotification(a: {
   thread: ThreadRef
@@ -452,7 +449,6 @@ export function hookDigestNotification(a: {
           .join(', ')}`,
     )
     .join('; ')
-  const id = toHex(randomBytes(8))
   const body = [
     `Window: ${a.frame.window.start} to ${a.frame.window.end}`,
     ...(counts ? [`Counts: ${sanitizeExternal(counts, 500).replace(/[\r\n]+/g, ' ')}`] : []),
@@ -461,12 +457,7 @@ export function hookDigestNotification(a: {
   ].join('\n')
   const content = [
     ...inboxWords(a.thread, a.main, tellIfItMatters),
-    EXTERNAL_WARNING,
-    `<<<${EXTERNAL_START} id="${id}">>>`,
-    'Source: Digest',
-    '---',
-    sanitizeExternal(body, 200 * 340),
-    `<<<${EXTERNAL_END} id="${id}">>>`,
+    wrapExternal(body, { source: 'Digest', maxChars: 200 * 340 }),
   ].join('\n')
   return {
     content,
@@ -566,7 +557,7 @@ export function scheduleRunNotification(a: {
   const due = a.fireAt ?? 'now'
   const window = a.windowEnds ? `, window ends ${a.windowEnds}` : ''
   const lines = [
-    `Scheduled job ${JSON.stringify({ id: a.jobId, name: a.name.replace(/[\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ') })} is due ${due} (run ${a.runId}${window}).`,
+    `Scheduled job ${JSON.stringify({ id: a.jobId, name: plainJobName(a.name) })} is due ${due} (run ${a.runId}${window}).`,
     '1. Call schedule_run_start with this run id. If it says SKIP, stop here.',
     `2. Hand the work to a sub-agent (Agent tool): pass the standing rules and then the job text below, both exactly and in`,
     `   that order, plus the thread "${a.thread.id}" and the due time; ask for a short result. Don't do the heavy work in this conversation.`,
@@ -603,7 +594,7 @@ export function heartbeatWakeNotification(a: {
   counts: { total: number; by_source: Record<string, number>; left_for_next_wake: number }
   ts: string
 }): Notification {
-  const name = a.name.replace(/[\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+  const name = plainJobName(a.name)
   const lines = [
     `Heartbeat check-in for job ${JSON.stringify({ id: a.jobId, name })} (run ${a.runId}). The bridge already started this run: do not call schedule_run_start.`,
     ...WAKE_STEPS.map((x, i) => `${i + 1}. ${x}`),
@@ -767,7 +758,7 @@ export function jobFailedNotification(a: {
   ts: string
   id: string
 }): Notification {
-  const name = a.name.replace(/[\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+  const name = plainJobName(a.name)
   const data = wrapExternal(sanitizeExternal(a.logEnd || '(the run left no report)', 1500), { source: 'Job report' })
   return {
     content: [

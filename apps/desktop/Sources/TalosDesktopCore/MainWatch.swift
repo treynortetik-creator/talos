@@ -12,10 +12,7 @@ import Foundation
 /// Pure: the supervisor feeds it one reading per tick and raises or clears what it says. Times are on the awake clock (stopped
 /// while the Mac sleeps), so a night asleep is never an outage; a value first seen by this copy counts from when it was seen.
 public struct MainWatch: Equatable, Sendable {
-  public var relayDownAfter = MainRestartContract.relayDownS
   public static let networkDownAfter: Double = 30
-  public var unseenAfter = MainRestartContract.unseenS
-  public var quietAfter = MainRestartContract.unseenQuietS
   /// tmux reports pane output in whole seconds, and Claude draws a message a moment after the bridge tells it: output this close
   /// after the message is the message's own line, not a turn.
   public static let printSlack: Double = 2
@@ -39,10 +36,6 @@ public struct MainWatch: Equatable, Sendable {
   var paneChangedAt: Double?
   /// The stall alarm (`observeStall`): what the pane's body (counter masked) and the transcript's size were at the last reading, and
   /// when either last changed (awake clock; the message's first sighting starts it).
-  public var stallAfter = MainRestartContract.stallS
-  public var stallThinkingAfter = MainRestartContract.stallThinkingS
-  /// With no working line on the pane and the model's turn pending in the transcript (`observeStall`).
-  public var stallBlankAfter = MainRestartContract.stallBlankS
   var stallBody: String?
   var stallSize: Int64?
   var stallTail: MainStall.Transcript.Tail?
@@ -156,10 +149,10 @@ public struct MainWatch: Equatable, Sendable {
 
   /// One reading for the stall alarm: the pane's rows (nil when they could not be read) and Main's transcript (nil when it is missing
   /// or unreadable: that signal is then unknown and the pane and the file's size decide). A signal that cannot be read neither moves
-  /// nor holds the wait. Fires once per message when, for `stallAfter` of awake time (`stallThinkingAfter` while the label says
+  /// nor holds the wait. Fires once per message when, for `MainRestartContract.stallS` of awake time (`MainRestartContract.stallThinkingS` while the label says
   /// thinking) since the model's turn came up (the newest user or tool_result record nothing from the model follows) or since
   /// anything last moved, the working line has been on the screen with its body (elapsed counter masked) and the transcript's size
-  /// unchanged. With NO working line on the pane the same holds after `stallBlankAfter`, but only while this reading's transcript says
+  /// unchanged. With NO working line on the pane the same holds after `MainRestartContract.stallBlankS`, but only while this reading's transcript says
   /// the model's turn is pending (`awaitingModel`): a pane gone blank under a request that never answered. A transcript whose newest turn is the model's (a reply, or a tool_use still running) is never a stall.
   /// Once told, the line stays until the message is taken in (`observe`) or the model's record appears: the pane alone, which the
   /// owner opening it redraws, never takes it away.
@@ -201,7 +194,7 @@ public struct MainWatch: Equatable, Sendable {
     stallBlankNow = blankPending
     var thinkingTurn = false
     if case .thinking? = stallTail { thinkingTurn = true }
-    let limit = blankPending ? stallBlankAfter : (stallThinking || thinkingTurn ? stallThinkingAfter : stallAfter)
+    let limit = blankPending ? MainRestartContract.stallBlankS : (stallThinking || thinkingTurn ? MainRestartContract.stallThinkingS : MainRestartContract.stallS)
     if !stallTold, stallWorking || blankPending, stallBody != nil, let since = stallChangedAt, awakeNow - since >= limit {
       stallTold = true
       stallActive = true
@@ -219,9 +212,9 @@ public struct MainWatch: Equatable, Sendable {
   }
 
   /// The blank case holds right now for an Escape: this tick's reading had no working line and a transcript whose newest turn is the
-  /// model's pending one, and nothing has changed for `stallBlankAfter` (`KeyGuard.Intent.interruptBlank`).
+  /// model's pending one, and nothing has changed for `MainRestartContract.stallBlankS` (`KeyGuard.Intent.interruptBlank`).
   public func blankStallReady(awakeNow: Double) -> Bool {
-    stallActive && stallBlankNow && (stallChangedAt.map { awakeNow - $0 >= stallBlankAfter } ?? false)
+    stallActive && stallBlankNow && (stallChangedAt.map { awakeNow - $0 >= MainRestartContract.stallBlankS } ?? false)
   }
 
   /// The owner stopped the agent, or typed in Main's pane, at or after the message was delivered: nothing went missing.
@@ -234,20 +227,20 @@ public struct MainWatch: Equatable, Sendable {
   public mutating func notePaneKeys(_ at: Date?) { if let at { paneKeysAt = max(paneKeysAt ?? at, at) } }
 
   /// The message at `unseen` when the missed-turn re-delivery may be asked for now: this tick's reading found the idle prompt under a
-  /// thinking-only newest record, nothing changed for `stallBlankAfter`, the bridge can resend, no request is in flight, and this
+  /// thinking-only newest record, nothing changed for `MainRestartContract.stallBlankS`, the bridge can resend, no request is in flight, and this
   /// message has had no try (the unstick latch: one per message, whichever case spent it). Spends nothing; `askedMissed` does.
   public func takeMissed(awakeNow: Double) -> Date? {
     guard stallMissedNow, !ownerEndedTurn, bridgeResends, awaiting == nil, let u = unseen, !unstickTried, awakeNow >= unstickNextTry,
-      let since = stallChangedAt, awakeNow - since >= stallBlankAfter
+      let since = stallChangedAt, awakeNow - since >= MainRestartContract.stallBlankS
     else { return nil }
     return u
   }
 
   /// The message at `unseen` when Main has missed it AGAIN: the missed-turn resend was delivered, and the same idle, thinking-only state is
-  /// back for `stallBlankAfter` (counted from the resend, or from the last change since). Once per message; no second resend is ever asked.
+  /// back for `MainRestartContract.stallBlankS` (counted from the resend, or from the last change since). Once per message; no second resend is ever asked.
   public func takeMissedAgain(awakeNow: Double) -> Date? {
     guard missedResent, !missedAgainTold, stallMissedNow, !ownerEndedTurn, awaiting == nil, let u = unseen, let since = stallChangedAt,
-      awakeNow - since >= stallBlankAfter
+      awakeNow - since >= MainRestartContract.stallBlankS
     else { return nil }
     return u
   }
@@ -303,10 +296,10 @@ public struct MainWatch: Equatable, Sendable {
   }
 
 
-  /// The bridge has been live and off the relay for `relayDownAfter` (`networkDownAfter` when it says that the network itself is in the way): the last close code and the reason it reported, if any,
+  /// The bridge has been live and off the relay for `MainRestartContract.relayDownS` (`networkDownAfter` when it says that the network itself is in the way): the last close code and the reason it reported, if any,
   /// and whether another copy of Talos took its place.
   public func relayDown(awakeNow: Double) -> (down: Bool, closeCode: Int?, trouble: RelayTrouble?, takenOver: Bool) {
-    let after = relayTrouble?.networkBlocks == true ? min(relayDownAfter, Self.networkDownAfter) : relayDownAfter
+    let after = relayTrouble?.networkBlocks == true ? min(MainRestartContract.relayDownS, Self.networkDownAfter) : MainRestartContract.relayDownS
     guard let since = relayDownSince, awakeNow - since >= after, let live = lastLiveAt, awakeNow - live < Self.liveFor
     else { return (false, nil, nil, false) }
     return (true, closeCode, relayTrouble, takenOver)
@@ -317,8 +310,8 @@ public struct MainWatch: Equatable, Sendable {
   public mutating func notReading(awakeNow: Double) -> Date? {
     guard let u = unseen else { return nil }
     if latched { return u }
-    guard !printedSince, let since = unseenSince, awakeNow - since >= unseenAfter,
-      let changed = paneChangedAt, awakeNow - changed >= quietAfter
+    guard !printedSince, let since = unseenSince, awakeNow - since >= MainRestartContract.unseenS,
+      let changed = paneChangedAt, awakeNow - changed >= MainRestartContract.unseenQuietS
     else { return nil }
     latched = true
     return u
@@ -332,14 +325,9 @@ public struct MainResendAnswer: Equatable, Sendable {
   public var sent: Bool
   /// The bridge's reason for not sending (`stopped`: the owner stopped the agent), when it gave one.
   public var why: String?
-  public init(unseenAt: Date, sent: Bool, why: String? = nil) {
-    self.unseenAt = unseenAt
-    self.sent = sent
-    self.why = why
-  }
   public static func decode(_ data: Data) -> MainResendAnswer? {
     guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], JSONValue.int(o["v"]) == 1,
-      let at = (o["unseen_at"] as? String).flatMap(BridgeStatus.isoDate)
+      let at = (o["unseen_at"] as? String).flatMap(ISOTime.date)
     else { return nil }
     return MainResendAnswer(unseenAt: at, sent: o["outcome"] as? String == "sent", why: o["why"] as? String)
   }

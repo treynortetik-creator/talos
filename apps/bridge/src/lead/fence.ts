@@ -6,7 +6,6 @@
 // Nothing here reads a command line: the OS decides what a process can open.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { claudeConfigDir } from '../claude-dir.ts'
 import { real } from '../guards/rules.ts'
 
 const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p)
@@ -14,8 +13,6 @@ const uniq = (l: readonly string[]) => [...new Set(l)]
 
 /** Credential folders and files, under the owner's home, that every lead protects: a lead has no use for them, and open network could carry a key out. */
 export const LEAD_SECRET_PATHS = ['.ssh', '.config/gh', '.aws', '.npmrc', '.netrc'] as const
-
-export { claudeConfigDir }
 
 /** Claude Code's global config file(s): `<claudeDir>/.claude.json`, and `~/.claude.json` too when the folder is the default one. */
 export function claudeJsonFiles(home: string, claudeDir: string): string[] {

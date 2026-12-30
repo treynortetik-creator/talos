@@ -30,17 +30,10 @@ extension Supervisor {
   }
 
   /// The phase is a stop that gave up on tmux (the owner may start anyway, or reset).
-  var stoppedOnSilentTmux: Bool {
-    if case .stopped(.tmuxUnanswered) = phase { return true }
-    return false
-  }
+  var stoppedOnSilentTmux: Bool { phase == .stopped(.tmuxUnanswered) }
 
   /// Stopped on a tmux that did not answer, or on a reset that did not work: tmux is looked at again in both.
-  var lookingAgainAtSilentTmux: Bool {
-    if case .stopped(.tmuxUnanswered) = phase { return true }
-    if case .stopped(.tmuxResetFailed) = phase { return true }
-    return false
-  }
+  var lookingAgainAtSilentTmux: Bool { phase == .stopped(.tmuxUnanswered) || phase == .stopped(.tmuxResetFailed) }
 
   /// What the status line says a start, a stop or a reset waits on, inside the deadline.
   var tmuxWaitNow: TmuxWait {

@@ -16,7 +16,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { preAcceptFolderTrust, trustConfigFile } from '../../src/supervisor/folder-trust.ts'
+import { claudeConfigFile } from '../../src/claude-dir.ts'
+import { preAcceptFolderTrust } from '../../src/supervisor/folder-trust.ts'
 import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
 import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../../src/supervisor/workers-wiring.ts'
@@ -34,7 +35,7 @@ function world() {
   const talosHome = join(home, '.talos')
   const trip = join(home, 'work', 'trip')
   for (const d of [agentDir, talosHome, trip, join(home, '.claude')]) mkdirSync(d, { recursive: true })
-  const configFile = trustConfigFile(home)
+  const configFile = claudeConfigFile(home)
   const original = {
     numStartups: 7,
     userID: 'not-a-real-id',

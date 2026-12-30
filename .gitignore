@@ -20,8 +20,6 @@ test-results/
 # Private architect denylist (owner-specific strings). Never commit.
 scripts/personal-denylist.txt
 *.blend1
-assets/mascot/3d/__pycache__/
-assets/mascot/3d/tools/__pycache__/
 # Regenerable mascot outputs (bash assets/mascot/3d/build.sh)
 assets/mascot/frames/
 assets/mascot/preview/
@@ -40,8 +38,6 @@ scripts/private-docs.txt
 __pycache__/
 
 # Desktop app (SwiftPM build output, packed apps)
-apps/desktop/.build/
-apps/.build/
 **/.build/
 *.app
 .desktop-out/

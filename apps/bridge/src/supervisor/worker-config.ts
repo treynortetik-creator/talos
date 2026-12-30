@@ -36,20 +36,23 @@ export function threadFolders(home: string, agentDir: string): string[] | null {
   }
 }
 
+/** config.json as parsed, or undefined when it cannot be read or parsed. */
+function readConfigRaw(home: string): unknown {
+  try {
+    return JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * The developer thread fence (protocol dev.ts; owner ruling 2026-11-15), read again at every start: off ONLY when config.json
  * says `"dev": { "thread_fence": false }`. Anything else (absent, another value, a file that cannot be read) is on: the fence
  * never opens by accident.
  */
 export function threadFenceOn(home: string): boolean {
-  try {
-    const raw = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')) as {
-      dev?: { thread_fence?: unknown }
-    } | null
-    return raw?.dev?.thread_fence !== false
-  } catch {
-    return true
-  }
+  const raw = readConfigRaw(home) as { dev?: { thread_fence?: unknown } } | null | undefined
+  return raw === undefined || raw?.dev?.thread_fence !== false
 }
 
 /**
@@ -58,15 +61,9 @@ export function threadFenceOn(home: string): boolean {
  * The settings of each session then carry it, `true` or `false`, as Claude Code's own `autoContinueAtUsageLimit`.
  */
 export function autoContinueAtLimitOn(home: string): boolean {
-  try {
-    const raw = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')) as {
-      auto_continue_at_limit?: unknown
-    } | null
-    const v = raw?.auto_continue_at_limit
-    return typeof v === 'boolean' ? v : AUTO_CONTINUE_AT_LIMIT_DEFAULT
-  } catch {
-    return AUTO_CONTINUE_AT_LIMIT_DEFAULT
-  }
+  const raw = readConfigRaw(home) as { auto_continue_at_limit?: unknown } | null | undefined
+  const v = raw?.auto_continue_at_limit
+  return typeof v === 'boolean' ? v : AUTO_CONTINUE_AT_LIMIT_DEFAULT
 }
 
 /**

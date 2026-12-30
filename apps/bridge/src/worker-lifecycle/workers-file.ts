@@ -3,8 +3,8 @@
 // file the hub writes after a verified hello; and the wake file the hub drops to ask for something. All 0600 in 0700 folders.
 // Pure apart from the files under the given Talos home; the manager that uses them is workers.ts.
 import { randomBytes } from 'node:crypto'
-import { realpathSync, renameSync, rmSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { renameSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   NONCE_BYTES,
   ThreadId,
@@ -13,7 +13,6 @@ import {
   WORKER_CRASH_LOOP,
   WORKER_FILES,
   WORKER_LIVE_STATES,
-  WORKER_TRANSITIONS,
   WORKERS_UNREADABLE_KEY,
   WorkerReady,
   type WorkerReadyT,
@@ -195,8 +194,6 @@ export function takeWake(
   }
   return null
 }
-
-/** A move the shared state machine allows; anything else is a bug in the manager. */
 
 /** WORKER_CRASH_LOOP.count restarts inside its window: the worker fails `crash_loop` instead of starting again. */
 export function crashLooping(restarts: readonly string[], nowMs: number): boolean {

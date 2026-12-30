@@ -25,17 +25,7 @@ export type SetMcpServers = (
 /** `base` (talos-app and anything else the launch already carries) plus the added tools; base wins a name. */
 export function withAddedMcp(home: string, base: Servers | undefined): Servers {
   const added = toSdkMcpServers(addedMcpServers(home))
-  const out: Servers = { ...added, ...base }
-  // an added tool never replaces Talos's own server, whatever the file says
-  if (base?.[WORKER_MCP_APP]) out[WORKER_MCP_APP] = base[WORKER_MCP_APP]
-  return out
-}
-
-/** What the launch carries that is not an added tool (talos-app): the part a live set must send again. */
-export function baseMcpServers(home: string, carried: Servers | undefined): Servers | undefined {
-  if (!carried) return undefined
-  const added = new Set(addedMcpServers(home).map((s) => s.name))
-  return Object.fromEntries(Object.entries(carried).filter(([n]) => !added.has(n) || n === WORKER_MCP_APP))
+  return { ...added, ...base }
 }
 
 /** A fingerprint of what the SDK was given, so a change is seen without keeping the values around or printing them. */
@@ -73,13 +63,13 @@ export class AddedMcpSync {
     this.atStart = listSignature(d.home)
   }
 
-  /** The launch's own set (`baseMcpServers` of what it handed over), kept for `tickFor`. */
+  /** The launch's own set (talos-app, the part a live set must send again), kept for `tickFor`. */
   private base: Servers | undefined
 
   /** What the launch handed over in `options.mcpServers`. */
   started(servers: Servers | undefined) {
     this.applied = signature(servers ?? {})
-    this.base = baseMcpServers(this.d.home, servers)
+    this.base = servers
   }
 
   /**

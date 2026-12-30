@@ -3,7 +3,7 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// A lead's state is its BOARD.md, decided in ONE place (ThreadStateSeed.leadBoard) for the preamble, the seed, the hook environment, the
+/// A lead's state is its BOARD.md, decided in ONE place (ThreadStateSeed.stateHome) for the preamble, the seed, the hook environment, the
 /// rules and the validator. The lead's fence stays whole, and nothing the thread is told about its state ever points into the agent
 /// folder for a lead, whatever the folder's spelling. The Linux twin is lead-thread-state.test.ts. Fictional paths only.
 @Suite("Lead board")
@@ -107,7 +107,10 @@ struct LeadBoardTests {
     try text.write(toFile: t.cwd + "/.talos-lead", atomically: true, encoding: .utf8)
   }
 
-  func board(_ t: FenceTree, _ id: String) -> String? { ThreadStateSeed.leadBoard(cwd: t.cwd, agentDir: t.agentDir, threadId: id) }
+  func board(_ t: FenceTree, _ id: String) -> String? {
+    let h = ThreadStateSeed.stateHome(cwd: t.cwd, agentDir: t.agentDir, threadId: id)
+    return h.kind == .lead ? h.file : nil
+  }
 
   /// Claim: a thread is a lead only when the marker's `thread` is its own id (the Linux twin: lead-thread-state.test.ts).
   @Test func aMarkerMakesALeadOfTheThreadItNamesAndOfNoOther() throws {

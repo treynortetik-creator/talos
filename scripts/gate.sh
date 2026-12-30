@@ -646,24 +646,21 @@ checks_stamp() {
 
 # swift_build <package folder>: swift build --build-tests there, then swift test --skip-build with the same flags (a test that
 # compiles can still fail), each in a process group of its own with a time limit (GATE_SWIFT_LIMIT seconds, 900 x the time
-# factor; the test run has its own GATE_SWIFT_TEST_LIMIT, which is the build's limit when unset), under the machine's desktop mutex like the Mac app's Swift test script. The Mac app runs its Core tests only (CI runs
+# factor; the test run has the same limit), under the machine's desktop mutex like the Mac app's Swift test script. The Mac app runs its Core tests only (CI runs
 # its Integration and GUI tests), at test.sh's parallel width; every other package runs all its tests. A run that ran no test
 # fails: swift test exits 0 when a filter matches nothing. Without Xcode the Command Line Tools keep Testing.framework outside
 # the default search path: the same flags as test.sh.
 swift_build() {
-  local p="$1" lim="${GATE_SWIFT_LIMIT:-}" tlim="${GATE_SWIFT_TEST_LIMIT:-}" tvar=GATE_SWIFT_TEST_LIMIT top="$PWD" F=/Library/Developer/CommandLineTools/Library/Developer/Frameworks rc out
-  local flags=() lock=() only=() # lock: swift_limited's prefix, always empty now (the hold is taken above)
+  local p="$1" lim="${GATE_SWIFT_LIMIT:-}" top="$PWD" F=/Library/Developer/CommandLineTools/Library/Developer/Frameworks rc out
+  local flags=() only=()
   # A limit is a positive whole number; anything else (empty, text, 0, 00) takes the fallback, since alarm 0 would mean no limit.
   case "$lim" in '' | *[!0-9]*) lim=0 ;; esac
   [ "$((10#$lim))" -gt 0 ] && lim=$((10#$lim)) || lim=$((900 * TALOS_TEST_TIME_FACTOR))
-  # the test run's own limit: the build's when unset or not a positive number, so a build that ran long cannot use up a short test limit
-  case "$tlim" in '' | *[!0-9]*) tlim=0 ;; esac
-  [ "$((10#$tlim))" -gt 0 ] && tlim=$((10#$tlim)) || { tlim="$lim" tvar=GATE_SWIFT_LIMIT; }
   if ! xcodebuild -version >/dev/null 2>&1 && [ -d "$F" ]; then
     flags=(-Xswiftc -F -Xswiftc "$F" -Xlinker -F -Xlinker "$F" -Xlinker -rpath -Xlinker "$F")
   fi
   # One hold for the build AND the tests: the machine's desktop mutex, which takes the gates' turn once (heavy-lock.sh desktop; a CI run
-  # waits for it, and it for a CI run). This function runs again inside the hold, where `held desktop` is true and `lock` stays empty.
+  # waits for it, and it for a CI run). This function runs again inside the hold, where `held desktop` is true.
   # The hold is over before the gate's own heavy-lock hold starts, so the two never wait for each other.
   if [ -f "$GS/heavy-lock.sh" ] && ! bash "$GS/heavy-lock.sh" held desktop; then
     # the exports live in a subshell: in the gate's own shell they would hand `say` to every later step's children,
@@ -687,11 +684,11 @@ swift_build() {
       cores="$(sysctl -n hw.activecpu 2>/dev/null || echo 3)"
       export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$((cores > 2 ? cores - 2 : 1))"
     fi
-    if declare -F live_fence_run >/dev/null; then live_fence_run swift_limited "$p" "$tlim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"; exit $?; fi
-    swift_limited "$p" "$tlim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"
+    if declare -F live_fence_run >/dev/null; then live_fence_run swift_limited "$p" "$lim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"; exit $?; fi
+    swift_limited "$p" "$lim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"
   ) 2>&1 | tee "$out" >&2
   rc=${PIPESTATUS[0]}
-  [ "$rc" != 142 ] || say "the swift tests of $p were stopped after $tlim s ($tvar)"
+  [ "$rc" != 142 ] || say "the swift tests of $p were stopped after $lim s (GATE_SWIFT_LIMIT)"
   # swift-testing's count, or XCTest's (an XCTest package also prints "Test run with 0 tests")
   if [ "$rc" = 0 ] && ! grep -qE 'Test run with [1-9]|Executed [1-9][0-9]* tests?' "$out"; then
     say "the swift tests of $p ran no test (no \"Test run with N tests\" or \"Executed N tests\" above 0 in the output)"
@@ -700,13 +697,13 @@ swift_build() {
   rm -f "$out"
   return "$rc"
 }
-# swift_limited <folder> <seconds> <cmd...>: cmd in that folder, under swift_build's lock, its whole process group stopped at the limit
+# swift_limited <folder> <seconds> <cmd...>: cmd in that folder, its whole process group stopped at the limit
 swift_limited() {
   local dir="$1" secs="$2"
   shift 2
   # The standard group limiter (scripts/gate/group-run.pl): at the limit it asks the group to stop and kills it as soon as it is gone.
   # The inline limiter this replaced slept 5 s after its TERM whatever the group did, so every stopped run took the limit + 5 s.
-  (cd "$dir" && "${lock[@]+"${lock[@]}"}" perl "$GS/gate/group-run.pl" "$secs" "$@")
+  (cd "$dir" && perl "$GS/gate/group-run.pl" "$secs" "$@")
 }
 
 # swift_parse: swiftc -parse on each file of SWIFT_PARSE (the Xcode app's changed files); every one is tried, any failure fails
@@ -748,10 +745,15 @@ lines_check() {
 # ---- a full pass of exactly this commit stands in for the push's test steps -------------------------------------------------
 # A hand-run full pass (scripts/full-pass.sh) records each green job (scripts/ci-local/record.sh, which holds every rule a record
 # is read by). In the gate of a push (gate-push.sh; never --full or --light), with the tree exactly the commit: the check job's
-# record answers the contract suite, the bridge suite and every Vitest test a release run takes, and the desktop job's record the
-# Swift build of apps/desktop. The tests a release run leaves out (our own tools', and most of the installer's and the kit's) still
-# run here, and every check above and below this block runs as ever. A rebase onto a new main is another commit: no record.
-FP_CHECK="" FP_DESKTOP="" FP_CORE=0 FP_LEFT=() FP_COVERED="" FP_REL=()
+# record answers the contract suite, the bridge suite and every Vitest test a release run takes, the desktop job's record the
+# Swift build of apps/desktop, and the mobile job's record the iPhone packages it tests (fp_phone). The tests a release run leaves
+# out (our own tools', and most of the installer's and the kit's) still run here, and every check above and below this block runs
+# as ever. A rebase onto a new main is another commit: no record.
+FP_CHECK="" FP_DESKTOP="" FP_MOBILE="" FP_CORE=0 FP_LEFT=() FP_COVERED="" FP_REL=()
+fp_phone() { # the packages the mobile job runs swift test in (mobile_swift_steps in scripts/ci-local/jobs-swift.sh)
+  case "$1" in apps/mobile/ios/BridgeGuard | apps/mobile/ios/TalosAudioCore | apps/mobile/ios/TalosCrashCore | apps/mobile/ios/TalosPushCore \
+    | apps/mobile/ios/TalosRelayCore | apps/mobile/ios/TalosShareCore) ;; *) return 1 ;; esac
+}
 fp_gate_record() { # fp_gate_record <job> <what it stands for>: 0 with FP_SAYS when the record answers
   local CACHE SHA RUN_BUN T_SLOT REUSE_CI=true LATEST=0 REUSE_TEXT REUSE_AT log
   local text="FP_TEXT_$1" # what the number was checked over (fp_gate); "none": no record then, so one that appears now is not read
@@ -783,16 +785,19 @@ fp_gate() {
   if [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ] && fp_gate_record check "the test steps"; then FP_CHECK="$FP_SAYS"; fi
   for p in "${SWIFT[@]+"${SWIFT[@]}"}"; do
     [ "$p" != apps/desktop ] || ! fp_gate_record desktop "the Swift build" || FP_DESKTOP="$FP_SAYS"
+    [ -n "$FP_MOBILE" ] || ! fp_phone "$p" || ! fp_gate_record mobile "the Swift builds of the iPhone packages" || FP_MOBILE="$FP_SAYS"
   done
 }
 # fp_answer: what the records answer is taken out of the plan; what a release run leaves out stays in it
 fp_answer() {
   local p f kept=()
-  if [ -n "$FP_DESKTOP" ]; then
-    say "swift build (apps/desktop) $FP_DESKTOP"
-    for p in "${SWIFT[@]}"; do [ "$p" = apps/desktop ] || kept+=("$p"); done
-    SWIFT=("${kept[@]+"${kept[@]}"}")
-  fi
+  for p in "${SWIFT[@]+"${SWIFT[@]}"}"; do
+    if [ "$p" = apps/desktop ] && [ -n "$FP_DESKTOP" ]; then say "swift build ($p) $FP_DESKTOP"
+    elif [ -n "$FP_MOBILE" ] && fp_phone "$p"; then say "swift build ($p) $FP_MOBILE"
+    else kept+=("$p"); fi
+  done
+  SWIFT=("${kept[@]+"${kept[@]}"}")
+  kept=()
   [ -n "$FP_CHECK" ] || return 0
   [ "$CONTRACT" = 0 ] || say "tests (the bridge contract suite) $FP_CHECK"
   [ "$BUN_ALL${#BUN[@]}" = 00 ] || say "tests (the bridge tests) $FP_CHECK"

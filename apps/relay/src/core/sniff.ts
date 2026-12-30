@@ -73,11 +73,7 @@ export function sniffMime(bytes: Uint8Array, claimed = ''): string {
   if (ascii(bytes, 0, 4) === 'PK\x03\x04') return 'application/zip'
   const bom = utf16Bom(bytes)
   if (bom || isMostlyText(bytes)) {
-    const head = new TextDecoder(bom ?? 'utf-8')
-      .decode(bytes.subarray(0, bom ? 4096 : 2048))
-      .replace(/^﻿/, '')
-      .trimStart()
-      .toLowerCase()
+    const head = textHead(bytes, bom)
     if (/^<\?xml[\s\S]*?<svg[\s>]/.test(head) || /^<svg[\s>]/.test(head) || /^<!doctype svg/.test(head))
       return 'image/svg+xml'
     if (head.startsWith('<!--') && !c.startsWith('text/') && !TEXT_FILE_TYPES.has(c) && svgAfterComments(bytes, bom))
@@ -126,6 +122,15 @@ function svgAfterComments(bytes: Uint8Array, bom: 'utf-16le' | 'utf-16be' | null
   }
 }
 
+/** The first lines of a text file, decoded, without a BOM or leading white space, in lower case. */
+function textHead(bytes: Uint8Array, bom: ReturnType<typeof utf16Bom>): string {
+  return new TextDecoder(bom ?? 'utf-8')
+    .decode(bytes.subarray(0, bom ? 4096 : 2048))
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .toLowerCase()
+}
+
 const PAGE_OPEN =
   /^(<!doctype html|<(html|head|body|script|iframe|style|meta|link|a|div|p|img|h[1-6]|table|form|svg)[\s>/])/
 
@@ -136,12 +141,7 @@ const PAGE_OPEN =
  */
 export function opensWithPageTag(bytes: Uint8Array): boolean {
   const bom = utf16Bom(bytes)
-  const head = new TextDecoder(bom ?? 'utf-8')
-    .decode(bytes.subarray(0, bom ? 4096 : 2048))
-    .replace(/^\uFEFF/, '')
-    .trimStart()
-    .toLowerCase()
-  return PAGE_OPEN.test(head)
+  return PAGE_OPEN.test(textHead(bytes, bom))
 }
 
 /**

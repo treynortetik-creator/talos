@@ -15,8 +15,6 @@ export const setStatus: ToolRecord = {
   group: 'core',
   headless: true,
   ...OWN_THREAD,
-  instructions: null,
-  told: [],
   description:
     'Show what you are doing in a thread (working / idle / needs_you). Use working and idle around long tasks.',
   inputSchema: {
@@ -62,8 +60,6 @@ export const inboxTriage: ToolRecord = {
   group: 'core',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   description: 'Set the summary, priority or done state shown for an inbox event.',
   liveOnly: true,
   inputSchema: {
@@ -108,8 +104,6 @@ export const inboxRaw: ToolRecord = {
   group: 'core',
   headless: true,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   description:
     'Fetch the raw payload of an inbox event (kept up to 7 days; a work item listed in a digest, about a day). It is text from outside.',
   inputSchema: { type: 'object', properties: { event_id: { type: 'string' } }, required: ['event_id'] },

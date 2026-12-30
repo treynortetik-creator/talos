@@ -3,10 +3,9 @@ import Combine
 import TalosDesktopCore
 
 /// The reply bubble: what he says when a thread has a new reply. A header ("WORK · new reply"), the first line, and Open and
-/// Later. Cream on black like the rest of him, in a never-key `CompanionPanel`. It holds message text: the panel asks macOS to keep
-/// it out of captures, but that is a request and not relied on (a mirrored display shows it). All words come from
+/// Later. Cream on black like the rest of him, in a never-key `CompanionPanel`. It holds message text. All words come from
 /// `ReplyBubbleContent`; this view draws what it is given.
-final class CompanionReplyBubbleView: NSView {
+final class CompanionReplyBubbleView: CompanionHoverView {
   static let pad: CGFloat = 12
   static let buttonHeight: CGFloat = 34
   let headerField = NSTextField(labelWithString: "")
@@ -16,8 +15,6 @@ final class CompanionReplyBubbleView: NSView {
   var onOpen: (() -> Void)?
   var onLater: (() -> Void)?
   var onClick: (() -> Void)?
-  var onHoverChanged: ((Bool) -> Void)?
-  private var tracking: NSTrackingArea?
   private var privacy: AnyCancellable?
 
   override init(frame: NSRect) {
@@ -85,15 +82,6 @@ final class CompanionReplyBubbleView: NSView {
   override func mouseUp(with event: NSEvent) {
     if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
   }
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let t = tracking { removeTrackingArea(t) }
-    let t = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self, userInfo: nil)
-    addTrackingArea(t)
-    tracking = t
-  }
-  override func mouseEntered(with event: NSEvent) { onHoverChanged?(true) }
-  override func mouseExited(with event: NSEvent) { onHoverChanged?(false) }
 }
 
 /// Owns the reply bubble's panel, clock and pile of replies, and speaks for the page's held list through `ReplyLedger`. The
@@ -145,9 +133,7 @@ final class CompanionReplyBubble {
 
   var isShowing: Bool { panel?.isVisible == true }
   var isBusy: Bool { phase != .idle }
-  var flagOn: Bool { ledger.flagOn }
   var frame: CGRect? { isShowing ? panel?.frame : nil }
-  var timerCount: Int { timer?.isValid == true ? 1 : 0 }
 
   // MARK: the page's list
 
@@ -325,13 +311,7 @@ final class CompanionReplyBubble {
   }
 
   private func syncClock() {
-    guard phase == .showing else { return }
-    if spriteHovered || bubbleHovered {
-      timer?.invalidate()
-      timer = nil
-    } else {
-      restartClock()
-    }
+    if phase == .showing { restartClock() }
   }
 
   /// Everything off: no panel, no timer, no text; what he took and never showed is accounted for, and the page's banner is back.

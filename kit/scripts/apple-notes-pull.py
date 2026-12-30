@@ -25,22 +25,9 @@ required and takes an explicit list. Run `--list-folders` first, show the user
 their own folder names, and let them choose. A folder they did not name is not
 read. This is the whole gate; do not add a convenience flag that bypasses it.
 
-FOLDER NAMES ARE NOT A RELIABLE GATE — MEASURED, 2026-08-30
-------------------------------------------------------------
-The first real test of this script pulled a folder whose name sounded entirely
-work-adjacent. It returned private personal content: a diary-style entry, and
-notes on personal life goals. Nothing in the folder NAME predicted that, and the
-user who picked the folder would not have predicted it either.
-
-So folder opt-in is necessary and NOT sufficient. `--dry-run` exists because of
-that test: it writes a manifest of titles and dates and NO bodies, so the user
-reviews what would be read before anything is read. `--exclude` then drops
-titles by substring.
-
-The order is: --list-folders, --dry-run, exclude what does not belong, then
-pull. Do not collapse those steps to save a minute. The failure they prevent is
-a private journal entry landing in a wiki an agent will quote back in a work
-meeting.
+FOLDER NAMES DO NOT PREDICT CONTENTS (measured, 2026-08-30: a work-sounding folder held private diary entries), so folder
+opt-in is necessary and NOT sufficient. Order: --list-folders, --dry-run (titles and dates, NO bodies), --exclude what does not
+belong, then pull. Do not collapse those steps.
 
 Password-protected notes are skipped — AppleScript cannot read them and should
 not try. The count is reported so a silent gap never looks like an empty folder.

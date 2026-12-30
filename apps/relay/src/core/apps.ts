@@ -125,11 +125,7 @@ export class AppRouter {
     const live = this.reqs.get(f.requestId)
     if (live && live.socketId === f.socketId) {
       this.reqs.delete(f.requestId)
-      const known: Record<string, string> = {
-        sig_invalid: 'sig_invalid',
-        rate_limited: 'rate_limited',
-        mac_offline: 'mac_offline',
-      }
+      const known = ['sig_invalid', 'rate_limited', 'mac_offline']
       this.h.sendToApp(
         f.socketId,
         mkFrame(this.h.clock, 'app.response', {
@@ -137,7 +133,7 @@ export class AppRouter {
           request_id: f.requestId,
           state: 'failed',
           error: {
-            code: known[frame.code] ?? 'tool_failed',
+            code: known.includes(frame.code) ? frame.code : 'tool_failed',
             message: 'Your Mac could not take this app request. Update Talos on your Mac.',
           },
         }),
@@ -163,10 +159,5 @@ export class AppRouter {
       if (f.at > now) f.at = now
       else if (now - f.at > APP_REQUEST_MAP_MS) this.byFrame.delete(fid)
     }
-  }
-
-  /** Requests in flight (tests). */
-  pending(): number {
-    return this.reqs.size
   }
 }

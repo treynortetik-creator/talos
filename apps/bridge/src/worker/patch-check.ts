@@ -17,13 +17,7 @@ import { say } from '../owner-words.ts'
 export type WorkerRoots = { home: string; talosHome: string; claudeDir?: string; agentDir?: string }
 
 export function defaultWorkerRoots(configPath: string): WorkerRoots {
-  const d = folderDeps(dirname(configPath))
-  return {
-    home: d.home,
-    talosHome: d.talosHome,
-    claudeDir: d.claudeDir,
-    ...(d.agentDir ? { agentDir: d.agentDir } : {}),
-  }
+  return folderDeps(dirname(configPath))
 }
 
 // for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names

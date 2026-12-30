@@ -75,11 +75,10 @@ export const NO_TTS_MESSAGE = 'Your Mac has no voice yet. In Talos, open Setting
 /**
  * The kept answer for one message (`speak-<id>.json`). `ref` is the whole message as one file. A message read in pieces also
  * has `parts` (in order) and `done: true`; such an entry is only written once every piece and the joined file are made, so an
- * entry with `parts` but without `done: true` (none is written today) is never served. `ref` is missing only when the pieces
- * could not be joined. An entry from before pieces has `ref` alone.
+ * entry with `parts` but without `done: true` (none is written today) is never served. An entry from before pieces has `ref` alone.
  */
 type Entry = {
-  ref?: AttachmentRefT
+  ref: AttachmentRefT
   parts?: AttachmentRefT[]
   done?: true
   sha: string
@@ -272,7 +271,7 @@ export class SpeakService {
     const ready = (e: Entry): SpeakBody =>
       body({
         state: 'ready',
-        ...(e.ref ? { media: e.ref } : {}),
+        media: e.ref,
         ...(e.parts ? { parts: e.parts, done: true } : {}),
         ...(e.parts && e.parts.length !== chunks.length ? {} : marks(e.parts)),
       })
@@ -372,8 +371,8 @@ export class SpeakService {
 
   /** Every file the entry points at is still kept on this Mac. */
   private allKept(e: Entry): boolean {
-    const ids = [...(e.ref ? [e.ref.media_id] : []), ...(e.parts ?? []).map((p) => p.media_id)]
-    return ids.length > 0 && ids.every((id) => this.d.media.hasKept(id))
+    const ids = [e.ref.media_id, ...(e.parts ?? []).map((p) => p.media_id)]
+    return ids.every((id) => this.d.media.hasKept(id))
   }
 
   private forgetOld() {
@@ -696,12 +695,11 @@ export class SpeakService {
       const e = JSON.parse(raw.toString('utf8')) as Partial<Entry>
       if (e.sha !== sha || typeof e.at !== 'number') return null
       const isRef = (r: unknown) => typeof (r as AttachmentRefT | undefined)?.media_id === 'string'
-      if (e.ref !== undefined && !isRef(e.ref)) return null
+      if (!isRef(e.ref)) return null
       if (e.parts !== undefined) {
         // pieces: only a finished list is an answer (a half-made message is made again, never served as the whole)
         if (e.done !== true || !Array.isArray(e.parts) || e.parts.length < 2 || !e.parts.every(isRef)) return null
       }
-      if (!e.ref) return null // every answer carries the whole message as one file
       if (!this.allKept(e as Entry)) return null
       return e as Entry
     } catch {
@@ -727,7 +725,7 @@ export class SpeakService {
    * answer out; the app's own file recovery (a media.fetch) is the net behind it.
    */
   private reupload(messageId: string, e: Entry): { promise: Promise<void>; done: boolean } | null {
-    const recording = e.ref?.media_id
+    const recording = e.ref.media_id
     if (!recording) return null
     const cur = this.reuploads.get(recording)
     if (cur?.done) {
@@ -739,10 +737,10 @@ export class SpeakService {
     const t: { promise: Promise<void>; done: boolean } = { promise: Promise.resolve(), done: false }
     t.promise = (async () => {
       try {
-        const ids = [...(e.ref ? [e.ref.media_id] : []), ...(e.parts ?? []).map((p) => p.media_id)]
+        const ids = [e.ref.media_id, ...(e.parts ?? []).map((p) => p.media_id)]
         let all = true
         for (const id of ids) if (!(await this.d.media.rehydrate(id))) all = false
-        if (this.readCache(messageId, e.sha)?.ref?.media_id !== recording) {
+        if (this.readCache(messageId, e.sha)?.ref.media_id !== recording) {
           this.reuploads.delete(recording)
         } else if (all) {
           writeFileAtomic(this.cachePath(messageId), JSON.stringify({ ...e, at: this.d.clock.now() }), 0o600)

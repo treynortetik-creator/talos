@@ -261,8 +261,6 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   func dropPreviousAppForTest() { previousApp = nil }
   var textForTest: String { text?.string ?? "" }
   var sendPressedForTest: () -> Void { { [weak self] in self?.sendPressed() } }
-  /// Tests: Esc / Cancel, which keeps the draft and the thread it was written for.
-  func cancelForTest() { cancelPressed() }
 
   private func build() {
     let p = Panel(
@@ -371,7 +369,6 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     draftThread = id
     applyStatus()
   }
-  var threadGoneForTest: Bool { threadGone }
   /// Tests: the same thing the popup does when the owner picks an item.
   func pickThreadForTest(_ id: String) {
     guard let i = popup?.menu?.items.firstIndex(where: { ($0.representedObject as? String) == id }) else { return }

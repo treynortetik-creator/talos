@@ -1,21 +1,16 @@
 // What the owner approved for each agent (nyx-agents.json) and what each session last showed of Nyx (nyx-agents-seen.json), both in
 // the Talos home. Plain files and never config.json: an agent can change that one through a proposal card, and the supervisor, which
 // plans each launch in its own process, reads these too. A thread session is fenced out of the Talos home.
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { writeFileAtomic } from '../fsutil.ts'
+import { readJsonFile, writeFileAtomic } from '../fsutil.ts'
 
 export type Seen = { state: 'on' | 'failed' | 'pending'; why?: string; tools?: string[] }
 const APPROVED = 'nyx-agents.json'
 const SEEN = 'nyx-agents-seen.json'
 
 function table<T>(path: string): Record<string, T> {
-  try {
-    const v: unknown = JSON.parse(readFileSync(path, 'utf8'))
-    return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, T>) : {}
-  } catch {
-    return {}
-  }
+  const v = readJsonFile<unknown>(path)
+  return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, T>) : {}
 }
 
 export const approvals = (home: string) => table<{ at: number }>(join(home, APPROVED))

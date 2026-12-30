@@ -45,27 +45,18 @@ export function emitEvent(
   return true
 }
 
-/** Threads whose own-session folder was set, changed or cleared by a saved change. */
-export function chosenFolders(
-  before: readonly ThreadT[],
-  after: readonly ThreadT[],
-): Array<{ thread_id: string; cleared: boolean }> {
-  const was = new Map(before.map((t) => [t.id, t.session_opts?.cwd]))
-  const out: Array<{ thread_id: string; cleared: boolean }> = []
-  for (const t of after) {
-    const cwd = t.session_opts?.cwd
-    if (cwd !== was.get(t.id)) out.push({ thread_id: t.id, cleared: cwd === undefined })
-  }
-  return out
-}
-
 /** `thread.folder_chosen`: the owner set, changed or cleared a thread's folder. Carries the thread id, not the path. */
 export function emitFolderEvents(
   log: Pick<Logger, 'info' | 'warn'>,
   before: readonly ThreadT[],
   after: readonly ThreadT[],
 ): void {
-  for (const c of chosenFolders(before, after)) emitEvent(log, THREAD_FOLDER_CHOSEN_EVENT, c)
+  const was = new Map(before.map((t) => [t.id, t.session_opts?.cwd]))
+  for (const t of after) {
+    const cwd = t.session_opts?.cwd
+    if (cwd !== was.get(t.id))
+      emitEvent(log, THREAD_FOLDER_CHOSEN_EVENT, { thread_id: t.id, cleared: cwd === undefined })
+  }
 }
 
 const valueAt = (c: AgentConfigT, path: string): unknown => {

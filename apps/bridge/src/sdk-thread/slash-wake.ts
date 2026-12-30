@@ -21,8 +21,7 @@ export type SlashWakeHost = {
 }
 
 /** A sign-in or sign-out is refused in words, whatever the session does: nothing is woken for it. */
-const needsSession = (text: string) =>
-  isSlashCommand({ text, attachments: [] }) && !/^\/(login|logout)(\s|$)/i.test(text.trim())
+const needsSession = (text: string) => isSlashCommand(text) && !/^\/(login|logout)(\s|$)/i.test(text.trim())
 
 /** False: the wait ran out, and the command must not run any more. True: the command is answered by the state the session is in now. */
 export async function wakeForSlash(rec: Rec | undefined, text: string, h: SlashWakeHost): Promise<boolean> {

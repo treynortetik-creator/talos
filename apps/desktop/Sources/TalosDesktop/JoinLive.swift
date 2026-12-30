@@ -36,31 +36,21 @@ enum JoinLive {
       guard let r = TalosAppCLI.resolve(config: config) else { return }
       await MainActor.run { home.set(from: r.env) }
     }
+    // each command runs off the main thread, where the look for it takes its login shell
+    @Sendable func run(_ missing: String, _ call: @escaping @Sendable (TalosAppCLI.Resolved) -> JoinRun) async -> JoinRun {
+      let config = await MainActor.run { model.configNow }
+      return await Task.detached {
+        guard let r = TalosAppCLI.resolve(config: config) else { return notFound(missing) }
+        await MainActor.run { home.set(from: r.env) }
+        return call(r)
+      }.value
+    }
     return JoinServerModel.Deps(
       join: { plan, replace in
-        let config = await MainActor.run { model.configNow }
-        return await Task.detached {
-          guard let r = TalosAppCLI.resolve(config: config) else { return notFound(plan.host) }
-          await MainActor.run { home.set(from: r.env) }
-          return JoinRunner.join(command: r.command, env: r.env, plan: plan, replace: replace)
-        }.value
+        await run(plan.host) { JoinRunner.join(command: $0.command, env: $0.env, plan: plan, replace: replace) }
       },
-      undo: {
-        let config = await MainActor.run { model.configNow }
-        return await Task.detached {
-          guard let r = TalosAppCLI.resolve(config: config) else { return notFound("the earlier server") }
-          await MainActor.run { home.set(from: r.env) }
-          return JoinRunner.undo(command: r.command, env: r.env)
-        }.value
-      },
-      discard: {
-        let config = await MainActor.run { model.configNow }
-        return await Task.detached {
-          guard let r = TalosAppCLI.resolve(config: config) else { return notFound("this Mac's server") }
-          await MainActor.run { home.set(from: r.env) }
-          return JoinRunner.discard(command: r.command, env: r.env)
-        }.value
-      },
+      undo: { await run("the earlier server") { JoinRunner.undo(command: $0.command, env: $0.env) } },
+      discard: { await run("this Mac's server") { JoinRunner.discard(command: $0.command, env: $0.env) } },
       addressChanged: {
         // "auto" is the address read from bridge.env, which the command is the only writer of: nothing here can name a server the
         // command did not save, and a quit before the command finished still finds the right one at the next launch

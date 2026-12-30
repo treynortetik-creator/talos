@@ -87,7 +87,7 @@ export function toolPropose(
           r.actor === 'bridge' && r.binding.kind === 'schedule' && this.cardProposer(r.id) === (scope?.thread ?? null),
       )
     if (scope) {
-      const busy = pendingFor(pending.length, scope)
+      const busy = pendingFor(pending.length)
       if (busy) return fail(busy)
     } else if (pending.length >= MAX_PENDING_SCHEDULE_CARDS)
       return fail(

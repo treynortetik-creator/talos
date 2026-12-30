@@ -6,7 +6,7 @@ import TalosDesktopCore
 
 /// The companion's view of the machine (spec 2.3): microphones, Reduce Motion, Low Power, sleep and wake, a clock that
 /// jumped. Nothing here asks for a permission: `kAudioDevicePropertyDeviceIsRunningSomewhere` and the idle-time query both read
-/// with no prompt (spec 14, PROBE). Every listener it adds it removes in `stop()`, and `listenerCount` proves it.
+/// with no prompt (spec 14, PROBE). Every listener it adds it removes in `stop()`.
 @MainActor
 final class CompanionSystem {
   /// Something the reducer should hear about changed.
@@ -28,12 +28,6 @@ final class CompanionSystem {
   private var processListeners: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]
   private var tailTimer: Timer?
   private(set) var started = false
-
-  /// Listeners and observers and timers alive. Zero after `stop()`.
-  var listenerCount: Int {
-    deviceListeners.count + (deviceListListener == nil ? 0 : 1) + observers.count + processListeners.count + (processListListener == nil ? 0 : 1)
-  }
-  var timerCount: Int { tailTimer == nil ? 0 : 1 }
 
   static var mono: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
@@ -104,14 +98,19 @@ final class CompanionSystem {
     AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
   }
 
-  /// Every audio device that has an input stream, not only the default: a meeting can pick another mic.
-  static func inputDevices() -> [AudioObjectID]? {
-    var addr = address(kAudioHardwarePropertyDevices)
+  /// The objects the system lists under `selector`; nil if the query fails.
+  private static func systemObjects(_ selector: AudioObjectPropertySelector) -> [AudioObjectID]? {
+    var addr = address(selector)
     var size: UInt32 = 0
     guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr else { return nil }
     var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
     guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else { return nil }
-    return ids.filter { id in
+    return ids
+  }
+
+  /// Every audio device that has an input stream, not only the default: a meeting can pick another mic.
+  static func inputDevices() -> [AudioObjectID]? {
+    systemObjects(kAudioHardwarePropertyDevices)?.filter { id in
       var a = AudioObjectPropertyAddress(
         mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
       var s: UInt32 = 0
@@ -120,14 +119,7 @@ final class CompanionSystem {
   }
 
   /// Every audio process object (macOS 14.2 and later). nil if the query fails.
-  static func processObjects() -> [AudioObjectID]? {
-    var addr = address(kAudioHardwarePropertyProcessObjectList)
-    var size: UInt32 = 0
-    guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr else { return nil }
-    var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else { return nil }
-    return ids
-  }
+  static func processObjects() -> [AudioObjectID]? { systemObjects(kAudioHardwarePropertyProcessObjectList) }
 
   static func processIsRunningInput(_ id: AudioObjectID) -> Bool? {
     var addr = address(kAudioProcessPropertyIsRunningInput)
@@ -265,12 +257,5 @@ final class CompanionSystem {
     }
     RunLoop.main.add(t, forMode: .common)
     tailTimer = t
-  }
-
-  /// Tests: feed the hold as if a device started or stopped.
-  func simulateMic(running: Bool) {
-    mic.update(anyRunning: running, mono: Self.mono)
-    armTail()
-    onChange?()
   }
 }

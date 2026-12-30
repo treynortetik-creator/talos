@@ -20,13 +20,8 @@ export class MainClaudeDir {
   private at = Number.NEGATIVE_INFINITY
   private inFlight: Promise<MainDir> | undefined
 
-  constructor(
-    private readonly home: string = process.env.TALOS_APP_HOME || defaultHome(),
-    private readonly userHome: string = homedir(),
-    private readonly login: () => Promise<Record<string, string> | null> = () =>
-      loginShellEnvAsync(process.env.SHELL || '/bin/bash', processEnv()),
-    private readonly now: () => number = Date.now,
-  ) {}
+  private readonly home = process.env.TALOS_APP_HOME || defaultHome()
+  private readonly userHome = homedir()
 
   private from(shell: Record<string, string>): MainDir {
     const cfg = readSupervisorConfig(this.home, this.userHome)
@@ -48,7 +43,7 @@ export class MainClaudeDir {
    * moment) share one spawn of the shell.
    */
   resolve(): Promise<MainDir> {
-    if (this.last && this.now() - this.at < MAIN_DIR_TTL_MS) return Promise.resolve(this.last)
+    if (this.last && Date.now() - this.at < MAIN_DIR_TTL_MS) return Promise.resolve(this.last)
     this.inFlight ??= this.read().finally(() => {
       this.inFlight = undefined
     })
@@ -57,12 +52,12 @@ export class MainClaudeDir {
 
   private async read(): Promise<MainDir> {
     try {
-      const login = await this.login()
+      const login = await loginShellEnvAsync(process.env.SHELL || '/bin/bash', processEnv())
       this.last = this.from(login ?? processEnv())
     } catch {
       this.last ??= this.sync()
     }
-    this.at = this.now()
+    this.at = Date.now()
     return this.last
   }
 }

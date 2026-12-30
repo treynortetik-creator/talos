@@ -63,20 +63,13 @@ export type FilesDeps = {
   /** How a refused place is resolved (default realpathSync). The Mac app's child passes one that opens nothing (walkLinks). */
   realOf?: (path: string) => string
   media: { uploadBytes(bytes: Uint8Array, name: string, mime: string, role: 'attachment'): Promise<AttachmentRefT> }
-  listMax?: number
   textChunk?: number
   textMax?: number
-  imageMax?: number
-  pdfMax?: number
-  officeMax?: number
   timeMs?: number
-  /** Entries looked at in one folder before the listing stops and says it is partial (default SCAN_MAX). */
-  scanMax?: number
   /** The time limits' timers (default: the global ones). Tests pass their own, to fire a limit without waiting for it. */
   timers?: FilesTimers
-  /** The clock for how long an upload is reused (default: Date.now), and how many are remembered (default 64). For tests. */
+  /** The clock for how long an upload is reused (default: Date.now). For tests. */
   now?: () => number
-  uploadsKept?: number
   /** Told when a listing leaves out an entry whose full path a read request would refuse (the app could never open it). */
   onOmitted?: (n: number) => void
 }
@@ -183,7 +176,7 @@ export class FilesService {
       return {
         kind: 'pdf',
         mime: 'application/pdf',
-        max: this.d.pdfMax ?? FILES_PDF_MAX,
+        max: FILES_PDF_MAX,
         tooBig: W.pdfTooBig,
         older: W.binary,
       }
@@ -192,13 +185,12 @@ export class FilesService {
       return {
         kind: 'office',
         mime: office,
-        max: this.d.officeMax ?? FILES_OFFICE_MAX,
+        max: FILES_OFFICE_MAX,
         tooBig: W.officeTooBig,
         older: W.office,
       }
     const image = IMAGE_MIME[ext]
-    if (image)
-      return { kind: 'image', mime: image, max: this.d.imageMax ?? FILES_IMAGE_MAX, tooBig: W.tooBig, older: null }
+    if (image) return { kind: 'image', mime: image, max: FILES_IMAGE_MAX, tooBig: W.tooBig, older: null }
     return null
   }
 
@@ -222,8 +214,7 @@ export class FilesService {
     p.catch(() => {
       if (this.uploads.get(key)?.p === p) this.uploads.delete(key)
     })
-    while (this.uploads.size > (this.d.uploadsKept ?? UPLOADS_KEPT))
-      this.uploads.delete(this.uploads.keys().next().value as string)
+    while (this.uploads.size > UPLOADS_KEPT) this.uploads.delete(this.uploads.keys().next().value as string)
     return { p, shared: false }
   }
 
@@ -489,7 +480,7 @@ export class FilesService {
         const dir = await fsp.opendir(real)
         for await (const e of dir) {
           if (stop.now) return this.refuse()
-          if (++seen > (this.d.scanMax ?? SCAN_MAX)) {
+          if (++seen > SCAN_MAX) {
             partial = true // a very large folder: what was looked at is shown, and the answer says there is more
             break
           }
@@ -534,7 +525,7 @@ export class FilesService {
       }
       if (unaskable > 0) this.d.onOmitted?.(unaskable)
       entries.sort(byKindThenName)
-      const max = this.d.listMax ?? FILES_LIST_MAX
+      const max = FILES_LIST_MAX
       // cut to the cap, and to what fits in one frame
       const shown = fitEntries(entries, max, jsonBytes({ thread_id: f.thread_id, root, path: f.path }))
       // `more` counts only what would have been shown (never a hidden name); past SCAN_MAX nothing is counted, `partial` says so

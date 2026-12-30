@@ -1,8 +1,8 @@
 import Foundation
 import TalosDesktopCore
 
-/// #1873: an attempt that is put back (the gate said no, or a turn began while the prepare ran) used to leave the window on "Getting ready for
-/// Talos X" with a spinner, for work that was no longer running, and a window that is busy takes no new check. The status now says what is true.
+/// #1873: an attempt that is put back (the gate said no, or a turn began while the prepare ran) must change the status: a window left on
+/// "Getting ready" takes no new check.
 extension AutoUpdater {
   /// A failure the owner has not seen yet stays until they act (as `publishWaiting` does).
   func sayPostponed(_ ready: Ready, why: String) {

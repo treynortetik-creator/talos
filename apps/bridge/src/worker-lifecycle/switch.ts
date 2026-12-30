@@ -102,10 +102,9 @@ export function paneHolds(w: WorkerRuntime | undefined, pending: boolean): boole
 }
 
 /**
- * Does the engine hold this thread for the SDK runner's purposes: not before its first look at the last supervisor's panes (an old pane
- * may still run, `adoptPending` is null), and for as long as it has ANY worker for the thread. The engine drops the worker only in the
- * hand-over, after the session id was written, so the SDK side never starts in the gap (it may see a flip before the engine's next pass,
- * so the engine's own list of sdk threads is not asked).
+ * Does the engine hold this thread for the SDK runner: not before its first look at the last supervisor's panes (`adoptPending` is
+ * null: an old pane may still run), and for as long as it has ANY worker for it. The worker is dropped only in the hand-over, after the
+ * session id was written, so the SDK side never starts in the gap.
  */
 export function holdsThread(
   id: string,

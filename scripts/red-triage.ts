@@ -29,7 +29,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { availableParallelism, homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type Checkout, prepareCheckout } from './red-triage-checkout.ts'
+import { type Checkout, git, prepareCheckout } from './red-triage-checkout.ts'
 import { notRun, postAlert, runnerCiWorkers } from './red-triage-io.ts'
 import { type Evidence, formatReport, judge, type ReportItem } from './red-triage-label.ts'
 import { type Failure, gateRefusal, gateSha, looksLikeGate, parseFailures } from './red-triage-parse.ts'
@@ -131,14 +131,6 @@ function parseArgs(argv: string[]): Opts {
   return o
 }
 
-const git = (cwd: string, ...a: string[]) =>
-  spawnSync('git', a, {
-    cwd,
-    encoding: 'utf8',
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-
 /** The workers the reruns' own tools get under load: CI's own count, from the runner's .env while the owner's window is on. */
 const workersNow = () => ciWorkers(availableParallelism(), process.env.CI_WORKERS ?? runnerCiWorkers(homedir()))
 /** Burners for the load, the one number the run and the report both use. */
@@ -204,7 +196,7 @@ function rerun(failures: Failure[], o: Opts, since: number, co?: Checkout) {
     co && g.runner === 'playwright' && !g.dir
       ? 'not rerun (the log did not say which package the Playwright file is in, and no package has it)'
       : undefined
-  return rerunAll(failures, { runs: o.runs, budget: o.budget, since }, once, Date.now, cannot)
+  return rerunAll(failures, { runs: o.runs, budget: o.budget, since }, once, cannot)
 }
 const unrun = (failures: Failure[], skipped: string): ReportItem[] =>
   failures.map((failure) => {

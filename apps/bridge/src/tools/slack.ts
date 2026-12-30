@@ -42,8 +42,6 @@ export const slackWhoamiTool: ToolRecord = {
   group: 'handoff',
   headless: false,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description:
     "Who a Slack bot connection replies as: the bot's name and the workspace's, read from Slack with the saved token. connection: the connection id (the `connection` of a slack.bot_* event). A thread's own session can ask only about a connection that posts to its thread. Read-only; it sends nothing.",

@@ -9,7 +9,7 @@
 // A process a test started and left behind (a stub waiting for a file that never comes) outlives its test, and with its temp
 // folder gone it runs for days. So before the folder is removed, end() looks for this user's processes whose command line names
 // this run's folder. The run's own (orphaned, or below the runner) are printed and fail the run; one that belongs to someone else
-// (an agent reading a log there) is printed and does not. Nothing is signalled: a stub ends by itself (scripts/wait-loop.ts).
+// (an agent reading a log there) is printed and does not. Nothing is signalled: a stub ends by itself.
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'

@@ -251,9 +251,11 @@ if [ -n "$VAULT" ]; then
   case "$VAULT" in /*) ;; *) VAULT="$PWD/$VAULT" ;; esac
   _vparent="$(cd "$(dirname "$VAULT")" 2>/dev/null && pwd)" || { echo "the parent folder of the vault $VAULT does not exist" >&2; exit 1; }
   VAULT="$_vparent/$(basename "$VAULT")"
-  _vl="$(if [ "$(uname -s)" = Darwin ]; then printf '%s' "$VAULT/" | tr '[:upper:]' '[:lower:]'; else printf '%s' "$VAULT/"; fi)"
-  _al="$(if [ "$(uname -s)" = Darwin ]; then printf '%s' "$AGENT_DIR/" | tr '[:upper:]' '[:lower:]'; else printf '%s' "$AGENT_DIR/"; fi)"
-  _kl="$(if [ "$(uname -s)" = Darwin ]; then printf '%s' "$KIT/" | tr '[:upper:]' '[:lower:]'; else printf '%s' "$KIT/"; fi)"
+  # macOS volumes ignore letter case, so compare lower-cased there
+  _lc() { if [ "$(uname -s)" = Darwin ]; then printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; else printf '%s' "$1"; fi; }
+  _vl="$(_lc "$VAULT/")"
+  _al="$(_lc "$AGENT_DIR/")"
+  _kl="$(_lc "$KIT/")"
   case "$_vl" in "$_al"*|"$_kl"*) echo "refusing: the vault cannot be inside the agent folder or the kit (it would travel with their git history)." >&2; exit 1 ;; esac
   case "$_al" in "$_vl"*) echo "refusing: the vault cannot contain the agent folder." >&2; exit 1 ;; esac
   case "$VAULT" in
@@ -277,8 +279,6 @@ if [ -n "$VAULT" ]; then
   fi
   if [ -n "$_top" ]; then
     _kittop="$(git -C "$KIT" rev-parse --show-toplevel 2>/dev/null || true)"
-    # macOS volumes ignore letter case, so compare lower-cased there
-    _lc() { if [ "$(uname -s)" = Darwin ]; then printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; else printf '%s' "$1"; fi; }
     if [ -n "$_kittop" ] && [ "$(_lc "$(cd "$_top" && pwd -P)")" = "$(_lc "$(cd "$_kittop" && pwd -P)")" ]; then
       echo "refusing: $VAULT is inside the clone this kit came from ($_kittop). The vault is private and a clone can be pushed." >&2; exit 1
     fi

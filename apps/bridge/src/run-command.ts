@@ -6,9 +6,9 @@ export type RunResult = { code: number; out: string }
 export type RunOpts = { timeoutMs?: number; env?: Record<string, string | undefined> }
 export type Run = (cmd: string[], cwd: string, opts?: RunOpts) => RunResult
 
-/** Runs a command with an argument vector (never a shell). stdout and stderr come back together, trimmed. 127 when it can't start. A number is a time limit in ms. */
-export function runCommand(cmd: string[], cwd: string, opts?: number | RunOpts): RunResult {
-  const o: RunOpts = typeof opts === 'number' ? { timeoutMs: opts } : (opts ?? {})
+/** Runs a command with an argument vector (never a shell). stdout and stderr come back together, trimmed. 127 when it can't start. */
+export function runCommand(cmd: string[], cwd: string, opts?: RunOpts): RunResult {
+  const o: RunOpts = opts ?? {}
   try {
     const r = spawnSync(cmd[0] as string, cmd.slice(1), {
       cwd,

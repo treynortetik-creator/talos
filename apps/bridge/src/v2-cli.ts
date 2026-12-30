@@ -1,5 +1,4 @@
-// CLI entry points for the v2 features. WP-V0 STUBS: each owning work package replaces its
-// branch (WP-V2 `search`, WP-V5 `memory`) without touching cli.ts again. `share` is WP-V4 P1 (below).
+// CLI entry points for the v2 features: `search`, `memory` and `share`.
 
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'

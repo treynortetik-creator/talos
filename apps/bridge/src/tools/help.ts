@@ -104,8 +104,6 @@ export const talosHelp: ToolRecord = {
   group: 'help',
   headless: true,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   description:
     'How the Talos app works, from its own Help page: what a button does, where a setting is, what to try when something fails. Look here before you answer a question about Talos.',
   inputSchema: {

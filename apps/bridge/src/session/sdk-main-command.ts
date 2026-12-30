@@ -27,7 +27,7 @@ const answerFile = (home: string) => join(home, MAIN_COMMAND_ANSWER_FILE)
 /** How long the bridge waits for Main's host to answer, and how often it looks. */
 export const MAIN_COMMAND_WAIT_MS = 20_000
 /**
- * A sign-in's wait: the host's answer takes up to MCP_SIGN_IN_CALLS SDK calls of MCP_SIGN_IN_CALL_MS each (sdk-thread/mcp-signin.ts), so
+ * A sign-in's wait: the host's answer takes up to four SDK calls of MCP_SIGN_IN_CALL_MS each (sdk-thread/mcp-signin.ts), so
  * the wait is longer than their sum and shorter than the app's own wait (protocol MCP_SIGN_IN_ANSWER_MS).
  */
 export const MAIN_SIGNIN_WAIT_MS = 40_000

@@ -7,25 +7,15 @@ import type { SlashSettings } from '../sdk-thread/slash-setting.ts'
 import type { MainDeps } from './main-deps.ts'
 import { lastFlagValue } from './worker-policy.ts'
 
-export type MainModel = {
-  /** The query the host runs now: a save for an older one is refused. */
-  current: () => SdkQuery | null
-  model: () => string | undefined
-  /** The model the CLI reported when this session started (it can differ from the saved flag, which may be unset). */
-  started?: () => string | undefined
-  setModel: (model: string | undefined) => void
-  /** The effort now set and saved; undefined for automatic. */
-  setEffort: (level: string | undefined) => void
-}
-
 /** The model and effort Main runs with now. The host keeps one; `changed` writes it where the app reads it (the live file). */
-export class MainInUse implements MainModel {
+export class MainInUse {
   private flag: string | undefined
   /** Dropped when `/model default` hands the choice back. */
   private reported: string | undefined
   private effort: string | undefined
   constructor(
-    readonly current: MainModel['current'],
+    /** The query the host runs now: a save for an older one is refused. */
+    readonly current: () => SdkQuery | null,
     private readonly changed: () => void,
   ) {}
   /** A session starts with these arguments. */
@@ -40,6 +30,7 @@ export class MainInUse implements MainModel {
     this.changed()
   }
   model = () => this.flag
+  /** The model the CLI reported when this session started (it can differ from the saved flag, which may be unset). */
   started = () => this.reported
   setModel = (model: string | undefined) => {
     this.flag = model
@@ -59,7 +50,7 @@ export class MainInUse implements MainModel {
 export function mainSettings(
   active: SdkQuery,
   d: Pick<MainDeps, 'config' | 'saveFlag'>,
-  host: MainModel,
+  host: MainInUse,
 ): SlashSettings {
   const config = () => {
     const cfg = d.config()
@@ -84,7 +75,7 @@ export function mainSettings(
       const m = lastFlagValue(config().args, '--model')
       return m && m !== 'default' ? m : null
     },
-    liveModel: () => host.model() ?? host.started?.(),
+    liveModel: () => host.model() ?? host.started(),
     setModel: async (model) => {
       if (!active.setModel) throw new Error('This session cannot change its model.')
       const was = host.model()

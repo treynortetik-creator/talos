@@ -676,12 +676,9 @@ def session_offer(call):
         return None, None
 
 
-# ---- "the prompt is over" (Wave 1, after hook-wins). Claude Code stops a PermissionRequest hook (SIGTERM) when the prompt is answered
-# anywhere... but the live check showed it is NOT sent for a terminal Yes or No (only Esc stops the hook), and a plain `kill` looks the same, so a
-# stop says nothing: it is only traced. The one thing the hook can KNOW is that Claude Code itself is gone (`parent`): every prompt of that session is
-# over, and it sends the hub one last line, `perm_over`, before it exits. A SIGKILL, a crash, the hook's own wait running out, the hub closing, a stop
-# or the call's own tool_result turning up (the bridge reads the transcript for the exact id instead) says nothing, and the prompt is kept open.
-# Never a decision.
+# ---- "the prompt is over". Claude Code stopping the hook (SIGTERM) says nothing: it is not sent for a terminal Yes or No, and a plain `kill`
+# looks the same, so a stop is only traced. The one thing the hook can KNOW is that Claude Code itself is gone (`parent`): every prompt of that
+# session is over, and it sends the hub one last line, `perm_over`, before it exits. Never a decision.
 OVER_WHY = ("parent",)
 
 

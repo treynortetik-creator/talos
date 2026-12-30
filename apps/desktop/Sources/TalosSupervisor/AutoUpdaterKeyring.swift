@@ -23,7 +23,6 @@ extension AutoUpdater {
   func saveKeyring(_ k: ReleaseKeyring) {
     guard !k.keys.isEmpty, let d = try? JSONEncoder().encode(k) else { return }
     do {
-      try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       try AtomicFile.write(d, to: keysPath, mode: 0o600)
       audit("keys_updated", ["keys": k.keys.map(\.kid).joined(separator: ","), "retired": k.retired.joined(separator: ",")])
     } catch {

@@ -8,9 +8,7 @@ import { chatgpt } from '../chatgpt/driver.ts'
 import { gemini } from '../gemini/driver.ts'
 import { grok } from '../grok/driver.ts'
 import type { AgentDriver } from './agent.ts'
-import { AGENT_UNREAD_LINE, type SaidAgent, saidAgent } from './whose.ts'
-
-export { type SaidAgent, saidAgent }
+import { AGENT_UNREAD_LINE, type SaidAgent } from './whose.ts'
 
 /** The agents this build has, besides Claude. */
 export const AGENTS: readonly AgentDriver[] = [chatgpt, gemini, grok]

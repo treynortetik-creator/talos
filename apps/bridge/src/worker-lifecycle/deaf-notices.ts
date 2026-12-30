@@ -5,10 +5,10 @@
 
 import { NEEDS_YOU_UNTYPEABLE } from '@talos-app/protocol'
 import type { BgFound } from '../supervisor/bg-work.ts'
-import { deafRead } from '../supervisor/deaf-look.ts'
+import { type DeafLook, deafRead, isDeaf } from '../supervisor/deaf-look.ts'
 import { detectPrompt } from '../supervisor/dialog-reader.ts'
 import { liveDialog, stripEscapes } from '../supervisor/screen.ts'
-import { atWork, type DeafLook, type DeafStep, isDeaf } from './deaf-watch.ts'
+import { atWork, type DeafStep } from './deaf-watch.ts'
 import { draftHeld } from './worker-cap.ts'
 import type { NoticeRecords, NoticeRuntime } from './worker-notices.ts'
 import type { WorkerRuntime } from './worker-types.ts'

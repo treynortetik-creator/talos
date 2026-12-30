@@ -19,7 +19,6 @@ import { CANCELLED_MESSAGE, NO_TURN_MESSAGE, type ToolAsk } from '../../src/sdk-
 import { makeDescendantWatch } from '../../src/sdk-thread/descendants.ts'
 import type { SdkQuery, SdkQueryFn, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
-import type { WorkerEvent } from '../../src/worker-lifecycle/index.ts'
 import { testTempDir } from '../temp-dirs.ts'
 import { hostPart } from './host-part.ts'
 
@@ -49,7 +48,6 @@ function rig(
     ...(o.account !== undefined ? { account: o.account } : {}),
   })
   const store = o.store ?? new MemStore()
-  const events: WorkerEvent[] = []
   const posts: Array<[string, string]> = []
   const plans: WorkerPlanRequest[] = []
   let ids = 0
@@ -109,7 +107,6 @@ function rig(
     },
     store,
     audit: () => {},
-    onEvent: (e) => void events.push(e),
     ...(o.toolAsks
       ? {
           toolAsks: {
@@ -126,7 +123,7 @@ function rig(
     options: { realFile: (p) => p },
   }
   const runner = new SdkThreadRunner(port)
-  return { clock, sdk, store, events, posts, plans, runner, port }
+  return { clock, sdk, store, posts, plans, runner, port }
 }
 
 const words = (r: Rig) =>
@@ -253,7 +250,6 @@ describe('a bridge restart', () => {
     child.say(result)
     await flush()
     expect(r.runner.stateOf('trip')).toBe('running')
-    expect(r.events.filter((e) => e.kind === 'turn_ended')).toHaveLength(1)
     child.say({ ...result, uuid: SID(3) })
     await flush()
     expect(r.runner.stateOf('trip')).toBe('idle')

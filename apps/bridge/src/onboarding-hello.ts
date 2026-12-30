@@ -2,21 +2,13 @@
 // there at once and also when Claude is signed out; the app shows it as a screen (packages/protocol/src/first-start.ts). The agent gets a
 // fixed note about it: what was asked, and how to go on from each answer. Closing it answers too, and the agent then greets them.
 //
-// How it is asked for: the Mac app writes `$TALOS_APP_HOME/onboarding/hello.json` (the same kind of local request file as
-// `auto-update/check-now.json`, the other way round): `{"v":1,"action":"hello","phone":"connected"|"not_connected","ts":<ISO>}`. There is
-// no network route and no frame for it: nothing from the relay, a page, the web app, a peer or a client message can reach this, and
-// the file can choose only between the fixed templates below, never any text. The file is trusted only for what it is: a real file (not a
-// link) this user owns, that nobody else can write, small, one known shape with no other keys, and recent.
+// The Mac app writes `$TALOS_APP_HOME/onboarding/hello.json`: `{"v":1,"action":"hello","phone":"connected"|"not_connected","ts":<ISO>}`.
+// There is no network route and no frame for it, and the file can choose only between the fixed templates below, never any text. It
+// is trusted only for what it is: a real file (not a link) this user owns, that nobody else can write, small, one known shape, recent.
+// A Mac set up without that app gets the same greeting when its first device is paired (enrollment.ts).
 //
-// The Mac app asks at the end of its setup. A Mac set up without that app gets the same greeting when its first device is paired
-// (enrollment.ts), and so does one whose setup window was closed before the end, once a device is pinned.
-//
-// What it is not: the owner's words. The note is kind `onboarding`, trust `system`; it goes through none of the owner-message paths, so
-// `last_owner_ts`, `last_owner_device` (agent-cli's since-owner-spoke gates) and the owner rows never move for it.
-//
-// Exactly once per install: the claim is written to kv BEFORE anything is sent (one process, no await between the check and the write,
-// so two polls cannot both pass), so a crash after the claim means no hello rather than two. Never for someone who is not new: the owner
-// has written in any thread, or the agent was already set up. That is settled for good too, and never asked again.
+// Not the owner's words: the note is kind `onboarding`, trust `system`, so `last_owner_ts`, `last_owner_device` and the owner rows
+// never move for it. Exactly once per install (the claim is written to kv BEFORE anything is sent), and never for someone who is not new.
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import {

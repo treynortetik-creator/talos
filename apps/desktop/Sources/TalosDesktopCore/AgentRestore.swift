@@ -118,10 +118,6 @@ public enum AgentRestore {
   public struct Device: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var name: String
-    public init(id: String, name: String) {
-      self.id = id
-      self.name = name
-    }
   }
 
   /// `talos-app devices --json`.
@@ -321,16 +317,6 @@ public struct RestoredAgent: Codable, Equatable, Sendable {
   public var elsewhere: [String]?
   /// The devices that were connected when this Mac took over: the list on the last screen (this Mac's own window comes later).
   public var devices: [AgentRestore.Device]?
-
-  public init(agent: String, server: String?, session: String? = nil, schedules: Int = 0, settings: Settings = .init(), devices: [AgentRestore.Device]? = nil) {
-    self.v = 1
-    self.agent = agent
-    self.server = server
-    self.session = session
-    self.schedules = schedules
-    self.settings = settings
-    self.devices = devices
-  }
 
   public static func path(home: String) -> String { AutoSetup.appFolder(home: home) + "/restored-agent.json" }
   public static func load(home: String) -> RestoredAgent? {

@@ -24,12 +24,8 @@ export function nextAttempt(previous: number, runStartedAt: number, crashAt: num
 export class CrashLoop {
   restarts: number[] = []
 
-  private static count(list: number[], now: number, window: number) {
-    return list.filter((t) => now - t < window).length
-  }
-
   restartsInWindow(now: number): number {
-    return CrashLoop.count(this.restarts, now, MAIN_RESTART.crash_loop.window_s)
+    return this.restarts.filter((t) => now - t < MAIN_RESTART.crash_loop.window_s).length
   }
   mayRestart(now: number): boolean {
     return this.restartsInWindow(now) < MAIN_RESTART.crash_loop.count

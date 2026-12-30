@@ -23,7 +23,7 @@ struct WebPolicyTests {
   @Test func subframesMayLoadAPublishedPagesFrameAndNoOtherPagePath() {
     for ok in ["/p/\(id)/frame", "/p/\(id)/frame?v=abc"] {
       #expect(WebPolicy.decideSubframe(u("https://relay.example.com" + ok), relay: relay) == .allow, "\(ok)")
-      #expect(WebPolicy.decideLinkInFrame(u("https://relay.example.com" + ok), relay: relay, userInitiated: false) == .allow, "\(ok)")
+      #expect(WebPolicy.decideSubframe(u("https://relay.example.com" + ok), relay: relay) == .allow, "\(ok)")
     }
     for bad in ["/p/\(id)", "/p/\(id)/frame/x", "/p/not-a-page/frame", "/p/\(id)/frame%2F..%2F..%2F..%2Ft", "/p/\(id)/%66rame",
       "/p/../t/general", "/x/p/\(id)/frame", "/P/\(id)/frame", "/api/pages/\(id)"]

@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT) apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts @ a22a4f9bba
 import { stripVTControlCharacters } from 'node:util'
-import type { SdkApprovalDecisionT, SdkPermissionAskT } from '@talos-app/protocol'
+import type { SdkPermissionAskT } from '@talos-app/protocol'
 
 const isRecord = (input: unknown): input is Record<string, unknown> =>
   typeof input === 'object' && input !== null && !Array.isArray(input)
@@ -49,14 +49,6 @@ export function approvalPrompt(ask: SdkPermissionAskT): string {
   )
 }
 
-type ApprovalOption = { decision: SdkApprovalDecisionT; label: string; default?: true }
-
-const NO_STANDING_GRANT_OPTIONS: readonly ApprovalOption[] = [
-  { decision: 'decline', label: 'Decline' },
-  { decision: 'accept', label: 'Approve' },
-]
-const SESSION_GRANT_OPTION: ApprovalOption = { decision: 'acceptForSession', label: 'Always allow this session' }
-
 export function approvalPresentation(input: {
   readonly permissionMode: string
   readonly prompt: string
@@ -64,7 +56,6 @@ export function approvalPresentation(input: {
 }): {
   reason?: string
   fullAccessOverride?: 'provider_check' | 'ask_rule'
-  options?: readonly ApprovalOption[]
 } {
   const { ask } = input
   // The reason can carry terminal escapes from the CLI's own prompt renderer.
@@ -76,20 +67,9 @@ export function approvalPresentation(input: {
       : ask.matchedAskRule === undefined
         ? 'provider_check'
         : 'ask_rule'
-  const options = ask.defaultToNo
-    ? [
-        ...NO_STANDING_GRANT_OPTIONS.map(
-          (option): ApprovalOption => (option.decision === 'decline' ? { ...option, default: true } : option),
-        ),
-        ...(ask.suppressAlwaysAllowRule ? [] : [SESSION_GRANT_OPTION]),
-      ]
-    : ask.suppressAlwaysAllowRule
-      ? NO_STANDING_GRANT_OPTIONS
-      : undefined
   return {
     ...(reason === '' || reason === input.prompt ? {} : { reason }),
     ...(fullAccessOverride === undefined ? {} : { fullAccessOverride }),
-    ...(options === undefined ? {} : { options }),
   }
 }
 

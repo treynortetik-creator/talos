@@ -36,11 +36,6 @@ extension WorkerManager {
     stepHook?("wakes." + call)
   }
 
-  /// The action as a step name: only the words a wake can carry (`WakeFile.actions`; the decoder refuses the rest), anything else is "other" (the file is the hub's, but never trusted for a name).
-  static func applyStep(_ action: String) -> String {
-    WakeFile.actions.contains(action) ? "apply." + action : "apply.other"
-  }
-
   func takeWakes(settings: DedicatedSettings, now t: Double) {
     wakeStep("look")
     let base = options.talosHome + "/workers"
@@ -65,7 +60,7 @@ extension WorkerManager {
       guard let data, let w = WakeFile.decode(data), w.thread_id == id else { continue }
       guard let s = settings.threads[id] else { continue }  // not dedicated (any more): the hub won't route to it
       if rt[id] == nil { rt[id] = Runtime(entry: .init(threadId: id, cwd: s.cwd ?? options.agentDir, model: s.model)) }
-      wakeStep(Self.applyStep(w.action))
+      wakeStep("apply." + w.action)  // the decoder refuses any action outside `WakeFile.actions`
       perform(w.action, reason: w.reason, id, s, settings, t, wakeAt: ISOTime.parse(w.at))
     }
   }

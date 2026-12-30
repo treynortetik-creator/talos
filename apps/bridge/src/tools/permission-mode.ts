@@ -27,8 +27,6 @@ export const permissionMode: ToolRecord = {
   group: 'sessions',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   get description() {
     return `Change Main's permission mode to ${PERMISSION_MODES.map((m) => `${m} (${PERMISSION_MODE_LABEL[m]})`).join(', ')}. Only when the owner asked for it in their own message in thread_id. The Mac app saves it and restarts Main when it has finished what it is doing (the owner can restart it sooner in the menu bar item), and posts to the owner whether the save worked: this session then ends, and the new start waits at the development-channel dialog until the owner confirms it at the Mac. ask is sent at once; auto and bypass are sent at once only when the owner asked in that thread with no outside text (in any thread) and no lead's hand-off since, else the owner gets a card and the answer is "asked the owner". Refused while "Lock Talos settings" is on. At most once in 2 minutes.`
   },

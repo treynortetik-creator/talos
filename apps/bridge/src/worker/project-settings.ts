@@ -80,10 +80,6 @@ export function readProjectCheck(talosHome: string, threadId: string): ProjectCh
   }
 }
 
-// the allow-lists: one table for Linux and the Mac (packages/protocol/tables/thread-folder-settings.json)
-export const ALLOWED_KEYS = THREAD_FOLDER_ALLOWED_KEYS
-const ALLOWED_PERMISSION_KEYS = THREAD_FOLDER_ALLOWED_PERMISSION_KEYS
-
 /** How the owner fixes any refusal: the same words on Linux and the Mac. */
 export const FIX = "remove it or move this thread's folder"
 
@@ -223,12 +219,12 @@ export function projectSettingsProblem(folder: string, isAgentFolder: boolean): 
     }
     // the agent folder's own settings carry the kit's hooks and status line and the owner's rules: only env is held there
     if (isAgentFolder) continue
-    const other = Object.keys(s).filter((k) => !ALLOWED_KEYS.has(k))
+    const other = Object.keys(s).filter((k) => !THREAD_FOLDER_ALLOWED_KEYS.has(k))
     if (other.length > 0) return `${file} has ${shown(other)}, which only the agent folder's settings may have: ${FIX}`
     if (s.permissions !== undefined) {
       if (s.permissions === null || typeof s.permissions !== 'object' || Array.isArray(s.permissions))
         return `${file} has permissions that are not an object: ${FIX}`
-      const widen = Object.keys(s.permissions).filter((k) => !ALLOWED_PERMISSION_KEYS.has(k))
+      const widen = Object.keys(s.permissions).filter((k) => !THREAD_FOLDER_ALLOWED_PERMISSION_KEYS.has(k))
       if (widen.length > 0)
         return `${file} has permissions ${shown(widen)}, which only the agent folder's settings may have: ${FIX}`
     }

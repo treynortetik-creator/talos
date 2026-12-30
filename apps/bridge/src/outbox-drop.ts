@@ -14,7 +14,6 @@ type Dropped = {
   cardKind?: string
   /** The card of a `card.create`, kept beside the JSON in the outbox. */
   cardId?: string
-  queuedAt?: number
   ageMs?: number
   attempts?: number
 }
@@ -80,18 +79,6 @@ function describe(
   return {}
 }
 
-/** A card and its outbox row are written together; this is ample for the two times to differ. */
-const SAME_TIME_MS = 60_000
-
-/** The pending cards made when this row was queued: which card a row with no readable id can be. For the log only, never to act on. */
-function maybeCards(ctx: BridgeContext, queuedAt: number | undefined): string[] {
-  if (queuedAt === undefined) return []
-  return ctx.ledger
-    .list('pending')
-    .filter((c) => Math.abs(Date.parse(c.created_at) - queuedAt) <= SAME_TIME_MS)
-    .map((c) => c.id)
-}
-
 /** Why, and what to do, as the owner reads it. A row that only waited too long may have arrived (its ack lost): say so. */
 function ownerWhy(row: Dropped): string {
   if (row.reason === 'expired') return 'It may not have arrived. Check here before you ask your agent for it again.'
@@ -149,10 +136,7 @@ export function tellAgentOfDrop(ctx: BridgeContext, row: Dropped) {
       .catch((e) => ctx.log.warn('dropped card not retired', { id: cardId, error: (e as Error).message }))
   } else if (row.type === 'card.create') {
     // a damaged row an older build queued: which card it was cannot be told for sure, and a wrong guess would close a card the owner can see
-    ctx.log.warn('dropped card not known; it stays pending until it expires', {
-      id: row.id,
-      cards: maybeCards(ctx, row.queuedAt),
-    })
+    ctx.log.warn('dropped card not known; it stays pending until it expires', { id: row.id })
   }
   const then = row.cardKind ? 'Update the relay, then send it again if it matters.' : 'Send it again if it matters.'
   const text = `A ${row.type} you sent never reached the relay and was dropped (${why}). ${what.agent ? `${what.agent} ` : ''}${then}`

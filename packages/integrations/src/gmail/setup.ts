@@ -2,14 +2,13 @@ import type { IntegrationIdT, SetupSpecT } from '@talos-app/protocol'
 import { retired } from '../retired.ts'
 import { MAX_FORWARD_LABEL, MAX_QUERY } from './apps-script.ts'
 
-/** The Gmail spec both accounts share. `steps` come before the optional settings, `after` after them (the script is made from what they hold). */
+/** The Gmail spec both accounts share. `steps` come before the optional settings (the script is made from what they hold). */
 export function gmailSetup(args: {
   id: IntegrationIdT
   name: string
   blurb: string
   category: 'personal' | 'work'
   steps: SetupSpecT['connect']
-  after?: SetupSpecT['connect']
 }): SetupSpecT {
   return {
     id: args.id,
@@ -48,7 +47,6 @@ export function gmailSetup(args: {
         pattern: `^.{1,${MAX_FORWARD_LABEL}}$`,
         help: 'Optional. Default: Talos/Inbound. Mail with this label arrives in full. It goes into the script below: fill it in before you copy.',
       },
-      ...(args.after ?? []),
     ],
     test_hint: 'Send yourself an email. It should show up within 5 minutes.',
   }

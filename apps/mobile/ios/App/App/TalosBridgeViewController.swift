@@ -79,7 +79,6 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     private(set) var lastRelayLoad: URL?
     /// The load that carries a scanned code, until it finishes: its page is then told the owner pressed Connect (`ConnectFlag`).
     private var connectLoad: (navigation: WKNavigation?, page: URL)?
-    private(set) var connectScriptRunsForTests = 0
     /// The pairing (its key id) whose page has shown nothing but `/enroll` since it was scanned. Its data store is new, so nothing can be
     /// waiting in it: scanning again costs the owner no message. Any other page forgets it, for good.
     private(set) var onlyEverEnrolling: String?
@@ -92,9 +91,6 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     private var launchStarted = Date()
     private var shareInFlight = false
     private var relayPageFinished = false
-    /// For tests: what a finish sees as the web view's url. A real web view's url changes with the real (unreachable) load, so a
-    /// test that must be exact sets it.
-    var shownURLForTests: URL?
     /// The navigation `loadRelay` started, until it finishes or the next `loadRelay`. A finish or commit for any OTHER navigation while it is
     /// pending is an earlier load's late news (Capacitor's offline page, which the gate's cancelled first load leaves behind):
     /// `webView.url` already names the relay by then, so the url alone cannot tell them apart.
@@ -518,23 +514,13 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     }
 
     /// For tests: what the native trust surfaces show.
-    var pathGateForTests: NetworkPathGate { pathGate }
-    var trustBannerForTests: TrustBannerView? { trustBanner }
     var isShowingTrustBanner: Bool { trustBanner?.superview != nil }
-    var trustBannerText: String? { trustBanner?.message.text }
     var isShowingTrustBlock: Bool { trustBlock?.superview != nil }
-    var trustBlockIsFail: Bool { trustBlock?.accessibilityIdentifier == "trust.fail" }
-    var isRepinPromptShowing: Bool { repinPrompt.isShowing }
-    var repinPromptForTests: RepinPrompt { repinPrompt }
     /// For tests: the launch watchdog is counting.
     var isLaunchWatchdogRunning: Bool { launchWatchdog?.isValid == true }
-    /// For tests: why a watchdog is not running (a page finished, the app is off screen, or it never started).
     /// The app's state as the watchdog sees it. A test sets it: a simulator test host that is not in front reports .background,
     /// which pauses the watchdog by design, so a test about the watchdog cannot leave it to the machine.
     static var applicationState: @MainActor () -> UIApplication.State = { UIApplication.shared.applicationState }
-    var watchdogStateForTests: String {
-        "running=\(isLaunchWatchdogRunning) paused=\(watchdogPaused) finished=\(relayPageFinished) fallback=\(showingFallback) appState=\(UIApplication.shared.applicationState.rawValue)"
-    }
 
     /// Whether the phone is paired with more than one Mac: only then is there another one to switch to.
     static var hasSeveralMacs: Bool { (((try? runtime().store()?.list()) ?? nil)?.count ?? 0) > 1 }
@@ -856,7 +842,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     /// Restart the watchdog once with the longer committed limit.
     fileprivate func pageDidCommit(_ navigation: WKNavigation?) {
         if isEarlierNavigation(navigation) { return }
-        guard let guardian, let url = shownURLForTests ?? webView?.url, guardian.isRelayURL(url),
+        guard let guardian, let url = webView?.url, guardian.isRelayURL(url),
               !relayPageFinished, !relayPageCommitted else { return }
         relayPageCommitted = true
         startLaunchWatchdog()
@@ -875,7 +861,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         // offline page Capacitor shows for the failure is told apart by its url, never by "the relay load is over".
         let isRelayLoad = relayNavigation == nil || navigation === relayNavigation
         if isRelayLoad { relayNavigation = nil }
-        let shown = shownURLForTests ?? webView?.url
+        let shown = webView?.url
         if !isRelayLoad, let shown, guardian?.isRelayURL(shown) == true { return }
         if let load = connectLoad, navigation === load.navigation {
             connectLoad = nil
@@ -886,7 +872,6 @@ final class TalosBridgeViewController: CAPBridgeViewController {
                 }
             }
             if let script = ConnectFlag.script(for: load.page) {
-                connectScriptRunsForTests += 1
                 webView?.evaluateJavaScript(script, completionHandler: nil)
             }
         }

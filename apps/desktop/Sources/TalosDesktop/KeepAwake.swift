@@ -122,16 +122,6 @@ final class KeepAwake: ObservableObject {
 }
 
 struct SystemPower: PowerSource {
-  /// Whether this Mac has a battery of its own (a UPS is not one). Can't tell: true, the laptop's words.
-  static var hasBattery: Bool {
-    guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-      let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
-    else { return true }
-    return list.contains {
-      (IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any])?[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
-    }
-  }
-
   var onAC: Bool {
     guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
       let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?

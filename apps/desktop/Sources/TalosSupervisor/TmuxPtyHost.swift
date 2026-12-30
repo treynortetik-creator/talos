@@ -120,7 +120,6 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   /// Commands aimed at our own pane (`%N`) once it exists.
   public var commands: TmuxCommands { lock.withLock { baseCommands.withPane(paneId) } }
 
-  public var supervisedPaneId: String? { lock.withLock { paneId } }
 
   private func setPane(_ id: String) {
     lock.withLock {
@@ -225,12 +224,6 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   public var onExit: (@Sendable (ExitInfo) -> Void)? {
     get { lock.withLock { _onExit } }
     set { lock.withLock { _onExit = newValue } }
-  }
-
-  /// tmux ≥ 3.2 at `path`?
-  public static func isUsable(_ path: String) -> Bool {
-    let r = ProcessRunner.run([path] + TmuxCommands.version(), timeout: 5)
-    return r.ok && TmuxCommands.versionIsSupported(r.out)
   }
 
   @discardableResult
@@ -590,12 +583,7 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
       let r = tmux(commands.captureRecent(lines: 200))
       throw PtyHostError.exitedImmediately(rows: r.ok ? Self.deadPaneRows(r.out) : [])
     }
-    recordChild(pid)
-    lock.withLock {
-      reported = false
-      deadUnread = 0
-    }
-    watch()
+    beginWatching(pid)
   }
 
   /// A dead pane's screen and history, without the "Pane is dead" line tmux adds.
@@ -625,12 +613,7 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
       lock.withLock { _childPid = nil }
       return .notRunning
     }
-    recordChild(pid)
-    lock.withLock {
-      reported = false
-      deadUnread = 0
-    }
-    watch()
+    beginWatching(pid)
     return .running
   }
 
@@ -664,25 +647,25 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
       }
       // started before this launch began: it is an agent that was already there
       if let at = lock.withLock({ lastLaunchAt }), let started = ProcessInspect.basic(pid)?.startTime, started < at.timeIntervalSince1970 - 2 {
-        recordChild(pid)
-        lock.withLock {
-          reported = false
-          deadUnread = 0
-        }
-        watch()
+        beginWatching(pid)
         return .olderAgent(pid: pid)
       }
-      recordChild(pid)
-      lock.withLock {
-        reported = false
-        deadUnread = 0
-      }
-      watch()
+      beginWatching(pid)
       return .adopted(pid: pid)
     case .gone:
       let r = tmux(commands.captureRecent(lines: 200), timeout: lookTimeout())
       return .gone(rows: r.ok ? Self.deadPaneRows(r.out) : [])
     }
+  }
+
+  /// The agent's process is known: record it, forget what was said about it, and watch it.
+  private func beginWatching(_ pid: Int32) {
+    recordChild(pid)
+    lock.withLock {
+      reported = false
+      deadUnread = 0
+    }
+    watch()
   }
 
   private func watch() {
@@ -778,55 +761,36 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   @discardableResult
   public func send(keys: [UInt8]) -> SendOutcome {
     // Keys go to our own pane only, never to "the active pane".
-    guard !keys.isEmpty, lock.withLock({ paneId }) != nil else { return .failed }
+    guard !keys.isEmpty else { return .failed }
     // A wheel-up in the viewer puts the pane in copy mode, where `send-keys` goes to the mode and the agent never sees the
     // key (the supervisor's one restart Enter would be swallowed and the restart killed). Leave the mode and send in ONE
     // tmux invocation: as two, a wheel-up between them re-enters the mode. The cancel is conditional on `#{pane_in_mode}`
     // evaluated inside tmux, so there is no separate query to time out under load.
-    let r = tmux(commands.sendBytesLeavingMode(keys))
+    return deliver(commands.sendBytesLeavingMode(keys))
+  }
+
+  /// One send to our own pane: `.failed` with no pane, `.unknown` when tmux timed out.
+  private func deliver(_ argv: @autoclosure () -> [String]) -> SendOutcome {
+    guard lock.withLock({ paneId }) != nil else { return .failed }
+    let r = tmux(argv())
     if r.timedOut { return .unknown }
     return r.ok ? .sent : .failed
   }
 
   @discardableResult
-  public func sendDialogKey(_ key: DialogKey) -> SendOutcome {
-    guard lock.withLock({ paneId }) != nil else { return .failed }
-    let r = tmux(commands.sendDialogKey(key))
-    if r.timedOut { return .unknown }
-    return r.ok ? .sent : .failed
-  }
+  public func sendDialogKey(_ key: DialogKey) -> SendOutcome { deliver(commands.sendDialogKey(key)) }
 
   @discardableResult
-  public func sendSelectNumber(_ n: SelectNumber) -> SendOutcome {
-    guard lock.withLock({ paneId }) != nil else { return .failed }
-    let r = tmux(commands.sendSelectNumber(n))
-    if r.timedOut { return .unknown }
-    return r.ok ? .sent : .failed
-  }
+  public func sendSelectNumber(_ n: SelectNumber) -> SendOutcome { deliver(commands.sendSelectNumber(n)) }
 
   @discardableResult
-  public func sendAnswerText(_ t: AnswerText) -> SendOutcome {
-    guard lock.withLock({ paneId }) != nil else { return .failed }
-    let r = tmux(commands.sendAnswerText(t))
-    if r.timedOut { return .unknown }
-    return r.ok ? .sent : .failed
-  }
+  public func sendAnswerText(_ t: AnswerText) -> SendOutcome { deliver(commands.sendAnswerText(t)) }
 
   @discardableResult
-  public func sendTabArrow(_ a: TabArrow) -> SendOutcome {
-    guard lock.withLock({ paneId }) != nil else { return .failed }
-    let r = tmux(commands.sendTabArrow(a))
-    if r.timedOut { return .unknown }
-    return r.ok ? .sent : .failed
-  }
+  public func sendTabArrow(_ a: TabArrow) -> SendOutcome { deliver(commands.sendTabArrow(a)) }
 
   @discardableResult
-  public func sendEscape() -> SendOutcome {
-    guard lock.withLock({ paneId }) != nil else { return .failed }
-    let r = tmux(commands.sendEscape())
-    if r.timedOut { return .unknown }
-    return r.ok ? .sent : .failed
-  }
+  public func sendEscape() -> SendOutcome { deliver(commands.sendEscape()) }
 
   public func visibleRows() -> [String]? {
     guard lock.withLock({ paneId }) != nil else { return nil }
@@ -865,19 +829,6 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
     paneState()?.activity.map { Date(timeIntervalSince1970: $0) }
   }
 
-  /// Blocking stop outside a supervision loop. Signals only through `signaller`, which refuses groups it doesn't own.
-  public var signaller: GroupSignaller?
-
-  public func terminate(graceSeconds: Double) {
-    if let pid = childPid, let sig = signaller {
-      sig.signal(pid, SIGTERM)
-      let until = Date().addingTimeInterval(graceSeconds)
-      while sig.alive(pid), Date() < until { usleep(100_000) }
-      if sig.alive(pid) { sig.signal(pid, SIGKILL) }
-    }
-    close()
-  }
-
   public func close() { _ = closeChecked() }
 
   /// kill-session, and whether tmux confirmed it: it said so itself, or the session was already gone. A timeout or a refusal is not a stop.
@@ -909,9 +860,7 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   }
 
   public func marker(_ key: String) -> String? {
-    let r = tmux(baseCommands.showOption(key))
-    guard r.ok else { return nil }
-    let v = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-    return v.isEmpty ? nil : v
+    if case .set(let v) = markerRead(key) { return v }
+    return nil
   }
 }

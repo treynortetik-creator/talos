@@ -4,7 +4,7 @@
 //   bun scripts/ci-test-results.ts <results dir> <out file> <sha> <machine> [<part>:<machine> ...]
 //
 // <results dir> holds vitest.tsv (scripts/ci-test-results-vitest.ts) and bun/ (apps/bridge/scripts/test-parallel.ts with
-// TALOS_TEST_JUNIT_DIR: <name>.xml per file, <name>.first.xml for a file's first run when it was retried, <name>.crashed holding
+// TALOS_TEST_JUNIT_DIR: <name>.xml per file, <name>.crashed holding
 // the path of a file that ended without a report). The out file:
 //
 //   # talos-check-tests v1 <sha> <machine>
@@ -88,17 +88,8 @@ export function bunRows(dir: string, prefix = BRIDGE): { rows: Row[]; any: boole
   const rows: Row[] = []
   const reported = new Set<string>()
   for (const f of names) {
-    if (!f.endsWith('.xml') || f.endsWith('.first.xml')) continue
-    const now = numbered(parseJunit(readFileSync(join(dir, f), 'utf8'), prefix))
-    const first = f.replace(/\.xml$/, '.first.xml')
-    const failedFirst = new Set<string>()
-    if (names.includes(first))
-      for (const r of numbered(parseJunit(readFileSync(join(dir, first), 'utf8'), prefix)))
-        if (r[3] === 'fail') failedFirst.add(`${r[1]}\t${r[2]}`)
-    for (const r of now) {
-      if (r[3] === 'pass' && failedFirst.has(`${r[1]}\t${r[2]}`)) r[3] = 'flaky'
-      rows.push(r)
-    }
+    if (!f.endsWith('.xml')) continue
+    rows.push(...numbered(parseJunit(readFileSync(join(dir, f), 'utf8'), prefix)))
     reported.add(f.replace(/\.xml$/, ''))
   }
   // a file that ended without a report (crashed, killed at the file limit) on its last run: one "*" fail line

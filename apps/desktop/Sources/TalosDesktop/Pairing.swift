@@ -74,7 +74,6 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   private var noWritten = false
   private var exitWatch: Task<Void, Never>?
   var panelForTest: PairingPanel? { panel }
-  var writeOverride: (([UInt8]) -> Void)?
   /// Starts the agent (the menu's Start): set by whoever opens the window. nil: only Try again is offered.
   var startAgent: ((_ asOwner: Bool) -> Void)?
   /// The app's own "Sign in to Claude" action, for the block that says it isn't signed in.
@@ -90,8 +89,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   private(set) var phoneWindow = false
   private var pinTimer: Task<Void, Never>?
   private var panel: PairingPanel?
-  /// Tests: how many times the sign-in window was brought to the front, and the details pane opened.
-  private(set) var panelFronted = 0
+  /// Tests: how many times the details pane was opened.
   private(set) var detailsShown = 0
 
   private var container: NSView?
@@ -334,7 +332,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   }
 
   private func writeYes() -> Bool {
-    guard var s = session, isRunning || writeOverride != nil, s.confirm(now: now()) else { return false }
+    guard var s = session, isRunning, s.confirm(now: now()) else { return false }
     session = s
     confirmEnabled = false
     pinTimer?.cancel()
@@ -480,7 +478,6 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
 
   /// One place the sign-in answer is written to our own enroll child's pty (KeyGuardTests names it).
   private func write(_ bytes: [UInt8]) {
-    if let writeOverride { return writeOverride(bytes) }
     terminal?.send(data: bytes[...])
   }
 
@@ -537,7 +534,6 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     guard purpose == .thisMac || phoneWindow else { return }  // the setup screen is the window for a phone's four words
     let p = panel ?? PairingPanel(controller: self)
     panel = p
-    panelFronted += 1
     front(p)
   }
 

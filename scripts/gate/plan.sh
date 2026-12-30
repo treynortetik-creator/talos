@@ -68,7 +68,6 @@ reaches_bridge_suite() { # 0 when a change to `f` runs the whole bridge suite (t
     apps/bridge/* | packages/protocol/src/* | packages/testkit/src/* | packages/protocol/fixtures/* | \
       packages/protocol/test/support/* | packages/testkit/fixtures/* | apps/desktop/Tests/* | apps/desktop/Resources/* | \
       apps/desktop/Sources/* | plugins/talos-app-mod/* | apps/chronos/* | kit/* | examples/* | docs/SETUP.md) ;;
-    third_party/chronos/*) ;; # the old copy: for as long as it is in the tree, or a change deletes it
     *) return 1 ;;
   esac
   return 0

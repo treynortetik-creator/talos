@@ -326,8 +326,7 @@ def gap_leads(run_root, date, nf, nodes, days=14):
         # a lead that points at a confidential or archived note (the note a flag is about, the top hit of a weak search) is not handed on
         fl = [f for f in fl if not (f.get("note") and C.is_private_note(f["note"]))]
         se = [g for g in se if not (g.get("top") and C.is_private_note(g["top"]))]
-        if hasattr(gl, "state_dir"):
-            fl = correction_leads(gl, seen, nf, nodes) + fl
+        fl = correction_leads(gl, seen, nf, nodes) + fl
         return fl, se, ""
     except Exception as e:
         return [], [], "gap_leads: %s: %s" % (type(e).__name__, str(e)[:120])
@@ -452,8 +451,9 @@ def main(argv=None):
         errors.append("recall skipped (--no-recall)")
 
     try:                          # notes past their own stale_after, listed before any model sees anything (no model here)
-        stale = stale_check.stale_notes()
-        stale_total = len(stale_check.stale_notes(limit=0)) if len(stale) >= 40 else len(stale)
+        stale = stale_check.stale_notes(limit=0)
+        stale_total = len(stale)
+        stale = stale[:40]
     except Exception as e:
         stale, stale_total = [], 0
         errors.append("stale_check: %s: %s" % (type(e).__name__, str(e)[:120]))

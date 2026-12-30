@@ -56,30 +56,25 @@ const showLines = (s: string): string => s.split('\n').map(visibleMetaText).join
 /** Characters, with a ⟦U+XXXX⟧ escape counted as one piece so a cut never leaves half of one. */
 const pieces = (s: string): string[] => s.match(/⟦U\+[0-9A-F]{4,6}⟧|[\s\S]/gu) ?? []
 
-function cutBytes(s: string, max: number): { text: string; cut: boolean } {
-  if (Buffer.byteLength(s) <= max) return { text: s, cut: false }
+/** The longest start of `s` that fits `max` by `size`, cut between pieces. */
+function cutPieces(s: string, max: number, size: (piece: string) => number): string {
   let used = 0
   let out = ''
   for (const p of pieces(s)) {
-    const n = Buffer.byteLength(p)
-    if (used + n > max) break
-    used += n
-    out += p
-  }
-  return { text: out, cut: true }
-}
-/** At most `max` characters of the text AS STORED (an escape counts for all of its characters), never part of an escape. */
-const cutChars = (s: string, max: number): string => {
-  let used = 0
-  let out = ''
-  for (const p of pieces(s)) {
-    const n = [...p].length
+    const n = size(p)
     if (used + n > max) break
     used += n
     out += p
   }
   return out
 }
+
+function cutBytes(s: string, max: number): { text: string; cut: boolean } {
+  if (Buffer.byteLength(s) <= max) return { text: s, cut: false }
+  return { text: cutPieces(s, max, Buffer.byteLength), cut: true }
+}
+/** At most `max` characters of the text AS STORED (an escape counts for all of its characters), never part of an escape. */
+const cutChars = (s: string, max: number): string => cutPieces(s, max, (p) => [...p].length)
 
 const isResult = (r: unknown): r is MemoryResult => {
   const x = r as Record<string, unknown> | null

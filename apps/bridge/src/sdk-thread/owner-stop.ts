@@ -9,9 +9,8 @@ import { forgetCut } from './rerun.ts'
 export const OWNER_STOP_TEXT = 'owner-stop'
 export const ownerStopWake = (turn: string): string => `${OWNER_STOP_TEXT} ${turn}`
 
-/** The turn a stop wake names ('' when it names none), or undefined when the text is not a stop wake. */
+/** The turn a stop wake names, or undefined when the text is not a stop wake. */
 export function ownerStopTurn(text: string | undefined): string | undefined {
-  if (text === OWNER_STOP_TEXT) return ''
   return text?.startsWith(`${OWNER_STOP_TEXT} `) ? text.slice(OWNER_STOP_TEXT.length + 1) : undefined
 }
 

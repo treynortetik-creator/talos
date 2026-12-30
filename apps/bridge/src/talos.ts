@@ -290,7 +290,6 @@ export const COMMANDS: readonly CommandInfo[] = [
     summary: 'Manage MCP apps; the subcommands below say which the agent may run',
   },
   { name: 'apps list', summary: 'List the MCP apps found', effects: ['read'], risk: 'low' },
-  // no longer terminal-only (owner ruling 2026-11-14: what a person could ask the agent to do, it may)
   {
     name: 'apps scan',
     summary: 'Scan installed plugins for MCP apps',
@@ -376,11 +375,8 @@ export const COMMANDS: readonly CommandInfo[] = [
     args: '[--agent-dir <dir>] [--no-kit] [--dry-run] [-- <claude flags>]',
     summary: 'Start the agent (launches Claude Code)',
   },
-  // `update`, `rollback` and `restore` act on the agent kit (the Talos zone of the agent folder) and run kit/bin/talos-update,
-  // which holds the lock, checks the signature and does the work; they are owner terminal commands (a speed bump for an agent, not a lock). The app checkout's own pull and
-  // rollback are `talos-app update` / `talos-app rollback` (also spelled `talos update app` / `talos rollback app` at the hook): ask-gated, not
-  // terminal-only, so the documented phone recovery (`talos-app rollback --yes` behind a card) keeps working. The deny pattern
-  // `talos rollback:*` is a prefix match and also covers `talos rollback app`, so only the `talos-app` spelling is a phone path.
+  // The deny pattern `talos rollback:*` is a prefix match and also covers `talos rollback app`, so only the `talos-app` spelling
+  // (`talos-app rollback --yes` behind a card) is a phone recovery path.
   {
     name: 'update',
     summary: 'Update the agent kit to the newest signed release (--dry-run shows what would change first)',
@@ -456,7 +452,6 @@ export const COMMANDS: readonly CommandInfo[] = [
     args: '--agent-dir <dir> [--dry-run]',
     summary: 'Add the Talos server to an agent folder .mcp.json',
   },
-  // no longer terminal-only (owner ruling 2026-11-14: what a person could ask the agent to do, it may)
   {
     name: 'adopt',
     summary: 'Connect a Claude Code folder you already use (.mcp.json and app hooks only)',
@@ -476,13 +471,11 @@ export const COMMANDS: readonly CommandInfo[] = [
     summary: 'Count or copy a folder dropped on the Talos window (the Talos app runs it)',
   },
   { name: 'install-app-hooks', summary: 'Install the MCP apps hooks' },
-  // no longer terminal-only (owner ruling 2026-11-14: what a person could ask the agent to do, it may)
   {
     name: 'install-ask-rules',
     summary: 'Add the standard permissions.ask rules',
     args: '--agent-dir <dir> [--scope project|user] [--dry-run]',
   },
-  // no longer terminal-only (owner ruling 2026-11-14: what a person could ask the agent to do, it may)
   {
     name: 'install-guards',
     summary: 'Install (or --remove) the guard hook and deny rules that protect the never-change list',
@@ -602,7 +595,6 @@ export function kitVendorChoiceRefusal(
  */
 export const ACCOUNT_HOME_TEST: { home: string | null } = { home: null }
 
-export { passwdHome }
 export const accountHome = (): string | null => ACCOUNT_HOME_TEST.home ?? passwdHome()
 
 /** Runs the kit updater with the owner's terminal as its own. Returns its exit code; never loads the rest of the CLI. */

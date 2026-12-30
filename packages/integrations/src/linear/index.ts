@@ -31,13 +31,8 @@ function verify(req: VerifyRequest, conn: VerifyConnection): VerifyResult {
   let matched = false
   for (const s of conn.secrets) if (safeEqual(hmacSha256(s, req.rawBody).toString('hex'), sig)) matched = true
   if (!matched) return { ok: false, reason: 'signature_mismatch' }
-  let ts: unknown
-  try {
-    const j: unknown = JSON.parse(new TextDecoder().decode(req.rawBody))
-    ts = isRecord(j) ? j.webhookTimestamp : undefined
-  } catch {
-    /* handled below */
-  }
+  const j = parseJson(req)
+  const ts = isRecord(j) ? j.webhookTimestamp : undefined
   if (typeof ts !== 'number' || !Number.isFinite(ts)) return { ok: false, reason: 'missing_timestamp' }
   if (Math.abs(req.now - ts) > LINEAR_WINDOW_MS) return { ok: false, reason: 'stale_timestamp' }
   return { ok: true, deliveryKey: `linear:${delivery.slice(0, 128)}` }

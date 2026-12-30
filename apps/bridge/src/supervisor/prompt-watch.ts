@@ -12,7 +12,7 @@ const sameRows = (a: readonly string[] | undefined, b: readonly string[]) =>
  * A prompt is announced after its region has held still for `settle` (the transcript above it may blink; the region does not
  * include that), once, however long it stays and wherever the owner moves the cursor; a different prompt in its place is
  * announced after its own wait. `hold` (an attached client typed lately: the owner's own picker, or the owner at the keys) starts
- * the wait over with every look. It is over when it has been gone for `clearAfter` (a redraw for a moment is not the end) or at
+ * the wait over with every look. It is over when it has been gone for 2 seconds (a redraw for a moment is not the end) or at
  * once when the idle input box is on screen (`idle`); one that comes back after that is a new one.
  */
 export class PromptWatch {
@@ -22,19 +22,14 @@ export class PromptWatch {
   private stillSince = 0
   private goneSince: number | null = null
 
-  observe(
-    p: Prompt | null,
-    t: number,
-    o: { settle?: number; clearAfter?: number; hold?: boolean; idle?: boolean } = {},
-  ): PromptChange {
-    const settle = o.settle ?? 5
-    const clearAfter = o.clearAfter ?? 2
+  observe(p: Prompt | null, t: number, o: { settle: number; hold?: boolean; idle?: boolean }): PromptChange {
+    const settle = o.settle
     if (!p) {
       this.seen = null
       if (!this.current) return { kind: 'none' }
       if (!o.idle) {
         if (this.goneSince === null) this.goneSince = t
-        if (t - this.goneSince < clearAfter) return { kind: 'none' }
+        if (t - this.goneSince < 2) return { kind: 'none' }
       }
       this.current = null
       this.goneSince = null

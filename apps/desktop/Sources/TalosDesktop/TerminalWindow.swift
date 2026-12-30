@@ -430,21 +430,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
     infoDetail.stringValue = said
   }
 
-  /// Tests: the switcher as the owner sees it.
-  var infoTextForTest: String? { infoBox.isHidden ? nil : infoTitle.stringValue + " | " + infoDetail.stringValue }
-  var resumeVisibleForTest: Bool { !infoBox.isHidden && !resumeButton.isHidden }
-  func tapResumeForTest() { resumeTapped() }
-  var viewerSessionForTest: String? { viewer?.process.running == true ? viewerSession : nil }
   var windowForTest: NSWindow? { window }
-  /// The window is a process-wide singleton: a test starts from Main with nothing carried over.
-  func resetSelectionForTest() {
-    if pairingItem != nil { setPairingTab(nil) }
-    if let tabs, tabs.numberOfTabViewItems > 0 { tabs.selectTabViewItem(at: 0) }
-    selectedId = SessionSwitcher.mainId
-    resumeNote = nil
-    removeViewer()
-    lastViewerStart = .distantPast
-  }
 
   /// The owned-pty fallback: what the pty shows, and the keys the dev-channel dialog and a trust prompt need.
   private func showDirect(_ model: SupervisorController, in holder: NSView) {
@@ -494,9 +480,6 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
     guard let b = sender as? DirectKeyButton, let model else { return }
     model.supervisor.hostSend(b.bytes)
   }
-
-  /// True for the agent tab's viewer (tests count the sign-in pane's terminals apart from it).
-  func isAgentViewer(_ v: NSView) -> Bool { v === viewer }
 
   private func removeViewer() {
     guard let v = viewer else { return }
@@ -670,9 +653,6 @@ final class ThreadSessionsPane: NSObject, LocalProcessTerminalViewDelegate {
     let i = picker.indexOfSelectedItem
     return rows.indices.contains(i) ? rows[i] : nil
   }
-  /// Tests: what the controls say.
-  var hasTerminalForTest: Bool { terminal != nil }
-
   func refresh() {
     let next = source?.rows() ?? []
     let titles = next.map { "\(labels?[$0.threadId, default: "Thread"] ?? $0.threadId): \($0.stateText)" }

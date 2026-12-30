@@ -288,12 +288,8 @@ export class HealthWatch {
    * close time, and the bridge needs its reconnect backoff to come back. The bridge gets BRIDGE_GONE_MS from our start.
    */
   private downSince(): number | null {
-    const v = this.rawDownSince()
-    return v === null ? null : Math.max(v, this.upSince)
-  }
-  private rawDownSince(): number | null {
     const v = bridgeSeenAt(this.d.store)
-    return v > 0 ? v : null
+    return v > 0 ? Math.max(v, this.upSince) : null
   }
 
   // ---- state ------------------------------------------------------------------------------------------------------

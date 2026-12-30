@@ -28,16 +28,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
-  /// Tests: sees every notice that passed the rate limit, whether or not macOS can show it (a build with no app bundle has no
-  /// notification center, and a test must still see what the app decided to say).
-  var observer: ((NativeNotice) -> Void)?
-  func resetRateLimitForTest() { limiter = NotificationPolicy.RateLimiter(window: 60) }
-
   /// `asks: false`: where macOS was never asked whether Talos may notify, nothing is shown and nothing is asked.
   func show(_ notice: NativeNotice, asks: Bool = true) {
     let n = Self.visible(notice)
     guard limiter.allow(n.tag, now: Date()) else { return }
-    observer?(n)
     guard let center else { return }
     center.getNotificationSettings { s in
       switch s.authorizationStatus {

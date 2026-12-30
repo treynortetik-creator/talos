@@ -1,5 +1,4 @@
 import type { IntegrationIdT, SetupSpecT } from '@talos-app/protocol'
-import { SetupSpec } from '@talos-app/protocol'
 import type { IntegrationModule } from '../types.ts'
 import type { ModuleExtras } from './common.ts'
 import { normalizeGeneric } from './normalize.ts'
@@ -8,11 +7,10 @@ import { verifyGeneric } from './verify.ts'
 
 /** A `generic`-style module: same verifier and normalizer, its own setup copy (zapier, make, n8n reuse this). */
 export function genericFamilyModule(setup: SetupSpecT): IntegrationModule & ModuleExtras {
-  const spec = SetupSpec.parse(setup)
-  const id: IntegrationIdT = spec.id
+  const id: IntegrationIdT = setup.id
   return {
     id,
-    setup: spec,
+    setup,
     verify: verifyGeneric,
     normalize: (raw, conn) => normalizeGeneric(id, raw, conn),
     sample: () => ({

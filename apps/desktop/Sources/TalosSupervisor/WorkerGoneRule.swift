@@ -11,13 +11,6 @@ extension WorkerManager {
     // the socket file can vanish under a live server: with the thread's agent known, only its group being gone is proof
     if let g = group, g > 0 { return !signaller.leaderAlive(g) }
     // no agent known for this thread (parked, or never started): a server process still running for the socket is a refusing server
-    return !serverProcessRuns()
-  }
-
-  /// Whether a tmux SERVER process of this user runs for the workers' private socket (see `TmuxPtyHost.listsServer`). Unreadable: yes.
-  func serverProcessRuns() -> Bool {
-    let r = ProcessRunner.run(["/bin/ps", "-u", "\(getuid())", "-o", "command="], env: ["PATH": "/usr/bin:/bin"], timeout: 5)
-    guard r.ok else { return true }
-    return TmuxPtyHost.listsServer(r.out, socket: options.socket)
+    return !TmuxServerCheck.runs(socket: options.socket)
   }
 }

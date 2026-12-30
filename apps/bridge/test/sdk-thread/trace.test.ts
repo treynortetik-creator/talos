@@ -67,7 +67,7 @@ describe('the file', () => {
     s.prune(['trip'])
     expect(existsSync(tracePath(h, 'trip'))).toBe(false)
     // a torn last line and a file that is not there are no trouble
-    writeFileSync(tracePath(h, 'work'), '{"seq":1,"at":"2026-11-10T12:00:00.000Z","kind":"text"}\n{"seq":2,"at')
+    writeFileSync(tracePath(h, 'work'), '{"seq":1,"at":"2026-11-10T12:00:00.000Z","type":"text"}\n{"seq":2,"at')
     expect(store(h).read('work').length).toBe(1)
     s.prune(['work', 'nobody'])
   })

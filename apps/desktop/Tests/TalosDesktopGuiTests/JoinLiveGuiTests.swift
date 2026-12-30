@@ -57,7 +57,7 @@ struct JoinLiveGuiTests {
     var webCalls: [(String, [String: String])] = []
     let deps = JoinLive.deps(model: model, configureWeb: { webCalls.append(($0, $1)) })
     let j = JoinServerModel(deps: deps)
-    #expect(!j.undoOffered)
+    #expect(j.undoHost == nil)
 
     j.edit("\u{201C}Relay.Example.COM/join#c=" + Self.code + "\u{201D}.")
     #expect(j.screen.fieldLine == JoinCopy.confirm && j.screen.fieldHost == "relay.example.com")
@@ -78,7 +78,7 @@ struct JoinLiveGuiTests {
     j.send(.undoYes)
     #expect(await pumpUntil(20) { j.screen.phase == .undone(host: "old.example.com") })
     #expect(model.configNow.relayUrl == "auto" && webCalls.count == 2)
-    #expect(!j.undoOffered)
+    #expect(j.undoHost == nil)
   }
 
   @Test func theCommandIsGivenNoAgentSessionMarkers() async throws {

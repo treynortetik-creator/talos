@@ -23,17 +23,6 @@ import type { LedgerRow } from './cards-ledger.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from './context.ts'
 import { configSyncFrame } from './frames-out.ts'
 
-const PLURAL: Record<AlwaysKind, string> = {
-  email: 'emails',
-  message: 'messages',
-  deploy: 'deploys',
-  publish: 'publishing',
-  purchase: 'purchases',
-  push: 'pushing code',
-  generic: 'approvals',
-  schedule: 'schedule changes',
-  config: 'settings changes',
-}
 /** One and many, for a count ("2 pushes"). */
 const COUNT_WORD: Record<AlwaysKind, readonly [string, string]> = {
   email: ['email', 'emails'],
@@ -76,7 +65,8 @@ function recordPass(
   // warn, not info: it survives a warn log level
   ctx.log.warn('always-allow pass', rec)
 }
-export const kindPlural = (k: AlwaysKind): string => PLURAL[k]
+export const kindPlural = (k: AlwaysKind): string =>
+  k === 'publish' ? 'publishing' : k === 'push' ? 'pushing code' : COUNT_WORD[k][1]
 const STOP = `To stop: ${settingsPath('alwaysAllowed')}, or tell me to stop.`
 
 /** The line in the thread for a send made without a card. */

@@ -16,7 +16,7 @@ import { ownProgram } from '@talos-app/testkit'
 import { desktopJsonPath } from '../../src/app-managed.ts'
 import { cmdSupervise, SUPERVISOR_FILES } from '../../src/supervisor/cli.ts'
 import { superviseHost } from '../../src/supervisor/host-platform.ts'
-import { isMacAppHome } from '../../src/supervisor/main-config.ts'
+import { isMacAppHome } from '../../src/supervisor/mac-main.ts'
 
 const roots: string[] = []
 const saved = { platform: superviseHost.platform, path: process.env.PATH, shell: process.env.SHELL }

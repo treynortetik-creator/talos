@@ -5,13 +5,8 @@
 const HEX = '0123456789abcdef'
 
 export async function sha256Hex(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text)
-  const buf = await crypto.subtle.digest(
-    'SHA-256',
-    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
-  )
   let out = ''
-  for (const b of new Uint8Array(buf)) out += HEX[b >> 4] + HEX[b & 15]
+  for (const b of await sha256Bytes(new TextEncoder().encode(text))) out += HEX[b >> 4] + HEX[b & 15]
   return out
 }
 

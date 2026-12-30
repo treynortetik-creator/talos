@@ -20,7 +20,14 @@ import { type MemoryIndexInfoT, projectOf } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { MAIN_LANE, threadOfLane } from '../session-lane.ts'
 import { loadMemoryConfig, memoryJsonMtime } from './config.ts'
-import { buildIndex, NEVER_SINGLE, notesFingerprint, titleAndDescription } from './index-build.ts'
+import {
+  buildIndex,
+  CONNECTORS,
+  INDEX_FORMAT,
+  NEVER_SINGLE,
+  notesFingerprint,
+  titleAndDescription,
+} from './index-build.ts'
 import { atOnce, inPieces, type Steps } from './pieces.ts'
 import { openShareable } from './project-note.ts'
 import { norm } from './reflex-fold.ts'
@@ -37,7 +44,6 @@ const EXCERPT_CHARS = 400
 const READ_BYTES = 16 * 1024
 export const KILL_NAME = 'memory-reflex.off'
 
-const CONNECTORS = new Set(['of', 'the', 'and', 'vs', 'for', 'de', 'van', 'von', 'la', 'di', 'da', 'le', 'du'])
 // capitalised words that open a sentence/command but are not part of a name (the hook's list)
 const OPENERS = new Set(
   `ask tell ping email text call thanks thank hey hi hello cc and see per with from for did does do what who
@@ -300,17 +306,12 @@ const strings = (v: unknown): Set<string> | null =>
       ? new Set(v as string[])
       : null
 
-/**
- * The exclusion `format` the kit's gazetteer builder writes (kit/scripts/wiki-gazetteer.py FORMAT_VERSION, which the hook's GAZ_FORMAT
- * repeats). A file of another format may list a note the current rule hides (it is rebuilt at the next session start, but a headless run
- * does not rebuild), so it is not read at all: no pointers until the rebuilt file is there.
- */
-export const GAZETTEER_FORMAT = 4
-
+// A file of another `INDEX_FORMAT` may list a note the current rule hides (it is rebuilt at the next session start, but a headless
+// run does not rebuild), so it is not read at all: no pointers until the rebuilt file is there.
 function parseGazetteer(raw: unknown): Gazetteer | null {
   if (typeof raw !== 'object' || raw === null) return null
   const o = raw as Record<string, unknown>
-  if (o.version !== 1 || o.format !== GAZETTEER_FORMAT || !Array.isArray(o.notes)) return null
+  if (o.version !== 1 || o.format !== INDEX_FORMAT || !Array.isArray(o.notes)) return null
   const notes: GazNote[] = []
   for (const n of o.notes) {
     if (typeof n !== 'object' || n === null) return null
@@ -434,19 +435,14 @@ const cut = (s: string, n: number) => [...s].slice(0, n).join('')
  * then cut to the caps. The title keeps its parenthetical here (the python hook's line drops it; the parity test strips it).
  * The python hook's `field()`.
  */
-export function pointerFields(
-  note: { t: string; d: string },
-  defuse: (s: string) => string = defuseNote,
-): { title: string; description: string } {
+export function pointerFields(note: { t: string; d: string }): { title: string; description: string } {
   return {
-    title: cut(defuse(cut(note.t, CAP_TITLE * 4)), CAP_TITLE),
-    description: cut(defuse(clip(defuse(cut(note.d, CAP_DESC * 4)), MAX_DESC_WORDS)), CAP_DESC),
+    title: cut(defuseNote(cut(note.t, CAP_TITLE * 4)), CAP_TITLE),
+    description: cut(defuseNote(clip(defuseNote(cut(note.d, CAP_DESC * 4)), MAX_DESC_WORDS)), CAP_DESC),
   }
 }
 
 export type ReflexDeps = {
-  /** The sanitiser (a test injects one that throws: a failure shows no pointers at all). */
-  defuse?: (s: string) => string
   gaz: Gazetteer
   scope: MemoryScope
   /** `root/path` of every note already pointed at in this process; the ones chosen are added. */
@@ -463,14 +459,13 @@ export function notesFor(text: string, deps: ReflexDeps): NotePointer[] {
 }
 
 function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
-  const defuse = deps.defuse ?? defuseNote
   const out: NotePointer[] = []
   const paths = new Set<string>()
   for (const idx of matchNames(text, deps.gaz)) {
     if (out.length >= MAX_POINTERS) break
     const note = deps.gaz.notes[idx] as GazNote
     // a file NAME is note text too: one that carries a tag, an order or a hidden character is never pointed at
-    if (defuse(note.p) !== note.p || note.p.includes('===')) continue
+    if (defuseNote(note.p) !== note.p || note.p.includes('===')) continue
     const at = rootOf(deps.scope, note.p)
     // a note is "seen" under its root-and-path key (this side) or its agent-folder path (the kit hook, which shares the thread list)
     if (!at || deps.seen.has(`${at.root}/${at.rel}`) || deps.seen.has(note.p) || paths.has(note.p)) continue
@@ -496,8 +491,8 @@ function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
     }
     if (body === null) continue
     paths.add(note.p)
-    const { title, description } = pointerFields(now, defuse)
-    out.push({ root: at.root, path: at.rel, title, description, date, excerpt: defuse(excerptOf(body)) })
+    const { title, description } = pointerFields(now)
+    out.push({ root: at.root, path: at.rel, title, description, date, excerpt: defuseNote(excerptOf(body)) })
   }
   // marked only once every pointer was made: a read that throws part way gives none, and none are spent
   for (const p of out) deps.seen.add(`${p.root}/${p.path}`)
@@ -601,13 +596,17 @@ function sentFor(ctx: BridgeContext, stateDir: string, lane: string): Sent {
 }
 
 function saveList(file: string, data: object): boolean {
+  return writeText(file, JSON.stringify(data))
+}
+
+function writeText(file: string, text: string): boolean {
   try {
     const dir = dirname(file)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     if (lstatSync(dir).isSymbolicLink()) return false // never written through a link
     // a temp file made here (never through a link), then renamed over the list: a link planted AT the list is replaced, not followed
     const tmp = `${file}.tmp.${process.pid}.${Math.random().toString(16).slice(2)}`
-    writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flag: 'wx' })
+    writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' })
     renameSync(tmp, file)
     return true
   } catch {
@@ -631,12 +630,6 @@ function flagCorrection(text: string, gaz: Gazetteer, scope: MemoryScope, sent: 
     return /^(?:memory\/)?wiki\//.test(name) ? [name] : []
   })
   if (paths.length) saveList(`${sent.file}.review`, { paths, ts: now })
-}
-
-/** Forgets which notes this process already pointed at, and the files that hold them (tests, and a restart keeps the file). */
-export function forgetPointers(ctx: BridgeContext): void {
-  for (const s of pointed.get(ctx)?.values() ?? []) rmSync(s.file, { force: true })
-  pointed.delete(ctx)
 }
 
 // ---- the bridge's own index (issue 2057) -----------------------------------------------------------------------------------
@@ -729,20 +722,10 @@ function* ensureIndex(
     const disk = peekFile(path).format
     // a file of a newer format is never overwritten; an EMPTY index is never written over an older file either (the kit would not
     // rebuild it: it keeps what it finds at its own format, and the older file is rebuilt by the kit when it is next stale)
-    if (disk !== null && (disk > GAZETTEER_FORMAT || (disk < GAZETTEER_FORMAT && built.notes.length === 0)))
+    if (disk !== null && (disk > INDEX_FORMAT || (disk < INDEX_FORMAT && built.notes.length === 0)))
       inMemory.set(path, parsed)
-    else
-      try {
-        const dir = dirname(path)
-        mkdirSync(dir, { recursive: true, mode: 0o700 })
-        if (lstatSync(dir).isSymbolicLink()) throw new Error('the state folder is a link')
-        const tmp = `${path}.tmp.${process.pid}.${Math.random().toString(16).slice(2)}`
-        writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' })
-        renameSync(tmp, path)
-        inMemory.delete(path)
-      } catch {
-        inMemory.set(path, parsed) // not writable: kept for this process
-      }
+    else if (writeText(path, text)) inMemory.delete(path)
+    else inMemory.set(path, parsed) // not writable: kept for this process
     yield
     gaz = loadGazetteer(path) ?? parsed
     yield

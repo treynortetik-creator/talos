@@ -9,11 +9,8 @@ export type TextUpdate = { turnId: string; itemId: string; text: string; complet
 export type TextCoalescer = {
   /** Adds a delta to an item's buffer and makes sure a flush is due within the window. An empty delta does nothing. */
   append(input: { turnId: string; itemId: string; delta: string }): void
-  /**
-   * Ends one item: sends its last update (completed) now and forgets it. `finalText` wins over the buffer. An item with no text sends
-   * nothing when `emitEmpty` is false (default true). Returns the final text.
-   */
-  complete(input: { turnId: string; itemId: string; finalText?: string; emitEmpty?: boolean }): string
+  /** Ends one item: sends its last update (completed) now, with `finalText` in place of the buffer, and forgets it. An empty text sends nothing. */
+  complete(input: { turnId: string; itemId: string; finalText: string }): void
   /** Ends every item of one turn (changed or not): each sends a completed update now and is forgotten. */
   flushTurn(turnId: string): void
   discardTurn(turnId: string): void
@@ -64,12 +61,9 @@ export function makeTextCoalescer(p: {
       }
       if (timer === null) timer = p.clock.setTimeout(fire, Math.max(1, p.flushMs))
     },
-    complete({ turnId, itemId, finalText, emitEmpty = true }) {
-      const key = keyOf(turnId, itemId)
-      const text = finalText !== undefined ? finalText : (buffers.get(key)?.text ?? '')
-      buffers.delete(key)
-      if (!closed && (emitEmpty || text.length > 0)) p.onUpdate({ turnId, itemId, text, completed: true })
-      return text
+    complete({ turnId, itemId, finalText: text }) {
+      buffers.delete(keyOf(turnId, itemId))
+      if (!closed && text.length > 0) p.onUpdate({ turnId, itemId, text, completed: true })
     },
     flushTurn(turnId) {
       if (!closed) drain((b) => b.turnId === turnId, true)

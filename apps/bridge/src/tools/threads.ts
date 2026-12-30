@@ -37,8 +37,6 @@ export const listThreads: ToolRecord = {
   group: 'core',
   headless: true,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   description:
     'List the threads (id, name, topic, kind, notify, unread). When the owner linked a destination, handoff_to is its thread id. `topic` is the owner\'s "what goes here" line: route by it. `unread` counts owner messages in that thread you have been told about and have not answered or touched yet. Also gives default_thread, where proactive messages go when no thread matches.',
   inputSchema: { type: 'object', properties: {} },
@@ -133,8 +131,6 @@ export const archiveThread: ToolRecord = {
   group: 'core',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   description:
     "Archive an agent-created thread when its topic is finished, after a one-line wrap-up. Fixed and system threads, and the default thread, cannot be archived. At once when the owner spoke to you in the last two hours (nothing shared there since) and the settings lock is off; otherwise they get a card in that thread. The saved file copies are kept. In a thread's own session: only a sub-thread of yours.",
   liveOnly: true,
@@ -237,8 +233,6 @@ export const readThread: ToolRecord = {
   group: 'core',
   headless: true,
   ...WORKER_READS_OWN_THREAD,
-  instructions: null,
-  told: [],
   description: say({
     mac: 'Read recent messages of a thread from the Mac history, oldest first. Useful after compaction. Page back with `before`.',
     linux:

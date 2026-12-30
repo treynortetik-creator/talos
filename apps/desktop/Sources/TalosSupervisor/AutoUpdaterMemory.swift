@@ -42,7 +42,6 @@ extension AutoUpdater {
     let now = hooks.wall()
     if let since = firstHeld(), since <= now { return }
     memoryFirstHeld = now
-    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     guard let d = try? JSONSerialization.data(withJSONObject: ["since": now, "app": options.appVersion ?? ""]) else { return }
     do { try AtomicFile.write(d, to: memoryHeldPath, mode: 0o600) } catch { audit("memory_held_not_written") }
   }

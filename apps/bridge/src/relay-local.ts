@@ -24,18 +24,15 @@ import {
   defaultHealth,
   defaultIsLive,
   ensureEnvFile,
-  newVapidKeys,
-  parseEnvFile,
   parseFlags,
   type RelayLocalDeps,
-  type RelayUnitInput,
   START_WAIT_MS,
   waitHealthy,
 } from './relay-local-core.ts'
 import { launchdBackend } from './relay-local-launchd.ts'
 import { homeFor } from './test-run.ts'
 
-export { DEFAULT_PORT, ensureEnvFile, newVapidKeys, parseEnvFile, type RelayLocalDeps, type RelayUnitInput }
+export { ensureEnvFile, type RelayLocalDeps }
 
 /** The node program: TALOS_NODE, else a Homebrew Node 24 (the relay needs it, and the PATH may name another), else PATH. */
 function pickNode(): string {

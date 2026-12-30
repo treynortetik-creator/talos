@@ -113,10 +113,6 @@ def snapshot_prompt(cfg, jid):
     return None
 
 
-def read_jobs(cfg):
-    return C.load_jobs(cfg)
-
-
 def write_jobs(cfg, jobs):
     """Validate every record, snapshot the current file into history/jobs/, then replace jobs.json atomically. Caller holds the lock."""
     for j in jobs:
@@ -181,7 +177,7 @@ def backfill_tools(cfg, job, rec=None):
         if rec.get("content_hash") != C.job_content_hash(cfg, job):
             return rec
         with jobs_lock(cfg):
-            cur = next((j for j in read_jobs(cfg) if isinstance(j, dict) and j.get("id") == job["id"]), None)
+            cur = next((j for j in C.load_jobs(cfg) if isinstance(j, dict) and j.get("id") == job["id"]), None)
             rec = C.read_approved(cfg, job["id"])
             if cur is None or rec is None or rec["content_hash"] != C.job_content_hash(cfg, cur):
                 return rec
@@ -199,7 +195,7 @@ def approve_on_disk(cfg, jid, via, content_hash=None):
     """'Approve as it is on disk' (UI, adopt, migrate): approve a job as it now stands. With `content_hash` the approval is bound
     to what the owner looked at: if the files moved since, it is refused (schedule_conflict) instead of approving unseen text."""
     with jobs_lock(cfg):
-        job = next((j for j in read_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None)
+        job = next((j for j in C.load_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None)
         if job is None:
             raise WriteError("not_found", "no such job")
         if content_hash is not None and content_hash != C.job_content_hash(cfg, job):
@@ -431,7 +427,7 @@ def _apply_set(job, n, now_s):
     return new
 
 
-def _final_checks(job):
+def _final_checks(cfg, job):
     """Rules every stored record must satisfy, whoever wrote it."""
     try:
         C.validate_job_record(job)
@@ -439,18 +435,8 @@ def _final_checks(job):
         raise invalid("permissions" if "restricted" in str(e) else "runner", str(e))
     if C.job_runner(job) is None:
         raise invalid("runner", "a job that is neither in_session nor headless can never run")
-    if job.get("restricted") is True and job.get("in_session") is True:
-        raise invalid("runner", "a restricted job runs headless; it cannot run in the live session")
-
-
-def _check_times_runner(cfg, job):
-    """A job with `times` cannot be armed as one cron entry, so it cannot run in a live session under the hook runner."""
     if C.is_times(job) and job.get("in_session") is True and cfg.get("session_runner") != "talos":
         raise invalid("runner", "a job with times can run in a live session only when session_runner is talos; use runner headless, or switch the session runner")
-
-
-def _check_once_runner(cfg, job):
-    """A one-shot that runs only in the session is armed by no cron entry and skipped by the hook, so the hook runner cannot fire it."""
     if job.get("once") and job.get("in_session") is True and job.get("headless") is not True and cfg.get("session_runner") != "talos":
         raise invalid("runner", "a one-shot with runner session can fire only when session_runner is talos; use runner headless, or switch the session runner")
 
@@ -479,9 +465,7 @@ def plan_change(cfg, change, jobs):
         if n["id"] in by_id or os.path.exists(os.path.join(cfg["jobs_dir"], n["id"])):
             raise WriteError("schedule_conflict", "a job with that id already exists", [{"path": "draft.id", "message": "already exists"}])
         rec = _build_record(cfg, n, now_s)
-        _final_checks(rec)
-        _check_times_runner(cfg, rec)
-        _check_once_runner(cfg, rec)
+        _final_checks(cfg, rec)
         prompt = n["prompt"].encode("utf-8")
         norm = {"op": "create", "draft": dict((k, n[k]) for k in DRAFT_KEYS + OPTIONAL_DRAFT_KEYS if k in n and (n[k] is not None or k in DRAFT_KEYS))}
         return norm, {"op": op, "id": n["id"], "old": None, "new": rec, "prompt": prompt, "etag": C.record_etag(rec, prompt, b"")}
@@ -528,9 +512,7 @@ def plan_change(cfg, change, jobs):
             f["path"] = "set." + f["path"]
         raise
     new = _apply_set(old, n, now_s)
-    _final_checks(new)
-    _check_times_runner(cfg, new)
-    _check_once_runner(cfg, new)
+    _final_checks(cfg, new)
     norm_set = dict((k, n[k]) for k in DRAFT_KEYS + OPTIONAL_DRAFT_KEYS if k in n)
     prompt = n["prompt"].encode("utf-8") if "prompt" in n else None
     pb = prompt if prompt is not None else C._read_bytes(C.prompt_file(cfg, jid))
@@ -555,24 +537,24 @@ def preview(cfg, plan):
 
 def validate_change(cfg, change):
     """The dry run: {ok, normalized, preview, expected_etag}. Never writes."""
-    normalized, plan = plan_change(cfg, change, read_jobs(cfg))
+    normalized, plan = plan_change(cfg, change, C.load_jobs(cfg))
     return {"ok": True, "normalized": normalized, "preview": preview(cfg, plan), "expected_etag": plan["etag"]}
 
 
 # --------------------------------------------------------------------------- the single writer
-def apply_change(cfg, change, expected_etag, via="api_apply", normalized_only=True):
+def apply_change(cfg, change, expected_etag):
     """Apply one change under the jobs flock: re-validate, refuse if the change is not already normalized or if the etag it
     would produce is not `expected_etag`, then write the prompt (byte-exact), jobs.json and the approved record together.
     Returns {"ok": True, "etag": <new etag or None for delete>}."""
     with jobs_lock(cfg):
-        jobs = read_jobs(cfg)
+        jobs = C.load_jobs(cfg)
         normalized, plan = plan_change(cfg, change, jobs)
-        if normalized_only and normalized != change:
+        if normalized != change:
             raise WriteError("schedule_invalid", "the change is not normalized; send the `normalized` value validate returned",
                              [{"path": "", "message": "not normalized"}])
         if expected_etag != plan["etag"]:
             raise WriteError("schedule_conflict", "the result would not have the expected etag", [{"path": "expected_etag", "message": "mismatch"}])
-        execute(cfg, plan, jobs, via)
+        execute(cfg, plan, jobs, "api_apply")
         job = plan["new"]
         return {"ok": True, "id": plan["id"], "etag": C.job_etag(cfg, job) if job is not None else None}
 
@@ -739,7 +721,7 @@ def delete_files(cfg, jid, jobs):
 def disable(cfg, jid):
     """Switch a job off (enabled:false) under the lock. It is not an approval: a held job stays held."""
     with jobs_lock(cfg):
-        jobs = read_jobs(cfg)
+        jobs = C.load_jobs(cfg)
         job = next((j for j in jobs if isinstance(j, dict) and j.get("id") == jid), None)
         if job is None:
             raise WriteError("not_found", "no such job")
@@ -755,7 +737,7 @@ CONFIG_KEYS = {"session_runner": ("hook", "talos"), "approval_required": (True, 
 
 
 def both_jobs(cfg):
-    return [j["id"] for j in read_jobs(cfg) if isinstance(j, dict) and C.job_runner(j) == "both"]
+    return [j["id"] for j in C.load_jobs(cfg) if isinstance(j, dict) and C.job_runner(j) == "both"]
 
 
 def set_config(cfg, values):
@@ -785,7 +767,7 @@ def set_config(cfg, values):
                 raise WriteError("both_jobs_remain", "these jobs run in the session with a background backup; make each one session or headless first: " + ", ".join(blockers),
                                  [{"path": b, "message": "runner is both"} for b in blockers])
         if clean.get("session_runner") == "hook":
-            stuck = [j["id"] for j in read_jobs(cfg) if isinstance(j, dict) and C.is_times(j) and j.get("in_session") is True]
+            stuck = [j["id"] for j in C.load_jobs(cfg) if isinstance(j, dict) and C.is_times(j) and j.get("in_session") is True]
             if stuck:
                 raise WriteError("schedule_invalid", "these jobs have several times a day and run in the live session, which only the talos runner can do; change each one first: " + ", ".join(stuck),
                                  [{"path": b, "message": "times job in a session"} for b in stuck])

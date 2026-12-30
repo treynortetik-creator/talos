@@ -30,8 +30,6 @@ export const memoryNoteReadTool: ToolRecord = {
   group: 'worker',
   headless: false,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   description:
     "Read one of the owner's own notes (a `notes` pointer from read_inbound gives root and path). Read it before you answer about the name it was given for. Read only.",
   inputSchema: {

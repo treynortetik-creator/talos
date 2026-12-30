@@ -5,14 +5,14 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { canBeDedicated, McpAllowList } from '@talos-app/protocol'
+import { canBeDedicated, isMcpConnector, MCP_NEVER_OPEN, McpAllowList } from '@talos-app/protocol'
+import { claudeConfigDir } from '../claude-dir.ts'
 import type { BridgeEnv } from '../config.ts'
 import { paths } from '../config.ts'
 import { ConfigFile } from '../config-file.ts'
 import { checkWorkerFolder } from '../worker/patch-check.ts'
-import { claudeConfigDir } from './fence.ts'
 import { checkLeadFolder, initLeadFolder, LEAD_MARKER, LeadError, leadCheckNotes } from './init.ts'
-import { isClaudeAiConnector, LEAD_NEVER_MCP, type LeadProfile } from './settings.ts'
+import type { LeadProfile } from './settings.ts'
 
 export const LEAD_USAGE =
   'usage: talos-app lead init <thread-id> --folder <dir> [--agent-dir <dir>] [--protect <dir>]... [--mcp <name,name>] [--sandbox | --light] [--remove-stopgap] | lead check <folder> [--agent-dir <dir>]'
@@ -86,7 +86,7 @@ export function cmdLead(
       talosHome,
       home,
       claudeDir,
-      allowListOf(folder, env.home, home, talosHome),
+      allowListOf(folder, home, talosHome),
     )
     for (const p of problems) io.err(`lead check: ${p}`)
     const { profile, notes } = leadCheckNotes(folder)
@@ -141,14 +141,14 @@ export function cmdLead(
     )
     return 2
   }
-  const connector = picks?.find(isClaudeAiConnector)
+  const connector = picks?.find(isMcpConnector)
   if (connector) {
     io.err(
       `talos-app: claude.ai connectors cannot be on a lead's list (${connector}): a lead's settings turn them all off with disableClaudeAiConnectors, which holds from every settings scope, so nothing can turn one back on. Use a server from your own MCP config instead.\n${LEAD_USAGE}`,
     )
     return 2
   }
-  const never = picks?.find((n) => (LEAD_NEVER_MCP as readonly string[]).includes(n))
+  const never = picks?.find((n) => (MCP_NEVER_OPEN as readonly string[]).includes(n))
   if (never) {
     io.err(
       `talos-app: ${never} can never be on a lead's list: the browser and screen tools are always denied.\n${LEAD_USAGE}`,
@@ -232,10 +232,10 @@ export function cmdLead(
 }
 
 /** The thread's MCP allow list, read from the config through the lead folder's marker. None known reads as the empty list. */
-function allowListOf(folder: string, talosHomePath: string, home: string, talosHome: string): string[] {
+function allowListOf(folder: string, home: string, talosHome: string): string[] {
   try {
     const marker = JSON.parse(readFileSync(join(folder, LEAD_MARKER), 'utf8')) as { thread?: string }
-    const file = new ConfigFile(paths(talosHomePath).configJson, { roots: { home, talosHome } })
+    const file = new ConfigFile(paths(talosHome).configJson, { roots: { home, talosHome } })
     return file.load().threads.find((t) => t.id === marker.thread)?.session_opts?.mcp_allow ?? []
   } catch {
     return []

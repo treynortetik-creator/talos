@@ -12,8 +12,6 @@ export const noAnswer: ToolRecord = {
   group: 'core',
   headless: false,
   ...OWN_THREAD,
-  instructions: null,
-  told: [],
   description:
     'Say that the owner message(s) you read in a thread need no answer (a thanks, or already answered). Posts nothing; it only settles them so Talos does not nudge you.',
   inputSchema: {

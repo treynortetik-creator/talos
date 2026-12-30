@@ -40,8 +40,6 @@ public struct PythonInstaller: Sendable {
   public var run: @Sendable ([String]) -> RunResult = { PythonInstaller.limitedRun($0, limit: PythonInstaller.startLimit) }
   /// Why the app holding the bundled tree fails its signature check, or nil. Asked before anything is copied out of it.
   public var verifyApp: @Sendable (String) -> String? = { WorkerHook.sealProblem(bundlePath: $0, isThisProcess: true) }
-  /// Take the Mac-wide lock (off only in a test of what happens without it).
-  public var useLock = true
   /// How long to wait for another copy of Talos that is making the python.
   public var lockWait: Double = 120
   /// Called after the copy is made and checked, just before it is put in place (a test holds two installers here).
@@ -175,28 +173,22 @@ public struct PythonInstaller: Sendable {
     if let why = BundledPython.parentProblem(of: home, uid: uid, entry: entry) {
       return .failed("Talos did not put its python in \(home): \(why).")
     }
-    var lockFd: Int32?
-    if useLock {
-      guard let fd = takeLock(home) else {
-        // another Talos has held the lock for the whole wait. A copy that is already there and is exactly the bundled tree, and starts, is
-        // used as it is (nothing is written without the lock); anything else waits for the other one.
-        if let id = Self.identity(of: bundledTree) {
-          let dest = BundledPython.installFolder(appHome: home)
-          if (try? fm.destinationOfSymbolicLink(atPath: dest)) == nil, fm.fileExists(atPath: dest) {
-            if Self.identity(of: dest) == id, !Self.isQuarantined(dest), starts(dest), let py = BundledPython.interpreter(inFolder: dest),
-              BundledPython.parentProblem(of: dest, uid: uid, entry: entry) == nil
-            { return .ready(python: py) }
-          }
+    guard let lockFd = takeLock(home) else {
+      // another Talos has held the lock for the whole wait. A copy that is already there and is exactly the bundled tree, and starts, is
+      // used as it is (nothing is written without the lock); anything else waits for the other one.
+      if let id = Self.identity(of: bundledTree) {
+        let dest = BundledPython.installFolder(appHome: home)
+        if (try? fm.destinationOfSymbolicLink(atPath: dest)) == nil, fm.fileExists(atPath: dest) {
+          if Self.identity(of: dest) == id, !Self.isQuarantined(dest), starts(dest), let py = BundledPython.interpreter(inFolder: dest),
+            BundledPython.parentProblem(of: dest, uid: uid, entry: entry) == nil
+          { return .ready(python: py) }
         }
-        return .failed("Another copy of Talos is setting up its python, or \(home)/.python.lock could not be used. Try again in a moment.")
       }
-      lockFd = fd
+      return .failed("Another copy of Talos is setting up its python, or \(home)/.python.lock could not be used. Try again in a moment.")
     }
     defer {
-      if let lockFd {
-        flock(lockFd, LOCK_UN)
-        close(lockFd)
-      }
+      flock(lockFd, LOCK_UN)
+      close(lockFd)
     }
     sweep(home)
     guard let bundledId = Self.identity(of: bundledTree) else { return .failed("The python inside this Talos could not be read, so Talos did not use it.") }

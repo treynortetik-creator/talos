@@ -3,8 +3,9 @@
 // thread's `ToolAsks.askOwner`, so they share the permission card's path: the same hub socket and proof, a nonce per ask, and a withdraw
 // (turn end, park, stop, exit, abort) that takes the card down. Nothing here answers for the owner: no card, no consent (the resume dialog is no consent, only a choice of how to read).
 // Order and answers follow T3 Code's ClaudeAdapterV2 (onUserDialog, onElicitation).
+import { stripVTControlCharacters } from 'node:util'
 import type { CanUseTool, Options } from '@anthropic-ai/claude-agent-sdk'
-import { dialogCancelLine } from './ask-dialog.ts'
+import { clipUnits } from '@talos-app/protocol'
 import { claudeMcpElicitationAcceptance, elicitationRefusalLine, elicitationResult } from './ask-elicitation.ts'
 import { canUseToolFor, type ToolAsks } from './can-use-tool.ts'
 
@@ -29,7 +30,8 @@ export function askCallbacks(
     supportedDialogKinds: SUPPORTED_DIALOG_KINDS,
     onUserDialog: async (request) => {
       if (request.dialogKind !== 'resume_return') {
-        audit(dialogCancelLine(request.dialogKind))
+        const kind = clipUnits(stripVTControlCharacters(request.dialogKind).replace(/\s+/gu, ' ').trim(), 64)
+        audit(`Cancelled unsupported dialog ${kind || '(unnamed)'}.`)
         return { behavior: 'cancelled' }
       }
       // A long-parked thread is read whole, as with "Keep full history": no question about tokens holds up the first message back.

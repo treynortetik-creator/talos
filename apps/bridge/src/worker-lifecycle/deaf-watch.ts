@@ -4,9 +4,6 @@
 // the steps returned. The waits come from the protocol's constants when it is built, never copied here.
 
 import { DEAF_NEEDS_YOU_AFTER_S, DEAF_NOTICE_AFTER_S } from '@talos-app/protocol'
-import { DEAF_WHYS, type DeafLook, isDeaf } from '../supervisor/deaf-look.ts'
-
-export { DEAF_WHYS, type DeafLook, isDeaf }
 
 export type DeafStep = { kind: 'notice' } | { kind: 'recovered'; sinceWall: number }
 

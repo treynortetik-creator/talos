@@ -1,8 +1,7 @@
 import Foundation
 import TalosDesktopCore
 
-/// Main's development-channels warning as a Needs-you offer (owner, 2026-11-07: "let's see if we can make it pop up as a Talos card I can
-/// agree or decline"). When `AutoConfirmGuard` refuses the warning (every kind of refusal, a changed launch included), the refusal is offered:
+/// Main's development-channels warning as a Needs-you offer. When `AutoConfirmGuard` refuses the warning (every kind of refusal, a changed launch included), the refusal is offered:
 /// `status.devDialog` is the Mac popup's item (SupervisorDevPopup.swift: the path while Main is stuck), and goes into `workers.json` as
 /// `supervisor.main_dialog` (`WorkerManager`) for a bridge that does run. For Main the bridge is Main's own child (an MCP server of its claude
 /// process), so while Main sits on this warning NO bridge runs and no card is posted: the popup, plus one line to the phone from the Mac

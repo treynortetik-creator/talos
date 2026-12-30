@@ -31,12 +31,7 @@ import re, pathlib
 t = pathlib.Path('templates/CLAUDE.md.tmpl').read_text()
 for tok in set(re.findall(r'\{\{[A-Z_]+\}\}', pathlib.Path('SETUP-INTERVIEW.md').read_text())):
     t = t.replace(tok, 'FILLED')
-lines, out, skip = t.splitlines(True), [], False
-for l in lines:                                   # legacy: older templates had a section 0
-    if l.startswith('## 0') or re.match(r'^##?\s*0[.\s—-]', l): skip = True; continue
-    if skip and re.match(r'^##\s+[1-9]', l): skip = False
-    if not skip: out.append(l)
-pathlib.Path('CLAUDE.md').write_text(''.join(out))
+pathlib.Path('CLAUDE.md').write_text(t)
 PY
 mkdir -p memory .learnings .claude wiki/concepts
 cp templates/dot-claude/settings.json .claude/settings.json

@@ -9,8 +9,6 @@ export const browserImportLogins: ToolRecord = {
   group: 'browser',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description:
     "Copy the owner's Chrome logins (cookies) into the browser panel, when they ask for it or keep hitting login pages. Shows a card where they pick a Chrome profile; macOS asks them once, Talos imports and writes the count on the card. You do nothing more. Needs the browser panel running on their Mac.",

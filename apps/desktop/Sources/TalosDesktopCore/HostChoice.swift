@@ -56,7 +56,4 @@ public enum HostChoice {
     guard choice == .tmux, !tmuxUsable else { return nil }
     return "tmux 3.2 or newer was not found, so Talos will use its own terminal until it is installed."
   }
-
-  /// The choice the saved file holds, or nil for a value this build doesn't know (a newer build wrote it).
-  public static func parse(_ raw: String) -> DesktopConfig.Host? { DesktopConfig.Host(rawValue: raw) }
 }

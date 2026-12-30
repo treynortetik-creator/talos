@@ -56,14 +56,6 @@ public struct ClaudeUpgrader: Sendable {
     run = { argv, limit in MacProxy.eitherWay(env) { SetupChildren.shared.run(argv, env: ClaudeInstaller.minimalEnv($0), timeout: limit) } }
   }
 
-  /// Built from the supervisor's own start environment and config (the same `launchEnv` and `claude_path` a start of Main uses).
-  public init(supervisor: Supervisor, installer: ClaudeInstaller?, lockPath: String? = nil, log: @escaping @Sendable (String) -> Void = { _ in }) {
-    let ctx = supervisor.mainClaudeContext()
-    self.init(
-      env: ctx.env, claudePath: supervisor.currentConfig().claudePath, home: ctx.env["HOME"] ?? NSHomeDirectory(), installer: installer,
-      lockPath: lockPath, log: log)
-  }
-
   /// nil: Claude Code is there and new enough. Otherwise what to tell the owner (plain words, for Retry). `say` gets the progress line
   /// for the setup window. A minimum that could not be read is a failure: nothing is judged against a number nobody knows.
   public func ensure(minimum: String?, say: @Sendable (String) -> Void) -> String? {

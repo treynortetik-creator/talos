@@ -14,7 +14,7 @@ import { type RelayHttp, RelayHttpError } from '../relay-http.ts'
 import { openSecretStore } from '../secrets/store.ts'
 import { isStatusBody } from './fleet-follower.ts'
 import { PeerLedger } from './ledger.ts'
-import { fail, type LinkCliDeps, parseCap, runLink } from './link-cli.ts'
+import { badPeerName, fail, type LinkCliDeps, parseCap, runLink } from './link-cli.ts'
 import {
   addInboundPeer,
   damagedMayBe,
@@ -253,11 +253,8 @@ export async function cmdPeer(
       io.err(PEER_USAGE)
       return 2
     }
-    if (!PeerName.safeParse(name).success)
-      return fail(
-        io,
-        `"${name}" is not a name a linked agent can have: lower case letters, digits and hyphens, starting with a letter, and not a reserved word such as owner or agent.`,
-      )
+    const bad = badPeerName(io, name)
+    if (bad !== undefined) return bad
     if (given !== name) io.out(`Using the name "${name}" (names are lower case).`)
     return name
   }

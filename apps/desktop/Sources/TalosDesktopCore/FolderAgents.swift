@@ -60,12 +60,6 @@ public struct FolderAgent: Equatable, Sendable {
   public var oldKitSign: Bool
   /// What Stop would signal.
   public var stop: OtherTarget?
-  public init(
-    pid: Int32, pgid: Int32, cwd: String, tmuxSession: String? = nil, oldKitSign: Bool = true, stop: OtherTarget? = nil
-  ) {
-    (self.pid, self.pgid, self.cwd, self.tmuxSession, self.oldKitSign, self.stop) =
-      (pid, pgid, cwd, tmuxSession, oldKitSign, stop)
-  }
 
   /// "a background window named “x”": where it runs, in words the owner can find.
   public var runsIn: String? {

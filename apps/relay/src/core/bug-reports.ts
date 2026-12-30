@@ -160,23 +160,15 @@ export function loadBugReport(d: Deps, id: string): { post: StoredPost; image: B
 export async function ownReportProblem(
   services: RelayServices,
   post: StoredPost,
-  image: Buffer,
-  opts: { id?: string; screenshot?: AttachmentRefT; attach?: boolean } = {},
+  opts: { id: string; screenshot: AttachmentRefT; attach: boolean },
 ): Promise<ProblemT> {
   const r = post.report
   const v = r.versions
   const now = services.clock.now()
   const at = Date.parse(post.ts)
   const full = r.expected ? `${r.what_went_wrong}\n\nExpected: ${r.expected}` : r.what_went_wrong
-  const screenshot =
-    opts.screenshot ??
-    (await services.media.put({
-      bytes: image,
-      mime: post.image_type,
-      name: `bug-report.${post.image_type === 'image/png' ? 'png' : 'jpg'}`,
-    }))
   const draft: ProblemT = {
-    id: opts.id ?? post.id,
+    id: opts.id,
     source: 'web',
     kind: 'owner',
     fingerprint: '0'.repeat(32),
@@ -194,7 +186,7 @@ export async function ownReportProblem(
     routes: r.routes?.length ? r.routes : r.screen ? [r.screen.slice(0, PROBLEM_LIMITS.routeChars)] : [],
     steps: full.slice(0, PROBLEM_LIMITS.stepsChars),
     truncated: full.length > PROBLEM_LIMITS.stepsChars,
-    screenshot,
+    screenshot: opts.screenshot,
     ...(opts.attach ? { attached: ownAttached(r) } : {}),
   }
   const clean = scrubProblem(draft)
@@ -301,7 +293,7 @@ async function queueOnce(
     name: `bug-report.${post.image_type === 'image/png' ? 'png' : 'jpg'}`,
   })
   const attach = rt.hub.bridgeFeatures.has(PROBLEMS_OWN_ATTACHED_FEATURE)
-  let p = await ownReportProblem(services, post, image, { id: problemId, screenshot, attach })
+  let p = await ownReportProblem(services, post, { id: problemId, screenshot, attach })
   let frameId: string
   for (;;) {
     frameId = fresh ? deliveryId(services.clock.now()) : (known ?? problemId)
@@ -312,7 +304,7 @@ async function queueOnce(
     if (problemId !== post.id || known !== null) throw new Error('another problem holds its frame id')
     problemId = deliveryId(services.clock.now())
     known = null
-    p = await ownReportProblem(services, post, image, { id: problemId, screenshot, attach })
+    p = await ownReportProblem(services, post, { id: problemId, screenshot, attach })
   }
   await rt.hub.toBridge(
     { type: 'problem.item', id: frameId, problem: p },
@@ -374,18 +366,12 @@ async function queueReport(
 /**
  * Queues one stored report to this relay's own bridge (a durable `problem.item`: sent at once if the Mac is online, else on its
  * next hello) and marks the row, in one transaction with the frame. A frame already stored under the id it would be queued
- * under must hold this same report, or it is refused. `fresh` is for an operator who asks to send a report again (`requeue`): a
- * NEW frame id for the same problem, because the Mac has seen the first frame's id and would only confirm it, and a report it
- * filed without its picture could never be repaired. A failure leaves the mark empty, so the reconcile tries again. Returns
- * whether it was queued.
+ * under must hold this same report, or it is refused. A failure leaves the mark empty, so the reconcile tries again. Returns
+ * whether it was queued. `requeue` sends a report again under a NEW frame id: the Mac has seen the first frame's id and would
+ * only confirm it, and a report it filed without its picture could never be repaired.
  */
-export async function queueToBridge(
-  services: RelayServices,
-  post: StoredPost,
-  image: Buffer,
-  opts: { fresh?: boolean } = {},
-): Promise<boolean> {
-  return (await queueReport(services, post, image, opts.fresh === true)) === 'queued'
+export async function queueToBridge(services: RelayServices, post: StoredPost, image: Buffer): Promise<boolean> {
+  return (await queueReport(services, post, image, false)) === 'queued'
 }
 
 /**
@@ -606,7 +592,6 @@ async function sendWebhook(
             'content-length': Buffer.byteLength(body),
           },
           lookup: pinnedLookup(allowLocal) as never,
-          timeout: BUG_WEBHOOK_TIMEOUT_MS,
         },
         (res) => {
           // only the status matters: the answer is not read, and the connection is closed at once (a receiver that
@@ -616,10 +601,8 @@ async function sendWebhook(
           res.destroy()
         },
       )
-      // `timeout` is an idle limit only: a receiver that sends a byte every few seconds would never trip it. This is the
-      // limit for the whole exchange, connect to status line.
+      // the limit for the whole exchange, connect to status line, so a receiver that sends a byte every few seconds cannot hold it
       const whole = setTimeout(() => req.destroy(new Error('timeout')), BUG_WEBHOOK_TIMEOUT_MS)
-      req.on('timeout', () => req.destroy(new Error('timeout')))
       req.on('error', (e) => {
         clearTimeout(whole)
         reject(e)

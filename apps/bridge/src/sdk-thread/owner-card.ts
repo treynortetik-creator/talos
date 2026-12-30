@@ -6,6 +6,7 @@
 import { createConnection, type Socket } from 'node:net'
 import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
 import {
+  clipUnits,
   HUB_PERM_NOTE_MAX,
   HubPermResult,
   type SdkApprovalDecisionT,
@@ -18,7 +19,6 @@ import { approvalPresentation, approvalPrompt, describeSuggestions } from './ask
 import { otherLine } from './ask-line.ts'
 import { answersFromCard, anyAnswered } from './ask-questions.ts'
 import type { ToolAsk, ToolAskSink, ToolAsks } from './can-use-tool.ts'
-import { cutUtf16 } from './text-cut.ts'
 import type { ApprovalState } from './trace.ts'
 
 const LINE_MAX = 600_000
@@ -108,7 +108,6 @@ export function cardNote(a: ToolAsk): { note: string; once: string; prompt: stri
   const req = asRequest(a)
   const prompt = approvalPrompt(req)
   const shown = approvalPresentation({ permissionMode: a.mode ?? 'default', prompt, ask: req })
-  const sessionAllowed = shown.options === undefined || shown.options.some((o) => o.decision === 'acceptForSession')
   const changes = describeSuggestions(a.fallbackRule ? [] : a.updates)
   const override =
     shown.fullAccessOverride === undefined
@@ -127,13 +126,13 @@ export function cardNote(a: ToolAsk): { note: string; once: string; prompt: stri
     ]
       .filter((x): x is string => x !== null)
       .join(' ')
-  let session = offerOf(a) !== undefined && sessionAllowed && a.defaultToNo !== true
+  let session = offerOf(a) !== undefined && a.defaultToNo !== true
   let head = build(session)
   if (head.length > HEAD_CAP) {
     session = false
-    head = cutUtf16(build(false), HEAD_CAP)
+    head = clipUnits(build(false), HEAD_CAP)
   }
-  const why = shown.reason ? cutUtf16(`Why it asked: ${shown.reason}.`, REASON_CAP) : ''
+  const why = shown.reason ? clipUnits(`Why it asked: ${shown.reason}.`, REASON_CAP) : ''
   const once = [a.defaultToNo ? LOOK_CLOSELY : null, override, why].filter(Boolean).join(' ')
   return { note: [head, why].filter(Boolean).join(' '), once, prompt, session }
 }

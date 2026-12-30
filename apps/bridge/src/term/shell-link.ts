@@ -158,9 +158,6 @@ class ShellLink implements ShellSource {
   size() {
     return { cols: this.cols, rows: this.rows }
   }
-  offset() {
-    return this.streamAt
-  }
   onOutput(cb: (d: Uint8Array) => void) {
     this.outCbs.push(cb)
     // what arrived in the same read as `opened`, before anyone listened

@@ -44,7 +44,7 @@ export type WorkerPortPieces = {
   findTranscript: (agentDir: string, sessionId: string, claudeDir: string) => string | null
   newSessionId: () => string
   /** `claude agents --json` with this environment; null when it cannot be read (cli.ts). Tells which conversation a pane runs. */
-  listAgents?: (env: Record<string, string>) => Promise<AgentEntry[] | null>
+  listAgents: (env: Record<string, string>) => Promise<AgentEntry[] | null>
   updateGovernor: () => string | null
   releaseId: () => string
   signInCard: () => SignInCardState
@@ -112,12 +112,7 @@ export function workerPortFor(a: WorkerPortPieces): WorkerPort {
       sessionSaved: (cwd, id, env) => a.sessionSaved(cwd, id, a.claudeDirOf(env, userHome)),
       transcriptPath: (cwd, id, env) => a.findTranscript(cwd, id, a.claudeDirOf(env, userHome)),
       newSessionId: a.newSessionId,
-      ...(a.listAgents
-        ? {
-            liveSessionId: async (pid: number, env: Record<string, string>) =>
-              interactiveEntry((await a.listAgents?.(env)) ?? [], pid)?.sessionId ?? null,
-          }
-        : {}),
+      liveSessionId: async (pid, env) => interactiveEntry((await a.listAgents(env)) ?? [], pid)?.sessionId ?? null,
     },
     platform: {
       home,

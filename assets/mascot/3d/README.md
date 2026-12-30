@@ -42,7 +42,7 @@ The clips, their frames and whether they loop are the `CLIPS` table in `talos_cl
   All clips share one crop, so clips can be swapped in place.
 - `../web/talos-<clip>.webm` (VP9 + alpha, Chrome/Edge/Firefox) and `../web/talos-<clip>.mov` (HEVC + alpha, Safari): the lightest way to play a clip.
   Use `<video autoplay muted playsinline loop>` with both as `<source>`s, `.mov` first (`type="video/mp4; codecs=hvc1"`).
-  `rounds`, `thinking`, `wave` and `talking-glow` are build output, not committed: the app does not play them.
+  `thinking`, `wave` and `talking-glow` are build output, not committed: the app does not play them.
 - `../web/talos-<clip>.webp` (build output, not committed): animated WebP at 192 px, a fallback for `<img>`. `../web/sizes.json`: the size of every web asset.
 - `../preview/talos-<clip>-preview.mp4`: each clip on terracotta, labelled.
 - `../contact-sheet.png`: every clip, six frames each.
@@ -57,7 +57,6 @@ python3 assets/mascot/3d/tools/atlas.py build     # renders, finishes and packs 
 python3 assets/mascot/3d/tools/check_atlas.py     # exit 0 = pass; its header lists every check
 python3 assets/mascot/3d/tools/atlas.py build --season christmas   # the Christmas set (hat on, crest hidden) into Resources/companion/christmas, same layout
 python3 assets/mascot/3d/tools/check_atlas.py apps/desktop/Resources/companion/christmas     # its checks: the hat's felt red joins the palette
-python3 assets/mascot/3d/tools/atlas_proof.py sheet <dir> <out.png> <photo.jpg>   # every state at 1:1 on white, black and a photo
 python3 assets/mascot/3d/tools/atlas_proof.py real <dir> <out_dir> <photo.jpg>    # real size: open in Preview at "Actual Size"
 python3 -m unittest discover -s assets/mascot/3d/tools -p 'test_atlas.py'         # the unit tests; each one goes red on the art it guards
 ```
@@ -107,8 +106,7 @@ What each clip does is said in `talos_clips.py`; its row, frames and times are i
 idle stance, so it cuts to Idle with no pop. Props are rigid parts in `talos_build.py`: add a new one after every older part, so no older part's ID
 changes, and hide it unless a pose shows it. The tree sheet and its two clips exist only in `christmas/`.
 
-`tools/atlas.py build --only life` (or `loops`, `acts`, `tree`) renders just that sheet and writes no manifest; `tools/life_sheet.py` makes labelled
-contact sheets.
+`tools/atlas.py build --only life` (or `loops`, `acts`, `tree`) renders just that sheet and writes no manifest.
 
 The rendered bytes differ a little between machines, so a sheet is committed from one machine and compared with `same_art`, never byte for
 byte. Every sheet is held to 19 MiB decoded, which is why the acts are on two. `peek` and the tree keep one shared window in every cell
@@ -131,6 +129,6 @@ The Christmas idle has its own gaze sheet, `talos-christmas-head-angles.webp`: t
 
 ## Seasonal web clips
 
-Preview one Christmas sample with `TALOS_SEASONAL=1 CLIPS=christmas_idle bash assets/mascot/3d/build.sh` in a render checkout. Get the owner's approval on that sample before rendering the set. The optional actions are `christmas_idle`, `christmas_present`, `lie_down`, `sleep_breathe`, `get_up`, `idle_glance`, `idle_nod`, and `idle_stretch`. Christmas hat variants of the transitions and two of the idles are `christmas_lie_down`, `christmas_get_up`, `christmas_sleep_breathe`, `christmas_idle_nod` and `christmas_idle_stretch` (the hat version of `idle_glance` is `christmas_idle`); each is the plain clip with the crest hidden and the Santa hat shown (`santa()` in `talos_clips.py`).
+Preview one Christmas sample with `TALOS_SEASONAL=1 CLIPS=christmas_idle bash assets/mascot/3d/build.sh` in a render checkout. Get the owner's approval on that sample before rendering the set. The optional actions are `christmas_idle`, `christmas_present`, `lie_down`, `sleep_breathe` and `get_up`. Christmas hat variants of the transitions and two of the idles are `christmas_lie_down`, `christmas_get_up`, `christmas_sleep_breathe`, `christmas_idle_nod` and `christmas_idle_stretch` (the hat version of `idle_glance` is `christmas_idle`); each is the plain clip with the crest hidden and the Santa hat shown (`santa()` in `talos_clips.py`).
 
 The web picker in `apps/web/src/ui/mascotClips.ts` plays a pose or a seasonal look only if its stem is listed in `mascotArt`; otherwise it plays the ordinary pose, never another pose's clip. Keep `mascotArt` equal to the posters under `apps/web/public/brand/mascot`. To publish approved art, add its PNG poster and alpha MOV/WebM files there as `talos-<stem>.*` (and the same WebM, MOV and WebP under `assets/mascot/web`, with a row in `sizes.json`), then add the stem to `mascotArt`. To add a season, add a row with inclusive local month/day bounds and pose overrides; the switch in Appearance appears once any season has art. A window can cross New Year's Day.

@@ -4,10 +4,9 @@ import { createHash } from 'node:crypto'
 import { moduleExtras, safeEqual } from '@talos-app/integrations'
 import type { IntegrationIdT } from '@talos-app/protocol'
 import { ConnId, IntegrationId } from '@talos-app/protocol'
-import type { HookResponse } from './ingest.ts'
-import { integrationEnabled, json, recordMiss } from './ingest.ts'
+import { integrationEnabled, recordMiss } from './ingest.ts'
 import { getConn, newClaimCode, secretsFor } from './store.ts'
-import type { BodyRead, HooksRuntime } from './types.ts'
+import { type BodyRead, type HookResponse, type HooksRuntime, json } from './types.ts'
 
 /** Which integrations hand their secret over through /claim is catalog metadata (`ModuleExtras.claim`), not a list here. */
 export function claimsSecret(rt: HooksRuntime, id: IntegrationIdT): boolean {

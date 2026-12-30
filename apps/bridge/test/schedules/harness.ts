@@ -437,7 +437,7 @@ export async function nextRun(
       return Boolean(found)
     },
     ms,
-    `a schedule_run notification for ${id ?? 'any job'} (have ${h.noteKinds().join(',')}; ${h.bridge.ctx.schedules?.discoveryNote() ?? 'no schedule service'})`,
+    `a schedule_run notification for ${id ?? 'any job'} (have ${h.noteKinds().join(',')}; discovery=${h.bridge.ctx.schedules?.disc?.state ?? 'none'})`,
   )
   return found as Notification
 }

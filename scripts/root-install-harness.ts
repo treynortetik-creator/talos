@@ -180,7 +180,7 @@ my $s = shift; our $pid = fork() // die "fork: $!";
 if (!$pid) { setpgrp(0, 0); exec @ARGV or die "exec: $!" }
 alarm $s; waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)`
 
-type RunOptions = { groupTimeoutMs?: number; chronos?: boolean; keepChronos?: boolean; script?: string }
+type RunOptions = { groupTimeoutMs?: number; chronos?: boolean; script?: string }
 
 /** The command line and environment of one install in this sandbox. */
 function command(sb: Sandbox, args: string[], env: Record<string, string>, opts: RunOptions) {
@@ -188,9 +188,7 @@ function command(sb: Sandbox, args: string[], env: Record<string, string>, opts:
   const script = opts.script ?? SCRIPT // another clone's install.sh (a test that must not read this checkout's kit/)
   // Chronos installs by default on a Mac (and this harness is one: TALOS_INSTALL_OS). A test about something else runs without it
   // (the hidden --no-chronos test switch); a test that names Chronos, or passes `chronos: true`, gets it.
-  // (keepChronos: the same, for a test that is not about the Mac's launchd, so it stays off the macOS-only list)
-  const aboutChronos =
-    opts.chronos || opts.keepChronos || args.some((a) => a === '--with-chronos' || a === '--no-chronos')
+  const aboutChronos = opts.chronos || args.some((a) => a === '--with-chronos' || a === '--no-chronos')
   const all = aboutChronos ? args : [...args, '--no-chronos']
   const [cmd, argv] = limit
     ? ['perl', ['-e', GROUP_LIMIT, String(Math.ceil(limit / 1000)), 'bash', script, ...all]]

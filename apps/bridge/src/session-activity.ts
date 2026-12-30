@@ -13,12 +13,10 @@ import { refuseWhenStopping } from './stopping.ts'
 import { WorkersReader } from './worker/files.ts'
 import { WorkerStore } from './worker/store.ts'
 
-type SessionActivity = { state: 'busy'; why: string } | { state: 'idle' } | { state: 'unknown' }
+type SessionActivity = { state: 'busy' } | { state: 'idle' } | { state: 'unknown' }
 
 /** Worker states in which its session is doing something, or about to. */
 const WORKER_BUSY = new Set(['busy', 'starting', 'parking', 'stopping'])
-
-const STOP_FIRST = 'Stop the session first'
 
 // for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
 /** A folder as the file system names it (links resolved), so folders given different ways compare equal. */
@@ -97,10 +95,9 @@ export function mainActivity(ctx: BridgeContext): SessionActivity {
   // a message handed over a moment ago: busy until a turn has started since and the session is idle again (a message
   // queued behind a running turn is not released by that turn's end, which started before it)
   const handed = ctx.mainSession?.handOvers.recent(ctx.mainSession.folder(), ctx.clock.now())
-  if (handed && !(st && !st.busy && ctx.mod.turnStarts() > handed.turns))
-    return { state: 'busy', why: `${STOP_FIRST}: a message was just handed to the session.` }
+  if (handed && !(st && !st.busy && ctx.mod.turnStarts() > handed.turns)) return { state: 'busy' }
   if (!st) return { state: 'unknown' }
-  if (st.busy || st.compacting) return { state: 'busy', why: `${STOP_FIRST}: the session is working right now.` }
+  if (st.busy || st.compacting) return { state: 'busy' }
   return { state: 'idle' }
 }
 
@@ -121,20 +118,18 @@ export function allQuiet(ctx: BridgeContext): boolean {
   return !file.unavailable.length && !Object.entries(file.threads).some(works)
 }
 
-export function workerActivity(ctx: BridgeContext, lead: string, handOverIsMains = false): SessionActivity {
+export function workerActivity(ctx: BridgeContext, lead: string): SessionActivity {
   const file = new WorkersReader(ctx.paths.home).read()
-  if (!handOverIsMains && ctx.mainSession?.handOvers.recent(workerFolder(ctx, file, lead), ctx.clock.now()))
-    return { state: 'busy', why: `${STOP_FIRST}: a message was just handed to the thread's session.` }
+  if (ctx.mainSession?.handOvers.recent(workerFolder(ctx, file, lead), ctx.clock.now())) return { state: 'busy' }
   // a supervisor that stopped writing, or an entry this build cannot read: its last state may be long gone
   if (!file || !supervisorFresh(file, ctx.clock.now()) || !file.supervisor.workers_supported)
     return { state: 'unknown' }
   if (file.unavailable.includes(lead)) return { state: 'unknown' }
   const entry: WorkerEntryT | undefined = file.threads[lead]
-  if (entry && WORKER_BUSY.has(entry.state))
-    return { state: 'busy', why: `${STOP_FIRST}: the thread's session is ${entry.state}.` }
+  if (entry && WORKER_BUSY.has(entry.state)) return { state: 'busy' }
   // a message routed to it and not picked up yet: its turn is about to start. (A held wake is not that: it waits for a session that
   // is not running, and says nothing about a turn.)
   if (new WorkerStore(ctx.store.db).waiting(lead).some((r) => r.notification.meta.kind !== 'wake'))
-    return { state: 'busy', why: `${STOP_FIRST}: a message is waiting for the thread's session.` }
+    return { state: 'busy' }
   return { state: 'idle' }
 }

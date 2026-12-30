@@ -41,8 +41,6 @@ export const requestSecret: ToolRecord = {
   group: 'core',
   headless: false,
   ...OWN_THREAD,
-  instructions: null,
-  told: [],
   description: `Offer the owner a private card for a password or API key they would rather keep out of the chat. name: what they call it ("Weather key", at most ${SECRET_PLAIN_NAME_MAX} characters). env_name: the real name, like WEATHER_API_KEY. reason: why you need it, in one line (at most ${SECRET_REASON_MAX} characters). It is saved in a file on this computer; you get the command to use it, not the value. \`still waiting\`: call again with the same name. When the owner says they already saved a key called X: name X and saved: true, no card.`,
   inputSchema: {
     type: 'object',

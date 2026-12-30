@@ -2,7 +2,7 @@
 // Handlers of the Hub class (hub.ts), which forwards to them.
 import { goneThreadNotes, type MessageT, NATIVE_ACT_TYPE, nativeReplyMessageId, newId } from '@talos-app/protocol'
 import type { RichPushInput } from '../services.ts'
-import { decidedAgainSince, decidedCard } from './card-decisions.ts'
+import { approvedCard, decidedAgainSince, decidedCard } from './card-decisions.ts'
 import { needsYouRefused } from './card-reminder.ts'
 import type { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { BridgeFeatures, problemHeld } from './features.ts'
@@ -22,9 +22,7 @@ export type UndeliveredCtx = {
   notify(intent: Parameters<HubDeps['push']['notify']>[0], rich?: RichPushInput): void
   clearQueuedTimer(msgId: string): void
   bridgeIsTwoStage(): boolean
-  nativeApproveCard(body: unknown): string | undefined
   putCardBackToPending(cardId: string, reason: string, deferred?: Array<() => void>): void
-  decisionCard(type: string, f: Record<string, unknown>): string | undefined
   cardDecidedOnMac(type: string, f: Record<string, unknown>): boolean
   cardJudged(cardId: string, notTaken?: boolean, deferred?: Array<() => void>): void
 }
@@ -68,12 +66,8 @@ const warnInFlight = new WeakMap<object, Set<string>>()
  * The id of the message an owner frame carries, as the apps and its receipts know it ('' when the frame names none);
  * undefined for a frame with no message row (a card decision, a settings change).
  */
-export function ownerMessageId(
-  ctx: Pick<UndeliveredCtx, 'nativeApproveCard'>,
-  type: string,
-  f: Record<string, unknown>,
-): string | undefined {
-  const nativeReply = type === NATIVE_ACT_TYPE && ctx.nativeApproveCard(f.body) === undefined
+export function ownerMessageId(type: string, f: Record<string, unknown>): string | undefined {
+  const nativeReply = type === NATIVE_ACT_TYPE && approvedCard(f.body) === undefined
   if (type !== 'message' && type !== 'voice_note' && type !== 'share.item' && !nativeReply) return undefined
   // a share's owner row (via 'share') was stored under the same id as the message inside the share.item frame
   if (type === 'share.item') return String((f.message as { id?: unknown } | undefined)?.id ?? '')
@@ -106,14 +100,9 @@ function waitsForPair(ctx: UndeliveredCtx, msgId: string): boolean {
 const failedReports = new WeakMap<object, Map<string, number>>()
 
 export const undeliveredFrames = {
-  /** The card an owner frame decides (a `card.resolve`, or an Approve tapped on a notification), if it decides one. */
-  decisionCard(this: UndeliveredCtx, type: string, f: Record<string, unknown>): string | undefined {
-    return decidedCard(type, f)
-  },
-
   /** True for a card decision whose card the Mac did decide (its card.update carried the resolution): not lost. */
   cardDecidedOnMac(this: UndeliveredCtx, type: string, f: Record<string, unknown>): boolean {
-    const cardId = this.decisionCard(type, f)
+    const cardId = decidedCard(type, f)
     if (!cardId) return false
     try {
       return Boolean(this.d.store.getCard(cardId)?.resolution)
@@ -143,7 +132,7 @@ export const undeliveredFrames = {
         if (store.seen(`nd:${row.frame_id}`) !== undefined) continue
         const report = store.db.transaction((): boolean => {
           const f = row.body as Record<string, unknown>
-          const msgId = ownerMessageId(this, row.type, f)
+          const msgId = ownerMessageId(row.type, f)
           const place = noteThread(row.thread_id, this.threads(), this.cfg().default_thread)
           const days = this.d.env.BUFFER_DAYS
           const kept = `${days} ${days === 1 ? 'day' : 'days'}`
@@ -184,7 +173,7 @@ export const undeliveredFrames = {
               }
             }
           } else if (!this.cardDecidedOnMac(row.type, f) && !decidedAgainSince(store, f)) {
-            const decides = this.decisionCard(row.type, f)
+            const decides = decidedCard(row.type, f)
             if (decides) {
               // A tap that never got through, in the app or on a notification, did nothing on the Mac: the card is still pending
               // there, so it is here too. Left resolved, the sweep right after this would delete the card the note says to decide again.
@@ -311,14 +300,14 @@ export const undeliveredFrames = {
     const taken = this.bridgeIsTwoStage()
     const forMac = store.oldestUndeliveredOwner(taken, (type, body) => {
       const f = body as Record<string, unknown>
-      const msgId = ownerMessageId(this, type, f)
+      const msgId = ownerMessageId(type, f)
       if (msgId === undefined) return this.cardDecidedOnMac(type, f) || decidedAgainSince(store, f)
       return agentGotIt(this, msgId) || waitsForPair(this, msgId)
     })
     const forPairing = store.oldestUndeliveredOwner(
       taken,
       (type, body) => {
-        const msgId = ownerMessageId(this, type, body as Record<string, unknown>)
+        const msgId = ownerMessageId(type, body as Record<string, unknown>)
         return !msgId || !waitsForPair(this, msgId)
       },
       true, // a row that no longer opens is counted above, once

@@ -7,12 +7,7 @@ import TalosDesktopCore
 enum SignOutAction {
   /// The yes/no. A test replaces it; the app asks with a real alert.
   static var confirm: () -> Bool = {
-    let a = NSAlert()
-    a.messageText = MacWords.signOutTitle
-    a.informativeText = MacWords.signOutBody
-    a.addButton(withTitle: MacWords.signOutButton)
-    a.addButton(withTitle: "Cancel")
-    return a.runModal() == .alertFirstButtonReturn
+    RemoveTalos.alert(MacWords.signOutTitle, MacWords.signOutBody, [MacWords.signOutButton, "Cancel"]).runModal() == .alertFirstButtonReturn
   }
   /// What a yes does. A test replaces it.
   static var perform: (WebController) async -> Void = { await $0.signOut() }

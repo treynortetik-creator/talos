@@ -174,20 +174,9 @@ const LINUX: RestartWords = {
 export const restartWords = (onMac: boolean): RestartWords => (onMac ? MAC : LINUX)
 
 const WORDS = restartWords(process.platform === 'darwin')
-export const OWNER_CAN_RESTART = WORDS.ownerCanRestart
-/** One sentence per reason, in the owner's words, never the enum name. */
-export const REASON_SENTENCES = WORDS.reasons
-export const NO_FILE_SENTENCE = WORDS.noFile
-export const UNREADABLE_SENTENCE = WORDS.unreadable
-export const FUTURE_SENTENCE = WORDS.future
-export const staleSentence = WORDS.stale
-export const NO_REASON_SENTENCE = WORDS.noReason
-export const YES_CHECKED_SENTENCE = WORDS.yesChecked
-export const needsYouSentence = WORDS.needsYou
 
 /** What came of the last request the supervisor read (`last` in its file), as a sentence; absent when it wrote none. */
 export type RestartCheck = { yes: boolean; sentences: string[]; last?: string }
-export const lastSentence = WORDS.last
 
 /** Main's own waits that are for the phone to see and never hold a restart back. */
 const PHONE_ONLY: ReadonlySet<string> = new Set([
@@ -201,31 +190,31 @@ export function readRestartCheck(home: string, nowMs: number): RestartCheck {
   const no = (s: string): RestartCheck => ({ yes: false, sentences: [s] })
   const path = join(home, MAIN_RESTART_CHECK_FILE)
   const buf = readRegularFile(path, MAIN_RESTART_CHECK_MAX_BYTES)
-  if (!buf) return no(somethingAt(path) ? UNREADABLE_SENTENCE : NO_FILE_SENTENCE)
+  if (!buf) return no(somethingAt(path) ? WORDS.unreadable : WORDS.noFile)
   let raw: unknown
   try {
     raw = JSON.parse(buf.toString('utf8'))
   } catch {
-    return no(UNREADABLE_SENTENCE)
+    return no(WORDS.unreadable)
   }
   const p = MainRestartCheckFile.safeParse(raw)
-  if (!p.success) return no(UNREADABLE_SENTENCE)
+  if (!p.success) return no(WORDS.unreadable)
   const at = Date.parse(p.data.at)
-  if (!Number.isFinite(at)) return no(UNREADABLE_SENTENCE)
-  if (at - nowMs > MAIN_RESTART_CHECK_MAX_FUTURE_MS) return no(FUTURE_SENTENCE)
+  if (!Number.isFinite(at)) return no(WORDS.unreadable)
+  if (at - nowMs > MAIN_RESTART_CHECK_MAX_FUTURE_MS) return no(WORDS.future)
   // what came of the last request stays worth saying when the app has since stopped writing (a lead asking after Main's restart)
-  const last = p.data.last ? { last: lastSentence(p.data.last) } : {}
-  if (nowMs - at > MAIN_RESTART_CHECK_STALE_MS) return { ...no(staleSentence(nowMs - at)), ...last }
-  const sentences = [...new Set(p.data.reasons.map((r) => REASON_SENTENCES[r]))]
+  const last = p.data.last ? { last: WORDS.last(p.data.last) } : {}
+  if (nowMs - at > MAIN_RESTART_CHECK_STALE_MS) return { ...no(WORDS.stale(nowMs - at)), ...last }
+  const sentences = [...new Set(p.data.reasons.map((r) => WORDS.reasons[r]))]
   // a stuck Main is for the phone to see (status-line.ts): it is what a restart is for, so it never holds one back (#1786)
   // the SDK's usage limit and refused sign-in are no screen a restart would land on again, with nothing to answer in a pane (#2165)
   const wait = p.data.needs_you
   const ny = wait && PHONE_ONLY.has(wait.kind) ? undefined : wait
   // the pane's own words for the dialog: one safe line before an agent reads them
-  if (ny) sentences.unshift(needsYouSentence(cleanHandoffText(ny.kind) || 'a dialog', ny.since))
+  if (ny) sentences.unshift(WORDS.needsYou(cleanHandoffText(ny.kind) || 'a dialog', ny.since))
   if (p.data.will_return && !ny) return { yes: true, sentences, ...last }
   if (ny) return { yes: false, sentences, ...last }
-  return { yes: false, sentences: sentences.length ? sentences : [NO_REASON_SENTENCE], ...last }
+  return { yes: false, sentences: sentences.length ? sentences : [WORDS.noReason], ...last }
 }
 
 /** Something is at the path (a link, a pipe, a huge file) even though it could not be read as a small regular file. */
@@ -272,15 +261,14 @@ export function owedCards(ctx: BridgeContext, nowMs: number): number {
 /** The Mac app's answer, with the bridge's own reason added: an approval Main owes a result on is a no. */
 export function withOwedCards(ctx: BridgeContext, c: RestartCheck, nowMs: number): RestartCheck {
   if (owedCards(ctx, nowMs) === 0) return c
-  return { ...c, yes: false, sentences: [OWED_CARD_SENTENCE, ...c.sentences.filter((s) => s !== NO_REASON_SENTENCE)] }
+  return { ...c, yes: false, sentences: [OWED_CARD_SENTENCE, ...c.sentences.filter((s) => s !== WORDS.noReason)] }
 }
 
 /** How a check reads to the agent. */
 export function checkText(c: RestartCheck): string {
   const last = c.last ? [c.last] : []
-  if (c.yes)
-    return ['Main would come back after a restart: yes.', YES_CHECKED_SENTENCE, ...c.sentences, ...last].join(' ')
-  return ['Main would come back after a restart: no.', ...c.sentences, OWNER_CAN_RESTART, ...last].join(' ')
+  if (c.yes) return ['Main would come back after a restart: yes.', WORDS.yesChecked, ...c.sentences, ...last].join(' ')
+  return ['Main would come back after a restart: no.', ...c.sentences, WORDS.ownerCanRestart, ...last].join(' ')
 }
 
 const SCHEMA = `
@@ -356,7 +344,7 @@ export function goRestartMain(ctx: BridgeContext, caller: Caller, why: string): 
       }
     return {
       ok: false,
-      text: `Not restarted: sessions have asked for ${MAIN_RESTARTS_PER_HOUR} restarts of Main in the last hour, the most allowed. The next is possible in ${wait}. Nothing was written. ${OWNER_CAN_RESTART}`,
+      text: `Not restarted: sessions have asked for ${MAIN_RESTARTS_PER_HOUR} restarts of Main in the last hour, the most allowed. The next is possible in ${wait}. Nothing was written. ${WORDS.ownerCanRestart}`,
     }
   } catch (e) {
     ctx.log.warn('restart_main: request not written', { error: (e as Error).message })

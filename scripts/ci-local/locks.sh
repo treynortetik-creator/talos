@@ -572,33 +572,11 @@ ci_quiet_active() { # ci_quiet_active <locks dir>
   o="$(ci_owner "$1/mutex-suites")"
   [ -n "$o" ] && [ "$(cat "$m" 2>/dev/null)" = "$o" ] && ci_owner_alive "$o"
 }
-ci_gate_slots_busy() { # ci_gate_slots_busy <locks dir>: how many of the gates' slots (above CI's) have a living holder
-  local l n=0 k o c
-  c="$(ci_ci_slots "$(dirname "$1")" "$(ci_heavy_slots "$(dirname "$1")")")"
-  for l in "$1"/mutex-suites-[0-9]*; do
-    k="${l##*/mutex-suites-}"
-    case "$k" in '' | *[!0-9]*) continue ;; esac
-    [ "$k" -gt "$c" ] || continue
-    o="$(ci_owner "$l")"
-    { [ -n "$o" ] && ci_owner_alive "$o"; } && n=$((n + 1))
-  done
-  echo "$n"
-}
-CI_QUIET_T0="" CI_QUIET_BUSY0="" CI_QUIET_FLAKE0=0
-ci_flake_lines() { if [ -n "${CI_FLAKE_FILE:-}" ] && [ -f "$CI_FLAKE_FILE" ]; then wc -l < "$CI_FLAKE_FILE" | tr -d ' '; else echo 0; fi; }
 ci_quiet_begin() { # ci_quiet_begin <locks dir>: the quiet group starts (in the suites hold this run has)
   ci_me > "$1/quiet-group" 2>/dev/null
-  CI_QUIET_T0="$(date +%s)" CI_QUIET_BUSY0="$(ci_gate_slots_busy "$1")" CI_QUIET_FLAKE0="$(ci_flake_lines)"
 }
-ci_quiet_end() { # ci_quiet_end <locks dir> <exit code>: it ends: the marker goes, and one row in <cache>/logs/quiet-group.tsv: UTC time,
-  # the commit, pass or fail, seconds, the files that failed and passed on retry meanwhile (CI_FLAKE_FILE), and the gate slots busy at
-  # the start and at the end, to read what the gates cost it
-  local rc="$2" res=pass
+ci_quiet_end() { # ci_quiet_end <locks dir>: it ends: the marker goes
   [ "$(cat "$1/quiet-group" 2>/dev/null)" != "$(ci_me)" ] || rm -f "$1/quiet-group"
-  [ "$rc" = 0 ] || res=fail
-  mkdir -p "$1/../logs" 2>/dev/null &&
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "${SHORT:-?}" "$res" "$(($(date +%s) - ${CI_QUIET_T0:-$(date +%s)}))" \
-      "$(($(ci_flake_lines) - CI_QUIET_FLAKE0))" "${CI_QUIET_BUSY0:-?}" "$(ci_gate_slots_busy "$1")" >> "$1/../logs/quiet-group.tsv" 2>/dev/null
   return 0
 }
 ci_slots_busy() { # ci_slots_busy <lock dir...>: how many of these slots have a living holder

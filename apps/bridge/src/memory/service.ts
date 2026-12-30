@@ -22,7 +22,7 @@ import { openWatch, type WatchQueue } from '../fs-watch.ts'
 import type { Logger } from '../log.ts'
 import { applyDurableSync } from '../sqlite-sync.ts'
 import { applySqliteTestSeam } from '../sqlite-test-seam.ts'
-import { type MemoryService, ReadError } from '../v2-seams.ts'
+import { type Body, type MemoryService, ReadError } from '../v2-seams.ts'
 import { loadMemoryConfig, type MemoryConfig, memoryIndexPath, memoryJsonMtime } from './config.ts'
 import { type GraphBody, graphPage, graphSteps, type WholeGraph } from './graph.ts'
 import { isOwnNote } from './note-group.ts'
@@ -42,16 +42,6 @@ export const WATCH_DEBOUNCE_MS = 2000
 const FRAME_BUDGET = MAX_FRAME_BYTES - MEMORY_FRAME_SLACK
 const LIST_PAGE_MAX = 20_000
 const SNIPPET_MAX = 320
-
-type Body<T extends 'memory.listing' | 'memory.file' | 'memory.results'> = Awaited<
-  ReturnType<
-    T extends 'memory.listing'
-      ? MemoryService['tree']
-      : T extends 'memory.file'
-        ? MemoryService['read']
-        : MemoryService['search']
-  >
->
 
 type RefreshSlot = { running: Promise<void> | null; again: boolean }
 type BuiltGraph = { scope: MemoryScope; body: WholeGraph; stamp: string }
@@ -411,24 +401,27 @@ export class MemoryBrowser implements MemoryService {
       open = false // only once COMMIT has returned
     }
     try {
-      const have = new Map<
-        string,
-        { id: number; size: number; mtime_ms: number; title: string; prefix_bytes: number }
-      >()
-      for (const r of db
-        .query('SELECT id, root, path, size, mtime_ms, title, prefix_bytes FROM idx_files')
-        .all() as Array<{
+      type Row = {
         id: number
         root: string
         path: string
         size: number
         mtime_ms: number
-        prefix_bytes: number
         title: string
-      }>)
+        prefix_bytes: number
+      }
+      const have = new Map<string, Row>()
+      for (const r of db
+        .query('SELECT id, root, path, size, mtime_ms, title, prefix_bytes FROM idx_files')
+        .all() as Row[])
         have.set(`${r.root}\0${r.path}`, r)
       const del = db.prepare('DELETE FROM idx_files WHERE id = ?')
       const delFts = db.prepare('DELETE FROM mem_fts WHERE rowid = ?')
+      const dropRow = (id: number) =>
+        write(() => {
+          del.run(id)
+          delFts.run(id)
+        })
       // A root whose folder moved keeps no rows: matching path, size and mtime in the new folder prove nothing.
       const dirOf = new Map<string, string>()
       for (const r of db.query('SELECT root, dir FROM idx_roots').all() as Array<{ root: string; dir: string }>)
@@ -440,10 +433,7 @@ export class MemoryBrowser implements MemoryService {
         if (dirOf.get(r.id) === r.dir) continue
         for (const [key, row] of have) {
           if (!key.startsWith(`${r.id}\0`)) continue
-          write(() => {
-            del.run(row.id)
-            delFts.run(row.id)
-          })
+          dropRow(row.id)
           have.delete(key)
         }
         write(() => upRoot.run(r.id, r.dir))
@@ -452,10 +442,7 @@ export class MemoryBrowser implements MemoryService {
       for (const [key, r] of have) {
         const [root, path] = key.split('\0') as [string, string]
         if (!this.files.get(root)?.has(path)) {
-          write(() => {
-            del.run(r.id)
-            delFts.run(r.id)
-          })
+          dropRow(r.id)
           have.delete(key)
         }
       }
@@ -489,10 +476,7 @@ export class MemoryBrowser implements MemoryService {
           if (textBytes >= (this.o.maxTextBytes ?? MAX_TEXT_BYTES)) {
             // changed but not re-indexable under the cap: its old row must not keep serving old text
             if (old) {
-              write(() => {
-                del.run(old.id)
-                delFts.run(old.id)
-              })
+              dropRow(old.id)
               await afterDelete()
               if (this.stopped) return
             }
@@ -509,10 +493,7 @@ export class MemoryBrowser implements MemoryService {
             m.delete(path)
             this.titleGen++
             if (old) {
-              write(() => {
-                del.run(old.id)
-                delFts.run(old.id)
-              })
+              dropRow(old.id)
               await afterDelete()
               if (this.stopped) return
             }

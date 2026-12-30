@@ -234,10 +234,8 @@ export function supervisorReadsControl(home: string): boolean {
  * WHERE IT GOES is decided here, at write time, from workers.json: when the supervisor says it reads `control`
  * (`supervisor.reads_control`), the control goes to `workers/<id>/control`, a file a message pointer never touches (BSUP-5; the
  * newest control replaces an older one, the last tap wins). When the flag is absent, false, or workers.json is missing or
- * unreadable (an older supervisor, or a newer bridge running against a supervisor that was not restarted: a kit or hook release
- * restarts the bridge only), the control goes to `wake` exactly as before, so a tap is never left in a file nobody reads. So this
- * is safe to land before the Mac's reader: the old Swift supervisor never sets the flag, and the Mac keeps today's behaviour until
- * its reader ships and sets it.
+ * unreadable (an older supervisor, or the Mac app's, which reads `wake` only), the control goes to `wake`, so a tap is never left
+ * in a file nobody reads.
  *
  * A slash command or a Stop is not a control: those have files of their own (writeCommand, writeStop), which nothing here can replace.
  */

@@ -306,9 +306,4 @@ public enum WorkerInstructions {
     if !notRead.isEmpty { out += "\n\n[Talos: not read (a link, or a name with a control character, < or >): \(notRead.joined(separator: ", ")).]" }
     return .init(text: out, notRead: notRead)
   }
-
-  /// The text alone (`collect`).
-  public static func text(folder: String, home: String, configDir: String? = nil, mode: String?, token: String = newToken()) -> String? {
-    collect(folder: folder, home: home, configDir: configDir, mode: mode, token: token).text
-  }
 }

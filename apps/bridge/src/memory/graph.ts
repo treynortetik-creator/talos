@@ -13,7 +13,7 @@ import {
   scanLinks,
 } from '@talos-app/protocol'
 import { groupOf, isOwnNote } from './note-group.ts'
-import { atOnce, type Steps } from './pieces.ts'
+import type { Steps } from './pieces.ts'
 import { type FileIndex, resolveLinks } from './text.ts'
 
 export type GraphBody = Omit<MemoryGraphResultT, 'v' | 'id' | 'ts' | 'type' | 'request_id'>
@@ -39,10 +39,6 @@ const stem = (p: string) => p.toLowerCase().replace(/\.(md|markdown|txt)$/, '')
 const lastOf = (p: string) => {
   const s = stem(p)
   return s.slice(s.lastIndexOf('/') + 1)
-}
-
-export function buildGraph(g: GraphInput): WholeGraph {
-  return atOnce(graphSteps(g))
 }
 
 export function* graphSteps(g: GraphInput): Steps<WholeGraph> {

@@ -2,7 +2,6 @@
 // bridge over `$TALOS_APP_HOME/run/hub.sock`, says `hello` (thread, pid, the supervisor's nonce), and from then on hands it
 // every frame it would have sent the relay. The hub validates, sends and acks. When the socket is down nothing is sent and the
 // session says so (worker/transport.ts); it never opens the relay socket itself.
-import { existsSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { dirname } from 'node:path'
 import {
@@ -34,7 +33,6 @@ const HELLO_TIMEOUT_MS = 5_000
 export const OUT_TIMEOUT_MS = 15_000
 /** A Schedules tool waits in main's schedule queue behind Chronos; give it longer than a frame ack. */
 export const RPC_TIMEOUT_MS = 60_000
-/** Longer for the tools that wait in main's schedule queue behind a Chronos call or a slow card write. */
 /** slack_reply: main may queue behind other sends (each up to 45 s, one 429 wait up to 30 s), so it is held to SlackReply.RPC_BOUND_MS, below this. */
 export const RPC_TIMEOUT_BY_TOOL: Record<string, number> = {
   slack_reply: 150_000,
@@ -89,11 +87,6 @@ export function hubDownText(o: { since: number; now: number; everUp: boolean; st
 
 export type HubClientOptions = {
   sockPath: string
-  /**
-   * Where the hub socket was before it moved to its own folder: used while `sockPath` is not there, so a worker updated
-   * before the live bridge restarts still reaches it. For one release.
-   */
-  legacySockPath?: string
   threadId: string
   nonce: string
   pid?: number
@@ -261,10 +254,7 @@ export class HubClient {
     if (this.connected) return Promise.resolve(true)
     return new Promise((resolve) => {
       let settled = false
-      const legacy = this.o.legacySockPath
-      const sock = createConnection(
-        !existsSync(this.o.sockPath) && legacy && existsSync(legacy) ? legacy : this.o.sockPath,
-      )
+      const sock = createConnection(this.o.sockPath)
       const t = setTimeout(() => {
         finish(false)
         sock.destroy()

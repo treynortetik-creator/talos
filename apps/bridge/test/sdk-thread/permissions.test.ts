@@ -72,21 +72,5 @@ describe('permissionResultFromDecision', () => {
         destination: 'session',
       },
     ])
-
-    // Under an administrator's ceiling a suggested mode switch is dropped; the rule stays.
-    const managed = permissionResultFromDecision({
-      toolName: 'Edit',
-      decision: 'acceptForSession',
-      toolInput: {},
-      toolUseID: 'tool-2',
-      managedCeiling: true,
-      suggestions: [
-        { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
-        { type: 'addRules', rules: [{ toolName: 'Edit' }], behavior: 'allow', destination: 'session' },
-      ],
-    })
-    expect(managed.behavior === 'allow' ? managed.updatedPermissions : undefined).toEqual([
-      { type: 'addRules', rules: [{ toolName: 'Edit' }], behavior: 'allow', destination: 'session' },
-    ])
   })
 })

@@ -13,9 +13,9 @@ import {
   fingerprintWords,
   importDevicePrivateKey,
   importDevicePublicKey,
+  parseEnrollFragment,
 } from '@talos-app/protocol'
 import { FakeApp } from '@talos-app/testkit'
-import { enrollCodeOf } from '../harness/enroll-link.ts'
 import { Cli } from '../harness/stack.ts'
 import {
   cleanEnv,
@@ -67,7 +67,10 @@ export async function enrollPhone(rec: SandboxRecord, label = 'sandbox-phone'): 
   })
   try {
     const [link] = await cli.waitFor(/https?:\/\/\S+\/enroll#\S+/, 30_000)
-    const code = enrollCodeOf(link as string)
+    // the code in the setup link, read the way the app reads it
+    const enrolled = parseEnrollFragment(link as string)
+    if (!enrolled.ok) throw new Error(`not a setup link (${enrolled.error})`)
+    const code = enrolled.code
     const codeAuth = deriveEnrollAuth(code)
 
     const session = await post(rec, '/api/auth/enroll/session', { code_auth: codeAuth })

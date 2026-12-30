@@ -133,7 +133,6 @@ export type DialogPrecheck =
   | { handled: true; ok: false; code: ErrorCodeT; reason: string }
   | { handled: true; ok: true; choice: number | null; by: string }
 
-/** Main's answer has a file of its own: a worker on the default thread uses `dialog-answer.json` in the same folder. */
 /**
  * Where a thread's session waits: the bridge runs on the machine its supervisor does, so a Mac is the Mac app's Terminals and
  * anything else is the Linux supervisor's tmux (the same machine name and attach command its own lines give).

@@ -4,8 +4,9 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import { claudeConfigFile } from '../claude-dir.ts'
 import { smallText } from '../fsutil.ts'
-import { type FolderTrustResult, trustBeside, trustConfigFile } from './folder-trust.ts'
+import { type FolderTrustResult, trustBeside } from './folder-trust.ts'
 import { kitVendor } from './worker-hook.ts'
 import { claudeJsonHome } from './worker-mcp.ts'
 
@@ -68,7 +69,7 @@ export async function trustMainFolder(
   try {
     return await trustBeside(
       {
-        configFile: trustConfigFile(claudeJsonHome(i.env, i.home, i.claudeDir), i.claudeDir),
+        configFile: claudeConfigFile(claudeJsonHome(i.env, i.home, i.claudeDir), i.claudeDir),
         folder: realpathSync(i.agentDir),
         chosen: [i.agentDir],
         home: i.home,

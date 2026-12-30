@@ -83,7 +83,7 @@ extension Supervisor {
     func notYet() { recovery.permissionPending?.quietLooks = 0 }
     let look = quietLookLocked()
     guard look.notQuiet.isEmpty, status.agentActivity == "idle" else { return notYet() }
-    if let pane = look.pane, ProcTable.reason(panes: [pane], table: recovery.procTable()) != nil {
+    if let pane = look.pane, ProcTable.waitReason(panes: [pane], table: recovery.procTable()) != nil {
       notYet()
       // the one thing in the way is background work: said once
       if !p.bgTold {

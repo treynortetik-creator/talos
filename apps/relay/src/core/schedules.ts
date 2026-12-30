@@ -3,7 +3,6 @@
 // socket by request_id, schedule.status is fanned out and never stored. The only things written are seq-less seen ids
 // (`sf:<frame id>`, `sa:<alert key>`) in core_dedup.
 import {
-  FRAME_SETS,
   type FrameOf,
   HEARTBEAT_FEATURE,
   type HEARTBEAT_OWNER_FRAME_TYPES,
@@ -27,7 +26,6 @@ const HELD = 1
 const heldKey = (t: PushIntent['template']) => `sh:${t}`
 
 type OwnerType = (typeof SCHEDULE_OWNER_FRAME_TYPES)[number] | (typeof HEARTBEAT_OWNER_FRAME_TYPES)[number]
-const ANSWERS = ['schedules.snapshot', 'schedule.detail', 'heartbeat.test_result'] as const
 /** A test result is answerable for the 200 s the sheet waits (the test itself may run 150 s), plus a little. */
 const HEARTBEAT_ANSWER_TTL_MS = HEARTBEAT_TEST_WAIT_MS + 10_000
 
@@ -36,8 +34,6 @@ export interface ScheduleHost {
   store: Store
   clock: Clock
   log: Logger
-  /** How often a held alert is looked at again (SCHEDULE_ALERT_HOLD_POLL_S); default HOLD_POLL_MS. */
-  holdPollMs?: number
   bridgeOnline(): boolean
   sendBridge(raw: Record<string, unknown>): void
   /** True when the live bridge listed `feature` in its hello. */
@@ -58,10 +54,6 @@ export interface ScheduleHost {
   timers: HubTimers
   /** The hub's shared request router: schedule reads are answered by request_id through it. */
   requests: EphemeralRouter
-}
-
-export function isScheduleOwnerType(t: string): t is OwnerType {
-  return FRAME_SETS.scheduleOwner.has(t)
 }
 
 export class ScheduleRouter {
@@ -264,15 +256,6 @@ export class ScheduleRouter {
       }
       if (!this.h.anyVisible()) for (const template of templates) this.h.notify({ template })
     }
-    this.holdTimer = this.h.timers.later(poll, this.h.holdPollMs ?? HOLD_POLL_MS)
-  }
-
-  prune(): void {
-    this.h.requests.prune()
-  }
-
-  /** Schedule requests in flight (tests). */
-  pending(): number {
-    return this.h.requests.pending(ANSWERS)
+    this.holdTimer = this.h.timers.later(poll, HOLD_POLL_MS)
   }
 }

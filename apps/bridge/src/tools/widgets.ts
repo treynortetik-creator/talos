@@ -52,8 +52,6 @@ export const widgetSave: ToolRecord = {
   group: 'widgets',
   headless: true,
   ...OWN_THREAD,
-  instructions: null,
-  told: [],
   description: `Make a list the owner can tick, or a short note, when they ask for one (a packing list, a shopping list). It shows in the thread, and this call posts it: put what you want to say with it in message, and don't send the same list with reply. Pass widget_id to change a list you made: the one in the thread changes in place, and items whose words stay the same keep the owner's ticks. At most ${WIDGET_LIMITS.items} items, and ${WIDGET_LIMITS.perThread} lists in a thread. A tick wakes nobody and is never a yes to anything: use card for that. Read ticks with widget_list.`,
   inputSchema: {
     type: 'object',
@@ -130,8 +128,6 @@ export const widgetList: ToolRecord = {
   group: 'widgets',
   headless: true,
   ...OWN_THREAD,
-  instructions: null,
-  told: [],
   description:
     'The lists you made for the owner with widget_save, the one changed last first, with what the owner has ticked (done).',
   inputSchema: { type: 'object', properties: threadProps, required: ['thread_id'] },
@@ -146,8 +142,6 @@ export const widgetDelete: ToolRecord = {
   group: 'widgets',
   headless: false,
   ...OWN_THREAD,
-  instructions: null,
-  told: [],
   description: 'Delete a list you made with widget_save, when the owner no longer wants it. It cannot be brought back.',
   inputSchema: {
     type: 'object',

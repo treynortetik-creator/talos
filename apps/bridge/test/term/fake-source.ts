@@ -25,9 +25,6 @@ export class FakeSource implements PaneSource {
   size() {
     return { cols: this.cols, rows: this.rows }
   }
-  offset() {
-    return this.total
-  }
   onOutput(cb: (d: Uint8Array) => void) {
     this.out.push(cb)
   }

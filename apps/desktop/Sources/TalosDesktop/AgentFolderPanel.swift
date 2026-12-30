@@ -45,7 +45,7 @@ struct AgentFolderPanel: View {
       Button(lines.contains { $0.step == .developerTools && { if case .failed = $0.state { return true } else { return false } }($0) } ? "Try again" : "Retry") {
         Task { await flow.retryProvision() }
       }
-    case .confirmAdopt(_, let plan, _):
+    case .confirmAdopt(_, let plan):
       ForEach(AdoptPlanText.sentences(plan), id: \.self) { note($0) }
       DisclosureGroup(OnboardingCopy.details) { note(plan) }.font(.caption)
       HStack {
@@ -58,7 +58,7 @@ struct AgentFolderPanel: View {
         Button("Replace") { Task { await flow.confirm() } }
         Button("Leave it") { flow.cancel() }
       }
-    case .offerUpgrade(let dir, _, _, let note):
+    case .offerUpgrade(let dir, let note):
       self.note(note).foregroundStyle(.green)
       self.note("This folder is from an older Talos. Update it to bring it up to date. Your notes and memory are kept.")
       HStack {

@@ -5,9 +5,10 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:f
 import { join } from 'node:path'
 import { DESKTOP_SESSION_HANDOFF_FILE, DesktopSessionHandoff } from '@talos-app/protocol'
 import { desktopJsonPath } from '../../src/app-managed.ts'
+import { macAppHome } from '../../src/supervisor/../app-managed.ts'
 import { saveSessionId } from '../../src/supervisor/cli.ts'
 import { superviseHost } from '../../src/supervisor/host-platform.ts'
-import { macAppHome, readSupervisorConfig } from '../../src/supervisor/main-config.ts'
+import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
 import { testTempDir } from '../temp-dirs.ts'
 
 const OLD = 'ef058376-aaaa-4bbb-8ccc-dddddddddddd'

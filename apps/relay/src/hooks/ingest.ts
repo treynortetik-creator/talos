@@ -20,7 +20,6 @@ import {
   PAUSED_REASON,
   randomId,
   secretsFor,
-  toConn,
   updateConn,
 } from './store.ts'
 import {
@@ -30,20 +29,14 @@ import {
   DELIVERIES_PER_HOUR,
   FAILED_VERIFY_PER_MIN,
   GITHUB_DEDUP_TTL_MS,
+  type HookResponse,
   type HooksRuntime,
+  json,
   MAX_BODY_BYTES,
   PREV_SECRET,
   PREV_SECRET_UNTIL,
   RAW_SOFT_CAP_SHARE,
 } from './types.ts'
-
-export type HookResponse = { status: number; contentType: string; body: string }
-
-export const json = (status: number, body: unknown): HookResponse => ({
-  status,
-  contentType: 'application/json',
-  body: JSON.stringify(body),
-})
 
 // ---- throttle for unknown connection ids (spec 7.1 step 1: 404 + throttle; 6th miss in a minute -> 429) -----------------
 
@@ -142,7 +135,6 @@ function connWithSiblings(rt: HooksRuntime, c: ConnRow, work: boolean): Normaliz
 export type HookRequest = {
   integration: string
   connId: string
-  method: string
   headers: Record<string, string>
   url: string
   ip: string
@@ -176,7 +168,6 @@ function rawBytesStored(rt: HooksRuntime): number {
 }
 
 export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Promise<HookResponse> {
-  if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' })
   const idOk = IntegrationId.safeParse(req.integration)
   const connOk = ConnId.safeParse(req.connId)
   const found = idOk.success && connOk.success ? getConn(rt, req.connId) : null
@@ -583,16 +574,11 @@ function errName(err: unknown): string {
 
 async function processRow(rt: HooksRuntime, row: InboundRow): Promise<void> {
   const { db, crypto } = rt.services
-  const connRow = db
-    .prepare(
-      'select id, integration, name, thread, status, paused_reason, filters, advanced, extra, created_at, last_event_at from hooks_connections where id = ?',
-    )
-    .get(row.conn_id) as Parameters<typeof toConn>[0] | undefined
-  if (!connRow) {
+  const conn = getConn(rt, row.conn_id)
+  if (!conn) {
     db.prepare("update hooks_inbound set state = 'done' where id = ?").run(row.id)
     return
   }
-  const conn = toConn(connRow)
   const mod = rt.module(conn.integration)
   const work = mod.setup.category === 'work'
   const rawBody = crypto.decrypt(row.raw_enc, `hooks_inbound:${row.id}`)

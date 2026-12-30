@@ -41,6 +41,7 @@ import {
 import { preToolInto } from './pretool-hook.ts'
 import { SHELL_ENV } from './project-lock.ts'
 import { SHELL_STEERING_ENV, SHELL_STEERING_PREFIXES, shellSteeringKey } from './shell-steering.ts'
+import { subThreadProblem } from './sub-thread-folder.ts'
 import { HOOK_LANG, shq, threadStateHookEntries } from './thread-state-hook.ts'
 import { hookStateFile, stateRuleSpot } from './thread-state-seed.ts'
 import { addAlwaysAllow, allowProblem, guardsAllowRules, workerAllowRules } from './worker-allow.ts'
@@ -86,7 +87,6 @@ import {
   INSTRUCTION_PLUGINS,
   type MainCeiling,
   modeOf,
-  subThreadProblem,
   withGuards,
   withInstructionFiles,
   workerSessionFileRules,
@@ -96,8 +96,6 @@ type Json = Record<string, unknown>
 
 export const workerSessionName = (threadId: string) => `talos-${threadId}`
 
-/** Never in a worker's argv (OPTION-C 4.3): the protocol's own list, never a copy. */
-export const FORBIDDEN_ARGS = WORKER_FORBIDDEN_ARGS
 /** Stripped from a worker's environment, on top of every TELEGRAM_* and IMESSAGE_* key. */
 export const STRIPPED_ENV = new Set(['TALOS_APP_BRIDGE', 'MCP_PROTOCOL_NEGOTIATION', 'TELEGRAM_BOT_TOKEN'])
 export const STRIPPED_PREFIXES = ['TELEGRAM_', 'IMESSAGE_']
@@ -294,11 +292,6 @@ const WORKER_KEYS = new Set([
   'TALOS_APP_WORKER_NONCE',
   ...Object.keys(RESUME_TURN_ENV),
 ])
-
-/** A worker's argv must never look like Main's (the takeover check): channels on the command line are a bug. */
-export const argvLooksLikeMain = (argv: string[]) =>
-  argv.some((a) => FORBIDDEN_ARGS.slice(0, 2).some((f) => a === f || a.startsWith(`${f}=`))) ||
-  argv.includes('server:talos-app')
 
 /** What the hook is started with, fixed by the supervisor at the start: never read from the session's own environment. */
 export type HookFixed = {
@@ -565,9 +558,8 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   const sid = i.sessionId.toLowerCase()
   args.push(...(i.resume ? ['--resume', sid] : ['--session-id', sid]))
 
-  // both channel plugins off for this session only (never the owner's user settings)
-  // the settings' own env points the channel state dirs at the empty folder too: --settings outranks project and user env
-  // channel plugins off; with a list every installed plugin not on it is off too; the thread's own plugins on (worker-plugins.ts)
+  // channel plugins off for this session only (never the owner's user settings), and the settings' own env points their state dirs at the
+  // empty folder too: --settings outranks project and user env. With a list every installed plugin not on it is off too; the thread's own are on (worker-plugins.ts)
   const plugins = workerPluginSwitches(i.threadPlugins, mcp?.disabledPlugins, isInstructionPlugin)
   let settings: Json = withInstructionFiles({
     enabledPlugins: plugins,
@@ -747,7 +739,8 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
     no('forbidden_arg', 'the session flag')
   k += 2
   if (k !== args.length) no('forbidden_arg', String(args[k]))
-  for (const a of args) for (const f of FORBIDDEN_ARGS) if (a === f || a.startsWith(`${f}=`)) no('forbidden_arg', f)
+  for (const a of args)
+    for (const f of WORKER_FORBIDDEN_ARGS) if (a === f || a.startsWith(`${f}=`)) no('forbidden_arg', f)
   if (
     args.some((a) => a.startsWith('--append-system-prompt=')) &&
     args.some((a) => a.startsWith('--append-system-prompt-file='))

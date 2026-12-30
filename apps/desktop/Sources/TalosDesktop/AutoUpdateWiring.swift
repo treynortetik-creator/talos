@@ -60,9 +60,7 @@ extension SupervisorController {
     let sup = supervisor
     let c = sup.currentConfig()
     let home = Self.talosHome(cfg: c, env: launchEnv)
-    CloneConfirmCenter.shared.unsafe = { [home, c] in
-      [home, c.expandedAgentDir(home: NSHomeDirectory()), Self.supportDir, NSTemporaryDirectory(), "/tmp"]
-    }
+    CloneConfirmCenter.shared.unsafe = { [home, c] in Self.unsafeFolders(home: home, cfg: c) }
     CloneConfirmCenter.shared.setupRuns = { [weak self] in
       OnboardingMarker.isNeeded(configured: self?.configured ?? true, pending: OnboardingMarker.isPending(home: NSHomeDirectory()))
     }
@@ -76,6 +74,10 @@ extension SupervisorController {
     }
   }
 
+  private nonisolated static func unsafeFolders(home: String, cfg: DesktopConfig) -> [String] {
+    [home, cfg.expandedAgentDir(home: NSHomeDirectory()), supportDir, NSTemporaryDirectory(), "/tmp"]
+  }
+
   /// A recorded clone nobody accepted: the owner is asked, never assumed. Not asked when automatic updates are off, nor when the
   /// Keychain could not be read (that is not a "no": it is said in the update window).
   private func cloneLook() -> @Sendable () -> AllowUpdatesLook {
@@ -85,7 +87,7 @@ extension SupervisorController {
       guard !sup.status.configUnreadable else { return .nothing }
       let c = sup.currentConfig()
       guard c.autoUpdate else { return .nothing }
-      let unsafe = [home, c.expandedAgentDir(home: NSHomeDirectory()), Self.supportDir, NSTemporaryDirectory(), "/tmp"]
+      let unsafe = Self.unsafeFolders(home: home, cfg: c)
       return AllowUpdatesLook.make(
         record: AgentFolderSetup.recordedCheckout(in: AutoSetup.recordFolders(home: NSHomeDirectory())), read: KeychainCloneAcceptance().read(),
         unsafe: unsafe)
@@ -147,7 +149,7 @@ extension SupervisorController {
       checkout: {
         let plist = Bundle.main.object(forInfoDictionaryKey: "TalosCheckout") as? String
         let c = sup.currentConfig()
-        let unsafe = [home, c.expandedAgentDir(home: NSHomeDirectory()), Self.supportDir, NSTemporaryDirectory(), "/tmp"]
+        let unsafe = Self.unsafeFolders(home: home, cfg: c)
         // a recorded clone is used only when its path was accepted (the owner's yes, or this app's own after making it)
         return AgentFolderSetup.updaterCheckout(
           stamped: plist, record: AgentFolderSetup.recordedCheckout(in: AutoSetup.recordFolders(home: NSHomeDirectory())),
@@ -234,7 +236,7 @@ extension SupervisorController {
     }
     hooks.restartMainForUpdate = { commit in
       guard sup.status.mainRuntime == .sdk else {
-        if AutoUpdate.bridgeOnOlderCode(status(), commit: commit) { sup.restartForUpdate(commit: commit) }
+        if AutoUpdate.bridgeOnOlderCode(status(), commit: commit) { _ = sup.restartMain(onto: commit) }
         return
       }
       helper.restartForUpdate(commit: commit, bridgeOnOlderCode: AutoUpdate.bridgeOnOlderCode(status(), commit: commit)) {
@@ -247,13 +249,8 @@ extension SupervisorController {
     hooks.mainIsUp = {
       AutoUpdate.mainRunningForHealth(onSdk: sup.status.mainRuntime == .sdk, sdkMainUp: sup.status.sdkMainUp, phaseRunning: sup.status.phase == .running)
     }
-    hooks.healthy = {
-      AutoUpdate.healthy(
-        mainRunning: AutoUpdate.mainRunningForHealth(
-          onSdk: sup.status.mainRuntime == .sdk, sdkMainUp: sup.status.sdkMainUp, phaseRunning: sup.status.phase == .running),
-        bridge: BridgeStatus.decode(FileManager.default.contents(atPath: home + "/status.json") ?? Data()), now: Date(),
-        pidAlive: { kill($0, 0) == 0 || errno == EPERM })
-    }
+    let mainIsUp = hooks.mainIsUp
+    hooks.healthy = { AutoUpdate.healthy(mainRunning: mainIsUp(), bridge: status(), now: Date(), pidAlive: { kill($0, 0) == 0 || errno == EPERM }) }
     // what the update window and the menu show: every step the updater takes
     hooks.onStatus = { s in Task { @MainActor in UpdateController.shared.apply(s) } }
     hooks.onRelease = { n in Task { @MainActor in UpdateController.shared.notes.known = n } }

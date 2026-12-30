@@ -1,6 +1,5 @@
 // The scheduler adapter seam (docs/SCHEDULES.md S3.1). FROZEN after WP-S0. The type lives here so the testkit's
-// FakeScheduler and the bridge's Chronos adapter implement the same thing; apps/bridge/src/schedules/adapter.ts
-// re-exports it at the path the spec names.
+// FakeScheduler and the bridge's Chronos adapter implement the same thing.
 //
 // Rules (S3.1): the scheduler owns its files; the adapter spawns `chronos api <verb>` with an argv array, JSON on stdin
 // and stdout, under the S2.4 timeout; there is no schedule maths in TypeScript; output is parsed with the protocol

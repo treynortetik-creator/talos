@@ -26,13 +26,8 @@ const NAMES = new Set([
   'E2E_WORKERS',
   'CALLS',
   'ON_TYPECHECK',
-  'ON_EVERY_TYPECHECK',
-  'WAIT_FOR_MARK',
-  'LEASE_PROBE',
   'SLOW',
   'FAIL',
-  'READERS_FAIL',
-  'GATE_PUSH_READERS_MAX',
 ])
 
 /**

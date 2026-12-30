@@ -127,7 +127,7 @@ it('at the largest bodies the digest stays under the frame limit and the overflo
       event_json: JSON.stringify(event),
     } as EventRow
   })
-  const { body } = planDigest(setup().rt, rows, { start: 0, end: 1 }, 'covered', true)
+  const { body } = planDigest(setup().rt, rows, { start: 0, end: 1 }, 'covered')
   const f = { v: 1, type: 'hook.digest', id: newId('e'), ts: new Date().toISOString(), ...body }
   expect(Buffer.byteLength(JSON.stringify(f))).toBeLessThan(MAX_FRAME_BYTES - 8 * 1024)
   expect(body.events.at(-1)?.title).toMatch(/^\+\d+ more/)

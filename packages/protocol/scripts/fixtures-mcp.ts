@@ -1,6 +1,5 @@
 // The MCP sign-in frames (src/mcp-signin.ts): two signed requests and their answers, with a made-up server and a made-up address. Kept
 // apart from fixtures-reads.ts so that function stays under the size budget. The helpers are gen-fixtures.ts's own, passed in.
-import { mcpAddedFixtures } from './fixtures-mcp-added.ts'
 import type { FixtureHelpers } from './fixtures-reads.ts'
 
 type Frame = Record<string, unknown>
@@ -50,11 +49,4 @@ export function mcpServersFixture(head: Record<string, unknown>, at: string): Re
     ],
     at,
   }
-}
-
-/** The sign-in frames and the add-a-tool frames (fixtures-mcp-added.ts), as one part for gen-fixtures.ts. */
-export function mcpFixtures(h: Pick<FixtureHelpers, 'env' | 'ulid' | 'owner'>) {
-  const a = mcpSignInFixtures(h)
-  const b = mcpAddedFixtures(h)
-  return { unsigned: { ...a.unsigned, ...b.unsigned }, signed: { ...a.signed, ...b.signed } }
 }

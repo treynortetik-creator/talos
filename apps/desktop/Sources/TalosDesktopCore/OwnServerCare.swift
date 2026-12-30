@@ -24,7 +24,7 @@ public struct OwnServerCare: Equatable, Sendable {
 
   public init() {}
 
-  public mutating func saw(answers: Bool, at now: TimeInterval) -> Step {
+  public mutating func saw(answers: Bool) -> Step {
     bad = answers ? 0 : bad + 1
     guard bad >= Self.badLooks else { return .nothing }
     bad = 0

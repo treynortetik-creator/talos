@@ -62,7 +62,7 @@ export function degraded(this: ScheduleService, err: AdapterError): ScheduleSnap
   // A program that would not start or exited with an error is neither a time-out nor an unreadable answer: what onProblem last saw
   // (a stale time-out, say) does not describe it, and the jobs.json fix does not help. Its own message is the text.
   const unrunnable = err.kind === 'spawn' || err.kind === 'exit'
-  const p = this.problem ?? { code: 'registry_unreadable' as const, text: err.message, at: this.now() }
+  const p = this.problem ?? { code: 'registry_unreadable' as const }
   const base = this.lastGood
   const at = this.iso()
   const code = unrunnable ? ('registry_unreadable' as const) : p.code
@@ -360,9 +360,7 @@ export function missedJobs(this: ScheduleService): Array<{ id: string; name: str
   return snap.schedules.flatMap((s) => {
     const slot = missOfJob(this, s)
     if (slot === undefined || dateOfRunKey(slot) < cutoff) return []
-    // the day-keyed mark is the one this code wrote before quiet misses were told apart by slot: marks already on disk still hide
-    const marked = [slot, dateOfRunKey(slot)].some((k) => this.sidecar.wasNotified(quietMissKey(s.id, k)))
-    if (this.quietMiss(s, snap.health, slot) || marked) return []
+    if (this.quietMiss(s, snap.health, slot) || this.sidecar.wasNotified(quietMissKey(s.id, slot))) return []
     return [{ id: s.id, name: s.name, ds: dateOfRunKey(slot) }]
   })
 }

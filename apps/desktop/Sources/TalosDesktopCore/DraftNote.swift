@@ -45,9 +45,7 @@ public struct DraftNote: Codable, Equatable, Sendable {
   /// Saves the note and its digest (in `digests`, a place the agent cannot write). False when either could not be saved.
   public static func write(_ n: DraftNote, to path: String, digests: any DraftDigestStore = DraftDigests.store) -> Bool {
     guard let d = try? JSONEncoder().encode(n), d.count <= maxBytes, digests.save(n.digest) else { return false }
-    let dir = (path as NSString).deletingLastPathComponent
-    guard (try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
-      (try? AtomicFile.write(d, to: path, mode: 0o600)) != nil, let back = FileManager.default.contents(atPath: path), back == d
+    guard (try? AtomicFile.write(d, to: path, mode: 0o600)) != nil, let back = FileManager.default.contents(atPath: path), back == d
     else {
       digests.clear()
       return false

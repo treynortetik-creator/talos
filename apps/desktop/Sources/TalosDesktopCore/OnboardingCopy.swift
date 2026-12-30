@@ -37,16 +37,6 @@ public enum OnboardingCopy {
   public static let continueButton = "Continue"
   public static func stepLabel(_ n: Int) -> String { "Step \(n) of 3" }
 
-  // The last question for an agent from a copy: keep this Mac awake
-  public static func awakeTitle(battery: Bool) -> String { battery ? "Keep this Mac awake while it's plugged in?" : "Keep this Mac awake?" }
-  public static let awakeBody = "A sleeping Mac can't answer you."
-  public static let awakeYes = "Yes, keep it awake"
-  public static let awakeYesBody = "The screen can still turn off."
-  public static let awakeNo = "No, let it sleep"
-  public static let awakeNoBody = "Messages wait until it wakes."
-  /// Only on a Mac with a battery.
-  public static let awakeLidNote = "Closing the lid can still put it to sleep. On battery it sleeps as usual."
-
   // 2b An install from Apple
   public static let appleTitle = "First, an install from Apple"
   public static let appleAsking = "Talos needs a free set of tools from Apple. macOS is showing its own window for it."

@@ -11,8 +11,6 @@ export const JOIN_WHY = {
     'A Mac is already connected to this Talos server. To use this Mac, ask the person who sent the invite for one that replaces the connected Mac.',
   hasMacReplace:
     "That server already has a Mac connected and wouldn't switch it to this Mac's new key. If that Mac is lost, the person who runs the server can set up an invite that replaces it. A server on an older Talos may need updating first.",
-  older: (release: string) =>
-    `This server runs an older Talos (${release}). Ask whoever runs it to update it, then try the invite again.`,
   unreachable: UNREACHABLE,
   /** Nothing answered at all: a typing mistake at home, or a company's network that drops it. The Mac app has the request (JoinCopy.forIT). */
   noAnswer: `${UNREACHABLE} At work? Copy a request for your IT team.`,

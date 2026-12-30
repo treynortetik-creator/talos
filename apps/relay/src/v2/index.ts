@@ -28,21 +28,10 @@ routes.post('/api/health/test', requireSession, requireCsrf, async (c) => {
   return c.json(await rt.push.sendTest())
 })
 
-// WP-V4 (share): the real handlers live in core/share.ts
 routes.route('/', shareRoutes)
-
-// Problem reports (docs/ERRORS.md): core/problems.ts
 routes.route('/', problemRoutes)
-
-// In-app bug reports: core/bug-reports.ts
 routes.route('/', bugReportRoutes)
 routes.route('/', bugInboxRoutes)
-
-// Org pages, phase 1 (docs/ORG-PAGES-SPEC.md): core/pages.ts
 routes.route('/', pageRoutes)
-
-// The owner's lists for an iPhone's Home Screen: core/widgets.ts
 routes.route('/', widgetRoutes)
-
-// Restart agent while its bridge is down: core/helper-restart.ts
 routes.route('/', helperRestartRoutes)

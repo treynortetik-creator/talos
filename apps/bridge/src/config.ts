@@ -261,8 +261,6 @@ export function paths(home: string, inboxRoot: string = join(homeFor('inbox fold
      */
     hubDir: join(home, 'run'),
     hubSock: join(home, 'run', 'hub.sock'),
-    /** Where it was before: a client falls back to it for one release, so a bridge not yet restarted is still reached. */
-    hubSockLegacy: join(home, 'hub.sock'),
     log: join(home, 'bridge.log'),
     /** The live bridge's content-free health file (DESKTOP-SPEC 6.2): read by the Mac menu bar and `talos-app status`. */
     status: join(home, 'status.json'),

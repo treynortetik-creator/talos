@@ -42,7 +42,6 @@ final class TalosCrashSubscriber: NSObject, MXMetricManagerSubscriber {
 
     /// Called once from the app delegate at launch. A report is taken when the system delivers it (`didReceive`). The past
     /// payloads are not read here: Apple's documentation says they leave out earlier launches, so reading them adds nothing.
-    /// Whether that read ever sent an old crash twice was not seen on a phone.
     func start() {
         MXMetricManager.shared.add(self)
     }

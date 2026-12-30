@@ -25,14 +25,14 @@ final class SupervisorController: ObservableObject {
   private var threadNotices = ThreadNotices()
   private var threadNames: [String: String] = [:]
   /// What the worker manager says now: thread to prompt for the waiting ones, and the threads whose record says failed. Lock
-  /// reads, never the workers' queue. Tests replace it.
-  var threadFacts: @MainActor (SupervisorController) -> (waiting: [String: String], failed: Set<String>) = { m in
-    guard let w = m.workers else { return ([:], []) }
+  /// reads, never the workers' queue.
+  func threadFacts() -> (waiting: [String: String], failed: Set<String>) {
+    guard let w = workers else { return ([:], []) }
     return (w.needsYouSaid(), Set(w.snapshot().threads.filter { $0.value.state == "failed" }.keys))
   }
-  /// Thread id to name, from the agent's config.json. Read when a worker event arrives. Tests replace it.
-  var readThreadNames: @MainActor (SupervisorController) -> [String: String] = { m in
-    SessionSwitcher.names(fromConfig: FileManager.default.contents(atPath: m.workersHome + "/config.json"))
+  /// Thread id to name, from the agent's config.json. Read when a worker event arrives.
+  private func readThreadNames() -> [String: String] {
+    SessionSwitcher.names(fromConfig: FileManager.default.contents(atPath: workersHome + "/config.json"))
   }
   /// A thread session failed: the banner (StatusCoordinator sets this; the menu line is `threadNotice`).
   var onThreadFailed: (@MainActor (_ thread: String, _ name: String, _ code: String) -> Void)?
@@ -204,7 +204,7 @@ final class SupervisorController: ObservableObject {
     // The box, not the manager: the popup follows a manager that was replaced for a new Talos home.
     needsYouPopups = NeedsYouPopupController(
       source: MainAndWorkersPopupSource(workers: box, main: sup),
-      quiet: { MainActor.assumeIsolated { NeedsYouPopupController.statusQuiet() } })
+      quiet: { MainActor.assumeIsolated { StatusCoordinator.shared.quietNow } })
     // A crash, a start, a question: at once. The timer is for what stands in files and announces nothing.
     supervisor.onStatus = { [weak self] in onMainLoop { self?.somethingChanged() } }
     refresh = Timer.paced(every: 1, idle: 5) { [weak self] in  // .common: the copy of the supervisor's status must move during a held quit (#1865)
@@ -278,7 +278,9 @@ final class SupervisorController: ObservableObject {
     showStatus()
     if configured { MovedAwayController.shared.look(model: self) }
     if let w = workers {
-      WorkersRunningPoll.poll(w) { running in if self.workersRunning != running { self.workersRunning = running } }
+      // `snapshot()` never waits for the workers' queue, so a slow tmux cannot pile calls up behind this
+      let running = w.snapshot().anyMayBeRunning
+      if workersRunning != running { workersRunning = running }
     }
     refreshThreadNotice()
     // over for good once the agent runs again: hidden only, it would come back the next time the agent is off
@@ -306,20 +308,17 @@ final class SupervisorController: ObservableObject {
     m.attachPhoneSignIn(signIn)
     if quitObserver == nil {
       let box = workerBox
-      quitObserver = PhoneSignInQuit.observe { box.manager?.phoneSignIn?.stopForQuit(within: 1) }
+      // the phone sign-in's own login ends with the app
+      quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+        box.manager?.phoneSignIn?.stopForQuit(within: 1)
+      }
     }
     // Main's development-channels warning, when refused, goes to the owner as a card the bridge posts (SupervisorDevCard.swift)
-    m.setMainDialog { [weak sup] in sup?.status.devDialog ?? sup?.status.paneDialog }
+    m.mainDialog = { [weak sup] in sup?.status.devDialog ?? sup?.status.paneDialog }
     // a worker stuck on a prompt gets one line in its own thread, through the same signed `talos-app post` main's notices use
     m.postNotice = { [weak sup] thread, text in sup?.postToThread(thread, text: text) ?? .failed }
     m.onEvent = { [weak self] e in Task { @MainActor in self?.handleWorker(e) } }
     m.onPublished = { [weak self] in onMainLoop { self?.somethingChanged() } }
-    // asked from the worker queue: nothing here waits for the main thread. False when there is no controller to ask.
-    m.openTerminals = { [weak self] thread in
-      guard self != nil else { return false }
-      Task { @MainActor in self?.showThreadTerminal(thread) }
-      return true
-    }
     // a login card's button: the in-app sign-in, never a terminal
     m.openSignIn = { [weak self] _ in
       guard self != nil else { return false }
@@ -477,14 +476,6 @@ final class SupervisorController: ObservableObject {
     return (c.works ? t : nil, t, c)
   }
 
-  /// What "open the terminal when the agent needs you" does. Tests replace it with a spy.
-  /// It orders the pane to the front but does not take the keyboard (a stray Return into a trust dialog would answer it for
-  /// the owner) and stays away inside the owner's quiet window; the notice still shows in the menu.
-  var openTerminalPane: @MainActor () -> Void = {
-    if StatusCoordinator.shared.quietNow == true { return }
-    TerminalWindowController.shared.show(takeFocus: false)
-  }
-
   func handle(_ e: Supervisor.Event) {
     status = supervisor.status
     switch e {
@@ -504,7 +495,9 @@ final class SupervisorController: ObservableObject {
     case .openTerminal:
       // Emitted when `open_terminal_on_dialog` is on. Nothing handled it, so the setting did nothing (audit D8).
       TerminalWindowController.shared.attach(model: self)
-      openTerminalPane()
+      // orders the pane to the front but does not take the keyboard (a stray Return into a trust dialog would answer it for the owner)
+      // and stays away inside the owner's quiet window; the notice still shows in the menu
+      if StatusCoordinator.shared.quietNow != true { TerminalWindowController.shared.show(takeFocus: false) }
     case .autoConfirmed: notice = SupervisorNotice.restarted
     case .stoppedRestarting: notice = SupervisorNotice.stoppedRestarting
     case .resumeFailed: notice = SupervisorNotice.resumeFailed
@@ -532,16 +525,16 @@ final class SupervisorController: ObservableObject {
     switch e {
     case .needsYou(let thread, _):
       threadNotices.set(.waiting, thread: thread)
-      threadNames = readThreadNames(self)
+      threadNames = readThreadNames()
       refreshThreadNotice()
       onThreadNeedsYou?()
     case .noticeFailed(let thread):
       threadNotices.set(.untold, thread: thread)
-      threadNames = readThreadNames(self)
+      threadNames = readThreadNames()
       refreshThreadNotice()
     case .failed(let thread, let code):
       threadNotices.set(.failed(code: code), thread: thread)
-      threadNames = readThreadNames(self)
+      threadNames = readThreadNames()
       refreshThreadNotice()
       onThreadFailed?(thread, ThreadNotices.name(thread, names: threadNames), code)
     case .started(let thread, _):
@@ -560,17 +553,17 @@ final class SupervisorController: ObservableObject {
   /// The Mac window's Dismiss beside a notice: it has been read. A new event says its own line again.
   func dismissNotice() { notice = "" }
   var canDismissThreadNotice: Bool {
-    let facts = threadFacts(self)
+    let facts = threadFacts()
     return threadNotices.canDismiss(waiting: facts.waiting, failed: facts.failed)
   }
   func dismissThreadNotice() {
-    let facts = threadFacts(self)
+    let facts = threadFacts()
     threadNotices.dismissShown(waiting: facts.waiting, failed: facts.failed)
     refreshThreadNotice()
   }
 
   private func refreshThreadNotice() {
-    let facts = threadFacts(self)
+    let facts = threadFacts()
     setIfChanged(\.threadNotice, to: threadNotices.line(waiting: facts.waiting, failed: facts.failed, names: threadNames))
   }
 
@@ -802,17 +795,12 @@ final class SupervisorController: ObservableObject {
   /// with the same reason the app's own start gives.
   func copyTerminalCommand() {
     if let id = configNow.session.id, !ResumeRewrite.isUUID(id) { return notice = SupervisorNotice.sessionIdInvalid }
-    copy(terminalCommand)
+    SignInAction.copy(terminalCommand)
   }
 
   func copyAttachCommand() {
     guard let a = tmuxAttach else { return }
-    copy(a.map(LaunchSpec.shellQuote).joined(separator: " "))
-  }
-
-  private func copy(_ s: String) {
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(s, forType: .string)
+    SignInAction.copy(a.map(LaunchSpec.shellQuote).joined(separator: " "))
   }
 
   /// Adopt (4.7): read the live session that blocks us and pre-fill the config from it. Read-only. The reads run the owner's login

@@ -13,7 +13,7 @@ import { noPanesMarked, TerminalFlip } from '../sdk-thread/terminal-flip.ts'
 import type { PaneIO } from '../session/typed-command.ts'
 import { processEnv } from '../supervisor/launch-env.ts'
 import { SUPERVISOR_FILES } from '../supervisor/lock.ts'
-import { isMacAppHome } from '../supervisor/main-config.ts'
+import { isMacAppHome } from '../supervisor/mac-main.ts'
 import { runTool } from '../supervisor/proc.ts'
 import {
   isValidSessionName,

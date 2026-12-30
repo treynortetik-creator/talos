@@ -10,17 +10,9 @@ import TalosDesktopCore
 final class QuitHoldController {
   static let shared = QuitHoldController()
 
-  var quit: () -> Void = {
+  private func quit() {
     if let host = AppMenu.shared.host { host.run(.quit) } else { NSApp.terminate(nil) }
   }
-  /// While an alert runs, the menu decides about ⌘Q, as it does for every other key.
-  var alertIsUp: () -> Bool = { NSApp.modalWindow != nil }
-  /// While Settings waits for a new shortcut, every key is for it: a ⌘Q pressed there is refused in its own words.
-  var shortcutIsRecorded: () -> Bool = { ShortcutRecording.shared.slot != nil }
-  /// The owner's choice in Settings, read at every key so a change applies at once.
-  var choice: () -> QuitShortcut = { QuitShortcut.saved(in: .standard) }
-  /// How the hint is put on screen; tests make it without showing it.
-  var orderFront: (NSPanel) -> Void = { $0.orderFrontRegardless() }
 
   private(set) var panel: QuitHintPanel?
   private var hold = QuitHold()
@@ -30,10 +22,10 @@ final class QuitHoldController {
   private var qKeyCode: UInt16?
   private let observers = ObserverBag()
 
-  init(center: NotificationCenter = .default) {
+  init() {
     // another app in front gets the releases from now on
     observers.tokens = [
-      center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { [weak self] _ in
+      NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { [weak self] _ in
         MainActor.assumeIsolated { self?.interrupted() }
       }
     ]
@@ -47,7 +39,8 @@ final class QuitHoldController {
   /// True: the event goes no further. Releases always go on, so whoever waits for one still gets it.
   func takes(_ event: NSEvent) -> Bool {
     guard let key = key(of: event) else { return false }
-    hold.use(choice(), at: event.timestamp)
+    // the owner's choice in Settings, read at every key so a change applies at once
+    hold.use(QuitShortcut.saved(in: .standard), at: event.timestamp)
     // the event's own time, not now: after a stall, repeats that waited in the queue must not look like a long hold
     let r = hold.handle(key, at: event.timestamp)
     update()
@@ -57,7 +50,9 @@ final class QuitHoldController {
 
   private func key(of event: NSEvent) -> QuitHold.Key? {
     guard [.keyDown, .keyUp, .flagsChanged].contains(event.type) else { return nil }
-    if alertIsUp() || shortcutIsRecorded() { return .interrupted }
+    // while an alert runs, the menu decides about ⌘Q, as it does for every other key; while Settings waits for a new shortcut, every key
+    // is for it: a ⌘Q pressed there is refused in its own words
+    if NSApp.modalWindow != nil || ShortcutRecording.shared.slot != nil { return .interrupted }
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     switch event.type {
     case .keyUp: return event.keyCode == qKeyCode ? .qUp : nil
@@ -105,7 +100,7 @@ final class QuitHoldController {
     guard let hint = hold.hint else { return }
     let p = QuitHintPanel(text: Self.words(hint), over: NSApp.keyWindow)
     panel = p
-    orderFront(p)
+    p.orderFrontRegardless()
   }
 }
 

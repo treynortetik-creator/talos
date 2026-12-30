@@ -1,5 +1,4 @@
-// Two pieces of one thread start's plan, moved out of workers-wiring.ts's workerPlanner unchanged (that function stays under the size
-// limit): the thread's MCP plan and, outside the agent folder, its system prompt.
+// Two pieces of one thread start's plan: the thread's MCP plan and, outside the agent folder, its system prompt.
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { WorkerPlanRequest } from '@talos-app/protocol'
@@ -18,7 +17,7 @@ type PlanRequest = WorkerPlanRequest
 
 /**
  * The thread's MCP plan, made from the thread folder as it really is (no list: none, and the launch is as before); with the extra lock
- * on, always one: Talos's own locked file, whether or not there is a list (locked-mcp.ts). Moved out of workerPlanner as it was.
+ * on, always one: Talos's own locked file, whether or not there is a list (locked-mcp.ts).
  */
 export function threadMcp(
   i: PlannerInputs,
@@ -71,7 +70,7 @@ export function threadMcp(
   return { mcp }
 }
 
-/** The system prompt of a thread outside the agent folder: the preamble and its instruction files. Moved out of workerPlanner as it was. */
+/** The system prompt of a thread outside the agent folder: the preamble and its instruction files. */
 export function threadSystemPrompt(
   i: PlannerInputs,
   p: PlanRequest,

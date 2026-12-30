@@ -14,13 +14,9 @@ final class RemoteShellController {
   private var host: RemoteShellHost?
   private var home: String?
   let indicator: RemoteShellIndicator
-  var assertions: SleepAssertions = SystemAssertions()
+  private let assertions: SleepAssertions = SystemAssertions()
   private var held: UInt32?
   static let reason = "Talos keeps this Mac awake while a remote shell is open"
-  /// Whether this is the installed app (a `.app` bundle): only that listens. A test says yes for itself.
-  var isInstalledApp: () -> Bool = { Bundle.main.bundlePath.hasSuffix(".app") }
-  var now: () -> Date = { Date() }
-  var log: (String) -> Void = { DesktopLog.remoteShell($0) }
   /// A failed start is tried again after this long, doubling each time up to `maxRetrySeconds`, and said in the log only when the reason changes
   /// (`follow` is called every second: a folder that cannot be used would otherwise be tried and written about every second).
   static let firstRetrySeconds: TimeInterval = 1
@@ -35,16 +31,16 @@ final class RemoteShellController {
   }
 
   func follow(home: String) {
-    guard isInstalledApp() else { return }
+    guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
     if home != self.home { retryAt = nil; retryDelay = Self.firstRetrySeconds; lastFailure = nil }
     guard home != self.home || host == nil else { return }
-    if let at = retryAt, now() < at, home == self.home { return }
+    if let at = retryAt, Date() < at, home == self.home { return }
     stop()
     self.home = home
     var cfg = RemoteShellHost.Config(home: home, launch: { Self.liveLaunch() })
     cfg.onOpen = { o in Task { @MainActor in RemoteShellController.shared.opened(o) } }
     cfg.onClose = { _ in Task { @MainActor in RemoteShellController.shared.closed() } }
-    cfg.log = { [log] in log($0) }
+    cfg.log = { DesktopLog.remoteShell($0) }
     let h = RemoteShellHost(cfg)
     do {
       try h.start()
@@ -52,12 +48,12 @@ final class RemoteShellController {
       retryAt = nil
       retryDelay = Self.firstRetrySeconds
       lastFailure = nil
-      log("remote shell: listening")
+      DesktopLog.remoteShell("remote shell: listening")
     } catch {
       let why = "\(error)"
-      retryAt = now().addingTimeInterval(retryDelay)
+      retryAt = Date().addingTimeInterval(retryDelay)
       retryDelay = min(retryDelay * 2, Self.maxRetrySeconds)
-      if why != lastFailure { log("remote shell: not started: \(why)") }
+      if why != lastFailure { DesktopLog.remoteShell("remote shell: not started: \(why)") }
       lastFailure = why
     }
   }

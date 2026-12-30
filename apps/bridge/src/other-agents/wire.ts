@@ -44,7 +44,6 @@ export function lineWire(o: {
   /** Each message says `jsonrpc: "2.0"` (ACP); Codex leaves it out. */
   jsonrpc?: true
 }): Wire {
-  const max = MAX_INCOMING_MESSAGE_BYTES
   const pending = new Map<string, { resolve(v: unknown): void; reject(e: Error): void }>()
   const decoder = new StringDecoder('utf8')
   let nextId = 1
@@ -102,7 +101,8 @@ export function lineWire(o: {
       const newline = text.indexOf('\n', start)
       const part = text.slice(start, newline < 0 ? text.length : newline)
       bytes += Buffer.byteLength(part)
-      if (bytes > max) return end(new Error('the agent’s program sent a message that is too long'))
+      if (bytes > MAX_INCOMING_MESSAGE_BYTES)
+        return end(new Error('the agent’s program sent a message that is too long'))
       parts.push(part)
       if (newline < 0) return
       const line = parts.join('')

@@ -43,8 +43,6 @@ export type LaunchSpecInputs = {
   baseEnv: Readonly<Record<string, string>>
   /** Each file the start writes for the session, by its name in the worker's folder: its exact bytes (absent: not written). */
   files: Readonly<Record<string, string | Uint8Array | null | undefined>>
-  /** The strip rule's text; none: this build's (worker-spec.ts). Given only by a test of a rule that changed. */
-  stripRules?: string
 }
 
 /** The spec's name for the strip rule: not a file the start writes, the rule its environment is stripped by. */
@@ -71,7 +69,7 @@ export function launchSpec(i: LaunchSpecInputs, digests: Readonly<Record<string,
     if (bytes !== null && bytes !== undefined) files[name] = sha(bytes)
   // a file known only by its digest (the update check puts a recorded instructions digest back in): the same entry
   for (const [name, hex] of Object.entries(digests)) files[name] = hex
-  files[STRIP_RULES_ENTRY] = sha(i.stripRules ?? workerEnvStripRulesText())
+  files[STRIP_RULES_ENTRY] = sha(workerEnvStripRulesText())
   return { v: 1, argv: argvWithoutSession(i.argv), env, files }
 }
 

@@ -131,9 +131,6 @@ public protocol PtyHost: AnyObject, Sendable {
   func visibleRowsEscaped() -> [String]?
   func lastOutputAt() -> Date?
   func restart(executable: String, args: [String], env: [String: String], cwd: String) throws
-  /// Blocking stop: SIGTERM the child's group, SIGKILL after `graceSeconds`, then host clean-up. The supervisor uses
-  /// its own non-blocking path; this exists for callers outside a supervision loop.
-  func terminate(graceSeconds: Double)
   /// Host clean-up once the group is gone (tmux: kill-session). Never signals.
   func close()
   /// Stop watching. tmux: the agent keeps running. Owned pty: the agent dies with the app.

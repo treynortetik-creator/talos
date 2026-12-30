@@ -47,10 +47,6 @@ export const STEER_HELD_MS = 120_000
 /** The seat of a record that steering reads and writes. */
 export type SteerSeat = { gen: number; input: SdkInput | null; owed: boolean; pointerTurn: boolean; steer: SteerState }
 
-export function isPromptUuid(value: string): value is NonNullable<SDKUserMessage['uuid']> {
-  return /^[^-]+-[^-]+-[^-]+-[^-]+-[^-]+$/.test(value)
-}
-
 /** One plain text message that goes ahead of what waits: "next" is the next thing Claude reads, without cancelling the tool in flight. */
 export function steerMessage(text: string, uuid: NonNullable<SDKUserMessage['uuid']>): SDKUserMessage {
   return { ...userText(text), priority: 'next', uuid }
@@ -67,15 +63,14 @@ export function echoedUuids(m: unknown): string[] {
  * A message arrives while the turn runs. A steer in flight only notes it (`after`); otherwise, with nothing owed, the pointer text goes
  * into the turn as a steer and the message is owed until Claude names the steer's uuid. False: nothing was sent (the caller owes it).
  */
-export function steerInto(rec: SteerSeat, text: string, newUuid: () => string = randomUUID): boolean {
+export function steerInto(rec: SteerSeat, text: string): boolean {
   if (rec.steer.maintenance) return false
   if (rec.steer.pending !== null) {
     rec.steer.after = true
     return false
   }
-  const uuid = newUuid()
-  if (rec.owed || !rec.input || rec.input.ended || !isPromptUuid(uuid) || !rec.input.push(steerMessage(text, uuid)))
-    return false
+  const uuid = randomUUID()
+  if (rec.owed || !rec.input || rec.input.ended || !rec.input.push(steerMessage(text, uuid))) return false
   rec.steer.pending = uuid
   rec.owed = true // until Claude names the uuid, the message is owed: a stop, a crash or a drop leaves it for the next pointer
   return true

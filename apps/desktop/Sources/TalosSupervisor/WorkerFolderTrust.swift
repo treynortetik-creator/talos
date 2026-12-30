@@ -19,7 +19,7 @@ extension WorkerManager {
   /// and the question on the pane then reaches the phone as a card (`WorkerDialogOffer.swift`). The Linux twin is `acceptFolderTrust`
   /// in workers-wiring.ts.
   func acceptFolderTrust(_ id: String, _ s: ThreadSessionSettings, cwd: String, base: [String: String]) {
-    guard cwd != options.agentDir, realFolder(cwd) != realFolder(options.agentDir) else { return }
+    guard cwd != options.agentDir, Supervisor.realPath(cwd) != Supervisor.realPath(options.agentDir) else { return }
     // only a folder the owner chose (a signed config.patch, recorded by the bridge: `OwnerFolders`), never one `lead init` or a hand edit
     // wrote: for those the trust card shows the folder and the owner decides
     let ids = [id] + (s.sub.map { $0.shares && $0.refusal == nil ? [$0.parentId] : [] } ?? [])
@@ -36,11 +36,5 @@ extension WorkerManager {
     case .already: break
     case .refused(let why): audit("worker_folder_trust_refused thread=\(id) why=\"\(WorkerNotice.logValue(why))\"")
     }
-  }
-
-  private func realFolder(_ p: String) -> String? {
-    guard let r = realpath(p, nil) else { return nil }
-    defer { free(r) }
-    return String(cString: r)
   }
 }

@@ -160,7 +160,7 @@ struct ThreadStateSpecTests {
     #expect(hostile.hasSuffix(" save '/a'\\''; touch /tmp/x; '\\''' '/nonexistent'"))
   }
 
-  // a lead: its state is its BOARD.md (ThreadStateSeed.leadBoard; the Linux twin is thread-state-seed.ts leadBoardPath)
+  // a lead: its state is its BOARD.md (ThreadStateSeed.stateHome; the Linux twin is thread-state-seed.ts leadBoardPath)
 
   func lead(_ t: FenceTree) throws { try "{\"thread\":\"trip\"}\n".write(toFile: t.cwd + "/.talos-lead", atomically: true, encoding: .utf8) }
 

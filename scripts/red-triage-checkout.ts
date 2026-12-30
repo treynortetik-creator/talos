@@ -28,8 +28,6 @@ export interface CheckoutOpts {
   /** where the scratch folder goes (the temp dir) */
   tmpBase: string
   env: NodeJS.ProcessEnv
-  /** seconds: pnpm install, pnpm build (600, 900) */
-  limits?: { install: number; build: number }
 }
 export interface Checkout {
   root: string
@@ -38,7 +36,7 @@ export interface Checkout {
   cleanup: () => void
 }
 
-const git = (cwd: string, ...a: string[]) =>
+export const git = (cwd: string, ...a: string[]) =>
   spawnSync('git', a, {
     cwd,
     encoding: 'utf8',
@@ -159,7 +157,7 @@ const rmTree = (p: string) => rmSync(p, { recursive: true, force: true })
  * <base>/.trash-<pid> first, which is instant, so its name is free and a kill in the middle of the slow delete leaves a folder the next
  * sweep removes at any age; then git's record of it goes, then the folder.
  */
-export function removeCheckout(root: string, repo: string, rm: (p: string) => void = rmTree): void {
+export function removeCheckout(root: string, repo: string): void {
   const admin = adminOf(root, repo)
   const trash = join(dirname(root), `.trash-${process.pid}`)
   let target = root
@@ -171,7 +169,7 @@ export function removeCheckout(root: string, repo: string, rm: (p: string) => vo
   } catch {}
   rmTree(`${root}.pid`)
   if (admin) rmTree(admin)
-  rm(target)
+  rmTree(target)
   if (target === trash) rmTree(`${trash}.pid`)
 }
 
@@ -254,10 +252,9 @@ export async function prepareCheckout(o: CheckoutOpts): Promise<{ checkout?: Che
       )
       if (f.status === 0 && /^[1-4]$/.test(f.stdout)) env.TALOS_TEST_TIME_FACTOR = f.stdout
     }
-    const lim = o.limits ?? { install: 600, build: 900 }
     for (const [step, limit] of [
-      [['pnpm', 'install', '--frozen-lockfile'], lim.install],
-      [['pnpm', 'build'], lim.build],
+      [['pnpm', 'install', '--frozen-lockfile'], 600], // seconds
+      [['pnpm', 'build'], 900],
     ] as const) {
       const r = await runGroup([...step], { limit, env, cwd: root })
       if (r.exit !== 0) {

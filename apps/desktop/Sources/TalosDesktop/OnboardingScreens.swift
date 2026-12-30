@@ -21,8 +21,6 @@ struct OnboardingExtras: Equatable {
   var replacing = false
   /// Stop was pressed while Talos started, and was not taken.
   var stopFailed = false
-  /// The last question's words differ on a Mac without a battery.
-  var hasBattery = true
   /// The invite screen: what going on without an invite would set aside (nil: nothing would move).
   var oldRelayWarning: String?
   /// The screen after "Continue without an invite": what was moved, or the problem.
@@ -79,8 +77,6 @@ struct OnboardingActions {
   var withoutInvite: () -> Void = {}
   var wordsMatch: (NSEvent?, NSButton) -> Void = { _, _ in }
   var wordsDontMatch: () -> Void = {}
-  /// The answer to "Keep this Mac awake?".
-  var keepAwake: (Bool) -> Void = { _ in }
   var retryPairing: () -> Void = {}
   /// A start that failed: try again, or copy the details.
   var startAgain: () -> Void = {}
@@ -140,10 +136,9 @@ struct OnboardingRootView: View {
           .onDisappear { PhoneServerModel.shared.closed() }
       case .phone: PhoneScreen(flow: flow, actions: actions)
       case .pair: PairScreen(flow: flow, actions: actions)
-      case .awake: AwakeScreen(flow: flow, battery: extras.hasBattery, actions: actions)
       case .join:
         if let join { JoinStepScreen(flow: flow, warning: extras.oldRelayWarning, model: join, actions: actions) }
-      case .hello:
+      case .awake, .hello:
         Color.clear  // the Talos window takes over; nothing of the setup is left on screen
       }
     }
@@ -187,9 +182,7 @@ private struct WelcomeScreen: View {
         VStack(alignment: .leading, spacing: 16) {
           setupHeading(OnboardingCopy.welcomeTitle, size: 36)  // one line beside the robot: 40 was wider than its column
           muted(
-            OnboardingCopy.welcome(
-              toolsRoute: SourceRoute.decide(expectedSourceSHA256: Bundle.main.object(forInfoDictionaryKey: "TalosSourceSHA256") as? String, safeGit: nil)
-                .needsDeveloperTools), size: 17)
+            OnboardingCopy.welcome(toolsRoute: OnboardingLive.needsAppleTools), size: 17)
           VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(OnboardingCopy.welcomeSteps.enumerated()), id: \.offset) { i, t in
               HStack(spacing: 12) {
@@ -522,52 +515,6 @@ private struct PhoneScreen: View {
   }
 }
 
-// MARK: The last question: keep this Mac awake
-
-private struct AwakeScreen: View {
-  var flow: OnboardingFlow
-  var battery: Bool
-  var actions: OnboardingActions
-
-  var body: some View {
-    OBFrame(flow: flow) {
-      VStack(alignment: .leading, spacing: 24) {
-        VStack(alignment: .leading, spacing: 8) {
-          setupHeading(OnboardingCopy.awakeTitle(battery: battery))
-          muted(OnboardingCopy.awakeBody)
-        }
-        HStack(spacing: PhoneChoiceLayout.gap) {
-          // the orange frame is the recommendation, not a choice already made: no fill, no check mark, and Return presses neither
-          choice(OnboardingCopy.awakeYes, OnboardingCopy.awakeYesBody, strong: true) { actions.keepAwake(true) }
-          choice(OnboardingCopy.awakeNo, OnboardingCopy.awakeNoBody, strong: false) { actions.keepAwake(false) }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .disabled(flow.start == .starting)  // after a restart: Talos is still starting
-        if battery { muted(OnboardingCopy.awakeLidNote, size: 14) }
-      }
-      .padding(.horizontal, 64)
-    } footer: {
-      Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
-      Spacer()
-    }
-  }
-
-  private func choice(_ title: String, _ detail: String, strong: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      VStack(alignment: .leading, spacing: 8) {
-        Text(title).font(OB.body(17, .semibold)).fixedSize(horizontal: false, vertical: true)
-        Text(detail).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
-      }
-      .padding(20)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .background(RoundedRectangle(cornerRadius: 16).fill(OB.paper))
-      .overlay(RoundedRectangle(cornerRadius: 16).stroke(strong ? OB.accent : OB.line, lineWidth: 2))
-      .contentShape(RoundedRectangle(cornerRadius: 16))
-    }
-    .buttonStyle(.plain)
-  }
-}
-
 // MARK: 4c Join a server
 
 struct JoinStepScreen: View {
@@ -597,16 +544,13 @@ struct JoinStepScreen: View {
     return mayGoOn ? JoinCopy.firstRunTitle : JoinCopy.title
   }
 
-  /// What Close does on the screen after going back to an earlier server: leaves the join screen, as Back does.
-  static func close(_ actions: OnboardingActions) -> (() -> Void)? { actions.joinBack }
-
   var body: some View {
     OBFrame(flow: flow) {
       VStack(spacing: 12) {
         JoinServerContent(
           model: model,
           joined: JoinServerButtons(primaryLabel: flow.needsInviteChoice ? OnboardingCopy.continueButton : JoinCopy.startButton, primary: actions.joinDone, note: nil),
-          title: title, intro: flow.needsInviteChoice ? JoinCopy.firstRunBody : JoinCopy.body, explains: flow.needsInviteChoice, back: Self.close(actions),
+          title: title, intro: flow.needsInviteChoice ? JoinCopy.firstRunBody : JoinCopy.body, explains: flow.needsInviteChoice, back: actions.joinBack,
           mayUndo: !flow.loading)
         if let warning, mayGoOn {
           Text(warning).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)

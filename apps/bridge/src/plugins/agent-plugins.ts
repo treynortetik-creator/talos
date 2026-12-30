@@ -1,21 +1,17 @@
 // "Add plugin to agent" (docs/OPTION-C.md "Plugins for the agent and its threads"): ONE card to the owner, and on his own signed tap the BRIDGE runs
-// `claude plugin install <name>@<marketplace> --scope user` against MAIN's Claude config folder (the folder every session and the launch signature read
-// plugins from: plugins/main-config-dir.ts), then makes sure it is switched on at user scope. User scope is what a thread session loads (it reads user
-// settings only), so Main and every thread get it; a running thread session restarts after its turn because the enabled-plugin set is part of its launch
-// (worker-lifecycle/worker-launch.ts), and Main loads it at its next restart or reload. For each thread that has an MCP list, the plugin's servers are offered
-// as `plugin:<name>:<server>` through the ordinary settings proposal (a card or a direct change by its own rules). Nothing from a plugin's files is shown
-// as text but the plain event names of its hooks and, when the plugin runs one at install, the command (cleaned, one line).
+// `claude plugin install <name>@<marketplace> --scope user` against MAIN's Claude config folder (plugins/main-config-dir.ts), then makes sure
+// it is switched on at user scope, which is what a thread session loads. A running thread session restarts after its turn; Main loads it at its next
+// restart or reload. For each thread that has an MCP list, the plugin's servers are offered as `plugin:<name>:<server>` through the ordinary
+// settings proposal. Nothing from a plugin's files is shown as text but the plain event names of its hooks and, when the plugin runs one at
+// install, the command (cleaned, one line).
 //
 // Checked against a real Claude Code 2.1.332 (Delphi): an install from a marketplace that has not been added exits 1 and adds nothing, so a request for one is
 // answered with the command to run first (`claude plugin marketplace add <source>`: not offered here, it needs a source the owner names); `plugin enable` exits 1
 // when the plugin is already on and 0 for a plugin that is not installed (it writes the key anyway), so the outcome is judged from installed_plugins.json and
 // settings.json after the call, never from the exit code alone; a plugin that runs a command when it installs (a marketplace entry with source.source "command", or a server
 // headersHelper) asks for confirmation unless given `-y`, which is passed only for those, and the card's "Runs:" line shows it. A stdio server's `command` is not one: no flag.
-//
-// The card says, before the tick, the exact command, which hook events the plugin carries and, for a PermissionRequest or PreToolUse hook, or one whose hooks cannot
-// be read, "This plugin can approve tool calls without asking your phone." One tick; no second box; a warning, not a refusal.
 // Installs run one at a time, and a plugin whose card was tapped and is still installing counts as pending.
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -37,6 +33,7 @@ import { resolveClaude } from '../claude-path.ts'
 import { type BridgeContext, defaultThreadRef } from '../context.ts'
 import { type ExecResult, runArgv } from '../exec.ts'
 import { cardCreateFrame, cardUpdateFrame, configSyncFrame } from '../frames-out.ts'
+import { mtimeMs } from '../fsutil.ts'
 import {
   approvesToolCalls,
   marketplaceInfo,
@@ -157,20 +154,12 @@ export function withTilde(dir: string, home: string): string {
 
 const FLAG_TTL_MS = 60_000
 
-const mtime = (p: string): number => {
-  try {
-    return statSync(p).mtimeMs
-  } catch {
-    return 0
-  }
-}
-
 /** The temp folders an install clones into (`plugins/cache/temp_git_*`): name to time, so what this install made can be told from what was there. */
 function tempGit(dir: string): Map<string, number> {
   const out = new Map<string, number>()
   try {
     for (const n of readdirSync(join(dir, 'plugins', 'cache')))
-      if (n.startsWith('temp_git_')) out.set(n, mtime(join(dir, 'plugins', 'cache', n)))
+      if (n.startsWith('temp_git_')) out.set(n, mtimeMs(join(dir, 'plugins', 'cache', n)))
   } catch {}
   return out
 }
@@ -202,13 +191,13 @@ export function approvingPlugins(claudeDir: () => string): () => string[] {
     const sources = enabled.map((p) => ({ p, src: pluginSource(dir, p.key, p.name, p.root, memo) }))
     const k = [
       dir,
-      mtime(join(dir, 'plugins', 'installed_plugins.json')),
-      mtime(join(dir, 'settings.json')),
-      mtime(join(dir, 'plugins', 'known_marketplaces.json')),
+      mtimeMs(join(dir, 'plugins', 'installed_plugins.json')),
+      mtimeMs(join(dir, 'settings.json')),
+      mtimeMs(join(dir, 'plugins', 'known_marketplaces.json')),
       ...sources.flatMap(({ src }) => [
         src.root,
-        mtime(join(src.root, 'hooks', 'hooks.json')),
-        mtime(join(src.root, '.claude-plugin', 'plugin.json')),
+        mtimeMs(join(src.root, 'hooks', 'hooks.json')),
+        mtimeMs(join(src.root, '.claude-plugin', 'plugin.json')),
       ]),
     ].join('|')
     // the key names the files read; their other files (marketplace.json, hook files a plugin.json names) are covered by a 60 s limit

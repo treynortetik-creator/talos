@@ -9,7 +9,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { explainEnv } from '../permission/explainer.ts'
+import { explainEnv, killGroup } from '../permission/explainer.ts'
 import { CLAUDE_KEEP_DAYS } from '../supervisor/worker-quiet-settings.ts'
 
 /** Past this the CLI is killed (its whole group): the answer arrives in about a fifth of a second when it works at all. */
@@ -42,9 +42,6 @@ export function usageArgv(): string[] {
   ]
 }
 
-/** The same scrubbed environment as the explainer's: no inherited session markers, no API key, every extension off. */
-export const usageEnv = (parent: Record<string, string | undefined>): Record<string, string> => explainEnv(parent)
-
 const STDIN =
   `${JSON.stringify({ type: 'control_request', request_id: 'r0', request: { subtype: 'initialize' } })}\n` +
   `${JSON.stringify({ type: 'control_request', request_id: 'r1', request: { subtype: 'get_usage', skip_behaviors: true } })}\n`
@@ -71,17 +68,6 @@ function answerOf(line: string): Record<string, unknown> | 'refused' | undefined
   return m.response.subtype === 'success' && isObj(m.response.response) ? m.response.response : 'refused'
 }
 
-/** Kills the CLI and everything it started: it runs in its own process group. */
-function killGroup(pid: number) {
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch {
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {}
-  }
-}
-
 export type UsageRunnerOptions = {
   claude: string
   /** The environment to scrub and pass on; default `process.env`. */
@@ -106,7 +92,7 @@ export function createUsageRunner(o: UsageRunnerOptions): UsageRunner {
       cwd = (o.mkdtemp ?? (() => mkdtempSync(join(tmpdir(), 'talos-usage-'))))()
       const proc = Bun.spawn([o.claude, ...usageArgv()], {
         cwd,
-        env: usageEnv(o.env ?? process.env),
+        env: explainEnv(o.env ?? process.env),
         stdin: 'pipe',
         stdout: 'pipe',
         stderr: 'ignore',

@@ -53,7 +53,7 @@ public enum ThreadStateSeed {
 
   public static func stateHome(cwd: String, agentDir: String, threadId: String, project: Bool = false) -> StateHome {
     let plain = StateHome(kind: .agent, file: path(agentDir: agentDir, id: threadId), rules: (agentDir, "threads"))
-    let folder = normalized(cwd)
+    let folder = WorkerHook.lexicalPath(cwd)
     guard isOwnFolder(cwd, agentDir: agentDir), !isInside(folder, agentDir: agentDir), !isInside(cwd, agentDir: agentDir),
       WorkerHook.resolved(folder) != nil, WorkerHook.resolved(agentDir) != nil
     else { return plain }
@@ -63,12 +63,6 @@ public enum ThreadStateSeed {
       return StateHome(kind: .lead, file: folder + "/BOARD.md", rules: nil)
     }
     return StateHome(kind: .shared, file: path(agentDir: folder, id: threadId, dir: sharedStateDir), rules: (folder, sharedStateDir))
-  }
-
-  /// A lead's own continuity file (its BOARD.md), or nil for any other thread.
-  public static func leadBoard(cwd: String, agentDir: String, threadId: String) -> String? {
-    let h = stateHome(cwd: cwd, agentDir: agentDir, threadId: threadId)
-    return h.kind == .lead ? h.file : nil
   }
 
   /// The most of a marker that is read (a real one is a few hundred bytes); a larger file names nobody.
@@ -102,17 +96,6 @@ public enum ThreadStateSeed {
   static func isInside(_ path: String, agentDir: String) -> Bool {
     let (p, a) = (WorkerSpec.folderKey(path), WorkerSpec.folderKey(agentDir))
     return p == a || p.hasPrefix(a + "/")
-  }
-
-  /// An absolute path without `.`, `..`, empty parts or a trailing slash, written out as it is (no link is followed).
-  static func normalized(_ path: String) -> String {
-    var parts: [Substring] = []
-    for part in path.split(separator: "/", omittingEmptySubsequences: true) {
-      if part == "." { continue }
-      if part == ".." { _ = parts.popLast(); continue }
-      parts.append(part)
-    }
-    return "/" + parts.joined(separator: "/")
   }
 
   /// The seed text: `name` is the thread's display name (its id when it has none), flattened to one short line.

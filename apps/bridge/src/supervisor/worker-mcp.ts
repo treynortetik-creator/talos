@@ -638,9 +638,8 @@ export function planWorkerMcp(o: {
     // whatever the definition says, nothing a worker must never get goes with it
     let def = cleanMcpEntry(entry.def)
     if (lock) {
-      const hardened = pluginProblem(name, entry, lock.ctx)
-        ? { why: pluginProblem(name, entry, lock.ctx) as string }
-        : hardenMcpEntry(def, lock.ctx)
+      const problem = pluginProblem(name, entry, lock.ctx)
+      const hardened = problem ? { why: problem } : hardenMcpEntry(def, lock.ctx)
       if ('why' in hardened) {
         refused.push(name)
         leftOut.push({ name, why: hardened.why })

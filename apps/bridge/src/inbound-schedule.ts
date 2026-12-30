@@ -17,11 +17,8 @@ export const scheduleFrames = {
     this.schedQueue = this.schedQueue
       .then(async () => {
         const owner = await this.verifyOwner(it)
-        if (!owner.ok) {
-          this.inflight.delete(id)
-          return this.ownerFailed(it, owner)
-        }
         this.inflight.delete(id)
+        if (!owner.ok) return this.ownerFailed(it, owner)
         if (this.refuseReplay(id, 'schedule frame')) return
         ctx.store.markSeen(id, ctx.clock.now(), 'ok')
         if (!ctx.schedules) {

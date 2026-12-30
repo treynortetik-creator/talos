@@ -1,5 +1,4 @@
-// Moved out of bridge.ts unchanged (size budget): the bridge's retention pass, the status fields the update queues read, and
-// the wrapper on every agent notification.
+// The bridge's retention pass and the wrapper on every agent notification.
 import { join } from 'node:path'
 import { drivingActive, sanitizeExternal } from '@talos-app/protocol'
 import { pruneAttachmentRetries } from './attachment-retry.ts'

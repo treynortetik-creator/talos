@@ -68,8 +68,6 @@ final class JoinServerModel: ObservableObject {
     refreshUndo()
   }
 
-  var undoOffered: Bool { undoHost != nil }
-
   func clipboardHasText() -> Bool { deps.clipboardHasText() }
 
   func send(_ e: JoinScreen.Event) {

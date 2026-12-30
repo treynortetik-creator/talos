@@ -19,10 +19,6 @@ final class MovedAwayController: ObservableObject {
   private var page: URL?
   private var window: NSWindow?
 
-  init(moved: MovedAway? = nil, stand: Stand = .stopping, again: Again = .no) {
-    (self.moved, self.stand, self.again) = (moved, stand, again)
-  }
-
   /// At launch, before anything is started: true when nothing may be.
   func holds(home: String) -> Bool {
     if moved == nil { moved = MovedAway.load(home: home) }

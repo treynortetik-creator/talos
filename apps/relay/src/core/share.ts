@@ -257,12 +257,10 @@ shareRoutes.use('/share-target', gate)
 // ---- token management (the owner's session) ------------------------------------------------------------------------
 
 shareRoutes.get('/api/share/tokens', requireSession, (c) => {
-  if (off(c)) return notFound(c)
   return c.json(storeOf(c.get('services')).list())
 })
 
 shareRoutes.post('/api/share/tokens', requireSession, requireCsrf, async (c) => {
-  if (off(c)) return notFound(c)
   const store = storeOf(c.get('services'))
   const deviceId = getSession(c)?.deviceId
   if (!deviceId || !store.deviceOk(deviceId)) return c.json({ error: 'device_not_pinned' }, 403)
@@ -275,7 +273,6 @@ shareRoutes.post('/api/share/tokens', requireSession, requireCsrf, async (c) => 
 })
 
 shareRoutes.delete('/api/share/tokens/:id', requireSession, requireCsrf, (c) => {
-  if (off(c)) return notFound(c)
   return storeOf(c.get('services')).revoke(c.req.param('id')) ? c.body(null, 204) : notFound(c)
 })
 
@@ -363,7 +360,6 @@ const tooMany = (c: Context<AppEnv>, retryAfterS: number) =>
 
 /** 10/min/IP before the lookup, the lookup (join to the device), then 30/hour/token. */
 async function shareAuth(c: Context<AppEnv>, next: () => Promise<void>) {
-  if (off(c)) return notFound(c)
   const services = c.get('services')
   const ip = ipOf(c)
   const limiter = limiterOf(services)

@@ -460,27 +460,20 @@ export class CorePush implements PushService {
    */
   async sendTest(): Promise<TestResult> {
     const cfg = this.d.config() ?? DEFAULT_AGENT_CONFIG
-    const base = buildPushPayload({ template: 'mac_back' }, cfg)
-    const payload: PushPayloadT = {
-      ...base,
-      notification: { ...base.notification, body: TEST_ALERT_TEXT, navigate: '/settings/health', tag: 'health-test' },
+    const testPayload = (c: AgentConfigT): PushPayloadT => {
+      const base = buildPushPayload({ template: 'mac_back' }, c)
+      return {
+        ...base,
+        notification: { ...base.notification, body: TEST_ALERT_TEXT, navigate: '/settings/health', tag: 'health-test' },
+      }
     }
+    const payload = testPayload(cfg)
     const ntfy = this.d.ntfy
       ? (await this.d.ntfy.send(TEST_ALERT_TEXT, payload.notification.title))
         ? 'sent'
         : 'failed'
       : 'off'
-    const appleBase = buildPushPayload({ template: 'mac_back' }, appleConfig(cfg))
-    const apple: PushPayloadT = {
-      ...appleBase,
-      notification: {
-        ...appleBase.notification,
-        body: TEST_ALERT_TEXT,
-        navigate: '/settings/health',
-        tag: 'health-test',
-      },
-    }
-    const r = await this.deliver({ template: 'mac_back' }, payload, apple)
+    const r = await this.deliver({ template: 'mac_back' }, payload, testPayload(appleConfig(cfg)))
     return { push: { sent: r.sent, ok: r.ok }, ntfy }
   }
 

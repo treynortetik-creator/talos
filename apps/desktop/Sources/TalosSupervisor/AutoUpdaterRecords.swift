@@ -72,7 +72,6 @@ extension AutoUpdater {
     r[version] = hooks.wall()
     if r.count > 20 { r = [version: r[version]!] }
     if let d = try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys]) {
-      try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       try? AtomicFile.write(d, to: failedPath, mode: 0o600)
     }
   }
@@ -90,7 +89,6 @@ extension AutoUpdater {
     s[version] = hooks.wall()
     if s.count > 20 { s = [version: s[version]!] }
     if let d = try? JSONSerialization.data(withJSONObject: s, options: [.sortedKeys]) {
-      try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       try? AtomicFile.write(d, to: skippedPath, mode: 0o600)
     }
   }

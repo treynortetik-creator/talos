@@ -18,8 +18,6 @@ import { realFileSync } from '../real-file.ts'
 import { FrontmatterUnclear, frontmatterKeys } from './frontmatter-scan.ts'
 import { plainPath } from './project-settings.ts'
 
-export const INSTRUCTION_FILE_CAP = THREAD_INSTRUCTION_FILE_CAP
-export const INSTRUCTION_TOTAL_CAP = THREAD_INSTRUCTION_TOTAL_CAP
 /** No more folders than this are walked (a folder deeper than that below the top is read from this many up). */
 const MAX_FOLDERS = 32
 /** No more rule files than this in one folder's .claude/rules, nor deeper than this below it. */
@@ -157,7 +155,7 @@ export function instructionsText(
           skipped.push(`${plainPath(path)} (its name is not plain text)`)
           continue
         }
-        const got = readCapped(path, INSTRUCTION_FILE_CAP)
+        const got = readCapped(path, THREAD_INSTRUCTION_FILE_CAP)
         if (got === null) continue
         if ('skipped' in got) {
           skipped.push(`${path} (${got.skipped})`)
@@ -176,9 +174,9 @@ export function instructionsText(
         }
         let text = got.text
         let cut = got.cut
-        if (total + Buffer.byteLength(text) > INSTRUCTION_TOTAL_CAP) {
+        if (total + Buffer.byteLength(text) > THREAD_INSTRUCTION_TOTAL_CAP) {
           text = Buffer.from(text)
-            .subarray(0, INSTRUCTION_TOTAL_CAP - total)
+            .subarray(0, THREAD_INSTRUCTION_TOTAL_CAP - total)
             .toString('utf8')
           cut = true
           full = true

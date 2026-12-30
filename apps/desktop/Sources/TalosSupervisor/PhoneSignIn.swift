@@ -194,8 +194,6 @@ public final class PhoneSignIn: @unchecked Sendable {
   /// did not clear it, the Mac's own window is signing in), so the owner keeps a card.
   public func replacesMacCard() -> Bool { cardState() != .none && lock.withLock { !halted && loginComing != false } }
 
-  /// The pid of the login this holds, or nil once it has let it go (a child that ended is held until a step has seen that).
-  public var loginPid: Int32? { lock.withLock { session }?.pid }
 
   /// `posted` only when the bridge says the card for the link waiting now has gone out.
   public func cardState() -> SignInCardState {

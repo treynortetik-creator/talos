@@ -62,7 +62,9 @@ struct TalosApp: App {
     _ = SetupResume.load(home: NSHomeDirectory())  // an invite link past its time goes at launch, setup opened or not
     // what setup downloads and installs ends with Talos, and a crash's leftovers are found again
     SetupChildren.shared.keepNotes(in: AutoSetup.appFolder(home: NSHomeDirectory()))
-    Self.setupChildrenQuit = PhoneSignInQuit.observe { SetupChildren.shared.endAll() }
+    Self.setupChildrenQuit = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+      SetupChildren.shared.endAll()
+    }
     // A Mac without Apple's developer tools has no python3 but their stub: the app's own is copied to <Talos home>/python in the
     // background, and every launch's environment names it (`BundledPython.current`). With the tools, nothing changes.
     if let tree = PythonInstaller.appTree(toolsInstalled: { CloneProvisioner.commandLineToolsInstalled() }) {
@@ -176,8 +178,6 @@ struct TalosApp: App {
           }
         }
     }
-    // The Session, Permissions and Compose hotkey windows are gone: each was a copy of a Mac settings tab, and every door now
-    // opens the tab itself (`SettingsRouter`).
     Window(MacSettingsText.windowTitle, id: "settings") { SettingsView(model: model) }
     Window(OnboardingCopy.windowTitle, id: "onboarding") { OnboardingWindowView(model: model) }
       .windowStyle(.hiddenTitleBar)
@@ -220,9 +220,7 @@ extension SupervisorController {
     default: return false
     }
   }
-}
 
-extension SupervisorController {
   /// Where the bridge writes its log, from the current config and environment.
   var bridgeLogPath: String {
     BridgeLog.path(

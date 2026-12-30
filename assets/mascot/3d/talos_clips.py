@@ -296,37 +296,9 @@ def c_wave(i, n=48):
     return p
 
 
-def c_rounds(i, n=32):
-    """his patrol (the myth: Talos walked the coast of Crete three times a day): a walk in place, one stride per loop"""
-    p = base()
-    ph = i / n
-    s = math.sin(TAU * ph); c = math.cos(TAU * ph)
-    p['root']['loc'] = (0.03 * s, 0, 0.05 * abs(math.sin(TAU * ph + 0.35)))
-    p['root']['rot'] = (0, 0, 0)
-    p['pelvis']['rot'] = (0, 3.0 * s, 0)
-    p['torso']['rot'] = (3.0, -2.0 * s, 4.0 * s)
-    p['head']['rot'] = (1.5 * math.sin(TAU * 2 * ph + 0.6), 2.0 * s + 3.0, -2.0 * s)
-    p['crest']['rot'] = (3.0 * math.sin(TAU * 2 * ph - 0.6), 0, 0)
-    # feet: each lifts for half the cycle
-    def foot(ref, phase, side):
-        lift = max(0.0, math.sin(TAU * (ph + phase)))
-        fwd = math.cos(TAU * (ph + phase))
-        return dict(ref, ankle=add(ref['ankle'], (0, -0.14 * fwd, 0.22 * lift)), pitch=-14 * lift * (1 if fwd > 0 else 0.5),
-                    yaw=ref['yaw'] * 0.6)
-    p['leg_R'] = foot(LEG_R_REF, 0.0, -1)
-    p['leg_L'] = foot(LEG_L_REF, 0.5, 1)
-    # arms swing opposite the legs
-    p['arm_R'] = dict(ARM_R_DOWN, wrist=add(ARM_R_DOWN['wrist'], (0.05, 0.30 * c, 0.10 + 0.06 * abs(c))), hand=(-0.08, 0.35 * c, -1.0))
-    p['arm_L'] = dict(ARM_L_DOWN, wrist=add(ARM_L_DOWN['wrist'], (-0.05, -0.30 * c, 0.10 + 0.06 * abs(c))), hand=(0.08, -0.35 * c, -1.0))
-    p['gear']['rot'] = (0, -360.0 * ph, 0)
-    p['props']['core_glow'] = 1.05 + 0.1 * math.sin(TAU * 2 * ph)
-    return p
-
-
 # ================================================================ desktop companion clips (C-ART)
-# Added for the desktop companion atlases (DESKTOP-COMPANION-SPEC 9). Nothing above this line is changed: the 8 clips and 3 stills
-# above keep their exact poses. Each `d_*` clip below is rendered only at the frames the atlas needs: the `pick` tables
-# sample the existing 24 fps clips (a hold table), the new poses are authored at the atlas frame count.
+# For the desktop companion atlases (DESKTOP-COMPANION-SPEC 9). Each `d_*` clip below is rendered only at the frames the atlas
+# needs: the `pick` tables sample the existing 24 fps clips (a hold table), the new poses are authored at the atlas frame count.
 def blend(a, b, t):
     """pose a -> pose b by t (0..1), channel by channel"""
     if isinstance(a, dict):
@@ -529,14 +501,6 @@ def c_review(i, n=6):
 # head, a stumble he recovers from, tinkering with his hammer. Every one starts and ends on the idle stance, so a clip cuts to Idle
 # cleanly. Each pose is authored for its cell (no source clip), at most 8 per row; the hold table in ATLAS_ROWS repeats cells.
 # Z hides by default (talos_build.py): a pose that wants one sets `zzz_a` / `zzz_b` scale and loc (world position, in BU).
-def plant(p, dz):
-    """sink the body by dz and keep both feet on the ground (the ankles are in the root frame, so they ride down with it)"""
-    p['root']['loc'] = add(p['root']['loc'], (0, 0, -dz))
-    for k, ref in (('leg_R', LEG_R_REF), ('leg_L', LEG_L_REF)):
-        p[k] = dict(p.get(k, ref), ankle=add(p.get(k, ref)['ankle'], (0, 0, dz)))
-    return p
-
-
 def look(p, yaw=0.0, pitch=0.0, roll=0.0, eyes=(0.0, 0.0)):
     p['head']['rot'] = add(HEAD_REF, (pitch, roll, yaw))
     p['eye_R']['loc'] = (eyes[0], 0, eyes[1]); p['eye_L']['loc'] = (eyes[0], 0, eyes[1])
@@ -596,7 +560,7 @@ def c_nap(i, n=8):
         return base()
     if i == 1:
         p = base()
-        plant(p, 0.40)
+        stand(p, 0, -0.40)
         p['torso']['rot'] = (8.0, 0, 0)
         arms_to(p, SIT_ARM_R, SIT_ARM_L, 0.3)
         look(p, pitch=6)
@@ -1166,7 +1130,7 @@ DESKTOP_CLIPS = {
 # The new clips are on two sheets, `talos-acts-a` and `talos-acts-b`: the doze (falling asleep standing, waking with a start), three prop antics
 # (a gear, a scroll, a watering can) and the reactions (cheer, facepalm, peek). One sheet would decode to 34 MiB at 2x; the app's cap is 19 MiB per
 # sheet, so the doze, the gear and the scroll share sheet a (32 wide, 3 rows) and the can and the reactions share sheet b (24 wide, 4 rows). December adds the season-only sheet `talos-tree` (the tree beat and the eye
-# twinkle), which only the Christmas set carries. Nothing above this block is touched: every clip shipped renders as before.
+# twinkle), which only the Christmas set carries.
 ACTS_A = 'talos-acts-a'
 ACTS_B = 'talos-acts-b'
 ACTS_ATLASES = (ACTS_A, ACTS_B)
@@ -1237,7 +1201,7 @@ def _tl(i, n):
 
 def doze_pose(p, k=1.0, zz=0.0):
     """standing asleep by k: head down, slump, eyes shut and dim, arms hanging; zz (0..1) floats the Z's up"""
-    plant(p, 0.07 * k)
+    stand(p, 0, -0.07 * k)
     p['torso']['rot'] = (6.0 * k, 0, 0)
     p['head']['rot'] = add(HEAD_REF, (14.0 * k, 0, -4.0 * k))
     p['crest']['rot'] = (8.0 * k, 0, 0)
@@ -1307,13 +1271,13 @@ def c_tinker_gear(i, n=20):
     t = _tl(i, n); p = base()
     up = seg(t, 0.0, 0.15) * (1 - seg(t, 0.85, 1.0))
     held = {'wrist': _clamp_to_wrist((1.20, -0.85, 2.38), (-0.10, -0.35, 0.95)), 'pole': (1.0, 0.2, -0.3), 'hand': (-0.15, -0.35, 0.95), 'spin': 0.0}
-    p['arm_L'] = {c: lerp(ARM_L_REF[c], held[c], up) for c in held}
+    p['arm_L'] = _arm_mix(ARM_L_REF, held, up)
     if 0.02 < t < 0.98:
         p['pgear'] = {'scale': (max(1e-4, 1.6 * smooth(up * 1.4)),) * 3, 'spin': 360.0 * seg(t, 0.15, 0.40) + 40.0 * bump(t, 0.45, 0.48) + 40.0 * bump(t, 0.58, 0.61)}
     tap = seg(t, 0.36, 0.44) * (1 - seg(t, 0.66, 0.75))
     hit = bump(t, 0.43, 0.50) + bump(t, 0.56, 0.63)
     tgt = {'wrist': _clamp_to_wrist((0.55, -1.15, 3.25 - 0.22 * hit), (0.65, -0.30, -0.45)), 'pole': (-0.6, 0.3, -1.0), 'hand': (0.55, -0.30, -0.45), 'spin': 0.0}
-    p['arm_R'] = {c: lerp(ARM_R_REF[c], tgt[c], tap) for c in tgt}
+    p['arm_R'] = _arm_mix(ARM_R_REF, tgt, tap)
     look(p, yaw=12.0 * up, pitch=9.0 * up - 6.0 * bump(t, 0.75, 0.85), roll=-3 * up, eyes=(0.04 * up, -0.03 * up))
     p['torso']['rot'] = (3.0 * up, 0, -4.0 * up)
     if 0.75 <= t <= 0.85:
@@ -1361,7 +1325,7 @@ def c_water_plant(i, n=24):
     clamp = lerp((-1.30, -0.38, 1.75), (-1.40, -0.45, 2.05), over)
     hand = (-0.12, -0.12, -1.0)
     tgt = {'wrist': _clamp_to_wrist(clamp, hand), 'pole': (-1.0, 0.2, 0.3), 'hand': hand, 'spin': 0.0}
-    p['arm_R'] = {c: lerp(ARM_R_REF[c], tgt[c], hold) for c in tgt}
+    p['arm_R'] = _arm_mix(ARM_R_REF, tgt, hold)
     pour = seg(t, 0.32, 0.40) * (1 - seg(t, 0.62, 0.70))
     if 0.04 < t < 0.96:
         p['pcan'] = {'scale': (max(1e-4, smooth(hold * 1.5)),) * 3, 'spin': 38.0 * pour}
@@ -1407,12 +1371,12 @@ def c_facepalm(i, n=16):
     t = _tl(i, n); p = base()
     up = seg(t, 0.0, 0.25) * (1 - seg(t, 0.82, 1.0))
     tgt = {'wrist': _clamp_to_wrist((-0.30, -1.05, 3.30), (0.35, -0.35, 0.85)), 'pole': (-0.8, 0.2, -0.6), 'hand': (0.35, -0.35, 0.85), 'spin': 30.0}
-    p['arm_R'] = {c: lerp(ARM_R_REF[c], tgt[c], up) for c in tgt}
+    p['arm_R'] = _arm_mix(ARM_R_REF, tgt, up)
     shake = math.sin(TAU * 1.5 * seg(t, 0.35, 0.75)) * bump(t, 0.33, 0.77) if 0.33 <= t <= 0.77 else 0.0
     p['head']['rot'] = add(HEAD_REF, (16.0 * up, 0, 9.0 * shake))
     p['torso']['rot'] = (7.0 * up, 0, 0); p['crest']['rot'] = (6.0 * up, 0, 0)
     p['arm_L'] = dict(ARM_L_REF, wrist=add(ARM_L_REF['wrist'], (0.05 * up, 0, -0.08 * up)))
-    plant(p, 0.05 * up)
+    stand(p, 0, -0.05 * up)
     if 0.20 <= t <= 0.86:
         p['face_n']['scale'] = HIDE; p['face_w']['scale'] = SHOW
         eyes_blink(p, 1.0)
@@ -1758,7 +1722,6 @@ CLIPS = {
     'beaming': (36, False, c_beaming, {'hold': 'last'}),
     'worried': (48, False, c_worried, {'hold': 'last'}),
     'wave': (48, False, c_wave, {'hold': 'last'}),
-    'rounds': (32, True, c_rounds, {}),
 }
 # The d_* clips join CLIPS only when TALOS_DESKTOP=1 (tools/atlas.py and the blend save set it). A plain build.sh run keeps rendering
 # and packing exactly the 8 web clips, so the committed web assets cannot change by accident.
@@ -1767,9 +1730,6 @@ if os.environ.get('TALOS_SEASONAL') == '1':
         'lie_down': (36, False, c_lie_down, {}),
         'get_up': (36, False, c_get_up, {}),
         'sleep_breathe': (96, True, c_sleep_breathe, {}),
-        'idle_glance': (72, True, c_idle_glance, {}),
-        'idle_nod': (72, True, c_idle_nod, {}),
-        'idle_stretch': (72, True, c_idle_stretch, {}),
         'christmas_idle': (72, True, c_christmas_idle, {}),
         'christmas_present': (72, True, c_christmas_present, {}),
         'christmas_lie_down': (36, False, c_christmas_lie_down, {}),

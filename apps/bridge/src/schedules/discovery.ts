@@ -13,25 +13,23 @@ import { spawn, spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { safeLine } from '@talos-app/protocol'
+import { type SchedulerAdapter, safeLine } from '@talos-app/protocol'
 import { stillRunning, waitChild } from '../child-wait.ts'
 import type { BridgeEnv } from '../config.ts'
 import { say } from '../owner-words.ts'
 import { realFileSync } from '../real-file.ts'
 import { REPO_DIR } from '../version.ts'
-import type { SchedulerAdapter } from './adapter.ts'
 import { AdapterError, type AdapterMeta, ChronosAdapter } from './chronos-adapter.ts'
 import { ClosedAdapter } from './closed-adapter.ts'
 import { chronosRefusal, testRootOf } from './test-root.ts'
 
 export const DISCOVERY_TIMEOUT_MS = 5000
 let refusalLogged = false
-/** The whole discovery's budget: stays well inside the app's SCHEDULES_ANSWER_MS (test/schedules/discovery-budget). */
+/** The whole discovery's budget: stays well inside the app's SCHEDULES_ANSWER_MS. */
 export const DISCOVERY_TOTAL_MS = 10_000
 
-/** The whole discovery's budget in ms: `totalMs` when given, else widened to 2 x a test's `timeoutMs` so it is not cut short. */
-export function discoveryTotalMs(deps: { timeoutMs?: number; totalMs?: number }): number {
-  if (deps.totalMs !== undefined) return deps.totalMs
+/** The whole discovery's budget in ms: widened to 2 x a test's `timeoutMs` so it is not cut short. */
+export function discoveryTotalMs(deps: { timeoutMs?: number }): number {
   return deps.timeoutMs ? Math.max(DISCOVERY_TOTAL_MS, 2 * deps.timeoutMs) : DISCOVERY_TOTAL_MS
 }
 
@@ -88,10 +86,10 @@ const cleanLabel = (name: string) =>
   safeLine(name).trim().slice(0, 64) || say({ mac: 'This Mac', linux: 'This computer' })
 
 /** The Mac's ComputerName, sanitized (S2.1 `host_label`). Off the event loop; remembered for the sync caller. */
-export async function hostLabelAsync(budgetMs = 2000, scutil = '/usr/sbin/scutil'): Promise<string> {
+export async function hostLabelAsync(budgetMs = 2000): Promise<string> {
   let name = ''
   if (process.platform === 'darwin') {
-    const r = await readFrom(scutil, ['--get', 'ComputerName'], budgetMs)
+    const r = await readFrom('/usr/sbin/scutil', ['--get', 'ComputerName'], budgetMs)
     if (r.code === 0) name = r.stdout.trim() // anything else falls back to the hostname
   }
   if (!name) name = hostname()
@@ -177,10 +175,6 @@ export async function discover(
     onProblem?: (e: AdapterError) => void
     /** Test seam: the `chronos api version` budget. Default DISCOVERY_TIMEOUT_MS. */
     timeoutMs?: number
-    /** Test seam: the whole discovery's budget. Default DISCOVERY_TOTAL_MS, or max(DISCOVERY_TOTAL_MS, 2 x timeoutMs) when `timeoutMs` is given (see discoveryTotalMs). */
-    totalMs?: number
-    /** Test seam: the `scutil` that names the Mac. */
-    scutilBin?: string
     /** Test seam: the Chronos in this checkout (default apps/chronos/bin/chronos). */
     bundledChronos?: string
     /** One line to the bridge's log (the refusal of a Chronos outside the test folder). */
@@ -190,7 +184,7 @@ export async function discover(
   const timeoutMs = deps.timeoutMs ?? DISCOVERY_TIMEOUT_MS
   const end = performance.now() + discoveryTotalMs(deps)
   const left = () => Math.max(0, Math.floor(end - performance.now()))
-  const label = await hostLabelAsync(Math.min(2000, left()), deps.scutilBin)
+  const label = await hostLabelAsync(Math.min(2000, left()))
   const closedInfo = (version?: string, unanswered = false) => ({
     tz: localZone(),
     hostLabel: label,

@@ -38,7 +38,6 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { claudeConfigFile } from '../claude-dir.ts'
 
 /** `held`: only Claude Code's lock was in the way. */
 export type FolderTrustResult = { ok: true; wrote: boolean } | { ok: false; why: string; held?: true }
@@ -266,6 +265,3 @@ function writeTrust(i: FolderTrustInput, file: string, beforeRename?: () => void
   }
   return { ok: false, why: 'the Claude Code config kept changing under the write, so trust was not recorded' }
 }
-
-/** Claude Code's global config file for a config home (CLAUDE_CONFIG_DIR when set, else the home folder): see worker-mcp.ts. */
-export const trustConfigFile = (configHome: string, legacyDir?: string) => claudeConfigFile(configHome, legacyDir)

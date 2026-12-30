@@ -12,8 +12,6 @@ export const fleetSendTool: ToolRecord = {
   group: 'handoff',
   headless: false,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   description: `Send a message to another of the owner's machines. machine: the name of the link. type: TASK (a new job; the answer returns the job id), RESULT or BLOCK (answers a job that machine gave you; task is its job id, left out: the oldest open one). text: at most ${PEER_TEXT_MAX_BYTES} bytes, scrubbed of secrets. Only the thread the owner marked as the fleet lead can call it, over a link marked as fleet. Delivered in the background, exactly once. A note with kind=fleet comes from another machine's Talos, not the owner.`,
   inputSchema: {
     type: 'object',
@@ -57,8 +55,6 @@ export const fleetStatusTool: ToolRecord = {
   group: 'handoff',
   headless: false,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   description:
     "Where the fleet jobs you sent stand, per machine: queued, at far side, running, answered, or failed with the reason. This is what this machine's follower last learned; an unreachable machine reads as no news, not as a failure. Only the thread the owner marked as the fleet lead may call it. It may ask the other machine for news (at most every 10 minutes per machine); it sends nothing else.",
   inputSchema: {

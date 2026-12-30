@@ -1,9 +1,11 @@
 // What a thread session's start does to its own folders before the launch: the worker's folder in the Talos home, its live state file in
 // the agent folder, and the answer to Claude Code's trust question for a folder the owner chose (workers-wiring.ts).
+
+import { claudeConfigFile } from '../claude-dir.ts'
 import { ensureDir } from '../fsutil.ts'
 import { workerDir } from '../worker/files.ts'
 import type { SettingsFolder } from '../worker/project-settings.ts'
-import { preAcceptFolderTrust, trustConfigFile } from './folder-trust.ts'
+import { preAcceptFolderTrust } from './folder-trust.ts'
 import { ownerChose } from './owner-folders.ts'
 import { carriedFenceFolder } from './state-fence.ts'
 import { SHARED_STATE_DIR, seedThreadState, stateHome } from './thread-state-seed.ts'
@@ -73,7 +75,7 @@ function acceptFolderTrust(
     return
   }
   const r = preAcceptFolderTrust({
-    configFile: trustConfigFile(i.configHome ?? i.userHome, i.claudeDir),
+    configFile: claudeConfigFile(i.configHome ?? i.userHome, i.claudeDir),
     folder,
     chosen: [thread.cwd],
     home: i.userHome,

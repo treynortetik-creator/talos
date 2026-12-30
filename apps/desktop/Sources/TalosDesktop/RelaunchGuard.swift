@@ -11,16 +11,12 @@ import TalosDesktopCore
 final class RelaunchGuard {
   static let shared = RelaunchGuard()
   private var helper: Process?
-  /// Tests replace the path and opener; the app uses its own bundle and `open`.
-  var appPath = Bundle.main.bundlePath
-  var opener = "/usr/bin/open"
-  var settle = "2"
 
   var isArmed: Bool { helper?.isRunning == true }
 
   func arm() {
     guard !isArmed else { return }
-    helper = RelaunchWatchdog.start(app: appPath, settleSeconds: settle, opener: opener)
+    helper = RelaunchWatchdog.start(app: Bundle.main.bundlePath, settleSeconds: "2", opener: "/usr/bin/open")
   }
 
   /// The grant is over, or the owner is quitting: Talos must stay closed if it goes away.

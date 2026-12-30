@@ -11,11 +11,11 @@ final class AgentFolderFlow: ObservableObject {
     case idle
     case working(String)
     /// Adopt's card: what would change, from `talos-app adopt --dry-run`. Connect or Cancel.
-    case confirmAdopt(dir: String, plan: String, repoint: Bool)
+    case confirmAdopt(dir: String, plan: String)
     /// Adopt found a talos-app server that runs another clone: replace it, or leave it.
     case confirmRepoint(dir: String, why: String)
     /// A kit 1.x folder: the update path, shown and run (as a preview) only on yes.
-    case offerUpgrade(dir: String, version: String, command: String, note: String)
+    case offerUpgrade(dir: String, note: String)
     /// A prebuilt app's recorded clone that the owner has not said yes to: shown with its path; Use this clone or Cancel. The yes
     /// binds this path: if the record names another one by then, nothing runs.
     case confirmClone(clone: String, then: CloneAction)
@@ -169,7 +169,7 @@ final class AgentFolderFlow: ObservableObject {
   /// The folder a Connect or Replace card is about.
   private var shownDir: String? {
     switch step {
-    case .confirmAdopt(let d, _, _), .confirmRepoint(let d, _): return d
+    case .confirmAdopt(let d, _), .confirmRepoint(let d, _): return d
     case .stopped(let f): return f.dir?.isEmpty == false ? f.dir : nil
     default: return nil
     }
@@ -291,7 +291,7 @@ final class AgentFolderFlow: ObservableObject {
     guard let (dir, repo) = target(mustExist: true, for: .adopt) else { return }
     step = .working("Reading \(dir)…")
     switch await runAdopt(repo: repo, dir: dir, mode: .dryRun) {
-    case .done(let text), .wouldChange(let text): step = .confirmAdopt(dir: dir, plan: text, repoint: false)
+    case .done(let text), .wouldChange(let text): step = .confirmAdopt(dir: dir, plan: text)
     case .needsConfirm(let why): step = .confirmRepoint(dir: dir, why: await withPairingNote(why, repo: repo, dir: dir))
     case .failed(let why): step = .stopped(.needsChoice(log: why))
     }
@@ -323,7 +323,7 @@ final class AgentFolderFlow: ObservableObject {
       switch await runAdopt(repo: repo, dir: dir, mode: .dryRun) {
       case .done: finish(dir, repo: repo)
       // a folder that adopting would change is never "fine": the same card Adopt shows, with the plan, asks first
-      case .wouldChange(let text): step = .confirmAdopt(dir: dir, plan: text, repoint: false)
+      case .wouldChange(let text): step = .confirmAdopt(dir: dir, plan: text)
       case .needsConfirm(let why): step = .confirmRepoint(dir: dir, why: await withPairingNote(why, repo: repo, dir: dir))
       case .failed(let why): step = .stopped(.needsChoice(log: why))
       }
@@ -338,7 +338,7 @@ final class AgentFolderFlow: ObservableObject {
     let dir: String
     let repoint: Bool
     switch step {
-    case .confirmAdopt(let d, _, let r): (dir, repoint) = (d, r)
+    case .confirmAdopt(let d, _): (dir, repoint) = (d, false)
     case .confirmRepoint(let d, _): (dir, repoint) = (d, true)
     default: return
     }
@@ -346,7 +346,7 @@ final class AgentFolderFlow: ObservableObject {
     guard let repo = cloneRoot(for: .adopt) else { return }
     step = .working("Connecting \(dir)…")
     // `adopt --yes` never removes a stale hook, and one that cannot run keeps every tool call blocked: the repair removes the ones Talos wrote
-    if case .confirmAdopt(_, let plan, _) = step0, AgentFolderSetup.connectNeedsRepair(plan: plan) {
+    if case .confirmAdopt(_, let plan) = step0, AgentFolderSetup.connectNeedsRepair(plan: plan) {
       let env = deps.environment
       let home = NSHomeDirectory()
       let report = await Task.detached { () -> RepairReport? in
@@ -506,7 +506,6 @@ final class AgentFolderFlow: ObservableObject {
   /// failure stays on the card with Retry (`retryProvision`), which runs it again.
   private func claudeReady(clone: String, progress: (@Sendable (CloneProvisioner.Step, CloneProvisioner.State) -> Void)?) async -> Bool {
     guard let make = deps.makeUpgrader else { return true }
-    var shown = false
     let say: @Sendable (String) -> Void = { text in
       progress?(.claude, .waiting(text))
       DispatchQueue.main.async {
@@ -522,14 +521,13 @@ final class AgentFolderFlow: ObservableObject {
         make().ensure(minimum: ClaudeCodeUpgrade.minimum(cloneRoot: clone), say: say)
       }.value
     }
-    if case .provisioning = step { shown = true }
     if let why {
       progress?(.claude, .failed(why))
       step = .provisionFailed([ProvisionLine(step: .claude, state: .failed(why))], message: why)
       return false
     }
     progress?(.claude, .done)
-    if shown { step = .idle }
+    if case .provisioning = step { step = .idle }
     return true
   }
 
@@ -576,7 +574,7 @@ final class AgentFolderFlow: ObservableObject {
   }
 
   func declineUpgrade() {
-    if case .offerUpgrade(_, _, _, let note) = step { step = .done(note) }
+    if case .offerUpgrade(_, let note) = step { step = .done(note) }
   }
 
   // MARK: shared
@@ -694,9 +692,8 @@ final class AgentFolderFlow: ObservableObject {
       schedulerNote = AgentFolderSetup.chronosLater
       if !holdStart { note += " " + AgentFolderSetup.chronosLater }
     }
-    if kitUpdate, let v = AgentFolderSetup.kit1Version(in: dir) {
-      let command = (["bash"] + AgentFolderSetup.upgradeArguments(repo: repo, dir: dir)).map(LaunchSpec.shellQuote).joined(separator: " ")
-      step = .offerUpgrade(dir: dir, version: v, command: command, note: note)
+    if kitUpdate, AgentFolderSetup.kit1Version(in: dir) != nil {
+      step = .offerUpgrade(dir: dir, note: note)
     } else {
       step = .done(note)
     }

@@ -29,8 +29,6 @@ try:
     import _talos_common as C  # noqa: E402
     if C.killed("notification-relay.off"):
         sys.exit(0)
-except SystemExit:
-    raise
 except Exception:
     C = None                            # no helper: only the environment switch below
 if os.environ.get("TALOS_NOTIFICATION_RELAY_OFF") == "1":
@@ -104,8 +102,7 @@ def tell_bridge(req):
     box = os.environ.get("TALOS_TEST_SANDBOX")
     if box:                           # a test (its sandbox folder) never reaches a bridge outside that folder
         home = app_home()
-        chosen = "run/hub.sock" if os.path.exists(os.path.join(home, "run/hub.sock")) or not os.path.exists(os.path.join(home, "hub.sock")) else "hub.sock"
-        root, here = os.path.realpath(box), os.path.realpath(os.path.join(home, chosen))
+        root, here = os.path.realpath(box), os.path.realpath(os.path.join(home, "run/hub.sock"))
         if here != root and not here.startswith(root + os.sep):
             return
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -117,7 +114,7 @@ def tell_bridge(req):
             old = None
         try:
             os.chdir(app_home())      # a relative name sidesteps the ~104-byte socket path limit
-            sock.connect("run/hub.sock" if os.path.exists("run/hub.sock") or not os.path.exists("hub.sock") else "hub.sock")
+            sock.connect("run/hub.sock")
         finally:
             if old:
                 os.chdir(old)

@@ -44,7 +44,6 @@ import { type BridgeLiveness, bridgeLiveness, runningBridge } from './status-fil
 import { hasRealGit } from './talos-python.ts'
 import { BRIDGE_COMMIT, BRIDGE_VERSION, commitReport } from './version.ts'
 
-export { type GhRun, MAIN_CI_CONTEXTS, parseGitHubRepo } from './facts-dev.ts'
 export type { Facts, FactsDeps } from './facts-parts.ts'
 
 const SEMVER = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/

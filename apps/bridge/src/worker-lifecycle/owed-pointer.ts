@@ -183,10 +183,8 @@ export async function typeOwedPointer(o: {
   extraDialog?: (rows: string[]) => boolean
   /**
    * Called with the state to keep right after an Enter that went (or may have), before the check's reads, which wait about a second:
-   * the caller writes workers.json saying the pointer is done. Without it a relaunch in that wait finds the pointer still owed on an
-   * empty box, reads that as the owner clearing it, and types the line a second time. Called again with the flagged state if the
-   * check flags the Enter, so the hold is on disk before the tick ends. A crash before that second call is read as delivered: a
-   * flag found only after a crash is not in the file.
+   * the file says delivered first, or a relaunch in that wait would type the line a second time. Called again with the flagged state
+   * if the check flags the Enter; a crash before that second call is read as delivered.
    */
   onEnter?: (state: OwedState) => void
 }): Promise<PointerStep> {

@@ -14,7 +14,6 @@ export const RUN_TIMEOUT_MS = 40 * 60_000
 const CHRONOS_STALE_CLAIM_MIN = 45
 /** The shortest limit handed out: a tiny stale_claim_min must not give zero or a negative time-out. */
 const MIN_RUN_TIMEOUT_MS = 60_000
-/** A run past its time-out whose session is still visibly working is shown as "running long", not failed. A wedged busy session stays visible, with its Stop. */
 /** What a run that is past its time-out and still going says in the app. */
 export const RUNNING_LONG_TEXT = 'Running long. The session is still working on it.'
 /**

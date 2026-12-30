@@ -116,9 +116,9 @@ export function tableProblems(records: readonly ToolRecord[] = TOOL_RECORDS): st
   for (const t of records) {
     if (seen.has(t.name)) out.push(`agent tool "${t.name}" is in the table twice`)
     seen.add(t.name)
-    if (t.told.length > 0 && typeof t.instructions !== 'string')
-      out.push(`agent tool "${t.name}" is told to ${t.told.join(' and ')} but has no instruction text`)
-    if (t.told.includes('worker') && !t.worker)
+    if (t.told?.length && typeof t.instructions !== 'string')
+      out.push(`agent tool "${t.name}" is told to ${t.told?.join(' and ')} but has no instruction text`)
+    if (t.told?.includes('worker') && !t.worker)
       out.push(`agent tool "${t.name}" is told to workers but workers do not get it`)
     if ('thread' in t && t.thread === 'read' && !readers.has(t.name))
       out.push(

@@ -171,9 +171,9 @@ def write_journal(vendor, j):
 
 
 def clear_journal(vendor):
-    for p in (journal_path(vendor),):
-        if os.path.exists(p):
-            os.remove(p)
+    p = journal_path(vendor)
+    if os.path.exists(p):
+        os.remove(p)
     rm_tree(os.path.join(vendor, "update-journal.d"))
 
 
@@ -402,7 +402,7 @@ def reconcile_back(agent, cur_rel, tgt_rel, journal):
 
 # --------------------------------------------------------------------------- update
 def cmd_update(a):
-    # no terminal check (owner ruling 2026-11-14): the agent runs `talos update` when the owner asks; releases are signature-checked,
+    # no terminal check for update, rollback or restore (owner ruling 2026-11-14): the agent runs them when the owner asks; releases are signature-checked,
     # so it can only move to a kit someone the owner trusts signed. Adding a signer (trust-key) stays the owner's, at a terminal.
     vendor_choice_check(a, "update")
     agent = resolve_agent(a.agent)
@@ -830,8 +830,6 @@ def prune_releases(vendor, current, previous):
 
 # --------------------------------------------------------------------------- rollback and restore commands
 def cmd_rollback(a):
-    # no terminal check (owner ruling 2026-11-14): the agent runs `talos rollback` when the owner asks; releases are signature-checked,
-    # so it can only move to a kit someone the owner trusts signed. Adding a signer (trust-key) stays the owner's, at a terminal.
     vendor_choice_check(a, "rollback")
     agent = resolve_agent(a.agent)
     vendor = resolve_vendor(a.vendor)
@@ -867,8 +865,6 @@ def cmd_rollback(a):
 
 
 def cmd_restore(a):
-    # no terminal check (owner ruling 2026-11-14): the agent runs `talos restore` when the owner asks; releases are signature-checked,
-    # so it can only move to a kit someone the owner trusts signed. Adding a signer (trust-key) stays the owner's, at a terminal.
     vendor_choice_check(a, "restore")
     agent = resolve_agent(a.agent)
     vendor = resolve_vendor(a.vendor)

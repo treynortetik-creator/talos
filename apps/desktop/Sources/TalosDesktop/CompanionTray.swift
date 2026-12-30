@@ -215,7 +215,6 @@ final class CompanionReplyCardView: NSView {
   private let body = NSTextField(wrappingLabelWithString: "")
   private let open: CompanionLinkView
   private var privacy: AnyCancellable?
-  private(set) var shownText: String?
 
   override init(frame: NSRect) {
     open = CompanionLinkView(text: "Open in Talos", width: frame.width, height: CompanionTrayView.buttonHeight)
@@ -240,7 +239,6 @@ final class CompanionReplyCardView: NSView {
   /// Sets the text (or a plain status line) and returns the height the card needs.
   @discardableResult
   func show(_ text: String, isReply: Bool) -> CGFloat {
-    shownText = isReply ? text : nil
     privacy = WebController.shared.$hidePrivateDetails.sink { [weak self] hidden in
       self?.body.stringValue = hidden && isReply ? "New reply" : text
     }
@@ -259,7 +257,6 @@ final class CompanionReplyCardView: NSView {
 
   func clear() {
     privacy = nil
-    shownText = nil
     body.stringValue = ""
     body.setAccessibilityLabel(nil)  // the reply text must not outlive the card in the accessibility tree either
   }

@@ -62,7 +62,7 @@ One table, `TOOL_RECORDS` in `apps/bridge/src/tools/table.ts`, holds one record 
   (which sessions are told them: `main`, `worker`, or neither for `null`), and its membership: `group` (`core` is the 12 tools of spec 4.4,
   so a new tool takes another group), `headless` (scheduled `claude -p`
   jobs get it; leave it false unless it is safe unattended), `worker` (a thread's own session gets it) and `locked` (a worker
-  may only use it on its own thread). A record missing any field fails typecheck.
+  may only use it on its own thread). A record missing `group`, `headless`, `worker` or `locked` fails typecheck; `instructions` and `told` may be left out when the tool has no words.
 - A tool that posts into a thread (`thread: 'post'`) must be `locked: true` when workers get it. The type refuses anything
   else. `thread: 'read'` skips the lock, so only the tools in `READ_THREAD_TOOLS` (today `read_thread` and `search_messages`) may carry it: the bridge
   refuses to start on any other (`tableProblems`) and a test fails. `apps/bridge/test/agent-tool-table.test.ts` also checks the

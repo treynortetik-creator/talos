@@ -15,6 +15,7 @@ const MAX_PAGES = 3
 const HARD_MAX_PAGES = 20
 // A drain's window keeps this much overlap (clock skew between us and Jira, search-index lag); event dedup absorbs the repeats.
 const DRAIN_OVERLAP_MS = 60_000
+// wider than what normalize.ts reads: the raw issue is what an agent sees through inbox_raw
 const FIELDS = [
   'summary',
   'status',

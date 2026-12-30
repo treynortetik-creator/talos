@@ -189,7 +189,6 @@ const BRIDGE_ALL = glob(
   'apps/desktop/Sources/*',
   'plugins/talos-app-mod/*',
   'apps/chronos/*',
-  'third_party/chronos/*', // the old copy (plan.sh, reaches_bridge_suite)
   'kit/*',
   'examples/*',
   'docs/SETUP.md',

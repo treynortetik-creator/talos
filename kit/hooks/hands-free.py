@@ -181,7 +181,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except SystemExit:
-        raise
     except Exception:
         pass            # fail open, always

@@ -74,8 +74,7 @@ extension AutoUpdater {
 
   /// #1872: the launch look, for a Mac with no desktop.json (its updater timer never starts, so nothing else would write the health file, and
   /// the swap would roll the update back). It acts only when a pending record exists for THIS app's version (no record, or another version's:
-  /// nothing changes, nothing is audited). Then it does what a tick does about that record: the health report, then settling (a record
-  /// without the setup flag is reported and settled the same way; its health report waits for Main's proof, as on a configured Mac). The
+  /// nothing changes, nothing is audited). Then it does what a tick does about that record: the health report, then settling. The
   /// swap helper is still alive at launch, so the first settle usually says "restarting": the look is then repeated every `launchLookEvery`
   /// seconds until the update settles, for at most `healthWait` plus a minute. `start()` and `stop()` end it. Async: the main thread calls it.
   public func launchLook() {

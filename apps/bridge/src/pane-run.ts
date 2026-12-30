@@ -85,7 +85,6 @@ export const PANE_PROBE_MS = 15_000
  */
 export class PaneChannel {
   private up: boolean | null = null
-  private started = false
 
   constructor(
     private readonly ctx: BridgeContext,
@@ -94,13 +93,6 @@ export class PaneChannel {
 
   get available(): boolean {
     return this.up ?? socketThere(this.ctx.paths.home)
-  }
-
-  /** Starts looking. Idempotent; it ends by itself when the bridge begins to stop (`ctx.closing`). */
-  start() {
-    if (this.started) return
-    this.started = true
-    void this.tick()
   }
 
   /** What a pane Run learned: the channel answered, or it did not. */
@@ -127,7 +119,8 @@ export class PaneChannel {
     return this.available || (await this.probe())
   }
 
-  private async tick() {
+  /** Starts looking, once; it ends by itself when the bridge begins to stop (`ctx.closing`). */
+  async tick() {
     if (this.ctx.closing) return
     await this.probe()
     if (this.ctx.closing) return
@@ -152,7 +145,7 @@ function socketThere(home: string): boolean {
 export function withPaneRun(ctx: BridgeContext, onChange: () => void): BridgeContext {
   if (!ctx.paneRun) {
     ctx.paneRun = new PaneChannel(ctx, onChange)
-    ctx.paneRun.start()
+    void ctx.paneRun.tick()
   }
   return ctx
 }

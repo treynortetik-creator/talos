@@ -1,8 +1,8 @@
 import Foundation
 import TalosDesktopCore
 
-/// Main's development-channels warning on the Mac's own Needs-you popup. Main's bridge is Main's child (an MCP server of its claude process),
-/// so while Main sits on this warning no bridge runs and no card can be posted: the popup is the path. A REAL click on "I am using this for
+/// Main's development-channels warning on the Mac's own Needs-you popup: no bridge runs while Main sits on it, so no card can be posted
+/// (`SupervisorDevCard`). A REAL click on "I am using this for
 /// local development" is the same press as a verified card tap (`pressDevChoice`: a fresh look at the screen, the typing guard, at most one
 /// arrow, one Enter) and, unlike the card tap, seals the launch (`recordStartConfirmed(ownerConfirmed:)`, the key made if there is none). "Exit" presses Exit and
 /// stores nothing. A click reaches here only from the popup button's action (`NeedsYouPopupView.isRealClick`, then the controller): no file, URL
@@ -26,15 +26,6 @@ public final class MainAndWorkersPopupSource: NeedsYouPopupSource, @unchecked Se
     } else {
       workers.popupAnswer(thread: thread, dialogId: dialogId, action: action, completion: completion)
     }
-  }
-}
-
-/// The workers' side when there are none (no tmux session host): Main's warning still has its popup.
-public final class NoWorkerPopups: NeedsYouPopupSource, @unchecked Sendable {
-  public init() {}
-  public func popupOffers() -> [NeedsYouPopupItem] { [] }
-  public func popupAnswer(thread: String, dialogId: String, action: NeedsYouPopupAction, completion: @escaping @Sendable (PopupAnswerResult) -> Void) {
-    completion(.nothing(.notOffered))
   }
 }
 

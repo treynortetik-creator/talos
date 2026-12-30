@@ -24,10 +24,6 @@ Checks (each prints PASS or FAIL lines; any FAIL exits 1):
             clip's still column (registration: at least 97% of the layer's pixels within 2 px of a warm body pixel; a layer cut from a
             different pose draws a second pair of eyes) and (b) changes the pixels under it by a visible amount (mean 15/255 or more
             between opacity 0 and 1, so the stepped opacity of spec 3.2 shows on a panel). Mini: the same for mini-ember.
-
-border at 1x: the anchor row is 100 of 104 (half the spec's 2x anchor row 200 of 208). With the old 2 px outer stroke a grounded sole ended
-2 px from the bottom edge, so 1x was held to 2 px under a named waiver. The stroke is now 1 px, the sole ends 3 px from the edge, and
-1x meets the spec's 3 px: the waiver is gone.
 """
 import json
 import os
@@ -73,7 +69,7 @@ EMBER_DELTA_MIN = 15.0
 ANTICS = ('sit', 'nap', 'stretch', 'scratch', 'stumble', 'tinker')      # the idle antics of the talos-life sheet
 ANTIC_IDLE_IOU = 0.85        # silhouette overlap of an antic's first and last cell with the idle stance
 KEYLINE_MIN_PX = {2: 1.4, 1: 0.85}     # the thinnest measured keyline is 1.50 px (2x) and 0.91 px (1x): a floor just under each
-STROKE_ROWS = 1                          # opaque rows the outer stroke adds below the sole (atlas.STROKE_ROWS)
+STROKE_ROWS = 1                          # opaque rows the outer stroke adds below the sole
 SCALE_KEY = {2: '2x', 1: '1x'}
 
 
@@ -268,8 +264,7 @@ def run(root, quiet=False, skip=()):
     run_ = m['clips'].get('running')
     if run_:
         try:
-            import talos_clips
-            lift = talos_clips.HAMMER_LIFT
+            lift = _TC.HAMMER_LIFT
             cols = [f[0] for f in run_['frames']]
             top = next(i for i, c in enumerate(cols) if lift[c] >= 0.95)
             strike = next(i for i in range(top, len(cols)) if lift[cols[i]] <= 0.05)

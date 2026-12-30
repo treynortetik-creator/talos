@@ -5,11 +5,12 @@
 // forge it: the row is the bridge's own (CARD_KIND_TABLE.mcp_signin is bridge-only) and the files the list travels in are denied to every
 // session (mcp-signin-files.ts).
 import { join } from 'node:path'
-import { MCP_SERVER_NAME_MAX, type MessageActionT } from '@talos-app/protocol'
+import type { MessageActionT } from '@talos-app/protocol'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
 import { readJsonFile, writeJsonAtomic } from './fsutil.ts'
 import { sdkMainState } from './main-wake.ts'
 import { MCP_SIGNIN_RAISED_FILE } from './mcp-signin-files.ts'
+import { mcpNameOk } from './mcp-signin-reads.ts'
 import { readMcpNeeds, readThreadNeeds } from './session/mcp-signin-needs.ts'
 
 /** A card that could not be posted is tried again after this. */
@@ -53,8 +54,6 @@ function saveRaised(home: string, map: Map<string, Entry>, last: { json: string 
 }
 const lastSaved = new WeakMap<object, { json: string }>()
 
-const nameOk = (s: string) => s.length > 0 && s.length <= MCP_SERVER_NAME_MAX && !/[\s\p{Cc}\p{Cf}]/u.test(s)
-
 /** Reads the host's list and posts the cards that are due. Never rejects; one run at a time. */
 export async function raiseMcpSignInCards(ctx: BridgeContext): Promise<void> {
   if (!ctx.env?.mainSdk || working.has(ctx)) return
@@ -70,7 +69,7 @@ export async function raiseMcpSignInCards(ctx: BridgeContext): Promise<void> {
     const run = sdkMainState(ctx.paths.home, now)?.epoch
     const needs = run === undefined ? undefined : readMcpNeeds(ctx.paths.home)
     const current = needs && needs.epoch === run ? needs : undefined
-    const want = new Map((current?.servers ?? []).filter((s) => nameOk(s.name)).map((s) => [s.name, s]))
+    const want = new Map((current?.servers ?? []).filter((s) => mcpNameOk(s.name)).map((s) => [s.name, s]))
     // an entry goes when its run is over or its server no longer needs a sign-in (finished elsewhere, or the list was rewritten after a
     // reconnect): a server that needs one again later (a token that ran out) leaves the list first and so gets a new card. Never by age:
     // a server the owner leaves signed out would otherwise get a fresh card every few minutes. A card that failed to post is retried.
@@ -125,7 +124,7 @@ async function raiseThreadNotes(
   for (const [key, e] of map) if (e.thread !== undefined && !reported[e.thread]?.includes(e.server)) map.delete(key)
   for (const [thread, names] of Object.entries(reported)) {
     for (const name of names) {
-      if (!nameOk(name) || !nameOk(thread)) continue
+      if (!mcpNameOk(name) || !mcpNameOk(thread)) continue
       const key = `thread\0${thread}\0${name}`
       if (map.has(key)) continue
       map.set(key, { epoch: run ?? '', server: name, thread, at: now })

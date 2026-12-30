@@ -5,10 +5,9 @@ import TalosDesktopCore
 /// what "Turn on" in Schedules does; after Not now they stay off, and Schedules says so. Nothing else turns them on.
 @MainActor
 enum SchedulesAgain {
-  /// The question, and whether the scheduler is back already. A test replaces them.
-  static var ask: (NSAlert) -> NSApplication.ModalResponse = { NSApplication.shared.activate(ignoringOtherApps: true); return $0.runModal() }
-  static var timerIsBack: () -> Bool = {
-    FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/LaunchAgents/io.github.chronos.tick.plist")
+  private static func ask(_ alert: NSAlert) -> NSApplication.ModalResponse {
+    NSApplication.shared.activate(ignoringOtherApps: true)
+    return alert.runModal()
   }
   /// The windows of the start come first.
   static let after: TimeInterval = 2
@@ -24,7 +23,8 @@ enum SchedulesAgain {
   static func due(home: String) -> Bool {
     let note = home + "/" + SuperviseAgent.askSchedulesFile
     guard FileManager.default.fileExists(atPath: note), (try? FileManager.default.removeItem(atPath: note)) != nil else { return false }
-    return !timerIsBack()
+    // not when the scheduler is back already
+    return !FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/LaunchAgents/io.github.chronos.tick.plist")
   }
 
   static func askIfDue(config: DesktopConfig, home: String) {

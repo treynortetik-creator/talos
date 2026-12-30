@@ -28,9 +28,8 @@ import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadPr
 import { OWN_THREAD, type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 import { confirmedNote, settleAnswered, snapshotUnanswered, uploadAll } from './send.ts'
 
-// Owner call O2: a background card used to die unseen after 30 minutes. It now lives a day, like a chat card; the relay
-// sends one reminder about an hour before it expires. (An app card's 10 minutes is a different thing: `APP_CARD_EXPIRY_MS`.)
-const DEFAULT_EXPIRY_S = { background: 86_400, chat: 86_400 } as const
+// A card lives a day, background or chat; the relay sends one reminder about an hour before it expires. (An app card's 10 minutes is a different thing: `APP_CARD_EXPIRY_MS`.)
+const DEFAULT_EXPIRY_S = 86_400
 const MAX_EXPIRY_S = 604_800
 
 /** Cards a call is replacing right now: a second call cannot replace the same card while the first is in flight. */
@@ -54,8 +53,6 @@ export const card: ToolRecord = {
   group: 'core',
   headless: true,
   ...OWN_THREAD,
-  instructions: null,
-  told: [],
   description:
     'Ask the owner to approve something. On a card_action with action PRIMARY, do exactly what was approved, then call card_result. "approved without a card" means the owner always allows that kind: do it now. A card has two buttons, yes and no. For a choice between options, use `choices` in reply.',
   inputSchema: {
@@ -161,7 +158,7 @@ export const card: ToolRecord = {
       if (args.run_id !== undefined && runIdArg === undefined) throw new ToolError('run_id must be a string')
       if (runIdArg !== undefined && ctx.schedules?.heartbeatRunEnded(runIdArg)) throw new ToolError(WAKE_ENDED_TEXT)
       const hbJob = (await ctx.schedules?.heartbeatJobOfThread(threadId)) ?? null
-      const asked = typeof args.expires_in_s === 'number' ? args.expires_in_s : DEFAULT_EXPIRY_S[origin]
+      const asked = typeof args.expires_in_s === 'number' ? args.expires_in_s : DEFAULT_EXPIRY_S
       const expiresIn = hbJob ? Math.min(asked, CARD_EXPIRY_S) : asked
       if (!(expiresIn >= 1) || expiresIn > MAX_EXPIRY_S)
         throw new ToolError(`expires_in_s must be between 1 and ${MAX_EXPIRY_S}`)
@@ -371,8 +368,6 @@ export const cardResult: ToolRecord = {
   group: 'core',
   headless: false,
   ...WORKER_NO_THREAD,
-  instructions: null,
-  told: [],
   liveOnly: true,
   description: 'Report the outcome after acting on an approved card (card_action PRIMARY).',
   inputSchema: {
@@ -385,55 +380,51 @@ export const cardResult: ToolRecord = {
     required: ['card_id', 'ok', 'text'],
   },
   async handler(ctx, args) {
+    const id = needStr(args, 'card_id')
+    if (typeof args.ok !== 'boolean') throw new ToolError('ok must be true or false')
+    const text = clipUnits(str(args.text) ?? '', 500)
+    const row = ctx.ledger.get(id)
+    if (!row) throw new ToolError(`unknown card ${id}`)
+    // A schedule card's outcome is the bridge's: it wrote (or failed to write) the job, and only it says what happened (S3.4)
+    if (row.actor === 'bridge')
+      throw new ToolError(`card ${id} is a scheduler card: the bridge reports its result, not you`)
+    // ended by a restart as "may not have reached your agent": the session that made it may still say once how it went
+    const by = ctx.worker?.thread ?? ''
+    const late = ctx.ledger.lateReportOpen(id, by, ctx.clock.now())
+    if (row.state !== 'resolved' && !late)
+      throw new ToolError(`card ${id} is not awaiting a result (state: ${row.state})`)
+    if (row.resolution?.action !== 'primary')
+      throw new ToolError(`card ${id} was not approved; there is nothing to report`)
+    const state = args.ok ? 'done' : 'failed'
+    const update = cardUpdateFrame(ctx.clock.now(), {
+      card_id: id,
+      state,
+      result: { ok: args.ok, text, at: new Date(ctx.clock.now()).toISOString() },
+    })
+    // A worker can die at any await: told first, recorded after, or the app would show "in progress" for good. A late report is taken
+    // first, since that decides whether it still counts.
+    const toldFirst = ctx.worker !== undefined && !late
+    if (toldFirst) await ctx.transport.sendDurable(update)
+    const taken = late
+      ? ctx.ledger.finishLate(id, by, args.ok, ctx.clock.now())
+      : ctx.ledger.finish(id, args.ok) && { closed: [] }
+    if (!taken) throw new ToolError(`card ${id} is not awaiting a result`)
+    touchThread(ctx, row.thread_id)
     try {
-      const id = needStr(args, 'card_id')
-      if (typeof args.ok !== 'boolean') throw new ToolError('ok must be true or false')
-      const text = clipUnits(str(args.text) ?? '', 500)
-      const row = ctx.ledger.get(id)
-      if (!row) throw new ToolError(`unknown card ${id}`)
-      // A schedule card's outcome is the bridge's: it wrote (or failed to write) the job, and only it says what happened (S3.4)
-      if (row.actor === 'bridge')
-        throw new ToolError(`card ${id} is a scheduler card: the bridge reports its result, not you`)
-      // ended by a restart as "may not have reached your agent": the session that made it may still say once how it went
-      const by = ctx.worker?.thread ?? ''
-      const late = ctx.ledger.lateReportOpen(id, by, ctx.clock.now())
-      if (row.state !== 'resolved' && !late)
-        throw new ToolError(`card ${id} is not awaiting a result (state: ${row.state})`)
-      if (row.resolution?.action !== 'primary')
-        throw new ToolError(`card ${id} was not approved; there is nothing to report`)
-      const state = args.ok ? 'done' : 'failed'
-      const update = cardUpdateFrame(ctx.clock.now(), {
-        card_id: id,
-        state,
-        result: { ok: args.ok, text, at: new Date(ctx.clock.now()).toISOString() },
-      })
-      // A worker can die at any await: told first, recorded after, or the app would show "in progress" for good. A late report is taken
-      // first, since that decides whether it still counts.
-      const toldFirst = ctx.worker !== undefined && !late
-      if (toldFirst) await ctx.transport.sendDurable(update)
-      const taken = late
-        ? ctx.ledger.finishLate(id, by, args.ok, ctx.clock.now())
-        : ctx.ledger.finish(id, args.ok) && { closed: [] }
-      if (!taken) throw new ToolError(`card ${id} is not awaiting a result`)
-      touchThread(ctx, row.thread_id)
-      try {
-        if (!toldFirst) await ctx.transport.sendDurable(update)
-      } catch (e) {
-        // Nothing will ever tell the app: put the card back so the result can be reported again. A worker's frame can fail outright (hub
-        // down, and card.update has no HTTP path); the live bridge's only when it could not be queued.
-        if (ctx.worker || e instanceof OutboxEnqueueError) {
-          if (late) ctx.ledger.reopenLate(id, by, args.ok, ctx.clock.now(), taken.closed)
-          else ctx.ledger.reopen(id, args.ok)
-        }
-        throw e
-      }
-      for (const c of taken.closed) withdraw(ctx, c)
-      const closed = taken.closed.length
-        ? `. Closed as asking for the same again: ${taken.closed.join(', ')} (if it was for something else, make that card again)`
-        : ''
-      return ok(`card ${id} ${state}${closed}`)
+      if (!toldFirst) await ctx.transport.sendDurable(update)
     } catch (e) {
-      return fail((e as Error).message)
+      // Nothing will ever tell the app: put the card back so the result can be reported again. A worker's frame can fail outright (hub
+      // down, and card.update has no HTTP path); the live bridge's only when it could not be queued.
+      if (ctx.worker || e instanceof OutboxEnqueueError) {
+        if (late) ctx.ledger.reopenLate(id, by, args.ok, ctx.clock.now(), taken.closed)
+        else ctx.ledger.reopen(id, args.ok)
+      }
+      throw e
     }
+    for (const c of taken.closed) withdraw(ctx, c)
+    const closed = taken.closed.length
+      ? `. Closed as asking for the same again: ${taken.closed.join(', ')} (if it was for something else, make that card again)`
+      : ''
+    return ok(`card ${id} ${state}${closed}`)
   },
 }

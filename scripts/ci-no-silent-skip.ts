@@ -1,7 +1,7 @@
-// A Vitest reporter for the Linux job (scripts/ci-local/jobs-check.sh, job_linux): the script tests that skip on macOS run there,
-// and a file whose every test skipped would pass in silence (a condition gone wrong, a tool missing on the box). For each file it
-// prints "no-silent-skip: <file>: <ran> of <all> ran", and "no-silent-skip: ALL SKIPPED: <file>" for one where nothing ran; the job
-// reads that line and fails. The default reporter beside it prints the run.
+// A Vitest reporter for the sandbox workers test (scripts/ci-local/jobs-check.sh, .github/workflows/ci.yml): a file whose every
+// test skipped would pass in silence (a condition gone wrong, a tool missing on the box). For each file it prints
+// "no-silent-skip: <file>: <ran> of <all> ran"; the job reads that line and fails unless every test ran. The default reporter
+// beside it prints the run.
 import { relative } from 'node:path'
 import type { Reporter, TestModule, Vitest } from 'vitest/node'
 
@@ -23,7 +23,6 @@ export default class NoSilentSkip implements Reporter {
       const name = relative(this.root, m.moduleId)
       const { all, ran } = counts(m)
       console.log(`no-silent-skip: ${name}: ${ran} of ${all} ran`)
-      if (ran === 0) console.log(`no-silent-skip: ALL SKIPPED: ${name}`)
     }
   }
 }

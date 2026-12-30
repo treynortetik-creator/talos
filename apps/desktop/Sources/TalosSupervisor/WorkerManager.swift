@@ -321,8 +321,6 @@ public final class WorkerManager: @unchecked Sendable {
   /// Posts one plain line into a thread through the bridge (`talos-app post <thread> <text>`). Blocking; called off the worker
   /// queue. `talos-app post` takes no message key, so a timeout (`unknown`) is never retried: it may have been sent. nil = this build can't post (the notice then shows only in the Mac app).
   public var postNotice: (@Sendable (_ thread: String, _ text: String) -> PostOutcome)?
-  /// Brings the Terminals window to a thread (a tap on "Open on the Mac"); false when no window can be shown.
-  public var openTerminals: (@Sendable (_ thread: String) -> Bool)?
   /// A login card's button: starts Claude's sign-in inside the app (`ClaudeLoginSession`, its link and code box) and brings that window forward. No terminal.
   public var openSignIn: (@Sendable (_ thread: String) -> Bool)?
   /// The sign-in from the phone for these sessions (WorkerPhoneSignIn.swift); nil = none.
@@ -335,7 +333,9 @@ public final class WorkerManager: @unchecked Sendable {
   let probe: SystemProbe
   let baseEnv: @Sendable () -> [String: String]
   let mainPanePid: @Sendable () -> Int32
-  let mainDialogFeed = MainDialogFeed()
+  /// Main's own dialog, on its way into `workers.json` as `supervisor.main_dialog` (the development-channels card, SupervisorDevCard.swift).
+  /// Main is the supervisor's, not this manager's, so the manager is only handed what to write: the offer now (set once, before ticking).
+  public var mainDialog: (@Sendable () -> DialogOffer?)?
   let now: @Sendable () -> Double
   /// Seconds that stop while the Mac sleeps and never jump. The wall clock can't time a turn, a grace or a start: after a
   /// sleep or a clock change every wait on it looks long over.
@@ -555,7 +555,7 @@ public final class WorkerManager: @unchecked Sendable {
     return WorkersFile(
       supervisor: .init(
         pid: getpid(), heartbeat_at: ISOTime.string(now()), workers_supported: true, main_pane_pid: mainPanePid(),
-        main_dialog: mainDialogFeed.current(), subthreads_supported: true, subthreads_own_folder: true,
+        main_dialog: mainDialog?(), subthreads_supported: true, subthreads_own_folder: true,
         subthreads_shared_folder: true, subthreads_folderless_parent: true, nyx_agents: true,
         app_features: WebPolicy.shellFeatures + [WebPolicy.macSettings], projects: true),
       threads: threads)

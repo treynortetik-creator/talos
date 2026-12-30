@@ -6,7 +6,6 @@
 import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
 import { scrubProblemText } from '@talos-app/protocol'
 import { notSignedInLine } from '../other-agents/whose.ts'
-import { turnCutSentence } from '../owner-words.ts'
 import { isUsageLimit, resetClock, type UsageLimitHit, usageLimitWords } from '../router/stop-reason-words.ts'
 import type { WorkerAsked } from '../worker-lifecycle/index.ts'
 import type { SdkMessage, SdkThreadPort } from './port.ts'
@@ -15,10 +14,10 @@ type Terminal = SDKResultMessage['terminal_reason']
 
 const CONTEXT_WINDOW_FULL_ERROR = 'This conversation got too long. Start a new thread to carry on.'
 
-export function terminalResultError(reason: Terminal, failureHint?: string): string | undefined {
+export function terminalResultError(reason: Terminal): string | undefined {
   switch (reason) {
     case 'api_error':
-      return failureHint ?? "Claude's service kept returning an error. Send a message to carry on."
+      return "Claude's service kept returning an error. Send a message to carry on."
     case 'malformed_tool_use_exhausted':
       return 'Claude kept getting a step wrong, so it gave up. Send a message to carry on.'
     case 'budget_exhausted':
@@ -30,8 +29,7 @@ export function terminalResultError(reason: Terminal, failureHint?: string): str
     case 'turn_setup_failed':
       return "Claude couldn't get started on this. Send a message to carry on."
     case 'blocking_limit':
-      // blocking_limit also means context exhaustion; only rate-limit evidence sets the hint.
-      return failureHint ?? CONTEXT_WINDOW_FULL_ERROR
+      return CONTEXT_WINDOW_FULL_ERROR
     case 'rapid_refill_breaker':
       return 'This conversation kept filling up, even after it was compacted. Start a new thread to carry on.'
     case 'prompt_too_long':
@@ -51,7 +49,7 @@ function isOverloadedResult(result: SDKResultMessage): boolean {
 
 export type TurnStatus = 'completed' | 'interrupted' | 'failed' | 'cancelled'
 
-export function terminalStatusFromResult(message: SDKResultMessage, failureHint?: string): TurnStatus {
+export function terminalStatusFromResult(message: SDKResultMessage): TurnStatus {
   // Explicit abort reasons override success envelopes with is_error=false.
   if (message.terminal_reason === 'aborted_tools' || message.terminal_reason === 'aborted_streaming') {
     return 'interrupted'
@@ -62,7 +60,7 @@ export function terminalStatusFromResult(message: SDKResultMessage, failureHint?
     // Talos has no rate-limit evidence to pass as a hint, so an is_error success is a failure here (T3 needs the hint for that).
     return isOverloadedResult(message) ||
       message.api_error_status === 429 ||
-      terminalResultError(message.terminal_reason, failureHint) !== undefined ||
+      terminalResultError(message.terminal_reason) !== undefined ||
       message.is_error
       ? 'failed'
       : 'completed'
@@ -123,13 +121,12 @@ function agentStopLine(s: AgentStop, agent: string, who: string, nowMs: number, 
 export function sdkStopLine(
   message: SdkMessage,
   agent: string,
-  failureHint?: string,
   limit?: { hit?: UsageLimitHit; nowMs: number; zone?: string },
   who = 'Claude',
 ): string | null {
   if (message.type !== 'result') return null
   const result = message as unknown as SDKResultMessage
-  if (terminalStatusFromResult(result, failureHint) !== 'failed') return null
+  if (terminalStatusFromResult(result) !== 'failed') return null
   const other = (message as { agent_stop?: AgentStop }).agent_stop
   if (other) return agentStopLine(other, agent, who, limit?.nowMs ?? 0, limit?.zone)
   if (result.stop_reason === 'refusal') return SDK_STOP_LINE.refusal(agent)
@@ -139,7 +136,7 @@ export function sdkStopLine(
     return SDK_STOP_LINE.usage(agent, limit?.hit, limit?.nowMs ?? 0, limit?.zone)
   // An explicit 429 is rate-limit evidence: a blocking_limit carrying it is a pause to wait out, not a full context window.
   if (is429 && result.terminal_reason === 'blocking_limit') return SDK_STOP_LINE.rate(agent)
-  const text = terminalResultError(result.terminal_reason, failureHint)
+  const text = terminalResultError(result.terminal_reason)
   if (text !== undefined) return SDK_STOP_LINE.reason(agent, text)
   if (isOverloadedResult(result)) return SDK_STOP_LINE.overloaded(agent)
   if (result.subtype === 'success')
@@ -176,10 +173,10 @@ export function notedStop(
   thread: string,
   m: SdkMessage,
   agent: string,
-  limit: Parameters<typeof sdkStopLine>[3],
+  limit: Parameters<typeof sdkStopLine>[2],
   who: string,
 ): string | null {
-  const line = sdkStopLine(m, agent, undefined, limit, who)
+  const line = sdkStopLine(m, agent, limit, who)
   if (line) audit('sdk_stop_said', { thread, ...stopFacts(m) })
   return line
 }
@@ -204,9 +201,6 @@ export const steerSilenceLine = (agent: string): string =>
 /** The line the owner reads when a turn is ended because its agent's request went 10 minutes without an answer (request-watch.ts). */
 export const requestSilenceLine = (agent: string, who = 'Claude'): string =>
   `${agent}: ${who} hadn't answered for 10 minutes, so this turn was ended. Some steps may already have run, so check before you ask again.`
-
-/** The line for a turn cut because a park's wait for it ran out: the pane's own sentence, with no terminal to point at. */
-export const turnCutLine = turnCutSentence
 
 /** What the owner reads when the live-session cap parks a thread: if it had a /loop or scheduled job (they live only in its session) they ended with it; otherwise nothing. */
 export const capLoopLine = (agent: string, hadLoop: boolean): string | null =>

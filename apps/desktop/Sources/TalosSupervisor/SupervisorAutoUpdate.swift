@@ -6,10 +6,10 @@ import TalosDesktopCore
 extension Supervisor {
   /// Why Main is not quiet now (empty: quiet), and its pane's process to look under for background work (nil: no Main running).
   /// Quiet: running and idle as the last `claude agents` poll says it (or, with no answer from it, no output on the pane for the busy
-  /// window), nothing asking the owner, nothing typed in its box, and no key in an attached client for `keysQuiet`. Anything that cannot
+  /// window), nothing asking the owner, nothing typed in its box, and no key in an attached client for `AutoUpdate.keysQuiet`. Anything that cannot
   /// be read is not quiet. Not running at all (stopped, or never started) is quiet: nothing there can be cut.
-  public func autoUpdateLook(keysQuiet: Double = AutoUpdate.keysQuiet, busyWindow: Double = 15) -> (notQuiet: [UpdateWaitReason], pane: Int32?) {
-    q.sync { quietLookLocked(keysQuiet: keysQuiet, busyWindow: busyWindow) }
+  public func autoUpdateLook() -> (notQuiet: [UpdateWaitReason], pane: Int32?) {
+    q.sync { quietLookLocked() }
   }
 
   /// Whether Main's box holds the owner's text. The plain screen says so for Claude's grey suggested prompt too (2.1.346 draws it as one
@@ -21,41 +21,39 @@ extension Supervisor {
   }
 
   /// `autoUpdateLook` for a caller already on the queue (the permission change that waits for Main to finish).
-  func quietLookLocked(keysQuiet: Double = AutoUpdate.keysQuiet, busyWindow: Double = 15) -> (notQuiet: [UpdateWaitReason], pane: Int32?) {
-    do {
-      switch phase {
-      case .idle, .blocked, .stopped: return ([], nil)
-      case .starting, .cleaningUp, .waitingToRestart, .stopping: return ([Self.phaseReason(phase)], status.childPid)
-      case .running: break
-      }
-      let pane = status.childPid
-      var why: [UpdateWaitReason] = []
-      if needsYou != nil || status.devDialog != nil || launch?.promptWatch.current != nil || signInIsLive() {
-        why.append(.mainNeedsOwner)
-      }
-      let wall = options.wallClock() / 1000
-      switch status.agentActivity {
-      case "idle": break
-      case nil:
-        guard let out = host.lastOutputAt()?.timeIntervalSince1970 else {
-          why.append(.mainUnreadable)
-          break
-        }
-        if wall - out < busyWindow { why.append(.mainBusy) }
-      default: why.append(status.agentActivity.map(UpdateWaitReason.mainActivity) ?? .mainBusy)
-      }
-      if let rows = host.visibleRows() {
-        if mainDraftPresent(rows) { why.append(.mainDraft) }
-      } else {
-        why.append(.mainUnreadable)
-      }
-      if let keys = host.clientActivities() {
-        if keys.contains(where: { wall - $0 < keysQuiet }) { why.append(.mainKeys) }
-      } else {
-        why.append(.mainUnreadable)
-      }
-      return (why, pane)
+  func quietLookLocked() -> (notQuiet: [UpdateWaitReason], pane: Int32?) {
+    switch phase {
+    case .idle, .blocked, .stopped: return ([], nil)
+    case .starting, .cleaningUp, .waitingToRestart, .stopping: return ([Self.phaseReason(phase)], status.childPid)
+    case .running: break
     }
+    let pane = status.childPid
+    var why: [UpdateWaitReason] = []
+    if needsYou != nil || status.devDialog != nil || launch?.promptWatch.current != nil || signInIsLive() {
+      why.append(.mainNeedsOwner)
+    }
+    let wall = options.wallClock() / 1000
+    switch status.agentActivity {
+    case "idle": break
+    case nil:
+      guard let out = host.lastOutputAt()?.timeIntervalSince1970 else {
+        why.append(.mainUnreadable)
+        break
+      }
+      if wall - out < 15 { why.append(.mainBusy) }
+    default: why.append(status.agentActivity.map(UpdateWaitReason.mainActivity) ?? .mainBusy)
+    }
+    if let rows = host.visibleRows() {
+      if mainDraftPresent(rows) { why.append(.mainDraft) }
+    } else {
+      why.append(.mainUnreadable)
+    }
+    if let keys = host.clientActivities() {
+      if keys.contains(where: { wall - $0 < AutoUpdate.keysQuiet }) { why.append(.mainKeys) }
+    } else {
+      why.append(.mainUnreadable)
+    }
+    return (why, pane)
   }
 
   private static func phaseReason(_ p: Phase) -> UpdateWaitReason {
@@ -67,11 +65,6 @@ extension Supervisor {
     default: return .mainBusy
     }
   }
-
-  /// After an update: Main still runs the old bridge (a tmux Main lives on across the app swap), so the new app restarts it onto the
-  /// release's code, the same cold restart the menu's Restart and the guard refresh use. Once per commit, only while Main runs and
-  /// this app holds its lock, nobody is typing in an attached client, and the restart check says Main would come back.
-  public func restartForUpdate(commit: String) { _ = restartMain(onto: commit) }
 
   /// Main cold-restarted onto the code now in the checkout (`commit`), as the menu's Restart does: after an update, and after the
   /// health gate rolled the app back while Main still runs the release's bridge. Once per commit. `notYet`: Main is starting or

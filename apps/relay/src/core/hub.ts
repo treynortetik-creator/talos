@@ -32,6 +32,7 @@ import { BridgeAlarms } from './bridge-alarms.ts'
 import { dropBridgeFrames as dropFrames, storedFrameIds as storedIds } from './bridge-frames.ts'
 import { bridgeSeenAt } from './bridge-seen.ts'
 import { BrowserRouter } from './browser.ts'
+import { decidedCard } from './card-decisions.ts'
 import { markNeedsYouOwed, needsYouRefused } from './card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { EphemeralRouter } from './ephemeral.ts'
@@ -48,7 +49,6 @@ import type { ConfigCtx } from './hub-config.ts'
 import { countsUnread, errName, HubTimers, resendPass, runHooks, someoneAtScreen, threadOf } from './hub-helpers.ts'
 import { type HistoryCtx, historyFrames } from './hub-history.ts'
 import { type ReadyCtx, readyFrames } from './hub-ready.ts'
-import { runHandlers } from './hub-run-handlers.ts'
 import { StatusTimers } from './hub-status.ts'
 import {
   type AppConn,
@@ -58,7 +58,7 @@ import {
   type BridgeHandler,
   CONSUMABLE,
   DEAD_MS,
-  type FrameRejected,
+  FrameRejected,
   HISTORY_FRAME_ID_MS,
   HISTORY_REQ_TTL_MS,
   type HubDeps,
@@ -181,31 +181,16 @@ export class Hub implements Bus {
     this.browser = new BrowserRouter(streamHost)
     for (const t of V2_READ_OWNER_FRAME_TYPES)
       this.ephemeral.register(t, V2_READ_RESPONSE_FOR[t], READ_BUCKETS[t] ?? 'memory', READ_ANSWER_MS[t])
-    this.appRouter = new AppRouter({
-      clock: d.clock,
-      log: d.log,
-      bridgeOnline: () => this.bridgeOnline(),
-      sendBridge: (raw) => this.sendBridge(raw),
-      sendToApp,
-      socketLive: (id) => Boolean(this.apps.get(id)?.authed),
-      appError,
-    })
+    this.appRouter = new AppRouter({ ...host, socketLive: (id) => Boolean(this.apps.get(id)?.authed) })
     this.schedules = new ScheduleRouter({
+      ...streamHost,
       store: d.store,
-      clock: d.clock,
-      log: d.log,
-      holdPollMs: d.env.SCHEDULE_ALERT_HOLD_POLL_S * 1000,
-      bridgeOnline: () => this.bridgeOnline(),
-      bridgeHas: (feature) => this.bridgeFeatures.has(feature),
       socketLive: (id) => Boolean(this.apps.get(id)?.authed),
       deviceOf: (id) => {
         const c = this.apps.get(id)
         return c?.authed ? (c.session?.deviceId ?? c.deviceId) : null
       },
-      sendBridge: (raw) => this.sendBridge(raw),
-      sendToApp,
       fanOut: (raw) => this.fanOut(raw),
-      appError,
       appAck: (id, ref) => {
         const a = this.apps.get(id)
         if (a) this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref }))
@@ -252,8 +237,8 @@ export class Hub implements Bus {
       isStopped: () => this.stopped,
       expireCard: (card) => cardsFrames.expireCard.call(this.cardsCtx, card),
       agentConfig: () => this.agentConfig(),
-      nativeApproveCard: (body) => this.nativeApproveCard(body),
-      putCardBackToPending: (cardId, reason, deferred) => this.putCardBackToPending(cardId, reason, deferred),
+      putCardBackToPending: (cardId, reason, deferred) =>
+        cardsFrames.putCardBackToPending.call(this.cardsCtx, cardId, reason, deferred),
     }
     this.configCtx = {
       d,
@@ -263,7 +248,6 @@ export class Hub implements Bus {
         this.acceptOwner(a, frame, raw, threadId, extraKeys, alsoWrite, audience),
       appError: (a, code, message, ref) => this.appError(a, code, message, ref),
       sendApp: (a, frame) => this.sendApp(a, frame),
-      agentConfig: () => this.agentConfig(),
       bridgeOnline: () => this.bridgeOnline(),
       toBridge: (frame, opts) => this.toBridge(frame, opts),
     }
@@ -280,7 +264,7 @@ export class Hub implements Bus {
       bridgeOnline: () => this.bridgeOnline(),
       pruneHistoryReqs: () => this.pruneHistoryReqs(),
       eventMessage: (f) => historyFrames.eventMessage.call(this.historyCtx, f),
-      readBudget: (a, name, ref) => this.readBudget(a, name, ref),
+      readBudget: (a, name, ref) => historyFrames.readBudget.call(this.historyCtx, a, name, ref),
     }
     this.undeliveredCtx = {
       d,
@@ -291,10 +275,9 @@ export class Hub implements Bus {
       notify: (intent, rich) => this.notify(intent, rich),
       clearQueuedTimer: (msgId) => this.status.clearQueuedTimer(msgId),
       bridgeIsTwoStage: () => this.bridgeIsTwoStage(),
-      nativeApproveCard: (body) => this.nativeApproveCard(body),
-      putCardBackToPending: (cardId, reason, deferred) => this.putCardBackToPending(cardId, reason, deferred),
-      decisionCard: (type, f) => this.decisionCard(type, f),
-      cardDecidedOnMac: (type, f) => this.cardDecidedOnMac(type, f),
+      putCardBackToPending: (cardId, reason, deferred) =>
+        cardsFrames.putCardBackToPending.call(this.cardsCtx, cardId, reason, deferred),
+      cardDecidedOnMac: (type, f) => undeliveredFrames.cardDecidedOnMac.call(this.undeliveredCtx, type, f),
       cardJudged: (cardId, notTaken, deferred) => this.status.cardJudged(cardId, notTaken, deferred),
     }
     this.readyCtx = {
@@ -323,7 +306,6 @@ export class Hub implements Bus {
     }
     this.appFramesCtx = {
       d,
-      appHandlers: this.appHandlers,
       chatCtx: this.chatCtx,
       cardsCtx: this.cardsCtx,
       configCtx: this.configCtx,
@@ -358,7 +340,6 @@ export class Hub implements Bus {
       },
       armSessionStopped: () => this.armSessionStopped(),
       bridgeGone: () => runHooks(this.bridgeGoneHooks, this.d.log, 'bridge-gone hook failed'),
-      clearThreadLists: () => this.ephemeral.threadLists.clear(),
       noteSupersede: (by, quietMs) => this.alarms.noteSupersede(by, quietMs),
       noteStandby: (standby) => this.alarms.noteStandby(standby),
       setSuperseded: (on) => setBridgeSuperseded(this.d.store, on),
@@ -400,7 +381,6 @@ export class Hub implements Bus {
       scheduleCardExpiry: (cardId, expiresAt) => cardsFrames.scheduleCardExpiry.call(this.cardsCtx, cardId, expiresAt),
       addedInheritedThread: (frame) => this.addedInheritedThread(frame),
       rollbackRejectedResolve: (frame) => this.rollbackRejectedResolve(frame),
-      nativeApproveCard: (body) => this.nativeApproveCard(body),
       noteTwoStageBridge: () => this.noteTwoStageBridge(),
       // a stopped hub still takes the ack (so nothing is redelivered) but arms nothing: no one would clear the timer
       startQueuedTimer: (seq, type) => {
@@ -473,7 +453,7 @@ export class Hub implements Bus {
   }
 
   anyVisible(): boolean {
-    return someoneAtScreen(this.apps.values(), this.d.clock.now(), this.d.presenceWindowMs)
+    return someoneAtScreen(this.apps.values(), this.d.clock.now())
   }
   bridgeOnline(): boolean {
     return Boolean(this.bridge?.authed)
@@ -481,9 +461,6 @@ export class Hub implements Bus {
   /** The key the connected Mac signed in with, or null with no Mac connected. */
   bridgeKeyId(): string | null {
     return this.bridge?.authed ? this.bridge.keyId : null
-  }
-  appCount(): number {
-    return [...this.apps.values()].filter((a) => a.authed).length
   }
 
   // ---- Bus -------------------------------------------------------------------------------------------------------
@@ -840,7 +817,29 @@ export class Hub implements Bus {
     raw: Record<string, unknown>,
     strict = false,
   ): Promise<boolean | FrameRejected | 'skipped'> {
-    return runHandlers(this.appHandlers.get(frame.type), a, frame, raw, strict, (f) => this.sendApp(a, f), this.d.log)
+    const hs = this.appHandlers.get(frame.type)
+    if (!hs) return true
+    let ok = true
+    let skipped = false
+    const ctx: AppFrameContext = {
+      socketId: a.id,
+      deviceId: a.deviceId,
+      raw,
+      reply: (f) => this.sendApp(a, f),
+      skipStore: () => {
+        skipped = true
+      },
+    }
+    for (const h of hs) {
+      try {
+        await h(frame as never, ctx)
+      } catch (e) {
+        if (strict && e instanceof FrameRejected) return e
+        this.d.log.error({ err: errName(e), type: frame.type }, 'app frame handler failed')
+        if (strict) ok = false
+      }
+    }
+    return ok && skipped ? 'skipped' : ok
   }
 
   // ---- bridge socket ---------------------------------------------------------------------------------------------
@@ -920,16 +919,6 @@ export class Hub implements Bus {
     }
   }
 
-  /** Pending history requests (tests). */
-  pendingHistoryRequests(): number {
-    return this.historyReqs.size
-  }
-
-  /** Pending schedule request_ids (tests). */
-  pendingScheduleRequests(): number {
-    return this.schedules.pending()
-  }
-
   /**
    * The bridge has sent a `consumed` ack, so it acks in two stages and a frame it only acked `delivered` is one it may not
    * have pushed into Claude: it died first, or pushed it and its `consumed` ack was dropped on a socket already down. The
@@ -965,7 +954,7 @@ export class Hub implements Bus {
     const res = this.d.store.sweep({
       bufferMs,
       dedupMs: 8 * DAY_MS,
-      decisionCard: (type, body) => this.decisionCard(type, body as Record<string, unknown>),
+      decisionCard: (type, body) => decidedCard(type, body as Record<string, unknown>),
       keepFrames: unreported,
       now,
     })
@@ -987,28 +976,8 @@ export class Hub implements Bus {
     return cardsFrames.rollbackRejectedResolve.apply(this.cardsCtx, args)
   }
 
-  private nativeApproveCard(...args: Parameters<typeof cardsFrames.nativeApproveCard>) {
-    return cardsFrames.nativeApproveCard.apply(this.cardsCtx, args)
-  }
-
-  private putCardBackToPending(...args: Parameters<typeof cardsFrames.putCardBackToPending>) {
-    return cardsFrames.putCardBackToPending.apply(this.cardsCtx, args)
-  }
-
-  private readBudget(...args: Parameters<typeof historyFrames.readBudget>) {
-    return historyFrames.readBudget.apply(this.historyCtx, args)
-  }
-
   private history(...args: Parameters<typeof historyFrames.history>) {
     return historyFrames.history.apply(this.historyCtx, args)
-  }
-
-  private decisionCard(...args: Parameters<typeof undeliveredFrames.decisionCard>) {
-    return undeliveredFrames.decisionCard.apply(this.undeliveredCtx, args)
-  }
-
-  private cardDecidedOnMac(...args: Parameters<typeof undeliveredFrames.cardDecidedOnMac>) {
-    return undeliveredFrames.cardDecidedOnMac.apply(this.undeliveredCtx, args)
   }
 
   private reportUndelivered(...args: Parameters<typeof undeliveredFrames.reportUndelivered>) {

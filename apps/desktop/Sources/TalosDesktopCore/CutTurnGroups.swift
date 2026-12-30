@@ -165,11 +165,9 @@ public enum CutTurnGroups {
       }
     }
     // 2. what holds the nonce, and the whole group of each
-    let planned = Set(out.groups.map(\.pgid))
-    let alreadyOne = Set(out.pids.map(\.pid))
     for r in rows.sorted(by: { $0.pid < $1.pid }) {
       guard r.pid > 1, r.pid != selfPid, case .readable(let n) = r.env, n == nonce, r.startUs >= bound else { continue }
-      if ours(r.pgid), !planned.contains(r.pgid), !out.groups.contains(where: { $0.pgid == r.pgid }) {
+      if ours(r.pgid), !out.groups.contains(where: { $0.pgid == r.pgid }) {
         let leader = rows.first { $0.pid == r.pgid && $0.pgid == r.pgid }
         // a group whose leader began before the turn is an earlier turn's (a server left on purpose): a late child of it is only itself
         if groupIsTheLaunchs(r.pgid, rows, nonce: nonce), leader == nil || leader!.startUs >= bound {
@@ -177,7 +175,7 @@ public enum CutTurnGroups {
           continue
         }
       }
-      if !planned.contains(r.pgid), !out.groups.contains(where: { $0.pgid == r.pgid }), !alreadyOne.contains(r.pid), !out.pids.contains(where: { $0.pid == r.pid }) {
+      if !out.groups.contains(where: { $0.pgid == r.pgid }), !out.pids.contains(where: { $0.pid == r.pid }) {
         out.pids.append(.init(pid: r.pid, startUs: r.startUs))
       }
     }

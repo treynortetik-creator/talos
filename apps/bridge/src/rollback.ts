@@ -14,7 +14,6 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { cloneInstallArgv, cloneInstallWords } from './clone-install.ts'
 import { type BridgeEnv, loadEnv, paths } from './config.ts'
-import { IN_PROGRESS } from './git-in-progress.ts'
 import { readGoodStarts } from './good-starts.ts'
 import { say } from './owner-words.ts'
 import { type Run, runCommand } from './run-command.ts'
@@ -32,6 +31,17 @@ export type RollbackIo = {
 }
 
 const short = (sha: string) => sha.slice(0, 7)
+
+/** What git can be in the middle of, by the file or folder it keeps in the git dir while it is: moving HEAD then would leave that half done. */
+const IN_PROGRESS: Array<[string, string]> = [
+  ['rebase-merge', 'a rebase'],
+  ['rebase-apply', 'a rebase or a patch apply'],
+  ['MERGE_HEAD', 'a merge'],
+  ['CHERRY_PICK_HEAD', 'a cherry-pick'],
+  ['REVERT_HEAD', 'a revert'],
+  ['sequencer', 'a cherry-pick or revert sequence'],
+  ['BISECT_LOG', 'a bisect'],
+]
 
 export type LostFields = { ok: true; lost: string[] } | { ok: false; why: string; ran: boolean }
 

@@ -228,16 +228,11 @@ export function jiraToggle(key: string, enabled: boolean, event: NormalizedEvent
   return map[key] === event.kind ? enabled : true
 }
 
-/**
- * Spec 7.1 step 2. Polled items (relay header) were already narrowed by JQL. A pushed body is kept only when it names an
- * issue key; once the owner's account id is known (`extra.account_id`), it must also mention it.
- */
-export function jiraPrefilter(raw: RawDelivery, conn: NormalizeConnection): boolean {
+/** Spec 7.1 step 2. Polled items (relay header) were already narrowed by JQL. A pushed body is kept only when it names an issue key. */
+export function jiraPrefilter(raw: RawDelivery): boolean {
   if (raw.headers['x-talos-poll'] === 'jira') return true
   const j = parseJson(raw)
   if (!isRecord(j)) return false
   const issue = isRecord(j.issue) ? j.issue : j
-  if (typeof (issue.key ?? j.key) !== 'string' || !(issue.key ?? j.key)) return false
-  const id = conn.extra.account_id
-  return id ? new TextDecoder().decode(raw.rawBody).includes(id) : true
+  return typeof (issue.key ?? j.key) === 'string' && !!(issue.key ?? j.key)
 }

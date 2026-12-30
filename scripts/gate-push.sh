@@ -195,10 +195,6 @@ LEASE=""       # the lease commit this run holds
 LEASE_UNTIL=0  # when it runs out (seconds since 1970)
 iso_of() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$1"; }
 lease_seen() { git ls-remote "$REMOTE" "$LOCK" 2>/dev/null | cut -f1; }
-lease_field() { # lease_field <sha> <key>: a key=value line of the lease's message
-  git fetch -q "$REMOTE" "$LOCK" 2>/dev/null
-  git log -1 --format=%B "$1" 2>/dev/null | sed -n "s/^$2=//p" | head -1
-}
 lease_info() { # lease_info <sha>: "<until>|<machine>|<pid>" from one fetch (a field may be empty)
   local msg
   git fetch -q "$REMOTE" "$LOCK" 2>/dev/null
@@ -211,17 +207,7 @@ lease_put() { # lease_put <expected sha or ''>: a new lease over exactly that on
   until=$(($(date +%s) + LEASE_S))
   new="$(printf 'talos push lease\n\nmachine=%s\nuntil=%s\nuntil_iso=%s\npid=%s\n' "$MACHINE" "$until" "$(iso_of "$until")" "$$" |
     git commit-tree "$EMPTY_TREE")" || return 2
-  # tests: say a put has begun, then take a while, so a stop lands inside it: a renewal before its push, the take after its
-  # push has landed
-  if [ -n "${IN_RENEWER:-}" ]; then
-    [ -z "${GATE_PUSH_TEST_PUT_MARK:-}" ] || : >"$GATE_PUSH_TEST_PUT_MARK"
-    [ -z "${GATE_PUSH_TEST_PUT_DELAY_S:-}" ] || sleep "$GATE_PUSH_TEST_PUT_DELAY_S"
-  fi
   git push -q --force-with-lease="$LOCK:$1" "$REMOTE" "$new:$LOCK" >/dev/null 2>&1 || return 1
-  if [ -z "${IN_RENEWER:-}" ]; then
-    [ -z "${GATE_PUSH_TEST_TAKE_MARK:-}" ] || : >"$GATE_PUSH_TEST_TAKE_MARK"
-    [ -z "${GATE_PUSH_TEST_TAKE_DELAY_S:-}" ] || sleep "$GATE_PUSH_TEST_TAKE_DELAY_S"
-  fi
   echo "$new"
 }
 # ---- main's verdict: is it red? (for --red-main, and to check another machine's claim) ---------------------------------------
@@ -237,21 +223,8 @@ RED_SHA="" RED_SAID="" RED_CACHE="" RED_LOOKED=0 RED_MARKER="" RED_MARKED=0
 RED_WHY_FILE="$GIT_DIR_ABS/talos-red.why"
 # owner/name of a GitHub remote; an https address may carry credentials (https://<user or token>@github.com/...), never echoed
 repo_slug() { git remote get-url "$REMOTE" 2>/dev/null | sed -nE 's#^(https://([^/@]*@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)$#\3#p' | sed 's/\.git$//'; }
-stand_in_ok() {
-  local f u
-  f="$(git remote get-url "$REMOTE" 2>/dev/null)" && [ -d "$f" ] || return 1
-  while IFS= read -r u; do [ "$u" = "$f" ] || return 1; done < <(git remote get-url --push --all "$REMOTE" 2>/dev/null)
-}
 statuses_of() { # <sha>: "<context><TAB><state><TAB><description>" lines, the latest per context
-  local slug dir
-  dir="${GATE_PUSH_TEST_STATUSES:-}"
-  # the tests' statuses, only for a remote whose fetch and every push address are one local folder: a real push always
-  # reads GitHub (a local mirror to fetch from with GitHub to push to does not count)
-  if [ -n "$dir" ] && stand_in_ok; then
-    [ ! -e "$dir/$1.unreadable" ] || return 1
-    cat "$dir/$1" 2>/dev/null
-    return 0
-  fi
+  local slug
   slug="$(repo_slug)"
   [ -n "$slug" ] || return 1
   perl -e 'alarm shift; exec @ARGV or exit 127' 30 gh api "repos/$slug/commits/$1/status?per_page=100" --jq '.statuses[] | [.context, .state, .description] | @tsv' 2>/dev/null
@@ -308,7 +281,7 @@ renewer_start() {
   printf '%s\n' "$LEASE" >"$LEASE_FILE"
   rm -f "$LEASE_FILE.stop" "$LEASE_FILE.busy"
   (
-    nap="" stop="" IN_RENEWER=1
+    nap="" stop=""
     # Stopped: only marked here. A renewal in flight (its push may already have moved the lease) is finished and written to
     # LEASE_FILE first, so the release that follows names the lease that is really there; exiting in the middle left the
     # old one in the file, the release then failed, and the lease stayed held until it ran out. The nap goes at once.
@@ -664,29 +637,6 @@ handoff_belt() {
   return 1
 }
 
-# tests: what race_mode says for <old>,<new> (the gate-push.*.test.ts files), and nothing else
-if [ -n "${GATE_PUSH_PRINT_RACE:-}" ]; then
-  out="$(race_mode "${GATE_PUSH_PRINT_RACE%%,*}" "${GATE_PUSH_PRINT_RACE#*,}")"
-  if [ -n "${GATE_PUSH_PRINT_RACE_WHY:-}" ]; then echo "$out"; else echo "${out%%:*}"; fi
-  exit 0
-fi
-
-# tests: what rebase_clean says for <old>,<new> (scripts/gate-paths.test.ts), and its exit, and nothing else
-if [ -n "${GATE_PUSH_PRINT_CLEAN:-}" ]; then
-  rc=0
-  rebase_clean "${GATE_PUSH_PRINT_CLEAN%%,*}" "${GATE_PUSH_PRINT_CLEAN#*,}" || rc=$?
-  echo "rc=$rc"
-  exit 0
-fi
-
-# tests: what handoff_belt says for HEAD against <main> (scripts/gate-paths.test.ts), and its exit, and nothing else
-if [ -n "${GATE_PUSH_PRINT_BELT:-}" ]; then
-  rc=0
-  handoff_belt "$GATE_PUSH_PRINT_BELT" || rc=$?
-  echo "rc=$rc"
-  exit 0
-fi
-
 # ---- the push -------------------------------------------------------------------------------------------------------------
 rebasing && refuse "a rebase is in progress: finish or abort it first"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || refuse "there are uncommitted changes: the gate checks the files on disk, so commit or stash them"
@@ -897,7 +847,7 @@ while :; do
   [ "$(git rev-parse HEAD)" = "$sha" ] || refuse "HEAD moved while waiting for the lease (another branch checked out, or a commit): run it again"
   [ -z "$(git status --porcelain --untracked-files=no)" ] || refuse "tracked files changed while waiting for the lease: commit or stash them, then run it again"
   lease_renew
-  new="$(fetch_tip)" || exit 1; [ "${GATE_PUSH_TRACE:-}" != 1 ] || say "trace: fetch_tip new=$new base=$base stamp_age=$(stamp_age) fresh_s=${GATE_PUSH_STAMP_FRESH_S:-1500} -> $(if [ "$new" != "$base" ]; then echo moved; elif [ "$(stamp_age)" -ge "${GATE_PUSH_STAMP_FRESH_S:-1500}" ]; then echo renew; else echo fresh; fi)" # a test asks: what decides the branch below
+  new="$(fetch_tip)" || exit 1
   if [ "$new" != "$base" ]; then
     [ -z "$APPROVED" ] || moved "$new"
     rebase_onto "$new"

@@ -16,11 +16,8 @@ import type { BridgeContext } from '../context.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { folderIsBack } from '../sdk-thread/folder-gone.ts'
 import { allowsStart, type GovernorReading } from './governor.ts'
-import { heldDeadline, tryHold } from './hold.ts'
 import { failureReason } from './reasons.ts'
 import { messageStartsAgain } from './start-why.ts'
-
-export { heldDeadline, tryHold }
 
 /** A fallback to Main, with the named cause the log prints. */
 export const fallbackFor = (thread: string, why: string, reason: ErrorCodeT = 'worker_unavailable'): Decision => ({

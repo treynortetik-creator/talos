@@ -72,7 +72,6 @@ extension AutoUpdater {
     if moved { o["moved"] = "1" }
     if run.setupUnfinished { o["setup_unfinished"] = "1" }
     guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return false }
-    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     return (try? AtomicFile.write(d, to: catchupPendingPath, mode: 0o600)) != nil
   }
 
@@ -244,7 +243,6 @@ extension AutoUpdater {
     if r.count > 50 { r = [:] }
     r[key] = what + " " + ISOTime.string(hooks.wall()) + Self.versionStamp(options.appVersion)
     guard let d = try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys]) else { return }
-    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try? AtomicFile.write(d, to: catchupPath, mode: 0o600)
   }
 

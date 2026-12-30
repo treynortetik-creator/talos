@@ -30,7 +30,7 @@
 set -u
 KIT="$(cd "$(dirname "$0")" && pwd)"
 . "$KIT/scripts/_talos_py.sh"; talos_use_python; talos_use_git   # python3 and git by path, never the Apple stubs
-[ -f "$KIT/scripts/_launchd_guard.sh" ] && . "$KIT/scripts/_launchd_guard.sh"   # chronos_launchd_refused; without it no login job is touched
+[ -f "$KIT/scripts/launchd-guard.sh" ] && . "$KIT/scripts/launchd-guard.sh"   # chronos_launchd_refused; without it no login job is touched
 AGENT_DIR=""; RM_CHRONOS=0; PURGE=0; KEEP_CLONE=0; YES=0; RM_MEM=0; PURGE_APP=0
 while [ $# -gt 0 ]; do
   case "$1" in

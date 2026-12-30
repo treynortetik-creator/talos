@@ -5,7 +5,7 @@
 // Pure but for the folder's realpath; workers.ts acts on what this decides.
 import { realpathSync } from 'node:fs'
 import { AbsolutePath, projectKey, WORKER_TIMING, WorkerLaunched, type WorkerLaunchedT } from '@talos-app/protocol'
-import { subThreadCheck, subThreadFence, subThreadTarget } from '../supervisor/worker-policy.ts'
+import { subThreadCheck, subThreadFence, subThreadTarget } from '../supervisor/sub-thread-folder.ts'
 import type { UnreadOpt, WorkerRuntime, WorkerThread } from './worker-types.ts'
 
 /**

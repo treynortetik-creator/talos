@@ -19,15 +19,13 @@ public struct FolderUpdate: Equatable, Sendable {
   public var staleHooks: [StaleHook] = []
   /// nil: not said.
   public var dropsPairing: Bool? = nil
-  /// The installer's own plain sentence about the pairing (`pairing_note`), when it wrote one.
-  public var pairingNote: String? = nil
   /// The repair's own plan (`repair-agent-folder --json`) was asked for and could not be read (no bun, a timeout, no JSON): the card
   /// says so instead of listing nothing, which would hide a pairing the update drops.
   public var unreadable = false
   /// A JSON plan was found in the output.
   public var sawPlan = false
-  public init(dir: String, staleHooks: [StaleHook] = [], dropsPairing: Bool? = nil, pairingNote: String? = nil, unreadable: Bool = false) {
-    (self.dir, self.staleHooks, self.dropsPairing, self.pairingNote, self.unreadable) = (dir, staleHooks, dropsPairing, pairingNote, unreadable)
+  public init(dir: String, staleHooks: [StaleHook] = [], dropsPairing: Bool? = nil, unreadable: Bool = false) {
+    (self.dir, self.staleHooks, self.dropsPairing, self.unreadable) = (dir, staleHooks, dropsPairing, unreadable)
   }
 
   public static let unreadableLine = "Talos couldn\u{2019}t read what the update would change. Your notes and memory are kept."
@@ -81,14 +79,12 @@ public struct FolderUpdate: Equatable, Sendable {
         }
       }
       u.dropsPairing = o["drops_pairing"] as? Bool
-      u.pairingNote = o["pairing_note"] as? String
       u.sawPlan = true
       break
     }
     // the adopt plan says it as a text line, not in JSON
-    if u.dropsPairing == nil, let said = pairingSentence(in: output) {
+    if u.dropsPairing == nil, pairingSentence(in: output) != nil {
       u.dropsPairing = true
-      u.pairingNote = said
     }
     return u
   }

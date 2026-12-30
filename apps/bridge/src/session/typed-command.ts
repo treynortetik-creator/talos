@@ -63,11 +63,9 @@ const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u00
 const CTRL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 const BOX_ONLY = /^[\s─-╿]*$/
 // The running-turn row Claude Code draws above its box: `✻ Pondering… (12s · esc to interrupt)`, or just the parenthesised part
-// (`(12s · esc to interrupt · ctrl+t to hide todos)`). One of Claude Code's spinner glyphs, any verb, any timer/token
-// parts around the hint; the row is a glyph, a short verb (or a task's own words), then ONE closing parenthesis group made of
-// short parts split on `·` of which one is the hint. `·`, `*`, `●` (the spinner with reduced motion on) and `⏺` also mark list items
-// and messages, so they need words before the group. Any other lead (`-`, `>`, a border), a sentence that only mentions the hint,
-// or words after the group: output, kept.
+// (`(12s · esc to interrupt · ctrl+t to hide todos)`): a spinner glyph, a short verb, then ONE closing parenthesis group of short
+// parts split on `·`, one of which is the hint. `·`, `*`, `●` and `⏺` also mark list items and messages, so they need words before
+// the group. Anything else (another lead, a sentence that only mentions the hint, words after the group) is output, kept.
 const TURN_GROUP = /^\(([^()]{1,120})\)$/
 const TURN_LEAD = /^\s*(?:[✢✳✶✻✽]\s+[^()]{0,60}?\s*|[·*●⏺]\s+(?=[^()]*[\p{L}\p{N}])[^()]{1,60}?\s*)?(\([^()]*\))\s*$/u
 function isTurnRow(row: string): boolean {

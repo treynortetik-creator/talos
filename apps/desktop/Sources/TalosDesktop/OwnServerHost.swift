@@ -118,7 +118,7 @@ final class OwnServerHost: ObservableObject {
         }
         let ok = await look.answers(relay)
         guard self.turning == nil, web.relay == relay, !RemoveTalos.shared.isRunning else { continue }
-        switch care.saw(answers: ok, at: ProcessInfo.processInfo.systemUptime) {
+        switch care.saw(answers: ok) {
         case .nothing: break
         case .repair:
           await self.bringUp(model: model)

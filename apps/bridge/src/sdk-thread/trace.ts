@@ -1,6 +1,6 @@
 // "Behind the curtain": the raw stream of an SDK thread, kept as `<home>/threads/<id>.trace.jsonl` (0600, in a 0700 folder), one JSON
 // line per item (an `SdkTraceItem` of packages/protocol/src/sdk-host.ts), oldest first, `seq` counting up for the life of the thread
-// (a roll never restarts it, and `<id>.trace.seq` keeps the last one when retention drops lines). A line written before v2 (`kind` instead of `type`) is read as the item it maps to. Kept: assistant text,
+// (a roll never restarts it, and `<id>.trace.seq` keeps the last one when retention drops lines). Kept: assistant text,
 // local command output, each tool call with its input and ask state, tool results cut at 4 KB, file edits as unified diffs, turn results
 // with usage, and errors. Streamed text is folded through the coalescer (text-coalescer.ts): held in memory while it streams
 // (`live`), kept once as the finished message, or as an interrupted one when the stream breaks.
@@ -306,77 +306,6 @@ export function traceParts(msg: unknown): Part[] {
   return out
 }
 
-/** A line written before v2 (`kind`, the trace's own field names) as the item it maps to; null for a kind with no item. */
-export function legacyToItem(e: Record<string, unknown>): SdkTraceItemT | null {
-  const base = { seq: e.seq as number, at: e.at as string }
-  const u = (e.usage && typeof e.usage === 'object' ? e.usage : {}) as Record<string, unknown>
-  switch (e.kind) {
-    case 'text':
-      return {
-        ...base,
-        status: 'completed',
-        type: 'assistant_message',
-        text: String(e.text ?? ''),
-        ...(e.truncated ? { truncated: true } : {}),
-      }
-    case 'tool_use':
-      return {
-        ...base,
-        status: 'running',
-        type: 'tool',
-        toolUseId: String(e.id ?? '') || 'unknown',
-        toolName: String(e.name ?? '') || 'unknown',
-        input: e.input,
-        ...(e.truncated ? { inputTruncated: true } : {}),
-        ...(typeof e.diff === 'string' ? { diff: e.diff } : {}),
-      }
-    case 'tool_result':
-      return {
-        ...base,
-        status: e.is_error ? 'failed' : 'completed',
-        type: 'tool',
-        toolUseId: String(e.tool_use_id ?? '') || 'unknown',
-        toolName: null,
-        input: null,
-        output: String(e.content ?? ''),
-        isError: e.is_error === true,
-        ...(e.truncated ? { outputTruncated: true } : {}),
-      }
-    case 'init':
-      return {
-        ...base,
-        status: 'completed',
-        type: 'session_init',
-        permissionMode: String(e.permission_mode ?? ''),
-        mcpServers: Array.isArray(e.mcp_servers) ? (e.mcp_servers as { name: string; status: string }[]) : [],
-        hasReadInbound: e.has_read_inbound === true,
-        hasReply: e.has_reply === true,
-      }
-    case 'result':
-      return {
-        ...base,
-        status: e.is_error ? 'failed' : 'completed',
-        type: 'turn_result',
-        subtype: String(e.subtype ?? ''),
-        isError: e.is_error === true,
-        permissionDenials: Array.isArray(e.permission_denials) ? (e.permission_denials as string[]) : [],
-        ...(num(e.duration_ms) !== undefined ? { durationMs: num(e.duration_ms) } : {}),
-        ...(num(e.num_turns) !== undefined ? { numTurns: num(e.num_turns) } : {}),
-        ...(num(e.total_cost_usd) !== undefined ? { costUsd: num(e.total_cost_usd) } : {}),
-        usage: {
-          input: num(u.input_tokens) ?? 0,
-          output: num(u.output_tokens) ?? 0,
-          cacheRead: num(u.cache_read_input_tokens) ?? 0,
-          cacheNew: num(u.cache_creation_input_tokens) ?? 0,
-        },
-      }
-    case 'error':
-      return { ...base, status: 'failed', type: 'error', text: String(e.text ?? '') }
-    default:
-      return null
-  }
-}
-
 /** Adds the items of a trace file's text to `bySeq`. */
 function addItems(text: string, bySeq: Map<number, TraceEvent>): void {
   for (const l of text.split('\n')) {
@@ -385,10 +314,6 @@ function addItems(text: string, bySeq: Map<number, TraceEvent>): void {
       const e = JSON.parse(l) as Record<string, unknown>
       if (!Number.isInteger(e.seq) || typeof e.at !== 'string') continue
       if (typeof e.type === 'string') bySeq.set(e.seq as number, e as unknown as TraceEvent)
-      else if (typeof e.kind === 'string') {
-        const item = legacyToItem(e)
-        if (item) bySeq.set(item.seq, item)
-      }
     } catch {
       // a torn last line
     }
@@ -517,20 +442,6 @@ export class TraceStore {
     return out
   }
 
-  /** The text still streaming (as of the coalescer's last update), as items that are not kept yet. */
-  live(thread: string): SdkTraceItemT[] {
-    const seq = this.nextSeq(thread)
-    const at = new Date(this.o.now()).toISOString()
-    return this.liveTexts(thread).map((text) => ({
-      seq,
-      at,
-      type: 'assistant_message' as const,
-      status: 'running' as const,
-      streaming: true,
-      text,
-    }))
-  }
-
   /** Mirrors the streaming text into the thread's live file, so the bridge process (which has no coalescer) can show it. */
   private syncLive(thread: string): void {
     if (!ThreadId.safeParse(thread).success) return
@@ -613,7 +524,6 @@ export class TraceStore {
         turnId: turn,
         itemId: String(index),
         finalText: String(x.text ?? ''),
-        emitEmpty: false,
       })
     }
     if (items.size === 0) st.open.delete(turn)

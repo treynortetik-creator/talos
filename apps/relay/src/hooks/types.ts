@@ -3,6 +3,14 @@ import type { IntegrationIdT, NormalizedEventT } from '@talos-app/protocol'
 import type { RelayServices } from '../services.ts'
 import { openEvent } from './event-seal.ts'
 
+export type HookResponse = { status: number; contentType: string; body: string }
+
+export const json = (status: number, body: unknown): HookResponse => ({
+  status,
+  contentType: 'application/json',
+  body: JSON.stringify(body),
+})
+
 export type ConnRow = {
   id: string
   integration: IntegrationIdT

@@ -42,6 +42,7 @@ import {
 import { dropTokenEnv } from './launch-env.ts'
 import { groupAlive, type ProcIdentity, type RunResult, runTool, signalOwnGroup, systemIdentity } from './proc.ts'
 import { stripEscapes } from './screen.ts'
+import { shq } from './thread-state-hook.ts'
 import {
   IN_MODE_MARKER,
   isEmptyPaneRow,
@@ -329,7 +330,6 @@ export class TmuxPtyHost implements PtyHost {
   async start(launch: PtyLaunch): Promise<number> {
     this.requireName(launch.session) // before anything is created: an untargetable session would be unsupervised
     if (await this.sessionExists()) {
-      await this.loadPane()
       const p = await this.definitePane()
       if (p.kind === 'state' && !p.state.dead)
         throw new PtyHostError('already_running', `session ${launch.session} already runs`)
@@ -405,14 +405,7 @@ export class TmuxPtyHost implements PtyHost {
       const r = await this.tmux(this.cmd.captureRecent(PTY_EXIT_ROWS))
       throw new PtyHostError('exited_immediately', 'the agent exited at once', r.ok ? deadPaneRows(r.out) : [])
     }
-    this.generation++
-    this.pid = pid
-    this.started = started
-    this.reported = false
-    this.unknownReads = 0
-    this.deadUnread = 0
-    this.watch()
-    return pid
+    return this.watchChild(pid, started)
   }
 
   async attachIfRunning(session: string): Promise<number | null> {
@@ -424,14 +417,18 @@ export class TmuxPtyHost implements PtyHost {
     if (!s || s.dead || s.pid === null) return null // a dead pane waits (remain-on-exit); the next start respawns it
     const started = this.identity.processStartTime(s.pid)
     if (started === null) return null
+    return this.watchChild(s.pid, started)
+  }
+
+  private watchChild(pid: number, started: string): number {
     this.generation++
-    this.pid = s.pid
+    this.pid = pid
     this.started = started
     this.reported = false
     this.unknownReads = 0
     this.deadUnread = 0
     this.watch()
-    return s.pid
+    return pid
   }
 
   private watch(): void {
@@ -592,8 +589,6 @@ export class TmuxPtyHost implements PtyHost {
   private async unlessInMode(keys: string, intent: KeyIntent): Promise<PtySendResult> {
     if (await this.keysRefused(intent)) return 'refused'
     const r = await this.tmux(this.cmd.sendUnlessInMode(keys))
-    // only our own marker is a send; the in-mode marker is none. A call that answered with neither (or timed out) may have
-    // sent the keys: unknown, and the screen decides (a line is never typed twice on top of itself)
     return markedSend(r)
   }
 
@@ -737,21 +732,19 @@ export class TmuxPtyHost implements PtyHost {
   }
 }
 
+/** bash's read-only variables (an export of one ends the script); BASH_ENV and the other BASH_ settings pass. */
+const SHELL_RESERVED = new Set(['SHELLOPTS', 'BASHOPTS', 'BASH_VERSINFO', 'UID', 'EUID', 'PPID'])
+
 /**
  * The variables a POSIX shell can `export`. A real login environment also holds names it cannot: exported bash functions
  * (`BASH_FUNC_which%%`, Fedora's which2.sh, Lmod) and, where /bin/sh is bash, read-only ones (`SHELLOPTS`, `UID`, ...),
  * whose export ends the script. Those are left out, never fatal.
  */
-/** bash's read-only variables (an export of one ends the script); BASH_ENV and the other BASH_ settings pass. */
-const SHELL_RESERVED = new Set(['SHELLOPTS', 'BASHOPTS', 'BASH_VERSINFO', 'UID', 'EUID', 'PPID'])
 function shellEnv(env: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(env)) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && !SHELL_RESERVED.has(k)) out[k] = v
   return out
 }
-
-/** One shell word: single-quoted, a `'` as `'\\''`. */
-const shq = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
 
 /** What the tmux server itself runs with: the plain basics, never a token or a setting that belongs to one launch. */
 const SERVER_BASICS = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TERM', 'TMPDIR', 'XDG_RUNTIME_DIR']

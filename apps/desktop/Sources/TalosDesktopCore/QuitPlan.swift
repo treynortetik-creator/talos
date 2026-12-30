@@ -73,7 +73,6 @@ public final class QuitDriver: @unchecked Sendable {
     self.finish = finish
   }
 
-  public var isFinished: Bool { lock.withLock { done } }
   public var isRunning: Bool { lock.withLock { deadline != nil && !done } }
 
   /// Starts the stop (once). Returns false when it already started or ended.

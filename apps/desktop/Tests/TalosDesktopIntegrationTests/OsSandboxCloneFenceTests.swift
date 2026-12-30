@@ -40,11 +40,11 @@ struct OsSandboxCloneFenceTests {
       try JSONSerialization.data(withJSONObject: s).write(to: URL(fileURLWithPath: talos + "/guards/settings.json"))
     }
 
-    func prepare(folder: String, agentDir: String? = nil, loadsProject: Bool = true, dry: Bool = true) -> (OsSandbox.Prepared, [String]) {
+    func prepare(folder: String, loadsProject: Bool = true, dry: Bool = true) -> (OsSandbox.Prepared, [String]) {
       var audits: [String] = []
       let r = OsSandboxLaunch.prepare(
         talosHome: talos, home: home, folder: root + "/" + folder, claudeDir: home + "/.claude", env: ["HOME": home], loadsProject: loadsProject, dry: dry,
-        agentDir: agentDir.map { root + "/" + $0 }, writableRoots: [], tmpRoots: [], audit: { name, _ in audits.append(name) })
+        writableRoots: [], tmpRoots: [], audit: { name, _ in audits.append(name) })
       return (r, audits)
     }
 
@@ -60,7 +60,7 @@ struct OsSandboxCloneFenceTests {
     try r.mkdir("agent")
     try r.mkdir("thread")
     try r.clone(at: "agent/clone")
-    let (got, _) = r.prepare(folder: "thread", agentDir: "agent", loadsProject: false)
+    let (got, _) = r.prepare(folder: "thread", loadsProject: false)
     #expect(got.pieces != nil, "\(got)")
     let deny = r.denyWrite(got)
     for p in [r.root + "/agent/clone", r.root + "/agent/clone/apps/bridge", r.bun] { #expect(deny.contains(p), "\(p) in \(deny)") }
@@ -72,7 +72,7 @@ struct OsSandboxCloneFenceTests {
     defer { r.cleanup() }
     try r.mkdir("agent")
     try r.clone(at: "agent/clone")
-    let (got, audits) = r.prepare(folder: "agent", agentDir: "agent", loadsProject: true, dry: false)
+    let (got, audits) = r.prepare(folder: "agent", loadsProject: true, dry: false)
     #expect(got == .refused(Self.cloneLine), "\(got)")
     #expect(audits.contains("os_sandbox_refused"), "the owner's audit row: \(audits)")
   }

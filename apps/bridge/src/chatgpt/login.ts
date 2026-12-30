@@ -6,6 +6,7 @@
 import { dirname } from 'node:path'
 import type { AgentFound } from '../other-agents/agent.ts'
 import { signOutOf } from '../other-agents/programs.ts'
+import { obj } from '../other-agents/stream.ts'
 import { SignInFailed, type SignInPage } from '../other-agents/way.ts'
 import { codexSignIn } from './account.ts'
 import { keptOut } from './fence.ts'
@@ -20,7 +21,6 @@ const CANCEL_MS = 5_000
 const LOGOUT_MS = 10_000
 
 type Json = Record<string, unknown>
-const obj = (v: unknown): Json => (v && typeof v === 'object' ? (v as Json) : {})
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.())
 
 const failed = (why: unknown): SignInFailed =>

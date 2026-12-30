@@ -193,7 +193,7 @@ extension SettingsView {
           .accessibilityLabel(MacSettingsNativeRow.startCommand.title)
         HStack(spacing: 8) {
           Button("Save") { saveLaunch() }.disabled(typed.launchDraft == typed.launchLoaded)
-          Button("Revert") { loadLaunch() }.disabled(typed.launchDraft == typed.launchLoaded && typed.launchError == nil)
+          Button("Revert") { typed.fillLaunch(model.configNow) }.disabled(typed.launchDraft == typed.launchLoaded && typed.launchError == nil)
         }
         .buttonStyle(SettingsPillStyle())
         SettingsCaption(

@@ -1,7 +1,8 @@
 // memory.graph (src/memory/graph.ts): every visible note and the links between them, none to a hidden or missing note.
 import { describe, expect, test } from 'bun:test'
 import { MemoryGraphResultFrame } from '@talos-app/protocol'
-import { buildGraph, type GraphInput } from '../src/memory/graph.ts'
+import { type GraphInput, graphSteps } from '../src/memory/graph.ts'
+import { atOnce } from '../src/memory/pieces.ts'
 
 const notes = (o: Record<string, string>, root = 'notes') => {
   const files = new Map<string, Map<string, { title: string; mtimeMs: number }>>([[root, new Map()]])
@@ -27,13 +28,15 @@ const asFrame = (body: object) =>
 
 describe('the graph', () => {
   test('links between visible notes, each pair once, none to itself or to a hidden or missing note', () => {
-    const g = buildGraph(
-      notes({
-        'a.md': '# Alpha\nsee [[b]] and [[b|again]] and [[a]] and [[missing]] and [[hidden/secret]]',
-        'b.md': 'back to [[a]] and [c](sub/c.md)',
-        'sub/c.md': 'plain',
-        'hidden/secret.md': 'not shown',
-      }),
+    const g = atOnce(
+      graphSteps(
+        notes({
+          'a.md': '# Alpha\nsee [[b]] and [[b|again]] and [[a]] and [[missing]] and [[hidden/secret]]',
+          'b.md': 'back to [[a]] and [c](sub/c.md)',
+          'sub/c.md': 'plain',
+          'hidden/secret.md': 'not shown',
+        }),
+      ),
     )
     const name = (i: number) => g.nodes[i]?.p
     // a note the walk listed but that may not be shown now (a private marker since) is not a node at all

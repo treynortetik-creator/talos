@@ -9,7 +9,7 @@ import Testing
   /// `resends`: whether the status says the bridge answers resend requests (an older bridge's does not).
   private func status(unseen: Date?, resends: Bool = true) -> BridgeStatus {
     var s = BridgeStatus(
-      pid: 42, mode: .live, relayConnected: true, lastCloseCode: nil, queueDepth: 0, permissionRelay: false,
+      pid: 42, mode: .live, relayConnected: true, lastCloseCode: nil,
       updatedAt: Date())
     s.unseenOldestAt = unseen
     s.mainResend = resends

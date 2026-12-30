@@ -461,7 +461,6 @@ export function apiRoutes(): Hono<AppEnv> {
     const res = await handleHookRequest(r, {
       integration: conn.integration,
       connId: conn.id,
-      method: 'POST',
       headers,
       url: `${r.services.env.PUBLIC_ORIGIN}/hook/${conn.integration}/${conn.id}`,
       ip: 'self',

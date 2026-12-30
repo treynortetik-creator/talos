@@ -144,8 +144,6 @@ take_lock() { # 0 taken, 1 held by a live watch, 2 could not
     fi
     [ "$stale" = 1 ] || continue
     judged="$other"
-    # tests only: stands in for another watch acting between the look above and the move below
-    [ -n "${PERSONAL_WATCH_TEST_LOCK_GAP:-}" ] && bash "$PERSONAL_WATCH_TEST_LOCK_GAP" "$LOCK"
     mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null || continue
     # What was moved must be the lock judged stale: the same dead pid, or still no pid and still old. Another taker may have
     # removed that one and made a fresh lock in between (no pid yet, or a live one): give that back and stand down.

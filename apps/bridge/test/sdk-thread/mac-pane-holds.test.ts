@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
-import { macAppHome } from '../../src/supervisor/main-config.ts'
+import { macAppHome } from '../../src/supervisor/../app-managed.ts'
 import { startSupervisorSdk, superviseHost } from '../../src/supervisor/sdk-mac-host.ts'
 import { writeWake } from '../../src/worker/files.ts'
 

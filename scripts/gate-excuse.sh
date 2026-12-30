@@ -69,9 +69,8 @@ excuse_check() {
 # (only tests failing on main already: excused, the gate goes on), saying which tests and why. Otherwise it refuses as always,
 # with what it found added. No test is ever run again to make a step pass (the owner's rule: no retries anywhere).
 tstep() {
-  local name="$1" t log rc why="" excusing=1
-  { [ -n "${GATE_EXCUSE_MAIN:-}" ] && [ -n "${GATE_EXCUSE_OUT:-}" ]; } || excusing=0
-  if [ "$excusing" = 0 ]; then
+  local name="$1" t log rc why=""
+  if [ -z "${GATE_EXCUSE_MAIN:-}" ] || [ -z "${GATE_EXCUSE_OUT:-}" ]; then
     shift
     step "$name" ftwrap "$@"
     return
@@ -88,14 +87,13 @@ tstep() {
     return 0
   fi
   if [ "$rc" = 67 ]; then rm -f "$log"; REFUSE_RC=67; refuse "$name: the live-install fence raised an ALERT (above); this is never excused"; fi
-  if [ "$excusing" = 1 ] && why="$(excuse_check "$log")"; then
+  if why="$(excuse_check "$log")"; then
     rm -f "$log"
     say "$name failed, EXCUSED: $why"
     return 0
   fi
   rm -f "$log"
-  [ "$excusing" = 1 ] && why="; not excused: $why" || why=""
-  refuse "$name failed (above)$why"
+  refuse "$name failed (above); not excused: $why"
 }
 
 # rstep <name> <command...>: a test step that is never excused as red on main (vitest related picks a test because it imports a

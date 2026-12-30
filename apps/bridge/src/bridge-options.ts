@@ -1,4 +1,4 @@
-// Test seams and wiring options for the Bridge. Moved out of bridge.ts unchanged; bridge.ts re-exports the type.
+// Test seams and wiring options for the Bridge.
 import type { AppServiceDeps } from './apps/service.ts'
 import type { Clock } from './clock.ts'
 import type { BridgeEnv } from './config.ts'
@@ -63,8 +63,6 @@ export type BridgeOptions = {
   mcpAdded?: Partial<import('./mcp-added/service.ts').McpAddedDeps>
   /** The upload service's deps over the live ones (tests: a fake fetch of the media). */
   filesPut?: Partial<import('./files/put.ts').FilesPutDeps>
-  /** Test seam (O6): the relay-silence watch's tick, threshold, fetch and clock. Production passes nothing. */
-  relaySilence?: { tickMs?: number; silenceMs?: number; fetchFn?: typeof fetch; clock?: Clock }
   /** Test seam: the event-loop watch's readings and timer. Production passes nothing. */
   loopWatch?: import('@talos-app/protocol/event-loop-stall').LoopWatchSeams
   /** Test seam: how long discovery waits for `chronos api version` (ms). */
@@ -73,8 +71,8 @@ export type BridgeOptions = {
   heartbeat?: import('./heartbeat/runner.ts').HeartbeatSeams
   /** Test seam: wraps the scheduler adapter the service discovered. */
   wrapSchedulerAdapter?: (
-    a: import('./schedules/adapter.ts').SchedulerAdapter,
-  ) => import('./schedules/adapter.ts').SchedulerAdapter
+    a: import('@talos-app/protocol').SchedulerAdapter,
+  ) => import('@talos-app/protocol').SchedulerAdapter
   /** Test seam: the shared-files poll interval in ms (default 10 s). */
   pollMs?: number
   /** Test seam: main's agent folder, also for the first-device setup check (production reads TALOS_AGENT_DIR). */

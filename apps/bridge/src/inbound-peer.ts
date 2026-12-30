@@ -163,12 +163,7 @@ export const peerFrames = {
         continue
       }
       if (known && st.marks.has(id)) {
-        if (!relay) {
-          waiting.add(f.conn_id)
-          needsRelay = true
-          continue
-        }
-        if (asked && !asked.has(id)) {
+        if (!relay || (asked && !asked.has(id))) {
           waiting.add(f.conn_id)
           needsRelay = true
           continue

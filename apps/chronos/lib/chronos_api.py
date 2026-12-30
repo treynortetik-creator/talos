@@ -174,10 +174,6 @@ def describe(cfg, job, at, beat_age, rows=None):
     return out
 
 
-def _beat_age(path, at):
-    return C.beat_age_s(path, at)
-
-
 def _under(path, rels):
     home = os.path.expanduser("~")
     return any(os.path.realpath(path).startswith(os.path.join(home, r)) for r in rels)
@@ -205,7 +201,7 @@ def snapshot(cfg):
         "api": C.API_VERSION, "chronos": C.VERSION, "as_of": C.aware_iso(at), "tz": C.zone_name(),
         "session_runner": cfg["session_runner"], "approval_required": cfg["approval_required"],
         "paused_all": os.path.exists(cfg["pause_all"]),
-        "session_beat_age_s": beat, "tick_age_s": _beat_age(cfg["beat_file"], at),
+        "session_beat_age_s": beat, "tick_age_s": C.beat_age_s(cfg["beat_file"], at),
         "jobs_file": cfg["jobs_file"], "state_dir": cfg["state_dir"],
         "registry_synced_folder": _under(cfg["jobs_file"], SYNC_FOLDERS) or _under(cfg["state_dir"], SYNC_FOLDERS),
         # beside the rows, not in them: a reader from before this key ignores it here and would refuse the row
@@ -232,7 +228,7 @@ def _triggers(job):
 
 
 def detail(cfg, jid):
-    job = next((j for j in W.read_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None)
+    job = next((j for j in C.load_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None)
     if job is None:
         raise W.WriteError("not_found", "no such job")
     at = C.now()
@@ -335,7 +331,7 @@ def report(cfg, args, stdin=None):
     """The stored report of one run, read only. Which run: --run (its date_key comes from its row), else the latest run of --date,
     else the newest run. A run's own report file is preferred; the per-day copy is used when this run is the latest of its day."""
     jid, ds, rid = _report_args(args, stdin if stdin is not None else sys.stdin)
-    if not any(isinstance(j, dict) and j.get("id") == jid for j in W.read_jobs(cfg)):
+    if not any(isinstance(j, dict) and j.get("id") == jid for j in C.load_jobs(cfg)):
         raise W.WriteError("not_found", "no such job")
     # ids that come from the run log are validated exactly like --run before any path is built from them
     rows = [r for r in RL.run_rows(cfg, jid) if _valid_date(r.get("ds")) and _valid_run_id(r.get("run_id"))]
@@ -401,7 +397,7 @@ def approved(cfg, jid):
     if not C.ID_RE.match(jid or ""):
         raise W.WriteError("bad_request", "bad job id")
     rec = C.read_approved(cfg, jid)
-    job = next((j for j in W.read_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None) if rec is not None and "allowed_tools" not in rec else None
+    job = next((j for j in C.load_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None) if rec is not None and "allowed_tools" not in rec else None
     return W.backfill_tools(cfg, job, rec) if job is not None else rec
 
 
@@ -416,7 +412,7 @@ def _pause(cfg, req):
     jid = scope.get("id") if isinstance(scope, dict) else None
     if not isinstance(jid, str) or not C.ID_RE.match(jid):
         raise W.WriteError("bad_request", 'scope must be "all" or {"id": "<job id>"}')
-    if not any(isinstance(j, dict) and j.get("id") == jid for j in W.read_jobs(cfg)):
+    if not any(isinstance(j, dict) and j.get("id") == jid for j in C.load_jobs(cfg)):
         raise W.WriteError("not_found", "no such job")
     C.set_job_paused(cfg, jid, paused)
     return {"ok": True, "scope": jid, "paused": C.is_paused(cfg, jid), "paused_all": os.path.exists(cfg["pause_all"])}
@@ -447,7 +443,7 @@ def migrate(cfg, args, stdin, stderr):
         stderr.write("\n" if not line.endswith("\n") else "")
         return line.strip().lower() in ("y", "yes")
 
-    jobs = W.read_jobs(cfg)
+    jobs = C.load_jobs(cfg)
     summary = {"approved": [], "held": [], "converted": [], "switched": False, "blocking": []}
     stderr.write("Chronos jobs on this Mac:\n")
     for j in jobs:
@@ -466,7 +462,7 @@ def migrate(cfg, args, stdin, stderr):
             summary["approved"].append(j["id"])
         else:
             summary["held"].append(j["id"])
-    for j in W.read_jobs(cfg):
+    for j in C.load_jobs(cfg):
         if C.job_runner(j) != "both":
             continue
         if ask('Run "%s" in your live session only (no background backup)?' % (j.get("name") or j["id"])):
@@ -474,7 +470,7 @@ def migrate(cfg, args, stdin, stderr):
             change = {"op": "update", "id": j["id"], "base_etag": C.job_etag(cfg, old), "set": {"runner": "session"}}
             was_approved = not C.changed_outside(cfg, old)
             with W.jobs_lock(cfg):
-                jobs_now = W.read_jobs(cfg)
+                jobs_now = C.load_jobs(cfg)
                 normalized, plan = W.plan_change(cfg, change, jobs_now)
                 W.execute(cfg, plan, jobs_now, "migrate") if was_approved else _convert_unapproved(cfg, plan, jobs_now)
             summary["converted"].append(j["id"])
@@ -576,8 +572,7 @@ def dispatch(argv, cfg, stdin, stderr):
         req = _read_stdin(stdin)
         if not isinstance(req, dict) or "change" not in req:
             raise W.WriteError("bad_request", 'apply takes {"change": {...}, "expected_etag": "sha256:..."|null}')
-        via = "api_apply"
-        return W.apply_change(cfg, req["change"], req.get("expected_etag"), via)
+        return W.apply_change(cfg, req["change"], req.get("expected_etag"))
     if verb == "pause":
         return _pause(cfg, _read_stdin(stdin))
     if verb == "disable":

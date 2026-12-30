@@ -15,7 +15,7 @@ export type HookIO = {
 }
 
 export async function mainHook(argv: string[], io: HookIO): Promise<number> {
-  const event = parseHookArgv(['hook', ...argv])
+  const event = parseHookArgv(argv)
   if (!event) return 0
   // the hook's own environment only, never bridge.env (a legacy exception in flags.json): a scheduled job is never live
   const live = flag('TALOS_APP_BRIDGE', [io.env])
@@ -35,7 +35,6 @@ export async function mainHook(argv: string[], io: HookIO): Promise<number> {
   const out = runHook(event, stdin, {
     paths: appPaths(home),
     now: io.now,
-    live,
     warn: (message) => {
       try {
         log ??= createLogger(home)

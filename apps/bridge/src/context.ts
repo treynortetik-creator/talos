@@ -15,6 +15,7 @@ import type { HistoryStore } from './history-store.ts'
 import { withoutPages } from './local-lines.ts'
 import type { Logger } from './log.ts'
 import { holdOwnerNotice, newResendMemory, resendToMain } from './main-resend.ts'
+import { pidAlive } from './main-wake.ts'
 import type { MediaStore } from './media.ts'
 import type { ModLink } from './mod/link.ts'
 import { type Notification, systemNotification, type ThreadRef } from './notify.ts'
@@ -43,15 +44,6 @@ export const UNANSWERED_MAX_AGE_MS = 14 * 24 * 3600_000
 const UNANSWERED_MAX_ENTRIES = 500
 
 type Pending = { thread: string; at: number; run: string; pid: number }
-
-const pidAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM' // it exists, we just may not signal it
-  }
-}
 
 /**
  * Owner messages the agent was told about and has not touched yet; a tool call with that thread marks them `seen`.

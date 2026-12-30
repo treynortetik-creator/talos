@@ -14,9 +14,13 @@ export class ReadError extends Error {
   }
 }
 
-type Body<
+export type Body<
   T extends
     | 'search.results'
+    | 'fs.listing'
+    | 'files.listing'
+    | 'files.file'
+    | 'bug.context_result'
     | 'memory.listing'
     | 'memory.file'
     | 'memory.results'
@@ -93,17 +97,13 @@ export interface FolderServiceSeam {
   readonly available: boolean
   list(f: Pick<FrameOf<'fs.list'>, 'path' | 'hidden'>): Promise<FolderBody>
 }
-export type FolderBody = Omit<FrameOf<'fs.listing'>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>
+export type FolderBody = Body<'fs.listing'>
 
 /** The Files pane (src/files/**): a read-only look at one thread's folder, for the signed device only. */
 export interface FilesServiceSeam {
   readonly available: boolean
-  list(
-    f: Pick<FrameOf<'files.list'>, 'thread_id' | 'path'>,
-  ): Promise<Omit<FrameOf<'files.listing'>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>>
-  read(
-    f: Pick<FrameOf<'files.read'>, 'thread_id' | 'path' | 'offset'>,
-  ): Promise<Omit<FrameOf<'files.file'>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>>
+  list(f: Pick<FrameOf<'files.list'>, 'thread_id' | 'path'>): Promise<Body<'files.listing'>>
+  read(f: Pick<FrameOf<'files.read'>, 'thread_id' | 'path' | 'offset'>): Promise<Body<'files.file'>>
   refusesDropped(path: string): boolean
   /** The real path of one file the pane would open. */
   fencedFile(threadId: string, path: string): Promise<string>
@@ -114,7 +114,7 @@ export interface BugContextSeam {
   readonly available: boolean
   read(f: Pick<FrameOf<'bug.context'>, 'lines'>): BugContextBody
 }
-export type BugContextBody = Omit<FrameOf<'bug.context_result'>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>
+export type BugContextBody = Body<'bug.context_result'>
 
 /** WP-V1 (src/health/**): advertises `health/1` and sends `health.beat`. */
 export interface HealthService {

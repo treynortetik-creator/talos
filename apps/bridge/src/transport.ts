@@ -172,10 +172,7 @@ function readRow(row: { id: string; type: string; json: string; card_id?: string
 }
 
 /** What an outbox row says about itself beside its JSON. */
-const rowRef = (row: { card_id?: string | null; created_at: number }) => ({
-  ...(row.card_id ? { cardId: row.card_id } : {}),
-  queuedAt: row.created_at,
-})
+const rowRef = (row: { card_id?: string | null }) => ({ ...(row.card_id ? { cardId: row.card_id } : {}) })
 
 type Settled = { seq: number | undefined } | { rejected: RelayRejectedError }
 
@@ -204,8 +201,6 @@ export class LiveTransport implements Transport {
       cardKind?: string
       /** For `card.create`: its card, known even when the JSON cannot be read (absent for a row an older build queued). */
       cardId?: string
-      /** When it was queued (ms). */
-      queuedAt?: number
       /** For `expired`: how long it waited and how often the relay was offered it. */
       ageMs?: number
       attempts?: number

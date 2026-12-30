@@ -1,12 +1,7 @@
 // The Linux reader of a thread's wake and control (workers/<id>/wake, workers/<id>/control; control first), on the shared decision (packages/protocol wake-decision.ts; the Mac's
 // WorkerWakes.takeWakes reads the same way). A wake is a request the bridge writes; any code running as the same user could write
-// one too, so the reader does not trust it for what it claims: it takes it once (renamed aside to a name nobody can guess, read
-// with one open that refuses a link, a small regular file only; anything dropped is audited), drops one too old or from the
-// future, refuses a fresh start while the session is busy and a restart or fresh start past its own gap and hourly cap, and has
-// the rest carried out. Parks, resumes and pointers are never refused but as stale.
-// The notice of record (the bridge's own is de-duplicated against it) says what was carried out, judged from what changed once it
-// ran, never from the request alone (Fable R1-1): a start held or refused, or a park of a session already resting, says nothing
-// and is audited `wake_no_effect`. Its post is retried on later ticks while the relay refuses it (R1-2).
+// one too, so the reader does not trust it for what it claims (see takeWakeFile, decideControl and settleWaiting).
+// The notice of record says what was carried out, judged from what changed once it ran, never from the request alone (Fable R1-1).
 // Its own state per thread (workers/<id>/wake-state.json, 0600, the shared WakeState shape: the bridge reads it to refuse up front).
 import { randomBytes } from 'node:crypto'
 import { renameSync, rmSync } from 'node:fs'
@@ -170,10 +165,8 @@ export class WakeReader {
 
   /**
    * The thread's wake, if any: decided, carried out by `act` when it may be, and said. `session()`: the thread's session now, if
-   * any; it is idle unless it is in a turn, or a park waits for its turn to end. Called for every thread each tick: a start held
-   * for a slot is said once it runs (or is dropped), and refused lines are tried again. Two files, each taken by the same rename:
-   * `control` (the owner's tap) first, then `wake` (a message pointer), so a tap and a message that landed before one tick are both
-   * carried out, the tap first (BSUP-5). One that is dropped does not stop the other.
+   * any. Called for every thread each tick. `control` (the owner's tap) comes before `wake` (a message pointer), and one that is
+   * dropped does not stop the other (BSUP-5).
    */
   async take(threadId: string, session: () => WakeSession, act: (w: WakeFileT) => Promise<void>): Promise<void> {
     this.notices.retry()

@@ -59,15 +59,6 @@ public struct BundleFacts: Equatable, Sendable {
   public var team: String?
   public var running: Bool
 
-  public init(bundleID: String?, shortVersion: String?, buildVersion: String?, hasCheckoutStamp: Bool, team: String?, running: Bool) {
-    self.bundleID = bundleID
-    self.shortVersion = shortVersion
-    self.buildVersion = buildVersion
-    self.hasCheckoutStamp = hasCheckoutStamp
-    self.team = team
-    self.running = running
-  }
-
   /// Reads Contents/Info.plist (nothing else); nil when there is none.
   public static func read(path: String, team: String?, running: Bool) -> BundleFacts? {
     guard let data = FileManager.default.contents(atPath: path + "/Contents/Info.plist"),
@@ -137,28 +128,6 @@ public enum AppMover {
     public var confirmReplace: () -> Bool
     /// Half copies in a folder whose Talos is gone (it was ended while it copied).
     public var leftovers: (_ dir: String) -> [String] = { _ in [] }
-
-    public init(
-      isWritableDir: @escaping (String) -> Bool, exists: @escaping (String) -> Bool, makeDir: @escaping (String) -> Bool,
-      copy: @escaping (String, String) throws -> Void, stripQuarantine: @escaping (String) -> Bool, trash: @escaping (String) -> String?,
-      restore: @escaping (String, String) -> Bool, rename: @escaping (String, String) throws -> Void, remove: @escaping (String) -> Void,
-      facts: @escaping (String) -> BundleFacts?, terminate: @escaping (String) -> Bool = { _ in false },
-      confirmReplace: @escaping () -> Bool = { false }, ownedByMe: @escaping (String) -> Bool = { _ in false }
-    ) {
-      self.ownedByMe = ownedByMe
-      self.isWritableDir = isWritableDir
-      self.exists = exists
-      self.makeDir = makeDir
-      self.copy = copy
-      self.stripQuarantine = stripQuarantine
-      self.trash = trash
-      self.restore = restore
-      self.rename = rename
-      self.remove = remove
-      self.facts = facts
-      self.terminate = terminate
-      self.confirmReplace = confirmReplace
-    }
   }
 
   public enum Outcome: Equatable, Sendable {
@@ -344,11 +313,12 @@ public enum AppMover {
       rename: { try fm.moveItem(atPath: $0, toPath: $1) },
       remove: { try? fm.removeItem(atPath: $0) },
       facts: { BundleFacts.read(path: $0, team: team($0), running: isRunning($0)) },
-      terminate: terminate, confirmReplace: confirmReplace,
+      terminate: terminate,
       ownedByMe: { p in
         var st = stat()
         return stat(p, &st) == 0 && st.st_uid == getuid()
-      })
+      },
+      confirmReplace: confirmReplace)
     seam.leftovers = { dir in
       ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).filter { maker(of: $0).map { !AppQuitWait.pidAlive($0) } ?? false }.map { dir + "/" + $0 }
     }
@@ -514,9 +484,8 @@ public enum AppMoveOffer {
   /// older copy of this app, not a source build; an unknown version never).
   static func moveReplacesCopyAtDestination(_ otherPath: String?, bundlePath: String, home: String, facts: (String) -> BundleFacts?) -> Bool {
     guard let otherPath else { return false }
-    func resolved(_ p: String) -> String { URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
     let dest = AppMover.destination(home: home, name: (bundlePath as NSString).lastPathComponent)
-    guard resolved(otherPath) == resolved(dest), let there = facts(otherPath), let mine = facts(bundlePath) else { return false }
+    guard sameApp(otherPath, dest), let there = facts(otherPath), let mine = facts(bundlePath) else { return false }
     return AppMover.verdict(existing: there, mine: mine) != .leave
   }
 

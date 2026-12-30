@@ -27,7 +27,6 @@ final class ScreenHost: PtyHost, @unchecked Sendable {
   func visibleRows() -> [String]? { screen ?? base.visibleRows() }
   func visibleRowsEscaped() -> [String]? { coloured }
   func lastOutputAt() -> Date? { base.lastOutputAt() }
-  func terminate(graceSeconds: Double) { base.terminate(graceSeconds: graceSeconds) }
   func close() { base.close() }
   func detach() { base.detach() }
   func clientActivity() -> Double? { base.clientActivity() }

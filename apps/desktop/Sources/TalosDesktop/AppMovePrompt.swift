@@ -50,16 +50,13 @@ enum AppMovePrompt {
   }
 
   @discardableResult
-  static func runIfNeeded(
-    bundlePath: String = Bundle.main.bundlePath, home: String = NSHomeDirectory(),
-    isRelease: Bool = (Bundle.main.object(forInfoDictionaryKey: "TalosSourceCommit") as? String).map { !$0.isEmpty } ?? false,
-    defaults: UserDefaults = .standard, otherRunning: (() -> NSRunningApplication?)? = nil,
-    ask: ((AppLocation.Reason) -> Bool)? = nil, confirmReplace: (() -> Bool)? = nil, terminate: ((String) -> Bool)? = nil,
-    move: ((String) -> AppMover.Outcome)? = nil, relaunch: ((String) -> Void)? = nil,
-    report: ((String, String) -> Void)? = nil
-  ) -> AppMoveOffer.Result {
+  static func runIfNeeded() -> AppMoveOffer.Result {
+    let bundlePath = Bundle.main.bundlePath
+    let home = NSHomeDirectory()
+    let isRelease = (Bundle.main.object(forInfoDictionaryKey: "TalosSourceCommit") as? String).map { !$0.isEmpty } ?? false
+    let defaults = UserDefaults.standard
     defaults.removeObject(forKey: retiredMarkerKey)
-    let other = (otherRunning ?? { otherInstance() })()
+    let other = otherInstance()
     let image = isRelease ? TalosDiskImage.volume(of: bundlePath) : nil
     let declined = defaults.bool(forKey: declinedKey)
     let byItself = AppMoveOffer.movesByItself(
@@ -71,22 +68,19 @@ enum AppMovePrompt {
     return AppMoveOffer.run(
       bundlePath: bundlePath, home: home, isRelease: isRelease, declinedBefore: declined,
       otherInstanceRunning: other != nil,
-      ask: ask ?? { askUser($0) },
-      move: move ?? { source in
+      ask: { askUser($0) },
+      move: { source in
         if byItself { return moveWithWindow(from: source, home: home) }
         return AppMover.move(
           from: source, home: home,
           seam: AppMover.liveSeam(
             runTool: { ProcessRunner.run($0, timeout: 120).ok }, team: { team(of: $0) }, isRunning: { isRunning(path: $0) },
-            terminate: terminate ?? { quit(path: $0) }, confirmReplace: confirmReplace ?? { askReplace() }))
+            terminate: { quit(path: $0) }, confirmReplace: { askReplace() }))
       },
-      relaunch: { path, moved in
-        if let relaunch { relaunch(path) }
-        else { openAndQuit(path, moved: moved, eject: image) }
-      },
-      activateOther: { _ = other?.activate(options: [.activateAllWindows]); if otherRunning == nil { quitNow() } },
+      relaunch: { path, moved in openAndQuit(path, moved: moved, eject: image) },
+      activateOther: { _ = other?.activate(options: [.activateAllWindows]); quitNow() },
       rememberDecline: { defaults.set(true, forKey: declinedKey) },
-      report: report ?? { showAlert(title: $0, message: $1) },
+      report: { showAlert(title: $0, message: $1) },
       otherPath: other?.bundleURL?.path, facts: { BundleFacts.read(path: $0, team: nil, running: false) },
       alertedBefore: { defaults.bool(forKey: alertedKey($0)) }, rememberAlerted: { defaults.set(true, forKey: alertedKey($0)) },
       forgetAlerted: { for kind in AppMoveOffer.AlertKind.allCases { defaults.removeObject(forKey: alertedKey(kind)) } },

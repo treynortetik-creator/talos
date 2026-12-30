@@ -152,13 +152,11 @@ export async function offer(
   const check =
     hb && trigger === 'run_now' ? runNowCheck(this.ctx.paths.home, this.now(), detail.detail.schedule) : null
   if (check && typeof check === 'object') return { ok: false, code: 'schedule_invalid', testRequired: check.refuse }
-  if (hb && check === 'untested') {
-    if (progress) progress.started = true
-    const r = this.startHeartbeat({ id, ds, fireAt, windowEnds, trigger, again, hb, contentHash: sp.contentHash })
-    return r.ok ? { ...r, untested: true } : r
-  }
   if (hb && progress) progress.started = true
-  if (hb) return this.startHeartbeat({ id, ds, fireAt, windowEnds, trigger, again, hb, contentHash: sp.contentHash })
+  if (hb) {
+    const r = this.startHeartbeat({ id, ds, fireAt, windowEnds, trigger, again, hb, contentHash: sp.contentHash })
+    return check === 'untested' && r.ok ? { ...r, untested: true } : r
+  }
   const snap = this.lastGood ?? (await this.safeSnapshot())
   const job = snap.schedules.find((s) => s.id === id)
   const before = this.sidecar.offerFor(id, ds ?? '', fireAt)
@@ -553,7 +551,6 @@ export async function sweepOrphans(this: ScheduleService) {
       this.log('orphan run not closed', { job: o.id, error: (e as Error).message })
     }
   }
-  // runs the sidecar still calls open whose Chronos claim is already gone are closed in the note too
 }
 
 /** `timeout_min` and `stale_claim_min` from Chronos's config file; null when unusable (logged once). */

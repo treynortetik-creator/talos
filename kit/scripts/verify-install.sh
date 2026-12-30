@@ -56,18 +56,9 @@ else
   esac
 fi
 
-# 4. the hook actually runs and emits USABLE context
-# Two things this has to get right, both learned the hard way:
-#
-# (a) TALOS-05: "emits valid JSON" is not a check. `{}` is valid JSON, and `{}` is exactly
-#     what a no-op hook, a crashed hook, and our own fail-closed guard all emit. Require a
-#     non-empty additionalContext, which is the only output that does the user any good.
-#
-# (b) TALOS-16: a verifier must not mutate the thing it is verifying. The hook writes
-#     .last-lint / .last-ledger-review as a side effect. Deleting only the ones WE created
-#     was not enough -- if a stamp already existed and was stale, the run REFRESHED it and
-#     silently pushed the user's next lint or ledger review a full cycle into the future.
-#     So snapshot content AND mtime, and put them back byte-for-byte.
+# 4. the hook actually runs and emits USABLE context. `{}` is valid JSON and is what a no-op hook, a crashed hook and our own
+# fail-closed guard all emit, so require a non-empty additionalContext. The hook writes .last-lint / .last-ledger-review as a side
+# effect: snapshot those stamps (content AND mtime) and put them back, so a verifier does not mutate what it verifies.
 if [ -f hooks/session-start.py ]; then
   _snapdir="$(mktemp -d)" || { echo "mktemp -d failed; skipping hook run check" >&2; _snapdir=""; }
   _stamps="memory/.last-lint memory/.last-ledger-review memory/.last-commit-nudge"
@@ -218,16 +209,11 @@ else
 fi
 
 # The pre-tool guard: the half of secret protection the .env deny rule cannot do (cat .env via Bash).
-if [ -f .claude/settings.json ] && HERE="$HERE" python3 - <<'PYCHK'
-import json, os, sys
-sys.path.insert(0, os.environ["HERE"])
-try:
-    from _hook_registry import merged_hooks
-except ImportError:
-    merged_hooks = lambda cfg, agent=".": cfg.get("hooks") or {}
+if [ -f .claude/settings.json ] && python3 - <<'PYCHK'
+import json, sys
 try: d = json.load(open(".claude/settings.json"))
 except Exception: sys.exit(1)
-hooks = merged_hooks(d).get("PreToolUse", [])
+hooks = (d.get("hooks") or {}).get("PreToolUse", [])
 sys.exit(0 if any("pre-tool-guard.py" in h.get("command","") for e in hooks if "Bash" in str(e.get("matcher")).split("|") for h in e.get("hooks",[])) else 1)
 PYCHK
 then ok "pre-tool guard is registered on PreToolUse for Bash"
@@ -236,16 +222,11 @@ else bad "pre-tool guard is NOT registered -- cat .env and rm -rf are unguarded 
 
 # The same guard on the file tools: it also refuses a Write/Edit into the Mac app's folders (the updater runs code from there). An agent
 # set up before that has the guard on Bash only; the template change reaches it only when its settings are rewritten (upgrade.sh).
-if [ -f .claude/settings.json ] && HERE="$HERE" python3 - <<'PYCHK2'
-import json, os, sys
-sys.path.insert(0, os.environ["HERE"])
-try:
-    from _hook_registry import merged_hooks
-except ImportError:
-    merged_hooks = lambda cfg, agent=".": cfg.get("hooks") or {}
+if [ -f .claude/settings.json ] && python3 - <<'PYCHK2'
+import json, sys
 try: d = json.load(open(".claude/settings.json"))
 except Exception: sys.exit(0)
-ms = [str(e.get("matcher")).split("|") for e in merged_hooks(d).get("PreToolUse", []) for h in e.get("hooks", []) if "pre-tool-guard.py" in h.get("command", "")]
+ms = [str(e.get("matcher")).split("|") for e in (d.get("hooks") or {}).get("PreToolUse", []) for h in e.get("hooks", []) if "pre-tool-guard.py" in h.get("command", "")]
 sys.exit(0 if (not ms or any("Write" in m for m in ms)) else 1)
 PYCHK2
 then :
@@ -254,19 +235,14 @@ else note "the pre-tool guard is registered for Bash only: add Write|Edit|MultiE
 # The enforcement hooks (append-only guard, sub-agent log, statusline, channel debt) are extras:
 # reported as notes, never failures, so an older install is not told it is broken for lacking a nice-to-have.
 if [ -f .claude/settings.json ]; then
-  HERE="$HERE" python3 - <<'PYHK' | while IFS= read -r _l; do note "$_l"; done
+  python3 - <<'PYHK' | while IFS= read -r _l; do note "$_l"; done
 import json, os, re, sys
-sys.path.insert(0, os.environ["HERE"])
-try:
-    from _hook_registry import merged_hooks
-except ImportError:
-    merged_hooks = lambda cfg, agent=".": cfg.get("hooks") or {}
 try:
     d = json.load(open(".claude/settings.json"))
 except Exception:
     raise SystemExit
 reg = set()
-for ev, entries in merged_hooks(d).items():
+for ev, entries in (d.get("hooks") or {}).items():
     for e in entries or []:
         for h in e.get("hooks", []):
             c = h.get("command", "")

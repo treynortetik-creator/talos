@@ -45,7 +45,7 @@ extension WorkerManager {
     // they count as said already here (this look says nothing to anyone)
     if let settings { droppedSaid = settings.droppedEntries.map(String.init).joined(separator: ",") }
     var rows: [UpdateCheck.Row] = []
-    for id in rt.keys.sorted() where UpdateCheck.printable(id) {
+    for id in rt.keys.sorted() where WorkerSpec.isThreadId(id) {
       guard let e = rt[id]?.entry, e.state == "live" || e.state == "busy", e.session_id != nil else { continue }  // not running: its next start takes the new spec anyway
       guard let settings, loginEnvKnown else {
         rows.append(.init(id: id, state: .unknown))

@@ -64,11 +64,6 @@ export function heldProblemsToKeep(
   now: number,
   cutoff: number,
 ): { keepSeqs: number[]; keepMedia: string[]; problemsDropped: number } {
-  // a report queued before this rule (its outbox row on the old 7-day life) gets the same 30 days, so its row outlives the
-  // buffer with it
-  db.prepare("update core_outbox set expires_at = max(expires_at, created_at + ?) where type = 'problem.item'").run(
-    PROBLEM_KEEP_MS,
-  )
   const waiting = waitingRows(db, 'e.seq desc', false)
   const keep: Row[] = []
   const keepMedia: string[] = []

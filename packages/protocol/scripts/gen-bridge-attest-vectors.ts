@@ -44,16 +44,10 @@ const ORDER8 = new Uint8Array(Buffer.from('26e8958fc2b227b045c3f489f2ef98f0d5dfa
 const Y_IS_P = new Uint8Array([0xed, ...new Array(30).fill(0xff), 0x7f]) // p = 2^255 - 19, little-endian
 const NOT_ON_CURVE = new Uint8Array([2, ...new Array(31).fill(0)]) // y = 2: (y^2 - 1)/(d y^2 + 1) is not a square mod p
 
-/** The same base64url text with its last character's two spare bits set: the same bytes, not the canonical text. */
+/** The same base64url text with its last character's spare bits set: the same bytes, not the canonical text. */
 function nonCanonical(b64: string): string {
   const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
-  return b64.slice(0, 42) + (A[A.indexOf(b64[42] as string) | 1] as string)
-}
-
-/** The same 64-byte signature text with its last character's four spare bits set: the same bytes, not the canonical text. */
-function nonCanonical86(b64: string): string {
-  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
-  return b64.slice(0, 85) + (A[A.indexOf(b64[85] as string) | 1] as string)
+  return b64.slice(0, -1) + (A[A.indexOf(b64.slice(-1)) | 1] as string)
 }
 
 type Case = {
@@ -63,9 +57,10 @@ type Case = {
   context: 'pair' | 'reconnect'
   pinned_fp: string
   body: string
-  nonce?: string
   expect: AttestVerdict
 }
+/** A case as written: `context` is 'reconnect' and `pinned_fp` the signing key's (k2) when left out. */
+type CaseIn = Omit<Case, 'context' | 'pinned_fp'> & Partial<Pick<Case, 'context' | 'pinned_fp'>>
 const pass: AttestVerdict = { verdict: 'pass' }
 const failed = (reason: string) => ({ verdict: 'fail', reason }) as AttestVerdict
 
@@ -93,30 +88,46 @@ async function context() {
     b[10] = (b[10] as number) ^ 1
     return b64urlEncode(new Uint8Array(b))
   })()
-  const highS = (() => {
+  const sigWithS = (s: bigint) => {
     const b = new Uint8Array(Buffer.from(sig2, 'base64url'))
-    let s = 0n
-    for (let i = 63; i >= 32; i--) s = (s << 8n) | BigInt(b[i] as number)
-    let t = s + L // the same point equation holds for S + L; only the canonical S < L is the signature
+    let t = s
     for (let i = 32; i < 64; i++) {
       b[i] = Number(t & 0xffn)
       t >>= 8n
     }
     return b64urlEncode(b)
+  }
+  const highS = (() => {
+    const b = Buffer.from(sig2, 'base64url')
+    let s = 0n
+    for (let i = 63; i >= 32; i--) s = (s << 8n) | BigInt(b[i] as number)
+    return sigWithS(s + L) // the same point equation holds for S + L; only the canonical S < L is the signature
   })()
 
-  return { k0, k1, k2, kx, cert, c01, c12, c10, sig2, answer, flipped, highS }
+  return { k0, k1, k2, kx, cert, c01, c12, c10, sig2, answer, flipped, highS, sigWithS }
 }
 type Ctx = Awaited<ReturnType<typeof context>>
 
 /** Pass, re-pin and the chain: the walk from the pinned key to the signing one. */
-async function chainCases({ k0, k1, k2, kx, cert, c01, c12, c10, sig2, answer, flipped, highS }: Ctx): Promise<Case[]> {
+async function chainCases({
+  k0,
+  k1,
+  k2,
+  kx,
+  cert,
+  c01,
+  c12,
+  c10,
+  sig2,
+  answer,
+  flipped,
+  highS,
+}: Ctx): Promise<CaseIn[]> {
   return [
-    { name: 'the pinned key signs: pass', context: 'reconnect', pinned_fp: k2.fp, body: answer({}), expect: pass },
+    { name: 'the pinned key signs: pass', body: answer({}), expect: pass },
     { name: 'at pairing, the QR key signs: pass', context: 'pair', pinned_fp: k2.fp, body: answer({}), expect: pass },
     {
       name: 'a chain from the pinned key to the signing key: repin',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [c01, c12] }),
       expect: { verdict: 'repin', new_fp: k2.fp },
@@ -130,56 +141,46 @@ async function chainCases({ k0, k1, k2, kx, cert, c01, c12, c10, sig2, answer, f
     },
     {
       name: 'a chain that starts before the pinned key: skip to it, repin',
-      context: 'reconnect',
       pinned_fp: k1.fp,
       body: answer({ chain: [c01, c12] }),
       expect: { verdict: 'repin', new_fp: k2.fp },
     },
     {
       name: 'a chain that starts after the pinned key',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [c12] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'a chain with a gap (it ends before the signing key)',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [c01] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'a chain that repeats a key',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [c01, c10, c01, c12] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'a chain of 9 entries (7 skipped before the pinned key, then a good walk): the cap',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [c12, c12, c12, c12, c12, c12, c12, c01, c12] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'the pinned key signs and the chain has 9 entries: the cap holds whoever signs',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ chain: [c01, c12, c01, c12, c01, c12, c01, c12, c01] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'the pinned key signs: a chain that is not walked is not read',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ chain: [{ relay_id: 'nope', old_pubkey: 'x', new_pubkey: 'y', sig: 'z' }] }),
       expect: pass,
     },
     {
       name: 'an invalid entry before the pinned key is skipped, not read: repin',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({
         chain: [{ relay_id: 'nope', old_pubkey: nonCanonical(kx.pub), new_pubkey: 'short', sig: 'x' }, c01, c12],
@@ -188,42 +189,36 @@ async function chainCases({ k0, k1, k2, kx, cert, c01, c12, c10, sig2, answer, f
     },
     {
       name: 'a 31-byte key inside the walked chain',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [{ ...c01, new_pubkey: b64urlEncode(k1.raw.slice(0, 31)) }, c12] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'a certificate for another relay',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [await cert(k0, k1, OTHER_RELAY_ID), c12] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'a certificate signed by the new key, not the old',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [await cert(k0, k1, RELAY_ID, k1), c12] }),
       expect: failed('bad_chain'),
     },
     {
       name: "someone else's key with a chain that does not start at the pinned key",
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [await cert(kx, k2)] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'another key and no chain',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({}),
       expect: failed('wrong_fp'),
     },
     {
       name: 'a pinned fp whose last character is not canonical',
-      context: 'reconnect',
       pinned_fp: nonCanonical(k2.fp),
       body: answer({}),
       expect: failed('wrong_fp'),
@@ -232,33 +227,38 @@ async function chainCases({ k0, k1, k2, kx, cert, c01, c12, c10, sig2, answer, f
 }
 
 /** The signature, the key and the body's shape. */
-async function shapeCases({ k0, k1, k2, kx, cert, c01, c12, c10, sig2, answer, flipped, highS }: Ctx): Promise<Case[]> {
+async function shapeCases({
+  k0,
+  k1,
+  k2,
+  kx,
+  cert,
+  c01,
+  c12,
+  c10,
+  sig2,
+  answer,
+  flipped,
+  highS,
+}: Ctx): Promise<CaseIn[]> {
   return [
     {
       name: 'signed over another nonce',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ sig: await signAttest(k2.priv, OTHER_NONCE, ORIGIN, k2.fp) }),
       expect: failed('bad_sig'),
     },
     {
       name: 'signed over another origin',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ sig: await signAttest(k2.priv, NONCE, 'https://relay.example.com', k2.fp) }),
       expect: failed('bad_sig'),
     },
     {
       name: 'signed over another fp',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ sig: await signAttest(k2.priv, NONCE, ORIGIN, k1.fp) }),
       expect: failed('bad_sig'),
     },
     {
       name: 'signed under another tag',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({
         sig: b64urlEncode(
           new Uint8Array(
@@ -274,86 +274,64 @@ async function shapeCases({ k0, k1, k2, kx, cert, c01, c12, c10, sig2, answer, f
     },
     {
       name: 'one signature bit flipped',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ sig: flipped }),
       expect: failed('bad_sig'),
     },
     {
       name: 'a short signature',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ sig: sig2.slice(0, 85) }),
       expect: failed('bad_sig'),
     },
     {
       name: 'a non-canonical S (S + L): Node, Bun and CryptoKit all refuse it; the check refuses S >= L itself too',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ sig: highS }),
       expect: failed('bad_sig'),
     },
     {
       name: 'a 31-byte key',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ pubkey: b64urlEncode(k2.raw.slice(0, 31)) }),
       expect: failed('bad_key'),
     },
     {
       name: 'a 33-byte key',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ pubkey: b64urlEncode(new Uint8Array([...k2.raw, 0])) }),
       expect: failed('bad_key'),
     },
     {
       name: 'a key whose last character is not canonical',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ pubkey: nonCanonical(k2.pub) }),
       expect: failed('bad_key'),
     },
-    { name: 'not JSON', context: 'reconnect', pinned_fp: k2.fp, body: 'mac_offline', expect: failed('bad_shape') },
-    { name: 'a JSON array', context: 'reconnect', pinned_fp: k2.fp, body: '[]', expect: failed('bad_shape') },
+    { name: 'not JSON', body: 'mac_offline', expect: failed('bad_shape') },
+    { name: 'a JSON array', body: '[]', expect: failed('bad_shape') },
     {
       name: 'an extra field',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: JSON.stringify({ pubkey: k2.pub, sig: sig2, chain: [], note: 'x' }),
       expect: failed('bad_shape'),
     },
     {
       name: 'no chain field',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: JSON.stringify({ pubkey: k2.pub, sig: sig2 }),
       expect: failed('bad_shape'),
     },
     {
       name: 'a chain entry with an extra field',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [{ ...c01, x: 1 }, c12] }),
       expect: failed('bad_shape'),
     },
     {
       name: 'a body over 8 KB (whitespace padding, otherwise a pass)',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({}) + ' '.repeat(ATTEST_BODY_MAX - answer({}).length + 1),
       expect: failed('bad_shape'),
     },
     {
       name: 'a body of exactly 8 KB (padding): pass',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({}) + ' '.repeat(ATTEST_BODY_MAX - answer({}).length),
       expect: pass,
     },
     {
       name: 'the identity point as the key, R = identity and S = 0 (a library may accept it for any message)',
-      context: 'reconnect',
       pinned_fp: fpOfRaw(IDENTITY),
       body: answer({
         pubkey: b64urlEncode(IDENTITY),
@@ -363,58 +341,44 @@ async function shapeCases({ k0, k1, k2, kx, cert, c01, c12, c10, sig2, answer, f
     },
     {
       name: 'a point of order 8 as the key',
-      context: 'reconnect',
       pinned_fp: fpOfRaw(ORDER8),
       body: answer({ pubkey: b64urlEncode(ORDER8) }),
       expect: failed('bad_key'),
     },
     {
       name: 'a key whose y is not below p (a non-canonical encoding)',
-      context: 'reconnect',
       pinned_fp: fpOfRaw(Y_IS_P),
       body: answer({ pubkey: b64urlEncode(Y_IS_P) }),
       expect: failed('bad_key'),
     },
     {
       name: 'a signature whose last character is not canonical',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
-      body: answer({ sig: nonCanonical86(sig2) }),
+      body: answer({ sig: nonCanonical(sig2) }),
       expect: failed('bad_sig'),
     },
     {
       name: 'a repeated key (the good pubkey last)',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: `{"pubkey":"${kx.pub}","pubkey":"${k2.pub}","sig":"${sig2}","chain":[]}`,
       expect: failed('bad_shape'),
     },
     {
       name: 'a repeated key (the good pubkey first)',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: `{"pubkey":"${k2.pub}","pubkey":"${kx.pub}","sig":"${sig2}","chain":[]}`,
       expect: failed('bad_shape'),
     },
     {
       name: 'a byte-order mark before the JSON',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: `\ufeff${answer({})}`,
       expect: failed('bad_shape'),
     },
     {
       name: 'bytes that are not UTF-8',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: '',
       raw: new Uint8Array([...new TextEncoder().encode(answer({}).slice(0, -1)), 0xff, 0x7d]),
       expect: failed('bad_shape'),
     },
     {
       name: 'an escaped character in a value decodes to the same text: pass',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({}).replace(`"${k2.pub}"`, `"\\u00${k2.pub.charCodeAt(0).toString(16)}${k2.pub.slice(1)}"`),
       expect: pass,
     },
@@ -422,7 +386,7 @@ async function shapeCases({ k0, k1, k2, kx, cert, c01, c12, c10, sig2, answer, f
 }
 
 /** The cases the Swift twin's review asked for, where the two parsers or libraries could differ. */
-async function moreCases({ k0, k1, k2, c01, c12, sig2, answer, flipped }: Ctx): Promise<Case[]> {
+async function moreCases({ k0, k1, k2, c01, c12, sig2, answer, flipped, sigWithS }: Ctx): Promise<CaseIn[]> {
   const raw = (b: Uint8Array) => b64urlEncode(b)
   const idSig = b64urlEncode(new Uint8Array([1, ...new Array(63).fill(0)])) // R = identity, S = 0
   const toIdentity: RotationCertT = {
@@ -432,15 +396,6 @@ async function moreCases({ k0, k1, k2, c01, c12, sig2, answer, flipped }: Ctx): 
     sig: await signRotationCert(k0.priv, RELAY_ID, k0.fp, fpOfRaw(IDENTITY)),
   }
   const fromIdentity: RotationCertT = { relay_id: RELAY_ID, old_pubkey: raw(IDENTITY), new_pubkey: k2.pub, sig: idSig }
-  const sigWithS = (s: bigint) => {
-    const b = new Uint8Array(Buffer.from(sig2, 'base64url'))
-    let t = s
-    for (let i = 32; i < 64; i++) {
-      b[i] = Number(t & 0xffn)
-      t >>= 8n
-    }
-    return b64urlEncode(b)
-  }
   // nine keys and eight certificates, j0 -> j8: the longest chain there may be
   const js = await Promise.all(Array.from({ length: 9 }, (_, i) => key(`j${i}`, 20 + i)))
   const eight: RotationCertT[] = []
@@ -461,127 +416,99 @@ async function moreCases({ k0, k1, k2, c01, c12, sig2, answer, flipped }: Ctx): 
   return [
     {
       name: 'a chain through the identity point, whose "signature" S = 0 a library may accept',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [toIdentity, fromIdentity] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'a trailing comma in the object',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: `${answer({}).slice(0, -1)},}`,
       expect: failed('bad_shape'),
     },
     {
       name: 'a trailing comma in the chain array',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [c01, c12] }).replace(/\]\}$/, ',]}'),
       expect: failed('bad_shape'),
     },
     {
       name: 'a lone surrogate escape in a string',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({}).replace(`"${sig2}"`, `"\\ud800${sig2.slice(1)}"`),
       expect: failed('bad_shape'),
     },
     {
       name: 'a number where a string belongs',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: `{"pubkey":123,"sig":"${sig2}","chain":[]}`,
       expect: failed('bad_shape'),
     },
     {
       name: 'the chain as an object',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: `{"pubkey":"${k2.pub}","sig":"${sig2}","chain":{}}`,
       expect: failed('bad_shape'),
     },
     {
       name: 'over 8192 bytes but under 8192 characters (2-byte characters in a chain that is not read)',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: wide(Math.floor((ATTEST_BODY_MAX - base) / 2) + 1),
       expect: failed('bad_shape'),
     },
     {
       name: 'the same with 2-byte characters, under 8192 bytes: pass',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: wide(Math.floor((ATTEST_BODY_MAX - base) / 2)),
       expect: pass,
     },
     {
       name: 'a 32-byte key that is not a curve point (y = 2): the check decides, not the library',
-      context: 'reconnect',
       pinned_fp: fpOfRaw(NOT_ON_CURVE),
       body: answer({ pubkey: raw(NOT_ON_CURVE) }),
       expect: failed('bad_key'),
     },
     {
       name: 'S = L',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ sig: sigWithS(L) }),
       expect: failed('bad_sig'),
     },
     {
       name: 'a signature with = padding',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ sig: `${sig2}==` }),
       expect: failed('bad_sig'),
     },
     {
       name: 'a signature in the standard base64 alphabet',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: answer({ sig: `+${sig2.slice(1)}` }),
       expect: failed('bad_sig'),
     },
     {
       name: 'a non-canonical old key in the walked chain',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [{ ...c01, old_pubkey: nonCanonical(k0.pub) }, c12] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'a non-canonical new key in the walked chain',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [{ ...c01, new_pubkey: nonCanonical(k1.pub) }, c12] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'a malformed relay_id in the walked chain',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [{ ...c01, relay_id: 'R_ABCDEFGHIJKLMNOPQRST' }, c12] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'two entries start at the pinned key and the first is broken',
-      context: 'reconnect',
       pinned_fp: k0.fp,
       body: answer({ chain: [{ ...c01, sig: c12.sig }, c01, c12] }),
       expect: failed('bad_chain'),
     },
     {
       name: 'a valid chain of exactly 8: repin',
-      context: 'reconnect',
       pinned_fp: (js[0] as Key).fp,
       body: JSON.stringify({ pubkey: j8.pub, sig: sig8, chain: eight }),
       expect: { verdict: 'repin', new_fp: j8.fp },
     },
     {
       name: 'nesting 5000 deep (past the depth cap of 16)',
-      context: 'reconnect',
-      pinned_fp: k2.fp,
       body: `{"pubkey":"${k2.pub}","sig":"${sig2}","chain":${'['.repeat(5000)}${']'.repeat(5000)}}`,
       expect: failed('bad_shape'),
     },
@@ -598,14 +525,16 @@ async function moreCases({ k0, k1, k2, c01, c12, sig2, answer, flipped }: Ctx): 
 async function main() {
   const x = await context()
   const { k0, k1, k2, kx, c01, sig2 } = x
-  const cases: Case[] = [...(await chainCases(x)), ...(await shapeCases(x)), ...(await moreCases(x))]
+  const cases: Case[] = [...(await chainCases(x)), ...(await shapeCases(x)), ...(await moreCases(x))].map(
+    ({ name, context = 'reconnect', pinned_fp = k2.fp, ...c }): Case => ({ name, context, pinned_fp, ...c }),
+  )
 
   // every case must come out as written before the file is written
   const bytesOf = (c: Case) => c.raw ?? new TextEncoder().encode(c.body)
   for (const c of cases) {
     const got = await checkAttest({
       body: bytesOf(c),
-      nonce: c.nonce ?? NONCE,
+      nonce: NONCE,
       origin: ORIGIN,
       relayId: RELAY_ID,
       pinnedFp: c.pinned_fp,
@@ -629,7 +558,7 @@ async function main() {
     attest_sig: sig2,
     cert_bytes_hex: hex(certBytes(RELAY_ID, k0.fp, k1.fp)),
     cert_sig: c01.sig,
-    cases: cases.map(({ nonce: _n, raw, body, ...c }) => ({
+    cases: cases.map(({ raw, body, ...c }) => ({
       ...c,
       ...(raw ? {} : { body }),
       body_hex: hex(raw ?? new TextEncoder().encode(body)),

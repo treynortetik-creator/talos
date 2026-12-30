@@ -38,10 +38,7 @@ extension WorkerManager {
       }  // one that shares its parent's folder is a thread in that folder like any other: nothing is made or checked against the parent
     }
     // the worker runs in the resolved folder
-    let cwd = realpath(wanted, nil).map { p -> String in
-      defer { free(p) }
-      return String(cString: p)
-    } ?? wanted
+    let cwd = Supervisor.realPath(wanted) ?? wanted
     // the bridge checked this folder when it was set; it may have become a symlink since (docs/OPTION-C.md). The value
     // used is a value checked.
     if wanted != options.agentDir {
@@ -87,12 +84,7 @@ extension WorkerManager {
     guard let sub = s.sub, sub.ownCwd, let parent = sub.parentCwd, let own = s.cwd, let entry = rt[id]?.entry else { return nil }
     let folders = entry.launched == nil ? [own, entry.cwd] : [own]
     if folders.contains(where: { SubThreadFolder.fence(cwd: $0, parentCwd: parent) == .outside }) { return SubThreadFolder.outside }
-    func real(_ p: String) -> String? {
-      guard let r = realpath(p, nil) else { return nil }
-      defer { free(r) }
-      return String(cString: r)
-    }
-    guard let r = real(parent), r != real(options.agentDir) else { return nil }
+    guard let r = Supervisor.realPath(parent), r != Supervisor.realPath(options.agentDir) else { return nil }
     return WorkerSpec.folderProblem(parent, home: options.home, talosHome: options.talosHome).map { "the parent's folder: \($0)" }
   }
 

@@ -414,18 +414,15 @@ export const readsFrames = {
         case 'nyx.read': {
           // Nyx for the Memory view (src/nyx-signin.ts): the grant stays on this Mac; only the answer goes back
           const nx = ctx.nyxRead
-          if (!nx?.available)
-            return fail(
+          const notSetUp = () =>
+            fail(
               'internal',
               say({ mac: 'Nyx is not set up on this Mac.', linux: 'Nyx is not set up on this computer.' }),
             )
+          if (!nx?.available) return notSetUp()
           if (f.op === 'agents' || f.op === 'agent_add' || f.op === 'agent_remove') {
             const na = ctx.nyxAgents
-            if (!na)
-              return fail(
-                'internal',
-                say({ mac: 'Nyx is not set up on this Mac.', linux: 'Nyx is not set up on this computer.' }),
-              )
+            if (!na) return notSetUp()
             out = readAnswerFrame(now(), 'nyx.read_result', f.request_id, await na.handle(f))
             break
           }

@@ -320,12 +320,10 @@ def wall_occurrences(ev, horizon_wall):
             warn("RRULE BYMONTHDAY %s is not supported: only the first occurrence is used" % rule["BYMONTHDAY"])
             yield d0
             return
-    count = None
-    if "COUNT" in rule:
-        try:
-            count = int(rule["COUNT"])
-        except ValueError:
-            count = None
+    try:
+        count = int(rule["COUNT"]) if "COUNT" in rule else None
+    except ValueError:
+        count = None
     t = d0.time()
     n = 0
 
@@ -343,13 +341,7 @@ def wall_occurrences(ev, horizon_wall):
             elif freq == "MONTHLY":
                 m0 = d0.year * 12 + d0.month - 1 + k * interval
                 y, mo = divmod(m0, 12)
-                days = []
-                for x in (rule.get("BYMONTHDAY") or str(d0.day)).split(","):
-                    try:
-                        days.append(int(x))
-                    except ValueError:
-                        pass
-                for day in sorted(days):
+                for day in sorted(int(x) for x in (rule.get("BYMONTHDAY") or str(d0.day)).split(",")):
                     try:
                         yield dt.datetime(y, mo + 1, day, t.hour, t.minute, t.second)
                     except ValueError:
@@ -800,7 +792,6 @@ def explain(cfg, err):
     cal = (cfg.get("calendar") or {}) if cfg else {}
     typ = str(cal.get("type", "none")).lower() if cal else "none"
     state_rel = str(cfg.get("state_file") or os.path.join("memory", "STATE.md")) if cfg else os.path.join("memory", "STATE.md")
-    state_file = os.path.join(ROOT, state_rel)
     deadlines_on = deadlines_active(cfg)
     lines = ["config file: %s (%s)" % (config_path(), "found" if os.path.isfile(config_path()) else "not found")]
     if err:
@@ -834,7 +825,6 @@ def run(args):
     now = now_utc()
     tz = display_tz(cfg)
     cal_on = str((cfg.get("calendar") or {}).get("type", "none")).lower() != "none"
-    state_rel = str(cfg.get("state_file") or os.path.join("memory", "STATE.md"))
     dl_on = deadlines_active(cfg)
     if not cal_on and not dl_on:
         return 0                                                  # unconfigured: silent
@@ -912,8 +902,7 @@ def run(args):
                     changes.append(("new", a, None))
             for g in gone:
                 changes.append(("cancelled", g, g["key"]))
-            changes = [c for c in changes if "chg|%s" % hashlib.sha1(
-                ("%s|%s|%s" % (c[0], c[1]["title"], c[1]["start"].isoformat())).encode()).hexdigest()[:12] not in alerted]
+            changes = [c for c in changes if change_key(c) not in alerted]
 
     deadlines = []
     if dl_on:
@@ -946,7 +935,7 @@ def run(args):
         elif kind == "deadline":
             new_alerts[ref[2]] = now.isoformat()
         elif kind == "change":
-            new_alerts["chg|%s" % hashlib.sha1(("%s|%s|%s" % (ref[0], ref[1]["title"], ref[1]["start"].isoformat())).encode()).hexdigest()[:12]] = now.isoformat()
+            new_alerts[change_key(ref)] = now.isoformat()
     for w in WARNINGS:
         sys.stderr.write("watcher: %s\n" % w)
     if args.dry_run:
@@ -956,6 +945,11 @@ def run(args):
         commit(seen, snapshot, alerted, new_alerts, now, args.job)
         return 0
     return 1
+
+
+def change_key(c):
+    """The key an announced change is remembered under (kept in the seen-state file, so its text must not change)."""
+    return "chg|%s" % hashlib.sha1(("%s|%s|%s" % (c[0], c[1]["title"], c[1]["start"].isoformat())).encode()).hexdigest()[:12]
 
 
 def commit(seen, snapshot, alerted, new_alerts, now, job):

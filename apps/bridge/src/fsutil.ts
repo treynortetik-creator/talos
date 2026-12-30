@@ -10,6 +10,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -142,6 +143,15 @@ export const readTextOrNull = (p: string): string | null => {
     return readFileSync(p, 'utf8')
   } catch {
     return null
+  }
+}
+
+// for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
+export const realOrSame = (p: string): string => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
   }
 }
 

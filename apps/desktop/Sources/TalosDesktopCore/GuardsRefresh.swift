@@ -161,11 +161,6 @@ public enum GuardsRefresh {
     public var event: String
     public var fields: [String: String]
     public var tellOwner: Bool
-    public init(event: String, fields: [String: String], tellOwner: Bool) {
-      self.event = event
-      self.fields = fields
-      self.tellOwner = tellOwner
-    }
   }
 
   /// A change names what changed (`changed=rules,bun`), never the rules. Nothing changed: no row. A refusal for "not installed" (removed

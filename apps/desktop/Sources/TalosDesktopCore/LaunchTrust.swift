@@ -267,7 +267,7 @@ public final class MemoryLaunchTrust: LaunchTrust, @unchecked Sendable {
 /// read with no UI. User interaction is switched off around every call, so a read the Keychain would ask about FAILS (and fails closed)
 /// instead of putting a prompt on the owner's screen. Only the item named by `service` and `account` is ever touched.
 ///
-/// Whether the item survives an update of the app was checked before this was written (apps/desktop/scripts/keychain-survival-probe.sh): an
+/// Whether the item survives an update of the app was checked before this was written: an
 /// item made by a build signed with the owner's team is read by the next build signed with it, with no prompt. A build that cannot read the
 /// existing item never replaces it. A build signed by another signer (a local build, then the notarized one) keeps its own key in a second
 /// item for that signer (`SignerScopedItem`), so its card is answered once, not at every start; the old signer's item is left alone. An

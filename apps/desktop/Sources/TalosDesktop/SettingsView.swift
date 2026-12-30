@@ -243,8 +243,6 @@ struct SettingsView: View {
     Binding(get: { cfg[keyPath: kp] }, set: { v in save { $0[keyPath: kp] = v } })
   }
 
-  func loadLaunch() { typed.fillLaunch(model.configNow) }
-
   func loadThreads() {
     let c = model.configNow
     let path = ThreadChoices.configPath(

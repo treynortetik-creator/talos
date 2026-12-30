@@ -15,9 +15,6 @@ public enum CompanionWalkKind: Equatable, Sendable {
     if roundsDue { return .rounds }
     return wanderDue ? .wander : nil
   }
-
-  /// A walk starts only where he can be seen: the next recompute would cut it short, and nobody would watch it.
-  public func mayStart(visible: Bool) -> Bool { visible }
 }
 
 /// The timetable of one walk: the legs, how long each takes and where he is at any moment. One start instant drives everything: the

@@ -37,8 +37,6 @@ export type ControlResult = { control_id: string; ok: boolean; code?: string; te
  */
 export type ControlHandler = (controls: Control[]) => Promise<ControlResult[]>
 
-export type LinkStatus = 'idle' | 'connecting' | 'connected' | 'backoff'
-
 const textOf = (r: McpResultLike | undefined): string =>
   (Array.isArray(r?.content) ? r.content : [])
     .map((b) => (b && b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
@@ -69,7 +67,6 @@ export class BridgeLink {
   private bridgeAgents = false
   private sentAgentsDigest: string | undefined
   private sentAgentsAt = Number.NEGATIVE_INFINITY
-  status: LinkStatus = 'idle'
 
   constructor(
     private readonly $: EngineLike,
@@ -106,10 +103,7 @@ export class BridgeLink {
         // a failed deferred action is not a link failure
       }
       if (!this.connected) {
-        if (this.time.now() < this.nextAttemptAt) {
-          this.status = 'backoff'
-          return
-        }
+        if (this.time.now() < this.nextAttemptAt) return
         await this.connect()
         if (!this.connected) return
       }
@@ -122,7 +116,6 @@ export class BridgeLink {
   }
 
   private fail(): void {
-    this.status = 'backoff'
     const step = Math.min(this.failures, BACKOFF_MS.length - 1)
     this.failures++
     this.nextAttemptAt = this.time.now() + (BACKOFF_MS[step] ?? 30_000)
@@ -140,7 +133,6 @@ export class BridgeLink {
   }
 
   private async connect(): Promise<void> {
-    this.status = 'connecting'
     const tools = await this.$.tool.list()
     this.server = bridgeServerOf(Array.isArray(tools) ? tools : [])
     if (!this.server) return this.fail() // the bridge's MCP server is not connected yet
@@ -160,7 +152,6 @@ export class BridgeLink {
     this.seq = 0
     this.connected = true
     this.failures = 0
-    this.status = 'connected'
   }
 
   private async syncOnce(): Promise<void> {
@@ -221,13 +212,11 @@ export class BridgeLink {
       this.requeue(events, results, 'inventory' in args)
       if (text.includes('unauthorized')) {
         this.forgetKey() // the bridge restarted or the mod reloaded: say hello again on the next tick, no backoff
-        this.status = 'idle'
         return
       }
       return this.fail()
     }
     this.failures = 0
-    this.status = 'connected'
     if ('state' in args) this.sentStateJson = stateJson
     if (inventoryDigest !== undefined) this.sentInventoryDigest = inventoryDigest
     if (agentsDigestNow !== undefined) {

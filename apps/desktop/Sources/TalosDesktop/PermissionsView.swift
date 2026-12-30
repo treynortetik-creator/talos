@@ -256,20 +256,6 @@ struct PermissionsView: View {
       }
     } else {
       switch r.button {
-    case .grant(let url):
-      VStack(alignment: .trailing, spacing: 4) {
-        Button("Allow\u{2026}") {
-          RelaunchGuard.shared.arm()  // macOS offers Quit & Reopen after a Screen Recording allow
-          screen.grant(r.kind == .screenRecording ? .screenRecording : .accessibility)
-          retest()
-        }
-        .buttonStyle(SettingsPillStyle(kind: wanted ? .primary : .outline))
-        Button("Open System Settings") {
-          RelaunchGuard.shared.arm()
-          if let u = URL(string: url) { NSWorkspace.shared.open(u) }
-        }
-        .buttonStyle(SettingsLinkStyle(size: 12))
-      }
     case .openSettings(let url):
       Button(wanted ? "Allow\u{2026}" : "Open System Settings") {
         RelaunchGuard.shared.arm()  // macOS may offer Quit & Reopen after an allow
@@ -287,7 +273,7 @@ struct PermissionsView: View {
         tick += 1
       }
       .buttonStyle(SettingsPillStyle())
-    case .none:
+    case .grant, .none:
       EmptyView()
     }
     }

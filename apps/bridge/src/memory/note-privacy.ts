@@ -566,8 +566,6 @@ function extraMarked(lines: string[], tail = false): boolean {
   return false
 }
 
-/** Words of every top-level `status:` for the frozen rule are the kit's `top_status_words`; the bridge has no frozen rule. */
-
 function entriesHidden(entries: Array<[string, Val]>): boolean {
   return entries.some(([k, v]) => (PRIVATE_KEYS.includes(k) && isTruthy(v)) || (k === 'status' && statusSays(v)))
 }

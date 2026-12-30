@@ -33,6 +33,7 @@ import {
   onInterrupt,
   parseArgs,
   runGroup,
+  runMain,
   safePart,
   saveIndex,
   Unreachable,
@@ -453,18 +454,4 @@ async function main() {
   )
 }
 
-main().then(
-  (code) => process.exit(code),
-  (e) => {
-    if (e instanceof Usage) {
-      console.error(`verify: ${e.message}`)
-      process.exit(EXIT.usage)
-    }
-    if (e instanceof Unreachable) {
-      console.error(`verify: SURFACE NOT REACHED: ${e.message}`)
-      process.exit(EXIT.unreachable)
-    }
-    console.error(`verify: unexpected error: ${e?.stack ?? e}`)
-    process.exit(EXIT.failed)
-  },
-)
+runMain(main)

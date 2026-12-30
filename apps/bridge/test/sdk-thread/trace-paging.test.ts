@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { WorkerEntry } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { fileSdkStore } from '../../src/sdk-thread/store.ts'
-import { livePath, TraceStore, tracePath } from '../../src/sdk-thread/trace.ts'
+import { livePath, readLive, TraceStore, tracePath } from '../../src/sdk-thread/trace.ts'
 import { threadTraceService } from '../../src/sdk-thread/trace-service.ts'
 import { testTempDir } from '../temp-dirs.ts'
 
@@ -62,7 +62,7 @@ describe('a roll in the middle of a read', () => {
   })
 })
 
-it('an ask for what is new reads only the end of the history; a torn line, an old line and a roll lose nothing', () => {
+it('an ask for what is new reads only the end of the history; a torn line and a roll lose nothing', () => {
   const { home, clock } = setup(700) // more than the first look at the end reads
   const path = tracePath(home, 'main')
   const at = new Date(clock.now()).toISOString()
@@ -70,7 +70,10 @@ it('an ask for what is new reads only the end of the history; a torn line, an ol
   const readText = (p: string) => (whole++, readFileSync(p, 'utf8'))
   const store = new TraceStore({ home, now: () => clock.now(), clock, readText })
   const after = (seq: number) => store.page('main', seq, 9).events.map((e) => e.seq)
-  appendFileSync(path, `${JSON.stringify({ seq: 701, at, kind: 'text', text: 'old form' })}\n{"seq":702,"at":"20`)
+  appendFileSync(
+    path,
+    `${JSON.stringify({ seq: 701, at, type: 'assistant_message', status: 'completed', text: 'old form' })}\n{"seq":702,"at":"20`,
+  )
   expect([after(699), after(701), store.nextSeq('main'), whole]).toEqual([[700, 701], [], 702, 0])
   renameSync(path, `${path}.1`)
   expect(after(699)).toEqual([700, 701])
@@ -146,6 +149,6 @@ describe('partial text is folded', () => {
     expect(text).toStartWith('é')
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(32 * 1024)
     expect(ls[0]).toMatchObject({ truncated: true })
-    expect(store.live('main')).toEqual([])
+    expect(readLive(home, 'main', Date.now())).toEqual([])
   })
 })

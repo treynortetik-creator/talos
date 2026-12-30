@@ -3,23 +3,22 @@
 // left as an empty result (issue 2057). Reads the file only; the bridge is what builds it (reflex.ts).
 import { readFileSync } from 'node:fs'
 import { loadMemoryConfig } from './config.ts'
-import { GAZETTEER_FORMAT, gazetteerPath } from './reflex.ts'
+import { INDEX_FORMAT } from './index-build.ts'
+import { gazetteerPath } from './reflex.ts'
 
 export type IndexStatus = {
   state: 'ok' | 'missing' | 'old-format' | 'empty' | 'unreadable'
-  notes: number
   detail: string
-  path: string
 }
 
 const HELP = 'The bridge builds it when Talos starts and at the first message; if this stays, restart Talos.'
 
 /** The index state for the memory.json under `home`, or null when memory is off, only for the screen, or has no folders (nothing is expected then). */
-export function indexStatus(home: string, env: Record<string, string | undefined> = process.env): IndexStatus | null {
+export function indexStatus(home: string): IndexStatus | null {
   const r = loadMemoryConfig(home)
   if (!r.ok || !r.config.enabled || r.config.pointers === false || r.config.roots.length === 0) return null
-  const path = gazetteerPath(r.config.agent_dir, env)
-  const none = (state: IndexStatus['state'], detail: string): IndexStatus => ({ state, notes: 0, path, detail })
+  const path = gazetteerPath(r.config.agent_dir)
+  const none = (state: IndexStatus['state'], detail: string): IndexStatus => ({ state, detail })
   let raw: string
   try {
     raw = readFileSync(path, 'utf8')
@@ -34,7 +33,7 @@ export function indexStatus(home: string, env: Record<string, string | undefined
   }
   if (typeof o !== 'object' || o === null || !Array.isArray(o.notes))
     return none('unreadable', `the name index is not in a form this version reads. ${HELP}`)
-  if (o.format !== GAZETTEER_FORMAT)
+  if (o.format !== INDEX_FORMAT)
     return none('old-format', `the name index is of an older format and is not used. ${HELP}`)
   if (o.notes.length === 0)
     return none(
@@ -43,8 +42,6 @@ export function indexStatus(home: string, env: Record<string, string | undefined
     )
   return {
     state: 'ok',
-    notes: o.notes.length,
-    path,
     detail: `${o.notes.length} note${o.notes.length === 1 ? '' : 's'} can be brought up by name`,
   }
 }

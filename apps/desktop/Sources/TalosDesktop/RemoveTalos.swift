@@ -17,10 +17,7 @@ final class RemoveTalos: ObservableObject {
     case stillOn
   }
 
-  /// The questions, and what a yes does. A test replaces them; the app asks with real alerts.
-  var ask: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
-  var turnOff: (SupervisorController) async -> Outcome = { await RemoveTalos.leave($0) }
-  var finish: (_ show: [URL]) -> Void = { show in
+  private func finish(_ show: [URL]) {
     if !show.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(show) }
     RelaunchGuard.shared.deliberateQuit()
     NSApp.terminate(nil)
@@ -58,26 +55,26 @@ final class RemoveTalos: ObservableObject {
   }
 
   func run(model: SupervisorController) {
-    guard !isRunning, ask(Self.question(serverHere: Self.serverHere(model), ownServer: Self.ownServer(model))) == .alertFirstButtonReturn else { return }
+    guard !isRunning, Self.question(serverHere: Self.serverHere(model), ownServer: Self.ownServer(model)).runModal() == .alertFirstButtonReturn else { return }
     isRunning = true
     Task {
       // an update would bring back what is taken off here: none starts from now on, and one that is going in is not cut
       if let updater = model.autoUpdater, await Task.detached(operation: { !updater.holdForRemoval() }).value {
         isRunning = false
-        _ = ask(Self.updating())
+        _ = Self.updating().runModal()
         return
       }
-      var outcome = await turnOff(model)
+      var outcome = await Self.leave(model)
       while outcome == .stillOn {
-        guard ask(Self.notDone()) == .alertFirstButtonReturn else { return finish([]) }
-        outcome = await turnOff(model)
+        guard Self.notDone().runModal() == .alertFirstButtonReturn else { return finish([]) }
+        outcome = await Self.leave(model)
       }
       if outcome == .foreignHelper {
-        _ = ask(Self.foreignHelper())
+        _ = Self.foreignHelper().runModal()
         return finish([Bundle.main.bundleURL])
       }
       let a = Self.afterwards()
-      _ = ask(a)
+      _ = a.runModal()
       finish([Bundle.main.bundleURL] + (a.suppressionButton?.state == .on ? Self.kept(model) : []))
     }
   }

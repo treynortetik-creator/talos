@@ -32,6 +32,7 @@ import {
   relayHealthy,
   screen,
   startRelay,
+  startSupervisor,
   supervisorStatus,
   tmux,
 } from './up.ts'
@@ -148,7 +149,6 @@ async function currentConfig(phone: Phone, since = 0): Promise<Config> {
   for (const f of received(phone.app, since)) {
     if (f.type !== 'config.sync') continue
     config = f.config as Raw
-    if (Array.isArray((config as { threads?: unknown }).threads)) threads = (config as { threads: Raw[] }).threads
     if (typeof f.rev === 'number') rev = f.rev
   }
   if (Array.isArray((config as { threads?: unknown }).threads)) threads = (config as { threads: Raw[] }).threads
@@ -888,7 +888,6 @@ export const ACTIONS: Record<string, Action> = {
     args: '',
     run: async (rec) => {
       if (isAlive(rec.supervisor.proc)) return { ok: true, already_running: true, pid: rec.supervisor.proc?.pid }
-      const { startSupervisor } = await import('./up.ts')
       rec.supervisor.proc = startSupervisor(rec)
       saveRecord(rec)
       await sleep(3000)

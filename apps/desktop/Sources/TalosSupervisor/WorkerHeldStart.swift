@@ -72,12 +72,12 @@ extension WorkerManager {
       if reason.why == .sdk, waited <= Self.sdkHold, sdkHolds(id) { continue }
       if waited > (reason.why == .sdk ? Self.sdkHold : options.capHold) {
         audit("worker_start_hold_dropped thread=\(id) after_s=\(Int(waited)) unreadable=\(reason.why != .slots) why=\(reason.why)")
-        if let why = Self.heldFailure(reason.why, seconds: Int(waited)) {
+        if reason.why == .tmuxUnreadable {
           // tmux could not be read for the whole wait: the session was not started, and that is said where the owner sees every other
           // start that failed (an update restart then counts it as failed, not as quietly not restarted)
           rt[id]?.heldWhy = .slots
           rt[id]?.controlHold.action = nil
-          fail(id, "start_failed", why)
+          fail(id, "start_failed", "tmux could not be read for \(Int(waited)) s, so the session was not started")
           continue
         }
         if reason.why == .loginUnreadable {
@@ -98,16 +98,6 @@ extension WorkerManager {
       if case .hold = WorkerPolicy.planStart(live: liveList(now: t, except: id, maxLive: settings.maxLive), maxLive: settings.maxLive) { continue }
       // a start held for the SDK runner resumes what the runner handed back, which was not there when it was asked for
       requestStart(id, s, resume: r.heldResume || (reason.why == .sdk && r.entry.session_id != nil), settings, t)
-    }
-  }
-
-  /// The reason a hold that ran out fails the start; nil for the slot wait and the login-shell wait (those are dropped).
-  static func heldFailure(_ why: HeldWhy, seconds: Int) -> String? {
-    switch why {
-    case .slots: return nil
-    case .tmuxUnreadable: return "tmux could not be read for \(seconds) s, so the session was not started"
-    case .loginUnreadable: return nil  // dropped and said, not failed (`loginDroppedLine`)
-    case .sdk: return nil  // the runner never let go: dropped, the thread stays as it is
     }
   }
 }

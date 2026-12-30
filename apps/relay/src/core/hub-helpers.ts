@@ -146,11 +146,6 @@ export class HubTimers {
     for (const h of this.live) this.clock.clearTimeout(h)
     this.live.clear()
   }
-
-  /** How many are pending (a test seam). */
-  get size(): number {
-    return this.live.size
-  }
 }
 
 /**
@@ -158,7 +153,7 @@ export class HubTimers {
  * (PRESENCE_WINDOW_MS). A tab left open on a Mac, or a screen left on with nobody there, stops muting pushes once the
  * window passes. An older app that never reports activity counts for at most one window after its last visibility frame.
  */
-export function someoneAtScreen(apps: Iterable<AppConn>, now: number, window = PRESENCE_WINDOW_MS): boolean {
-  for (const a of apps) if (a.authed && !a.limited && a.visible && now - a.activeAt < window) return true
+export function someoneAtScreen(apps: Iterable<AppConn>, now: number): boolean {
+  for (const a of apps) if (a.authed && !a.limited && a.visible && now - a.activeAt < PRESENCE_WINDOW_MS) return true
   return false
 }

@@ -2,24 +2,12 @@
 """
 deep-dive-select.py — pick which topics earn a deeper crawl, deterministically.
 
-WHY THIS IS A SCRIPT AND NOT A JUDGMENT CALL
---------------------------------------------
-"Have the agent identify the top topics" is the step where a deep-dive phase goes
-wrong. An agent asked to rank by importance ranks by what reads impressively, and
-you get five dives on the CEO and the reorg while the person the user actually
-works with every day stays a stub.
+WHY A SCRIPT: an agent asked to rank by importance ranks by what reads impressively. So the selector uses the ONE signal the graph
+gives for free: something many notes point at, that we know almost nothing about. High in-degree says the corpus thinks it
+matters; low word count says we failed to capture it. That is the research queue, and it DRAINS as dives fill stubs.
 
-So the selector uses the ONE signal the graph already gives you for free:
+MENTION FREQUENCY IS NOT THE SIGNAL. Counting mentions finds whatever is verbose; counting inbound links finds what is load-bearing.
 
-    something many notes point at, that we know almost nothing about.
-
-High in-degree says the corpus thinks it matters. Low word count says we failed to
-capture it. That intersection is the research queue, it is explainable to the user,
-and it DRAINS — every dive that fills a stub removes it from the ranking. An
-importance-ranker never terminates.
-
-⚠️ MENTION FREQUENCY IS NOT THE SIGNAL. Counting mentions finds whatever is verbose. Counting inbound links finds what is
-load-bearing.
 WHAT SCORES
 -----------
   dangling      a [[link]] whose target file does not exist at all.       weight 3.0

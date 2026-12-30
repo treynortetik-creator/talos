@@ -33,15 +33,8 @@ Checks:
                          `verified:` that is not YYYY-MM-DD; `status: superseded` with no
                          `superseded_by:`; a bare `superseded_by:` / `supersedes:` name matching no note
 
-WHY --extra-dir EXISTS (learned the hard way)
----------------------------------------------
-If your notes link to files that live OUTSIDE the wiki directory -- a separate
-meetings folder, a projects folder -- a linter that only scans the wiki will
-report every one of those as a broken link. That is a checker crying wolf, and
-a checker that cries wolf trains you to ignore it, which is worse than having
-no checker at all.
-
-So: pass every directory that can legitimately hold a link target.
+--extra-dir: pass every directory that can legitimately hold a link target outside the wiki (a meetings or projects folder),
+or each of those links is reported as broken.
 
     python3 scripts/wiki-lint.py wiki --extra-dir memory/meetings
 """
@@ -145,16 +138,9 @@ META_NAMES = {"README", "CLAUDE", "CONTRIBUTING", "index"}   # "index" added 202
 #     <!-- TIMELINE:APPEND-ONLY -->
 #     - **YYYY-MM-DD** | source | @author — evidence text. Confidence: high|medium|low
 #
-# 🔴 OPT-IN IS THE ENTIRE DESIGN OF THESE CHECKS. A mature vault has well over a hundred
-# people notes, and only the first few get converted. An ERROR that fires on
-# every UNCONVERTED note reports 130+ problems on day one -- the cry-wolf failure this
-# file already warns about three times, and the fastest way to make someone stop
-# reading the lint. So the split is:
-#   * ERRORS fire ONLY on a note that ALREADY CONTAINS the separator. It opted in, so
-#     it is held to the whole convention.
-#   * "Not converted yet" is a WARNING, and it is the one that fires 130+ times.
-# A note outside people/ and partners/ that opts in is still checked -- the convention
-# is valid anywhere -- but it is never nagged for failing to opt in.
+# OPT-IN IS THE ENTIRE DESIGN OF THESE CHECKS: ERRORS fire ONLY on a note that ALREADY CONTAINS the separator (it opted in, so it is
+# held to the whole convention); a note with no separator only gets a "not converted yet" WARNING. A note outside people/ and
+# partners/ that opts in is still checked, but never nagged for failing to opt in.
 SEP_RE = re.compile(r"<!--\s*TIMELINE:APPEND-ONLY\s*-->")
 
 # The strict entry format. Confidence is captured LOOSELY on purpose: `Confidence:
@@ -318,18 +304,9 @@ def split_timeline(text):
 
 
 def split_timeline_raw(text):
-    """The lines below the separator, UNMASKED.
-
-    2026-08-27 (TALOS-13, reproduced): the append-only check used to compare masked
-    text against masked text. mask_code() replaces every character of an inline code
-    span with a space of the same width, so editing `old-value` to `new-value` inside
-    a committed entry produced two byte-identical masked lines and the check passed.
-    The tamper-evidence rule was blind precisely where a tamper would hide.
-
-    Masking still decides WHERE the separator is -- that part was never the bug, and
-    removing it would make the note that documents this convention (which types the
-    separator inside a fence) fail its own rule. So: find the line with the mask,
-    slice the raw text, compare raw bytes."""
+    """The lines below the separator, UNMASKED. mask_code() blanks inline code spans to equal-width spaces, so comparing masked text
+    would miss an edit inside a code span of a committed entry. Masking still decides WHERE the separator is (the note that documents
+    this convention types it inside a fence): find the line with the mask, slice the raw text, compare raw bytes."""
     masked = mask_code(text).splitlines()
     raw = text.splitlines()
     for i, ln in enumerate(masked):
@@ -615,12 +592,8 @@ def main():
     note_fields = []
     today = datetime.date.today()
 
-    # Harvest links OUT OF the meta files first. _index.md is how most notes are
-    # reachable at all, and the old code skipped meta before counting inbound --
-    # which reported every index-only note as an orphan. A checker that cries
-    # wolf trains you to ignore it, which is the one failure this file exists to
-    # avoid. Index reach is tracked separately from note-to-note reach, because
-    # counting it as ordinary inbound would make the orphan check always pass.
+    # Harvest links OUT OF the meta files first: _index.md is how most notes are reachable at all. Index reach is tracked
+    # separately from note-to-note reach, because counting it as ordinary inbound would make the orphan check always pass.
     index_reach = set()
     for slug, path in sorted(notes.items()):
         if not is_meta(path):
@@ -640,7 +613,6 @@ def main():
         except Exception as e:
             print(f"! unreadable: {path} ({e})")
             continue
-        # strip code spans/fences first -- documented syntax is not a live link
         # strip code spans/fences first (documented syntax is not a live link), then
         # normalise path-style links to a basename -- an Obsidian vault root often sits ABOVE
         # wiki/, so [[../people/foo]] is a correct link, not a broken one -- then drop the
@@ -782,12 +754,8 @@ def main():
             if dates[i] > dates[i - 1]:
                 log_order.append((dates[i - 1].isoformat(), dates[i].isoformat()))
 
-    # 2026-08-25: indexes are now GENERATED per directory by
-    # a script, and the root _index.md is a compact
-    # directory map that no longer lists individual notes. Reading only the root
-    # file made all 1,162 notes report as unindexed. Read every index.md plus the
-    # root, so this check follows the format instead of dictating it.
-    idx_sources = [os.path.join(wiki, "_index.md")]
+    # Every folder's index.md and _index.md counts (the root one is found by the walk too).
+    idx_sources = []
     for root_dir, dirnames, filenames in os.walk(wiki):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for _nm in ("index.md", "_index.md"):      # per-folder indexes count for reach too (E-07)

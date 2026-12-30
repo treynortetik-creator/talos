@@ -27,6 +27,7 @@ const CI_SKIP = (process.env.TALOS_VITEST_SKIP ?? '').split(',').filter(Boolean)
 // The bridge is excluded: it runs under `bun test`.
 // Every project gets the same 30 s test budget: the testkit's positive waits scale 3x (TALOS_TEST_WAIT_SCALE), so the runner's 5 s
 // default would end a test before its own wait could report anything.
+const BUDGET = { testTimeout: TEST_MS, hookTimeout: HOOK_MS }
 export default defineConfig({
   test: {
     // every temp folder of the run in one that the run removes (#161)
@@ -37,8 +38,7 @@ export default defineConfig({
           name: 'protocol',
           setupFiles: [LEAK_GUARD],
           root: 'packages/protocol',
-          testTimeout: TEST_MS,
-          hookTimeout: HOOK_MS,
+          ...BUDGET,
           include: ['test/**/*.test.ts'],
         },
       },
@@ -47,8 +47,7 @@ export default defineConfig({
           name: 'testkit',
           setupFiles: [LEAK_GUARD],
           root: 'packages/testkit',
-          testTimeout: TEST_MS,
-          hookTimeout: HOOK_MS,
+          ...BUDGET,
           include: ['test/**/*.test.ts'],
         },
       },
@@ -57,10 +56,8 @@ export default defineConfig({
           name: 'integrations',
           setupFiles: [LEAK_GUARD],
           root: 'packages/integrations',
-          testTimeout: TEST_MS,
-          hookTimeout: HOOK_MS,
+          ...BUDGET,
           include: ['test/**/*.test.ts'],
-          passWithNoTests: true,
         },
       },
       {
@@ -69,10 +66,8 @@ export default defineConfig({
           root: 'apps/relay',
           // no inherited session variables, no real Chronos, a fake claude first on PATH: as apps/bridge/test/preload.ts does for bun
           setupFiles: ['../bridge/test-contract/vitest-setup.ts', LEAK_GUARD],
-          testTimeout: TEST_MS,
-          hookTimeout: HOOK_MS,
+          ...BUDGET,
           include: ['test/**/*.test.ts'],
-          passWithNoTests: true,
         },
       },
       {
@@ -88,12 +83,10 @@ export default defineConfig({
           server: { deps: { inline: [/react-remove-scroll/, /@radix-ui\/react-(dialog|popover)/] } },
           name: 'web',
           root: 'apps/web',
-          testTimeout: TEST_MS,
-          hookTimeout: HOOK_MS,
+          ...BUDGET,
           environment: 'jsdom',
           setupFiles: ['test/setup-clock.ts', LEAK_GUARD],
           include: ['test/**/*.test.{ts,tsx}'],
-          passWithNoTests: true,
         },
       },
       {
@@ -101,8 +94,7 @@ export default defineConfig({
           name: 'mobile',
           setupFiles: [LEAK_GUARD],
           root: 'apps/mobile',
-          testTimeout: TEST_MS,
-          hookTimeout: HOOK_MS,
+          ...BUDGET,
           include: ['test/**/*.test.ts'],
         },
       },
@@ -110,8 +102,7 @@ export default defineConfig({
         test: {
           name: 'scripts',
           root: 'scripts',
-          testTimeout: TEST_MS,
-          hookTimeout: HOOK_MS,
+          ...BUDGET,
           include: ['**/*.test.ts'],
           exclude: [...configDefaults.exclude, ...OFF_PUSH_LANE, ...CI_SKIP],
           // the shared heavy lock's variables never reach a test (scripts/test-env-clean.ts)

@@ -35,7 +35,7 @@ USAGE
   python3 scripts/wiki-gazetteer.py --stats      # build, then print key counts
   python3 scripts/wiki-gazetteer.py --check      # exit 1 if the file is older than any note
 
-Fails soft: a bad note is skipped, never fatal. Python 3.9, standard library only (PyYAML is used only if installed).
+Fails soft: a bad note is skipped, never fatal. Python 3.9, standard library only.
 """
 from __future__ import annotations
 
@@ -46,11 +46,6 @@ import re
 import sys
 import time
 import unicodedata
-
-try:
-    import yaml
-except ImportError:  # pragma: no cover
-    yaml = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))   # hooks/ come from here
@@ -97,7 +92,6 @@ ENTITY_TYPES = {"person", "org", "project", "partner", "vendor", "account", "com
 ENTITY_DIRS = {"people", "partners", "orgs", "accounts", "vendors", "competitors", "projects", "events"}
 SKIP_STATUS = {"superseded", "archived"}
 IGNORE = {"claude", "claude code", "talos", "me"}     # the owner's name and the agent's name are added from the wiki / config
-# words that must never be a one-word name even if some note is titled that way
 # NEVER_SINGLE (words that must never be a one-word name) lives in hooks/_talos_names.py: the hook's alias rule reads the same list
 from _talos_names import NEVER_SINGLE   # noqa: E402
 HEAD_SPLIT = re.compile(r"\s+[—–-]\s+|:\s+|\s+\|\s+")
@@ -284,14 +278,11 @@ def build(verbose=False):
                     caps.add(norm(hw[0]))
             add(tit, norm(slug.replace("-", " ")), idx)
             # arm 3 + guard: person names (only if the title head really looks like a name)
-            if is_person and looks_like_name(head_of(title) if entity else clean_title(title)):
-                name = norm(head_of(title)) if entity else stripped
-                toks = name.split()
-                if len(toks) >= 2:
-                    if len(toks[-1]) >= 3:
+            if is_person and looks_like_name(head_of(title)):
+                toks = norm(head_of(title)).split()
+                if toks:
+                    if len(toks) >= 2 and len(toks[-1]) >= 3:
                         add(sur, toks[-1], idx)
-                    add(giv, toks[0], idx)
-                elif len(toks) == 1:
                     add(giv, toks[0], idx)
 
     # drop keys that are useless or dangerous
@@ -402,15 +393,14 @@ def ordinary_words(singles, paths):
     dictionary in lowercase, or used in lowercase prose in this very corpus. 'Ready' is a project
     and also the commonest sentence opener in the wiki; 'Quasarfin' is only ever a name."""
     dictionary = set()
-    for dp in ("/usr/share/dict/words",):
-        try:
-            with open(dp, errors="ignore") as fh:
-                for w in fh:
-                    w = w.strip()
-                    if w[:1].islower():
-                        dictionary.add(w)
-        except OSError:
-            pass
+    try:
+        with open("/usr/share/dict/words", errors="ignore") as fh:
+            for w in fh:
+                w = w.strip()
+                if w[:1].islower():
+                    dictionary.add(w)
+    except OSError:
+        pass
     low = {k: 0 for k in singles}
     tot = {k: 0 for k in singles}
     tokre = re.compile(r"[A-Za-z][A-Za-z'\u2019]*")
@@ -498,13 +488,12 @@ def bridge_owned(path: str) -> bool:
 
 def newest_note_mtime():
     best = 0.0
-    for root in (WIKI,):
-        if os.path.isdir(root):
-            for path, _top in walk_notes(root):
-                try:
-                    best = max(best, os.path.getmtime(path))
-                except OSError:
-                    pass
+    if os.path.isdir(WIKI):
+        for path, _top in walk_notes(WIKI):
+            try:
+                best = max(best, os.path.getmtime(path))
+            except OSError:
+                pass
     return best
 
 

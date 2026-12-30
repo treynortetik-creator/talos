@@ -226,9 +226,8 @@ export class ConfigProposals {
     // ADDING an always-allow is always a one-tap card, asked or not, lock or not (Pantheon 2026-11-14): it is a standing grant to
     // send or pay as him, and the two-hour window must never lead to one. Removing one stays direct.
     const addsAlways = alwaysAllowAdded(resolved.changes)
-    // the owner's ruling 2026-11-16: fence off is like any other row (direct when he asked, a card otherwise)
-    // The owner's ruling (2026-11-16) makes the fence direct when he asked; it stays a card when any other session or outside
-    // text reached main since his words, because the fence is what holds those sessions back.
+    // The fence is direct when he asked; it stays a card when any other session or outside text reached main since his words,
+    // because the fence is what holds those sessions back.
     const opensFence = resolved.changes.some((c) => c.path === 'dev.thread_fence' && c.new === false)
     const fenceQuiet = !opensFence || (askedAt !== undefined && quietSince(ctx, askedAt))
     // Direct only when EVERY part passes its own rule: the setup parts (setup-gate.ts) need the lock off and a quiet agent, the rest

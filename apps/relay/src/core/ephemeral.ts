@@ -75,20 +75,8 @@ export class EphemeralRouter {
     }
     this.prune()
     if (this.reqs.has(frame.request_id)) return // a resend of a request already in flight: one answer comes back
-    let mine = 0
-    for (const p of this.reqs.values()) if (p.socketId === socketId) mine++
-    if (mine >= EPHEMERAL_MAX_PER_SOCKET)
+    if (!this.expect(socketId, frame.request_id, route.response, frame.id, route.ttlMs))
       return h.appError(socketId, 'rate_limited', 'too many requests in flight', frame.id)
-    this.reqs.set(frame.request_id, {
-      socketId,
-      at: h.clock.now(),
-      want: route.response,
-      frameId: frame.id,
-      ttlMs: route.ttlMs,
-      keep: false,
-      deviceId: null,
-    })
-    this.byFrame.set(frame.id, { rid: frame.request_id, at: h.clock.now() })
     h.sendBridge(raw)
   }
 
@@ -132,7 +120,7 @@ export class EphemeralRouter {
     const p = this.reqs.get(frame.request_id)
     if (!p) return
     if (this.h.clock.now() - p.at > p.ttlMs) {
-      this.forget(frame.request_id)
+      this.reqs.delete(frame.request_id)
       return
     }
     if (p.want !== frame.type) return
@@ -142,11 +130,11 @@ export class EphemeralRouter {
         p.held = raw
         return
       }
-      this.forget(frame.request_id)
+      this.reqs.delete(frame.request_id)
       this.done.set(frame.request_id, this.h.clock.now())
       return
     }
-    this.forget(frame.request_id)
+    this.reqs.delete(frame.request_id)
     this.h.sendToApp(p.socketId, raw)
   }
 
@@ -191,7 +179,7 @@ export class EphemeralRouter {
     if (held) {
       delete p.held
       if (this.h.sendToApp(socketId, held)) {
-        this.forget(requestId)
+        this.reqs.delete(requestId)
         this.done.set(requestId, this.h.clock.now())
       } else p.held = held
     }
@@ -200,25 +188,13 @@ export class EphemeralRouter {
 
   /** A socket closed: its requests can never be answered, except a kept one (see Pending.keep), which waits for a rebind. */
   dropSocket(socketId: string): void {
-    for (const [rid, p] of this.reqs) if (p.socketId === socketId && !p.keep) this.forget(rid)
+    for (const [rid, p] of this.reqs) if (p.socketId === socketId && !p.keep) this.reqs.delete(rid)
   }
 
   prune(): void {
     const now = this.h.clock.now()
-    for (const [rid, p] of this.reqs) if (p.at < now - p.ttlMs) this.forget(rid)
+    for (const [rid, p] of this.reqs) if (p.at < now - p.ttlMs) this.reqs.delete(rid)
     for (const [id, f] of this.byFrame) if (f.at < now - FRAME_MEMORY_MS) this.byFrame.delete(id)
     for (const [id, at] of this.done) if (at < now - FRAME_MEMORY_MS) this.done.delete(id)
-  }
-
-  /** Requests in flight (tests); `wants` narrows to those answered by these frame types. */
-  pending(wants?: readonly string[]): number {
-    if (!wants) return this.reqs.size
-    let n = 0
-    for (const p of this.reqs.values()) if (wants.includes(p.want)) n++
-    return n
-  }
-
-  private forget(rid: string) {
-    this.reqs.delete(rid)
   }
 }

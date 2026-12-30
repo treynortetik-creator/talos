@@ -93,8 +93,6 @@ export const handoffTool: ToolRecord = {
   group: 'handoff',
   headless: false,
   ...OWN_THREAD,
-  instructions: null,
-  told: [],
   description: `Hand a short message (100 words at most) to another Talos session, one per call. Main: TASK to a thread that has its own session (thread_id). A thread's agent: RESULT or BLOCK to answer Main's TASK, or TASK for something outside its thread (thread_id is its own). task: the job number from the TASK (left out: the oldest open one). Threads the owner linked: TASK, thread_id the sending thread, to_thread_id its handoff_to from list_threads; the answer comes as a reply in the receiving thread. More than ${HANDOFF_DAILY_LIMIT} a day each way adds a warning. A note with kind=handoff comes from another Talos session, not the owner.`,
   inputSchema: {
     type: 'object',

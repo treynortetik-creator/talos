@@ -15,22 +15,3 @@ extension WebController {
     NewPairCodeRoute.asked?()
   }
 }
-
-extension WebController {
-  /// The page's requests that are answered outside `nativeMessage` (kept apart so that file stays small). A message `nativeMessage` hands over
-  /// with no case here does nothing.
-  func routeShellMessage(_ m: WebToNative) {
-    switch m {
-    case .terminalResume(let id): terminalResume(id)
-    case .pickFolder(let req, let start): pickFolder(req: req, start: start)
-    case .droppedFolder(let req): droppedFolder(req: req)
-    case .captureAck(let req, let ok, let reason): onCaptureAck?(req, ok, reason)
-    case .newPairCode: newPairCodeAsked()
-    case .controlsView(let rects): controlRects = rects; applyModal()
-    case .macSettingsGet: macSettingsAsked()
-    case .macSettingsSet(let req, let key, let value): macSettings.set(req: req, key: key, value: value)
-    case .macSettingsOpen(let section, let rect, let look, let row, let enter): macSettings.open(section, rect: rect, look: look, row: row, enter: enter)
-    default: break
-    }
-  }
-}

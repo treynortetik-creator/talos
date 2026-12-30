@@ -65,12 +65,12 @@ export type Audience = 'main' | 'worker'
  * which sessions are told it (empty for null, and for the apps tool, which only a session with apps on gets).
  * `workerInstructions` replaces it for a thread's own session. The words follow the tool's description (common.ts listedTools),
  * so a new tool's words reach the agent without touching the start text. A rule that must hold before a tool is looked up belongs
- * in instructions.ts too. A record missing any field fails typecheck.
+ * in instructions.ts too. A record missing a required field fails typecheck; `instructions` and `told` default to null and none.
  */
 export type ToolRecord = Tool &
   ToolMembership & {
-    instructions: string | null
+    instructions?: string | null
     workerInstructions?: string
     sdkMainInstructions?: string
-    told: readonly Audience[]
+    told?: readonly Audience[]
   }

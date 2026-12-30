@@ -30,7 +30,6 @@ private final class RedrawingHost: PtyHost, @unchecked Sendable {
   func visibleRows() -> [String]? { lock.withLock { rows } ?? base.visibleRows() }
   /// Every look finds the pane printed again, long after any message.
   func lastOutputAt() -> Date? { lock.withLock { prints += 1; return rows == nil ? base.lastOutputAt() : Date(timeIntervalSince1970: 4_000_000_000 + Double(prints)) } }
-  func terminate(graceSeconds: Double) { base.terminate(graceSeconds: graceSeconds) }
   func close() { base.close() }
   func detach() { base.detach() }
   func clientActivity() -> Double? { base.clientActivity() }

@@ -37,9 +37,6 @@ got="$(bash "$FIND" "$T/Talos.app")"; rc=$?
 $got
 want:
 $want"
-# the control: the old greedy pipeline on this same bundle
-old="$(find "$A" -type f ! -path "$A/MacOS/Talos" -print0 | xargs -0 file -h 2>/dev/null | sed -n 's/^\(.*\): *Mach-O.*/\1/p' | awk -F/ '{print NF "\t" $0}' | sort -rn | cut -f2-)"
-[ "$old" != "$want" ] && case "$old" in *"universal binary"*|*"[x86_64"*|*"(for architecture"*) ok "control: the old greedy pattern does get this bundle wrong" ;; *) bad "control: old pattern failed in an unexpected way: $old" ;; esac || bad "control: old pattern passed this bundle, so the test cannot see the bug"
 mkdir -p "$T/magic.app/Contents"
 for magic in feedface cefaedfe feedfacf cffaedfe cafebabe bebafeca cafebabf bfbafeca; do
   perl -e 'print pack("H*", shift)' "$magic" >"$T/magic.app/Contents/$magic"

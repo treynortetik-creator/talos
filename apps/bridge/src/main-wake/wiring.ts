@@ -1,8 +1,6 @@
 // How the live bridge wires the wake piece (main-wake/service.ts) to the rest of itself. Moved out of Bridge's constructor unchanged:
 // building MainWake, the line for a bug wake it gave up, the owner-report wake that ProblemService calls, and the poll's retry.
-import type { Clock } from '../clock.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
-import type { Logger } from '../log.ts'
 import { bugReportNotification } from '../notify.ts'
 import { MainWake } from './service.ts'
 
@@ -35,7 +33,7 @@ export function makeMainWake(ctx: BridgeContext): MainWake {
 }
 
 /** The owner's own report wakes Main once; the key is the report, so a re-queue says nothing more. For ProblemService's `wake`. */
-export function bugReportWake(ctx: BridgeContext, clock: Clock) {
+export function bugReportWake(ctx: BridgeContext) {
   return async ({ fingerprint, summary }: { fingerprint: string; summary: string }): Promise<void> => {
     const id = fingerprint.slice(0, 12)
     await ctx.mainWake?.fire(
@@ -44,7 +42,7 @@ export function bugReportWake(ctx: BridgeContext, clock: Clock) {
         thread: noticeRef(ctx),
         reportId: id,
         summary,
-        ts: new Date(clock.now()).toISOString(),
+        ts: new Date(ctx.clock.now()).toISOString(),
         id: `bug-${id}`,
       }),
     )
@@ -52,6 +50,6 @@ export function bugReportWake(ctx: BridgeContext, clock: Clock) {
 }
 
 /** The bridge's poll: a wake it decided on but could not hand to Main (the channel refused, or it stopped first) is sent again. */
-export async function retryMainWake(ctx: BridgeContext, log: Logger): Promise<void> {
-  await ctx.mainWake?.tick().catch((e) => log.warn('main wake retry failed', { error: (e as Error).message }))
+export async function retryMainWake(ctx: BridgeContext): Promise<void> {
+  await ctx.mainWake?.tick().catch((e) => ctx.log.warn('main wake retry failed', { error: (e as Error).message }))
 }

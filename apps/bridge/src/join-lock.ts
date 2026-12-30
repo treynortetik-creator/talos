@@ -80,18 +80,11 @@ function takeAway(file: string, seen: string, readAt: (f: string) => string | un
 }
 
 /**
- * One join at a time. The lock file holds `<pid>.<token> with an optional space and process start time`: the owner checks the token is still its own before every risky step, and
- * releases only its own. Null when another join holds it:
- * - a holder whose pid is alive (or of another user, EPERM) is taken over only when its recorded start time proves that the pid was reused;
- * - a lock whose pid is gone (SIGKILL) is taken over at once, and one that names no pid after five minutes;
- * - a takeover is done under a gate file, one taker at a time: the taker judges the lock again inside the gate (the gate file is `join-keys/join.lock.takeover`; a folder there is refused with a sentence), removes it and makes its
- *   own with an exclusive create (a taker that finds the lock or its gate changed gives way);
- * - the lock and the gate are linked into place with the token already in them, so neither is ever read empty;
- * - a leftover gate is cleared when its holder is gone (dead pid, or reused by its start time); with no start time or no pid to
- *   judge by, after five minutes. A gate with the start time of a live process is never cleared on age;
- * - clearing is itself done under a claim, `join.lock.takeover.<hash of the leftover record>`: only the claim's holder may remove
- *   that one record, so a clearer that stalls after judging cannot remove the gate a later taker made. A claim left by a dead
- *   clearer is cleared the same way, under a claim on it.
+ * One join at a time. Null when another join holds the lock. A live holder is taken over only when its recorded start time proves
+ * the pid was reused. A takeover is done under a gate file (`join-keys/join.lock.takeover`; a folder there is refused with a
+ * sentence), one taker at a time: the taker judges the lock again inside the gate and gives way if anything changed.
+ * Clearing a leftover gate is itself done under a claim (`join.lock.takeover.<hash of the leftover record>`), so a clearer that
+ * stalls after judging cannot remove the gate a later taker made.
  */
 export function takeLock(p: BridgePaths): Lock | null {
   const path = join(p.home, 'join.lock')
@@ -177,7 +170,6 @@ export function takeLock(p: BridgePaths): Lock | null {
   }
   try {
     if (read() !== judged) return null // it changed under us (another taker got there first): give way
-    lockTestSeam.beforeRemove?.()
     if (read(gate) !== token) return null // the gate is no longer ours: give way
     if (!takeAway(path, judged, read)) return null
     const r = create()
@@ -194,6 +186,3 @@ const lstatOrNull = (path: string) => {
     return null
   }
 }
-
-/** TESTS ONLY: runs inside a takeover, after its last check and before it removes the dead lock, where a second taker could get in. */
-export const lockTestSeam: { beforeRemove?: () => void } = {}

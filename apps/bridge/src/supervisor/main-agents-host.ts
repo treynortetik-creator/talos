@@ -70,7 +70,10 @@ export class MainAgentsHost {
   /** An idle Stop: stop every live task, however many the sheet lists. Each call is its own try: one that fails does not spare the rest. */
   async stopAll(child: SdkQuery): Promise<{ stopped: number; failed: number }> {
     this.forgetHelpers()
-    const ids = this.tracker.stoppableIds()
+    return this.stopIds(child, this.tracker.stoppableIds())
+  }
+
+  private async stopIds(child: SdkQuery, ids: string[]): Promise<{ stopped: number; failed: number }> {
     const stopTask = child.stopTask?.bind(child)
     const results = await Promise.allSettled(
       ids.map((id) => (stopTask ? stopTask(id) : Promise.reject(new Error('no stopTask')))),
@@ -127,13 +130,7 @@ export class MainAgentsHost {
 
   /** An idle Stop while only moved commands run: stops those and nothing else (a dev server the agent started goes on). */
   async stopMoved(child: SdkQuery): Promise<{ stopped: number; failed: number }> {
-    const stopTask = child.stopTask?.bind(child)
-    const ids = this.movedIds()
-    const results = await Promise.allSettled(
-      ids.map((id) => (stopTask ? stopTask(id) : Promise.reject(new Error('no stopTask')))),
-    )
-    const failed = results.filter((r) => r.status === 'rejected').length
-    return { stopped: ids.length - failed, failed }
+    return this.stopIds(child, this.movedIds())
   }
 
   /** The background helper with this id runs now (its asks may outlive Main's turn). */

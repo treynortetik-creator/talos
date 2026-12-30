@@ -72,12 +72,7 @@ export function buildPack(a: PackInput): string {
  * changed), none for any other. The read can wipe a file bound to other job text, which moves the epoch; the pack carries the epoch
  * after that. Only the live bridge writes (the memory store checks the gate).
  */
-export function syncPacks(d: { mem: JobMemory; sidecar: Sidecar; jobs: PackJob[] }): {
-  written: string[]
-  removed: string[]
-} {
-  const written: string[] = []
-  const removed: string[] = []
+export function syncPacks(d: { mem: JobMemory; sidecar: Sidecar; jobs: PackJob[] }): void {
   const wanted = new Set<string>()
   for (const j of d.jobs) {
     if (!d.sidecar.memoryOf(j.id)) continue
@@ -95,10 +90,9 @@ export function syncPacks(d: { mem: JobMemory; sidecar: Sidecar; jobs: PackJob[]
       cur = null
     }
     if (cur?.key === packKey(input)) continue
-    if (d.mem.writePack(j.id, buildPack(input))) written.push(j.id)
+    d.mem.writePack(j.id, buildPack(input))
   }
-  for (const id of d.mem.packIds()) if (!wanted.has(id) && d.mem.removePack(id)) removed.push(id)
-  return { written, removed }
+  for (const id of d.mem.packIds()) if (!wanted.has(id)) d.mem.removePack(id)
 }
 
 export type RunResult = { status: string; ds: string; report: string | null; trigger: string }

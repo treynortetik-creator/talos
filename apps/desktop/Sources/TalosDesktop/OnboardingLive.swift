@@ -127,8 +127,6 @@ enum OnboardingLive {
     deps.forgetWindowRelay = { if !web.onOwnServer, !PhoneServerModel.shared.moved { web.forgetRelayForNow() } }
     deps.startOwnServer = { await OwnServerHost.shared.startForSetup(model: model) }
     deps.ownWindowConnected = { await OwnServerHost.shared.windowConnected(model: model) }
-    deps.keepAwake = { model.setSwitch(.keepAwakeOnAC, $0) }
-    deps.hasBattery = { SystemPower.hasBattery }
     deps.showTalos = { web.show() }
     deps.showSetup = {
       guard case .window(let n) = PressWindows.place(of: .setup), let window = NSApp.window(withWindowNumber: n) else { return }
@@ -212,10 +210,8 @@ enum OnboardingLive {
   /// The wait itself, on closures so a test drives it. A start that arrives while the agent is still stopping is dropped by the supervisor:
   /// when the phase then settles with no reason, the start is asked for once more. A status from a bridge that began before our start
   /// does not count.
-  /// On the SDK a stop the supervisor wrote after this start began (`start_failed`, `crash_loop`: `supervisorStatus`, read each look) ends the wait at once
-  /// with its plain sentence (`SdkMainStop`); the phase stays idle there, so nothing else would say it.
-  /// With Main on the SDK (`mainOnSdk`, read each look) no pane ever runs and the phase stays idle: the agent counts as running when the SDK host
-  /// says Main is up (`sdkUp`), and as starting until then. The supervisor is still asked to start once, since that is what settles it on the SDK.
+  /// With Main on the SDK (`mainOnSdk`) no pane ever runs and the phase stays idle: the agent counts as running when the SDK host says Main
+  /// is up (`sdkUp`), and as starting until then. The supervisor is still asked to start once, since that is what settles it on the SDK.
   static func waitForStart(
     phase: () -> Supervisor.Phase, unreachable: () -> Bool, begin: () -> Bool, whyNot: () -> String, statusData: () -> Data?,
     needsServer: Bool, bound: TimeInterval, interval: TimeInterval, grace: TimeInterval = 3, now: () -> Date = Date.init,
@@ -570,9 +566,6 @@ final class LiveMacPairing: MacPairing {
   var signedInWait: TimeInterval = 30
   /// The whole try's bound, however it stalls: the words' time plus a margin (set when the try starts; tests shorten it).
   var overallBound: TimeInterval?
-  /// How many times the limit was started (a test reads it: a restart must start it again).
-  private(set) var boundArms = 0
-
   init(config: @escaping () -> DesktopConfig, web: WebController, controller: PairingController = .shared) {
     self.config = config
     self.web = web
@@ -650,7 +643,6 @@ final class LiveMacPairing: MacPairing {
   /// The try's limit starts now. A restart (the page's Start again) makes new words, so it starts over with them.
   private func armBound() {
     guard running else { return }
-    boundArms += 1
     bound?.cancel()
     let limit = overallBound ?? (controller.pinWait + 30)
     bound = Task { [weak self] in

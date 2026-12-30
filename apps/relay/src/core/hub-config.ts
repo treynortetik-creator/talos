@@ -11,7 +11,7 @@ import {
 import { sessionActive, sessionPinned } from '../auth/contract.ts'
 import { checkWebhookUrl } from './bug-reports.ts'
 import type { HelperRestart } from './helper-restart.ts'
-import type { AppConn, Hub, HubDeps } from './hub.ts'
+import type { AppConn, HubDeps } from './hub.ts'
 import type { StoredFrame } from './store.ts'
 import { mkFrame } from './util.ts'
 
@@ -31,7 +31,6 @@ export type ConfigCtx = {
   ): StoredFrame | null
   appError(a: AppConn, code: string, message: string, ref?: unknown): void
   sendApp(a: AppConn, frame: Record<string, unknown>): void
-  agentConfig(): ReturnType<Hub['agentConfig']>
   bridgeOnline(): boolean
   toBridge(
     frame: Record<string, unknown>,
@@ -98,20 +97,9 @@ export const configFrames = {
     }
     // The id is marked seen and the frame queued in ONE transaction: a failed write leaves the id unseen, and two copies
     // at once cannot both pass (nothing awaits between the check and the commit).
-    class Refused extends Error {}
     try {
-      await this.toBridge(clean, {
-        durable: true,
-        ttl_s: 300,
-        alsoWrite: () => {
-          if (store.seen(seenKey) !== undefined) throw new Refused('duplicate')
-          store.rememberSeen(seenKey)
-        },
-      })
-    } catch (e) {
-      if (e instanceof Refused) {
-        return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
-      }
+      await this.toBridge(clean, { durable: true, ttl_s: 300, alsoWrite: () => store.rememberSeen(seenKey) })
+    } catch {
       return this.appError(a, 'internal', 'The relay could not save that. Nothing was sent; try again.', frame.id)
     }
     this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
@@ -133,18 +121,9 @@ export const configFrames = {
     const seenKey = `pa:${frame.id}`
     if (store.seen(seenKey) !== undefined) return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
     if (!this.bridgeOnline()) return this.appError(a, 'mac_offline', 'your Mac is offline', frame.id)
-    class Refused extends Error {}
     try {
-      await this.toBridge(raw, {
-        durable: true,
-        ttl_s: 300,
-        alsoWrite: () => {
-          if (store.seen(seenKey) !== undefined) throw new Refused('duplicate')
-          store.rememberSeen(seenKey)
-        },
-      })
-    } catch (e) {
-      if (e instanceof Refused) return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
+      await this.toBridge(raw, { durable: true, ttl_s: 300, alsoWrite: () => store.rememberSeen(seenKey) })
+    } catch {
       return this.appError(a, 'internal', 'The relay could not save that. Nothing was sent; try again.', frame.id)
     }
     this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))

@@ -16,17 +16,10 @@ import {
 } from '@talos-app/protocol'
 import { frame } from './route.ts'
 import { addDelivery, dedupFirstSeen, deleteConn, listConns } from './store.ts'
-import { type ConnRow, DAY_MS, DEDUP_TTL_MS, type HooksRuntime } from './types.ts'
+import { type ConnRow, DAY_MS, DEDUP_TTL_MS, type HookResponse, type HooksRuntime, json } from './types.ts'
 
 /** The `extra` marker only `POST /bridge/peers` writes. The app API refuses to make, change or read a `peer` row. */
 export const PEER_MARK = 'v1'
-
-export type HookResponse = { status: number; contentType: string; body: string }
-const json = (status: number, body: unknown): HookResponse => ({
-  status,
-  contentType: 'application/json',
-  body: JSON.stringify(body),
-})
 
 /** The row's daily cap, or null when the row is not a peer inbox this code made (any other `peer` row is refused like an unknown one). */
 export function peerCap(c: ConnRow): number | null {
@@ -59,8 +52,6 @@ export function receivedToday(rt: HooksRuntime, connId: string): number {
 export const PEER_BODY_MAX_BYTES = PEER_TEXT_MAX_BYTES * 6 + 4 * 1024
 
 export const peerConns = (rt: HooksRuntime): ConnRow[] => listConns(rt).filter(isPeerInbox)
-
-export type NewPeer = { name: string; dailyCap: number }
 
 export function peerByName(rt: HooksRuntime, name: string): ConnRow | null {
   return peerConns(rt).find((c) => c.name === name) ?? null

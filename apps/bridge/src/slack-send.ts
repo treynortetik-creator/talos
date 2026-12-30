@@ -134,7 +134,8 @@ const GROUP = /<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/gi
 
 /** True when the text holds <!channel>, <!here>, <!everyone> (with or without a label) or a <!subteam^...> user-group mention. */
 export function hasBroadcast(text: string): boolean {
-  return new RegExp(BROADCAST.source, 'i').test(text) || new RegExp(GROUP.source, 'i').test(text)
+  const n = neutraliseMentions(text)
+  return n.broadcast || n.group
 }
 
 /**

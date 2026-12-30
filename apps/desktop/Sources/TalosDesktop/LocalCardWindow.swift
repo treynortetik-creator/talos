@@ -230,8 +230,11 @@ final class LocalCardView: NSView {
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override var mouseDownCanMoveWindow: Bool { false }
-  override func draw(_ dirtyRect: NSRect) {
-    let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 12, yRadius: 12)
+  override func draw(_ dirtyRect: NSRect) { Self.paintGround(bounds) }
+
+  /// The popup's black ground with its faint cream line, shared with `NeedsYouPopupView`.
+  static func paintGround(_ r: NSRect) {
+    let path = NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: 12, yRadius: 12)
     CompanionColors.ground.setFill()
     path.fill()
     CompanionColors.cream.withAlphaComponent(0.4).setStroke()

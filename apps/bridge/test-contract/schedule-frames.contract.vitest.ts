@@ -1,19 +1,11 @@
 // defineScheduleFramesContract against the REAL bridge process (bun, stdio) with FakeRelay + FakeApp at the far end and the
 // real Chronos CLI behind it (docs/SCHEDULES.md S9, WP-S1).
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import {
-  defineScheduleFramesContract,
-  FakeApp,
-  FakeClaude,
-  FakeRelay,
-  loadExampleConfig,
-  mkFrame,
-  ownProgram,
-} from '@talos-app/testkit'
+import { defineScheduleFramesContract, FakeApp, FakeClaude, FakeRelay, mkFrame, ownProgram } from '@talos-app/testkit'
 import { ChronosBox, draft } from '../test/schedules/chronos-box.ts'
-import { bridgeEnv, sweepAtEnd } from './bridge-env.ts'
+import { bridgeEnv, sweepAtEnd, writeBridgeHome } from './bridge-env.ts'
 
 const BRIDGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -33,26 +25,7 @@ defineScheduleFramesContract('real bridge (bun, stdio) + real Chronos', {
     const root = box.dir
     sweepAtEnd(root)
     const home = join(root, 'bridge-home')
-    mkdirSync(home, { recursive: true })
-    writeFileSync(join(home, 'config.json'), JSON.stringify(loadExampleConfig('default')), { mode: 0o600 })
-    writeFileSync(
-      join(home, 'bridge.key'),
-      JSON.stringify({
-        v: 1,
-        pkcs8: relay.bridgeKey.privateKeyPkcs8B64,
-        public: relay.bridgeKey.publicKeyB64,
-        key_id: relay.bridgeKey.keyId,
-      }),
-      { mode: 0o600 },
-    )
-    writeFileSync(
-      join(home, 'devices.json'),
-      JSON.stringify({
-        version: 1,
-        devices: [{ id: app.device.deviceId, name: 'Contract device', pubkey_jwk: app.device.publicJwk }],
-      }),
-      { mode: 0o600 },
-    )
+    writeBridgeHome(home, relay.bridgeKey, [{ id: app.device.deviceId, pubkey_jwk: app.device.publicJwk }])
     const claude = await new FakeClaude({
       command: 'bun',
       args: ['run', join(BRIDGE_DIR, 'src', 'server.ts')],

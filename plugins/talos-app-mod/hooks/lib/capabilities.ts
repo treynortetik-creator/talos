@@ -3,10 +3,8 @@
 // not there (the API is early access and moves between releases) takes its capability with it.
 //
 // The engine's own static check forbids reading a method as a value (`typeof $.turn.abort`), so "is it there" is a PROBE:
-// a harmless call. A probe that returns, or throws anything but "is not a function", found the method. Methods with a
-// side effect need a probe that cannot do harm: register.ts uses a call the engine must reject (turn.abort and
-// command.run with a made-up id/name; a normal Error means "the method is there"). session.compact has none (a real
-// call compacts), so it is reported once the version check passes; SMOKE must confirm it on a real Mac.
+// a harmless call. A probe that returns, or throws anything but "is not a function", found the method. register.ts says
+// which call each method gets.
 
 export const MIN_VERSION = '2.1.304'
 
@@ -19,40 +17,21 @@ export type Capability =
   | 'effort'
   | 'inventory'
   | 'permission_close'
-  | 'sessions'
   | 'agents'
   | 'agent_stop'
 
 /**
- * What this build of the mod can DO. A capability is reported only when the mod has the code behind it AND its probe
- * finds the engine method. Inventory and the C3.4 closer (WP-C2); stop, compact, command, clear, model and effort
- * (WP-C3, hooks/lib/controls.ts); WP-C7 adds sessions. WP-A1 (docs/SUBAGENTS.md): `agents` (the collector in
- * hooks/lib/agents.ts) and `agent_stop` (`TaskStop` from controls.ts). These two travel mod -> bridge only: the bridge
- * publishes session.state with main's nine (wireSessionState), and the panel's facts ride in session.agents. Reporting a capability the mod cannot act on would let the
- * bridge queue a control nobody runs.
+ * Engine method (as `noun.event`) to the capabilities it gives. `agents` and `agent_stop` travel mod -> bridge only: the
+ * bridge publishes session.state with main's nine (wireSessionState), and the panel's facts ride in session.agents.
  */
-export const IMPLEMENTED: ReadonlySet<Capability> = new Set<Capability>([
-  'inventory',
-  'permission_close',
-  'stop',
-  'compact',
-  'command',
-  'clear',
-  'model',
-  'effort',
-  'agents',
-  'agent_stop',
-])
-
-/** Engine method (as `noun.event`) to the capabilities it gives. */
 export const METHOD_CAPS: ReadonlyArray<readonly [string, readonly Capability[]]> = [
   ['turn.abort', ['stop']],
   ['session.compact', ['compact']],
   ['command.run', ['command', 'clear', 'model', 'effort']],
   ['command.list', ['inventory']],
   ['tool.check', ['permission_close']],
-  ['agent.list', ['sessions', 'agents']],
-  // probed with `$.tool.call({ tool: 'TaskStop', task_id: '__talos_probe__' })`, which the tool must refuse (SMOKE S-A6)
+  ['agent.list', ['agents']],
+  // probed by listing TaskStop, never by calling it (register.ts, SMOKE S-A6)
   ['tool.call', ['agent_stop']],
 ]
 
@@ -134,7 +113,7 @@ export async function reportCapabilities(input: ReportInput): Promise<Capability
   const missing: string[] = []
   for (const [method, gives] of METHOD_CAPS) {
     if (await methodExists(input.methods[method])) {
-      for (const c of gives) if (IMPLEMENTED.has(c)) caps.add(c)
+      for (const c of gives) caps.add(c)
     } else {
       missing.push(method)
     }

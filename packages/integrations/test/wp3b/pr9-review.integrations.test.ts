@@ -66,12 +66,11 @@ describe('work modules drop what they do not need before storage', () => {
   const pf = (id: 'jira' | 'gmail_work' | 'zoom' | 'salesforce', body: string, extra = {}, headers = {}) =>
     catalog[id].prefilter?.(delivery(body, headers), cn(id, extra))
 
-  it('jira keeps an issue that names the owner account (or a polled one) and drops one that does not', () => {
-    const issue = (who: string) => JSON.stringify({ issue: { key: 'ABC-1', fields: { assignee: { accountId: who } } } })
-    expect(pf('jira', issue('acct-mine'), { account_id: 'acct-mine' })).toBe(true)
-    expect(pf('jira', issue('acct-someone-else'), { account_id: 'acct-mine' })).toBe(false)
-    expect(pf('jira', '{"nothing":1}', { account_id: 'acct-mine' })).toBe(false)
-    expect(pf('jira', issue('acct-someone-else'), { account_id: 'acct-mine' }, { 'x-talos-poll': 'jira' })).toBe(true)
+  it('jira keeps an issue key (or a polled one) and drops a body without one', () => {
+    const issue = JSON.stringify({ issue: { key: 'ABC-1', fields: {} } })
+    expect(pf('jira', issue)).toBe(true)
+    expect(pf('jira', '{"nothing":1}')).toBe(false)
+    expect(pf('jira', '{"nothing":1}', {}, { 'x-talos-poll': 'jira' })).toBe(true)
   })
 
   it('salesforce keeps a notification from the configured org and drops another org or no configured org', () => {

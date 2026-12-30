@@ -116,9 +116,6 @@ enum AppMenuActions {
 /// Dock-icon click support: a menu-bar app has no windows to reopen unless asked. Also the one place every quit passes through,
 /// and the one that can tell who asked.
 final class TalosAppDelegate: NSObject, NSApplicationDelegate {
-  /// Who asked for the quit, as a bundle id: read from the Apple event being handled. A test sets it.
-  var quitSender: () -> String? = { QuitSender.bundleId() }
-
   private var launchGate = LaunchWindowGate()
 
   /// The main Talos window opens once per launch (a start at login too) when a relay is set up and the owner has not turned
@@ -147,7 +144,7 @@ final class TalosAppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     // A quit from the Dock (or Activity Monitor) is the owner getting rid of Talos; macOS's Quit & Reopen is not.
-    let sender = quitSender()
+    let sender = QuitSender.bundleId()
     if RelaunchWatchdog.isDeliberateQuit(senderBundleId: sender) { MainActor.assumeIsolated { RelaunchGuard.shared.deliberateQuit() } }
     // The Dock's Quit, Cmd-Q (once held or pressed twice, see QuitHold), Activity Monitor and logout all arrive here: the same safe
     // stop for each (see QuitPlan).

@@ -39,7 +39,7 @@ final class CloneConfirmCenter: ObservableObject {
   /// The first setup is not finished: its own page asks what has to be asked, and this card stays away. The watch asks afterwards, if it still must.
   var setupRuns: () -> Bool = { false }
   /// After an accept: run the check again so the release that waited goes ahead.
-  var onAccepted: () -> Void = { UpdateController.shared.recheckAfterAllow() }
+  var onAccepted: () -> Void = { UpdateController.shared.updater?.checkNow() }
   /// Puts a panel on screen for this token; tests replace it.
   var present: (CloneConfirmCenter, PanelToken) -> Void = { AllowUpdatesPanelHost.show($0, $1) }
   var dismiss: () -> Void = { AllowUpdatesPanelHost.hide() }
@@ -143,7 +143,6 @@ final class CloneConfirmCenter: ObservableObject {
 enum AllowUpdatesWatch {
   private static let lock = NSLock()
   nonisolated(unsafe) private static var task: Task<Void, Never>?
-  static var isRunning: Bool { lock.withLock { task != nil } }
 
   /// Starts the one watch; a second call while it runs does nothing (the question is asked from one place).
   static func start(every seconds: UInt64 = 15, find: @escaping @Sendable () -> String?) {

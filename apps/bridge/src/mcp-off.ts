@@ -9,17 +9,15 @@ import { join } from 'node:path'
 import { WORKER_MCP_APP } from '@talos-app/protocol'
 import { writeFileAtomic } from './fsutil.ts'
 
-/** Most names the list holds, and the longest one: a bigger file or name is not the owner's doing, and is left out. */
+/** Most names the list holds: a bigger file is not the owner's doing, and is left out. */
 export const MCP_OFF_MAX_NAMES = 64
-export const MCP_OFF_MAX_NAME = 80
 const MCP_OFF_MAX_BYTES = 16 * 1024
 /** What an SDK server name is made of (config keys, a claude.ai connector's `claude.ai Gmail`, a plugin's `plugin:<plugin>:<server>`; up to the protocol's MCP_NAME_MAX of 80): no quote, bracket or control character. */
 const NAME = /^[A-Za-z0-9_.-](?:[A-Za-z0-9 :_.-]{0,78}[A-Za-z0-9_.-])?$/
 
 export const mcpOffPath = (home: string) => join(home, 'mcp-off.json')
 
-export const validMcpOffName = (n: unknown): n is string =>
-  typeof n === 'string' && n.length <= MCP_OFF_MAX_NAME && NAME.test(n)
+export const validMcpOffName = (n: unknown): n is string => typeof n === 'string' && NAME.test(n)
 
 /** The valid, distinct names out of any value, in order, capped. */
 export function cleanMcpOff(v: unknown): string[] {

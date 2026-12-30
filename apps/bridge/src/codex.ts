@@ -150,10 +150,8 @@ function walk(dir: string, depth: number, out: string[]) {
 type FileMark = { ino: number; birthtimeMs: number; mtimeMs: number; size: number }
 
 /**
- * What the run directory holds before a run. The files a run produced are found by comparing with this, never by comparing
- * file times with the process clock: Linux stamps files from a coarse clock that can read a few ms behind Date.now(), so a
- * file made right after the start looked older than the run (flakes seen 11-28). Birthtime is kept only to tell a remade file
- * from the old one, and is not on every file system.
+ * What the run directory holds before a run. The files a run produced are found by comparing with this, never by file times
+ * against the process clock (Linux can stamp files a few ms behind Date.now()).
  */
 export function markDir(dir: string): Map<string, FileMark> {
   const paths: string[] = []

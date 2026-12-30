@@ -42,9 +42,8 @@ export function agentCliRefusal(
   const raw = opts.raw ?? process.env
   const caller = threadOfCaller(raw, opts.cwd)
   const session = caller === null ? 'main' : (caller ?? 'unknown')
-  const target = [argv[2]].find(
-    (t) => t !== undefined && (PeerName.safeParse(t).success || DeviceId.safeParse(t).success),
-  )
+  const t = argv[2]
+  const target = t !== undefined && (PeerName.safeParse(t).success || DeviceId.safeParse(t).success) ? t : undefined
   let warned = false
   const warn = (l: string) => {
     warned = true

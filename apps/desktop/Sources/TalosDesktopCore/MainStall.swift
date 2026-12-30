@@ -97,7 +97,7 @@ public enum MainStall {
         let blocks = ((rec["message"] as? [String: Any])?["content"] as? [Any])?.map { ($0 as? [String: Any])?["type"] as? String }
         // only thinking blocks (at least one): no text and no tool_use yet, so nothing has been answered
         if let blocks, !blocks.isEmpty, blocks.allSatisfy({ $0 == "thinking" || $0 == "redacted_thinking" }) {
-          return .thinking(since: (rec["timestamp"] as? String).flatMap(BridgeStatus.isoDate))
+          return .thinking(since: (rec["timestamp"] as? String).flatMap(ISOTime.date))
         }
         return .answered
       case "user":
@@ -109,7 +109,7 @@ public enum MainStall {
         let content = (rec["message"] as? [String: Any])?["content"]
         if let text = content as? String, localCommandPrefixes.contains(where: { text.hasPrefix($0) }) { continue }
         if isInterrupt(content) { return .answered }
-        return .awaitingModel(since: (rec["timestamp"] as? String).flatMap(BridgeStatus.isoDate))
+        return .awaitingModel(since: (rec["timestamp"] as? String).flatMap(ISOTime.date))
       default: continue
       }
     }

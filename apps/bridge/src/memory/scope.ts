@@ -65,6 +65,8 @@ export class ResolvedRoot {
 }
 
 const byteLen = (s: string) => Buffer.byteLength(s, 'utf8')
+/** The parts of `p` below `dir` (`p` is inside it). */
+const relParts = (dir: string, p: string) => p.slice(dir.length + 1).split(sep)
 
 /** A path the protocol can carry: `MemoryPath` is at most 512 UTF-8 bytes and a name at most 255 characters. */
 export const addressable = (rel: string) =>
@@ -156,10 +158,7 @@ export class MemoryScope {
     const abs = join(root.dir, ...segs)
     const checkReal = (real: string): string | null => {
       if (!within(root.dir, real) || real === root.dir) return null
-      const realRel = real
-        .slice(root.dir.length + 1)
-        .split(sep)
-        .join('/')
+      const realRel = relParts(root.dir, real).join('/')
       // the same rules on the file that is really there (a link into .git, an excluded note, a non-included file)
       if (!this.allowedRel(root, realRel)) return null
       for (let d = dirname(real); within(root.dir, d); d = dirname(d)) {
@@ -238,14 +237,7 @@ export class MemoryScope {
     try {
       const real = realpathSync(dir)
       if (real !== root.dir && (!within(root.dir, real) || this.marked(real))) return false
-      if (
-        real !== dir &&
-        real
-          .slice(root.dir.length + 1)
-          .split(sep)
-          .some(segmentDenied)
-      )
-        return false
+      if (real !== dir && relParts(root.dir, real).some(segmentDenied)) return false
     } catch {
       return false
     }
@@ -300,13 +292,7 @@ export class MemoryScope {
         let isDir = e.isDirectory()
         let isFile = e.isFile()
         // anything reached through a link, or a name APFS may have folded, is judged by where it really is
-        const viaLink =
-          e.isSymbolicLink() ||
-          logicalRel !==
-            realDir
-              .slice(root.dir.length + 1)
-              .split(sep)
-              .join('/')
+        const viaLink = e.isSymbolicLink() || logicalRel !== relParts(root.dir, realDir).join('/')
         if (e.isSymbolicLink()) {
           try {
             real = realpathSync(full)
@@ -317,22 +303,13 @@ export class MemoryScope {
             continue
           }
           if (!within(root.dir, real)) continue // a link out of the root is hidden
-          if (
-            real
-              .slice(root.dir.length + 1)
-              .split(sep)
-              .some(segmentDenied)
-          )
-            continue // a link INTO .git, venv, ...
+          if (relParts(root.dir, real).some(segmentDenied)) continue // a link INTO .git, venv, ...
         }
         if (isDir) yield* visit(rel, real)
         else if (isFile) {
           if (!addressable(rel) || !root.matches(rel)) continue
           if (viaLink) {
-            const realRel = real
-              .slice(root.dir.length + 1)
-              .split(sep)
-              .join('/')
+            const realRel = relParts(root.dir, real).join('/')
             if (!this.allowedRel(root, realRel)) continue
           }
           let st: ReturnType<typeof statSync>

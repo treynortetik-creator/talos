@@ -215,7 +215,7 @@ export class FileMediaStore implements MediaStore {
    * describes. Order: stage and fsync the blob, rename it into place, fsync the directory, commit the row, then remove the old
    * blob. A failure or crash before the commit leaves the old row and the old bytes; after it, the new row and the new bytes.
    */
-  save(args: SaveArgs): { ref: AttachmentRefT; row: MediaRow } {
+  save(args: SaveArgs): { ref: AttachmentRefT } {
     const id = args.id ?? newId('md')
     // the app sends a text file as application/octet-stream and names its real type apart
     const isText = args.declaredType && TEXT_FILE_TYPES.has(args.declaredType)
@@ -266,7 +266,6 @@ export class FileMediaStore implements MediaStore {
         rmSync(join(this.dir, oldFile), { force: true })
       } catch {}
     }
-    const row = this.store.getMediaRow(id) as MediaRow
     const ref: AttachmentRefT = {
       media_id: id,
       kind,
@@ -277,7 +276,7 @@ export class FileMediaStore implements MediaStore {
       sha256,
       ...(args.durationMs ? { duration_ms: args.durationMs } : {}),
     }
-    return { ref, row }
+    return { ref }
   }
 
   async put(args: { bytes: Uint8Array; mime: string; name: string; durationMs?: number }): Promise<AttachmentRefT> {

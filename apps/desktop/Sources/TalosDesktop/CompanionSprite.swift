@@ -41,9 +41,8 @@ enum EmberMode: Equatable {
 }
 
 @MainActor
-final class CompanionSpriteView: NSView {
+final class CompanionSpriteView: CompanionHoverView {
   // Callbacks into the controller.
-  var onHoverChanged: ((Bool) -> Void)?
   var onClick: ((Int) -> Void)?
   var onDragBegan: ((Bool) -> Void)?
   var onDragMoved: ((CGPoint, Bool) -> Void)?
@@ -77,8 +76,6 @@ final class CompanionSpriteView: NSView {
   /// The period of the ember's steps now running, 0 when it does not step: the idle bob uses it so the two change on the same frames.
   private var emberPeriod: Double = 0
   private var clipTimer: Timer?
-  var clipTimerCount: Int { clipTimer?.isValid == true ? 1 : 0 }
-  private var tracking: NSTrackingArea?
   private var downAt: CGPoint?
   private var downOrigin: CGPoint?
   private var lastMouseX: CGFloat = 0
@@ -522,17 +519,6 @@ final class CompanionSpriteView: NSView {
   }
 
   // MARK: mouse
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let t = tracking { removeTrackingArea(t) }
-    let t = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self, userInfo: nil)
-    addTrackingArea(t)
-    tracking = t
-  }
-
-  override func mouseEntered(with event: NSEvent) { onHoverChanged?(true) }
-  override func mouseExited(with event: NSEvent) { onHoverChanged?(false) }
 
   override func mouseDown(with event: NSEvent) {
     if event.modifierFlags.contains(.control) {  // control-click is the right-click menu

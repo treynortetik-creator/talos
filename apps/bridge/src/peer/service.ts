@@ -27,8 +27,9 @@ import { openSecretStore } from '../secrets/store.ts'
 import { WorkersReader } from '../worker/files.ts'
 import { cleanHandoffText } from '../worker/handoff.ts'
 import { PeerAddressAsk } from './address-ask.ts'
-import { fleetLeadThread, refuseFleetTask } from './fleet.ts'
+import { refuseFleetTask } from './fleet.ts'
 import { FleetFollower, isStatusBody } from './fleet-follower.ts'
+import { fleetLeadThread } from './fleet-lead.ts'
 import { FLEET_HANDOVER_WINDOW, type FleetJob, PeerLedger } from './ledger.ts'
 import { PEER_SECRET_SERVICE, peerSecretAccount } from './records.ts'
 import { relinkLine } from './relink.ts'
@@ -51,7 +52,6 @@ const HOLD_RECHECK_MS = 30 * 60_000
 /** The name sent as `from`: shown only, the receiver uses the name of its own connection. */
 const SENDER_NAME = 'linked'
 
-export { notePeers } from './link-poll.ts'
 export type PeerFetch = (url: string, init: RequestInit) => Promise<Response>
 export type PeerServiceOptions = {
   secrets?: SecretStore
@@ -70,8 +70,6 @@ export type SendArgs = {
   thread?: ReturnType<typeof threadRef> | undefined
 }
 export type SendResult = { ok: boolean; text: string }
-
-export { notePeerTaint } from './taint.ts'
 
 export const utcDayStart = (ms: number): number => Math.floor(ms / DAY_MS) * DAY_MS
 

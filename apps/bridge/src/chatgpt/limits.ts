@@ -1,8 +1,7 @@
 // Ported from t3code apps/server/src/provider/codexUsageLimits.ts, commit e783df70 (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
 // When ChatGPT's plan is used up: the moment it goes on, from Codex's own `account/rateLimits/read`. Kept from T3: every window that is full
 // must be over first, and one without a time means no time can be said. Left out: the numbers themselves, credits, limits of single models.
-type Json = Record<string, unknown>
-const obj = (v: unknown): Json => (v && typeof v === 'object' ? (v as Json) : {})
+import { obj } from '../other-agents/stream.ts'
 
 /** In seconds since 1970; undefined: nobody can say. */
 export function resetsAt(answer: unknown, nowMs: number): number | undefined {

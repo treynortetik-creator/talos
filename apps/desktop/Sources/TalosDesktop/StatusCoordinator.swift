@@ -63,11 +63,9 @@ final class StatusCoordinator: ObservableObject {
   /// Banners dropped inside the quiet window since launch (Morning reports them).
   private(set) var collected = 0
   var onCompanionChange: (() -> Void)?
-  /// Tests set the clock.
-  var now: () -> Date = { Date() }
 
   /// The quiet decision for the companion: nil until the bridge has been read, then whether this moment is inside the window.
-  var quietNow: Bool? { bridgeRead ? (quiet?.isQuiet(now()) ?? false) : nil }
+  var quietNow: Bool? { bridgeRead ? (quiet?.isQuiet(Date()) ?? false) : nil }
   /// The companion's inputs with the two clock-dependent values taken now, not at the last recompute: a wake after a long sleep
   /// must not decide Morning on a quiet value from before the lid closed.
   var companionInputsNow: CompanionInputs {
@@ -78,12 +76,6 @@ final class StatusCoordinator: ObservableObject {
     i.viewedThread = WebController.shared.viewedThread
     return i
   }
-  /// Tests: stands in for what `readBridge` learns from config.json.
-  func setQuietForTest(_ q: QuietWindow?) {
-    quiet = q
-    bridgeRead = true
-  }
-
   private static var menuBarImages: [String: NSImage] = [:]
 
   /// Talos's head for the current state, 18 pt with a 1x and a 2x picture. A template image, so macOS tints it for light, dark and
@@ -141,9 +133,12 @@ final class StatusCoordinator: ObservableObject {
   }
 
   private func schedule(_ every: TimeInterval, _ f: @escaping @MainActor (StatusCoordinator) -> Void) {
-    timers.append(Timer.commonRepeating(every: every) { [weak self] _ in
+    // common mode, so it keeps firing while AppKit holds a quit (`.terminateLater` runs the loop in a modal mode; #1865)
+    let t = Timer(timeInterval: every, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { if let self { f(self) } }
-    })
+    }
+    RunLoop.main.add(t, forMode: .common)
+    timers.append(t)
   }
 
   /// A banner the page asked for. While the pet can show a reply himself (on, awake, mic off, fed, not busy with something that
@@ -203,7 +198,7 @@ final class StatusCoordinator: ObservableObject {
         let justCut = h == .relayDown && self.bridge == .healthy
         self.bridge = h
         self.setIfChanged(\.connectedBridgeStart, to: h == .healthy ? status?.startedAt : nil)
-        let recent = status?.unseenOldestAt.map { (0...900).contains(self.now().timeIntervalSince($0)) } == true
+        let recent = status?.unseenOldestAt.map { (0...900).contains(Date().timeIntervalSince($0)) } == true
         self.bridgeWorking = !sdk.stale && (threadBusy || status?.workPending == true || recent)
         self.threadBackgroundStartedAt = sdk.stale ? nil : backgroundStart
         self.network = network
@@ -307,19 +302,38 @@ final class StatusCoordinator: ObservableObject {
         session: session, sessionNeedsYou: SdkMainStop.menuNeedsYou(own: st.needsYou != nil || st.agentUnreachable, onSdk: st.mainRuntime == .sdk, helperStuck: helperStuck), badge: WebController.shared.needsYou, bridge: bridge,
         relayReachable: relayOK, relayConfigured: WebController.shared.hasRelay))
     setIfChanged(\.summary, to: next)  // @Published fires on every set: the menu bar scene rebuilds only on a real change
-    companionInputs = Self.companionInputs(
-      phase: st.phase, configured: model.configured, activity: st.agentActivity, sessionNeedsYou: SdkMainStop.menuNeedsYou(own: st.needsYou != nil, onSdk: st.mainRuntime == .sdk, helperStuck: helperStuck),
-      badge: WebController.shared.needsYou, relayFailures: relayChecks.failures, relayConfigured: WebController.shared.hasRelay,
-      agentName: agentName,
-      feed: WebController.shared.companionFeed, pageStatus: WebController.shared.companionPageStatus,
-      threads: WebController.shared.threads.map { CompanionThreadRef(id: $0.id, name: $0.name) },
-      windowIsKey: WebController.shared.windowIsKey, onSdk: st.mainRuntime == .sdk)
+    // The companion's picture of the session. The owner's own stop is a flag, never compared by text. A relay that failed twice running is
+    // Down; one failure is not.
+    var i = CompanionInputs()
+    if !model.configured {
+      i.session = .notConfigured
+    } else {
+      switch st.phase {
+      case .idle: i.session = st.mainRuntime == .sdk ? .running(busy: false) : .notStarted
+      case .blocked: i.session = .blocked
+      case .starting: i.session = .starting
+      case .running: i.session = .running(busy: st.agentActivity == "busy")
+      case .cleaningUp, .waitingToRestart: i.session = .restarting
+      case .stopping: i.session = .stopping
+      case .stopped(let r):
+        if case .user = r { i.session = .stopped(byOwner: true) } else { i.session = .stopped(byOwner: false) }
+      }
+    }
+    i.sessionNeedsYou = SdkMainStop.menuNeedsYou(own: st.needsYou != nil, onSdk: st.mainRuntime == .sdk, helperStuck: helperStuck)
+    i.needs = WebController.shared.needsYou
+    i.relayDown = WebController.shared.hasRelay && relayChecks.failures >= 2
+    i.agentName = agentName
+    i.feed = WebController.shared.companionFeed
+    i.pageStatus = WebController.shared.companionPageStatus
+    i.threads = WebController.shared.threads.map { CompanionThreadRef(id: $0.id, name: $0.name) }
+    i.windowIsKey = WebController.shared.windowIsKey
+    companionInputs = i
     let paneBusy = model.workers?.snapshot().threads.values.contains { $0.state == "busy" } == true
     let mainBusy = st.sdkMainBusy || st.agentActivity == "busy"
     let feed = companionInputs.feed
     // The page also shows a command moved to the background as busy. The host distinguishes it from a turn.
     let liveTurn = st.sdkBackgroundStartedAt == nil && feed?.link == .online && feed?.macOnline == true && feed?.busy == true
-    let at = now()
+    let at = Date()
     let background = [threadBackgroundStartedAt, st.sdkBackgroundStartedAt].contains { start in
       guard let start else { return false }
       return (0..<(12.0 * 3600)).contains(at.timeIntervalSince(start))
@@ -344,61 +358,28 @@ final class StatusCoordinator: ObservableObject {
     }
   }
 
-  /// The companion's picture of the session. The owner's own stop is a flag, never compared by text. A relay that failed twice
-  /// running is Down; one failure is not.
-  static func companionInputs(
-    phase: Supervisor.Phase, configured: Bool, activity: String?, sessionNeedsYou: Bool, badge: Int, relayFailures: Int,
-    relayConfigured: Bool, agentName: String,
-    feed: CompanionFeed? = nil, pageStatus: CompanionPageStatus = .down, threads: [CompanionThreadRef] = [],
-    windowIsKey: Bool = false, onSdk: Bool = false
-  ) -> CompanionInputs {
-    var i = CompanionInputs()
-    if !configured {
-      i.session = .notConfigured
-    } else {
-      switch phase {
-      case .idle: i.session = onSdk ? .running(busy: false) : .notStarted
-      case .blocked: i.session = .blocked
-      case .starting: i.session = .starting
-      case .running: i.session = .running(busy: activity == "busy")
-      case .cleaningUp, .waitingToRestart: i.session = .restarting
-      case .stopping: i.session = .stopping
-      case .stopped(let r):
-        if case .user = r { i.session = .stopped(byOwner: true) } else { i.session = .stopped(byOwner: false) }
-      }
-    }
-    i.sessionNeedsYou = sessionNeedsYou
-    i.needs = badge
-    i.relayDown = relayConfigured && relayFailures >= 2
-    i.agentName = agentName
-    i.feed = feed
-    i.pageStatus = pageStatus
-    i.threads = threads
-    i.windowIsKey = windowIsKey
-    return i
-  }
-
   // MARK: supervisor events -> notifications
 
   private func noticeChanged(_ text: String) {
     if let event = SupervisorNotice.event(for: text) { notify(event) }
   }
 
+  /// Inside the owner's quiet window a banner is not shown but counted, for Morning and the companion's still dot.
+  private func heldBack() -> Bool {
+    guard quiet?.isQuiet(Date()) == true else { return false }
+    collected += 1
+    return true
+  }
+
   /// Supervisor banners stay quiet inside the owner's quiet window (like the relay's Mac-side alarms); the menu still shows it.
   func notify(_ event: NotificationPolicy.Supervisor) {
-    if quiet?.isQuiet(now()) == true {
-      collected += 1  // collected for Morning, shown by the companion's still dot
-      return
-    }
+    if heldBack() { return }
     Notifier.shared.show(NotificationPolicy.notice(event, agent: agentName))
   }
 
   /// A thread session ended as failed. Quiet inside the owner's quiet window, like every supervisor banner; the menu line stays.
   func threadFailed(thread: String, name: String, code: String) {
-    if quiet?.isQuiet(now()) == true {
-      collected += 1
-      return
-    }
+    if heldBack() { return }
     Notifier.shared.show(ThreadNotices.failedBanner(agent: agentName, thread: thread, name: name, code: code))
   }
 

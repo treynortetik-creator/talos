@@ -178,7 +178,7 @@ const NODE_PROGRAM = /(^|\/)(node|nodejs)(\d+)?$/
 /**
  * Was the claude this process runs under started with the Talos channel (`--dangerously-load-development-channels
  * server:talos-app`)? Without it every outbound tool works and nothing the owner sends is ever pushed in (the session only
- * sees messages it reads itself: Dante's setup, a whole morning). The bridge is an MCP server Claude Code started, so claude is
+ * sees messages it reads itself). The bridge is an MCP server Claude Code started, so claude is
  * an ancestor: walk up (from CLAUDE_PID when set) to the first process whose command word is claude and read its arguments.
  * 'unknown', never a guess either way, when no claude is found (a test, an odd launcher), and when the line is `claude` alone
  * from a program that is Node or cannot be told: npm's Claude Code sets process.title to "claude", which wipes its arguments
@@ -188,7 +188,6 @@ export function talosChannelState(
   env: Env = process.env,
   proc: ProcReader = psReader,
   startPid: number = process.pid,
-  maxAncestors: number = MAX_ANCESTORS,
 ): TalosChannel {
   // the tests' seam (test/preload.ts), honoured in a test run only: a test run inside a Claude session must not report it
   const forced = env.TALOS_TEST_SANDBOX ? env.TALOS_TEST_CHANNEL : undefined
@@ -208,7 +207,7 @@ export function talosChannelState(
       return IS_CLAUDE.test(text) ? judge(claudePid, text) : 'unknown'
     }
     let pid = proc.parentOf(startPid)
-    for (let depth = 0; pid !== undefined && pid > 1 && depth < maxAncestors && Date.now() < deadline; depth++) {
+    for (let depth = 0; pid !== undefined && pid > 1 && depth < MAX_ANCESTORS && Date.now() < deadline; depth++) {
       const text = read(pid)
       if (IS_CLAUDE.test(text)) return judge(pid, text)
       pid = proc.parentOf(pid)
@@ -238,7 +237,6 @@ export function sessionMarkerInherited(
   env: Env = process.env,
   proc: ProcReader = psReader,
   startPid: number = process.pid,
-  maxAncestors: number = MAX_ANCESTORS,
 ): boolean | 'unknown' {
   if (env.CLAUDE_CODE_CHILD_SESSION) return true
   const clean = (): false | 'unknown' => {
@@ -255,7 +253,7 @@ export function sessionMarkerInherited(
     const claudePid = Number.parseInt(env.CLAUDE_PID ?? '', 10)
     if (Number.isInteger(claudePid) && claudePid > 1) return MARKER_IN_TEXT.test(proc.envText(claudePid)) || clean()
     let pid = proc.parentOf(startPid)
-    for (let depth = 0; pid !== undefined && pid > 1 && depth < maxAncestors && Date.now() < deadline; depth++) {
+    for (let depth = 0; pid !== undefined && pid > 1 && depth < MAX_ANCESTORS && Date.now() < deadline; depth++) {
       const text = proc.envText(pid)
       if (MARKER_IN_TEXT.test(text)) return true
       if (IS_CLAUDE.test(text)) return clean() // reached claude, clean: anything above it is not ours to judge

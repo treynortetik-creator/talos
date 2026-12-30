@@ -269,10 +269,8 @@ export class SearchIndexer {
   /**
    * `talos-app search reindex`: marks the index dirty and runs the same 500-row passes the live bridge runs, with a pause
    * between them, so a live write waits about one pass. The pause is longer than the busy handler of the SQLite bun bundles
-   * sleeps between two tries (it polls, backing off to 100 ms): one write waiting on this lock gets a try in every gap. A gap
-   * shorter than that (it was 2 ms) let a waiting write sleep through every one and fail at its busy timeout (seen on Linux,
-   * where each pass is slower: SQLITE_BUSY in the bridge's own write). What it does not cover: a single pass longer than the
-   * writer's 5 s busy timeout, which no pause can.
+   * sleeps between two tries (it polls, backing off to 100 ms): one write waiting on this lock gets a try in every gap. What it
+   * does not cover: a single pass longer than the writer's 5 s busy timeout, which no pause can.
    * Returns the number of messages in the store.
    */
   async rebuildAll(

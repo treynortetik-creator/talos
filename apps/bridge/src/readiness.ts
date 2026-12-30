@@ -15,7 +15,8 @@ import { olderVersion } from './sdk-thread/checks.ts'
 import { readSdkDefault, sdkDesktopPath } from './sdk-thread/default-runtime.ts'
 import { superviseHost } from './supervisor/host-platform.ts'
 import { SUPERVISOR_FILES } from './supervisor/lock.ts'
-import { isMacAppHome, readSupervisorConfig } from './supervisor/main-config.ts'
+import { isMacAppHome } from './supervisor/mac-main.ts'
+import { readSupervisorConfig } from './supervisor/main-config.ts'
 import { MAIN_CONNECTION_WARNING } from './supervisor/main-mcp-scope.ts'
 
 async function installedVersion(path: string, env: NodeJS.ProcessEnv) {

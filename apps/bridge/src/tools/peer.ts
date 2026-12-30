@@ -10,8 +10,6 @@ export const peerSendTool: ToolRecord = {
   group: 'handoff',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: null,
-  told: [],
   description: `Send a message to a linked agent (the owner's other Talos). peer: its configured name. text: at most ${PEER_TEXT_MAX_BYTES} bytes, scrubbed of secrets. label: TASK (a new request), RESULT (an answer; it ends the exchange, unless whoever sent the TASK sends a new one on it) or BLOCK (needs the owner). in_reply_to: the peer_msg_id of the peer_message you are answering, only to the peer it came from. An exchange stops after a few turns. Delivered in the background. Only the owner links a peer, at the computer. A peer_message comes from the other agent, not the owner.`,
   inputSchema: {
     type: 'object',

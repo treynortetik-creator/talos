@@ -13,6 +13,7 @@ import {
   type ChronosChangeT,
   type ChronosDetailT,
   type ChronosHealthT,
+  type ChronosJobT,
   type ChronosVerb,
   type ClaimResult,
   changeTimesProblem,
@@ -397,18 +398,11 @@ export class ChronosAdapter implements SchedulerAdapter {
     }
     this.paths = this.pathsFrom(p.head.jobs_file, p.head.state_dir)
     this.beat = { ageS: p.head.session_beat_age_s }
-    const meta = this.o.meta
     this.ds.clear()
     this.misses = new Map(p.head.misses?.map((m) => [m.id, m]))
     const schedules = p.jobs.map((j) => {
       this.ds.set(j.id, j.ds)
-      const row = scheduleFromChronos(j, {
-        thread_id: (meta?.threadOf(j.id) ?? null) as ScheduleT['thread_id'],
-        memory: meta?.memoryOf?.(j.id) === true,
-        offerAgeS: meta?.offerAgeS(j.id, j.ds) ?? null,
-        sessionBeatAgeS: p.head.session_beat_age_s,
-      })
-      return { ...row, etag: exposedEtag(row.etag, meta?.threadOf(j.id) ?? null) }
+      return this.rowOf(j, p.head.session_beat_age_s)
     })
     const health = await this.healthFrom(p.head, schedules, p.unreadable)
     return {
@@ -418,6 +412,18 @@ export class ChronosAdapter implements SchedulerAdapter {
       unreadable: p.unreadable.slice(0, MAX_SCHEDULES_PER_SNAPSHOT),
       as_of: p.head.as_of,
     }
+  }
+
+  /** A job as the app sees it: Chronos's fields plus the sidecar's, with the etag the app is given. */
+  private rowOf(j: ChronosJobT, sessionBeatAgeS: number | null): ScheduleT {
+    const meta = this.o.meta
+    const row = scheduleFromChronos(j, {
+      thread_id: (meta?.threadOf(j.id) ?? null) as ScheduleT['thread_id'],
+      memory: meta?.memoryOf?.(j.id) === true,
+      offerAgeS: meta?.offerAgeS(j.id, j.ds) ?? null,
+      sessionBeatAgeS,
+    })
+    return { ...row, etag: exposedEtag(row.etag, meta?.threadOf(j.id) ?? null) }
   }
 
   async detail(id: string, _reportRunId: string | null) {
@@ -431,15 +437,7 @@ export class ChronosAdapter implements SchedulerAdapter {
     this.ds.set(id, x.schedule.ds)
     return {
       detail: {
-        schedule: {
-          ...scheduleFromChronos(x.schedule, {
-            thread_id: (this.o.meta?.threadOf(id) ?? null) as ScheduleT['thread_id'],
-            memory: this.o.meta?.memoryOf?.(id) === true,
-            offerAgeS: this.o.meta?.offerAgeS(id, x.schedule.ds) ?? null,
-            sessionBeatAgeS: this.beat?.ageS ?? null,
-          }),
-          etag: exposedEtag(x.schedule.etag, this.o.meta?.threadOf(id) ?? null),
-        },
+        schedule: this.rowOf(x.schedule, this.beat?.ageS ?? null),
         prompt,
         prompt_truncated: x.prompt_truncated || prompt !== x.prompt,
         guard: x.guard,

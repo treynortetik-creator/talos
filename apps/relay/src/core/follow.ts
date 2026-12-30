@@ -279,7 +279,7 @@ export class FollowEngine {
    * is gone, or 12 hours have passed. Never throws. No `deviceId`: every phone.
    */
   async endAndForget(deviceId?: string): Promise<void> {
-    const ctx = { db: this.d.db, crypto: this.d.crypto, clock: this.d.clock }
+    const ctx = this.d
     try {
       try {
         takeFollowBoxes(ctx, deviceId ?? 'all')
@@ -307,7 +307,7 @@ export class FollowEngine {
 
   private async sendEndsNow(): Promise<void> {
     const send = this.d.apns?.sendActivity?.bind(this.d.apns)
-    const ctx = { db: this.d.db, crypto: this.d.crypto, clock: this.d.clock }
+    const ctx = this.d
     let todo: ReturnType<typeof listFollowEnding> = []
     try {
       todo = listFollowEnding(ctx) // also forgets what has run out, with or without an Apple key
@@ -331,7 +331,7 @@ export class FollowEngine {
 
   private async pass(): Promise<void> {
     const { apns } = this.d
-    const ctx = { db: this.d.db, crypto: this.d.crypto, clock: this.d.clock }
+    const ctx = this.d
     // a phone removed some way that did not end its box (a crash between, a path not known): its box is taken off here, then every end waiting is tried
     try {
       takeFollowBoxes(ctx, 'gone')
@@ -385,11 +385,10 @@ export class FollowEngine {
       const nowTrue = new Set(rows.map((r) => `${this.d.store.pushRef(r.thread)}|${r.real}`))
       const unknown = new Set([...view.unknown].map((t) => this.d.store.pushRef(t)))
       const still = swiped.filter((x) => nowTrue.has(x) || unknown.has(x.split('|')[0] ?? ''))
-      if (still.length !== swiped.length)
-        setFollowSwiped({ db: this.d.db, crypto: this.d.crypto, clock: this.d.clock }, dev.deviceId, still)
+      if (still.length !== swiped.length) setFollowSwiped(this.d, dev.deviceId, still)
       swiped = still
     }
-    const ctx = { db: this.d.db, crypto: this.d.crypto, clock: this.d.clock }
+    const ctx = this.d
     const target = (token: string) => ({ token, env: dev.env })
 
     if (dev.activityToken) {

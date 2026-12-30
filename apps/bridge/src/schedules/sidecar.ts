@@ -198,6 +198,21 @@ export class Sidecar {
     return false
   }
 
+  /**
+   * Sets (or, for undefined, drops) one entry and saves. Gate first: memory must not change when the save is refused. A failed
+   * save puts the entry back as it was.
+   */
+  private put<T>(map: Record<string, T>, key: string, value: T | undefined): boolean {
+    if (!this.canWrite()) return false
+    const before = map[key]
+    if (value === undefined) delete map[key]
+    else map[key] = value
+    return this.commit(() => {
+      if (before === undefined) delete map[key]
+      else map[key] = before
+    })
+  }
+
   /** Writes what an earlier failed or refused save left behind. True when the file is up to date. */
   flush(): boolean {
     return !this.dirty || this.save()
@@ -207,14 +222,7 @@ export class Sidecar {
     return this.data.jobs[id]?.thread_id ?? null
   }
   setThread(id: string, thread: string | null): boolean {
-    // Gate first: memory must not change when the save is refused.
-    if (!this.canWrite()) return false
-    const before = this.data.jobs[id]
-    this.data.jobs[id] = { ...before, thread_id: thread }
-    return this.commit(() => {
-      if (before) this.data.jobs[id] = before
-      else delete this.data.jobs[id]
-    })
+    return this.put(this.data.jobs, id, { ...this.data.jobs[id], thread_id: thread })
   }
   /** Job memory is on for this job (docs/SCHEDULES.md S3.8). Off when there is no entry, so a lost sidecar never turns it on. */
   memoryOf(id: string): boolean {
@@ -226,45 +234,25 @@ export class Sidecar {
     return j?.memory === true ? j.epoch : undefined
   }
   setMemory(id: string, on: boolean): boolean {
-    // Gate first: memory must not change when the save is refused.
-    if (!this.canWrite()) return false
-    const before = this.data.jobs[id]
-    const { memory: _m, epoch: _e, ...rest } = before ?? { thread_id: null }
-    this.data.jobs[id] = on ? { ...rest, memory: true, epoch: randomUUID() } : rest
-    return this.commit(() => {
-      if (before) this.data.jobs[id] = before
-      else delete this.data.jobs[id]
-    })
+    const { memory: _m, epoch: _e, ...rest } = this.data.jobs[id] ?? { thread_id: null }
+    return this.put(this.data.jobs, id, on ? { ...rest, memory: true, epoch: randomUUID() } : rest)
   }
   /** Moves the epoch of a job that has memory on (a wipe happened). Nothing to move for a job with it off. */
   bumpEpoch(id: string): boolean {
     const before = this.data.jobs[id]
     if (before?.memory !== true) return true
-    if (!this.canWrite()) return false
-    this.data.jobs[id] = { ...before, epoch: randomUUID() }
-    return this.commit(() => {
-      this.data.jobs[id] = before
-    })
+    return this.put(this.data.jobs, id, { ...before, epoch: randomUUID() })
   }
   /** A new job's entry: it REPLACES whatever the sidecar held for that id, so nothing of an earlier job carries over. */
   createJob(id: string, thread: string | null, memory: boolean): boolean {
-    // Gate first: memory must not change when the save is refused.
-    if (!this.canWrite()) return false
-    const before = this.data.jobs[id]
-    this.data.jobs[id] = memory ? { thread_id: thread, memory: true, epoch: randomUUID() } : { thread_id: thread }
-    return this.commit(() => {
-      if (before) this.data.jobs[id] = before
-      else delete this.data.jobs[id]
-    })
+    return this.put(
+      this.data.jobs,
+      id,
+      memory ? { thread_id: thread, memory: true, epoch: randomUUID() } : { thread_id: thread },
+    )
   }
   forgetJob(id: string): boolean {
-    // Gate first: memory must not change when the save is refused.
-    if (!this.canWrite()) return false
-    const before = this.data.jobs[id]
-    delete this.data.jobs[id]
-    return this.commit(() => {
-      if (before) this.data.jobs[id] = before
-    })
+    return this.put(this.data.jobs, id, undefined)
   }
 
   /**
@@ -377,8 +365,6 @@ export class Sidecar {
     this.save()
   }
   closeInflight(runId: string, status: string): boolean {
-    // No gate before the memory change: run state must keep moving while the socket is down, or a finished run stays open
-    // and expires as a false 'ran out of time'. The next gated save writes the whole file, so it persists on reconnect.
     const f = this.data.inflight[runId]
     if (f) f.closed = status
     return this.save()
@@ -388,8 +374,6 @@ export class Sidecar {
     return this.data.runs[runId]
   }
   setNote(runId: string, patch: Partial<RunNote> & Pick<RunNote, 'id' | 'ds'>, now: number): boolean {
-    // No gate before the memory change: run state must keep moving while the socket is down, or a finished run stays open
-    // and expires as a false 'ran out of time'. The next gated save writes the whole file, so it persists on reconnect.
     const cur = this.data.runs[runId]
     this.data.runs[runId] = {
       ...cur,
@@ -411,23 +395,12 @@ export class Sidecar {
   }
   markNotified(key: string, now: number): boolean {
     // Gate first: a key set in memory by a refused save would mean the owner is never told (wasNotified says yes).
-    if (!this.canWrite()) return false
-    const before = this.data.notified[key]
-    this.data.notified[key] = now
-    return this.commit(() => {
-      if (before === undefined) delete this.data.notified[key]
-      else this.data.notified[key] = before
-    })
+    return this.put(this.data.notified, key, now)
   }
   /** Drops a mark so the notice it stood for can be given again; a refused save leaves it (and so is tried at the next refresh). */
   clearNotified(key: string): boolean {
     if (!(key in this.data.notified)) return true
-    if (!this.canWrite()) return false
-    const before = this.data.notified[key] as number
-    delete this.data.notified[key]
-    return this.commit(() => {
-      this.data.notified[key] = before
-    })
+    return this.put(this.data.notified, key, undefined)
   }
   /** Marks every key in one save: all of them are on file or none is, so a failed write cannot leave half of a notice's keys. */
   markAllNotified(keys: string[], now: number): boolean {
@@ -451,13 +424,7 @@ export class Sidecar {
   }
   /** Writes the entry; false when the gate said no or the disk refused (memory is then as it was), so the caller does not act on a count the file lacks. */
   setRepair(key: string, r: Repair): boolean {
-    if (!this.canWrite()) return false
-    const before = this.data.repairs[key]
-    this.data.repairs[key] = r
-    return this.commit(() => {
-      if (before === undefined) delete this.data.repairs[key]
-      else this.data.repairs[key] = before
-    })
+    return this.put(this.data.repairs, key, r)
   }
   clearRepair(key: string): void {
     if (!(key in this.data.repairs)) return
@@ -474,14 +441,7 @@ export class Sidecar {
   }
   markIngested(job: string, runId: string, now: number): boolean {
     // Gate first: a run id set in memory by a refused save would drop that run's result for good.
-    if (!this.canWrite()) return false
-    const key = `${job}.${runId}`
-    const before = this.data.ingested[key]
-    this.data.ingested[key] = now
-    return this.commit(() => {
-      if (before === undefined) delete this.data.ingested[key]
-      else this.data.ingested[key] = before
-    })
+    return this.put(this.data.ingested, `${job}.${runId}`, now)
   }
 
   /** Offers, in-flight entries, notes and notices older than 8 days go (S3.5). */

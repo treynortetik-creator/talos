@@ -34,8 +34,6 @@ export type BridgeConnCtx = {
   armSessionStopped(): void
   /** Runs the onBridgeGone hooks (the session module drops its busy and turn picture). */
   bridgeGone(): void
-  /** The lists the old bridge sent for its SDK threads are its own: a replacing hello drops them (its own beat sends them again). */
-  clearThreadLists(): void
   /** A hello from `by` replaced the connected bridge. */
   noteSupersede(by: string, quietMs: number): void
   /** A verified standby hello came in from `standby`: a replaced bridge that is still alive. */
@@ -58,8 +56,7 @@ export type BridgeConnCtx = {
 
 /**
  * Closes a socket that has not signed in, and marks it so nothing it sends afterwards is read. A close is a handshake:
- * until the peer answers it (or the library gives up, 30 s later) its frames keep arriving, and each one used to be
- * parsed, and a hello among them checked, logged and counted as a failure. One refusal is the end of the socket.
+ * until the peer answers it (or the library gives up, 30 s later) its frames keep arriving. One refusal is the end of the socket.
  */
 function refuseBridge(b: BridgeConn, code: number, reason?: string): void {
   b.refused = true

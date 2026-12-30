@@ -161,10 +161,6 @@ public struct NeedsYouPopupButton: Equatable, Sendable {
   /// As drawn: hidden characters shown.
   public var text: String
   public var action: NeedsYouPopupAction
-  public init(text: String, action: NeedsYouPopupAction) {
-    self.text = text
-    self.action = action
-  }
 }
 
 public struct NeedsYouPopupContent: Equatable, Sendable {

@@ -4,15 +4,9 @@
 // until the record is true the session can say hello for ever and never be typed into. The look reads the real pane pid, checks that
 // it is THIS thread's launch, and writes it down; nothing is started, nothing is stopped.
 //
-// The checks, all of which must hold (adoption checks the recorded pid and the pane; this has no recorded pid, so the launch's own
-// nonce stands in for it):
-//   - the entry is parked or failed, the thread is a dedicated thread, and the owner never stopped it (`stopped_why` owner);
-//   - the tmux session is the thread's (`t-<id>`, as the host names it) and its pane is running (probe: dead, gone or unreadable
-//     is not repaired);
-//   - the pane's pid leads its own process group and a process in that group holds the nonce the supervisor wrote for the last
-//     launch of this thread (workers/<id>/nonce): a pane of another name, another launch or another program fails here;
-//   - the pid the host attaches to is the one probed.
-// Where a step cannot be done (no nonce file, no way to read a process) the pane is left alone and the audit line says which step.
+// All the checks must hold (adoption checks the recorded pid and the pane; this has no recorded pid, so the launch's own nonce, which a
+// process in the pane's group must hold (workers/<id>/nonce), stands in for it): a pane of another name, another launch or another
+// program fails. Where a step cannot be done the pane is left alone and the audit line says which step.
 import type { PtyExit, WorkerEntryT } from '@talos-app/protocol'
 import { activeNow, monoOf, seedLastActive } from './worker-idle.ts'
 import * as status from './worker-status.ts'

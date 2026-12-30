@@ -2,8 +2,8 @@
 // (Settings, Other agents); with no sign-in there is Claude alone and nobody is asked. The name saved with a thread counts only while it is
 // offered; otherwise the thread starts nothing and says so, never Claude instead.
 import { type AgentModelT, type OfferedAgentT, otherAgent, type SupportedModelT } from '@talos-app/protocol'
-import { AGENTS, agentName, type SaidAgent, saidAgent } from './other-agents/agents.ts'
-import { AGENT_UNREAD_LINE, notSignedInLine } from './other-agents/whose.ts'
+import { AGENTS, agentName } from './other-agents/agents.ts'
+import { AGENT_UNREAD_LINE, notSignedInLine, type SaidAgent, saidAgent } from './other-agents/whose.ts'
 
 /** Which of Claude's own parts an agent's threads have, for the screens. Its name is its driver's. An agent with no row is not offered. */
 const SHOWN: Readonly<Record<string, Omit<OfferedAgentT, 'id' | 'name' | 'ready' | 'models'>>> = {

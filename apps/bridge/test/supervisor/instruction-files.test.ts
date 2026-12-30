@@ -4,7 +4,8 @@ import { describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { claudeMdExcludes, INSTRUCTION_FILE_CAP, instructionsText } from '../../src/worker/instruction-files.ts'
+import { THREAD_INSTRUCTION_FILE_CAP } from '@talos-app/protocol'
+import { claudeMdExcludes, instructionsText } from '../../src/worker/instruction-files.ts'
 import { testTempDir } from '../temp-dirs.ts'
 
 const tmp = () => {
@@ -67,7 +68,7 @@ describe('the text the session gets', () => {
     expect(got.skipped).toContain(`${join(d, 'CLAUDE.md')} (it is not a plain file)`)
     expect(got.text).toContain('Not read: ')
     const e = tmp()
-    put(join(e, 'CLAUDE.md'), `${'x'.repeat(INSTRUCTION_FILE_CAP)}AFTER-THE-CAP`)
+    put(join(e, 'CLAUDE.md'), `${'x'.repeat(THREAD_INSTRUCTION_FILE_CAP)}AFTER-THE-CAP`)
     const big = instructionsText(e, null, 'claude-md-and-agents-md')
     expect(big.text).not.toContain('AFTER-THE-CAP')
     expect(big.text).toContain('(cut here: an instruction file is read up to 64 KB, 256 KB in all)')

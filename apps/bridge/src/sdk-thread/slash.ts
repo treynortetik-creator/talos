@@ -197,12 +197,10 @@ export async function answerSlash(
   text: string,
   /** `owner`: the line came from the owner's own signed control (a wake the hub wrote with `by: owner`, or the bridge's request to
    * Main). Only that may sign in to a server. */
-  opts: { budgetMs?: number; now?: () => number; owner?: boolean } = {},
+  opts: { owner?: boolean } = {},
 ): Promise<SlashAnswer> {
-  const now = opts.now ?? Date.now
-  const started = now()
-  const message = { text, attachments: [] as unknown[] }
-  if (!isSlashCommand(message)) return { ok: false, text: SLASH_WORDS.notCommand }
+  const started = Date.now()
+  if (!isSlashCommand(text)) return { ok: false, text: SLASH_WORDS.notCommand }
   const body = text.trim().slice(1)
   const cut = body.search(/\s/)
   const name = cut < 0 ? body : body.slice(0, cut)
@@ -237,9 +235,7 @@ export async function answerSlash(
   }
   if (name === 'compact') return { ok: true, text: SLASH_WORDS.compacting }
   // the wait is what is left of the budget, so the whole answer lands before Main's bridge gives up
-  const said = await wait?.text(
-    Math.max(1, Math.min(SLASH_REPLY_MS, (opts.budgetMs ?? SLASH_TOTAL_MS) - (now() - started))),
-  )
+  const said = await wait?.text(Math.max(1, Math.min(SLASH_REPLY_MS, SLASH_TOTAL_MS - (Date.now() - started))))
   if (said) return { ok: true, text: said }
   // no words came: a listed command was sent; an unlisted one, with nothing from the CLI, is told it is not there
   return has ? { ok: true, text: SLASH_WORDS.sent(name) } : { ok: false, text: SLASH_WORDS.unknown(name) }

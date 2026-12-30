@@ -12,6 +12,25 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, unreachable: 3 }
 export class Usage extends Error {}
 export class Unreachable extends Error {}
 
+/** Runs a script's main(): its return value is the exit code; a usage error or an unreached surface has its own. */
+export function runMain(main) {
+  main().then(
+    (code) => process.exit(code),
+    (e) => {
+      if (e instanceof Usage) {
+        console.error(`verify: ${e.message}`)
+        process.exit(EXIT.usage)
+      }
+      if (e instanceof Unreachable) {
+        console.error(`verify: SURFACE NOT REACHED: ${e.message}`)
+        process.exit(EXIT.unreachable)
+      }
+      console.error(`verify: unexpected error: ${e?.stack ?? e}`)
+      process.exit(EXIT.failed)
+    },
+  )
+}
+
 export function evidenceRoot(env = process.env) {
   // the macOS folder every account can write (the owner's choice); joined, not typed out, because the personal-data check refuses a literal /Users/<name>
   return env.TALOS_VERIFY_EVIDENCE_ROOT || ['', 'Users', 'Shared', 'talos-verify-evidence'].join('/')
@@ -60,14 +79,9 @@ export function parseArgs(argv, { repeatable = [], booleans = [] } = {}) {
 
 // ---- WCAG 2.x contrast (what the skill's colour check measures) ---------------------------------------------------------
 
-/** "rgb(r, g, b)" / "rgba(r, g, b, a)" / "#rrggbb" to [r, g, b, a]; null when it is none of those (a named or color() value). */
+/** "rgb(r, g, b)" / "rgba(r, g, b, a)" to [r, g, b, a]; null when it is none of those (a named or color() value). */
 export function parseColour(s) {
   const t = String(s).trim()
-  const hex = /^#([0-9a-f]{6})$/i.exec(t)
-  if (hex) {
-    const n = Number.parseInt(hex[1], 16)
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 1]
-  }
   const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i.exec(t)
   if (!m) return null
   const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? Number.parseFloat(m[4]) / 100 : Number.parseFloat(m[4])
@@ -101,11 +115,10 @@ export function judgeContrast({ label, fg, bg, px, weight }) {
   const f = parseColour(fg)
   const b = parseColour(bg)
   if (!f || !b) return { label, ok: false, ratio: null, need: null, note: `cannot read colours (${fg} on ${bg})` }
-  const bgSolid = b[3] < 1 ? over(b, [255, 255, 255]) : b
-  const solid = over(f, bgSolid)
+  const solid = over(f, b)
   const large = px >= 24 || (px >= 18.66 && Number(weight) >= 700)
   const need = large ? 3 : 4.5
-  const ratio = contrastRatio(solid, bgSolid)
+  const ratio = contrastRatio(solid, b)
   return { label, ok: ratio >= need, ratio: Math.round(ratio * 100) / 100, need, note: large ? 'large text' : '' }
 }
 

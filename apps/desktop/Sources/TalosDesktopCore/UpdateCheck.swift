@@ -49,12 +49,10 @@ public enum UpdateCheck {
     return .specChanged
   }
 
-  /// The id as printed: a thread id (`WorkerSpec.isThreadId`) only, so no key in the file can put other text on the screen.
-  public static func printable(_ id: String) -> Bool { WorkerSpec.isThreadId(id) }
-
   /// The whole output: one line per row (by id), then the count.
   public static func lines(_ rows: [Row]) -> [String] {
-    let sorted = rows.filter { printable($0.id) }.sorted { $0.id < $1.id }
+    // a thread id only, so no key in the file can put other text on the screen
+    let sorted = rows.filter { WorkerSpec.isThreadId($0.id) }.sorted { $0.id < $1.id }
     var out = sorted.map { "\($0.id)  \($0.state.rawValue)" }
     let n = { (s: Set<State>) in sorted.filter { s.contains($0.state) }.count }
     out.append(

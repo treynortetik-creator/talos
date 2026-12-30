@@ -113,25 +113,23 @@ def agent_name(jsonl):
 def windows_projects():
     """On WSL, the Windows user's ~/.claude/projects (as /mnt/<drive>/...): Claude Code run from the Windows app (Titan's
     sessions) writes its transcripts there, not in the distro's home (found 2026-11-16: Titan's line read 0 runs). Asked of
-    Windows itself (cmd.exe), else the one /mnt/c/Users/* that has one; None off WSL or when it cannot be told.
-    TALOS_SPEND_WINDOWS_HOME (a test's) names the Windows home instead."""
+    Windows itself (cmd.exe), else the one /mnt/c/Users/* that has one; None off WSL or when it cannot be told."""
     try:
         with open("/proc/sys/kernel/osrelease", encoding="utf-8") as f:
             wsl = "microsoft" in f.read().lower()
     except OSError:
         wsl = False
-    if not (wsl or os.environ.get("WSL_DISTRO_NAME") or os.environ.get("TALOS_SPEND_WINDOWS_HOME")):
+    if not (wsl or os.environ.get("WSL_DISTRO_NAME")):
         return None
-    home = os.environ.get("TALOS_SPEND_WINDOWS_HOME")
-    if not home:
-        try:
-            out = subprocess.run(["cmd.exe", "/c", "echo %USERPROFILE%"], cwd="/mnt/c", capture_output=True, text=True,
-                                 timeout=10).stdout.strip()
-            m = re.fullmatch(r"([A-Za-z]):\\(.*)", out)
-            if m:
-                home = "/mnt/%s/%s" % (m.group(1).lower(), m.group(2).replace("\\", "/"))
-        except (OSError, ValueError, subprocess.SubprocessError):
-            home = None
+    home = None
+    try:
+        out = subprocess.run(["cmd.exe", "/c", "echo %USERPROFILE%"], cwd="/mnt/c", capture_output=True, text=True,
+                             timeout=10).stdout.strip()
+        m = re.fullmatch(r"([A-Za-z]):\\(.*)", out)
+        if m:
+            home = "/mnt/%s/%s" % (m.group(1).lower(), m.group(2).replace("\\", "/"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        home = None
     if not home:
         found = [d for d in glob.glob("/mnt/c/Users/*/.claude/projects") if os.path.isdir(d)]
         return found[0] if len(found) == 1 else None

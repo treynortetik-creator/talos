@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk'
 import {
   REWIND_WAKE_MS,
-  type SdkUsageEventT,
   WAKE_MAX_AGE_MS,
   WAKE_MAX_FUTURE_MS,
   type WakeFileT,
@@ -34,7 +33,6 @@ import {
   takeHandoff,
   takeWake,
   WakeNotices,
-  type WorkerEvent,
   writeNonce,
 } from '../worker-lifecycle/index.ts'
 import { type ExpiryLine, watchAuthExpiry } from './auth-expiry.ts'
@@ -82,20 +80,15 @@ export type SdkWiringPieces = {
   post: SdkThreadPort['post']
   clock: Clock
   queryFn?: SdkQueryFn
-  onEvent?: (e: WorkerEvent) => void
   options?: SdkThreadPort['options']
   proc?: SdkThreadPort['proc']
   bounds?: SdkThreadPort['bounds']
-  /** Where each turn's tokens go as a W0 usage event (default: only the token ledger takes them). */
-  onUsage?: (e: SdkUsageEventT) => void
   /** The token ledger, when the host opened it already (default: opened here). */
   ledger?: TokenLedger
   /** A session read `authentication_failed`: the line the owner is to be told, or null (auth-expiry.ts). */
   authExpired?: (thread: string) => ExpiryLine | null
   /** Every session message, for the flag that says Claude needs a sign-in. */
   signInHeard?: (m: SdkMessage) => void
-  /** Claude Code's projects folders the token ledger backfills from (default: `projects` in the login env's CLAUDE_CONFIG_DIR, else its `$HOME/.claude`). */
-  projectsRoots?: () => string[]
   /** The live bridge's hub socket: a tool ask of an SDK thread becomes the owner's card through it (owner-card.ts). None: every ask is denied at once. */
   hubSock?: string
   /** Test seam for the card's socket. */
@@ -208,7 +201,6 @@ export function createSdkRunner(p: SdkWiringPieces) {
       ledger,
       now: () => p.clock.now(),
       audit: p.audit,
-      ...(p.onUsage ? { emit: p.onUsage } : {}),
     }),
     ...(ownerCard
       ? {
@@ -232,7 +224,6 @@ export function createSdkRunner(p: SdkWiringPieces) {
           }),
         }
       : {}),
-    ...(p.onEvent ? { onEvent: p.onEvent } : {}),
     ...(p.options ? { options: p.options } : {}),
     ...(p.proc ? { proc: p.proc } : {}),
     ...(p.bounds ? { bounds: p.bounds } : {}),
@@ -286,12 +277,10 @@ export function createSdkRunner(p: SdkWiringPieces) {
   let prunedAt = Number.NEGATIVE_INFINITY
   let backfilledAt = Number.NEGATIVE_INFINITY
   // the sessions run with the login env, so their transcripts are under that env's config folder (checks.ts resolves it for the child)
-  const roots =
-    p.projectsRoots ??
-    (() => {
-      const dir = childConfigDir(p.loginEnv() ?? {})
-      return dir ? [join(dir, 'projects')] : []
-    })
+  const roots = () => {
+    const dir = childConfigDir(p.loginEnv() ?? {})
+    return dir ? [join(dir, 'projects')] : []
+  }
   const controls = { home: p.home, wallMs: () => p.clock.now(), audit: p.audit }
   /** When a thread's last slash command was taken: it is typed a moment later. */
   const typedAt = new Map<string, number>()

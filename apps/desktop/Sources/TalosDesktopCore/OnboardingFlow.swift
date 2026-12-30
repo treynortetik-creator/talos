@@ -194,8 +194,6 @@ public struct OnboardingFlow: Equatable, Sendable {
     case pairWords([String])
     case wordsMatch
     case wordsDontMatch
-    /// The answer to "Keep this Mac awake?": it goes into Settings' own switch, and setup ends.
-    case keepAwake(Bool)
     case pairConnected
     /// The phone was paired before and signed in again with this code: connected, with no words to answer.
     case pairSignedInAgain
@@ -244,8 +242,6 @@ public struct OnboardingFlow: Equatable, Sendable {
     case confirmWords
     /// The owner's no: the code is cancelled and nothing is connected.
     case declineWords
-    /// Turn Settings' keep-awake switch on or off.
-    case keepAwake(Bool)
     /// Setup is over: the Talos window opens on the agent's first hello.
     case finish
   }
@@ -781,17 +777,6 @@ public struct OnboardingFlow: Equatable, Sendable {
         return was == .waiting ? [.cancelSignIn] : []
       case .phone:
         return backToStart()
-      case .awake:
-        if start == .starting { return [] }
-        if restored {
-          step = .broughtBack
-          return []
-        }
-        // without a server there was no phone step: back to Start
-        if choseLocalSetup { return backToStart() }
-        step = .phone
-        pair = .starting
-        return []
       case .pair:
         step = .phone
         pair = .starting
@@ -976,11 +961,6 @@ public struct OnboardingFlow: Equatable, Sendable {
       guard step == .pair else { return [] }
       pair = .failed(message)
       return []
-
-    case .keepAwake(let on):
-      guard step == .awake, start != .starting else { return [] }
-      step = .hello
-      return [.keepAwake(on), .finish]
     }
   }
 

@@ -172,7 +172,6 @@ export async function pollDue(rt: HooksRuntime): Promise<void> {
   for (const c of listConns(rt)) {
     const mod = rt.module(c.integration)
     if (!mod.poll || c.status !== 'active') continue
-    if (!integrationEnabled(rt, c.integration)) continue // the global kill switch AND this integration's own flag
     const fresh = getConn(rt, c.id)
     if (fresh?.status !== 'active') continue
     if (stateOf(rt, c.id).next_at > rt.now()) continue

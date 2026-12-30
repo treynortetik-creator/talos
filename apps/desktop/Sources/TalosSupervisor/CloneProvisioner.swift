@@ -600,10 +600,7 @@ public struct CloneProvisioner: Sendable {
       return "Talos couldn't make a folder to unpack into: \(error.localizedDescription). Nothing was kept."
     }
     let file = staging + "/source.tar.gz"
-    func hash() -> String? {
-      let sum = ProcessRunner.run(["/usr/bin/shasum", "-a", "256", file], timeout: 120)
-      return sum.ok ? sum.out.split(separator: " ").first.map(String.init) : nil
-    }
+    func hash() -> String? { AutoUpdater.sha256(file) }
     if !takeKept(keep, to: file) || hash() != sha256 {
       unlink(keep)
       unlink(file)

@@ -252,20 +252,20 @@ describe('a bridge that is stopping hands nothing over', () => {
   test(
     'stop waits for a read_inbound result that is still on its way to the agent, so the claim is not stranded by a park',
     async () => {
-      // server.ts tells the bridge when a read_inbound response is handed to the transport (resultPending / resultWritten). A
+      // server.ts tells the bridge when a read_inbound response is handed to the transport (results.add / results.written). A
       // stop that began in between waits for that write, within a cap, before the session's process goes.
       const { hh } = await setup()
       const sent = await hh.app.sendMessage('trip', 'read, but the answer is still being written')
       await waitFor(() => (hh.bridge.router?.store.unclaimed('trip').length ?? 0) === 1, 4000, 'the route')
       const worker = await startWorkerBridge(hh)
-      worker.resultPending('req-1')
+      worker.results.add('req-1')
       const r = JSON.parse((await worker.callTool('read_inbound', {})).content[0]?.text ?? '{}')
       expect(r.messages).toHaveLength(1) // claimed
       expect(hh.bridge.router?.store.claimedBy(sent.client_msg_id as string)).toBe('worker:trip')
       const stopping = worker.stop().then(() => 'stopped')
       // timing-ok: negative window, from stop() starting: shorter than the code's own 1 s cap on the write, so stop is still waiting
       expect(await Promise.race([stopping, sleep(300).then(() => 'waiting')])).toBe('waiting')
-      worker.resultWritten('req-1')
+      worker.results.written('req-1')
       expect(await stopping).toBe('stopped')
     },
     HARNESS_START_MS + t(30_000),

@@ -21,7 +21,7 @@ public enum CheckNowRequest {
     case ignore(Reason)
   }
 
-  /// `now` in wall seconds. `ts` is an ISO-8601 string, or a number of seconds or of milliseconds since 1970.
+  /// `now` in wall seconds. `ts` is an ISO-8601 string.
   public static func evaluate(_ data: Data, now: Double) -> Verdict {
     guard data.count <= maxBytes else { return .ignore(.tooBig) }
     guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .ignore(.notAnObject) }
@@ -36,10 +36,6 @@ public enum CheckNowRequest {
   }
 
   static func time(_ raw: Any?) -> Double? {
-    if let s = raw as? String { return ISOTime.parse(s) }
-    guard let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
-    let x = n.doubleValue
-    guard x.isFinite, x > 0 else { return nil }
-    return x > 1e11 ? x / 1000 : x
+    (raw as? String).flatMap(ISOTime.parse)
   }
 }

@@ -13,12 +13,12 @@ import { bridgeRoutes } from './bridge.ts'
 import { bridgePeerRoutes } from './bridge-peers.ts'
 import { handleClaim } from './claim.ts'
 import { applyInboxUpdate } from './inbox.ts'
-import { type HookResponse, handleHookRequest, idle } from './ingest.ts'
+import { handleHookRequest, idle } from './ingest.ts'
 import { PEER_BODY_MAX_BYTES } from './peer.ts'
 import { peerLinkRoutes } from './peer-link-routes.ts'
 import { markDelivered } from './route.ts'
 import { createRuntime, runtimeFor, startTicking, tick } from './runtime.ts'
-import { type BodyRead, MAX_BODY_BYTES } from './types.ts'
+import { type BodyRead, type HookResponse, MAX_BODY_BYTES } from './types.ts'
 
 export { createRuntime, idle, runtimeFor, tick }
 
@@ -121,10 +121,7 @@ function hookRoutes(): Hono<AppEnv> {
         allow: 'POST',
         'content-type': 'application/json',
       })
-    const headers: Record<string, string> = {}
-    c.req.raw.headers.forEach((v, k) => {
-      headers[k.toLowerCase()] = v
-    })
+    const headers: Record<string, string> = Object.fromEntries(c.req.raw.headers)
     const ip = clientIp(c)
     const declared = Number(headers['content-length'])
     return send(
@@ -132,7 +129,6 @@ function hookRoutes(): Hono<AppEnv> {
       await handleHookRequest(rt, {
         integration: c.req.param('integration'),
         connId: c.req.param('connId'),
-        method: c.req.method,
         headers,
         url: c.req.url,
         ip,

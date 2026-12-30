@@ -41,7 +41,6 @@ export class WorkerTransport implements Transport {
     private readonly store: WorkerStore,
     private readonly log: Logger,
     private readonly now: () => number,
-    private readonly statusAckWaitMs = STATUS_ACK_WAIT_MS,
   ) {
     // Main was restarting when the agent read: the hub hears of it on the next welcome (and keeps it itself while the relay is away)
     this.seen = new HeldSeen((f) => hub.fire(f))
@@ -90,7 +89,7 @@ export class WorkerTransport implements Transport {
     if (!this.hub.connected) return false
     const link = this.hub.welcomeCount
     if (this.deafHubOn === link) return this.hub.fire(frame) // this hub answers no status: as before, fire and forget
-    const a = await this.hub.out(frame, this.statusAckWaitMs)
+    const a = await this.hub.out(frame, STATUS_ACK_WAIT_MS)
     // no answer while the same connection stayed up: the hub is an older one
     if (a.code === 'timeout' && this.hub.connected && this.hub.welcomeCount === link) this.deafHubOn = link
     // only the hub's own "not sent" counts: a lost or missing answer (an older hub gives none for a frame it took) is not a refusal

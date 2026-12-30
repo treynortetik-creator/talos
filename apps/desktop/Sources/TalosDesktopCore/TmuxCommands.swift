@@ -152,16 +152,8 @@ public struct TmuxCommands: Equatable, Sendable {
     base + ["capture-pane", "-p", "-J", "-S", "-\(lines)", "-t", paneTarget]
   }
 
-  /// Raw bytes as hex (`send-keys -H`), so nothing is interpreted as a key name.
-  public func sendBytes(_ bytes: [UInt8]) -> [String] {
-    base + ["send-keys", "-t", paneTarget, "-H"] + bytes.map { String(format: "%02x", $0) }
-  }
-
   /// `1` when the pane is in a mode (copy mode after a wheel scroll): `send-keys` then goes to the mode, not the agent.
   public func paneInMode() -> [String] { base + ["display-message", "-p", "-t", paneTarget, "#{pane_in_mode}"] }
-
-  /// Leaves copy mode (or any mode) in our pane.
-  public func cancelMode() -> [String] { base + ["send-keys", "-t", paneTarget, "-X", "cancel"] }
 
   /// Leaves copy mode (only when the pane is in one) and sends the bytes, as ONE tmux invocation. Two invocations leave a gap:
   /// a wheel-up landing between `send-keys -X cancel` and `send-keys -H` puts the pane back in copy mode and the key goes to
@@ -176,13 +168,8 @@ public struct TmuxCommands: Equatable, Sendable {
     ] + bytes.map { String(format: "%02x", $0) }
   }
 
-  /// Literal text with no key-name parsing (`-l`). The Enter goes separately: a program reads one chunk as a paste.
-  public func sendLiteral(_ text: String) -> [String] {
-    base + ["send-keys", "-t", paneTarget, "-l", "--", Self.literalArg(text)]
-  }
   /// `n` Backspace keys in one invocation: each deletes the character before the cursor, and none does anything at the start of the box.
   public func sendBackspaces(_ n: Int) -> [String] { base + ["send-keys", "-t", paneTarget] + Array(repeating: "BSpace", count: n) }
-  public func sendEnter() -> [String] { base + ["send-keys", "-t", paneTarget, "Enter"] }
 
   /// What a `…UnlessInMode` send prints, and all it prints: `inModeMarker` when the pane was in a mode and nothing was sent,
   /// `sentMarker` after the keys went. Anything else (nothing at all, both, other words) is a send nobody can vouch for.

@@ -24,15 +24,12 @@ talos_machine() {
 # Shared by scripts/gate.sh and scripts/ci-local.sh, so the gate and CI pick a factor by one rule. Every test budget is multiplied
 # by TALOS_TEST_TIME_FACTOR (vitest.config.ts, apps/bridge/scripts/test-parallel.ts, the testkit's t(ms)); one set already wins.
 #   factor = max(core floor, clamp(n, 1, 4)), n = ceil(load / cores), raised to 2 once load / cores passes 0.5
-#   half    the lead's choice (2026-12-03): past half a process per core the budgets double. A false refusal costs ~40 min of gate
-#           and a requeue; a longer budget only lets a real hang fail a few minutes later.
-#   core floor  3 on 4 cores or fewer, else 1 (the rule from before the load term: a factor is never lower than that was).
-#   load        the larger of the 1- and 5-minute load averages, read once when the gate or the CI job starts. A load average counts
-#               the processes wanting a core, so load / cores is about how many times slower than idle a CPU-bound test runs. The
-#               1-minute figure alone drops within a minute of a CI run ending and hides a load that is still there; the 5-minute
-#               one alone lags a load that has just started. Taking the larger errs toward a longer budget, which only delays a
-#               real hang being caught, where a short one fails a good test (4 gate refusals on 11-25 at a load of 40 to 140 on 18
-#               cores, at factor 1: heavy-lock 66 s against 60, ci-runner 46.7 s against 30).
+#   half        past half a process per core the budgets double: a false refusal costs ~40 min of gate, a longer budget only lets a
+#               real hang fail a few minutes later.
+#   core floor  3 on 4 cores or fewer, else 1.
+#   load        the larger of the 1- and 5-minute load averages, read once at the start: the 1-minute one alone drops soon after a
+#               CI run ends and hides a load still there, the 5-minute one alone lags a load that just started. The larger errs
+#               toward a longer budget, which only delays a real hang being caught.
 #   cap 4       a budget four times as long still catches a hang; past that a hang costs more than the flake does.
 # The cores this process may use: nproc honours a CPU affinity limit (taskset), getconf does not and is the fallback where there is
 # no nproc (macOS). Apple silicon counts its efficiency cores too, and tests on them run several times slower: an M1 Air reports 8

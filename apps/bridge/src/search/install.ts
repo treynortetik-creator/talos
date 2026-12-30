@@ -9,36 +9,32 @@ import { SearchIndexer } from './indexer.ts'
 import { createQuery } from './query.ts'
 import { ensureSchema, probeFts5 } from './schema.ts'
 
-type Installed = { indexer: SearchIndexer | null; fts5: boolean }
-const installed = new WeakMap<HistoryStore, Installed>()
+const installed = new WeakMap<HistoryStore, SearchIndexer | null>()
 
 export type InstallOpts = {
   log?: { warn(msg: string, f?: Record<string, unknown>): void }
-  /** Test seam: replaces the FTS5 start probe (a shim that fails it). */
-  probe?: (store: HistoryStore) => boolean
 }
 
 export function installSearchIndex(store: HistoryStore, opts: InstallOpts = {}): void {
   if (installed.has(store)) return
-  const fts5 = (opts.probe ?? ((s) => probeFts5(s.db)))(store)
-  if (!fts5) {
-    installed.set(store, { indexer: null, fts5: false })
+  if (!probeFts5(store.db)) {
+    installed.set(store, null)
     return
   }
   try {
     ensureSchema(store.db)
   } catch {
-    installed.set(store, { indexer: null, fts5 })
+    installed.set(store, null)
     return
   }
   const indexer = new SearchIndexer(store, opts.log)
-  installed.set(store, { indexer, fts5 })
+  installed.set(store, indexer)
   store.onWrite(indexer.listen)
 }
 
 /** The indexer `installSearchIndex` registered for this store (null when FTS5 is missing). */
 export function indexerFor(store: HistoryStore): SearchIndexer | null {
-  return installed.get(store)?.indexer ?? null
+  return installed.get(store) ?? null
 }
 
 export type SearchServiceOpts = InstallOpts & {
@@ -46,10 +42,8 @@ export type SearchServiceOpts = InstallOpts & {
   budgetMs?: number
   /** Live bridge: run reconcile every 30 s (and quickly while behind). Headless processes only index through the listener. */
   live?: boolean
-  tickMs?: number
   /** The bridge's own media folder: text attachments in it are indexed (P1). Unset = no file contents. */
   mediaDir?: string
-  fileTickMs?: number
 }
 
 export type SearchServiceHandle = SearchService & {
@@ -77,14 +71,8 @@ export function createSearchService(store: HistoryStore, opts: SearchServiceOpts
   const schedule = (ms: number) => {
     if (stopped) return
     timer = setTimeout(() => {
-      let more = false
-      try {
-        more = tick()
-      } catch {
-        stopped = true // the store is closed
-        return
-      }
-      schedule(more ? 250 : (opts.tickMs ?? 30_000))
+      const more = tick()
+      schedule(more ? 250 : 30_000)
     }, ms)
     ;(timer as { unref?: () => void }).unref?.()
   }
@@ -94,7 +82,7 @@ export function createSearchService(store: HistoryStore, opts: SearchServiceOpts
   const scheduleFiles = (ms: number) => {
     if (stopped || !files) return
     fileTimer = setTimeout(() => {
-      const idle = opts.fileTickMs ?? FILE_TICK_MS
+      const idle = FILE_TICK_MS
       let next = idle
       try {
         const t0 = now()
@@ -109,7 +97,7 @@ export function createSearchService(store: HistoryStore, opts: SearchServiceOpts
   }
   if (opts.live && indexer) {
     schedule(0)
-    scheduleFiles(opts.fileTickMs ?? FILE_TICK_MS)
+    scheduleFiles(FILE_TICK_MS)
   }
   return {
     available: Boolean(indexer && q),

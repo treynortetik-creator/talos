@@ -21,12 +21,9 @@ import { claim, effectiveState, listPending, readClaimedByToolUse, sameArguments
 export const HOOK_EVENTS = ['pre-tool-use', 'post-tool-use', 'post-tool-use-failure'] as const
 export type HookEvent = (typeof HOOK_EVENTS)[number]
 
-/** `hook <event>` after the script name. Returns undefined for anything else. */
+/** The event named by the first argument after `hook`. Returns undefined for anything else. */
 export function parseHookArgv(argv: string[]): HookEvent | undefined {
-  const i = argv.indexOf('hook')
-  if (i < 0) return undefined
-  const e = argv[i + 1]
-  return (HOOK_EVENTS as readonly string[]).includes(e as string) ? (e as HookEvent) : undefined
+  return (HOOK_EVENTS as readonly string[]).includes(argv[0] as string) ? (argv[0] as HookEvent) : undefined
 }
 
 export const HOOK_STDIN_MAX = 16 * 1024 * 1024
@@ -49,8 +46,6 @@ export type HookDeps = {
   paths: AppPaths
   now: () => number
   warn?: (message: string) => void
-  /** `TALOS_APP_BRIDGE` from the hook's environment. */
-  live: boolean
 }
 
 const deny = (reason: string): HookOutput => ({
@@ -211,11 +206,9 @@ function post(event: 'post-tool-use' | 'post-tool-use-failure', stdin: string, d
 }
 
 /**
- * One hook call. `TALOS_APP_BRIDGE` other than 1: no output at all (scheduled `claude -p` jobs are untouched). The gate
- * turns every error into a deny; the post hooks turn it into silence.
+ * One hook call. The gate turns every error into a deny; the post hooks turn it into silence.
  */
 export function runHook(event: HookEvent, stdin: string, d: HookDeps): HookOutput {
-  if (!d.live) return undefined
   if (event === 'pre-tool-use') {
     try {
       return preToolUse(stdin, d)

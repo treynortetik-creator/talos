@@ -33,9 +33,6 @@ export class EventQueue {
   requeue(events: QueuedEvent[]): void {
     this.q = [...events, ...this.q].slice(-MAX_QUEUED_EVENTS)
   }
-  get size(): number {
-    return this.q.length
-  }
 }
 
 /** What the hooks change and the state builder reads. */
@@ -118,9 +115,5 @@ export class PromptTracker {
   /** The turn ended: nothing it asked can still be open. */
   closeAll(): void {
     for (const id of [...this.open.keys()]) this.closed(id)
-  }
-
-  get size(): number {
-    return this.open.size
   }
 }

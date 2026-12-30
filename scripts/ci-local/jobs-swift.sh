@@ -179,6 +179,7 @@ mobile_swift_steps() { # mobile_swift_steps <log>: the Swift packages, the gener
   local log="$1" pkg dest
   JOB_HELD=1 JOB_RED=""
   mkdir -p "$CACHE/swiftpm"
+  # A package taken out here (or below) comes out of fp_phone in scripts/gate.sh too: a push takes those from this job's record.
   # ci-swift-retry.sh now runs the command once: no test runs twice (scripts/ci-no-retries.test.ts). The first red step stops the
   # job; every step after it is a NOT RUN line (job_step)
   for pkg in BridgeGuard TalosAudioCore TalosCrashCore TalosPushCore TalosRelayCore; do

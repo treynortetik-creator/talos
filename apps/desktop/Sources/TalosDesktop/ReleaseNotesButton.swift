@@ -15,9 +15,6 @@ final class ReleaseNotesCenter: ObservableObject {
   private var opening = false
   /// Which press an answer belongs to: one that was forgotten meanwhile is dropped.
   private var press = 0
-  /// Tests replace these two: neither the network nor the browser is touched.
-  var isMissing: @Sendable (URL) async -> Bool = { await ReleaseNotesCenter.pageIsMissing($0) }
-  var openURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
   func open(_ notes: ReleaseNotes) async {
     guard !opening, known == notes, let url = notes.url else { return }
@@ -25,13 +22,13 @@ final class ReleaseNotesCenter: ObservableObject {
     opening = true
     press += 1
     let mine = press
-    let missing = await isMissing(url)
+    let missing = await Self.pageIsMissing(url)
     // the button this was pressed on is gone, or stands for another release now: no page and no message
     guard mine == press else { return }
     opening = false
     if missing {
       problem = ReleaseNotesCopy.missing(notes.version)
-    } else if !openURL(url) {
+    } else if !NSWorkspace.shared.open(url) {
       problem = ReleaseNotesCopy.noBrowser
     }
   }

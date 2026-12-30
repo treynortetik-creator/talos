@@ -41,7 +41,6 @@ private final class OldSessionHost: PtyHost, @unchecked Sendable {
   func sendDialogKey(_ key: DialogKey) -> SendOutcome { base.sendDialogKey(key) }
   func visibleRows() -> [String]? { [] }
   func lastOutputAt() -> Date? { nil }
-  func terminate(graceSeconds: Double) { base.terminate(graceSeconds: graceSeconds) }
   func close() { base.close() }
   func detach() { lock.withLock { _detached += 1 } }
   func clientActivity() -> Double? { nil }

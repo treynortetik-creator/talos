@@ -340,10 +340,8 @@ public final class AutoUpdater: @unchecked Sendable {
 
   /// This process moved the checkout (or is about to) and has not handed it to the swap yet: its pending record is its own.
   var ownsPending: Bool {
-    switch phase {
-    case .final: return true
-    default: return false
-    }
+    if case .final = phase { return true }
+    return false
   }
 
   /// When the next look is due: `checkEvery` after `base`, moved by up to `checkJitter` either way. The wait for a release that failed

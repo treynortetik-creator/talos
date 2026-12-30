@@ -72,10 +72,8 @@ enum OnboardingFonts {
   }
 
   static func font(family: String, size: CGFloat, weight: NSFont.Weight) -> Font {
-    register()
-    let base = NSFontDescriptor(fontAttributes: [.family: family])
-    let d = base.addingAttributes([.traits: [NSFontDescriptor.TraitKey.weight: weight]])
-    if let f = NSFont(descriptor: d, size: size), f.familyName == family { return Font(f) }
+    let f = nsFont(family: family, size: size, weight: weight)
+    if f.familyName == family { return Font(f) }
     // not installed (a stripped bundle): the closest system look, never a crash
     return family == "Cinzel" ? .system(size: size, weight: Font.Weight(weight), design: .serif) : .system(size: size, weight: Font.Weight(weight))
   }
@@ -94,9 +92,9 @@ extension Font.Weight {
   }
 }
 
-/// A pill: 44 pt tall at least, the mock's primary (orange), quiet (grey, for a button that is not lit yet) or outline.
+/// A pill: 44 pt tall at least, the mock's primary (orange; grey while not lit) or outline.
 struct PillStyle: ButtonStyle {
-  enum Kind { case primary, quiet, outline }
+  enum Kind { case primary, outline }
   var kind: Kind = .primary
   var height: CGFloat = 44
   var padding: CGFloat = 28

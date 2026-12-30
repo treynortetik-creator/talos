@@ -1,8 +1,6 @@
 // `talos-app errors list|show|close` (docs/ERRORS.md): what a builder, or the owner, runs to read the problem folder.
 // Everything printed is data from a report. The output says so first, and each value is cleaned again on the way out in
 // case a file was edited by hand.
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { sanitizeExternal, Ulid } from '@talos-app/protocol'
 import type { CliIO } from '../cli-main.ts'
 import { localTime } from '../clock-meta.ts'
@@ -10,6 +8,7 @@ import type { BridgeEnv } from '../config.ts'
 import { say } from '../owner-words.ts'
 import { redact } from '../redact.ts'
 import type { RelayHttp } from '../relay-http.ts'
+import { ownerZone } from '../router/owner-zone.ts'
 import {
   closeProblem,
   findProblem,
@@ -31,16 +30,6 @@ class ErrorsCliError extends Error {}
 /** Where a problem came from, as `list` prints it: `web/auto`, `relay/owner`, or `install:<name> from another install`. */
 const from = (p: StoredProblem) =>
   p.source === 'install' ? `install:${one(p.install ?? '?', 32)} from another install` : `${p.source}/${p.kind}`
-
-/** The owner's timezone from config.json, or undefined (the computer's own zone is used then). */
-function ownerZone(home: string): string | undefined {
-  try {
-    const z = (JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')) as { timezone?: unknown }).timezone
-    return typeof z === 'string' && z ? z : undefined
-  } catch {
-    return undefined
-  }
-}
 
 /** A stored time as UTC with the owner's local time beside it (Pantheon's audit: UTC alone was hard to read). */
 const both = (iso: string, zone: string | undefined) => {

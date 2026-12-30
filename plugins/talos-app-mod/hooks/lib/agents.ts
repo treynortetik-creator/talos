@@ -198,7 +198,7 @@ export function parseTee(text: string | undefined, now: number, sessionId?: stri
 }
 
 /** Task id and end status from a `session.append` row that is a background task's notification, or undefined. */
-export function taskNotificationOf(e: unknown): { id: string; status: string; durationMs?: number } | undefined {
+export function taskNotificationOf(e: unknown): { id: string; status: string } | undefined {
   if (!isObj(e)) return undefined
   const origin = isObj(e.origin) ? e.origin : {}
   const message = isObj(e.message) ? e.message : {}
@@ -206,12 +206,7 @@ export function taskNotificationOf(e: unknown): { id: string; status: string; du
   if (task) {
     const id = idOf(task.id)
     if (!id) return undefined
-    const d = task.durationMs
-    return {
-      id,
-      status: str(task.status) ?? 'completed',
-      ...(typeof d === 'number' && Number.isFinite(d) && d >= 0 ? { durationMs: d } : {}),
-    }
+    return { id, status: str(task.status) ?? 'completed' }
   }
   if (origin.kind !== 'task-notification') return undefined
   // The notification row's text: `<task-notification><task-id>…</task-id><status>…</status>…` (SMOKE S-A5).
@@ -356,10 +351,6 @@ export class AgentTracker {
   reset(): void {
     this.agents.clear()
     this.shells.clear()
-  }
-
-  get size(): number {
-    return this.agents.size + this.shells.size
   }
 
   /**

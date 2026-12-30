@@ -21,7 +21,7 @@ import {
   sha256Hex,
   shownHash,
 } from '@talos-app/protocol'
-import { approvedCard, decidedAgainSince, decidedCard } from './card-decisions.ts'
+import { decidedAgainSince, decidedCard } from './card-decisions.ts'
 import { checkResolve } from './cards.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import type { BridgeFeatures } from './features.ts'
@@ -56,7 +56,6 @@ export type CardsCtx = {
   isStopped(): boolean
   expireCard(card: CardT): void
   agentConfig(): ReturnType<Hub['agentConfig']>
-  nativeApproveCard(body: unknown): string | undefined
   putCardBackToPending(cardId: string, reason: string, deferred?: Array<() => void>): void
 }
 
@@ -293,8 +292,7 @@ export const cardsFrames = {
    * The Mac refused a card decision before acting on it: put the card back to pending so the next tap, from any device,
    * can work. The relay marked the card resolved when it queued the tap, so ANY refusal of that frame must undo it: a
    * clock that is off (`stale`), not pinned, bad signature, step-up, a permission card, an older Mac that cannot parse a
-   * native Approve, and whatever code a later Mac adds. A list of codes that roll back was tried first and left every
-   * code not on it as a card resolved here and pending on the Mac, which nobody could answer.
+   * native Approve, and whatever code a later Mac adds.
    *
    * Keep the Mac's own update and any newer decision. A repeated refusal can arrive after a lost ack.
    * If only the refusal arrived and it says the card is closed, end the wait on every device.
@@ -311,11 +309,6 @@ export const cardsFrames = {
       if (card?.state === 'resolved' && !card.resolution && !card.result) closeCard(this, cardId, frame.code)
       this.cardJudged(cardId, true)
     } else this.putCardBackToPending(cardId, 'resolve_rejected')
-  },
-
-  /** The card a stored native.act frame approves, or undefined for a reply or a body this build cannot read. */
-  nativeApproveCard(this: CardsCtx, body: unknown): string | undefined {
-    return approvedCard(body)
   },
 
   /**

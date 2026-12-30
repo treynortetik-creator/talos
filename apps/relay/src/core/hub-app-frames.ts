@@ -14,9 +14,9 @@ import { configFrames } from './hub-config.ts'
 import { errName } from './hub-helpers.ts'
 import type { HistoryCtx } from './hub-history.ts'
 import { historyFrames } from './hub-history.ts'
-import type { AppConn, AppHandler, HubDeps } from './hub-types.ts'
+import type { AppConn, HubDeps } from './hub-types.ts'
 import { FrameRejected } from './hub-types.ts'
-import { isScheduleOwnerType, type ScheduleRouter } from './schedules.ts'
+import type { ScheduleRouter } from './schedules.ts'
 import type { StoredFrame } from './store.ts'
 import type { TermRouter } from './term.ts'
 import { setSleep } from './thread-use.ts'
@@ -25,7 +25,6 @@ import { mkFrame } from './util.ts'
 /** What the app-frame switch uses of Hub, and nothing else. Hub builds it in its constructor. */
 export type AppFramesCtx = {
   d: HubDeps
-  appHandlers: Map<string, AppHandler[]>
   chatCtx: ChatCtx
   cardsCtx: CardsCtx
   configCtx: ConfigCtx
@@ -116,7 +115,6 @@ export const appFrames = {
       case 'schedule.control':
       case 'heartbeat.test': {
         if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return
-        if (!isScheduleOwnerType(frame.type)) return
         return this.schedules.onOwnerFrame(a.id, frame as never, raw)
       }
       case 'thread.read': {
