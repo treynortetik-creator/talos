@@ -1,11 +1,7 @@
-// The ONLY place the `X-Test-Session` header exists. Production entry points never import this file; the relay
-// refuses to boot if it is installed outside NODE_ENV=test, and WP8 checks that the production bundle answers
-// `X-Test-Session` with 401 (spec 5.4).
-//
-// It is faithful where the contract suites depend on it: bridge hello and bridge HTTP signatures are REALLY verified
-// (pass the key the relay trusts), `key_id` must match, nonces are single use, step-up tokens are single use and bound
-// to a purpose, and the WS upgrade guard checks the session header and the Origin. So a relay wired to test-auth passes
-// `defineRelayContract` exactly when its own logic is right.
+// The ONLY place the `X-Test-Session` header exists. Production entry points never import this file; the relay refuses to boot if it is
+// installed outside NODE_ENV=test, and WP8 checks that the production bundle answers the header with 401 (spec 5.4).
+// Bridge hello and bridge HTTP signatures are REALLY verified, `key_id` must match, nonces and step-up tokens are single use (a token is
+// bound to a purpose), and the WS guard checks the session header and the Origin: a relay wired to it passes only when its own logic is right.
 import {
   BRIDGE_HTTP_SKEW_S,
   type BridgeKeyPair,

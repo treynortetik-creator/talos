@@ -85,6 +85,8 @@ export type ToolAskContext = {
   noCard?: { main(): string | undefined; settings(): string[]; closed(): string[] | undefined; inbox?: string }
   /** Does the background helper with this `agentID` still run? Absent or unsure: false. */
   helperRuns?(agentId: string): boolean
+  /** An approval waits now, or was just answered (before its call runs): the file must know (rerun.ts `waits`). */
+  askChanged?(): void
 }
 
 const READ_ONLY = new Set(['Read', 'Glob', 'Grep', 'LS'])
@@ -418,6 +420,7 @@ export function createToolAsks(
       try {
         if (toolName === 'ExitPlanMode') raised = true // a plan is put to the owner; an approval for a tool call is not an answer to him
         sink.ask(ask)
+        ctx.askChanged?.()
       } catch {
         // the card could not be made: the ask must not hang
         if (waiting.has(toolUseID)) {
@@ -476,6 +479,7 @@ export function createToolAsks(
       }
       if (decision === 'acceptForSession')
         for (const u of w.ask.updates) if (u.type === 'setMode') ctx.setMode?.(u.mode)
+      ctx.askChanged?.()
       // as T3 passes it: the CLI's own suggestions, whatever they are (the ask carries them, with warnings, for the owner to see)
       w.settle(
         permissionResultFromDecision({

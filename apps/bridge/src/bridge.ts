@@ -499,6 +499,7 @@ export class Bridge {
           },
           onFrame: (raw, frame) => {
             if (frame.type === 'ack') (this.ctx.transport as LiveTransport).onAck(frame.ref, frame.seq)
+            else if (frame.type === 'replay.request') this.ctx.session.resendLists(frame.ids)
             else this.inbound?.onFrame(raw, frame)
           },
           onBadFrame: (raw, message) => this.inbound?.onBadFrame(raw, message),

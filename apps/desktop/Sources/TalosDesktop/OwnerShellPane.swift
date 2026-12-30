@@ -210,7 +210,7 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
       for (id, shells) in threads where shells.tabs.isEmpty { threads[id] = nil }
       // a pane that could not get its first shell (a limit) is not kept either: a later report of the slot tries again
       threads[thread] = Shells()
-      if !spawn(in: thread, takeKeyboard: false) { threads[thread] = nil }
+      if !spawn(in: thread, asked: false, takeKeyboard: false) { threads[thread] = nil }
       layoutTabs()
     } else if switched {
       layoutTabs()
@@ -298,17 +298,29 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
 
   // MARK: what only the owner can do (clicks on the native strip)
 
-  @objc private func plusPressed(_ sender: Any?) {
+  @objc private func plusPressed(_ sender: Any?) { startAnother(NSApp?.currentEvent) }
+
+  /// + and a tab give their shell the keyboard when a person pressed them, never when an agent's click did (or an Accessibility press,
+  /// which has no event of its own: the last one AppKit handed out is then another or an old one).
+  private func isPersons(_ press: NSEvent?) -> Bool {
+    guard let press, [.leftMouseUp, .keyDown, .keyUp].contains(press.type), press.window == nil || press.window === container.window
+    else { return false }
+    return ProcessInfo.processInfo.systemUptime - press.timestamp < 1 && SyntheticInputGuard.origin(of: press) == .human
+  }
+
+  private func startAnother(_ press: NSEvent?) {
     guard let thread = showing else { return }
-    spawn(in: thread, takeKeyboard: true)
+    spawn(in: thread, asked: true, takeKeyboard: isPersons(press))
     layoutTabs()
   }
 
-  @objc private func tabPressed(_ sender: NSButton) {
-    guard let thread = showing, threads[thread]?.tabs.contains(where: { $0.id == sender.tag }) == true else { return }
-    threads[thread]?.selected = sender.tag
+  @objc private func tabPressed(_ sender: NSButton) { select(sender.tag, NSApp?.currentEvent) }
+
+  private func select(_ id: Int, _ press: NSEvent?) {
+    guard let thread = showing, threads[thread]?.tabs.contains(where: { $0.id == id }) == true else { return }
+    threads[thread]?.selected = id
     layoutTabs()
-    if let v = selectedTab(thread)?.view, !v.isHidden { v.window?.makeFirstResponder(v) }
+    if isPersons(press), let v = selectedTab(thread)?.view, !v.isHidden { v.window?.makeFirstResponder(v) }
   }
 
   @objc private func closePressed(_ sender: NSButton) {
@@ -330,15 +342,15 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
   }
 
   /// Starts one more login shell for `thread`. Only `source` decides what runs, where and with which environment.
-  /// `takeKeyboard` is also "the owner asked" (+): a start the page asked for is held to `ShellPane.maxPageStarts`.
+  /// `asked`: by a press of +. A start the page asked for is held to `ShellPane.maxPageStarts`.
   @discardableResult
-  private func spawn(in thread: String, takeKeyboard: Bool) -> Bool {
+  private func spawn(in thread: String, asked: Bool, takeKeyboard: Bool) -> Bool {
     guard var shells = threads[thread] else { return false }
     guard shells.tabs.count < ShellPane.maxTabsPerThread, liveShells < ShellPane.maxShells else {
       if shells.tabs.isEmpty { say(Self.fullNote) }
       return false
     }
-    if !takeKeyboard {
+    if !asked {
       let now = source.now()
       pageStarts.removeAll { now.timeIntervalSince($0) >= ShellPane.pageStartWindow }
       guard ShellPane.pageMayStart(now: now, earlier: pageStarts) else {
@@ -427,7 +439,9 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
       strip.removeArrangedSubview(v)
       v.removeFromSuperview()
     }
-    for (_, shells) in threads { for t in shells.tabs { t.view.isHidden = true } }
+    // the one in front is not hidden even for a moment: AppKit takes the keyboard from a view that is hidden
+    let front = showing.flatMap(selectedTab)
+    for (_, shells) in threads { for t in shells.tabs where t !== front { t.view.isHidden = true } }
     guard let thread = showing, let shells = threads[thread] else { cover.isHidden = true; return }
     if revealed != shells.selected { revealed = nil }
     let selected = selectedTab(thread)
@@ -524,7 +538,8 @@ final class OwnerShellPane: NSObject, LocalProcessTerminalViewDelegate {
     /// The terminal views of a thread's tabs, in order: what a test types into, the way AppKit hands a typed line to the view.
     func viewsForTest(_ thread: String) -> [SafeTerminalView] { tabsForTest(thread).map(\.view) }
     var shellCountForTest: Int { threads.values.reduce(0) { $0 + $1.tabs.count } }
-    func pressPlusForTest() { plusPressed(nil) }
+    func pressPlusForTest(_ press: NSEvent? = nil) { startAnother(press) }
+    func pressTabForTest(_ tab: Tab, _ press: NSEvent) { select(tab.id, press) }
   #endif
 }
 

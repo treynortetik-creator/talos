@@ -34,6 +34,10 @@ export const GO_ON = {
         return `${name} was cut off while a helper worked for it, and Talos can't tell how far that got.`
       case 'answer':
         return `${name} was cut off while it sent you an answer, and Talos can't tell whether that was sent.`
+      case 'ok_command':
+        return `${name} was waiting for your OK for a command when Talos restarted.`
+      case 'ok_step':
+        return `${name} was waiting for your OK when Talos restarted.`
       case 'twice':
         return `${name} was cut off twice, so its work is unfinished.`
       case 'old':

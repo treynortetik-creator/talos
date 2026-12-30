@@ -555,6 +555,27 @@ describe('canUseTool on every query', () => {
     expectDeny(await job.answer)
   })
 
+  it('a turn that waited for the owner’s OK for a command is told as that after a restart, also with a reply behind it', async () => {
+    const { r, c, f } = await running({ toolAsks: seen() })
+    const use = (id: string, name: string, input: object) => ({ type: 'tool_use', id, name, input })
+    const step = [use('t1', 'Bash', { command: 'ls' }), use('t2', 'mcp__talos-app__reply', { text: 'Done.' })]
+    c.say({ type: 'assistant', parent_tool_use_id: null, message: { content: step } } as never)
+    await flush()
+    startCanUseTool(f, 'Bash', { command: 'ls' }, { toolUseID: 't1' })
+    const cut = structuredClone(stored(r))
+    ans(r, 't1', 'accept')
+    for (const [s, why] of [
+      [cut, 'ok_command'],
+      [{ ...cut, turn: { ...cut?.turn, work: 'command' } }, 'command'], // Talos can't tell how far that one got
+      [stored(r), 'answer'],
+    ] as const) {
+      const next = rig()
+      ;(next.store as MemStore).map.set('trip', { ...(s as StoredSdk), start: null })
+      await next.runner.restore()
+      expect(stored(next)?.entry.cut_turn).toMatchObject({ goes_on: false, why })
+    }
+  })
+
   it('keeps asks of one thread apart from another thread', async () => {
     const t = seen()
     const r = rig({ threads: [FAKE_THREAD, WORK], toolAsks: t })

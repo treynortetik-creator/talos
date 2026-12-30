@@ -139,8 +139,7 @@ struct OsSandboxParityTests {
     let base = try #require(recipe["entries"] as? [[String: Any]])
     var absolutes: [String] = []
     defer { for d in absolutes { try? FileManager.default.removeItem(atPath: d) } }
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     try Self.build(base, in: t, absolutes: &absolutes)
     var input = OsSandbox.Input(
       talosHome: t.root + "/TalosHome", userHome: t.root + "/UserHome", folder: t.root + "/Agent", claudeDir: t.root + "/UserHome/.claude",
@@ -170,8 +169,7 @@ struct OsSandboxParityTests {
     let baseBridge = input.trustedBridge
     var cases: [String: Any] = ["the plain tree": refusal(t, [], baseBridge)]
     for c in try #require(recipe["cases"] as? [[String: Any]]) {
-      let ct = try SbxTree()
-      defer { ct.cleanup() }
+      let ct = try SbxTree(); defer { ct.cleanup() }
       try Self.build(base + (try #require(c["entries"] as? [[String: Any]])), in: ct, absolutes: &absolutes)
       let bridge = c.keys.contains("trustedBridge") ? trusted(c["trustedBridge"], ct) : baseBridge.map { OsSandbox.TrustedBridge(bun: ct.root + "/" + String($0.bun.dropFirst(t.root.count + 1)), bridgeDir: ct.root + "/" + String($0.bridgeDir.dropFirst(t.root.count + 1)), bunInTemp: $0.bunInTemp) }
       cases[try #require(c["name"] as? String)] = refusal(ct, c["launchArgs"] as? [String] ?? [], bridge, writable: c["writableRoots"] as? [String] ?? [], folder: c["folder"] as? String ?? "Agent", loadsProject: c["loadsProject"] as? Bool ?? true)
@@ -192,8 +190,7 @@ struct OsSandboxParityTests {
     // the locked MCP file of each case of the recipe: its text (the root as a token) and the names left out, or the refusal
     var mcp: [String: Any] = [:]
     for c in try #require(recipe["mcpCases"] as? [[String: Any]]) {
-      let ct = try SbxTree()
-      defer { ct.cleanup() }
+      let ct = try SbxTree(); defer { ct.cleanup() }
       try Self.build(base + (try #require(c["entries"] as? [[String: Any]])), in: ct, absolutes: &absolutes)
       let env = (c["env"] as? [String: String] ?? [:]).mapValues { Self.filled($0, ct.root) }
       let bridge = trusted(recipe["trustedBridge"], ct)
@@ -221,8 +218,7 @@ struct OsSandboxParityTests {
     func byCodeUnit(_ a: [String]) -> [String] { a.sorted { Array($0.utf16).lexicographicallyPrecedes(Array($1.utf16)) } }
     var mcpFold: [String: Any] = [:]
     for c in try #require(recipe["mcpFoldCases"] as? [[String: Any]]) {
-      let ct = try SbxTree()
-      defer { ct.cleanup() }
+      let ct = try SbxTree(); defer { ct.cleanup() }
       try Self.build(base + (try #require(c["entries"] as? [[String: Any]])), in: ct, absolutes: &absolutes)
       let ctx = OsSandboxMcp.ContextInput(
         talosHome: ct.root + "/TalosHome", userHome: ct.root + "/UserHome", folder: ct.root + "/Agent", env: [:],
@@ -236,8 +232,7 @@ struct OsSandboxParityTests {
     }
     var mcpDeny: [String: Any] = [:]
     for c in try #require(recipe["mcpDenyCases"] as? [[String: Any]]) {
-      let ct = try SbxTree()
-      defer { ct.cleanup() }
+      let ct = try SbxTree(); defer { ct.cleanup() }
       try Self.build(base + (try #require(c["entries"] as? [[String: Any]])), in: ct, absolutes: &absolutes)
       let files = OsSandboxMcp.mcpConfigFiles((c["args"] as? [String] ?? []).map { Self.filled($0, ct.root) }, cwd: ct.root + "/Agent")
       let rules = OsSandboxMcp.lockedMainDenyRules(
@@ -270,8 +265,7 @@ struct OsSandboxParityTests {
 @Suite("OS sandbox: the settings it builds")
 struct OsSandboxSettingsTests {
   @Test func aProtectedNameThatIsAlreadyALinkIsEmittedByWhereItLeads() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     try t.protectedHome()
     try FileManager.default.removeItem(atPath: t.home + "/devices.json")
     try t.file("Other/real.json")
@@ -282,8 +276,7 @@ struct OsSandboxSettingsTests {
   }
 
   @Test func theBlockAndEnvAreMergedAndAnOldSandboxKeepsOnlyItsNetwork() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     try t.protectedHome()
     let p = try OsSandbox.settings(t.input())
     let out = OsSandbox.with(
@@ -305,8 +298,7 @@ struct OsSandboxSettingsTests {
   }
 
   @Test func aConfigFileOnDiskThatCannotBeReadKeepsTheLastStateAndAnAbsentOneIsOff() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     #expect(OsSandbox.switchState(talosHome: t.home) == .off)
     // never on before: a broken file is off
     try t.file("Home/config.json", "{ not json")
@@ -335,8 +327,7 @@ struct OsSandboxSettingsTests {
 
   /// The record is trusted only as a plain file in a real folder: a pipe is never opened (this would hang), a link, a folder or a second name is no record.
   @Test func aRecordThatIsAPipeALinkAFolderOrHasASecondNameIsNoRecordAndIsNeverOpened() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     let dir = t.home + "/config-history"
     let rec = t.home + "/" + OsSandbox.switchRecordName
     try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -373,8 +364,7 @@ struct OsSandboxSettingsTests {
 
   /// Writing: never through a linked or non-folder, one report for an on that could not be kept, and only the record's own entry is removed.
   @Test func theRecordIsNeverWrittenThroughALinkAndAnOnThatCouldNotBeKeptIsReported() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     let dir = t.home + "/config-history"
     let real = t.home + "/real-folder"
     try FileManager.default.createDirectory(atPath: real, withIntermediateDirectories: true)
@@ -409,8 +399,7 @@ struct OsSandboxSettingsTests {
 @Suite("OS sandbox: a start is refused, in one plain line")
 struct OsSandboxRefusalTests {
   @Test func aHardLinkMadeBeforeTheStartIsRefusedNamingTheFileAndTheFix() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     try t.protectedHome()
     try t.hardLink("Home/config.json")
     let line = "config.json has another name on this disk (a hard link); remove the other link, then start again"
@@ -420,8 +409,7 @@ struct OsSandboxRefusalTests {
 
   /// The bridge's word that a hook's card is open (issue 1890) is checked like the other files between it and the app.
   @Test func aLinkForAThreadsHookCardFileIsRefused() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     try t.protectedHome()
     try t.file("Home/workers/atlas/hook-card.json", "{}")
     #expect(OsSandbox.preflight(talosHome: t.home) == nil, "control: the plain file is fine")
@@ -432,8 +420,7 @@ struct OsSandboxRefusalTests {
   }
 
   @Test func aFolderLinkThatLeadsOutsideTheKitReleaseIsRefusedAndOneIntoItIsNot() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     try t.protectedHome()
     try t.file("Kit/hooks/stop.sh")
     try t.file("Else/hooks/x.sh")
@@ -445,8 +432,7 @@ struct OsSandboxRefusalTests {
   }
 
   @Test func aDeepTreeBeyondTheCapIsRefusedNeverSkipped() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     var budget = 3
     try t.file("Home/launch/a")
     try t.file("Home/launch/b")
@@ -475,8 +461,7 @@ struct OsSandboxCommandTests {
   }
   @Test func aUserHookThatIsALinkIntoTheSessionFolderIsRefusedAndOneToAFileOutsideIsAllowed() throws {
     // the recipe cannot place this hook (its root is a temp folder, and a user hook there is refused whatever it is), so the check is called with no temp roots
-    let t = try tree()
-    defer { t.cleanup() }
+    let t = try tree(); defer { t.cleanup() }
     try t.file("Agent/tools/hook.sh")
     try t.file("Kit/outside.sh")
     try t.link("Home/bin/in.sh", to: t.agent + "/tools/hook.sh")
@@ -490,8 +475,7 @@ struct OsSandboxCommandTests {
   /// A folder whose path has a space in it (a real folder made here, `Fx ROOT/Agent`): the folder variable is replaced inside one word, so the path
   /// stays one word, and the kit-link check still tells the kit's links from a folder of the same name.
   @Test func aFolderWithASpaceInItsPathStillRunsTheKitsOwnCommandsThroughItsLinksAndRefusesWhatLeavesThem() throws {
-    let t = try tree(spaced: true)
-    defer { t.cleanup() }
+    let t = try tree(spaced: true); defer { t.cleanup() }
     #expect(t.agent.contains(" "))
     try t.file(".claude/settings.json", #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/hooks/stop.sh"},{"type":"command","command":"\"${CLAUDE_PROJECT_DIR}\"/hooks/stop.sh"},{"type":"command","command":"bash \"$CLAUDE_PROJECT_DIR/scripts/x.sh\""}]}]}}"#, under: t.agent)
     guard case .ready = t.prepare() else { Issue.record("the kit's own commands are refused in a folder with a space: \(t.prepare())"); return }
@@ -509,8 +493,7 @@ struct OsSandboxCommandTests {
   }
 
   @Test func theKeychainsRuleNamesTheTargetWhenTheFolderIsItselfALink() throws {
-    let t = try tree()
-    defer { t.cleanup() }
+    let t = try tree(); defer { t.cleanup() }
     let lib = t.root + "/UserHome/Library"
     try FileManager.default.createDirectory(atPath: lib + "/Moved", withIntermediateDirectories: true)
     try t.link("UserHome/Library/Keychains", to: lib + "/Moved")
@@ -552,8 +535,7 @@ struct OsSandboxLeadTests {
   }
 
   @Test func aLinkInPlaceOfALeadHookAndAMissingRecordAreRefused() throws {
-    let t = try lead()
-    defer { t.cleanup() }
+    let t = try lead(); defer { t.cleanup() }
     try FileManager.default.removeItem(atPath: t.agent + "/.claude/hooks/board-stop.sh")
     try t.link("Agent/.claude/hooks/board-stop.sh", to: t.root + "/Clone/kit/templates/lead/board-stop.sh")
     guard case .refused = t.prepare() else { Issue.record("a link was allowed"); return }
@@ -568,8 +550,7 @@ struct OsSandboxLeadTests {
 @Suite("OS sandbox: one start")
 struct OsSandboxStartTests {
   @Test func theExcludesFileIsWrittenForTheSessionAndAPlantedLinkIsNeverWrittenThrough() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     try t.protectedHome()
     guard case .ready(let p) = t.prepare() else { Issue.record("refused"); return }
     let text = try String(contentsOfFile: t.home + "/sandbox/gitignore", encoding: .utf8)
@@ -596,8 +577,7 @@ struct OsSandboxLaunchTests {
   }
 
   @Test func guardsThatCannotBeReadOrAFileThatCannotBeWrittenStopMainRatherThanStartItWithoutTheLock() throws {
-    let (t, p) = try pieces()
-    defer { t.cleanup() }
+    let (t, p) = try pieces(); defer { t.cleanup() }
     let unreadable = GuardsSettings.applyingToMain(to: [], talosHome: home, sandbox: { .ready(p) }, read: { _ in Data("not json".utf8) })
     #expect(unreadable.refusal?.hasSuffix("and the extra lock on protected files (OS sandbox) is NOT active, so Main is not started") == true)
     #expect(unreadable.args.isEmpty)
@@ -611,8 +591,7 @@ struct OsSandboxLaunchTests {
   }
 
   @Test func aThreadSessionsSettingsCarryItAndASpecWithoutItIsRefused() throws {
-    let f = try FenceTree()
-    defer { f.cleanup() }
+    let f = try FenceTree(); defer { f.cleanup() }
     let t = try SbxTree()
     defer { t.cleanup() }
     try t.protectedHome()

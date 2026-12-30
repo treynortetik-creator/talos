@@ -89,7 +89,7 @@ export const FRAME_TABLE = {
   ping: row({ dirs: [A2R, R2A, B2R, R2B], pairing: 'both' }),
   pong: row({ dirs: [A2R, R2A, B2R, R2B], pairing: 'both' }),
   ack: row({ dirs: [R2A, B2R, R2B], pairing: 'out' }),
-  'replay.request': row({ dirs: [B2R] }),
+  'replay.request': row({ dirs: [B2R, R2B] }),
   error: row({ dirs: [A2R, R2A, B2R, R2B], pairing: 'out', code: true }),
   message: row({
     dirs: [A2R, R2B],
@@ -160,6 +160,8 @@ export const FRAME_TABLE = {
   'session.inventory': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),
   // one SDK thread's own `/` list: sent live to the apps whose hello listed session-thread-commands/1 (core/hub-bridge-frames.ts), never stored
   'session.thread_inventory': row({ dirs: [R2A, B2R], family: 'thread_commands' }),
+  // the lists above still hold (session-inventory-same/1): the relay renews its copies and asks for one it does not have with replay.request
+  'session.inventory_same': row({ dirs: [B2R], family: 'session' }),
   'session.control': row({ dirs: [A2R, R2B], signed: 'owner', durable: true, consume: 'result', family: 'session' }),
   'session.control.result': row({ dirs: [R2A, B2R], durable: true, family: 'session', toApps: true, code: true }),
   'session.list': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),

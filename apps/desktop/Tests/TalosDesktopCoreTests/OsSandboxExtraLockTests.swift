@@ -22,8 +22,7 @@ struct OsSandboxLinkedCheckoutTests {
   let tail = "is a linked checkout, and the setting is in its main checkout; change it there, use a normal checkout, or turn the extra lock off."
 
   @Test func aSandboxKeyInTheMainCheckoutsLocalSettingsRefusesTheStart() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     let (main, folder) = try linked(t)
     let file = try t.file("Main/.claude/settings.local.json", #"{"sandbox":{"excludedCommands":["git"]}}"#)
     let why = try #require(OsSandboxFolder.settingsProblem(folder, claudeDir: t.claudeDir, loadsProject: true, userHome: "/home/alex"))
@@ -34,15 +33,13 @@ struct OsSandboxLinkedCheckoutTests {
   }
 
   @Test func aGitFileNamingNothingAndAGitLinkAreRefusedWithoutTellingTheOwnerToRemoveThem() throws {
-    let missing = try SbxTree()
-    defer { missing.cleanup() }
+    let missing = try SbxTree(); defer { missing.cleanup() }
     try missing.file("Agent/.git", "gitdir: \(missing.root)/Nowhere/.git/worktrees/w\n")
     let a = try #require(OsSandboxFolder.settingsProblem(missing.agent, claudeDir: missing.claudeDir, loadsProject: true, userHome: "/home/alex"))
     #expect(
       a == "\(missing.agent) is a linked checkout Talos can't follow (\(missing.agent)/.git names a repository that cannot be followed); use a normal checkout or turn the extra lock off.",
       "\(a)")
-    let sym = try SbxTree()
-    defer { sym.cleanup() }
+    let sym = try SbxTree(); defer { sym.cleanup() }
     try sym.link("Agent/.git", to: sym.root + "/Elsewhere")
     let b = try #require(OsSandboxFolder.settingsProblem(sym.agent, claudeDir: sym.claudeDir, loadsProject: true, userHome: "/home/alex"))
     #expect(
@@ -65,20 +62,16 @@ struct OsSandboxUserEnvTests {
   }
 
   @Test func aRelativeRequireInNodeOptionsIsRefusedAndNamesTheKey() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     #expect(try problem(["NODE_OPTIONS": "--require ./hook.js"], t) == line(t, "NODE_OPTIONS"))
   }
 
   @Test func aPathTheSessionCanWriteIsRefused() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     #expect(try problem(["PYTHONPATH": t.agent + "/lib"], t) == line(t, "PYTHONPATH"))
-    let u = try SbxTree()
-    defer { u.cleanup() }
+    let u = try SbxTree(); defer { u.cleanup() }
     #expect(try problem(["BASH_ENV": "/tmp/rc.sh"], u) == line(u, "BASH_ENV"))
-    let v = try SbxTree()
-    defer { v.cleanup() }
+    let v = try SbxTree(); defer { v.cleanup() }
     #expect(try problem(["NODE_OPTIONS": "--require /private/tmp/hook.js"], v) == line(v, "NODE_OPTIONS"))
   }
 }
@@ -122,8 +115,7 @@ struct OsSandboxPathEditRulesTests {
   func allow(_ s: WorkerSpec) -> [String]? { (jsonObject(s.settingsJSON)?["permissions"] as? [String: Any])?["allow"] as? [String] }
 
   @Test func aThreadSpecBuiltBothWaysMatchesWhatTheCheckExpects() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
+    let t = try SbxTree(); defer { t.cleanup() }
     let p = try pieces(t)
     let rules = ["Edit(~/**)", "Bash(git status)"]
     let on = try spec(rules, p)

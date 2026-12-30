@@ -13,12 +13,9 @@ public struct Waited<T>: CustomStringConvertible {
   }
 }
 
-/// The one way the tests wait for something that should happen: `observe` is read every `poll` seconds until `done` holds for what it
-/// returned, or `timeout` seconds have passed, and once more at the limit. It returns the moment the condition holds, so a long limit costs
-/// time only when a test is failing anyway. (A fixed sleep and then a check is too short under load and too long on a quiet machine.)
-///
-/// `timeout` is stretched by `waitScale` (3 times the machine's time factor). `exact: true` is for a limit that is itself the test's point
-/// (a window in which something must NOT happen, or a limit the caller has already scaled).
+/// The one way the tests wait for something that should happen: `observe` is read every `poll` seconds until `done` holds, or `timeout`
+/// seconds have passed, and once more at the limit. It returns at once when it holds, so a long limit costs time only in a failing test.
+/// `timeout` is stretched by `waitScale` (3 times the machine's time factor). `exact: true`: the limit is itself the test's point.
 public func waitUntil<T>(
   timeout: Double = 15, poll: Double = 0.05, exact: Bool = false, observe: () -> T, _ done: (T) -> Bool
 ) -> Waited<T> {

@@ -295,6 +295,13 @@ export function wireInventory(inventory: SessionInventoryT, relayFeatures: reado
   if (!models || !relayFeatures.includes(SESSION_SUPPORTED_MODELS_FEATURE)) return rest
   return { ...rest, supported_models: models.map(({ line: _line, ...m }) => m) }
 }
+/** What of a list decides whether it is the one already sent: all but the time it is sent at. */
+export const inventoryKey = (inventory: SessionInventoryT): string => JSON.stringify({ ...inventory, at: '' })
+/** The lists sent whole in the frames of these ids still hold (SESSION_INVENTORY_SAME_FEATURE): only to a relay that lists the feature. */
+export const sessionInventorySameFrame = (
+  now: number,
+  same: { main: string } | { threads: string[] },
+): Of<'session.inventory_same'> => ({ ...env(now), type: 'session.inventory_same', ...same })
 export const sessionInventoryFrame = (now: number, inventory: SessionInventoryT): Of<'session.inventory'> => ({
   ...env(now),
   type: 'session.inventory',

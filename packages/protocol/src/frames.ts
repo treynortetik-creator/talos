@@ -758,6 +758,11 @@ export const SessionThreadInventoryFrame = frame('session.thread_inventory', {
   thread_id: ThreadId,
   inventory: SessionInventory,
 })
+/** The unchanged lists, each by the id of the frame that carried it whole on this connection: Main's, and the SDK threads'. Ephemeral. */
+export const SessionInventorySameFrame = frame('session.inventory_same', {
+  main: Ulid.optional(),
+  threads: z.array(Ulid).max(64).optional(),
+})
 export const SessionControlFrame = ownerFrame('session.control', {
   control_id: Ulid,
   thread_id: ThreadId,
@@ -1340,6 +1345,7 @@ export const frameSchemas = {
   'session.state': SessionStateFrame,
   'session.inventory': SessionInventoryFrame,
   'session.thread_inventory': SessionThreadInventoryFrame,
+  'session.inventory_same': SessionInventorySameFrame,
   'session.control': SessionControlFrame,
   'session.control.result': SessionControlResultFrame,
   'session.list': SessionListFrame,

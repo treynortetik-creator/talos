@@ -58,15 +58,31 @@ public struct BundleFacts: Equatable, Sendable {
   /// The Team ID it is signed with, nil when unsigned or unknown.
   public var team: String?
   public var running: Bool
+  /// Known to hold no code for this Mac (an Apple-chip copy that came to an Intel Mac): it can't start here.
+  public var cannotStartHere = false
 
-  /// Reads Contents/Info.plist (nothing else); nil when there is none.
-  public static func read(path: String, team: String?, running: Bool) -> BundleFacts? {
+  /// Whether this Mac has an Intel chip. Asked of the Mac, not of this process: one under Rosetta is Intel code on an Apple chip.
+  public static let onIntelMac: Bool = {
+    var arm: Int32 = 0
+    var size = MemoryLayout<Int32>.size
+    return sysctlbyname("hw.optional.arm64", &arm, &size, nil, 0) != 0 || arm == 0
+  }()
+
+  /// Reads Contents/Info.plist, and on an Intel Mac what the program is built for; nil when there is no Info.plist.
+  public static func read(path: String, team: String?, running: Bool, onIntelMac: Bool = onIntelMac) -> BundleFacts? {
     guard let data = FileManager.default.contents(atPath: path + "/Contents/Info.plist"),
       let d = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any]
     else { return nil }
     return BundleFacts(
       bundleID: d["CFBundleIdentifier"] as? String, shortVersion: d["CFBundleShortVersionString"] as? String,
-      buildVersion: d["CFBundleVersion"] as? String, hasCheckoutStamp: d["TalosCheckout"] != nil, team: team, running: running)
+      buildVersion: d["CFBundleVersion"] as? String, hasCheckoutStamp: d["TalosCheckout"] != nil, team: team, running: running,
+      cannotStartHere: onIntelMac && lacksIntelCode(path))
+  }
+
+  /// false when it can't be told.
+  private static func lacksIntelCode(_ path: String) -> Bool {
+    guard let built = CFBundleCopyExecutableArchitecturesForURL(URL(fileURLWithPath: path) as CFURL) as? [Int], !built.isEmpty else { return false }
+    return !built.contains(NSBundleExecutableArchitectureX86_64)
   }
 }
 
@@ -152,13 +168,14 @@ public enum AppMover {
   /// What to do with a Talos at the destination.
   enum Verdict: Equatable { case leave, replace, askFirst }
 
-  /// Only an older copy of this app (same bundle id, a known older version) is ever replaced. A source or development build (the owner's
+  /// Only an older copy of this app (same bundle id, a known older version) is ever replaced, or the same signer's of any version that
+  /// can't start on this Mac. A source or development build (the owner's
   /// own install.sh copy) is never touched. The same signer's copy is replaced; any other signer, or none, is asked about first.
   static func verdict(existing: BundleFacts, mine: BundleFacts) -> Verdict {
     guard existing.bundleID == bundleID, mine.bundleID == bundleID else { return .leave }
-    guard AppVersion.isOlder(existing, than: mine), !existing.hasCheckoutStamp else { return .leave }
-    if let a = existing.team, let b = mine.team, !a.isEmpty, a == b { return .replace }
-    return .askFirst
+    let sameSigner = existing.team.map { !$0.isEmpty && $0 == mine.team } ?? false
+    guard !existing.hasCheckoutStamp, AppVersion.isOlder(existing, than: mine) || (existing.cannotStartHere && sameSigner) else { return .leave }
+    return sameSigner ? .replace : .askFirst
   }
 
   /// Whether a path is the owner's Downloads folder or inside it (a folder that only starts with the same letters is not).
@@ -519,7 +536,7 @@ public enum AppMoveOffer {
     let name = (bundlePath as NSString).lastPathComponent
     if !otherInstanceRunning, let from = startedFrom ?? (reason == .temporary ? nil : bundlePath), let mine = facts(bundlePath), mine.bundleID == AppMover.bundleID,
       let same = [AppMover.destination(home: home, name: name), "/Applications/" + name].first(where: { at in
-        !sameApp(at, from) && facts(at).map { $0.bundleID == AppMover.bundleID && AppVersion.isSame($0, mine) } ?? false
+        !sameApp(at, from) && facts(at).map { $0.bundleID == AppMover.bundleID && AppVersion.isSame($0, mine) && !$0.cannotStartHere } ?? false
       })
     {
       relaunch(same, false)

@@ -92,8 +92,7 @@ struct AppMoverTests {
 
   /// The clean-VM failure: the bundle ships a few files 0444 and macOS refuses to clear the download flag on a file its owner can't write.
   @Test func aReadOnlyFileCarryingTheDownloadFlagMovesAndTheOriginalIsUntouched() throws {
-    let (w, src, dest, _) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, _) = try fresh(); defer { w.cleanUp() }
     let rel = "/Contents/Resources/talos-hooks"
     try FileManager.default.createDirectory(atPath: src + rel, withIntermediateDirectories: true)
     let ro = src + rel + "/hook.py"
@@ -116,8 +115,7 @@ struct AppMoverTests {
 
   /// Signing stays intact: a real ad hoc signed bundle with a read-only resource still verifies, deep and strict, after the move.
   @Test func aSignedBundleStillVerifiesAfterTheMove() throws {
-    let (w, src, dest, _) = try fresh()
-    defer { w.cleanUp() }
+    let (w, src, dest, _) = try fresh(); defer { w.cleanUp() }
     try FileManager.default.createDirectory(atPath: src + "/Contents/Resources", withIntermediateDirectories: true)
     let ro = src + "/Contents/Resources/claude-install.sh"
     try Data("#!/bin/sh\n".utf8).write(to: URL(fileURLWithPath: ro))
@@ -152,6 +150,19 @@ struct AppMoverTests {
     try w.app(dest, short: "0.2.0", build: "200", marker: "newer")
     #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b2") == .kept(at: dest, isTalos: true))
     #expect(w.marker(dest) == "newer" && w.trashed().isEmpty)
+  }
+
+  /// A Mac's apps were copied from an Apple-chip Mac to an Intel one: the Talos among them can't start there.
+  @Test(arguments: ["0.1.8", "0.2.0"]) func onAnIntelMacACopyWithoutIntelCodeIsReplacedWhateverItsVersion(_ version: String) throws {
+    let (w, src, dest, _) = try fresh(); defer { w.cleanUp() }
+    try w.app(dest, short: version, marker: "apple chip")
+    #expect(runTool("/usr/bin/lipo", ["/usr/bin/true", "-thin", "arm64e", "-output", dest + "/Contents/MacOS/Talos"]))
+    var s = w.seam(); s.facts = { BundleFacts.read(path: $0, team: w.teams[$0], running: false, onIntelMac: true) }
+    let r = AppMoveOffer.run(
+      bundlePath: src, home: w.home, isRelease: true, declinedBefore: false, otherInstanceRunning: false, ask: { _ in true },
+      move: { AppMover.move(from: $0, home: w.home, seam: s, tag: "i1") }, relaunch: { _, moved in #expect(moved) }, activateOther: {},
+      rememberDecline: {}, report: { _, _ in }, facts: s.facts)
+    #expect(r == .moved(dest) && w.marker(dest) == "new" && w.replaceAsked == 0)
   }
 
   @Test func aRunningOlderTalosIsQuitThenReplaced() throws {

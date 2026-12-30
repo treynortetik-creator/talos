@@ -114,8 +114,7 @@ struct ShellPaneGuiTests {
   // MARK: where and with what the shell starts
 
   @Test func aSignedInPageThatAsksGetsAShellInTheFolderThisMacNamesNotTheOneThePageNames() async throws {
-    let r = Rig()
-    defer { r.end() }
+    let r = Rig(); defer { r.end() }
     let trip = r.folder(for: "trip")
     r.signIn()
     #expect(r.page(r.slot("trip", extra: #","cwd":"/private/tmp""#)))
@@ -132,15 +131,12 @@ struct ShellPaneGuiTests {
   }
 
   @Test func aPageThatIsNotReadyOrNotSignedInOrInAHiddenWindowStartsNoShell() {
-    let r = Rig()
-    defer { r.end() }
+    let r = Rig(); defer { r.end() }
     r.page(r.slot("trip"))
     #expect(r.pane.shellCountForTest == 0, "not ready")
     r.page(#"{"type":"ready","shell_api":1,"features":[],"signed_in":false}"#)
     #expect(r.pane.shellCountForTest == 0 && r.pane.showing == nil, "ready but signed out")
-    let h = Rig(visible: false)
-    defer { h.end() }
-    h.signIn()
+    let h = Rig(visible: false); defer { h.end() }; h.signIn()
     h.page(h.slot("trip"))
     #expect(h.pane.shellCountForTest == 0 && h.pane.showing == nil, "a window that is not on screen")
   }
@@ -148,9 +144,7 @@ struct ShellPaneGuiTests {
   // MARK: no remote path to the shell
 
   @Test func noMessageThePageCanSendEverPutsAByteIntoAShell() async throws {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
+    let r = Rig(); defer { r.end() }; r.signIn()
     r.page(r.slot("trip"))
     await waitFor { r.up("trip") }
     // every message the bridge knows, from the fixtures the web app is built against
@@ -197,9 +191,7 @@ struct ShellPaneGuiTests {
     // every stand-in shell prints OSC 52 twice when it starts: "set the clipboard to …" and "send me the clipboard"
     let before = NSPasteboard.general.changeCount
     let held = NSPasteboard.general.string(forType: .string)
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
+    let r = Rig(); defer { r.end() }; r.signIn()
     r.page(r.slot("trip"))
     await waitFor { r.up("trip") }
     try? await Task.sleep(nanoseconds: 200_000_000)
@@ -214,9 +206,7 @@ struct ShellPaneGuiTests {
   }
 
   @Test func eachThreadKeepsItsOwnShellsAndClosingOneThreadLeavesTheOthers() async throws {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
+    let r = Rig(); defer { r.end() }; r.signIn()
     r.page(r.slot("trip"))
     r.pane.pressPlusForTest()
     r.page(r.slot("work"))
@@ -239,9 +229,7 @@ struct ShellPaneGuiTests {
   // MARK: off reaches the shells
 
   @Test func aSignedOutPageOrANewDocumentHidesThePaneAndSigningOutFromTheMacEndsEveryShell() async throws {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
+    let r = Rig(); defer { r.end() }; r.signIn()
     r.page(r.slot("trip"))
     r.page(r.slot("work"))
     await waitFor { r.up("trip") && r.up("work") }
@@ -274,9 +262,7 @@ struct ShellPaneGuiTests {
   }
 
   @Test func forgettingThisMacEndsEveryShell() async throws {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
+    let r = Rig(); defer { r.end() }; r.signIn()
     r.page(r.slot("trip"))
     await waitFor { r.up("trip") }
     let pid = try #require(r.pids("trip").first)
@@ -291,12 +277,29 @@ struct ShellPaneGuiTests {
 /// R1-3: an agent that can click and type in Talos (`screen_click`, `screen_type`) still cannot reach the owner's own login shell, which
 /// would run what it is given as the owner with no card. `docs/TERMINAL-PANE.md` "No remote path to the shell" stays true.
 extension ShellPaneGuiTests {
+  /// What is typed after a press of + or a tab goes to that shell, unless an agent pressed it: then the keyboard stays where it was.
+  @Test func plusAndATabGiveTheirShellTheKeyboardOnlyWhenAPersonPressedThem() throws {
+    let window = WebNSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 900), styleMask: [.titled], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let r = Rig(window: window); defer { r.end() }; r.signIn()
+    r.page(r.slot("trip"))
+    window.makeFirstResponder(r.wv)
+    r.pane.pressPlusForTest(try guiKey(.keyDown, in: window, pid: ownPid, token: 1))
+    #expect(r.pids("trip").count == 2 && window.firstResponder === r.wv)
+    r.pane.pressPlusForTest(try guiKey(.keyDown, in: window))
+    let tabs = r.pane.tabsForTest("trip"), views = r.pane.viewsForTest("trip")
+    #expect(tabs.count == 3 && window.firstResponder === views[2])
+    r.pane.pressTabForTest(tabs[0], try guiKey(.keyDown, in: window))
+    #expect(window.firstResponder === views[0])
+    window.makeFirstResponder(r.wv)
+    r.pane.pressTabForTest(tabs[1], try guiKey(.keyDown, in: window, pid: ownPid, token: 1))
+    #expect(!views[1].isHidden && window.firstResponder === r.wv)
+  }
+
   @Test func nothingAnAgentTypesOrClicksReachesTheOwnersShell() async throws {
     let window = WebNSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 900), styleMask: [.titled], backing: .buffered, defer: true)
     window.isReleasedWhenClosed = false
-    let r = Rig(window: window)
-    defer { r.end() }
-    r.signIn()
+    let r = Rig(window: window); defer { r.end() }; r.signIn()
     r.page(r.slot("trip"))
     await waitFor { r.up("trip") }
     let view = try #require(r.pane.viewsForTest("trip").first)

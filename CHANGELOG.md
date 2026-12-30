@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.95
+
+- **Terminal:** a new tab takes the keyboard right away. When an agent clicks a tab, your keyboard stays where you're typing.
+- **After an update**, a chat that was waiting for your OK says exactly that.
+- Your Mac sends much less while nothing changes: about 95 MB less a day in our measurement.
+- **New Mac:** if you move from a Mac with an Apple chip to one with Intel, you can install Talos right over the copy that doesn't start there.
+
 ## 0.1.94
 
 - **Pictures** you've seen before keep their place while a chat loads, so the text you're reading doesn't jump.

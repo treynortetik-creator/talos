@@ -89,6 +89,16 @@ export function turnNow(rec: Rec): Rec['turn'] {
   return rec.turn && work ? { ...rec.turn, work } : rec.turn
 }
 
+/** The turn as the file has it: with the approval it waits for now, its own and not a helper's. */
+function turnStored(rec: Rec): Rec['turn'] {
+  const turn = turnNow(rec)
+  const waits = rec.asks
+    .pending()
+    .map((id) => rec.asks.get(id))
+    .find((a) => a && a.kind === undefined && a.agentId === undefined)
+  return turn && waits ? { ...turn, waits: waits.toolName === 'Bash' ? 'ok_command' : 'ok_step' } : turn
+}
+
 /** What the store keeps of a session record. */
 export function storedOf(rec: Rec): StoredSdk {
   const background = rec.lostWork.length > 0 ? rec.lostWork : runningWork(rec)
@@ -107,7 +117,7 @@ export function storedOf(rec: Rec): StoredSdk {
     switchingUntil: rec.switchingUntil,
     ...(rec.holdSince !== null ? { holdSince: rec.holdSince } : {}),
     ...(rec.holdSince !== null && rec.owed && rec.messageAt !== null ? { messageAt: rec.messageAt } : {}),
-    turn: turnNow(rec),
+    turn: turnStored(rec),
     ...(rec.movedFrom ? { movedFrom: rec.movedFrom } : {}),
     ...(rec.owed && rec.startCancelled ? { startCancelled: true } : {}),
     ...(rec.owed && rec.rerunNext ? { rerunNext: true } : {}),

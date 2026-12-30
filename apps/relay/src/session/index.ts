@@ -100,6 +100,12 @@ export function register(services: RelayServices): void {
     lastInventory = ctx.raw
     return bus.toApps(ctx.raw)
   })
+  // Main's list still holds: the kept one goes to the apps again. Another one here (or none) and the Mac is asked to send it whole.
+  bus.onBridgeFrame('session.inventory_same', (frame, ctx) => {
+    if (!frame.main) return
+    if (lastInventory?.id === frame.main) return bus.toApps(lastInventory)
+    ctx.reply({ v: 1, type: 'replay.request', id: newUlid(), ids: [frame.main] })
+  })
   // the Mac's list of its sessions (`session.list`): kept for `ready` like the inventory, and passed to the apps.
   // It had no handler, so the bus dropped it and `ready` never carried the `session_list` the protocol promises.
   bus.onBridgeFrame('session.list', (frame, ctx) => {

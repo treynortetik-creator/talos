@@ -3,7 +3,7 @@
 // run's epoch. The bridge reads that file on its poll and sends the same `session.inventory` frame the tmux mod's list goes in, so the
 // app's picker needs nothing new. A file of another run is never read, and a bridge that finds no live Main sends nothing.
 import { join } from 'node:path'
-import { SessionInventory, type SessionInventoryT } from '@talos-app/protocol'
+import { SESSION_INVENTORY_SAME_FEATURE, SessionInventory, type SessionInventoryT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import * as frames from '../frames-out.ts'
 import { fileStamp, writeJsonAtomic } from '../fsutil.ts'
@@ -54,9 +54,10 @@ export function typedCheckInventory(ctx: BridgeContext): SessionInventoryT | und
   return readMainInventory(ctx.paths.home, sdkMainState(ctx.paths.home, now)?.epoch)
 }
 
-/** Sends Main's list to the app when it changed, and again on a beat. Run from the bridge's poll; never throws. */
+/** Sends Main's list to the app when it changed, and on a beat again, or that it is the same (SESSION_INVENTORY_SAME_FEATURE). Run from the bridge's poll; never throws. */
 export class MainInventoryFeed {
   private sent = ''
+  private sentId = ''
   private sentAt = Number.NEGATIVE_INFINITY
 
   private features: readonly string[] = []
@@ -71,6 +72,11 @@ export class MainInventoryFeed {
     this.sent = ''
   }
 
+  /** The relay does not have the list of this frame: it goes whole at the next poll. */
+  resend(ids: readonly string[]): void {
+    if (ids.includes(this.sentId)) this.sent = ''
+  }
+
   tick(): void {
     const { ctx } = this
     if (ctx.mode !== 'live' || !ctx.env?.mainSdk) return
@@ -82,11 +88,15 @@ export class MainInventoryFeed {
       if (!read) return
       this.kept = { from, list: read }
       const inv = frames.wireInventory(read, this.features)
-      const key = JSON.stringify([inv.commands, inv.supported_models])
+      const key = frames.inventoryKey(inv)
       if (key === this.sent && now - this.sentAt < MAIN_INVENTORY_BEAT_MS) return
-      const frame = frames.sessionInventoryFrame(now, { ...inv, at: new Date(now).toISOString() })
+      const same = key === this.sent && this.features.includes(SESSION_INVENTORY_SAME_FEATURE)
+      const frame = same
+        ? frames.sessionInventorySameFrame(now, { main: this.sentId })
+        : frames.sessionInventoryFrame(now, { ...inv, at: new Date(now).toISOString() })
       if (ctx.transport.sendEphemeral(frame)) {
         this.sent = key
+        if (!same) this.sentId = frame.id
         this.sentAt = now
       }
     } catch (e) {

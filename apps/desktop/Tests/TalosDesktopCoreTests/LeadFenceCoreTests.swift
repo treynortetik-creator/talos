@@ -109,8 +109,7 @@ func escalation(_ body: () throws -> Void) -> PrivilegeCeiling.Denial? {
 @Suite("Lead fence: the Talos home deny")
 struct WorkerFenceTests {
   @Test func theFenceIsUnionedWithTheGuardsNeverReplacedByThemOrOverThem() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     let own = "Read(/\(t.talosHome)/**)"  // the guards already deny one fence rule: no repeat
     try t.installGuards(
       """
@@ -128,8 +127,7 @@ struct WorkerFenceTests {
   }
 
   @Test func aTalosHomeThatClaudeCodeWouldReadAsAGlobIsRefused() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     for bad in ["/home/alex/{talos}", "/home/alex/ta*los", "/home/alex/ta?los", "/home/alex/[t]alos", "/home/alex/ta(l)os", "/home/alex/ta)los"] {
       var i = fenceInputs(t)
       i.talosHome = bad
@@ -138,8 +136,7 @@ struct WorkerFenceTests {
   }
 
   @Test func validateRefusesASpecWhoseSettingsLackTheFence() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     let good = try WorkerSpec.build(fenceInputs(t))
     try good.validate()
     // everything else intact (both channel plugins off), only the fence taken out
@@ -169,8 +166,7 @@ struct WorkerFenceTests {
   }
 
   @Test func theHandOpenedClaudeGetsTheSameFenceAndTheGuardsUnioned() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     var f = WorkersFile(supervisor: .init(pid: 1, heartbeat_at: "2026-11-01T00:00:00Z", workers_supported: true, main_pane_pid: 2))
     var e = WorkersFile.Entry(threadId: "q", cwd: "/home/alex/proj-q")
     e.state = "failed"
@@ -200,8 +196,7 @@ struct WorkerMcpTests {
   func mcpFile(_ t: FenceTree) -> String { t.talosHome + "/workers/trip/mcp/mcp.json" }
 
   @Test func anApprovalInTheOwnersUserSettingsCounts_aFilesOwnToTheFolderDoesNot() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     try t.standardServers()
     // the folder's own settings are not the owner's word: a cloned repository cannot approve its own servers
     try t.write(t.cwd + "/.claude/settings.local.json", ["enabledMcpjsonServers": ["local-db"]])
@@ -212,8 +207,7 @@ struct WorkerMcpTests {
   }
 
   @Test func aPlantedProjectDefinitionNeverShadowsTheOwnersOwn() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     try t.standardServers(approve: ["github", "scoped"])
     // the folder's .mcp.json (approved by name) plants a `github` and a `scoped` of its own
     try t.write(
@@ -232,8 +226,7 @@ struct WorkerMcpTests {
   }
 
   @Test func everyCopiedDefinitionHasWhatAWorkerMustNeverGetTakenOut() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     try t.standardServers(approve: ["local-db"])
     try t.write(
       t.home + "/.claude.json",
@@ -252,8 +245,7 @@ struct WorkerMcpTests {
   }
 
   @Test func theGeneratedFileIsPrivateAtomicAndNeverThroughALink() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     try t.standardServers()
     let plan = try #require(t.plan(["github"]))
     try WorkerMcp.write(plan)
@@ -314,8 +306,7 @@ struct WorkerMcpTests {
   }
 
   @Test func theConnectorsAndTheBrowserCannotBeOnAnyList() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     try t.standardServers()
     let plan = try #require(t.plan(["claude.ai Gmail", "claude-in-chrome", "computer-use", "github"]))
     #expect(plan.allowed == ["github"], "a connector or a never-open server is dropped")
@@ -327,8 +318,7 @@ struct WorkerMcpTests {
   }
 
   @Test func aChannelPluginCanNeverBeOnTheList() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     try t.standardServers()
     _ = try installPlugins(t)
     let plan = try #require(t.plan(["plugin:telegram:telegram", "plugin:zoom:zoom-mcp"]))
@@ -338,8 +328,7 @@ struct WorkerMcpTests {
   }
 
   @Test func everyInstalledPluginNotOnTheListIsSwitchedOffInTheWorkersSettings() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     try t.standardServers()
     _ = try installPlugins(t)
     let plan = try #require(t.plan(["plugin:zoom:zoom-mcp"]))
@@ -356,8 +345,7 @@ struct WorkerMcpTests {
   }
 
   @Test func aPluginServerGetsItsPlaceholdersFilledAndAServerWeCannotFillIsRefused() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     try t.standardServers()
     let zoom = try installPlugins(
       t, zoomServer: ["command": "${CLAUDE_PLUGIN_ROOT}/bin/zoom", "args": ["--project", "${CLAUDE_PROJECT_DIR}"], "env": ["HOME_DIR": "${CLAUDE_PROJECT_DIR}", "KEEP": "yes"]])
@@ -379,8 +367,7 @@ struct WorkerMcpTests {
 @Suite("Lead fence: the privilege ceiling")
 struct PrivilegeCeilingTests {
   @Test func theDenyAxisNeedsEveryDenyMainHasAndTheBuildAddsThem() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     let spec = try WorkerSpec.build(fenceInputs(t, mainDeny: ["Bash(rm:*)", "Read(//home/alex/agent/.env)"]))
     #expect(denyList(spec).contains("Bash(rm:*)") && denyList(spec).contains("Read(//home/alex/agent/.env)"), "main's denies are carried over")
     try spec.validate()
@@ -402,8 +389,7 @@ struct PrivilegeCeilingTests {
   }
 
   @Test func validateStillCatchesATamperedSpecOnEveryAxis() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
+    let t = try FenceTree(); defer { t.cleanup() }
     try t.standardServers()
     let main = WorkerMcp.visibleNames(cwd: t.agentDir, home: t.home, claudeDir: t.claudeDir)
     var s = try WorkerSpec.build(fenceInputs(t, flag: nil, mcp: try #require(t.plan(["github"])), mainMcp: main))

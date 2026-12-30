@@ -73,6 +73,11 @@ export type BridgeFramesCtx = {
   relabelQueued(): void
 }
 
+/** One SDK thread's `/` list to the apps that listed the feature. */
+function sendThreadList(apps: BridgeFramesCtx['apps'], text: string): void {
+  for (const a of apps.values()) if (a.authed && !a.limited && a.threadCommands) a.conn.send(text, true)
+}
+
 export const bridgeFrames = {
   async onBridgeFrameBuiltin(
     this: BridgeFramesCtx,
@@ -164,8 +169,18 @@ export const bridgeFrames = {
       case 'session.thread_inventory': {
         // sent now to the apps that listed the feature and kept in memory for one that connects later (thread-lists.ts); never durable or counted
         const text = JSON.stringify(raw)
-        this.ephemeral.threadLists.keep(frame.thread_id, text)
-        for (const a of this.apps.values()) if (a.authed && !a.limited && a.threadCommands) a.conn.send(text, true)
+        this.ephemeral.threadLists.keep(frame.thread_id, frame.id, text)
+        return sendThreadList(this.apps, text)
+      }
+      case 'session.inventory_same': {
+        // each kept list counts as sent again, whole, to the apps; the Mac is asked for one that is not here (Main's: session/index.ts)
+        const lost: string[] = []
+        for (const id of frame.threads ?? []) {
+          const text = this.ephemeral.threadLists.renew(id)
+          if (text) sendThreadList(this.apps, text)
+          else lost.push(id)
+        }
+        if (lost.length) this.sendBridge(mkFrame(this.d.clock, 'replay.request', { ids: lost }))
         return
       }
       case 'status': {

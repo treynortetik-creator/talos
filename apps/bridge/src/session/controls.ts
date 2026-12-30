@@ -89,6 +89,12 @@ export class SessionControls {
     this.liveReply.setRelayFeatures(features)
   }
 
+  /** The relay's `replay.request`: the `/` lists sent in these frames are not there (any more). */
+  resendLists(ids: readonly string[]): void {
+    this.mainInventory.resend(ids)
+    this.threadInventory.resend(ids)
+  }
+
   /** A reply is being sent to `thread` (tools/send.ts): the live text of an earlier start is never shown after it (#1720). */
   noteReplySent(thread: string): void {
     this.liveReply.noteReplySent(thread)

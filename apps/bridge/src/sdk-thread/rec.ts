@@ -293,6 +293,10 @@ export function recAsks(
         }
       },
       talosHome,
+      askChanged: () => {
+        const r = recs.get(id)
+        if (r?.turn) save(r)
+      },
     },
   )
 }

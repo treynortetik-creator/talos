@@ -12,14 +12,25 @@ export const KEPT_THREAD_LIST_MS = 120_000
 
 export class ThreadLists {
   mainTools?: string
-  private readonly kept = new Map<string, { text: string; at: number }>()
+  private readonly kept = new Map<string, { id: string; text: string; at: number }>()
 
   constructor(private readonly clock: Pick<Clock, 'now'>) {}
 
-  keep(threadId: string, text: string): void {
+  /** `id`: the frame's own, by which the Mac later says the list still holds. */
+  keep(threadId: string, id: string, text: string): void {
     this.kept.delete(threadId) // the newest is last
-    this.kept.set(threadId, { text, at: this.clock.now() })
+    this.kept.set(threadId, { id, text, at: this.clock.now() })
     if (this.kept.size > MAX_KEPT_THREAD_LISTS) this.kept.delete(this.kept.keys().next().value as string)
+  }
+
+  /** The Mac says the list of frame `id` still holds: it counts as sent now. Its text, or nothing when that frame is not here. */
+  renew(id: string): string | undefined {
+    for (const [threadId, k] of this.kept)
+      if (k.id === id) {
+        this.keep(threadId, id, k.text)
+        return k.text
+      }
+    return undefined
   }
 
   /** A new config from the Mac: a thread that is not in it is deleted, and its list with it. */

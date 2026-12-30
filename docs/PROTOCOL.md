@@ -268,7 +268,8 @@ be lost or reordered.
     take it back from the relay.
   - Once per device, not per message, it also sends `error{ref, code:'device_not_pinned', waiting:true}`: the relay adds the words as one
     system row and refuses nothing. An older relay ignores `waiting` and marks that one message `not_delivered` until it is delivered.
-- `replay.request{ids}` (bridge to relay only, 1-200 ids) is an optional hint with the same result as the re-send on hello.
+- `replay.request{ids}` (bridge to relay, 1-200 ids) is an optional hint with the same result as the re-send on hello. From the relay to the
+  bridge it asks for the `/` lists of a `session.inventory_same` (below) that the relay does not have.
 
 ## Ephemeral session frames
 
@@ -276,6 +277,12 @@ be lost or reordered.
 catch-up, no push. The relay keeps only the last of each in memory and hands it to a connecting app in
 `ready.session_state` / `ready.session_inventory` / `ready.session_agents`. A relay restart forgets them until the
 bridge sends again. Details: [CLAUDE-CODE.md](CLAUDE-CODE.md) C2.5.
+
+The bridge sends an unchanged `/` list (`session.inventory`, `session.thread_inventory`) again every 60 s. To a relay that lists
+`session-inventory-same/1` it sends one short `session.inventory_same {main?, threads?}` instead, with the ids of the frames that carried the
+lists whole on this connection. The relay treats each as sent again: it renews its copy and passes it to the apps. It answers
+`replay.request` with the ids it does not have, and the bridge sends those lists whole at its next poll. A list the bridge no longer has is
+not named, so it ages out as before.
 
 `session.agents` (the subagent panel, [SUBAGENTS.md](SUBAGENTS.md)) carries one `AgentsSnapshot`, replaced wholesale on
 every frame. It has its own cap below the frame limit: the snapshot's JSON may be at most `AGENT_LIMITS.frameBytes`

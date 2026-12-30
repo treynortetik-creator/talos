@@ -154,6 +154,13 @@ export const SESSION_TURN_THREAD_FEATURE = 'session-turn-thread/1'
 export const SESSION_THREAD_COMMANDS_FEATURE = 'session-thread-commands/1'
 
 /**
+ * Relay feature: this relay reads `session.inventory_same`, the bridge's short word that a `/` list it sent whole on this connection still
+ * holds, and answers `replay.request` for a list it does not have. Without it the bridge sends the whole list on every beat. The relay names
+ * it to a bridge that lists SESSION_THREAD_COMMANDS_FEATURE; no hello lists it.
+ */
+export const SESSION_INVENTORY_SAME_FEATURE = 'session-inventory-same/1'
+
+/**
  * Relay feature: this relay and the app it serves read `rate_limits[].used_usd`, `limit_usd` and `period` (the company spend
  * meter). Without it the bridge leaves the three fields out.
  */

@@ -18,6 +18,8 @@ export type TurnRecord = {
   last?: string
   /** Its background work ran at the last save, or ended in it: `command` or `helper` (background-tasks.ts `workOf`). */
   work?: string
+  /** At the last save a call waited for the owner's OK: `ok_command` or `ok_step`. In the file only. */
+  waits?: string
 }
 
 export const CUT_TWICE_LINE =
@@ -100,7 +102,9 @@ export function cutTurn(
     return
   }
   if (turn.tools || goesOn(rec)) {
-    const why = askWhy(rec, turn, nowMs, holds)
+    const cause = askWhy(rec, turn, nowMs, holds)
+    // only the words: what is asked, and what goes on by itself, is the same. Work that ran beside the wait is said first: how far it got is not known
+    const why = cause !== null && cause !== 'twice' && turn.waits ? (turn.work ?? turn.waits) : cause
     const at = new Date(nowMs).toISOString()
     const began = rec.entry.turn_started_at
     rec.entry = {
@@ -123,7 +127,14 @@ export function cutTurn(
 
 /** The record as the file has it (without two booleans it is no record; calls that do not read whole are none kept). */
 export function readTurn(raw: unknown): TurnRecord | null {
-  const t = raw as { tools?: unknown; rerun?: unknown; open?: unknown; last?: unknown; work?: unknown } | null
+  const t = raw as {
+    tools?: unknown
+    rerun?: unknown
+    open?: unknown
+    last?: unknown
+    work?: unknown
+    waits?: unknown
+  } | null
   if (!t || typeof t !== 'object' || typeof t.tools !== 'boolean' || typeof t.rerun !== 'boolean') return null
   const open = t.open
   const whole =
@@ -137,6 +148,7 @@ export function readTurn(raw: unknown): TurnRecord | null {
     ...(whole ? { open: open as Record<string, string> } : {}),
     ...(typeof t.last === 'string' ? { last: t.last } : {}),
     ...(typeof t.work === 'string' ? { work: t.work.slice(0, 20) } : {}),
+    ...(typeof t.waits === 'string' ? { waits: t.waits.slice(0, 20) } : {}),
   }
 }
 

@@ -1,14 +1,8 @@
 // The bridge suite's leak guard (packages/testkit/src/leak-guard.ts): a test FILE that changes process-wide state (cwd, env, clock,
-// timers, umask, time zone), or leaves a tmux server of its own running (tmux-owned.ts), and does not put it back fails, at that file, naming what leaked.
-//
-// bun runs a preload once for the whole process, so a top-level beforeAll/afterAll there is one hook for every file, not one per
-// file. So preload.ts calls installLeakGuardPlugin(): a Bun.plugin that loads each file of this folder as its own source with
-//   - one import added in front on its FIRST line (so no line number moves): this very module, with a query naming the file. bun
-//     keeps one module instance per specifier, so the module's top level runs once per test file, before everything the file
-//     imports, and takes the snapshot there;
-//   - one line added after the last one: endOfFile(), which registers the check as the file's LAST top-level afterAll. bun runs
-//     afterAll hooks in the order they were registered, so the file's own restores have run when the check looks.
-// Error lines in a test file are the file's own: only line 1 gets a longer line.
+// timers, umask, time zone), or leaves a tmux server of its own running (tmux-owned.ts), fails at that file, naming what leaked.
+// bun runs a preload once for the whole process, so preload.ts installs a Bun.plugin that loads each test file with two lines added:
+//   - on its FIRST line (no line number moves) an import of this module with a query naming the file: the snapshot, before its imports;
+//   - after the last one endOfFile(): the check, as the file's LAST top-level afterAll, when its own restores have run.
 
 import { afterAll } from 'bun:test'
 import { dirname, relative } from 'node:path'

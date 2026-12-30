@@ -93,7 +93,7 @@ stuck where nobody looks. So:
 
 Right after "off their plate" is saved, offer one, in the words of `SETUP-INTERVIEW.md`. If their wish is something to do now, do it
 first. On "Yes", call `schedule_propose` with this chat as `thread_id` and `result_thread_id`, a short plain `name`, and a `prompt`
-that only writes them the reminder. With it say one line: "Tap "Save reminder" on the card, then it's set." Where the tool's
+that only writes them the reminder. With it say one line: "Confirm it on the card, then it's set." Where the tool's
 answer says that a small window on the Mac asks instead of a card, say the line it gives you. Say that it is set only when
 the tool or the tap says so. "Another time": ask "When?", with only `Stop here`, then propose that. Then:
 

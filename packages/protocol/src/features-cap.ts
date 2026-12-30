@@ -21,7 +21,12 @@ import { CARD_OPENS_FEATURE } from './permission-opens.ts'
 import { PLUGIN_ADD_TARGET_FEATURE } from './plugin-add.ts'
 import { PROBLEMS_FEATURE, PROBLEMS_INSTALL_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE } from './problems.ts'
 import { NATIVE_ACT_FEATURE } from './push-rich.ts'
-import { SESSION_THREAD_COMMANDS_FEATURE, SESSION_TURN_THREAD_FEATURE, USAGE_SPEND_FEATURE } from './session.ts'
+import {
+  SESSION_INVENTORY_SAME_FEATURE,
+  SESSION_THREAD_COMMANDS_FEATURE,
+  SESSION_TURN_THREAD_FEATURE,
+  USAGE_SPEND_FEATURE,
+} from './session.ts'
 import { SIGNIN_CARD_FEATURE } from './signin-rules.ts'
 import { SESSION_SUPPORTED_MODELS_FEATURE } from './supported-models.ts'
 import { THEMES_V2_FEATURE, THEMES_V3_FEATURE } from './theme.ts'
@@ -142,7 +147,13 @@ const READY_GATED: ReadonlyArray<{ gate: string; features: readonly string[]; fo
   // hello is at its FEATURES_MAX)
   {
     gate: SESSION_THREAD_COMMANDS_FEATURE,
-    features: [SESSION_THREAD_COMMANDS_FEATURE, SESSION_SUPPORTED_MODELS_FEATURE, CARD_OPENS_FEATURE, WIDGETS_FEATURE],
+    features: [
+      SESSION_THREAD_COMMANDS_FEATURE,
+      SESSION_INVENTORY_SAME_FEATURE,
+      SESSION_SUPPORTED_MODELS_FEATURE,
+      CARD_OPENS_FEATURE,
+      WIDGETS_FEATURE,
+    ],
   },
   { gate: BROWSER_VIEW_FEATURE, features: [BROWSER_VIEW_FEATURE, BROWSER_POINT_FEATURE], forApp: true },
   { gate: BROWSER_CLICK_MODS_FEATURE, features: [BROWSER_CLICK_MODS_FEATURE], forApp: true },

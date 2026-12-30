@@ -462,6 +462,7 @@ unsigned['session.state'] = { ...env('session.state', 90), state: sessionState }
 unsigned['session.inventory'] = { ...env('session.inventory', 91), inventory: sessionInventory }
 const threadInv = env('session.thread_inventory', 245)
 unsigned['session.thread_inventory'] = { ...threadInv, thread_id: 'trip', inventory: sessionInventory }
+unsigned['session.inventory_same'] = { ...env('session.inventory_same', 246), main: ulid(91), threads: [ulid(245)] }
 unsigned['session.control.result'] = {
   ...env('session.control.result', 92),
   control_id: ulid(93),

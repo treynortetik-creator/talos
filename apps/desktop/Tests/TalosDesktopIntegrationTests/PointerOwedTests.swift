@@ -4,13 +4,10 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// An owed pointer survives the app going away (docs/OPTION-C.md): the pointer line (a wake was taken, the line is not typed yet) and its
-/// Enter (the text is in Claude's input box and the Enter failed) are both in `workers.json`. The claim deadline decides whether it is still
-/// wanted: past it the hub has given the message to main, so nothing is typed, and our own text is cleared only when the box holds exactly it.
-///
-/// The app has no code that runs when it quits, so `detach()`, which writes nothing, plays a quit, a crash and an update's relaunch. `crash`
-/// also turns the heartbeat off, so the only writes are the ones made when a flag changed. The worker is a fake `claude` that draws what is
-/// typed into its input box (`FAKE_RV_ECHO_BOX`), in a real private tmux; never `-L talos`.
+/// An owed pointer survives the app going away (docs/OPTION-C.md): the pointer line (wake taken, not typed yet) and its Enter (text in Claude's
+/// box, Enter failed) are both in `workers.json`. Past the claim deadline nothing is typed, and our own text goes only if the box holds exactly it.
+/// `detach()`, which writes nothing, plays a quit, a crash and an update's relaunch; `crash` also turns the heartbeat off. The worker is a fake
+/// `claude` that draws what is typed into its box (`FAKE_RV_ECHO_BOX`), in a real private tmux; never `-L talos`.
 private let scenario = "review-worker.sh"
 
 /// The wall clock of the second copy of the app, set ahead to play "the claim deadline has passed". `reading` pins what it says at
