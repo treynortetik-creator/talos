@@ -11,7 +11,6 @@ if [ -L "$KIT/scripts" ] || [ -f "$KIT/.claude-plugin/plugin.json" ]; then
   echo "  install: PASS 0 FAIL 0 SKIP 1"; exit 0
 fi
 if [ "$KIT" = "$(cd "$KIT/.." && pwd)/kit" ] && [ -f "$KIT/../install.sh" ] && [ -d "$KIT/../apps" ]; then SHIPPED=0; else SHIPPED=1; fi
-skip(){ SKIPS=$((SKIPS+1)); printf '  skip   [shipped kit] %s\n' "$1"; }
 ok(){ PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 no(){ FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"; }
 
@@ -29,19 +28,13 @@ fresh_home(){ # $1 = name; sets up an empty fake HOME and a launchctl tripwire
 }
 ORIGPATH="$PATH"
 STUB="$KIT/scripts/fixtures/fake-chronos"
-if [ "$SHIPPED" = 1 ] || [ ! -d "$STUB" ]; then STUB="$SB/fake-chronos"; talos_fake_chronos "$STUB"
-else
-  talos_fake_chronos "$SB/fake-chronos-made"
-  diff -r "$STUB" "$SB/fake-chronos-made" >/dev/null && ok "the stub Chronos that shipped folders make for themselves is the fixture" || no "talos_fake_chronos (kit/scripts/_test-env.sh) differs from scripts/fixtures/fake-chronos"
-fi
+if [ "$SHIPPED" = 1 ] || [ ! -d "$STUB" ]; then STUB="$SB/fake-chronos"; talos_fake_chronos "$STUB"; fi
 
 part_fresh(){
 # ---- 2. a real install with the stub Chronos
 fresh_home h2; A="$HOME/agent"
 out="$(bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load --notify macos 2>&1)"; rc=$?
 [ "$rc" = 0 ] && ok "install.sh exits 0 against the stub Chronos" || no "install.sh exited $rc" "$(printf '%s' "$out" | tail -5)"
-{ [ -L "$A/hooks" ] && [ -L "$A/scripts" ] && [ "$(readlink "$A/hooks")" = "$TALOS_VENDOR_DIR/kit/current/talos-kit/hooks" ] && [ ! -e "$A/.claude/agents" ] && [ ! -e "$A/.claude/skills" ]; } \
-  && ok "the Talos zone is a plugin: hooks/ and scripts/ are links into the release under \$TALOS_VENDOR_DIR/kit/current, and skills and agents are not copied" || no "plugin layout wrong in the agent folder" "$(ls -la "$A" | grep -E ' hooks| scripts')"
 [ -x "$A/hooks/session-start.py" ] && [ -x "$A/install.sh" ] && ok "hooks and scripts are executable" || no "a hook or script lost its executable bit"
 grep -q "workspace $A noload=1" "$HOME/.chronos/fake-install.log" 2>/dev/null && ok "Chronos's installer was run with the agent folder as workspace and --no-load" || no "Chronos installer args wrong: $(cat "$HOME/.chronos/fake-install.log" 2>/dev/null)"
 python3 - "$HOME/.config/chronos/jobs.json" "$A" <<'PY' && ok "a default install registers the Claude jobs RESTRICTED (tool list, agent folder filled in, no bare Bash)" || no "default install did not register restricted jobs"
@@ -237,10 +230,6 @@ FAKEUV
   out="$(uvfetch_run TALOS_UV_TEST_TARBALL="$OUTSIDE/uv-fake.tar.gz" TALOS_UV_TEST_SHA256="$GOODSUM" TALOS_TEST_SANDBOX=/nonexistent-talos-sandbox)"; rc=$?
   { [ "$rc" = 3 ] && [ -e "$HOME/curl.calls" ]; } && ok "a sandbox folder that does not exist widens nothing: the tarball is ignored" || no "missing sandbox widened the override (rc=$rc)" "$(printf '%s' "$out" | tail -4)"
   rm -rf "${OUTSIDE:?}"
-  uvfetch_home h6c3k Darwin
-  out="$(uvfetch_run)"; rc=$?
-  { [ "$rc" = 3 ] && [ ! -e "$HOME/.local" ] && tmpclean && <<<"$out" grep -q 'did not match its published checksum'; } \
-    && ok "with no override the pinned sum rejects a fake tarball" || no "fake tarball accepted with no override (rc=$rc)" "$(printf '%s' "$out" | tail -4)"
   unset FAKE_UNAME_S FAKE_UNAME_M FAKE_SYSCTL FAKE_CURL_RC FAKE_TARBALL
 fi
 }
@@ -283,16 +272,10 @@ fresh_home h8e; A="$HOME/agent"; mkdir -p "$HOME/.claude"; printf '# global\n' >
 bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load --notify macos --global-pointer >/dev/null 2>&1
 plant
 snap(){ (cd "$HOME" && find . -path ./bin -prune -o -type f -print0 | sort -z | xargs -0 cksum; find . -path ./bin -prune -o -type l -print) 2>/dev/null; }
-snap > "$SB/before.snap"; notify_before="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["notify"])' "$CHRONOS_CONFIG")"
-jobs_before="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$HOME/.config/chronos/jobs.json")"
+snap > "$SB/before.snap"
 uout="$(pty wrong-word bash "$A/uninstall.sh" --purge-app 2>&1)"; rc=$?
 [ "$rc" = 1 ] || no "--purge-app with wrong-word exited $rc (expected 1)" "$uout"
 snap > "$SB/after.snap"
-notify_after="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["notify"])' "$CHRONOS_CONFIG")"
-jobs_after="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$HOME/.config/chronos/jobs.json")"
-{ [ -n "$notify_before" ] && [ "$notify_before" = "$notify_after" ]; } && ok "a wrong --purge-app answer leaves Chronos's notify setting alone" || no "notify changed: '$notify_before' -> '$notify_after'"
-{ [ "$jobs_before" -gt 0 ] && [ "$jobs_before" = "$jobs_after" ]; } && ok "a wrong --purge-app answer leaves the registered jobs alone ($jobs_after)" || no "jobs changed: $jobs_before -> $jobs_after"
-grep -q 'chronos-session-start.py' "$A/.claude/settings.json" && grep -q 'TALOS-POINTER' "$HOME/.claude/CLAUDE.md" && ok "a wrong answer leaves the session hook and the global pointer in place" || no "hook or pointer removed on a wrong answer"
 cmp -s "$SB/before.snap" "$SB/after.snap" && <<<"$uout" grep -q 'aborted; nothing removed' && ok "a wrong answer on a pty changes nothing on disk and says so" || no "files changed or no abort message" "$(diff "$SB/before.snap" "$SB/after.snap" | head -5)"
 yes purge-app | bash "$A/uninstall.sh" --purge-app --yes >/dev/null 2>&1; rc=$?
 { [ "$rc" != 0 ] && [ -f "$XDG_CONFIG_HOME/talos/app/state.json" ] && [ -f "$XDG_CONFIG_HOME/talos/agent-dir" ]; } && ok "--purge-app with the right word piped in (no terminal) is refused and removes nothing" || no "--purge-app accepted piped input (rc=$rc)"

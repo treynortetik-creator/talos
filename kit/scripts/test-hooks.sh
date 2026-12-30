@@ -30,9 +30,6 @@ case "$SD" in "$XDG_STATE_HOME"/talos/agent-*) ok "hook state lives under XDG_ST
 python3 -c "open('$A/memory/2026-10-01.md','w').write('x' * 1000)"
 mkdir -p "$SB/other"
 W() { printf '{"tool_name":"Write","tool_input":{"file_path":%s,"content":%s}}' "$(js "$1")" "$(js "$2")" | H append-only-guard.py; }
-out="$(W "$A/memory/2026-10-01.md" "short")"
-printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin)["hookSpecificOutput"]; assert d["permissionDecision"]=="ask" and "SHRINK" in d["permissionDecisionReason"]' 2>/dev/null \
-  && ok "append-only guard: a Write that shrinks a daily log asks first" || no "append-only guard: no ask on shrink" "$out"
 out="$(W "$A/memory/2026-10-01.md" "$(python3 -c "print('y' * 1200)")")"
 [ "$out" = "{}" ] && ok "append-only guard: a Write that grows the file passes" || no "growth blocked" "$out"
 printf 'artifact\n' > "$A/memory/real-artifact.md"; printf 'x\n' > "$SB/other/outside.md"

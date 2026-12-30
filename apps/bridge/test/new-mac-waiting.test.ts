@@ -158,11 +158,11 @@ describe('waiting never weakens the checks', () => {
 })
 
 describe('a Reply typed in a notification', () => {
-  type Tap = { body?: ActBodyT | string; cert?: boolean; at?: number }
+  type Tap = { body?: ActBodyT | string; cert?: boolean }
   /** A notification tap of the unpaired phone, as the relay hands it over. */
   async function tap(x: Tap = {}) {
     const { deviceId, privateKey } = h.app.device
-    const at = x.at ?? Date.now()
+    const at = Date.now()
     const keys = await createPhoneKeys()
     const grant = await signNativeGrant({
       deviceId,

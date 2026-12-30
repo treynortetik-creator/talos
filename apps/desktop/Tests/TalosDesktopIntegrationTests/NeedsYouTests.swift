@@ -283,7 +283,7 @@ struct NeedsYouTests {
     nothing(r, keys, reason: nil)
     client.terminate()
     client.waitUntilExit()
-    usleep(900_000)  // one heartbeat with the offer
+    try #require(r.wait(10) { r.fileOnDisk?.threads["trip"]?.dialog?.id == o.id }, "the offer is not in workers.json")  // one heartbeat with the offer
     r.mgr.detach()
     let again = r.makeManager()
     r.trackNotices(NoticeLog(), on: again)

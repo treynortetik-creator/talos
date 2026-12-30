@@ -10,7 +10,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
-import { type ControllerOptions, getSessionController } from '../../src/features/session/store.ts'
+import { getSessionController } from '../../src/features/session/store.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
@@ -35,20 +35,20 @@ describe('sdk main slash', () => {
     plugins: [],
     at: new Date().toISOString(),
   })
-  const stateOf = (source: 'hooks' | 'mod', capabilities: string[] = ['compact']) =>
+  const stateOf = () =>
     ({
       session_id: 'main-session',
-      ...(source === 'hooks' ? { scope: 'main' as const } : {}),
-      source,
+      scope: 'main' as const,
+      source: 'hooks',
       busy: false,
-      capabilities,
+      capabilities: ['compact'],
       rate_limits: [],
       surfaces: [],
       at: new Date().toISOString(),
     }) as never
 
-  /** A composer for thread "general" with SDK Main live (hooks-sourced state, no mod) or, for the contrast, a tmux Main. */
-  function mount(main: 'sdk' | 'tmux' = 'sdk', capabilities?: string[]) {
+  /** A composer for thread "general" with SDK Main live (hooks-sourced state, no mod). */
+  function mount() {
     const client = setup({ mod: 'absent' })
     render(
       <StorageProvider storage={createMemoryStorage()}>
@@ -63,7 +63,7 @@ describe('sdk main slash', () => {
       client.emit('session.inventory', { inventory: inv })
       await act(async () => {})
     }
-    client.emit('session.state', { state: stateOf(main === 'sdk' ? 'hooks' : 'mod', capabilities) })
+    client.emit('session.state', { state: stateOf() })
     return { client, emit }
   }
   const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
@@ -141,7 +141,7 @@ describe('sdk thread slash', () => {
   const THREAD_LIST = listOf(row('compact', 'builtin', 'control'), row('trip-skill', 'user', 'message'))
 
   /** A composer for thread "trip", which has its own session. */
-  function mount(opts?: ControllerOptions) {
+  function mount() {
     const client = setup({ mod: 'absent' })
     const cur = client.store.getState().config as AgentConfigT
     const next = AgentConfig.parse({ ...cur, threads: [...cur.threads, trip], dedicated: { enabled: true } })
@@ -151,7 +151,7 @@ describe('sdk thread slash', () => {
       threads: next.threads,
       presence: { ...presence, features: [...(presence.features ?? []), THREAD_SESSIONS_FEATURE] },
     })
-    getSessionController(client, opts).start()
+    getSessionController(client).start()
     render(
       <StorageProvider storage={createMemoryStorage()}>
         <ClientProvider client={client}>
@@ -166,26 +166,7 @@ describe('sdk thread slash', () => {
       await act(async () => client.emit('session.thread_inventory', { thread_id: thread, inventory: inv }))
       await act(async () => {})
     }
-    const setRuntime = async (runtime: 'sdk' | 'cli') => {
-      const config = client.store.getState().config as AgentConfigT
-      const next = AgentConfig.parse({
-        ...config,
-        threads: config.threads.map((th) => (th.id === 'trip' ? { ...th, runtime } : th)),
-      })
-      await act(async () => client.store.setState({ config: next, threads: next.threads }))
-    }
-    const reconnect = async () => {
-      const s = client.store.getState()
-      await act(async () =>
-        client.emit('ready', {
-          session_id: 'sess_2',
-          policy: { max_frame_bytes: 262144, ping_ms: 25000 },
-          server_seq: 0,
-          presence: s.presence,
-        }),
-      )
-    }
-    return { client, emit, setRuntime, reconnect }
+    return { client, emit }
   }
   const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
   const controls = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'session.control')

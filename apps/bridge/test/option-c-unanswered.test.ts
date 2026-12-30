@@ -187,22 +187,17 @@ async function raiseTripCard(hub: Harness) {
 }
 
 describe('an approval the worker read and then did not finish', () => {
-  /** The worker raises a card, the owner taps `action` on it, and the worker reads the tap. */
-  async function approvedAndRead(action: 'primary' | 'kill' = 'primary') {
-    const { hub, me, startedAt } = await claimed(0)
+  /** The worker raises a card, the owner taps Book on it, and the worker reads the tap. */
+  async function approvedAndRead() {
+    const { hub } = await claimed(0)
     const created = await raiseTripCard(hub)
-    await hub.app.resolveCard(created.card, action, created.card.payload_hash)
+    await hub.app.resolveCard(created.card, 'primary', created.card.payload_hash)
     await waitFor(() => (hub.bridge.router?.store.unclaimed('trip').length ?? 0) === 1)
     const read = await (worker as Bridge).callTool('read_inbound', {})
     const r = JSON.parse(read.content[0]?.text ?? '{}')
     expect(r.messages[0]?.meta).toMatchObject({ kind: 'card_action', card_id: created.card.id })
     const id = created.card.id
-    const notes = () =>
-      hub.bridge.ctx.store
-        .page({ thread_id: 'trip', limit: 50 })
-        .messages.filter((m) => m.author === 'system' && m.text?.includes('Book the hotel'))
-        .map((m) => m.text ?? '')
-    return { hub, me, startedAt, id, notes, state: () => hub.bridge.ctx.ledger.get(id)?.state }
+    return { hub, id, state: () => hub.bridge.ctx.ledger.get(id)?.state }
   }
 
   test('an undelivered final result can still be recovered after the worker stops', async () => {
@@ -231,18 +226,14 @@ const DIR = (hub: Harness) => join(hub.home, 'auto-update')
 const FILE = (hub: Harness) => join(DIR(hub), 'update-interrupted.json')
 
 /** The marker as the Mac's updater leaves it: its own 0700 folder, a 0600 file, this bridge's commit (the release's git sha), and the manifest's own x.y.z as its version. */
-function mark(hub: Harness, over: Record<string, unknown> = {}, o: { fileMode?: number; dirMode?: number } = {}) {
+function mark(hub: Harness) {
   mkdirSync(DIR(hub), { recursive: true, mode: 0o700 })
-  chmodSync(DIR(hub), o.dirMode ?? 0o700)
+  chmodSync(DIR(hub), 0o700)
   const at = new Date(Date.now() + 1000).toISOString()
-  writeFileSync(
-    FILE(hub),
-    JSON.stringify({ v: 1, at, version: '1.5.0', commit: BRIDGE_COMMIT, threads: ['trip'], ...over }),
-    {
-      mode: o.fileMode ?? 0o600,
-    },
-  )
-  chmodSync(FILE(hub), o.fileMode ?? 0o600)
+  writeFileSync(FILE(hub), JSON.stringify({ v: 1, at, version: '1.5.0', commit: BRIDGE_COMMIT, threads: ['trip'] }), {
+    mode: 0o600,
+  })
+  chmodSync(FILE(hub), 0o600)
   // this bridge started after the update wrote it (the test bridge started before the message, so move its start)
   const r = hub.bridge.router as unknown as { startedAt: number }
   r.startedAt = Date.parse(at) + 5000

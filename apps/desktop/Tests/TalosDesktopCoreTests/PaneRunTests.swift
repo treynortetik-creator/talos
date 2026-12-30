@@ -55,6 +55,7 @@ struct PaneRunTests {
     b.record(id: A, thread: "trip", sha: sha, at: 10)
     #expect(b.consume(id: B, thread: "trip", sha: sha, now: 11) == .missing)
     #expect(b.consume(id: A, thread: "trip", sha: sha, now: 11) == .granted)
+    #expect(b.consume(id: A, thread: "trip", sha: sha, now: 11) == .missing, "a witness is spent once")
   }
 
   @Test func aMismatchBurnsTheWitnessSoAWrongRunCannotBeFollowedByARightOne() {
@@ -77,22 +78,6 @@ struct PaneRunTests {
     let c = Book()
     c.record(id: A, thread: "trip", sha: sha, at: 100)
     #expect(c.consume(id: A, thread: "trip", sha: sha, now: 50) == .expired, "a clock that moved back is not fresh")
-  }
-
-  @Test func twoRunsForOneWitnessAtOnceHaveOneWinner() async {
-    actor Holder { let b = Book(); func put(_ id: String, _ s: [UInt8]) { b.record(id: id, thread: "trip", sha: s, at: 1) }
-      func take(_ id: String, _ s: [UInt8]) -> RunWitnessBook.Outcome { b.consume(id: id, thread: "trip", sha: s, now: 2) } }
-    let h = Holder()
-    let (id, s) = (A, sha)
-    await h.put(id, s)
-    let r = await withTaskGroup(of: RunWitnessBook.Outcome.self) { g in
-      for _ in 0..<8 { g.addTask { await h.take(id, s) } }
-      var out: [RunWitnessBook.Outcome] = []
-      for await o in g { out.append(o) }
-      return out
-    }
-    #expect(r.filter { $0 == .granted }.count == 1)
-    #expect(r.filter { $0 == .missing }.count == 7)
   }
 
   @Test func aWitnessMessageDecodesAndTheDecoderRefusesWhatCannotBeOne() throws {

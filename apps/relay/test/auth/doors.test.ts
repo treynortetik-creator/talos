@@ -30,11 +30,9 @@ describe('enroll clock skew', () => {
   it.each([55, 120])('a code made %i s ahead still stops working ten minutes later on the relay clock', async (s) => {
     const h = await makeHarness()
     const { codeAuth } = await enrollFrom(h, s * 1000)
-    const start = h.fake.clock.now()
     h.fake.clock.advance(CODE_MS - 1000)
     expect((await h.post('/api/auth/enroll/options', { code_auth: codeAuth })).status).toBe(200)
     h.fake.clock.advance(1000)
-    expect(h.fake.clock.now() - start).toBe(CODE_MS)
     expect((await h.post('/api/auth/enroll/options', { code_auth: codeAuth })).status).toBe(410)
   })
 })

@@ -25,14 +25,12 @@ describe('socket handshake timeout', () => {
   const LIMIT = 4321 // a value no other timer uses, so the pending handshake timers can be told apart; injected: tests do not wait the real 20 s
   let sockets: FakeWs[]
   let client: SocketClient
-  let online = true
 
   beforeEach(async () => {
     sockets = resetFakeSockets()
-    online = true
     resetReloadHolds()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
-    client = mk(LIMIT)
+    client = mk()
     await client.ensureDevice()
     await client.start({ pinned: true }) // dials: sockets[0] is connecting
   })
@@ -42,17 +40,16 @@ describe('socket handshake timeout', () => {
     vi.restoreAllMocks()
   })
 
-  function mk(handshakeGiveUpMs?: number, dialGiveUpMs?: number): SocketClient {
+  function mk(): SocketClient {
     return createSocketClient({
       storage: createMemoryStorage(),
       wsUrl: 'ws://fake.invalid/ws',
       WebSocketImpl: FakeWs as unknown as typeof WebSocket,
       backoff: { baseMs: 1000, maxMs: 30_000, random: () => 0.5 },
-      isOnline: () => online,
+      isOnline: () => true,
       isVisible: () => true,
       now: () => Date.now(),
-      handshakeGiveUpMs,
-      dialGiveUpMs,
+      handshakeGiveUpMs: LIMIT,
       fetchImpl: (async () => new Response('{}', { status: 200 })) as typeof fetch,
     })
   }
@@ -166,19 +163,14 @@ describe('socket keepalive', () => {
 describe('socket phone probe', () => {
   const win = new EventTarget()
   const doc = new EventTarget()
-  const net = Object.assign(new EventTarget(), { type: 'wifi', effectiveType: '4g' })
   const g = globalThis as Record<string, unknown>
-  const realNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   beforeAll(() => {
     g.window = win
     g.document = doc
-    Object.defineProperty(globalThis, 'navigator', { value: { connection: net }, configurable: true, writable: true })
   })
   afterAll(() => {
     g.window = undefined
     g.document = undefined
-    if (realNavigator) Object.defineProperty(globalThis, 'navigator', realNavigator)
-    else delete g.navigator
   })
 
   const PHONE_PING_MS = 25_000 // the ready fixture's policy.ping_ms
@@ -187,8 +179,6 @@ describe('socket phone probe', () => {
 
   beforeEach(async () => {
     sockets = resetFakeSockets()
-    net.type = 'wifi'
-    net.effectiveType = '4g'
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     client = createSocketClient({
       storage: createMemoryStorage(),

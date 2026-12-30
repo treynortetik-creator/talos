@@ -41,15 +41,10 @@ struct WorkerAlwaysRulesTests {
 
   // MARK: the session's settings
 
-  func inputs(_ rules: [String], talosHome: String = "/home/alex/.talos", state: Bool = false) -> WorkerSpec.Inputs {
-    let hook = state
-      ? WorkerHook.Installed(
-        script: testHook.script, python: testHook.python,
-        stateBytes: ["thread-state.py": Data("s".utf8), "compaction-guard.py": Data("g".utf8)])
-      : testHook
+  func inputs(_ rules: [String], talosHome: String = "/home/alex/.talos") -> WorkerSpec.Inputs {
     var i = WorkerSpec.Inputs(
       threadId: "trip", claudePath: "/usr/local/bin/claude", baseEnv: ["PATH": "/usr/bin:/bin", "HOME": "/home/alex"],
-      talosHome: talosHome, agentDir: "/home/alex/agent", permissionHook: hook, permissionFlag: "--dangerously-skip-permissions",
+      talosHome: talosHome, agentDir: "/home/alex/agent", permissionHook: testHook, permissionFlag: "--dangerously-skip-permissions",
       sessionId: "6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41", resume: false, nonce: "n0nce-0123456789abcdef")
     i.alwaysAllow = rules
     return i

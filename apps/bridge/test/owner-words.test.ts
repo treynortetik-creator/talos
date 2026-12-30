@@ -1,4 +1,3 @@
-// gate-reads: apps/bridge/src/*
 import { expect, test } from 'bun:test'
 import { appsLogin } from '../src/owner-words.ts'
 

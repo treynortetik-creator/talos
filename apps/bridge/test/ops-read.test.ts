@@ -23,17 +23,16 @@ const tmp = (p: string) => {
 const FP = '34'.repeat(16)
 const SECRET_NOTE = 'owner typed this note about a private message'
 /** A Talos home whose config names threads `t1` (ops_read as given) and `t2` (no flag), with one stored problem. */
-function home(opts: { t1?: unknown; raw?: string } = {}) {
+function home(opts: { t1?: unknown } = {}) {
   const h = tmp('ops-home-')
   writeFileSync(
     join(h, 'config.json'),
-    opts.raw ??
-      JSON.stringify({
-        threads: [
-          { id: 't1', session_opts: opts.t1 === undefined ? {} : { ops_read: opts.t1 } },
-          { id: 't2', session_opts: {} },
-        ],
-      }),
+    JSON.stringify({
+      threads: [
+        { id: 't1', session_opts: opts.t1 === undefined ? {} : { ops_read: opts.t1 } },
+        { id: 't2', session_opts: {} },
+      ],
+    }),
   )
   const d = problemDirs(h)
   mkdirSync(d.open, { recursive: true })
@@ -122,15 +121,10 @@ describe('the fence with the flag on', () => {
 })
 
 describe('how the fence knows the thread: the .talos-lead marker', () => {
-  const lead = (marker: string, depth = 0) => {
+  const lead = (marker: string) => {
     const root = cwdPlain()
     writeFileSync(join(root, '.talos-lead'), marker)
-    let cwd = root
-    for (let i = 0; i < depth; i++) {
-      cwd = join(cwd, `d${i}`)
-      mkdirSync(cwd)
-    }
-    return cwd
+    return root
   }
   test('the variables and the marker must name the same thread', async () => {
     const h = home({ t1: true })
@@ -154,13 +148,12 @@ describe('no agent path can set ops_read', () => {
     created_at: '2026-10-28T00:00:00.000Z',
     session: 'dedicated',
   }
-  function file(opsRead?: boolean) {
+  function file() {
     const dir = tmp('ops-cfg-')
     const cfg = loadExampleConfig('default')
-    const t = { ...trip, ...(opsRead === undefined ? {} : { session_opts: { ops_read: opsRead } }) }
     writeFileSync(
       join(dir, 'config.json'),
-      JSON.stringify({ ...cfg, threads: [...cfg.threads, t], dedicated: { enabled: true } }),
+      JSON.stringify({ ...cfg, threads: [...cfg.threads, trip], dedicated: { enabled: true } }),
       {
         mode: 0o600,
       },

@@ -13,10 +13,10 @@ struct ForcedThreadWaitTests {
 
   static let busyThread = "thread ari_s_cc_skill busy"
 
-  static func ready(_ r: Rig, real: Bool = true, options: (@Sendable (inout AutoUpdater.Options) -> Void)? = nil) throws -> AutoUpdater {
+  static func ready(_ r: Rig) throws -> AutoUpdater {
     try r.publish()
     let u = r.updater(
-      realSwap: real, options: options,
+      realSwap: true,
       hooks: { h in
         h.draftPlan = { .none }
         h.threadName = { $0 == "ari_s_cc_skill" ? "Ari Skill" : $0 }

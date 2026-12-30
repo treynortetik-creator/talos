@@ -16,7 +16,7 @@ struct PythonInstallerTests {
     let appHome: String
     var dest: String { appHome + "/python" }
 
-    init(version: String = "3.12.16", broken: Bool = false, pip: Bool = false, marker: Bool = true) throws {
+    init(broken: Bool = false) throws {
       root = try TestTemp.real(TestTemp.base) + "/talos-pybundle-" + UUID().uuidString
       tree = root + "/Talos.app/Contents/Resources/python"
       appHome = root + "/home/.config/talos/app"
@@ -29,9 +29,8 @@ struct PythonInstallerTests {
       try fm.copyItem(atPath: "/bin/echo", toPath: tree + "/bin/python3.12")
       if broken { fm.createFile(atPath: tree + "/bin/python3.12.broken", contents: Data()) }
       try fm.createSymbolicLink(atPath: tree + "/bin/python3", withDestinationPath: "python3.12")
-      try Data((version + "\n").utf8).write(to: URL(fileURLWithPath: tree + "/" + BundledPython.stampName))
-      if marker { try Data("[externally-managed]\n".utf8).write(to: URL(fileURLWithPath: tree + "/lib/python3.12/EXTERNALLY-MANAGED")) }
-      if pip { try fm.createDirectory(atPath: tree + "/lib/python3.12/site-packages/pip", withIntermediateDirectories: true) }
+      try Data("3.12.16\n".utf8).write(to: URL(fileURLWithPath: tree + "/" + BundledPython.stampName))
+      try Data("[externally-managed]\n".utf8).write(to: URL(fileURLWithPath: tree + "/lib/python3.12/EXTERNALLY-MANAGED"))
       // a user-owned home tree, as a real one is (only the folders the test made; the temp parents are the machine's)
       for d in [root, root + "/home", root + "/home/.config"] { chmod(d, 0o700) }
     }
@@ -209,13 +208,6 @@ struct PythonInstallerTests {
     #expect(p.hold(env: ["TALOS_PYTHON": w.dest + "/bin/python3.12"], cltInstalled: { false }) == nil, "ready and named in the environment: go")
     #expect(p.hold(env: [:], cltInstalled: { false }) != nil, "ready but this environment does not name it: held")
   }
-}
-
-final class PyCounter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var n = 0
-  func bump() { lock.withLock { n += 1 } }
-  var value: Int { lock.withLock { n } }
 }
 
 final class PyResults: @unchecked Sendable {

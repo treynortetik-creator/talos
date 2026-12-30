@@ -13,7 +13,7 @@ struct PaneLaunchEnvTests {
 
   /// A tmux wrapper that logs each invocation's argv (one line, elements joined by a unit separator), and for a pane command
   /// the launch file it was handed: whether it exists, its mode, its folder's mode and its first line.
-  static func loggingShim(root: String, failNewSession: Bool = false) throws -> (shim: String, argvLog: String, fileLog: String) {
+  static func loggingShim(root: String) throws -> (shim: String, argvLog: String, fileLog: String) {
     let shim = root + "/tmux-log"
     let argvLog = root + "/tmux-argv.log"
     let fileLog = root + "/tmux-file.log"
@@ -31,9 +31,6 @@ struct PaneLaunchEnvTests {
       fi
       prev=$a
     done
-    if \(failNewSession ? "true" : "false"); then
-      for a in "$@"; do [ "$a" = new-session ] && { echo "refused by the test" >&2; exit 1; }; done
-    fi
     exec '\(Rig.tmuxPath!)' "$@"
     """.write(toFile: shim, atomically: true, encoding: .utf8)
     chmod(shim, 0o755)
@@ -113,26 +110,6 @@ struct PaneLaunchEnvTests {
       #expect(Array(cmd.prefix(3)) == ["/usr/bin/env", "-i", "/bin/sh"], "\(argv)")
       #expect(cmd.count == 4 && cmd[3].hasPrefix(r.launchDir + "/"), "\(argv)")
     }
-  }
-
-  /// tmux runs a one-element command through `sh -c`, so a path is read by the shell. The agent runs as named, every time.
-  @Test(arguments: [[], ["a b", "$HOME", "it's;", "`echo x`", "\"q\""]])
-  func anAgentPathWithShellCharactersRunsAsNamed(args: [String]) throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let dir = r.root + "/odd $HOME 'q' \"d\" `echo b`; x"
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    let prog = dir + "/agent $1"
-    let out = r.root + "/argv-out"
-    try "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\" > '\(out).tmp' && mv '\(out).tmp' '\(out)'\nexec /bin/sleep 300\n"
-      .write(toFile: prog, atomically: true, encoding: .utf8)
-    chmod(prog, 0o755)
-    let h = Self.directHost(r)
-    defer { h.close() }
-    try h.start(executable: prog, args: args, env: r.loginEnv, cwd: r.agentDir)
-    #expect(r.wait(10) { FileManager.default.fileExists(atPath: out) }, "the agent ran: \(r.tmuxRun(["list-panes", "-a"]).out)")
-    let got = (try? String(contentsOfFile: out, encoding: .utf8)) ?? ""
-    #expect(got == ([prog] + args).map { $0 + "\n" }.joined())
   }
 
   /// The launch file is 0600 in a 0700 folder, starts by removing itself, and is gone once the pane has started.

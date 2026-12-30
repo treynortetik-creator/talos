@@ -183,10 +183,10 @@ export function checkRunLeftovers(dir: string, graceMs = 10_000 * timeFactor()):
 }
 
 /** Removes the run folder after looking for what it left; throws (the run fails) when the run's own were left. */
-function endRun(dir: string, graceMs: number | undefined, afterRemove: () => void): void {
+function endRun(dir: string, afterRemove: () => void): void {
   let left: RunProcess[] = []
   try {
-    left = checkRunLeftovers(dir, graceMs)
+    left = checkRunLeftovers(dir)
   } finally {
     try {
       rmSync(dir, { recursive: true, force: true })
@@ -212,12 +212,12 @@ function endRun(dir: string, graceMs: number | undefined, afterRemove: () => voi
  */
 export function startRunTmp(
   prefix: string,
-  { adopt = false, graceMs }: { adopt?: boolean; graceMs?: number } = {},
+  { adopt = false }: { adopt?: boolean } = {},
 ): { dir: string; end: () => void } {
   const current = tmpdir()
   if (adopt && basename(current).startsWith(prefix)) {
     pruneOldRuns(dirname(current), prefix)
-    return { dir: current, end: () => endRun(current, graceMs, () => {}) }
+    return { dir: current, end: () => endRun(current, () => {}) }
   }
   const outer = current
   pruneOldRuns(outer, prefix)
@@ -227,7 +227,7 @@ export function startRunTmp(
   return {
     dir,
     end: () =>
-      endRun(dir, graceMs, () => {
+      endRun(dir, () => {
         if (before === undefined) delete process.env.TMPDIR
         else process.env.TMPDIR = before
       }),

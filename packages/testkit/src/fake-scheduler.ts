@@ -7,7 +7,6 @@ import {
   ChronosChange,
   type ChronosChangeT,
   type ChronosDraftT,
-  type ChronosSnapshotT,
   type ClaimResult,
   type DayStateT,
   DETAIL_PROMPT_MAX_BYTES,
@@ -146,48 +145,6 @@ export class FakeScheduler implements SchedulerAdapter {
     this.hostLabel = opts.hostLabel ?? 'Example Mac'
   }
 
-  /** A fake holding the jobs of a real `chronos api snapshot` golden (prompt = its preview), at its `as_of`. */
-  static fromChronosSnapshot(snap: ChronosSnapshotT, opts: { hostLabel?: string } = {}): FakeScheduler {
-    const s = new FakeScheduler({
-      tz: snap.tz,
-      now: snap.as_of,
-      sessionRunner: snap.session_runner,
-      approvalRequired: snap.approval_required,
-      ...opts,
-    })
-    s.pausedAll = snap.paused_all
-    for (const j of snap.schedules) {
-      if ('error' in j || j.kind !== 'claude' || j.permissions === 'command') continue
-      if (j.when.type === 'times' || j.meta !== undefined)
-        throw new Error(
-          `the fake scheduler cannot load ${j.id}: it has times or meta (replay the Chronos 0.4 fixtures instead)`,
-        )
-      const job: Job = {
-        rec: {
-          id: j.id,
-          name: j.name,
-          description: j.description,
-          kind: 'claude',
-          when: j.when,
-          catchup_min: j.catchup_min,
-          enabled: j.enabled,
-          runner: j.runner,
-          permissions: j.permissions,
-          allowed_tools: [...j.allowed_tools],
-          model: j.model,
-          notify: j.notify,
-        },
-        prompt: j.prompt_preview,
-        guard: null,
-        threadId: null,
-      }
-      s.jobs.set(j.id, job)
-      if (j.paused) s.pausedJobs.add(j.id)
-      if (!j.changed_outside) s.writeApproved(job, 'migrate')
-    }
-    return s
-  }
-
   // ---- test controls -----------------------------------------------------------------------------------------------
 
   setNow(iso: string | number) {
@@ -201,16 +158,9 @@ export class FakeScheduler implements SchedulerAdapter {
     const j = this.mustJob(id)
     j.prompt = prompt
   }
-  /** The bridge sidecar's offer for (id, ds), so `wait_reason` can say `offered` (N6). */
-  markOffered(id: string, ds: string, atMs = this.nowMs) {
-    this.offers.set(key(id, ds), atMs)
-  }
   /** The Talos-only result thread (sidecar). */
   setThread(id: string, threadId: string | null) {
     this.mustJob(id).threadId = threadId
-  }
-  blockHeadless() {
-    this.headlessBlocked = true
   }
   /** Creates a job through the real seam (validate + apply), optionally with its result thread. */
   async seed(draft: ChronosDraftT & { thread_id?: string | null }): Promise<string> {

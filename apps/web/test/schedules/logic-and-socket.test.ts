@@ -140,14 +140,12 @@ describe('logic', () => {
 
 // The socket SchedulesClient (src/lib/socketSchedules.ts) against stub deps: gating, the protocol check, request/answer matching, the 20 s silence, and what goes on the wire.
 describe('socket', () => {
-  function rig(over: { features?: string[] | undefined; relayFeatures?: string[]; online?: boolean } = {}) {
+  function rig() {
     let slice: SchedulesSlice = initialSchedulesSlice()
-    const sent: Array<Record<string, unknown>> = []
     const listeners = new Map<string, Set<(f: Record<string, unknown>) => void>>()
     let answer: ((f: Record<string, unknown>) => void) | null = null
     const d = {
       sendAndWait: vi.fn(async (frame: Record<string, unknown>) => {
-        sent.push(frame)
         answer?.(frame)
       }),
       on: (type: string, cb: (f: Record<string, unknown>) => void) => {
@@ -160,9 +158,9 @@ describe('socket', () => {
       setSlice: (n: Partial<SchedulesSlice>) => {
         slice = { ...slice, ...n }
       },
-      features: () => ('features' in over ? over.features : [SCHEDULES_FEATURE]),
-      relayFeatures: () => over.relayFeatures ?? [SCHEDULES_FEATURE],
-      macOnline: () => over.online ?? true,
+      features: () => [SCHEDULES_FEATURE],
+      relayFeatures: () => [SCHEDULES_FEATURE],
+      macOnline: () => true,
     }
     const c = createSocketSchedules(d as never)
     const emit = (type: string, f: Record<string, unknown>) => {
@@ -170,10 +168,7 @@ describe('socket', () => {
     }
     return {
       c,
-      d,
-      sent,
       emit,
-      slice: () => slice,
       replyWith: (fn: (f: Record<string, unknown>) => void) => {
         answer = fn
       },

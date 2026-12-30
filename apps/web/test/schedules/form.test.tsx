@@ -60,30 +60,19 @@ describe('form memory', () => {
 
   const submitButton = () => screen.getByRole('button', { name: /Review|Propose|Ask|Send|Save|Create/ })
 
-  function mount(memory?: boolean, over: Partial<ScheduleT> = {}) {
+  function mount() {
     const client = createFakeClient()
     const calls: ScheduleChangeT[] = []
     vi.spyOn(client.schedules, 'proposeScheduleChange').mockImplementation(async (change) => {
       calls.push(change)
       return { clientRef: '01JAAAAAAAAAAAAAAAAAAAAAA1' }
     })
-    if (memory === undefined) {
-      render(
-        <ClientProvider client={client}>
-          <MemoryRouter>
-            <ScheduleForm mode="create" />
-          </MemoryRouter>
-        </ClientProvider>,
-      )
-      return calls
-    }
     const schedule: ScheduleT = job({
       id: 'weekly-cleanup',
       name: 'Weekly cleanup',
       editable: true,
       read_only_reason: null,
-      ...(memory ? { memory: true } : {}),
-      ...over,
+      memory: true,
     })
     const detail: ScheduleDetailT = {
       schedule,
@@ -105,7 +94,7 @@ describe('form memory', () => {
 
   describe('the form', () => {
     it('edit: a job with memory on shows the box on; clearing it sends memory:false, and a rename alone does not mention it', async () => {
-      const calls = mount(true)
+      const calls = mount()
       const box = screen.getByRole('checkbox', { name: /Remember between runs/ }) as HTMLInputElement
       expect(box.checked).toBe(true)
       const name = screen.getByLabelText('Name')
@@ -115,7 +104,7 @@ describe('form memory', () => {
       await waitFor(() => expect(calls).toHaveLength(1))
       expect(JSON.stringify(calls[0])).not.toContain('memory')
       cleanup()
-      const calls2 = mount(true)
+      const calls2 = mount()
       await userEvent.click(screen.getByRole('checkbox', { name: /Remember between runs/ }))
       await userEvent.click(submitButton())
       await waitFor(() => expect(calls2).toHaveLength(1))

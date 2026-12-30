@@ -93,7 +93,7 @@ struct SdkSetupControllerGuiTests {
       try await Task.sleep(nanoseconds: 300_000_000)  // timing-ok: the scene: the start fails a moment after the launch was claimed
       try? FileManager.default.removeItem(atPath: w.model.workersHome + "/run/main-sdk-live")  // the start failed: the bridge removes the file
     }
-    let why = await OnboardingLive.startTalos(model: w.model, needsServer: false, bound: 1, interval: 0.1)
+    let why = await OnboardingLive.startTalos(model: w.model, needsServer: false, bound: 0.6, interval: 0.1)
     gone.cancel()
     #expect(why != nil, "a failed start is not a started Talos")
     #expect(!w.model.supervisor.status.sdkMainUp)

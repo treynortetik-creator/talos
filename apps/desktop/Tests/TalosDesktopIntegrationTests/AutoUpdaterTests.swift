@@ -63,8 +63,6 @@ struct AutoUpdaterTests {
     let fetches = Box(0)
     let downloads = Box(0)
     let spawns = Box<[[String]]>([])
-    /// Every child process the updater itself started (its run and spawn hooks), for tests that look for leftovers.
-    let pids = Box<[Int32]>([])
     let on = Box(true)
     let busy = Box<[String]>([])
     let clock = Box(1000.0)
@@ -81,23 +79,18 @@ struct AutoUpdaterTests {
     let mainRestarts = Box<[String]>([])
     /// The live bridge's commit as status.json would say it (nil: unknown), what a restart of Main answers, and its calls.
     let bridgeCommit = Box<String?>(nil)
-    let restartAnswer = Box<AutoUpdate.MainRestart>(.started)
     let restartsOnto = Box<[String]>([])
     let mainCanRestart = Box(true)
     /// #1872: setup has finished (the default); false is a Mac whose Main has never come up. Whether Main is up right now.
     let setupDone = Box(true)
-    let mainUp = Box(false)
     /// Added to the wall clock (a long prepare, a day passing).
     let wallShift = Box(0.0)
-    /// What the jitter draws (0 up to 1).
-    let random = Box(0.5)
 
     /// A link folder with no space in its path that points at `stub`, made only when the rig's own path has a space (see `toolDirsCopy`).
     let linkDir = Box<String?>(nil)
 
-    /// `spaced`: the rig's folder has a space in its name whatever TMPDIR is (the guard test for a TMPDIR or home folder with one).
-    init(spaced: Bool = false) throws {
-      root = try TestTemp.real(TestTemp.base) + "/talos-au-\(UUID().uuidString.prefix(8))" + (spaced ? " sp" : "")
+    init() throws {
+      root = try TestTemp.real(TestTemp.base) + "/talos-au-\(UUID().uuidString.prefix(8))"
       feed = root + "/feed"
       home = root + "/talos-home"
       checkout = root + "/co"
@@ -277,8 +270,8 @@ struct AutoUpdaterTests {
     /// `realSwap`: the swap starts as a real process and returns at once (as the detached one does), and processes are looked up
     /// for real; otherwise the swap runs to its end inside the spawn. `healthy`: what this app says of its own health.
     func updater(
-      version: String = "1.4.0", wallOffset: Double = 0, look: (@Sendable () -> [String])? = nil, healthy: Bool = false,
-      realSwap: Bool = false, appPath: String? = nil, jitter: Double = 0, quietPoll: Double? = nil,
+      version: String = "1.4.0", look: (@Sendable () -> [String])? = nil, healthy: Bool = false,
+      realSwap: Bool = false, appPath: String? = nil,
       options tweakOptions: (@Sendable (inout AutoUpdater.Options) -> Void)? = nil, hooks tweak: (@Sendable (inout AutoUpdater.Hooks) -> Void)? = nil
     ) -> AutoUpdater {
       var o = AutoUpdater.Options(
@@ -286,13 +279,13 @@ struct AutoUpdaterTests {
       o.allowLocalFeed = true
       o.repoURL = root + "/origin.git"  // the "public repo": the release's commit is fetched from this address, never from `origin`
       o.firstCheckAfter = 0
-      o.checkJitter = jitter  // the jitter has its own tests (AutoUpdaterCheckNowTests); the rest count in whole checkEvery
+      o.checkJitter = 0  // the jitter has its own tests (AutoUpdaterCheckNowTests); the rest count in whole checkEvery
       o.applyScript = toolDirsCopy()
       o.auditLogPath = root + "/audit.log"
       o.healthWait = 2
       // Default: an hour, so updateNow()'s real repeating timer never ticks inside a test (see the comment in the bounce test of
-      // AutoUpdaterCheckNowTests); a test of the timer itself passes its own quietPoll.
-      o.quietPoll = quietPoll ?? 3600
+      // AutoUpdaterCheckNowTests); a test of the timer itself sets its own quietPoll.
+      o.quietPoll = 3600
       o.finalLookEvery = 3600  // a test of the quick looks sets its own
       tweakOptions?(&o)
       let feedURL = URL(fileURLWithPath: feed, isDirectory: true).absoluteString
@@ -310,12 +303,9 @@ struct AutoUpdaterTests {
         downloads.edit { $0 += 1 }
         return download(url, path, max, t, progress)
       }
-      h.run = { [pids] a, e, t in
-        ProcessRunner.run(a, env: e, timeout: t, started: { pid in pids.edit { $0.append(pid) } })
-      }
-      h.spawn = { [spawns, pids, root] argv, env, log in
+      h.spawn = { [spawns, root] argv, env, log in
         spawns.edit { $0.append(argv) }
-        let r = ProcessRunner.run(argv, env: env, timeout: 120, started: { pid in pids.edit { $0.append(pid) } })
+        let r = ProcessRunner.run(argv, env: env, timeout: 120 * waitScale)
         try? (r.out + r.err).write(toFile: root + "/apply-out.log", atomically: true, encoding: .utf8)
         return 999_999  // a pid that is gone by the time anyone looks
       }
@@ -327,8 +317,8 @@ struct AutoUpdaterTests {
         return e
       }
       h.awake = { [clock] in clock.get() }
-      h.random = { [random] in random.get() }
-      h.wall = { [wallShift] in Date().timeIntervalSince1970 + wallOffset + wallShift.get() }
+      h.random = { 0.5 }
+      h.wall = { [wallShift] in Date().timeIntervalSince1970 + wallShift.get() }
       h.processStart = { [starts] pid in starts.get()[pid] }
       h.processAwakeStart = { _ in 1000 }  // every swap began where the rig's awake clock does
       h.stopGroup = { [stopped] pid in stopped.edit { $0.append(pid) } }
@@ -343,13 +333,13 @@ struct AutoUpdaterTests {
         guard let c = bridgeCommit.get() else { return true }
         return !head.hasPrefix(c)
       }
-      h.restartMainOnto = { [restartAnswer, restartsOnto] head in
+      h.restartMainOnto = { [restartsOnto] head in
         restartsOnto.edit { $0.append(head) }
-        return restartAnswer.get()
+        return .started
       }
       h.mainCanRestart = { [mainCanRestart] in mainCanRestart.get() }
       h.setupDone = { [setupDone] in setupDone.get() }
-      h.mainIsUp = { [mainUp] in mainUp.get() }
+      h.mainIsUp = { false }
       if realSwap {
         h.spawn = { [spawns, procs, root] argv, env, _ in
           spawns.edit { $0.append(argv) }

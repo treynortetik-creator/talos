@@ -43,6 +43,7 @@ describe('which cards offer Always allow', () => {
     expect(cardOffersAlways(card({ kind: 'config', payload: { v: 1, changes: 3 } }))).toBe(false)
     expect(cardOffersAlways(card({ kind: 'config' }))).toBe(false)
     expect(cardOffersAlways(cfg(['agent.name', 'a', 'b'], ['settings_lock', false, true]))).toBe(false)
+    expect(cardOffersAlways(cfg(['permission_relay', false, true]))).toBe(false)
     expect(configChangesOfferAlways([])).toBe(false)
   })
 })

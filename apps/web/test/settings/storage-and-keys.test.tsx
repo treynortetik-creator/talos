@@ -1,4 +1,4 @@
-import { SECRET_CARD_FEATURE, SECRET_WORDING } from '@talos-app/protocol'
+import { SECRET_WORDING } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -139,17 +139,13 @@ describe('memory folders', () => {
 describe('saved keys', () => {
   afterEach(() => cleanup())
 
-  async function mount(o: { relay?: boolean; saved?: boolean } = {}) {
+  async function mount() {
     const client: FakeClient = createFakeClient()
-    if (o.saved !== false) {
-      const card = await client.secret.raise()
-      await client.secret.give(
-        { cardId: card.id, name: 'WEATHER_API_KEY', agent: 'General', pub: (card.payload as { pub: string }).pub },
-        'fake-first-value',
-      )
-    }
-    if (o.relay === false)
-      client.store.setState((s) => ({ ...s, relayFeatures: s.relayFeatures.filter((f) => f !== SECRET_CARD_FEATURE) }))
+    const card = await client.secret.raise()
+    await client.secret.give(
+      { cardId: card.id, name: 'WEATHER_API_KEY', agent: 'General', pub: (card.payload as { pub: string }).pub },
+      'fake-first-value',
+    )
     render(
       <ClientProvider client={client}>
         <SavedKeysSection />
@@ -214,38 +210,23 @@ describe('settings plain states', () => {
   })
 
   describe('Share from other apps: the links did not load', () => {
-    const token = {
-      id: 'sh_01JBF3V7Q8K2M4N6P8R0S2T43K',
-      label: 'Example link',
-      device_id: 'd_abcdefghijklmnopqrst',
-      scopes: ['text'],
-      created_at: '2026-10-28T15:00:00.000Z',
-      last_used_at: null,
-      last_used_net: null,
-      revoked_at: null,
-    }
-    function panel(list: unknown[], nativeScope: unknown = {}) {
-      const server = { down: true, list, asked: 0, wait: Promise.resolve() }
-      const fetchFn = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-        if ((init?.method ?? 'GET') === 'DELETE') return new Response(null, { status: 204 })
-        server.asked++
-        await server.wait
-        return server.down ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json(server.list)
-      })
+    function panel(nativeScope: unknown) {
+      const fetchFn = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        Response.json({ error: 'unavailable' }, { status: 503 }),
+      )
       render(
         <ClientProvider client={createFakeClient()}>
           <ShareTokensPanel
             http={createHttp(fetchFn as unknown as typeof fetch)}
-            currentDeviceId={token.device_id}
+            currentDeviceId="d_abcdefghijklmnopqrst"
             nativeScope={nativeScope}
           />
         </ClientProvider>,
       )
-      return server
     }
 
     it('the share sheet switch waits for a known list: a second link is never made by guess', async () => {
-      panel([], {
+      panel({
         Capacitor: {
           isNativePlatform: () => true,
           getPlatform: () => 'ios',

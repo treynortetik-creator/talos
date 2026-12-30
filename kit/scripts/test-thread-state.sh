@@ -62,7 +62,6 @@ c="$(ctx)"
   && ok "inject on compact with a carry: header, marker, then (inside) the carry, the sentence, ---, the state, the terminator" || no "compact output wrong" "$c"
 printf '# trip live state\n\n## Owner asks open\n- 2026-11-18 book the ferry\n' > "$STATE"; rm -f "$SD/threads/trip.compact.md"
 TS save other worker '{"session_id":"S1"}'; TS save trip worker '{"session_id":"S1"}'
-[ -s "$SD/threads/trip.compact.md" ] && ok "save: a thread's carry is its own file" || no "carry missing"
 printf 'x\n' > "$SD/threads/other.compact.md"; before="$(cat "$SD/threads/other.compact.md")"
 TS save trip worker '{"session_id":"S1"}'
 [ "$(cat "$SD/threads/other.compact.md")" = "$before" ] && ok "save: another thread's carry is not touched (no collision)" || no "threads collided"

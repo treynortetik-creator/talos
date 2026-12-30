@@ -16,8 +16,7 @@ show_dialog() {  # $1 = channels line, $2 = which row is highlighted (1 or 2)
   printf ' Channels: %s\n\n' "$ch"
   printf ' %s1. I am using this for local development\n' "$a"
   printf ' %s2. Exit\n\n' "$b"
-  if [ "${FAKE_FOOTER:-}" = lower ]; then printf ' enter to confirm · esc to cancel\n'  # Claude Code 2.1.346 draws a Select's footer in lower case
-  else printf ' Enter to confirm · Esc to cancel\n'; fi
+  printf ' Enter to confirm · Esc to cancel\n'
 }
 
 # One whole screen in a single write, so a read of the pane never catches it half drawn (blank).
@@ -35,11 +34,6 @@ print_notice() {  # the registration notice once channels are live, then Claude'
 print_resumed() {  # a RESUMED session (Claude Code 2.1.319/2.1.322): the old conversation and the input box, no registration notice
   printf '\033[2J\033[H'
   printf ' > what is the plan for today?\n\n ● The plan: ship the fix, then review.\n\n'
-  if [ -n "${FAKE_QUOTES:-}" ]; then  # a transcript that quotes dialog wording: it is conversation, not a dialog on the screen
-    printf ' > what did the app print?\n\n ● It printed: Not logged in · Please run /login\n ● and: Yes, I trust this folder\n'
-    printf ' ● and: WARNING: Loading development channels\n   Channels: server:talos-app\n'
-    printf ' ❯ 1. I am using this for local development\n   2. Exit\n   Enter to confirm · Esc to cancel\n\n'
-  fi
   input_box
 }
 
@@ -85,7 +79,6 @@ spawn_holder() {
     us="utc:$(( $(TZ=UTC0 date -j -f '%a %b %e %H:%M:%S %Y' "$us" +%s) * 1000 ))"
     printf '{"pid":%d,"started_at":"%s","started_utc":"%s","instance":"fake"}' "$hp" "$ls" "$us" > "$FAKE_BRIDGE_PID_FILE"
   fi
-  [ -n "${FAKE_BOT_PID_FILE:-}" ] && printf '%d' "$hp" > "$FAKE_BOT_PID_FILE"
   [ -n "${FAKE_HOLDER_LOG:-}" ] && echo "$hp" >> "$FAKE_HOLDER_LOG"
 }
 
@@ -133,10 +126,6 @@ session_id_rules() {
     prev="$a"
   done
   f="$(transcript_path "$FAKE_SESSION_ID")"
-  # FAKE_EMPTY_FILE_FROM=<n>: from start n on, the id it is given has a file with no conversation in it (made here if missing)
-  if [ -n "${FAKE_EMPTY_FILE_FROM:-}" ] && [ "${FAKE_START_N:-1}" -ge "$FAKE_EMPTY_FILE_FROM" ] && [ ! -f "$f" ]; then
-    mkdir -p "$(dirname "$f")" && printf '{"type":"user","isMeta":true}\n' > "$f"
-  fi
   [ -f "$f" ] && exists=1
   [ -f "$f" ] && grep -v '"isMeta":true' "$f" | grep -v '<command-name>' | grep -v '<local-command-' | grep -q '"type":"\(user\|assistant\)"' && talk=1
   if [ -n "${FAKE_REFUSE_SESSION_ID:-}" ] && [ "${FAKE_START_N:-1}" -ge "$FAKE_REFUSE_SESSION_ID" ]; then exists=1; talk=1; fi

@@ -87,18 +87,14 @@ struct QuitDriverTests {
   final class World: @unchecked Sendable {
     let lock = NSLock()
     var now = 1_000_000.0
-    var stopCalls = 0
-    var stopped = false
     var finishes: [Bool] = []
     func make(limit: Double = 15) -> QuitDriver {
       QuitDriver(
         limit: limit, uptime: { self.lock.withLock { self.now } },
-        stop: { self.lock.withLock { self.stopCalls += 1 } },
-        isStopped: { self.lock.withLock { self.stopped } },
+        stop: {}, isStopped: { false },
         finish: { t in self.lock.withLock { self.finishes.append(t) } })
     }
     func advance(_ s: Double) { lock.withLock { now += s } }
-    func setStopped() { lock.withLock { stopped = true } }
   }
 
   @Test func neverHangsWhenTheAgentDoesNotStop() {

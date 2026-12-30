@@ -22,7 +22,7 @@ export type PeerWorld = {
   send(
     c: { conn_id: string; secret: string },
     body: unknown,
-    over?: { id?: string; tsS?: number; headers?: Record<string, string>; secret?: string; raw?: string },
+    over?: { id?: string; secret?: string },
   ): Promise<Response>
   /** The peer.message frames the relay has stored for the Mac, opened through the Mac's own socket is not needed: the types stored. */
   storedTypes(): string[]
@@ -61,17 +61,17 @@ export async function peerWorld(env: Record<string, string> = {}, log?: Logger):
       ...over,
     }),
     send(c, body, over = {}) {
-      const raw = over.raw ?? (typeof body === 'string' ? body : JSON.stringify(body))
+      const raw = typeof body === 'string' ? body : JSON.stringify(body)
       const id = over.id ?? (body as { id?: string }).id ?? newPeerMessageId()
       const headers = signStandard({
         secret: over.secret ?? c.secret,
         id,
-        timestampS: over.tsS ?? Math.floor(clock.now() / 1000),
+        timestampS: Math.floor(clock.now() / 1000),
         body: raw,
       })
       return fetch(`${r.httpBase}/hook/peer/${c.conn_id}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', ...headers, ...over.headers },
+        headers: { 'content-type': 'application/json', ...headers },
         body: raw,
       })
     },

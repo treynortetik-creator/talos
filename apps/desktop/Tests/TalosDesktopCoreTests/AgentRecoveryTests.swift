@@ -125,7 +125,6 @@ struct AgentRequestFileTests {
 @Suite("What restore-last-good said")
 struct RestoreResultTests {
   typealias R = AgentRecovery.RestoreResult
-  private let line = "restore-last-good: restored .mcp.json, .claude/settings.local.json (moved aside) from the version saved 2026-11-02 17:02 UTC"
 
   // The version list the command prints first includes `from <agent folder>`, and a folder name can hold a newline: the line
   // that counts is the one the command prints last.

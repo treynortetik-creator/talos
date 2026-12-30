@@ -120,14 +120,15 @@ struct AgentAutoRestoreIntegrationTests {
   // 2. a crash loop restores once, then restarts once
   @Test(.enabled(if: Rig.hasTmux))
   func aCrashLoopRestoresOnceThenRestartsOnceAndNeverLoops() throws {
-    // Start 1 crashes 6 s after its notice (the fake's default is 1 s), so a late poll still sees it running after the human Enter.
-    let r = try Rig(.tmux, scenario: "crash-loop.sh", env: ["FAKE_CRASH_AFTER": "6"])
+    // Start 1 crashes when the test says so, after the human Enter: a late poll still sees it running.
+    let r = try Rig(.tmux, scenario: "crash-loop.sh", env: ["FAKE_CRASH_ON_FILE": "1"])
     defer { r.teardown() }
     try crashLoopRestoresOnce(r)
   }
 
   private func crashLoopRestoresOnce(_ r: Rig) throws {
     try coldStartConfirmed(r)
+    FileManager.default.createFile(atPath: r.stateDir + "/crash-now", contents: Data())  // now start 1 crashes
     #expect(r.wait(60) { r.audited("restore_start") == 1 }, "phase \(r.phase()), audit: \(r.audit)")
     #expect(r.wait(30) { r.starts.count == 7 }, "the one restart: \(r.starts.count)")
     // The restarted session crashes at once and the loop stops it again. That is not a reason for a second restore.

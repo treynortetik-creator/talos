@@ -24,9 +24,9 @@ function Live() {
   return <ToolsTab thread={thread} />
 }
 
-function LiveSubthreadInherit({ tab }: { tab: 'own' | 'tools' }) {
+function LiveSubthreadInherit() {
   const t = useTalos((s) => s.threads.find((x) => x.id === 'bugs')) as ThreadT
-  return tab === 'own' ? <OwnSession thread={t} /> : <ToolsTab thread={t} />
+  return <ToolsTab thread={t} />
 }
 
 // The real web components and thread-sessions / session stores, driven through the in-memory fake client.
@@ -341,7 +341,7 @@ describe('subthread inherit shown', () => {
     at: '2026-10-30T00:00:00.000Z',
   }
 
-  async function mount(tab: 'own' | 'tools') {
+  async function mount() {
     const client: FakeClient = setup()
     const cur = client.store.getState().config as AgentConfigT
     const next = AgentConfig.parse({
@@ -362,7 +362,7 @@ describe('subthread inherit shown', () => {
       <StorageProvider storage={createMemoryStorage()}>
         <ClientProvider client={client}>
           <MemoryRouter>
-            <LiveSubthreadInherit tab={tab} />
+            <LiveSubthreadInherit />
           </MemoryRouter>
         </ClientProvider>
       </StorageProvider>,
@@ -373,7 +373,7 @@ describe('subthread inherit shown', () => {
 
   describe('a sub-thread shows what it inherits', () => {
     it('turning the limit on starts from the parent’s list, not an empty one', async () => {
-      const client = await mount('tools')
+      const client = await mount()
       await userEvent.click(await screen.findByRole('switch', { name: 'Limit tools' }))
       const bugs = () => client.store.getState().threads.find((x) => x.id === 'bugs')
       await waitFor(() => expect(bugs()?.session_opts?.mcp_allow).toEqual(['github']))

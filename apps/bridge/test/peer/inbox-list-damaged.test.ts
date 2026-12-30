@@ -22,8 +22,8 @@ const entries = (h: Install): Entry[] => JSON.parse(readFileSync(fileOf(h), 'utf
 const save = (h: Install, peers: unknown[]) => writeFileSync(fileOf(h), JSON.stringify({ v: 1, peers }))
 
 /** `a` has the inbox `work` and a second, healthy one, `studio`. */
-async function setup(config?: NonNullable<Parameters<typeof install>[0]>['config']) {
-  a = await install({ to: () => b, ...(config ? { config } : {}) })
+async function setup() {
+  a = await install({ to: () => b })
   b = await install({ to: () => a })
   await linkBoth(a, b)
   await link(b, a, { fromCalls: 'home2', toCalls: 'studio' })

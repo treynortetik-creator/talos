@@ -7,22 +7,6 @@ import TalosTestSupport
 /// every case here is one of its rules; swift-parity.test.ts pins the constants.
 @Suite("Main auto-memory (Swift twin of main-auto-memory.ts)")
 struct MainAutoMemoryTests {
-  let home = "/home/alex"
-  let claude = "/home/alex/.claude"
-  let agent = "/home/alex/agent"
-
-  /// A disk made of a table of file texts; the agent folder is its own project folder.
-  func disk(_ files: [String: String], project: String? = nil) -> MainAutoMemory.Disk {
-    MainAutoMemory.Disk(read: { files[$0] }, real: { $0 }, projectFolder: { project ?? $0 })
-  }
-
-  func resolve(_ files: [String: String] = [:], args: [String] = [], env: [String: String] = [:], project: String? = nil) -> MainAutoMemory? {
-    MainAutoMemory.resolve(claudeDir: claude, agentDir: agent, home: home, args: args, env: env, disk: disk(files, project: project))
-  }
-
-  let project = "/home/alex/agent/.claude/settings.json"
-  let local = "/home/alex/agent/.claude/settings.local.json"
-
   @Test func aLinkedWorktreeIsNamedAfterTheMainCheckoutAndASubmoduleAfterItself() throws {
     let root = try TestTemp.real(TestTemp.base) + "/talos-automem-" + UUID().uuidString
     try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)

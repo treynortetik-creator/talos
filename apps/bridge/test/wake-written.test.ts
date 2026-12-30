@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type WakeFileT, WORKER_FILES } from '@talos-app/protocol'
@@ -22,12 +22,7 @@ const home = () => {
   return d
 }
 afterEach(() => {
-  for (const d of dirs.splice(0)) {
-    try {
-      chmodSync(join(d, 'workers', 'trip'), 0o700)
-    } catch {}
-    rmSync(d, { recursive: true, force: true })
-  }
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 const AT = '2026-11-13T12:00:00.000Z'
 const wake = (action: WakeFileT['action'] = 'restart', at = AT): WakeFileT => ({

@@ -142,7 +142,7 @@ struct PairingConfirmGuiTests {
       #expect(await pumpUntil(8) { p.expiresAt != nil && p.phase == want }, "\(words): \(p.phase)")
       await pump(0.3)  // the whole question is on the screen
       p.now = { Date().addingTimeInterval(45) }  // past the code's time and its grace, inside the time to answer
-      await pump(2.2)  // two ticks of the watch
+      await pump(1.2)  // one tick of the watch (1 s)
       #expect(runs(w) == 1 && p.isRunning && !p.renewing, "\(words): the code was replaced under a phone")
       #expect(p.phase == want, "\(words): \(p.phase)")
       if !readable {

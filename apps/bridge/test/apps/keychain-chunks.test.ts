@@ -23,21 +23,11 @@ class FakeSecurity {
   failDelete: (account: string) => boolean = () => false
   /** Items of other services, listed by `dump-keychain` and never reached by the runner's service-scoped commands. */
   readonly foreign = new Set<string>()
-  failDump = false
   /** How many of the next listings print nothing and exit 0, as a real one can while another process writes the keychain. */
   emptyDumps = 0
-  /** What a lookup of the service alone answers instead of the truth: a timeout, or another exit. */
-  lookupOverride: { code: number; stdout: string; timedOut?: boolean } | undefined
-  /** The listing runs past its time limit, as the real spawn reports it. */
-  hangDump = false
-  /** Finding the default keychain runs past its time limit, as the real spawn reports it. */
-  hangDefault = false
-  /** What `security default-keychain` prints. */
-  defaultKeychainOut = '    "/fake.keychain-db"\n'
   readonly spawn: KeychainSpawn = async (argv, stdin) => {
     this.calls.push({ argv, stdin })
-    if (argv[1] === 'default-keychain')
-      return this.hangDefault ? { code: -1, stdout: '', timedOut: true } : { code: 0, stdout: this.defaultKeychainOut }
+    if (argv[1] === 'default-keychain') return { code: 0, stdout: '    "/fake.keychain-db"\n' }
     if (argv[1] === '-i') {
       let code = 0
       for (const line of (stdin ?? '').split('\n')) {
@@ -53,8 +43,7 @@ class FakeSecurity {
       return { code, stdout: '' }
     }
     if (argv[1] === 'dump-keychain') {
-      if (this.hangDump) return { code: -1, stdout: '', timedOut: true }
-      if (this.failDump || argv[2] !== '/fake.keychain-db' || argv.length !== 3) return { code: 1, stdout: '' }
+      if (argv[2] !== '/fake.keychain-db' || argv.length !== 3) return { code: 1, stdout: '' }
       if (this.emptyDumps > 0) {
         this.emptyDumps--
         return { code: 0, stdout: '' }
@@ -70,7 +59,6 @@ class FakeSecurity {
     // the service alone, no account: is any item of ours there at all (attributes only, never a value)
     if (argv[1] === 'find-generic-password' && !argv.includes('-a')) {
       if (argv.includes('-w') || argv.at(-1) !== '/fake.keychain-db') return { code: 1, stdout: '' }
-      if (this.lookupOverride) return this.lookupOverride
       return this.items.size > 0 ? { code: 0, stdout: 'keychain: "/fake.keychain-db"\n' } : { code: 44, stdout: '' }
     }
     const acct = argv[argv.indexOf('-a') + 1] as string
@@ -89,13 +77,10 @@ class FakeSecurity {
 function setup() {
   const fake = new FakeSecurity()
   const problems: Array<{ message: string; fields: Record<string, unknown> }> = []
-  const readable = { yes: true, asked: [] as string[] }
+  const readable = { yes: true }
   const runner = securityRunner(fake.spawn, {
     onProblem: (message, fields) => problems.push({ message, fields }),
-    keychainReadable: (path) => {
-      readable.asked.push(path)
-      return readable.yes
-    },
+    keychainReadable: () => readable.yes,
   })
   return { fake, runner, problems, readable }
 }

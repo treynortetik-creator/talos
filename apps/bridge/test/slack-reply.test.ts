@@ -1,4 +1,4 @@
-// #1812 part 2b, on a live bridge: a Slack bot event is kept as a reply record BEFORE the agent hears of it, and the token is in nothing that goes out.
+// #1812 part 2b, on a live bridge: a Slack bot event is kept as a reply record BEFORE the agent hears of it.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
   bindingFrom,
@@ -41,7 +41,7 @@ afterEach(async () => {
   h = undefined
 })
 
-async function start(o: { auto?: boolean; always?: boolean; events?: boolean } = {}) {
+async function start(o: { auto?: boolean; always?: boolean } = {}) {
   const items = new Map<string, string>([
     [`${SERVICE}\u0000${CONN}`, JSON.stringify({ token: SENTINEL, user_id: 'U0BOT0001', team_id: 'T0TEAM001' })],
   ])
@@ -56,16 +56,13 @@ async function start(o: { auto?: boolean; always?: boolean; events?: boolean } =
   const posts: Post[] = []
   const slack = {
     answers: [] as Array<Response | Error>,
-    /** While set, a post waits here after it is recorded (a send held in flight). */
-    hold: undefined as Promise<void> | undefined,
     relay: bot() as SlackBotConnectionT | 'gone',
     auth: { ok: true, user_id: 'U0BOT0001', team_id: 'T0TEAM001', user: 'talos_bot', team: 'Acme' },
   }
-  const logs: string[] = []
   const x = await startHarness({
     relay: { relayFeatures: [SLACK_BOT_READ_FEATURE, CONFIG_PROPOSE_FEATURE] },
     bridge: {
-      logger: createLogger(null, 'debug', (l) => logs.push(l)),
+      logger: createLogger(null, 'debug', () => {}),
       slack: {
         store: async () => store,
         fetch: (async (url: string, init: RequestInit) => {
@@ -75,7 +72,6 @@ async function start(o: { auto?: boolean; always?: boolean; events?: boolean } =
             auth: new Headers(init.headers).get('authorization'),
             body: JSON.parse(String(init.body)) as Record<string, unknown>,
           })
-          if (slack.hold) await slack.hold
           const next = slack.answers.shift() ?? Response.json({ ok: true })
           if (next instanceof Error) throw next
           return next
@@ -94,18 +90,15 @@ async function start(o: { auto?: boolean; always?: boolean; events?: boolean } =
   http.listSlackBots = async () => []
   await x.bridge.ctx.slackBots?.idle()
   posts.length = 0
-  return { x, items, posts, slack, logs }
+  return { x, posts, slack }
 }
 
 let n = 0
 const eid = () => `e_${'0'.repeat(16)}${String(++n).padStart(10, '0')}`
 
 /** A Slack bot event as the relay sends it, and the wait until the agent has been told. */
-async function deliver(
-  x: Harness,
-  o: { id?: string; kind?: string; reply_to?: ReplyToT | undefined; thread?: string; connection?: string } = {},
-) {
-  const id = o.id ?? eid()
+async function deliver(x: Harness) {
+  const id = eid()
   const before = x.notes.length
   x.relay.sendToBridge({
     type: 'hook.event',
@@ -114,17 +107,17 @@ async function deliver(
     event: {
       id,
       source: 'slack',
-      connection: o.connection ?? CONN,
-      kind: o.kind ?? 'slack.bot_dm',
+      connection: CONN,
+      kind: 'slack.bot_dm',
       title: 'Direct message to the bot',
       summary: 'Is the build green?',
       actor: { name: 'Sam' },
       ts: new Date().toISOString(),
-      thread: o.thread ?? 'general',
+      thread: 'general',
       work: false,
       priority: 'normal',
       dedup_key: `slack:${id}`,
-      ...('reply_to' in o ? (o.reply_to ? { reply_to: o.reply_to } : {}) : { reply_to: TO }),
+      reply_to: TO,
     },
   })
   await waitFor(() => x.notes.length > before, 8000, 'the event note')

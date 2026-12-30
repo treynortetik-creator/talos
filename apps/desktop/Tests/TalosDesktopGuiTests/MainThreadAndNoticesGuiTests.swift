@@ -128,7 +128,7 @@ extension MainThreadAndNoticesGuiTests {
     var answer: NSApplication.TerminateReply?
     QuitCoordinator.shared.quitAndStop(terminate: { answer = QuitCoordinator.shared.shouldTerminate() })
     #expect(answer == .terminateLater)
-    await pump(0.5)
+    await pump(0.3)  // one poll is 0.2 s
     #expect(replies.all.isEmpty, "Main was never running, so only the thread sessions hold the quit")
     gate.signal()  // the tick ends; the stop runs
     await w.settle { !replies.all.isEmpty }

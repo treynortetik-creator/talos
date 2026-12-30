@@ -136,21 +136,20 @@ describe('socket bugs', () => {
   }
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
 
-  async function make(status = 201, body = '{}') {
+  async function make() {
     const key = await createDeviceKey()
     const calls: Array<{ url: string; init: RequestInit }> = []
     const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
       calls.push({ url, init })
-      return new Response(body, { status })
+      return new Response('{}', { status: 201 })
     }) as unknown as typeof fetch
-    const ask = vi.fn(async () => ({ bridge_version: '9', claude_code: null, recent_errors: ['e'], logs: 'l' }))
     const bugs = createSocketBugs({
-      ask,
+      ask: async () => ({ bridge_version: '9', claude_code: null, recent_errors: ['e'], logs: 'l' }),
       ensureKey: async () => key,
       signedTs: () => new Date().toISOString(),
       fetchImpl,
     })
-    return { key, calls, bugs, ask }
+    return { key, calls, bugs }
   }
 
   describe('send', () => {

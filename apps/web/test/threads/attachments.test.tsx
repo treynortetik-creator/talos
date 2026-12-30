@@ -3,26 +3,26 @@ import { mkFrame, waitFor } from '@talos-app/testkit'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AttachmentView, FileChip } from '../../src/features/threads/Attachments.tsx'
+import { AttachmentView, FileChip, ImageAttachment } from '../../src/features/threads/Attachments.tsx'
 import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, MEDIA_FETCH_TIMEOUT_MS } from '../../src/features/threads/media.ts'
 import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
 import { createSocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { scriptedSockets } from '../helpers/scripted-socket.ts'
 
+const mk = (kind: AttachmentRefT['kind'], mime: string, name: string, size = 2048): AttachmentRefT => ({
+  media_id: newId('md'),
+  kind,
+  role: 'attachment',
+  mime,
+  name,
+  size,
+  sha256: 'a'.repeat(64),
+})
+
 // A stored name with no extension (older attachments, or a title the agent gave) must still download as the file it is:
 // the download attribute carries the extension the mime calls for. Real FileChip and real video fallback.
 describe('download name ext', () => {
-  const mk = (over: Partial<AttachmentRefT>): AttachmentRefT => ({
-    media_id: newId('md'),
-    kind: 'file',
-    role: 'attachment',
-    mime: 'text/html',
-    name: 'WaterCooler Go full send (v2)',
-    size: 2048,
-    sha256: 'a'.repeat(64),
-    ...over,
-  })
   const client = { onFrame: () => () => {}, fetchMedia: () => {} } as unknown as TalosClient
 
   beforeEach(() => {
@@ -41,11 +41,28 @@ describe('download name ext', () => {
     await screen.findByTestId('attachment-share')
   }
 
-  describe('download names keep an extension', () => {
-    it('an html attachment named without an extension downloads as .html', async () => {
-      await show(<FileChip att={mk({})} />)
-      expect(screen.getByTestId('attachment-share').getAttribute('download')).toBe('WaterCooler Go full send (v2).html')
-    })
+  it('an html attachment named without an extension downloads as .html', async () => {
+    await show(<FileChip att={mk('file', 'text/html', 'WaterCooler Go full send (v2)')} />)
+    expect(screen.getByTestId('attachment-share').getAttribute('download')).toBe('WaterCooler Go full send (v2).html')
+  })
+
+  it('a picture seen before has its place before it loads, and only its own size after', () => {
+    const att = mk('image', 'image/png', 'pot.png')
+    const draw = () =>
+      render(
+        <ClientProvider client={client}>
+          <ImageAttachment att={att} onOpen={vi.fn()} />
+        </ClientProvider>,
+      )
+    const first = draw()
+    fireEvent.load(
+      Object.defineProperties(screen.getByRole('img'), { naturalWidth: { value: 800 }, naturalHeight: { value: 400 } }),
+    )
+    first.unmount()
+    draw()
+    expect(screen.getByRole('img').style.aspectRatio).toBe('800 / 400')
+    fireEvent.load(screen.getByRole('img'))
+    expect(screen.getByRole('img').style.aspectRatio).toBe('')
   })
 })
 
@@ -53,15 +70,6 @@ describe('media fetch refusal', () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
-  })
-  const att = (kind: AttachmentRefT['kind'], mime: string, name: string): AttachmentRefT => ({
-    media_id: newId('md'),
-    kind,
-    role: 'attachment',
-    mime,
-    name,
-    size: 2048,
-    sha256: 'a'.repeat(64),
   })
 
   it('a refused file can be requested again without waiting for the timeout', async () => {
@@ -77,7 +85,7 @@ describe('media fetch refusal', () => {
       await c.ensureDevice()
       await c.start({ pinned: true })
       const fetchFrames = () => rig.sent('media.fetch')
-      const a = att('file', 'text/csv', 'sheet.csv')
+      const a = mk('file', 'text/csv', 'sheet.csv')
       render(
         <ClientProvider client={c}>
           <AttachmentView att={a} message={{ id: newId('m'), thread_id: 'general' } as never} onOpenImage={() => {}} />
@@ -103,15 +111,6 @@ describe('media fetch refusal', () => {
 // truthfully when it does not come back. The relay is a fetch stub that answers 410 until `media.ready`; the client is a
 // stub that records `fetchMedia` and lets the test fire frames, so this runs the real components and hooks.
 describe('old attachments', () => {
-  const mk = (kind: AttachmentRefT['kind'], mime: string, name: string, size = 2048): AttachmentRefT => ({
-    media_id: newId('md'),
-    kind,
-    role: 'attachment',
-    mime,
-    name,
-    size,
-    sha256: 'a'.repeat(64),
-  })
   const msg = { id: newId('m'), thread_id: 'general' } as unknown as MessageT
 
   type Listener = (f: { media_id: string }) => void
@@ -138,16 +137,12 @@ describe('old attachments', () => {
   /** The relay: 410 for everything until `back` holds the id, then 200. Counts probes. */
   function stubRelay() {
     const back = new Set<string>()
-    const probes: string[] = []
-    const inits: (RequestInit | undefined)[] = []
-    const fetchStub = vi.fn(async (url: string, init?: RequestInit) => {
-      probes.push(`${init?.method} ${url}`)
-      inits.push(init)
+    const fetchStub = vi.fn(async (url: string) => {
       const id = /md_[0-9A-Z]+/.exec(url)?.[0] ?? ''
       return new Response(null, { status: back.has(id) ? 200 : 410 })
     })
     vi.stubGlobal('fetch', fetchStub)
-    return { back, probes, inits }
+    return { back }
   }
 
   const flush = async () => {
@@ -171,24 +166,22 @@ describe('old attachments', () => {
     )
   }
 
-  describe('file chip past the relay buffer', () => {
-    it('asks the Mac, shows it is loading, and becomes a real download link on media.ready', async () => {
-      const relay = stubRelay()
-      const c = stubClient()
-      const att = mk('file', 'application/zip', 'report.zip')
-      view(att, c)
-      await flush()
-      expect(c.asked).toEqual([att.media_id])
-      expect(screen.getByTestId('media-fetching').textContent).toContain('from your Mac')
-      expect(document.querySelector('a[download]')).toBeNull() // no dead link while it is out
+  it('asks the Mac, shows it is loading, and becomes a real download link on media.ready', async () => {
+    const relay = stubRelay()
+    const c = stubClient()
+    const att = mk('file', 'application/zip', 'report.zip')
+    view(att, c)
+    await flush()
+    expect(c.asked).toEqual([att.media_id])
+    expect(screen.getByTestId('media-fetching').textContent).toContain('from your Mac')
+    expect(document.querySelector('a[download]')).toBeNull() // no dead link while it is out
 
-      relay.back.add(att.media_id)
-      act(() => c.ready(att.media_id))
-      await flush()
-      const a = document.querySelector('a[download]') as HTMLAnchorElement
-      expect(a.getAttribute('href')).toBe(`/media/${att.media_id}?c=2`)
-      expect(screen.queryByTestId('media-fetching')).toBeNull()
-    })
+    relay.back.add(att.media_id)
+    act(() => c.ready(att.media_id))
+    await flush()
+    const a = document.querySelector('a[download]') as HTMLAnchorElement
+    expect(a.getAttribute('href')).toBe(`/media/${att.media_id}?c=2`)
+    expect(screen.queryByTestId('media-fetching')).toBeNull()
   })
 
   describe('big files wait for a tap; the timeout grows with the size', () => {

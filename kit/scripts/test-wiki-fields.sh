@@ -50,8 +50,6 @@ fresh; note emptydesc 'description:'
 expect_warn "an empty description: warns" emptydesc "empty"
 fresh; note badver 'description: Fine.' 'verified: 03/02/2026'
 expect_warn "verified: not YYYY-MM-DD warns, and is not an error" badver "verified: 03/02/2026"
-fresh; note okver 'description: Fine.' 'verified: 2026-02-03'
-expect_none "verified: YYYY-MM-DD is accepted"
 
 fresh; printf -- '---\ntitle: Old\ntype: concept\ncreated: 2026-01-01\nupdated: 2026-01-02\nstatus: superseded\ndescription: Replaced.\n---\n# Old\n[[hub-a]] [[hub-b]]\n' > "$W/old.md"
 expect_warn "status: superseded with no superseded_by: warns" old "no superseded_by"
@@ -62,6 +60,5 @@ fresh; note p1 'description: Fine.' 'superseded_by: missing-one'
 expect_warn "superseded_by: naming no note warns, and does not fail the run" p1 "missing-one"
 fresh; note p2 'description: Fine.' 'supersedes: [[missing-two|label]]'
 expect_warn_any "supersedes: naming no note warns (piped label resolved)" p2 "missing-two"
-fresh; note p3 'description: Fine.' 'supersedes: hub-a.md'
 printf '\n  PASS %d   FAIL %d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

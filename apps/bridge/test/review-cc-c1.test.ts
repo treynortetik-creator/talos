@@ -16,18 +16,12 @@ import { runCli } from '../src/cli.ts'
 import { startHarness } from './helpers.ts'
 
 const tmp = (p = 'cc-c1-review-') => realpathSync(mkdtempSync(join(tmpdir(), p)))
-function cliIO(answer: string | (() => string) = 'y') {
-  const out: string[] = []
-  return {
-    out,
-    io: {
-      out: (l: string) => out.push(l),
-      err: (l: string) => out.push(l),
-      prompt: async () => (typeof answer === 'string' ? answer : answer()),
-      sleep: async () => {},
-      now: () => Date.now(),
-    },
-  }
+const cliIO = {
+  out: () => {},
+  err: () => {},
+  prompt: async () => 'y',
+  sleep: async () => {},
+  now: () => Date.now(),
 }
 const settings = (dir: string) => join(dir, '.claude', 'settings.json')
 
@@ -35,14 +29,14 @@ test('a 0600 settings file (it can hold `env` secrets) stays 0600', async () => 
   const agent = tmp()
   mkdirSync(join(agent, '.claude'))
   writeFileSync(settings(agent), JSON.stringify({ env: { SOME_TOKEN: 'x' } }), { mode: 0o600 })
-  expect(await runCli(['install-ask-rules', '--agent-dir', agent], cliIO('y').io)).toBe(0)
+  expect(await runCli(['install-ask-rules', '--agent-dir', agent], cliIO)).toBe(0)
   expect(statSync(settings(agent)).mode & 0o777).toBe(0o600)
 })
 
 describe('install-ask-rules never follows an agent-made link into the Claude config or the Talos home', () => {
   // the agent can make links in its own folder; the owner's command must never become a write the agent may not make
   const run = (agent: string, claudeDir: string, home: string) =>
-    runCli(['install-ask-rules', '--agent-dir', agent, '--claude-dir', claudeDir], cliIO('y').io, {
+    runCli(['install-ask-rules', '--agent-dir', agent, '--claude-dir', claudeDir], cliIO, {
       TALOS_APP_HOME: home,
     })
 

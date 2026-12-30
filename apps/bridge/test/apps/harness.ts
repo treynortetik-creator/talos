@@ -4,7 +4,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Frame, newUlid } from '@talos-app/protocol'
-import { type FakeClock, fakeClock, mkFrame, waitFor } from '@talos-app/testkit'
+import { type FakeClock, mkFrame, waitFor } from '@talos-app/testkit'
 import type { DirectConnector } from '../../src/apps/direct.ts'
 import { runHook } from '../../src/apps/hooks.ts'
 import { createLogger } from '../../src/log.ts'
@@ -21,17 +21,13 @@ export async function mkApps(
     clock?: FakeClock
     connector?: DirectConnector
     pinApp?: boolean
-    logs?: string[]
-    /** Edits the starting config.json (trust mode, say). */
-    config?: NonNullable<Parameters<typeof startHarness>[0]>['config']
   } = {},
 ) {
   const sec = memSecrets()
   const flag = { on: true }
-  const logs = o.logs ?? []
+  const logs: string[] = []
   const h: Harness = await startHarness({
     env: { TALOS_APP_APPS: '1' },
-    ...(o.config ? { config: o.config } : {}),
     ...(o.clock ? { clock: o.clock } : {}),
     ...(o.pinApp === false ? { pinApp: false } : {}),
     bridge: {
@@ -50,13 +46,6 @@ export async function mkApps(
   if (!svc) throw new Error('apps service missing')
   const nowMs = () => (o.clock ? o.clock.now() : Date.now())
   const tsNow = () => new Date(nowMs()).toISOString()
-  const puts: Array<{ id: string; mime: string; headers: Record<string, string>; bytes: Uint8Array }> = []
-  const http = h.bridge.ctx.http
-  const realPut = http.putMedia.bind(http)
-  http.putMedia = async (id, bytes, sha, mime, name, extra = {}) => {
-    puts.push({ id, mime, headers: extra, bytes })
-    return realPut(id, bytes, sha, mime, name, extra)
-  }
   const hook = (event: 'pre-tool-use' | 'post-tool-use' | 'post-tool-use-failure', input: Record<string, unknown>) =>
     runHook(
       event,
@@ -70,26 +59,20 @@ export async function mkApps(
     ) as { hookSpecificOutput: Record<string, unknown> } | undefined
 
   /** The agent called a UI tool for the owner; the post hook ran; then app_show. Returns the view id. */
-  async function showView(opts: { toolUseId?: string; response?: string; caption?: string; tool?: string } = {}) {
+  async function showView(opts: { toolUseId?: string } = {}) {
     const id = opts.toolUseId ?? `toolu_ui_${newUlid().slice(-6)}`
-    const nudge = hook('post-tool-use', {
-      tool_name: `mcp__probe__${opts.tool ?? 'show_widget'}`,
+    hook('post-tool-use', {
+      tool_name: 'mcp__probe__show_widget',
       tool_input: {},
       tool_use_id: id,
-      tool_response: opts.response ?? '{"tool":"show_widget","ok":true}',
+      tool_response: '{"tool":"show_widget","ok":true}',
     })
-    const r = await h.bridge.callTool('app_show', {
-      thread_id: THREAD,
-      capture_id: id,
-      ...(opts.caption ? { caption: opts.caption } : {}),
-    })
+    const r = await h.bridge.callTool('app_show', { thread_id: THREAD, capture_id: id })
     const text = r.content[0]?.text ?? ''
     return {
-      nudge,
       result: r,
       text,
       viewId: /view (av_[0-9A-HJKMNP-TV-Z]{26})/.exec(text)?.[1] as string,
-      captureId: id,
     }
   }
 
@@ -193,14 +176,10 @@ export async function mkApps(
     idle,
     enable,
     writeCatalog,
-    puts,
     logs,
     nowMs,
     tsNow,
     waitFor,
     clock: o.clock,
-    flag,
   }
 }
-
-export { fakeClock }

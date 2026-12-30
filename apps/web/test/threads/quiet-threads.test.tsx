@@ -1,10 +1,8 @@
 // Quiet threads: one nobody has used for a week is listed in a folded group at the end of the thread lists, and a new
 // message brings it back. The main thread, and any thread that waits for the owner or is at work, always stays in the list.
 import type { CardT, MessageT, ThreadT, WorkersStatusT } from '@talos-app/protocol'
-import { cleanup } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { QUIET_OPEN_KEY, quietThreadIds, setQuietOpen } from '../../src/features/threads/quietThreads.ts'
-import { setSidebarCollapsed } from '../../src/features/threads/sidebarPref.ts'
+import { describe, expect, it } from 'vitest'
+import { quietThreadIds } from '../../src/features/threads/quietThreads.ts'
 import { makeCard } from '../cards/helpers.tsx'
 
 const DAY = 86_400_000
@@ -79,11 +77,4 @@ describe('which threads are quiet', () => {
   ])('not while something is open: %s', (_why, over) => {
     expect(quietThreadIds(state(9, over), NOW)).toEqual([])
   })
-})
-
-afterEach(cleanup)
-beforeEach(() => {
-  setQuietOpen(false)
-  setSidebarCollapsed(false)
-  localStorage.removeItem(QUIET_OPEN_KEY)
 })

@@ -11,29 +11,22 @@ const NOW = Date.parse('2026-12-17T12:00:00.000Z')
 const iso = (ms: number) => new Date(ms).toISOString()
 let debt: ReplyDebt
 let clock = NOW
-let offers: Array<{ thread: string; name: string; ids: string[] }>
 let plains: string[]
-let settled: string[]
 let wakes: Array<[string, string[]]>
-let offerResult: Promise<boolean> | (() => Promise<boolean>)
-let archived = false
+let offerResult: Promise<boolean>
 let plainFails = false
-let unclaimed = false
 const flush = () => new Promise<void>((r) => setImmediate(r))
 const report = () =>
   new ReplyDebtReport({
     debt,
-    thread: (id) => (id === 'boats' ? { name: 'Boat trips', archived } : undefined),
-    offer: async (a) => {
-      offers.push(a)
-      return typeof offerResult === 'function' ? offerResult() : offerResult
-    },
+    thread: (id) => (id === 'boats' ? { name: 'Boat trips', archived: false } : undefined),
+    offer: async () => offerResult,
     plain: async (_t, text) => {
       plains.push(text)
       if (plainFails) throw new Error('relay down')
     },
-    settle: (ids) => void settled.push(...ids),
-    unclaimed: () => unclaimed,
+    settle: () => {},
+    unclaimed: () => false,
     wake: (t, ids) => void wakes.push([t, ids]),
   })
 const file = (entry: Record<string, unknown>): WorkersFileT =>
@@ -46,14 +39,10 @@ const file = (entry: Record<string, unknown>): WorkersFileT =>
 beforeEach(() => {
   clock = NOW
   debt = new ReplyDebt(new Database(':memory:'), () => clock)
-  offers = []
   plains = []
-  settled = []
   wakes = []
   offerResult = Promise.resolve(true)
-  archived = false
   plainFails = false
-  unclaimed = false
 })
 
 test('a post that fails stays due and is tried again, up to a cap', async () => {

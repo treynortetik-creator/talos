@@ -94,13 +94,7 @@ describe('the card kind', () => {
 })
 
 describe('Settings frames: names and dates, never a value', () => {
-  const base = { v: 1, ts: '2026-12-22T12:00:00.000Z', device_id: 'd_abcdefghijklmnopqrst', osig: 'A'.repeat(86) }
-  const keys = {
-    ...base,
-    id: '01JBF3V7Q8K2M4N6P8R0S2T47B',
-    type: 'secret.keys',
-    request_id: '01JBF3V7Q8K2M4N6P8R0S2T47C',
-  }
+  const base = { ts: '2026-12-22T12:00:00.000Z' }
   it('the answer lists rows with no value field and refuses one', () => {
     const row = {
       name: 'WEATHER_API_KEY',
@@ -115,7 +109,7 @@ describe('Settings frames: names and dates, never a value', () => {
       id: '01JBF3V7Q8K2M4N6P8R0S2T47D',
       ts: base.ts,
       type: 'secret.keys_result',
-      request_id: keys.request_id,
+      request_id: '01JBF3V7Q8K2M4N6P8R0S2T47C',
       ok: true,
       keys: [row],
     }

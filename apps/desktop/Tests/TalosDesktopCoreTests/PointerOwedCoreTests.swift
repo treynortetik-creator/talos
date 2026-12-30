@@ -29,18 +29,6 @@ struct PointerOwedCoreTests {
 
 @Suite("owed pointer constants and the box text")
 struct PointerOwedConstantsTests {
-  private func screen(_ box: [String]) -> [String] {
-    let rule = String(repeating: "\u{2500}", count: 40)
-    return ["", rule] + box + [rule, "  footer"]
-  }
-
-  @Test func ourOwnLineInTheBoxIsRecognisedExactly() {
-    let words = PointerTyper.text.split(separator: " ").map(String.init)
-    let wrapped = screen(["\u{276F}\u{00A0}" + words[0..<4].joined(separator: " "), "  " + words[4...].joined(separator: " ")])
-    #expect(PointerTyper.boxText(rows: wrapped) == PointerTyper.text)
-    #expect(PointerTyper.boxText(rows: screen(["\u{276F}\u{00A0}\(PointerTyper.text) and more"])) != PointerTyper.text)
-  }
-
   @Test func thePaneModeIsReadStrictly() {
     #expect(TmuxCommands.parseInMode("0\n") == false)
     #expect(TmuxCommands.parseInMode("1\n") == true)

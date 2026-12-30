@@ -28,7 +28,7 @@ export class MemStore implements SdkStore {
 export type Sent = { message: { content: string }; priority?: string; uuid?: string }
 
 /** What a thread's launch plan can carry beyond the plain one. */
-export type Start = { args?: string[]; env?: Record<string, string>; settings?: string }
+export type Start = { env?: Record<string, string> }
 
 export function rig(
   o: Parameters<typeof fakeSdkQuery>[0] = {},
@@ -41,7 +41,6 @@ export function rig(
   const audits: Array<[string, Record<string, string> | undefined]> = []
   const store = new MemStore()
   const posts: Array<[string, string]> = []
-  const traced: unknown[] = []
   let ids = 0
   const port: SdkThreadPort = {
     clock,
@@ -51,11 +50,11 @@ export function rig(
     plan: (r) => ({
       launch: {
         session: `t-${r.thread.id}`,
-        argv: ['/usr/bin/claude', r.resume ? '--resume' : '--session-id', r.sessionId, ...(start.args ?? [])],
+        argv: ['/usr/bin/claude', r.resume ? '--resume' : '--session-id', r.sessionId],
         cwd: r.thread.cwd,
         env: { ...r.baseEnv, TALOS_APP_WORKER_THREAD: r.thread.id, TALOS_APP_WORKER_NONCE: r.nonce, ...start.env },
       },
-      settingsJSON: start.settings ?? '{}',
+      settingsJSON: '{}',
       cwd: r.thread.cwd,
     }),
     ...hostPart(),
@@ -74,7 +73,7 @@ export function rig(
     },
     pinnedClaudeVersion: () => null,
     options: { realFile: (p) => p },
-    trace: { append: (_thread, m) => void traced.push(m), error: () => undefined },
+    trace: { append: () => undefined, error: () => undefined },
     ...more,
   }
   const runner = new SdkThreadRunner(port)
@@ -101,11 +100,6 @@ export function rig(
     sdk.last().exit(1)
     await flush()
   }
-  const taskCameAndWent = async () => {
-    for (const tasks of [[{ task_id: 't' }], []])
-      sdk.last().say({ type: 'system', subtype: 'background_tasks_changed', tasks } as never)
-    await flush()
-  }
   const sleep = async (ms = 30 * 60_000) => {
     clock.advance(ms)
     await flush()
@@ -125,7 +119,6 @@ export function rig(
     audits,
     sent,
     pointers,
-    traced,
     wake,
     reply,
     sleep,
@@ -133,7 +126,6 @@ export function rig(
     state,
     finish,
     crash,
-    taskCameAndWent,
   }
 }
 

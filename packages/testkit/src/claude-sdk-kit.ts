@@ -2,8 +2,8 @@
 //
 // The Claude Agent SDK test kit for the bridge's sdk-thread runner, in plain TypeScript (T3's is written in Effect and replays recorded
 // transcripts). Three parts, on the one fake query in fake-sdk-query.ts:
-//  - stream builders: the messages a real `query()` yields (init, text, streamed text deltas, tool calls and their results, results,
-//    assistant errors), shaped like the SDK's own, so a test says what happened instead of hand-typing JSON;
+//  - stream builders: the messages a real `query()` yields (a compaction boundary, a turn's result), shaped like the SDK's own,
+//    so a test says what happened instead of hand-typing JSON;
 //  - `scriptedSdkQuery(script)`: a fake query that plays one scripted turn per user message. It honours the start's
 //    `abortController` (the iterator throws AbortError, as the SDK's does), `canUseTool` (an `ask` step calls it and records the
 //    answer) and `includePartialMessages` (streamed events reach the runner only when the start asked for them);
@@ -22,52 +22,6 @@ import {
 // ---- stream builders ----
 
 const ZERO_USAGE = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
-
-/** The init message. Without an id the scripted child fills in its own session id. */
-export function sdkInit(sessionId?: string): FakeSdkMessage {
-  return { type: 'system', subtype: 'init', ...(sessionId ? { session_id: sessionId } : {}) }
-}
-
-/** An assistant message with the given content blocks (the shape the SDK yields: a full API message). */
-export function sdkAssistant(
-  content: unknown[],
-  over: { parentToolUseId?: string | null; error?: string } = {},
-): FakeSdkMessage {
-  return {
-    type: 'assistant',
-    message: {
-      role: 'assistant',
-      type: 'message',
-      model: 'claude-sonnet-4-6',
-      content,
-      stop_reason: null,
-      stop_sequence: null,
-      usage: ZERO_USAGE,
-    },
-    parent_tool_use_id: over.parentToolUseId ?? null,
-    ...(over.error ? { error: over.error } : {}),
-  }
-}
-
-export function sdkAssistantText(text: string): FakeSdkMessage {
-  return sdkAssistant([{ type: 'text', text }])
-}
-
-/** The assistant message that calls a tool. `id` is the tool use id its result (and a canUseTool request) will carry. */
-export function sdkToolUse(name: string, input: Record<string, unknown> = {}, id = 'toolu_1'): FakeSdkMessage {
-  return sdkAssistant([{ type: 'tool_use', id, name, input }])
-}
-
-/** The user message that answers a tool call: its result, or its error (a refused tool reads as an error result). */
-export function sdkToolResult(toolUseId: string, content: string, o: { isError?: boolean } = {}): FakeSdkMessage {
-  return {
-    type: 'user',
-    message: {
-      role: 'user',
-      content: [{ type: 'tool_result', tool_use_id: toolUseId, content, ...(o.isError ? { is_error: true } : {}) }],
-    },
-  }
-}
 
 /** The system message the SDK sends where a compaction cut the conversation. */
 export function sdkCompactBoundary(

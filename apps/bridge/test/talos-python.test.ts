@@ -51,10 +51,8 @@ describe('appPythonLaunch', () => {
   const root = realpathSync(tempHome('talos-noclt-'))
   const python = join(root, 'app home', 'python3.12')
   const script = join(root, 'chronos')
-  const other = join(root, 'fake-chronos')
   exe(python)
   exe(script, '#!/usr/bin/env python3\nprint()\n')
-  exe(other)
   const env = { PATH: '/x' }
 
   test("an env-python3 script is run by the app's python itself, and told which one", () => {

@@ -71,19 +71,11 @@ function setup() {
   ok(clone, ['remote', 'add', 'origin', origin])
   ok(clone, ['push', '-q', '--no-verify', 'origin', 'main'])
 
-  /** A commit holding exactly `files` (a value that is an object is a subfolder), with optional parents. */
-  const mk = (
-    files: Record<string, string | Record<string, string>>,
-    parents: string[] = [],
-    message = 'fleet status',
-  ) => {
-    const entries = Object.entries(files).map(([name, v]) => {
-      if (typeof v === 'string') return `100644 blob ${ok(clone, ['hash-object', '-w', '--stdin'], v)}\t${name}`
-      const inner = Object.entries(v)
-        .map(([n, c]) => `100644 blob ${ok(clone, ['hash-object', '-w', '--stdin'], c)}\t${n}`)
-        .join('\n')
-      return `040000 tree ${ok(clone, ['mktree'], `${inner}\n`)}\t${name}`
-    })
+  /** A commit holding exactly `files`, with optional parents. */
+  const mk = (files: Record<string, string>, parents: string[] = [], message = 'fleet status') => {
+    const entries = Object.entries(files).map(
+      ([name, v]) => `100644 blob ${ok(clone, ['hash-object', '-w', '--stdin'], v)}\t${name}`,
+    )
     const tree = ok(clone, ['mktree'], entries.length ? `${entries.join('\n')}\n` : '')
     return ok(clone, ['commit-tree', tree, '-m', message, ...parents.flatMap((p) => ['-p', p])])
   }

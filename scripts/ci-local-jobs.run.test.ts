@@ -62,10 +62,10 @@ describe.concurrent('ci-local.sh: secrets stay in the run', () => {
 
   it('a remote link with a token in it is never printed', async () => {
     const r = repo('job_x() { :; }')
-    r.git(r.clone, 'remote', 'set-url', 'origin', 'https://x-access-token:SECRET123@example.com/o/r.git')
+    r.git(r.clone, 'remote', 'set-url', 'origin', 'https://x-access-token:SECRET123@127.0.0.1:1/o/r.git')
     const run = r.start([...noStatus, '--jobs', 'x'], { CI_GIT_LIMIT: '2' })
     await run.done
-    expect(run.out()).toContain('https://example.com/o/r.git')
+    expect(run.out()).toContain('https://127.0.0.1:1/o/r.git')
     expect(run.out()).not.toContain('SECRET123')
   })
 

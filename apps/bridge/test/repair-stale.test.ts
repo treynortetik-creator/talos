@@ -355,7 +355,6 @@ describe('R4-7 and R4-8: refusing when it cannot tell, and not overwriting anoth
   }
   const reset = () => {
     fdPathSeams.failAll = false
-    fdPathSeams.failNth = 0
     fdPathSeams.calls = 0
     safeSeams.beforeDirOpen = undefined
   }

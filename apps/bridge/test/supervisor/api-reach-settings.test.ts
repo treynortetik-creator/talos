@@ -19,7 +19,6 @@ const world = () => {
   const cwd = join(root, 'agent')
   mkdirSync(cwd, { recursive: true })
   const managed = join(root, 'managed', 'managed-settings.json')
-  const plists: string[] = []
   const read = (over: Partial<Parameters<typeof settingsEnvReader>[0]> = {}) =>
     settingsEnvReader({
       env: { CLAUDE_CONFIG_DIR: config },
@@ -28,10 +27,10 @@ const world = () => {
       flagJSON: null,
       managedPaths: [managed],
       username: 'tester',
-      exists: (f: string) => plists.includes(f),
+      exists: () => false,
       ...over,
     })()
-  return { config, cwd, managed, read, plists }
+  return { config, cwd, managed, read }
 }
 const proxy = (n: string) => ({ env: { HTTPS_PROXY: `http://${n}.example.test:1` } })
 

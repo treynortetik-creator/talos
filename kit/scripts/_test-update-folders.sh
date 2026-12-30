@@ -70,7 +70,7 @@ while read -r verb sig start undo want; do
   stop_world; touch "$TALOS_TEST_HOLD"; [ "$start" = itself ] || touch "$TALOS_TEST_HOLD.up"; [ "$undo" = works ] || touch "$TALOS_TEST_HOLD.bad"; rm -f "$SB/pid14"
   runtty --pidfile "$SB/pid14" -- "$(BIN)" $(verb_args "$verb") > "$SB/out14" 2>&1 & BG14=$!; BG_PIDS="$BG_PIDS $BG14"
   if [ "$start" = stop ]; then logged "up ${D}0081" && kill -"$sig" "$(cat "$SB/pid14")"; fi
-  logged "down ${D}0081" && kill -"$sig" "$(cat "$SB/pid14")"; sleep 0.5; kill -"$sig" "$(cat "$SB/pid14")" 2>/dev/null; sleep 0.2
+  logged "down ${D}0081" && kill -"$sig" "$(cat "$SB/pid14")"; sleep 0.1; kill -"$sig" "$(cat "$SB/pid14")" 2>/dev/null; sleep 0.2
   rm -f "$TALOS_TEST_HOLD" "$TALOS_TEST_HOLD.up"; wait "$BG14"; rc=$?; out="$(cat "$SB/out14")"
   if [ "$undo" = works ]; then { [ "$rc" = "$want" ] && b_undone && <<<"$out" grep -q 'this agent folder is as it was'; }
   else { [ "$rc" = "$want" ] && [ "$(hash_any "$C")" = "$C0" ] && <<<"$out" grep -q 'undoing it failed too' && ! <<<"$out" grep -q 'this agent folder is as it was'; }; fi \

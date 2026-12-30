@@ -32,9 +32,10 @@ struct SignallerTests {
     // Signal 0 (no-op) for these: even a broken guard can't hurt the test runner's group.
     s.own(getpgrp(), leaderStart: 0)
     #expect(!s.signal(getpgrp(), 0), "never our own group")
-    s.own(0, leaderStart: 0)
-    s.own(1, leaderStart: 0)
-    #expect(!s.signal(0, 0) && !s.signal(1, 0))
+    for never: Int32 in [-1, 0, 1, getpid()] {
+      s.own(never, leaderStart: 0)
+      #expect(!s.signal(never, 0), "refused: \(never)")
+    }
     // Owned, but recorded with another start time: a recycled pid is refused.
     s.own(g, leaderStart: 1)
     #expect(!s.signal(g, 0))

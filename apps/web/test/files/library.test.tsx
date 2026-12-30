@@ -11,13 +11,10 @@ import { ClientProvider } from '../../src/lib/client.ts'
 import type { FilesSentPage } from '../../src/lib/v2Client.ts'
 import { setup } from '../cards/helpers.tsx'
 
-const H = (c: string) => c.repeat(64)
-
 // Pin in Library (#1819): the button on a page or file card, the Pinned section, and the list in config.json (`library_pins`).
 describe('library pins', () => {
   // a media id: `md_` + 26 ULID characters, made from a short name
   const mid = (n: string) => `md_${n.replace(/\W/g, '').toUpperCase().padStart(26, '0').slice(-26)}`
-  const PAGE_ID = 'pg_01JBF3V7Q8K2M4N6P8R0S2T4AB'
   const att = (): AttachmentRefT => ({
     media_id: newId('md'),
     kind: 'file',
@@ -35,24 +32,10 @@ describe('library pins', () => {
     pinned_at: '2026-12-16T10:00:00.000Z',
     ...over,
   })
-  const info = {
-    id: PAGE_ID,
-    title: 'Trip budget (final)',
-    thread_id: 'trip',
-    created_at: '2026-11-10T09:00:00.000Z',
-    updated_at: '2026-11-11T09:00:00.000Z',
-    current: H('c'),
-    versions: [{ hash: H('c'), bytes: 4096, at: '2026-11-11T09:00:00.000Z' }],
-    share: null,
-  }
 
   beforeEach(() => {
-    vi.stubGlobal('fetch', async (u: string, init?: RequestInit) =>
-      String(u).startsWith('/api/pages') && init?.method !== 'HEAD'
-        ? Response.json(info)
-        : init?.method === 'HEAD'
-          ? new Response(null, { status: 200 })
-          : new Response('# Plan', { status: 200 }),
+    vi.stubGlobal('fetch', async (_u: string, init?: RequestInit) =>
+      init?.method === 'HEAD' ? new Response(null, { status: 200 }) : new Response('# Plan', { status: 200 }),
     )
     vi.stubGlobal('requestAnimationFrame', (f: () => void) => setTimeout(f, 0))
   })

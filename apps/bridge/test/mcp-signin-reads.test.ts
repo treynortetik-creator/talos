@@ -17,7 +17,7 @@ afterEach(() => {
   for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true })
 })
 
-function rig(host: (text: string) => Record<string, unknown> | null, mainSdk = true, delayMs = 0) {
+function rig(host: (text: string) => Record<string, unknown> | null) {
   const home = mkdtempSync(join(tmpdir(), 'talos-mcpsi-'))
   homes.push(home)
   mkdirSync(join(home, 'run'), { recursive: true })
@@ -29,23 +29,22 @@ function rig(host: (text: string) => Record<string, unknown> | null, mainSdk = t
   const rows: { text?: string; actions?: unknown }[] = []
   const logs: string[] = []
   let at = Date.now()
-  let pending: { id: string; text: string; since: number } | undefined
+  let pending: { id: string; text: string } | undefined
   const req = join(home, 'run', 'main-command')
   const ctx = {
     paths: { home },
-    env: { mainSdk },
+    env: { mainSdk: true },
     clock: {
       now: () => at,
       clearTimeout() {},
       setTimeout: (fn: () => void) => {
         if (existsSync(req) && !pending) {
           const r = JSON.parse(readFileSync(req, 'utf8')) as { id: string; text: string }
-          pending = { id: r.id, text: r.text, since: at }
+          pending = { id: r.id, text: r.text }
           asked.push(r.text)
           unlinkSync(req) // the host took it
         }
-        // the host answers once its own delay has passed on the fake clock: a long jump, never a real wait
-        if (pending && at - pending.since >= delayMs) {
+        if (pending) {
           const a = host(pending.text)
           if (a) writeFileSync(join(home, 'run', 'main-command-answer'), JSON.stringify({ id: pending.id, ...a }))
           pending = undefined

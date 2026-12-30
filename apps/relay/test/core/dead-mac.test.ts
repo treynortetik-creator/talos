@@ -18,9 +18,9 @@ afterEach(async () => {
 const warnings = (r: TestRelay) =>
   r.transport.sent.map((s) => s.payload.notification.body).filter((b) => b.includes('Your messages have not reached'))
 
-async function world(log?: Logger) {
+async function world() {
   const c = fakeClock(new Date().toISOString())
-  relay = await startTestRelay({ clock: c, ...(log ? { log } : {}) })
+  relay = await startTestRelay({ clock: c })
   const r = relay
   r.runtime.store.putSub(SUB)
   const k = kit(r)

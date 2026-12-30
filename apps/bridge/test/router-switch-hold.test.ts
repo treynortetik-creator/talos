@@ -10,7 +10,6 @@ import { SDK_WORKERS_FILE, sdkSwitchingUntil, WorkersReader } from '../src/worke
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 import { settle, world } from './sdk-thread/switch-world.ts'
 import { cleanupHomes, live } from './worker-lifecycle/harness.ts'
-import { discardTraces } from './worker-lifecycle/trace.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -18,11 +17,10 @@ let h: Harness | undefined
 afterEach(async () => {
   await h?.stop()
   h = undefined
-  discardTraces()
   cleanupHomes()
 })
 
-async function hub(runtime: 'sdk' | 'cli' = 'cli') {
+async function hub() {
   h = await startHarness({
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
@@ -38,7 +36,7 @@ async function hub(runtime: 'sdk' | 'cli' = 'cli') {
           archived: false,
           created_at: '2026-10-28T00:00:00.000Z',
           session: 'dedicated',
-          runtime,
+          runtime: 'cli',
         },
       ],
       dedicated: { enabled: true },

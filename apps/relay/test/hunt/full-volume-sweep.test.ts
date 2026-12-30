@@ -16,12 +16,12 @@ afterEach(async () => {
 })
 
 /** The error a full volume gives a write to `table` (seen for real with a size-limited data folder), until the returned call. */
-function full(r: TestRelay, table = 'core_media', op = 'update'): () => void {
+function full(r: TestRelay): () => void {
   const { db } = r.runtime.store
   db.exec(
-    `create temp trigger full_${table} before ${op} on ${table} begin select raise(abort, 'database or disk is full'); end`,
+    `create temp trigger full_core_media before update on core_media begin select raise(abort, 'database or disk is full'); end`,
   )
-  return () => db.exec(`drop trigger full_${table}`)
+  return () => db.exec('drop trigger full_core_media')
 }
 
 const files = (r: TestRelay) => readdirSync(join(r.dir, 'media'))
@@ -32,9 +32,9 @@ const upload = (r: TestRelay, fill = 7) =>
     body: new Uint8Array(2 * 1024 * 1024).fill(fill),
   })
 
-async function world(env: Record<string, string> = {}) {
+async function world() {
   const clock = fakeClock('2026-12-01T12:00:00.000Z')
-  relay = await startTestRelay({ clock, env })
+  relay = await startTestRelay({ clock })
   const r = relay
   const up = await upload(r)
   expect(up.status).toBe(200)

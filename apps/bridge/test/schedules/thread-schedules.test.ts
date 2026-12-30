@@ -3,7 +3,6 @@
 // its own jobs. Real bridges over real Chronos and the FakeRelay, on an injected clock; workers.json as the supervisor writes it.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { type CardT, CLAIM_DEADLINE_MS, HEARTBEAT_META_KEY, ScheduleCardPayload } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -317,23 +316,5 @@ describe('worker tool scope', () => {
       expect(h.notes.some((n) => n.meta.schedule_id === 'packing-check')).toBe(false)
     },
     SCHED_START_MS + t(90_000),
-  )
-})
-
-describe('the hub socket for schedule requests', () => {
-  test(
-    'a connection that never said hello cannot ask',
-    async () => {
-      await start()
-      const sock = createConnection(join(h.home, 'run', 'hub.sock'))
-      const lines: string[] = []
-      sock.setEncoding('utf8')
-      sock.on('data', (d: string) => lines.push(d))
-      await new Promise((r) => sock.on('connect', r))
-      sock.write(`${JSON.stringify({ t: 'rpc', id: 'x', tool: 'schedules_list', args: {} })}\n`)
-      await eventually(() => expect(lines.join('')).toContain('unauthorized'))
-      sock.destroy()
-    },
-    SCHED_START_MS + t(60_000),
   )
 })

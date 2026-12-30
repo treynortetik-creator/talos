@@ -9,38 +9,27 @@ import { tempHome } from './helpers.ts'
 const CONN = 'cn_0123456789abcdefghijAB'
 const TOKEN = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
 
-function rig(o: { answer?: unknown; throws?: Error; typed?: string } = {}) {
+function rig() {
   const out: string[] = []
   const err: string[] = []
-  const asked: string[] = []
-  const prompts: string[] = []
   const calls: Array<{ op: string; args: Record<string, unknown>; terminal: boolean | undefined }> = []
-  const waits: Array<number | undefined> = []
   const io = {
     isTerminal: true,
     out: (l: string) => out.push(l),
     err: (l: string) => err.push(l),
-    prompt: async (q: string) => {
-      prompts.push(q)
-      return TOKEN
-    },
-    readSecret: async (q: string) => {
-      asked.push(q)
-      return o.typed ?? `${TOKEN}\n`
-    },
+    prompt: async () => TOKEN,
+    readSecret: async () => `${TOKEN}\n`,
     sleep: async () => {},
     now: () => 0,
   }
   const deps: SlackCliDeps = {
     call: async (_sock, op, args, opts) => {
       calls.push({ op, args, terminal: opts?.terminal })
-      waits.push(opts?.timeoutMs)
-      if (o.throws) throw o.throws
-      return o.answer ?? { say: 'Saved: replies go out as @talos_bot in Acme.', ok: true }
+      return { say: 'Saved: replies go out as @talos_bot in Acme.', ok: true }
     },
   }
   const env = { home: tempHome() } as BridgeEnv
-  return { io, deps, env, out, err, asked, prompts, calls, waits }
+  return { io, deps, env, out, err, calls }
 }
 
 describe('slack bot-token', () => {

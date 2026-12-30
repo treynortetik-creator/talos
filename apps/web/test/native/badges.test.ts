@@ -77,22 +77,20 @@ describe('read sync waiting', () => {
   const waitingBanner = (thread_id = 'general') => banner({ template: 'session_waiting', thread_id })
 
   const needs = { kind: 'a prompt', since: '2026-12-16T10:00:00Z' }
-  const status = (p: { waiting?: boolean; main?: boolean; online?: boolean } = {}) => ({
+  const status = (p: { waiting?: boolean } = {}) => ({
     supported: true,
-    supervisor_online: p.online ?? true,
+    supervisor_online: true,
     threads: [{ thread_id: 'trip', state: 'live', ...(p.waiting ? { needs_you: needs } : {}) }],
     governor: { state: 'ok' },
     at: '2026-12-16T10:15:00Z',
-    ...(p.main ? { main_needs_you: needs } : {}),
   })
 
   function world(tray: ReturnType<typeof banner>[]) {
-    const cleared: string[] = []
     const scope = {
       Capacitor: {
         isNativePlatform: () => true,
         getPlatform: () => 'ios',
-        Plugins: { TalosPush: { clearDelivered: async (a: { tags: string[] }) => void cleared.push(...a.tags) } },
+        Plugins: { TalosPush: { clearDelivered: async () => {} } },
       },
       navigator: { serviceWorker: { getRegistration: async () => ({ getNotifications: async () => tray }) } },
     }
@@ -124,7 +122,7 @@ describe('read sync waiting', () => {
       emit('workers.status', { type: 'workers.status', status: s })
       await flush()
     }
-    return { store, cleared, push }
+    return { store, push }
   }
   const flush = () => new Promise((r) => setTimeout(r, 0))
 

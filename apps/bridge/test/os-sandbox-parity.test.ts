@@ -5,7 +5,6 @@
 // gate-reads: apps/desktop/Tests/Fixtures/os-sandbox/recipe.json apps/desktop/Tests/Fixtures/os-sandbox/golden.json
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
-  appendFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -39,8 +38,6 @@ type Entry = {
 }
 type Trusted = { bun: string; bridgeDir: string; bunInTemp?: boolean } | null
 type Recipe = {
-  gitConfigCount: number
-  ownerExcludes: string[]
   trustedBridge: Trusted
   entries: Entry[]
   mcpCases?: McpCase[]
@@ -67,15 +64,12 @@ type McpCase = {
   /** The other folders a session can write: configured thread and lead folders (paths from the root). */
   folders?: string[]
 }
-/** Main's own `--mcp-config` arguments (`{ROOT}` is the case's root): the servers folded in, the arguments left, and what the owner is told. */
 /** Main's `--mcp-config` arguments (with `{ROOT}`): the files no session may edit (by name and by real path), and the edit rules Main's own launch file carries for them. */
 type DenyCase = { name: string; entries: Entry[]; args: string[] }
 type FoldCase = { name: string; entries: Entry[]; args: string[]; writableRoots?: string[] }
 type Golden = {
   mcpFold: Record<string, { servers: string[]; args: string[]; warnings: string[] }>
   cases: Record<string, string | null>
-  names: Record<string, unknown>
-  pieces: Record<string, unknown>
   mcp: Record<
     string,
     { configJSON?: string; leftOut?: string[]; leftOutWhy?: Record<string, string>; refusal?: string }
@@ -214,8 +208,7 @@ describe('the OS sandbox builds what the Mac builds (recipe.json and golden.json
                   .sort(([a], [b]) => (a < b ? -1 : 1)),
               ),
             }
-      if (process.env.OSBX_MCP_DUMP) appendFileSync(process.env.OSBX_MCP_DUMP, `${JSON.stringify([c.name, got])}\n`)
-      else expect(got).toEqual(quotedWant(golden.mcp[c.name], base) as never)
+      expect(got).toEqual(quotedWant(golden.mcp[c.name], base) as never)
     })
 
   for (const c of recipe.mcpFoldCases ?? [])
@@ -245,9 +238,7 @@ describe('the OS sandbox builds what the Mac builds (recipe.json and golden.json
         args: fold.args.map((a) => placeholder(a, base)),
         warnings: fold.warnings.map((w) => placeholder(w, base)),
       }
-      if (process.env.OSBX_MCP_DUMP)
-        appendFileSync(process.env.OSBX_MCP_DUMP, `${JSON.stringify([`fold: ${c.name}`, got])}\n`)
-      else expect(got).toEqual(golden.mcpFold[c.name] as never)
+      expect(got).toEqual(golden.mcpFold[c.name] as never)
     })
 
   for (const c of recipe.mcpDenyCases ?? [])
@@ -270,8 +261,6 @@ describe('the OS sandbox builds what the Mac builds (recipe.json and golden.json
           .map((r) => placeholder(r, base))
           .sort(),
       }
-      if (process.env.OSBX_MCP_DUMP)
-        appendFileSync(process.env.OSBX_MCP_DUMP, `${JSON.stringify([`deny: ${c.name}`, got])}\n`)
-      else expect(got).toEqual(golden.mcpDeny[c.name] as never)
+      expect(got).toEqual(golden.mcpDeny[c.name] as never)
     })
 })

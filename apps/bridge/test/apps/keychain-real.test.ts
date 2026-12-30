@@ -118,17 +118,6 @@ describe.skipIf(!onMac)('the real runner against a throwaway keychain', () => {
     const dump = (await bunKeychainSpawn([SECURITY, 'dump-keychain', kc])).stdout
     const accounts = [...dump.matchAll(/"acct"<blob>="([^"]*)"/g)].map((m) => m[1]).sort()
     expect(accounts).toEqual([...stay, `${id}/oauth.aaaaaaaa.5`].sort())
-    for (const a of stay)
-      await bunKeychainSpawn([SECURITY, 'delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', a, kc])
-    await bunKeychainSpawn([
-      SECURITY,
-      'delete-generic-password',
-      '-s',
-      'another-service',
-      '-a',
-      `${id}/oauth.aaaaaaaa.5`,
-      kc,
-    ])
     // about 30 `security` runs: a gate that loads every core makes 5 s too short for them, not the code wrong
   }, 30_000)
 })

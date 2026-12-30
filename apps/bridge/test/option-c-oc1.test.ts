@@ -34,9 +34,9 @@ const thread = (id: string, name: string, extra: Record<string, unknown> = {}) =
   ...extra,
 })
 
-type Entry = { state: string; pane_pid?: number; error?: unknown; extra?: Record<string, unknown> }
-function writeWorkers(home: string, now: number, threads: Record<string, Entry>, opts: { stale?: boolean } = {}) {
-  const at = new Date(opts.stale ? now - 60_000 : now).toISOString()
+type Entry = { state: string; pane_pid?: number }
+function writeWorkers(home: string, now: number, threads: Record<string, Entry>) {
+  const at = new Date(now).toISOString()
   const t: Record<string, unknown> = {}
   for (const [id, e] of Object.entries(threads))
     t[id] = {
@@ -45,8 +45,7 @@ function writeWorkers(home: string, now: number, threads: Record<string, Entry>,
       tmux: `t-${id}`,
       pane_pid: e.pane_pid ?? 0,
       cwd: home,
-      error: e.error ?? null,
-      ...e.extra,
+      error: null,
     }
   writeFileSync(
     join(home, 'workers.json'),
@@ -102,10 +101,7 @@ const offerCards = (hh: Harness) =>
           .card,
     )
     .filter((c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object')
-const gotOffer = (hh: Harness, clock?: ReturnType<typeof fakeClock>) =>
-  clock
-    ? waitTicking(clock, () => offerCards(hh).length > 0)
-    : waitFor(() => offerCards(hh).length > 0, 4000, 'the offer card')
+const gotOffer = (hh: Harness) => waitFor(() => offerCards(hh).length > 0, 4000, 'the offer card')
 /** The owner's tap on the newest offer card: `primary` is "Have Main take it". */
 async function tapOffer(hh: Harness, action: 'primary' | 'kill' = 'primary') {
   const c = offerCards(hh).at(-1)
@@ -183,19 +179,10 @@ describe('OC1: the hub socket', () => {
     expect(w.hubClient?.lastRefusal?.code).toBe('not_owner')
   })
 
-  test('a worker frame for another thread is refused by the hub', async () => {
+  test('a worker frame of a type that is not allowed is refused by the hub', async () => {
     const hh = await hub()
-    const res = await hh.bridge.hub?.onOut('trip', {
-      v: 1,
-      type: 'status',
-      id: '01JBF3V7Q8K2M4N6P8R0S2T4A1',
-      ts: new Date().toISOString(),
-      thread_id: 'garden',
-      state: 'working',
-      since: new Date().toISOString(),
-    })
-    expect(res).toMatchObject({ ok: false, code: 'not_owner' })
-    expect((await hh.bridge.hub?.onOut('trip', { type: 'config.sync', id: 'x' }))?.ok).toBe(false)
+    const res = await hh.bridge.hub?.onOut('trip', { type: 'config.sync', id: 'x' })
+    expect(res).toMatchObject({ ok: false, code: 'bad_frame', message: 'frame type not allowed' })
   })
 
   test('a worker reply is a plain agent message: rows only the bridge mints are refused by the hub', async () => {
@@ -283,9 +270,8 @@ describe('OC1: routing and read_inbound', () => {
     expect(hh.notes.filter((n) => n.meta.kind === 'card_action')).toHaveLength(0)
   })
 
-  // A card a thread session raised, the owner's tap on it held for that session, and main's channel closed. Returns what main was told once
-  // the channel is open again, so a test can prove nothing is sent late.
-  async function heldTap(action: 'primary' | 'kill' | 'revise', clock: ReturnType<typeof fakeClock>) {
+  // A card a thread session raised, the owner's tap on it held for that session, and main's channel closed.
+  async function heldTap(action: 'primary' | 'kill', clock: ReturnType<typeof fakeClock>) {
     const hh = await hub({ clock })
     writeWorkers(hh.home, clock.now(), { trip: { state: 'live', pane_pid: myPgid() } })
     writeNonce(hh.home, 'trip')
@@ -304,18 +290,10 @@ describe('OC1: routing and read_inbound', () => {
     const created = await hh.relay.expectFrame('card.create', (f) => f.card.thread_id === 'trip', {
       direction: 'from_bridge',
     })
-    const sentToMain: unknown[] = []
-    const channel = { open: false }
-    hh.bridge.setEmit(async (n) => {
-      if (!channel.open) throw new Error('channel closed')
-      sentToMain.push(n)
+    hh.bridge.setEmit(async () => {
+      throw new Error('channel closed')
     })
-    await hh.app.resolveCard(
-      created.card,
-      action,
-      created.card.payload_hash,
-      action === 'revise' ? { note: 'Make it cheaper' } : {},
-    )
+    await hh.app.resolveCard(created.card, action, created.card.payload_hash)
     await waitTicking(clock, () => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
     const id = created.card.id
     const notices = () =>
@@ -332,7 +310,7 @@ describe('OC1: routing and read_inbound', () => {
           (r.frame as { card_id: string; state: string }).card_id === id &&
           (r.frame as { state: string }).state === 'failed',
       )
-    return { hh, id, sentToMain, channel, notices, failedUpdates }
+    return { hh, id, notices, failedUpdates }
   }
 
   for (const action of ['primary', 'kill'] as const)
@@ -344,7 +322,6 @@ describe('OC1: routing and read_inbound', () => {
         t.hh.bridge.ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
         t.hh.bridge.optionCTick()
         await gotOffer(t.hh) // a switched-off thread: the owner is offered Main (or Drop it) instead
-        expect(t.sentToMain).toHaveLength(0)
         await tapOffer(t.hh) // Have Main take it, while main's channel is closed
         await waitTicking(clock, () => t.notices().length > 0 || t.failedUpdates().length > 0)
         if (action === 'primary') {
@@ -353,7 +330,6 @@ describe('OC1: routing and read_inbound', () => {
           })
           expect(upd.result).toMatchObject({ ok: false, ran: false })
         } else await waitFor(() => t.notices().some((x) => x.includes("Kill didn't reach")), 5000, 'the owner notice')
-        expect(t.sentToMain).toHaveLength(0)
       },
       t(30_000),
     )

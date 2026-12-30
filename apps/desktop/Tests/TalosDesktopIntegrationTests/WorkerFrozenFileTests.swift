@@ -20,9 +20,9 @@ struct WorkerFrozenFileTests {
 
   static func path(_ r: WorkerRig) -> String { r.talosHome + "/workers.json" }
   static func bytes(_ r: WorkerRig) -> Data? { FileManager.default.contents(atPath: path(r)) }
-  /// Past the heartbeat, so a write that was going to happen has happened.
+  /// Past the heartbeat (the test sets it to 0.05 s), so a write that was going to happen has happened.
   static func pastTheHeartbeat(_ r: WorkerRig) {
-    usleep(600_000)
+    usleep(150_000)
     r.mgr.tickOnce()
   }
 
@@ -39,6 +39,7 @@ struct WorkerFrozenFileTests {
     defer { r.teardown() }
     try Self.goodFile(r).write(toFile: Self.path(r), atomically: true, encoding: .utf8)
     let original = try #require(Self.bytes(r))
+    r.mgr.tune { $0.heartbeat = 0.05 }
     chmod(Self.path(r), 0)
     r.firstTick()
     try r.wake("trip")

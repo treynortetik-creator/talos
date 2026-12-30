@@ -8,8 +8,8 @@ import TalosTestSupport
 /// and the fake claude; the status and login files are the ones the helper and the app write.
 @Suite("Main's SDK fallback and config-folder check (real pty)", .serialized)
 struct MainSdkFallbackTests {
-  private func rig(_ runtime: String, scenario: String = "idle.sh", channels: Bool = false) throws -> Rig {
-    let r = try Rig(.direct, scenario: scenario) { if !channels { $0.args = ["--dangerously-skip-permissions"] } }
+  private func rig(_ runtime: String, scenario: String = "idle.sh") throws -> Rig {
+    let r = try Rig(.direct, scenario: scenario) { $0.args = ["--dangerously-skip-permissions"] }
     r.tuneOptions = { $0.readsMainRuntime = true }
     r.makeSupervisor()
     try setRuntime(r, runtime)
@@ -46,9 +46,9 @@ struct MainSdkFallbackTests {
     if signedOut { o["needsYou"] = ["kind": "dialog", "dialog": "login"] }
     try JSONSerialization.data(withJSONObject: o).write(to: URL(fileURLWithPath: r.talosHome + "/supervisor-status.json"))
   }
-  private func folder(_ r: Rig, _ name: String, create: Bool = true) throws -> String {
+  private func folder(_ r: Rig, _ name: String) throws -> String {
     let path = r.root + "/" + name
-    if create { try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) }
+    try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
     return path
   }
 

@@ -17,10 +17,6 @@ const bytesOf = (b: Uint8Array) => new TextDecoder().decode(b)
 
 let sent: string[] = []
 
-let tooLong = vi.fn()
-
-let appMode = false
-
 /** The screen's own wiring: the keyboard is up exactly while the input has focus. */
 function Harness() {
   const ref = useRef<HTMLInputElement>(null)
@@ -34,8 +30,8 @@ function Harness() {
         sent.push(bytesOf(b))
         return true
       }}
-      applicationCursorKeys={() => appMode}
-      onTooLong={tooLong}
+      applicationCursorKeys={() => false}
+      onTooLong={() => {}}
     />
   )
 }
@@ -44,23 +40,18 @@ function Harness() {
 // next go, and anything not acked is Not sent and DROPPED, never sent again. Fake timers only.
 describe('term input', () => {
   const e = (t: string) => new TextEncoder().encode(t)
-  function make(over: { reject?: boolean } = {}) {
+  function make() {
     vi.useFakeTimers()
     const sent: Array<{ n: number; text: string }> = []
-    const refusals: Array<(code?: string) => void> = []
-    const dones: number[] = []
     const states: InputState[] = []
-    let stalled = 0
     let broken = 0
     const input = new TermInput({
-      send: async (n, bytes, hooks) => {
-        if (over.reject) throw new Error('offline')
+      send: async (n, bytes) => {
         sent.push({ n, text: new TextDecoder().decode(bytes) })
-        refusals.push((code = 'bad_frame') => hooks.refused(code, n))
-        return { done: () => void dones.push(n) }
+        return { done: () => {} }
       },
       onState: (s) => void states.push(s),
-      onStalled: () => void stalled++,
+      onStalled: () => {},
       onBroken: () => void broken++,
       setTimer: (f, ms) => setTimeout(f, ms),
       clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
@@ -68,10 +59,6 @@ describe('term input', () => {
     return {
       input,
       sent,
-      refusals,
-      dones,
-      states,
-      stalled: () => stalled,
       broken: () => broken,
       last: () => states[states.length - 1] as InputState,
     }
@@ -160,8 +147,6 @@ describe('phone typing', () => {
   })
   beforeEach(() => {
     sent = []
-    tooLong = vi.fn()
-    appMode = false
   })
   const input = () => screen.getByTestId('term-type-input') as HTMLInputElement
   const raise = () => {

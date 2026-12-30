@@ -25,9 +25,8 @@ struct SessionHandoffSupervisorTests {
     return r
   }
 
-  private func put(_ r: Rig, id: String = newId, previous: [String] = [], seen: Bool = true, at: String = "2099-01-01T00:00:00.000Z") throws {
-    let seenText = seen ? "\"\(id)\"" : "null"
-    let text = #"{"v":1,"id":"\#(id)","previous_ids":\#(previous.map { "\"\($0)\"" }.joined(separator: ",").wrapped),"conversation_seen":\#(seenText),"at":"\#(at)"}"#
+  private func put(_ r: Rig, id: String = newId, at: String = "2099-01-01T00:00:00.000Z") throws {
+    let text = #"{"v":1,"id":"\#(id)","previous_ids":[],"conversation_seen":"\#(id)","at":"\#(at)"}"#
     try Data(text.utf8).write(to: URL(fileURLWithPath: DesktopSessionHandoff.path(talosHome: r.talosHome)))
   }
 
@@ -83,9 +82,4 @@ struct SessionHandoffSupervisorTests {
     #expect(r.audit.contains("session_handoff_stale id=\(Self.earlierId) reason=older"), Comment(rawValue: r.audit))
     #expect(fileGone(r))
   }
-}
-
-private extension String {
-  /// `[a,b]` around a comma list.
-  var wrapped: String { "[" + self + "]" }
 }

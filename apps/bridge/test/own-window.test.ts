@@ -29,7 +29,7 @@ type Msg = Record<string, unknown> & { t: string }
 type Key = Awaited<ReturnType<typeof createDeviceKey>>
 type Device = { id: string; name: string; pubkey_jwk: Key['publicJwk'] }
 type Registered = { device_id: string; session: object; device: { device: Device; binding: string; code_auth: string } }
-type Opts = { bridge?: string; url?: string; noKey?: boolean; relay?: () => void; raw?: Record<string, string> }
+type Opts = { relay?: () => void; raw?: Record<string, string> }
 
 const files = () => new EnrollFiles(paths(h.home).enrollPending)
 const used = () => existsSync(paths(h.home).ownWindowUsed)
@@ -54,20 +54,17 @@ async function fresh() {
   }
 }
 
-/** One run over this home: what it said and logged, and a way to write to its stdin and move its clock. */
+/** One run over this home: what it said and logged, and a way to write to its stdin. */
 function child(o: Opts = {}, args: string[] = []) {
   const input = new PassThrough()
   const out: Msg[] = []
   const errs: string[] = []
   const calls: object[] = []
-  let skew = 0
   let ticks = 0
-  let signal = () => {}
   const cli: OwnWindowCli = {
-    relayUrl: () => o.url ?? ORIGIN,
-    bridge: () => ({ level: o.bridge ?? 'ok', text: '' }),
+    relayUrl: () => ORIGIN,
+    bridge: () => ({ level: 'ok', text: '' }),
     http: async () => {
-      if (o.noKey) throw new Error('no key')
       const enroll = async (body: object) => {
         calls.push(body)
         o.relay?.()
@@ -80,14 +77,11 @@ function child(o: Opts = {}, args: string[] = []) {
     out: () => {},
     err: (l: string) => errs.push(l),
     prompt: async () => '',
-    // the clock is the test's own (`later`); this only gives the bridge and the streams their turn
+    // this only gives the bridge and the streams their turn
     sleep: () => new Promise<void>((r) => setTimeout(r, Math.min(++ticks, 2))),
-    now: () => Date.now() + skew,
+    now: () => Date.now(),
     emit: (l: string) => out.push(JSON.parse(l) as Msg),
-    onSignal: (_: unknown, stop: () => void) => {
-      signal = stop
-      return () => {}
-    },
+    onSignal: () => () => {},
   }
   return {
     done: cmdOwnWindow(loadEnv({ TALOS_APP_HOME: h.home }), args, io, cli, o.raw ?? {}, input),
@@ -97,11 +91,6 @@ function child(o: Opts = {}, args: string[] = []) {
     input,
     said: (type: string) => waitFor(() => out.some((m) => m.t === type), 3000, `the ${type} line`),
     send: (m: unknown) => input.write(typeof m === 'string' ? m : `${JSON.stringify(m)}\n`),
-    later: (ms: number) => {
-      skew += ms
-    },
-    signal: () => signal(),
-    ticks: () => ticks,
   }
 }
 type Child = ReturnType<typeof child>

@@ -36,8 +36,7 @@ class NotePrivacy(unittest.TestCase):
         self.assertTrue(private(text.encode("utf-32")))
         self.assertFalse(private(text.replace("true", "false").encode("utf-16")))
 
-    def test_key_case_and_duplicates(self):
-        self.assertTrue(private("---\ntitle: Fenna Orchard\nConfidential: yes\n---\nx\n"))
+    def test_duplicates(self):
         self.assertTrue(private("---\ntitle: Fenna Orchard\nconfidential: true\nconfidential: false\n---\nx\n"))
 
 

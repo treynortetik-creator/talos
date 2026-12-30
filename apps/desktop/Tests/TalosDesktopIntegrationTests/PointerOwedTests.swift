@@ -37,14 +37,6 @@ extension WorkerRig {
     for _ in 0..<n { mgr.tickOnce() }
   }
 
-  /// The supervisor's `heartbeat_at` as the file has it now.
-  var heartbeatOnDisk: String? {
-    guard let d = FileManager.default.contents(atPath: talosHome + "/workers.json"),
-      let root = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
-    else { return nil }
-    return (root["supervisor"] as? [String: Any])?["heartbeat_at"] as? String
-  }
-
   /// What `workers.json` says about the owed pointer, read as plain JSON: the keys are what the file holds, not what a type calls them.
   func owed(_ id: String = "trip") -> (until: String?, enter: Bool?) {
     guard let d = FileManager.default.contents(atPath: talosHome + "/workers.json"),
@@ -79,20 +71,13 @@ extension WorkerRig {
     return p
   }
 
-  /// The app goes away. `quit` lets one heartbeat go by first (seen on disk, not waited for by the clock); `crash` never has one.
-  func appGone(_ how: String, sourceLocation: SourceLocation = #_sourceLocation) {
-    if how == "quit" {
-      let before = heartbeatOnDisk
-      let w = waitUntil(timeout: 15, observe: { heartbeatOnDisk }) { $0 != nil && $0 != before }
-      #expect(w.ok, "no heartbeat reached workers.json before the quit (was \(String(describing: before))): \(w)", sourceLocation: sourceLocation)
-    }
-    mgr.detach()
-  }
+  /// The app goes away without a heartbeat ever reaching the file.
+  func appGone() { mgr.detach() }
 
-  /// The first copy of the app: `crash` has no heartbeat, so the file is only ever written when something changed.
-  func firstCopy(_ how: String, tmux: String? = nil) -> WorkerManager {
+  /// The first copy of the app: no heartbeat, so the file is only ever written when something changed.
+  func firstCopy(tmux: String? = nil) -> WorkerManager {
     let m = manager(tmux: tmux, readyTimeout: Self.owedReadyTimeout)
-    if how == "crash" { m.tune { $0.heartbeat = 3600 } }
+    m.tune { $0.heartbeat = 3600 }
     return m
   }
 
@@ -132,11 +117,11 @@ struct PointerOwedTests {
   func anOwedPointerIsTypedOnceAfterTheAppComesBack(phase: String) throws {
     let (r, gate) = try gated(phase)
     defer { r.teardown() }
-    r.firstCopy("crash").startTicking()
+    r.firstCopy().startTicking()
     try r.wake("trip")
     #expect(owedAndOnDisk(r, phase: phase), "the owed pointer never reached workers.json: \(r.why("trip")) \(r.owed())")
     #expect(r.typedLines.isEmpty)
-    r.appGone("crash")
+    r.appGone()
     _ = r.comeBack()
     FileManager.default.createFile(atPath: gate, contents: nil)
     #expect(r.wait(10) { r.typedLines.count == 1 }, "the owed pointer was lost: \(r.typedLines) \(r.why("trip"))")
@@ -153,12 +138,12 @@ struct PointerOwedTests {
     defer { r.teardown() }
     r.env["FAKE_RV_ECHO_BOX"] = "1"
     let shim = try r.faultShim()
-    r.firstCopy("crash", tmux: shim).startTicking()
+    r.firstCopy(tmux: shim).startTicking()
     try r.fault("Enter", "hold")
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") && r.screen().contains(PointerTyper.text) }, "\(r.why("trip"))")
     #expect(r.wait(5) { r.owed().enter == true })
-    r.appGone("crash")
+    r.appGone()
     _ = r.comeBack(ahead: 700)
     #expect(r.wait(10) { !r.screen().contains(PointerTyper.text) }, "our text is still in the box:\n\(r.screen())")
     #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "\(r.owed())")
@@ -177,12 +162,12 @@ struct PointerOwedTests {
     defer { r.teardown() }
     r.env["FAKE_RV_ECHO_BOX"] = "1"
     let shim = try r.faultShim()
-    r.firstCopy("crash", tmux: shim).startTicking()
+    r.firstCopy(tmux: shim).startTicking()
     try r.fault("Enter", "hold")
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") && r.screen().contains(PointerTyper.text) }, "\(r.why("trip"))")
     #expect(r.wait(5) { r.owed().enter == true })
-    r.appGone("crash")
+    r.appGone()
     r.ownerTypes(" and my own notes")
     let log = NoticeLog()
     let m = r.comeBack()
@@ -207,12 +192,12 @@ struct PointerOwedTests {
     defer { r.teardown() }
     r.env["FAKE_RV_ECHO_BOX"] = "1"
     let shim = try r.faultShim()
-    r.firstCopy("crash", tmux: shim).startTicking()
+    r.firstCopy(tmux: shim).startTicking()
     try r.fault("Enter", "hold")
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") && r.screen().contains(PointerTyper.text) }, "\(r.why("trip"))")
     #expect(r.wait(5) { r.owed().enter == true })
-    r.appGone("crash")
+    r.appGone()
     let client = try r.attachClient()
     defer { if client.isRunning { client.terminate() } }
     let log = NoticeLog()

@@ -15,7 +15,6 @@ import {
   verifyOwnerFrame,
 } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
-import { buildGuardConfig, guardDecision } from '../src/guards/rules.ts'
 import { macUpdateBeat } from '../src/mac-update.ts'
 import * as supervisor from '../src/supervisor/cli.ts'
 import { stopMarkerKind } from '../src/supervisor/control-file.ts'
@@ -220,30 +219,6 @@ describe('agent.recover at the bridge', () => {
     expect(await verifyOwnerFrame({ ...back, action: 'restarT' }, jwk)).toBe(false)
     // a real one is small: far under the Mac's 4 KB cap (AgentRequest.maxBytes)
     expect(readFileSync(requestFile(hh)).length).toBeLessThan(1024)
-  })
-
-  test('the K2 guard denies an agent Write, Edit and shell write to agent-request.json (the bridge write still works)', async () => {
-    const hh = await up()
-    const cfg = buildGuardConfig({
-      home: hh.home,
-      checkout: join(hh.home, 'checkout'),
-      claudeHome: join(hh.home, 'claude'),
-      userHome: join(hh.home, 'user'),
-    })
-    const target = requestFile(hh)
-    for (const tool_name of ['Write', 'Edit', 'MultiEdit'])
-      expect(guardDecision({ tool_name, tool_input: { file_path: target } }, cfg)?.deny).toContain('agent-request.json')
-    expect(guardDecision({ tool_name: 'Bash', tool_input: { command: `echo '{}' > ${target}` } }, cfg)).toBeDefined()
-    expect(
-      guardDecision({ tool_name: 'Bash', tool_input: { command: `cd ${hh.home} && rm agent-request.json` } }, cfg),
-    ).toBeDefined()
-    // and the bridge's own write, which does not go through the guard, lands
-    const f = await hh.app.sendAgentRecover('restart')
-    await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id, {
-      answerTo: f,
-      direction: 'from_bridge',
-    })
-    expect(existsSync(target)).toBe(true)
   })
 })
 

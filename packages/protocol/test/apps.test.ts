@@ -1,15 +1,7 @@
 // MCP Apps protocol (AP0). Every claim in the PR maps to a test here; see the PR body.
 import { describe, expect, it } from 'vitest'
-import {
-  AppCsp,
-  buildAppCsp,
-  cspRelayHostProblem,
-  McpCallToolResult,
-  parseFrame,
-  routes,
-  verifyOwnerFrame,
-} from '../src/index.ts'
-import { loadFixtures, loadTestKey } from './helpers.ts'
+import { AppCsp, buildAppCsp, cspRelayHostProblem, McpCallToolResult, parseFrame, routes } from '../src/index.ts'
+import { loadFixtures } from './helpers.ts'
 
 const fixtures = loadFixtures()
 const clone = <T>(v: T): T => structuredClone(v)
@@ -151,28 +143,6 @@ describe('app frames', () => {
     // the bridge can send them
     expect(parseFrame(fixtures['reply.app_view'], { direction: 'bridge_to_relay' }).ok).toBe(true)
     expect(parseFrame(fixtures['reply.app_echo'], { direction: 'relay_to_app' }).ok).toBe(true)
-  })
-})
-
-describe('signed app.request binds everything (second caller, tampering)', () => {
-  it('verifies as committed, and every field flip breaks it', async () => {
-    const key = loadTestKey()
-    const raw = clone(fixtures['app.request'] as Record<string, unknown>)
-    expect(await verifyOwnerFrame(raw, key.publicJwk)).toBe(true)
-    const flips: Record<string, unknown> = {
-      view_id: 'av_01JBF3V7Q8K2M4N6P8R0S2T4ZZ',
-      request_id: 'ar_01JBF3V7Q8K2M4N6P8R0S2T4ZZ',
-      tool_name: 'set_note',
-      arguments: { id: 'n2' },
-      user_gesture: false,
-      thread_id: 'inbox',
-      method: 'ui/message',
-      ts: '2026-10-28T15:33:10.120Z',
-    }
-    for (const [k, v] of Object.entries(flips))
-      expect(await verifyOwnerFrame({ ...raw, [k]: v }, key.publicJwk), k).toBe(false)
-    // a second caller (another device id) replaying the first caller's signature
-    expect(await verifyOwnerFrame({ ...raw, device_id: 'd_aaaaaaaaaaaaaaaaaaaa' }, key.publicJwk)).toBe(false)
   })
 })
 

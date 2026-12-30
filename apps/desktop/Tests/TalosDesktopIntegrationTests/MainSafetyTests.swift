@@ -11,25 +11,21 @@ import TalosTestSupport
 /// gate, one arrow at a time from a fresh read.
 @Suite("Main's safety questions are a popup", .serialized, .enabled(if: Rig.hasTmux))
 struct MainSafetyTests {
-  private func make(_ kind: String, quiet: Double? = nil, sticky: Bool = false) throws -> (Rig, KeyLog) {
+  private func make(_ kind: String, quiet: Double? = nil) throws -> (Rig, KeyLog) {
     let keys = KeyLog()
     var t = Rig.defaultTimings()
     if let quiet { t.devDialogClientQuiet = quiet }
-    var env = ["FAKE_DLG_KEYLOG": keys.path, "FAKE_SAFETY": kind]
-    if sticky { env["FAKE_SAFETY_STICKY"] = "1" }
+    let env = ["FAKE_DLG_KEYLOG": keys.path, "FAKE_SAFETY": kind]
     let r = try Rig(.tmux, scenario: "main-safety.sh", env: env, timings: t)
     return (r, keys)
   }
 
   /// A tmux client attached to Main's pane, as an owner at the keys is (it is a client that `list-clients` reports).
-  /// `pinWindow`: false only to show what an attach does to the window without the pin (the control test).
-  private func attachClient(_ r: Rig, pinWindow: Bool = true) throws -> Process {
+  private func attachClient(_ r: Rig) throws -> Process {
     // The window keeps its size when a client of another size attaches. By default tmux fits the window to its clients, and the fake
     // Main draws once and never again on a resize, so an attach used to crop the dialog away under the app's feet: its offer ended
     // and the click came back "not offered" before it ever reached the typing check this test is about.
-    if pinWindow {
-      #expect(Rig.pinWindowSize(socket: r.socket, session: "agent"), "control: the window is pinned to its size")
-    }
+    #expect(Rig.pinWindowSize(socket: r.socket, session: "agent"), "control: the window is pinned to its size")
     let client = Process()
     client.executableURL = URL(fileURLWithPath: "/usr/bin/script")
     client.arguments = ["-q", "/dev/null", Rig.tmuxPath!, "-L", r.socket, "-f", Rig.tmuxConf, "attach-session", "-t", "=agent"]

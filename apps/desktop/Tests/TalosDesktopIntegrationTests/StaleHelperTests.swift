@@ -11,21 +11,14 @@ struct StaleHelperTests {
   /// A fake launchd: one helper with a pid; `kickstart -k` replaces the process (new pid). Never the real launchctl.
   final class FakeLaunchd: @unchecked Sendable {
     let pid = AutoUpdaterTests.Box(100)
-    let running = AutoUpdaterTests.Box(true)
-    /// `kickstart` runs into its time limit and the old process stays.
-    let stuck = AutoUpdaterTests.Box(false)
     let calls = AutoUpdaterTests.Box<[String]>([])
     var run: SuperviseAgentRunner.Run {
       { [self] argv, _, _ in
         calls.edit { $0.append(argv.dropFirst().joined(separator: " ")) }
         if argv.contains("print") {
-          if !running.get() { return RunResult(status: 113, stdout: Data(), stderr: Data(), timedOut: false) }
           return RunResult(status: 0, stdout: Data("state = running\n\tpid = \(pid.get())\n".utf8), stderr: Data(), timedOut: false)
         }
-        if argv.contains("kickstart") {
-          if stuck.get() { return RunResult(status: 1, stdout: Data(), stderr: Data(), timedOut: true) }
-          pid.edit { $0 += 1 }
-        }
+        if argv.contains("kickstart") { pid.edit { $0 += 1 } }
         return RunResult(status: 0, stdout: Data(), stderr: Data(), timedOut: false)
       }
     }

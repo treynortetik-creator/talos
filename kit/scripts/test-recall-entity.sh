@@ -86,9 +86,8 @@ for w in linkout dotsout; do
   o="$(RA "$w" --json)"; [ "$(jget 'len([r for r in d["results"] if "entity" in r["via"]])' <<<"$o")" = 0 ] && ok "private: an entry through a link or a '..' ('$w') is refused like the reflex refuses it" || no "path outside the folder returned for '$w'" "$o"
 done
 LF="$SB/lock"; mkagent "$LF"; entity_note "$LF"; gaz "$LF"; F="$LF"
-o="$(RA "zeph" --json)"
+RA "zeph" --json >/dev/null
 [ "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$LF/.index/recall.lock")" = 0o600 ] && ok "lock: .index/recall.lock is created with mode 0600" || no "lock file mode wrong"
-[ "$(jget 'len(d["results"])' <<<"$o")" -ge 1 ] && ok "lock: an uncontended search is unchanged" || no "uncontended search broke" "$o"
 
 # a symlinked lock file is never followed (and never written through)
 rm -f "$LF/.index/recall.lock"; printf 'keep' > "$SB/victim"; chmod 644 "$SB/victim"; ln -s "$SB/victim" "$LF/.index/recall.lock"

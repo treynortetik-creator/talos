@@ -22,7 +22,7 @@ enum SuggestionScreen {
   /// A tmux that prints `<dir>/plain` for a plain `capture-pane` and `<dir>/escaped` for one with `-e`, when the file exists. A capture
   /// joined to another command (`;`, the output-time read) goes to the real tmux. `list-clients` prints `<dir>/clients` when it exists
   /// (rows of "<last key, wall seconds> <session>"), so a test can attach a typing client without a terminal. The pane table (`list-panes -a`)
-  /// fails, loses its output times or reports output far in the future (always "just now") while `listfail`, `noactivity` or `freshactivity` exists in `dir` (#1484).
+  /// fails for the next read while `listfailonce` exists in `dir` (#1484).
   static func shim(dir: String, tmux: String) throws -> String {
     let path = dir + "/tmux-suggestion"
     try """
@@ -30,16 +30,12 @@ enum SuggestionScreen {
     all=" $* "
     case "$all" in
       *" list-panes -a "*)
-        # the pane table, spoilt on request: `listfail` fails it (`listfailonce`: the next read only), `noactivity` blanks every output time, `freshactivity` says "output just now"
-        if [ -f '\(dir)/listfail' ]; then exit 1; fi
-        if [ -f '\(dir)/listfailonce' ]; then mv '\(dir)/listfailonce' '\(dir)/listfailonce.used'; exit 1; fi
-        if [ -f '\(dir)/noactivity' ]; then '\(tmux)' "$@" | awk -F'|' -v OFS='|' '{ $6=""; print }'; exit 0; fi
-        if [ -f '\(dir)/freshactivity' ]; then '\(tmux)' "$@" | awk -F'|' -v OFS='|' -v n=9999999999 '{ $6=n; print }'; exit 0; fi ;;
+        # the pane table, spoilt on request: `listfailonce` fails the next read only
+        if [ -f '\(dir)/listfailonce' ]; then mv '\(dir)/listfailonce' '\(dir)/listfailonce.used'; exit 1; fi ;;
       *" list-clients "*)
         if [ -f '\(dir)/clients' ]; then cat '\(dir)/clients'; exit 0; fi ;;
       *" capture-pane "*)
-        case "$all" in *" ; "*)
-          if [ -f '\(dir)/freshactivity' ]; then out=$('\(tmux)' "$@"); printf '%s\\n' "${out%$'\\n'*}"; echo 9999999999; exit 0; fi ;; *)
+        case "$all" in *" ; "*) ;; *)
           f='\(dir)/plain'; case "$all" in *" -e "*) f='\(dir)/escaped' ;; esac
           if [ -f "$f" ]; then cat "$f"; exit 0; fi ;;
         esac ;;

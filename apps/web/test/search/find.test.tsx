@@ -43,12 +43,10 @@ describe('find in conversation', () => {
     msg(129, 'the last APRICOT'),
   ]
 
-  let phone = true
   beforeEach(() => {
-    phone = true
     Element.prototype.scrollIntoView = vi.fn()
     vi.stubGlobal('matchMedia', (q: string) => ({
-      matches: q.includes('max-width') && phone,
+      matches: q.includes('max-width'),
       media: q,
       addEventListener() {},
       removeEventListener() {},
@@ -102,13 +100,11 @@ describe('find in conversation', () => {
     await waitFor(() => expect(document.querySelector('[data-testid="thread-screen"]')).toBeTruthy())
     chord()
   }
-  const chord = (nav = vi.fn()) => {
-    const ctx = { nav, threads: [], currentThreadId: 'general' } as unknown as ActionCtx
-    let ran = false
+  const chord = () => {
+    const ctx = { nav: vi.fn(), threads: [], currentThreadId: 'general' } as unknown as ActionCtx
     act(() => {
-      ran = runAction({ kind: 'ui', name: 'findInThread' }, ctx)
+      runAction({ kind: 'ui', name: 'findInThread' }, ctx)
     })
-    return { ran, nav }
   }
 
   it('goes back into older messages the Mac found, loads them into the chat and stops on the match', async () => {

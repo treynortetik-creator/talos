@@ -1,15 +1,14 @@
 // Shared fixtures for the MCP-apps bridge tests: a memory Keychain, a scripted status source built from the REAL probe
 // server's output, an approved-catalog builder, and a terminal that answers from a script. Nothing here touches the
 // owner's Keychain, ~/.claude, or a real `claude`.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { approvalKey, type CatalogToolT, fromSpecCsp, sha256Hex } from '@talos-app/protocol'
-import { type AppCatalogT, type CatalogServerT, normaliseAnnotations, toolPrefixFor } from '../../src/apps/catalog.ts'
-import { toCatalogTool } from '../../src/apps/direct.ts'
+import { approvalKey, type CatalogToolT, sha256Hex } from '@talos-app/protocol'
+import { type AppCatalogT, type CatalogServerT, toolPrefixFor } from '../../src/apps/catalog.ts'
 import { checkHtml } from '../../src/apps/html-check.ts'
-import { type KeychainRunner, ServerSecrets, serverIdOf } from '../../src/apps/keychain.ts'
+import { type KeychainRunner, ServerSecrets } from '../../src/apps/keychain.ts'
 import { appPaths } from '../../src/apps/paths.ts'
 import { ensureAppDirs } from '../../src/apps/pending.ts'
 import type { McpStatusSource, RawContent, RawServer, ScanIO } from '../../src/apps/scan.ts'
@@ -35,15 +34,12 @@ export const tmp = (prefix = 'talos-apps-') => testTempDir(prefix)
 export class MemoryKeychain implements KeychainRunner {
   readonly items = new Map<string, string>()
   readonly log: Array<{ op: 'write' | 'read' | 'delete'; account: string }> = []
-  failWith: Error | undefined
   async write(account: string, value: string) {
     this.log.push({ op: 'write', account })
-    if (this.failWith) throw this.failWith
     this.items.set(account, value)
   }
   async read(account: string) {
     this.log.push({ op: 'read', account })
-    if (this.failWith) throw this.failWith
     return this.items.get(account)
   }
   async delete(account: string) {
@@ -168,17 +164,14 @@ export async function approvedFixture(
     direct?: CatalogServerT['direct']
     ownerDirect?: boolean
     show?: 'auto' | 'ask'
-    html?: string
-    strict?: boolean
     askEach?: string[]
-    cc?: string
   } = {},
 ) {
   const P = appPaths(home)
   ensureAppDirs(P)
   const server = opts.server ?? 'probe'
   const source = opts.source ?? 'local'
-  const html = opts.html ?? VIEW_HTML
+  const html = VIEW_HTML
   const bytes = new TextEncoder().encode(html)
   const sha = sha256Hex(bytes)
   const checked = await checkHtml(html, { resource_domains: [] })
@@ -241,8 +234,8 @@ export async function approvedFixture(
   const cat: AppCatalogT = {
     rev: 1,
     scanned_at: new Date().toISOString(),
-    claude_code_version: opts.cc ?? '2.1.312',
-    strict: opts.strict ?? false,
+    claude_code_version: '2.1.312',
+    strict: false,
     servers: [
       {
         server,
@@ -271,6 +264,3 @@ export async function approvedFixture(
   writeFileSync(join(P.resources, `${sha}.html`), bytes, { mode: 0o600 })
   return { P, cat, key, sha, html, csp, tools }
 }
-
-export type { CatalogToolT }
-export { fromSpecCsp, mkdirSync, normaliseAnnotations, readFileSync, serverIdOf, toCatalogTool }

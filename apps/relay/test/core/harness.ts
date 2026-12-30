@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type BridgeKeyPair, generateBridgeKey, type PushIntent } from '@talos-app/protocol'
+import { type BridgeKeyPair, generateBridgeKey } from '@talos-app/protocol'
 import { type Clock, type RelayHandle, realClock } from '@talos-app/testkit'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { NoopTransport } from '../../src/core/push.ts'
@@ -13,7 +13,7 @@ import { type RunningRelay, startRelay } from '../../src/index.ts'
 import type { Logger } from '../../src/services.ts'
 import { capClockJumps } from '../helpers/clock-cap.ts'
 import { TEST_DATA_KEY } from '../helpers/fake-services.ts'
-import { installTestAuth, mintTestStepup, pinTestDevice, testAppHeaders } from '../helpers/test-auth.ts'
+import { installTestAuth, mintTestStepup, testAppHeaders } from '../helpers/test-auth.ts'
 
 export const ORIGIN = 'https://relay.example.com'
 
@@ -46,14 +46,8 @@ export async function startTestRelay(
     webDir?: string
     bridgeKey?: BridgeKeyPair
     log?: Logger
-    /** The fetch the ntfy sink uses (a test points it at a local sink; the env only allows https URLs). */
-    ntfyFetch?: typeof fetch
     /** WP-I5: where the APNs sender connects (a local HTTP/2 fake). Needs the APNS_* env to be set. */
     apnsAuthority?: (env: 'sandbox' | 'production') => string
-    /** Keep production's keep-alive (Node's default) instead of TEST_KEEP_ALIVE_MS: for the test of production's own close. */
-    productionKeepAlive?: boolean
-    /** The event-loop watch's readings and timer. */
-    loopWatch?: import('@talos-app/protocol/event-loop-stall').LoopWatchSeams
     /** What the data volume has free. Default: plenty, whatever this machine's own disk holds. */
     disk?: () => DiskSpace | null
   } = {},
@@ -80,12 +74,10 @@ export async function startTestRelay(
     transport,
     disk: opts.disk ?? (() => ({ free: 40 * GIB, total: 50 * GIB })),
     ...(opts.log ? { log: opts.log } : {}),
-    ...(opts.ntfyFetch ? { ntfyFetch: opts.ntfyFetch } : {}),
     ...(opts.apnsAuthority ? { apnsAuthority: opts.apnsAuthority } : {}),
     ...(opts.webDir ? { webDir: opts.webDir } : {}),
-    ...(opts.loopWatch ? { loopWatch: opts.loopWatch } : {}),
   })
-  if (!opts.productionKeepAlive) relay.http.keepAliveTimeout = TEST_KEEP_ALIVE_MS
+  relay.http.keepAliveTimeout = TEST_KEEP_ALIVE_MS
   let stopped = false
   const stopKeepData = async () => {
     if (stopped) return
@@ -103,8 +95,6 @@ export async function startTestRelay(
     appHeaders: testAppHeaders(ORIGIN),
     bridgeKey,
     mintStepup: (purpose) => mintTestStepup(purpose),
-    deviceHeaders: (deviceId, o = {}) => testAppHeaders(ORIGIN, deviceId, o),
-    pinDevice: (deviceId) => pinTestDevice(deviceId),
     seedInboxItem: (eventId) => {
       runtimeOf(relay.services)
         .store.db.prepare(
@@ -113,8 +103,6 @@ export async function startTestRelay(
         )
         .run(eventId)
     },
-    unauthenticatedHeaders: { Origin: ORIGIN },
-    wrongOriginHeaders: testAppHeaders('https://evil.example.net'),
     stopKeepData,
     stop: async () => {
       await stopKeepData()
@@ -122,5 +110,3 @@ export async function startTestRelay(
     },
   }
 }
-
-export type { PushIntent }

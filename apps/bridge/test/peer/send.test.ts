@@ -15,10 +15,10 @@ afterEach(async () => {
 
 const send = (h: Install, args: Record<string, unknown>) => h.bridge.callTool('peer_send', args)
 
-async function pair(cap?: number) {
+async function pair() {
   a = await install({ to: () => b })
   b = await install({ to: () => a })
-  await linkBoth(a, b, cap ? { cap } : {})
+  await linkBoth(a, b)
   return { a, b }
 }
 

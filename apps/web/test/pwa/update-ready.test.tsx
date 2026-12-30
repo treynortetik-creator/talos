@@ -32,10 +32,6 @@ function fakeWorker(controller: boolean) {
   }
   Object.defineProperty(navigator, 'serviceWorker', { value: c, configurable: true })
   return {
-    /** A worker claims a page that had none: the controller is set, then the change fires. */
-    claim: () => {
-      c.controller = {}
-    },
     handOver: () => {
       for (const f of [...listeners]) f()
     },

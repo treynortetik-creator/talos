@@ -20,13 +20,12 @@ const held: Notification = {
 }
 function world() {
   const cards: CardT[] = []
-  const frames: unknown[] = []
   const routed: Notification[] = []
   const kv = new Map<string, string>()
   const ctx = {
     clock: { now: () => Date.parse('2026-12-17T12:00:00.000Z') },
     ledger: { create: (c: CardT) => cards.push(c), expire() {}, finish() {}, get: () => undefined },
-    transport: { sendDurable: async (f: unknown) => void frames.push(f) },
+    transport: { sendDurable: async () => {} },
     store: {
       kvGet: (k: string) => kv.get(k),
       kvSet: (k: string, v: string) => void kv.set(k, v),
@@ -38,7 +37,7 @@ function world() {
     held: (id) => (id === ID ? held : undefined),
     route: async (n) => void routed.push(n),
   })
-  return { cards, frames, routed, cardsApi }
+  return { cards, routed, cardsApi }
 }
 
 describe('Ask again', () => {
@@ -93,8 +92,8 @@ describe('the Ask again card once the agent has answered', () => {
     dedicated: { enabled: true },
   })) as never
 
-  /** The owner's messages, read and left unanswered, and the card the hub's tick made for them (`update`: an update's card). */
-  async function carded(thread: 'general' | 'trip', texts: string[], why: 'unanswered' | 'update' = 'unanswered') {
+  /** The owner's messages, read and left unanswered, and the card the hub's tick made for them. */
+  async function carded(thread: 'trip', texts: string[]) {
     h = await startHarness({ config, env: { TALOS_APP_MAIN_RUNTIME: 'sdk' } })
     const { ctx } = h.bridge
     const debt = ctx.seen.debt as NonNullable<typeof ctx.seen.debt>
@@ -102,15 +101,13 @@ describe('the Ask again card once the agent has answered', () => {
     for (const text of texts) {
       const id = (await h.app.sendMessage(thread, text)).client_msg_id as string
       await waitFor(() => ctx.store.hasSeen(id), 5000, 'the message on the Mac')
-      if (thread === 'trip') await waitFor(() => workerStoreOf(ctx).resendable(id) !== undefined, 5000, 'its route')
-      debt.arm(thread === 'trip' ? 'trip' : 'main', thread, id, text, { trust: 'owner', kind: 'text' })
+      await waitFor(() => workerStoreOf(ctx).resendable(id) !== undefined, 5000, 'its route')
+      debt.arm('trip', thread, id, text, { trust: 'owner', kind: 'text' })
       ids.push(id)
     }
-    if (why === 'unanswered') {
-      debt.set(ids, 'due')
-      h.bridge.router?.tick(() => {})
-      await waitFor(() => ids.every((id) => debt.get(id)?.state === 'posted'), 5000, 'the card')
-    } else await ctx.updateResend?.offer({ thread, name: thread, ids })
+    debt.set(ids, 'due')
+    h.bridge.router?.tick(() => {})
+    await waitFor(() => ids.every((id) => debt.get(id)?.state === 'posted'), 5000, 'the card')
     const row = ctx.ledger.list('pending').find((c) => 'update_resend' in (c.binding.payload as object)) as LedgerRow
     return { x: h, ctx, ids, row, state: () => ctx.ledger.get(row.id)?.state }
   }

@@ -19,14 +19,13 @@ const SIGNING = '0123456789abcdef0123456789abcdef'
 const BOT = 'U0BOT00001'
 const OTHER_BOT = 'U0BOT00002'
 
-function slackRelay(more?: (c: Parameters<NonNullable<Parameters<typeof setup>[0]>['config'] & {}>[0]) => void) {
+function slackRelay() {
   const s = setup({
     random: () => 0,
     config: (c) => {
       c.threads.push(WORK_THREAD)
       c.work.thread = 'work'
       c.work.enabled = ['slack']
-      more?.(c)
     },
   })
   let n = 0

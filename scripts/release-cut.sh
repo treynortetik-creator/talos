@@ -2,9 +2,12 @@
 # The Mac release cut, as one script that refuses in one plain line (replaces the hand-run chain and the copied, edited
 # publish scripts: nothing is ever swapped in). Run it from the clean release checkout, as the owner, after sourcing the secrets file
 # (this script never reads that folder).
+#   scripts/release-cut.sh prepare <version> <notes-file> optional: the snapshot, build and Apple's checks early, for a commit not on main yet
 #   scripts/release-cut.sh cut <version> <notes-file>     steps 1-4: preflight, release run, public snapshot, build and release candidate
 #   scripts/release-cut.sh promote <version>              step 5: the candidate becomes the release (after the verify)
-# <notes-file> is the public commit message (git commit -F). The sha is HEAD of this checkout: there is no sha argument, so it cannot drift.
+# <notes-file> is the public commit message (git commit -F); step 1 checks it and keeps a copy, and that copy is what is committed. It
+# and the release page are checked with the private personal-data list too (scripts/private-list.sh), so without that list nothing starts.
+# The sha is HEAD of this checkout: there is no sha argument, so it cannot drift.
 # Every refusal prints one line, "release-cut: step N: <why>", and exits 1 (64: bad arguments). Step 0 is "the inputs are there".
 #  0. every secret NAME is set and its key file exists, gh is signed in as the owner, the checkout is clean at package.json's version,
 #     and Finder may draw the disk image's window (make-dmg.sh --check; not asked once the candidate is published);
@@ -29,13 +32,20 @@
 #     unpacked app starts and passes its own --selftest. That writes the verify marker.
 #  5. promote: only with the verify marker for this sha: the release is made the latest and its title loses "(release candidate)", the relay :stable digest equals :<version>, and
 #     public main is fast-forwarded to the tag commit (no force; a non-fast-forward refuses).
+# prepare: for a commit that is ready to land (reviewed and scanned: its build scripts run with the signing identity). It does step 1's
+# checks that need no landing, the snapshot, the build, the signing and Apple's checks, into this version's own folders, and publishes
+# nothing: no tag, no update signature (TALOS_RELEASE_KEY is not used), no CI run. The marker step-0.prepared says so. The cut takes that
+# build only for the same sha, notes, signing identity, author, public releases, export rules and private list, else it throws it away
+# and builds as ever; every check of the cut (on main, CI green, unchanged rules) still runs. A new sha: run prepare again, or just the cut. Still building when the
+# commit lands: stop it with Ctrl-C and run the cut, which goes on where it stopped.
 # Resume: run the same command again. Markers are <state>/release-<version>/step-N.done, each starting with the sha. The state folder is
 # private (mode 0700, owned by you; default <work base>/state, or $RELEASE_CUT_STATE with the same rules): a marker is believed, so it is
 # never kept in a synced folder, and a symlinked marker refuses. A step with a marker for this sha is skipped; a marker for another sha
 # refuses. Step 2 always re-reads the statuses, and once it has dispatched (step-2.run) it never dispatches again. A failed step writes
 # no marker. Nothing is created on disk until the notes, the secrets and gh are checked.
 # Names only (nothing is read from a file or printed): TALOS_RELEASE_SIGN_ID, ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID, TALOS_RELEASE_KEY.
-# Optional: RELEASE_SUMMARY_FILE, PUBLISH_AUTHOR, PUBLISH_CI_REPO, RELEASE_CUT_SINCE (YYYY-MM-DD, the leftover check's start),
+# Optional: RELEASE_SUMMARY_FILE, PUBLISH_AUTHOR, PUBLISH_PRIVATE_LIST, PUBLISH_CI_REPO,
+# RELEASE_CUT_SINCE (YYYY-MM-DD, the leftover check's start),
 # RELEASE_CUT_DEFER (a file, one whole handoff branch name per line, e.g. handoff/hestia/h-2092; blank lines and # lines are ignored: a
 # listed branch's unlanded commits are not leftovers and each branch is printed once as "release-cut: deferred: <branch> (<n> commits)"; a
 # missing or unreadable file, or a name that is no origin/handoff/* branch refuses; names are exact, never patterns),
@@ -49,10 +59,10 @@ REL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 CALLER_PWD="$PWD"
 STEP=0
 refuse() { echo "release-cut: step $STEP: $1" >&2; exit 1; }
-usage() { echo "release-cut: usage: release-cut.sh cut <version> <notes-file> | promote <version>" >&2; exit 64; }
+usage() { echo "release-cut: usage: release-cut.sh prepare|cut <version> <notes-file> | promote <version>" >&2; exit 64; }
 say() { echo "release-cut: step $STEP: $1"; }
 CMD="${1:-}" VER="${2:-}"
-case "$CMD" in cut) [ $# -eq 3 ] || usage ;; promote) [ $# -eq 2 ] || usage ;; *) usage ;; esac
+case "$CMD" in prepare|cut) [ $# -eq 3 ] || usage ;; promote) [ $# -eq 2 ] || usage ;; *) usage ;; esac
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
 NOTES="${3:-}"
 case "$NOTES" in "" | /*) ;; *) NOTES="$CALLER_PWD/$NOTES" ;; esac
@@ -131,10 +141,14 @@ HAVE="$(node -p 'require(process.argv[1]).version' "$REL/package.json" 2>/dev/nu
 [ -z "${RELEASE_CUT_PASS_NUMBER:-}" ] || [[ "$RELEASE_CUT_PASS_NUMBER" =~ ^[0-9a-f]{64}$ ]] || refuse "RELEASE_CUT_PASS_NUMBER is not 64 hex characters"
 case "$WORK_BASE" in /?*) ;; *) refuse "RELEASE_CUT_WORK_BASE '$WORK_BASE' is not an absolute folder" ;; esac
 guard_dirs
+# made by prepare, and no cut has taken it yet: the only markers that may be of another sha, and be thrown away
+EARLY="$SD/step-0.prepared"
+early() { [ -f "$EARLY" ] && [ ! -L "$EARLY" ] && [ ! -e "$SD/step-1.done" ] && [ ! -L "$SD/step-1.done" ]; }
 check_markers() {
   for f in "$SD"/step-*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     { [ ! -L "$f" ] && [ -f "$f" ]; } || refuse "marker $(basename "$f") is a symlink or not a plain file"
+    case "${f##*/step-}" in 0.prepared | 3.pending | 4.started | 4.build) ! early || continue ;; esac
     old="$(head -1 "$f")"
     [ "$old" = "$SHA" ] || refuse "marker $(basename "$f") is for ${old:0:7}, this checkout is ${SHA:0:7}"
   done
@@ -142,27 +156,33 @@ check_markers() {
 check_markers
 CIREPO="$(ci_repo)" || refuse "could not tell which repo holds the CI statuses (PUBLISH_CI_REPO=OWNER/NAME)"
 command -v gh >/dev/null || refuse "gh is needed"
-if [ "$CMD" = cut ]; then
+if [ "$CMD" != promote ]; then
   [ -s "$NOTES" ] || refuse "the notes file '$NOTES' is missing or empty"
-  for n in TALOS_RELEASE_SIGN_ID ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID TALOS_RELEASE_KEY; do
+  KEYS="ASC_KEY_PATH TALOS_RELEASE_KEY"
+  [ "$CMD" = cut ] || { KEYS=ASC_KEY_PATH; unset TALOS_RELEASE_KEY; } # nothing is signed for the updater before the cut
+  for n in TALOS_RELEASE_SIGN_ID ASC_KEY_ID ASC_ISSUER_ID $KEYS; do
     [ -n "${!n:-}" ] || refuse "$n is not set: source the secrets file first"
   done
-  for n in ASC_KEY_PATH TALOS_RELEASE_KEY; do [ -f "${!n}" ] || refuse "$n does not name a file that exists"; done
+  for n in $KEYS; do [ -f "${!n}" ] || refuse "$n does not name a file that exists"; done
+  # the public words (the notes, the release page) are checked with the private list too, as the snapshot is
+  . "$REL/scripts/private-list.sh"
+  private_list "$REL" || refuse "no private personal-data list (scripts/personal-denylist.txt here or in the main checkout, or PUBLISH_PRIVATE_LIST): run this on the machine that keeps it"
+  PRIVATE_RULES=(env "CHECK_EXTRA_RULES=$PRIVATE_LIST" "CHECK_PRIVATE_DOCS=$PRIVATE_DOCS")
   [ -z "${RELEASE_SUMMARY_FILE:-}" ] || [ -f "$RELEASE_SUMMARY_FILE" ] || refuse "RELEASE_SUMMARY_FILE is not a file"
-  export TALOS_RELEASE_SIGN_ID ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID TALOS_RELEASE_KEY
+  export TALOS_RELEASE_SIGN_ID ASC_KEY_ID ASC_ISSUER_ID $KEYS
 fi
 LOGIN="$(gh api user --jq .login </dev/null 2>/dev/null)" || refuse "gh is not signed in"
 [ "$LOGIN" = "$OWNER_LOGIN" ] || refuse "gh is signed in as ${LOGIN:-nobody}, not $OWNER_LOGIN"
-if [ "$CMD" = cut ] && ! mhas 4 && [ ! -f "$SD/step-4.published" ]; then
+if [ "$CMD" != promote ] && ! mhas 4 && [ ! -f "$SD/step-4.published" ]; then
   bash "$REL/apps/desktop/scripts/make-dmg.sh" --check </dev/null >"$SCR/finder.log" 2>&1 || refuse "this Mac cannot make the disk image: $(tail -1 "$SCR/finder.log" | sed 's/^make-dmg: //')"
 fi
 # only now, with every input good, are the private folders made (mode 0700), and checked again
-if [ "$CMD" = cut ]; then
+if [ "$CMD" != promote ]; then
   (umask 077 && mkdir -p -m 700 -- "$WORK_BASE" "$STATE_BASE" "$SD") || refuse "could not create the private folders under $WORK_BASE"
   guard_dirs
   # A killed shell can leave its workers alive. Their inherited lock keeps a retry out until they stop.
   [ ! -L "$STATE_BASE/cut.lock" ] && exec 8>>"$STATE_BASE/cut.lock" || refuse "could not open the cut lock"
-  perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or exit 1; flock($f, LOCK_EX|LOCK_NB) or exit 1' || refuse "another release cut is still running"
+  perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or exit 1; flock($f, LOCK_EX|LOCK_NB) or exit 1' || refuse "another release cut is still running (or a prepare)"
   check_markers
 fi
 
@@ -209,7 +229,41 @@ fi
 
 # ---- step 1: preflight ----
 STEP=1
-if mhas 1; then say "done before (marker), skipped"; else
+pub_tags() { # every plain release tag on the public repo and its commit, as one number
+  local t
+  t="$(git ls-remote --tags --refs "$PUBURL" 'refs/tags/mac-v*' 2>/dev/null)" || return 1
+  { grep -E 'refs/tags/mac-v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$t" || :; } | LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1
+}
+notes_clean() { # <folder holding only that file> [what to call it]: the check prints the rule's line and the file's line, never the word
+  "${PRIVATE_RULES[@]}" CHECK_ALL_FILES=1 CHECK_NO_GIT=1 bash "$REL/scripts/check-no-personal.sh" "$1" >"$SCR/personal.log" 2>&1 ||
+    refuse "the ${2:-notes file} did not pass the personal-data check: $(grep -v 'check-no-personal: FAILED' "$SCR/personal.log" | head -1)"
+}
+early_val() { sed -n "s/^$1=//p" "$EARLY" | head -1; }
+early_bad() { # why the early build cannot be used, or nothing
+  local pub
+  [ "$(head -1 "$EARLY")" = "$SHA" ] || { echo "it was made for $(head -1 "$EARLY" | cut -c1-7)"; return; }
+  [ "$(early_val notes)" = "$NOTES_SUM" ] || { echo "the notes have changed, and they are the public commit's message"; return; }
+  [ "$(early_val by)" = "$BY" ] || { echo "the signing identity or PUBLISH_AUTHOR has changed"; return; }
+  [ "$(early_val tags)" = "$TAGS" ] || { echo "the public releases have changed since"; return; }
+  [ -f "$SD/step-3.pending" ] || return 0
+  bash "$REL/scripts/publish-public.sh" --same-rules "$SHA" "$PUBURL" "$WORK" </dev/null >"$SCR/rules.log" 2>&1
+  case $? in
+    0) ;;
+    3) tail -1 "$SCR/rules.log" | sed 's/^publish-public: //'; return ;;
+    *) refuse "could not compare the early build with today's rules, so it is kept: $(tail -1 "$SCR/rules.log")" ;;
+  esac
+  [ -f "$SD/step-4.build" ] || return 0
+  pub="$(sed -n 's/^public=//p' "$SD/step-4.build")"
+  [ -f "$OUT/Talos-$VER-universal.zip" ] && [ "$(git -C "$WORK/public" rev-parse HEAD 2>/dev/null)" = "${pub:-none}" ] || echo "its files are gone"
+}
+drop_early() { # its own marker goes last: a drop that was killed is done again
+  guard_dirs
+  rm -f -- "$SD/step-3.pending" "$SD/step-4.started" "$SD/step-4.build"
+  rm -rf -- "$OUT" "$WORK"
+  [ ! -e "$OUT" ] && [ ! -e "$WORK" ] || refuse "the early build is still there after removing it ($OUT, $WORK)"
+  rm -f -- "$EARLY"
+}
+landed() { # the commit is on main and nothing reviewed is left behind
   g fetch --quiet origin +refs/heads/main:refs/remotes/origin/main </dev/null 2>/dev/null || refuse "could not fetch origin's main"
   g fetch --quiet --prune origin '+refs/heads/handoff/*:refs/remotes/origin/handoff/*' </dev/null 2>/dev/null || refuse "could not fetch origin's handoff branches (a stale list would hide unlanded work)"
   bash "$REL/scripts/leftover-check.sh" --main "$SHA" >/dev/null || refuse "${SHA:0:7} is not on origin/main (a release is cut from a commit of main)"
@@ -239,8 +293,28 @@ if mhas 1; then say "done before (marker), skipped"; else
     [ -z "$LEFT" ] || printf '%s\n' "$LEFT" >&2
     refuse "reviewed commits on origin/handoff/* are not in ${SHA:0:7} (listed above): land them or drop them first"
   fi
+}
+if mhas 1; then
+  [ "$CMD" = cut ] || refuse "a cut of $VER has begun for ${SHA:0:7}: run the cut again"
+  say "done before (marker), skipped"
+else
+  if [ "$CMD" = cut ]; then landed; else
+    g fetch --quiet origin +refs/heads/main:refs/remotes/origin/main </dev/null 2>/dev/null || refuse "could not fetch origin's main"
+    g merge-base --is-ancestor refs/remotes/origin/main "$SHA" || refuse "${SHA:0:7} is not built on origin/main's tip: it cannot land as it is"
+  fi
   guard_dirs
-  if [ -e "$WORK" ] && [ -n "$(ls -A "$WORK" 2>/dev/null)" ]; then refuse "$WORK is not empty: give publish-public.sh a new folder"; fi
+  # one copy of the notes: it is compared and checked here, kept beside the markers, and is what step 3 commits, whatever the file says by then
+  mkdir -p "$SCR/notes" && cp "$NOTES" "$SCR/notes/notes.txt" && [ -s "$SCR/notes/notes.txt" ] || refuse "could not copy the notes file"
+  NOTES_SUM="$(shasum -a 256 <"$SCR/notes/notes.txt" | cut -d' ' -f1)"
+  BY="$(printf '%s\n' "$TALOS_RELEASE_SIGN_ID" "${PUBLISH_AUTHOR:-}" | shasum -a 256 | cut -d' ' -f1)"
+  TAGS="$(pub_tags)" || refuse "could not read the public repo $PUBURL"
+  if early; then
+    WHY="$(early_bad)" || exit 1
+    if [ -n "$WHY" ]; then say "throwing the early build away: $WHY"; drop_early
+    elif [ -f "$SD/step-4.build" ]; then say "using the build made early for ${SHA:0:7}"
+    else say "going on with the early build that was not finished"; fi
+  fi
+  if ! early && [ -e "$WORK" ] && [ -n "$(ls -A "$WORK" 2>/dev/null)" ]; then refuse "$WORK is not empty: give publish-public.sh a new folder"; fi
   git ls-remote "$PUBURL" >/dev/null 2>&1 || refuse "could not read the public repo $PUBURL"
   if [ -n "$(git ls-remote "$PUBURL" "refs/tags/$TAG" | cut -f1)" ]; then
     refuse "tag $TAG is already on the public repo and no marker says this script made it for ${SHA:0:7}"
@@ -258,17 +332,83 @@ if mhas 1; then say "done before (marker), skipped"; else
     else say "kit check skipped: $PARENT has no kit/"; fi
   else say "no parent release on the public repo: kit check skipped"; fi
   (cd "$REL" && bash scripts/check-token-shapes.sh) >"$SCR/tok.log" 2>&1 || refuse "a provider token shape is in the checkout: $(tail -1 "$SCR/tok.log")"
-  mkdir -p "$SCR/notes" && cp "$NOTES" "$SCR/notes/notes.txt"
-  CHECK_ALL_FILES=1 bash "$REL/scripts/check-no-personal.sh" "$SCR/notes" >/dev/null 2>&1 || refuse "the notes file did not pass the personal-data check"
+  notes_clean "$SCR/notes"
+  # the release page's summary now, before any tag is out; release-publish.sh checks the whole page again in step 4 (a rerun skips step 1)
+  if [ -n "${RELEASE_SUMMARY_FILE:-}" ]; then
+    mkdir "$SCR/summary" && cp "$RELEASE_SUMMARY_FILE" "$SCR/summary/summary.txt" || refuse "could not copy the summary"
+    notes_clean "$SCR/summary" summary
+  fi
   (cd "$REL" && pnpm install --frozen-lockfile) >"$SCR/install.log" 2>&1 || refuse "pnpm install failed: $(tail -1 "$SCR/install.log")"
   (cd "$REL" && CI_RELEASE=1 pnpm exec vitest run scripts/kit-version-bump.test.ts) >"$SCR/bump.log" 2>&1 ||
     refuse "scripts/kit-version-bump.test.ts fails with CI_RELEASE=1 (as a release run sets it): $(tail -1 "$SCR/bump.log")"
-  PUBMAIN0="$(pub_main)"
-  FEED0="$(feed_version)"
-  [ -n "$FEED0" ] || refuse "could not read the feed's version ($FEED)"
-  mwrite 1 "pubmain=$PUBMAIN0" "feed=$FEED0"
-  say "ok: ${SHA:0:7} on main, public main ${PUBMAIN0:0:7}, feed $FEED0"
+  rm -f -- "$SD/.notes.tmp" && cp "$SCR/notes/notes.txt" "$SD/.notes.tmp" && mv -f "$SD/.notes.tmp" "$SD/notes.txt" || refuse "could not keep the checked notes in $SD"
+  if [ "$CMD" = prepare ]; then
+    early || mwrite 0.prepared "notes=$NOTES_SUM" "by=$BY" "tags=$TAGS"
+  else
+    PUBMAIN0="$(pub_main)"
+    FEED0="$(feed_version)"
+    [ -n "$FEED0" ] || refuse "could not read the feed's version ($FEED)"
+    mwrite 1 "pubmain=$PUBMAIN0" "feed=$FEED0"
+    say "ok: ${SHA:0:7} on main, public main ${PUBMAIN0:0:7}, feed $FEED0"
+  fi
 fi
+
+# ---- the snapshot and the build: beside step 2 in a cut, alone in a prepare ----
+. "$REL/scripts/release-jobs.sh"
+SNAP=--prepare; [ "$CMD" = cut ] || SNAP=--prepare-unlanded
+unmoved() { local dirty; [ "$(g rev-parse HEAD)" = "$SHA" ] && dirty="$(g status --porcelain)" && [ -z "$dirty" ]; }
+prepare() {
+  STEP=3
+  PARENT="$(git ls-remote --tags --refs "$PUBURL" 'refs/tags/mac-v*' | sed 's#.*refs/tags/##' | grep -E '^mac-v[0-9]+\.[0-9]+\.[0-9]+$' | { cat; echo "$TAG"; } | sort -uV | awk -v t="$TAG" '$0 == t { print prev; exit } { prev = $0 }')"
+  PUB="$(sed -n 's/^public=//p' "$SD/step-3.pending" 2>/dev/null | head -1)"
+  if [ -z "$PUB" ]; then
+    guard_dirs
+    [ -e "$WORK" ] || mkdir -m 700 -- "$WORK" || refuse "could not create $WORK"
+    guard_dirs
+    # Preflight required an empty folder. A killed export has no snapshot marker.
+    rm -rf -- "$WORK/public" "$WORK/export" "$WORK/rules"
+    logged bash "$REL/scripts/publish-public.sh" "$SNAP" "$SHA" ${PARENT:+--parent "$PARENT"} "$PUBURL" "$WORK" </dev/null >"$SCR/pp.log" 2>&1 || refuse "publish-public.sh refused: $(tail -1 "$SCR/pp.log")"
+    # checked once more, and that very copy committed: a rerun skips step 1, and the private list may have changed since
+    rm -rf -- "$SCR/last" && mkdir "$SCR/last" && cp "$SD/notes.txt" "$SCR/last/notes.txt" || refuse "could not copy the checked notes"
+    # refused: nothing is public yet, so step 1 runs again next time and takes the corrected notes file
+    (notes_clean "$SCR/last") || { rm -rf -- "$WORK"; rm -f -- "$(mfile 1)"; exit 1; }
+    git -C "$WORK/public" commit -q -F "$SCR/last/notes.txt" || refuse "could not commit the public snapshot"
+    PUB="$(git -C "$WORK/public" rev-parse HEAD)"
+    [[ "$PUB" =~ ^[0-9a-f]{40}$ ]] || refuse "could not read the snapshot commit"
+    mwrite 3.pending "public=$PUB"
+  fi
+  STEP=4
+  guard_dirs
+  if [ ! -f "$SD/step-4.started" ]; then
+    rm -rf -- "$OUT"
+    [ ! -e "$OUT" ] && [ ! -L "$OUT" ] || refuse "$OUT is still there after removing it"
+    mkdir -m 700 -- "$OUT" || refuse "could not create $OUT"
+    mwrite 4.started "public=$PUB"
+  fi
+  grep -qxF "public=$PUB" "$SD/step-4.started" || refuse "this build belongs to a different snapshot"
+  TALOS_PUBLIC_COMMIT="$PUB" bash "$REL/apps/desktop/scripts/release-app.sh" --out "$OUT" --snapshot "$WORK/public"; rc=$?
+  # a checkout that moved meanwhile: nothing of that build may be used, by a rerun either, whether it ended well or not
+  unmoved || { rm -rf -- "$OUT"; rm -f -- "$SD/step-4.started"; refuse "the checkout moved or changed during the build"; }
+  [ "$rc" = 0 ] || exit 1
+  mwrite 4.build "public=$PUB"
+}
+logged() { "$@" 2>&1 | release_log; }
+build_failed() {
+  why="$(app_why "$SD/build.log")"
+  case "$why" in "release-cut: step "*) echo "$why" >&2; exit 1 ;; esac
+  STEP=4
+  refuse "release-app.sh failed: ${why:-the build stopped}"
+}
+for log in "$SD/ci.log" "$SD/build.log"; do [ ! -L "$log" ] || refuse "$log is a symlink"; done
+if [ "$CMD" = prepare ]; then
+  if [ ! -f "$SD/step-4.build" ]; then
+    job_start "$SD/build.log" logged prepare
+    release_wait || build_failed
+  fi
+  echo "release-cut: $VER is built and accepted by Apple for ${SHA:0:7}, and nothing is published. Once it is on main: scripts/release-cut.sh cut $VER <notes-file>"
+  exit 0
+fi
+
 PUBMAIN0="$(mval 1 pubmain)" FEED0="$(mval 1 feed)"
 
 # ---- step 2: the release run ----
@@ -327,7 +467,6 @@ if [ -z "$RUNID" ]; then
   mwrite 2.run "dispatched=$T0" "run=$RUNID"
 fi
 . "$REL/scripts/ci-runner/green.sh"
-. "$REL/scripts/release-jobs.sh"
 ci_pass() {
   local repo="$CIREPO" # ci_green_run_id (ci-runner/green.sh) reads it from its caller
 # the push run of the sha would post "skipped" over the release run's statuses: cancel it whenever it is found, and never read
@@ -384,35 +523,6 @@ mwrite 2 ${CARRY:+"carried=$(tr '\n' ';' <<<"$CARRY")"}
 say "ok: $RUNJOBS passed on ${SHA:0:7}${CARRIED:+, carried over: $(echo $CARRIED | tr ' ' ,)}"
 }
 
-prepare() {
-  STEP=3
-  PARENT="$(git ls-remote --tags --refs "$PUBURL" 'refs/tags/mac-v*' | sed 's#.*refs/tags/##' | grep -E '^mac-v[0-9]+\.[0-9]+\.[0-9]+$' | { cat; echo "$TAG"; } | sort -uV | awk -v t="$TAG" '$0 == t { print prev; exit } { prev = $0 }')"
-  PUB="$(sed -n 's/^public=//p' "$SD/step-3.pending" 2>/dev/null | head -1)"
-  if [ -z "$PUB" ]; then
-    guard_dirs
-    [ -e "$WORK" ] || mkdir -m 700 -- "$WORK" || refuse "could not create $WORK"
-    guard_dirs
-    # Preflight required an empty folder. A killed export has no snapshot marker.
-    rm -rf -- "$WORK/public" "$WORK/export" "$WORK/rules"
-    logged bash "$REL/scripts/publish-public.sh" --prepare "$SHA" ${PARENT:+--parent "$PARENT"} "$PUBURL" "$WORK" </dev/null >"$SCR/pp.log" 2>&1 || refuse "publish-public.sh refused: $(tail -1 "$SCR/pp.log")"
-    git -C "$WORK/public" commit -q -F "$NOTES" || refuse "could not commit the public snapshot"
-    PUB="$(git -C "$WORK/public" rev-parse HEAD)"
-    [[ "$PUB" =~ ^[0-9a-f]{40}$ ]] || refuse "could not read the snapshot commit"
-    mwrite 3.pending "public=$PUB"
-  fi
-  STEP=4
-  guard_dirs
-  if [ ! -f "$SD/step-4.started" ]; then
-    rm -rf -- "$OUT"
-    [ ! -e "$OUT" ] && [ ! -L "$OUT" ] || refuse "$OUT is still there after removing it"
-    mkdir -m 700 -- "$OUT" || refuse "could not create $OUT"
-    mwrite 4.started "public=$PUB"
-  fi
-  grep -qxF "public=$PUB" "$SD/step-4.started" || refuse "this build belongs to a different snapshot"
-  TALOS_PUBLIC_COMMIT="$PUB" bash "$REL/apps/desktop/scripts/release-app.sh" --out "$OUT" --snapshot "$WORK/public" || exit 1
-  mwrite 4.build "public=$PUB"
-}
-logged() { "$@" 2>&1 | release_log; }
 ci_failed() {
   if [ -f "$SCR/ci-red" ] && [ -f "$SD/step-4.started" ] && [ ! -f "$SD/step-4.published" ]; then
     guard_dirs
@@ -422,7 +532,6 @@ ci_failed() {
   case "$why" in "release-cut: step 2: "*) echo "$why" >&2; exit 1 ;; esac
   refuse "the CI check stopped"
 }
-for log in "$SD/ci.log" "$SD/build.log"; do [ ! -L "$log" ] || refuse "$log is a symlink"; done
 job_start "$SD/ci.log" logged ci_pass
 CI_PID="$JOB_PID"
 if ! mhas 4 && [ ! -f "$SD/step-4.published" ] && [ ! -f "$SD/step-4.build" ]; then
@@ -430,15 +539,12 @@ if ! mhas 4 && [ ! -f "$SD/step-4.published" ] && [ ! -f "$SD/step-4.build" ]; t
 fi
 if ! release_wait; then
   [ "$JOB_PID" != "$CI_PID" ] || ci_failed
-  why="$(app_why "$SD/build.log")"
-  case "$why" in "release-cut: step "*) echo "$why" >&2; exit 1 ;; esac
-  STEP=4
-  refuse "release-app.sh failed: ${why:-the build stopped}"
+  build_failed
 fi
 # CI may have finished first. Never push on a stale result.
 if [ -f "$SCR/recheck" ]; then logged ci_pass >>"$SD/ci.log" || ci_failed; fi
 cat "$SD/ci.log"
-[ "$(g rev-parse HEAD)" = "$SHA" ] && dirty="$(g status --porcelain)" && [ -z "$dirty" ] || refuse "the checkout moved or changed during the cut"
+unmoved || refuse "the checkout moved or changed during the cut"
 
 # ---- step 3: the public tag ----
 STEP=3
@@ -447,8 +553,11 @@ if mhas 3; then say "done before (marker), skipped"; else
   [[ "$PUB" =~ ^[0-9a-f]{40}$ ]] && [ "$(git -C "$WORK/public" rev-parse HEAD)" = "$PUB" ] &&
     grep -qxF "public=$PUB" "$SD/step-4.build" || refuse "the snapshot and build do not match"
   logged bash "$REL/scripts/publish-public.sh" --check "$SHA" "$PUBURL" "$WORK" </dev/null >"$SCR/pp.log" 2>&1 || {
-    if [ "$?" = 3 ] && REMOTE_TAG="$(git ls-remote "$PUBURL" "refs/tags/$TAG")" && [ -z "$REMOTE_TAG" ]; then
+    rc=$?
+    if { [ $rc = 3 ] || [ $rc = 4 ]; } && REMOTE_TAG="$(git ls-remote "$PUBURL" "refs/tags/$TAG")" && [ -z "$REMOTE_TAG" ]; then
       rm -f "$SD/step-4.build" "$SD/step-4.started" "$SD/step-3.pending"
+      # the notes are the commit's message: step 1 runs again next time and takes the corrected file
+      [ $rc = 3 ] || { drop_early; rm -f -- "$(mfile 1)"; }
     fi
     refuse "publish-public.sh refused: $(tail -1 "$SCR/pp.log")"
   }
@@ -473,8 +582,7 @@ if mhas 4; then say "done before (marker), skipped"; else
       refuse "the update manifest names a different snapshot than the signed app"
     PUBARGS=("$TAG" --rc --dir "$OUT" --ci-repo "$CIREPO" --repo "$PUBREPO")
     [ -z "${RELEASE_SUMMARY_FILE:-}" ] || PUBARGS+=(--summary-file "$RELEASE_SUMMARY_FILE")
-    logged bash "$REL/apps/desktop/scripts/release-publish.sh" "${PUBARGS[@]}" --dry-run </dev/null >"$SCR/dry.log" 2>&1 || refuse "release-publish.sh --rc --dry-run refused: $(tail -1 "$SCR/dry.log")"
-    logged bash "$REL/apps/desktop/scripts/release-publish.sh" "${PUBARGS[@]}" </dev/null >"$SCR/rc.log" 2>&1 || refuse "release-publish.sh --rc refused: $(tail -1 "$SCR/rc.log")"
+    logged "${PRIVATE_RULES[@]}" bash "$REL/apps/desktop/scripts/release-publish.sh" "${PUBARGS[@]}" </dev/null >"$SCR/rc.log" 2>&1 || refuse "release-publish.sh --rc refused: $(tail -1 "$SCR/rc.log")"
     mwrite 4.published
     say "release candidate $TAG published (prerelease, not the latest)"
     case "$(tail -1 "$SCR/rc.log")" in *"(no highlights: "*) say "$(tail -1 "$SCR/rc.log")" ;; esac

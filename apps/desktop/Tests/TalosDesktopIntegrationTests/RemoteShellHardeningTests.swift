@@ -54,7 +54,7 @@ struct RemoteShellHardeningTests {
 
   @Test func whatTheFamilyWalkTakesIsOnlyThisShellsProcesses() throws {
     // a process of the test's own that is not under the shell stays up when a shell ends
-    let r = try RemoteShellRig(killAfter: 0.3)
+    let r = try RemoteShellRig(killAfter: 0.05)
     defer { r.end() }
     let bystander = Process()
     bystander.executableURL = URL(fileURLWithPath: "/bin/sleep")
@@ -68,8 +68,8 @@ struct RemoteShellHardeningTests {
     let shell = try #require(rigPid("SH", in: c.text))
     c.close()
     #expect(waitUntil { !rigAlive(shell) })
-    // a second goes by: the SIGKILL pass has run too
-    usleep(900_000)  // timing-ok: a negative check: the rig's 0.3 s SIGKILL pass has to have run before "nothing else was signalled" means anything
+    // a moment goes by: the SIGKILL pass has run too
+    usleep(300_000)  // timing-ok: a negative check: the rig's 0.05 s SIGKILL pass has to have run before "nothing else was signalled" means anything
     #expect(bystander.isRunning, "a process that is not this shell's was not signalled")
   }
 

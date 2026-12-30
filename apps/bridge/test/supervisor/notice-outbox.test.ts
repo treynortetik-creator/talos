@@ -29,19 +29,13 @@ function rig(o: { running?: () => boolean } = {}) {
   const delivered: string[] = []
   const audits: Audit[] = []
   const state: { failure: (() => Error) | null } = { failure: null }
-  const flight = { now: 0, max: 0 }
   const outbox = noticeOutbox<Frame>({
     clock,
     post: async (f) => {
       tries.push({ id: f.id, at: fake.now() })
-      flight.max = Math.max(flight.max, ++flight.now)
-      try {
-        await Promise.resolve()
-        if (state.failure) throw state.failure()
-        delivered.push(f.id)
-      } finally {
-        flight.now--
-      }
+      await Promise.resolve()
+      if (state.failure) throw state.failure()
+      delivered.push(f.id)
     },
     mainRunning: o.running ?? (() => false),
     audit: (e, f) => audits.push([e, f]),
@@ -49,7 +43,7 @@ function rig(o: { running?: () => boolean } = {}) {
   const stop = (id: string, text = id) => outbox.send({ bound: 'stop', thread: 'inbox', text, frame: { id, text } })
   const info = (id: string, text = id) => outbox.send({ bound: 'info', thread: 'inbox', text, frame: { id, text } })
   const dns = () => Object.assign(new Error('getaddrinfo EAI_AGAIN relay.example.com'), { code: 'EAI_AGAIN' })
-  return { flight, fake, clock, asked, tries, delivered, audits, state, outbox, stop, info, dns }
+  return { fake, clock, asked, tries, delivered, audits, state, outbox, stop, info, dns }
 }
 const dropped = (audits: Audit[]) => audits.filter((a) => a[0] === 'post_dropped').map((a) => a[1]?.why)
 

@@ -1,4 +1,3 @@
-import type { ScheduleSnapshotT, ScheduleT } from '@talos-app/protocol'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -12,70 +11,24 @@ import { health, job, NOW_MS, snap } from './variants.ts'
 // The Schedules page kept readable with many jobs: one collapsed group per thread, the one next job with a live countdown,
 // a group for one-offs, filter chips, search past 15 jobs, and an Edit button that reuses the form's own save path.
 describe('organize', () => {
-  const base = { today: 'not_due' as const, wait_reason: null, window_ends: null }
-  const failedRun = {
-    run_id: 'r_01JBF3V7Q8K2M4N6P8R0S2T4AA',
-    ds: '2026-10-05',
-    started_at: '2026-10-05T06:00:00-04:00',
-    runner: 'headless' as const,
-    trigger: 'clock' as const,
-    status: 'failed' as const,
-    has_report: true,
-  }
-  const jobs = (): ScheduleT[] => [
-    job({ id: 'daily-summary', name: 'Daily summary', ...base, next_run: '2026-10-06T07:30:00-04:00' }),
-    job({
-      id: 'packing-check',
-      name: 'Packing check',
-      thread_id: 'trip',
-      ...base,
-      next_run: '2026-10-05T09:00:00-04:00',
-    }),
-    job({ id: 'hotel-watch', name: 'Hotel watch', thread_id: 'trip', ...base, enabled: false, next_run: null }),
-    job({
-      id: 'water-plants',
-      name: 'Water plants',
-      thread_id: 'garden',
-      ...base,
-      today: 'failed',
-      last_run: failedRun,
-      next_run: '2026-10-06T08:00:00-04:00',
-    }),
-    job({
-      id: 'renew-passport',
-      name: 'Renew passport',
-      thread_id: 'trip',
-      ...base,
-      when: { type: 'once', at: '2026-10-05T08:30' },
-      when_text: 'Once on Mon Oct 5 at 8:30 AM',
-      next_run: '2026-10-05T08:30:00-04:00',
-    }),
-  ]
-
-  async function mount(schedules: ScheduleT[] = jobs(), route = '/schedules') {
+  async function mount() {
     const client = createFakeClient()
-    const data: ScheduleSnapshotT = snap({ health: health(), schedules })
-    client.schedules.setData(data)
+    const daily = job({
+      id: 'daily-summary',
+      name: 'Daily summary',
+      today: 'not_due',
+      wait_reason: null,
+      window_ends: null,
+      next_run: '2026-10-06T07:30:00-04:00',
+    })
+    client.schedules.setData(snap({ health: health(), schedules: [daily] }))
     await client.schedules.listSchedules()
-    client.store.setState((s) => ({
-      ...s,
-      threads: [
-        ...s.threads,
-        ...(['trip', 'garden'] as const).map((id) => ({
-          ...(s.threads[0] as (typeof s.threads)[number]),
-          id,
-          name: id === 'trip' ? 'Trip' : 'Garden',
-          order: 9,
-        })),
-      ],
-    }))
     const user = userEvent.setup()
     render(
       <ClientProvider client={client}>
-        <MemoryRouter initialEntries={[route]}>
+        <MemoryRouter initialEntries={['/schedules']}>
           <Routes>
             <Route path="/schedules" element={<SchedulesScreen />} />
-            <Route path="/schedules/:id" element={<ScheduleDetailScreen />} />
           </Routes>
         </MemoryRouter>
       </ClientProvider>,

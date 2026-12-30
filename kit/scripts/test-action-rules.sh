@@ -139,17 +139,16 @@ while True:
     open(os.path.join(home, "got.jsonl"), "a").write(json.dumps(m) + "\n")
     mode = open(os.path.join(home, "mode")).read().strip() if os.path.exists(os.path.join(home, "mode")) else "allow"
     if m["t"] == "ask_rule":
-        d = {"allow": "allow", "always": "allow", "deny": "deny"}.get(mode, "none")
+        d = "deny" if mode == "deny" else "allow"
         if d == "allow": ok.add(key(m))
-        r = {"decision": d, "reason": "always" if mode == "always" else ("owner" if d != "none" else mode)}
+        r = {"decision": d, "reason": "owner"}
     elif m["t"] == "rule_take":
         k = key(m); r = {"decision": "allow" if k in ok else "none", "reason": "owner"}; ok.discard(k)
     elif m["t"] == "rule_notice":
-        if mode == "stall": __import__("time").sleep(5)
         r = {"decision": "none", "reason": "told"}
     else:
         r = {"decision": "none", "reason": "?"}
-    try:                        # a hook that gave up (its notice budget, the "stall" mode) has closed its end: not the hub's death
+    try:                        # a hook that gave up has closed its end: not the hub's death
         c.sendall((json.dumps(dict(r, t="rule_result", id=m["id"])) + "\n").encode())
     except OSError:
         pass

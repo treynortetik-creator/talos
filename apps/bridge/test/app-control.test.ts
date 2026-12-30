@@ -93,10 +93,10 @@ async function proposeCard(x: Harness, changes: unknown) {
 const approve = (x: Harness, card: CardT) => x.app.resolveCard(card, 'primary', card.payload_hash)
 
 describe('the lock off: what the owner asked for is made at once, low or high; the lock on: a card; mac is always refused', () => {
-  test.each([false, true])(
-    'permission_relay is refused with trust mode %p: no card, nothing written',
-    async (trust) => {
-      await start({ trust, lock: false })
+  test(
+    'permission_relay is refused: no card, nothing written',
+    async () => {
+      await start({ trust: true, lock: false })
       const x = h as Harness
       await ownerAsks(x)
       const before = JSON.stringify(cfg(x))

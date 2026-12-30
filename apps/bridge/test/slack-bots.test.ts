@@ -59,31 +59,22 @@ function memoryStore(): SecretStore & { items: Map<string, string>; fail?: 'lock
   return s
 }
 
-function rig(
-  o: {
-    features?: string[]
-    ready?: boolean
-    active?: () => boolean
-    config?: Record<string, { name: string; status: SlackReplyStatus }>
-  } = {},
-) {
+function rig(o: { features?: string[]; ready?: boolean } = {}) {
   const clock = fakeClock('2031-03-05T10:00:00.000Z')
   const store = memoryStore()
   const logs: string[] = []
-  const calls = { list: 0, get: [] as string[], fetch: [] as Array<{ url: string; auth: string | null }> }
+  const calls = { get: [] as string[], fetch: [] as Array<{ url: string; auth: string | null }> }
   const state = {
     list: [item(CONN)] as SlackBotListItemT[] | Error,
     bots: new Map<string, SlackBotConnectionT | 'gone' | Error>([[CONN, bot()]]),
     slack: GOOD as Slack | Error | { status: number },
   }
-  let config: Record<string, { name: string; status: SlackReplyStatus }> | undefined = o.config
+  let config: Record<string, { name: string; status: SlackReplyStatus }> | undefined
   const writes: unknown[] = []
   const notices: Array<{ text: string; thread: string }> = []
-  const sentinelsSeen: string[] = []
   const bots = new SlackBots({
     http: {
       async listSlackBots() {
-        calls.list++
         if (state.list instanceof Error) throw state.list
         return state.list
       },
@@ -104,7 +95,6 @@ function rig(
       return Response.json(state.slack)
     }) as never,
     clock,
-    ...(o.active ? { active: o.active } : {}),
     notice: (text, thread) => void notices.push({ text, thread }),
     log: {
       warn: (m, f) => logs.push(JSON.stringify({ m, f })),
@@ -119,7 +109,7 @@ function rig(
     },
   })
   if (o.ready !== false) bots.onReady(o.features ?? [FEATURE])
-  return { bots, clock, store, logs, calls, state, writes, notices, sentinelsSeen, config: () => config }
+  return { bots, clock, store, logs, calls, state, writes, notices, config: () => config }
 }
 
 const stored = (r: ReturnType<typeof rig>, conn = CONN) => {

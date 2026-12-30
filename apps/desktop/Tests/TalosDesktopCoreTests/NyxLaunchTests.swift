@@ -118,23 +118,20 @@ struct NyxLaunchTests {
     var args: [String]
     var written: [String: Data]
     var deny: [String]
-    var allow: [String]
   }
 
-  /// `applyingToMain` with the guards installed (or not), a lock (a made-up sandbox) or not, and every write kept.
-  func launch(_ t: SbxTree, guards: Bool = true, locked: Bool = false, writable: [String] = []) throws -> Launched {
+  /// `applyingToMain` with the guards installed and every write kept.
+  func launch(_ t: SbxTree, writable: [String] = []) throws -> Launched {
     var written: [String: Data] = [:]
     let g = #"{"hooks":{},"permissions":{"deny":["Edit(/x)"]}}"#
     let r = GuardsSettings.applyingToMain(
-      to: ["--x"], talosHome: home(t),
-      sandbox: locked ? { .ready(try! OsSandbox.settings(.init(talosHome: "/tmp", userHome: "/tmp", folder: "/tmp", claudeDir: "/tmp", gitConfigCount: 0, ownerExcludes: []))) } : nil,
-      mcp: locked ? { _ in .ready(flags: ["--strict-mcp-config", "--mcp-config=/x/main-mcp.json"], args: ["--x"], deny: ["Edit(/lock)"]) } : nil,
-      read: { $0 == GuardsSettings.path(talosHome: self.home(t)) && guards ? Data(g.utf8) : nil },
+      to: ["--x"], talosHome: home(t), sandbox: nil, mcp: nil,
+      read: { $0 == GuardsSettings.path(talosHome: self.home(t)) ? Data(g.utf8) : nil },
       write: { written[$1] = $0 }, nyx: nyxEnv(t, writable: writable))
     #expect(r.refusal == nil, "\(String(describing: r.refusal))")
-    let settings = try #require(guards ? written[GuardsSettings.mainLaunchPath(talosHome: home(t))] : Data(r.args[1].utf8))
+    let settings = try #require(written[GuardsSettings.mainLaunchPath(talosHome: home(t))])
     let perms = SettingsJSON.object(settings)?["permissions"] as? [String: Any]
-    return Launched(args: r.args, written: written, deny: perms?["deny"] as? [String] ?? [], allow: perms?["allow"] as? [String] ?? [])
+    return Launched(args: r.args, written: written, deny: perms?["deny"] as? [String] ?? [])
   }
 
   @Test func aHelperInAWritableFolderGivesMainNoFlagAndNoFile() throws {

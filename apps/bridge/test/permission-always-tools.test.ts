@@ -2,9 +2,8 @@
 // stores the rules in config.json, in the scope the bridge PROVED (the thread, or `main`), and answers the current call as "for this
 // session". A stored rule NEVER answers a later call here (always-allow-settings.test.ts); a call not allowed still raises its card.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { alwaysToolHash, type CardT, type SessionRuleT, sessionRulesHash } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -43,17 +42,14 @@ const thread = (id: string, name: string, extra: Record<string, unknown> = {}) =
   ...extra,
 })
 
-async function start(
-  opts: { config?: (c: Record<string, unknown>) => Record<string, unknown>; sessionPids?: number[] } = {},
-) {
+async function start(opts: { sessionPids?: number[] } = {}) {
   h = await startHarness({
-    config: ((c: Record<string, unknown> & { threads: unknown[] }) =>
-      (opts.config ?? ((x) => x))({
-        ...c,
-        permission_relay: true,
-        threads: [...c.threads, thread('trip', 'Trip', { session: 'dedicated' }), thread('main', 'Main thread')],
-        dedicated: { enabled: true },
-      })) as never,
+    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
+      ...c,
+      permission_relay: true,
+      threads: [...c.threads, thread('trip', 'Trip', { session: 'dedicated' }), thread('main', 'Main thread')],
+      dedicated: { enabled: true },
+    })) as never,
   })
   h.bridge.ctx.permission.setHookTimings({ graceMs: 150 })
   h.bridge.ctx.permission.setSessionPids(opts.sessionPids ?? [SESSION_PID])
@@ -85,7 +81,6 @@ async function start(
     join(h.home, 'workers', 'trip', 'project-check.json'),
     JSON.stringify({ v: 1, folders: [{ folder: realpathSync(h.home), agent_folder: false }] }),
   )
-  void mkdtempSync(join(tmpdir(), 'unused-'))
   return h
 }
 

@@ -4,8 +4,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type fakeClock, t } from '@talos-app/testkit'
-import type { HubClient } from '../src/hub/client.ts'
+import { t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
@@ -13,17 +12,13 @@ setDefaultTimeout(t(60_000))
 
 const NONCE = '0123456789abcdef0123456789abcdef'
 let h: Harness | undefined
-let client: HubClient | undefined
 afterEach(async () => {
-  client?.close()
-  client = undefined
   await h?.stop()
   h = undefined
 })
 
-async function hub(clock?: ReturnType<typeof fakeClock>): Promise<Harness> {
+async function hub(): Promise<Harness> {
   h = await startHarness({
-    ...(clock ? { clock } : {}),
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
       threads: [
@@ -46,8 +41,8 @@ async function hub(clock?: ReturnType<typeof fakeClock>): Promise<Harness> {
   return h
 }
 
-function record(hh: Harness, state: string, o: { pane?: number; stale?: boolean; now?: number } = {}) {
-  const at = new Date((o.now ?? Date.now()) - (o.stale ? 60_000 : 0)).toISOString()
+function record(hh: Harness, state: string, o: { pane?: number } = {}) {
+  const at = new Date().toISOString()
   writeFileSync(
     join(hh.home, 'workers.json'),
     JSON.stringify({

@@ -38,9 +38,13 @@ set -euo pipefail
 
 die() { echo "publish-public: $1" >&2; exit "${2:-2}"; }
 # A cut needs the snapshot commit to sign the app while CI runs. Only --check and the ordinary path may clear it for publication.
-MODE=publish
+# --prepare-unlanded is --prepare for a commit that is not on main yet but holds main's tip (release-cut.sh prepare).
+# --same-rules only says whether a snapshot prepared earlier was checked by today's rules and private list (exit 3: no). --check asks that too,
+# and then runs the private check over the snapshot itself (exit 4: the commit's message, so the release notes, did not pass).
+MODE=publish UNLANDED=0
 case "${1:-}" in
-  --prepare|--check) MODE="$1"; EXPECTED="${2:-}"; shift 2 ;;
+  --prepare|--check|--same-rules) MODE="$1"; EXPECTED="${2:-}"; shift 2 ;;
+  --prepare-unlanded) MODE=--prepare UNLANDED=1; EXPECTED="${2:-}"; shift 2 ;;
 esac
 PARENT_TAG=""
 if [ "${1:-}" = "--parent" ]; then
@@ -61,29 +65,16 @@ done
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$(git -C "$HERE/.." rev-parse --show-toplevel)" || die "this script must run from a checkout of the repository"
 
-# 1. the private list and the private docs: next to this script, else in the main checkout (found the way pre-push.sh finds
-#    it: beside the common git dir, so a bare-repository layout works too), or named in PUBLISH_PRIVATE_LIST
-COMMON="$(git -C "$SRC" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || COMMON=""
-MAIN="${COMMON:+$(dirname "$COMMON")}"
-LIST="${PUBLISH_PRIVATE_LIST:-}"
-if [ -z "$LIST" ]; then
-  if [ -f "$HERE/personal-denylist.txt" ]; then
-    LIST="$HERE/personal-denylist.txt"
-  elif [ -n "$MAIN" ] && [ -f "$MAIN/scripts/personal-denylist.txt" ]; then
-    LIST="$MAIN/scripts/personal-denylist.txt"
-  fi
-fi
-[ -n "$LIST" ] && [ -f "$LIST" ] ||
+# 1. the private list and the private docs
+# shellcheck source=scripts/private-list.sh
+. "$HERE/private-list.sh"
+private_list "$SRC" ||
   die "no private list (scripts/personal-denylist.txt here or in the main checkout, or PUBLISH_PRIVATE_LIST): run this on the machine that keeps it. Nothing was done."
-# check-no-personal.sh reads private-docs.txt beside itself; from a worktree, pass the main checkout's on as pre-push.sh does
-DOCS="${CHECK_PRIVATE_DOCS:-}"
-if [ ! -f "$HERE/private-docs.txt" ] && [ -n "$MAIN" ] && [ -f "$MAIN/scripts/private-docs.txt" ]; then
-  while IFS= read -r d || [ -n "$d" ]; do
-    case "$d" in '' | '#'*) continue ;; esac
-    DOCS="${DOCS:+$DOCS:}$d"
-  done < "$MAIN/scripts/private-docs.txt"
-fi
+LIST="$PRIVATE_LIST" DOCS="$PRIVATE_DOCS"
+COMMON="$(git -C "$SRC" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || COMMON=""
 
+# what the private list and docs say now: a snapshot checked by an older list is not good enough for the public repo
+PRIVATE_SUM="$({ cat "$LIST"; printf '\n%s\n' "$DOCS"; for f in personal-denylist.txt private-docs.txt; do [ ! -f "$HERE/$f" ] || cat "$HERE/$f"; done; } | shasum -a 256 | cut -d' ' -f1)"
 # only a clean checkout of main as origin has it, or of an older commit of main with five local-ci successes (below)
 git -C "$SRC" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null || die "could not fetch origin main. Nothing was done."
 HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
@@ -91,10 +82,14 @@ HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
 # main's tip is not exempt: every HEAD needs the five local-ci successes. Any commit already on main is allowed (origin/green, which
 # ci-runner.sh moves to a five-green commit of main, is one; a release cut from main while main moves on is another).
 # green itself is not required: it can lag a release cut by hours. (The same rule as apps/desktop/scripts/release-publish.sh.)
-git -C "$SRC" merge-base --is-ancestor "$HEAD_SHA" refs/remotes/origin/main ||
-  die "HEAD is not on origin/main: check out a commit of main first. Nothing was done."
+if [ "$UNLANDED" = 1 ]; then
+  git -C "$SRC" merge-base --is-ancestor refs/remotes/origin/main "$HEAD_SHA" || die "HEAD does not hold origin/main's tip: it cannot land as it is. Nothing was done."
+elif [ "$MODE" != --same-rules ]; then
+  git -C "$SRC" merge-base --is-ancestor "$HEAD_SHA" refs/remotes/origin/main ||
+    die "HEAD is not on origin/main: check out a commit of main first. Nothing was done."
+fi
 [ "$MODE" = publish ] || [ "$HEAD_SHA" = "$EXPECTED" ] || die "the checkout moved during the cut"
-if [ "$MODE" != --prepare ]; then
+if [ "$MODE" != --prepare ] && [ "$MODE" != --same-rules ]; then
   CIREPO="${PUBLISH_CI_REPO:-$(git -C "$SRC" remote get-url origin 2>/dev/null | sed -nE 's#^(https://github\.com/|git@github\.com:)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')}"
   [[ "$CIREPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
     die "the CI repository is unknown (PUBLISH_CI_REPO=OWNER/NAME). Nothing was done."
@@ -137,14 +132,18 @@ fi
   die "$URL is this private repository, not the public one. Nothing was done."
 
 RULE_FILES=(export-public.sh check-no-personal.sh check-token-shapes.sh denylist.generic.txt kit-version-check.py)
-if [ "$MODE" = --check ]; then
-  git -C "$HERE" diff --quiet "$(cat "$WORK/rules")" refs/remotes/origin/main -- "${RULE_FILES[@]}" || {
+# main's rules would be the older ones here, and --check refuses the snapshot once the commit is on main
+[ "$UNLANDED" = 0 ] || git -C "$HERE" diff --quiet refs/remotes/origin/main "$HEAD_SHA" -- "${RULE_FILES[@]}" ||
+  die "this version changes the public export rules, so it can only be built once it is on main. Nothing was done."
+if [ "$MODE" = --check ] || [ "$MODE" = --same-rules ]; then
+  [ "$(sed -n 2p "$WORK/rules")" = "$PRIVATE_SUM" ] || die "the private personal-data list changed since the snapshot was made" 3
+  git -C "$HERE" diff --quiet "$(sed -n 1p "$WORK/rules")" refs/remotes/origin/main -- "${RULE_FILES[@]}" || {
     [ "$?" = 1 ] || die "could not compare the public export rules"
-    die "the public export rules changed during the cut" 3
+    die "the public export rules changed since the snapshot was made" 3
   }
-  exit 0
+  [ "$MODE" = --check ] || exit 0
 fi
-[ -e "$WORK" ] && [ -n "$(ls -A "$WORK" 2>/dev/null)" ] && die "$WORK is not empty: give a new folder. Nothing was done."
+[ "$MODE" != --check ] && [ -e "$WORK" ] && [ -n "$(ls -A "$WORK" 2>/dev/null)" ] && die "$WORK is not empty: give a new folder. Nothing was done."
 # inside the checkout? walk WORKDIR's existing ancestors and compare files (-ef: real paths, case, symlinks); no ".."
 case "/$WORK/" in */../* | */./*) die "$WORK has a . or .. part: give a plain absolute folder. Nothing was done." ;; esac
 a="$WORK"
@@ -177,6 +176,20 @@ check() { # $1 = folder; the rest: extra environment for the check
   env "$@" CHECK_EXTRA_RULES="$LIST" CHECK_PRIVATE_DOCS="$DOCS" bash "$RULES/check-no-personal.sh" "$root"
 }
 
+# --check, right before the first public push: today's private check once more over exactly what goes out, the commit's tree and its
+# message, whatever was compared above (a line added to a listed private doc changes neither the list nor the doc's path)
+if [ "$MODE" = --check ]; then
+  mkdir "$RULES/tree" "$RULES/message" && GIT_INDEX_FILE="$RULES/index" git -C "$WORK/public" read-tree HEAD &&
+    GIT_INDEX_FILE="$RULES/index" git -C "$WORK/public" checkout-index -a --prefix="$RULES/tree/" &&
+    git -C "$WORK/public" log -1 --format=%B | sed -E '/^Talos-Source: [0-9a-f]{40}$/d' > "$RULES/message/message.txt" ||
+    die "could not read the snapshot to check it once more. Nothing was pushed."
+  for d in tree message; do # it names the file and line, never the word
+    found="$(check "$RULES/$d" CHECK_ALL_FILES=1 CHECK_NO_GIT=1 2>&1)" ||
+      die "the privacy check now finds something in the snapshot's $d: $(grep -v 'check-no-personal: FAILED' <<<"$found" | head -1). Nothing was pushed." "$([ $d = tree ] && echo 1 || echo 4)"
+  done
+  exit 0
+fi
+
 echo "== 2/6 the privacy check on this checkout ($(git -C "$SRC" rev-parse --short HEAD))"
 check "$SRC" || die "the privacy check found something in this checkout (above): fix it on main first. Nothing was exported." 1
 # no provider token shape in any tracked file: GitHub push protection on the public repository refuses one (main's copy of the scanner, like the other rules)
@@ -185,7 +198,7 @@ check "$SRC" || die "the privacy check found something in this checkout (above):
 
 echo "== 3/6 the export"
 mkdir -p "$WORK"
-[ "$MODE" != --prepare ] || echo "$RULE_SHA" > "$WORK/rules"
+[ "$MODE" != --prepare ] || printf '%s\n%s\n' "$RULE_SHA" "$PRIVATE_SUM" > "$WORK/rules"
 EXPORT_SOURCE="$SRC" bash "$RULES/export-public.sh" "$WORK/export" || die "export-public.sh failed (above)." 1
 # the export copied the checkout as it is now: it must still be the commit checked above, and clean
 [ "$(git -C "$SRC" rev-parse HEAD)" = "$HEAD_SHA" ] && [ -z "$(git -C "$SRC" status --porcelain --untracked-files=no)" ] ||

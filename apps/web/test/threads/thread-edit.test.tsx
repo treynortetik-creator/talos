@@ -104,8 +104,8 @@ describe('thread limit delete', () => {
     created_at: '2030-01-01T00:00:00.000Z',
   })
 
-  /** A Mac with `live` unarchived agent threads and `archived` archived ones besides the stock ones. `deletes: false` plays an older Mac (no `deleted_threads` in its config). */
-  function seed(live: number, archived: number, deletes = true): FakeClient {
+  /** A Mac with `live` unarchived agent threads and `archived` archived ones besides the stock ones. */
+  function seed(live: number, archived: number): FakeClient {
     const c = setup()
     const cur = c.store.getState().config as AgentConfigT
     const extra = [
@@ -115,10 +115,8 @@ describe('thread limit delete', () => {
     const next = AgentConfig.parse({ ...cur, threads: [...cur.threads, ...extra] })
     c.store.setState((s) => ({
       ...s,
-      // an older Mac sends no `deleted_threads`; a Mac that deletes always does, even as an empty list
-      config: deletes
-        ? { ...next, deleted_threads: next.deleted_threads ?? [] }
-        : { ...next, deleted_threads: undefined },
+      // a Mac that deletes always sends `deleted_threads`, even as an empty list
+      config: { ...next, deleted_threads: next.deleted_threads ?? [] },
       threads: next.threads,
       presence: { ...s.presence, bridge_online: true },
     }))

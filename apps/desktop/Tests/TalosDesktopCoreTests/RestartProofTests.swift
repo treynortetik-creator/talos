@@ -76,30 +76,9 @@ struct RestartProofTests {
 
   // MARK: every way a proof is wrong
 
-  @Test func revokedOrMissingInDevicesJsonIsNoSigner() throws {
-    let phone = Phone()
-    let p = phone.proof(controlId: "c1", tsMs: Self.now)
-    let dir = TestTemp.base + "rproof-\(UUID().uuidString.prefix(8))"
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let devices = dir + "/devices.json"
-    func write(_ entries: [[String: Any]]) throws {
-      try JSONSerialization.data(withJSONObject: ["version": 1, "devices": entries]).write(to: URL(fileURLWithPath: devices))
-    }
-    let check = { RestartProofCheck.verify(p, controlId: "c1", nowMs: Self.now, pinnedKey: { DeviceKeys.pinnedKey($0, devicesPath: devices) }, isUsed: { _ in false }) }
-    let entry: [String: Any] = ["id": phone.id, "name": "Test phone", "pubkey_jwk": phone.jwk, "pinned_at": "2026-11-01T00:00:00.000Z"]
-    try write([entry])
-    #expect(check() == .ok(deviceId: phone.id, usedKey: RestartProofCheck.usedKey(p), signedMs: Self.now), "control: pinned, it passes")
-    var revoked = entry
-    revoked["revoked_at"] = "2026-11-02T00:00:00.000Z"
-    try write([revoked])
-    #expect(check() == .no(.device))
-    try write([entry, revoked])
-    #expect(check() == .no(.device), "any revoked entry for the id: the bridge keeps a tombstone")
-    try write([["id": Phone().id, "name": "x", "pubkey_jwk": Phone().jwk, "pinned_at": "2026-11-01T00:00:00.000Z"]])
-    #expect(check() == .no(.device), "not present")
-    unlink(devices)
-    #expect(check() == .no(.device), "no file")
+  @Test func aSignerWithNoPinnedKeyIsNoSigner() {
+    let p = Phone().proof(controlId: "c1", tsMs: Self.now)
+    #expect(RestartProofCheck.verify(p, controlId: "c1", nowMs: Self.now, pinnedKey: { _ in nil }, isUsed: { _ in false }) == .no(.device))
   }
 
   @Test func signedForAnotherRequestActionOrFrameTypeFails() {

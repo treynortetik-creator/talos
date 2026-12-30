@@ -4,16 +4,7 @@
 // PRIMARY card_action.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import {
-  PERMISSION_CAPABILITY,
-  PERMISSION_REQUEST_METHOD,
-  PERMISSION_VERDICT_METHOD,
-  PermissionRequestParams,
-  type PermissionRequestT,
-  PermissionVerdictParams,
-} from '@talos-app/protocol'
 import { z } from 'zod'
-import { AgentDriver, type AgentDriverOptions } from './agent-driver.ts'
 import { waitFor } from './frame-utils.ts'
 import { bridgeChildEnv } from './isolated-bridge-env.ts'
 import { type ChildLike, waitForChildGone, waitForPidToVanish } from './process-wait.ts'
@@ -22,16 +13,6 @@ const ChannelNotification = z.object({
   method: z.literal('notifications/claude/channel'),
   params: z.object({ content: z.string(), meta: z.record(z.string(), z.string()).optional() }),
 })
-
-const PermissionVerdictNote = z.object({
-  method: z.literal(PERMISSION_VERDICT_METHOD),
-  params: z.object({ request_id: z.unknown(), behavior: z.unknown() }).loose(),
-})
-
-/** What Claude Code did with a channel verdict (channels reference, "Relay permission prompts"). */
-export type PermissionOutcome = 'applied' | 'unknown_id' | 'repeated_id' | 'closed' | 'malformed'
-export type PermissionVerdictRecord = { request_id: string; behavior: string; outcome: PermissionOutcome; at: number }
-export type PermissionPromptState = 'open' | 'allowed' | 'denied'
 
 /** How long the SDK gets, once the child has exited, to settle the handshake itself (a last reply still in the pipe, or `close`). */
 const EXIT_SETTLE_MS = 1000
@@ -50,31 +31,20 @@ export type FakeClaudeOptions = {
   replyTool?: string
   /** The MCP `clientInfo.version` Claude Code reports; default `0.0.0` (below the permission relay's version floor). */
   clientVersion?: string
-  /**
-   * `agentDriver` mode (MCP-APPS-SPEC M6.1): also holds real MCP clients to connector servers and runs the real hook command
-   * lines around every tool call. See `AgentDriver`. Absent: FakeClaude behaves as before.
-   */
-  agentDriver?: AgentDriverOptions
 }
 
 export class FakeClaude {
   readonly notifications: ChannelNote[] = []
   readonly toolCalls: Array<{ name: string; args: Record<string, unknown>; result: ToolResult }> = []
-  /** Every verdict a channel sent, with what Claude Code did with it. */
-  readonly permissionVerdicts: PermissionVerdictRecord[] = []
-  private prompts = new Map<string, { state: PermissionPromptState; repeated: boolean }>()
   autoReply: boolean
   private client: Client
   private transport: StdioClientTransport
   private opts: FakeClaudeOptions
   private cleanupEnv: () => void
   private stderrText = ''
-  /** Set in `agentDriver` mode. */
-  readonly driver: AgentDriver | undefined
 
   constructor(opts: FakeClaudeOptions) {
     this.opts = opts
-    this.driver = opts.agentDriver ? new AgentDriver(opts.agentDriver) : undefined
     this.client = new Client({ name: 'fake-claude', version: opts.clientVersion ?? '0.0.0' }, { capabilities: {} })
     this.autoReply = opts.autoReply ?? false
     // a real bridge always gets an isolated env and never the real home (isolated-bridge-env.ts); any other command gets plain env
@@ -92,76 +62,6 @@ export class FakeClaude {
       this.notifications.push(note)
       if (this.autoReply) void this.handleAuto(note)
     })
-    this.client.setNotificationHandler(PermissionVerdictNote, (n) => {
-      this.applyChannelVerdict(n.params)
-    })
-  }
-
-  // ---- permission relay (Claude Code's side) ------------------------------------------------------------------------
-
-  /**
-   * A tool approval prompt opens. Like Claude Code, sends `permission_request` only to a server that declared
-   * `claude/channel/permission: {}`; an id seen before in this session is marked repeated. Throws on fields that break
-   * the documented format (a fixture bug, not a case to model).
-   */
-  async openPermission(req: PermissionRequestT): Promise<{ relayed: boolean }> {
-    const r = PermissionRequestParams.parse(req)
-    const prev = this.prompts.get(r.request_id)
-    if (prev) {
-      prev.state = 'open'
-      prev.repeated = true
-    } else this.prompts.set(r.request_id, { state: 'open', repeated: false })
-    const declared = this.client.getServerCapabilities()?.experimental?.[PERMISSION_CAPABILITY]
-    if (typeof declared !== 'object' || declared === null) return { relayed: false }
-    await this.client.notification({ method: PERMISSION_REQUEST_METHOD, params: r })
-    return { relayed: true }
-  }
-
-  /** The person at the terminal answers first; a later channel verdict for the id is then dropped. */
-  answerAtTerminal(requestId: string, behavior: 'allow' | 'deny'): void {
-    const p = this.prompts.get(requestId)
-    if (p?.state === 'open') p.state = behavior === 'allow' ? 'allowed' : 'denied'
-  }
-
-  /** Applies a channel verdict by Claude Code's rules: open id only, never a repeated id, first answer wins. */
-  applyChannelVerdict(params: { request_id: unknown; behavior: unknown }): PermissionOutcome {
-    const v = PermissionVerdictParams.safeParse({ request_id: params.request_id, behavior: params.behavior })
-    let outcome: PermissionOutcome
-    if (!v.success) outcome = 'malformed'
-    else {
-      const p = this.prompts.get(v.data.request_id)
-      if (!p) outcome = 'unknown_id'
-      else if (p.repeated) outcome = 'repeated_id'
-      else if (p.state !== 'open') outcome = 'closed'
-      else {
-        p.state = v.data.behavior === 'allow' ? 'allowed' : 'denied'
-        outcome = 'applied'
-      }
-    }
-    this.permissionVerdicts.push({
-      request_id: String(params.request_id),
-      behavior: String(params.behavior),
-      outcome,
-      at: Date.now(),
-    })
-    return outcome
-  }
-
-  permissionState(requestId: string): PermissionPromptState | undefined {
-    return this.prompts.get(requestId)?.state
-  }
-
-  async waitForVerdict(requestId: string, timeoutMs = 4000): Promise<PermissionVerdictRecord> {
-    let found: PermissionVerdictRecord | undefined
-    await waitFor(
-      () => {
-        found = this.permissionVerdicts.find((v) => v.request_id === requestId)
-        return Boolean(found)
-      },
-      timeoutMs,
-      `a permission verdict for ${requestId}`,
-    )
-    return found as PermissionVerdictRecord
   }
 
   async start(): Promise<this> {
@@ -235,7 +135,6 @@ export class FakeClaude {
     const proc = this.childProcess()
     const pid = this.transport.pid
     try {
-      await this.driver?.close()
       await this.client.close()
     } finally {
       await this.waitGone(proc, pid)

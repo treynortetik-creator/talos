@@ -27,7 +27,7 @@ afterEach(async () => {
   server = undefined
 })
 
-const run = async (cut: boolean) => {
+const run = async () => {
   h = await startHarness({
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
@@ -86,23 +86,19 @@ const run = async (cut: boolean) => {
       .filter((f) => f.direction === 'from_bridge' && f.raw.type === 'receipt' && f.raw.message_id === id)
       .map((f) => String(f.raw.state))
   await waitFor(() => receipts().includes('delivered'), 4000, 'delivered')
-  if (cut) {
-    hh.relay.blackHole = true // a reconnect gets no `ready` until the network is back
-    hh.relay.dropBridge()
-    await waitFor(() => hh.bridge.client?.connected !== true, 4000, 'the link to go down')
-  }
+  hh.relay.blackHole = true // a reconnect gets no `ready` until the network is back
+  hh.relay.dropBridge()
+  await waitFor(() => hh.bridge.client?.connected !== true, 4000, 'the link to go down')
   const got = JSON.parse((await w.callTool('read_inbound', {})).content[0]?.text ?? '{}')
   expect(got.messages).toHaveLength(1) // the agent has read it
-  if (cut) {
-    await sleep(t(300)) // the receipt crosses hub.sock and finds the relay gone
-    expect(receipts()).not.toContain('seen')
-    hh.relay.blackHole = false
-    hh.relay.dropBridge()
-    await waitFor(() => hh.bridge.client?.connected === true, 15_000, 'the link to be back')
-  }
+  await sleep(t(300)) // the receipt crosses hub.sock and finds the relay gone
+  expect(receipts()).not.toContain('seen')
+  hh.relay.blackHole = false
+  hh.relay.dropBridge()
+  await waitFor(() => hh.bridge.client?.connected === true, 15_000, 'the link to be back')
   const r = await w.callTool('reply', { thread_id: 'trip', text: 'The Grand.' })
   expect(r.isError).toBeFalsy()
   await waitFor(() => receipts().includes('seen'), 4000, 'seen')
   expect(receipts().filter((s) => s === 'seen')).toHaveLength(1)
 }
-test('read during a short link cut: the phone still hears "seen" once the link is back', () => run(true), t(30_000))
+test('read during a short link cut: the phone still hears "seen" once the link is back', () => run(), t(30_000))

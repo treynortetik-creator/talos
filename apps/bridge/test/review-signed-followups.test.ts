@@ -7,9 +7,7 @@ import { HARNESS_START_MS, type Harness, startHarness, waitFor } from './helpers
 setDefaultTimeout(t(30_000))
 
 let h: Harness | undefined
-const extra: Array<() => void> = []
 afterEach(async () => {
-  for (const x of extra.splice(0)) x()
   await h?.stop()
   h = undefined
 })

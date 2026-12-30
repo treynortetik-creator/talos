@@ -17,9 +17,6 @@ export const ORIGIN = 'https://relay.example.com'
 
 export type BugRelay = {
   relay: RunningRelay
-  base: string
-  cookie: string
-  logs: string[]
   /** Milliseconds added to the relay's clock (rate-limit refills, replay windows, hour budgets). */
   skew: { ms: number }
   now(): number
@@ -29,10 +26,9 @@ export type BugRelay = {
   stop(): Promise<void>
 }
 
-export async function startBugRelay(env: Record<string, string> = {}): Promise<BugRelay> {
+export async function startBugRelay(): Promise<BugRelay> {
   const dir = mkdtempSync(join(tmpdir(), 'talos-bughunt-'))
   const key = await generateBridgeKey()
-  const logs: string[] = []
   const skew = { ms: 0 }
   const clock = {
     now: () => Date.now() + skew.ms,
@@ -43,12 +39,12 @@ export async function startBugRelay(env: Record<string, string> = {}): Promise<B
     },
     clearTimeout: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>),
   }
-  const rec = (level: string) => (o: unknown, m?: string) => logs.push(`${level} ${JSON.stringify(o)} ${m ?? ''}`)
+  const none = () => undefined
   const log = {
-    debug: rec('debug'),
-    info: rec('info'),
-    warn: rec('warn'),
-    error: rec('error'),
+    debug: none,
+    info: none,
+    warn: none,
+    error: none,
     child() {
       return log
     },
@@ -61,8 +57,7 @@ export async function startBugRelay(env: Record<string, string> = {}): Promise<B
       RP_ID: 'relay.example.com',
       DATA_KEY: TEST_DATA_KEY,
       BRIDGE_PUBKEY: key.publicKeyB64,
-      LOG_LEVEL: 'debug',
-      ...env,
+      LOG_LEVEL: 'silent',
     }),
     host: '127.0.0.1',
     port: 0,
@@ -86,9 +81,6 @@ export async function startBugRelay(env: Record<string, string> = {}): Promise<B
   const base = `http://127.0.0.1:${relay.port}`
   const b: BugRelay = {
     relay,
-    base,
-    cookie,
-    logs,
     skew,
     now: () => clock.now(),
     api: (method, path, body) =>

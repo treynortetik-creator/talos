@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
 import { readOpens, recordOpen } from '../../src/features/palette/frecency.ts'
@@ -11,11 +11,6 @@ import { ClientProvider } from '../../src/lib/client.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { Shell } from '../../src/Shell.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
-
-function Where() {
-  const l = useLocation()
-  return <div data-testid="where">{`${l.pathname}${l.search}`}</div>
-}
 
 // The palette: items and their shortcut labels come from the keymap table; it only OPENS a Needs-you card and never answers one.
 describe('palette', () => {
@@ -58,9 +53,6 @@ describe('review', () => {
     fireEvent.keyUp(window, { key: 'Enter' }) // a run by key leaves Enter swallowed until it comes up
     act(() => usePalette.getState().close())
     cleanup()
-    document.body.querySelectorAll('[data-test-foreign]').forEach((n) => {
-      n.remove()
-    })
   })
   const input = () => screen.getByRole('combobox')
   const open = () => act(() => usePalette.getState().open('palette'))
@@ -91,7 +83,6 @@ describe('review', () => {
               }
             />
           </Routes>
-          <Where />
         </MemoryRouter>
       </ClientProvider>,
     )
@@ -153,15 +144,7 @@ describe('review', () => {
         <MemoryRouter initialEntries={['/']}>
           <Routes>
             <Route element={<Shell />}>
-              <Route
-                path="*"
-                element={
-                  <>
-                    <Where />
-                    {extra}
-                  </>
-                }
-              />
+              <Route path="*" element={<>{extra}</>} />
             </Route>
           </Routes>
         </MemoryRouter>

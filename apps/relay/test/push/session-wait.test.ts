@@ -26,13 +26,13 @@ const CFG = {
   threads: [thread('trip'), thread('garden'), thread('music'), thread('quiet', { notify: 'off' })],
 } as unknown as AgentConfigT
 
-function setup(o: { cards?: string[]; card?: { kind: string; minAgo: number } } = {}) {
+function setup(o: { cards?: string[] } = {}) {
   const clock = fakeClock(new Date(T0).toISOString())
   const cards = (o.cards ?? []).map((t) => ({
     id: `c_${t}`,
     thread_id: t,
-    kind: o.card?.kind ?? 'generic',
-    created_at: new Date(T0 - (o.card?.minAgo ?? 20) * MIN).toISOString(),
+    kind: 'generic',
+    created_at: new Date(T0 - 20 * MIN).toISOString(),
   }))
   const state = new Map<string, string>(cards.map((c) => [`card_pushed:${c.id}`, '1']))
   const store = {

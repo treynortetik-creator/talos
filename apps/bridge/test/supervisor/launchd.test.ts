@@ -232,9 +232,9 @@ describe('R1-1: one label, two homes', () => {
 })
 
 describe('R1-2: install --app', () => {
-  const desktopWith = (s: ReturnType<typeof setup>, env?: Record<string, string>) => {
+  const desktopWith = (s: ReturnType<typeof setup>) => {
     mkdirSync(join(desktopJsonPath(s.userHome), '..'), { recursive: true })
-    writeFileSync(desktopJsonPath(s.userHome), JSON.stringify(env ? { env } : {}))
+    writeFileSync(desktopJsonPath(s.userHome), JSON.stringify({}))
   }
   it('refuses a home that is not the app’s, says which two homes differ, and writes and runs nothing', async () => {
     const s = setup() // ~/Talos-home, but the app's home is ~/.config/talos/app
@@ -324,7 +324,7 @@ describe('#1393: an old kit’s helper does not block the app’s install', () =
 // The #2077 class (the home guard): with the real launchctl, a HOME that is not the passwd user's own changes nothing. The stand-in
 // for the real tool (realLaunchctl) sits behind the same guard, so a regression turns these red without running launchctl.
 describe('the real launchctl and a home that is not your own', () => {
-  const realSetup = (own: boolean) => {
+  const realSetup = () => {
     const s = setup()
     const calls: Call[] = []
     const other = testTempDir('sup-launchd-real-')
@@ -332,12 +332,11 @@ describe('the real launchctl and a home that is not your own', () => {
       ...s.deps,
       launchctl: undefined,
       realLaunchctl: fakeLaunchctl(calls, new Map()),
-      realHome: own ? String(s.deps.userHome) : other,
+      realHome: other,
     }
-    const out: string[] = []
     const err: string[] = []
     const io: CliIO = {
-      out: (l) => out.push(l),
+      out: () => {},
       err: (l) => err.push(l),
       prompt: async () => '',
       sleep: async () => {},
@@ -345,11 +344,11 @@ describe('the real launchctl and a home that is not your own', () => {
     }
     const run = (...a: string[]) =>
       cmdSuperviseLaunchd({ home: s.home, userHome: s.deps.userHome } as never, a, io, deps)
-    return { calls, err, out, run }
+    return { calls, err, run }
   }
   it('install and off are refused before any launchctl call', async () => {
     for (const sub of ['install', 'off']) {
-      const r = realSetup(false)
+      const r = realSetup()
       expect(await r.run(sub)).toBe(1)
       expect(r.calls).toEqual([])
       expect(r.err.join('\n')).toContain('not your own')

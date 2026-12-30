@@ -24,26 +24,22 @@ const flush = async () => {
 }
 
 describe('the app holds a thread while workers.json lists it', () => {
-  const rig = (platform: NodeJS.Platform = 'darwin') => {
+  const rig = () => {
     const userHome = tmpHome()
     const home = macAppHome(userHome)
     mkdirSync(home, { recursive: true })
     const audits: Array<[string, Record<string, string> | undefined]> = []
-    const posts: Array<[text: string, quiet: boolean | undefined]> = []
     const sdk = fakeSdkQuery()
     let plans = 0
     const w = (() => {
       const was = superviseHost.platform
-      superviseHost.platform = platform
+      superviseHost.platform = 'darwin'
       try {
         return startSupervisorSdk(
           {
             home,
             port: () => ({
-              post: async (_t: string, text: string, quiet?: boolean) => {
-                posts.push([text, quiet])
-                return 'sent'
-              },
+              post: async () => 'sent',
               launch: {
                 plan: () => {
                   plans++
@@ -76,7 +72,7 @@ describe('the app holds a thread while workers.json lists it', () => {
         action: 'pointer',
       })
     const why = () => audits.filter(([e]) => e === 'sdk_start_held').map(([, f]) => f?.why)
-    return { home, w, wake, why, posts, plans: () => plans }
+    return { home, w, wake, why, plans: () => plans }
   }
 
   it('a message for a thread the app still holds waits, owed, and nothing is planned', async () => {

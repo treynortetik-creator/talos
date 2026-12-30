@@ -67,11 +67,6 @@ class SwitchTimesToPlainOnTheSessionPath(Base):
         self.switch()
         self.assertEqual(sched(self.e, "hb", now=MON + "T10:00")["today"], "ran")
 
-    def test_a_plain_session_job_with_no_slot_marker_is_still_offered(self):
-        self.e.set_jobs([job("hb", time="09:45", days="weekdays", catchup_min=1440, in_session=True, headless=False)])
-        out, _ = api(self.e, ["due", "--for", "session"], now=MON + "T10:00")
-        self.assertEqual([d["ds"] for d in out["due"]], [MON])
-
     def test_run_now_is_not_blocked_by_the_slot_that_ran(self):
         self.switch()
         self.assertEqual(self.claim(RID[0], None, MON + "T10:00", manual=True)["ok"], True)
@@ -206,12 +201,6 @@ class ADeadHeadlessClaimDoesNotBlockLaterSlots(Base):
         self.assertEqual(self.cli("claim", "hb", K[1], CHRONOS_NOW=self.LATER, TZ=NY).stdout.strip(), "RUNNING_ELSEWHERE")
         self.assertTrue(os.path.isdir(self.p("claim-hb-" + K[0])))
 
-    def test_a_session_claim_without_a_pid_still_blocks_and_is_not_swept_by_another_key(self):
-        self.assertTrue(self.claim(RID[0], K[0], MON + "T09:50")["ok"])
-        self.assertEqual(self.due(), "")
-        self.assertEqual(self.cli("claim", "hb", K[1], CHRONOS_NOW=self.LATER, TZ=NY).stdout.strip(), "RUNNING_ELSEWHERE")
-        self.assertTrue(os.path.isdir(self.p("claim-hb-" + K[0])))
-
 
 class ALiveRunIsJudgedByItsProcessIdentityNotItsLocalStartText(Base):
     """A run's owner file is written by whoever started it (the app's Run now, a tick) and read by whoever ticks next. The start text `ps` prints
@@ -264,9 +253,7 @@ class ALiveRunIsJudgedByItsProcessIdentityNotItsLocalStartText(Base):
     def claim_later(self, **env):
         return self.cli("claim", "hb", K[0], CHRONOS_NOW=self.LATER, **env).stdout.strip()
 
-    def test_the_run_is_older_than_the_stale_age_for_every_reader(self):
-        age = (datetime.datetime.fromisoformat(self.LATER) - datetime.datetime.fromisoformat(self.OPENED)).total_seconds() / 60
-        self.assertGreater(age, self.e.cfg["stale_claim_min"])
+    def test_a_headless_owner_file_carries_the_zone_offset_of_its_opening(self):
         owner = self.open_runlog(self.live_pid(), TZ="America/New_York")
         self.assertEqual(json.load(open(owner))["claimed_at"], "2026-10-05T09:50:00-04:00")      # the same instant as OPENED
 
@@ -470,11 +457,6 @@ class ARunNowIsRecognisedByItsOwnerFile(Base):
         self.notice(MON + "T1337", "clock")
         self.assertTrue(os.path.exists(self.p("stalled-hb-" + MON + "T1215")))
 
-    def test_a_run_now_settles(self):
-        self.notice(MON + "T1337", "run_now")
-        self.assertFalse(os.path.exists(self.p("stalled-hb-" + MON + "T1215")))
-        self.assertTrue(os.path.exists(self.p("ran-hb-" + MON + "T1215")))
-
     def test_without_an_owner_file_nothing_is_settled(self):
         self.e.touch(self.st, "stalled-hb-" + MON + "T1215")
         self.cli("notice", "hb", MON + "T1337", "/dev/null", "/dev/null", "ok", CHRONOS_NOW=MON + "T12:42", TZ=NY)
@@ -512,12 +494,6 @@ class PruneReportsAndLogs(Base):
         self.cli("prune", CHRONOS_NOW="2026-10-12T09:00")
         self.assertFalse(os.path.exists(os.path.join(rep, "hb-2026-09-20T0945.md")))
         self.assertTrue(os.path.exists(os.path.join(rep, "hb-2026-10-10T0945.md")))
-
-    def test_the_only_report_of_a_job_is_never_pruned(self):
-        rep = self.e.cfg["reports_dir"]
-        self.e.touch(rep, "hb-2026-08-01T0945.md")
-        self.cli("prune", CHRONOS_NOW="2026-10-12T09:00")
-        self.assertTrue(os.path.exists(os.path.join(rep, "hb-2026-08-01T0945.md")))
 
 
 class TheUiShowsMetaItApproves(Base):

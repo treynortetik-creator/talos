@@ -51,27 +51,18 @@ class Turns {
   }
 }
 
-/** `kc` with steps `from` to `from + count - 1` failing. `landed`: a failing write is stored all the same. */
-function failing(kc: KeychainRunner, from: number, count: number, landed: boolean): KeychainRunner {
-  let step = 0
-  const fails = () => {
-    const at = step++
-    return at >= from && at < from + count
-  }
+/** A Keychain that is locked: every read, write and delete fails. */
+function failing(): KeychainRunner {
   const locked = () => new KeychainError('locked', 'unavailable')
   return {
-    read: async (a) => {
-      if (fails()) throw locked()
-      return kc.read(a)
+    read: async () => {
+      throw locked()
     },
-    write: async (a, v) => {
-      const fail = fails()
-      if (!fail || landed) await kc.write(a, v)
-      if (fail) throw locked()
+    write: async () => {
+      throw locked()
     },
-    delete: async (a) => {
-      if (fails()) throw locked()
-      await kc.delete(a)
+    delete: async () => {
+      throw locked()
     },
   }
 }
@@ -179,7 +170,7 @@ describe('what a late refresh gets', () => {
 
 // The server has already retired the old refresh token when the new one is saved: losing the new one signs the owner out.
 describe('a Keychain that fails while a refresh is saved does not sign the owner out', () => {
-  const start = async (from: number, count: number, landed: boolean) => {
+  const start = async () => {
     const kc = new MemoryKeychain()
     await new ServerSecrets(kc).saveOauth(ID, { tokens: tokens('old'), client_info: CLIENT })
     let live: KeychainRunner = kc
@@ -190,21 +181,21 @@ describe('a Keychain that fails while a refresh is saved does not sign the owner
     })
     const provider = new TalosOAuthProvider(secrets, ID, 'http://127.0.0.1/callback')
     await provider.tokens()
-    live = failing(kc, from, count, landed)
+    live = failing()
     const unlock = () => {
       live = kc
     }
     return { kc, secrets, provider, unlock }
   }
   it('while the Keychain cannot say whether the owner is still signed in, no token is handed out', async () => {
-    const { provider, secrets } = await start(0, 99, false)
+    const { provider, secrets } = await start()
     await expect(provider.saveTokens(tokens('late'))).rejects.toThrow('locked')
     await expect(provider.tokens()).rejects.toThrow('locked')
     await expect(secrets.loadOauth(ID)).rejects.toThrow('locked')
   })
   it('signed out, or signed in as someone else, before the Keychain answers again: the kept tokens are dropped', async () => {
     for (const again of [false, true]) {
-      const { kc, secrets, provider, unlock } = await start(0, 99, false)
+      const { kc, secrets, provider, unlock } = await start()
       await expect(provider.saveTokens(tokens('late'))).rejects.toThrow('locked')
       const owner = new ServerSecrets(kc)
       await owner.logout(ID)

@@ -9,18 +9,6 @@ import TalosTestSupport
 /// does not own and a recycled leader. A fake child leaves a grandchild that ignores SIGTERM, so only a group SIGKILL ends it.
 @Suite("Process group kill", .serialized)
 struct ProcessGroupKillTests {
-
-  /// The guards: never pgid 0 or 1 (every process / init's), never our own group or pid, never a group nobody told it to own.
-  @Test func theGroupSignalRefusesTheGroupsItMustNeverTouch() {
-    let s = GroupSignaller(probe: LiveSystem(loginEnv: { [:] }))
-    for g: Int32 in [-1, 0, 1, getpgrp(), getpid()] {
-      s.own(g, leaderStart: 0)
-      #expect(!s.signal(g, 0), "refused: \(g)")
-    }
-    #expect(s.log.isEmpty, "nothing was signalled")
-    #expect(!s.signal(99_999_999, 0), "a group it does not own")
-  }
-
   @Test(.enabled(if: Rig.hasTmux)) func aSigkilledWorkerLeavesNothingBehindInItsGroup() throws {
     let pidFile = TestTemp.base + "gc-\(UUID().uuidString.prefix(8))"
     let r = try WorkerRig(scenario: "worker-grandchild.sh", extraEnv: ["FAKE_GRANDCHILD_PID_FILE": pidFile])

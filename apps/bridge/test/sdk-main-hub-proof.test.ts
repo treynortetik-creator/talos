@@ -24,12 +24,10 @@ afterEach(async () => {
 
 async function start(
   o: {
-    runtime?: 'sdk' | 'cli'
     supervisorPid?: number
     lockPid?: number | null
     heartbeat?: string
     nonce?: boolean
-    check?: boolean
     threads?: Record<string, unknown>
   } = {},
 ) {
@@ -46,7 +44,7 @@ async function start(
   })
   writeFileSync(
     join(h.home, 'supervisor.json'),
-    JSON.stringify({ agent_dir: h.home, main: { runtime: o.runtime ?? 'sdk' }, session: { id: SESSION } }),
+    JSON.stringify({ agent_dir: h.home, main: { runtime: 'sdk' }, session: { id: SESSION } }),
   )
   writeFileSync(
     join(h.home, 'workers.json'),
@@ -69,11 +67,10 @@ async function start(
   mkdirSync(dir, { recursive: true })
   if (o.nonce !== false)
     writeFileSync(join(dir, 'live.json'), JSON.stringify({ v: 1, nonce: NONCE, child: process.pid }))
-  if (o.check !== false)
-    writeFileSync(
-      join(dir, 'project-check.json'),
-      JSON.stringify({ v: 1, folders: [{ folder: realpathSync(h.home), agent_folder: true }] }),
-    )
+  writeFileSync(
+    join(dir, 'project-check.json'),
+    JSON.stringify({ v: 1, folders: [{ folder: realpathSync(h.home), agent_folder: true }] }),
+  )
   return h
 }
 

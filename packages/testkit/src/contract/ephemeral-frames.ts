@@ -4,7 +4,6 @@
 // and a Mac that is offline is said at once.
 import { newUlid, parseFrame } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkFrame } from '../frame-utils.ts'
 
 type Raw = Record<string, unknown>
 
@@ -130,13 +129,6 @@ export function defineEphemeralFramesContract(name: string, harness: EphemeralHa
       expect(err.code).toBe('memory_not_found')
       const caught = await e.freshCatchup()
       expect(JSON.stringify(caught)).not.toContain('memory_not_found')
-    })
-
-    it('frames are well formed both ways (the contract uses mkFrame envelopes)', () => {
-      for (const [t, f] of Object.entries(reads())) {
-        const withEnv = { ...mkFrame(t), ...f, device_id: `d_${'a'.repeat(20)}`, osig: 'A'.repeat(86) }
-        expect(parseFrame(withEnv).ok, t).toBe(true)
-      }
     })
   })
 }

@@ -10,20 +10,9 @@ import {
 import { act, fireEvent, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
-import { useNeedsYouCount } from '../../src/features/home/useHomeModel.ts'
 import { mainWaitThread } from '../../src/features/thread-sessions/mainWait.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
-
-/** The number the tab title and the app's icon are made from, drawn so a test can read it. */
-function Badge() {
-  const n = useNeedsYouCount()
-  return n > 0 ? (
-    <span role="img" aria-label={`${n} need you`}>
-      {n}
-    </span>
-  ) : null
-}
 
 beforeEach(() => localStorage.clear())
 
@@ -47,13 +36,7 @@ function open(opts: Parameters<typeof setup>[0] = {}) {
     statuses: {},
     presence: { ...s.presence, bridge_online: true, features: ['host/mac'] },
   }))
-  renderWith(
-    <>
-      <HomeScreen />
-      <Badge />
-    </>,
-    client,
-  )
+  renderWith(<HomeScreen />, client)
   return client
 }
 const send = (client: FakeClient, s: WorkersStatusT) => act(async () => client.emit('workers.status', { status: s }))

@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { NATIVE_CAPTURE_EDGE_MAX, NATIVE_CAPTURE_MAX_BYTES, NativeToWeb, WebToNative } from '../src/native.ts'
 
 const ok = {
-  ready: { type: 'ready', shell_api: 1, features: ['notify', 'badge'], signed_in: false },
-  badge: { type: 'badge', count: 3 },
-  pair_status: { type: 'pair_status', state: 'waiting_pin' },
   shell_pane: { type: 'shell_pane', thread_id: 'trip', rect: { x: 760, y: 420, width: 520, height: 360 } },
   shell_pane_close: { type: 'shell_pane_close', thread_id: 'trip' },
 } as const

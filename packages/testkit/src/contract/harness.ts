@@ -48,8 +48,6 @@ export type RelayHarness = { start(): Promise<RelayHandle> }
 export type BridgeHandle = {
   claude: FakeClaude
   stop(): Promise<void>
-  /** Optional: the bridge's own log file as text (a failed count prints its failure lines). A bridge logs only to its home's bridge.log, never to stderr. */
-  logText?(): string
 }
 export type BridgeHarness = {
   /**
@@ -57,43 +55,4 @@ export type BridgeHarness = {
    * (device id -> public JWK) already in its devices.json, and a FakeClaude attached over stdio.
    */
   launch(relay: FakeRelay, pinned: Record<string, JwkP256T>): Promise<BridgeHandle>
-  /**
-   * Optional: restart the bridge process keeping its on-disk state (the old process is killed first, with the Claude side
-   * not consuming).
-   */
-  restart?(handle: BridgeHandle): Promise<BridgeHandle>
-}
-
-/** Harness for a FakeRelay-backed relay (the kit's self test, and a template for WP1's harness). */
-export function fakeRelayHarness(opts: { authHeaders?: boolean } = {}): RelayHarness {
-  return {
-    async start() {
-      const { FakeRelay, TEST_DEVICE_HEADER, TEST_UNPINNED_HEADER } = await import('../fake-relay.ts')
-      const origin = 'https://relay.example.com'
-      const appHeaders: Record<string, string> = opts.authHeaders ? { 'X-Test-Session': 'owner', Origin: origin } : {}
-      const relay = await new FakeRelay(
-        opts.authHeaders ? { appAuth: { header: 'x-test-session', value: 'owner' }, origin } : {},
-      ).start()
-      return {
-        wsBase: relay.wsBase,
-        httpBase: relay.httpUrl,
-        appHeaders,
-        bridgeKey: relay.bridgeKey,
-        mintStepup: (purpose) => relay.mintStepup(purpose),
-        deviceHeaders: (deviceId, o = {}) => ({
-          ...appHeaders,
-          [TEST_DEVICE_HEADER]: deviceId,
-          ...(o.pinned === false ? { [TEST_UNPINNED_HEADER]: '1' } : {}),
-        }),
-        pinDevice: (deviceId) => relay.pinDevice(deviceId),
-        ...(opts.authHeaders
-          ? {
-              unauthenticatedHeaders: { Origin: origin },
-              wrongOriginHeaders: { 'X-Test-Session': 'owner', Origin: 'https://evil.example.net' },
-            }
-          : {}),
-        stop: () => relay.stop(),
-      }
-    },
-  }
 }

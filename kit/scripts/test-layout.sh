@@ -26,11 +26,9 @@ mkagent() {
     [ -f "$KIT/scripts/$f" ] && cp "$KIT/scripts/$f" "$A/scripts/"
   done
   cp "$KIT"/scripts/memory/*.py "$A/scripts/memory/"; cp "$KIT"/scripts/dream/*.py "$A/scripts/dream/"
-  cp "$KIT/templates/_onboarding-progress.md.tmpl" "$A/templates/"
   printf 'version=1.2.0-cli\n' > "$A/.talos-version"
   if [ "$L" = 2 ]; then printf 'layout=2\n' >> "$A/.talos-version"; W="$A/memory/wiki"; else W="$A/wiki"; fi
   mkdir -p "$W"
-  if [ "${3:-}" = kitwiki ]; then cp -R "$KIT/wiki/." "$W/"; return; fi
   mkdir -p "$W/people" "$W/concepts"
   { FM "Quillfeather Ames" person; printf 'Owner of this agent. See [[dana-ruiz]] and [[fleet-vehicles]].\n'; } > "$W/me.md"
   { FM "Dana Ruiz" person; printf 'Dana leads vendor procurement. See [[quillfeather-ames]].\n'; } > "$W/people/dana-ruiz.md"
@@ -39,7 +37,6 @@ mkagent() {
   { FM "Quarterly budget" concept; printf 'The budget review happens each quarter. See [[dana-ruiz]].\n'; } > "$W/concepts/quarterly-budget.md"
   { FM "Team offsite" concept; printf 'A planning retreat. See [[quarterly-budget]]. Also [[nowhere-here]].\n'; } > "$W/concepts/team-offsite.md"
   { printf '# Changelog\n\n| Date | What changed |\n|---|---|\n'; for i in 16 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1; do printf '| 2026-01-%02d | **note %s** a row long enough to count toward the size floor |\n' "$i" "$i"; done; } > "$W/_changelog.md"
-  { printf '# Onboarding progress\n\n| Wave | What | State | Date |\n|---|---|---|---|\n'; for i in 1 2 3 4 5 6 7 8; do printf '| %s | wave %s | done | 2026-01-01 |\n' "$i" "$i"; done; printf '\n### Wave 1 — done 2026-01-01\nName: Ada\n'; } > "$W/_onboarding-progress.md"
   printf -- '# 2026-03-02\nSigned off the vendor renewal.\n' > "$A/memory/2026-03-02.md"
 }
 for L in 1 2; do

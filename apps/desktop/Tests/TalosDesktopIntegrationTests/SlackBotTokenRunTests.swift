@@ -46,11 +46,8 @@ struct SlackBotTokenRunTests {
     printf '%s\\n' "$@" > "$d/args.txt"
     env > "$d/env.txt"
     case "$mode" in
-    noprompt) sleep 600; exit 0 ;;
     wrongprompt) printf 'Token please:'; sleep 600; exit 0 ;;
-    early) echo "The bridge is not running."; exit 3 ;;
     esac
-    if [ "${4:-}" = "--remove" ]; then echo "Removed the token for $3."; exit 0; fi
     stty -echo
     printf "Paste the bot token (it won't show):"
     IFS= read -r tok
@@ -58,9 +55,7 @@ struct SlackBotTokenRunTests {
     echo
     case "$mode" in
     ok) echo "Saved: replies go out as @bot in Team."; exit 0 ;;
-    fail) echo "DM the bot once, then run this again."; exit 1 ;;
     echo) echo "bad $tok"; exit 1 ;;
-    hang) sleep 600; exit 0 ;;
     esac
     """
   }
@@ -76,19 +71,18 @@ struct SlackBotTokenRunTests {
     if exec { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
   }
 
-  /// `guards`: the standard install with the hook's pins. `wrapper`: the installer's wrapper in ~/.bun/bin and no guards.
-  private func world(_ mode: String, guards: Bool = true, wrapper: Bool = false, talosHome: String? = nil) throws -> World {
+  /// `guards`: the standard install with the hook's pins.
+  private func world(_ mode: String, guards: Bool = true) throws -> World {
     let w = World(root: TestTemp.base + "talos-slackbot-" + UUID().uuidString)
     try FileManager.default.createDirectory(atPath: w.out, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(atPath: w.agentDir, withIntermediateDirectories: true)
     try write(w.bun, Self.script(mode: mode, out: w.out), exec: true)
     try write(w.checkout + "/apps/bridge/src/cli.ts", "")
-    if wrapper { try write(w.home + "/.bun/bin/talos-app", Self.wrapperText(bun: w.bun, cli: w.checkout + "/apps/bridge/src/cli.ts"), exec: true) }
     if guards {
       let cmd = "\"\(w.bun)\" \"\(w.checkout)/apps/bridge/src/cli.ts\" guard-hook --config x"
       let settings: [String: Any] = ["hooks": ["PreToolUse": [["hooks": [["type": "command", "command": cmd]]]]]]
       let data = try JSONSerialization.data(withJSONObject: settings)
-      try write((talosHome ?? w.talosHome) + "/guards/settings.json", String(decoding: data, as: UTF8.self))
+      try write(w.talosHome + "/guards/settings.json", String(decoding: data, as: UTF8.self))
     }
     return w
   }

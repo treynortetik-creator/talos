@@ -26,10 +26,6 @@ cat > "$FB/say" <<FAKE
 out=""; while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2"; shift 2 ;; -v) shift 2 ;; --) shift; txt="\$*"; break ;; *) txt="\$1"; shift ;; esac; done
 echo "say: \$txt" >> "$LOG"; [ -n "\$out" ] && printf 'AIFFDATA' > "\$out"
 FAKE
-cat > "$FB/afplay" <<FAKE
-#!/bin/bash
-echo "afplay: \$1" >> "$LOG"
-FAKE
 cat > "$FB/ffmpeg" <<FAKE
 #!/bin/bash
 echo "ffmpeg: \$*" >> "$LOG"; printf 'CONVERTED' > "\${@: -1}"

@@ -80,24 +80,24 @@ const postJson = (w: World, path: string, body: unknown, headers: Record<string,
     body: typeof body === 'string' ? body : JSON.stringify(body),
   })
 
-async function registerToken(w: World, who: { deviceId: string; privateKey: CryptoKey } = w.dev, token = TOKEN) {
+async function registerToken(w: World) {
   const body = await signOwnerFrame(
     {
       v: 1,
       type: 'push.apns',
       op: 'register',
-      device_id: who.deviceId,
-      token,
+      device_id: w.dev.deviceId,
+      token: TOKEN,
       env: 'sandbox',
       ts: new Date(w.clock.now()).toISOString(),
       nonce: `n${newUlid().toLowerCase()}`,
     },
-    who.privateKey,
+    w.dev.privateKey,
   )
-  expect((await postJson(w, '/api/push/apns', body, sessionHeaders(who.deviceId))).status).toBe(204)
+  expect((await postJson(w, '/api/push/apns', body, sessionHeaders(w.dev.deviceId))).status).toBe(204)
 }
 
-async function grantBody(w: World, over: { ttlMs?: number; scopes?: string[] } = {}) {
+async function grantBody(w: World, over: { scopes?: string[] } = {}) {
   return signNativeGrant({
     deviceId: w.dev.deviceId,
     devicePrivateKey: w.dev.privateKey,
@@ -107,7 +107,7 @@ async function grantBody(w: World, over: { ttlMs?: number; scopes?: string[] } =
     ...over,
   })
 }
-async function registerGrant(w: World, over: { ttlMs?: number; scopes?: string[] } = {}) {
+async function registerGrant(w: World, over: { scopes?: string[] } = {}) {
   const grant = await grantBody(w, over)
   const res = await postJson(w, '/api/push/grant', grant, sessionHeaders(w.dev.deviceId))
   expect(res.status).toBe(204)
@@ -119,12 +119,12 @@ async function tapBody(
   w: World,
   grant: Record<string, unknown> & { osig: string },
   body: ActBodyT,
-  over: { id?: string; ts?: number } = {},
+  over: { id?: string } = {},
 ) {
   return signNativeAct({
     deviceId: w.dev.deviceId,
     id: over.id ?? newUlid(),
-    ts: new Date(over.ts ?? w.clock.now()).toISOString(),
+    ts: new Date(w.clock.now()).toISOString(),
     grant,
     body,
     actPrivateKey: w.phone.act.privateKey,

@@ -81,16 +81,12 @@ function rig(o: { config?: Record<string, { name: string; status: SlackReplyStat
   return {
     bots,
     clock,
-    items,
     calls,
     state,
     logs,
     notices,
     writes,
     config: () => config,
-    setConfig: (c: typeof config) => {
-      config = c
-    },
   }
 }
 /** The start refresh (it checks the token with auth.test) has finished, and what it did is forgotten: tests count only their own calls. */

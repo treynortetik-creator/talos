@@ -8,10 +8,9 @@ import TalosTestSupport
 /// whether a pane exists; a change applies only at Main's idle.
 @Suite("Main's runtime (real pty)", .serialized)
 struct MainRuntimeSupervisorTests {
-  private func rig(_ runtime: String?, scenario: String = "idle.sh", session: DesktopConfig.Session? = nil, env: [String: String] = [:]) throws -> Rig {
-    let r = try Rig(.direct, scenario: scenario, env: env, session: session) { $0.args = ["--dangerously-skip-permissions"] }
+  private func rig(_ runtime: String?, session: DesktopConfig.Session? = nil, env: [String: String] = [:]) throws -> Rig {
+    let r = try Rig(.direct, scenario: "idle.sh", env: env, session: session) { $0.args = ["--dangerously-skip-permissions"] }
     r.tuneOptions = { $0.readsMainRuntime = true }
-    if scenario == "idle-stubborn.sh" { r.timings.stopGrace = 10 }  // longer than one `settle` (6 s), or a look could miss the whole stop
     r.makeSupervisor()
     if let runtime { try setRuntime(r, runtime) }
     return r

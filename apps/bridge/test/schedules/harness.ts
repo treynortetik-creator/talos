@@ -3,7 +3,7 @@
 // and FakeApp at the far end and `FakeAgent` standing in for the Claude session. Chronos's own clock follows the
 // bridge's injected clock through `chronosNow`, so a 60 s loop, a midnight and a restart are real Chronos decisions.
 import { setDefaultTimeout } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setImmediate as yieldToIo } from 'node:timers/promises'
 import {
@@ -49,10 +49,6 @@ export type SchedHarness = Harness & {
   noteKinds(): string[]
   /** Notifications of one kind, in order. */
   notesOf(kind: string): Notification[]
-  /** The files the schedule service watches now (the driven watcher; empty with `scheduleWatch: 'real'` or `false`). */
-  watched(): string[]
-  /** Reports a change to every watched file, as fs.watch would, then waits for the refresh it starts. */
-  filesChanged(): Promise<void>
 }
 
 /**
@@ -151,26 +147,8 @@ async function inMemory(
   return { chronos, wrap }
 }
 
-/**
- * The schedule service's file watch, driven by the test: it records what is watched and reports a change only when the test
- * says so. A real fs.watch answers in 0.1-15 s on a loaded Mac, or never, and every answer starts a refresh that runs real
- * Chronos at a moment no test chose. One smoke test keeps the real watch (`scheduleWatch: 'real'`).
- */
-function drivenWatch() {
-  const open = new Map<number, { path: string; onChange: () => void }>()
-  let n = 0
-  return {
-    watchFn: (path: string, onChange: () => void) => {
-      const id = n++
-      open.set(id, { path, onChange })
-      return { close: () => void open.delete(id) }
-    },
-    paths: () => [...open.values()].map((w) => w.path),
-    fire: () => {
-      for (const w of [...open.values()]) w.onChange()
-    },
-  }
-}
+/** The schedule service's file watch, a stand-in that never reports a change: a real fs.watch answers in 0.1-15 s on a loaded Mac, or never, and every answer starts a refresh that runs real Chronos at a moment no test chose. */
+const noWatch = () => ({ close() {} })
 
 /** The schedule loops' wait to arm (ms before the testkit's x3). */
 const SCHED_ARMED_MS = 15_000
@@ -203,13 +181,8 @@ export async function startSched(
     discoveryTimeoutMs?: number
     /** Chronos's clock when it should NOT follow the injected clock (the capture step pins it per step). */
     chronosNow?: () => string
-    /**
-     * The service's file watch: driven by the test (default; see drivenWatch), `'real'` for a real fs.watch (the smoke test),
-     * or `false` for none (the capture step, so its output is deterministic).
-     */
-    scheduleWatch?: boolean | 'real'
-    /** Test seam: the service's watch, when a test wants its own (one that never fires, say). */
-    scheduleWatchFn?: (path: string, onChange: () => void) => { close(): void }
+    /** The service's file watch: a stand-in that never fires (default), or `false` for none (the capture step, so its output is deterministic). */
+    scheduleWatch?: boolean
     relay?: Parameters<typeof startHarness>[0] extends infer O ? (O extends { relay?: infer R } ? R : never) : never
   } = {},
 ): Promise<SchedHarness> {
@@ -218,9 +191,6 @@ export async function startSched(
   const real = opts.real ?? opts.box !== undefined
   const box = opts.box ?? (real ? freshBox(now, opts) : new ChronosBox(now))
   const memory = real ? undefined : await inMemory(clock, box, opts)
-  const driven = drivenWatch()
-  const watchFn =
-    opts.scheduleWatchFn ?? (opts.scheduleWatch === 'real' || opts.scheduleWatch === false ? undefined : driven.watchFn)
   const h = await startHarness({
     clock,
     ...(opts.home ? { home: opts.home } : {}),
@@ -237,9 +207,9 @@ export async function startSched(
     },
     bridge: {
       chronosNow: opts.chronosNow ?? (() => new Date(clock.now()).toISOString()),
-      // the driven watch is a fake and costs nothing; 'real' opens a real one. Only `false` turns the service's watch off
+      // the stand-in watch costs nothing. Only `false` turns the service's watch off
       scheduleWatch: opts.scheduleWatch !== false,
-      ...(watchFn ? { scheduleWatchFn: watchFn } : {}),
+      ...(opts.scheduleWatch === false ? {} : { scheduleWatchFn: noWatch }),
       instance: opts.instance ?? `bi_${newUlid().slice(-10)}`,
       ...(opts.headless ? { headless: true } : {}),
       ...(opts.heartbeat ? { heartbeat: opts.heartbeat } : {}),
@@ -327,19 +297,6 @@ export async function startSched(
         await svc.idle()
       }
     },
-    watched: driven.paths,
-    async filesChanged() {
-      driven.fire()
-      // the service waits 300 ms (real time) after a change before it refreshes, so a burst of writes is one refresh: wait
-      // until that timer has run (it is the service's own, on the real clock, so it cannot be advanced), then for the refresh
-      const svc = h.bridge.ctx.schedules
-      await waitFor(
-        () => !(svc as unknown as { pokeTimer?: unknown } | undefined)?.pokeTimer,
-        t(4000),
-        'the refresh timer',
-      )
-      await svc?.idle()
-    },
     noteKinds: () => h.notes.map((n) => n.meta.kind ?? ''),
     notesOf: (kind: string) => h.notes.filter((n) => n.meta.kind === kind),
   })
@@ -376,24 +333,13 @@ export async function restartBridge(h: SchedHarness, instance = `bi_${newUlid().
 
 /**
  * Stands in for the Claude session on a `schedule_run` notification: the same steps S6.2 tells the real agent to take,
- * through the real tools. `subAgentPrompts` is what it would hand the Agent tool (standing rules first, then the job).
+ * through the real tools.
  */
 export class FakeAgent {
-  readonly subAgentPrompts: string[] = []
-  readonly log: string[] = []
   constructor(private readonly h: Harness) {}
-
-  /** The text after step 3 of a schedule_run notification: the guard (if any) then the job. */
-  static subAgentPrompt(content: string): string {
-    const i = content.indexOf('--- standing rules (guard) ---')
-    const j = content.indexOf('--- job ---')
-    if (i >= 0) return content.slice(i)
-    return content.slice(j)
-  }
 
   async start(runId: string) {
     const r = await this.h.bridge.callTool('schedule_run_start', { run_id: runId })
-    this.log.push(`start:${r.content[0]?.text}`)
     return r.content[0]?.text ?? ''
   }
 
@@ -404,7 +350,6 @@ export class FakeAgent {
       summary,
       ...(report !== undefined ? { report } : {}),
     })
-    this.log.push(`done:${r.content[0]?.text}`)
     return r.content[0]?.text ?? ''
   }
 
@@ -413,7 +358,6 @@ export class FakeAgent {
     const runId = note.meta.run_id as string
     const started = await this.start(runId)
     if (!started.startsWith('GO')) return { started, done: '' }
-    this.subAgentPrompts.push(FakeAgent.subAgentPrompt(note.content))
     const thread = note.meta.thread_id as string
     await this.h.bridge.callTool('reply', { thread_id: thread, text: opts.summary ?? 'Digest posted.' })
     const done = await this.done(runId, opts.ok ?? true, opts.summary ?? 'Digest posted.', opts.report)
@@ -451,14 +395,3 @@ export const readSidecar = (h: Harness) => {
 }
 
 export { advanceSteps, sleep, tempHome, waitFor }
-
-/** What a bridge that was killed leaves in its home (instances/<id>.json, a pid that is no longer running): its claims may be closed. */
-export function leaveDeadInstance(home: string, instance: string) {
-  const dir = join(home, 'instances')
-  mkdirSync(dir, { recursive: true })
-  const pid = Bun.spawnSync(['true']).pid // exited and reaped, so not running
-  writeFileSync(
-    join(dir, `${instance}.json`),
-    JSON.stringify({ instance, pid, started_at: 'Mon Jan  1 00:00:00 2024' }),
-  )
-}

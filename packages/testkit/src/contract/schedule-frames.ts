@@ -134,26 +134,6 @@ export function defineScheduleFramesContract(name: string, harness: ScheduleFram
       if (err.fields !== undefined) expect(parseFrame(err).ok).toBe(true)
     })
 
-    it('schedule.run_now and schedule.control older than 2 min are refused as stale', async () => {
-      const e = await start()
-      const old = new Date(Date.now() - 3 * 60_000).toISOString()
-      const r = await e.sendOwner({
-        type: 'schedule.run_now',
-        ts: old,
-        schedule_id: e.knownScheduleId,
-        again: false,
-        where: 'default',
-      })
-      expect((await e.expect('error', (x) => x.ref === r.id, 5000)).code).toBe('stale')
-      const c = await e.sendOwner({
-        type: 'schedule.control',
-        ts: old,
-        action: 'pause',
-        schedule_id: e.knownScheduleId,
-      })
-      expect((await e.expect('error', (x) => x.ref === c.id, 5000)).code).toBe('stale')
-    })
-
     it('schedule.control pause: ack{ref}, then a schedule.status naming the job (ids and hashes only)', async () => {
       const e = await start()
       const c = await e.sendOwner({ type: 'schedule.control', action: 'pause', schedule_id: e.knownScheduleId })

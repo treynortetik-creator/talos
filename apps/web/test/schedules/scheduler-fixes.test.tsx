@@ -13,7 +13,7 @@ import { health, issue, job, snap } from './variants.ts'
 describe('restart scheduler', () => {
   afterEach(cleanup)
 
-  const banner = (code: 'tick_missing' | 'run_hung' = 'tick_missing') => {
+  const banner = () => {
     const b = pickBanner(
       snap({
         schedules: [],
@@ -21,7 +21,7 @@ describe('restart scheduler', () => {
           state: 'stuck',
           issues: [
             issue(
-              code,
+              'tick_missing',
               "Your scheduler hasn't checked in lately.",
               '1. Check the Mac is awake. 2. At the Mac run `chronos doctor`.',
             ),
@@ -34,22 +34,12 @@ describe('restart scheduler', () => {
     return b
   }
 
-  function mount(
-    code: 'tick_missing' | 'run_hung' = 'tick_missing',
-    features?: string[],
-    over: { retry?: boolean; onNotice?: (t: unknown) => void } = {},
-  ) {
+  function mount() {
     const client = createFakeClient()
-    if (features) client.store.setState((s) => ({ presence: { ...s.presence, features } }))
     render(
       <ClientProvider client={client}>
         <MemoryRouter>
-          <FixSheet
-            banner={{ ...banner(code), ...(over.retry ? { retry: true } : {}) }}
-            open
-            onOpenChange={() => {}}
-            onNotice={over.onNotice ?? (() => {})}
-          />
+          <FixSheet banner={banner()} open onOpenChange={() => {}} onNotice={() => {}} />
         </MemoryRouter>
       </ClientProvider>,
     )

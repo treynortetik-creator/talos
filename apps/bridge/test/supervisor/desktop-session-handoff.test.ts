@@ -1,5 +1,5 @@
 // On the Mac app's own home Main's new session id and "conversation seen" are left for the app in desktop-session-handoff.json (the bridge
-// never edits desktop.json). Linux and a second home on a Mac write none.
+// never edits desktop.json).
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,10 +22,10 @@ afterEach(() => {
   superviseHost.platform = was
 })
 
-function world(opts: { appHome?: boolean; platform?: string; seen?: boolean } = {}) {
-  superviseHost.platform = (opts.platform ?? 'darwin') as NodeJS.Platform
+function world() {
+  superviseHost.platform = 'darwin'
   const user = testTempDir('desk-handoff-')
-  const home = opts.appHome === false ? join(user, 'fleet-home') : macAppHome(user)
+  const home = macAppHome(user)
   mkdirSync(home, { recursive: true })
   mkdirSync(join(user, 'Library', 'Application Support', 'Talos'), { recursive: true })
   const agent = join(user, 'agent')
@@ -34,9 +34,7 @@ function world(opts: { appHome?: boolean; platform?: string; seen?: boolean } = 
     join(home, 'supervisor.json'),
     JSON.stringify({ agent_dir: agent, main: { runtime: 'sdk' }, session: { id: STALE, previous_ids: [] } }),
   )
-  const desktop = JSON.stringify({
-    session: { id: OLD, previous_ids: [OLD_PREV], ...(opts.seen ? { conversation_seen: OLD } : {}) },
-  })
+  const desktop = JSON.stringify({ session: { id: OLD, previous_ids: [OLD_PREV] } })
   writeFileSync(desktopJsonPath(user), desktop)
   return { user, home, desktop, file: join(home, DESKTOP_SESSION_HANDOFF_FILE) }
 }

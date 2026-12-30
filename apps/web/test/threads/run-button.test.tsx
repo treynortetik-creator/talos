@@ -30,7 +30,7 @@ vi.mock('../../src/lib/markdown.ts', async (orig) => {
 })
 
 // Pane mode needs the Mac app's shell: a fake one that records the order of what the tap does.
-const pane = vi.hoisted(() => ({ on: false, order: [] as string[], witness: [] as unknown[], accept: true }))
+const pane = vi.hoisted(() => ({ on: false, order: [] as string[], witness: [] as unknown[] }))
 vi.mock('../../src/lib/native/shell.ts', async (orig) => {
   const real = await orig<typeof import('../../src/lib/native/shell.ts')>()
   return {
@@ -45,7 +45,7 @@ vi.mock('../../src/lib/native/shell.ts', async (orig) => {
               send: (m: unknown) => {
                 pane.order.push('witness')
                 pane.witness.push(m)
-                return pane.accept
+                return true
               },
             },
           }
@@ -67,7 +67,6 @@ afterEach(() => {
   cleanup()
   draw.swap = null
   pane.on = false
-  pane.accept = true
   pane.order.length = 0
   pane.witness.length = 0
   resetPanesForTests()
@@ -101,7 +100,7 @@ function mount(m: MessageT, client: Fake = setup({ macOffline: true }), meta = c
     </StorageProvider>
   )
   const r = render(view)
-  return { client, meta, ...r, remount: () => r.rerender(<div key="again">{view}</div>) }
+  return { client, meta, ...r }
 }
 /** A Mac that is online and lists run-pane/1 (pane mode also needs `pane.on`, the Mac app's shell). */
 function paneClient(macOffline = false): Fake {
@@ -235,17 +234,24 @@ it('the confirm sends once, even tapped twice', async () => {
 
 describe('one message per tap, and the sent state', () => {
   it('ignores a double click after sending, then allows Run again', async () => {
-    const { client } = mount(msg(fence('echo hi')))
-    const spy = sends(client)
-    fireEvent.click(screen.getByRole('button', { name: 'Run' }))
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toBe('Sent · the agent runs it'))
-    const again = screen.getByRole<HTMLButtonElement>('button', { name: 'Run again' })
-    expect(again.disabled).toBe(true)
-    fireEvent.click(again)
-    await waitFor(() => expect(again.disabled).toBe(false), { timeout: RUN_AGAIN_SETTLE_MS + 1000 })
-    expect(spy).toHaveBeenCalledTimes(1)
-    fireEvent.click(again)
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { client } = mount(msg(fence('echo hi')))
+      const spy = sends(client)
+      const until = (check: () => void) => vi.waitFor(check)
+      fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+      await until(() => expect(screen.getByTestId('run-status').textContent).toBe('Sent · the agent runs it'))
+      const again = screen.getByRole<HTMLButtonElement>('button', { name: 'Run again' })
+      expect(again.disabled).toBe(true)
+      fireEvent.click(again)
+      await act(() => vi.advanceTimersByTimeAsync(RUN_AGAIN_SETTLE_MS))
+      expect(again.disabled).toBe(false)
+      expect(spy).toHaveBeenCalledTimes(1)
+      fireEvent.click(again)
+      await until(() => expect(spy).toHaveBeenCalledTimes(2))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a thread with its own session offers a shell on the Mac: no agent message, and a click a script makes opens nothing', () => {

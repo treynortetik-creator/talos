@@ -74,9 +74,12 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
   }
   const childGone = was === 'starting' || was === 'running' || was === 'idle' || was === 'stopping'
   if (childGone) {
+    // nothing was cut off in a session that waited: it has no reason, and one without a reason is woken for a message too (rewake.ts)
+    const midTurn =
+      was === 'running' || (was !== 'idle' && (!!rec.entry.turn_started_at || goesOn(rec) || rec.rerunNext))
     rec.entry = {
       ...rec.entry,
-      stopped_why: 'interrupted',
+      stopped_why: midTurn ? 'interrupted' : null,
       parked_at: isoOf(p.clock.now()),
       turn_started_at: null,
     }

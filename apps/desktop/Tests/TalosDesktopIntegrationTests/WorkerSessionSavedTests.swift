@@ -11,11 +11,10 @@ struct WorkerSessionSavedTests {
   final class R {
     let r: WorkerRig
     let audit: String
-    init(_ extra: [String: String] = [:], configDir: Bool = false) throws {
+    init(_ extra: [String: String] = [:]) throws {
       r = try WorkerRig(scenario: "worker-unsaved.sh", extraEnv: extra)
       audit = r.root + "/audit.log"
       r.env["FAKE_STATE_DIR"] = r.root + "/state"
-      if configDir { r.env["CLAUDE_CONFIG_DIR"] = r.root + "/cfg" }
       r.makeManager()
       let path = audit
       r.mgr.tune { $0.auditLogPath = path }

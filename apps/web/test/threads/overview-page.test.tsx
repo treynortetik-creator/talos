@@ -11,7 +11,6 @@ import {
 } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Profiler } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
@@ -152,9 +151,8 @@ describe('rewind bridge feature', () => {
   const say = (client: FakeClient, status: WorkersStatusT) => act(() => client.emit('workers.status', { status }))
   const connect = (client: FakeClient, p: PresenceT) =>
     act(() => onPresence({ set: client.store.setState, appliedSync: { seen: false } } as never, p as never))
-  const painted = vi.fn()
 
-  async function mount(o: { mac?: WorkersStatusT; relay?: string[] } = {}) {
+  async function mount(o: { mac?: WorkersStatusT } = {}) {
     const client = setup({})
     client.loadHistory = vi.fn(async () => ({ hasMore: false }))
     client.sendOwnerFrame = vi.fn(async () => {})
@@ -164,14 +162,14 @@ describe('rewind bridge feature', () => {
       lastSeq: 2,
       readySeq: 2,
       connection: 'online',
-      relayFeatures: o.relay ?? [THREAD_SESSIONS_FEATURE, REWIND_FEATURE],
+      relayFeatures: [THREAD_SESSIONS_FEATURE, REWIND_FEATURE],
       presence: presence(),
     }))
     renderWith(
-      <Profiler id="chat" onRender={painted}>
+      <>
         <Timeline threadId="trip" scrollRef={{ current: null }} onOpenItem={vi.fn()} />
         <Composer threadId="trip" />
-      </Profiler>,
+      </>,
       client,
     )
     await act(async () => {}) // the fake client's own first `ready` (it carries no status) comes before what the test says

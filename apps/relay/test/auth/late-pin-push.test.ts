@@ -189,7 +189,6 @@ describe('sign out everywhere versus a pairing in progress', () => {
 
   it('sign-out everywhere landing between the code being claimed and the device being written leaves no device', async () => {
     // device/verify claims the code, then awaits (it derives the device id); the sign-out lands in that window.
-    const owner = await ownerSession()
     const shown = await showCode()
     const phone = cookieOf(await post('/api/auth/enroll/session', { code_auth: shown.codeAuth }))
     const c = core()
@@ -202,7 +201,6 @@ describe('sign out everywhere versus a pairing in progress', () => {
       }
       return got
     }
-    void owner
     const { dev, res } = await finishPhoneHalf(shown.code, phone)
     expect(res.status).toBe(410)
     expect(c.device(dev.deviceId)).toBeNull()

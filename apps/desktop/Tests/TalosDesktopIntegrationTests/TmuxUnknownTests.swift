@@ -67,6 +67,7 @@ struct TmuxUnknownTests {
     unlink(socketPath)
     defer { if let p = serverPid { kill(p, SIGUSR1) } }  // (Rig.teardown ends any server kill-server cannot reach)
     // the running supervisor: its polls and ticks read "gone" and must not act on it
+    // timing-ok: a negative window: several polls of 0.2 s must pass without a false exit
     #expect(!r.wait(2.5) { r.sup.tickNow(); return r.audit.contains(" exit ") || !isRunning(r.phase()) }, "reported lost: \(r.phase()) \(r.audit)")
     // a second copy of the app launching now: it attaches to nothing it can see, and starts nothing
     r.sup.detach()

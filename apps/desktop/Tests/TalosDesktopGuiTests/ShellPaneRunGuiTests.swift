@@ -27,16 +27,13 @@ struct ShellPaneRunGuiTests {
     var t: Double = 1000
     /// Whether the window is key for the click stamp; a test flips it between a press and its release.
     var keyNow = true
-    let hasEditor: Bool
-    /// - editor: the stand-in shell turns on bracketed paste and ignores Ctrl+C, as a shell at its prompt does (the default one never does)
-    /// - zshrc: a real zsh's startup file, to make its prompt late
-    init(zsh: Bool = false, key: Bool = true, editor: Bool = true, zshrc: String? = nil) {
+    /// The stand-in shell turns on bracketed paste and ignores Ctrl+C, as a shell at its prompt does.
+    init(zsh: Bool = false) {
       _ = NSApplication.shared
-      hasEditor = editor
       w = WebNSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 900), styleMask: [.titled], backing: .buffered, defer: true)
       w.isReleasedWhenClosed = false
       r = Rig(window: w)
-      if !zsh && editor {
+      if !zsh {
         let path = r.dir + "/editor.sh"
         let body = """
           d='\(r.dir)'
@@ -53,24 +50,21 @@ struct ShellPaneRunGuiTests {
       }
       if zsh {
         let zdot = r.folder(for: "zdot")
-        if let zshrc { try? zshrc.write(toFile: zdot + "/.zshrc", atomically: true, encoding: .utf8) }
         r.shell = .init(executable: "/bin/zsh", execName: "-zsh")
         r.pane.source.args = []
         r.pane.source.environment = { ShellPane.environment(from: ["PATH": "/usr/bin:/bin", "HOME": zdot, "ZDOTDIR": zdot]) }
       }
       w.setActivationClockForTest { [unowned self] in self.t }
       r.c.runChannel.setClockForTest { [unowned self] in self.t }
-      if key {
-        r.c.runChannel.setKeyCheckForTest { _ in true }
-        w.setActivationKeyForTest { [unowned self] in self.keyNow }
-      }
+      r.c.runChannel.setKeyCheckForTest { _ in true }
+      w.setActivationKeyForTest { [unowned self] in self.keyNow }
       r.signIn()
     }
-    /// Opens the pane and waits until the shell is up and, when it has a line editor, at its prompt (bracketed paste on).
+    /// Opens the pane and waits until the shell is up and at its prompt (bracketed paste on).
     func openPane(_ thread: String = "trip") async {
       r.page(r.slot(thread))
       if !zshLike { await wait { self.r.up(thread) } }
-      if zshLike || hasEditor { await wait { self.pasteMode(thread) } }
+      await wait { self.pasteMode(thread) }
     }
     func pasteMode(_ thread: String = "trip") -> Bool { r.pane.viewsForTest(thread).first?.terminalStateSnapshot().bracketedPasteMode == true }
     /// A person types into the shell (what AppKit hands the view for a typed line).

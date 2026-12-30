@@ -21,7 +21,6 @@ let db: Database
 let audit: TermAudit
 let opener: ReturnType<typeof fakeOpener>
 let svc: TermService
-const revoked = new Set<string>()
 
 const make = (over: Partial<ConstructorParameters<typeof TermService>[0]> = {}, o = fakeOpener()) => {
   opener = o
@@ -34,13 +33,12 @@ const make = (over: Partial<ConstructorParameters<typeof TermService>[0]> = {}, 
     },
     openSource: opener.open,
     audit,
-    deviceOk: (d: string) => !revoked.has(d),
+    deviceOk: () => true,
     sessionOf: (t) => (t === 'main' ? 'agent' : /^[a-z]/.test(t) ? `t-${t}` : null),
     ...over,
   })
 }
 beforeEach(() => {
-  revoked.clear()
   clock = fakeClock()
   sent = []
   db = new Database(':memory:')

@@ -19,28 +19,25 @@ const P = 'Check the inbox and post a summary.\n'
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const rid = (n: number) => `r_${'0'.repeat(24)}${String(n).padStart(2, '0')}`
 
-function rig(opts: { canWrite?: () => boolean } = {}) {
+function rig() {
   const home = tempHome('talos-job-memory-headless-')
   homes.push(home)
-  let sidecar = new Sidecar(home, opts.canWrite ?? (() => true))
-  const mem = new JobMemory(home, opts.canWrite ?? (() => true), (id) => sidecar.bumpEpoch(id))
+  let sidecar = new Sidecar(home, () => true)
+  const mem = new JobMemory(
+    home,
+    () => true,
+    (id) => sidecar.bumpEpoch(id),
+  )
   const dir = join(home, 'job-memory')
-  const packOf = (id: string) =>
-    JSON.parse(readFileSync(join(dir, `${id}.pack.json`), 'utf8')) as Record<string, unknown>
-  const hasPack = (id: string) => existsSync(join(dir, `${id}.pack.json`))
   const fileOf = (id: string) =>
     existsSync(join(dir, `${id}.json`)) ? readFileSync(join(dir, `${id}.json`), 'utf8') : null
   const jobs = (...ids: Array<[string, 'notes' | 'results']>) => ids.map(([id, kind]) => ({ id, sha: sha(P), kind }))
   const sync = (list: Array<{ id: string; sha: string; kind: 'notes' | 'results' }>) =>
     syncPacks({ mem, sidecar, jobs: list })
   /** What Chronos leaves for a run it gave a pack to. */
-  const receipt = (
-    id: string,
-    n: number,
-    o: { epoch?: string; sha?: string; notepad?: boolean; job?: string; runId?: string } = {},
-  ) => {
+  const receipt = (id: string, n: number, o: { epoch?: string; sha?: string; job?: string } = {}) => {
     mkdirSync(join(dir, 'receipts'), { recursive: true, mode: 0o700 })
-    const runId = o.runId ?? rid(n)
+    const runId = rid(n)
     writeFileSync(
       join(dir, 'receipts', `${id}.${runId}.json`),
       JSON.stringify({
@@ -49,7 +46,7 @@ function rig(opts: { canWrite?: () => boolean } = {}) {
         run_id: runId,
         epoch: o.epoch ?? sidecar.memoryEpoch(id),
         prompt_sha256: o.sha ?? sha(P),
-        notepad: o.notepad ?? true,
+        notepad: true,
       }),
     )
     return runId
@@ -83,8 +80,6 @@ function rig(opts: { canWrite?: () => boolean } = {}) {
     get sidecar() {
       return sidecar
     },
-    packOf,
-    hasPack,
     fileOf,
     jobs,
     sync,

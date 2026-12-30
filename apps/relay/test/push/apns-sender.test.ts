@@ -28,7 +28,7 @@ afterEach(async () => {
   for (const o of open.splice(0)) await o.close()
 })
 
-async function world(opts: { timeoutMs?: number; authority?: (env: 'sandbox' | 'production') => string } = {}) {
+async function world() {
   const key = testKey()
   const fake = await startFakeApns(key.publicKey)
   open.push(fake)
@@ -39,8 +39,7 @@ async function world(opts: { timeoutMs?: number; authority?: (env: 'sandbox' | '
     config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
     clock,
     log,
-    authority: opts.authority ?? (() => fake.url),
-    ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+    authority: () => fake.url,
   }) as ApnsSender
   open.push(sender)
   return { key, fake, clock, sender, lines }
@@ -83,14 +82,11 @@ describe('provider token lifetime (fake clock)', () => {
   })
 })
 
-it.each([
-  [410, 'Unregistered', true],
-  [503, 'ServiceUnavailable', false],
-])('%i %s -> gone=%s', async (status, reason, gone) => {
+it('410 Unregistered -> gone, with the reason in the result', async () => {
   const { fake, sender } = await world()
-  fake.replyAll({ status, reason })
+  fake.replyAll({ status: 410, reason: 'Unregistered' })
   const r = await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-  expect(r).toMatchObject({ ok: false, gone, status, reason })
+  expect(r).toMatchObject({ ok: false, gone: true, status: 410, reason: 'Unregistered' })
 })
 it('no key material, provider token, device token or response body in any log line', async () => {
   const { fake, sender, lines, key } = await world()

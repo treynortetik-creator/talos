@@ -31,14 +31,14 @@ import { setup } from '../cards/helpers.tsx'
 describe('add tool sheet', () => {
   afterEach(cleanup)
 
-  function mount(ui: React.ReactElement, o: { feature?: boolean; online?: boolean } = {}): FakeClient {
+  function mount(ui: React.ReactElement): FakeClient {
     const client = setup({})
     client.store.setState((s) => ({
       ...s,
       presence: {
         ...s.presence,
-        bridge_online: o.online ?? true,
-        features: [...(s.presence.features ?? []), ...(o.feature === false ? [] : [MCP_ADDED_FEATURE])],
+        bridge_online: true,
+        features: [...(s.presence.features ?? []), MCP_ADDED_FEATURE],
       } as typeof s.presence,
     }))
     render(
@@ -234,17 +234,16 @@ describe('card', () => {
       actions: [{ kind: 'mcp_signin', server: 'docs', ...action }],
     }) as MessageT
 
-  type Start = () => Promise<{ ok: boolean; why?: string; url?: string }>
-  function mount(opts: { listsFeature?: boolean; start?: Start; action?: Record<string, unknown> } = {}) {
+  function mount(opts: { action?: Record<string, unknown> } = {}) {
     const client = setup({})
     client.store.setState((s) => ({
       ...s,
       presence: {
         ...s.presence,
-        features: opts.listsFeature === false ? [] : [...(s.presence.features ?? []), MCP_SIGN_IN_FEATURE],
+        features: [...(s.presence.features ?? []), MCP_SIGN_IN_FEATURE],
       },
     }))
-    const start = vi.fn(opts.start ?? (async () => ({ ok: true, url: PAGE })))
+    const start = vi.fn(async () => ({ ok: true, url: PAGE }))
     const complete = vi.fn(async () => ({ ok: true, status: 'connected' }))
     client.mcpSignIn = { start, complete }
     render(
@@ -268,9 +267,9 @@ describe('card', () => {
   }
 
   /** A tab the card opens: the page is put into it once the signed reply has the address. */
-  function stubTab(blocked = false) {
+  function stubTab() {
     const tab = { opener: 'x' as unknown, location: { href: '' }, close: vi.fn() }
-    const open = vi.spyOn(window, 'open').mockImplementation(() => (blocked ? null : (tab as unknown as Window)))
+    const open = vi.spyOn(window, 'open').mockImplementation(() => tab as unknown as Window)
     return { tab, open }
   }
   afterEach(() => vi.restoreAllMocks())

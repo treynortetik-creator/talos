@@ -79,44 +79,40 @@ describe('input', () => {
   let auto = true
   const click = (x: number): BrowserEv => ({ type: 'click', x, y: 0, button: 'left', count: 1 })
 
-  function make(perSecond?: number, startNotSent = 0) {
-    return new BrowserInput(
-      {
-        send: (n, ev, hooks) => {
-          const go = () => {
-            if (hooks.cancelled?.()) return
-            sent.push({ n, ev })
-            refusals.push((code) => hooks.refused(code, n))
-          }
-          if (auto) {
-            go()
-            return Promise.resolve()
-          }
-          return new Promise<void>((resolve, reject) =>
-            settle.push({
-              ok: () => {
-                go()
-                resolve()
-              },
-              no: () => reject(new Error('offline')),
-            }),
-          )
-        },
-        onState: (s) => states.push(s),
-        onBroken: (code) => void broken.push(code),
-        now: () => now,
-        setTimer: (fn, ms) => {
-          const t = { at: now + ms, fn }
-          timers.push(t)
-          return t
-        },
-        clearTimer: (t) => {
-          timers = timers.filter((x) => x !== t)
-        },
-        ...(perSecond ? { perSecond } : {}),
+  function make() {
+    return new BrowserInput({
+      send: (n, ev, hooks) => {
+        const go = () => {
+          if (hooks.cancelled?.()) return
+          sent.push({ n, ev })
+          refusals.push((code) => hooks.refused(code, n))
+        }
+        if (auto) {
+          go()
+          return Promise.resolve()
+        }
+        return new Promise<void>((resolve, reject) =>
+          settle.push({
+            ok: () => {
+              go()
+              resolve()
+            },
+            no: () => reject(new Error('offline')),
+          }),
+        )
       },
-      startNotSent,
-    )
+      onState: (s) => states.push(s),
+      onBroken: (code) => void broken.push(code),
+      now: () => now,
+      setTimer: (fn, ms) => {
+        const t = { at: now + ms, fn }
+        timers.push(t)
+        return t
+      },
+      clearTimer: (t) => {
+        timers = timers.filter((x) => x !== t)
+      },
+    })
   }
   /** Lets every promise already settled run its callbacks (a macrotask passes after all the microtasks). */
   const tick = () => new Promise<void>((r) => setTimeout(r, 0))
@@ -207,9 +203,6 @@ describe('session', () => {
   let session: BrowserSession
   let views: BrowserViewState[]
   let drawn: Array<{ bytes: number; w: number; h: number }>
-  let drawGate: Array<() => void> | null
-  let inputStates: BrowserInputState[]
-  let mayAsk: boolean
   const view = () => views[views.length - 1] as BrowserViewState
 
   beforeEach(() => {
@@ -217,21 +210,17 @@ describe('session', () => {
     client = createFakeClient({})
     views = []
     drawn = []
-    drawGate = null
-    inputStates = []
-    mayAsk = true
     session = new BrowserSession({
       client,
       sink: {
         draw: (jpeg, w, h) => {
           drawn.push({ bytes: jpeg.length, w, h })
-          if (!drawGate) return Promise.resolve()
-          return new Promise<void>((resolve) => drawGate?.push(resolve))
+          return Promise.resolve()
         },
       },
       onView: (v) => void views.push(v),
-      onInput: (i) => void inputStates.push(i),
-      againBox: () => (mayAsk ? { maxW: 1000, maxH: 600 } : null),
+      onInput: () => {},
+      againBox: () => ({ maxW: 1000, maxH: 600 }),
     })
   })
   afterEach(() => {

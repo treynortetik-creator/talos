@@ -9,7 +9,6 @@ import tempfile
 import unittest
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KIT = os.path.dirname(SCRIPTS)
 BASH_LIMIT = 30000          # characters of one Bash result that reach the model
 PAGE_BYTES = 25000          # one Read page: under the Read tool's 25,000 tokens even at a token a byte
 RULE_LINE = "talos: note-privacy rule missing"

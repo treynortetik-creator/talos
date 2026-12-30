@@ -33,7 +33,7 @@ struct SupervisorSeamsTests {
       r.wait(10) { r.sup.tickNow(); return r.sup.status.needsYou == .restartNotConfirmed(.disabled) },
       "needsYou \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
     for _ in 0..<3 { r.sup.tickNow() }
-    usleep(500_000)  // timing-ok: a negative window, nothing may come in it
+    r.sup.drain()
     #expect(r.screenContains(DialogMatcher.Strings.devConfirm), "no keypress: the dialog is still up")
     #expect(r.phase() == .starting)
     #expect(!r.audit.contains(" auto_confirm "))
@@ -81,7 +81,8 @@ struct SupervisorSeamsTests {
     r.humanEnter()  // the old session goes on, and its list entry now carries a new id
     #expect(r.wait(20) { r.sup.tickNow(); return isRunning(r.phase()) })
     #expect(r.wait(30) { r.sup.tickNow(); return r.sup.status.agentActivity != nil }, "a poll of the CLI's agent list has been read")
-    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
+    r.sup.tickNow()
+    r.sup.drain()
     #expect(r.config.session.id == nil, "A's id is not B's: \(String(describing: r.config.session.id))")
     #expect(r.config.session.confirmedAt == nil)
     #expect(!r.audit.contains("session_id_changed"))

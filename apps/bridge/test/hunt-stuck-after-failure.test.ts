@@ -32,9 +32,9 @@ const owned = (x: Harness, id: string) => x.notes.filter((n) => n.meta.message_i
 function breakOwnerWrites(x: Harness) {
   const store = x.bridge.ctx.store
   const real = store.addMessage.bind(store)
-  const state = { failing: true, left: Number.POSITIVE_INFINITY, fails: 0 }
+  const state = { failing: true, fails: 0 }
   store.addMessage = ((m: Parameters<typeof real>[0]) => {
-    if (m.author === 'owner' && state.failing && state.left-- > 0) {
+    if (m.author === 'owner' && state.failing) {
       state.fails++
       throw new Error('SQLITE_FULL: database or disk is full')
     }

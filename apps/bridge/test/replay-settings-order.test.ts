@@ -2,7 +2,6 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, renameSync, rmdirSync } from 'node:fs'
 import { mkFrame, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
-import type { Clock } from '../src/clock.ts'
 import { loadEnv } from '../src/config.ts'
 import { Enrollment } from '../src/enrollment.ts'
 import { nullLogger } from '../src/log.ts'
@@ -56,20 +55,14 @@ async function removeSide(x: Harness) {
 }
 
 /** Queues `frames` in the relay in this order, then brings a new bridge up on them. */
-async function replay(
-  x: Harness,
-  frames: object[],
-  opts: { ageMs?: number; settleMs?: number; mutate?: (b: Bridge) => void; clock?: Clock } = {},
-) {
+async function replay(x: Harness, frames: object[], opts: { ageMs?: number; mutate?: (b: Bridge) => void } = {}) {
   const received_at = new Date(Date.now() - (opts.ageMs ?? 0)).toISOString()
   for (const [i, f] of frames.entries()) x.relay.sendToBridge({ ...f, relay: { seq: i + 1, received_at } } as never)
   const env = loadEnv({ TALOS_APP_HOME: x.home, TALOS_APP_RELAY_URL: x.relay.httpUrl, TALOS_APP_BRIDGE: '1' })
-  const settleMs = opts.settleMs ?? 100
   const b = await Bridge.create({
     env,
     logger: nullLogger,
-    inbound: { settleMs, maxSettleMs: settleMs * 3 },
-    ...(opts.clock ? { clock: opts.clock } : {}),
+    inbound: { settleMs: 100, maxSettleMs: 300 },
   })
   const told: Notification[] = []
   b.setEmit(async (n) => {

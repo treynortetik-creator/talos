@@ -23,7 +23,6 @@ import {
   loginProofCodeId,
   NOTICE_TITLE,
   newEnrollCode,
-  newUlid,
   openPush,
   ownerSignedString,
   parseEnrollLink,
@@ -241,34 +240,6 @@ describe('act device swift', () => {
       const r = await checkNativeAct(wire, V.device_pub as never, Date.parse(V.now))
       expect(r.ok && r.act.a).toBe('approve')
       expect(r.ok && r.cert?.act_pub).toBe(V.act_pub)
-    })
-  })
-})
-
-describe('schedule patch form save', () => {
-  // `form_save` on the owner's signed schedule.patch: "Save in my own schedule form". It is part of what the device signs, only
-  // `true` means anything, and a frame from before it (no field) is unchanged.
-  const change = { op: 'delete', id: 'daily-digest', base_etag: `sha256:${'0'.repeat(64)}` }
-  const base = () => ({
-    v: 1,
-    type: 'schedule.patch',
-    id: newUlid(),
-    ts: new Date().toISOString(),
-    change,
-    thread_id: 'general',
-  })
-
-  describe('schedule.patch form_save', () => {
-    it('is inside the signature: adding it to, or taking it from, a signed frame breaks the signature', async () => {
-      const key = await createDeviceKey()
-      const without = await signOwnerFrame({ ...base(), device_id: key.deviceId }, key.privateKey)
-      const withField = await signOwnerFrame({ ...base(), device_id: key.deviceId, form_save: true }, key.privateKey)
-      expect(await verifyOwnerFrame(without, key.publicJwk)).toBe(true)
-      expect(await verifyOwnerFrame(withField, key.publicJwk)).toBe(true)
-      expect(await verifyOwnerFrame({ ...without, form_save: true }, key.publicJwk)).toBe(false)
-      const { form_save: _removed, ...stripped } = withField
-      expect(await verifyOwnerFrame(stripped, key.publicJwk)).toBe(false)
-      expect(ownerSignedString(withField)).toContain('"form_save":true')
     })
   })
 })

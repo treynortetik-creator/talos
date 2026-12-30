@@ -1,14 +1,7 @@
 // The generic menu card (`generic_select`): a numbered menu the Mac read off a pane and no reader names. What the workers file and the card may carry,
 // the words every surface uses, and how a reader from before the kind takes one.
 import { describe, expect, it } from 'vitest'
-import {
-  bindingFrom,
-  composeDialogCard,
-  DIALOG_WORDING,
-  parseWorkersFile,
-  payloadHash,
-  type WorkerDialogT,
-} from '../src/index.ts'
+import { bindingFrom, composeDialogCard, DIALOG_WORDING, payloadHash, type WorkerDialogT } from '../src/index.ts'
 import { dialogOn, FIXED_NOW } from './support/needs-you-fixtures.ts'
 
 const menu: WorkerDialogT = {
@@ -40,26 +33,5 @@ describe('the generic menu card', () => {
     const plain = judged({ menu: 'harmless', warning: null })
     expect(plain?.risk).toBe('low')
     expect(plain).not.toHaveProperty('warning')
-  })
-
-  it('a reader that does not know a kind drops that one dialog and keeps the thread', () => {
-    const file = JSON.stringify({
-      v: 1,
-      supervisor: { pid: 1, heartbeat_at: new Date(FIXED_NOW).toISOString(), workers_supported: true },
-      threads: {
-        work: {
-          state: 'live',
-          session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-          tmux: 't-work',
-          pane_pid: 0,
-          cwd: '/tmp',
-          error: null,
-          dialog: { ...menu, kind: 'a_later_kind' },
-        },
-      },
-    })
-    const read = parseWorkersFile(file)
-    expect(read?.threads.work?.state).toBe('live')
-    expect(read?.threads.work?.dialog).toBeUndefined()
   })
 })

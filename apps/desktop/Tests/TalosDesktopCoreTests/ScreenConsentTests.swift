@@ -50,8 +50,6 @@ enum ProofKit {
 final class FakeListKeys: ScreenListKeyStore, @unchecked Sendable {
   private let lock = NSLock()
   private var items: [String: ScreenListState] = [:]
-  var failure: String?
-  var saveFailure: String?
   var foreign: Set<String> = []
   private(set) var madeOwn = 0
   func makeOwnRecord(account: String) -> Result<ScreenListState, ScreenListKeyError> {
@@ -67,7 +65,6 @@ final class FakeListKeys: ScreenListKeyStore, @unchecked Sendable {
     if lock.withLock({ foreign.contains(account) }) {
       return .failure(ScreenListKeyError("the Keychain refused", kind: .notReadableByThisBuild))
     }
-    if let failure { return .failure(ScreenListKeyError(failure)) }
     return .success(lock.withLock {
       if let k = items[account] { return k }
       let k = ScreenListState(key: SymmetricKey(size: .bits256), generation: 0)
@@ -76,7 +73,6 @@ final class FakeListKeys: ScreenListKeyStore, @unchecked Sendable {
     })
   }
   func save(_ state: ScreenListState, account: String) -> Result<Void, ScreenListKeyError> {
-    if let f = failure ?? saveFailure { return .failure(ScreenListKeyError(f)) }
     lock.withLock { items[account] = state }
     return .success(())
   }

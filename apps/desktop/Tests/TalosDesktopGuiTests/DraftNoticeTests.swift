@@ -38,7 +38,7 @@ struct DraftNoticeTests {
     #expect(b.copied == ["my unsent words"])
     #expect(FileManager.default.fileExists(atPath: p), "Copy keeps it")
     c.dismiss()
-    #expect(!FileManager.default.fileExists(atPath: p) && c.note == nil && b.hidden == 1)
+    #expect(!FileManager.default.fileExists(atPath: p) && c.note == nil && b.hidden == 1 && mem.read() == nil, "and its digest")
   }
 
   @Test func anUpdateThatStartedAndFailedOffersTheCopyBecauseMainMayHaveBeenRestarted() {
@@ -65,13 +65,5 @@ struct DraftNoticeTests {
     let (c, b) = center(path: p)
     c.settled(version: "1.5.0", outcome: .updated)
     #expect(b.shown == 0)
-  }
-
-  @Test func dismissingDeletesTheFileAndItsDigest() {
-    let p = file()
-    let (c, _) = center(path: p)
-    c.settled(version: "1.5.0", outcome: .updated)
-    c.dismiss()
-    #expect(!FileManager.default.fileExists(atPath: p) && mem.read() == nil)
   }
 }

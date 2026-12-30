@@ -1,13 +1,12 @@
 // @vitest-environment node
 // How the worker routes requests that the precache does not answer: runtime cache for same-origin GETs of built assets,
-// pass-through for everything else, and an activate step that deletes only the runtime asset cache.
+// pass-through for everything else.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const ORIGIN = 'https://talos.example.com'
 type Listener = (e: unknown) => void
 const listeners = new Map<string, Listener[]>()
 const stores = new Map<string, Map<string, Response>>()
-const deleted: string[] = []
 let fetched: string[] = []
 
 class FakeExtendableEvent {}
@@ -57,16 +56,6 @@ beforeAll(async () => {
     open: async (name: string) => cacheOf(name),
     match: async () => undefined,
     has: async () => true,
-    keys: async () => [
-      'talos-runtime-assets',
-      'talos-greek-tiles',
-      'workbox-precache-v2-https://talos.example.com/',
-      'other',
-    ],
-    delete: async (name: string) => {
-      deleted.push(name)
-      return true
-    },
   })
   vi.stubGlobal('fetch', async (input: Request | string) => {
     const u = typeof input === 'string' ? input : input.url

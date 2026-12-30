@@ -10,11 +10,10 @@ import TalosTestSupport
 /// file appears, and logging every key it gets. Real private tmux server (`talos-test-…`, never `-L talos`); the rig's own temp home.
 @Suite("Computer-use dialog on a thread session", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerComputerUseTests {
-  private func make(sticky: Bool = false) throws -> (WorkerRig, KeyLog, NoticeLog, String, String) {
+  private func make() throws -> (WorkerRig, KeyLog, NoticeLog, String, String) {
     let keys = KeyLog()
     let trigger = TestTemp.base + "cu-\(UUID().uuidString.prefix(8))"
-    var env = ["FAKE_DLG": "cu", "FAKE_DLG_KEYLOG": keys.path, "FAKE_DLG_LATE": trigger]
-    if sticky { env["FAKE_DLG_STICKY"] = "1" }
+    let env = ["FAKE_DLG": "cu", "FAKE_DLG_KEYLOG": keys.path, "FAKE_DLG_LATE": trigger]
     let r = try WorkerRig(scenario: "dialog-real.sh", extraEnv: env)
     let log = NoticeLog()
     r.trackNotices(log)

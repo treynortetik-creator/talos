@@ -304,7 +304,8 @@ struct PaneSelectThreadTests {
     """.write(toFile: shim, atomically: true, encoding: .utf8)
     chmod(shim, 0o755)
     r.tmuxBin = shim
-    r.makeManager()
+    let clock = SkewClock()
+    r.makeManager(awake: { clock.read() })
     r.trackNotices(NoticeLog())
     r.mgr.tune { $0.cardAckWait = 600; $0.callTimeout = 1; $0.unsentEnterMemory = 11; $0.dialogSettle = 1 }
     let owner = TestOwner()
@@ -320,6 +321,7 @@ struct PaneSelectThreadTests {
     #expect(r.result?["outcome"] as? String == "nothing_pressed", "\(String(describing: r.result))")
     #expect(attempts() == 1, "no second key inside the memory: \(attempts())")
     #expect(r.offer?.id == o.id, "inside the memory it is not offered again")
+    clock.jump(12)  // past the memory
     #expect(r.wait(40) { r.offer != nil && r.offer?.id != o.id }, "offered again with a new card: \(String(describing: r.offer))")
     #expect(keys.keys.isEmpty, "the key never reached the prompt: \(keys.keys)")
     try r.writeAnswer(o, owner: owner, choice: 0, control: "ctl_2")

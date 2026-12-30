@@ -120,20 +120,18 @@ final class RigClient: @unchecked Sendable {
   func waitClosed(_ timeout: Double = 15) -> Bool { waitUntil(timeout: timeout) { self.closedByPeer } }
 
   /// What the shell printed, rebuilt from the `out` frames: and whether their offsets run on from 0 with no gap and no overlap.
-  var output: (bytes: [UInt8], contiguous: Bool, largest: Int) {
+  var output: (bytes: [UInt8], contiguous: Bool) {
     var bytes: [UInt8] = []
     var ok = true
-    var largest = 0
     for f in ops("out") {
       guard let at = (f["at"] as? NSNumber)?.intValue, let b = f["b64"] as? String, let d = DeviceKeys.base64url(b) else {
         ok = false
         continue
       }
       if at != bytes.count { ok = false }
-      largest = max(largest, d.count)
       bytes.append(contentsOf: d)
     }
-    return (bytes, ok, largest)
+    return (bytes, ok)
   }
   var text: String { String(decoding: output.bytes, as: UTF8.self) }
 
@@ -165,10 +163,8 @@ final class RemoteShellRig: @unchecked Sendable {
   private var counter = 0
   var host: RemoteShellHost!
   let script: String?
-  let launchNothing: Bool
   let startTimeOf: ((pid_t) -> UInt64?)?
   let killAfter: Double
-  var openWait: Double
   var peerUid: uid_t = getuid()
 
   var launchCount: Int { lock.withLock { launches } }
@@ -177,22 +173,18 @@ final class RemoteShellRig: @unchecked Sendable {
   var socketPath: String { RemoteShellHost.path(home: home) }
 
   /// `script`: run as `sh -c script` (nil: an interactive login `sh`, with a leading dash like the owner's own).
-  init(script: String? = nil, launchNothing: Bool = false, killAfter: Double = 0.3, openWait: Double = 30, devices: [RigPhone]? = nil, startTimeOf: ((pid_t) -> UInt64?)? = nil) throws {
+  init(script: String? = nil, killAfter: Double = 0.3, startTimeOf: ((pid_t) -> UInt64?)? = nil) throws {
     self.startTimeOf = startTimeOf
     self.script = script
-    self.launchNothing = launchNothing
     self.killAfter = killAfter
-    self.openWait = openWait
     try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    try writeDevices(devices ?? [phone, other])
+    try writeDevices([phone, other])
     try makeHost()
   }
 
-  func writeDevices(_ phones: [RigPhone], revoked: Set<String> = []) throws {
+  func writeDevices(_ phones: [RigPhone]) throws {
     let list: [[String: Any]] = phones.map { p in
-      var e: [String: Any] = ["id": p.id, "name": p.name, "pubkey_jwk": p.jwk, "pinned_at": "2026-11-01T00:00:00Z"]
-      if revoked.contains(p.id) { e["revoked_at"] = "2026-11-02T00:00:00Z" }
-      return e
+      ["id": p.id, "name": p.name, "pubkey_jwk": p.jwk, "pinned_at": "2026-11-01T00:00:00Z"]
     }
     try JSONSerialization.data(withJSONObject: ["devices": list]).write(to: URL(fileURLWithPath: home + "/devices.json"))
   }
@@ -202,7 +194,6 @@ final class RemoteShellRig: @unchecked Sendable {
       home: home,
       launch: { [self] in
         lock.withLock { launches += 1 }
-        if launchNothing { return nil }
         // HOME is the temp folder, so a login shell reads none of the owner's own profile files
         // and HISTFILE is /dev/null: on hang-up sh may save its history into HOME, which here is the app's home the canary test reads
         let env = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home, "TERM": "xterm-256color", "PS1": "$ ", "HISTFILE": "/dev/null"]
@@ -214,7 +205,6 @@ final class RemoteShellRig: @unchecked Sendable {
     cfg.wallMs = { Self.wall }
     cfg.tickSeconds = 0.2
     cfg.killAfterSeconds = killAfter
-    cfg.openWaitSeconds = openWait
     cfg.ownUID = peerUid
     cfg.onOpen = { [self] o in lock.withLock { openedEvents.append(o) } }
     cfg.onClose = { [self] why in lock.withLock { closeEvents.append(why) } }

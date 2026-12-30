@@ -3,7 +3,6 @@ import { afterEach, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import type { WorkerPlanRequest } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
-import type { DescendantWatch } from '../../src/sdk-thread/descendants.ts'
 import { DEFAULT_BOUNDS } from '../../src/sdk-thread/group.ts'
 import { MCP_SKIP_MS, type McpSkip, skipStands } from '../../src/sdk-thread/mcp-stall.ts'
 import type { SdkQueryFn, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
@@ -28,7 +27,6 @@ class MemStore implements SdkStore {
   }
 }
 const ID = FAKE_THREAD.id
-const OTHER = { ...FAKE_THREAD, id: 'work', cwd: '/nohome/alex/work' }
 const SESSION = 'aaaaaaaa-0000-4000-8000-000000000001'
 const FULL = (id: string) => `/h/workers/${id}/mcp.json`
 const REDUCED = (id: string) => `/h/workers/${id}/mcp-reduced.json`
@@ -41,16 +39,14 @@ const def = (name: string) =>
 const fileOf = (names: string[]) => JSON.stringify({ mcpServers: Object.fromEntries(names.map((n) => [n, def(n)])) })
 type RecView = { retryTries: number; retryTimer: unknown; child: { pid: number; start: string } | null }
 
-function rig(o: { servers?: string[]; hung?: string[]; max?: number | null; stuck?: boolean } = {}) {
+function rig(o: { servers?: string[]; hung?: string[] } = {}) {
   const clock = fakeClock()
   const hung: string[] = [...(o.hung ?? [])]
   const files = new Map<string, string>()
   const sdk = fakeSdkQuery({ hungMcp: hung, readMcpFile: (p) => files.get(p) ?? null })
   const audits: Array<[string, Record<string, string> | undefined]> = []
   const posts: Array<[string, string]> = []
-  const plans: WorkerPlanRequest[] = []
-  const beforeStarts: Array<{ file: string; children: number }> = []
-  const state = { servers: o.servers ?? ['talos-app', 'bad'], max: o.max ?? null }
+  const state = { servers: o.servers ?? ['talos-app', 'bad'] }
   const port: SdkThreadPort = {
     clock,
     queryFn: (p) => {
@@ -59,11 +55,10 @@ function rig(o: { servers?: string[]; hung?: string[]; max?: number | null; stuc
         state.servers.map((name) => ({ name, status: hung.includes(name) ? 'pending' : 'connected' }))
       return q
     },
-    threads: () => [FAKE_THREAD, OTHER],
-    maxLive: () => state.max,
+    threads: () => [FAKE_THREAD],
+    maxLive: () => null,
     runtime: () => 'sdk',
     plan: (r: WorkerPlanRequest) => {
-      plans.push(r)
       const file = r.mcpOmit ? REDUCED(r.thread.id) : FULL(r.thread.id)
       files.set(file, fileOf(state.servers.filter((n) => !r.mcpOmit?.includes(n))))
       return {
@@ -79,10 +74,7 @@ function rig(o: { servers?: string[]; hung?: string[]; max?: number | null; stuc
           ],
           cwd: r.thread.cwd,
           env: { ...r.baseEnv, TALOS_APP_WORKER_THREAD: r.thread.id, TALOS_APP_WORKER_NONCE: r.nonce },
-          beforeStart: () => {
-            beforeStarts.push({ file, children: sdk.children.length })
-            return null
-          },
+          beforeStart: () => null,
         },
         settingsJSON: '{}',
         cwd: r.thread.cwd,
@@ -100,17 +92,6 @@ function rig(o: { servers?: string[]; hung?: string[]; max?: number | null; stuc
       return 'sent'
     },
     pinnedClaudeVersion: () => null,
-    // a group that never ends: the stub identity keeps saying it is ours, and no signal is sent
-    ...(o.stuck
-      ? {
-          proc: {
-            identity: { processStartTime: () => 'S', processGroup: (pid: number) => pid },
-            sleep: async () => {},
-            signal: () => false,
-            watch: { refresh: async () => {}, sweep: async () => 'gone' } as unknown as DescendantWatch,
-          },
-        }
-      : {}),
     options: {
       realFile: (p) => p,
       readFile: (p) => {
@@ -129,9 +110,8 @@ function rig(o: { servers?: string[]; hung?: string[]; max?: number | null; stuc
     clock.advance(ms)
     await flush()
   }
-  const dropped = () => audits.filter(([e]) => e === 'sdk_mcp_dropped')
   const rec = () => (runner as unknown as { recs: Map<string, RecView> }).recs.get(ID) as RecView
-  return { clock, sdk, runner, audits, posts, plans, beforeStarts, state, hung, files, tick, dropped, rec }
+  return { clock, sdk, runner, audits, posts, state, hung, files, tick, rec }
 }
 
 const rigs: Array<ReturnType<typeof rig>> = []

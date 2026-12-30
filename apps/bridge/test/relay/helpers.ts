@@ -149,7 +149,6 @@ export function fakeRelay(release: string | undefined) {
     hits: 0,
     moveTo: undefined as string | undefined,
     after: 0,
-    down: 0,
     url: '',
     /** Called on every /healthz, before it answers (a test changes the world between a command's first looks and its request). */
     onHealth: undefined as (() => void) | undefined,
@@ -163,7 +162,6 @@ export function fakeRelay(release: string | undefined) {
       if (w.moveTo !== undefined) {
         if (w.after > 0) {
           w.after--
-          w.down++
           return new Response('deploying', { status: 503 })
         }
         w.release = w.moveTo
@@ -250,20 +248,15 @@ export async function cli(
     answers?: string[]
     env?: Record<string, string>
     onSleep?: () => void
-    /** The releases list address for this run (default: the world's fake). */
-    feedUrl?: string
-    /** `relay auto`: called between its first read of the connection file and the one it writes from. */
-    afterRead?: () => void
   } = {},
 ) {
   if (w.railway) railwayTestSeam.url = w.railway.url
-  const feedUrl = o.feedUrl ?? w.feed?.url
+  const feedUrl = w.feed?.url
   releaseFeedTestSeam.url = feedUrl ?? releaseFeedTestSeam.url
   const out: string[] = []
   const err: string[] = []
   const answers = [...(o.answers ?? [])]
   const asked: string[] = []
-  const sleeps: number[] = []
   const code = await runCli(
     argv,
     {
@@ -278,8 +271,7 @@ export async function cli(
         asked.push(q)
         return o.secret ?? ''
       },
-      sleep: async (ms) => {
-        sleeps.push(ms)
+      sleep: async () => {
         o.onSleep?.()
       },
       now: () => Date.now(),
@@ -289,7 +281,6 @@ export async function cli(
       relay: {
         secrets: w.secrets,
         ...(feedUrl ? { feedUrl } : {}),
-        ...(o.afterRead ? { afterRead: o.afterRead } : {}),
         // this world's own fake Railway, handed in: the run never reads the process-wide seam, which a test before this one moves
         ...(w.railway ? { railway: { fetch: toFake(w.railway.url) } } : {}),
       },
@@ -301,7 +292,6 @@ export async function cli(
     err: err.join('\n'),
     all: `${out.join('\n')}\n${err.join('\n')}\n${asked.join('\n')}`,
     asked,
-    sleeps,
   }
 }
 

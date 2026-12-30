@@ -19,8 +19,8 @@ const setPrompt = async (prompt: string) => {
 const runIds = () => h.notesOf('schedule_run').map((x) => x.meta.run_id as string)
 
 /** A Run again tap, then the owner approves new instructions before the agent claims the run. */
-async function staleRunNow(opts: Parameters<typeof startSched>[0] = {}) {
-  h = await startSched({ now: MON_0700_EDT, jobs: [draft()], ...opts })
+async function staleRunNow() {
+  h = await startSched({ now: MON_0700_EDT, jobs: [draft()] })
   const f = await h.app.runScheduleNow('daily-digest', { again: true })
   await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
   const r1 = (await nextRun(h)).meta.run_id as string

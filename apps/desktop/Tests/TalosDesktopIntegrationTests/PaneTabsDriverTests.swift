@@ -15,11 +15,8 @@ struct PaneTabsDriverTests {
     /// Rows that replace a fixture's own, by name.
     var edits: [String: ([String]) -> [String]] = [:]
     var sent: [String] = []
-    /// Every screen a key led to.
-    var visited: [String] = []
     var typing: PaneAnswerDriver.Blocked?
     var typingAfter: Int?
-    var outcomes: [String: SendOutcome] = [:]
     var now = 0.0
     init(_ at: String, _ moves: [String: String]) {
       self.at = at
@@ -45,16 +42,10 @@ struct PaneTabsDriverTests {
         case .arrow(let a): name = a.rawValue.uppercased()
         case .escape, .backspaces: name = "NEVER"
         }
-        let outcome = outcomes[name] ?? .sent
-        if outcome == .sent || outcome == .unknown {
-          sent.append(name)
-          if let next = moves[at + " " + name] {
-            at = next
-            visited.append(next)
-          }
-          if let n = typingAfter, sent.count >= n { typing = .typing }
-        }
-        return outcome
+        sent.append(name)
+        if let next = moves[at + " " + name] { at = next }
+        if let n = typingAfter, sent.count >= n { typing = .typing }
+        return .sent
       }
     }
   }

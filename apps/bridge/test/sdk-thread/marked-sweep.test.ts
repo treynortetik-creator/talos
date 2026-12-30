@@ -4,19 +4,12 @@ import { makeDescendantWatch, type ProcessRow } from '../../src/sdk-thread/desce
 import { bridgeProcs, bridgeRows, CLI_START, job, linuxWorld, MARKER, OTHER_MARKER, row, SELF } from './marked-fakes.ts'
 
 type Kill = [number, boolean | undefined]
-// A watch over a fake table. `tables` is a list of reads (the last repeats) or a function. A killed pid leaves the table at once unless
-// `survive` is set (a process that does not die on the signal).
-function mk(
-  procs: Parameters<typeof linuxWorld>[0],
-  tables: ProcessRow[][] | (() => ProcessRow[]),
-  o: { confirmMs?: number; survive?: boolean; readThrows?: () => boolean } = {},
-) {
+// A watch over a fake table. `tables` is a list of reads (the last repeats) or a function. A killed pid leaves the table at once.
+function mk(procs: Parameters<typeof linuxWorld>[0], tables: ProcessRow[][] | (() => ProcessRow[])) {
   const w = linuxWorld({ ...bridgeProcs(), ...procs })
   const kills: Kill[] = []
   const gone = new Set<number>()
-  const audits: Array<[string, Record<string, string>]> = []
   const read = async () => {
-    if (o.readThrows?.()) throw new Error('spawn ps ENOENT')
     const t =
       typeof tables === 'function' ? tables() : tables.length > 1 ? (tables.shift() as ProcessRow[]) : (tables[0] ?? [])
     return t.filter((r) => !gone.has(r.pid))
@@ -26,14 +19,14 @@ function mk(
     marks: w,
     kill: (r, groupOk) => {
       kills.push([r.pid, groupOk])
-      if (!o.survive) gone.add(r.pid)
+      gone.add(r.pid)
     },
     pollMs: 1_000_000,
-    confirmMs: o.confirmMs ?? 0,
+    confirmMs: 0,
     sleep: async () => {},
   })
-  const track = (cli = 10) => watch.track(cli, CLI_START, (e, f) => void audits.push([e, f]), undefined, MARKER)
-  return { w, kills, audits, watch, track }
+  const track = (cli = 10) => watch.track(cli, CLI_START, () => {}, undefined, MARKER)
+  return { w, kills, watch, track }
 }
 const world = (...extra: ProcessRow[]) => [...bridgeRows(), ...extra]
 

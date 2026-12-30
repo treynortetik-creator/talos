@@ -152,8 +152,5 @@ class PointerTimeGate(unittest.TestCase):
         self.assertEqual(self.hook("Ask Dana Ok about the launch", TALOS_APP_HOME=home), "")
 
 
-    # R2-3: modes follow an update
-
-
 if __name__ == "__main__":
     unittest.main()

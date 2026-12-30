@@ -438,16 +438,10 @@ describe('the real hook script, end to end', () => {
 
 describe('a thread session whose folder’s project settings changed mid-session (checked at every request)', () => {
   // what the start records (worker/project-settings.ts): the folder the session runs in, out of the session's reach
-  // what a start records; a thread folder's session loads only the user's settings
-  const record = (
-    home: string,
-    folder: string,
-    agentFolder = false,
-    sources: string | null = agentFolder ? null : 'user',
-  ) =>
+  const record = (home: string, folder: string) =>
     writeFileSync(
       join(home, 'workers', 'trip', 'project-check.json'),
-      JSON.stringify({ v: 1, folders: [{ folder, agent_folder: agentFolder }], sources }),
+      JSON.stringify({ v: 1, folders: [{ folder, agent_folder: true }], sources: null }),
     )
   const folderWith = (settings: unknown) => {
     const folder = realTmp('talos-proj-')
@@ -458,7 +452,7 @@ describe('a thread session whose folder’s project settings changed mid-session
   test('the agent folder (its files load as Main’s do): a setting it may not carry gets no card', async () => {
     const x = await start()
     const folder = folderWith({ env: { LD_PRELOAD: '/x.so' } })
-    record(x.home, folder, true)
+    record(x.home, folder)
     for (const id of ['req-1', 'req-2']) {
       const a = await rawCall(x.home, permLine({ ...workerProof, id })).result
       expect(a).toMatchObject({ t: 'perm_result', id, decision: 'none', reason: 'project_settings' })
@@ -479,7 +473,7 @@ describe('a thread session whose folder’s project settings changed mid-session
   test('the agent folder: a .git pointer written after the start (a root the start never saw) is refused at the next request', async () => {
     const x = await start()
     const folder = folderWith({})
-    record(x.home, folder, true)
+    record(x.home, folder)
     // the thread fakes a worktree whose canonical root is a folder of its choosing
     const elsewhere = folderWith({})
     mkdirSync(join(elsewhere, '.git', 'worktrees', 'w'), { recursive: true })

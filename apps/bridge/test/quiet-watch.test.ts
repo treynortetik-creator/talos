@@ -41,15 +41,15 @@ async function start(relayFeatures: string[] = []) {
 }
 
 type Over = Record<string, unknown>
-/** workers.json: Trip's session is live, and was last active `idleMin` minutes ago (nothing: no last_active_at). */
+/** workers.json: Trip's session is live, and was last active 6 minutes ago. */
 let writes = 0
-function writeWorkers(x: Harness, over: Over = {}, idleMin: number | null = 6, heartbeat = new Date().toISOString()) {
+function writeWorkers(x: Harness, over: Over = {}) {
   const path = join(x.home, 'workers.json')
   writeFileSync(
     path,
     JSON.stringify({
       v: 1,
-      supervisor: { pid: 1, heartbeat_at: heartbeat, workers_supported: true },
+      supervisor: { pid: 1, heartbeat_at: new Date().toISOString(), workers_supported: true },
       threads: {
         trip: {
           state: 'live',
@@ -59,7 +59,7 @@ function writeWorkers(x: Harness, over: Over = {}, idleMin: number | null = 6, h
           cwd: '/home/alex/project',
           restarts: [],
           error: null,
-          ...(idleMin === null ? {} : { last_active_at: new Date(Date.now() - idleMin * MIN).toISOString() }),
+          last_active_at: new Date(Date.now() - 6 * MIN).toISOString(),
           ...over,
         },
       },
@@ -72,12 +72,7 @@ function writeWorkers(x: Harness, over: Over = {}, idleMin: number | null = 6, h
 }
 
 /** An owner message the session read `readMin` minutes ago (routed, then claimed by the session). */
-function claimed(
-  x: Harness,
-  id: string,
-  readMin: number,
-  over: { kind?: string; thread?: string; trust?: string } = {},
-) {
+function claimed(x: Harness, id: string, readMin: number, over: { thread?: string } = {}) {
   const store = x.bridge.router?.store
   const at = Date.now() - readMin * MIN
   store?.addRoute({
@@ -88,8 +83,8 @@ function claimed(
       meta: {
         message_id: id,
         thread_id: over.thread ?? 'trip',
-        trust: over.trust ?? 'owner',
-        kind: over.kind ?? 'text',
+        trust: 'owner',
+        kind: 'text',
       },
     },
     woke_at: at - 1_000,

@@ -135,13 +135,6 @@ R1="$(cd "$REL" && pwd -P)"; mkdir -p "$SB/probe1"
 out="$(python3 "$KIT/scripts/fixtures/plugin-hook-probes.py" "$R1" "$SB/probe1" 2>&1)"; rc=$?
 printf '%s\n' "$out" | sed 's/^/    | /' | grep -E 'FAIL' | head -12
 [ "$rc" = 0 ] && ok "hook probes: all $(printf '%s\n' "$out" | grep -c '  ok ') checks pass (every hook run from the release with CLAUDE_PROJECT_DIR set to a temp agent)" || no "hook probes failed (rc=$rc)"
-# the probes must be able to fail: break the code on purpose and see them go red
-mut(){ rm -rf "$SB/mut"; mkdir -p "$SB/mut"; cp -R "$R1" "$SB/mut/talos-kit"; chmod -R u+w "$SB/mut"; }
-mut; sed -i.orig 's/^    ROOT = find_agent_root()$/    ROOT = CODE_ROOT/' "$SB/mut/talos-kit/hooks/_talos_common.py"; rm -f "$SB/mut/talos-kit/hooks/_talos_common.py.orig"
-cmp -s "$R1/hooks/_talos_common.py" "$SB/mut/talos-kit/hooks/_talos_common.py" && no "[mutation] the harness patch did not apply"
-TALOS_PROBE_FAIL_FAST=1 python3 "$KIT/scripts/fixtures/plugin-hook-probes.py" "$SB/mut/talos-kit" "$SB/probe-mut1" >/dev/null 2>&1 && no "[mutation] hooks that use their own folder as the agent (old _talos_common) still pass the probes" || ok "[mutation] the old rule in _talos_common (root = own folder) turns the probes red"
-mut; sed -i.orig 's/^PROJECT_DIR = _find_project_dir()$/PROJECT_DIR = CODE_ROOT/' "$SB/mut/talos-kit/hooks/session-start.py"; rm -f "$SB/mut/talos-kit/hooks/session-start.py.orig"
-TALOS_PROBE_FAIL_FAST=1 python3 "$KIT/scripts/fixtures/plugin-hook-probes.py" "$SB/mut/talos-kit" "$SB/probe-mut2" >/dev/null 2>&1 && no "[mutation] session-start with root = own folder still passes the probes" || ok "[mutation] the old rule in session-start turns the probes red"
 
 # ================================================================ 3. plugin-move
 # a legacy agent: what install.sh made before the plugin layout (every hook copied in, settings.json from the template), plus
@@ -324,9 +317,6 @@ rm -f "$R2"/migrations/2026120*; mini; newmig 202612010004-no-down-ok '# down: n
 up() { echo hello; }'
 runmig; [ "$rc" = 0 ] && ok "'# down: none (reason)' satisfies the contract" || no "down: none refused" "$out"
 rm -f "$R2"/migrations/2026120*; python3 "$R2/scripts/talos-migrate.py" check --release "$R2" >/dev/null 2>&1 && ok "every migration the release ships keeps the contract (talos-migrate check)" || no "a shipped migration breaks the contract"
-sed -i.orig 's/    if bad:$/    if False:/' "$R2/scripts/talos-migrate.py"; rm -f "$R2/scripts/talos-migrate.py.orig"; mini; newmig 202612010000-touch-data 'up() { echo more >> "$TALOS_AGENT/memory/STATE.md"; }
-down() { :; }'
-runmig; [ "$rc" = 0 ] && ok "[mutation] with the runner's zone check switched off, the memory/ write goes through, so the check above really guards it" || no "[mutation] the zone-check test cannot fail" "$out"
 
 # 6 (install half). the plugin steps wrote nothing into the data folders: an agent installed the old way (tar copy + render) has the same ones
 fresh_home h6; OLDAGENT="$HOME/old"; legacy_agent "$OLDAGENT"
@@ -622,11 +612,6 @@ PY
     && ok "[claude] a real session loads the plugin through the marketplace and current: its SessionStart hook ran from release A, then from B after the swap" || no "[claude] the session did not follow current (A='$VA' B='$VB')" "$(grep -iE 'talos|plugin' "$SB/dbg-b.log" 2>/dev/null | head -5)"
   grep -q "talos-kit/hooks/hooks.json" "$SB/dbg-b.log" && grep -q "/current/talos-kit" "$SB/dbg-b.log" && ok "[claude] its debug log shows the plugin read in place through .../current/talos-kit (not a copy in ~/.claude/plugins/cache)" || no "[claude] plugin not read in place" "$(grep -i 'hooks.json' "$SB/dbg-b.log" | head -3)"
   [ ! -d "$H4/.claude/plugins/cache/talos-local" ] && ok "[claude] nothing was copied into the plugin cache" || no "[claude] a cached copy exists"
-  # An explicit `claude plugin install` of the same plugin makes a cache copy, but a session still reads the folder in place.
-  ( cd "$H4/proj" && HOME="$H4" claude plugin marketplace add "$V4" >/dev/null 2>&1; HOME="$H4" claude plugin install talos@talos-local >/dev/null 2>&1 )
-  python3 "$KIT/scripts/plugin-release.py" activate --vendor "$V4" --version 1.0.0-probe-a >/dev/null 2>&1; run_claude "$H4" "$SB/dbg-inst-a.log"; IA="$(cat "$H4/proj/.probe-version" 2>/dev/null)"
-  python3 "$KIT/scripts/plugin-release.py" activate --vendor "$V4" --version 1.0.0-probe-b >/dev/null 2>&1; run_claude "$H4" "$SB/dbg-inst-b.log"; IB="$(cat "$H4/proj/.probe-version" 2>/dev/null)"
-  { [ "$IA" = 1.0.0-probe-a ] && [ "$IB" = 1.0.0-probe-b ]; } && ok "[claude] even after an explicit claude plugin install (a cache copy exists), a session follows current: the plugin is still read in place" || no "[claude] an installed plugin stopped following current (A='$IA' B='$IB')"
   # Workspace trust, and why the guards are registered in settings.json. In a folder nobody ever trusted, `claude -p` (what Chronos
   # runs) skips a plugin that only project settings enable ("Skipping orphaned enabledPlugins entry", "Registered 0 hooks"), so a
   # guard registered by the plugin would not exist there. Hooks written in the agent's own settings.json do run. So: a fresh

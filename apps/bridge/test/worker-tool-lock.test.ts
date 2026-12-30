@@ -31,8 +31,6 @@ function fakeCtx() {
     threads: [thread('general'), thread('trip', { session: 'dedicated' }), thread('garden', { session: 'dedicated' })],
     dedicated: { enabled: true },
   }
-  const rpcs: Array<{ tool: string; args: unknown }> = []
-  const touched: string[] = []
   const ctx = {
     env: { scheduler: 'on', workerThread: 'trip' },
     mode: 'live',
@@ -41,10 +39,7 @@ function fakeCtx() {
     worker: {
       thread: 'trip',
       hub: {
-        rpc: async (tool: string, args: unknown) => {
-          rpcs.push({ tool, args })
-          return { ok: true, text: 'forwarded' }
-        },
+        rpc: async () => ({ ok: true, text: 'forwarded' }),
       },
     },
     config: { refresh() {}, config, thread: (id: string) => config.threads.find((t) => t.id === id) },
@@ -53,12 +48,8 @@ function fakeCtx() {
     clock: { now: () => Date.now() },
     seen: { count: () => 0 },
     transport: { sendEphemeral: () => {} },
-    get schedules() {
-      touched.push('schedules')
-      return undefined
-    },
   } as unknown as BridgeContext
-  return { ctx, store, rpcs, touched }
+  return { ctx, store }
 }
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 

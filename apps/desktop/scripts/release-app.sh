@@ -119,6 +119,11 @@ if [ "$NOTARIZE" = 0 ] || [ ! -f "$BUILD_DIR/signed" ] || [ "$(cat "$BUILD_DIR/s
   BUILD_ARGS=(--release --out "$BUILD_DIR" --no-checkout-stamp --hardened --bundle-tools --universal --also-arm64)
   say "building both apps (hardened runtime, signed by the identity in TALOS_RELEASE_SIGN_ID)"
   TALOS_SOURCE_COMMIT="$PUB_COMMIT" TALOS_SOURCE_SHA256="$SRC_SHA" TALOS_SIGN_ID="$ID" TALOS_REQUIRE_SIGN_ID=1 bash "$HERE/scripts/build-app.sh" "${BUILD_ARGS[@]}"
+  # the apps are made from this checkout: if it moved or changed meanwhile, nothing of the build may be found by a later run
+  if [ "$NOTARIZE" = 1 ] && { [ "$(git -C "$REPO" rev-parse HEAD)" != "$GIT_SHA" ] || [ -n "$(git -C "$REPO" status --porcelain || echo unreadable)" ]; }; then
+    rm -rf "$BUILD_DIR"
+    die "the checkout moved or changed during the build"
+  fi
   echo "$STAMP" >"$BUILD_DIR/signed.tmp"
   mv "$BUILD_DIR/signed.tmp" "$BUILD_DIR/signed"
 fi

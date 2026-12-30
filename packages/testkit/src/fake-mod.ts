@@ -196,19 +196,6 @@ export class FakeEngine implements EngineDriver {
       ...(a.model ? { model: a.model } : {}),
     })
   }
-  /** A background shell (`Bash` with run_in_background) or a `Monitor` starts. */
-  startShell(id: string, description: string, kind: 'shell' | 'monitor' = 'shell'): void {
-    this.tasks.set(id, {
-      id,
-      kind,
-      type: kind,
-      description,
-      status: 'running',
-      background: true,
-      startedAt: this.clock.now(),
-      recent: [],
-    })
-  }
   /** A tool call inside a subagent (the mod's `tool.call` hook with `e.agentId`). Inputs only, never results. */
   agentTool(id: string, toolName: string, input: unknown): void {
     const t = this.tasks.get(id)
@@ -217,15 +204,6 @@ export class FakeEngine implements EngineDriver {
     t.toolLine = text
     t.recent.push({ at: this.clock.now(), text })
     if (t.recent.length > AGENT_LIMITS.recent) t.recent.splice(0, t.recent.length - AGENT_LIMITS.recent)
-  }
-  /** The CLI's own progress summary for the task (the `subagentStatusLine` tee). */
-  agentSummary(id: string, label: string | undefined): void {
-    const t = this.tasks.get(id)
-    if (t) t.label = label
-  }
-  agentUsage(id: string, tokens: number): void {
-    const t = this.tasks.get(id)
-    if (t) t.tokens = tokens
   }
   setTaskStatus(id: string, status: AgentRunStatusT): void {
     const t = this.tasks.get(id)

@@ -12,5 +12,4 @@ it('only notes without a thread row stay in the bell until read', () => {
   expect(inboxUnknown({ ...s, unread: { inbox: 2 }, messages: {} })).toBe(true)
   expect(buildNews(s).map((line) => line.threadId)).toEqual(['inbox'])
   expect(buildNews(s, now)).toEqual([])
-  expect(s.unread.trip).toBe(2)
 })

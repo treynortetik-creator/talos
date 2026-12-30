@@ -31,9 +31,9 @@ function world() {
   const bun = join(root, 'tools', 'bun')
   put(bun, '#!/bin/sh\n')
   const trusted = { bun, bridgeDir: join(clone, 'apps', 'bridge') }
-  const start = (folder: string, over: { loadsProject?: boolean } = {}) =>
+  const start = (folder: string) =>
     prepareOsSandbox(
-      { talosHome: home, userHome, claudeDir: join(userHome, '.claude'), folder, trusted, ...over },
+      { talosHome: home, userHome, claudeDir: join(userHome, '.claude'), folder, trusted },
       { ownerExcludes: () => [], write: () => {} },
     )
   return { home, userHome, root, clone, bun, trusted, start }

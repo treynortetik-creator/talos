@@ -28,6 +28,7 @@ import { idbPendingStore } from '../share/shareTarget.ts'
 import { RECENT_KEY } from '../thread-sessions/folders.ts'
 import { audioPlayer } from '../threads/audioPlayer.ts'
 import { useLiveReply } from '../threads/liveReply.ts'
+import { forgetPictureSizes } from '../threads/pictureSizes.ts'
 import { useQuietLines } from '../threads/quietLines.ts'
 import { resetSpeak } from '../threads/speak.ts'
 import { clearThreadDescriptions } from '../threads/threadMeta.ts'
@@ -169,6 +170,7 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
   forgetSearchTab()
   clearOpens()
   clearThreadDescriptions()
+  forgetPictureSizes()
   // Mac folder paths from the thread-session picker are the owner's private data too.
   try {
     ls()?.removeItem(RECENT_KEY)

@@ -19,20 +19,18 @@ afterAll(() => {
 })
 type Out = {
   started?: true
-  deny?: string[]
   refused?: string
-  memory?: { autoMemoryEnabled: boolean } | null
-  model?: string | null
   ms: number
   file: string
   audit: Array<[string, Record<string, string> | undefined]>
 }
-function run(kind: string, where: string, reader?: string): Out {
-  const r = spawnSync(
-    process.execPath,
-    [join(import.meta.dir, 'settings-not-plain-child.ts'), kind, where, ...(reader ? [reader] : [])],
-    { env: { ...process.env, TMPDIR: base }, encoding: 'utf8', timeout: 8000, killSignal: 'SIGKILL' },
-  )
+function run(kind: string, where: string): Out {
+  const r = spawnSync(process.execPath, [join(import.meta.dir, 'settings-not-plain-child.ts'), kind, where], {
+    env: { ...process.env, TMPDIR: base },
+    encoding: 'utf8',
+    timeout: 8000,
+    killSignal: 'SIGKILL',
+  })
   if (r.signal) throw new Error(`${where} as ${kind}: no answer in 8 seconds (the read never ended)`)
   if (r.status !== 0) throw new Error(r.stderr)
   return JSON.parse(r.stdout.trim().split('\n').at(-1) as string) as Out

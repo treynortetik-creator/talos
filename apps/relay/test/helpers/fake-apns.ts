@@ -17,7 +17,7 @@ export type ApnsRequest = {
   body: Record<string, unknown>
   rawBody: string
 }
-export type Reply = { status: number; reason?: string; delayMs?: number } | 'hang'
+export type Reply = { status: number; reason?: string }
 
 export function testKey() {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
@@ -50,12 +50,9 @@ export async function startFakeApns(publicKey: KeyObject | string) {
   const requests: ApnsRequest[] = []
   const replies = new Map<string, Reply[] | Reply>()
   const sessions = new Set<ServerHttp2Session>()
-  let connections = 0
   let defaultReply: Reply = { status: 200 }
-  let seen: ((r: ApnsRequest) => void) | null = null
   const server: Http2Server = createServer()
   server.on('session', (s) => {
-    connections++
     sessions.add(s)
     s.on('close', () => sessions.delete(s))
     s.on('error', () => {})
@@ -89,21 +86,15 @@ export async function startFakeApns(publicKey: KeyObject | string) {
         body,
         rawBody: raw,
       })
-      seen?.(requests[requests.length - 1] as ApnsRequest)
       const q = replies.get(token)
       let r: Reply = defaultReply
       if (Array.isArray(q)) r = q.length > 1 ? (q.shift() as Reply) : (q[0] ?? defaultReply)
       else if (q) r = q
-      if (r === 'hang') return
       const jwtBad = !requests[requests.length - 1]?.jwt.ok
       const out = jwtBad ? { status: 403, reason: 'InvalidProviderToken' } : r
-      const answer = () => {
-        if (stream.destroyed) return
-        stream.respond({ ':status': out.status, 'content-type': 'application/json' })
-        stream.end(out.reason ? JSON.stringify({ reason: out.reason }) : '')
-      }
-      if (typeof r.delayMs === 'number') setTimeout(answer, r.delayMs)
-      else answer()
+      if (stream.destroyed) return
+      stream.respond({ ':status': out.status, 'content-type': 'application/json' })
+      stream.end(out.reason ? JSON.stringify({ reason: out.reason }) : '')
     })
   })
   await new Promise<void>((res) => server.listen(0, '127.0.0.1', res))
@@ -111,27 +102,12 @@ export async function startFakeApns(publicKey: KeyObject | string) {
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
-    get connections() {
-      return connections
-    },
     /** What `token` gets back: one reply, or a list (the last one repeats). */
     reply(token: string, r: Reply | Reply[]) {
       replies.set(token, r)
     },
-    /** Called for every request the moment it has been recorded, before the reply goes out (a test can act between the two). */
-    onRequest(fn: ((r: ApnsRequest) => void) | null) {
-      seen = fn
-    },
     replyAll(r: Reply) {
       defaultReply = r
-    },
-    /** A graceful GOAWAY on every open session: requests already running finish, new ones need a new connection. */
-    goaway() {
-      for (const s of sessions) s.goaway(0, 2 ** 31 - 1)
-    },
-    /** Hangs up every open HTTP/2 session (Apple closing an idle connection). */
-    dropSessions() {
-      for (const s of sessions) s.destroy()
     },
     async close() {
       for (const s of sessions) s.destroy()

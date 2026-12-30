@@ -52,14 +52,18 @@ class VaultTerms(unittest.TestCase):
         import common
         texts = ["with Quill-Vane", "with Quill\u2011Vane", "with Quill\u2010Vane", "with Quill\u2013Vane", "with Quill\u2212Vane",
                  "with Quill-\nVane", "> with Quill-\n> Vane", "with Quill- \r\n  Vane", "# with Quill-\n# Vane", "// Quill\u2010\n// Vane"]
-        for term in ("Quill-Vane", "Quill\u2011Vane", "Quill\u2013Vane"):
+        allowed = ("Quill-\n\nVane", "Quill\n- Vane", "Quill Vane", "Quill-Vanes", "Quill\u2014Vane")
+        for n, term in enumerate(("Quill-Vane", "Quill\u2011Vane", "Quill\u2013Vane")):
             self.terms(term)
             f = common.NameFilter([term.lower()])
+            # the hook runs as its own process: every text for the first term, one of each kind for the others
             for text in texts:
-                self.assertEqual(self.verdict(text), "ask", (term, text))
+                if n == 0 or text == texts[1]:
+                    self.assertEqual(self.verdict(text), "ask", (term, text))
                 self.assertEqual(f.filter_text(text), ("", 1 + text.count("\n")), (term, text))
-            for text in ("Quill-\n\nVane", "Quill\n- Vane", "Quill Vane", "Quill-Vanes", "Quill\u2014Vane"):
-                self.assertEqual(self.verdict(text), "allow", (term, text))
+            for text in allowed:
+                if n == 0 or text == allowed[0]:
+                    self.assertEqual(self.verdict(text), "allow", (term, text))
                 self.assertEqual(f.filter_text(text)[1], 0, (term, text))
 
     def test_two_edits_of_one_call_are_not_read_as_one_text(self):

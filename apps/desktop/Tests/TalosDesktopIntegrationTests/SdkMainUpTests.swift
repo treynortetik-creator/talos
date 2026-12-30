@@ -22,18 +22,12 @@ struct SdkMainUpTests {
     return r
   }
 
-  /// The three forms the bridge's writer leaves (apps/bridge/src/supervisor/main-sdk.ts): the claim (the bridge's own pid, nothing else), the spawn
-  /// (`session` added), and the running form (`epoch` and `busy` added once init and the account check passed). Only the last is "Main is up".
-  enum Form { case claim, spawned, running }
-  private func writeLive(_ r: Rig, pid: Int32, _ form: Form = .running) throws {
+  /// The running form the bridge's writer leaves (apps/bridge/src/supervisor/main-sdk.ts): `epoch` and `busy` once init and the account
+  /// check passed. Only this form is "Main is up".
+  private func writeLive(_ r: Rig, pid: Int32) throws {
     try FileManager.default.createDirectory(atPath: r.talosHome + "/run", withIntermediateDirectories: true)
     let at = Int64(r.clock.wallMs())
-    let json: String
-    switch form {
-    case .claim: json = #"{"pid":\#(pid),"at":\#(at)}"#
-    case .spawned: json = #"{"pid":\#(pid),"at":\#(at),"session":"s-1"}"#
-    case .running: json = #"{"pid":\#(pid),"at":\#(at),"session":"s-1","epoch":"e-1","busy":false}"#
-    }
+    let json = #"{"pid":\#(pid),"at":\#(at),"session":"s-1","epoch":"e-1","busy":false}"#
     try Data(json.utf8).write(to: URL(fileURLWithPath: r.talosHome + "/" + MainSdkLive.file))
   }
 

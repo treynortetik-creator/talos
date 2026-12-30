@@ -24,7 +24,6 @@ final class FakeCapture: ScreenCaptureBackend, @unchecked Sendable {
   private var _plans: [CapturePlan] = []
   private var _contentCalls = 0
   var listError: (any Error)?
-  var drawError: (any Error)?
   /// Runs after the listing and before the drawing: the screen changing under a capture.
   var betweenListAndDraw: (@Sendable (FakeCapture) -> Void)?
 
@@ -50,7 +49,6 @@ final class FakeCapture: ScreenCaptureBackend, @unchecked Sendable {
   func image(_ plan: CapturePlan) async throws -> CGImage {
     lock.withLock { _plans.append(plan) }
     betweenListAndDraw?(self)
-    if let drawError { throw drawError }
     let (c, colours) = lock.withLock { (_content, _colours) }
     let origin: CGPoint
     let size: CGSize
@@ -123,21 +121,13 @@ final class FakeInput: ScreenInputBackend, @unchecked Sendable {
   private let lock = NSLock()
   private var _posted: [ScreenInputEvent] = []
   private var _tokens: [Int64] = []
-  private var _probes = 0
-  var error: (any Error)?
-  var probeError: (any Error)?
-  var probes: Int { lock.withLock { _probes } }
-  func probe() throws {
-    if let probeError { throw probeError }
-    lock.withLock { _probes += 1 }
-  }
+  func probe() throws {}
   /// Runs after each post: the world reacting to the event.
   var after: (@Sendable (Int) -> Void)?
   var posted: [ScreenInputEvent] { lock.withLock { _posted } }
   /// The token each posted event carried (0 for a post made without one).
   var tokens: [Int64] { lock.withLock { _tokens } }
   func post(_ event: ScreenInputEvent, token: Int64) throws {
-    if let error { throw error }
     let n = lock.withLock {
       _posted.append(event)
       _tokens.append(token)
@@ -154,7 +144,6 @@ final class FakeApps: ScreenAppsBackend, @unchecked Sendable {
   var running: [ScreenApp] = []
   /// The app under each point; a point not listed has nothing under it.
   var under: (@Sendable (CGPoint) -> ScreenApp?) = { _ in nil }
-  var openError: (any Error)?
   /// Where the keyboard really is (the system-wide focused element's pid). Default: the front app's.
   var focus: (@Sendable () -> Int32?)?
   /// The front app's own menu key equivalents. Default: a few common ones (`Fx.menu`); nil: they cannot be read.
@@ -207,7 +196,6 @@ final class FakeApps: ScreenAppsBackend, @unchecked Sendable {
   }
   /// `opened` records the bundle id of `/Apps/<id>.app`, or the path itself for any other path.
   func open(appPath: String) async throws {
-    if let openError { throw openError }
     let id = appPath.hasPrefix("/Apps/") && appPath.hasSuffix(".app") ? String(appPath.dropFirst(6).dropLast(4)) : appPath
     lock.withLock { _opened.append(id) }
   }
@@ -224,16 +212,11 @@ final class FakeSigning: ScreenCodeSigning, @unchecked Sendable {
   var realIDs: [Int32: String] = [:]
   func isApple(pid: Int32, identifier: String) -> Bool { !notApple.contains(pid) && (realIDs[pid] ?? identifier) == identifier }
   var lookups: [Int32: ScreenCodeLookup] = [:]
-  var pathLookups: [String: ScreenCodeLookup] = [:]
-  private let lock = NSLock()
-  private var _checks: [Int32] = []
-  var checks: [Int32] { lock.withLock { _checks } }
   init() {}
   func lookup(pid: Int32) -> ScreenCodeLookup { lookups[pid] ?? .gone }
-  func lookup(appPath: String) -> ScreenCodeLookup { pathLookups[appPath] ?? .gone }
+  func lookup(appPath: String) -> ScreenCodeLookup { .gone }
   func matches(pid: Int32, app: ScreenAllowedApp) -> Bool {
-    lock.withLock { _checks.append(pid) }
-    return !refusePIDs.contains(pid)
+    !refusePIDs.contains(pid)
   }
   func matches(appPath: String, app: ScreenAllowedApp) -> Bool { !refusePaths.contains(appPath) }
 }
@@ -252,9 +235,6 @@ extension ScreenCore {
   @discardableResult
   func perform(_ request: ScreenInputRequest, allowedBundleIDs: Set<String>) throws(ScreenRefusal) -> Int {
     try perform(request, allowed: .ids(allowedBundleIDs))
-  }
-  func openApp(bundleID: String, allowedBundleIDs: Set<String>) async throws(ScreenRefusal) {
-    try await openApp(bundleID: bundleID, allowed: .ids(allowedBundleIDs))
   }
 }
 

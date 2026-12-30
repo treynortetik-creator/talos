@@ -312,6 +312,14 @@ describe('a bridge restart', () => {
     return rig({ ...o, store })
   }
 
+  it.each(['live', 'stopping', 'busy'] as const)('says a %s session was interrupted only mid-turn', async (state) => {
+    const r = seeded(was(state))
+    await r.runner.restore()
+    const stopped_why = state === 'busy' ? 'interrupted' : null
+    expect(stored(r)?.entry).toMatchObject({ state: 'parked', stopped_why })
+    expect(await r.runner.notify('trip')).toBe('started')
+  })
+
   it('delivers a message that was owed and untouched when the bridge stopped, once, with a plain resume', async () => {
     const r = seeded(was('live', { owed: true }))
     await r.runner.restore()

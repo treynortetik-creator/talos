@@ -47,10 +47,6 @@ final class Rig: @unchecked Sendable {
   }()
   private static let hookBundleBase = (TestTemp.base as NSString).appendingPathComponent("talos-hookapp-\(getpid())")
   static let hookSource = WorkerHook.BundleSource(script: hookBundle.script, bundlePath: hookBundle.path, seal: { _ in nil })
-  /// A source whose hook is not there (an agent folder's, as on 2026-11-11).
-  static var missingHook: WorkerHook.BundleSource {
-    .init(script: "/home/alex/agent/hooks/permission-relay.py", bundlePath: "/home/alex/Talos.app", seal: { _ in nil })
-  }
   static let tmuxConf: String = {
     let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     return here.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/tmux.conf").path
@@ -85,8 +81,6 @@ final class Rig: @unchecked Sendable {
   let kind: HostKind
   /// Extra variables in the owner's login-shell env (a polluted one in the env-strip tests).
   let loginExtra: [String: String]
-  /// `false`: the login shell's env cannot be read (it timed out), so the supervisor falls back to the app's own environment.
-  let loginReadable: Bool
   /// Main's bridge check (`Supervisor.Options.checksBridge`).
   let checksBridge: Bool
   let createdAt = Date().timeIntervalSince1970
@@ -114,9 +108,6 @@ final class Rig: @unchecked Sendable {
   private(set) var agentsProbe: RecordingProbe!
   /// A wrapper to use instead of the real tmux binary (a fault or counting shim). Takes effect at the next `makeSupervisor()`.
   var tmuxBin: String?
-  /// How often the tmux host's own poll reads the pane (it takes a capture each time, from its own thread). A test that logs tmux verbs
-  /// sets this before `makeSupervisor()` so the poll cannot land between two verbs it is ordering.
-  var hostPollInterval = 0.2
   /// A tmux host's bounded-read deadline for this rig (seconds); nil keeps the host's own. Per host, never process-wide.
   var boundedReadDeadline: Double?
   /// Wraps the real host the next `makeSupervisor()` builds (a fault put in front of it; everything else goes to the real one).
@@ -147,16 +138,6 @@ final class Rig: @unchecked Sendable {
     return t
   }
 
-  /// A session missing from the agent list counts as stuck after `hangPolls` polls. The fast `agentsPoll` leaves that at 1 s, and a pane
-  /// that has exited is still "alive" to the supervisor until the host's own poll reports the exit, which takes seconds on a loaded Mac:
-  /// the agent list then misses it twice and raises a needs-you for a crash that is about to restart. A test that crashes the agent and
-  /// expects no needs-you uses this (10 s, as the product's 20 s is to its 1 s host poll).
-  static func crashTolerantTimings() -> Supervisor.Timings {
-    var t = defaultTimings()
-    t.hangPolls = 20
-    return t
-  }
-
   var botPidPath: String { home + "/.claude/channels/telegram/bot.pid" }
   var bridgePidPath: String { talosHome + "/bridge.pid" }
   /// Where main's tmux host writes each launch file.
@@ -165,11 +146,10 @@ final class Rig: @unchecked Sendable {
   init(
     _ kind: HostKind, scenario: String, env extra: [String: String] = [:], timings: Supervisor.Timings? = nil,
     session: DesktopConfig.Session? = nil, loginExtra: [String: String] = [:], launchConfirmed: Bool = true,
-    loginReadable: Bool = true, checksBridge: Bool = false, configure: (inout DesktopConfig) -> Void = { _ in }
+    checksBridge: Bool = false, configure: (inout DesktopConfig) -> Void = { _ in }
   ) throws {
     self.kind = kind
     self.loginExtra = loginExtra
-    self.loginReadable = loginReadable
     self.checksBridge = checksBridge
     let base = (TestTemp.base as NSString).appendingPathComponent("talos-d1-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
@@ -240,15 +220,14 @@ final class Rig: @unchecked Sendable {
   @discardableResult
   func makeSupervisor() -> Supervisor {
     let env = loginEnv
-    let readable = loginReadable
-    let probe = RecordingProbe(LiveSystem(loginEnv: { readable ? env : nil }))
+    let probe = RecordingProbe(LiveSystem(loginEnv: { env }))
     agentsProbe = probe
     var h: PtyHost
     switch kind {
     case .tmux:
       h = TmuxPtyHost(
         commands: TmuxCommands(tmux: tmuxBin ?? Rig.tmuxPath!, socket: socket, configPath: Rig.tmuxConf), launchDir: launchDir,
-        baseEnv: env, pollInterval: hostPollInterval)
+        baseEnv: env, pollInterval: 0.2)
       if let d = boundedReadDeadline { (h as? TmuxPtyHost)?.setBoundedReadDeadline(d) }
     case .direct:
       h = SwiftTermPtyHost()
@@ -280,14 +259,11 @@ final class Rig: @unchecked Sendable {
     return s
   }
 
-  /// `agentsProbe.summary` for this supervisor's current child, worked out here on the test's thread.
-  var agentsSummary: String { agentsProbe.summary(ourPid: sup.status.childPid) }
-
   var allEvents: [Supervisor.Event] { lock.withLock { events } }
 
-  func start(cold: Bool = true) {
+  func start() {
     sup.startTicking()
-    if cold { sup.start() }
+    sup.start()
   }
 
   /// Polls `cond` every 50 ms until it holds or `timeout` passes (times `waitScale`).
@@ -448,57 +424,18 @@ final class Rig: @unchecked Sendable {
   }
 }
 
-/// LiveSystem that notes each `claude agents --json` call: when it began (seconds since this probe was made), how long the
-/// subprocess ran and what came back. A red wait on `.stuck` prints `summary`, so the failure says which it was: no call at all
-/// although the supervisor was ticked (the hop to a pool thread never ran), a call that took long (a slow subprocess), or `nil`
-/// answers (unreadable, which counts neither way). Only the raw answer is kept on the poll's thread; whether our pid is in it is
-/// worked out in `summary`, on the caller's.
+/// LiveSystem that records the Mac's own signed rows (`SystemPost`) and answers them from a list a test sets.
 final class RecordingProbe: SystemProbe, @unchecked Sendable {
   private let base: LiveSystem
-  private let t0 = ProcessInfo.processInfo.systemUptime
   private let lock = NSLock()
-  private var calls: [(at: Double, took: Double?, entries: [AgentEntry]?)] = []
-  private var _answer: (@Sendable () -> [AgentEntry]?)?
-  /// Replaces the subprocess with this answer, for a test that is about the hop to the poll and not about `claude agents`.
-  var answer: (@Sendable () -> [AgentEntry]?)? {
-    get { lock.withLock { _answer } }
-    set { lock.withLock { _answer = newValue } }
-  }
 
   init(_ base: LiveSystem) { self.base = base }
 
-  private var now: Double { ProcessInfo.processInfo.systemUptime - t0 }
-
-  func agents(claude: String, env: [String: String]) -> [AgentEntry]? {
-    let began = now
-    let i = lock.withLock { () -> Int in calls.append((began, nil, nil)); return calls.count - 1 }
-    let out = answer.map { $0() } ?? base.agents(claude: claude, env: env)
-    lock.withLock { calls[i].took = now - began; calls[i].entries = out }
-    return out
-  }
-
-  /// The last six calls, newest last, and the time now: `+start duration result` (`listed`: `ourPid` is in the answer, `absent`: it
-  /// is not, `nil`: unreadable), or `+start running` for one not back yet.
-  func summary(ourPid: Int32?) -> String {
-    let (all, at) = (lock.withLock { calls }, now)
-    let last = all.suffix(6).map { c -> String in
-      guard let took = c.took else { return String(format: "+%.1fs running", c.at) }
-      let result = c.entries.map { e in ourPid.flatMap { AgentsList.interactive(e, pid: $0) } == nil ? "absent" : "listed" } ?? "nil"
-      return String(format: "+%.1fs %.2fs %@", c.at, took, result)
-    }
-    return String(format: "agents calls %d (now +%.1fs): ", all.count, at) + (last.isEmpty ? "none" : last.joined(separator: ", "))
-  }
+  func agents(claude: String, env: [String: String]) -> [AgentEntry]? { base.agents(claude: claude, env: env) }
 
   func snapshot(_ pid: Int32) -> ProcessSnapshot? { base.snapshot(pid) }
-  /// What the machine shows, replaced by a test that needs a table or panes of its own (nil = the real ones).
-  var tableOverride: (@Sendable () -> [ProcessSnapshot]?)?
-  var panesOverride: (@Sendable () -> [TmuxPane]?)?
-  var tableUnreadable = false
-  func processTable() -> [ProcessSnapshot]? {
-    if tableUnreadable { return nil }
-    return tableOverride.map { $0() } ?? base.processTable()
-  }
-  func tmuxPanes(tmux: String) -> [TmuxPane]? { panesOverride.map { $0() } ?? base.tmuxPanes(tmux: tmux) }
+  func processTable() -> [ProcessSnapshot]? { base.processTable() }
+  func tmuxPanes(tmux: String) -> [TmuxPane]? { base.tmuxPanes(tmux: tmux) }
   func signalOther(_ target: OtherTarget, _ sig: Int32) -> Bool { base.signalOther(target, sig) }
   func removeFileIfUnchanged(_ path: String, expected: Data) -> Bool { base.removeFileIfUnchanged(path, expected: expected) }
   func psInfo(_ pid: Int32) -> PsInfo? { base.psInfo(pid) }

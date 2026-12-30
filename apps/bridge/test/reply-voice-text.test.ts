@@ -69,15 +69,14 @@ describe('reply with voice_text and a slow TTS command', () => {
       finish: (r: TtsResult) => waiting.shift()?.(r),
     }
   }
-  const start = async (g: ReturnType<typeof gated>, speak: Record<string, unknown> = {}) => {
+  const start = async (g: ReturnType<typeof gated>) => {
     const clock = fakeClock(new Date().toISOString())
-    const lines: string[] = []
     h = await startHarness({
       clock,
       env: ttsOk,
-      bridge: { logger: createLogger(null, 'info', (l) => lines.push(l)), speak: { synth: g.synth, ...speak } },
+      bridge: { logger: createLogger(null, 'info', () => {}), speak: { synth: g.synth } },
     })
-    return { clock, lines }
+    return { clock }
   }
   const voiceFrames = () =>
     h.relay.frames.filter(

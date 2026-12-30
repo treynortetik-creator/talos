@@ -1,6 +1,6 @@
 // The Tools tab on an SDK Main: the SDK's server list in two groups, with words, Sign in, the on/off switch and the claude.ai link; and the tmux Main's inventory view, which stays as it was.
-import type { McpServerEntryT, SessionInventoryT } from '@talos-app/protocol'
-import { AgentConfig, SESSION_TYPE_COMMAND_FEATURE } from '@talos-app/protocol'
+import type { McpServerEntryT } from '@talos-app/protocol'
+import { SESSION_TYPE_COMMAND_FEATURE } from '@talos-app/protocol'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -28,16 +28,8 @@ beforeEach(() => {
   startMcpSignIn.mockClear()
 })
 
-function mount(
-  opts: { servers?: McpServerEntryT[]; inventory?: SessionInventoryT; thread?: string; worker?: boolean } = {},
-) {
+function mount(opts: { servers?: McpServerEntryT[] } = {}) {
   const client = setup({})
-  if (opts.worker) {
-    const cur = client.store.getState().config!
-    const trip = { ...cur.threads[0]!, id: 'trip', name: 'Trip', kind: 'fixed' as const, session: 'dedicated' as const }
-    const next = AgentConfig.parse({ ...cur, threads: [...cur.threads, trip], dedicated: { enabled: true } })
-    client.store.setState({ config: next, threads: next.threads })
-  }
   client.store.setState((s) => ({
     ...s,
     presence: { ...s.presence, features: [SESSION_TYPE_COMMAND_FEATURE] } as typeof s.presence,
@@ -48,7 +40,7 @@ function mount(
     <StorageProvider storage={createMemoryStorage()}>
       <ClientProvider client={client}>
         <MemoryRouter>
-          <McpTab inventory={opts.inventory} threadId={opts.thread ?? 'general'} />
+          <McpTab inventory={undefined} threadId="general" />
         </MemoryRouter>
       </ClientProvider>
     </StorageProvider>,

@@ -35,7 +35,8 @@ struct WorkerUsageLimitTests {
     r.mgr.popupAnswer(thread: "trip", dialogId: "d_forged", action: .choose(2, label: "Switch to usage credits")) { clicked.set($0) }
     #expect(r.wait(5) { clicked.get() != nil })
     #expect(clicked.get() == .nothing(.notOffered))
-    Thread.sleep(forTimeInterval: 2)  // timing-ok: allow the fake to log stray keys
+    r.ticksPass()
+    Thread.sleep(forTimeInterval: 0.3)  // timing-ok: allow the fake to log stray keys
     #expect(onScreen().isEmpty, "no Enter, no digit, no arrow, no Escape, no pointer text: \(keys.keys)")
     #expect(r.typedLines.isEmpty)
     #expect(kind() == "usage limit", "still waiting on the owner")

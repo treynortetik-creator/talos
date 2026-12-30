@@ -42,8 +42,6 @@ export class RelayHttp {
   readonly media = new Map<string, { bytes: Buffer; sha256: string; mime: string; name?: string }>()
   /** Org pages the bridge published (POST /bridge/pages): the thread that owns each, and its versions by hash, oldest first. */
   readonly pages = new Map<string, { thread_id: string; title: string; versions: string[]; current: string }>()
-  /** A status /bridge/pages answers with instead of storing (a test's 507 or 413). */
-  pageRefusal: { status: number; body: unknown } | null = null
   private seenNonces = new Set<string>()
 
   constructor(private readonly host: RelayHttpHost) {}
@@ -197,7 +195,6 @@ export class RelayHttp {
     }
     if (method === 'POST' && path === '/bridge/pages') {
       // like the real relay (core/pages.ts): the query is signed with the request; a page_id of another thread is not_found
-      if (this.pageRefusal) return send(this.pageRefusal.status, this.pageRefusal.body)
       const parsed = PagePublishQuery.safeParse(Object.fromEntries(url.searchParams))
       if (!parsed.success || body.length === 0) return send(400, { error: 'bad_request' })
       const q = parsed.data

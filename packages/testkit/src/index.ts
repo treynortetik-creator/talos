@@ -1,11 +1,9 @@
 /** A WebSocket that works against the node test servers even where jsdom provides its own (component tests with a live relay). */
 export { WebSocket as NodeWebSocket } from 'ws'
-export * from './agent-driver.ts'
 export * from './claude-code-fixtures.ts'
 export * from './claude-sdk-kit.ts'
 export * from './clock.ts'
 export * from './contract/index.ts'
-export * from './fake-agents.ts'
 export * from './fake-app.ts'
 export * from './fake-bridge.ts'
 export * from './fake-claude.ts'

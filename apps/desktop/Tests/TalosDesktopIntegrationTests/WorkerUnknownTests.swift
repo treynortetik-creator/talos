@@ -142,12 +142,9 @@ struct WorkerUnknownOff {
 /// the awake clock, SIGTERM then SIGKILL, then the queued action. The governor never does.
 @Suite("Option C stop limit", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerStopLimit {
-  private func hungTurn(
-    _ r: WorkerRig, _ c: Clocks, parkGrace: Double = 2, tmux: String? = nil, before: ((WorkerManager) -> Void)? = nil
-  ) throws -> String {
+  private func hungTurn(_ r: WorkerRig, _ c: Clocks) throws -> String {
     r.env["FAKE_RV_QUIET"] = r.root + "/quiet"
-    let m = r.manager(tmux: tmux, parkGrace: parkGrace, busyWindow: 2.5, now: { c.now }, awake: { c.awake })
-    before?(m)  // before the first tick: `onEvent` is read on the manager's queue
+    r.manager(busyWindow: 2.5, now: { c.now }, awake: { c.awake })
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(8) { r.state("trip") == "busy" })

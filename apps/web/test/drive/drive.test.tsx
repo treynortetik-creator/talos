@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DriveController } from '../../src/features/drive/controller.ts'
 import { createVoiceQueue, LOAD_TIMEOUT_MS } from '../../src/features/drive/queue.ts'
 import { createFakeClient, type FakeClient } from '../../src/lib/fakeClient.ts'
-import type { setup } from '../cards/helpers.tsx'
 
 class Audio extends EventTarget {
   src = ''

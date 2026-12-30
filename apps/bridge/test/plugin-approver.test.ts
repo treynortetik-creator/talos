@@ -32,7 +32,6 @@ function setup() {
 
 test('the enabled plugins with a PermissionRequest or PreToolUse hook (keys); not one with other hooks, one that is off, or hooks that cannot be read are flagged too', () => {
   const dir = setup()
-  put(join(dir, 'plugins', 'cache', 'm', 'quiet', 'hooks', 'hooks.json'), { hooks: { SessionStart: entry } })
   expect(approvingPlugins(() => dir)()).toEqual(['approver@m'])
   // hooks that are there and cannot be read: may approve
   writeFileSync(join(dir, 'plugins', 'cache', 'm', 'quiet', 'hooks', 'hooks.json'), '{ not json')

@@ -67,40 +67,26 @@ const tmpHome = () => {
 }
 
 type Opts = {
-  maxLive?: number
-  seal?: string | null
   /** The profile the app wrote for the folder (an object is written as is, a string raw), or null: none yet. */
   profile?: unknown
-  login?: string | null
   osSandbox?: boolean
-  /** The thread's folder is a link to the real one. */
-  link?: boolean
-  /** The folder's own name (default: plain ASCII). */
-  folderName?: string
   /** Runs inside the plan, after the plan read the profile and before the session's query starts. */
   afterPlan?: (x: { home: string; real: string; hash: string }) => void
 }
 
 function rig(o: Opts = {}) {
   const home = tmpHome()
-  const folder = join(home, o.folderName ?? 'trip-folder')
+  const folder = join(home, 'trip-folder')
   mkdirSync(folder)
   const real = realpathSync(folder)
   const hash = folderHash(real)
   const dir = sdkHostDir(home)
   mkdirSync(join(dir, 'sandbox'), { recursive: true })
   mkdirSync(join(dir, 'why'))
-  const put = (f: string, v: string | null | undefined, dflt: string) => {
-    const t = v === undefined ? dflt : v
-    if (t !== null) writeFileSync(join(dir, f), t, { mode: 0o600 })
-  }
-  put(SEAL_FILE, o.seal, `ok ${SEC}\n`)
-  put(
-    LOGIN_ENV_FILE,
-    o.login,
-    JSON.stringify({ HOME: '/nohome/alex', PATH: '/usr/bin', ANTHROPIC_API_KEY: 'sk-test-not-real' }),
-  )
-  if (existsSync(join(dir, LOGIN_ENV_FILE))) chmodSync(join(dir, LOGIN_ENV_FILE), 0o600)
+  const put = (f: string, text: string) => writeFileSync(join(dir, f), text, { mode: 0o600 })
+  put(SEAL_FILE, `ok ${SEC}\n`)
+  put(LOGIN_ENV_FILE, JSON.stringify({ HOME: '/nohome/alex', PATH: '/usr/bin', ANTHROPIC_API_KEY: 'sk-test-not-real' }))
+  chmodSync(join(dir, LOGIN_ENV_FILE), 0o600)
   const osOn = o.osSandbox ?? true
   writeFileSync(join(home, 'config.json'), JSON.stringify({ os_sandbox: osOn }))
   const writeProfile = (v: unknown) =>
@@ -110,11 +96,7 @@ function rig(o: Opts = {}) {
       ? { folder: real, sandbox: osOn ? ON : { enabled: false }, env: osOn ? envFor(real, home) : {} }
       : o.profile
   if (profile !== null) writeProfile(profile)
-  let cwd = real
-  if (o.link) {
-    cwd = join(home, 'trip-link')
-    symlinkSync(real, cwd)
-  }
+  const cwd = real
   const claudeFile = join(home, 'claude-real')
   writeFileSync(claudeFile, '')
   const thread = { ...FAKE_THREAD, id: 'trip', runtime: 'sdk' as const, cwd }
@@ -122,7 +104,6 @@ function rig(o: Opts = {}) {
   const sdk = fakeSdkQuery()
   const audits: Array<[string, Record<string, string> | undefined]> = []
   let plans = 0
-  const asked: Array<{ sdk?: true; macHost?: true }> = []
   const w = startMacSdkHost({
     resolveClaude: () => claudeFile,
     now: () => NOW,
@@ -130,15 +111,8 @@ function rig(o: Opts = {}) {
     port: () =>
       ({
         launch: {
-          plan: (r: {
-            thread: { id: string; cwd: string }
-            baseEnv: Record<string, string>
-            sessionId: string
-            sdk?: true
-            macHost?: true
-          }) => {
+          plan: (r: { thread: { id: string; cwd: string }; baseEnv: Record<string, string>; sessionId: string }) => {
             plans++
-            asked.push({ ...(r.sdk ? { sdk: true } : {}), ...(r.macHost ? { macHost: true } : {}) })
             // as the real planner: the settings go in a FILE and the plan names its path (worker-spec.ts)
             const settings = settingsFileFor(home, r.thread.id)
             mkdirSync(join(home, 'workers', r.thread.id), { recursive: true })
@@ -159,7 +133,7 @@ function rig(o: Opts = {}) {
         },
         post: async () => 'sent' as const,
       }) as never,
-    configReaders: { threads: () => [thread], maxLive: () => o.maxLive ?? null },
+    configReaders: { threads: () => [thread], maxLive: () => null },
     audit: (e: string, f?: Record<string, string>) => void audits.push([e, f]),
     link: { owns: () => false, live: () => 0, bind: () => {} },
     lifecycle: () => null,
@@ -199,7 +173,6 @@ function rig(o: Opts = {}) {
     writeProfile,
     held,
     plans: () => plans,
-    asked,
   }
 }
 

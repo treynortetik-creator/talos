@@ -21,36 +21,30 @@ afterEach(() => {
 
 function world(
   o: {
-    runtime?: 'sdk' | 'cli'
     mainSdk?: boolean
-    heartbeat?: string
-    noWorkers?: boolean
-    /** The child pid the live record names (default CLAUDE); 'none': no live record at all. */
-    live?: number | 'none'
+    /** The child pid the live record names (default CLAUDE). */
+    live?: number
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), 'talos-hooknote-'))
   roots.push(home)
   writeFileSync(
     join(home, 'supervisor.json'),
-    JSON.stringify({ agent_dir: home, main: { runtime: o.runtime ?? 'sdk' }, session: { id: SESSION } }),
+    JSON.stringify({ agent_dir: home, main: { runtime: 'sdk' }, session: { id: SESSION } }),
   )
-  if (!o.noWorkers)
-    writeFileSync(
-      join(home, 'workers.json'),
-      JSON.stringify({
-        v: 1,
-        supervisor: { pid: SUP, heartbeat_at: o.heartbeat ?? new Date().toISOString(), workers_supported: true },
-        threads: {},
-      }),
-    )
-  if (o.live !== 'none') {
-    mkdirSync(join(home, 'workers', '_main'), { recursive: true })
-    writeFileSync(
-      join(home, 'workers', '_main', 'live.json'),
-      JSON.stringify({ v: 1, nonce: 'n'.repeat(32), child: o.live ?? CLAUDE }),
-    )
-  }
+  writeFileSync(
+    join(home, 'workers.json'),
+    JSON.stringify({
+      v: 1,
+      supervisor: { pid: SUP, heartbeat_at: new Date().toISOString(), workers_supported: true },
+      threads: {},
+    }),
+  )
+  mkdirSync(join(home, 'workers', '_main'), { recursive: true })
+  writeFileSync(
+    join(home, 'workers', '_main', 'live.json'),
+    JSON.stringify({ v: 1, nonce: 'n'.repeat(32), child: o.live ?? CLAUDE }),
+  )
   const kv = new Map<string, string>()
   const ctx = {
     env: { home, userHome: home, mainSdk: o.mainSdk ?? true },

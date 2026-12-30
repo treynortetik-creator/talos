@@ -2,7 +2,7 @@
 // the D38 row line, in jsdom against the in-memory client.
 import type { MessageT, ThreadT } from '@talos-app/protocol'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
@@ -32,15 +32,11 @@ const T = (id: string, over: Partial<ThreadT> = {}): ThreadT =>
     ...over,
   }) as ThreadT
 
-function Where() {
-  return <p data-testid="where">{useLocation().pathname}</p>
-}
 function mountList(client: TalosClient) {
   return render(
     <StorageProvider storage={createMemoryStorage()}>
       <ClientProvider client={client}>
         <MemoryRouter initialEntries={['/threads']}>
-          <Where />
           <Routes>
             <Route path="/threads" element={<ThreadList />} />
             <Route path="*" element={null} />
@@ -148,11 +144,9 @@ it('Unmute gives a needs_you thread back needs_you, not all', async () => {
 describe('D38 Edit on a lost message with a file', () => {
   /** Taps Edit on a lost message with these files, where the relay answers a HEAD for each file with its status. */
   const editLost = async (status: Record<string, number>, taps = 1) => {
-    const asked: string[] = []
     useComposerStore.setState({ chips: {} })
-    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+    vi.stubGlobal('fetch', async (url: unknown) => {
       const id = /\/media\/(\w+)/.exec(String(url))?.[1] ?? ''
-      asked.push(`${init?.method} ${id}`)
       const code = status[id]
       if (!code) throw new TypeError('no network')
       return new Response(null, { status: code })
@@ -167,7 +161,7 @@ describe('D38 Edit on a lost message with a file', () => {
       )
       for (let i = 0; i < taps; i++) fireEvent.click(screen.getByTestId('send-failed-edit'))
       await waitFor(() => expect(useComposerStore.getState().chips.general?.length).toBe(files.length))
-      return { asked, client, chips: useComposerStore.getState().chips.general ?? [] }
+      return { client, chips: useComposerStore.getState().chips.general ?? [] }
     } finally {
       vi.unstubAllGlobals()
     }

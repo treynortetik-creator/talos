@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.94
+
+- **Pictures** you've seen before keep their place while a chat loads, so the text you're reading doesn't jump.
+- After you restart your Mac, a chat that was simply idle no longer says "Stopped mid-turn".
+
 ## 0.1.93
 
 - About 5,600 lines of leftover code are gone from the Mac app, the background program, the server and the agent's own tools. Nothing you see or use changes.

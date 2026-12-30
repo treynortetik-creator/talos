@@ -41,12 +41,11 @@ afterEach(async () => {
   h = undefined
 })
 
-async function start(unblockMs?: number, more: Record<string, unknown> = {}) {
+async function start(unblockMs?: number) {
   h = await startHarness({
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
       permission_relay: true,
-      ...more,
       threads: [
         ...c.threads,
         {
@@ -184,11 +183,11 @@ describe('a photo or file goes with the answer', () => {
     return { media_id, kind, role: 'attachment', mime, name, size: bytes.length, sha256 }
   }
   /** One question of Main's or of a thread's session, and its card. */
-  const askOne = async (x: Harness, thread?: string, answer_files = true) => {
+  const askOne = async (x: Harness, thread?: string) => {
     const decided = x.bridge.ctx.permission.onHookRequest(
       {
         ...(thread ? { thread } : {}),
-        ...(answer_files ? { answer_files: true } : {}),
+        answer_files: true,
         tool_name: 'AskUserQuestion',
         tool_input: asked(Q1),
       },
@@ -330,21 +329,23 @@ describe('the real kit hook: a restarted bridge, and answers only where they bel
   })
 
   /** A stand-in hub in a folder of its own: `script` is told which connection this is (1, 2, ...) and what the hook sent. */
-  async function standIn(
-    script: (n: number, msg: Record<string, unknown>, sock: Socket, hub: { restartAfter(ms: number): void }) => void,
-  ) {
+  type StandIn = { restartAfter(ms: number): void; onClose?: (connection: number) => void }
+  async function standIn(script: (n: number, msg: Record<string, unknown>, sock: Socket, hub: StandIn) => void) {
     const dir = mkdtempSync(join(tmpdir(), 'qh'))
     dirs.push(dir)
     mkdirSync(join(dir, 'run'))
     writeFileSync(join(dir, 'bridge.pid'), JSON.stringify({ pid: process.pid, started_at: '', instance: 'test' }))
     const path = join(dir, 'run', 'hub.sock')
     let n = 0
+    let connections = 0
     const seen: Record<string, unknown>[] = []
     let server: Server
     const listen = () =>
       new Promise<void>((resolve) => {
         server = createServer((sock) => {
           let buf = ''
+          const connection = ++connections
+          sock.on('close', () => hub.onClose?.(connection))
           sock.on('error', () => {})
           sock.on('data', (d) => {
             buf += d.toString('utf8')
@@ -360,14 +361,14 @@ describe('the real kit hook: a restarted bridge, and answers only where they bel
         servers.push(server)
         server.listen(path, () => resolve())
       })
-    const hub = {
+    const hub: StandIn = {
       restartAfter: (ms: number) => {
         server.close()
         setTimeout(() => void listen(), ms)
       },
     }
     await listen()
-    return { dir, seen }
+    return { dir, seen, connections: () => connections }
   }
 
   test('the bridge restarts while the question waits: the hook asks again, and the new bridge’s answer completes the tool', async () => {
@@ -394,12 +395,17 @@ describe('the real kit hook: a restarted bridge, and answers only where they bel
 
   test('on a retry the socket is briefly NOT the bridge in bridge.pid (a takeover moment): the hook tries again, and the tool input is not sent to it', async () => {
     let dir = ''
-    const hub = await standIn((n, msg, sock) => {
+    const hub = await standIn((n, msg, sock, h) => {
       if (n === 1) {
         writeFileSync(join(dir, 'bridge.pid'), JSON.stringify({ pid: 1, started_at: '', instance: 'other' }))
-        setTimeout(() => {
-          writeFileSync(join(dir, 'bridge.pid'), JSON.stringify({ pid: process.pid, started_at: '', instance: 'test' }))
-        }, t(1_600)) // timing-ok: the takeover ends after the hook's second try and before its third
+        // the hook closes its second try itself (the socket is not the bridge): the takeover ends then, before its third
+        h.onClose = (connection) => {
+          if (connection === 2)
+            writeFileSync(
+              join(dir, 'bridge.pid'),
+              JSON.stringify({ pid: process.pid, started_at: '', instance: 'test' }),
+            )
+        }
         sock.destroy()
         return
       }
@@ -412,6 +418,7 @@ describe('the real kit hook: a restarted bridge, and answers only where they bel
     const out = JSON.parse(await new Response(proc.stdout).text())
     expect(out.hookSpecificOutput.decision.updatedInput.answers).toEqual({ 'Which colour?': 'Red' })
     expect(hub.seen).toHaveLength(2) // the mismatched try sent nothing
+    expect(hub.connections()).toBe(3)
   })
 
   test('answers go by position: two questions with the very same words each keep their own answer, and a long answer still arrives whole', async () => {

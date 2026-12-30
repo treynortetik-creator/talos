@@ -7,7 +7,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from test_note_privacy_failclosed import private, rule, block   # noqa: E402
 
-BREAK = "title: a: b"        # not valid YAML: with PyYAML installed the whole block stops being a mapping
 
 PROBES = {
     "folded-status": ["status: >-", "  archived"],

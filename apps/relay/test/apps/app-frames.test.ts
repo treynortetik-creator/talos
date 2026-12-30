@@ -1,6 +1,6 @@
 // MCP Apps AP2, the frame routes at the real relay: FakeApp in front, FakeBridge behind (spec M3.4, M4.6, M6.3).
 import { newUlid, verifyOwnerFrame } from '@talos-app/protocol'
-import { type FakeApp, type FakeBridge, type fakeClock, mkFrame, t } from '@talos-app/testkit'
+import { type FakeApp, type FakeBridge, mkFrame, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from '../core/harness.ts'
 import { kit } from '../core/helpers.ts'
@@ -27,26 +27,23 @@ async function sync(socket: FakeApp | FakeBridge) {
   await socket.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'in' })
 }
 
-async function world(opts: { bridge?: boolean; clock?: ReturnType<typeof fakeClock> } = {}) {
-  relay = await startTestRelay(opts.clock ? { clock: opts.clock } : {})
+async function world() {
+  relay = await startTestRelay()
   const k = kit(relay)
   const app = await k.connectedApp()
   const other = await k.connectedApp()
   open.push(app, other)
-  const bridge =
-    opts.bridge === false
-      ? null
-      : await k
-          .bridge({
-            pinnedDevices: {
-              [app.device.deviceId]: app.device.publicJwk,
-              [other.device.deviceId]: other.device.publicJwk,
-            },
-            autoReply: false,
-          })
-          .connect()
-  if (bridge) open.push(bridge)
-  return { relay, k, app, other, bridge: bridge as FakeBridge }
+  const bridge = await k
+    .bridge({
+      pinnedDevices: {
+        [app.device.deviceId]: app.device.publicJwk,
+        [other.device.deviceId]: other.device.publicJwk,
+      },
+      autoReply: false,
+    })
+    .connect()
+  open.push(bridge)
+  return { relay, k, app, other, bridge }
 }
 
 const toolsCall = (over: Record<string, unknown> = {}) => ({

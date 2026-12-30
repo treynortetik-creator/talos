@@ -16,17 +16,13 @@ talos_test_sandbox "$SB"
 export XDG_DATA_HOME="$SB/xdg" XDG_STATE_HOME="$SB/state" XDG_CONFIG_HOME="$SB/cfg"
 unset TALOS_NO_GAPLOG TALOS_GAP_LOG_OFF CHRONOS_RUN CHRONOS_CONFIG TALOS_RG
 
-mkagent() {   # $1 = dir, $2 = "stub" to put a recall.py that only records its environment
+mkagent() {   # $1 = dir
   local F="$1"; rm -rf "$F"; mkdir -p "$F/scripts/memory" "$F/hooks" "$F/wiki/concepts" "$F/wiki/personal" "$F/memory"
   : > "$F/.talos-version"
   cp "$KIT"/scripts/_*.py "$F/scripts/"; cp "$KIT/scripts/gap_log.py" "$F/scripts/" 2>/dev/null
   cp "$KIT"/scripts/memory/*.py "$F/scripts/memory/"; cp "$KIT/hooks/_talos_common.py" "$KIT/hooks/_talos_noteprivacy.py" "$F/hooks/"
   cp -R "$KIT/scripts/dream" "$F/scripts/dream"; rm -rf "$F/scripts/dream/tests"
-  if [ "${2:-}" = stub ]; then
-    printf 'import json, os, sys\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "env-seen.txt"), "w").write(os.environ.get("TALOS_NO_GAPLOG", "unset"))\nprint(json.dumps({"semantic": "live", "batch": {}}))\n' > "$F/scripts/recall.py"
-  else
-    cp "$KIT/scripts/recall.py" "$F/scripts/"
-  fi
+  cp "$KIT/scripts/recall.py" "$F/scripts/"
   printf -- '---\ntitle: Fleet vehicles\ntype: concept\nstatus: living\n---\n# Fleet vehicles\nThe delivery van needed new brake pads and an oil change at the shop in March 2026.\n' > "$F/wiki/concepts/fleet-vehicles.md"
   printf -- '---\ntitle: Quarterly budget\ntype: concept\nstatus: living\n---\n# Quarterly budget\nThe budget review happens in the first week of each quarter.\n' > "$F/wiki/concepts/quarterly-budget.md"
   printf -- '# Diary\nprivate words\n' > "$F/wiki/personal/diary.md"
@@ -146,7 +142,7 @@ print(len(fl), len(se))
 <<<"$out" grep -q 'evil\|"extra"' && no "an unknown key survived" || ok "unknown keys are dropped"
 
 # ---- the hostile log, end to end: shard 01 carries no raw tag (R1-3)
-H="$SB/agenth"; mkagent "$H" stub
+H="$SB/agenth"; mkagent "$H"
 HP() { ( cd "$H" && python3 -c "import sys; sys.path.insert(0, 'scripts'); import gap_log as g
 $1" 2>&1 ); }
 HLOG="$(HP 'print(g.log_path())')"; mkdir -p "$(dirname "$HLOG")"; cp "$LOG" "$HLOG"

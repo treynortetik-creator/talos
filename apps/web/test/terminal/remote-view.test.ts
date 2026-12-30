@@ -139,7 +139,6 @@ describe('remote session', () => {
   let session: TermSession
   let views: TermView[]
   let ops: Array<['reset'] | ['write', string] | ['resize', number, number]>
-  let visible = true
   const view = () => views[views.length - 1] as TermView
 
   beforeEach(() => {
@@ -147,7 +146,6 @@ describe('remote session', () => {
     client = createFakeClient({})
     views = []
     ops = []
-    visible = true
     session = new TermSession({
       client,
       sink: {
@@ -159,7 +157,6 @@ describe('remote session', () => {
         resize: (c, r) => void ops.push(['resize', c, r]),
       },
       onView: (v) => void views.push(v),
-      visible: () => visible,
     })
   })
   afterEach(() => {

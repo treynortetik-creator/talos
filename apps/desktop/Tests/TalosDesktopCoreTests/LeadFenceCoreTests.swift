@@ -33,7 +33,7 @@ final class FenceTree {
 
   /// The agent folder defines `talos-app` (with things a worker must never get); the owner's user scope has two servers, one with a secret;
   /// the thread folder has a project server and a local-scope one.
-  func standardServers(approve: [String] = [], disable: [String] = [], enableAll: Bool = false) throws {
+  func standardServers(approve: [String] = []) throws {
     try write(
       agentDir + "/.mcp.json",
       [
@@ -52,17 +52,15 @@ final class FenceTree {
           "github": ["command": "npx", "args": ["-y", "gh-mcp"], "env": ["GITHUB_TOKEN": Self.secret]],
           "notes": ["command": "notes-mcp"],
         ],
-        "projects": [cwd: projectEntry(approve: approve, disable: disable, enableAll: enableAll)],
+        "projects": [cwd: projectEntry(approve: approve)],
       ])
     try write(cwd + "/.mcp.json", ["mcpServers": ["local-db": ["command": "db-mcp", "args": ["--ro"]]]])
   }
 
   /// The owner's record for the thread folder in the global config: a local-scope server, and what he approved of the folder's .mcp.json.
-  func projectEntry(approve: [String], disable: [String], enableAll: Bool) -> [String: Any] {
+  func projectEntry(approve: [String]) -> [String: Any] {
     var e: [String: Any] = ["mcpServers": ["scoped": ["command": "scoped-mcp"]]]
     if !approve.isEmpty { e["enabledMcpjsonServers"] = approve }
-    if !disable.isEmpty { e["disabledMcpjsonServers"] = disable }
-    if enableAll { e["enableAllProjectMcpServers"] = true }
     return e
   }
 

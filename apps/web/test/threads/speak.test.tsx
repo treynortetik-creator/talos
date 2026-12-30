@@ -46,18 +46,11 @@ type Script = SpeakAnswer | Error | (() => SpeakAnswer | Promise<SpeakAnswer>)
 function rig(script: Script[]) {
   const base = createFakeClient()
   const calls: Array<{ messageId: string; threadId: string; fresh: boolean }> = []
-  const listeners = new Map<string, Set<(f: Record<string, unknown>) => void>>()
-  const fetched: string[] = []
   let i = 0
   const client = {
     ...base,
-    fetchMedia: (id: string) => void fetched.push(id),
-    onFrame: (type: string, l: (f: Record<string, unknown>) => void) => {
-      const set = listeners.get(type) ?? new Set()
-      set.add(l)
-      listeners.set(type, set)
-      return () => void set.delete(l)
-    },
+    fetchMedia: () => {},
+    onFrame: () => () => {},
     speak: {
       async request(a: { messageId: string; threadId: string; fresh: boolean }) {
         calls.push(a)
@@ -67,17 +60,7 @@ function rig(script: Script[]) {
       },
     },
   } as unknown as TalosClient
-  return {
-    client,
-    base,
-    calls,
-    fetched,
-    emit: (type: string, f: Record<string, unknown>) =>
-      act(() => {
-        for (const l of [...(listeners.get(type) ?? [])]) l(f)
-      }),
-    listenerCount: (type: string) => listeners.get(type)?.size ?? 0,
-  }
+  return { client, calls }
 }
 
 function mount(client: TalosClient, m: MessageT) {
@@ -91,7 +74,6 @@ function mount(client: TalosClient, m: MessageT) {
 }
 
 let plays = 0
-let playImpl: () => Promise<void>
 beforeEach(() => {
   vi.useFakeTimers()
   localStorage.clear()
@@ -99,7 +81,6 @@ beforeEach(() => {
   resetSpeak()
   history.pushState({}, '', '/')
   plays = 0
-  playImpl = () => Promise.resolve()
   // `paused` is honest: false from play() to pause(). A start that left it true would read as a play() that did not take.
   const going = new WeakSet<HTMLMediaElement>()
   vi.spyOn(HTMLMediaElement.prototype, 'paused', 'get').mockImplementation(function (this: HTMLMediaElement) {
@@ -109,9 +90,8 @@ beforeEach(() => {
     plays++
     going.add(this)
     this.dispatchEvent(new Event('play'))
-    const answer = playImpl()
     if (going.has(this)) this.dispatchEvent(new Event('playing'))
-    return answer
+    return Promise.resolve()
   })
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
     going.delete(this)

@@ -23,7 +23,6 @@ import {
   type FrameType,
   fromChronosChange,
   generateBridgeKey,
-  HEARTBEAT_FEATURE,
   type JwkP256T,
   newId,
   parseFrameText,
@@ -87,13 +86,8 @@ export type FakeBridgeOptions = {
   clockOffsetMs?: number
   /** Answer schedule frames from this adapter (and advertise 'schedules/1'). Without it they get scheduler_unavailable. */
   scheduler?: SchedulerAdapter
-  /** `hello.client.features`. Default: ['schedules/1'] when a scheduler is set, plus 'heartbeat/1' with `heartbeatTest`. */
+  /** `hello.client.features`. Default: ['schedules/1'] when a scheduler is set. */
   features?: string[]
-  /**
-   * Answer `heartbeat.test` (and advertise 'heartbeat/1'): the `result` of the `heartbeat.test_result`, or `{ error: code }`.
-   * The bridge acks at once, as the real one will (the test can take 150 s).
-   */
-  heartbeatTest?: (frame: Record<string, unknown>) => Record<string, unknown> | { error: string; message?: string }
   /**
    * Answers to the signed v2 reads, by frame type: the body of the answer frame (request_id is filled in), or
    * `{ error: code }`. Unset types get a valid empty answer.
@@ -375,12 +369,7 @@ export class FakeBridge {
   }
 
   get features(): string[] {
-    return (
-      this.opts.features ?? [
-        ...(this.opts.scheduler ? [SCHEDULES_FEATURE] : []),
-        ...(this.opts.heartbeatTest ? [HEARTBEAT_FEATURE] : []),
-      ]
-    )
+    return this.opts.features ?? [...(this.opts.scheduler ? [SCHEDULES_FEATURE] : [])]
   }
 
   // ---- schedules -----------------------------------------------------------------------------------------------
@@ -402,13 +391,7 @@ export class FakeBridge {
     }
     this.scheduleSeen.add(id)
     if (frame.type === 'heartbeat.test') {
-      const answer = this.opts.heartbeatTest?.(raw)
-      if (!answer) return err('scheduler_unavailable', 'This Mac cannot test a heartbeat.')
-      if ('error' in answer && typeof answer.error === 'string')
-        return err(answer.error, typeof answer.message === 'string' ? answer.message : answer.error)
-      this.send({ type: 'ack', ref: id })
-      void this.send({ type: 'heartbeat.test_result', request_id: raw.request_id, result: answer })
-      return
+      return err('scheduler_unavailable', 'This Mac cannot test a heartbeat.')
     }
     const sch = this.opts.scheduler
     if (!sch) return err('scheduler_unavailable', 'No scheduler is installed on this Mac.')

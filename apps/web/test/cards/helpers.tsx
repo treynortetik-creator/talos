@@ -111,17 +111,9 @@ export function renderWith(ui: ReactElement, client: FakeClient, route = '/', pa
 }
 
 /** Renders the card currently in the store (as WP6's timeline does), so resolves show up in the view. */
-export function LiveCard({
-  id,
-  threadName = 'General',
-  highlighted,
-}: {
-  id: string
-  threadName?: string
-  highlighted?: boolean
-}) {
+export function LiveCard({ id, threadName = 'General' }: { id: string; threadName?: string }) {
   const card = useTalos((s) => s.cards.find((c) => c.id === id))
-  return card ? <CardView card={card} threadName={threadName} {...(highlighted ? { highlighted } : {})} /> : null
+  return card ? <CardView card={card} threadName={threadName} /> : null
 }
 
 /** The card's own Send button. The composer's Send has the same name and is always on screen (since 2026-11-20). */

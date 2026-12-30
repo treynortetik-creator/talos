@@ -256,25 +256,13 @@ describe('report', () => {
     return { storage, client, ctl, ui }
   }
 
-  /** A relay stand-in that keeps the replay rule of apps/relay/src/core/problems.ts: an id already held is answered 202 and the new body is thrown away. */
-  function replayingRelay() {
-    const held = new Map<string, ProblemT>()
-    const state = { up: false, drops: 0 }
-    const post = async (p: ProblemT): Promise<PostResult> => {
-      if (!state.up) return { ok: false, network: true }
-      if (held.has(p.id)) state.drops++
-      else held.set(p.id, p)
-      return { ok: true }
-    }
-    return { held, state, post }
-  }
-
   describe("Report a problem: a saved report is the queue's, not the form's", () => {
     it('a send that failed and was NOT saved keeps its id, note and time, so the retry cannot file twice', async () => {
-      const relay = replayingRelay()
-      relay.state.up = true
       let t = Date.parse('2026-11-02T09:00:00Z')
-      const { ui, ctl } = world(relay.post, () => t)
+      const { ui, ctl } = world(
+        async () => ({ ok: true }),
+        () => t,
+      )
       render(ui(<ReportProblem />))
       await userEvent.click(screen.getByTestId('report-problem-open'))
       const note = screen.getByLabelText(/What were you doing/) as HTMLTextAreaElement

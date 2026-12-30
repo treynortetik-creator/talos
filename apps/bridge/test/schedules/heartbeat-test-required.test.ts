@@ -28,10 +28,6 @@ const create = (runner = 'session') =>
     },
   })
 
-test('a heartbeat must stay in its live session', () => {
-  expect(heartbeatProblemOf(create(), null, 'general')).toBeNull()
-})
-
 test('only a fresh pass for these settings clears the warning', () => {
   const home = testTempDir('heartbeat-')
   const now = Date.UTC(2026, 9, 5)

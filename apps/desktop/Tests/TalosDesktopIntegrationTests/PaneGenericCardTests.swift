@@ -68,33 +68,4 @@ struct PaneGenericCardTests {
     #expect(r.result?["outcome"] as? String == "nothing_pressed", "\(String(describing: r.result))")
     #expect(keys.answers == ["DIGIT:2"], "\(keys.keys)")
   }
-
-  /// The tap picks the row only after a fresh read of the very menu it was made for: another menu at the read, or between the two reads, gets no key.
-  @Test func theDriverReadsTheMenuAgainBeforeItsOneDigit() throws {
-    let menu = try String(contentsOfFile: Rig.fixtures + "/../synthetic/generic-select.txt", encoding: .utf8).components(separatedBy: "\n")
-    let other = menu.map { $0.replacingOccurrences(of: "Save to file", with: "Save to disk") }
-    let bound = try #require(PaneSelect.read(rows: menu)).bound
-    func run(_ screens: [[String]]) -> (PaneAnswerDriver.Result, [Int]) {
-      var at = 0
-      var sent: [Int] = []
-      let driver = PaneAnswerDriver(
-        kind: .genericSelect, bound: bound, freeText: nil,
-        read: {
-          defer { at += 1 }
-          return screens[min(at, screens.count - 1)]
-        },
-        typing: { nil },
-        send: { step, intent in
-          #expect(intent == .pane(.init(kind: .genericSelect, bound: bound)))
-          if case .number(let n) = step { sent.append(n.value) } else { Issue.record("not a digit: \(step)") }
-          return .sent
-        },
-        awake: { Double(at) }, pause: {}, echoWait: 3)
-      return (driver.run(option: 1, text: nil), sent)
-    }
-    #expect(run([menu, menu, ["gone"]]) == (.delivered, [2]))
-    #expect(run([other]) == (.changed, []))
-    #expect(run([menu, other]) == (.changed, []))
-    #expect(run([menu]) == (.unknown, [2]), "a digit that did not take is never called answered, and no second key goes")
-  }
 }

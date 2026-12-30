@@ -46,12 +46,10 @@ const thread = (id: string, extra: Record<string, unknown> = {}) => ({
 
 async function start(
   o: {
-    heartbeatAt?: string
     supervisorPid?: number
     lockPid?: number
     lockStart?: string
     orphan?: boolean // the SDK worker is a group leader whose parent is a shell, not this process
-    check?: boolean
   } = {},
 ) {
   h = await startHarness({
@@ -77,7 +75,7 @@ async function start(
       v: 1,
       supervisor: {
         pid: o.supervisorPid ?? process.pid,
-        heartbeat_at: o.heartbeatAt ?? new Date().toISOString(),
+        heartbeat_at: new Date().toISOString(),
         workers_supported: true,
       },
       threads: {
@@ -135,11 +133,10 @@ async function start(
   for (const id of ['sdk1', 'cli1', 'pane1', 'shared1']) {
     mkdirSync(join(h.home, 'workers', id), { recursive: true })
     writeFileSync(join(h.home, 'workers', id, 'nonce'), NONCE)
-    if (o.check !== false)
-      writeFileSync(
-        join(h.home, 'workers', id, 'project-check.json'),
-        JSON.stringify({ v: 1, ...sessionSettingsFolders(h.home, join(h.home, 'agent')) }),
-      )
+    writeFileSync(
+      join(h.home, 'workers', id, 'project-check.json'),
+      JSON.stringify({ v: 1, ...sessionSettingsFolders(h.home, join(h.home, 'agent')) }),
+    )
   }
   return h
 }
@@ -222,18 +219,8 @@ describe('the hub: a perm line from the SDK runner', () => {
     expect(cards(x)).toHaveLength(0)
   })
 
-  test.each([
-    {
-      name: 'a supervisor pane still owns sdk1',
-      registry: { threads: { sdk1: { state: 'live', tmux: 't-sdk1', cwd: '/work', pane_pid: 123 } } },
-      reason: 'not_owner',
-    },
-    {
-      name: 'the supervisor lists sdk1 as unavailable',
-      registry: { unreadable_threads: { sdk1: '{}' } },
-      reason: 'worker_unavailable',
-    },
-  ])('$name: answered none, no card', async ({ registry, reason }) => {
+  test('a supervisor pane still owns sdk1: answered none, no card', async () => {
+    const registry = { threads: { sdk1: { state: 'live', tmux: 't-sdk1', cwd: '/work', pane_pid: 123 } } }
     const x = await start()
     const path = join(x.home, 'workers.json')
     writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), ...registry }))
@@ -243,7 +230,7 @@ describe('the hub: a perm line from the SDK runner', () => {
     })
     await eventually(() => expect(reply !== undefined || cards(x).length > 0).toBe(true))
     expect(cards(x)).toHaveLength(0)
-    expect(reply).toMatchObject({ decision: 'none', reason })
+    expect(reply).toMatchObject({ decision: 'none', reason: 'not_owner' })
   })
 
   test.each([

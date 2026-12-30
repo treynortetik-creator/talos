@@ -16,25 +16,18 @@ const note = (id = 'bug-1'): Notification =>
     id,
   })
 
-function make(over: { emit?: (n: Notification) => Promise<void>; db?: Database; closing?: () => boolean } = {}) {
+function make(over: { emit?: (n: Notification) => Promise<void>; db?: Database } = {}) {
   const db = over.db ?? new Database(':memory:')
   const sent: Notification[] = []
-  let t = Date.parse('2026-11-24T10:00:00.000Z')
+  const t = Date.parse('2026-11-24T10:00:00.000Z')
   const wake = new MainWake({
     db,
     now: () => t,
     emit: over.emit ?? (async (n) => void sent.push(n)),
     log: nullLogger,
-    closing: over.closing ?? (() => false),
+    closing: () => false,
   })
-  return {
-    db,
-    wake,
-    sent,
-    advance: (ms: number) => {
-      t += ms
-    },
-  }
+  return { db, wake, sent }
 }
 
 describe('MainWake.fire', () => {

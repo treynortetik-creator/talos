@@ -84,11 +84,9 @@ function world() {
   return { root, install, origin, push, localCommit, head: () => sh(install, 'rev-parse', 'HEAD') }
 }
 
-const markDirs: string[] = []
 /** Makes `dir` leave a file in a fresh marker folder when git runs its fsmonitor or one of its hooks; returns the folder. */
 function arm(dir: string, via: 'hooks' | 'config' | 'hookspath' = 'hooks'): string {
   const marks = realpathSync(mkdtempSync(join(tmpdir(), 'talos-marks-')))
-  markDirs.push(marks)
   const fsm = join(marks, '..', `fsm-${marks.split('/').pop()}.sh`)
   // a well-formed answer (a token, no changed paths): an unhardened git that runs it still reads the status as clean
   writeFileSync(fsm, `#!/bin/sh\ntouch "${marks}/fsmonitor"\nprintf 'x\\000'\n`)
@@ -117,13 +115,13 @@ function arm(dir: string, via: 'hooks' | 'config' | 'hookspath' = 'hooks'): stri
 const marked = (marks: string) => readdirSync(marks).filter((n) => n !== 'hp')
 
 /** The git of a command goes through the real runner, with whatever extra arguments the code under test passes it (an environment). */
-function realGit(pnpmCode = 0) {
+function realGit() {
   const calls: string[][] = []
   const run = (cmd: string[], cwd: string, ...rest: unknown[]) => {
     calls.push(cmd)
     if (cmd[0] === 'git') return (runCommand as (...a: unknown[]) => { code: number; out: string })(cmd, cwd, ...rest)
     if (cmd[0] === process.execPath) return { code: 0, out: '' }
-    return { code: pnpmCode, out: '' }
+    return { code: 0, out: '' }
   }
   return { calls, run }
 }
@@ -374,7 +372,6 @@ describe('what git really reads is what is checked (review of audit #9)', () => 
       sh(seed, 'push', '-q', w.origin, 'HEAD:main')
     }
     const marks = realpathSync(mkdtempSync(join(tmpdir(), 'talos-marks-')))
-    markDirs.push(marks)
     const prog = (name: string, tail: string) => {
       const p = join(marks, '..', `${name}-${marks.split('/').pop()}.sh`)
       writeFileSync(p, `#!/bin/sh\ntouch "${marks}/${name}"\n${tail}\n`)
@@ -456,14 +453,13 @@ describe('the config denylist (configProblem), key by key', () => {
 })
 describe('the version read does not run a filter the checkout names', () => {
   /** A checkout whose config has a clean filter, applied to every file by .git/info/attributes, and whose index is stat-dirty. */
-  function filtered(extraKey: [string, string] = ['filter.x.clean', '']) {
+  function filtered() {
     const w = world()
     const marks = realpathSync(mkdtempSync(join(tmpdir(), 'talos-marks-')))
-    markDirs.push(marks)
     const script = join(marks, '..', `clean-${marks.split('/').pop()}.sh`)
     writeFileSync(script, `#!/bin/sh\ntouch "${marks}/filter"\ncat\n`)
     chmodSync(script, 0o755)
-    sh(w.install, 'config', extraKey[0], extraKey[1] || script)
+    sh(w.install, 'config', 'filter.x.clean', script)
     mkdirSync(join(w.install, '.git', 'info'), { recursive: true })
     writeFileSync(join(w.install, '.git', 'info', 'attributes'), '* filter=x\n')
     // a tracked file touched after the commit: its stat differs from the index, so describe --dirty has to read its content

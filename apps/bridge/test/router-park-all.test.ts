@@ -16,8 +16,8 @@ afterEach(async () => {
 type Limit = { kind: string; percent: number; resets_at?: string }
 const inMs = (ms: number) => new Date(Date.parse(NOW) + ms).toISOString()
 
-async function hub(o: { home?: string; clock?: ReturnType<typeof fakeClock>; timezone?: string } = {}) {
-  const clock = o.clock ?? fakeClock(NOW)
+async function hub() {
+  const clock = fakeClock(NOW)
   const thread = (id: string) => ({
     ...(loadExampleConfig('default').threads[0] as object),
     id,
@@ -26,10 +26,9 @@ async function hub(o: { home?: string; clock?: ReturnType<typeof fakeClock>; tim
   })
   const hh = await startHarness({
     clock,
-    ...(o.home ? { home: o.home } : {}),
     config: ((c: { threads: { id: string }[] }) => ({
       ...c,
-      timezone: o.timezone ?? 'UTC',
+      timezone: 'UTC',
       threads: [...c.threads, ...['trip', 'garden', 'books'].map(thread)],
       dedicated: { enabled: true, governor: { on: true } },
     })) as never,

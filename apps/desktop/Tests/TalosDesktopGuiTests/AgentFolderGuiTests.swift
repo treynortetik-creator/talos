@@ -42,13 +42,7 @@ private let stubInstall = """
   echo "run" >> "$(dirname "$0")/runs.log"
   all=" $* "  # the loop below shifts every argument away: what the case reads is kept first
   dir=""; while [ $# -gt 0 ]; do [ "$1" = --agent-dir ] && dir="$2"; shift; done
-  marker="${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-not-added.json"
   case "${STUB_MODE:-ok}" in
-    cleared) rm -f "$marker"; mkdir -p "$dir/memory"; echo "2.0.0" > "$dir/.talos-version"; echo "# default" > "$dir/CLAUDE.md"
-        echo '{"mcpServers":{"talos-app":{"command":"bun","args":["run","--cwd","/x","--silent","start"]}}}' > "$dir/.mcp.json"; exit 0 ;;
-    rerun) echo "The scheduler step failed (the scheduler's installer stopped; exit 12). Its output is above. Nothing else was changed in the agent folder." >&2
-           printf '\\nFAILED at "4/7 The agent (kit, default CLAUDE.md, first commit)": kit/install.sh --add-to-existing failed (its output is above). It does not copy or overwrite anything in the agent folder; fix the problem and run ./install.sh again with the same flags.\\n' >&2; exit 1 ;;
-    rerun12) echo "The scheduler step failed (exit 12)." >&2; exit 12 ;;
     ok) mkdir -p "$dir/memory"; echo "2.0.0" > "$dir/.talos-version"; echo "# default" > "$dir/CLAUDE.md"
         echo '{"mcpServers":{"talos-app":{"command":"bun","args":["run","--cwd","/x","--silent","start"]}}}' > "$dir/.mcp.json"; exit 0 ;;
     old) case "$all" in
@@ -56,10 +50,6 @@ private let stubInstall = """
               echo '{"mcpServers":{"talos-app":{"command":"bun","args":["run","--cwd","/x","--silent","start"]}}}' > "$dir/.mcp.json"; exit 0 ;;
          esac
          echo "Your agent folder $dir is from an older Talos and has to be updated to start. Nothing was changed. To update it, run: ./install.sh --agent-dir $dir --apply --yes" >&2; exit 10 ;;
-    notempty) echo "FAILED at \\"2/7 Agent folder\\": $dir exists, is not empty and is not a Talos agent. Nothing was touched." >&2; exit 1 ;;
-    synced) echo "refusing: $dir looks like cloud-synced storage. Two processes editing memory/ mid-sync corrupts it." >&2
-            echo "FAILED at \\"4/7\\": the kit installer failed before copying anything (its output is above)." >&2; exit 1 ;;
-    prereq) printf 'Cannot continue. Missing:\\n  - bun: install Bun 1.4.4 or newer: https://example.com/bun\\nInstall what is listed, then run ./install.sh again. Nothing was changed.\\n' >&2; exit 3 ;;
     partway) mkdir -p "$dir"; echo half > "$dir/CLAUDE.md"
              echo "FAILED at \\"4/7\\": The kit copy stopped part-way. $dir now holds a partial copy. Move it aside (for example: mv $dir $dir.partial) and run ./install.sh again." >&2; exit 1 ;;
   esac
@@ -76,7 +66,7 @@ final class World {
 
   let cfgHome: String
 
-  init(store: SettingsStore = MemoryStore(), realClone: Bool = false, mode: String = "ok", xdg: String? = nil) throws {
+  init(store: SettingsStore = MemoryStore(), realClone: Bool = false, mode: String = "ok") throws {
     cannotTakeTheKeyboard()
     home = TmuxWorld.root
     TmuxWorld.hookBundle()
@@ -111,7 +101,7 @@ final class World {
           e["STUB_MODE"] = modeBox
           if !real {  // the real bridge CLI (Adopt) keeps the machine's own HOME
             e["HOME"] = cfg
-            e["XDG_CONFIG_HOME"] = xdg
+            e["XDG_CONFIG_HOME"] = nil
           }
           return e
         }))
@@ -293,14 +283,6 @@ private enum TalosAppLocatorForTests {
 @MainActor
 @Suite("Agent folder: the clone and what setup keeps", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct AgentFolderCloneAndKeepGuiTests {
-  private func flow(_ w: World, repo: String) -> AgentFolderFlow {
-    var d = AgentFolderFlow.Deps(repoRoot: { repo }, environment: { var e = ProcessInfo.processInfo.environment; e["TALOS_APP_HOME"] = w.appHome; return e })
-    d.provision = { nil }  // a bad clone is skipped, so with nothing to download setup stops
-    let f = AgentFolderFlow(model: w.model, deps: d)
-    f.signedIn = true
-    return f
-  }
-
   @Test func chooseIntoAnotherFolderDropsTheOldSessionAndConfirmationButTheSameFolderKeepsThem() async throws {
     let w = try World(realClone: true)
     defer { w.cleanUp() }

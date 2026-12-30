@@ -20,11 +20,9 @@ import {
 setDefaultTimeout(t(60_000))
 
 let h = undefined as unknown as SchedHarness
-const extra: Array<() => Promise<void>> = []
 afterEach(async () => {
   await h?.stop()
   h = undefined as unknown as SchedHarness
-  for (const f of extra.splice(0)) await f().catch(() => {})
 })
 
 /** Every frame the relay sent before this has REACHED the bridge (it answers a ping at once, in order; its queues may still be working). */

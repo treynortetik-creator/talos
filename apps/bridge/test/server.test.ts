@@ -109,6 +109,7 @@ describe('stdio server', () => {
       })
       const r = await rig({ initialize })
       const sent = await r.app.sendMessage('general', 'sent while the dialog was open')
+      await waitFor(() => existsSync(join(r.home, 'bridge.pid')), BRIDGE_UP_MS, 'the bridge process to be up')
       await sleep(t(1500)) // timing-ok: negative window: a bridge that did not wait for initialize would be on the relay by now
       expect(r.relay.bridgeConnected).toBe(false)
       expect(r.claude.notifications).toHaveLength(0)

@@ -76,12 +76,10 @@ async function lead(home: string, relayUrl: string): Promise<Bridge> {
 }
 
 /** Main's live bridge with its hub, and the Trip thread's lead connected to it. */
-async function desk(home?: string, stage: (name: string) => void = () => {}) {
-  const hub = await startHarness({ config: withThreads, stage, ...(home ? { home } : {}) })
+async function desk() {
+  const hub = await startHarness({ config: withThreads })
   harnesses.push(hub)
-  stage('Main bridge up')
   await waitFor(() => existsSync(join(hub.home, 'run', 'hub.sock')))
-  stage('hub socket')
   const group = pgidOf(process.pid)
   // `ps` answers undefined when it is slow (3 s cap): never write that as a pane group, the hub would refuse the lead for good
   if (group === undefined) throw new Error('could not read this process group (ps timed out or failed)')
@@ -90,24 +88,19 @@ async function desk(home?: string, stage: (name: string) => void = () => {}) {
   writeFileSync(join(hub.home, 'workers', 'trip', 'nonce'), NONCE)
   const trip = await lead(hub.home, hub.relay.httpUrl)
   expect(await trip.startWorker()).toBe(true)
-  stage('lead welcomed')
   return { hub, trip }
 }
 
 /** The status file as the Mac app writes it (Swift's ISO8601DateFormatter: no fraction). */
-function writeCheck(
-  home: string,
-  o: { ageMs?: number; will_return?: boolean; reasons?: unknown[]; last?: unknown } = {},
-) {
-  const at = new Date(Date.now() - (o.ageMs ?? 0)).toISOString().replace(/\.\d{3}Z$/, 'Z')
+function writeCheck(home: string) {
+  const at = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
   writeFileSync(
     join(home, MAIN_RESTART_CHECK_FILE),
     JSON.stringify({
       v: 1,
       at,
-      will_return: o.will_return ?? true,
-      reasons: o.reasons ?? [],
-      ...(o.last === undefined ? {} : { last: o.last }),
+      will_return: true,
+      reasons: [],
     }),
   )
 }

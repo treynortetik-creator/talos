@@ -1,8 +1,8 @@
 // A push of refs/heads/burn, for real: a temp repo, a bare origin with main and burn, a real `git push` through the real pre-push
 // hook. burn gets the personal-data check of its commits and the checks-only step, never the heavy-lock gate (gate.sh --fast).
-// gate.sh is a stand-in that writes down its arguments, and scripts/heavy-lock.sh a stand-in that leaves a mark when it runs.
+// gate.sh is a stand-in that writes down its arguments.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -89,16 +89,12 @@ function setup() {
   ok(other, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
   ok(other, 'push', '-q', '--no-verify', 'origin', 'burn')
   scripts(other)
-  const mark = join(T, 'heavy-lock-ran')
   const stubs = () => {
     writeFileSync(join(other, 'scripts/gate.sh'), '#!/bin/sh\necho "GATE-ARGS $*" >&2\nexit 0\n')
-    // the mark's path comes from the environment: these stubs are committed, and a sandbox under a home folder is personal data
-    writeFileSync(join(other, 'scripts/heavy-lock.sh'), '#!/bin/sh\necho ran > "$PP_BURN_MARK"\nexit 0\n')
-    chmodSync(join(other, 'scripts/heavy-lock.sh'), 0o755)
   }
   stubs()
   spawnSync('bash', ['scripts/install-hooks.sh'], { cwd: other, env, encoding: 'utf8' })
-  const hook = { ...env, CHECK_EXTRA_RULES: list, PP_BURN_MARK: mark }
+  const hook = { ...env, CHECK_EXTRA_RULES: list }
   ok(other, 'checkout', '-q', 'burn')
   /** a new commit on burn in `other`, then a push of HEAD to `ref` (and any `more` refspecs) through the hook */
   const push = (ref: string, more: string[] = []) =>
@@ -106,14 +102,6 @@ function setup() {
       cwd: other,
       env: hook,
       encoding: 'utf8',
-    })
-  /** the hook alone, fed one new ref line as git would (a push of burn/x cannot reach this origin: it holds a branch named burn) */
-  const feed = (ref: string) =>
-    spawnAsync('bash', ['scripts/pre-push.sh', 'origin', origin], {
-      cwd: other,
-      env: hook,
-      encoding: 'utf8',
-      input: `refs/heads/${ref} ${ok(other, 'rev-parse', 'HEAD')} refs/heads/${ref} ${'0'.repeat(40)}\n`,
     })
   /** the hook alone for burn, as a push by URL: no refs/remotes/<url>/main here, and the remote's burn is the old ref */
   const feedByUrl = (oldSha: string) =>
@@ -123,7 +111,7 @@ function setup() {
       encoding: 'utf8',
       input: `refs/heads/burn ${ok(other, 'rev-parse', 'HEAD')} refs/heads/burn ${oldSha}\n`,
     })
-  return { T, other, ok, commit, push, feed, feedByUrl }
+  return { T, other, ok, commit, push, feedByUrl }
 }
 
 const mail = `mail ${['jo.smith', '@', 'gmail.com'].join('')}\n`

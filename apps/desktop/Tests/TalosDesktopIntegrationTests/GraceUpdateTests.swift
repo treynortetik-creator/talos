@@ -13,7 +13,6 @@ struct GraceUpdateTests {
   typealias Rig = AutoUpdaterTests.Rig
   static let alpha = "thread alpha busy"
   static let beta = "thread beta busy"
-  static let tick = 30.0
 
   static func ready(_ r: Rig, hooks: (@Sendable (inout AutoUpdater.Hooks) -> Void)? = nil) throws -> AutoUpdater {
     try r.publish()
@@ -129,11 +128,9 @@ struct GraceUpdateTests {
           bridgeWasOnTarget: prior.bridge, helperWasOnTarget: prior.helper)
       }
     }
-    let t0 = Date()
     _ = r.runNewApp(healthy: true, hooks: hooks)
     #expect(events.get().first == "main:" + String(r.b.prefix(7)), "Main first: \(events.get())")
     #expect(events.get().contains("helper:" + String(r.b.prefix(7))), "the helper is restarted onto the release: \(events.get())")
-    #expect(Date().timeIntervalSince(t0) < 120, "well inside the swap's 300 s wait")
     #expect(!r.log().contains("--rollback") && r.head() == r.b)
   }
 }

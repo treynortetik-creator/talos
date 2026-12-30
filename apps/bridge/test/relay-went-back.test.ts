@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from 'bun:test'
-import { generateBridgeKey, type WentBackT } from '@talos-app/protocol'
+import { generateBridgeKey } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { realClock } from '../src/clock.ts'
 import { createLogger } from '../src/log.ts'
@@ -43,11 +43,9 @@ const RealSocket = globalThis.WebSocket
 let h: Harness | undefined
 let client: RelayClient | undefined
 let kept: Map<string, string>
-let heard: WentBackT[]
 beforeEach(() => {
   FakeSocket.made = []
   kept = new Map()
-  heard = []
 })
 afterEach(async () => {
   await client?.stop()
@@ -61,11 +59,7 @@ const kv = { kvGet: (k: string) => kept.get(k), kvSet: (k: string, v: string) =>
 const memo = (relay = RELAY) => relaySeqMemo(kv, relay, log)
 
 /** One bridge start against a scripted relay: dials, gets a challenge, and its hello is returned. */
-async function dial(
-  seqMemo: RelaySeqMemo,
-  onRelayWentBack: (w: WentBackT) => unknown = (w) => void heard.push(w),
-  onReady = () => {},
-) {
+async function dial(seqMemo: RelaySeqMemo) {
   ;(globalThis as { WebSocket: unknown }).WebSocket = FakeSocket
   await client?.stop()
   const n = FakeSocket.made.length
@@ -78,7 +72,7 @@ async function dial(
     clock: realClock,
     log,
     seqMemo,
-    events: { onReady, onRelayWentBack, onFrame() {}, onBadFrame() {}, onDisconnect() {}, onSuperseded() {} },
+    events: { onReady() {}, onFrame() {}, onBadFrame() {}, onDisconnect() {}, onSuperseded() {} },
   })
   client.start()
   await waitFor(() => FakeSocket.made.length > n)
@@ -87,13 +81,12 @@ async function dial(
   await waitFor(() => ws.hello() !== undefined)
   return { ws, hello: ws.hello() }
 }
-const ready = (ws: FakeSocket, server_seq: number, went_back?: WentBackT) =>
+const ready = (ws: FakeSocket, server_seq: number) =>
   ws.deliver('ready', {
     session_id: 'sess_test',
     policy: { max_frame_bytes: 65536, ping_ms: 60_000 },
     server_seq,
     presence: { bridge_online: true, last_seen: null, queue_depth: 0 },
-    ...(went_back ? { went_back } : {}),
   })
 
 test('the highest number from ready, ack, pong and stored frames is named in the next start’s hello, and never goes down', async () => {

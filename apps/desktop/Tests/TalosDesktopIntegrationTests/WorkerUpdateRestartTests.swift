@@ -239,11 +239,11 @@ struct WorkerUpdateRestartTests {
     #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
     // the next start sits on a trust dialog nobody answers: never live, so given up after the park, the ready time and the extra
     try r.instructions("trip", "changed")
-    r.env["FAKE_SCENARIO"] = "worker-trust.sh"
+    r.env["FAKE_SCENARIO"] = "trust-dialog.sh"
     release.value = "r2"
     try r.status(governor: "ok")
     // timing-ok: the product's limit for a start, not a wait of the test
-    r.updatingManager(release: release, lines: said, giveUpExtra: 1, readyTimeout: 15)
+    r.updatingManager(release: release, lines: said, giveUpExtra: 1, readyTimeout: 6)
     r.mgr.startTicking()
     try #require(r.wait(20) { r.mgr.queue.sync { r.mgr.updateState.current?.id == "trip" } })
     #expect(r.wait(40) { r.mgr.queue.sync { r.mgr.updateState.current == nil } && !said.value.isEmpty },

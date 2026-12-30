@@ -215,8 +215,8 @@ struct ReviewD2TerminalTests {
 
   /// Same flow after the owner clicked the pane: a viewer re-attach behind tab 2 must not move the keyboard.
   @Test func aViewerReattachDoesNotTakeTheKeyboardFromTheSignInPane() async throws {
-    try await signInWorld { w, _ in
-      await w.run(0.5)
+    try await signInWorld { w, home in
+      #expect(await w.until(5) { allTerminalViews().contains { $0.process.running && !isViewer($0, w) } }, "the sign-in pane is up")
       let pane = try #require(allTerminalViews().first { $0.process.running && !isViewer($0, w) })
       w.window?.makeFirstResponder(pane)
       #expect(w.window?.firstResponder === pane)
@@ -226,7 +226,7 @@ struct ReviewD2TerminalTests {
       let same = w.window?.firstResponder === pane
       #expect(same, "the keyboard left the sign-in pane (OBSERVED: the window itself becomes first responder)")
       w.type("y\r")
-      await w.run(0.7)
+      #expect(await w.until(5) { FileManager.default.fileExists(atPath: home + "/answer") }, "the answer reached the sign-in pane's program")
       #expect(w.keys.isEmpty, "the pairing answer was typed into the live agent: \(w.keys.debugDescription)")
     }
   }

@@ -20,15 +20,14 @@ describe('card', () => {
   })
 
   function mount(views = [makeView()], client: FakeClient = createFakeClient()) {
-    const ui = (vs: typeof views) => (
+    const r = render(
       <ClientProvider client={client}>
-        {vs.map((v) => (
+        {views.map((v) => (
           <AppViewCard key={v.view_id} view={v} />
         ))}
-      </ClientProvider>
+      </ClientProvider>,
     )
-    const r = render(ui(views))
-    return { client, views, ...r, rerenderViews: (vs: typeof views) => r.rerender(ui(vs)) }
+    return { client, views, ...r }
   }
 
   const frames = () => Array.from(document.querySelectorAll('iframe'))
@@ -173,19 +172,19 @@ describe('host chip', () => {
     vi.restoreAllMocks()
   })
 
-  function mount(kind: 'message' | 'fullscreen' = 'message', text = 'Order 40 pizzas to 12 Elm St') {
+  function mount() {
     const answers: ChipAnswer[] = []
     render(
       <HostChip
-        kind={kind}
-        text={text}
+        kind="message"
+        text="Order 40 pizzas to 12 Elm St"
         label="Gremlin"
         container={null}
         onDecide={(a) => answers.push(a)}
         onClosed={() => {}}
       />,
     )
-    return { answers, send: screen.getByTestId(kind === 'message' ? 'app-message-send' : 'app-fullscreen-allow') }
+    return { answers, send: screen.getByTestId('app-message-send') }
   }
   const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
   const tap = (el: HTMLElement) => {

@@ -32,7 +32,6 @@ import {
   WS_CLOSE,
 } from '@talos-app/protocol'
 import { WebSocket, WebSocketServer } from 'ws'
-import { FakeBrowserViews } from './fake-relay-browser.ts'
 import { bridgeFrameRefusal, CARD_CLOSED_ON_MAC, cardProblem, RelayCards } from './fake-relay-cards.ts'
 import { RelayHttp } from './fake-relay-http.ts'
 import { FakePeers } from './fake-relay-peers.ts'
@@ -75,12 +74,9 @@ export class FakeRelay {
   get media() {
     return this.httpRoutes.media
   }
-  /** Org pages published over /bridge/pages, and a refusal a test can set (null = store). */
+  /** Org pages published over /bridge/pages. */
   get pages() {
     return this.httpRoutes.pages
-  }
-  refusePages(r: { status: number; body: unknown } | null) {
-    this.httpRoutes.pageRefusal = r
   }
   /** Replay buffer for bridge-bound frames, by frame id, in relay.seq order. */
   readonly buffer = new Map<string, BufferEntry>()
@@ -128,7 +124,6 @@ export class FakeRelay {
   private historyAskers = new Map<string, WebSocket>() // history page asker by request_id; the Mac's answer goes to it alone
   private appReqs = new Map<string, WebSocket>() // MCP apps: request_id -> asker; `app.response` goes only there, never stored
   private termViews = new Map<string, WebSocket>() // terminal views: term_id -> the one app socket it is bound to
-  private browser: FakeBrowserViews // the browser views (core/browser.ts): never stored or replayed
   bridgeFeatures: string[] = [] // what the Mac's hello listed
   private superseded = false // a replaced bridge was seen alive and no hello has found the slot empty since
   private lastAgents: Record<string, unknown> | undefined // the last session.agents snapshot, in `ready.session_agents`
@@ -139,7 +134,6 @@ export class FakeRelay {
     this.opts = opts
     this.host = opts.host ?? 'relay.example.com'
     this.config = opts.agentConfig ?? loadExampleConfig('default')
-    this.browser = new FakeBrowserViews(this, opts)
     this.cards = new RelayCards(() => (this.opts.now ?? Date.now)())
     this.peers = new FakePeers({
       now: () => (this.opts.now ?? Date.now)(),
@@ -200,7 +194,6 @@ export class FakeRelay {
   }
 
   async stop(): Promise<void> {
-    this.browser.stop()
     for (const s of this.sockets) s.terminate()
     this.appWss.close()
     this.bridgeWss.close()
@@ -297,41 +290,10 @@ export class FakeRelay {
   swallowAcks = false
   /** Once set, every `ready` to the bridge says so: this relay lost its data, or an earlier copy was put back. */
   wentBack?: { from_seq: number; to_seq: number }
-  /** While set, an `inbox.update` from an app is answered with this error code and is neither stored nor passed on. */
-  inboxError: string | null = null
-  /**
-   * While true, the relay's answer to an app's `inbox.update` (its ack, or the `inboxError` refusal) is not sent yet:
-   * it is on its way. `releaseInboxAnswers()` sends each one on the socket it came in on, while that socket is still
-   * open; `dropInboxAnswerSockets()` closes those sockets from the relay's side with the answers never sent. The whole
-   * handling waits, not only the answer: a change is stored, and ack-or-refusal is chosen from `inboxError`, at release.
-   * A dropped one was never handled by the relay at all.
-   */
-  holdInboxAnswers = false
-  private heldInboxAnswers: Array<{ ws: WebSocket; answer: () => void }> = []
-  /** How many app sockets are open on the relay's side. */
-  get appSocketCount() {
-    return this.appWss.clients.size
-  }
-  /** How many inbox answers are held. */
-  get heldInboxAnswerCount() {
-    return this.heldInboxAnswers.length
-  }
-  releaseInboxAnswers() {
-    this.holdInboxAnswers = false
-    for (const h of this.heldInboxAnswers.splice(0)) if (h.ws.readyState === WebSocket.OPEN) h.answer()
-  }
-  dropInboxAnswerSockets() {
-    this.holdInboxAnswers = false
-    for (const h of this.heldInboxAnswers.splice(0)) h.ws.terminate()
-  }
   /** The real relay forgets its seen ids after 8 days: this is that, without waiting. */
   forgetSeen() {
     this.seenClientMsg.clear()
     this.seenOwnerIds.clear()
-  }
-  /** Closes every app socket with a code and a reason, as the real relay does for a session that ended (4401). */
-  closeApps(code: number, reason = '') {
-    for (const c of this.appWss.clients) c.close(code, reason)
   }
   /** Simulates every app connection dropping without a close handshake. */
   dropApps() {
@@ -414,7 +376,6 @@ export class FakeRelay {
       clearTimeout(timer)
       if (this.bridge === ws) {
         this.bridge = null
-        this.browser.bridgeGone()
         this.broadcastPresence()
       }
     })
@@ -463,7 +424,6 @@ export class FakeRelay {
           clearTimeout(timer)
           this.bridgeFeatures = frame.client.features ?? []
           live?.close(WS_CLOSE.SUPERSEDED)
-          if (live) this.browser.bridgeGone()
           if (!live) this.superseded = false
           this.bridge = ws
           this.sendTo(
@@ -488,7 +448,7 @@ export class FakeRelay {
   }
 
   private onBridgeFrame(ws: WebSocket, frame: Frame, raw: Record<string, unknown>) {
-    if (frame.type.startsWith('browser.')) return this.browser.fromMac(frame, raw)
+    if (frame.type.startsWith('browser.')) return // the browser views are the real relay's: a Mac's frame about one is dropped
     switch (frame.type) {
       case 'ping':
         return this.sendTo(ws, 'to_bridge', mkFrame('pong', { nonce: frame.nonce }))
@@ -546,7 +506,6 @@ export class FakeRelay {
       case 'health.beat':
         return
       case 'error': {
-        if (frame.ref && this.browser.onError(frame.ref, raw)) return
         // The Mac refused a card.resolve before acting on it: the card is pending again, or expired if it lapsed, and the
         // apps are told (hub.ts rollbackRejectedResolve).
         const resolved = frame.ref ? this.resolveRefs.get(frame.ref) : undefined
@@ -714,7 +673,6 @@ export class FakeRelay {
       clearTimeout(timer)
       this.apps.delete(ws)
       this.limited.delete(ws)
-      this.browser.dropSocket(ws)
     })
     ws.on('message', (data) => {
       const text = data.toString()
@@ -787,7 +745,7 @@ export class FakeRelay {
   private onAppFrame(ws: WebSocket, frame: Frame, raw: Record<string, unknown>) {
     if (SCHEDULE_OWNER.has(frame.type)) return this.onScheduleFrame(ws, frame, raw)
     if (V2_READ.has(frame.type)) return this.onReadFrame(ws, frame, raw)
-    if (frame.type.startsWith('browser.')) return this.browser.fromApp(ws, frame, raw)
+    if (frame.type.startsWith('browser.')) return // likewise: no view is opened here
     // every term.* an app may send (the direction was checked as the frame was read)
     if (frame.type.startsWith('term.') && 'term_id' in frame) {
       if (frame.type === 'term.open') {
@@ -894,19 +852,11 @@ export class FakeRelay {
         return this.acceptOwnerFrame(ws, frame.id, raw)
       }
       case 'inbox.update': {
-        const answer = () => {
-          if (this.inboxError)
-            return this.error(ws, 'to_app', this.inboxError, 'The relay could not save that.', frame.id)
-          // The relay owns inbox state: store, ack, tell the owner's other devices. The bridge does not receive it.
-          const stamped = this.stamp(raw)
-          this.sendTo(ws, 'to_app', mkFrame('ack', { ref: frame.id, seq: (stamped.relay as { seq: number }).seq }))
-          for (const a of this.receivers('inbox.update', ws)) this.sendTo(a, 'to_app', stamped)
-        }
-        if (this.holdInboxAnswers) {
-          this.heldInboxAnswers.push({ ws, answer })
-          return
-        }
-        return answer()
+        // The relay owns inbox state: store, ack, tell the owner's other devices. The bridge does not receive it.
+        const stamped = this.stamp(raw)
+        this.sendTo(ws, 'to_app', mkFrame('ack', { ref: frame.id, seq: (stamped.relay as { seq: number }).seq }))
+        for (const a of this.receivers('inbox.update', ws)) this.sendTo(a, 'to_app', stamped)
+        return
       }
       case 'thread.read':
         for (const a of this.receivers('thread.read', ws)) this.sendTo(a, 'to_app', raw)

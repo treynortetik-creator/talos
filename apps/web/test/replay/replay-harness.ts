@@ -101,7 +101,6 @@ export const readyFrame = (extra: Record<string, unknown> = {}) =>
 
 export type Run = {
   client: SocketClient
-  sockets: typeof ScriptedSocket
   /** The most recent socket. */
   sock(): ScriptedSocket
   /** Lets promises, the signer and timers at the current fake time run until nothing more happens. */
@@ -109,10 +108,7 @@ export type Run = {
   stop(): void
 }
 
-/** `storage`: the device's storage, to load a page again on what an earlier run saved (a reload, a newer build). */
-export async function startRun(
-  opts: { pinned?: boolean; storage?: ReturnType<typeof createMemoryStorage> } = {},
-): Promise<Run> {
+export async function startRun(): Promise<Run> {
   counter = 0
   ScriptedSocket.all = []
   ScriptedSocket.log = []
@@ -120,7 +116,7 @@ export async function startRun(
   vi.setSystemTime(new Date(START_ISO))
   trackCrypto()
   const client = createSocketClient({
-    storage: opts.storage ?? createMemoryStorage(),
+    storage: createMemoryStorage(),
     WebSocketImpl: ScriptedSocket as unknown as typeof WebSocket,
     wsUrl: 'wss://relay.example.com/ws',
     backoff: { baseMs: 1000, maxMs: 4000, random: () => 0.5 },
@@ -131,7 +127,6 @@ export async function startRun(
   })
   const run: Run = {
     client,
-    sockets: ScriptedSocket,
     sock: () => ScriptedSocket.all[ScriptedSocket.all.length - 1] as ScriptedSocket,
     async settle() {
       // Real crypto finishes on a real macrotask; stop once nothing is sent and the state stops changing.
@@ -152,7 +147,7 @@ export async function startRun(
     },
   }
   await client.ensureDevice()
-  await client.start({ pinned: opts.pinned ?? true })
+  await client.start({ pinned: true })
   await run.settle()
   return run
 }

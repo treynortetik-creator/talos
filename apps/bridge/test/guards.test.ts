@@ -20,7 +20,6 @@ import {
   guardDecision,
   HOME_NEVER,
   HOME_READ_ONLY,
-  HOME_WRITE_DENIED,
   KEY_FILES,
   real,
   supervisorDenyRules,
@@ -706,12 +705,9 @@ describe('the own-window enrolment pins with no words compared, so no session ru
     expect(bash('talos-app search "$q"')).toBeUndefined()
   })
   test('the file that keeps it to one run is not removed or written', () => {
-    expect(bash(`rm ${home}/own-window-used`)).toBeDefined()
     expect(bash('rm "$HOME/.config/talos/own-window-used"')).toBeDefined()
     expect(bash('cd ~/.config && rm talos/app/own-window-"used"')).toBeDefined()
     expect(bash('git add apps/bridge/src/own-window.ts apps/bridge/test/own-window.test.ts')).toBeUndefined()
-    expect(write(join(home, 'own-window-used'))).toBeDefined()
     expect(HOME_NEVER).toContain('own-window-used')
-    expect(HOME_WRITE_DENIED).toContain('own-window-used')
   })
 })

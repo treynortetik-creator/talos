@@ -72,10 +72,8 @@ function boxWithClaimBy(owner: string): ChronosBox {
 
 const markers = (box: ChronosBox) => readdirSync(box.stateDir()).filter((f) => f.startsWith('failed-'))
 
-/** `owner` null: the bridge died before its note of the claim reached the disk, so only Chronos knows who holds the run. */
-async function startNext(box: ChronosBox, home: string, owner: string | null) {
-  const run = { id: 'daily-digest', ds: DS, fire_at: null, instance: owner, claimed_at: Date.parse(AFTER_0730) }
-  if (owner !== null) writeFileSync(join(home, 'schedules-meta.json'), JSON.stringify({ inflight: { [RUN]: run } }))
+/** The bridge died before its note of the claim reached the disk, so only Chronos knows who holds the run. */
+async function startNext(box: ChronosBox, home: string) {
   h = await startSched({ box, home, now: AFTER_0730, instance: 'bi_next' })
   const svc = h.bridge.ctx.schedules
   await waitFor(() => svc?.armed === true, 15_000, 'the schedule loops to arm') // armed = the start-up sweep has run
@@ -95,7 +93,7 @@ describe('orphan sweep only closes claims whose owner is gone', () => {
         record(home, 'bi_dead', deadPid(), 'Mon Jan  1 00:00:00 2024')
         record(home, 'bi_live', process.pid, psStart(process.pid))
         const box = boxWithClaimBy(owner)
-        await startNext(box, home, null) // armed = the start-up sweep has run
+        await startNext(box, home) // armed = the start-up sweep has run
         expect([owner, markers(box).length]).toEqual([owner, closed])
         await h?.stop()
         h = undefined

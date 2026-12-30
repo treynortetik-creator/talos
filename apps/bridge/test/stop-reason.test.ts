@@ -1,5 +1,5 @@
 // Why a thread session's agent stopped, from the end of its transcript (router/stop-reason.ts). The samples in test/fixtures/transcripts are
-// made-up content in Claude Code 2.1.332's record shapes, but refusal, real-run-overloaded and usage-limit are real records.
+// made-up content in Claude Code 2.1.332's record shapes, but refusal is a real record.
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -43,11 +43,8 @@ describe('the question rule', () => {
 })
 
 describe('the stuck rules', () => {
-  /** The sample's prompt, then `n` calls each with its own id and result; `input`/`output` vary the i-th call or result. */
-  const repeated = (
-    n: number,
-    vary: { input?: (i: number) => unknown; output?: (i: number) => unknown; pendingLast?: boolean } = {},
-  ) => {
+  /** The sample's prompt, then `n` calls each with its own id and result; `output` varies the i-th result. */
+  const repeated = (n: number, vary: { output?: (i: number) => unknown } = {}) => {
     const rs = rows(fixture('repeated-tool-call'))
     const isResult = (r: Record<string, unknown>) =>
       r.type === 'user' && Array.isArray((r.message as { content: unknown }).content)
@@ -60,9 +57,7 @@ describe('the stuck rules', () => {
       c.uuid = `00000000-0000-4000-8000-1000000000${String(i).padStart(2, '0')}`
       const use = (c.message as { content: Record<string, unknown>[] }).content[0] as Record<string, unknown>
       use.id = `toolu_run_${i}`
-      if (vary.input) use.input = vary.input(i)
       out.push(c)
-      if (vary.pendingLast && i === n - 1) break
       const res = structuredClone(result)
       res.uuid = `00000000-0000-4000-8000-2000000000${String(i).padStart(2, '0')}`
       const block = (res.message as { content: Record<string, unknown>[] }).content[0] as Record<string, unknown>

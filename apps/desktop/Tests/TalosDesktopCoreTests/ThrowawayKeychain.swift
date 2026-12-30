@@ -68,11 +68,6 @@ struct ThrowawayKeychain {
     guard st == errSecSuccess else { throw KeychainSetupError("SecKeychainUnlock: \(st)") }
   }
 
-  var settings: SecKeychainSettings? {
-    var s = SecKeychainSettings(version: UInt32(SEC_KEYCHAIN_SETTINGS_VERS1), lockOnSleep: true, useLockInterval: true, lockInterval: 0)
-    return SecKeychainCopySettings(keychain, &s) == errSecSuccess ? s : nil
-  }
-
   var isUnlocked: Bool {
     var status: SecKeychainStatus = 0
     guard SecKeychainGetStatus(keychain, &status) == errSecSuccess else { return false }

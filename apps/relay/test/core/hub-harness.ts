@@ -80,11 +80,8 @@ export type Replay = {
   bridgeKey: BridgeKeyPair
   /** Opens an app socket for a session; `pinned: false` is a device the Mac has not approved. */
   app(name: string, opts?: { deviceId?: string | null; pinned?: boolean }): { conn: FakeConn; at: Attached }
-  /** Opens a bridge socket and answers its challenge with `key` (default: the key the relay trusts). */
-  bridge(
-    name: string,
-    opts?: { key?: BridgeKeyPair; features?: string[]; badSig?: boolean },
-  ): Promise<{ conn: FakeConn; at: Attached }>
+  /** Opens a bridge socket and answers its challenge with the key the relay trusts. */
+  bridge(name: string, opts?: { features?: string[] }): Promise<{ conn: FakeConn; at: Attached }>
   /** Sends one frame text and waits until the hub has handled everything queued before it. */
   appSend(a: { conn: FakeConn; at: Attached }, frame: Record<string, unknown> | string): Promise<void>
   bridgeSend(a: { conn: FakeConn; at: Attached }, frame: Record<string, unknown> | string): Promise<void>
@@ -165,16 +162,12 @@ export async function startReplay(opts: { log?: Logger } = {}): Promise<Replay> 
         .find((e) => e.to === name && 'frame' in e && (e.frame as { type?: string }).type === 'challenge') as
         | { frame: { nonce: string; relay_host: string; server_time: number } }
         | undefined
-      const key = opts.key ?? bridgeKey
-      const sig = await signChallenge(
-        key.privateKey,
-        opts.badSig ? { ...challenge!.frame, nonce: 'not-the-nonce' } : challenge!.frame,
-      )
+      const sig = await signChallenge(bridgeKey.privateKey, challenge!.frame)
       at.onMessage(
         JSON.stringify(
           frame('hello', {
             role: 'bridge',
-            key_id: key.keyId,
+            key_id: bridgeKey.keyId,
             sig,
             client: { name: 'replay', version: '0', ...(opts.features ? { features: opts.features } : {}) },
             agent_config_rev: 0,

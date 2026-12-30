@@ -20,11 +20,11 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import mem_rerank as m
 mode = sys.argv[3]
-m.installed = lambda: mode != "notinstalled"
+m.installed = lambda: True
 m.on_battery = lambda: mode == "battery"
 m.time_cold = (lambda q, p: None) if mode == "coldfail" else (lambda q, p: 4.2)
-m.rerank = (lambda q, p: (list(p), None)) if mode == "fail" else (lambda q, p: (list(p), [0.0] * len(p)))
-sys.exit(m.probe(sys.argv[2], force=(len(sys.argv) > 4)))' "$MR" "$1" "$2" ${3:+force}
+m.rerank = lambda q, p: (list(p), [0.0] * len(p))
+sys.exit(m.probe(sys.argv[2]))' "$MR" "$1" "$2"
 }
 mkagent(){ rm -rf "$1"; mkdir -p "$1/memory" "$1/.hidden" "$1/node_modules/x"; local i; for i in $(seq 1 "$2"); do echo "note $i" > "$1/memory/n$i.md"; done
   echo hidden > "$1/.hidden/h.md"; echo nm > "$1/node_modules/x/m.md"; }

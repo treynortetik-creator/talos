@@ -66,9 +66,6 @@ export class RecordingBus implements Bus {
   revalidateApps() {
     this.revalidations++
   }
-  setBridgeOnline(v: boolean) {
-    this.online = v
-  }
 
   /** Parses `raw` (must be valid for the direction) and runs the handlers a module registered for its type. */
   async injectAppFrame(
@@ -99,9 +96,6 @@ export class RecordingBus implements Bus {
     const full: BridgeFrameContext = { keyId: '0000000000000000', raw, reply: (f) => void replies.push(f), ...ctx }
     for (const h of this.bridgeHandlers.get(parsed.frame.type) ?? []) await h(parsed.frame as never, full)
     return replies
-  }
-  handlersFor(type: string) {
-    return { app: this.appHandlers.get(type)?.length ?? 0, bridge: this.bridgeHandlers.get(type)?.length ?? 0 }
   }
 }
 

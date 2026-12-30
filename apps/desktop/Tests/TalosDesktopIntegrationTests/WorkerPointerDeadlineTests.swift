@@ -59,7 +59,7 @@ struct WorkerPointerDeadlineTests {
     try r.wake("trip")
     #expect(ticks(r, 15) { r.typedLines.count == 1 }, "\(r.why("trip"))")
     clock.advance(30)  // past the time an empty box is still a screen that has not caught up
-    #expect(!ticks(r, 2) { r.typedLines.count > 1 }, "the line was typed again after its Enter landed: \(r.typedLines)")
-    #expect(r.typedLines == [line])
+    for _ in 0..<6 { r.mgr.tickOnce() }
+    #expect(r.typedLines == [line], "the line was typed again after its Enter landed: \(r.typedLines)")
   }
 }

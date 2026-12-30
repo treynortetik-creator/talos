@@ -25,25 +25,11 @@ detach "$td/early.$n.pid"
 sleep 2.5
 printf '{"v":1,"thread_id":"%s","pid":%d,"at":"2026-10-30T00:00:00.000Z"}\n' "$TALOS_APP_WORKER_THREAD" "$$" > "$d/ready"
 # the turn's output goes on a row above the box (a dot at column 60 of row 1), never into the box the pointer is typed into
-# The tool the turn starts, in a session of its own as Claude Code starts a Bash command. FAKE_TOOL_SHAPE:
-#   zsh    /bin/zsh -c "<xsleep> 120; /bin/sleep 120"  a shell with a child whose environment is readable and one that is Apple's
-#   apple  /bin/zsh -c "/bin/sleep 120; /bin/sleep 121"  nothing in the group shows its environment (the nonce cannot find it)
-#   (none) one bare sleep, as before
-tool() {
-  case "${FAKE_TOOL_SHAPE:-bare}" in
-    zsh) own_session "$1" /bin/zsh -c "${FAKE_TOOL_BIN:-/bin/sleep} 120; /bin/sleep 120" ;;
-    apple) own_session "$1" /bin/zsh -c "/bin/sleep 120; /bin/sleep 121" ;;
-    *) detach "$1" ;;
-  esac
-}
+# The tool the turn starts, in a session of its own as Claude Code starts a Bash command: /bin/zsh -c "<xsleep> 120; /bin/sleep 120",
+# a shell with a child whose environment is readable and one that is Apple's.
+tool() { own_session "$1" /bin/zsh -c "${FAKE_TOOL_BIN:-/bin/sleep} 120; /bin/sleep 120"; }
 busy() { while fake_alive && [ ! -f "$td/turn-done" ]; do printf '\0337\033[1;60H.\0338'; sleep 0.1; done; }
-# FAKE_PLAN=1: the status row under the box says plan mode, as Claude Code's does
-box() {
-  if [ -n "${FAKE_PLAN:-}" ]; then
-    local rule='────────────────────────────────────────────────'
-    printf '%s\n\342\235\257\302\240 \n%s\n  \342\217\270 plan mode on (shift+tab to cycle)\n' "$rule" "$rule"; printf '\033[3A\033[3G'
-  else typing_box; fi
-}
+box() { typing_box; }
 printf '\033[2J\033[Hworking\n'; box
 if [ "${CLAUDE_CODE_RESUME_INTERRUPTED_TURN:-}" = "1" ]; then
   printf '%s %s\n' "$CLAUDE_CODE_RESUME_INTERRUPTED_TURN" "${CLAUDE_CODE_RESUME_REASON:-}" > "$td/rerun.$n"

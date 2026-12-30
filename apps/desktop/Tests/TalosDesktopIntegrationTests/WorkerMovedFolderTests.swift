@@ -8,8 +8,8 @@ import TalosSupervisor
 /// running already started a fresh one (`checkLaunchChanges`). Real private tmux and the fake claude.
 @Suite("Option C: a parked thread moved to another folder starts a new conversation", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerMovedFolderTests {
-  /// "trip" ran in `a` and is parked; the config now says `b` when `moveTo` is set, else still `a`.
-  private func parked(moveTo: Bool) throws -> (WorkerRig, old: String, b: String, log: NoticeLog) {
+  /// "trip" ran in `a` and is parked; the config now says `b`.
+  private func parked() throws -> (WorkerRig, old: String, b: String, log: NoticeLog) {
     let r = try WorkerRig(threads: ["trip"])
     r.env["FAKE_ARGV_DUMP"] = r.root + "/argv"  // each start's argv, numbered by the start count below
     r.env["FAKE_STATE_DIR"] = r.root + "/fake-state"
@@ -25,12 +25,12 @@ struct WorkerMovedFolderTests {
     let old = try #require(r.entry("trip")?.session_id)
     try r.wake("trip", action: "park", ids: [])
     #expect(r.go { r.state("trip") == "parked" }, "\(r.why("trip"))")
-    if moveTo { try r.writeConfig(maxLive: 3, threads: [("trip", b)]) }
+    try r.writeConfig(maxLive: 3, threads: [("trip", b)])
     return (r, old, b, log)
   }
 
   @Test func theWakeStartsAFreshConversationInTheNewFolderAndKeepsTheOldIdInItsHistory() throws {
-    let (r, old, b, log) = try parked(moveTo: true)
+    let (r, old, b, log) = try parked()
     defer { r.teardown() }
     try r.wake("trip")
     #expect(r.go { r.up("trip") }, "\(r.why("trip"))")

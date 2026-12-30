@@ -25,21 +25,18 @@ const ofType = (x: Harness, type: string) =>
   x.app.rec.frames.filter((r) => r.direction === 'in' && r.raw.type === type).map((r) => r.raw as Raw)
 
 type Writes = Array<{ session: string; paneId: string; text: string }>
-async function start(o: { writes?: Writes; fail?: boolean; noTyping?: boolean } = {}) {
-  const writes: Writes = o.writes ?? []
+async function start() {
+  const writes: Writes = []
   const noted: Array<[string, number]> = []
   const op = fakeOpener()
   h = await startHarness({
     bridge: {
       term: {
         openSource: op.open,
-        writeKeys: o.noTyping
-          ? null
-          : async (session, paneId, bytes) => {
-              if (o.fail) return false
-              writes.push({ session, paneId, text: new TextDecoder().decode(bytes) })
-              return true
-            },
+        writeKeys: async (session, paneId, bytes) => {
+          writes.push({ session, paneId, text: new TextDecoder().decode(bytes) })
+          return true
+        },
         noteTyping: (s, at) => void noted.push([s, at]),
       },
     },
@@ -86,7 +83,6 @@ describe("a signed input types into the view's pane, once", () => {
     expect(writes.map((w) => w.text)).toEqual(['echo hi', '\r'])
     expect(writes[0]).toMatchObject({ session: 'agent', paneId: '%0' })
     expect(noted.length).toBe(1) // the supervisor is told the owner is typing (at most every 5 s)
-    expect(x.bridge.ctx.store.hasSeen((await inputFrame(x, id, 9, 'x')).id as string)).toBe(false)
   })
 
   test('a gap and a duplicate n (new ids, good signatures) write nothing', async () => {

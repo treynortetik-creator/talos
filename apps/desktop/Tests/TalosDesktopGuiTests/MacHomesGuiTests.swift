@@ -59,10 +59,10 @@ struct QuitGuiTests {
     let d = TalosAppDelegate()
     #expect(d.applicationShouldTerminate(NSApp) == .terminateLater)
     w.clock += 14
-    await pump(0.5)
+    await pump(0.3)  // one poll is 0.2 s
     #expect(w.replies.isEmpty)
     w.clock += 2  // past 15 s on the monotonic clock
-    await pump(0.5)
+    _ = await pumpUntil(5) { !w.replies.isEmpty }
     #expect(w.replies == [true], "quit anyway")
   }
 
@@ -76,7 +76,7 @@ struct QuitGuiTests {
     w.clock += QuitCoordinator.powerOffWindow + 1
     #expect(d.applicationShouldTerminate(NSApp) == .terminateLater, "a normal quit afterwards stops the agent safely again")
     w.stopped = true
-    await pump(0.6)
+    _ = await pumpUntil(5) { !w.replies.isEmpty }
     #expect(w.replies == [true] && w.stops == 1)
   }
 }

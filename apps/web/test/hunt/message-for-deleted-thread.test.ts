@@ -38,17 +38,6 @@ const sync = (rev: number, extra: unknown[] = []) =>
 const reply = (thread_id: string, text: string) => mac.reply(thread_id, text)
 
 beforeEach(async () => {
-  window.matchMedia = ((q: string) => ({
-    matches: false,
-    media: q,
-    addEventListener() {},
-    removeEventListener() {},
-    addListener() {},
-    removeListener() {},
-    onchange: null,
-    dispatchEvent: () => false,
-  })) as unknown as typeof window.matchMedia
-  Element.prototype.scrollIntoView = () => {}
   r = await startTestRelay()
   mac = await kit(r).bridge({ autoReply: false }).connect()
   vi.stubGlobal(

@@ -6,5 +6,3 @@ import Foundation
 func jsonObject(_ text: String) -> [String: Any]? {
   (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
 }
-
-func envFlag(_ name: String) -> Bool { ProcessInfo.processInfo.environment[name] == "1" }

@@ -32,16 +32,17 @@ export const health = (over: Partial<SchedulerHealthT> = {}): SchedulerHealthT =
   issues: [],
   ...over,
 })
-export const issue = (
-  code: HealthIssueT['code'],
-  text: string,
-  fix: string | null = null,
-  severity: HealthIssueT['severity'] = 'error',
-  schedule_id: string | null = null,
-): HealthIssueT => ({ code, severity, text, fix, schedule_id, since: NOW_ISO })
+export const issue = (code: HealthIssueT['code'], text: string, fix: string | null = null): HealthIssueT => ({
+  code,
+  severity: 'error',
+  text,
+  fix,
+  schedule_id: null,
+  since: NOW_ISO,
+})
 export const snap = (over: Partial<ScheduleSnapshotT> = {}): ScheduleSnapshotT => ({ ...base, unreadable: [], ...over })
 
-export const hbConfig = (over: Record<string, unknown> = {}) =>
+export const hbConfig = () =>
   HeartbeatConfig.parse({
     schema: 'talos.heartbeat/1',
     mode: 'shadow',
@@ -67,5 +68,4 @@ export const hbConfig = (over: Record<string, unknown> = {}) =>
     mutes: [{ source: 'github', key: 'pr:example-org/example-repo#12', until: '2026-10-12T12:00:00.000Z' }],
     wake_cap_per_day: 3,
     run_timeout_s: 120,
-    ...over,
   })

@@ -48,7 +48,7 @@ struct ReviewD2ViewerTests {
     let v = attach(r, d)
     defer { v.terminate() }
     #expect(r.wait(5) { v.running })
-    usleep(UInt32(400_000 * waitScale))
+    #expect(r.wait(10) { !tmux(r, "list-clients").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, "the viewer attached")
     _ = tmux(r, "set-buffer", "--", "anything\r")
     #expect(v.typeDirectly(sgr(1, 10, 10)))
     usleep(60_000)

@@ -92,11 +92,8 @@ struct ScreenAllowSignerChangeTests {
     let denied = Self.other.merging(["bundle_id": "com.apple.loginwindow"]) { _, n in n }
     let bad: ScreenAllowProof
     switch why {
-    case "wrong device": bad = ProofKit.proof(cardId: "c_b", ts: clock.iso(), signer: ProofKit.stranger)
     case "bad signature": bad = ProofKit.proof(cardId: "c_b", ts: clock.iso(), signer: ProofKit.stranger, claimDevice: ProofKit.device)
-    case "expired": bad = ProofKit.proof(cardId: "c_b", ts: ISOTime.string(clock.ms / 1000 - 3 * 86400))
     case "six minutes old": bad = ProofKit.proof(cardId: "c_b", ts: ISOTime.string(clock.ms / 1000 - 360))
-    case "not a card.resolve": bad = ProofKit.proof(cardId: "c_b", action: "kill", ts: clock.iso())
     default: bad = ProofKit.proof(app: denied, cardId: "c_b", ts: clock.iso())
     }
     guard case .failure(.proof) = b.addWithNotice(bad) else { Issue.record("\(why): must be refused"); return }

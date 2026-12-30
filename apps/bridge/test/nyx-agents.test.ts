@@ -31,7 +31,7 @@ const thread = (id: string, extra: Record<string, unknown> = {}) => ({
 function fakeNyx(now: () => number) {
   const secrets = new Map<string, string>()
   const seen: string[] = []
-  const k = { down: false, locked: false, hold: undefined as Promise<void> | undefined }
+  const k = { locked: false, hold: undefined as Promise<void> | undefined }
   const guard = () => {
     if (k.locked) throw new Error('the secret store is locked')
   }
@@ -58,7 +58,6 @@ function fakeNyx(now: () => number) {
   const fetchFn = (async (url: string) => {
     const path = new URL(url).pathname
     seen.push(path)
-    if (k.down) throw new TypeError('Nyx is down')
     if (path === '/register') return new Response(JSON.stringify({ client_id: 'c1' }), { status: 201 })
     if (path === '/token') {
       await k.hold

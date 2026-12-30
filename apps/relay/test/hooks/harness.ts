@@ -31,7 +31,7 @@ export type Setup = {
     connId: string,
     secret: string,
     body: unknown,
-    over?: { id?: string; tsS?: number; headers?: Record<string, string> },
+    over?: { id?: string; headers?: Record<string, string> },
   ): Promise<Response>
   /** A raw POST with arbitrary headers. */
   post(
@@ -64,8 +64,6 @@ export function setup(
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(opts.random ? { random: opts.random } : {}),
     ...(opts.autoProcess !== undefined ? { autoProcess: opts.autoProcess } : {}),
-    ...(opts.bodyIdleMs !== undefined ? { bodyIdleMs: opts.bodyIdleMs } : {}),
-    ...(opts.bodyTotalMs !== undefined ? { bodyTotalMs: opts.bodyTotalMs } : {}),
   })
   hooks.register(f.services)
   stopTicking(f.services) // tests call tick() themselves
@@ -99,7 +97,7 @@ export function setup(
       const headers = signStandard({
         secret,
         id: over.id ?? `msg_${crypto.randomUUID()}`,
-        timestampS: over.tsS ?? Math.floor(f.clock.now() / 1000),
+        timestampS: Math.floor(f.clock.now() / 1000),
         body: raw,
       })
       return post(integration, connId, raw, { 'content-type': 'application/json', ...headers, ...over.headers })

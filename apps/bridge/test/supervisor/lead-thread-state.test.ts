@@ -151,21 +151,19 @@ describe('a thread is a lead only when the marker names it', () => {
 
 describe('the state home of a thread in a linked worktree', () => {
   type Rules = Record<string, string[]>
-  /** A checkout, its linked worktrees `own` and `trip`, and an agent folder that is on its own or (`agentIsMain`) is the checkout. */
-  const linked = (agentIsMain = false) => {
+  /** A checkout, its linked worktree `own`, and an agent folder of its own. */
+  const linked = () => {
     const root = realpathSync(testTempDir('talos-lead-worktree-'))
-    const [main, own, trip] = ['checkout', 'own', 'trip'].map((d) => join(root, d)) as [string, string, string]
-    const agentDir = agentIsMain ? main : join(root, 'agent')
+    const [main, own] = ['checkout', 'own'].map((d) => join(root, d)) as [string, string]
+    const agentDir = join(root, 'agent')
     mkdirSync(agentDir, { recursive: true })
-    for (const wt of [own, trip]) {
-      const admin = join(main, '.git', 'worktrees', wt === own ? 'own' : 'trip')
-      for (const d of [admin, wt]) mkdirSync(d, { recursive: true })
-      writeFileSync(join(admin, 'commondir'), '../..\n')
-      writeFileSync(join(wt, '.git'), `gitdir: ${admin}\n`)
-    }
+    const admin = join(main, '.git', 'worktrees', 'own')
+    for (const d of [admin, own]) mkdirSync(d, { recursive: true })
+    writeFileSync(join(admin, 'commondir'), '../..\n')
+    writeFileSync(join(own, '.git'), `gitdir: ${admin}\n`)
     /** Where the state file of a thread in `cwd` goes, with these deny rules by folder. */
-    const where = (cwd: string, parent: string | null, deny: Rules) => {
-      for (const d of [main, own, trip, agentDir]) {
+    const where = (cwd: string, deny: Rules) => {
+      for (const d of [main, own, agentDir]) {
         mkdirSync(join(d, '.claude'), { recursive: true })
         writeFileSync(
           join(d, '.claude', 'settings.local.json'),
@@ -174,9 +172,9 @@ describe('the state home of a thread in a linked worktree', () => {
       }
       const found = sessionSettingsFolders(cwd, agentDir)
       if ('problem' in found) throw new Error(found.problem)
-      return carriedFenceFolder(found.folders, parent, agentDir, 'trip', root)
+      return carriedFenceFolder(found.folders, null, agentDir, 'trip', root)
     }
-    return { root, main, own, trip, agentDir, fence: [`Edit(/${agentDir}/**)`], where }
+    return { root, main, own, agentDir, fence: [`Edit(/${agentDir}/**)`], where }
   }
   const refused = { refused: expect.stringContaining('cannot be placed') }
   // each form of rule that names <folder>/.talos-threads/trip.state.md from the folder it is anchored at
@@ -190,9 +188,9 @@ describe('the state home of a thread in a linked worktree', () => {
 
   it('a main checkout rule that denies the worktree’s state file refuses', () => {
     const l = linked()
-    expect(l.where(l.own, null, { [l.own]: l.fence })).toBe(l.own)
-    for (const r of FORMS) expect(l.where(l.own, null, { [l.own]: l.fence, [l.main]: [r] }), r).toMatchObject(refused)
+    expect(l.where(l.own, { [l.own]: l.fence })).toBe(l.own)
+    for (const r of FORMS) expect(l.where(l.own, { [l.own]: l.fence, [l.main]: [r] }), r).toMatchObject(refused)
     // a rule that names something else there changes nothing
-    expect(l.where(l.own, null, { [l.own]: l.fence, [l.main]: ['Edit(/docs/**)'] })).toBe(l.own)
+    expect(l.where(l.own, { [l.own]: l.fence, [l.main]: ['Edit(/docs/**)'] })).toBe(l.own)
   })
 })

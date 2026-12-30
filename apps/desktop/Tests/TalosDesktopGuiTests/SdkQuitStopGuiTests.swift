@@ -91,22 +91,18 @@ struct SdkQuitStopGuiTests {
 
   // MARK: #1655 quit, reopen, start
 
-  nonisolated static let quitMarker = "2026-12-15T01:11:00.000Z\nstopped-by: owner-quit\n"
-
-  /// The helper as it behaves: a taken `stop --quit` writes the owner-quit marker; a start (run as the owner, under a pty) is recorded and,
-  /// when `lifts`, removes the marker.
-  func helper(_ m: SupervisorController, calls: Calls, ptyStarts: Calls, lifts: Bool = true) {
+  /// The helper as it behaves: a start (run as the owner, under a pty) is recorded and removes the owner-quit marker.
+  func helper(_ m: SupervisorController, calls: Calls, ptyStarts: Calls) {
     let marker = m.workersHome + "/" + SdkMainStop.stopMarkerFile
     try? FileManager.default.removeItem(atPath: marker)
     let plain: SuperviseAgentRunner.Run = { argv, _, _ in
       calls.add(argv)
-      if argv.last == "--quit" { try? Data(Self.quitMarker.utf8).write(to: URL(fileURLWithPath: marker)) }
       return RunResult(status: 0, stdout: Data(), stderr: Data(), timedOut: false)
     }
     SuperviseAgentHost.shared.run = plain
     SuperviseAgentHost.shared.ownerRun = { argv, env, t in
       ptyStarts.add(argv)
-      if lifts { try? FileManager.default.removeItem(atPath: marker) }
+      try? FileManager.default.removeItem(atPath: marker)
       return plain(argv, env, t)
     }
   }

@@ -1,4 +1,3 @@
-// gate-reads: docs/SECURITY.md
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   linkSync,

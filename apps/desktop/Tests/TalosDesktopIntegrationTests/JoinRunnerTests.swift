@@ -28,15 +28,7 @@ struct JoinRunnerTests {
         { printf 'ARGS:'; printf ' [%s]' "$@"; printf '\\n'; env | grep -E '^(CLAUDECODE|CLAUDE_CODE_|TALOS_APP_WORKER_NONCE|TMUX)' | sed 's/=.*//' | sort | sed 's/^/ENV:/'; } > "$(dirname "$0")/seen"
         case "$*" in *"--link -"*) IFS= read -r line; printf '%s' "$line" > "$(dirname "$0")/stdin" ;; esac
         case "$FAKE_MODE" in
-          need_discard) echo '{"ok":false,"need":"discard_unfinished","why":"A change to this Mac'"'"'s server didn'"'"'t finish and can'"'"'t be finished on its own. Open Talos to clear it."}'; exit 1 ;;
-          need_undo) echo '{"ok":false,"need":"undo","why":"This Mac'"'"'s key and its server don'"'"'t match. Undo the last server change."}'; exit 1 ;;
-          need_rejoin) echo '{"ok":false,"need":"rejoin","why":"Join again with an invite from the server you want."}'; exit 1 ;;
-          need_odd) echo '{"ok":false,"need":"something_new","why":"A newer command says no."}'; exit 1 ;;
           ok) echo '{"ok":true,"host":"relay.example.com","fp":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"}' ;;
-          noisy) echo "connecting to relay.example.com with $FAKE_CODE" >&2; echo "starting"; echo '{"ok":true,"host":"relay.example.com","fp":"x"}' ;;
-          refused) echo '{"ok":false,"why":"This invite has expired. Ask the person who sent it for a new one."}'; exit 1 ;;
-          replace) echo '{"ok":false,"need":"replace","current_host":"a.example.com","why":"This Mac is already connected to a.example.com. Switching it to relay.example.com disconnects it from there."}'; exit 1 ;;
-          garbage) echo "Error: boom"; echo "    at main (/x/cli.js:1:1)"; exit 1 ;;
           leak) echo "bad code $FAKE_CODE https://relay.example.com/join#c=$FAKE_CODE" >&2; echo "oops $FAKE_CODE"; exit 1 ;;
         esac
         """
@@ -59,10 +51,10 @@ struct JoinRunnerTests {
     return p
   }
 
-  func run(_ mode: String, replace: Bool = false, timeout: Double = 20, plan p: JoinInvite.Plan? = nil) throws -> (JoinRun, Fake) {
+  func run(_ mode: String, replace: Bool = false, timeout: Double = 20) throws -> (JoinRun, Fake) {
     let f = try Fake()
     let env = Self.polluted.merging(["FAKE_MODE": mode, "FAKE_CODE": Self.code]) { a, _ in a }
-    let r = JoinRunner.join(command: [f.exe], env: env, plan: try p ?? plan(), replace: replace, timeout: timeout)
+    let r = JoinRunner.join(command: [f.exe], env: env, plan: try plan(), replace: replace, timeout: timeout)
     return (r, f)
   }
 
@@ -98,7 +90,7 @@ struct JoinRunnerTests {
   /// The limit runs from the spawn, and the fake must get as far as ignoring the polite stop and starting its child before it falls:
   /// on a loaded machine a shell takes seconds to start, so the limit is stretched by `waitScale` like every other wait here.
   @Test func aHangingCommandTimesOutAndEverythingItStartedEnds() throws {
-    let (r, f) = try run("hang", timeout: 4 * waitScale)
+    let (r, f) = try run("hang", timeout: 2 * waitScale)
     defer { f.remove() }
     #expect(r.outcome == .timedOut)
     #expect(r.details.contains("took too long"))

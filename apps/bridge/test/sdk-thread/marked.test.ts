@@ -46,14 +46,8 @@ describe('findMarked on macOS', () => {
   const world = (psEnv: (p: number[]) => Promise<{ code: number | null; stdout: string }>, psComm?: string) => {
     const w = linuxWorld({}, { platform: 'darwin' })
     w.selfPid = SELF
-    w.psEnv = async (p) => {
-      w.psEnvCalls.push(p)
-      return psEnv(p)
-    }
-    w.psComm = async (p) => {
-      w.psCommCalls.push(p)
-      return ps(psComm ?? p.map((x) => ` ${x} /usr/local/bin/node`).join('\n'))
-    }
+    w.psEnv = async (p) => psEnv(p)
+    w.psComm = async (p) => ps(psComm ?? p.map((x) => ` ${x} /usr/local/bin/node`).join('\n'))
     return w
   }
   // Our own row, as ps -E prints it where it shows environments (macOS up to 15): the bridge's HOME is among the words.

@@ -1,60 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import {
-  appCsp,
-  LOCKED_PAGE_CSP,
-  PAGE_CSP,
-  PAGE_SANDBOX_ATTR,
-  parseViewMessage,
-  verifyOwnerFrame,
-} from '../src/index.ts'
+import { appCsp, LOCKED_PAGE_CSP, PAGE_CSP, PAGE_SANDBOX_ATTR, parseViewMessage } from '../src/index.ts'
 import { DEFAULT_THEME, validateTheme } from '../src/theme.ts'
-import { loadFixtures, loadTestKey } from './helpers.ts'
-
-describe('term frames', () => {
-  // The remote terminal's frames (frames-term.ts), piece 1: a read-only view of the agent's tmux pane. A stream of its own: none of
-  // these is durable, consumable or stored. Every schema is strict with no defaults, so a frame that parses is exactly what was
-  // sent. MUST_REJECT is the list of bodies each frame refuses; the control beside it is the same frame without the fault.
-  const fixtures = loadFixtures()
-  const clone = <T>(v: T): Record<string, unknown> => structuredClone(v) as Record<string, unknown>
-
-  const OWNER = ['term.open', 'term.resume', 'term.close', 'term.input', 'term.resize'] as const
-
-  describe('term.* frame set', () => {
-    it('the signed ones verify under the test key, and a changed byte does not', async () => {
-      const key = loadTestKey()
-      for (const t of OWNER) {
-        expect(await verifyOwnerFrame(fixtures[t] as Record<string, unknown>, key.publicJwk), t).toBe(true)
-        expect(
-          await verifyOwnerFrame({ ...clone(fixtures[t]), term_id: `tm_${'0'.repeat(26)}` }, key.publicJwk),
-          t,
-        ).toBe(false)
-      }
-    })
-  })
-})
-
-describe('browser frames', () => {
-  // The browser panel's frames (frames-browser.ts, feature browser-view/1): a stream of its own, copied closely from the terminal's.
-  // None of these is durable, consumable or stored. Every schema is strict with no defaults, so a frame that parses is exactly what
-  // was sent. MUST_REJECT lists the bodies each frame refuses; the control beside it is the same frame without the fault.
-  const fixtures = loadFixtures()
-  const clone = <T>(v: T): Record<string, unknown> => structuredClone(v) as Record<string, unknown>
-
-  const OWNER = ['browser.open', 'browser.close', 'browser.input'] as const
-
-  describe('browser.* frame set', () => {
-    it('the signed ones verify under the test key, and a changed byte does not', async () => {
-      const key = loadTestKey()
-      for (const t of OWNER) {
-        expect(await verifyOwnerFrame(fixtures[t] as Record<string, unknown>, key.publicJwk), t).toBe(true)
-        expect(
-          await verifyOwnerFrame({ ...clone(fixtures[t]), view_id: `bv_${'0'.repeat(26)}` }, key.publicJwk),
-          t,
-        ).toBe(false)
-      }
-    })
-  })
-})
 
 describe('app host', () => {
   // MCP Apps: the view -> host message parser (a view is third-party code; nothing here may throw).

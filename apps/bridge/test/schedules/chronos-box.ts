@@ -114,27 +114,6 @@ export class ChronosBox {
     const cur = JSON.parse(readFileSync(this.configFile, 'utf8')) as Record<string, unknown>
     writeFileSync(this.configFile, JSON.stringify({ ...cur, ...extra }))
   }
-  /**
-   * Runs the real run script (bin/chronos-run.sh) for one job in the foreground, in the box's HOME with its fake `claude`.
-   * `extra` is the environment on top (FAKE_LOG, CHRONOS_POLL_S); an event run passes `event` = [file, hash, type].
-   */
-  runScript(id: string, ds: string, extra: Record<string, string> = {}, event?: [string, string, string]) {
-    const r = spawnSync('/bin/bash', [join(this.src, 'bin', 'chronos-run.sh'), id, ds, ...(event ?? [])], {
-      encoding: 'utf8',
-      env: {
-        PATH: process.env.PATH ?? '/usr/bin:/bin',
-        HOME: this.home,
-        TZ: this.tz,
-        CHRONOS_TEST_MODE: '1',
-        PYTHONPYCACHEPREFIX: PYCACHE,
-        CHRONOS_NOW: this.now,
-        CHRONOS_POLL_S: '1',
-        ...extra,
-      },
-      timeout: 60_000,
-    })
-    return { status: r.status ?? -1, out: r.stdout + r.stderr }
-  }
   api<T = Record<string, unknown>>(verb: string[], stdin?: unknown, now = this.now): T {
     const r = this.cli(['api', ...verb], stdin, now)
     return JSON.parse(r.out) as T
@@ -214,13 +193,5 @@ export class ChronosBox {
   }
   stateDir() {
     return join(this.home, '.chronos', 'state')
-  }
-  /** `chronos list`'s schedule column for a job (the ground truth for `when_text`). */
-  listedWhenText(id: string, now = this.now): string {
-    const line = this.cli(['list'], undefined, now)
-      .out.split('\n')
-      .find((l) => l.startsWith(id))
-    if (!line) throw new Error(`chronos list has no ${id}`)
-    return line.slice(25, 25 + 34).trim()
   }
 }

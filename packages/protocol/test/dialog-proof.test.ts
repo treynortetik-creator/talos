@@ -1,43 +1,12 @@
 // gate-reads: packages/protocol/fixtures/needs-you/* The proof an answer file carries and the check the Mac makes before it presses a key (dialog-files.ts lists the steps). The fixtures in fixtures/needs-you/ are what the Swift side is built against: real answers signed with the committed test device key, and the tampered ones a Mac must refuse. This is the reference check, run against them.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { type DialogVerifyEnv, type JwkP256T, verifyDialogAnswer } from '../src/index.ts'
-import { buildAnswerFixtures, LOGIN, QUESTION, TABS, TOOL, TRIP, USAGE } from './support/needs-you-fixtures.ts'
 
 const DIR = join(import.meta.dirname, '..', 'fixtures', 'needs-you')
 const read = (name: string): unknown => JSON.parse(readFileSync(join(DIR, name), 'utf8'))
 const NOW = Date.parse('2026-11-07T10:00:30.000Z')
-
-if (process.env.UPDATE_NEEDS_YOU_FIXTURES) {
-  await (async () => {
-    mkdirSync(DIR, { recursive: true })
-    const { files, pinned, deviceB } = await buildAnswerFixtures()
-    // UPDATE_NEEDS_YOU_FIXTURES=new writes only the files that are not there yet (the signatures are random per run: a rewrite changes every file)
-    const only = process.env.UPDATE_NEEDS_YOU_FIXTURES === 'new'
-    for (const [name, body] of Object.entries(files))
-      if (!only || !existsSync(join(DIR, name))) writeFileSync(join(DIR, name), `${JSON.stringify(body, null, 2)}\n`)
-    if (!only) {
-      writeFileSync(join(DIR, 'pinned-devices.json'), `${JSON.stringify(pinned, null, 2)}\n`)
-      writeFileSync(join(DIR, 'device-b.json'), `${JSON.stringify(deviceB, null, 2)}\n`)
-    }
-    const pane = (thread: string, d: typeof TRIP) => ({
-      thread,
-      dialog_id: d.id,
-      dialog_kind: d.kind,
-      subject: d.subject,
-      options: d.options,
-      ...(d.free_text === undefined ? {} : { free_text: d.free_text }),
-      ...(d.questions === undefined ? {} : { questions: d.questions }),
-    })
-    writeFileSync(join(DIR, 'pane-question.json'), `${JSON.stringify(pane('trip', QUESTION), null, 2)}\n`)
-    writeFileSync(join(DIR, 'pane-tool.json'), `${JSON.stringify(pane('trip', TOOL), null, 2)}\n`)
-    writeFileSync(join(DIR, 'pane-usage.json'), `${JSON.stringify(pane('trip', USAGE), null, 2)}\n`)
-    writeFileSync(join(DIR, 'pane-trip.json'), `${JSON.stringify(pane('trip', TRIP), null, 2)}\n`)
-    writeFileSync(join(DIR, 'pane-tabs.json'), `${JSON.stringify(pane('trip', TABS), null, 2)}\n`)
-    writeFileSync(join(DIR, 'pane-login.json'), `${JSON.stringify(pane('inbox2', LOGIN), null, 2)}\n`)
-  })()
-}
 
 const pinned = read('pinned-devices.json') as Record<string, JwkP256T>
 type Pane = {

@@ -67,19 +67,9 @@ export function snapshot(): Snap {
   }
 }
 
-/** The two clock readings leaksSince compares; a unit test passes its own, a runner never does. */
-export interface ClockReading {
-  wall: number
-  perf: number
-  /** absent in a unit test that only moves `wall` and `perf`: then the uptime check agrees with `perf` */
-  uptime?: number
-}
-
 /** Every leak since `snap`, one plain sentence each; empty when the process is as the file found it. */
-export function leaksSince(
-  snap: Snap,
-  at: ClockReading = { wall: Date.now(), perf: performance.now(), uptime: os.uptime() },
-): string[] {
+export function leaksSince(snap: Snap): string[] {
+  const at = { wall: Date.now(), perf: performance.now(), uptime: os.uptime() }
   const leaks: string[] = []
 
   let cwd: string | undefined
@@ -108,7 +98,7 @@ export function leaksSince(
   // A sleeping Mac stops `perf` but not the wall clock, so `perf` alone would call a nap a moved clock: the kernel's uptime, which
   // counts through sleep and which no clock stub touches, has to agree before it is one.
   const drift = at.wall - snap.wall - (at.perf - snap.perf)
-  const upDrift = at.uptime === undefined ? drift : at.wall - snap.wall - (at.uptime - snap.uptime) * 1000
+  const upDrift = at.wall - snap.wall - (at.uptime - snap.uptime) * 1000
   if (Math.abs(drift) > CLOCK_MOVED_MS && Math.abs(upDrift) > UPTIME_SLACK_MS) {
     const s = Math.round(Math.abs(drift) / 1000)
     leaks.push(`clock moved ${s} s ${drift > 0 ? 'ahead' : 'behind'}`)

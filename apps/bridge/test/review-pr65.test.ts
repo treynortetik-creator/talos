@@ -71,12 +71,7 @@ const myPgid = () => pgidOf(process.pid) as number
 
 const dedicatedConfig = (c: Record<string, unknown> & { threads: unknown[] }) => ({
   ...c,
-  threads: [
-    ...c.threads,
-    thread('trip', 'Trip', { session: 'dedicated' }),
-    thread('garden', 'Garden', { session: 'dedicated' }),
-    thread('shared_one', 'Shared'),
-  ],
+  threads: [...c.threads, thread('trip', 'Trip', { session: 'dedicated' })],
   dedicated: { enabled: true, governor: { on: true } },
 })
 
@@ -88,7 +83,7 @@ async function hub() {
   return h
 }
 
-async function startWorker(home: string, relayUrl: string, connect = true) {
+async function startWorker(home: string, relayUrl: string) {
   worker = await Bridge.create({
     env: loadEnv({
       TALOS_APP_HOME: home,
@@ -98,18 +93,16 @@ async function startWorker(home: string, relayUrl: string, connect = true) {
     }),
     logger: nullLogger,
   })
-  if (connect) {
-    const ok = await worker.startWorker()
-    expect(ok, `the worker was refused: ${JSON.stringify(worker.hubClient?.lastRefusal)}`).toBe(true)
-  }
+  const ok = await worker.startWorker()
+  expect(ok, `the worker was refused: ${JSON.stringify(worker.hubClient?.lastRefusal)}`).toBe(true)
   return worker
 }
 
 /** The real worker-side hub client, used the way any process in the pane group with the nonce could use it. */
-async function rawClient(home: string, threadId = 'trip') {
+async function rawClient(home: string) {
   const c = new HubClient({
     sockPath: join(home, 'run', 'hub.sock'),
-    threadId,
+    threadId: 'trip',
     nonce: NONCE,
     log: nullLogger,
     reconnectMs: 60_000,
@@ -128,8 +121,8 @@ const CARD_ARGS = {
   destination: [],
 }
 /** Main (the live bridge) raises a card in `threadId`; returns the card as the relay saw it. */
-async function mainCard(hh: Harness, threadId: string, args: Record<string, unknown> = {}) {
-  const r = await hh.bridge.callTool('card', { thread_id: threadId, ...CARD_ARGS, ...args })
+async function mainCard(hh: Harness, threadId: string) {
+  const r = await hh.bridge.callTool('card', { thread_id: threadId, ...CARD_ARGS })
   expect(r.isError, r.content[0]?.text).toBeFalsy()
   const id = /card (c_[0-9A-Z]+)/.exec(r.content[0]?.text ?? '')?.[1] as string
   const f = await hh.relay.expectFrame('card.create', (x) => x.card.id === id, { direction: 'from_bridge' })

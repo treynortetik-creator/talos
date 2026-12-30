@@ -44,17 +44,14 @@ async function afterQueue(x: Harness) {
 
 type Seen = Record<string, unknown>
 // The Mac app, as far as the bridge can tell. Its rule is the same: a pane Run runs only for a message id the owner's own click vouched
-// for (`witnessed`); anything else is refused and says why. `down` makes it answer like a socket nobody listens on.
-function macApp(witnessed: string[], opts: { down?: boolean; code?: string } = {}): Seen[] {
+// for (`witnessed`); anything else is refused and says why.
+function macApp(witnessed: string[]): Seen[] {
   const seen: Seen[] = []
   const used = new Set<string>()
   paneTransport.request = async (_ctx, req) => {
     // the channel probe is a request of its own (`pane_status`): the Mac app answers it while it is there
-    if (req.op === 'pane_status')
-      return opts.down ? { ok: false, code: 'not_running', text: '' } : { ok: true, body: { ok: true } }
+    if (req.op === 'pane_status') return { ok: true, body: { ok: true } }
     seen.push(req)
-    if (opts.down) return { ok: false, code: 'not_running', text: '' }
-    if (opts.code) return { ok: false, code: opts.code, text: '' }
     const id = String(req.client_msg_id)
     if (!witnessed.includes(id) || used.has(id))
       return { ok: false, code: 'no_witness', text: "your click in the Mac app didn't come with that Run" }

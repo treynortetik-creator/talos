@@ -15,7 +15,7 @@ let h: Harness
 let clock: ReturnType<typeof fakeClock>
 afterEach(() => h?.stop())
 
-function workers(over: Record<string, unknown> = {}) {
+function workers() {
   const entry = {
     state: 'live',
     session_id: null,
@@ -32,10 +32,7 @@ function workers(over: Record<string, unknown> = {}) {
     reads_control: true,
     subthreads_supported: true,
   }
-  writeFileSync(
-    join(h.home, 'workers.json'),
-    JSON.stringify({ v: 1, supervisor, threads: { trip: { ...entry, ...over } } }),
-  )
+  writeFileSync(join(h.home, 'workers.json'), JSON.stringify({ v: 1, supervisor, threads: { trip: entry } }))
 }
 
 /** A hub with a thread `trip` that has its own session. It does not look by itself: a test calls `look`. */

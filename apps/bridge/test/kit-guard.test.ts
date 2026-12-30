@@ -16,14 +16,14 @@ const plainWarning = (dir: string) =>
 
 type Row = { level: string; name: string; detail: string }
 
-function io(terminal = true) {
+function io() {
   const out: string[] = []
   const err: string[] = []
   return {
     out,
     err,
     io: {
-      isTerminal: terminal,
+      isTerminal: true,
       out: (l: string) => out.push(l),
       err: (l: string) => err.push(l),
       prompt: async () => 'n',
@@ -33,9 +33,8 @@ function io(terminal = true) {
   }
 }
 
-/** A folder with the bridge's .mcp.json entry and, as asked, a kit: 'v2' stamps .talos-version, 'v1' is a kit 1.x folder,
- * 'own' an owner's own project with the same four names and nothing of Talos (#2210). */
-function agent(kit: 'none' | 'v2' | 'v1' | 'own' | 'version-only' | 'claude-md-only'): string {
+/** A folder with the bridge's .mcp.json entry and, as asked, a kit: 'v2' stamps .talos-version, 'v1' is a kit 1.x folder. */
+function agent(kit: 'none' | 'v2' | 'v1'): string {
   const dir = tempHome('talos-agent-')
   writeFileSync(
     join(dir, '.mcp.json'),
@@ -43,10 +42,9 @@ function agent(kit: 'none' | 'v2' | 'v1' | 'own' | 'version-only' | 'claude-md-o
       mcpServers: { 'talos-app': { command: 'bun', args: ['run', '--cwd', '/x', '--silent', 'start'], env: {} } },
     }),
   )
-  if (kit === 'v2' || kit === 'version-only') writeFileSync(join(dir, '.talos-version'), '2.0.0\n')
-  if (kit === 'v2' || kit === 'v1' || kit === 'own' || kit === 'claude-md-only')
-    writeFileSync(join(dir, 'CLAUDE.md'), '# agent\n')
-  if (kit === 'v1' || kit === 'own') for (const d of ['memory', 'hooks', 'scripts']) mkdirSync(join(dir, d))
+  if (kit === 'v2') writeFileSync(join(dir, '.talos-version'), '2.0.0\n')
+  if (kit === 'v2' || kit === 'v1') writeFileSync(join(dir, 'CLAUDE.md'), '# agent\n')
+  if (kit === 'v1') for (const d of ['memory', 'hooks', 'scripts']) mkdirSync(join(dir, d))
   if (kit === 'v1') writeFileSync(join(dir, 'SETUP-INTERVIEW.md'), '# setup\n')
   return dir
 }

@@ -19,12 +19,11 @@ struct AutoUpdaterSetupTests {
 
   /// The old app (setup unfinished, Main down) swaps; the Main questions are never asked.
   static func unfinishedSwap(
-    _ r: Rig, asked: AutoUpdaterTests.Box<Int> = .init(0), more: (@Sendable (inout AutoUpdater.Hooks) -> Void)? = nil,
-    healthWait: Double? = nil
+    _ r: Rig, asked: AutoUpdaterTests.Box<Int> = .init(0), more: (@Sendable (inout AutoUpdater.Hooks) -> Void)? = nil
   ) throws -> AutoUpdater {
     try r.publish()
     r.setupDone.set(false)
-    let u = r.updater(realSwap: true, options: { if let healthWait { $0.healthWait = healthWait } }, hooks: { h in
+    let u = r.updater(realSwap: true, hooks: { h in
       h.healthy = { [asked] in asked.edit { $0 += 1 }; return false }
       h.sdkMainUp = { [asked] in asked.edit { $0 += 1 }; return false }
       h.mainCanRestart = { [asked] in asked.edit { $0 += 1 }; return false }

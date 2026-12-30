@@ -4,6 +4,7 @@
 
 import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
 import {
+  type CSSProperties,
   createContext,
   type ReactNode,
   useCallback,
@@ -29,6 +30,7 @@ import { MediaStatus } from './MediaStatus.tsx'
 import { isMarkdownAtt, isTextAtt } from './markdownDoc.ts'
 import { mediaHref, mediaPageUrl, mediaUrl, NearContext, removedAfterDays, useMediaGate, useMediaSrc } from './media.ts'
 import { PdfPreview } from './PdfPreview.tsx'
+import { pictureSize, rememberPicture } from './pictureSizes.ts'
 import { DeliveryNoteView, ShareButton } from './ShareButton.tsx'
 import { formatSpeed, nextSpeed } from './speed.ts'
 import { TextFileCard } from './TextFileCard.tsx'
@@ -80,8 +82,17 @@ export function useVoiceOrder(messages: MessageT[]): VoiceOrder {
 }
 
 // ---- image ---------------------------------------------------------------------------------------------------------
+/** The box a picture of this size will have (max-h-72 and max-w-full, its own shape kept), held until it has loaded. */
+function placeOf(att: AttachmentRefT): CSSProperties | undefined {
+  const size = pictureSize(att)
+  if (!size) return undefined
+  const [w, h] = size
+  return { width: `min(${w}px, ${(18 * w) / h}rem)`, aspectRatio: `${w} / ${h}` }
+}
+
 export function ImageAttachment({ att, onOpen }: { att: AttachmentRefT; onOpen: (att: AttachmentRefT) => void }) {
   const { src, onError, state, relayFull, retry } = useMediaSrc(att)
+  const [place, setPlace] = useState(() => placeOf(att))
   if (state !== 'ok')
     return (
       <div className="block max-w-full rounded-card border border-line bg-surface-2 p-4 text-sm text-text-2">
@@ -108,8 +119,11 @@ export function ImageAttachment({ att, onOpen }: { att: AttachmentRefT; onOpen: 
         src={src}
         alt={att.name}
         onError={onError}
-        width={att.width}
-        height={att.height}
+        onLoad={({ currentTarget: img }) => {
+          rememberPicture(att, img.naturalWidth, img.naturalHeight)
+          setPlace(undefined)
+        }}
+        style={place}
         className="max-h-72 max-w-full object-contain"
         loading="lazy"
       />

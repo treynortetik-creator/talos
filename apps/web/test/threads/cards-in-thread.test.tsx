@@ -5,7 +5,6 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetEditDrafts, saveEditDraft } from '../../src/features/cards/editDrafts.ts'
 import { resetComposer, useComposerStore } from '../../src/features/composer/composerStore.ts'
-import type { FindRequest } from '../../src/features/find/ThreadFind.tsx'
 import { lastReplyText } from '../../src/features/native/companion.ts'
 import { resetFailedTaps, shownChoicesIds } from '../../src/features/threads/ChoiceButtons.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
@@ -50,29 +49,21 @@ describe('cards fold', () => {
     const client = setup({ cards })
     client.store.setState((s) => ({ ...s, messages: { general: [msg('old', 'agent', 1)] } }))
     const ref = createRef<HTMLDivElement>()
-    const thread = (visit: number, find?: FindRequest) => (
+    render(
       <ClientProvider client={client}>
         <MemoryRouter>
-          <Timeline threadId="general" visit={visit} scrollRef={ref} onOpenItem={vi.fn()} find={find} />
+          <Timeline threadId="general" visit={1} scrollRef={ref} onOpenItem={vi.fn()} />
         </MemoryRouter>
-      </ClientProvider>
+      </ClientProvider>,
     )
-    const { rerender } = render(thread(1))
     await screen.findAllByRole('button', { name: /^Send / })
     const rows = (f: (m: MessageT[]) => MessageT[]) =>
       act(() => client.store.setState((s) => ({ ...s, messages: { general: f(s.messages.general ?? []) } })))
     return {
-      openAgain: () => rerender(thread(2)),
-      find: (on: boolean) =>
-        rerender(thread(1, on ? { ask: 1, host: null, phone: false, onClose: vi.fn() } : undefined)),
-      client,
-      add: (c: CardT) => act(() => client.store.setState((s) => ({ ...s, cards: [...s.cards, c] }))),
       send() {
         rows((m) => [...m, msg('mine', 'owner')])
         rows((m) => m.map((x) => (x.id === 'm_mine' ? msg('mine', 'owner', 2) : x)))
       },
-      sendMore: () => rows((m) => [...m, { ...msg('more', 'owner'), created_at: at(58) }]),
-      answer: () => rows((m) => [...m, msg('answer', 'agent', 3)]),
     }
   }
   const shown = (c: CardT) => document.getElementById(`card-${c.id}`)?.closest('.hidden') === null

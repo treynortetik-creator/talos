@@ -69,17 +69,16 @@ describe('sheet', () => {
     cleanup()
     vi.useRealTimers()
     vi.unstubAllGlobals()
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
   })
 
-  const mount = (client = createFakeClient(), open = true) => {
-    const ui = (o: boolean) => (
+  const mount = () => {
+    const client = createFakeClient()
+    render(
       <ClientProvider client={client}>
-        <CurtainSheet threadId="general" open={o} onOpenChange={() => {}} />
-      </ClientProvider>
+        <CurtainSheet threadId="general" open={true} onOpenChange={() => {}} />
+      </ClientProvider>,
     )
-    const r = render(ui(open))
-    return { client, r, setOpen: (o: boolean) => r.rerender(ui(o)) }
+    return { client }
   }
   const settle = async (ms = 0) => {
     await act(async () => {

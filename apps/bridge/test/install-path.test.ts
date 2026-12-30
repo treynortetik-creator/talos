@@ -65,7 +65,7 @@ describe('an install on the real CLI', () => {
   })
 
   test('an older Bun is refused before anything is written, with how to upgrade', () => {
-    const bin = fakeBunDir(true, '1.3.11')
+    const bin = fakeBunDir('1.3.11')
     const home = tempHome()
     const r = install({ home, path: `${bin}:/usr/bin:/bin`, args: ['--bin-dir', bin] })
     expect(r.code).toBe(1)

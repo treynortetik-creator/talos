@@ -29,7 +29,7 @@ const manifest: VoiceManifest = {
 }
 
 type Log = { fetched: string[]; ran: string[][] }
-const mkDeps = (o: Partial<VoiceDeps> & { bodies?: Record<string, string>; sampleOk?: boolean } = {}) => {
+const mkDeps = (o: Partial<VoiceDeps> & { bodies?: Record<string, string> } = {}) => {
   const log: Log = { fetched: [], ran: [] }
   const bodies = {
     'https://x.test/uv.tar.gz': UVTAR,
@@ -54,7 +54,6 @@ const mkDeps = (o: Partial<VoiceDeps> & { bodies?: Record<string, string>; sampl
         writeFileSync(join(rest[1] as string, 'bin', 'python'), '')
       }
       if (rest[0] === '/kit/kokoro_tts.py') {
-        if (o.sampleOk === false) return { ok: false, stderr: 'no model' }
         writeFileSync(rest[rest.length - 2] as string, 'RIFFsample')
       }
       return { ok: true }

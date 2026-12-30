@@ -21,7 +21,7 @@ check() { local want=$1; shift; local got
 check 2 "sed -i 's/a/b/' file.txt"
 check 2 "cd x && sed -i 's/a/b/g' src/a.ts"
 check 0 "sed -i '' 's/a/b/' f"
-( export TALOS_BSD_SED_FORCE=0; got=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"sed -i \"s/a/b/\" f"}}))' | PATH="$SB/gnu:$PATH" python3 "$H" 2>/dev/null; echo $?)
+( export TALOS_BSD_SED_FORCE=0
   mkdir -p "$SB/gnu"; printf '#!/bin/sh\nexit 0\n' > "$SB/gnu/sed"; chmod +x "$SB/gnu/sed"
   got=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"sed -i \"s/a/b/\" f"}}))' | PATH="$SB/gnu:$PATH" python3 "$H" 2>/dev/null; echo $?)
   [ "$got" = 0 ] ) && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "  FAIL guard did not stand down when sed on PATH is not /usr/bin/sed"; }

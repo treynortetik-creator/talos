@@ -28,18 +28,15 @@ export const ID = '11111111-2222-3333-4444-555555555555'
 export const X = '/nohome/alex/Dante/.claude'
 export const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 
-export function world(
-  o: { runtime?: 'cli' | 'sdk'; login?: Record<string, string>; env?: Record<string, string>; initFails?: string } = {},
-) {
+export function world(o: { login?: Record<string, string>; initFails?: string } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'talos-cfgdir-'))
   roots.push(home)
   const cfg: Record<string, unknown> = {
     agent_dir: home,
     claude_path: process.execPath,
-    main: { runtime: o.runtime ?? 'sdk' },
+    main: { runtime: 'sdk' },
     args: ['--model', 'sonnet'],
     session: { id: ID, conversation_seen: true },
-    ...(o.env ? { env: o.env } : {}),
   }
   const save = () => writeFileSync(join(home, 'supervisor.json'), JSON.stringify(cfg))
   save()

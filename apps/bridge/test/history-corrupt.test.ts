@@ -120,8 +120,8 @@ function indexCheckOutcome(path: string): { rows?: string[]; code?: string; fts?
 function garbleSearchIndex<O extends { rows?: string[]; code?: string }>(
   path: string,
   accept: (o: O) => boolean,
-  check: (path: string) => O = checkOutcome as (path: string) => O,
-  offsets: number[] = [200, 2000],
+  check: (path: string) => O,
+  offsets: number[],
 ): O {
   const blocks = (() => {
     const db = new Database(path)

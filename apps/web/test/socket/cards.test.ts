@@ -115,12 +115,8 @@ describe('card cache', () => {
     card_id: c.id,
     created_at: c.created_at,
   })
-  /** `n` cards created 10 days ago, finished at once. */
-  const oldDone = (n: number, thread = 'general') =>
-    Array.from({ length: n }, (_, i) => card(ago(10, i * 60_000), thread)).map((c) => ({
-      card: c,
-      frames: [create(c), update(c, { state: 'done' })],
-    }))
+  /** `n` cards created 10 days ago. */
+  const oldDone = (n: number) => Array.from({ length: n }, (_, i) => ({ card: card(ago(10, i * 60_000)) }))
 
   describe('catchup.reset', () => {
     it('keeps a card this device only guessed had expired, so the decision that follows lands on it', async () => {

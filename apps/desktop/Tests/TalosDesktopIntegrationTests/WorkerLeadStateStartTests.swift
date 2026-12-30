@@ -9,13 +9,13 @@ import TalosTestSupport
 /// other thread there is still seeded and told the state file's absolute path. The Linux twin is lead-thread-state.test.ts.
 @Suite("Worker starts outside the agent folder: a lead's state is its BOARD.md", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerLeadStateStartTests {
-  func rig(lead: Bool, markerThread: String = "trip") throws -> (WorkerRig, folder: String) {
+  func rig() throws -> (WorkerRig, folder: String) {
     let r = try WorkerRig(threads: ["trip"], maxLive: 3)
     r.hookSource = Rig.hookSource
     r.makeManager()
     let folder = r.root + "/home/trip"
     try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-    if lead { try "{\"thread\":\"\(markerThread)\"}\n".write(toFile: folder + "/.talos-lead", atomically: true, encoding: .utf8) }
+    try "{\"thread\":\"trip\"}\n".write(toFile: folder + "/.talos-lead", atomically: true, encoding: .utf8)
     try """
     {"default_thread":"general","dedicated":{"enabled":true,"max_live":3},"threads":[{"id":"general","kind":"fixed"},{"id":"trip","name":"trip","kind":"fixed","session":"dedicated","session_opts":{"cwd":"\(folder)"}}]}
     """.write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
@@ -31,7 +31,7 @@ struct WorkerLeadStateStartTests {
   func argv(_ r: WorkerRig) -> String { ((try? String(contentsOfFile: r.log, encoding: .utf8)) ?? "").replacingOccurrences(of: "\\/", with: "/") }
 
   @Test func aLeadIsNotSeededAStateFileAndIsToldItsBoardAndItsHookNamesTheBoard() throws {
-    let (r, folder) = try rig(lead: true)
+    let (r, folder) = try rig()
     defer { r.teardown() }
     r.mgr.startTicking()
     try r.wake("trip")

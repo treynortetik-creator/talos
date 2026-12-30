@@ -33,8 +33,9 @@ struct OnboardingReadinessGuiTests {
     let claude = try fakeClaude(dir)
     var waitingForStatus = false
     var signedIn: Bool?
+    let signIn = ClaudeSignInCoordinator()
     let (co, _, _, h) = base.make(
-      provisions: [.ok], signedIn: false, claude: claude, autoStart: false, sdk: true, pollLimit: 10, settledPoll: 60,
+      provisions: [.ok], signedIn: false, signIn: signIn, claude: claude, autoStart: false, sdk: true, pollLimit: 10, settledPoll: 60,
       factsOverride: {
         guard FileManager.default.fileExists(atPath: dir + "/code") else { return .fake(signedIn: false) }
         waitingForStatus = true
@@ -49,7 +50,7 @@ struct OnboardingReadinessGuiTests {
     co.windowClosed()
     co.windowOpened()
     #expect(co.flow.signIn != .waiting, "the window's sign-in was cancelled with it")
-    await pump(0.5)
+    #expect(await pumpUntil(5) { !signIn.isRunning })  // the cancelled sign-in has ended
     co.actions.signIn()
     #expect(await pumpUntil(10) { co.extras.signInWantsCode })
     co.actions.submitCode("ABC")

@@ -1,4 +1,4 @@
-// gate-reads: scripts/release-cut.sh scripts/release-carry.sh scripts/release-cut-world.ts scripts/leftover-check.sh scripts/check-no-personal.sh scripts/denylist.generic.txt scripts/export-public.sh scripts/*noci* apps/desktop/scripts/*noci* apps/desktop/scripts/make-dmg.sh apps/desktop/scripts/release-app.sh apps/desktop/scripts/release-notarize.sh scripts/release-jobs.sh scripts/gate/side-by-side.sh scripts/ci-runner/green.sh scripts/publish-public.sh
+// gate-reads: scripts/release-cut.sh scripts/release-carry.sh scripts/release-cut-world.ts scripts/leftover-check.sh scripts/check-no-personal.sh scripts/denylist.generic.txt scripts/export-public.sh scripts/*noci* apps/desktop/scripts/*noci* apps/desktop/scripts/make-dmg.sh apps/desktop/scripts/release-app.sh apps/desktop/scripts/release-notarize.sh scripts/release-jobs.sh scripts/private-list.sh scripts/gate/side-by-side.sh scripts/ci-runner/green.sh scripts/publish-public.sh
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -121,7 +121,7 @@ describe('resume', () => {
       expect(() => w.pubRef(`refs/tags/${TAG}`)).toThrow()
     }
     w.wr('publish-fails')
-    refused(await w.cut(), 4, /release-publish\.sh --rc --dry-run refused/)
+    refused(await w.cut(), 4, /release-publish\.sh --rc refused/)
     rmSync(join(w.state, 'publish-fails'))
     expect((await w.cut()).status).toBe(0)
     for (const arch of ['arm64', 'universal']) expect(count(w.calls(), `submit ${arch}`)).toBe(1)

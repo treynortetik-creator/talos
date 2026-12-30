@@ -27,7 +27,7 @@ function fakeMac() {
     TALOS_TEST_SHIM_PYTHON: join(stubs, 'python3'),
     TALOS_TEST_SHIM_GIT: join(stubs, 'git'),
   }
-  return { root, ran, env }
+  return { root, env }
 }
 
 describe('the permission hook python3', () => {

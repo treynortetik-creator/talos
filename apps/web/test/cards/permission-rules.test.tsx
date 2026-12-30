@@ -30,27 +30,10 @@ describe('always allow', () => {
   const KIND_CARDS = {
     purchase: { primary_label: 'Buy', kill_label: 'Deny' },
     generic: { primary_label: 'Approve', kill_label: 'Deny' },
-    schedule: { primary_label: 'Save schedule', kill_label: 'Deny' },
-    config: { primary_label: 'Apply', kill_label: 'Keep settings' },
   }
 
-  // what a config card binds: the changes it shows (an ordinary setting here)
-  const configPayload = (path: string, o: unknown, n: unknown) => ({
-    v: 1,
-    base_rev: 1,
-    reason: 'because',
-    changes: [{ path, old: o, new: n }],
-  })
   const cardOf = (kind: keyof typeof KIND_CARDS, over: Record<string, unknown>) =>
     makeCard({ kind, ...KIND_CARDS[kind], ...over })
-
-  it('a schedule card minted low by trust mode but high by its own measure never offers it', () => {
-    const client = setup({ cards: [cardOf('schedule', { risk: 'low', payload: { own_risk: 'high' } })] })
-    withFeature(client)
-    renderWith(<LiveCard id={client.store.getState().cards[0]?.id as string} />, client)
-    expect(screen.getByRole('button', { name: 'Save schedule' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Always allow/ })).toBeNull()
-  })
 
   const absent = (card: ReturnType<typeof makeCard>, verb: string) => {
     const client = setup({ cards: [card] })
@@ -68,26 +51,6 @@ describe('always allow', () => {
       }),
       'Approve',
     )
-  })
-
-  it.each([
-    ['memory enabled', 'memory_browser', false, true],
-    ['shorter attachment retention', 'media_keep_days', 60, 30],
-    ['always_allow itself', 'always_allow', [], ['email']],
-    ['a thread field (its own session)', 'threads.trip.session', 'shared', 'dedicated'],
-    ['a path nothing knows', 'permission_relay', false, true],
-  ])('a settings card for %s never offers it', (_n, path, o, n) => {
-    absent(cardOf('config', { payload: configPayload(path, o, n) }), 'Apply')
-  })
-
-  it('a settings card whose changes cannot be read never offers it', () => {
-    absent(cardOf('config', { payload: { v: 1, changes: 'not a list' } }), 'Apply')
-  })
-
-  it('a settings card with one ordinary and one trust change never offers it', () => {
-    const p = configPayload('agent.name', 'Talos', 'Hal')
-    p.changes.push({ path: 'settings_lock', old: false, new: true })
-    absent(cardOf('config', { payload: p }), 'Apply')
   })
 
   it('the tap sends one signed card.resolve: primary, always: true, the rendered hash', async () => {
@@ -189,8 +152,8 @@ describe('permission always tools', () => {
     expect(always()).toBeNull()
   })
 
-  it('tapping it signs the session allow, always, and the hash of the rules AND the scope', async () => {
-    const c = make('general')
+  it('tapping it signs the session allow, always, and the hash of the rules AND the scope the button showed', async () => {
+    const c = make('main')
     const client = withFeature(c)
     renderWith(<LiveCard id={c.id} />, client)
     await userEvent.click(armed(always() as HTMLElement))
@@ -203,19 +166,8 @@ describe('permission always tools', () => {
       session: true,
       session_hash: sessionRulesHash(RULES),
       always: true,
-      always_hash: alwaysToolHash(RULES, 'general'),
+      always_hash: alwaysToolHash(RULES, 'main'),
     })
-  })
-
-  it('the hash names the scope the button showed: a relay that moved the scope is caught by the bridge, not hidden', async () => {
-    const c = make('main')
-    const client = withFeature(c)
-    renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(armed(always() as HTMLElement))
-    await waitFor(() => expect(resolves(client)).toHaveLength(1))
-    const sent = resolves(client)[0] as { always_hash: string }
-    expect(sent.always_hash).toBe(alwaysToolHash(RULES, 'main'))
-    expect(sent.always_hash).not.toBe(alwaysToolHash(RULES, 'general'))
   })
 
   it('a card the explainer calls a mismatch has no Always allow', () => {

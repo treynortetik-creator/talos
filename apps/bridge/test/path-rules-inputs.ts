@@ -5,7 +5,6 @@ import {
   agentScriptDenyRules,
   fenceDenyRules,
   settingsFileRules,
-  stateFileAllowRules,
   stateFileDenyRules,
   workerFilesDenyRules,
 } from '../src/supervisor/worker-policy.ts'
@@ -22,11 +21,9 @@ export function allPathRules(): Record<string, string[]> {
     fenceDenyRules: fenceDenyRules(H),
     workerFilesDenyRules: workerFilesDenyRules(H),
     settingsFileRulesDeny: s.deny,
-    settingsFileRulesAsk: s.ask,
     settingsFileRulesFenceOffDeny: off.deny,
     settingsFileRulesFenceOffAsk: off.ask,
     agentScriptDenyRules: agentScriptDenyRules(A, U),
-    stateFileAllowRules: stateFileAllowRules(A, 'research'),
     stateFileDenyRules: stateFileDenyRules(A, 'research'),
     leadSettingsLight: leadSettings({
       profile: 'light',

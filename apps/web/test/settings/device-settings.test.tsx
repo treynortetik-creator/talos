@@ -41,18 +41,12 @@ describe('device row', () => {
     bridge_online: true,
   })
 
-  function mount(
-    list: unknown[] | (() => Promise<Response>),
-    session: ReturnType<typeof me>,
-    localKeyId: string | null = null,
-  ) {
+  function mount(list: unknown[], session: ReturnType<typeof me>, localKeyId: string | null = null) {
     vi.stubGlobal(
       'fetch',
       vi.fn(
-        typeof list === 'function'
-          ? list
-          : async () =>
-              new Response(JSON.stringify(list), { status: 200, headers: { 'content-type': 'application/json' } }),
+        async () =>
+          new Response(JSON.stringify(list), { status: 200, headers: { 'content-type': 'application/json' } }),
       ),
     )
     useSession.setState({ status: 'authed', me: session, offline: false })

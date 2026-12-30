@@ -50,8 +50,6 @@ class FakeMac {
   seen: Array<Record<string, unknown>> = []
   proofs: Array<Record<string, string>> = []
   running = true
-  /** The line the Mac adds to an allow reply when it started a new list. */
-  notice: string | undefined
   constructor(private readonly pinned: () => Record<string, JwkP256T>) {}
 
   async answer(req: Record<string, unknown>): Promise<ScreenAnswer> {
@@ -92,7 +90,7 @@ class FakeMac {
         this.allowed.add(b.payload.screen_allow.bundle_id)
         return {
           ok: true,
-          body: { bundle_id: b.payload.screen_allow.bundle_id, ...(this.notice ? { notice: this.notice } : {}) },
+          body: { bundle_id: b.payload.screen_allow.bundle_id },
         }
       }
       default:
@@ -118,9 +116,9 @@ class FakeMac {
   }
 }
 
-async function start(o: { features?: string[]; dedicated?: boolean } = {}) {
+async function start(o: { dedicated?: boolean } = {}) {
   h = await startHarness({
-    relay: { relayFeatures: o.features ?? ['schedules/1', CONFIG_PROPOSE_FEATURE] },
+    relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] },
     config: (c) => {
       const general = c.threads[0]
       if (!o.dedicated || !general) return c

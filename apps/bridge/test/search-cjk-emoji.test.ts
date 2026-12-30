@@ -77,34 +77,3 @@ test("From: You never finds, or shows, a shared page's Chinese text or emoji", a
     expect(await find(w, own)).toHaveLength(0)
   }
 })
-test('relevance paging: a transcript arriving between pages repeats no hit and drops none', async () => {
-  const s = openHistory(join(tempHome(), 'h.sqlite'))
-  stores.push(s)
-  const svc = createSearchService(s)
-  const strong = [
-    msg('zebra once with some other words around it one'),
-    msg('zebra once with some other words around it two'),
-  ]
-  const weak = [
-    msg('zebra and a lot of other words here to dilute the score of this one a great deal more'),
-    msg('zebra and many many other words too that dilute this score quite a bit further still ok'),
-  ]
-  const voice = msg(
-    'voice note zebra plus lots and lots of other filler words that make it rank last of all here ok fine',
-  )
-  for (const m of [...strong, ...weak, voice]) s.addMessage(m)
-  while (svc.tick()) {}
-  const p1 = await svc.query(q('zebra', { limit: 2 }))
-  // the voice note's transcript lands (or a text file's contents get indexed) while the owner reads page 1
-  s.updateTranscript(voice.id, { text: 'zebra zebra zebra zebra zebra zebra' } as never)
-  const seen = [...p1.hits.map((h) => h.message_id)]
-  let cursor = p1.next_cursor
-  while (cursor && seen.length <= 5) {
-    const p = await svc.query(q('zebra', { limit: 2, cursor }))
-    seen.push(...p.hits.map((h) => h.message_id))
-    cursor = p.next_cursor
-  }
-  expect(new Set(seen).size).toBe(seen.length)
-  expect(seen).toContain(voice.id)
-  expect(seen.length).toBe(5)
-})

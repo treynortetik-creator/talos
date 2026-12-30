@@ -26,27 +26,26 @@ function setup() {
   for (const f of ['ci-runner.sh', 'ci-runner/alert.sh', 'ci-runner/gh-account.sh', 'lead-inbox.sh', 'ci-nightly.sh'])
     cpSync(join(here, f), join(r, 'scripts', f))
   // gh: logs "<GH_TOKEN or (active account)> <args>"; accounts/<user> is a login; fail-reads makes every api read fail;
-  // fail-dispatch makes workflow run fail; old-gh: auth token has no --user
+  // fail-dispatch makes workflow run fail
   writeFileSync(
     join(bin, 'gh'),
     `#!/bin/sh
 echo "\${GH_TOKEN:-(active account)} $*" >> "${T}/gh-calls"
 if [ "$1 $2" = "auth token" ]; then
-  if [ "$3" = --help ]; then [ -f "${T}/old-gh" ] || echo "  -u, --user string   The account"; i=0; while [ $i -lt 3000 ]; do echo "help line $i"; i=$((i+1)); done; exit 0; fi
+  if [ "$3" = --help ]; then echo "  -u, --user string   The account"; i=0; while [ $i -lt 3000 ]; do echo "help line $i"; i=$((i+1)); done; exit 0; fi
   u=""; prev=""; for a in "$@"; do [ "$prev" = --user ] && u="$a"; prev="$a"; done
   [ -f "${T}/accounts/$u" ] && { cat "${T}/accounts/$u"; exit 0; }
   echo "no oauth token found for github.com account $u" >&2; exit 1
 fi
 [ "$1 $2" = "api user" ] && { echo work-login; exit 0; }
 if [ "$1 $2" = "run list" ]; then
-  case "$*" in *displayTitle*) [ -f "${T}/list-warn" ] && echo "warning: a new gh is out" >&2; [ -f "${T}/list-fail" ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }; q=""; prev=""; for a in "$@"; do [ "$prev" = --jq ] && q="$a"; prev="$a"; done; [ -f "${T}/release-runs" ] && jq -r "$q" "${T}/release-runs"; exit 0 ;; esac
-  [ -f "${T}/listed" ] && echo 1 || echo 0; exit 0; fi
+  case "$*" in *displayTitle*) exit 0 ;; esac
+  echo 0; exit 0; fi
 if [ "$1 $2" = "workflow run" ]; then
-  [ -f "${T}/hang" ] && sleep 30
   [ -f "${T}/fail-dispatch" ] && { echo "HTTP 404: workflow ci-runner.yml not found" >&2; exit 1; }
   echo "Created workflow_dispatch event for ci-runner.yml at main"; exit 0
 fi
-[ -f "${T}/fail-reads" ] && { [ -f "${T}/bin/gh-err" ] && echo "gh: HTTP 503: Unavailable" >&2 || echo "gh: HTTP 502: Bad Gateway" >&2; exit 1; }
+[ -f "${T}/fail-reads" ] && { echo "gh: HTTP 502: Bad Gateway" >&2; exit 1; }
 case "$*" in
   *"commits?sha=main"*) printf '%s\\t2026-11-19T00:00:00Z\\n' "${SHA}" ;;
   *"/commits/"*"/status"*) printf 'local-ci/check\\tsuccess\\tpassed on ci-runner in 9s\\t2026-11-19T00:00:00Z\\n' ;;

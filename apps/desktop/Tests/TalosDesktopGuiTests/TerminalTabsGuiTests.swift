@@ -69,7 +69,7 @@ struct TerminalTabsGuiTests {
     #expect(await w.until(5) { w.clients == 1 && attachedSession(w) == "agent" })
     let live = w.tmux("list-sessions", "-F", "#{session_name}").split(separator: "\n").sorted()
     #expect(live == ["agent", "t-garden", "t-trip"], "switching ended only our own clients")
-    await w.run(0.5)
+    await w.run(0.2)
     #expect(w.keys.isEmpty, "nothing was typed into Main: \(w.keys.debugDescription)")
     for id in ["trip", "garden"] {
       let typed = (try? String(contentsOfFile: w.dir + "/\(id).keys", encoding: .isoLatin1)) ?? ""

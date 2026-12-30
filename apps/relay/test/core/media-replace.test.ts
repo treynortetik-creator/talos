@@ -14,7 +14,6 @@ vi.setConfig({ testTimeout: t(30_000) })
 
 const spy = vi.hoisted(() => ({
   renameFails: false,
-  utimesFails: false,
   fsyncFails: false,
   mediaDisk: '',
   chunk: vi.fn(),
@@ -36,10 +35,6 @@ vi.mock('node:fs', async (orig) => {
         throw Object.assign(new Error('EXDEV: cross-device link not permitted, rename'), { code: 'EXDEV' })
       return a.renameSync(...args)
     },
-    utimesSync: (...args: Parameters<typeof a.utimesSync>) => {
-      if (spy.utimesFails) throw Object.assign(new Error('EPERM: operation not permitted, utime'), { code: 'EPERM' })
-      return a.utimesSync(...args)
-    },
     fsyncSync: (fd: number) => {
       if (spy.fsyncFails) throw Object.assign(new Error('ENOSPC: no space left on device, fsync'), { code: 'ENOSPC' })
       return a.fsyncSync(fd)
@@ -49,7 +44,7 @@ vi.mock('node:fs', async (orig) => {
 
 let relay: TestRelay | null = null
 afterEach(async () => {
-  Object.assign(spy, { renameFails: false, utimesFails: false, fsyncFails: false, mediaDisk: '' })
+  Object.assign(spy, { renameFails: false, fsyncFails: false, mediaDisk: '' })
   spy.chunk.mockReset()
   await relay?.stop()
   relay = null

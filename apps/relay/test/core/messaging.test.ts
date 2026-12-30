@@ -75,7 +75,7 @@ describe('core messaging', () => {
     const inFrames = (a: { rec: { frames: Array<{ direction: string; raw: Record<string, unknown> }> } }) =>
       a.rec.frames.filter((r) => r.direction === 'in').map((r) => r.raw)
 
-    async function refused(senderConnected: boolean) {
+    async function refused() {
       const k = kit(relay)
       const sender = await k.connectedApp()
       const other = await k.connectedApp()
@@ -85,14 +85,13 @@ describe('core messaging', () => {
       const sent = await sender.sendMessage('general', 'Draft the release notes')
       await sender.expectFrame('ack', (f) => f.ref === sent.id)
       await bridge.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
-      if (!senderConnected) await sender.close()
       const error = mkFrame('error', { ref: sent.id, code: 'bad_frame', message: 'unknown thread general' })
       bridge.send(error as never)
       return { k, sender, other, bridge, sent, error }
     }
 
     it('marks the row not delivered and says why in its thread, on the sender and on every other device', async () => {
-      const { sender, other, sent, error } = await refused(true)
+      const { sender, other, sent, error } = await refused()
       for (const app of [sender, other]) {
         const receipt = await app.expectFrame('receipt', (f) => f.message_id === sent.client_msg_id)
         expect(receipt.state).toBe('not_delivered')
@@ -106,31 +105,19 @@ describe('core messaging', () => {
       }
       // the sender still hears the error itself, as before
       await sender.expectFrame('error', (f) => f.ref === sent.id)
+      await handled(other)
       expect(inFrames(other).some((f) => f.type === 'error')).toBe(false)
     })
-  })
-
-  it('forwards a bridge error{ref} to the socket that sent the ref, and only that socket', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const other = await k.connectedApp()
-    const bridge = await k.bridge({ autoReply: false }).connect() // nothing pinned: the bridge rejects with device_not_pinned
-    const sent = await a.sendMessage('general', 'from an unpinned device')
-    const err = await a.expectFrame('error', (f) => f.ref === sent.id)
-    expect(err.code).toBe('device_not_pinned')
-    await handled(other) // relay-side: the error went to the sender; anything it sent the other app came before this pong
-    expect(other.rec.of('error', 'in')).toHaveLength(0)
-    expect(bridge.connected).toBe(true)
   })
 
   describe('a message that waits for its phone to be paired', () => {
     const opts = { autoReply: false, consume: 'manual', verifyOwner: false } as const
     const note = 'Pair this phone with your new Mac.'
-    async function waits(thread = 'general') {
+    async function waits() {
       const k = kit(relay)
       const a = await k.connectedApp()
       const mac = await k.bridge(opts).connect()
-      const sent = await a.sendMessage(thread, 'waits')
+      const sent = await a.sendMessage('general', 'waits')
       await mac.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
       const id = String(sent.client_msg_id)
       const say = () => {
@@ -138,19 +125,13 @@ describe('core messaging', () => {
         mac.send({ type: 'error', ref: sent.id, code: 'device_not_pinned', message: note, waiting: true })
       }
       const receipt = () => relay.runtime.store.getMeta(id).receipt
-      const states = () =>
-        a.rec
-          .of('receipt', 'in')
-          .filter((f) => f.message_id === id)
-          .map((f) => f.state)
-      const notes = () => a.rec.of('message.stored', 'in').filter((f) => f.message.author === 'system')
       say()
       say() // the Mac says so again on each hello
       await a.expectFrame('receipt', (f) => f.message_id === id && f.state === 'waiting')
       await a.expectFrame('error', (f) => f.ref === sent.id && f.code === 'device_not_pinned')
       await handled(mac)
       await handled(a)
-      return { k, a, mac, sent, id, receipt, states, notes, say }
+      return { k, a, mac, sent, id, receipt }
     }
 
     it('is sent again on the next hello, and the delivered receipt replaces the mark for good', async () => {

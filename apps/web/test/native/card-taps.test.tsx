@@ -126,7 +126,7 @@ describe('act device', () => {
 
   function shell(o: { calls?: boolean; noEnclave?: boolean; storeFails?: boolean } = {}) {
     const stored: string[] = []
-    let key = ACT
+    const key = ACT
     const plugin: Record<string, unknown> = {}
     if (o.calls !== false) {
       plugin.actDeviceKey = async () => {
@@ -144,9 +144,6 @@ describe('act device', () => {
     return {
       scope: { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: { TalosPush: plugin } } },
       stored,
-      newKey: (k: string) => {
-        key = k
-      },
     }
   }
 
@@ -177,9 +174,6 @@ describe('act device', () => {
       deps,
       posts,
       s,
-      forget: () => {
-        held = null
-      },
       held: () => held,
       /** Another certificate for the same key reaches the relay and the phone never hears of it. */
       replaceAtRelay: async () => {

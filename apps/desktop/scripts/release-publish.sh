@@ -29,7 +29,7 @@
 #      newest of each is "success" and says "passed on ...", or, for a job other than check, "skipped: no <job> inputs changed since <sha>";
 #      and check's says "(release)" (a release=true run, which includes the longest installer tests) or nightly-ci/check is green;
 #   5. the release notes, a fixed template around the highlights or the summary, pass scripts/check-no-personal.sh (with
-#      the private list when this clone has one).
+#      the private list when this clone has one, or release-cut.sh passes it on in CHECK_EXTRA_RULES).
 # Then: `gh release create` on the public repo with the notes and the files (a release that already exists is refused, never
 # changed). gh must be signed in to an account that may write the public repo; this script never signs in or switches accounts.
 # Output: one line, `release <version>: ok` (or `release <version>: dry run ok`), with ` (no highlights: <why>)` when the page says only

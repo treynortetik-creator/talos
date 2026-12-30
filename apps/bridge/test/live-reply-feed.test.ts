@@ -12,17 +12,16 @@ import { tempHome } from './helpers.ts'
 
 const THREADS: Array<{ id: string; name: string; kind: string; archived?: boolean }> = [
   { id: 'general', name: 'general', kind: 'chat' },
-  { id: 'old', name: 'old', kind: 'chat', archived: true },
 ]
 
-function world(opts: { sdk?: boolean; features?: string[] } = {}) {
+function world() {
   const home = tempHome('talos-livereply-')
   mkdirSync(join(home, 'threads'), { recursive: true })
   const clock = fakeClock()
   const sent: Record<string, unknown>[] = []
   const ctx = {
     mode: 'live',
-    env: { mainSdk: opts.sdk ?? true },
+    env: { mainSdk: true },
     paths: { home },
     clock,
     log: { debug() {}, info() {}, warn() {}, error() {}, security() {} },
@@ -33,7 +32,7 @@ function world(opts: { sdk?: boolean; features?: string[] } = {}) {
     transport: { sendEphemeral: (f: Record<string, unknown>) => void sent.push(f) },
   } as never
   const feed = new LiveReplyFeed(ctx)
-  feed.setRelayFeatures(opts.features ?? [REPLY_PARTIAL_FEATURE])
+  feed.setRelayFeatures([REPLY_PARTIAL_FEATURE])
   const write = (o: Record<string, unknown> = {}) =>
     writeFileSync(
       liveReplyPath(home),

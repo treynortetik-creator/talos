@@ -16,18 +16,12 @@ private final class PaneProbe: SystemProbe, @unchecked Sendable {
   private let real = LiveSystem()
   private let lock = NSLock()
   private var envs: [Int32: [String: String]] = [:]
-  private var leaderless: Int32?
-  private var groups: [Int32: [ProcessSnapshot]] = [:]
-  /// What the group of `pgid` shows (nil: the real group).
-  func group(_ members: [ProcessSnapshot], of pgid: Int32) { lock.withLock { groups[pgid] = members } }
-  func groupSnapshots(_ pgid: Int32) -> [ProcessSnapshot]? { lock.withLock { groups[pgid] } ?? real.groupSnapshots(pgid) }
+  func groupSnapshots(_ pgid: Int32) -> [ProcessSnapshot]? { real.groupSnapshots(pgid) }
   func shows(_ env: [String: String], of pid: Int32) { lock.withLock { envs[pid] = env } }
-  func notLeading(_ pid: Int32) { lock.withLock { leaderless = pid } }
   func snapshot(_ p: Int32) -> ProcessSnapshot? {
     guard var s = real.snapshot(p) else { return nil }
     lock.withLock {
       if let e = envs[p] { s.env = e }
-      if p == leaderless { s.pgid = 1 }
     }
     return s
   }
@@ -100,14 +94,13 @@ extension WorkerRig {
     if ProcessInspect.groupAlive(pid) { kill(-pid, SIGKILL) }
   }
 
-  /// A pane of the thread's session name that this test made by hand: `args` is its command line after `bash <script>`. The nonce file
-  /// is written as given (nil: none). The pane stays up until the test's server ends.
-  func handPane(args: [String], fileNonce: String?) throws -> Int32 {
+  /// A pane of the thread's session name that this test made by hand: `args` is its command line after `bash <script>`. The pane stays up until the test's server ends.
+  func handPane(args: [String]) throws -> Int32 {
     let script = root + "/hand-pane.sh"
     try "#!/bin/bash\n/bin/sleep 120\n".write(toFile: script, atomically: true, encoding: .utf8)
     chmod(script, 0o755)
     try FileManager.default.createDirectory(atPath: talosHome + "/workers/trip", withIntermediateDirectories: true)
-    if let fileNonce { try fileNonce.write(toFile: nonceFile, atomically: true, encoding: .utf8) } else { unlink(nonceFile) }
+    try "n-1".write(toFile: nonceFile, atomically: true, encoding: .utf8)
     let made = tmuxCmd(["new-session", "-d", "-s", "t-trip", "--", "/bin/bash", script] + args)
     #expect(made.ok, "\(made.err)")
     let out = tmuxCmd(["display-message", "-p", "-t", "=t-trip:", "#{pane_pid}"])
@@ -119,9 +112,9 @@ extension WorkerRig {
 struct WorkerLookTests {
   /// A live worker, the app gone, the file saying `state`, and the copy that comes back with a fault shim whose first `has-session` fails:
   /// the startup look gets no answer, so what happens next is the wake's or the nudge's doing alone.
-  private func parkedWithWorker(_ r: WorkerRig, as state: String = "parked", ownerStop: Bool = false) throws -> LeftBehind {
+  private func parkedWithWorker(_ r: WorkerRig) throws -> LeftBehind {
     let w = try r.liveThenGone()
-    try r.fileSays(state, ownerStop: ownerStop)
+    try r.fileSays("parked")
     r.restartedCopy(idle: 30, tmux: try r.faultShim(), probe: w.probe)
     try r.fault("has-session")
     return w
@@ -177,17 +170,16 @@ struct WorkerLookTests {
   /// One thing about the pane is wrong; every other part of it is the thread's own. Refused with the audit line, the pane never touched.
   /// `env`: what the probe shows of the pane's environment (nil: the right nonce).
   private func refused(
-    _ why: String, args: [String] = ["--name", "talos-trip"], env: [String: String]? = nil, fileNonce: String? = "n-1", leader: Bool = true,
+    _ why: String, args: [String] = ["--name", "talos-trip"], env: [String: String]? = nil,
     sourceLocation: SourceLocation = #_sourceLocation
   ) throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }
     let was = try r.liveThenGone()
     r.endTheServer(was.pid)
-    let hand = try r.handPane(args: args, fileNonce: fileNonce)
+    let hand = try r.handPane(args: args)
     let probe = PaneProbe()
     probe.shows(env ?? ["TALOS_APP_WORKER_NONCE": "n-1"], of: hand)
-    if !leader { probe.notLeading(hand) }
     try r.fileSays("parked")
     r.restartedCopy(probe: probe)
     r.firstTick()

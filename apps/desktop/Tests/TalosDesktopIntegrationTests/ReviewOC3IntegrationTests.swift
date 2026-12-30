@@ -7,8 +7,8 @@ extension WorkerRig {
   /// Like `makeManager`, with the options the builder's rig doesn't expose.
   @discardableResult
   func manager(
-    install: Bool = true, idle: Double? = nil, tmux: String? = nil, parkGrace: Double = 2,
-    readyTimeout: Double = WorkerRig.startLimit, capHold: Double = 120, busyWindow: Double = 0.5, mainPanePid: @escaping @Sendable () -> Int32 = { 0 },
+    install: Bool = true, idle: Double? = nil, tmux: String? = nil,
+    readyTimeout: Double = WorkerRig.startLimit, busyWindow: Double = 0.5,
     now: (@Sendable () -> Double)? = nil, awake: (@Sendable () -> Double)? = nil, probe: SystemProbe? = nil
   ) -> WorkerManager {
     var o = WorkerManager.Options(
@@ -20,8 +20,8 @@ extension WorkerRig {
     o.tick = 0.2
     o.heartbeat = 0.5
     o.readyTimeout = readyTimeout
-    o.parkGrace = parkGrace
-    o.capHold = capHold
+    o.parkGrace = 2
+    o.capHold = 120
     o.idleSecondsOverride = idle
     o.busyWindow = busyWindow  // `window_activity` is whole seconds: tests with a noisy worker need more than 1 s
     let e = env
@@ -29,11 +29,11 @@ extension WorkerRig {
     let m: WorkerManager
     if let now, let awake {
       m = WorkerManager(
-        options: o, probe: pr, baseEnv: { e }, mainPanePid: mainPanePid, now: now, awake: awake)
+        options: o, probe: pr, baseEnv: { e }, now: now, awake: awake)
     } else if let now {
-      m = WorkerManager(options: o, probe: pr, baseEnv: { e }, mainPanePid: mainPanePid, now: now)
+      m = WorkerManager(options: o, probe: pr, baseEnv: { e }, now: now)
     } else {
-      m = WorkerManager(options: o, probe: pr, baseEnv: { e }, mainPanePid: mainPanePid)
+      m = WorkerManager(options: o, probe: pr, baseEnv: { e })
     }
     record(m)
     Self.noBackgroundLook(m)

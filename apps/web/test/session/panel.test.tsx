@@ -61,7 +61,7 @@ describe('model row', () => {
     await settle()
   }
   /** A chat with its own agent, set to `opts`, on a Mac that can host it. */
-  async function onOwnAgent(opts: ThreadT['session_opts'], supported = true, running: unknown[] = []) {
+  async function onOwnAgent(opts: ThreadT['session_opts']) {
     const client = setup({ mod: 'absent' })
     const cur = client.store.getState().config as AgentConfigT
     const next = AgentConfig.parse({
@@ -79,12 +79,12 @@ describe('model row', () => {
     await act(async () =>
       client.emit('workers.status', {
         status: {
-          supported,
-          supervisor_online: supported,
+          supported: true,
+          supervisor_online: true,
           max_live: 3,
           live: 0,
           governor: { state: 'ok' },
-          threads: running as never,
+          threads: [],
           at: new Date().toISOString(),
         },
       } as never),
@@ -128,13 +128,8 @@ describe('plugins tab', () => {
       at: '2026-11-26T15:00:00.000Z',
     }) as SessionInventoryT
 
-  function mount(inventory: SessionInventoryT | undefined, bridgeFeatures?: string[]) {
+  function mount(inventory: SessionInventoryT | undefined) {
     const client = setup({})
-    if (bridgeFeatures)
-      client.store.setState((s) => ({
-        ...s,
-        presence: { ...s.presence, features: bridgeFeatures } as typeof s.presence,
-      }))
     render(
       <StorageProvider storage={createMemoryStorage()}>
         <ClientProvider client={client}>

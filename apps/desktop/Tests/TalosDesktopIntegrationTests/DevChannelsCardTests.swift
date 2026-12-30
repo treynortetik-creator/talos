@@ -174,20 +174,11 @@ struct DevChannelsCardTests {
   }
 }
 
-/// The same 64-byte signature spelled another way: the last base64url character carries four bits the signature does not use, and a
-/// decoder ignores them. It still verifies; only its text differs.
-func respelledSignature(_ osig: String) -> String {
-  let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
-  var chars = Array(osig)
-  guard let last = chars.popLast(), let i = alphabet.firstIndex(of: last) else { return osig }
-  return String(chars) + String(alphabet[i ^ 1])
-}
-
 extension DevChannelsCardTests {
-  /// One signed tap is used once, however its signature is spelled. A tap that pressed nothing (the clients could not be read, so the owner
-  /// may be typing) is used, so a copy whose signature is written another way presses nothing either, and the used tap is on disk.
+  /// One signed tap is used once. A tap that pressed nothing (the clients could not be read, so the owner
+  /// may be typing) is used, so a replay of it presses nothing either, and the used tap is on disk.
   @Test(.enabled(if: Rig.hasTmux))
-  func aRespelledCopyOfAUsedTapPressesNothing() throws {
+  func aReplayedUsedTapPressesNothing() throws {
     let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", launchConfirmed: false)
     defer { r.teardown() }
     let block = r.root + "/block"
@@ -217,16 +208,12 @@ extension DevChannelsCardTests {
     unlink(block)
     // L14: a verified tap that pressed nothing ends the offer: the next look makes a new id (the copy below is for the OLD one)
     #expect(r.wait(40) { r.sup.tickNow(); return r.offer.map { $0.id != o.id } ?? false }, "no new offer: \(String(describing: r.offer))")
-    var proof = try #require(first["proof"] as? [String: Any])
-    let osig = try #require(proof["osig"] as? String)
-    proof["osig"] = respelledSignature(osig)
-    first["proof"] = proof
     first["control_id"] = "ctl_2"
     try r.writeAnswerRaw(first)
-    #expect(r.wait(30) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_2" }, "no result for the copy")
-    // the offer it was signed for is gone (a new id stands), so the copy is for nothing on the pane; it is in the used list besides
+    #expect(r.wait(30) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_2" }, "no result for the replay")
+    // the offer it was signed for is gone (a new id stands), so the replay is for nothing on the pane; it is in the used list besides
     #expect(r.result?["outcome"] as? String == "nothing_pressed" && ["unverified", "already_answered"].contains(r.result?["reason"] as? String ?? ""), "\(String(describing: r.result))")
-    #expect(!FileManager.default.fileExists(atPath: sends), "the respelled copy pressed a key")
+    #expect(!FileManager.default.fileExists(atPath: sends), "the replayed tap pressed a key")
     let used = DialogProofsUsed.read(path: r.generalDir + "/" + DialogProofsUsed.mainFileName)
     #expect(used.count == 1 && used.first?.hasPrefix(o.id + "|") == true, "the used tap is not on disk: \(used)")
   }

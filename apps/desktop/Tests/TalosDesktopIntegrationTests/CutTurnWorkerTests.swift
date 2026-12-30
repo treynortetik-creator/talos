@@ -26,7 +26,7 @@ struct CutTurnWorkerTests {
     var audit: String { r.root + "/audit.log" }
     var cutPath: String { CutTurn.path(talosHome: r.talosHome, threadId: "trip") }
 
-    init(plan: Bool = false, shape: String = "zsh") throws {
+    init() throws {
       r = try WorkerRig(scenario: "worker-turn.sh")
       try FileManager.default.createDirectory(atPath: tools, withIntermediateDirectories: true)
       try FileManager.default.createDirectory(atPath: dumps, withIntermediateDirectories: true)
@@ -34,8 +34,6 @@ struct CutTurnWorkerTests {
       r.env["FAKE_STATE_DIR"] = r.root + "/state"
       r.env["FAKE_ENV_DUMP"] = dumps + "/env"
       r.env["FAKE_ARGV_DUMP"] = dumps + "/argv"
-      if plan { r.env["FAKE_PLAN"] = "1" }
-      r.env["FAKE_TOOL_SHAPE"] = shape
       r.env["FAKE_TOOL_BIN"] = try CutTurnWorkerTests.unrestrictedSleep(in: tools)
       r.makeManager()
       // tmux keeps a pane's last output to the second, so the rig's half-second busy window reads continuous output as busy only half the

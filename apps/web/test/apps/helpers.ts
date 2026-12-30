@@ -21,12 +21,6 @@ export function makeView(over: Record<string, unknown> = {}): AppViewT {
   })
 }
 
-/** The whole `reply` frame for a view (what the bridge sends). */
-export function viewReply(view: AppViewT, over: Record<string, unknown> = {}) {
-  const f = fixture('reply.app_view')
-  return { ...f, id: newUlid(), message: { ...f.message, id: newId('m'), app: view, ...over } }
-}
-
 export type Json = Record<string, unknown>
 
 export function makeHost(over: Partial<HostEnv> = {}, view: AppViewT = makeView()) {
@@ -38,11 +32,9 @@ export function makeHost(over: Partial<HostEnv> = {}, view: AppViewT = makeView(
     gesture: false,
     mono: 0,
     wall: Date.parse('2026-10-28T16:00:00Z'),
-    height: 0,
     links: [] as string[],
   }
   const confirms: Array<(v: boolean) => void> = []
-  const rafs: Array<() => void> = []
   const env: HostEnv = {
     view,
     getWindow: () => win,
@@ -71,14 +63,12 @@ export function makeHost(over: Partial<HostEnv> = {}, view: AppViewT = makeView(
         hover: true,
         appVersion: '1.2.3',
       }),
-    setHeight: (px) => {
-      state.height = px
-    },
+    setHeight: () => {},
     maxHeight: () => 640,
     fetchResult: async () => ({ content: [{ type: 'text', text: 'big' }] }),
     now: () => state.mono,
     wallNow: () => state.wall,
-    raf: (cb) => void rafs.push(cb),
+    raf: () => {},
     onChange: () => {},
     ...over,
   }
@@ -87,12 +77,10 @@ export function makeHost(over: Partial<HostEnv> = {}, view: AppViewT = makeView(
   return {
     host,
     view,
-    win,
     posted,
     sent,
     state,
     confirms,
-    rafs,
     flush,
     /** What the view said, from its window. */
     say: (data: unknown, source: unknown = win) => host.handleMessage(source, data),
@@ -119,6 +107,5 @@ export function makeHost(over: Partial<HostEnv> = {}, view: AppViewT = makeView(
       await flush()
     },
     replies: (id: number | string) => posted.filter((m) => m.id === id),
-    methods: () => posted.filter((m) => typeof m.method === 'string').map((m) => m.method as string),
   }
 }

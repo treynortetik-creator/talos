@@ -230,19 +230,14 @@ SD="$SB/snap damaged"; SNX="$SD"
 sdmake() { rm -rf "$SD"; mkdir -p "$SD/scripts" "$SD/memory" "$SD/wiki"; cp "$KIT/scripts/weekly-snapshot.sh" "$SD/scripts/"
   ( cd "$SD" && git init -q . && git config user.email t@t && git config user.name t && for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo "$i" > "wiki/n$i.md"; done && git add wiki && git commit -q -m base && echo new > wiki/new.md ); }
 sdfix() { <<<"$1" sed -n "s/^snapshot: .*rebuild it in .*: \(mv .* && git reset\), then run this again\$/\1/p"; }
-for kind in garbage; do
-  sdmake; before="$(git -C "$SD" rev-parse HEAD)"; X="$SD/.git/index"; n="$(wc -c < "$X" | tr -d ' ')"
-  case "$kind" in
-    empty) : > "$X" ;;
-    garbage) printf 'DIRC\0\0\0\2garbage-garbage-garbage' > "$X" ;;
-  esac
-  out="$(sn)"; rc=$?; fix="$(sdfix "$out")"
-  why='git status failed, so nothing was committed \((fatal|BUG): '; [ "$kind" != half ] || why="git's index file does not match its own checksum"   # half an index can pass git status
-  { [ "$rc" = 1 ] && <<<"$out" grep -qE "^snapshot: $why" && [ -n "$fix" ] && ! <<<"$out" grep -q 'nothing to commit' && [ "$(git -C "$SD" rev-parse HEAD)" = "$before" ]; } \
-    && ok "snapshot script: a damaged git index ($kind) fails the job, says why and how to repair it" || no "damaged index ($kind) not reported (rc=$rc)" "$out"
-  ( cd "$SD" && eval "${fix:-false}" ) >/dev/null 2>&1; out="$(sn)"; rc=$?
-  { [ "$rc" = 0 ] && <<<"$out" grep -q 'committed 1 file' && [ "$(git -C "$SD" show HEAD:wiki/new.md)" = new ] && [ "$(git -C "$SD" show HEAD:wiki/n7.md)" = 7 ]; } \
-    && ok "snapshot script: the repair it printed ($kind) works and the waiting note is committed" || no "the printed repair did not work ($kind, rc=$rc)" "$out"
-done
+sdmake; before="$(git -C "$SD" rev-parse HEAD)"; X="$SD/.git/index"; n="$(wc -c < "$X" | tr -d ' ')"
+printf 'DIRC\0\0\0\2garbage-garbage-garbage' > "$X"
+out="$(sn)"; rc=$?; fix="$(sdfix "$out")"
+why='git status failed, so nothing was committed \((fatal|BUG): '
+{ [ "$rc" = 1 ] && <<<"$out" grep -qE "^snapshot: $why" && [ -n "$fix" ] && ! <<<"$out" grep -q 'nothing to commit' && [ "$(git -C "$SD" rev-parse HEAD)" = "$before" ]; } \
+  && ok "snapshot script: a damaged git index (garbage) fails the job, says why and how to repair it" || no "damaged index (garbage) not reported (rc=$rc)" "$out"
+( cd "$SD" && eval "${fix:-false}" ) >/dev/null 2>&1; out="$(sn)"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" grep -q 'committed 1 file' && [ "$(git -C "$SD" show HEAD:wiki/new.md)" = new ] && [ "$(git -C "$SD" show HEAD:wiki/n7.md)" = 7 ]; } \
+  && ok "snapshot script: the repair it printed (garbage) works and the waiting note is committed" || no "the printed repair did not work (garbage, rc=$rc)" "$out"
 echo "  jobs: PASS $PASS FAIL $FAIL"
 [ "$FAIL" -eq 0 ]

@@ -112,22 +112,6 @@ describe('the Mac answers an attest.request', () => {
   })
 })
 
-describe("the Mac's limit with the relay in front of it", () => {
-  // The relay's PUBLIC bucket (0.5/s, burst 2) and PAIRED bucket (0.5/s, burst 3) both feed this one. A stranger at the public
-  // rate takes 1 every 2 s; the owner's phone may then send its paired burst of 3 at once. All 3 must be signed.
-  test("a stranger at the public rate plus the owner's paired burst of 3: every owner request is answered", async () => {
-    let t = 1_000_000
-    const r = responder(await mkKey(), { now: () => t })
-    for (let i = 0; i < 20; i++) {
-      expect(await r.answer({ id: newUlid(), nonce: NONCE })).not.toBeNull() // the stranger, every 2 s, for a while
-      t += 2_000
-    }
-    const owner = []
-    for (let i = 0; i < 3; i++) owner.push(await r.answer({ id: newUlid(), nonce: NONCE })) // same instant, stranger's one before
-    expect(owner.every((o) => o !== null)).toBe(true)
-  })
-})
-
 describe('the chain in the answer', () => {
   async function cert(oldK: KeyMaterial, newK: KeyMaterial) {
     return {

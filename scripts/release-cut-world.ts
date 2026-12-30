@@ -109,7 +109,7 @@ const PUBLISH_PUBLIC = `#!/usr/bin/env bash
 if [ -f "$W_STATE/real" ]; then
   unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
   [ "$1" = --check ] || echo "publish-public \${*:3}" >> "$W_STATE/calls.log"
-  PUBLISH_PRIVATE_LIST="$W_STATE/real" exec bash "$(dirname "$0")/publish-real.sh" "$@"
+  exec bash "$(dirname "$0")/publish-real.sh" "$@"
 fi
 [ "$1" != --check ] || exit 0
 [ "$1" != --prepare ] || shift 2
@@ -169,9 +169,8 @@ printf '{"git_sha":"%s"}' "$(git --git-dir "$RELEASE_CUT_PUBLIC_URL" rev-parse r
 const RELEASE_PUBLISH = `#!/usr/bin/env bash
 echo "release-publish $*" >> "$W_STATE/calls.log"
 [ -f "$W_STATE/publish-fails" ] && { echo "FAILED: the stub refuses"; exit 1; }
-dir=""; rc=false; dry=0; prev=""
-for a in "$@"; do [ "$prev" = --dir ] && dir="$a"; [ "$a" = --rc ] && rc=true; [ "$a" = --dry-run ] && dry=1; prev="$a"; done
-[ "$dry" = 0 ] || { echo "release 1.2.3: dry run ok"; exit 0; }
+dir=""; rc=false; prev=""
+for a in "$@"; do [ "$prev" = --dir ] && dir="$a"; [ "$a" = --rc ] && rc=true; prev="$a"; done
 [ -f "$W_STATE/publish-not-rc" ] && rc=false
 dmg='{"name":"Talos-Intel.dmg"},'; [ -f "$W_STATE/publish-no-dmg" ] && dmg=""
 if [ ! -f "$W_STATE/publish-no-universal" ]; then dmg="$dmg"'{"name":"Talos-1.2.3-universal.dmg"},{"name":"Talos-1.2.3-universal.dmg.sha256"},'; fi
@@ -267,6 +266,7 @@ function build(dir: string) {
   for (const f of [
     'release-cut.sh',
     'release-carry.sh',
+    'private-list.sh',
     'leftover-check.sh',
     'check-no-personal.sh',
     'denylist.generic.txt',
@@ -333,6 +333,7 @@ export function makeWorld(opts: WorldOpts = {}) {
   const keyFile = join(dir, 'key-file')
   writeFileSync(keyFile, 'not a real key')
   wr('login', 'treynortetik-creator')
+  wr('private')
   wr('feed', '1.2.2')
   wr('digest-stable', 'sha256:aaa')
   wr('digest-version', 'sha256:aaa')
@@ -347,6 +348,7 @@ export function makeWorld(opts: WorldOpts = {}) {
     RELEASE_CUT_WORK_BASE: workBase,
     RELEASE_CUT_PUBLIC_URL: pub,
     PUBLISH_CI_REPO: 'owner/private',
+    PUBLISH_PRIVATE_LIST: join(state, 'private'),
     RELEASE_CUT_POLL_S: '0',
     RELEASE_CUT_FIND_TRIES: '3',
     RELEASE_CUT_RELAY_WAIT_S: '0',

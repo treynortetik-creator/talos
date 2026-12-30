@@ -9,10 +9,10 @@ export type Play = {
   version: string
   signedIn: boolean
   /**
-   * What a turn does: answers through our tool server, only says words, the program ends in it, it asks for `asks` one after another, or it
+   * What a turn does: answers through our tool server, only says words, it asks for `asks` one after another, or it
    * runs until it is stopped or gets a second message (`waits`).
    */
-  turn: 'reply' | 'words' | 'dies' | 'asks' | 'waits'
+  turn: 'reply' | 'words' | 'asks' | 'waits'
   asks?: { method: string; params: Record<string, unknown> }[]
   /** The files of the change every file ask is about. */
   changes?: unknown[]
@@ -22,8 +22,6 @@ export type Play = {
   leaks?: true
   /** It takes no message into a turn that runs. */
   deaf?: true
-  /** Every turn fails with this reason of Codex's own. */
-  fails?: string
   /** A sign-in waits for the person instead of being done at once. */
   loginWaits?: true
 }
@@ -136,14 +134,7 @@ if (import.meta.main) {
     else if (m.method === 'account/logout') {
       rmSync(signInFile, { force: true })
       respond({})
-    } else if (m.method === 'account/rateLimits/read')
-      respond({
-        rateLimits: {
-          primary: { usedPercent: 100, resetsAt: 4_000_000_000 },
-          secondary: { usedPercent: 40, resetsAt: 5_000_000_000 },
-        },
-      })
-    else if (m.method === 'model/list')
+    } else if (m.method === 'model/list')
       respond({
         data: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'].map((id, i) => ({
           id,
@@ -185,17 +176,12 @@ if (import.meta.main) {
       ended('completed')
     } else if (m.method === 'turn/start') {
       respond({ turn: { id: 'turn-1', status: 'inProgress' } })
-      if (play.turn === 'dies') process.exit(1)
       // as the real one: for a moment the turn is there and takes neither a Stop nor a message
       await new Promise((r) => setTimeout(r, 5))
       running = true
       note('turn/started', { turn: { id: 'turn-1' } })
       took(m.params?.clientUserMessageId)
       if (play.turn === 'waits' && turns++ === 0) return
-      if (play.fails) {
-        const error = { message: 'x', codexErrorInfo: play.fails }
-        return note('turn/completed', { turn: { id: 'turn-1', status: 'failed', items: [], error } })
-      }
       note('item/started', { item: { type: 'fileChange', id: 'change', changes: play.changes ?? [] } })
       for (const [i, ask] of (play.asks ?? []).entries()) {
         write({ id: `ask-${i}`, method: ask.method, params: { threadId, itemId: 'change', ...ask.params } })

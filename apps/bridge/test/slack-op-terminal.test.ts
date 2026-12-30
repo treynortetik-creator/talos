@@ -1,9 +1,8 @@
 // #1812 R1-5: `slack_bot_token` is the owner's, typed at a terminal: refused without `terminal: true`, and when the peer process runs under an agent.
 // A same-user process that writes a raw line and claims a terminal is still trusted: docs/SECURITY.md says so.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { type CliOpDeps, runCliOp } from '../src/cli-ops.ts'
 import { peerRefused } from '../src/hub/peer-agent.ts'
-import type { Harness } from './helpers.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
 const TOKEN = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
@@ -53,10 +52,4 @@ describe('the peer is refused when it cannot be told', () => {
     expect(peerRefused(undefined, 'linux')).toBe(true)
     expect(peerRefused(2 ** 30, 'linux')).toBe(true) // no such process: nothing to read
   })
-})
-
-let h: Harness | undefined
-afterEach(async () => {
-  await h?.stop()
-  h = undefined
 })

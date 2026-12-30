@@ -52,10 +52,6 @@ cat > "$FB/afconvert" <<FAKE
 #!/bin/bash
 echo "afconvert: \$*" >> "$SB/audio.calls"; printf 'M4ADATA' > "\${@: -1}"
 FAKE
-cat > "$FB/afplay" <<FAKE
-#!/bin/bash
-echo "afplay: \$1" >> "$SB/audio.calls"
-FAKE
 cat > "$FB/ffmpeg" <<FAKE
 #!/bin/bash
 echo "ffmpeg: \$*" >> "$SB/audio.calls"; printf 'CONVERTED' > "\${@: -1}"

@@ -159,15 +159,9 @@ struct CutTurnSpecTests {
   }
 }
 
-/// What the last screen says about how a turn ended: read from REAL captures (Fixtures/real-*), never from a made-up screen.
+/// What the last screen says about how a turn ended.
 @Suite("Cut turn: the screen")
 struct CutTurnScreenTests {
-  static func rows(_ name: String) throws -> [String] {
-    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures")
-    let text = try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
-    return text.components(separatedBy: "\n")
-  }
-
   @Test func aToolThatPrintsTheInterruptWordsIsNotAnEsc() {
     let words = "Interrupted · What should Claude do instead?"
     for printed in ["    ⎿  \(words)", "  ⎿  \(words) (from the test log)", "  ⎿  output: \(words)", "  \(words)"] {

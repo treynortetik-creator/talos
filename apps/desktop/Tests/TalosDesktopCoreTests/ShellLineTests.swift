@@ -13,17 +13,8 @@ struct ShellLineTests {
       var line: String
       var words: [String]?
     }
-    struct Entry: Decodable {
-      var what: String
-      var home: String
-      var agent: String
-      var launcher: String?
-      var cwd: String?
-      var ok: Bool
-    }
     var quote: [Quote]
     var split: [Split]
-    var entries: [Entry]
   }
 
   static func table() throws -> Table {

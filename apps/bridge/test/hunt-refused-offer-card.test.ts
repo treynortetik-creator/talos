@@ -7,7 +7,7 @@ import { CLAIM_DEADLINE_MS } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import type { Notification } from '../src/notify.ts'
 import type { ThreadRouter } from '../src/router/router.ts'
-import { type LiveTransport, RelayRejectedError } from '../src/transport.ts'
+import type { LiveTransport } from '../src/transport.ts'
 import { type Harness, pastClaimDeadline, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(60_000))
@@ -106,15 +106,13 @@ async function hub() {
   workers()
   const real = transport().sendDurable.bind(transport())
   // 'away': queued exactly as LiveTransport queues it: the row is in the outbox and nobody waits for its ack.
-  // 'refusing': the relay is there and turns the card down at once, as LiveTransport reports it
-  let mode: 'away' | 'refusing' | 'back' = 'away'
+  let mode: 'away' | 'back' = 'away'
   transport().sendDurable = async (f) => {
     if (mode === 'back' || f.type !== 'card.create') return real(f)
-    if (mode === 'refusing') throw new RelayRejectedError('bad_frame', 'invalid card.create frame at card.title')
     ctx().store.outboxAdd(f.id, f.type, JSON.stringify(f), clock.now())
     return { state: 'queued' }
   }
-  return { back: () => (mode = 'back'), away: () => (mode = 'away'), refusing: () => (mode = 'refusing') }
+  return { back: () => (mode = 'back') }
 }
 
 async function park(id: string) {

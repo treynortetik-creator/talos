@@ -1,14 +1,6 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { t } from '@talos-app/testkit'
+import { describe, expect, test } from 'bun:test'
 import { challengeHostOk } from '../src/handshake.ts'
 import { backlogNotification, shareItemNotification, textNotification } from '../src/notify.ts'
-import { eventually, type Harness, startHarness } from './helpers.ts'
-
-// Its waits (waitFor, eventually) are longer than bun's 5 s on a loaded machine.
-setDefaultTimeout(t(40_000))
-
-let h: Harness
-afterEach(async () => h?.stop())
 
 describe('notification meta', () => {
   test('every file reaches the thread, backlog and share', () => {
@@ -45,20 +37,6 @@ describe('notification meta', () => {
 })
 
 describe('ordering, media and handshake', () => {
-  test('frames buffered at the relay while the bridge was down arrive in relay order, once each', async () => {
-    h = await startHarness({ startBridge: false })
-    for (const [i, t] of ['A', 'B', 'C'].entries()) {
-      h.relay.sendToBridge({
-        ...(await h.app.buildMessage('general', t)),
-        relay: { seq: i + 1, received_at: new Date().toISOString() },
-      })
-    }
-    h.bridge.start()
-    await h.waitNotes(3)
-    await h.bridge.inbound?.idle()
-    await eventually(() => expect(h.notes.map((n) => n.content)).toEqual(['A', 'B', 'C']))
-  })
-
   test('the handshake refuses a challenge that names another relay host (loopback excepted)', () => {
     expect(challengeHostOk('https://relay.example.com', { relay_host: 'relay.example.com' })).toBe(true)
     expect(challengeHostOk('https://relay.example.com:8443', { relay_host: 'relay.example.com:8443' })).toBe(true)

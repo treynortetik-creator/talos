@@ -17,17 +17,13 @@ private func spawnClaude(_ r: Rig, cwd: String) throws -> Int32 {
 private final class OldSessionHost: PtyHost, @unchecked Sendable {
   private let base: PtyHost
   private let pane: Int32
-  private let marker: String?
-  private let read: MarkerRead?
   private let lock = NSLock()
   private var _detached = 0
   var detached: Int { lock.withLock { _detached } }
-  init(_ base: PtyHost, pane: Int32, marker: String?, read: MarkerRead? = nil) {
-    (self.base, self.pane, self.marker, self.read) = (base, pane, marker, read)
+  init(_ base: PtyHost, pane: Int32) {
+    (self.base, self.pane) = (base, pane)
   }
-  /// When set, answers the marker read instead of `read`: a tmux that answers slowly once and then well.
-  var readSequence: (@Sendable () -> MarkerRead)?
-  func markerRead(_ key: String) -> MarkerRead { readSequence?() ?? read ?? (marker.map { .set($0) } ?? .absent) }
+  func markerRead(_ key: String) -> MarkerRead { .absent }
   var kind: HostKind { base.kind }
   func start(executable: String, args: [String], env: [String: String], cwd: String) throws {
     try base.start(executable: executable, args: args, env: env, cwd: cwd)
@@ -51,7 +47,7 @@ private final class OldSessionHost: PtyHost, @unchecked Sendable {
     set { base.onExit = newValue }
   }
   func setMarker(_ key: String, _ value: String) { base.setMarker(key, value) }
-  func marker(_ key: String) -> String? { key == "talos_launch" ? marker : nil }
+  func marker(_ key: String) -> String? { nil }
 }
 
 @Suite("Another agent already in the folder", .serialized)
@@ -98,7 +94,7 @@ struct FolderAgentsTakeoverTests {
     defer { r.teardown() }
     let old = try spawnClaude(r, cwd: r.agentDir)
     r.sup.detach()
-    r.wrapHost = { OldSessionHost($0, pane: old, marker: nil) }
+    r.wrapHost = { OldSessionHost($0, pane: old) }
     r.makeSupervisor()
     r.sup.attachOrStart(allowColdStart: false)
     #expect(r.wait(10) { foundBlock(r, .strangeSession) }, "\(r.phase()), \(r.audit)")

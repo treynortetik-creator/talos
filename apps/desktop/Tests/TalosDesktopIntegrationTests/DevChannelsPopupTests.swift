@@ -9,12 +9,8 @@ import TalosSupervisor
 /// line per start from the Mac itself (`talos-app post`), which needs no bridge. Auto-accept is off where the dialog must stay on screen
 /// (`launchConfirmed: false`).
 final class NoWorkers: NeedsYouPopupSource, @unchecked Sendable {
-  private let lock = NSLock()
-  private var asked: [String] = []
-  var threads: [String] { lock.withLock { asked } }
   func popupOffers() -> [NeedsYouPopupItem] { [] }
   func popupAnswer(thread: String, dialogId: String, action: NeedsYouPopupAction, completion: @escaping @Sendable (PopupAnswerResult) -> Void) {
-    lock.withLock { asked.append(thread) }
     completion(.nothing(.notOffered))
   }
 }
@@ -114,7 +110,7 @@ struct DevChannelsPopupTests {
     #expect(res == .pressed(choice: 1, label: "Exit"), "\(String(describing: res)) audit \(r.audit)")
     #expect(r.wait(10) { r.sup.tickNow(); return r.phase() == .stopped(.user) }, "\(r.phase()), audit: \(r.audit)")
     for _ in 0..<10 {
-      usleep(150_000)
+      r.clock.advance(1)
       r.sup.tickNow()
     }
     #expect(r.phase() == .stopped(.user) && r.starts.count == 1, "\(r.starts)")

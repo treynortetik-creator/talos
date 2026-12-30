@@ -41,7 +41,6 @@ private final class RedrawingHost: PtyHost, @unchecked Sendable {
   }
   func setMarker(_ key: String, _ value: String) { base.setMarker(key, value) }
   func marker(_ key: String) -> String? { base.marker(key) }
-  /// What the live pane showed, to start from a real, ready screen.
 }
 
 @Suite("A Main whose model request stalls is told once", .serialized)

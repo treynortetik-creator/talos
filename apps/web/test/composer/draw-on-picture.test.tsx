@@ -7,16 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
-import { detectShell } from '../../src/lib/native/detect.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { Shell } from '../../src/Shell.tsx'
 import { makeCard, setup } from '../cards/helpers.tsx'
-
-vi.mock('../../src/lib/native/detect.ts', async (original) => ({
-  ...(await original<typeof import('../../src/lib/native/detect.ts')>()),
-  detectShell: vi.fn(() => 'none' as const),
-}))
 
 // the letters that fly between screens need a real layout and canvas
 vi.mock('../../src/features/look/LookTransition.tsx', () => ({ LookTransition: () => null }))
@@ -51,8 +45,6 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  vi.mocked(detectShell).mockReturnValue('none')
-  localStorage.removeItem('talos.keymap.v1')
 })
 
 const png = (name = 'shot.png') => new File(['original pixels'], name, { type: 'image/png' })

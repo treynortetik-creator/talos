@@ -5,15 +5,13 @@ import { useGlobalKeys } from '../../src/lib/useKeyboard.ts'
 
 function Probe({
   onAction,
-  macApp = false,
-  mac = macApp,
+  mac = false,
 }: {
   onAction: (e: KeyEntry) => unknown
-  macApp?: boolean
   /** Cmd (true) or Ctrl (false) is the chord key. */
   mac?: boolean
 }) {
-  useGlobalKeys({ onAction }, { macApp, mac })
+  useGlobalKeys({ onAction }, { macApp: false, mac })
   return (
     <div>
       <input aria-label="field" />

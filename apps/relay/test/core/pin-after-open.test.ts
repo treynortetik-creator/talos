@@ -49,39 +49,6 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-it('a socket opened before device/verify gets the real ready once the Mac pins that device', async () => {
-  const core = authState(relay.services).core
-  const key = await createDeviceKey()
-  // enroll/session (or enroll/verify): a session with no device yet
-  const token = core.createSessionForCode('code-1')
-  app = new FakeApp({
-    relayWs: `ws://127.0.0.1:${relay.port}`,
-    headers: { Cookie: `${COOKIE_NAME}=${token}`, Origin: 'https://relay.example.com' },
-    deviceKey: key,
-  })
-  const first = await app.connect()
-  expect((first as { paired?: boolean }).paired ?? false).toBe(false)
-  // device/verify on the same session: device written and attached to the session
-  const sessionId = core.db.prepare('select id from auth_sessions').pluck().get() as string
-  core.upsertDevice({
-    id: key.deviceId as never,
-    name: 'Shell',
-    pubkeyJwk: key.publicJwk,
-    credentialId: null,
-    binding: 'b',
-    codeId: 'code-1',
-  })
-  core.attachDevice(sessionId, key.deviceId)
-  // the Mac answers y (what the device.pinned bridge handler does)
-  core.setPinned(key.deviceId, true)
-  relay.services.bus.revalidateApps()
-  // A pinned device's socket must now be told it is paired (a second `ready`), not stay pairing-only.
-  const second = await app
-    .expectFrame('ready', () => true, { since: app.rec.length, timeoutMs: t(2000) } as never)
-    .catch(() => null)
-  expect(second, 'no real ready after pin: the socket stays pairing-only').not.toBeNull()
-})
-
 const mkApp = (core: ReturnType<typeof authState>['core'], key: Awaited<ReturnType<typeof createDeviceKey>>) => {
   const token = core.createSessionForCode('code-1')
   app = new FakeApp({
@@ -110,6 +77,22 @@ const attachAndPin = (
   core.setPinned(key.deviceId, true)
   if (tell) relay.services.bus.revalidateApps()
 }
+it('a socket opened before device/verify gets the real ready once the Mac pins that device', async () => {
+  const core = authState(relay.services).core
+  const key = await createDeviceKey()
+  // enroll/session (or enroll/verify): a session with no device yet
+  const a = mkApp(core, key)
+  const first = await a.connect()
+  expect((first as { paired?: boolean }).paired ?? false).toBe(false)
+  // device/verify on the same session, then the Mac answers y (what the device.pinned bridge handler does)
+  attachAndPin(core, key)
+  // A pinned device's socket must now be told it is paired (a second `ready`), not stay pairing-only.
+  const second = await a
+    .expectFrame('ready', () => true, { since: a.rec.length, timeoutMs: t(2000) } as never)
+    .catch(() => null)
+  expect(second, 'no real ready after pin: the socket stays pairing-only').not.toBeNull()
+})
+
 /** How the socket was closed, or null when it still is open after a while (a clear failure, not a hang). */
 const closeOf = (a: FakeApp) =>
   new Promise<{ code: number; reason: string } | null>((resolve) => {

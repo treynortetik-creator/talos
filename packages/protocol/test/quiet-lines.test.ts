@@ -15,7 +15,6 @@ describe('sanitizePaneLines', () => {
   })
 })
 
-const GH2 = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`
 /** Any run of `n` characters of `secret` showing in `out`: a half of it is still a leak. */
 const leaks = (out: string[], secret: string, n = 10) => {
   const all = out.join('\n')
@@ -25,9 +24,9 @@ const leaks = (out: string[], secret: string, n = 10) => {
 
 describe('a secret wrapped across rows (Ink wraps at the pane width)', () => {
   test('a ghp_ token split at EVERY position across two rows shows no part of it', () => {
-    for (let cut = 6; cut < GH2.length - 4; cut++) {
-      const out = sanitizePaneLines(['something before', GH2.slice(0, cut), GH2.slice(cut)])
-      expect(leaks(out, GH2), `cut at ${cut}`).toBeNull()
+    for (let cut = 6; cut < GH.length - 4; cut++) {
+      const out = sanitizePaneLines(['something before', GH.slice(0, cut), GH.slice(cut)])
+      expect(leaks(out, GH), `cut at ${cut}`).toBeNull()
     }
   })
 })
@@ -35,9 +34,9 @@ describe('a secret wrapped across rows (Ink wraps at the pane width)', () => {
 describe('an invisible character inside a token does not split it', () => {
   test('a zero-width space, a soft hyphen and a bidi mark in the middle of a token', () => {
     for (const mark of ['​', '­', '‮', '﻿']) {
-      const split = `${GH2.slice(0, 20)}${mark}${GH2.slice(20)}`
+      const split = `${GH.slice(0, 20)}${mark}${GH.slice(20)}`
       const out = sanitizePaneLines([`token ${split} end`])
-      expect(leaks(out, GH2), JSON.stringify(mark)).toBeNull()
+      expect(leaks(out, GH), JSON.stringify(mark)).toBeNull()
     }
   })
 })

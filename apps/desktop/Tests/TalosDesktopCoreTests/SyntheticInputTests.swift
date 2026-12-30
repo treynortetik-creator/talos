@@ -168,12 +168,6 @@ struct SyntheticInputGuardTests {
 
 @Suite("Talos on the allowed list like any app")
 struct TalosAllowedLikeAnyAppTests {
-  nonisolated(unsafe) static let talosApp: [String: Any] = [
-    "bundle_id": "app.talos.desktop", "team_id": "ABCDE12345",
-    "requirement": "anchor apple generic and identifier \"app.talos.desktop\" and certificate leaf[subject.OU] = ABCDE12345",
-    "name": "Talos", "signer": "developer",
-  ]
-
   @Test func aProgramClaimingTalosIdWithAnotherSignatureGetsNothing() throws {
     let signing = FakeSigning()
     signing.refusePIDs = [777]

@@ -38,13 +38,12 @@ describe('message actions failed rows', () => {
       ...over,
     }) as MessageT
 
-  function mount(m: MessageT, client: TalosClient = setup({}), meta = createMetaStore(), withComposer = false) {
+  function mount(m: MessageT, client: TalosClient = setup({}), meta = createMetaStore()) {
     const view = render(
       <StorageProvider storage={createMemoryStorage()}>
         <ClientProvider client={client}>
           <MetaProvider store={meta}>
             <MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />
-            {withComposer && <Composer threadId="general" placeholder="Message" />}
           </MetaProvider>
         </ClientProvider>
       </StorageProvider>,
@@ -53,12 +52,8 @@ describe('message actions failed rows', () => {
   }
 
   const failedClient = () => {
-    const client = setup({}) as unknown as TalosClient & {
-      discardMessage: ReturnType<typeof vi.fn>
-      retryMessage: ReturnType<typeof vi.fn>
-    }
+    const client = setup({}) as unknown as TalosClient & { discardMessage: ReturnType<typeof vi.fn> }
     client.discardMessage = vi.fn(async () => {})
-    client.retryMessage = vi.fn()
     return client
   }
   const owner = (over: Partial<MessageT> = {}) => msg({ author: 'owner', text: 'my long words', ...over })

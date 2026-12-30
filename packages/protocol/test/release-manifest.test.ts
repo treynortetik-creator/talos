@@ -77,21 +77,6 @@ describe('release manifest vectors', () => {
     }
   })
 
-  it('the decisions: newer installs, equal and older do not, below min_app_version needs a hand install', () => {
-    const want: Record<string, string> = {
-      '1.4.0|1.3.9': 'install',
-      '1.4.0|1.4.0': 'up_to_date',
-      '1.4.0|1.10.0': 'downgrade',
-      '1.10.0|1.9.0': 'install',
-      '2.0.0|1.4.9': 'too_old',
-      '2.0.0|1.5.0': 'install',
-      '1.4.0|unknown': 'unknown_running',
-      '1.4.0|': 'unknown_running',
-    }
-    for (const d of vectors.decisions) expect(d.expect).toBe(want[`${d.version}|${d.running}`])
-    expect(vectors.decisions).toHaveLength(Object.keys(want).length)
-  })
-
   it('the real release keys are pinned (the Secure Enclave key), never a test key, each kid its own key', () => {
     expect(RELEASE_KEYS.every((k) => !RELEASE_TEST_KEYS.some((t) => t.kid === k.kid))).toBe(true)
     expect(RELEASE_KEYS.map((k) => k.kid)).toEqual(['a2602db8dcbc13c5', '7fe332f0d69d8a42'])

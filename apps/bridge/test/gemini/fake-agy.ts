@@ -1,12 +1,12 @@
 // A stand-in for Google's program: `--version`, `acp --login`, and an `acp` that talks as the real 1.6.4 was heard to. It is built into a program of
 // its own (driver.test.ts), so it runs in the real lock. `play.json` in its own folder says how it behaves; what it was sent goes beside it.
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 type Json = Record<string, unknown>
 export type Play = {
-  turn: 'reply' | 'words' | 'waits' | 'asks'
+  turn: 'words' | 'waits' | 'asks'
   /** What it asks for, one after another. After a yes it runs the command, or opens the file itself as its file tools do. */
   asks?: Json[]
   /** Every prompt fails with this. */
@@ -55,33 +55,6 @@ if (import.meta.main) {
       open = []
     }
     const answers = new Map<unknown, (m: Json) => void>()
-    let tools = (_: Json): Promise<Json> => Promise.resolve({})
-    const startTools = async (s: { command: string; args: string[]; env: { name: string; value: string }[] }) => {
-      const env = { ...process.env, ...Object.fromEntries(s.env.map((e) => [e.name, e.value])) }
-      const p = spawn(s.command, s.args, { env, stdio: ['pipe', 'pipe', 'ignore'] })
-      let rest = ''
-      let calls = 0
-      const wait = new Map<number, (m: Json) => void>()
-      p.stdout.on('data', (b) => {
-        const lines = (rest + b).split('\n')
-        rest = lines.pop() ?? ''
-        for (const l of lines) wait.get(JSON.parse(l).id)?.(JSON.parse(l).result ?? { isError: true })
-      })
-      tools = (m) =>
-        new Promise((r) => {
-          wait.set(++calls, r)
-          p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: calls, ...m })}\n`)
-        })
-      const clientInfo = { name: 'fake', version: '1' }
-      await tools({ method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo } })
-      p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
-    }
-    const tool = async (name: string, input: Json) => {
-      const call = { toolCallId: name, name: `mcp_talos-app_${name}`, kind: 'other', rawInput: input }
-      update({ sessionUpdate: 'tool_call', ...call, status: 'in_progress' })
-      const r = await tools({ method: 'tools/call', params: { name, arguments: input } })
-      update({ sessionUpdate: 'tool_call_update', ...call, status: r.isError ? 'failed' : 'completed' })
-    }
     const options = ['allow_always', 'allow_once', 'reject_once'].map((kind) => ({ optionId: kind, kind }))
     const askAll = async () => {
       for (const [i, call] of (play.asks ?? []).entries()) {
@@ -104,7 +77,7 @@ if (import.meta.main) {
         goOn = undefined
       }
     }
-    const handle = async (m: Heard & { params?: { mcpServers?: unknown[] } }) => {
+    const handle = async (m: Heard) => {
       if (!m.method) return answers.get(m.id)?.(m as Json)
       heard(m)
       const ok = (result: Json) => write({ id: m.id, result })
@@ -117,7 +90,6 @@ if (import.meta.main) {
         else if (m.params?.sessionId && m.params.sessionId !== sessionId)
           write({ id: m.id, error: { code: -32002, message: 'x' } })
         else {
-          if (play.turn === 'reply') await startTools(m.params?.mcpServers?.[0] as never)
           ok({ ...(m.params?.sessionId ? {} : { sessionId }), modes: { currentModeId: 'default' }, configOptions })
         }
       } else if (m.method === 'session/cancel') end('cancelled')
@@ -132,10 +104,6 @@ if (import.meta.main) {
         words('I am looking.')
         if (play.turn === 'waits') return
         await askAll()
-        if (play.turn === 'reply') {
-          await tool('read_inbound', {})
-          await tool('reply', { thread_id: 'trip', text: 'Two files are here.' })
-        }
         if (play.turn === 'words') words(' Two files are here.')
         end('end_turn')
       } else ok({})

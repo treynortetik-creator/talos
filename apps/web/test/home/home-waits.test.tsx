@@ -3,9 +3,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildHome } from '../../src/features/home/groups.ts'
 import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
-import { usePhonePanel } from '../../src/features/phone/phoneStore.ts'
-import { useNativePush } from '../../src/features/pwa/nativePush.ts'
-import { usePushState } from '../../src/features/pwa/push.ts'
 import { ThreadRowMenu } from '../../src/features/threads/ThreadRowMenu.tsx'
 import type { TalosClient } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -76,10 +73,6 @@ describe('home search reading', () => {
     sessionStorage.clear()
     vi.useRealTimers()
     vi.restoreAllMocks()
-    vi.unstubAllEnvs()
-    usePhonePanel.setState({ open: null, path: '', thread: null })
-    usePushState.setState({ permission: 'default', busy: false, message: null })
-    useNativePush.setState({ view: { kind: 'hidden' }, busy: false, note: null })
   })
 
   // ---- D27 ----

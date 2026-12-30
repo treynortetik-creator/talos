@@ -19,8 +19,8 @@ const webConfig = (proxy: string) =>
   JSON.stringify({ TCP: { '443': { HTTPS: true } }, Web: { [`${NAME}:443`]: { Handlers: { '/': { Proxy: proxy } } } } })
 
 type Call = { cmd: string; args: readonly string[] }
-function fakeTailscale(calls: Call[], o: { served?: string } = {}): TailscaleRunner {
-  let served = o.served ?? '{}'
+function fakeTailscale(calls: Call[]): TailscaleRunner {
+  let served = '{}'
   return async (args) => {
     calls.push({ cmd: 'tailscale', args })
     if (args[0] === 'status') return ok(status())
@@ -34,32 +34,22 @@ function fakeTailscale(calls: Call[], o: { served?: string } = {}): TailscaleRun
   }
 }
 
-/** `linger`: after a bootout, `print` still lists the service this many times, and bootstrap is refused meanwhile (as launchd does). */
-type Ctl = { loaded?: boolean; fail?: string; failTimes?: number; linger?: number }
+type Ctl = { loaded?: boolean; fail?: string; failTimes?: number }
 /** A launchctl that remembers whether the label is loaded, and answers `print` the way launchctl does. */
 function fakeLaunchctl(calls: Call[], o: Ctl, live: { on: boolean }) {
   let loaded = o.loaded ?? false
   let failLeft = o.failTimes ?? (o.fail !== undefined ? 99 : 0)
-  let lingering = 0
   return async (args: readonly string[]) => {
     calls.push({ cmd: 'launchctl', args })
     if (args[0] === o.fail && failLeft-- > 0)
       return { code: 5, stdout: '', stderr: 'tskey-auth-SECRET Input/output error' }
     if (args[0] === 'print') {
-      if (lingering > 0) {
-        lingering--
-        return { code: 0, stdout: `${LABEL} = {\n\tstate = stopping\n}\n`, stderr: '' }
-      }
       return loaded
         ? { code: 0, stdout: `${LABEL} = {\n\tstate = running\n\tpid = 4242\n}\n`, stderr: '' }
         : { code: 113, stdout: '', stderr: 'Could not find service' }
     }
-    if (args[0] === 'bootstrap' && lingering > 0) return { code: 37, stdout: '', stderr: 'Bootstrap failed: 37' }
     if (args[0] === 'bootstrap') loaded = live.on = true
-    if (args[0] === 'bootout') {
-      loaded = live.on = false
-      lingering = o.linger ?? 0
-    }
+    if (args[0] === 'bootout') loaded = live.on = false
     return { code: 0, stdout: '', stderr: '' }
   }
 }
@@ -69,7 +59,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-function setup(o: { ctl?: Ctl; healthy?: boolean; served?: string; nodeMajor?: number; home?: string } = {}) {
+function setup(o: { ctl?: Ctl } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'relay-launchd-'))
   dirs.push(root)
   const calls: Call[] = []
@@ -87,13 +77,13 @@ function setup(o: { ctl?: Ctl; healthy?: boolean; served?: string; nodeMajor?: n
   mkdirSync(userHome, { recursive: true })
   const deps: RelayLocalDeps = {
     platform: 'darwin',
-    tailscale: fakeTailscale(calls, o.served === undefined ? {} : { served: o.served }),
+    tailscale: fakeTailscale(calls),
     launchctl: fakeLaunchctl(calls, o.ctl ?? {}, live),
     uid: UID,
-    health: async () => o.healthy ?? true,
+    health: async () => true,
     isLive: async () => live.on,
     node,
-    nodeMajor: () => o.nodeMajor ?? 24,
+    nodeMajor: () => 24,
     relayDir,
     webDir,
     unitDir: join(userHome, 'Library', 'LaunchAgents'),
@@ -101,32 +91,28 @@ function setup(o: { ctl?: Ctl; healthy?: boolean; served?: string; nodeMajor?: n
     userHome,
   }
   const out: string[] = []
-  const err: string[] = []
   let clock = 0
   const io = {
     out: (l: string) => out.push(l),
-    err: (l: string) => err.push(l),
+    err: () => {},
     prompt: async () => '',
     sleep: async (ms: number) => {
       clock += ms
     },
     now: () => clock,
   }
-  const home = o.home ?? join(userHome, 'talos-home')
+  const home = join(userHome, 'talos-home')
   const env = { home } as BridgeEnv
   const plist = join(deps.unitDir, PLIST_NAME)
   const ctlCalls = () => calls.filter((c) => c.cmd === 'launchctl').map((c) => c.args.join(' '))
   return {
-    root,
     userHome,
     calls,
     deps,
     out,
-    err,
     env,
     plist,
     ctlCalls,
-    clock: () => clock,
     run: (a: string[]) => cmdRelayLocal(env, a, io, deps),
     relayEnv: join(home, 'relay-local', 'relay.env'),
   }

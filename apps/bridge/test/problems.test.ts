@@ -99,24 +99,17 @@ describe('problem.item on a live bridge', () => {
   })
 })
 
-function service(
-  home: string,
-  clock = fakeClock(),
-  over: Partial<ConstructorParameters<typeof ProblemService>[0]> = {},
-) {
-  const notices: string[] = []
-  const warns: string[] = []
-  const log = { ...nullLogger, warn: (m: string) => void warns.push(m) }
+function service(home: string, over: Partial<ConstructorParameters<typeof ProblemService>[0]> = {}) {
   const svc = new ProblemService({
     home,
-    clock,
-    log,
+    clock: fakeClock(),
+    log: nullLogger,
     timezone: () => 'Etc/GMT+5',
     bridgeVersion: '0.0.0-test',
-    notice: async (t) => void notices.push(t),
+    notice: async () => {},
     ...over,
   })
-  return { svc, notices, warns, clock }
+  return { svc }
 }
 
 test('an owner report is filed even when the folder is full of open problems; an automatic one is still refused', async () => {
@@ -144,7 +137,7 @@ test('an owner report is filed even when the folder is full of open problems; an
 
 describe('a report picture that cannot be fetched is not lost', () => {
   const PNG = Buffer.from('not-really-a-png-but-bytes')
-  const shotRef = (over: Partial<NonNullable<ProblemT['screenshot']>> = {}) => ({
+  const shotRef = () => ({
     media_id: newId('md'),
     kind: 'image' as const,
     role: 'attachment' as const,
@@ -152,7 +145,6 @@ describe('a report picture that cannot be fetched is not lost', () => {
     name: 'screenshot.png',
     size: PNG.length,
     sha256: sha256Hex(new Uint8Array(PNG)),
-    ...over,
   })
   const withShot = () =>
     problem({ kind: 'owner', steps: 'look', name: 'Report', message: 'ugly', screenshot: shotRef() })
@@ -161,7 +153,6 @@ describe('a report picture that cannot be fetched is not lost', () => {
     let calls = 0
     const path = join(home, 'fetched.png')
     return {
-      calls: () => calls,
       fetchScreenshot: async () => {
         calls++
         if (calls <= failures) throw new Error('relay unreachable')
@@ -173,14 +164,14 @@ describe('a report picture that cannot be fetched is not lost', () => {
 
   test('a copy filed without its picture takes it when the report comes again with it; a complete copy stays a duplicate', async () => {
     const home = tempHome()
-    const lost = service(home, fakeClock(), fetcher(home, 1000))
+    const lost = service(home, fetcher(home, 1000))
     const p = withShot()
     for (let i = 1; i < SCREENSHOT_TRIES; i++) await lost.svc.onItem(p)
     expect(await lost.svc.onItem(p)).toBe('done')
     const file = open(home)[0] as string
     expect(readOpen(home, file).screenshot_unavailable).toBe(true)
     // the same report, sent again by an operator, and the picture is there this time
-    const fixed = service(home, fakeClock(), fetcher(home, 0))
+    const fixed = service(home, fetcher(home, 0))
     expect(await fixed.svc.onItem(p)).toBe('done')
     expect(open(home)).toEqual([file]) // the same problem, not a second file
     const rec = readOpen(home, file)
@@ -193,7 +184,7 @@ describe('a report picture that cannot be fetched is not lost', () => {
     // complete now: a third copy changes nothing, not the file and not the picture
     const before = readFileSync(join(problemDirs(home).open, file), 'utf8')
     const other = Buffer.from('different bytes that must not replace the stored picture')
-    const third = service(home, fakeClock(), {
+    const third = service(home, {
       fetchScreenshot: async () => {
         writeFileSync(join(home, 'other.png'), other)
         return { path: join(home, 'other.png') }

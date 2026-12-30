@@ -1,19 +1,17 @@
 // What install-path.test.ts runs: running the real install.sh in a throwaway HOME, and a wrapper as another user.
-import { chmodSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { ownProgram } from '../../../packages/testkit/src/fake-program.ts'
-import { tempHome, writeKit } from './helpers.ts'
+import { tempHome } from './helpers.ts'
 import { spawnLimited } from './install-spawn.ts'
 
 export const INSTALL = resolve(import.meta.dir, '..', 'scripts', 'install.sh')
 
 /** A bun stand-in that execs the real bun, in a folder of our choosing (the wrapper goes next to bun). */
-export function fakeBunDir(writable = true, version?: string) {
+export function fakeBunDir(version?: string) {
   const dir = tempHome('talos-bunbin-')
   // with a version: `bun --version` says that one, and everything else runs on the real bun
   const say = version ? `[ "$1" = --version ] && { echo ${version}; exit 0; }\n` : ''
   ownProgram(join(dir, 'bun'), `#!/bin/sh\n${say}exec ${process.execPath} "$@"\n`)
-  if (!writable) chmodSync(dir, 0o555)
   return dir
 }
 
@@ -42,30 +40,24 @@ export function install(opts: {
   home: string
   path: string
   args?: string[]
-  dryRun?: boolean
-  script?: string
   autoPick?: boolean
   fakeUid?: number
-  /** the agent folder already has the Talos kit (the root ./install.sh put it there) */
-  kit?: boolean
   /** false: no relay address yet */
   relay?: boolean
 }) {
   const agent = tempHome('talos-agent-')
-  if (opts.kit) writeKit(agent)
   const args = opts.args ?? []
   const pinned = opts.autoPick || args.includes('--bin-dir') ? [] : ['--bin-dir', opts.path.split(':')[0] as string]
   const extraEnv = opts.fakeUid === undefined ? {} : { TALOS_APP_TEST_ID: join(idStub(opts.fakeUid), 'id') }
   const r = spawnLimited(
     [
       'bash',
-      opts.script ?? INSTALL,
+      INSTALL,
       '--agent-dir',
       agent,
       ...(opts.relay === false ? [] : ['--relay-url', 'https://relay.example.com']),
       '--home',
       join(opts.home, 'app'),
-      ...(opts.dryRun ? ['--dry-run'] : []),
       ...pinned,
       ...args,
     ],
@@ -89,16 +81,9 @@ export function idStub(uid: number): string {
 export const REAL_UID = Number(new TextDecoder().decode(spawnLimited(['id', '-u']).stdout).trim())
 
 /** Runs a wrapper the way a terminal of another user would: its HOME, a stub id, a PATH that only knows these folders. */
-export function runAs(
-  wrapper: string,
-  uid: number,
-  home: string,
-  args: string[] = ['help'],
-  extraPath = '',
-  extraEnv: Record<string, string> = {},
-) {
+export function runAs(wrapper: string, uid: number, home: string, args: string[] = ['help']) {
   const r = spawnLimited([wrapper, ...args], {
-    env: { PATH: `${extraPath}/usr/bin:/bin`, HOME: home, TALOS_APP_TEST_ID: join(idStub(uid), 'id'), ...extraEnv },
+    env: { PATH: '/usr/bin:/bin', HOME: home, TALOS_APP_TEST_ID: join(idStub(uid), 'id') },
     stdout: 'pipe',
     stderr: 'pipe',
   })

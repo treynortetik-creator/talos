@@ -45,35 +45,23 @@ describe('macOS Keychain', () => {
 })
 
 describe('home-scoped store', () => {
-  const raw = (items: Record<string, boolean | undefined>) => {
-    const asked: string[] = []
-    const store: SecretStore = {
-      backend: 'secret_service',
-      strength: 'os_keyring',
-      get: async () => {
-        throw new Error('has() must not read a value')
-      },
-      set: async () => {
-        throw new Error('has() must not write')
-      },
-      delete: async () => {
-        throw new Error('has() must not delete')
-      },
-      has: async (service) => {
-        asked.push(service)
-        const key = Object.keys(items).find((k) => service === k || service.startsWith(`${k}.`))
-        return key === undefined ? false : items[key]
-      },
-    }
-    return { store, asked }
-  }
+  // the legacy item exists (answered for the bare service name only)
+  const legacyOnly = (): SecretStore => ({
+    backend: 'secret_service',
+    strength: 'os_keyring',
+    get: async () => {
+      throw new Error('has() must not read a value')
+    },
+    set: async () => {
+      throw new Error('has() must not write')
+    },
+    delete: async () => {
+      throw new Error('has() must not delete')
+    },
+    has: async (service) => service === 'com.talos.app.peer',
+  })
   const home = () => realpathSync(tempHome('talos-has-'))
   test('then the legacy item, only when this home may take or copy it', async () => {
-    // the legacy item exists (answered for the bare service name only)
-    const legacyOnly = (): SecretStore => {
-      const r = raw({})
-      return { ...r.store, has: async (service) => service === 'com.talos.app.peer' }
-    }
     const copyable = homeScopedStore(legacyOnly(), home(), { kind: 'peer', account: null, copyLegacyFor: () => true })
     expect(await copyable.has('com.talos.app.peer', 'peer:work')).toBe(true)
     const notOurs = homeScopedStore(legacyOnly(), home(), { kind: 'peer', account: null, copyLegacyFor: () => false })

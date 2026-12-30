@@ -128,33 +128,28 @@ it('reads the owner runtime and refuses agent changes', () => {
 })
 
 // Main's pane had the owner's user-scope servers and claude.ai connectors; the SDK child skips both under --strict-mcp-config.
-const mcpScopeWorld = (
-  opts: { claudeJson?: unknown | string; mcpJson?: boolean; approved?: string[]; projectServers?: string[] } = {},
-) => {
+const mcpScopeWorld = (opts: { claudeJson?: string; approved?: string[]; projectServers?: string[] } = {}) => {
   const w = world()
   if (opts.claudeJson !== undefined || opts.approved)
     writeFileSync(
       join(w.home, '.claude.json'),
-      typeof opts.claudeJson === 'string'
-        ? opts.claudeJson
-        : JSON.stringify({
-            mcpServers: {
-              'talos-browser': { command: '/nohome/alex/bin/browser-mcp' },
-              blender: { command: '/nohome/alex/bin/blender-mcp' },
-            },
-            projects: { [w.home]: { enabledMcpjsonServers: opts.approved ?? [] } },
-            ...(opts.claudeJson as object | undefined),
-          }),
+      opts.claudeJson ??
+        JSON.stringify({
+          mcpServers: {
+            'talos-browser': { command: '/nohome/alex/bin/browser-mcp' },
+            blender: { command: '/nohome/alex/bin/blender-mcp' },
+          },
+          projects: { [w.home]: { enabledMcpjsonServers: opts.approved ?? [] } },
+        }),
     )
-  if (opts.mcpJson !== false)
-    writeFileSync(
-      join(w.home, '.mcp.json'),
-      JSON.stringify({
-        mcpServers: Object.fromEntries(
-          (opts.projectServers ?? ['approved', 'stranger']).map((n) => [n, { command: `/nohome/alex/${n}` }]),
-        ),
-      }),
-    )
+  writeFileSync(
+    join(w.home, '.mcp.json'),
+    JSON.stringify({
+      mcpServers: Object.fromEntries(
+        (opts.projectServers ?? ['approved', 'stranger']).map((n) => [n, { command: `/nohome/alex/${n}` }]),
+      ),
+    }),
+  )
   return w
 }
 const disabledOf = (o: Options): string[] => {

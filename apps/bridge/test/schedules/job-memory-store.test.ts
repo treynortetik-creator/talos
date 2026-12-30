@@ -7,11 +7,17 @@ import { bindingOf, JobMemory } from '../../src/schedules/job-memory.ts'
 import { tempHome } from '../helpers.ts'
 
 const homes: string[] = []
-const mk = (canWrite = () => true) => {
+const mk = () => {
   const home = tempHome('talos-job-memory-')
   homes.push(home)
-  const wiped: string[] = []
-  return { home, wiped, mem: new JobMemory(home, canWrite, (id) => wiped.push(id)) }
+  return {
+    home,
+    mem: new JobMemory(
+      home,
+      () => true,
+      () => {},
+    ),
+  }
 }
 afterEach(() => {
   for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true })

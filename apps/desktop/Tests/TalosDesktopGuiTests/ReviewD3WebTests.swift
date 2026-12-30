@@ -107,8 +107,9 @@ struct ReviewD3WebTests {
     defer { relay.stop() }
     let (c, _) = make(relay)
     let wv = try #require(c.webView)
+    func pageRequests() -> Int { relay.log.filter { $0.path == "/" }.count }
     #expect(await pumpUntil(3) { relay.saw("/") })
-    await pump(0.5)
+    _ = await pumpUntil(5) { !wv.isLoading }
     let setup = """
       return await new Promise((res, rej) => {
         const o = indexedDB.open('talos-rv', 1)
@@ -135,12 +136,14 @@ struct ReviewD3WebTests {
       """
     let wrote = try await wv.callAsyncJavaScript(setup, contentWorld: .page) as? String
     #expect(wrote == "ok")
+    var loads = pageRequests()
     await c.signOut()
-    await pump(0.3)
+    _ = await pumpUntil(5) { pageRequests() > loads && !wv.isLoading }  // the page is loaded again
     let kept = try await wv.callAsyncJavaScript(read, contentWorld: .page) as? String
     #expect(kept == "device-key")
+    loads = pageRequests()
     await c.wipeSiteData()
-    await pump(0.3)
+    _ = await pumpUntil(5) { pageRequests() > loads && !wv.isLoading }
     let after = try await wv.callAsyncJavaScript(read, contentWorld: .page) as? String
     #expect(after == "gone", "the device key survived Forget: \(after ?? "nil")")
   }

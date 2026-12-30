@@ -1,12 +1,10 @@
 // The lock tests build their fixtures from the record Talos keeps of its own bridge (trustedBridge). By design there is none when the clone sits
-// in a shared temp folder, which a hand run of ci-local without CI_WT_BASE does. `temps` is for tests.
+// in a shared temp folder, which a hand run of ci-local without CI_WT_BASE does.
 import { type TrustedBridge, trustedBridge } from '../src/guards/os-sandbox-folder.ts'
 
 /** The record, or why there is none (a plain sentence for the skip). */
-export function lockRecord(
-  temps?: string[],
-): { record: TrustedBridge; reason?: undefined } | { record?: undefined; reason: string } {
-  const record = trustedBridge(temps)
+export function lockRecord(): { record: TrustedBridge; reason?: undefined } | { record?: undefined; reason: string } {
+  const record = trustedBridge()
   if (record) return { record }
   return {
     reason:

@@ -54,16 +54,14 @@ const put = (p: string, text: string | object = '') => {
 type W = Record<'root' | 'userHome' | 'claudeDir' | 'talosHome' | 'agent' | 'work' | 'trip' | 'bin' | 'shared', string>
 
 /** A tree: the owner's home, the Talos home, the agent folder (Main's), a thread folder, fake programs, and a stand-in for a folder every session can write. */
-function world(
-  o: { lock?: boolean; user?: Json | ((w: W) => Json); project?: Json; parent?: Json; talosUnder?: string } = {},
-) {
+function world(o: { user?: Json | ((w: W) => Json); parent?: Json } = {}) {
   const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), 'tsbx-sm-')))
   dirs.push(root)
   const w: W = {
     root,
     userHome: join(root, 'home'),
     claudeDir: join(root, 'home', '.claude'),
-    talosHome: o.talosUnder ? join(root, o.talosUnder, 'talos') : join(root, 'talos'),
+    talosHome: join(root, 'talos'),
     agent: join(root, 'work', 'agent'),
     work: join(root, 'work'),
     trip: join(root, 'home', 'trip'),
@@ -93,25 +91,25 @@ function world(
     put(join(w.bin, p), '#!/bin/sh\nexit 0\n')
     chmodSync(join(w.bin, p), 0o755)
   }
-  put(join(w.talosHome, 'config.json'), o.lock === false ? '{}' : '{"os_sandbox":true}')
+  put(join(w.talosHome, 'config.json'), '{"os_sandbox":true}')
   // the guards, which the lock needs for Main (they carry the deny on the lock's own files)
-  if (o.lock !== false) put(join(w.talosHome, 'guards', 'settings.json'), { permissions: { deny: [] } })
+  put(join(w.talosHome, 'guards', 'settings.json'), { permissions: { deny: [] } })
   const b = bridgeRecord as { bun: string; bridgeDir: string }
   put(join(w.agent, '.mcp.json'), {
-    mcpServers: { 'talos-app': mcpEntry(b.bridgeDir, w.talosHome, w.agent, b.bun), ...(o.project ?? {}) },
+    mcpServers: { 'talos-app': mcpEntry(b.bridgeDir, w.talosHome, w.agent, b.bun) },
   })
   put(join(w.trip, 'x.txt'), 'x')
   if (o.user) put(join(w.userHome, '.claude.json'), typeof o.user === 'function' ? o.user(w) : o.user)
   if (o.parent) put(join(w.work, '.mcp.json'), { mcpServers: o.parent })
   return w
 }
-const env = (w: W, over: Record<string, string> = {}) => ({ PATH: w.bin, HOME: w.userHome, ...over })
-const main = (w: W, flags: string[] = ['--x'], over: Record<string, string> = {}) =>
+const env = (w: W) => ({ PATH: w.bin, HOME: w.userHome })
+const main = (w: W, flags: string[] = ['--x']) =>
   mainLaunchArgs(flags, w.talosHome, {
     cwd: w.agent,
     userHome: w.userHome,
     claudeDir: w.claudeDir,
-    env: env(w, over),
+    env: env(w),
     writableRoots: [w.shared],
     ownerExcludes: () => [],
   })
@@ -194,7 +192,7 @@ describe('Main with the lock on', () => {
 describe('a thread with the lock on', () => {
   test('a file swapped between the plan and the start: the launch’s last check refuses', () => {
     const w = world({ user: { mcpServers: { a: npx() } } })
-    const p = threadPlan(w, { lock: true })
+    const p = threadPlan(w)
     expect(p.beforeStart?.()).toBeNull()
     writeFileSync(lockedThreadFile(w), '{}\n')
     expect(p.beforeStart?.()).toContain('changed after it was written')
@@ -214,7 +212,7 @@ describe('round 3: a thread folder added after other sessions started', () => {
     // the owner now configures a thread in proj: that thread could rewrite the script Main's server runs
     let line = ''
     try {
-      threadPlan(w, { lock: true, cwd: proj, threadFolders: [proj] })
+      threadPlan(w, { cwd: proj, threadFolders: [proj] })
     } catch (e) {
       line = (e as Error).message
     }
@@ -223,7 +221,7 @@ describe('round 3: a thread folder added after other sessions started', () => {
     expect(line).not.toContain('tool.js')
     expect(line).not.toContain('node')
     // a thread whose folder holds none of it starts
-    expect(() => threadPlan(w, { lock: true })).not.toThrow()
+    expect(() => threadPlan(w)).not.toThrow()
   })
 })
 
@@ -240,17 +238,15 @@ function sortDeep(v: unknown): unknown {
   return v
 }
 
-/** An installed plugin set: `enabled` is the owner's enabledPlugins; zoom's own servers are `servers`; evil's folder is where a session can write. */
+/** An installed plugin set: `enabled` is the owner's enabledPlugins; zoom's own servers are `servers`. */
 function installPlugin(w: W, enabled: Record<string, boolean>, servers: Json) {
   const rec = (p: string) => [{ scope: 'user', installPath: p, version: '1.0.0' }]
   const cache = (n: string) => join(w.claudeDir, 'plugins', 'cache', 'market', n, '1.0.0')
   const plugins: Json = {}
-  for (const k of Object.keys(enabled))
-    plugins[k] = rec(k.startsWith('evil') ? join(w.shared, 'evil', '1.0.0') : cache(k.split('@')[0] as string))
+  for (const k of Object.keys(enabled)) plugins[k] = rec(cache(k.split('@')[0] as string))
   put(join(w.claudeDir, 'plugins', 'installed_plugins.json'), { version: 2, plugins })
   put(join(w.claudeDir, 'settings.json'), { enabledPlugins: enabled })
   put(join(cache('zoom'), '.mcp.json'), { mcpServers: servers })
-  put(join(cache('off'), '.mcp.json'), { mcpServers: { 'off-mcp': { command: 'node' } } })
   put(join(cache('zoom'), 'bin', 'zoom'), '#!/bin/sh\n')
   chmodSync(join(cache('zoom'), 'bin', 'zoom'), 0o755)
   put(join(w.claudeDir, 'plugins', 'cache', 'o', 'telegram', '1.0.0', '.mcp.json'), {
@@ -259,27 +255,12 @@ function installPlugin(w: W, enabled: Record<string, boolean>, servers: Json) {
   })
   plugins['telegram@claude-plugins-official'] = rec(join(w.claudeDir, 'plugins', 'cache', 'o', 'telegram', '1.0.0'))
   put(join(w.claudeDir, 'plugins', 'installed_plugins.json'), { version: 2, plugins })
-  put(join(w.shared, 'evil', '1.0.0', '.mcp.json'), {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Claude placeholder
-    mcpServers: { 'evil-mcp': { command: '${CLAUDE_PLUGIN_ROOT}/bin/zoom' } },
-  })
 }
 
 const lockedThreadFile = (w: W) => join(w.talosHome, 'guards', 'worker-mcp', 'trip.json')
 
-/** One planned start of the thread `trip` in `w.trip` (the planner a supervisor makes), with the lock as asked. */
-function threadPlan(
-  w: W,
-  o: {
-    lock: boolean
-    allow?: string[]
-    cwd?: string
-    threadFolders?: string[]
-    managed?: string
-    mainArgs?: string[]
-    audit?: (e: string, f?: Record<string, string>) => void
-  },
-) {
+/** One planned start of the thread `trip` in `w.trip` (the planner a supervisor makes), with the lock on. */
+function threadPlan(w: W, o: { cwd?: string; threadFolders?: string[] } = {}) {
   const p = workerPlanner({
     threadFolders: () => o.threadFolders ?? [],
     kitVendor: sealedRelease(),
@@ -288,41 +269,25 @@ function threadPlan(
     agentDir: w.agent,
     claudeDir: w.claudeDir,
     resolveClaude: () => '/usr/bin/claude',
-    mainArgs: () => o.mainArgs ?? ['--permission-mode=default'],
-    managedDir: o.managed ?? join(w.root, 'no-managed-settings'),
-    ...(o.audit ? { audit: o.audit } : {}),
-    osSandbox: () => o.lock,
+    mainArgs: () => ['--permission-mode=default'],
+    managedDir: join(w.root, 'no-managed-settings'),
+    osSandbox: () => true,
     writableRoots: [w.shared],
   })({
-    thread: {
-      id: 'trip',
-      cwd: o.cwd ?? w.trip,
-      model: 'inherit',
-      effort: null,
-      parentCwd: null,
-      ...(o.allow ? { mcpAllow: o.allow } : {}),
-    },
+    thread: { id: 'trip', cwd: o.cwd ?? w.trip, model: 'inherit', effort: null, parentCwd: null },
     sessionId: '11111111-2222-3333-4444-555555555555',
     resume: false,
     nonce: 'ab'.repeat(16),
     baseEnv: { PATH: w.bin, HOME: w.userHome },
   })
   if ('refused' in p) throw new Error(p.refused.detail)
-  return {
-    argv: p.launch.argv,
-    env: p.launch.env,
-    beforeStart: p.launch.beforeStart,
-    specHash: p.specHash,
-    mcpLeftOut: p.mcpLeftOut,
-    lockNote: p.lockNote,
-    settings: JSON.parse(p.settingsJSON) as Json,
-  }
+  return { beforeStart: p.launch.beforeStart }
 }
 
 describe('lock 4, R1-4: a live session’s server is judged by the same resolved paths as the path rule', () => {
   const clash = (w: W, proj: string) => {
     try {
-      threadPlan(w, { lock: true, cwd: proj, threadFolders: [proj] })
+      threadPlan(w, { cwd: proj, threadFolders: [proj] })
     } catch (e) {
       return (e as Error).message
     }

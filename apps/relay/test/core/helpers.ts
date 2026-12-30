@@ -62,25 +62,6 @@ export async function advance(clock: FakeClock, ms: number, step = 20_000) {
   }
 }
 
-/**
- * `ms` of fake time with no bridge to ping, as a Mac or a relay asleep: the clock jumps to `tail` before the end (each timer
- * that came due fires once, not once per step), then the last `tail` goes in ordinary steps, so the looks just before the end
- * still run. Stepping hours costs a real pause each step, seconds a test.
- */
-export async function asleep(clock: FakeClock, ms: number, tail = 3_600_000, step = 5 * 60_000) {
-  if (ms > tail) {
-    clock.set(clock.now() + ms - tail)
-    clock.advance(0)
-    await settle()
-  }
-  await advance(clock, Math.min(ms, tail), step)
-}
-
-export const sha256 = async (bytes: Uint8Array) => {
-  const { sha256Hex } = await import('@talos-app/protocol')
-  return sha256Hex(bytes)
-}
-
 import { type BridgeKeyPair, signChallenge } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
 import { WebSocket } from 'ws'
@@ -96,10 +77,6 @@ export async function silentBridge(
 ) {
   const received: Array<Record<string, unknown>> = []
   const ws = new WebSocket(`${relay.wsBase}/bridge`)
-  let closeCode: number | null = null
-  ws.on('close', (c) => {
-    closeCode = c
-  })
   await new Promise<void>((resolve, reject) => {
     ws.on('message', async (d) => {
       const f = JSON.parse(d.toString()) as Record<string, unknown>
@@ -143,9 +120,6 @@ export async function silentBridge(
   return {
     ws,
     received,
-    get closeCode() {
-      return closeCode
-    },
     count,
     /**
      * Waits (real time, generous) until `count(type, id)` reaches `n`, then syncs so the exact count can be asserted.

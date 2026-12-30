@@ -5,14 +5,13 @@ import TalosSupervisor
 import TalosTestSupport
 
 /// A started thread session's real settings.json carries Main's auto-memory and the usage-limit switch (the Swift twin of the
-/// bridge's workerMemory), through the real manager and a real private tmux, and the audit line says when the folder has no MEMORY.md.
+/// bridge's workerMemory), through the real manager and a real private tmux.
 @Suite("Worker starts and Main's auto-memory", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerMemoryStartTests {
   func rig() throws -> WorkerRig {
     let r = try WorkerRig(threads: ["trip"], maxLive: 3)
     r.hookSource = Rig.hookSource
     r.makeManager()
-    r.mgr.tune { $0.auditLogPath = r.root + "/audit.log" }
     return r
   }
 
@@ -20,8 +19,6 @@ struct WorkerMemoryStartTests {
     let text = try String(contentsOfFile: WorkerSpec.settingsPath(talosHome: r.talosHome, threadId: "trip"), encoding: .utf8)
     return try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
   }
-
-  func audit(_ r: WorkerRig) -> String { (try? String(contentsOfFile: r.root + "/audit.log", encoding: .utf8)) ?? "" }
 
   func start(_ r: WorkerRig) throws {
     r.mgr.startTicking()

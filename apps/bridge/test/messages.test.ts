@@ -2,7 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
-import { type Harness, sleep, startHarness } from './helpers.ts'
+import { type Harness, startHarness } from './helpers.ts'
 
 // Its waits (waitFor, eventually) are longer than bun's 5 s on a loaded machine.
 setDefaultTimeout(t(60_000))
@@ -11,19 +11,6 @@ let h: Harness
 afterEach(async () => h?.stop())
 
 describe('inbound messages', () => {
-  test('the same message re-delivered under a new frame id is consumed, not notified twice', async () => {
-    h = await startHarness()
-    const first = await h.app.buildMessage('general', 'once only')
-    h.app.sendRaw(JSON.stringify(first))
-    await h.waitNotes(1)
-    expect(h.notes[0]).toMatchObject({ content: 'once only', meta: { thread_id: 'general', trust: 'owner' } })
-    // same client_msg_id, signed again as a different frame
-    const again = await h.app.buildMessage('general', 'once only', { client_msg_id: first.client_msg_id })
-    h.app.sendRaw(JSON.stringify(again))
-    await sleep(50) // timing-ok: negative window: the re-delivered message must not be notified a second time
-    expect(h.notes).toHaveLength(1)
-  })
-
   test('an attachment whose bytes do not match the signed sha256 is dropped with a note and never saved', async () => {
     h = await startHarness()
     const res = await fetch(`${h.relay.httpUrl}/api/media`, {

@@ -17,8 +17,6 @@ class LintHidesNameVariants(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.wiki = os.path.join(self.tmp, "wiki")
         put(self.wiki, "secret-plan.md", fm("Harbor Ledger Plan", "project", "confidential: true\naliases: [Old Ledger, \"Tide Table\"]\n") + "# Plan\n")
-        put(self.wiki, "cafe-secret.md", "")
-        os.remove(os.path.join(self.wiki, "cafe-secret.md"))
         nfd = unicodedata.normalize("NFD", "café-hidden")
         put(self.wiki, nfd + ".md", fm("Cafe Hidden", "project", "archived: true\n") + "# Cafe\n")
         put(self.wiki, "open-note.md", fm("Open Note") + "# Open\nNo links.\n")

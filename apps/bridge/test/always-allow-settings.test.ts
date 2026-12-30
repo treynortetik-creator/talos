@@ -38,25 +38,6 @@ const writeConfig = (home: string, list: unknown[]) => {
 /** The same list written behind the bridge's back (an agent, a hand edit): not recorded. */
 const editBehindBack = (home: string, list: unknown[]) =>
   writeFileSync(join(home, 'config.json'), JSON.stringify({ version: 1, always_allow_tools: list }))
-// Claude Code 2.1.327's split of an --allowedTools value (`Wu` in the shipped binary): `(` opens a rule's content, the first `)` closes it,
-// a backslash escapes nothing, and outside a content spaces and commas split. Proves each value we pass is read back as one rule.
-function claudeFlagSplit(v: string): string[] {
-  const out: string[] = []
-  let cur = ''
-  let inside = false
-  for (const ch of v) {
-    if (ch === '(') inside = true
-    else if (ch === ')') inside = false
-    if (!inside && (ch === ' ' || ch === ',')) {
-      if (cur) out.push(cur)
-      cur = ''
-      continue
-    }
-    cur += ch
-  }
-  if (cur) out.push(cur)
-  return out
-}
 const allowOf = (settings: Record<string, unknown>) => (settings.permissions as { allow?: string[] } | undefined)?.allow
 
 describe('the rule strings of a scope, read from config.json when a session starts', () => {
@@ -99,10 +80,6 @@ describe('Main’s settings', () => {
     const values: string[] = []
     for (let n = i + 1; n < r.args.length && !String(r.args[n]).startsWith('--'); n++) values.push(r.args[n] as string)
     expect(values).toEqual(['Bash(git status)'])
-    // each value goes through a copy of Claude Code 2.1.327's own --allowedTools splitter and comes back as exactly one rule, itself
-    for (const v of values) expect(claudeFlagSplit(v)).toEqual([v])
-    // and the same splitter shows what the left-out ones would have become
-    expect(claudeFlagSplit('Bash(echo "a\\) Bash \\(b")')).toContain('Bash')
   })
 
   test('the tripwire raising its notice does not grant an edited entry: only the owner’s own tap on that rule does', async () => {

@@ -228,24 +228,20 @@ struct AutoCloneWorld {
   let tagSha: String
   let dest: String
   let url: String
-  let schemes: Set<String>
-  let version: String
   let extraEnv: [String: String]
   let clt: Bool
   let sourceSha: String
   let hasPnpm: Bool
 
-  init(version: String = "0.1.4", url: String? = nil, schemes: Set<String> = ["file"], env: [String: String] = [:], clt: Bool = true, pnpm: Bool = true) throws {
+  init(env: [String: String] = [:], clt: Bool = true, pnpm: Bool = true) throws {
     self.clt = clt
     hasPnpm = pnpm
     let base = try TestTemp.real(TestTemp.base)
     home = base + "/talos-autoclone-" + UUID().uuidString
     try FileManager.default.createDirectory(atPath: home + "/bin", withIntermediateDirectories: true)
-    self.version = version
-    self.schemes = schemes
     extraEnv = env
     remote = home + "/remote.git"
-    self.url = url ?? TestTemp.fileURL(remote)
+    url = TestTemp.fileURL(remote)
     dest = AutoSetup.cloneFolder(home: home)
     let real = Self.git!
     // the wrapper: log, then run the real git; `clone` fails while the marker file exists
@@ -265,8 +261,8 @@ struct AutoCloneWorld {
       [ -n "${STUB_PNPM_FAIL:-}" ] && { echo "ERR_PNPM_STUB simulated failure" >&2; exit 1; }
       exit 0
       """)
-    // xcode-select: `-p` succeeds once `clt-present` exists; `--install` starts "installing", which finishes on the third look unless
-    // `clt-dismiss` exists (the owner closed Apple's window). order.log records the install, the moment they appear, and every git call.
+    // xcode-select: `-p` succeeds once `clt-present` exists; `--install` starts "installing", which finishes on the third look.
+    // order.log records the install, the moment they appear, and every git call.
     if clt { FileManager.default.createFile(atPath: home + "/clt-present", contents: Data()) }
     try Self.write(
       home + "/bin/xcode-select",
@@ -274,7 +270,7 @@ struct AutoCloneWorld {
       #!/bin/bash
       case "$1" in
         -p) [ -e "\(home)/clt-present" ] && { echo /Library/Developer/CommandLineTools; exit 0; }
-            if [ -e "\(home)/clt-installing" ] && [ ! -e "\(home)/clt-dismiss" ]; then
+            if [ -e "\(home)/clt-installing" ]; then
               n=$(cat "\(home)/clt-polls" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "\(home)/clt-polls"
               if [ $n -ge 3 ]; then touch "\(home)/clt-present"; echo present >> "\(home)/order.log"; echo /Library/Developer/CommandLineTools; exit 0; fi
             fi
@@ -289,7 +285,6 @@ struct AutoCloneWorld {
       """
       #!/bin/bash
       echo "$* cwd=$(pwd -P) hooks=${TALOS_NO_HOOKS:-}" >> "\(home)/bun.log"
-      [ -n "${STUB_BUN_FAIL:-}" ] && { echo "error: simulated bun failure" >&2; exit 1; }
       exit 0
       """)
     let fixture = try Self.fixture.get()
@@ -320,7 +315,6 @@ struct AutoCloneWorld {
       """
       #!/bin/bash
       echo "$* js=${TALOS_JS_RUNTIME:-} hooks=${TALOS_NO_HOOKS:-} py=${TALOS_PYTHON:-}" >> "$HOME/installer.log"
-      [ -n "${STUB_PREREQ:-}" ] && { printf 'Cannot continue. Missing:\\n  - bun: install Bun 1.4.4 or newer: https://example.com/bun\\nInstall what is listed, then run ./install.sh again. Nothing was changed.\\n' >&2; exit 3; }
       exit 0
       """)
     try write(work + "/apps/bridge/src/cli.ts", "")
@@ -357,7 +351,7 @@ struct AutoCloneWorld {
     var env = ["PATH": home + "/bin:/usr/bin:/bin", "HOME": home, "GIT_DIR": "/nonexistent-from-the-owners-shell"]
     env.merge(extraEnv) { _, b in b }
     var c = CloneProvisioner.Config(
-      version: version, destination: dest, recordFile: AutoSetup.appFolder(home: home) + "/checkout", git: nil,
+      version: "0.1.4", destination: dest, recordFile: AutoSetup.appFolder(home: home) + "/checkout", git: nil,
       pnpm: hasPnpm ? home + "/bin/pnpm" : nil, env: env)
     c.xcodeSelect = home + "/bin/xcode-select"
     c.toolsPollInterval = 0.01
@@ -368,7 +362,7 @@ struct AutoCloneWorld {
     c.expectedCommit = tagSha
     c.bun = home + "/bin/bun"
     c.repoURL = url
-    c.allowedSchemes = schemes
+    c.allowedSchemes = ["file"]
     c.gitTimeout = 60
     c.installTimeout = 60
     c.preflightScript = Self.applyScript

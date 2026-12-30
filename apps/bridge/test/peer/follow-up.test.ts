@@ -14,10 +14,10 @@ afterEach(async () => {
   a = b = c = undefined
 })
 
-async function pair(cap?: number) {
+async function pair() {
   a = await install({ to: () => b })
   b = await install({ to: () => a })
-  await linkBoth(a, b, cap ? { cap } : {})
+  await linkBoth(a, b)
   return { a, b }
 }
 

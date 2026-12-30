@@ -27,10 +27,10 @@ private extension Rig {
   }
 
   /// `owner`: the phone's request through a current bridge, with the owner's proof (`writeOwnerRequest`); otherwise none, as a session's
-  /// `restart_main` writes it. `extra`: more raw JSON fields (an older bridge's `,"asked_by":"owner"`).
-  func request(_ id: String, ageMs: Double = 0, owner: Bool = false, extra: String = "") throws {
-    if owner { return try writeOwnerRequest(id, ageMs: ageMs) }
-    try writeAgentRequest(id, ageMs: ageMs, extra: extra)
+  /// `restart_main` writes it.
+  func request(_ id: String, owner: Bool = false) throws {
+    if owner { return try writeOwnerRequest(id) }
+    try writeAgentRequest(id)
   }
 
   func runningAfter(starts n: Int, _ timeout: Double = 20) -> Bool {

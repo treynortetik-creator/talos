@@ -11,7 +11,7 @@ extension WorkerRig {
   var faultDir: String { root + "/faults" }
 
   /// The real tmux, except that a verb with a file in `faults/` fails the way an overloaded server does: stderr, exit 1,
-  /// no timeout. File content: `once` (one failure), `hold` (until removed), `slow` (once, after 0.4 s). The verb `-e` is the
+  /// no timeout. File content: `once` (one failure), `hold` (until removed). The verb `-e` is the
   /// `capture-pane` that reads the colours (the plain one is `capture-pane`). `afterEnter` (for a verb that is read, not sent): once a
   /// pointer's Enter has gone through, the verb waits, writing `blocked`, until its file is removed: a tick held where it stands.
   func faultShim() throws -> String {
@@ -36,17 +36,9 @@ extension WorkerRig {
               if [ -f "$d/entered" ]; then touch "$d/blocked"; while [ -f "$d/$a" ]; do sleep 0.05; done; fi
               continue
             fi
-            # lagLater: the first two calls answer at once (the start's, and the first look at a prompt's check of who is typing), every later
-            # one only after 4 s, as a loaded machine's tmux answers late
-            if [ "$m" = lagLater ]; then
-              echo x >> "$d/$a.calls"
-              [ "$(wc -l < "$d/$a.calls")" -le 2 ] || sleep 4
-              continue
-            fi
             # swallow: the send reports it went (as the pane's if-shell does) and nothing reaches the pane; each one is counted
             if [ "$m" = swallow ]; then echo x >> "$d/$a.swallowed"; echo talos-sent; exit 0; fi
             [ "$m" = hold ] || rm -f "$d/$a"
-            [ "$m" = slow ] && sleep 0.4
             echo "error connecting to the socket (Resource temporarily unavailable)" >&2
             exit 1
           fi ;;

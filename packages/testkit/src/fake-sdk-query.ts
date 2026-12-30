@@ -3,13 +3,13 @@
 //  - the prompt stream: every user message the runner yields is recorded in `inputs`; the first one makes the child say `init`
 //    (the session id as the real init message carries it: the resumed id, the id asked for, or a fresh one);
 //  - a `result` message per turn, which the TEST ends with `finishTurn()` (a turn lasts until the test says so);
-//  - `interrupt()` (counted; with `interruptEndsTurn` it also ends the turn with a result, as the real one does), `close()`;
+//  - `interrupt()` (counted; it also ends the turn with a result, as the real one does), `close()`;
 //  - a child exit (`exit(code, signal)`: the iterator throws the error the SDK throws when its child dies) and a plain error (`fail`);
 //  - `backgroundTasks(id?)`, as the real query answers it: the child keeps the root's foreground commands and subagents it said (a Bash,
 //    PowerShell, Agent or Task call, not `run_in_background`, with no tool result yet); a move of one says a placeholder tool result for it
 //    and answers true, an id that matches none (unknown, closed, a subagent's) answers false, no id moves them all, and a start with
 //    `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` in its env throws. Every call is recorded in `moves`. A move also says the SDK's
-//    `background_tasks_changed` list (the moved commands that still run); `endBackground(id)` ends one the way the CLI reports it.
+//    `background_tasks_changed` list (the moved commands that still run).
 // The scripted kit (claude-sdk-kit.ts: stream builders, `script` turns, canUseTool drivers) plays on this same child: a start's
 // `abortController` and `includePartialMessages` are honoured, and a `script` turn is played when its user message arrives.
 // Types are structural (no import of the SDK): testkit never depends on it.
@@ -18,16 +18,8 @@ import { readFileSync } from 'node:fs'
 export type FakeSdkMessage = { type: string; subtype?: string; session_id?: string; [k: string]: unknown }
 
 export type FakeSdkOptions = {
-  /** Say `init` when the first user message arrives (default true). */
-  autoInit?: boolean
-  /** An interrupt ends the running turn with a result, as the real one does (default true). */
-  interruptEndsTurn?: boolean
-  /** The session id a start with neither `resume` nor `sessionId` gets. */
-  freshId?: () => string
   /** `initializationResult()` rejects with this (a child that cannot start). */
   initFails?: string
-  /** The claude version `initializationResult()` reports. */
-  claudeVersion?: string
   /** The account `initializationResult()` reports (default: a paid claude.ai login, as the owner's Max login reads); null: none is reported. */
   account?: Record<string, unknown> | null
   /** `interrupt()` never answers (a wedged child). */
@@ -39,8 +31,6 @@ export type FakeSdkOptions = {
    * tool, as a CLI that has not registered the task yet does; 'throw' rejects; 'hang' never answers; 'none' leaves the method off.
    */
   backgroundTasks?: 'none' | 'throw' | 'hang' | { refuse?: number }
-  /** `initializationResult()` never answers (a child that hangs while it starts). */
-  initNever?: boolean
   /**
    * MCP servers that never connect. As the CLI does on a resume (`MCP_CONNECTION_NONBLOCKING=0` in the start's env), a child whose
    * `--mcp-config` file names one of them never answers `initializationResult()`; with the variable absent or not `0` it starts.
@@ -56,10 +46,6 @@ export type FakeSdkOptions = {
   signIn?: { authUrl?: string; callMs?: number }
   /** What `setMcpServers()` does: answer with these errors (by server name), never answer (a wedged call), or throw. Absent: answers with no errors. */
   setMcpServers?: { errors: Record<string, string> } | 'hang' | 'throw'
-  /** What `getContextUsage()` answers (the numbers of the session's own `/context`). Absent: the call fails, as on a child that cannot answer it. */
-  contextUsage?:
-    | { totalTokens: number; maxTokens: number; rawMaxTokens: number; percentage: number; model?: string }
-    | (() => unknown)
   /** Results name the prompt uuids the turn answered (default true, as the real CLI does with replay off); false: a CLI that never does. */
   echo?: boolean
   /** Scripted turns: the Nth user message plays `script[N]` (after init). A turn with no `result` step stays open until `finishTurn()`. */
@@ -260,7 +246,7 @@ export class FakeSdkChild {
           else this.answered.push(u) // a prompt that starts a turn is answered by it
         }
         this.open = true
-        if (!this.inited && this.o.autoInit !== false) this.init()
+        if (!this.inited) this.init()
         const turn = this.o.script?.[this.turns++]
         if (turn) void this.play(turn)
       }
@@ -337,11 +323,6 @@ export class FakeSdkChild {
     }
   }
 
-  /** A turn is on (a user message came in and no result followed). */
-  get turnOpen(): boolean {
-    return this.open
-  }
-
   /** The child dies: the iterator throws what the SDK throws, then ends. */
   exit(code: number | null, signal: string | null = null): void {
     this.fail(
@@ -372,7 +353,7 @@ export class FakeSdkChild {
   async interrupt(): Promise<undefined> {
     this.interrupts++
     if (this.o.interruptNever) return new Promise<undefined>(() => {})
-    if (this.o.interruptEndsTurn !== false && this.open) this.finishTurn({ subtype: 'error_during_execution' })
+    if (this.open) this.finishTurn({ subtype: 'error_during_execution' })
     return undefined
   }
 
@@ -443,19 +424,6 @@ export class FakeSdkChild {
         description: 'a moved command',
       })),
     })
-  }
-
-  /** A moved command ends: its notification, and the list without it. */
-  endBackground(toolUseId: string): void {
-    if (!this.background.delete(toolUseId)) return
-    this.say({
-      type: 'system',
-      subtype: 'task_notification',
-      session_id: this.sessionId,
-      task_id: toolUseId,
-      status: 'completed',
-    })
-    this.levelFrame()
   }
 
   /** Every task id `stopTask()` was asked to stop. The method is absent (undefined) when the option says 'none'. */
@@ -587,12 +555,9 @@ export class FakeSdkChild {
   /** The `getContextUsage(opts)` calls' options, in order. */
   readonly contextAsks: Array<{ detail?: 'summary' | 'full' } | undefined> = []
 
-  async getContextUsage(opts?: { detail?: 'summary' | 'full' }) {
+  async getContextUsage(opts?: { detail?: 'summary' | 'full' }): Promise<never> {
     this.contextAsks.push(opts)
-    const u = this.o.contextUsage
-    if (!u) throw new Error('no context usage scripted')
-    if (typeof u === 'function') return (await u()) as never // a test's own answer: it may throw, reject, hang or say nonsense
-    return { categories: [], model: 'fake-model', ...u }
+    throw new Error('no context usage scripted')
   }
 
   close(): void {
@@ -601,13 +566,12 @@ export class FakeSdkChild {
   }
 
   async initializationResult(): Promise<Record<string, unknown>> {
-    if (this.o.initNever) return new Promise<Record<string, unknown>>(() => {})
     const env = this.options.env as Record<string, string | undefined> | undefined
     if (env?.MCP_CONNECTION_NONBLOCKING === '0' && this.mcpServersInFile?.some((n) => this.o.hungMcp?.includes(n)))
       return new Promise<Record<string, unknown>>(() => {})
     if (this.o.initFails) throw new Error(this.o.initFails)
     const account = this.o.account === undefined ? PAID_LOGIN : this.o.account
-    return { claude_code_version: this.o.claudeVersion ?? '0.0.0-fake', ...(account ? { account } : {}) }
+    return { claude_code_version: '0.0.0-fake', ...(account ? { account } : {}) }
   }
 
   next(): Promise<IteratorResult<FakeSdkMessage>> {
@@ -643,12 +607,10 @@ export type FakeSdk = {
 export function fakeSdkQuery(o: FakeSdkOptions = {}): FakeSdk {
   const children: FakeSdkChild[] = []
   let n = 0
-  const fresh =
-    o.freshId ??
-    (() => {
-      n++
-      return `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
-    })
+  const fresh = () => {
+    n++
+    return `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  }
   return {
     children,
     queryFn: (p) => {

@@ -67,10 +67,6 @@ struct AllowUpdatesGuiTests {
     return (w, h)
   }
 
-  func unaccepted(_ w: World, _ a: MemoryCloneAcceptance) -> String? {
-    AgentFolderSetup.unacceptedRecordedClone(record: w.rec, accepted: a.accepted(), unsafe: [])
-  }
-
   // MARK: only a real click
 
   @Test func aPressThatIsNoRealClickNeverAcceptsAndTheModelAcceptsExactlyWhatWasShown() throws {

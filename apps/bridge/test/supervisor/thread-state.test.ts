@@ -52,9 +52,7 @@ type Hook = { matcher?: string; hooks: Array<{ type: string; timeout: number; co
 type Settings = { hooks: Record<string, Hook[]>; permissions: { allow?: string[]; deny: string[] } }
 
 /** One start of thread `trip` (in the agent folder, or in a folder of its own), and what it wrote. */
-function start(
-  o: { own?: boolean; dry?: boolean; state?: boolean; setup?: (agentDir: string) => void; name?: string } = {},
-) {
+function start(o: { own?: boolean } = {}) {
   const root = tmp()
   const userHome = join(root, 'home')
   const agentDir = join(userHome, 'agent')
@@ -62,11 +60,9 @@ function start(
   const own = join(userHome, 'trip')
   for (const d of [agentDir, talosHome, own, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
   writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
-  o.setup?.(agentDir)
-  const events: Array<[string, Record<string, unknown>]> = []
   const planner = workerPlanner({
     threadFolders: () => [],
-    kitVendor: sealedRelease(o.state === false ? { fresh: true, state: false } : {}),
+    kitVendor: sealedRelease(),
     talosHome,
     userHome,
     agentDir,
@@ -74,7 +70,7 @@ function start(
     resolveClaude: () => '/usr/bin/claude',
     mainArgs: () => ['--permission-mode=default'],
     managedDir: NO_MANAGED,
-    audit: (e, d) => events.push([e, d ?? {}]),
+    audit: () => {},
   })
   const p = planner({
     thread: {
@@ -83,25 +79,24 @@ function start(
       model: 'inherit',
       effort: null,
       parentCwd: null,
-      name: o.name ?? 'Trip',
+      name: 'Trip',
     },
     sessionId: '11111111-2222-3333-4444-555555555555',
     resume: false,
     nonce: 'ab'.repeat(16),
     baseEnv: { PATH: '/usr/bin', HOME: userHome, TALOS_APP_BRIDGE: '1' },
-    ...(o.dry ? { dry: true } : {}),
   })
   if ('refused' in p) throw new Error(p.refused.detail)
   const settingsPath = join(talosHome, 'workers', 'trip', 'settings.json')
-  const settings = o.dry ? null : (JSON.parse(readFileSync(settingsPath, 'utf8')) as Settings)
-  return { p, settings, agentDir, talosHome, events }
+  const settings = JSON.parse(readFileSync(settingsPath, 'utf8')) as Settings
+  return { p, settings, agentDir, talosHome }
 }
 
 describe('the allow rule covers the state file; its children and every sibling stay refused', () => {
   // the generated settings of a real start (allow and deny as a session gets them), not hand-written shapes
   const w = () => {
     const { agentDir: agent, settings } = start()
-    const { allow = [], deny } = (settings as Settings).permissions
+    const { allow = [], deny } = settings.permissions
     return { agent, file: `${agent}/threads/trip.state.md`, allow, deny }
   }
   for (const tool of ['Edit', 'Write'])
@@ -185,7 +180,7 @@ describe('the command, run for real', () => {
     })
   it('SessionStart puts the thread’s file back, whatever the session’s own role and thread say; PreCompact saves its carry', () => {
     const w = start({ own: true })
-    const s = w.settings as Settings
+    const s = w.settings
     const home = tmp()
     const state = join(home, 'state')
     mkdirSync(join(w.agentDir, '.learnings'), { recursive: true })

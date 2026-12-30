@@ -6,9 +6,6 @@ import Testing
 /// Pointing the folder at this app can drop a phone pairing: the owner reads that before the yes, on every path that repoints.
 @Suite("The pairing sentence")
 struct PairingNoteTests {
-  let sentence =
-    "The talos-app server in .mcp.json used its own Talos home (/home/alex/other-home), which holds a phone pairing. It will use this app's home (/home/alex/home) instead, so that pairing is not used anymore: pair the phone again from the app."
-
   @Test func aPlanWithAStaleHookTalosWroteNeedsTheRepairBeforeConnecting() {
     let plan = "agent folder: /x\nstale hook in .claude/settings.local.json (PreToolUse): \"/opt/old/bun\" \"/c/apps/bridge/src/cli.ts\" guard-hook\n"
     #expect(AgentFolderSetup.connectNeedsRepair(plan: plan))

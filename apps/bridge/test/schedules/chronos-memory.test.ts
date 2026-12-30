@@ -24,18 +24,16 @@ function rig(job: Record<string, unknown> = {}) {
   mkdirSync(mem, { recursive: true, mode: 0o700 })
   box.mergeConfig({ memory_dir: mem })
   box.handWrite({ id: 'job-a', name: 'Job A', time: '07:30', prompt: PROMPT, ...job })
-  const pack = (
-    o: { prompt?: string; epoch?: string; notepad?: boolean; text?: string; job?: string; id?: string } = {},
-  ) => {
+  const pack = (o: { prompt?: string; notepad?: boolean; text?: string } = {}) => {
     const body = {
       v: 1,
-      job: o.job ?? 'job-a',
+      job: 'job-a',
       prompt_sha256: sha(o.prompt ?? PROMPT),
-      epoch: o.epoch ?? EPOCH,
+      epoch: EPOCH,
       notepad: o.notepad ?? true,
       text: o.text ?? TEXT,
     }
-    writeFileSync(join(mem, `${o.id ?? 'job-a'}.pack.json`), JSON.stringify(body))
+    writeFileSync(join(mem, 'job-a.pack.json'), JSON.stringify(body))
   }
   const prompt = (runId?: string) =>
     box.cli(['prompt', 'job-a', DS], undefined, box.now, runId ? { CHRONOS_RUN_ID: runId } : {}).out

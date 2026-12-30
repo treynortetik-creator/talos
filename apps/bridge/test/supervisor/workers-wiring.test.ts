@@ -196,54 +196,33 @@ describe('a start’s plan', () => {
 })
 
 describe('folder settings at launch', () => {
-  function world(
-    o: {
-      permissionHook?: string
-      kitVendor?: string
-      path?: string
-      root?: string
-      threadFolders?: () => string[] | null
-      mainArgs?: string[]
-      /** The thread's folder, under the test's home (default: the agent folder). */
-      cwd?: string
-    } = {},
-  ) {
-    const root = o.root ?? tmp()
-    const userHome = join(root, 'home')
+  function world(o: { root: string; cwd: string }) {
+    const userHome = join(o.root, 'home')
     const agentDir = join(userHome, 'agent')
     const talosHome = join(userHome, '.talos')
     for (const d of [agentDir, talosHome, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-    if (o.cwd) mkdirSync(join(userHome, o.cwd), { recursive: true })
+    mkdirSync(join(userHome, o.cwd), { recursive: true })
     writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
-    const audit: Array<[string, Record<string, string> | undefined]> = []
     const planner = workerPlanner({
       threadFolders: () => [],
-      kitVendor: o.kitVendor ?? sealedRelease(),
+      kitVendor: sealedRelease(),
       talosHome,
       userHome,
       agentDir,
       claudeDir: join(userHome, '.claude'),
       resolveClaude: () => '/usr/bin/claude',
-      mainArgs: () => o.mainArgs ?? ['--permission-mode=default'],
+      mainArgs: () => ['--permission-mode=default'],
       managedDir: NO_MANAGED,
-      ...(o.permissionHook ? { permissionHook: o.permissionHook.replace('<agent>', agentDir) } : {}),
-      ...(o.threadFolders ? { threadFolders: o.threadFolders } : {}),
-      audit: (e, f) => audit.push([e, f]),
+      audit: () => {},
     })
     const plan = planner({
-      thread: {
-        id: 'trip',
-        cwd: o.cwd ? join(userHome, o.cwd) : agentDir,
-        model: 'inherit',
-        effort: null,
-        parentCwd: null,
-      },
+      thread: { id: 'trip', cwd: join(userHome, o.cwd), model: 'inherit', effort: null, parentCwd: null },
       sessionId: '11111111-2222-3333-4444-555555555555',
       resume: false,
       nonce: 'ab'.repeat(16),
-      baseEnv: { PATH: o.path ?? '/usr/bin', HOME: userHome },
+      baseEnv: { PATH: '/usr/bin', HOME: userHome },
     })
-    return { plan, audit, agentDir, talosHome, root, userHome }
+    return { plan }
   }
   it('a thread folder’s own deny and ask rules still hold (copied in, made absolute): it does not load its settings', () => {
     const root = tmp()

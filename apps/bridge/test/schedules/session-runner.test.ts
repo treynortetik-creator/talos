@@ -21,11 +21,9 @@ import {
 setDefaultTimeout(t(60_000))
 
 let h = undefined as unknown as SchedHarness
-const extra: Array<() => Promise<void>> = []
 afterEach(async () => {
   await h?.stop()
   h = undefined as unknown as SchedHarness
-  for (const f of extra.splice(0)) await f().catch(() => {})
 })
 
 const BEFORE_0730 = '2026-10-05T11:29:00Z' // 07:29 EDT, Monday

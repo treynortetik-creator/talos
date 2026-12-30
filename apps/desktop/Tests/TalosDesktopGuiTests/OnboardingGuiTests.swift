@@ -80,9 +80,9 @@ struct OnboardingCoordinatorGuiTests {
   func make(
     provisions: [ProvisionOutcome], signedIn: Bool? = true, online: @escaping () -> Bool = { true }, signIn: ClaudeSignInCoordinator = .init(),
     claude: String? = nil,
-    relay: Bool = true, oldRelay: Bool = false, oldRelayFresh: Bool = true, oldRelayMoves: Bool = true,
-    moveOutcome: OldRelayLeftovers.Outcome = .moved(folder: "/home/alex/.config/talos/app/app-old-2026-12-13"), wire: ((inout OnboardingCoordinator.Deps) -> Void)? = nil, hOverride: String? = nil, apps: FakeApps = FakeApps(), macPinned: Bool = true,
-    autoStart: Bool = true, sdk: Bool = false, pollLimit: TimeInterval = 1, settledPoll: TimeInterval = 0.25, readFailLimit: TimeInterval = 120, factsOverride: (@MainActor () -> ReadyFacts?)? = nil
+    relay: Bool = true, oldRelay: Bool = false, oldRelayFresh: Bool = true,
+    wire: ((inout OnboardingCoordinator.Deps) -> Void)? = nil, hOverride: String? = nil, macPinned: Bool = true,
+    autoStart: Bool = true, sdk: Bool = false, pollLimit: TimeInterval = 1, settledPoll: TimeInterval = 0.25, factsOverride: (@MainActor () -> ReadyFacts?)? = nil
   ) -> (OnboardingCoordinator, FakePairing, Counts, String) {
     let c = Counts()
     let h = hOverride ?? home()
@@ -110,7 +110,6 @@ struct OnboardingCoordinatorGuiTests {
     d.isSdkRuntime = { sdk }
     d.readinessPoll = 0.05
     d.settledPoll = settledPoll
-    d.readFailLimit = readFailLimit
     d.signInPollLimit = pollLimit
     d.startTalos = { needsServer in
       c.agentStarts += 1
@@ -132,7 +131,7 @@ struct OnboardingCoordinatorGuiTests {
     d.freshSetup = { oldRelay && oldRelayFresh }
     c.oldRelayFiles = [h + "/talos-home/bridge.env"]
     func planNow() -> OldRelayLeftovers.Plan? {
-      oldRelayThere && oldRelayMoves && !c.oldRelayFiles.isEmpty
+      oldRelayThere && !c.oldRelayFiles.isEmpty
         ? OldRelayLeftovers.Plan(files: c.oldRelayFiles, folder: h + "/talos-home/app-old-2026-12-13") : nil
     }
     d.oldRelayPlan = { planNow() }
@@ -140,15 +139,15 @@ struct OnboardingCoordinatorGuiTests {
       c.setAsides += 1
       guard planNow() == shown else { return .changed }  // the real one (OldRelayLeftovers.setAside) refuses the same way
       guard planNow() != nil else { return .nothing }
-      if case .moved = moveOutcome { oldRelayThere = false }
-      return moveOutcome
+      oldRelayThere = false
+      return .moved(folder: "/home/alex/.config/talos/app/app-old-2026-12-13")
     }
     d.requestHello = { c.hellos.append($0) }
     d.closeWindow = { c.closed += 1 }
     d.offlinePoll = 0.05
     d.toolsPoll = 0.05
     d.toolsInstalling = { false }
-    d.appleApps = apps
+    d.appleApps = FakeApps()
     d.askAppleAgain = { c.reinstalls += 1 }
     d.readyHold = 0.15
     d.frontInterval = 0.02
@@ -427,8 +426,8 @@ struct LivePhonePairingGuiTests {
     #expect(await pumpUntil(8) { events.contains { if case .pairWords = $0 { return true } else { return false } } })
     live.decline()
     #expect(await pumpUntil(5) { p.phase == .mismatch })
-    await pump(0.6)
-    #expect(!answer(w).hasPrefix("y"))  // never a yes
+    #expect(await pumpUntil(5) { !p.isRunning })  // the child has read its answer and ended
+    #expect(answer(w) == "n")  // never a yes
     #expect(!events.contains(.pairConnected))
     #expect(p.phase == .mismatch)
     let links = events.filter { if case .pairLink = $0 { return true } else { return false } }.count

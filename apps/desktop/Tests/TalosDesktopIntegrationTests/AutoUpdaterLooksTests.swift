@@ -11,7 +11,7 @@ struct AutoUpdaterLooksTests {
   typealias Rig = AutoUpdaterTests.Rig
 
   /// The new app on 1.5.0 with its update pending and the swap gone: only its own healthy report is missing.
-  static func newApp(_ r: Rig, healthy: AutoUpdaterTests.Box<Bool>, every: Double = 3600, steady: Double = 20) throws -> AutoUpdater {
+  static func newApp(_ r: Rig, healthy: AutoUpdaterTests.Box<Bool>) throws -> AutoUpdater {
     var p = AutoUpdate.Pending(
       version: "1.5.0", old_version: "1.4.0", checkout: r.checkout, old_ref: "main", old_head: r.a, helper_pid: 999_999,
       started_at: ISOTime.string(Date().timeIntervalSince1970))
@@ -21,8 +21,8 @@ struct AutoUpdaterLooksTests {
     return r.updater(
       version: "1.5.0",
       options: {
-        $0.settleLookEvery = every
-        $0.healthySteadyFor = steady
+        $0.settleLookEvery = 3600
+        $0.healthySteadyFor = 20
       }, hooks: { $0.healthyAfterUpdate = { [healthy] _, _ in healthy.get() } })
   }
 

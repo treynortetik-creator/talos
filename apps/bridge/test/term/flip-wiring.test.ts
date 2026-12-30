@@ -3,11 +3,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { fakeClock, loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../../src/config-file.ts'
 import type { BridgeContext } from '../../src/context.ts'
-import { sdkDesktopPath } from '../../src/sdk-thread/default-runtime.ts'
 import { terminalFlip } from '../../src/term/wiring.ts'
 
 const dirs: string[] = []
@@ -41,23 +40,14 @@ function rig() {
     dedicated: { enabled: true },
   })
   if (!r.ok) throw new Error(r.message)
-  const logs: string[] = []
   const ctx = {
     config,
     clock: fakeClock(),
-    log: { info: (m: string) => void logs.push(m), warn: () => {} },
+    log: { info: () => {}, warn: () => {} },
     transport: { sendDurable: async () => {} }, // the config.sync after each write (hunt-terminal-flip-sync.test.ts checks it)
   } as unknown as BridgeContext
   const onDisk = () => JSON.parse(readFileSync(path, 'utf8')).threads.find((t: { id: string }) => t.id === 'trip')
-  const localEdit = (c: Record<string, unknown>) => {
-    const desktop = sdkDesktopPath(home)
-    if (desktop) {
-      mkdirSync(dirname(desktop), { recursive: true })
-      writeFileSync(desktop, JSON.stringify({ sdk_default: c.sdk_default }))
-    }
-    writeFileSync(path, JSON.stringify(c))
-  }
-  return { ctx, talosHome, onDisk, logs, localEdit }
+  return { ctx, talosHome, onDisk }
 }
 
 describe('terminalFlip on the real config', () => {

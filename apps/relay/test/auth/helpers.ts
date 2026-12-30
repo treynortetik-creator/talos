@@ -23,14 +23,11 @@ export const ORIGIN = 'https://relay.example.com'
 
 export type Harness = Awaited<ReturnType<typeof makeHarness>>
 
-export async function makeHarness(
-  opts: { env?: Record<string, string>; withBridgeKey?: boolean; origin?: string } = {},
-) {
+export async function makeHarness(opts: { env?: Record<string, string> } = {}) {
   const bridgeKey: BridgeKeyPair = await generateBridgeKey()
   const fake: FakeServices = createFakeServices({
     env: {
-      ...(opts.origin ? { PUBLIC_ORIGIN: opts.origin, RP_ID: new URL(opts.origin).hostname } : {}),
-      ...(opts.withBridgeKey === false ? {} : { BRIDGE_PUBKEY: bridgeKey.publicKeyB64 }),
+      BRIDGE_PUBKEY: bridgeKey.publicKeyB64,
       ...opts.env,
     },
   })
@@ -97,31 +94,31 @@ export async function makeHarness(
   async function bridgePost(
     path: string,
     body: unknown,
-    over: { key?: BridgeKeyPair; ts?: number; nonce?: string; method?: string } = {},
+    over: { key?: BridgeKeyPair; ts?: number; nonce?: string } = {},
   ) {
     const raw = body === undefined ? '' : JSON.stringify(body)
     const key = over.key ?? bridgeKey
     const authorization = await signBridgeHttp({
       privateKey: key.privateKey,
       keyId: key.keyId,
-      method: over.method ?? 'POST',
+      method: 'POST',
       pathWithQuery: path,
       body: raw,
       ts: over.ts ?? Math.floor(fake.clock.now() / 1000),
       ...(over.nonce ? { nonce: over.nonce } : {}),
     })
     return app.request(path, {
-      method: over.method ?? 'POST',
+      method: 'POST',
       headers: { Authorization: authorization, 'X-Forwarded-For': '203.0.113.9' },
       body: raw || undefined,
     })
   }
 
-  return { fake, state, app, bridgeKey, login, loginPinned, post, bridgePost, jsonHeaders }
+  return { fake, state, app, bridgeKey, login, loginPinned, post, bridgePost }
 }
 
-/** Registers a passkey through a fresh one-time code, as `talos-app enroll` and the enroll screen do. `cookie` is a live session the request carries. */
-export async function registerPasskey(h: Harness, passkey: ReturnType<typeof softAuthenticator>, cookie?: string) {
+/** Registers a passkey through a fresh one-time code, as `talos-app enroll` and the enroll screen do. */
+export async function registerPasskey(h: Harness, passkey: ReturnType<typeof softAuthenticator>) {
   const { codeAuth } = await newCode(h)
   const xff = { 'X-Forwarded-For': '203.0.113.7' }
   const opts = await h.post('/api/auth/enroll/options', { code_auth: codeAuth }, undefined, xff)
@@ -129,7 +126,7 @@ export async function registerPasskey(h: Harness, passkey: ReturnType<typeof sof
   const res = await h.post(
     '/api/auth/enroll/verify',
     { code_auth: codeAuth, response: passkey.register(challenge) },
-    cookie,
+    undefined,
     xff,
   )
   expect(res.status).toBe(200)

@@ -104,19 +104,17 @@ describe('enroll lost response', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  type Opts = { me?: Record<string, unknown>; meStatus?: number; enrollOptionsStatus?: number }
+  type Opts = { me?: Record<string, unknown> }
 
   async function run(verifyStatus: number, pinned: boolean, o: Opts = {}) {
     const key = await createExtractableDeviceKeyForTests()
-    const calls: string[] = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        calls.push(url)
         if (url === '/api/me')
-          return json(o.meStatus ?? 200, o.me ?? { device_id: key.deviceId, device_pinned: pinned, has_passkey: true })
+          return json(200, o.me ?? { device_id: key.deviceId, device_pinned: pinned, has_passkey: true })
         if (url === '/api/auth/device/verify') return json(verifyStatus, {})
-        if (url === '/api/auth/enroll/options') return json(o.enrollOptionsStatus ?? 404, {})
+        if (url === '/api/auth/enroll/options') return json(404, {})
         return json(404, {})
       }),
     )
@@ -125,7 +123,7 @@ describe('enroll lost response', () => {
       (r) => (r.alreadyPinned ? 'ok:alreadyPinned' : 'ok'),
       (e: Error & { kind?: string }) => `${e.name}:${e.message}`,
     )
-    return { result, calls }
+    return { result }
   }
 
   it('neither the setup code nor a key reaches the reason behind Details', async () => {

@@ -22,7 +22,7 @@ beforeEach(() => {
   top = realpathSync(mkdtempSync(join(realpathSync('/tmp'), 'talos-setup-p2-')))
   home = join(top, 'home')
   agent = join(home, 'agent')
-  for (const d of ['agent', 'site/a', 'site/b', 'site2', 'other', 'farm', 'farm2', 'barn', '.claude'])
+  for (const d of ['agent', 'site/a', 'site/b', 'other', 'farm', 'barn', '.claude'])
     mkdirSync(join(home, d), { recursive: true })
   process.env.TALOS_AGENT_DIR = agent
 })
@@ -51,7 +51,7 @@ const dedicated = (cwd: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
-function macSays(dir: string, threads = {}) {
+function macSays(dir: string) {
   writeFileSync(
     join(dir, 'workers.json'),
     JSON.stringify({
@@ -65,18 +65,18 @@ function macSays(dir: string, threads = {}) {
         subthreads_shared_folder: true,
         subthreads_folderless_parent: true,
       },
-      threads,
+      threads: {},
     }),
   )
 }
 
-async function start(o: { lock?: boolean; extra?: unknown[]; noSwitch?: boolean } = {}) {
+async function start(o: { lock?: boolean } = {}) {
   h = await startHarness({
     relay: RELAY,
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
       ...(o.lock ? { settings_lock: true } : {}),
-      ...(o.noSwitch ? {} : { dedicated: { enabled: true } }),
+      dedicated: { enabled: true },
       threads: [
         ...c.threads,
         thread('daily', 'Daily'),
@@ -86,7 +86,6 @@ async function start(o: { lock?: boolean; extra?: unknown[]; noSwitch?: boolean 
         thread('shared', 'Shared', dedicated(agent)),
         thread('farm', 'Farm', dedicated(join(home, 'farm'))),
         thread('barn', 'Barn', dedicated(join(home, 'barn'), { parent_id: 'farm' })),
-        ...(o.extra ?? []),
       ],
     })) as never,
   })

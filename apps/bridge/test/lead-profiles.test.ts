@@ -57,7 +57,6 @@ function setup() {
         threads: Array<{ id: string; session_opts?: Record<string, unknown> }>
       }
     ).threads.find((t) => t.id === 'trip')
-  const out = () => lines.join('\n')
   const edit = (
     change: (s: { env: Record<string, string>; permissions: { deny: string[] }; [k: string]: unknown }) => void,
   ) => {
@@ -65,7 +64,7 @@ function setup() {
     change(s)
     writeFileSync(join(dir, '.claude/settings.json'), JSON.stringify(s))
   }
-  return { talosHome, agentDir, base, dir, lines, run, init, settings, marker, trip, out, edit, claudeDir }
+  return { talosHome, agentDir, base, dir, lines, run, init, settings, marker, trip, edit, claudeDir }
 }
 
 const SECRETS = ['.ssh', '.config/gh', '.aws', '.npmrc', '.netrc']

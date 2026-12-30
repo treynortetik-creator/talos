@@ -25,49 +25,43 @@ afterEach(async () => {
   h = undefined as unknown as SchedHarness
 })
 
-type Entry = { state: string; started_at?: string }
-/** The supervisor's word on Trip's session. `fresh: false`: its heartbeat is old, so nothing in the file proves anything. */
-function writeWorkers(x: SchedHarness, e: Entry, fresh = true) {
-  const now = x.clock.now()
+/** The supervisor's word on Trip's session. */
+function writeWorkers(x: SchedHarness, state: 'live' | 'busy') {
   // a heartbeat dated ahead stays fresh while the test moves the injected clock (supervisorFresh counts it as skew)
-  const at = new Date(fresh ? now + 3 * 3600_000 : now - 60_000).toISOString()
-  const up = e.state === 'live' || e.state === 'busy'
+  const at = new Date(x.clock.now() + 3 * 3600_000).toISOString()
   const trip = {
     session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
     tmux: 't-trip',
-    pane_pid: up ? (pgidOf(process.pid) as number) : 0,
+    pane_pid: pgidOf(process.pid) as number,
     cwd: x.home,
     error: null,
-    ...e,
+    state,
   }
   writeFile(x, 'workers.json', {
     v: 1,
     supervisor: { pid: 1, heartbeat_at: at, workers_supported: true },
-    threads: e.state === 'missing' ? {} : { trip },
+    threads: { trip },
   })
 }
 const writeFile = (x: SchedHarness, name: string, v: unknown) => writeFileSync(join(x.home, name), JSON.stringify(v))
 
-const configFor = (runtime?: 'sdk') =>
-  ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-    ...c,
-    threads: [
-      ...c.threads,
-      {
-        id: 'trip',
-        name: 'Trip',
-        kind: 'fixed',
-        order: 5,
-        notify: 'all',
-        archived: false,
-        created_at: '2026-10-28T00:00:00.000Z',
-        session: 'dedicated',
-        ...(runtime ? { runtime } : {}),
-      },
-    ],
-    dedicated: { enabled: true },
-  })) as never
-const config = configFor()
+const config = ((c: Record<string, unknown> & { threads: unknown[] }) => ({
+  ...c,
+  threads: [
+    ...c.threads,
+    {
+      id: 'trip',
+      name: 'Trip',
+      kind: 'fixed',
+      order: 5,
+      notify: 'all',
+      archived: false,
+      created_at: '2026-10-28T00:00:00.000Z',
+      session: 'dedicated',
+    },
+  ],
+  dedicated: { enabled: true },
+})) as never
 
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 const svc = () => h.bridge.ctx.schedules as NonNullable<typeof h.bridge.ctx.schedules>
@@ -90,7 +84,7 @@ async function claimed() {
   h = await startSched({ now: '2026-10-05T11:29:00Z', jobs: [draft({ id: JOB, name: 'Trip Digest' })], config })
   await waitFor(() => existsSync(join(h.home, 'run', 'hub.sock')))
   expect(svc().sidecar.setThread(JOB, 'trip')).toBe(true)
-  writeWorkers(h, { state: 'live' })
+  writeWorkers(h, 'live')
   mkdirSync(join(h.home, 'workers', 'trip'), { recursive: true })
   writeFileSync(join(h.home, 'workers', 'trip', 'nonce'), NONCE)
   const trip = await Bridge.create({
@@ -120,23 +114,22 @@ async function claimed() {
   return { trip, runId }
 }
 
-/** Main's bridge stops and a new one starts on the same home; `before` runs in between (what the supervisor wrote meanwhile). */
-async function restartMain(before: (old: SchedHarness) => void = () => {}, cfg = config) {
+/** Main's bridge stops and a new one starts on the same home. */
+async function restartMain() {
   const old = h
   await old.stop()
-  before(old)
   h = await startSched({
     chronos: old.chronos,
     home: old.home,
     now: new Date(old.clock.now()).toISOString(),
-    config: cfg,
+    config,
   })
   await waitFor(() => existsSync(join(h.home, 'run', 'hub.sock')))
 }
 const reconnected = (trip: Bridge) =>
   waitFor(() => trip.hubClient?.connected === true, 20_000, 'the thread session to reconnect to the new hub')
-const done = (trip: Bridge, runId: string, ok = true) =>
-  trip.callTool('schedule_run_done', { run_id: runId, ok, summary: ok ? 'Posted.' : 'The site was down.' }).then(text)
+const done = (trip: Bridge, runId: string) =>
+  trip.callTool('schedule_run_done', { run_id: runId, ok: true, summary: 'Posted.' }).then(text)
 
 describe("Main's bridge restarts while a thread session works on a run", () => {
   test(
@@ -144,7 +137,7 @@ describe("Main's bridge restarts while a thread session works on a run", () => {
     async () => {
       const { trip, runId } = await claimed()
       await restartMain()
-      writeWorkers(h, { state: 'busy' })
+      writeWorkers(h, 'busy')
       await reconnected(trip)
       await h.advance(65_000)
       expect(statusOf(runId)).toBe('running')

@@ -1,7 +1,7 @@
 Byte-for-byte `tmux capture-pane` output of the real Claude Code **2.1.319** (`claude --version` said 2.1.319, not 2.1.318; tmux 3.8),
-captured 2026-11-06 on the owner's Mac by `capture-owed-line.sh` in this folder: what the real input box does with Talos's pointer
+captured 2026-11-06 on the owner's Mac: what the real input box does with Talos's pointer
 line (`PointerTyper.text`, 53 characters) and with the 53 Backspaces that take it out. Used by `OwedLineCaptureTests`. Do not edit
-the captures; run the script again the same way when Claude Code changes.
+the captures.
 
 ## Method
 

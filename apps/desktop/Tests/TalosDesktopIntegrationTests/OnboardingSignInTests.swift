@@ -32,25 +32,22 @@ final class FakeTools {
   func read(_ name: String) -> String { (try? String(contentsOfFile: dir + "/" + name, encoding: .utf8)) ?? "" }
   func signIn() { FileManager.default.createFile(atPath: dir + "/auth-ok", contents: Data()) }
 
-  /// `--version`; `auth status [--json]` exits 0 with {"loggedIn":true} only when `auth-ok` exists (FAKE_STATUS_HANG=1: it never answers);
-  /// `auth login` runs in a pty and, per FAKE_LOGIN: `ok` (browser redirect: signs in after FAKE_LOGIN_DELAY), `url` (prints the sign-in URL,
-  /// signs in once the file `opened` exists), `paste` (the URL and a "Paste code here" prompt, reads a line, writes it to `code-received`, signs
-  /// in only for GOODCODE), `fail`, `hang`, `urlfail` (prints the URL, fails once the file `url-seen` exists or after 15 s). It prints a fake
+  /// `--version`; `auth status [--json]` exits 0 with {"loggedIn":true} only when `auth-ok` exists;
+  /// `auth login` runs in a pty and, per FAKE_LOGIN: `ok` (browser redirect: signs in after FAKE_LOGIN_DELAY), `paste` (the URL and a "Paste code here" prompt, reads a line, writes it to `code-received`, signs
+  /// in only for GOODCODE), `fail`, `hang`, `swallow` (prints the URL and a "Paste code here" prompt, takes a code and never answers it). It prints a fake
   /// secret and starts a background child, to show neither is read and the child dies with the group. `pasteburst` is `paste` as the real
   /// Claude Code reads it (2.1.322, OBSERVED on Titan): one read of more than 64 bytes is a paste and its Enter is dropped, so a code and its
   /// Return in one write never submit; it signs in only for FAKE_GOODCODE.
   static let defaultClaude = """
     case "$1 $2" in
       "--version "*) echo "2.1.312 (Claude Code)"; exit 0 ;;
-      "auth status") echo status >> "$FAKE_DIR/events"; echo "${BROWSER-unset}" > "$FAKE_DIR/browser-status"; [ "${FAKE_STATUS_HANG:-}" = 1 ] && exec sleep 60
+      "auth status")
         [ -f "$FAKE_DIR/auth-ok" ] && { echo '{"loggedIn":true,"token":"SECRET-TOKEN-123"}'; exit 0; }
         echo '{"loggedIn":false}'; exit 1 ;;
-      "auth login") echo "${BROWSER-unset}" > "$FAKE_DIR/browser-login"; echo $$ > "$FAKE_DIR/login-runs"; echo x >> "$FAKE_DIR/login-starts"; sleep 60 & echo $! > "$FAKE_DIR/child-pid"
+      "auth login") echo $$ > "$FAKE_DIR/login-runs"; echo x >> "$FAKE_DIR/login-starts"; sleep 60 & echo $! > "$FAKE_DIR/child-pid"
         URL='https://claude.ai/oauth/authorize?code=true&client_id=abc&state=SECRETSTATE'
         case "${FAKE_LOGIN:-ok}" in
           ok) echo "Opening browser to sign in..."; sleep "${FAKE_LOGIN_DELAY:-0.3}"; touch "$FAKE_DIR/auth-ok"; exit 0 ;;
-          url) echo "Opening browser to sign in..."; echo "If the browser did not open, visit:"; echo "$URL"
-            while [ ! -f "$FAKE_DIR/opened" ]; do sleep 0.1; done; touch "$FAKE_DIR/auth-ok"; exit 0 ;;
           paste) echo "Opening browser to sign in..."; echo "$URL"; printf 'Paste code here if prompted > '
             read -r code; echo "$code" > "$FAKE_DIR/code-received"
             [ "$code" = GOODCODE ] && { touch "$FAKE_DIR/auth-ok"; exit 0; }; exit 1 ;;
@@ -68,8 +65,7 @@ final class FakeTools {
                 }
               }
               exit 1' ;;
-          fail) echo login-ended >> "$FAKE_DIR/events"; exit 1 ;;
-          urlfail) echo "$URL"; n=0; while [ ! -f "$FAKE_DIR/url-seen" ] && [ $n -lt 300 ]; do sleep 0.05; n=$((n+1)); done; exit 1 ;;
+          fail) exit 1 ;;
           hang) exec sleep 60 ;;
           swallow) echo "$URL"; printf 'Paste code here if prompted > '  # takes a code and never answers it
             read -r code; echo "$code" > "$FAKE_DIR/code-received"; exec sleep 60 ;;

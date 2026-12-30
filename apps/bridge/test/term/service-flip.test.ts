@@ -16,7 +16,6 @@ let clock: FakeClock
 let sent: Out[]
 let calls: string[]
 let paneUp: boolean
-let flipResult: 'flipped' | 'native'
 let svc: TermService
 
 beforeEach(() => {
@@ -24,7 +23,6 @@ beforeEach(() => {
   sent = []
   calls = []
   paneUp = false
-  flipResult = 'flipped'
   svc = new TermService({
     clock,
     log: { debug() {}, info() {}, warn() {}, error() {}, security() {} },
@@ -38,7 +36,7 @@ beforeEach(() => {
     flip: {
       open: (t) => {
         calls.push(`open:${t}`)
-        return flipResult
+        return 'flipped'
       },
       touch: (t) => void calls.push(`touch:${t}`),
       released: (t) => void calls.push(`released:${t}`),

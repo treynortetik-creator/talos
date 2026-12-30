@@ -7,7 +7,6 @@ import tempfile
 import unittest
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KIT = os.path.dirname(SCRIPTS)
 GAZ = os.path.join(SCRIPTS, "wiki-gazetteer.py")
 
 

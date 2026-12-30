@@ -21,11 +21,7 @@ function machine() {
   homes.push(home)
   const state = {
     peers: [] as string[],
-    urls: {} as Record<string, string>,
-    caps: {} as Record<string, number>,
     devices: [] as Dev[],
-    corrupt: false,
-    worker: false,
   }
   const posted: string[] = []
   const up = () => {
@@ -33,9 +29,7 @@ function machine() {
     const ctx = {
       mode: 'live',
       log: { warn: () => {} },
-      get worker() {
-        return state.worker
-      },
+      worker: false,
       store,
       env: { home },
       config: {
@@ -43,13 +37,13 @@ function machine() {
           get peers() {
             return state.peers.map((name) => ({
               name,
-              url: state.urls[name] ?? `https://${name}.example.com/hook/peer/cn_x`,
-              daily_cap: state.caps[name] ?? 50,
+              url: `https://${name}.example.com/hook/peer/cn_x`,
+              daily_cap: 50,
             }))
           },
         },
       },
-      devices: { list: () => state.devices, isCorrupt: () => state.corrupt },
+      devices: { list: () => state.devices, isCorrupt: () => false },
     }
     return {
       note: () => notePeerChanges(ctx as never, async (t) => void posted.push(t)),

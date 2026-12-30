@@ -43,10 +43,10 @@ function add(store: HistoryStore, name: string, seq?: number, more: Partial<Mess
 }
 
 /** Pages the way the app does (Timeline.tsx): first with no cursor, then before the lowest seq it holds, until no more. */
-function walk(store: HistoryStore, limit: number, startBefore?: number) {
+function walk(store: HistoryStore, limit: number) {
   const pages: string[][] = []
   const held: MessageT[] = []
-  let before = startBefore
+  let before: number | undefined
   for (let i = 0; i < 500; i++) {
     const page = store.page({
       thread_id: 'general',

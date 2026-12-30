@@ -7,35 +7,28 @@ import { MainSteerMove } from '../../src/supervisor/main-steer-move.ts'
 const flush = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve()
 }
-const call = (
-  id: string,
-  name = 'Bash',
-  input: Record<string, unknown> = {},
-  parent: string | null = null,
-): SdkMessage => ({
+const call = (id: string): SdkMessage => ({
   type: 'assistant',
-  parent_tool_use_id: parent,
-  message: { content: [{ type: 'tool_use', id, name, input }] },
+  parent_tool_use_id: null,
+  message: { content: [{ type: 'tool_use', id, name: 'Bash', input: {} }] },
 })
 
-function rig(answers: boolean[] = [true]) {
+function rig() {
   const clock = fakeClock()
   const asked: Array<string | undefined> = []
-  const audits: string[] = []
   const state: { pointer: string | undefined; cards: string[] } = { pointer: 'p-1', cards: [] }
   const child = {
     backgroundTasks: async (id?: string) => {
       asked.push(id)
-      return answers[Math.min(asked.length - 1, answers.length - 1)] ?? false
+      return true
     },
   } as unknown as SdkQuery
   const move = new MainSteerMove({
     clock,
-    audit: (e) => audits.push(e),
+    audit: () => {},
     pointer: () => state.pointer,
     taken: () => {
       state.pointer = undefined
-      audits.push('taken')
     },
     cardOpen: (id) => state.cards.includes(id),
     live: () => true,
@@ -44,7 +37,7 @@ function rig(answers: boolean[] = [true]) {
     clock.advance(ms)
     await flush()
   }
-  return { clock, asked, audits, state, child, move, wait }
+  return { clock, asked, state, child, move, wait }
 }
 
 it('waits while the command’s own approval card is open, and starts its 3 s when the card is gone', async () => {

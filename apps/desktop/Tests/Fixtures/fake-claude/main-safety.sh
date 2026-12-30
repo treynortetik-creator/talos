@@ -1,7 +1,6 @@
 # Main on one of the two safety questions the Mac answers from its popup: the MCP server approval (FAKE_SAFETY=mcp, the REAL 2.1.358 captures,
 # cursor on the LAST row, Up and Down move it and wrap) the folder trust (FAKE_SAFETY=trust, REAL 2.1.319 frames), or the Bypass Permissions disclaimer (FAKE_SAFETY=bypass, SYNTHETIC frames drawn from the real
 # 2.1.318 capture, cursor on "No, exit"). Every key from the pane is logged (FAKE_DLG_KEYLOG: ENTER, UP, DOWN, ESC, CHAR:<c>).
-# FAKE_SAFETY_STICKY=1: an Enter is logged and the screen stays as it was.
 # Enter: the input box (answered), except on the bypass disclaimer's "No, exit", where Claude exits.
 . "$(dirname "$0")/lib.sh"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -29,7 +28,6 @@ while true; do
       esac ;;
     "")
       keylog ENTER
-      [ -z "${FAKE_SAFETY_STICKY:-}" ] || continue  # the screen does not redraw after the Enter (a lagging redraw, or a dead pane's last frame)
       if { [ "${FAKE_SAFETY:-mcp}" = bypass ] || [ "${FAKE_SAFETY:-mcp}" = trust ]; } && [ "$cur" = 0 ]; then exit 0; fi  # "No, exit"
       : > "$FAKE_STATE_DIR/safety-answered-$cur"
       printf '\033[2J\033[H'; input_box

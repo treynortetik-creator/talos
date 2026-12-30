@@ -42,7 +42,6 @@ import { macMainWiring } from '../../src/supervisor/main-mac-wiring.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
 import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
-import type { AgentEntry } from '../../src/supervisor/takeover.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
 import { startHarness } from '../helpers.ts'
 import { cleanFakeMainHosts, FakeHost } from './fake-main-host.ts'
@@ -79,7 +78,7 @@ function appFacts(home: string, agent: string, seal = true) {
   )
 }
 
-function world(runtime: 'cli' | 'sdk' | undefined, extra: Record<string, unknown> = {}) {
+function world(runtime: 'cli' | 'sdk' | undefined) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-mainmac-')))
   roots.push(root)
   const userHome = join(root, 'user')
@@ -92,7 +91,7 @@ function world(runtime: 'cli' | 'sdk' | undefined, extra: Record<string, unknown
     mkdirSync(join(userHome, 'Library', 'Application Support', 'Talos'), { recursive: true })
     writeFileSync(desktop, JSON.stringify(o))
   }
-  writeDesktop({ ...(runtime ? { main: { runtime } } : {}), ...extra })
+  writeDesktop(runtime ? { main: { runtime } } : {})
   const cfg = {
     agent_dir: agent,
     claude_path: process.execPath,
@@ -294,16 +293,15 @@ function appWorld() {
   const app = join(w.root, 'bridge-home')
   mkdirSync(join(app, 'run'), { recursive: true })
   writeFileSync(join(w.home, 'supervisor.json'), JSON.stringify({ ...w.cfg, env: { TALOS_APP_HOME: app } }))
-  const agents: { list: AgentEntry[] | null } = { list: [] }
   const wiring = macMainWiring(
     w.home,
     w.userHome,
     () => {},
-    async () => agents.list,
+    async () => [],
   )
-  const paneFile = (o: Record<string, unknown> = {}, where = app) =>
-    writeFileSync(join(where, MAIN_APP_PANE_FILE), JSON.stringify({ active: 'sdk', pane_pid: 0, at: Date.now(), ...o }))
-  return { w, app, agents, wiring, paneFile }
+  const paneFile = (o: Record<string, unknown> = {}) =>
+    writeFileSync(join(app, MAIN_APP_PANE_FILE), JSON.stringify({ active: 'sdk', pane_pid: 0, at: Date.now(), ...o }))
+  return { w, wiring, paneFile }
 }
 
 // ---- run/main-sdk-live (the supervisor's) ---------------------------------------------------------------------------------------

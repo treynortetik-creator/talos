@@ -22,10 +22,10 @@ struct ForcedUpdateWaitTests {
     let keptFor = Box<[String]>([])
   }
 
-  static func ready(_ r: Rig, _ d: Drafts, real: Bool = true) throws -> AutoUpdater {
+  static func ready(_ r: Rig, _ d: Drafts) throws -> AutoUpdater {
     try r.publish()
     let u = r.updater(
-      realSwap: real,
+      realSwap: true,
       hooks: { h in
         h.draftPlan = { d.plan.get() }
         h.keepDraft = { version in

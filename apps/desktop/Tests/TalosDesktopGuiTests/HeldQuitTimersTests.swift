@@ -31,7 +31,7 @@ struct HeldQuitTimersTests {
       inputs: { QuitPlan.Inputs(hostKeepsAgent: false, sessionActive: true) },
       stop: {}, isStopped: { stopped }, reply: { replies.append($0) })
     #expect(q.shouldTerminate() == .terminateLater)
-    spin(0.6)  // timing-ok: the stop is not done yet; the quit must still be held
+    spin(0.3)  // timing-ok: the stop is not done yet; the quit must still be held (one poll is 0.2 s)
     #expect(replies.isEmpty)
     stopped = true
     let began = Date()

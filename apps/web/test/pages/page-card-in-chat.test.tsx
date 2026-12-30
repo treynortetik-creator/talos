@@ -10,7 +10,6 @@ const H = (c: string) => c.repeat(64)
 // The page card for a message's `page`. The message is trusted only for which page to ask about: title, version count and share come
 // from GET /api/pages/:id, once it says the page is this thread's. A 404 says deleted; a version no longer listed is called older.
 describe('page card', () => {
-  const NOW = Date.parse('2026-11-11T12:00:00.000Z')
   const ID = 'pg_01JBF3V7Q8K2M4N6P8R0S2T4AB'
   const REF: PageRefT = { page_id: ID, title: 'Trip budget', version: H('c') }
   const info = (over: Record<string, unknown> = {}) => ({

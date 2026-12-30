@@ -161,14 +161,14 @@ struct LeadFenceChangeTests {
     r.env["FAKE_RV_QUIET"] = r.root + "/quiet"
     try r.fenceConfig()
     _ = go(r, busyWindow: 2.5)
-    r.mgr.tune { $0.stopLimit = 1.5 }  // an owner's tap would give up on the turn after this long
+    r.mgr.tune { $0.stopLimit = 0.6 }  // an owner's tap would give up on the turn after this long
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.state("trip") == "busy" }, "\(r.why("trip"))")
     let pid = try #require(r.entry("trip")?.pane_pid)
     try r.fenceConfig(#"{"model":"sonnet"}"#)
     #expect(r.wait(10) { r.state("trip") == "stopping" }, "\(r.why("trip"))")
-    usleep(2_500_000)  // timing-ok: well past the limit
+    usleep(1_500_000)  // timing-ok: well past the limit
     #expect(r.state("trip") == "stopping" && ProcessInspect.groupAlive(pid), "the running turn was cut by a config change")
     #expect(r.starts.count == 1)
     FileManager.default.createFile(atPath: r.root + "/quiet", contents: nil)

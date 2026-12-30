@@ -13,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
 import { paths } from '../src/config.ts'
@@ -229,5 +229,3 @@ describe('lead check', () => {
     })
   })
 })
-
-void homedir

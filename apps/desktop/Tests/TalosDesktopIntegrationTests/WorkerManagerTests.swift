@@ -26,7 +26,6 @@ final class WorkerRig: @unchecked Sendable {
   /// The thread sessions' permission hook source (a stand-in app bundle holding the repo's kit hook). Takes effect at the next
   /// `makeManager()`; nil = none given.
   var hookSource: WorkerHook.BundleSource? = Rig.hookSource
-  private var helpers: [Process] = []
   private let lock = NSLock()
   private var events: [WorkerManager.Event] = []
 
@@ -160,7 +159,6 @@ final class WorkerRig: @unchecked Sendable {
     mgr?.detach()
     _ = ProcessRunner.run([Rig.tmuxPath!, "-L", socket, "kill-server"], env: env, timeout: 5)
     unlink(Rig.tmuxSocketPath(socket))
-    for p in lock.withLock({ helpers }) where p.isRunning { kill(p.processIdentifier, SIGKILL) }
     try? FileManager.default.removeItem(atPath: root)
   }
 }

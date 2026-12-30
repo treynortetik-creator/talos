@@ -38,7 +38,7 @@ export type Install = Harness & {
   clock: FakeClock
   secrets: ReturnType<typeof memorySecrets>
   /** Requests answered by the test relay or the configured override, in response order. */
-  calls: Array<{ url: string; id: string; status: number; ts: string }>
+  calls: Array<{ url: string; id: string; status: number }>
   /** When set, the sender gets this answer instead of the other install (a platform error page, say). */
   override: { status: number; body?: string } | null
   /** The notifications that reached the agent and are peer messages. */
@@ -55,7 +55,6 @@ export const startOf = (): string => new Date().toISOString()
 export async function install(
   opts: {
     clock?: FakeClock
-    startBridge?: boolean
     to?: (url: string) => Harness | undefined
     /** The config the install starts with (fleet tests add their threads here). */
     config?: NonNullable<Parameters<typeof startHarness>[0]>['config']
@@ -70,24 +69,18 @@ export async function install(
   const fetchFn: PeerFetch = async (url, init) => {
     if (state.override) {
       const hd = init.headers as Record<string, string>
-      calls.push({
-        url,
-        id: String(hd['webhook-id']),
-        status: state.override.status,
-        ts: String(hd['webhook-timestamp']),
-      })
+      calls.push({ url, id: String(hd['webhook-id']), status: state.override.status })
       return new Response(state.override.body ?? null, { status: state.override.status })
     }
     const target = opts.to?.(url)
     if (!target) return new Response(null, { status: 503 })
     const res = await fetch(`${target.relay.httpUrl}${new URL(url).pathname}`, init as RequestInit)
     const hd = init.headers as Record<string, string>
-    calls.push({ url, id: String(hd['webhook-id']), status: res.status, ts: String(hd['webhook-timestamp']) })
+    calls.push({ url, id: String(hd['webhook-id']), status: res.status })
     return res
   }
   const h = await startHarness({
     relay: { now: () => clock.now() },
-    ...(opts.startBridge === false ? { startBridge: false } : {}),
     ...(opts.config ? { config: opts.config } : {}),
     bridge: { peers: { secrets, clock, fetch: fetchFn }, ...opts.bridge },
   })
@@ -112,7 +105,7 @@ export async function link(
   from: Install,
   to: Install,
   names: { fromCalls: string; toCalls: string },
-  o: { cap?: number; fleet?: boolean } = {},
+  o: { fleet?: boolean } = {},
 ): Promise<{ conn: string; url: string }> {
   const made = to.relay.peers.create({ name: names.toCalls }).body as {
     conn_id: string
@@ -125,7 +118,7 @@ export async function link(
     ...c,
     peers: [
       ...c.peers.filter((p) => p.name !== names.fromCalls),
-      { name: names.fromCalls, url, daily_cap: o.cap ?? 50, ...(o.fleet ? { fleet: true as const } : {}) },
+      { name: names.fromCalls, url, daily_cap: 50, ...(o.fleet ? { fleet: true as const } : {}) },
     ],
   }))
   await from.secrets.set(PEER_SECRET_SERVICE, peerSecretAccount(names.fromCalls), made.secret)
@@ -133,10 +126,10 @@ export async function link(
 }
 
 /** Both directions: A calls B `work` and B calls A `home`. */
-export async function linkBoth(a: Install, b: Install, o: { cap?: number; fleet?: boolean } = {}) {
+export async function linkBoth(a: Install, b: Install) {
   return {
-    ab: await link(a, b, { fromCalls: 'work', toCalls: 'home' }, o),
-    ba: await link(b, a, { fromCalls: 'home', toCalls: 'work' }, o),
+    ab: await link(a, b, { fromCalls: 'work', toCalls: 'home' }),
+    ba: await link(b, a, { fromCalls: 'home', toCalls: 'work' }),
   }
 }
 

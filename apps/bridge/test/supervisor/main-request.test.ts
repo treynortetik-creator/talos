@@ -16,7 +16,6 @@ import {
   signOwnerFrame,
 } from '@talos-app/protocol'
 import { RestartActor, takeRequest } from '../../src/supervisor/main-request.ts'
-import type { MainStateExtras } from '../../src/supervisor/main-state.ts'
 
 const PROTO = join(import.meta.dir, '../../../../packages/protocol/fixtures')
 const KEY = JSON.parse(readFileSync(join(PROTO, 'test-device-key.json'), 'utf8')) as {
@@ -44,7 +43,7 @@ const okInputs = {
   sessionId: '0b8f4c3e-1d2a-4f5b-9c6d-7e8f9a0b1c2d' as string | null,
 }
 
-function setup(over: { launchedAtMs?: number } = {}) {
+function setup() {
   const home = mkdtempSync(join(tmpdir(), 'talos-restart-'))
   dirs.push(home)
   const x = {
@@ -58,12 +57,10 @@ function setup(over: { launchedAtMs?: number } = {}) {
       restarts: [],
       bridgeLive: true,
     } as MainStatus,
-    extras: undefined as MainStateExtras | undefined,
     inputs: { ...okInputs },
     ownerStopped: false,
     calls: [] as string[],
     posts: [] as string[],
-    known: new Set<string>(['trip']),
     actor: null as unknown as RestartActor,
     /** A new supervisor over the same home (a restart): a new actor, its clock going on, launched now unless told. */
     restartSupervisor: (_launchedAtMs?: number) => {},
@@ -93,9 +90,9 @@ function setup(over: { launchedAtMs?: number } = {}) {
     audit: () => {},
     now: () => x.now,
     wallMs: () => x.wall,
-    launchedAtMs: over.launchedAtMs ?? WALL0 - 60_000,
+    launchedAtMs: WALL0 - 60_000,
     status: () => x.status,
-    extras: () => x.extras,
+    extras: () => undefined,
     inputs: async () => x.inputs,
     ownerStopped: () => x.ownerStopped,
     stop: async () => {
@@ -107,7 +104,7 @@ function setup(over: { launchedAtMs?: number } = {}) {
       x.status = { ...x.status, phase: 'starting', panePid: 2 }
     },
     pinnedKey: (id) => (id === KEY.deviceId ? KEY.publicJwk : undefined),
-    knownThread: (id) => x.known.has(id),
+    knownThread: (id) => id === 'trip',
     post: async (t) => {
       x.posts.push(t)
     },

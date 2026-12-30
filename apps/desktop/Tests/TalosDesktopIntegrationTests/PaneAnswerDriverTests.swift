@@ -13,14 +13,12 @@ struct PaneAnswerDriverTests {
     var screens: [[String]]
     var sent: [String] = []
     var typing: PaneAnswerDriver.Blocked?
-    var outcome: SendOutcome = .sent
-    var reads = 0
     /// What a successful key does to the screen: the next scripted screen is drawn.
     var advance: [String: Int] = [:]
     var now = 0.0
     init(_ s: [[String]]) { screens = s }
     var current: [String]? { lock.withLock { screens.first } }
-    func read() -> [String]? { lock.withLock { reads += 1; return screens.first } }
+    func read() -> [String]? { lock.withLock { screens.first } }
     func key(_ step: PaneAnswerDriver.Step, _ intent: KeyGuard.Intent) -> SendOutcome {
       lock.withLock {
         guard KeyGuard.refusal(screens.first, intent: intent) == nil else { return .refused }
@@ -33,11 +31,11 @@ struct PaneAnswerDriverTests {
         case .backspaces(let n): name = "BSPACE:\(n)"
         case .arrow(let a): name = a.rawValue
         }
-        if outcome == .sent || outcome == .unknown { sent.append(name) }
+        sent.append(name)
         if let n = advance[name], screens.count > 1 {
           for _ in 0..<min(n, screens.count - 1) { screens.removeFirst() }
         }
-        return outcome
+        return .sent
       }
     }
   }

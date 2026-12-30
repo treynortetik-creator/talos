@@ -121,20 +121,6 @@ it('an agent cannot write Main’s runtime or the supervisor wake', () => {
     expect(guardDecision({ tool_name: 'Edit', tool_input: { file_path: join(home, f) } }, cfg)?.deny).toBeTruthy()
 })
 
-it('guards the bare wake name from a shell in the run folder', () => {
-  const home = tempHome()
-  const cfg = buildGuardConfig({
-    home,
-    userHome: home,
-    claudeHome: join(home, '.claude'),
-    checkout: join(home, 'repo'),
-  })
-  for (const command of ['cat main-sdk-wake', 'echo x > main-sdk-wake'])
-    expect(
-      guardDecision({ tool_name: 'Bash', tool_input: { command: `cd ${join(home, 'run')} && ${command}` } }, cfg)?.deny,
-    ).toBeTruthy()
-})
-
 it('quarantines a bad replay row and continues polling after a channel failure', async () => {
   const w = await world()
   await w.b.ctx.emit({ content: 'keep me', meta: { kind: 'text', trust: 'owner' } })

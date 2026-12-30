@@ -11,22 +11,21 @@ const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 type W = ReturnType<typeof world>
 
 /** The app's heartbeat as of the world's clock: it says it falls back (`fallback: 1`) and Main is on the SDK. */
-const beat = (w: W, active: 'sdk' | 'cli' = 'sdk') => {
+const beat = (w: W) => {
   mkdirSync(join(w.home, 'run'), { recursive: true })
   writeFileSync(
     join(w.home, MAIN_APP_PANE_FILE),
-    JSON.stringify({ active, pane_pid: 0, at: w.deps.wallMs(), fallback: 1 }),
+    JSON.stringify({ active: 'sdk', pane_pid: 0, at: w.deps.wallMs(), fallback: 1 }),
   )
 }
 
 /** A bridge the SDK host "hosts": attach starts it (bridge.pid names it), close ends it (bridge.pid goes). */
 function hostedBridge(w: W, main: MainRuntime) {
-  const state = { live: false, closes: 0, attachFails: false }
+  const state = { live: false, closes: 0 }
   const pid = join(w.home, 'bridge.pid')
   const bridge = (main as unknown as { sdk: { bridge: { attach: () => Promise<void>; close: () => Promise<void> } } })
     .sdk.bridge
   bridge.attach = async () => {
-    if (state.attachFails) throw new Error('the bridge could not start')
     state.live = true
     writeFileSync(pid, JSON.stringify({ pid: 4242, started_at: 'x', instance: 'x' }))
   }
@@ -38,8 +37,8 @@ function hostedBridge(w: W, main: MainRuntime) {
   return { state, pidNamesBridge: () => existsSync(pid) }
 }
 
-const macWorld = (o: Parameters<typeof world>[0] = { login: { HOME: '/nohome/alex' } }) => {
-  const w = world(o)
+const macWorld = () => {
+  const w = world({ login: { HOME: '/nohome/alex' } })
   w.deps.macSdk = macOf({ HOME: '/nohome/alex' })
   const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn, undefined, { paneGone: async () => true })
   return { w, main, bridge: hostedBridge(w, main) }
@@ -109,18 +108,16 @@ it('R2-1: a signed-out start is the sign-in flow’s: Main stays on the SDK with
 function awayWorld() {
   const w = world({ login: { HOME: '/nohome/alex' } })
   w.deps.macSdk = macOf({ HOME: '/nohome/alex' })
-  const published: Array<{ phase: string; paneRunBy?: string }> = []
-  w.deps.publish = (s) => published.push(s)
-  const app = { here: false, paneUp: false, otherBridge: false }
+  const app = { here: false, paneUp: false }
   const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn, undefined, {
     paneGone: async () => !app.paneUp,
     appHere: async () => app.here,
-    otherBridge: () => app.otherBridge,
+    otherBridge: () => false,
   })
   const live = join(w.home, MAIN_LIVE_FILE)
   const claim = () =>
     existsSync(live) ? (JSON.parse(readFileSync(live, 'utf8')) as { pid: number; at: number }) : null
-  return { w, main, app, published, claim }
+  return { w, main, app, claim }
 }
 
 it('#2426: an app that leaves after it was handed Main gives it back, but not while its pane runs or the owner’s Stop stands', async () => {

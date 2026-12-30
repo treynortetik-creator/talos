@@ -28,16 +28,8 @@ const TARGET = { id: 'mac_arm', mb: 202, sha256: sha(GOOD) }
 const BIN = ['chrome-mac-arm64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing']
 
 type Rig = ReturnType<typeof rig>
-/** An installer over fakes. `bytes` is what the fake download leaves as the archive; `unpacks` records each unpack. */
-function rig(
-  over: {
-    bytes?: Buffer
-    download?: Download
-    unpack?: (zip: string, dir: string) => Promise<void>
-    target?: typeof TARGET | null
-    verify?: (exe: string) => Promise<string | null>
-  } = {},
-) {
+/** An installer over fakes. `download` replaces the fake that leaves the good archive; `unpacks` records each unpack. */
+function rig(over: { download?: Download } = {}) {
   const cacheDir = tmp()
   const root = join(cacheDir, 'chrome')
   const clock = fakeClock()
@@ -50,24 +42,21 @@ function rig(
       downloads.push(o)
       mkdirSync(root, { recursive: true })
       // as the library does with unpack:false: an archive already in the cache is returned as it is
-      if (!existsSync(zip)) writeFileSync(zip, over.bytes ?? GOOD)
+      if (!existsSync(zip)) writeFileSync(zip, GOOD)
       return { archivePath: zip }
     })
   const installer = new BrowserInstaller({
     clock,
     log: createLogger(null, 'error', () => {}),
     cacheDir,
-    target: over.target === undefined ? TARGET : over.target,
+    target: TARGET,
     download,
-    unpack:
-      over.unpack ??
-      (async (z, dir) => {
-        unpacks.push(z)
-        const bin = join(dir, ...BIN)
-        mkdirSync(join(bin, '..'), { recursive: true })
-        writeFileSync(bin, '#!/bin/sh\n', { mode: 0o755 })
-      }),
-    ...(over.verify ? { verify: over.verify } : {}),
+    unpack: async (z, dir) => {
+      unpacks.push(z)
+      const bin = join(dir, ...BIN)
+      mkdirSync(join(bin, '..'), { recursive: true })
+      writeFileSync(bin, '#!/bin/sh\n', { mode: 0o755 })
+    },
   })
   return {
     installer,

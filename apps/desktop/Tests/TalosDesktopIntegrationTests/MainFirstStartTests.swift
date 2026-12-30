@@ -45,7 +45,9 @@ struct MainFirstStartTests {
     r.sup.stop()
     #expect(r.wait(10) { r.sup.status.phase == .stopped(.user) }, "\(r.sup.status.phase)")
     r.sup.restartAfterSignIn()
-    Thread.sleep(forTimeInterval: 0.6)  // timing-ok: a negative window, nothing may start in it
+    r.sup.drain()
+    r.sup.tickNow()
+    r.sup.drain()
     #expect(r.sup.status.phase == .stopped(.user), "\(r.sup.status.phase)")
   }
 

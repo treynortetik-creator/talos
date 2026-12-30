@@ -17,7 +17,7 @@ export const settle = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
 }
 
-export function world(useDefault = false, liveSessionId?: () => Promise<string | null>) {
+export function world() {
   let runtime: 'cli' | 'sdk' = 'cli'
   let runner: SdkThreadRunner | undefined
   const thread = (): WorkerThread => {
@@ -25,7 +25,7 @@ export function world(useDefault = false, liveSessionId?: () => Promise<string |
       default_thread: 'general',
       dedicated: { enabled: true },
       sdk_default: runtime === 'sdk',
-      threads: [{ id: 'trip', kind: 'fixed', session: 'dedicated', ...(useDefault ? {} : { runtime }) }],
+      threads: [{ id: 'trip', kind: 'fixed', session: 'dedicated', runtime }],
     }
     const listed = dedicatedThreads(config, TRIP.cwd)?.[0]
     if (!listed) throw new Error('missing dedicated thread')
@@ -33,20 +33,17 @@ export function world(useDefault = false, liveSessionId?: () => Promise<string |
   }
   const x = setup({
     saved: () => true,
-    ...(liveSessionId && { liveSessionId }),
     sdk: { owns: (id) => runner?.owns(id) ?? false, live: () => runner?.liveCount() ?? 0 },
   })
   x.setThreads(() => [thread()])
   const clock = fakeClock()
   const sdk = fakeSdkQuery()
-  const plans: Array<{ sessionId: string; resume: boolean }> = []
   runner = new SdkThreadRunner({
     clock,
     queryFn: sdk.queryFn as unknown as SdkQueryFn,
     threads: () => (thread().runtime === 'sdk' ? [thread()] : []),
     runtime: () => thread().runtime ?? 'cli',
     plan: (r) => {
-      plans.push({ sessionId: r.sessionId, resume: r.resume })
       return {
         launch: {
           session: `t-${r.thread.id}`,
@@ -73,11 +70,9 @@ export function world(useDefault = false, liveSessionId?: () => Promise<string |
     audit: () => {},
     options: { realFile: (p) => p },
   })
-  /** How many sessions run for the thread right now: the pane, and each SDK child not closed. */
-  const running = () => (x.hosts.get('trip')?.running ? 1 : 0) + sdk.children.filter((c) => !c.closed).length
   const flip = (to: 'cli' | 'sdk') => {
     runtime = to
     x.setThreads(() => [thread()])
   }
-  return { x, runner, clock, sdk, plans, running, flip, thread }
+  return { x, runner, clock, sdk, flip }
 }

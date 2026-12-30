@@ -12,7 +12,7 @@ struct WorkerUpdateCheckTests {
 
   /// A report manager as `UpdateCheckCLI` makes one: the rig's launch settings, a tmux that only logs that it was called, the audit
   /// log the rig's manager used (so an audit would be seen), and never a tick.
-  static func reportManager(_ r: WorkerRig, tmuxLog: String, launchEnv: [String: String], baseEnv: [String: String]? = nil) throws
+  static func reportManager(_ r: WorkerRig, tmuxLog: String, launchEnv: [String: String]) throws
     -> WorkerManager
   {
     let fake = (tmuxLog as NSString).deletingLastPathComponent + "/tmux"
@@ -24,7 +24,7 @@ struct WorkerUpdateCheckTests {
     o.permissionHook = r.hookSource
     o.home = r.root + "/home"
     o.auditLogPath = r.auditPath
-    let e = baseEnv ?? r.env
+    let e = r.env
     let m = WorkerManager(options: o, probe: LiveSystem(loginEnv: { e }), baseEnv: { e })
     m.updateRestart.launchEnv = { launchEnv }
     m.postNotice = { _, _ in
@@ -63,10 +63,8 @@ struct WorkerUpdateCheckTests {
   /// Five sessions the real start launched (two in the agent folder, three in folders of their own) and three records written by hand
   /// (an older build's, one whose folder is gone, one parked); then the edits that make each state. Every secret-looking string sits
   /// where a careless report could print it.
-  /// `base`: the environment the sessions start on, made from the rig's (nil: the rig's own).
-  static func fixture(base: ((WorkerRig) -> [String: String])? = nil) throws -> (r: WorkerRig, folders: [String: String], launchEnv: [String: String]) {
+  static func fixture() throws -> (r: WorkerRig, folders: [String: String], launchEnv: [String: String]) {
     let r = try WorkerRig(threads: [], extraEnv: ["MY_TOKEN": "SECRETENV"])
-    if let base { r.env = base(r) }
     let launchEnv = ["API_KEY": "SECRETSETTING"]
     var folders: [String: String] = [:]
     for id in ["proj", "both", "turn", "gone"] {

@@ -95,11 +95,10 @@ struct ThreadStateSpecTests {
     .init(script: "/home/alex/.talos/workers/_hook/permission-relay.py", python: python, stateBytes: stateBytes)
   }
 
-  func build(_ t: FenceTree, hook: WorkerHook.Installed?, base: [String: String]? = nil, cwd: String? = nil) throws -> WorkerSpec {
+  func build(_ t: FenceTree, hook: WorkerHook.Installed?, base: [String: String]? = nil) throws -> WorkerSpec {
     var i = fenceInputs(t)
     if let hook { i.permissionHook = hook }
     if let base { i.baseEnv = base }
-    if let cwd { i.cwd = cwd }
     return try WorkerSpec.build(i)
   }
 
@@ -159,10 +158,6 @@ struct ThreadStateSpecTests {
       script: "/h/x.py", python: "/p/python3", mode: "save", session: .init(home: "/h", talosHome: "/t", threadId: "trip"), agentDir: "/a'; touch /tmp/x; '")
     #expect(hostile.hasSuffix(" save '/a'\\''; touch /tmp/x; '\\''' '/nonexistent'"))
   }
-
-  // a lead: its state is its BOARD.md (ThreadStateSeed.stateHome; the Linux twin is thread-state-seed.ts leadBoardPath)
-
-  func lead(_ t: FenceTree) throws { try "{\"thread\":\"trip\"}\n".write(toFile: t.cwd + "/.talos-lead", atomically: true, encoding: .utf8) }
 
   // validate: the flag if and only if the settings run both commands
 

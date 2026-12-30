@@ -11,42 +11,36 @@ const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSyn
 const { symlinkSync, writeFileSync } = fs
 type TsResult = TS.TsResult
 const NAME = 'machine.example-tailnet.ts.net'
-const status = (o: { state?: string; https?: boolean; dns?: string } = {}) =>
+const status = () =>
   JSON.stringify({
-    BackendState: o.state ?? 'Running',
-    Self: {
-      DNSName: `${o.dns ?? NAME}.`,
-      TailscaleIPs: ['100.64.0.7', 'fd7a:115c:a1e0::1'],
-      CapMap: o.https === false ? { 'file-sharing': [] } : { https: [] },
-    },
+    BackendState: 'Running',
+    Self: { DNSName: `${NAME}.`, TailscaleIPs: ['100.64.0.7', 'fd7a:115c:a1e0::1'], CapMap: { https: [] } },
   })
 const ok = (stdout = ''): TsResult => ({ code: 0, stdout, stderr: '' })
 
 type Call = { cmd: string; args: readonly string[] }
-type TsOpts = { status?: TsResult; serve?: TsResult; served?: string; serveNoop?: boolean; serveStatusFails?: boolean }
-const webConfig = (proxy: string, host = NAME) =>
-  JSON.stringify({ TCP: { '443': { HTTPS: true } }, Web: { [`${host}:443`]: { Handlers: { '/': { Proxy: proxy } } } } })
+type TsOpts = { serve?: TsResult; served?: string }
+const webConfig = (proxy: string) =>
+  JSON.stringify({ TCP: { '443': { HTTPS: true } }, Web: { [`${NAME}:443`]: { Handlers: { '/': { Proxy: proxy } } } } })
 function fakeTailscale(calls: Call[], o: TsOpts = {}): TS.TailscaleRunner {
   let served = o.served ?? '{}'
   return async (args) => {
     calls.push({ cmd: 'tailscale', args })
-    if (args[0] === 'status') return o.status ?? ok(status())
-    if (args[0] === 'serve' && args[1] === 'status')
-      return o.serveStatusFails ? { code: 1, stdout: '', stderr: 'x' } : ok(served)
+    if (args[0] === 'status') return ok(status())
+    if (args[0] === 'serve' && args[1] === 'status') return ok(served)
     if (args[0] === 'serve' && args.at(-1) === 'off') {
       served = '{}'
       return o.serve ?? ok()
     }
     const r = o.serve ?? ok()
-    if (r.code === 0 && !o.serveNoop) served = webConfig(String(args.at(-1)))
+    if (r.code === 0) served = webConfig(String(args.at(-1)))
     return r
   }
 }
 /** A launchctl that remembers whether the agent is loaded: bootstrap loads it, bootout unloads it. */
-function fakeLaunchctl(calls: Call[], live: { on: boolean }, fail?: string) {
+function fakeLaunchctl(calls: Call[], live: { on: boolean }) {
   return async (args: readonly string[]) => {
     calls.push({ cmd: 'launchctl', args })
-    if (args[0] === fail) return { code: 5, stdout: '', stderr: 'tskey-auth-SECRET Input/output error' }
     if (args[0] === 'print')
       return live.on
         ? { code: 0, stdout: `${LABEL} = {\n\tstate = running\n\tpid = 4242\n}\n`, stderr: '' }
@@ -61,9 +55,7 @@ const dirs: string[] = []
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
-function setup(
-  o: { ts?: TsOpts; failCtl?: string; platform?: string; healthy?: boolean; live?: boolean; noDist?: boolean } = {},
-) {
+function setup(o: { ts?: TsOpts; live?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'relay-local-'))
   dirs.push(root)
   const calls: Call[] = []
@@ -73,18 +65,16 @@ function setup(
   const node = join(root, 'node')
   const relayDir = join(root, 'repo', 'apps', 'relay')
   const webDir = join(root, 'repo', 'apps', 'web', 'dist')
-  if (!o.noDist) {
-    writeFileSync(node, '#!/bin/sh\n', { mode: 0o755 })
-    mkdirSync(join(relayDir, 'dist'), { recursive: true })
-    writeFileSync(join(relayDir, 'dist', 'index.js'), '')
-    mkdirSync(webDir, { recursive: true })
-  }
+  writeFileSync(node, '#!/bin/sh\n', { mode: 0o755 })
+  mkdirSync(join(relayDir, 'dist'), { recursive: true })
+  writeFileSync(join(relayDir, 'dist', 'index.js'), '')
+  mkdirSync(webDir, { recursive: true })
   const deps: RelayLocalDeps = {
-    platform: o.platform ?? 'darwin',
+    platform: 'darwin',
     tailscale: fakeTailscale(calls, o.ts),
-    launchctl: fakeLaunchctl(calls, live, o.failCtl),
+    launchctl: fakeLaunchctl(calls, live),
     uid: 501,
-    health: async () => o.healthy ?? true,
+    health: async () => true,
     // the relay's own port follows the agent; another app's port (3000) is live or dead as the case says
     isLive: async (port) => (port === 3000 ? (o.live ?? true) : live.on),
     node,
@@ -108,7 +98,7 @@ function setup(
     now: () => clock,
   }
   const env = { home: join(userHome, 'talos-home') } as BridgeEnv
-  return { root, calls, deps, out, err, clock: () => clock, run: (a: string[]) => cmdRelayLocal(env, a, io, deps), env }
+  return { calls, deps, out, err, run: (a: string[]) => cmdRelayLocal(env, a, io, deps), env }
 }
 
 it('never echoes stderr that holds a key', async () => {

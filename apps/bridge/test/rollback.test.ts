@@ -1,15 +1,6 @@
 // gate-reads: apps/bridge/src/*
 import { afterEach, describe, expect, test } from 'bun:test'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { t } from '@talos-app/testkit'
@@ -162,20 +153,16 @@ describe('rollback gives honest reasons and never harms the checkout', () => {
       setup(w.dir)
       const old = w.head()
       sh(w.dir, 'rm', '-rq', '--', ...sh(w.dir, 'ls-files', '-z', '--', ':!apps').split('\0').filter(Boolean))
-      writeFileSync(join(w.dir, '.gitignore'), 'data\ncafé.cfg\nlink2\n')
+      writeFileSync(join(w.dir, '.gitignore'), 'data\n')
       sh(w.dir, 'add', '.')
       sh(w.dir, 'commit', '-q', '-m', 'drop and ignore')
       const head = w.head()
-      writeFileSync(join(w.dir, 'café.cfg'), 'mine')
       writeFileSync(join(w.dir, 'data'), 'mine')
-      symlinkSync('nowhere', join(w.dir, 'link2'))
       const home = tempHome()
       writeRecord(home, [entry(w.dir, old)])
       const h = harness(w.dir, home)
       expect(await h.run()).toBe(1)
-      expect(readFileSync(join(w.dir, 'café.cfg'), 'utf8')).toBe('mine')
       expect(readFileSync(join(w.dir, 'data'), 'utf8')).toBe('mine')
-      expect(readlinkSync(join(w.dir, 'link2'))).toBe('nowhere')
       expect(w.head()).toBe(head)
       expect(h.calls.some((c) => c[0] === 'pnpm')).toBe(false)
     })

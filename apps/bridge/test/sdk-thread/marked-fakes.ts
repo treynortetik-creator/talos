@@ -20,45 +20,33 @@ export const row = (pid: number, ppid = 1, pgid = pid, started = 'Wed Jan 1 00:0
 const errno = (code: string) => Object.assign(new Error(code), { code })
 
 export type FakeProc = {
-  /** The launch environment, as NAME=value entries; a code makes the read fail; 'empty' reads as no text at all. */
-  env?: string[] | 'EACCES' | 'ENOENT' | 'empty'
+  /** The launch environment, as NAME=value entries; a code makes the read fail. */
+  env?: string[] | 'EACCES' | 'ENOENT'
   /** Start ticks on each read of the start (the last one repeats): a second value is a pid that was reused between two reads. */
   ticks?: number[]
   cg?: string | 'unreadable'
   exe?: string | 'unreadable'
-  /** The name in /proc/<pid>/comm (default: unreadable). */
-  comm?: string
-  /** The owner of the process (default: this process's own user). */
-  uid?: number
 }
 
 export const UID = 1000
 
-export type FakeWorld = MarkDeps & { environReads: number[]; psEnvCalls: number[][]; psCommCalls: number[][] }
+export type FakeWorld = MarkDeps
 
-/** A Linux world: /proc answers for the processes given. The marking process is SELF, in cgroup `selfCg`. */
-export function linuxWorld(
-  procs: Record<number, FakeProc>,
-  o: { selfCg?: string; platform?: NodeJS.Platform } = {},
-): FakeWorld {
+/** A Linux world: /proc answers for the processes given. The marking process is SELF, in the cgroup of the bridge's service. */
+export function linuxWorld(procs: Record<number, FakeProc>, o: { platform?: NodeJS.Platform } = {}): FakeWorld {
   const reads = new Map<number, number>()
   const w: FakeWorld = {
     platform: o.platform ?? 'linux',
     selfPid: SELF,
     selfUid: UID,
-    environReads: [],
-    psEnvCalls: [],
-    psCommCalls: [],
     readEnviron: async (pid) => {
-      w.environReads.push(pid)
       const e = procs[pid]?.env
       if (e === undefined) throw errno('ENOENT')
       if (e === 'EACCES' || e === 'ENOENT') throw errno(e)
-      if (e === 'empty') return ''
       return `${e.join('\0')}\0`
     },
     readCgroup: async (pid) => {
-      const c = pid === SELF ? (o.selfCg ?? '0::/user.slice/talos.service') : procs[pid]?.cg
+      const c = pid === SELF ? '0::/user.slice/talos.service' : procs[pid]?.cg
       if (c === undefined || c === 'unreadable') throw errno('ENOENT')
       return c
     },
@@ -67,10 +55,8 @@ export function linuxWorld(
       if (x === undefined || x === 'unreadable') throw errno('EACCES')
       return x
     },
-    readComm: async (pid) => {
-      const c = procs[pid]?.comm
-      if (c === undefined) throw errno('ENOENT')
-      return `${c}\n`
+    readComm: async () => {
+      throw errno('ENOENT')
     },
     startOf: async (pid) => {
       const seq = procs[pid]?.ticks
@@ -79,7 +65,7 @@ export function linuxWorld(
       reads.set(pid, n + 1)
       return `linux:${BOOT}:${seq[Math.min(n, seq.length - 1)]}`
     },
-    uidOf: async (pid) => (procs[pid] ? (procs[pid]?.uid ?? UID) : null),
+    uidOf: async (pid) => (procs[pid] ? UID : null),
     psEnv: async () => ({ code: 127, stdout: '' }),
     psComm: async () => ({ code: 127, stdout: '' }),
   }

@@ -1,17 +1,11 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { readCatalog } from '../../src/apps/catalog.ts'
 import type { AppsCliDeps } from '../../src/apps/cli.ts'
 import { appPaths } from '../../src/apps/paths.ts'
 import { type CliIO, runCli } from '../../src/cli-main.ts'
-import type { AppsHarness } from './harness.ts'
 import { approvedFixture, memSecrets, readProbe, ScriptedSource, tmp } from './helpers.ts'
-
-const live: AppsHarness[] = []
-afterEach(async () => {
-  while (live.length) await live.pop()?.h.stop()
-})
 
 // ---- the CLI ---------------------------------------------------------------------------------------------------------
 

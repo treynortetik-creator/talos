@@ -37,25 +37,23 @@ const entry = (state: string) => ({
   runtime: 'sdk',
 })
 
-function setup(sdkState: 'busy' | 'live' | 'none' = 'busy', heartbeat = NOW) {
+function setup(sdkState: 'busy' | 'live') {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-sdkstop-')))
   homes.push(home)
   writeFileSync(
     join(home, 'config.json'),
     JSON.stringify({ threads: THREADS, default_thread: 'general', dedicated: { enabled: true } }),
   )
-  if (sdkState !== 'none') {
-    writeFileSync(join(home, 'sdk-workers.json'), JSON.stringify({ v: 1, threads: { work: entry(sdkState) } }))
-    // the supervisor's own file: its heartbeat says the runner is alive
-    writeFileSync(
-      join(home, 'workers.json'),
-      JSON.stringify({
-        v: 1,
-        supervisor: { pid: 1, heartbeat_at: new Date(heartbeat).toISOString(), workers_supported: true },
-        threads: {},
-      }),
-    )
-  }
+  writeFileSync(join(home, 'sdk-workers.json'), JSON.stringify({ v: 1, threads: { work: entry(sdkState) } }))
+  // the supervisor's own file: its heartbeat says the runner is alive
+  writeFileSync(
+    join(home, 'workers.json'),
+    JSON.stringify({
+      v: 1,
+      supervisor: { pid: 1, heartbeat_at: new Date(NOW).toISOString(), workers_supported: true },
+      threads: {},
+    }),
+  )
   const sent: Record<string, unknown>[] = []
   const kv = new Map<string, string>()
   const enqueued: Array<Record<string, unknown>> = []
